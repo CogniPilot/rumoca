@@ -30,7 +30,7 @@
 {%- macro observation_wrapper(owner, device=false) -%}
 {% set predicates = owner.outputs|selectattr("role.kind", "equalto", "assertion_predicate")|list -%}
 {% if predicates|length > 0 -%}
-{{ device_qualifier(device, true) }} int rumoca_scalar_observe_{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer) {
+{{ device_qualifier(device, true) }}{{ " RMC_NOINLINE" if device else "" }} int rumoca_scalar_observe_{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer) {
 (void)in;
 {% for ty in owner.inputs -%}
 {% if not direct(ty) -%}
@@ -208,7 +208,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endif -%}
 {% endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[]) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false) -%}
 {% set edited_slots = carries|map(attribute="slot")|list -%}
 {% set edited_stores = carries|map(attribute="store")|list -%}
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
@@ -243,7 +243,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{{ device_qualifier(device) }} int {{ name }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer) {
+{{ device_qualifier(device) }} {% if device and entry %}RMC_NOINLINE {% endif %}int {{ name }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer) {
 (void)in; (void)out; (void)observer; (void)rumoca_real64;
 {% set input = namespace(index=0, pointers=[]) -%}
 {% for slot in program.slots -%}
@@ -302,7 +302,7 @@ return 0;
 {#- Binary64 inputs and outputs pass the caller's arrays straight through;
     other types convert through local arrays. -#}
 {%- macro wrapper(owner, kind="", device=false) -%}
-{{ device_qualifier(device, true) }} int rumoca_scalar_pure_{{ kind }}{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer) {
+{{ device_qualifier(device, true) }}{{ " RMC_NOINLINE" if device else "" }} int rumoca_scalar_pure_{{ kind }}{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer) {
 (void)in;
 if (!out) return 1;
 {% for ty in owner.inputs -%}
@@ -349,13 +349,13 @@ __attribute__((unused))
 {% endif -%}
 {% for owner in table.owners %}{{ device_qualifier(device) }} int rumoca_pure_{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer);{% endfor %}
 {% for owner in table.owners -%}
-{{ definition(owner.body, "rumoca_pure_" ~ emitted_symbol(owner), assertion_outputs=owner.outputs, source_predicate_outputs=owner.source_predicate_outputs, device=device) -}}
+{{ definition(owner.body, "rumoca_pure_" ~ emitted_symbol(owner), assertion_outputs=owner.outputs, source_predicate_outputs=owner.source_predicate_outputs, device=device, entry=true) -}}
 {{ wrapper(owner, device=device) -}}
 {{ observation_wrapper(owner, device) -}}
 {% endfor -%}
 {% for owner in directional %}{{ device_qualifier(device) }} int rumoca_pure_directional_{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer);{% endfor %}
 {% for owner in directional -%}
-{{ definition(owner.body, "rumoca_pure_directional_" ~ emitted_symbol(owner), "rumoca_pure_directional_", owner.outputs, owner.source_predicate_outputs, device) -}}
+{{ definition(owner.body, "rumoca_pure_directional_" ~ emitted_symbol(owner), "rumoca_pure_directional_", owner.outputs, owner.source_predicate_outputs, device, entry=true) -}}
 {{ wrapper(owner, "directional_", device) -}}
 {% endfor -%}
 {% endmacro %}
