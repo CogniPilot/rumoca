@@ -6,8 +6,8 @@ use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
 use super::{
-    AssertionSlot, CallLoweringError, EagerScope, ExpressionLowerer, LoweredValue,
-    PureCallRegistry, RegisteredAssertion, lower_primitive_type, lower_value_type_leaves,
+    AssertionSlot, CallLoweringError, ExpressionLowerer, LoweredValue, PureCallRegistry,
+    RegisteredAssertion, lower_primitive_type, lower_value_type_leaves,
     model_calls::RegisteredExpressionAssertion,
     model_coordinates::{ModelCoordinateKey, collect_model_coordinate_types},
     regions::{RegionOutput, RegionValues, lower_region_values},
@@ -212,33 +212,13 @@ impl<'dae> PureCallRegistry<'dae> {
                     })
                     .collect::<Result<HashMap<_, _>, _>>()?;
                 let mut lowerer = ExpressionLowerer {
-                    view,
-                    builder,
-                    model_coordinates,
-                    parameters: HashMap::new(),
-                    function_values: HashMap::new(),
-                    fold_parameters: HashMap::new(),
-                    fold_values: HashMap::new(),
-                    binders: HashMap::new(),
                     callees: callees.into(),
                     predicate_ranges: predicate_ranges.into(),
-                    cache: HashMap::new(),
-                    call_values: HashMap::new(),
                     predicate_values: vec![None; assertion_slots.len()],
                     assertion_slots: assertion_slots.clone(),
-                    next_direct_assertion: 0,
-                    direct_assertion_count: 0,
-                    direct_assertions: std::sync::Arc::from([]),
                     assertion_output_base: definitions.len(),
-                    loop_statements: Default::default(),
-                    conditional_statements: Default::default(),
-                    assigned_values: HashMap::new(),
-                    totality: HashMap::new(),
-                    zero_coefficients: Default::default(),
-                    selected_values: Default::default(),
                     selected_calls: selected_calls.clone(),
-                    implied_guards: Vec::new(),
-                    eager: EagerScope::default(),
+                    ..ExpressionLowerer::for_model_coordinates(view, builder, model_coordinates)
                 };
                 let mut values = vec![None; definitions.len()];
                 for clock in &transaction.clock_owners {
@@ -451,6 +431,7 @@ fn activated_assignment_group<'program, 'dae>(
             lower_region_values(
                 builder,
                 inputs,
+                &[],
                 outputs,
                 &true_environment,
                 &true_context,

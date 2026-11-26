@@ -179,7 +179,9 @@ pub use initialization::{InitializationSolveSystem, InitializationSystemInput};
 /// without.
 /// 96 carries a declaration identity as a decimal string in JSON, and an
 /// equation occurrence names its declaring class instead of a scope id.
-pub const SOLVE_SCHEMA_VERSION: u16 = 96;
+/// 97 carries the assigned states a pure call hands over and receives, so a
+/// record field is checked where it is read (#686).
+pub const SOLVE_SCHEMA_VERSION: u16 = 97;
 
 pub fn source_span_from_offsets(source: u64, start: usize, end: usize) -> Span {
     Span::from_offsets(SourceId(source), start, end)

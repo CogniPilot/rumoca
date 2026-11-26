@@ -544,6 +544,43 @@ fn eval_owner_in_scope<'model>(
     chain: RecursionChain,
     block: Option<&'model SolveAlgorithmBlock>,
 ) -> Result<InvocationCompletion<'model, Vec<TypedValue>>, TypedProgramEvalError> {
+    Ok(
+        match eval_owner_with_states(table, owner, (arguments, Vec::new()), mode, chain, block)? {
+            InvocationCompletion::Complete {
+                values: (values, _),
+                observations,
+            } => InvocationCompletion::Complete {
+                values,
+                observations,
+            },
+            InvocationCompletion::Stopped(stop) => InvocationCompletion::Stopped(stop),
+            InvocationCompletion::Fault {
+                error,
+                observations,
+                status,
+            } => InvocationCompletion::Fault {
+                error,
+                observations,
+                status,
+            },
+        },
+    )
+}
+
+/// What an owner invocation returns: its value results and the assigned
+/// states it produced (#686), each `None` when the field was never written.
+type OwnerResults = (Vec<TypedValue>, Vec<Option<TypedValue>>);
+
+/// One owner invocation, also handing it assigned states and returning the
+/// states it produced (#686), in its state-interface order.
+fn eval_owner_with_states<'model>(
+    table: &'model SolvePureCallTable,
+    owner: &'model SolvePureCallOwner,
+    (arguments, state_arguments): (&[TypedValue], Vec<Option<TypedValue>>),
+    mode: EvaluationMode<'model>,
+    chain: RecursionChain,
+    block: Option<&'model SolveAlgorithmBlock>,
+) -> Result<InvocationCompletion<'model, OwnerResults>, TypedProgramEvalError> {
     let (inputs, outputs, body) = match mode.direction {
         Direction::Primal => (owner.inputs(), owner.outputs(), owner.body()),
         Direction::Directional => {
@@ -566,6 +603,13 @@ fn eval_owner_in_scope<'model>(
     let mut frame = EvalFrame::new(table, body, &mut storage, mode, chain, owner.id());
     frame.block = block;
     frame.bound = block.is_some();
+    if state_arguments.len() != body.assigned_state_inputs().len() {
+        return Err(TypedProgramEvalError::InvalidCheckedProgram {
+            operation: "bind pure-call assigned states",
+            provenance: owner.provenance(),
+        });
+    }
+    frame.storage.assigned_inputs = state_arguments;
     for (slot, value) in frame.storage.slots.iter_mut().zip(arguments) {
         *slot = Some(value.clone());
     }
@@ -598,8 +642,21 @@ fn eval_owner_in_scope<'model>(
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let states = frame
+        .storage
+        .assigned_outputs
+        .iter_mut()
+        .map(|state| {
+            state
+                .take()
+                .ok_or(TypedProgramEvalError::InvalidCheckedProgram {
+                    operation: "read pure-call assigned-state output",
+                    provenance: owner.provenance(),
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(InvocationCompletion::Complete {
-        values,
+        values: (values, states),
         observations: frame.observations,
     })
 }
@@ -1152,8 +1209,15 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
                 owner,
                 arguments,
                 destinations,
+                state_arguments,
+                state_destinations,
                 ..
-            } => self.eval_call(*owner, arguments, destinations, provenance),
+            } => self.eval_call(
+                *owner,
+                (arguments, state_arguments),
+                (destinations, state_destinations),
+                provenance,
+            ),
             SolveOperation::Native {
                 body,
                 operands,
@@ -1653,13 +1717,24 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
     fn eval_call(
         &mut self,
         owner: SolvePureCallOwnerId,
-        arguments: &[SolveRegisterId],
-        destinations: &[SolveRegisterId],
+        (arguments, state_arguments): (
+            &[SolveRegisterId],
+            &[rumoca_ir_solve::SolveAssignedStateId],
+        ),
+        (destinations, state_destinations): (
+            &[SolveRegisterId],
+            &[rumoca_ir_solve::SolveAssignedStateId],
+        ),
         provenance: Span,
     ) -> Result<(), TypedProgramEvalError> {
         let arguments = arguments
             .iter()
             .map(|argument| self.read(*argument, provenance).cloned())
+            .collect::<Result<Vec<_>, _>>()?;
+        // A forwarded record field (#686): its value or absence, unchecked.
+        let state_arguments = state_arguments
+            .iter()
+            .map(|state| self.read_assigned(*state, provenance).cloned())
             .collect::<Result<Vec<_>, _>>()?;
         let (called, mode) = match self.mode.entry_plan {
             Some(plan) => shared_entry::resolve_entry_call(
@@ -1681,10 +1756,23 @@ impl<'model, 'scope> EvalFrame<'model, 'scope> {
         let block = self
             .block
             .filter(|_| matches!(mode.direction, Direction::Primal));
-        let completed = eval_owner_in_scope(self.table, called, &arguments, mode, chain, block)?;
-        let Some(outputs) = self.accept_completion(completed) else {
+        let completed = eval_owner_with_states(
+            self.table,
+            called,
+            (&arguments, state_arguments),
+            mode,
+            chain,
+            block,
+        )?;
+        let Some((outputs, states)) = self.accept_completion(completed) else {
             return Ok(());
         };
+        if states.len() != state_destinations.len() {
+            return invalid("transfer pure-call assigned states", provenance);
+        }
+        for (destination, state) in state_destinations.iter().zip(states) {
+            self.write_assigned(*destination, state, provenance)?;
+        }
         self.transfer_call_outputs(outputs, destinations, provenance)
     }
 

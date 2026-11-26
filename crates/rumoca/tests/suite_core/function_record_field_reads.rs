@@ -102,26 +102,66 @@ fn simulate(model: &str, source: &str) -> Result<SimResult, String> {
     .map_err(|error| error.to_string())
 }
 
-/// Until Solve IR carries an assigned state across a call (#686 step 1b),
-/// the simulator refuses these models by name, before it lowers a row. It
-/// must not run them: a lowering that ignored the carried state would read a
-/// value that may not exist. The value and error-at-the-read expectations
-/// for the simulator arrive with that step; the DAE tests below already pin
-/// them on the checked DAE.
-#[test]
-fn the_simulator_refuses_a_carried_field_state_it_cannot_lower_yet() {
-    let refusal = "Solve IR does not carry that state across a call yet";
-    for reader in ["pick", "pick_statement", "relay", "wrong"] {
-        let error = simulate("PassedOn", &PASSED_ON.replace("READER", reader))
-            .expect_err("the Solve lowering has no call interface for an assigned state");
-        assert!(error.contains(refusal), "{reader}: {error}");
-        assert!(!error.contains("used without a value"), "{reader}: {error}");
+fn column<'result>(result: &'result SimResult, name: &str) -> &'result [f64] {
+    let index = result
+        .names
+        .iter()
+        .position(|candidate| candidate == name)
+        .unwrap_or_else(|| panic!("{name} is recorded"));
+    &result.data[index]
+}
+
+/// `y` over the run when the reader takes the field its arm wrote: `-x`
+/// scaled by ten before the argument turns positive at t = 0.25, `x` after.
+fn assert_reads_the_written_field(reader: &str, offset: f64) {
+    let result = simulate("PassedOn", &PASSED_ON.replace("READER", reader))
+        .unwrap_or_else(|error| panic!("{reader} reads only written fields: {error}"));
+    let y = column(&result, "y");
+    for (sample, time) in result.times.iter().enumerate() {
+        let x = time - 0.25;
+        if x.abs() < 1e-9 {
+            continue;
+        }
+        let expected = if x > 0.0 { x } else { -10.0 * x } + offset;
+        assert!(
+            (y[sample] - expected).abs() < 1e-9,
+            "{reader}: y({time}) = {}, expected {expected}",
+            y[sample]
+        );
     }
-    // No call hands `make`'s fields on, so nothing is carried: binding the
-    // record whole keeps main's check at the result, unchanged.
+}
+
+#[test]
+fn a_field_read_in_an_if_expression_arm_sees_the_value_its_path_wrote() {
+    assert_reads_the_written_field("pick", 0.0);
+}
+
+#[test]
+fn a_field_read_in_an_if_statement_arm_sees_the_value_its_path_wrote() {
+    assert_reads_the_written_field("pick_statement", 0.0);
+}
+
+#[test]
+fn a_record_handed_on_to_a_second_function_keeps_its_field_states() {
+    assert_reads_the_written_field("relay", 1.0);
+}
+
+#[test]
+fn reading_a_field_the_executed_path_never_wrote_fails_at_that_read() {
+    // x in (0, 0.5] at t in (0.25, 0.75]: `make` wrote `a`, `wrong` reads it,
+    // and before t = 0.25 `make` wrote `b` and `wrong` reads `a`.
+    let error = simulate("PassedOn", &PASSED_ON.replace("READER", "wrong"))
+        .expect_err("`wrong` reads `r.a` on the path that wrote `r.b`");
+    assert!(error.contains("used without a value"), "{error}");
+    assert!(error.contains("t=0.0"), "{error}");
+}
+
+/// No call hands `make`'s fields on, so nothing is carried: binding the
+/// record whole keeps the check at the result.
+#[test]
+fn binding_the_whole_record_uses_every_field() {
     let error = simulate("Bound", BOUND).expect_err("`r.b` is unwritten for a positive argument");
     assert!(error.contains("`r__b` is used without a value"), "{error}");
-    assert!(!error.contains(refusal), "{error}");
 }
 
 /// The same functions with a parameter argument, so the checked DAE can be
@@ -361,4 +401,86 @@ fn a_constraint_through_a_carried_field_state_is_not_differentiated() {
         Err(error) => error.to_string(),
     };
     assert!(error.contains("structurally singular"), "{error}");
+}
+
+/// The C FMI targets have no calling convention for a carried field state, so
+/// a model whose call hands one across is refused by name at code generation
+/// rather than generated without the check at the read (#686).
+#[test]
+fn the_c_fmi_targets_refuse_a_call_that_carries_field_states() {
+    for reader in ["pick", "relay"] {
+        let compiled = Compiler::new()
+            .model("PassedOn")
+            .compile_str(&PASSED_ON.replace("READER", reader), "PassedOn.mo")
+            .unwrap_or_else(|error| panic!("PassedOn compiles: {error:?}"));
+        for target in ["fmi3", "fmi2"] {
+            let error = match rumoca::render_target_files(&compiled, "PassedOn", target, None) {
+                Ok(_) => panic!("{reader}, {target}: a carried field state has no C form"),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(
+                error.contains(
+                    "a record field checked where it is read (#686) is not supported by the C \
+                     FMI execution profile"
+                ),
+                "{reader}, {target}: {error}"
+            );
+        }
+    }
+}
+
+/// Two coupled algebraic rows, each reading a carried field through its own
+/// call, are solved together: their residual and Jacobian rows are
+/// selectable programs that a whole-block call reaches through one call
+/// batch (#683). The field states cross every one of those calls.
+const COUPLED: &str = r#"
+model Coupled
+  record R
+    Real a;
+    Real b;
+  end R;
+  function make
+    input Real x;
+    output R r;
+  algorithm
+    if x > 0 then
+      r.a := x;
+    else
+      r.b := -x;
+    end if;
+  end make;
+  function pick
+    input Real x;
+    input R r;
+    output Real y;
+  algorithm
+    y := if x > 0 then r.a else 10*r.b;
+  end pick;
+  Real y1;
+  Real y2;
+equation
+  y1 + 0.1*y2 = pick(time - 0.25, make(time - 0.25));
+  y2 - 0.1*y1 = pick(time - 0.5, make(time - 0.5));
+end Coupled;
+"#;
+
+#[test]
+fn coupled_rows_solved_through_one_batch_keep_their_field_states() {
+    let result = simulate("Coupled", COUPLED).unwrap_or_else(|error| panic!("{error}"));
+    let (y1, y2) = (column(&result, "y1"), column(&result, "y2"));
+    let picked = |x: f64| if x > 0.0 { x } else { -10.0 * x };
+    for (sample, time) in result.times.iter().enumerate() {
+        let (a, b) = (picked(time - 0.25), picked(time - 0.5));
+        if (time - 0.25).abs() < 1e-9 || (time - 0.5).abs() < 1e-9 {
+            continue;
+        }
+        // y1 + 0.1 y2 = a and y2 - 0.1 y1 = b.
+        let expected = ((a - 0.1 * b) / 1.01, (b + 0.1 * a) / 1.01);
+        assert!(
+            (y1[sample] - expected.0).abs() < 1e-6 && (y2[sample] - expected.1).abs() < 1e-6,
+            "t = {time}: (y1, y2) = ({}, {}), expected {expected:?}",
+            y1[sample],
+            y2[sample]
+        );
+    }
 }

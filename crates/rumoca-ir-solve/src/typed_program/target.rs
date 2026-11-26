@@ -40,11 +40,22 @@ struct UnsupportedFiniteCheck {
     operation: usize,
     region_path: Vec<(usize, usize)>,
     provenance: Span,
+    kind: UnsupportedKind,
+}
+
+/// The operation a function target cannot execute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnsupportedKind {
+    CheckFinite,
+    /// A call that hands assigned record-field states across (#686): these
+    /// targets have no state calling convention, so the call is refused
+    /// rather than run without its states.
+    AssignedStateCall,
 }
 
 /// A source-bound unsupported operation, issued before a target can emit it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{target:?} target does not support CheckFinite at {location:?}")]
+#[error("{target:?} target does not support {:?} at {location:?}", location.kind)]
 pub struct SolveFunctionTargetRefusal {
     target: SolveFunctionTarget,
     location: UnsupportedFiniteCheck,
@@ -68,17 +79,28 @@ impl SolveFunctionTargetRefusal {
 
     #[must_use]
     pub const fn opcode(&self) -> &'static str {
-        "check_finite"
+        match self.location.kind {
+            UnsupportedKind::CheckFinite => "check_finite",
+            UnsupportedKind::AssignedStateCall => "call_assigned_states",
+        }
     }
 
     #[must_use]
     pub const fn message(&self) -> &'static str {
-        match self.target {
-            SolveFunctionTarget::CFmi => {
+        match (self.location.kind, self.target) {
+            (UnsupportedKind::CheckFinite, SolveFunctionTarget::CFmi) => {
                 "CheckFinite is not supported by the C FMI execution profile"
             }
-            SolveFunctionTarget::Wasm => {
+            (UnsupportedKind::CheckFinite, SolveFunctionTarget::Wasm) => {
                 "CheckFinite is not supported by the Wasm execution profile"
+            }
+            (UnsupportedKind::AssignedStateCall, SolveFunctionTarget::CFmi) => {
+                "a record field checked where it is read (#686) is not supported by the C FMI \
+                 execution profile"
+            }
+            (UnsupportedKind::AssignedStateCall, SolveFunctionTarget::Wasm) => {
+                "a record field checked where it is read (#686) is not supported by the Wasm \
+                 execution profile"
             }
         }
     }
@@ -109,11 +131,23 @@ fn first_finite_check(
     path: &mut Vec<(usize, usize)>,
 ) -> Option<UnsupportedFiniteCheck> {
     for (index, spanned) in program.operations().iter().enumerate() {
-        if matches!(spanned.operation(), SolveOperation::CheckFinite { .. }) {
+        let kind = match spanned.operation() {
+            SolveOperation::CheckFinite { .. } => Some(UnsupportedKind::CheckFinite),
+            SolveOperation::Call {
+                state_arguments,
+                state_destinations,
+                ..
+            } if !state_arguments.is_empty() || !state_destinations.is_empty() => {
+                Some(UnsupportedKind::AssignedStateCall)
+            }
+            _ => None,
+        };
+        if let Some(kind) = kind {
             return Some(UnsupportedFiniteCheck {
                 operation: index,
                 region_path: path.clone(),
                 provenance: spanned.provenance(),
+                kind,
             });
         }
         for (arm, child) in regions(spanned.operation())

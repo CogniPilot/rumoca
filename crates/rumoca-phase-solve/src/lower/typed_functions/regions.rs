@@ -36,6 +36,9 @@ pub(super) struct EnvironmentLayout<'dae> {
         Range<usize>,
     )>,
     pub(super) binders: Vec<((u32, u32), Range<usize>)>,
+    /// Parameters that may arrive absent and the range of the region's state
+    /// inputs holding their assigned states (#686).
+    pub(super) assigned_parameters: Vec<(dae::FunctionParameterId<'dae>, Range<usize>)>,
 }
 
 #[derive(Clone)]
@@ -54,6 +57,7 @@ pub(super) struct RegionContext<'dae> {
     pub(super) conditional_statements: std::sync::Arc<
         HashMap<dae::FunctionConditionalId<'dae>, super::assertions::ConditionalStatements<'dae>>,
     >,
+    pub(super) checked_reads: std::sync::Arc<HashMap<dae::ExprId<'dae>, usize>>,
 }
 
 /// One value a region publishes, paired with the type the target it lands on
@@ -116,6 +120,7 @@ pub(super) fn function_value_type<'dae>(
 pub(super) fn lower_region_values<'program, 'dae>(
     builder: &mut solve::TypedProgramBuilder<'program>,
     inputs: &[solve::ProgramSlot<'program>],
+    states: &[solve::ProgramAssignedState<'program>],
     outputs: &[solve::ProgramSlot<'program>],
     environment: &EnvironmentLayout<'dae>,
     context: &RegionContext<'dae>,
@@ -128,6 +133,7 @@ pub(super) fn lower_region_values<'program, 'dae>(
         provenance,
     } = region;
     let mut lowerer = load_region_lowerer(builder, inputs, environment, context, provenance)?;
+    bind_region_states(&mut lowerer, environment, states, provenance)?;
     lowerer.plan_eager_demand(results.iter().map(|(_, expression)| *expression));
     let mut values = Vec::new();
     for (value_type, expression) in results {
@@ -222,6 +228,7 @@ pub(super) fn load_region_lowerer<'builder, 'program, 'dae>(
         predicate_ranges: context.predicate_ranges.clone(),
         cache,
         call_values: HashMap::new(),
+        call_states: HashMap::new(),
         predicate_values: vec![None; context.assertion_slots.len()],
         assertion_slots: context.assertion_slots.clone(),
         next_direct_assertion: 0,
@@ -231,6 +238,10 @@ pub(super) fn load_region_lowerer<'builder, 'program, 'dae>(
         loop_statements: context.loop_statements.clone(),
         conditional_statements: context.conditional_statements.clone(),
         assigned_values: HashMap::new(),
+        carried_results: Default::default(),
+        parameter_states: HashMap::new(),
+        checked_reads: context.checked_reads.clone(),
+        deferred_results: Vec::new(),
         totality: HashMap::new(),
         zero_coefficients: Default::default(),
         selected_values: Default::default(),
@@ -254,6 +265,7 @@ fn loaded_value<'program, 'dae>(
 pub(super) fn lower_region_conditional<'program, 'dae>(
     builder: &mut solve::TypedProgramBuilder<'program>,
     inputs: &[solve::ProgramSlot<'program>],
+    states: &[solve::ProgramAssignedState<'program>],
     outputs: &[solve::ProgramSlot<'program>],
     environment: &EnvironmentLayout<'dae>,
     context: &RegionContext<'dae>,
@@ -266,6 +278,7 @@ pub(super) fn lower_region_conditional<'program, 'dae>(
         provenance,
     } = region;
     let mut lowerer = load_region_lowerer(builder, inputs, environment, context, provenance)?;
+    bind_region_states(&mut lowerer, environment, states, provenance)?;
     lowerer.plan_eager_demand(operands.first().copied());
     let value = if let [fallback] = operands.as_slice() {
         lowerer.expression(*fallback)?
@@ -290,6 +303,7 @@ pub(super) fn lower_region_conditional<'program, 'dae>(
 pub(super) fn lower_region_assignment_chain<'program, 'dae>(
     builder: &mut solve::TypedProgramBuilder<'program>,
     inputs: &[solve::ProgramSlot<'program>],
+    states: &[solve::ProgramAssignedState<'program>],
     outputs: &[solve::ProgramSlot<'program>],
     environment: &EnvironmentLayout<'dae>,
     context: &RegionContext<'dae>,
@@ -314,6 +328,7 @@ pub(super) fn lower_region_assignment_chain<'program, 'dae>(
         return lower_region_values(
             builder,
             inputs,
+            states,
             outputs,
             environment,
             context,
@@ -326,6 +341,7 @@ pub(super) fn lower_region_assignment_chain<'program, 'dae>(
         );
     }
     let mut lowerer = load_region_lowerer(builder, inputs, environment, context, provenance)?;
+    bind_region_states(&mut lowerer, environment, states, provenance)?;
     let values = lowerer.assignment_conditional_chain(
         &value_types,
         &conditions,
@@ -339,6 +355,27 @@ pub(super) fn lower_region_assignment_chain<'program, 'dae>(
     }
     for (output, value) in outputs.iter().zip(values) {
         lowerer.builder.store(*output, value, provenance)?;
+    }
+    Ok(())
+}
+
+/// Bind the assigned states a region received to the parameters its
+/// environment captured them for. A region built without state inputs binds
+/// none, so a checked read inside it fails construction instead of reading.
+fn bind_region_states<'program, 'dae>(
+    lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
+    environment: &EnvironmentLayout<'dae>,
+    states: &[solve::ProgramAssignedState<'program>],
+    provenance: rumoca_core::Span,
+) -> Result<(), solve::SolveProgramConstructionError> {
+    if states.is_empty() {
+        return Ok(());
+    }
+    for (parameter, range) in &environment.assigned_parameters {
+        let held = states
+            .get(range.clone())
+            .ok_or(solve::SolveProgramConstructionError::InvalidRegion { provenance })?;
+        lowerer.parameter_states.insert(*parameter, held.to_vec());
     }
     Ok(())
 }
@@ -358,6 +395,7 @@ impl<'dae> ExpressionLowerer<'_, '_, 'dae> {
             assertion_output_base: self.assertion_output_base,
             loop_statements: self.loop_statements.clone(),
             conditional_statements: self.conditional_statements.clone(),
+            checked_reads: self.checked_reads.clone(),
         }
     }
 }

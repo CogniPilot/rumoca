@@ -853,8 +853,14 @@ impl Inliner<'_> {
                 arguments,
                 destinations,
                 assertion_forwarding,
+                state_arguments,
+                state_destinations,
             } => {
-                if !assertion_forwarding.is_empty() {
+                // Assigned states (#686) run in the typed evaluator.
+                if !assertion_forwarding.is_empty()
+                    || !state_arguments.is_empty()
+                    || !state_destinations.is_empty()
+                {
                     return None;
                 }
                 let arguments = frame.reads(arguments)?;

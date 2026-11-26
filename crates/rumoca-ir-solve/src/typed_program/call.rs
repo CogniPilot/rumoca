@@ -101,8 +101,8 @@ impl SolvePureCallInputCoordinate {
 
 use super::program::wire::{TypedProgramWire, replay_owner_program};
 use super::program::{
-    ProgramSlot, SolveOperation, SolveProgramConstructionError, SolveSlotAccess, SolveStorageClass,
-    TypedProgram, TypedProgramBuilder,
+    ProgramAssignedState, ProgramSlot, SolveOperation, SolveProgramConstructionError,
+    SolveSlotAccess, SolveStorageClass, TypedProgram, TypedProgramBuilder,
 };
 use super::types::{SolveArithmeticProfile, SolveScalarType, SolveValueType};
 
@@ -270,6 +270,11 @@ pub(super) struct SolvePureCallInterface<'owner> {
     pub(super) id: SolvePureCallOwnerId,
     pub(super) inputs: &'owner [SolveValueType],
     pub(super) outputs: &'owner [SolvePureCallOutput],
+    /// Assigned states the owner receives and returns (#686): the flag that
+    /// says whether a record result's field was written, carried across the
+    /// call. Empty for every owner that carries none.
+    pub(super) state_inputs: &'owner [SolveValueType],
+    pub(super) state_outputs: &'owner [SolveValueType],
     pub(super) dependencies: &'owner [Box<[SolveCallDependency]>],
     pub(super) execution_reads: &'owner ExecutionReads,
     pub(super) projections: Option<&'owner ValueProjections>,
@@ -583,6 +588,8 @@ impl SolvePureCallDirectionalOwner {
             id,
             inputs: &self.inputs,
             outputs: &self.outputs,
+            state_inputs: self.body.assigned_state_inputs(),
+            state_outputs: self.body.assigned_state_outputs(),
         }
     }
 
@@ -735,6 +742,8 @@ impl SolvePureCallOwner {
             id: self.id,
             inputs: &self.inputs,
             outputs: &self.outputs,
+            state_inputs: self.body.assigned_state_inputs(),
+            state_outputs: self.body.assigned_state_outputs(),
             dependencies: &self.dependencies,
             execution_reads: &self.execution_reads,
             projections: self.projections.as_deref(),
@@ -994,18 +1003,62 @@ impl SolvePureCallTableBuilder {
             &[ProgramSlot<'program>],
         ) -> Result<(), SolveProgramConstructionError>,
     ) -> Result<SolvePureCallOwnerId, SolveProgramConstructionError> {
+        self.add_owner_with_states(
+            identity,
+            inputs,
+            outputs,
+            (Vec::new(), Vec::new()),
+            provenance,
+            |builder, input_slots, output_slots, _| build(builder, input_slots, output_slots),
+        )
+    }
+
+    /// An owner that also receives and returns assigned states (#686): a
+    /// forwarded record field's value or absence, in state-interface order.
+    /// `build` gets the owner's input states after its slots, and must store
+    /// every output state exactly once.
+    pub fn add_owner_with_states(
+        &mut self,
+        identity: SolvePureCallIdentity,
+        inputs: Vec<SolveValueType>,
+        outputs: Vec<SolvePureCallOutput>,
+        (state_inputs, state_outputs): (Vec<SolveValueType>, Vec<SolveValueType>),
+        provenance: Span,
+        build: impl for<'program> FnOnce(
+            &mut TypedProgramBuilder<'program>,
+            &[ProgramSlot<'program>],
+            &[ProgramSlot<'program>],
+            &[ProgramAssignedState<'program>],
+        ) -> Result<(), SolveProgramConstructionError>,
+    ) -> Result<SolvePureCallOwnerId, SolveProgramConstructionError> {
         require_owner_interface(self.arithmetic, &inputs, &outputs, provenance)?;
+        // An owner whose every result leaf is a carried record field (#686)
+        // returns only assigned states; an owner returns something.
+        if outputs.is_empty() && state_outputs.is_empty() {
+            return Err(SolveProgramConstructionError::EmptyCallOutput { provenance });
+        }
         if self.owners.iter().any(|owner| owner.identity == identity) {
             return Err(SolveProgramConstructionError::DuplicateCallIdentity { provenance });
         }
         let id = next_owner_id(self.owners.len(), provenance)?;
         let interfaces = SolvePureCallTableView::primal(&self.owners);
-        let body =
-            TypedProgram::construct_with_owner(self.arithmetic, interfaces, &outputs, |builder| {
+        let state_input_count = state_inputs.len();
+        let body = TypedProgram::construct_with_assigned_interface(
+            self.arithmetic,
+            interfaces,
+            &outputs,
+            state_inputs,
+            state_outputs,
+            Some(provenance),
+            |builder| {
                 let (input_slots, output_slots) =
                     declare_owner_slots(builder, &inputs, &outputs, provenance)?;
-                build(builder, &input_slots, &output_slots)
-            })?;
+                let states = (0..state_input_count)
+                    .map(|input| builder.assigned_input(input, provenance))
+                    .collect::<Result<Vec<_>, _>>()?;
+                build(builder, &input_slots, &output_slots, &states)
+            },
+        )?;
         let input_coordinate = validate_owner_body(&body, &inputs, &outputs, provenance)?;
         let directional_interfaces = SolvePureCallTableView::directional(&self.owners);
         let directional =
@@ -1138,9 +1191,6 @@ fn require_owner_interface(
     if provenance.is_dummy() {
         return Err(SolveProgramConstructionError::MissingProvenance);
     }
-    if outputs.is_empty() {
-        return Err(SolveProgramConstructionError::EmptyCallOutput { provenance });
-    }
     if inputs
         .iter()
         .chain(outputs.iter().map(SolvePureCallOutput::value_type))
@@ -1183,9 +1233,9 @@ fn validate_owner_body(
     let interface_count = input_count
         .checked_add(output_count)
         .ok_or(SolveProgramConstructionError::IdentityOverflow { provenance })?;
-    if !body.assigned_state_inputs().is_empty()
-        || !body.assigned_state_outputs().is_empty()
-        || body.slots().len() < interface_count
+    // An owner's assigned states (#686) are checked by the body's own
+    // construction: every state output written exactly once.
+    if body.slots().len() < interface_count
         || body.slots()[..input_count]
             .iter()
             .zip(inputs)
@@ -1277,7 +1327,12 @@ fn replay_group(
         recursion,
         interfaces,
         |ordinal, _, view| {
-            replay_owner_program(&members[ordinal].body, view, &members[ordinal].outputs)
+            replay_owner_program(
+                &members[ordinal].body,
+                view,
+                &members[ordinal].outputs,
+                None,
+            )
         },
     )
     .and_then(|replayed| {
@@ -1295,7 +1350,17 @@ fn replay_single_owner(
 ) -> Result<SolvePureCallOwner, SolveProgramConstructionError> {
     require_owner_interface(arithmetic, &owner.inputs, &owner.outputs, owner.provenance)?;
     let interfaces = SolvePureCallTableView::primal(prior);
-    let body = replay_owner_program(&owner.body, interfaces, &owner.outputs)?;
+    let body = replay_owner_program(
+        &owner.body,
+        interfaces,
+        &owner.outputs,
+        Some(owner.provenance),
+    )?;
+    if owner.outputs.is_empty() && body.assigned_state_outputs().is_empty() {
+        return Err(SolveProgramConstructionError::EmptyCallOutput {
+            provenance: owner.provenance,
+        });
+    }
     let input_coordinate =
         validate_owner_body(&body, &owner.inputs, &owner.outputs, owner.provenance)?;
     let directional_interfaces = SolvePureCallTableView::directional(prior);
@@ -1406,6 +1471,7 @@ mod tests {
     mod assertion_forwarding;
     mod assertion_roles;
     mod assigned_read_flow;
+    mod assigned_state_calls;
     mod block_split;
     mod broadcast_division;
     mod call_sites;

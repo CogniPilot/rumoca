@@ -58,6 +58,7 @@ pub(super) fn register_native_call<'dae>(
                 predicate_ranges: Default::default(),
                 cache: HashMap::new(),
                 call_values: HashMap::new(),
+                call_states: HashMap::new(),
                 predicate_values: Vec::new(),
                 assertion_slots: std::sync::Arc::from(Vec::new()),
                 next_direct_assertion: 0,
@@ -67,6 +68,10 @@ pub(super) fn register_native_call<'dae>(
                 loop_statements: Default::default(),
                 conditional_statements: Default::default(),
                 assigned_values: HashMap::new(),
+                carried_results: Default::default(),
+                parameter_states: HashMap::new(),
+                checked_reads: std::sync::Arc::default(),
+                deferred_results: Vec::new(),
                 totality: HashMap::new(),
                 zero_coefficients: Default::default(),
                 selected_values: Default::default(),
@@ -100,6 +105,7 @@ pub(super) fn register_native_call<'dae>(
         .ok_or(solve::SolveProgramConstructionError::UnknownCallOwner { provenance })?;
     Ok(RegisteredCall {
         callee: CalleeInterface {
+            carried: Default::default(),
             owner,
             result_layout,
             result_leaf_count,

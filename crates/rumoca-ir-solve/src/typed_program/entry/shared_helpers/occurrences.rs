@@ -141,6 +141,7 @@ impl<'source> Iterator for EntryCallOccurrences<'source> {
                 arguments,
                 destinations,
                 assertion_forwarding,
+                ..
             } = operation.operation()
             {
                 let callee = self.namespace.resolve(*owner, operation.provenance());

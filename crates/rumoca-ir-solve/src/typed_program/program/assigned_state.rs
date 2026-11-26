@@ -138,7 +138,7 @@ impl<'program> TypedProgramBuilder<'program> {
         Ok(state)
     }
 
-    fn issue_assigned_state(
+    pub(super) fn issue_assigned_state(
         &mut self,
         payload_type: SolveValueType,
         provenance: Span,
@@ -195,7 +195,7 @@ impl<'program> TypedProgramBuilder<'program> {
         Ok(destination)
     }
 
-    pub(super) fn assigned_input(
+    pub(in crate::typed_program) fn assigned_input(
         &mut self,
         input: usize,
         provenance: Span,

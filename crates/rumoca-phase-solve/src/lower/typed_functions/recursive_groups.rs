@@ -312,6 +312,19 @@ fn register_group<'dae>(
                 member.interface.result_leaf_count(),
                 arithmetic,
             )?;
+            // A recursive group's owners have no assigned-state interface
+            // (#686 1b): a member that would need one is refused.
+            let carried = super::carried_states::CarriedStates::lower(
+                view,
+                member.function,
+                &member.interface,
+                arithmetic,
+            )?;
+            if !carried.is_empty() {
+                return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
+                    provenance: call_span(view, call)?,
+                });
+            }
             let body = OwnerBody {
                 function: member.function,
                 selected_calls: selected_calls.clone(),
@@ -319,8 +332,15 @@ fn register_group<'dae>(
                 callees: callees.into(),
                 inventory: &member.inventory,
                 layout,
+                carried: std::sync::Arc::new(carried),
             };
-            body.lower(view, builder, inputs, outputs, call_span(view, call)?)
+            body.lower(
+                view,
+                builder,
+                (inputs, &[]),
+                outputs,
+                call_span(view, call)?,
+            )
         })?;
     for (&(call, target), owner) in plan.sites.iter().zip(ids) {
         let span = call_span(view, call)?;
@@ -346,6 +366,7 @@ fn group_callee<'dae>(
     scalar_storable: bool,
 ) -> CalleeInterface<'dae> {
     CalleeInterface {
+        carried: Default::default(),
         owner,
         result_layout: interface.result_layout.clone(),
         result_leaf_count: interface.result_leaf_count(),

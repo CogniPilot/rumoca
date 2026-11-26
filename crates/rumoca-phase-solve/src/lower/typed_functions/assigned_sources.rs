@@ -6,13 +6,15 @@ use super::*;
 pub enum FunctionAssertionMessage<'dae> {
     Expression(dae::ExprId<'dae>),
     UnassignedValue(dae::FunctionValueId<'dae>),
+    /// A checked read of a parameter that arrived absent (#686).
+    UnassignedParameter(dae::FunctionParameterId<'dae>),
 }
 
 impl<'dae> FunctionAssertionMessage<'dae> {
     pub fn expression(self) -> Option<dae::ExprId<'dae>> {
         match self {
             Self::Expression(expression) => Some(expression),
-            Self::UnassignedValue(_) => None,
+            Self::UnassignedValue(_) | Self::UnassignedParameter(_) => None,
         }
     }
 
@@ -31,6 +33,13 @@ impl<'dae> FunctionAssertionMessage<'dae> {
                     .find(|source| source.id() == value)?;
                 Some(format!("`{}` is used without a value", source.name()))
             }
+            Self::UnassignedParameter(parameter) => {
+                let source = view
+                    .function(parameter.function())?
+                    .parameters()
+                    .find(|source| source.id() == parameter)?;
+                Some(format!("`{}` is used without a value", source.name()))
+            }
         }
     }
 }
@@ -42,6 +51,9 @@ pub(super) enum FunctionAssertionCondition<'dae> {
         conditional: dae::FunctionConditionalBodyView<'dae>,
         value: dae::FunctionValueId<'dae>,
     },
+    /// The parameter's states are present. The read site checks them; the
+    /// condition reads no expression.
+    AssignedParameter,
 }
 
 impl<'dae> FunctionAssertionCondition<'dae> {
@@ -53,6 +65,7 @@ impl<'dae> FunctionAssertionCondition<'dae> {
                 conditional.visit_value_inputs(value, |input| inputs.push(input));
                 inputs
             }
+            Self::AssignedParameter => Vec::new(),
         }
     }
 }
@@ -64,7 +77,12 @@ pub(super) fn retain_required_states<'dae>(
 ) -> Result<(), solve::SolveProgramConstructionError> {
     for statement in statements {
         match statement {
+            // A carried state (#686) leaves the owner as a state output, so its
+            // conditional must publish it exactly like a checked one.
             dae::FunctionStatementView::RequireAssigned {
+                conditional, value, ..
+            }
+            | dae::FunctionStatementView::CarryAssigned {
                 conditional, value, ..
             } => {
                 retain_state_source(view, conditional, value, owners)?;

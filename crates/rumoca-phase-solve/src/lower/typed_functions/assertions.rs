@@ -45,6 +45,10 @@ pub(super) struct FunctionAssertionInventory<'dae> {
     pub(super) loops: Arc<HashMap<dae::FunctionFoldId<'dae>, LoopStatements<'dae>>>,
     pub(super) conditionals:
         Arc<HashMap<dae::FunctionConditionalId<'dae>, ConditionalStatements<'dae>>>,
+    /// The assertion index of each checked read of a parameter that may
+    /// arrive absent (#686). These follow every statement assertion, so the
+    /// statement intervals and cursor are unchanged.
+    pub(super) checked_reads: Arc<HashMap<dae::ExprId<'dae>, usize>>,
 }
 
 impl<'dae> FunctionAssertionInventory<'dae> {
@@ -67,12 +71,46 @@ impl<'dae> FunctionAssertionInventory<'dae> {
             function.statements(),
             &mut conditionals,
         )?;
+        let checked_reads = append_checked_parameter_reads(view, function, &mut assertions);
         Ok(Self {
             assertions,
             loops: Arc::new(loops),
             conditionals: Arc::new(conditionals),
+            checked_reads: Arc::new(checked_reads),
         })
     }
+}
+
+/// One error-level assertion per checked read of a parameter that may arrive
+/// absent, appended after the statement assertions: the read fails on the
+/// executed path, at that read, through the assertion machinery (#686).
+fn append_checked_parameter_reads<'dae>(
+    view: dae::DaeView<'dae>,
+    function: dae::FunctionView<'dae>,
+    assertions: &mut Vec<FunctionAssertion<'dae>>,
+) -> HashMap<dae::ExprId<'dae>, usize> {
+    let mut roots = function.result_values().rhs_iter().collect::<Vec<_>>();
+    collect_statement_roots(function.statements(), &mut roots, &|_, _| false);
+    let mut checked_reads = HashMap::new();
+    for root in roots {
+        dae::for_each_expression(view, root, |id, node| {
+            if let dae::ExpressionOperation::AssignedParameter {
+                parameter,
+                checked: true,
+            } = node.operation()
+                && !checked_reads.contains_key(&id)
+            {
+                checked_reads.insert(id, assertions.len());
+                assertions.push(FunctionAssertion {
+                    condition: FunctionAssertionCondition::AssignedParameter,
+                    message: FunctionAssertionMessage::UnassignedParameter(parameter),
+                    level: dae::AssertionLevel::Error,
+                    provenance: node.provenance(),
+                });
+            }
+        });
+    }
+    checked_reads
 }
 
 pub(super) fn assertion_conditions<'dae>(

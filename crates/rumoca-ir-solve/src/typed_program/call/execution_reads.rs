@@ -64,7 +64,10 @@ impl ExecutionReadBuilder {
     ) -> Result<(), SolveProgramConstructionError> {
         let operation = body.operations()[index].operation();
         if let SolveOperation::Call {
-            owner, arguments, ..
+            owner,
+            arguments,
+            state_arguments,
+            ..
         } = operation
         {
             let callee = available.get(owner.index() as usize).ok_or(
@@ -75,6 +78,13 @@ impl ExecutionReadBuilder {
             self.present |= callee.execution_reads.present;
             for &input in callee.execution_reads.inputs() {
                 self.extend(&registers[arguments[input].index()]);
+            }
+            // A handed-on assigned state (#686) may be read checked inside the
+            // owner, where it has no dependency coordinate: the call can fail
+            // on it, so its sources are execution reads of the call.
+            self.present |= !state_arguments.is_empty();
+            for state in state_arguments {
+                self.extend(&assigned[state.index()]);
             }
             return Ok(());
         }

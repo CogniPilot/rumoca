@@ -173,6 +173,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         definition: dae::FunctionDefinitionView<'dae>,
         gate: &mut AssertionGate<'program>,
     ) -> Result<(), solve::SolveProgramConstructionError> {
+        // A result record that assembles a carried field (#686) has no value
+        // as a whole: the owner stores its other fields after the body.
+        if self.deferred_results.contains(&definition.id()) {
+            return Ok(());
+        }
         let rhs = definition.rhs();
         let checks = if gate.predicates.is_empty() {
             Vec::new()
@@ -213,6 +218,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 lower_region_conditional(
                     builder,
                     inputs,
+                    &[],
                     outputs,
                     &true_environment,
                     &true_context,
