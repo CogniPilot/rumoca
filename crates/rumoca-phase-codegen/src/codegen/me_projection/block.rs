@@ -152,6 +152,307 @@ pub(super) struct BlockRecord {
     /// Whether every row of a coupled affine block carries the certificate.
     #[serde(skip)]
     lin_certified: bool,
+    /// The elimination solve of an eliminating block with no promoted step,
+    /// unrolled for a device unit (`EliminationSolve`).
+    elim_solve: Option<EliminationSolve>,
+    /// The origin convergence test of a coupled affine block, unrolled for a
+    /// device unit (`OriginConverged`).
+    origin: Option<OriginConverged>,
+    /// The stage of a one-unknown block the scalar Newton settles, unrolled
+    /// for a device unit (`ScalarStage`).
+    scalar: Option<ScalarStage>,
+    /// The split residual pass of a coupled affine block, unrolled for a
+    /// device unit (`SplitResidual`).
+    split_rows: Option<SplitResidual>,
+}
+
+/// `rmc_block_invariants` and the split `rmc_rows_split` of one coupled
+/// affine block, their pools unrolled: the block's splits as `(invariant
+/// function, live-out offset)`, and its residual pass as one evaluation per
+/// residual program, in the order the rows first reach each. The pooled
+/// loop evaluates a program again when its rows are not consecutive; a
+/// program reads nothing a pass writes, so one evaluation gives every row
+/// of the program the value the loop gives it. A device unit renders each
+/// as straight-line code, the invariant and dependent functions called
+/// directly.
+#[derive(Serialize)]
+pub(super) struct SplitResidual {
+    invariants: Vec<(usize, usize)>,
+    programs: Vec<ResidualProgram>,
+}
+
+/// The rows of one residual program: the program, its dependent function
+/// plus one (zero for a program without a split), and `(row, output
+/// offset)` per row.
+#[derive(Serialize)]
+struct ResidualProgram {
+    program: usize,
+    dependent: usize,
+    rows: Vec<(usize, usize)>,
+}
+
+fn split_residual(table: &ProgramTable, record: &BlockRecord) -> Option<SplitResidual> {
+    if record.nsplit == 0 || record.n > UNROLLED_ELIMINATION_ENTRIES {
+        return None;
+    }
+    let programs = table.pooled(record.row_program, record.n);
+    let offsets = table.pooled(record.row_offset, record.n);
+    let dependents = table.pooled(record.row_split, record.n);
+    let mut evaluations: Vec<ResidualProgram> = Vec::new();
+    for row in 0..record.n {
+        match evaluations
+            .iter_mut()
+            .find(|evaluation| evaluation.program == programs[row])
+        {
+            Some(evaluation) => evaluation.rows.push((row, offsets[row])),
+            None => evaluations.push(ResidualProgram {
+                program: programs[row],
+                dependent: dependents[row],
+                rows: vec![(row, offsets[row])],
+            }),
+        }
+    }
+    Some(SplitResidual {
+        invariants: table
+            .pooled(record.split, 2 * record.nsplit)
+            .chunks(2)
+            .map(|split| (split[0], split[1]))
+            .collect(),
+        programs: evaluations,
+    })
+}
+
+/// The projection stage of a one-unknown, one-entry block whose row's
+/// isolation of its unknown is unavailable and whose Jacobian is one lane
+/// call: the descriptor fields the stage reads, as constants. A device unit
+/// renders the stage (`rmc_project_stage`, `rmc_project_block`, the
+/// declined `rmc_project_singleton` and `rmc_project_dense_scalar`) as one
+/// function with the same operations in the same order, calling the row's
+/// program through its dispatcher and the lane program directly.
+#[derive(Serialize)]
+pub(super) struct ScalarStage {
+    y: usize,
+    row_program: usize,
+    row_offset: usize,
+    target: usize,
+    lane_program: usize,
+    lane_outputs: usize,
+    lane_max_outputs: usize,
+    seeds: Vec<usize>,
+    /// `(lane, output offset)` of each placement into the one entry.
+    placements: Vec<(usize, usize)>,
+    /// The function that evaluates the row with its solver-Y JVP
+    /// (`row_value_jvp`), when the block's Jacobian is the row's derivative
+    /// along its unknown alone: one evaluation then gives the residual and
+    /// the entry the row and lane programs give.
+    dual: Option<usize>,
+}
+
+/// The function of row function `row` with its solver-Y JVP
+/// (`lower_scalar_program_value_jvp`): the derivative operations of the
+/// row's JVP program over the values they read, so a typed pure call runs
+/// once for the value and the derivative. `None` when the row stores an
+/// output through an aggregate store, or its derivative does not lower into
+/// the seed lanes.
+fn row_value_jvp(
+    table: &mut ProgramTable,
+    canonical: usize,
+    row: usize,
+    seed_len: usize,
+) -> Option<usize> {
+    let (primal, span) = table.rows.program(row);
+    let outputs = solve::ScalarProgramBlock::program_output_count(primal);
+    let stores = primal
+        .iter()
+        .filter(|operation| matches!(operation, solve::LinearOp::StoreOutput { .. }))
+        .count();
+    if stores != outputs {
+        return None;
+    }
+    let dual = rumoca_eval_solve::ad::lower_scalar_program_value_jvp(primal).ok()?;
+    if solve::ScalarProgramBlock::program_output_count(&dual) != 2 * outputs
+        || check_seed_loads(canonical, &dual, seed_len, 1).is_err()
+    {
+        return None;
+    }
+    table.duals.intern(row, || Ok((dual, span))).ok()
+}
+
+fn scalar_stage(
+    table: &mut ProgramTable,
+    canonical: usize,
+    seed_len: usize,
+    record: &BlockRecord,
+) -> Option<ScalarStage> {
+    let eligible = record.n == 1
+        && record.nnz == 1
+        && !record.singleton_exact
+        && !record.has_tearing
+        && !record.affine
+        && !record.torn
+        && record.nlane_calls == 1;
+    if !eligible {
+        return None;
+    }
+    let starts = table.pooled(record.iso_start, 2);
+    let kind = match starts[1] - starts[0] {
+        0 => table.pooled(record.iso_default, 1)[0],
+        _ => table.pooled(record.iso_entries + 3 * starts[0], 3)[1],
+    };
+    if kind != ISOLATION_UNAVAILABLE {
+        return None;
+    }
+    let call = table.pooled(record.lane_calls, LANE_CALL_FIELDS).to_vec();
+    let placements: Vec<(usize, usize)> = table
+        .pooled(call[4], 3 * call[5])
+        .chunks(3)
+        .map(|placement| (placement[0], placement[1]))
+        .collect();
+    let y = table.pooled(record.y, 1)[0];
+    let row_program = table.pooled(record.row_program, 1)[0];
+    let seeds = table.pooled(call[2], call[3]).to_vec();
+    // One lane seeded at the unknown alone, placed once: the entry is the
+    // row's derivative along its unknown.
+    let dual = (call[1] == 1 && seeds == [y] && placements.len() == 1)
+        .then(|| row_value_jvp(table, canonical, row_program, seed_len))
+        .flatten();
+    Some(ScalarStage {
+        y,
+        row_program,
+        row_offset: table.pooled(record.row_offset, 1)[0],
+        target: table.pooled(record.row_target, 1)[0],
+        lane_program: call[0],
+        lane_outputs: call[6],
+        lane_max_outputs: record.lane_max_outputs,
+        seeds,
+        placements,
+        dual,
+    })
+}
+
+/// `rmc_origin_converged` of one coupled affine block, its pools unrolled:
+/// the block's solver coordinates, and per row its target (one past its
+/// coordinate, or `NO_TARGET`) and its entries `(entry, column)` in pattern
+/// order. A device unit renders it as straight-line code with the
+/// operations of the pooled loops in their order.
+#[derive(Serialize)]
+pub(super) struct OriginConverged {
+    y: Vec<usize>,
+    rows: Vec<OriginRow>,
+}
+
+#[derive(Serialize)]
+struct OriginRow {
+    target: usize,
+    entries: Vec<(usize, usize)>,
+}
+
+fn origin_converged(
+    csr: &Csr,
+    problem: &solve::SolveProblem,
+    block: &solve::AlgebraicProjectionBlock,
+) -> Option<OriginConverged> {
+    let rows: Vec<OriginRow> = block
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(local, &row)| OriginRow {
+            target: row_target(problem, row),
+            entries: (csr.row_ptr[local]..csr.row_ptr[local + 1])
+                .map(|entry| (entry, csr.col_idx[entry]))
+                .collect(),
+        })
+        .collect();
+    let entries = rows.iter().map(|row| row.entries.len()).sum::<usize>();
+    (entries <= UNROLLED_ELIMINATION_ENTRIES).then(|| OriginConverged {
+        y: block.y_indices.to_vec(),
+        rows,
+    })
+}
+
+/// `rmc_eliminate_solve` of one eliminating affine block with no promoted
+/// step, its pools unrolled: the causal steps in order, each with its row,
+/// solved column, pivot entry and the other entries of its row as `(entry,
+/// column)` in pattern order; the reduced residual rows with all their
+/// entries; and the tear columns. A device unit renders it as straight-line
+/// code with the operations of the pooled loops in their order.
+#[derive(Serialize)]
+pub(super) struct EliminationSolve {
+    n: usize,
+    capacity: usize,
+    steps: Vec<EliminationStep>,
+    residuals: Vec<EliminationRow>,
+    tears: Vec<usize>,
+}
+
+#[derive(Serialize)]
+struct EliminationStep {
+    row: usize,
+    target: usize,
+    pivot: Option<usize>,
+    entries: Vec<(usize, usize)>,
+}
+
+#[derive(Serialize)]
+struct EliminationRow {
+    row: usize,
+    entries: Vec<(usize, usize)>,
+}
+
+/// Entries an unrolled elimination solve or origin test may hold: larger
+/// blocks keep the pooled loops, whose code does not grow with the block.
+const UNROLLED_ELIMINATION_ENTRIES: usize = 1024;
+
+fn elimination_solve(
+    csr: &Csr,
+    layout: &solve::AffineEliminationLayout,
+    n: usize,
+    capacity: usize,
+) -> Option<EliminationSolve> {
+    let row_entries = |row: usize| {
+        (csr.row_ptr[row]..csr.row_ptr[row + 1])
+            .map(|entry| (entry, csr.col_idx[entry]))
+            .collect::<Vec<_>>()
+    };
+    let steps: Vec<EliminationStep> = layout
+        .causal()
+        .iter()
+        .map(|&(row, target)| {
+            let all = row_entries(row);
+            EliminationStep {
+                row,
+                target,
+                pivot: all
+                    .iter()
+                    .find(|&&(_, column)| column == target)
+                    .map(|&(entry, _)| entry),
+                entries: all
+                    .into_iter()
+                    .filter(|&(_, column)| column != target)
+                    .collect(),
+            }
+        })
+        .collect();
+    let residuals: Vec<EliminationRow> = layout
+        .residuals()
+        .iter()
+        .map(|&row| EliminationRow {
+            row,
+            entries: row_entries(row),
+        })
+        .collect();
+    let terms = steps
+        .iter()
+        .map(|step| step.entries.len() + layout.tears().len())
+        .sum::<usize>()
+        + residuals.iter().map(|row| row.entries.len()).sum::<usize>();
+    (terms <= UNROLLED_ELIMINATION_ENTRIES).then(|| EliminationSolve {
+        n,
+        capacity,
+        steps,
+        residuals,
+        tears: layout.tears().to_vec(),
+    })
 }
 
 pub(super) fn refuse(canonical: usize, reason: &str) -> CodegenError {
@@ -291,6 +592,9 @@ pub(super) fn block_record(
     if affine {
         record_elimination(table, canonical, block, structure, &csr, &mut record)?;
         record_linearization(sources, table, block, &positions, &mut record);
+        if n > 1 {
+            record.origin = origin_converged(&csr, sources.problem, block);
+        }
     }
     // A coupled affine block is always settled by the affine solve; its rows
     // reach isolation only through the singleton path.
@@ -304,6 +608,8 @@ pub(super) fn block_record(
         isolation_reachable,
         &mut record,
     )?;
+    record.scalar = scalar_stage(table, canonical, sources.seed_len, &record);
+    record.split_rows = split_residual(table, &record);
     Ok(record)
 }
 
@@ -1025,6 +1331,7 @@ fn record_elimination(
             .flat_map(|&(holder, solver)| [holder, solver]),
     );
     record.elim_capacity = capacity;
+    record.elim_solve = elimination_solve(csr, layout, n, capacity);
     Ok(())
 }
 

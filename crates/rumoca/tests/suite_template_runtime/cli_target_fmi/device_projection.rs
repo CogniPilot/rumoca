@@ -185,6 +185,118 @@ fn a_device_build_refreshes_every_lane_as_the_fmi_component() {
     }
 }
 
+/// A device unit unrolls the elimination solve of an eliminating affine
+/// block with no promoted step into straight-line code over its pattern,
+/// with the pooled loops kept for every other call: through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C keeps the pooled loops, bit for bit.
+#[test]
+fn a_device_unit_unrolls_the_elimination_of_an_affine_block() {
+    let mut unrolled = Vec::new();
+    for (compiled, model) in models() {
+        let unit = device_unit(&compiled);
+        if unit.contains(": return rmc_eliminate_solve_") {
+            assert!(
+                unit.contains("if (e->k == RMC_BS(b, nelim_tear))"),
+                "{model}: an unrolled solve serves only a call with no promoted step"
+            );
+            unrolled.push(model);
+        }
+    }
+    assert!(
+        unrolled.contains(&"DeviceAffineSplit"),
+        "the eliminating affine block unrolls its solve: {unrolled:?}"
+    );
+}
+
+/// A device unit unrolls the origin convergence test of a coupled affine
+/// block over its coordinates and pattern: through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C keeps the pooled loops, bit for bit.
+#[test]
+fn a_device_unit_unrolls_the_origin_test_of_an_affine_block() {
+    let mut unrolled = Vec::new();
+    for (compiled, model) in models() {
+        if device_unit(&compiled).contains(": return rmc_origin_converged_") {
+            unrolled.push(model);
+        }
+    }
+    assert!(
+        unrolled.contains(&"DeviceAffineSplit") && unrolled.contains(&"DeviceAffineChain"),
+        "the coupled affine blocks unroll their origin test: {unrolled:?}"
+    );
+}
+
+/// A device unit unrolls the projection stage of a one-unknown block that
+/// the scalar Newton settles (its row cannot isolate its unknown, one lane
+/// call forms its Jacobian): through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as
+/// the FMI component, whose C keeps the descriptor-driven stage, bit for bit.
+/// The stage writes its lane seeds through `rmc_lane_seed_slot`, as the
+/// generic stage does, so that a packed lane seed array keeps their slots.
+#[test]
+fn a_device_unit_unrolls_the_scalar_newton_stage_of_a_one_unknown_block() {
+    let mut unrolled = Vec::new();
+    for (compiled, model) in models() {
+        let unit = device_unit(&compiled);
+        if unit.contains(": return rmc_scalar_stage_") {
+            assert_eq!(
+                unit.matches("m->rmc_lane_seed[").count(),
+                unit.matches("m->rmc_lane_seed[rmc_lane_seed_slot(").count(),
+                "{model} writes a lane seed outside its slot"
+            );
+            unrolled.push(model);
+        }
+    }
+    assert!(
+        unrolled.contains(&"DeviceArrayLoop"),
+        "the one-unknown cubic blocks unroll their stage: {unrolled:?}"
+    );
+}
+
+/// The unrolled stage of a one-unknown block whose Jacobian entry is its
+/// row's derivative along its unknown reads the row's value and that
+/// derivative from one program: through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C runs the row and lane programs, bit for bit.
+#[test]
+fn a_device_unit_evaluates_a_one_unknown_row_with_its_derivative_once() {
+    let mut joined = Vec::new();
+    for (compiled, model) in models() {
+        if device_unit(&compiled).contains(" = rmc_dual_p") {
+            joined.push(model);
+        }
+    }
+    assert!(
+        joined.contains(&"DeviceArrayLoop") && joined.contains(&"DeviceFunctionLoop"),
+        "the cubic blocks and the loop through a function evaluate their row once: {joined:?}"
+    );
+}
+
+/// A device unit unrolls the split residual pass of a coupled affine block
+/// (its invariant parts once per call, then the dependent part of each
+/// residual program) with those programs called directly: through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C keeps the pooled loops, bit for bit.
+#[test]
+fn a_device_unit_unrolls_the_split_residual_pass_of_an_affine_block() {
+    let mut unrolled = Vec::new();
+    for (compiled, model) in models() {
+        let unit = device_unit(&compiled);
+        if unit.contains(": return rmc_rows_split_") {
+            assert!(
+                unit.contains(": return rmc_block_invariants_"),
+                "{model}: a block that unrolls its pass unrolls its invariant parts"
+            );
+            unrolled.push(model);
+        }
+    }
+    assert!(
+        unrolled.contains(&"DeviceAffineSplit"),
+        "the affine block with a residual split unrolls its pass: {unrolled:?}"
+    );
+}
+
 /// A device unit copies the coordinate of its refresh in 16-byte global pairs
 /// (`rmc_copy_words`: inline `ld.global.v2.u64` and `st.global.v2.u64` once
 /// both arrays are global, the word loop otherwise, `memcpy` on a host

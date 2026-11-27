@@ -728,6 +728,35 @@ RMC_COLD {{ q }} void rmc_fb_note(ModelInstance* m, size_t site) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
+{%- set split_unrolled = device and me.blocks|selectattr("split_rows")|list|length > 0 %}
+{%- if split_unrolled %}
+/* rmc_rows_split of one coupled affine block over the invariant values of
+   its call, the pooled loop unrolled over its rows: each residual program
+   is evaluated once, its dependent part called directly, in the order the
+   rows first reach it, where the loop evaluates it again for rows that are
+   not consecutive (a program reads nothing the pass writes, so every row
+   takes the value the loop gives it). Out of line, as the dispatcher it
+   stands for: the residual it writes is the one the loop stores. */
+{%- for b in me.blocks %}{% if b.split_rows %}
+{{ q }} RMC_NOINLINE int rmc_rows_split_{{ loop.index0 }}(ModelInstance* m, const double* inv, double* residual) {
+    double out[{{ me.table.row_max_outputs }}]; int status;
+{%- for run in b.split_rows.programs %}
+{%- if run.dependent != 0 %}
+    status = rmc_dep_p{{ run.dependent - 1 }}(m, inv, out);
+    if (status == RMC_FATAL) return RMC_FATAL;
+    if (status != 0) status = rmc_row_call({{ run.program }}, m, out);
+{%- else %}
+    status = rmc_row_call({{ run.program }}, m, out);
+{%- endif %}
+    if (status != 0) return RMC_FAILURE(status);
+{%- for row in run.rows %}
+    residual[{{ row[0] }}] = out[{{ row[1] }}];
+{%- endfor %}
+{%- endfor %}
+    return 0;
+}
+{%- endif %}{% endfor %}
+{%- endif %}
 {{ q }} int rmc_rows_split(ModelInstance* m, const RmcBlock* b, const double* inv, double* residual) {
     /* A one-row block (every singleton) runs one program: no range is held
        across its call. */
@@ -741,6 +770,16 @@ RMC_COLD {{ q }} void rmc_fb_note(ModelInstance* m, size_t site) {
         residual[0] = out[RMC_BP(b, row_offset)[0]];
         return 0;
     }
+{%- if split_unrolled %}
+    if (inv) {
+        switch (b->id) {
+{%- for b in me.blocks %}{% if b.split_rows %}
+        case {{ loop.index0 }}: return rmc_rows_split_{{ loop.index0 }}(m, inv, residual);
+{%- endif %}{% endfor %}
+        default: break;
+        }
+    }
+{%- endif %}
     const size_t b_n = RMC_BS(b, n); const size_t* const b_row_program_pool = RMC_BP(b, row_program); const size_t* const b_row_split_pool = RMC_BP(b, row_split); const size_t* const b_row_offset_pool = RMC_BP(b, row_offset);
     /* Consecutive rows of one multi-output program read one evaluation. */
     double out[{{ me.table.row_max_outputs }}]; size_t last = SIZE_MAX;
@@ -765,11 +804,32 @@ RMC_COLD {{ q }} void rmc_fb_note(ModelInstance* m, size_t site) {
    no split, an invariant part fails, or the arena has no room for the
    invariant values. Each disables the split for this call and reports
    nothing: the rows run their unsplit programs, which raise any error. */
+{%- if split_unrolled %}
+/* The invariant parts of one coupled affine block into its live-out values,
+   the pooled loop unrolled over its splits, each called directly; nonzero
+   when one fails. Out of line, as the dispatcher it stands for. */
+{%- for b in me.blocks %}{% if b.split_rows %}
+{{ q }} RMC_NOINLINE int rmc_block_invariants_{{ loop.index0 }}(ModelInstance* m, double* inv) {
+{%- for split in b.split_rows.invariants %}
+    if (rmc_inv_p{{ split[0] }}(m, inv + {{ split[1] }}) != 0) return -1;
+{%- endfor %}
+    return 0;
+}
+{%- endif %}{% endfor %}
+{%- endif %}
 {{ q }} const double* rmc_block_invariants(ModelInstance* m, const RmcBlock* b) {
     const size_t b_nsplit = RMC_BS(b, nsplit); const size_t b_inv_len = RMC_BS(b, inv_len); const size_t* const b_split_pool = RMC_BP(b, split);
     if (b_nsplit == 0) return NULL;
     double* inv = rmc_dalloc_raw(m, b_inv_len + 1);
     if (!inv) return NULL;
+{%- if split_unrolled %}
+    switch (b->id) {
+{%- for b in me.blocks %}{% if b.split_rows %}
+    case {{ loop.index0 }}: return rmc_block_invariants_{{ loop.index0 }}(m, inv) != 0 ? NULL : inv;
+{%- endif %}{% endfor %}
+    default: break;
+    }
+{%- endif %}
     for (size_t s = 0; s < b_nsplit; ++s)
         if (rmc_inv_call(b_split_pool[2 * s], m, inv + b_split_pool[2 * s + 1]) != 0) return NULL;
     return inv;
@@ -1317,7 +1377,59 @@ typedef struct {
     return rmc_lu_invertible(e->reduced, k) ? 1 : 0;
 }
 /* TornSystem::solve; -1 error, 0 no solution, 1 solved */
+{%- set unrolled = device and me.blocks|selectattr("elim_solve")|list|length > 0 %}
+{%- if device %}
+/* The elimination's products and sums: a device thread fuses each into one
+   rounding, as NVCC contracts the pooled loops, and so does every unrolled
+   solve below, which NVCC would otherwise contract its own way; a host build
+   of the unit rounds the product and the sum, as the C of a component. */
+#if defined(__CUDA_ARCH__)
+#define RMC_ELIM_SUB(value, factor, x) __fma_rn(-(factor), (x), (value))
+#define RMC_ELIM_ADD(sum, factor, x) __fma_rn((factor), (x), (sum))
+#else
+#define RMC_ELIM_SUB(value, factor, x) ((value) - (factor) * (x))
+#define RMC_ELIM_ADD(sum, factor, x) ((sum) + (factor) * (x))
+#endif
+{%- endif %}
+{%- if unrolled %}
+/* rmc_eliminate_solve of one eliminating block with no promoted step (`k` is
+   its issued tears, so the reduced rows and tears are its layout's), the
+   pooled loops unrolled over its pattern: the same operations in the same
+   order, on values a device thread keeps in registers. */
+{%- for b in me.blocks %}{% if b.elim_solve %}{% set s = b.elim_solve %}{% set k = s.tears|length %}
+{{ q }} int rmc_eliminate_solve_{{ loop.index0 }}(const RmcElimination* e, const double* residual, const double* rscale, const double* vscale, double* delta) {
+    const double* v = e->values; const double* recovery = e->recovery; double work[{{ s.n }}], rhs[{{ s.n }}], reduced_rhs[{{ k + 1 }}];
+    for (size_t i = 0; i < {{ s.n }}; ++i) { work[i] = 0.0; rhs[i] = -residual[i] / rmc_valid_scale(rscale[i]); }
+{%- for step in s.steps %}
+    { double value = rhs[{{ step.row }}];{% for entry in step.entries %} value = RMC_ELIM_SUB(value, v[{{ entry[0] }}], work[{{ entry[1] }}]);{% endfor %} work[{{ step.target }}] = value / {% if step.pivot is not none %}v[{{ step.pivot }}]{% else %}0.0{% endif %}; }
+{%- endfor %}
+{%- for row in s.residuals %}
+    { double value = rhs[{{ row.row }}];{% for entry in row.entries %} value = RMC_ELIM_SUB(value, v[{{ entry[0] }}], work[{{ entry[1] }}]);{% endfor %} reduced_rhs[{{ loop.index0 }}] = value; }
+{%- endfor %}
+    if (!rmc_lu_solve(e->reduced, {{ k }}, e->ipiv, reduced_rhs)) return 0;
+{%- for step in s.steps %}
+    { double correction = -0.0;{% for c in range(k) %} correction = RMC_ELIM_ADD(correction, recovery[{{ step.target * s.capacity + c }}], reduced_rhs[{{ c }}]);{% endfor %} work[{{ step.target }}] += correction; }
+{%- endfor %}
+{%- for tear in s.tears %}
+    work[{{ tear }}] = reduced_rhs[{{ loop.index0 }}];
+{%- endfor %}
+    if (!rmc_all_finite(work, {{ s.n }})) return 0;
+    for (size_t col = 0; col < {{ s.n }}; ++col) delta[col] = work[col] * rmc_valid_scale(vscale[col]);
+    return 1;
+}
+{%- endif %}{% endfor %}
+{%- endif %}
 {{ q }} int rmc_eliminate_solve(ModelInstance* m, const RmcBlock* b, const RmcElimination* e, const double* residual, const double* rscale, const double* vscale, double* delta) {
+{%- if unrolled %}
+    if (e->k == RMC_BS(b, nelim_tear)) {
+        switch (b->id) {
+{%- for b in me.blocks %}{% if b.elim_solve %}
+        case {{ loop.index0 }}: return rmc_eliminate_solve_{{ loop.index0 }}(e, residual, rscale, vscale, delta);
+{%- endif %}{% endfor %}
+        default: break;
+        }
+    }
+{%- endif %}
     const size_t b_n = RMC_BS(b, n); const size_t b_elim_capacity = RMC_BS(b, elim_capacity); const size_t b_nelim = RMC_BS(b, nelim); const size_t* const b_elim_row_pool = RMC_BP(b, elim_row); const size_t* const b_elim_col_pool = RMC_BP(b, elim_col); const size_t* const b_row_ptr_pool = RMC_BP(b, row_ptr); const size_t* const b_col_idx_pool = RMC_BP(b, col_idx);
     RMC_MARK; size_t n = b_n, k = e->k, cap = b_elim_capacity; int result = 1;
     double* work = rmc_dalloc(m, n); double* rhs = rmc_dalloc_raw(m, n); double* reduced_rhs = rmc_dalloc_raw(m, k + 1);
@@ -1327,13 +1439,13 @@ typedef struct {
         if (e->promoted[s]) continue;
         size_t row = b_elim_row_pool[s], target = b_elim_col_pool[s]; double value = rhs[row], pivot = 0.0;
         for (size_t p = b_row_ptr_pool[row]; p < b_row_ptr_pool[row + 1]; ++p) {
-            if (b_col_idx_pool[p] == target) pivot = e->values[p]; else value -= e->values[p] * work[b_col_idx_pool[p]];
+            if (b_col_idx_pool[p] == target) pivot = e->values[p]; else {% if device %}value = RMC_ELIM_SUB(value, e->values[p], work[b_col_idx_pool[p]]){% else %}value -= e->values[p] * work[b_col_idx_pool[p]]{% endif %};
         }
         work[target] = value / pivot;
     }
     for (size_t r = 0; r < k; ++r) {
         size_t source = e->residual[r]; double value = rhs[source];
-        for (size_t p = b_row_ptr_pool[source]; p < b_row_ptr_pool[source + 1]; ++p) value -= e->values[p] * work[b_col_idx_pool[p]];
+        for (size_t p = b_row_ptr_pool[source]; p < b_row_ptr_pool[source + 1]; ++p) {% if device %}value = RMC_ELIM_SUB(value, e->values[p], work[b_col_idx_pool[p]]){% else %}value -= e->values[p] * work[b_col_idx_pool[p]]{% endif %};
         reduced_rhs[r] = value;
     }
     if (!rmc_lu_solve(e->reduced, k, e->ipiv, reduced_rhs)) result = 0;
@@ -1341,7 +1453,7 @@ typedef struct {
         for (size_t s = 0; s < b_nelim; ++s) {
             if (e->promoted[s]) continue;
             size_t target = b_elim_col_pool[s]; double correction = -0.0;
-            for (size_t c = 0; c < k; ++c) correction += e->recovery[target * cap + c] * reduced_rhs[c];
+            for (size_t c = 0; c < k; ++c) {% if device %}correction = RMC_ELIM_ADD(correction, e->recovery[target * cap + c], reduced_rhs[c]){% else %}correction += e->recovery[target * cap + c] * reduced_rhs[c]{% endif %};
             work[target] += correction;
         }
         for (size_t c = 0; c < k; ++c) work[e->tear[c]] = reduced_rhs[c];
@@ -1544,7 +1656,43 @@ typedef struct {
    contribution falls below its origin value while none overflows, and a row
    without a nonzero entry keeps its growing fallback); any other row forms
    that scale exactly. -1 error */
+{%- set origin_unrolled = device and me.blocks|selectattr("origin")|list|length > 0 %}
+{%- if origin_unrolled %}
+/* rmc_origin_converged of one coupled affine block, the pooled loops
+   unrolled over its coordinates and pattern: the same operations in the
+   same order, the block's coordinates read at once. */
+{%- for b in me.blocks %}{% if b.origin %}{% set o = b.origin %}
+{{ q }} int rmc_origin_converged_{{ loop.index0 }}(ModelInstance* m, const RmcAffineSystem* s, const double* residual, bool* converged) {
+    double vscale[{{ o.y|length }}], valid[{{ o.y|length }}], largest = 0.0;
+{%- for index in o.y %}
+    vscale[{{ loop.index0 }}] = rmc_model_scale({{ index }}, m->y[{{ index }}]); valid[{{ loop.index0 }}] = rmc_valid_scale(vscale[{{ loop.index0 }}]); largest = rmc_max(largest, valid[{{ loop.index0 }}]);
+{%- endfor %}
+    *converged = true;
+{%- for row in o.rows %}
+    {
+        double value = residual[{{ loop.index0 }}];
+        bool bounded = isfinite(s->magnitudes[{{ loop.index0 }}] * largest) && (s->derived[{{ loop.index0 }}] || s->magnitudes[{{ loop.index0 }}] == 0.0);
+        if (!(bounded && fabs(value) <= rmc_scaled_tolerance(m->rmc_tol, s->rscale[{{ loop.index0 }}]))) {
+            double scale = 0.0;{% for entry in row.entries %}
+            { double contribution = fabs(s->jac[{{ entry[0] }}]) * valid[{{ entry[1] }}]; if (isfinite(contribution)) scale = rmc_max(scale, contribution); }{% endfor %}
+            if (!(scale > 0.0)) scale = {% if row.target != 0 %}rmc_model_scale({{ row.target - 1 }}, m->y[{{ row.target - 1 }}]){% else %}vscale[{{ loop.index0 }}]{% endif %};
+            if (!isfinite(value) || fabs(value) > rmc_scaled_tolerance(m->rmc_tol, scale)) { *converged = false; return 0; }
+        }
+    }
+{%- endfor %}
+    return 0;
+}
+{%- endif %}{% endfor %}
+{%- endif %}
 {{ q }} int rmc_origin_converged(ModelInstance* m, const RmcBlock* b, const RmcAffineSystem* s, const double* residual, bool* converged) {
+{%- if origin_unrolled %}
+    switch (b->id) {
+{%- for b in me.blocks %}{% if b.origin %}
+    case {{ loop.index0 }}: return rmc_origin_converged_{{ loop.index0 }}(m, s, residual, converged);
+{%- endif %}{% endfor %}
+    default: break;
+    }
+{%- endif %}
     const size_t b_n = RMC_BS(b, n); const size_t* const b_y_pool = RMC_BP(b, y); const size_t* const b_row_ptr_pool = RMC_BP(b, row_ptr); const size_t* const b_col_idx_pool = RMC_BP(b, col_idx); const size_t* const b_row_target_pool = RMC_BP(b, row_target);
     RMC_MARK; size_t n = b_n; double largest = 0.0;
     double* vscale = rmc_dalloc_raw(m, n); double* valid = rmc_dalloc_raw(m, n);
@@ -1910,7 +2058,140 @@ RMC_COLD {{ q }} int rmc_plan_converged(ModelInstance* m, const size_t* entries,
 }
 /* projection.rs: project_algebraics_with_plan_inner for one stage block under
    branch_continuity.rs; 0 settled, 1 not converged, -1 error */
+{%- set scalar_unrolled = device and me.blocks|selectattr("scalar")|list|length > 0 %}
+{%- if scalar_unrolled %}
+/* rmc_project_stage of a one-unknown, one-entry block whose row cannot
+   isolate its unknown and whose Jacobian is one lane call, with its
+   descriptor as constants: the stage loop, rmc_project_block's fallback
+   counts, the declined rmc_project_singleton and rmc_project_dense_scalar
+   (its Jacobian through the lane program, its scales from the variable
+   scales), in the same operations and order; the rare paths (seeding a
+   non-finite residual, the step search, the nudge, the uncertified
+   acceptance) call the descriptor-driven functions. Where the entry is the
+   row's derivative along its unknown, one program (rmc_dual_p<k>) gives the
+   row's value and that derivative, so a function the row calls runs once
+   for both; where that program fails, the row and lane programs decide. */
+{%- for b in me.blocks %}{% if b.scalar %}{% set c = b.scalar %}{% set id = loop.index0 %}
+{{ q }} int rmc_scalar_dense_{{ id }}(ModelInstance* m, double before_row, {% if c.dual is not none %}const double* slope, {% endif %}RmcUpdate* update) {
+    bool changed = false; int result = 0; double residual = 0.0, jac = 0.0, rscale = 0.0, vscale = 0.0, delta = 0.0;
+    update->changed = false; update->settled = false;
+    residual = before_row;
+    if (!rmc_all_finite(&residual, 1)) {
+        const RmcBlock* b = rmc_block({{ id }});
+        int seeded = rmc_seed_assignments(m, b);
+        if (seeded < 0 || rmc_rows(m, b, &residual) != 0) return -1;
+        changed = seeded == 1;
+        if (!rmc_all_finite(&residual, 1)) { update->changed = changed; return 0; }
+{%- if c.dual is not none %}
+        slope = NULL;
+{%- endif %}
+    }
+    if (!m->rmc_certify && rmc_all_zero(&residual, 1)) { update->changed = changed; update->settled = true; return 0; }
+{%- if c.dual is not none %}
+    if (slope) jac = *slope;
+    else
+{%- endif %}
+    {
+        double out[{{ c.lane_max_outputs if c.lane_max_outputs > 0 else 1 }}];
+        for (size_t i = 0; i < {{ c.lane_max_outputs if c.lane_max_outputs > 0 else 1 }}; ++i) out[i] = 0.0;
+        jac = 0.0;
+{%- for seed in c.seeds %}
+        m->rmc_lane_seed[rmc_lane_seed_slot({{ seed }})] = 1.0;
+{%- endfor %}
+        int status = rmc_lane_p{{ c.lane_program }}(m, m->rmc_lane_seed, out);
+{%- for seed in c.seeds %}
+        m->rmc_lane_seed[rmc_lane_seed_slot({{ seed }})] = 0.0;
+{%- endfor %}
+        if (status != 0) return -1;
+{%- for placement in c.placements %}
+        jac = out[{{ placement[0] * c.lane_outputs + placement[1] }}];
+{%- endfor %}
+    }
+    {
+        vscale = rmc_model_scale({{ c.y }}, m->y[{{ c.y }}]);
+        double fallback = {% if c.target != 0 %}rmc_model_scale({{ c.target - 1 }}, m->y[{{ c.target - 1 }}]){% else %}vscale{% endif %};
+        double valid = rmc_valid_scale(vscale), scale = 0.0;
+        double contribution = fabs(jac) * valid;
+        if (isfinite(contribution)) scale = rmc_max(scale, contribution);
+        rscale = scale > 0.0 ? scale : fallback;
+    }
+    bool converged = rmc_scaled_converged(m->rmc_tol, &residual, &rscale, 1);
+    if (converged && !m->rmc_certify) { update->changed = changed; update->settled = true; return 0; }
+    double before = rmc_scaled_norm(&residual, &rscale, 1);
+    double scaled = jac * rmc_valid_scale(vscale) / rmc_valid_scale(rscale);
+    double rhs = -residual / rmc_valid_scale(rscale), x = rhs;
+    if (scaled != 0.0) x = x / scaled;
+    else {
+        double sigma2 = 0.0, projection = 0.0;
+        sigma2 += scaled * scaled; projection += scaled * rhs; x = 0.0;
+        if (sqrt(sigma2) > m->rmc_tol) { double coefficient = projection / sigma2; x += coefficient * 1.0; }
+    }
+    delta = x * rmc_valid_scale(vscale);
+    if (converged && rmc_scaled_converged(m->rmc_tol, &delta, &vscale, 1)) {
+        if (rmc_correction_significant(m->rmc_tol, &delta, &vscale, 1)) m->y[{{ c.y }}] += delta;
+        update->changed = changed; update->settled = true;
+    }
+    else {
+        const RmcBlock* b = rmc_block({{ id }});
+        RmcUpdate accepted = { false, false };
+        result = rmc_accept_delta(m, b, &delta, &rscale, &vscale, before, &accepted);
+        if (result == 0) {
+            int nudged = (!accepted.changed && !converged) ? rmc_nudge(m, b, &jac, &vscale) : 0;
+            if (nudged < 0) result = -1;
+            else if (nudged == 1) update->changed = true;
+            else { update->changed = changed || accepted.changed; update->settled = accepted.settled; }
+        }
+    }
+    return result;
+}
+{{ q }} int rmc_scalar_stage_{{ id }}(ModelInstance* m) {
+    for (int iteration = 0; iteration < RMC_REFRESH_ITERS; ++iteration) {
+        if (!isfinite(m->y[{{ c.y }}])) m->y[{{ c.y }}] = 0.0;
+        RmcUpdate update = { false, false };
+        m->rmc_fb_calls[{{ id }}] += 1; m->rmc_fb_active[{{ id }}] = true;
+        int result;
+        {
+            /* The declined singleton assignment: its row's value at y. */
+            double out[{{ me.table.row_max_outputs }}]; double before = 0.0; int status;
+{%- if c.dual is not none %}
+            double dual[{{ 2 * me.table.row_max_outputs }}]; const double* slope = NULL;
+            m->rmc_seed[{{ c.y }}] = 1.0;
+            status = rmc_dual_p{{ c.dual }}(m, m->rmc_seed, dual);
+            m->rmc_seed[{{ c.y }}] = 0.0;
+            if (status == 0) { before = dual[{{ 2 * c.row_offset }}]; slope = &dual[{{ 2 * c.row_offset + 1 }}]; }
+            else
+{%- endif %}
+            {
+                status = rmc_row_call({{ c.row_program }}, m, out);
+                if (status == 0) before = out[{{ c.row_offset }}];
+            }
+            if (status != 0) result = -1;
+            else if (!isfinite(before)) { update.changed = false; update.settled = false; result = 0; }
+            else result = rmc_scalar_dense_{{ id }}(m, before, {% if c.dual is not none %}slope, {% endif %}&update);
+        }
+        m->rmc_fb_active[{{ id }}] = false;
+        if (result != 0) return -1;
+        if (update.settled) return 0;
+        if (!update.changed) break;
+    }
+    if (m->rmc_certify) return 1;
+    if (!isfinite(m->y[{{ c.y }}])) m->y[{{ c.y }}] = 0.0;
+    int accepted = rmc_block_accepted(m, rmc_block({{ id }}));
+    return accepted < 0 ? -1 : (accepted ? 0 : 1);
+}
+{%- endif %}{% endfor %}
+{%- endif %}
 {{ q }} inline int rmc_project_stage(ModelInstance* m, const RmcBlock* b) {
+{%- if scalar_unrolled %}
+#ifndef RMC_DENSE_SCALAR_OFF
+    switch (b->id) {
+{%- for b in me.blocks %}{% if b.scalar %}
+    case {{ loop.index0 }}: return rmc_scalar_stage_{{ loop.index0 }}(m);
+{%- endif %}{% endfor %}
+    default: break;
+    }
+#endif
+{%- endif %}
     const size_t b_n = RMC_BS(b, n); const size_t* const b_y_pool = RMC_BP(b, y);
     for (int iteration = 0; iteration < RMC_REFRESH_ITERS; ++iteration) {
         for (size_t i = 0; i < b_n; ++i) if (!isfinite(m->y[b_y_pool[i]])) m->y[b_y_pool[i]] = 0.0;
@@ -3793,6 +4074,11 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
 {%- endfor %}
 {%- if me.table.lanes.programs|length > 0 %}
 {{ dispatcher(api, "lane", me.table.lanes.programs|length, "size_t program, ModelInstance* m, const double* seed, double* out", "m, seed, out", device) }}
+{%- endif %}
+{%- if device %}
+{%- for program in me.table.duals.programs %}
+{{ program_function("rmc_dual_p" ~ loop.index0, program, "ModelInstance* m, const double* seed, double* o", true, true, device=device) }}
+{%- endfor %}
 {%- endif %}
 {%- endif %}
 {%- endmacro %}
