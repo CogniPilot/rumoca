@@ -622,6 +622,7 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
 #define RMC_TORN_ITERS {{ me.policy.torn_iters }}
 #define RMC_TORN_BACKTRACKS {{ me.policy.torn_backtracks }}
 #define RMC_TORN_DECREASE {{ me.policy.torn_decrease }}
+#define RMC_CORRECTION_FLOOR {{ me.policy.correction_floor }}
 #define RMC_SEED_LEN {{ me.seed_len if me.seed_len > 0 else 1 }}
 #define RMC_ISOLATION_UNAVAILABLE 0
 #define RMC_ISOLATION_OUTPUT_VALUE 1
@@ -1073,6 +1074,11 @@ typedef struct { bool known; double value; } RmcKnownRow;
     double norm = rmc_scaled_norm(residual, rscale, b_k);
     return isfinite(norm) && (rmc_scaled_converged(m->rmc_tol, residual, rscale, b_k) || norm <= (1.0 - RMC_TORN_DECREASE * alpha) * before) ? 1 : 0;
 }
+/* converged_correction.rs: Correction::significant */
+{{ q }} bool rmc_correction_significant(double tol, const double* delta, const double* scales, size_t n) {
+    for (size_t i = 0; i < n; ++i) if (fabs(delta[i]) > RMC_CORRECTION_FLOOR * rmc_scaled_tolerance(tol, scales[i])) return true;
+    return false;
+}
 /* tearing.rs: recovered_correction_converged */
 {{ q }} bool rmc_recovered_converged(double tol, const RmcBlock* b, const double* base, const double* recovered, const double* delta) {
     const size_t b_ncausal = RMC_BS(b, ncausal); const size_t b_k = RMC_BS(b, k); const size_t* const b_causal_target_pool = RMC_BP(b, causal_target); const size_t* const b_causal_col_pool = RMC_BP(b, causal_col);
@@ -1084,10 +1090,17 @@ typedef struct { bool known; double value; } RmcKnownRow;
     }
     return true;
 }
-/* tearing.rs: causal_correction_converged; -1 error, 0 no, 1 yes */
-{{ q }} int rmc_causal_converged(ModelInstance* m, const RmcBlock* b, const double* base, const double* delta, const double* rscale, double before) {
+/* tearing.rs: causal_correction_converged; -1 error, 0 no, 1 yes; y holds
+   the undamped step when it converged and `keep` asks for it, the base
+   otherwise */
+{{ q }} int rmc_causal_converged(ModelInstance* m, const RmcBlock* b, const double* base, const double* delta, const double* rscale, double before, bool keep) {
     const size_t b_ncausal = RMC_BS(b, ncausal); const size_t b_k = RMC_BS(b, k); const size_t* const b_causal_target_pool = RMC_BP(b, causal_target); const size_t* const b_causal_col_pool = RMC_BP(b, causal_col);
-    if (b_ncausal == 0) return 1;
+    if (b_ncausal == 0) {
+        if (!keep) return 1;
+        const size_t* const b_tear_col_pool = RMC_BP(b, tear_col); const size_t* const b_y_pool = RMC_BP(b, y);
+        for (size_t c = 0; c < b_k; ++c) m->y[b_y_pool[b_tear_col_pool[c]]] = base[b_tear_col_pool[c]] + delta[c];
+        return 1;
+    }
     RMC_MARK;
     double* trial = rmc_dalloc(m, b_k + 1);
     if (!trial) { RMC_RELEASE; return rmc_exhausted(m); }
@@ -1098,7 +1111,7 @@ typedef struct { bool known; double value; } RmcKnownRow;
         double scale = rmc_model_scale(b_causal_target_pool[i], base[b_causal_col_pool[i]]);
         if (!isfinite(moved) || fabs(moved) > rmc_scaled_tolerance(m->rmc_tol, scale)) converged = 0;
     }
-    rmc_restore(m, b, base);
+    if (!(converged == 1 && keep)) rmc_restore(m, b, base);
     RMC_RELEASE; return converged;
 }
 /* tearing.rs: line_search; -1 error, 0 declined (y at base), 2 advanced */
@@ -1121,7 +1134,8 @@ typedef struct { bool known; double value; } RmcKnownRow;
 }
 /* tearing.rs: advance_torn_newton; an exactly zero residual settles an
    uncertified refresh. An advanced step leaves its row scales in `step_scales`.
-   -1 error, 0 declined, 1 settled, 2 advanced */
+   -1 error, 0 declined, 1 settled, 2 advanced, 3 corrected (certified, y
+   moved by the converged correction above its floor) */
 {{ q }} int rmc_torn_newton(ModelInstance* m, const RmcBlock* b, double* residual, const double* vscale, double* step_scales) {
     const size_t b_k = RMC_BS(b, k); const size_t b_n = RMC_BS(b, n); const size_t b_ncausal = RMC_BS(b, ncausal);
     if (!m->rmc_certify && rmc_all_zero(residual, b_k)) return 1;
@@ -1145,8 +1159,11 @@ typedef struct { bool known; double value; } RmcKnownRow;
             double before = rmc_scaled_norm(residual, rscale, k);
             result = 0;
             if (converged && !m->rmc_certify) result = 1;
-            else if (converged && rmc_scaled_converged(m->rmc_tol, delta, vscale, k) && rmc_recovered_converged(m->rmc_tol, b, base, recovered, delta))
-                result = rmc_causal_converged(m, b, base, delta, rscale, before);
+            else if (converged && rmc_scaled_converged(m->rmc_tol, delta, vscale, k) && rmc_recovered_converged(m->rmc_tol, b, base, recovered, delta)) {
+                bool keep = rmc_correction_significant(m->rmc_tol, delta, vscale, k);
+                result = rmc_causal_converged(m, b, base, delta, rscale, before, keep);
+                if (result == 1 && keep) result = 3;
+            }
             if (result == 0) result = rmc_torn_line_search(m, b, base, delta, rscale, before, residual);
             if (result == 2) memcpy(step_scales, rscale, k * sizeof(double));
         }
@@ -1171,9 +1188,14 @@ typedef struct { bool known; double value; } RmcKnownRow;
                 /* After an exact Newton step its row scales license the residual
                    check at the new point of an uncertified refresh, without
                    forming the Jacobian again. */
+                /* A converged correction marks no change: the block changed only
+                   if it had moved before the step that applies it. */
+                bool moved = false;
+                for (size_t i = 0; i < b_n; ++i) if (m->y[b_y_pool[i]] != snapshot[i]) moved = true;
                 int step = !m->rmc_certify && stepped && rmc_scaled_converged(m->rmc_tol, residual, step_scales, k) ? 1 : rmc_torn_newton(m, b, residual, vscale, step_scales);
                 if (step == 2) stepped = true;
                 if (step < 0) { rmc_restore(m, b, snapshot); RMC_RELEASE; return -1; }
+                if (step == 3) { update->changed = moved; update->settled = true; RMC_RELEASE; return 1; }
                 if (step == 1) {
                     update->changed = false;
                     for (size_t i = 0; i < b_n; ++i) if (m->y[b_y_pool[i]] != snapshot[i]) update->changed = true;
@@ -1683,8 +1705,10 @@ RMC_COLD {{ q }} int rmc_nudge(ModelInstance* m, const RmcBlock* b, const double
     RMC_RELEASE; return result;
 }
 /* projection.rs: project_algebraic_residual_block; an uncertified refresh
-   settles an exactly zero or scaled-converged residual without a correction.
-   -1 error */
+   settles an exactly zero or scaled-converged residual without a correction,
+   a certified one applies the correction it computed when it exceeds its
+   floor, without marking a change, once both the residual and that
+   correction meet tolerance. -1 error */
 {{ q }} int rmc_project_dense(ModelInstance* m, const RmcBlock* b, const RmcKnownRow* known, RmcUpdate* update) {
     const size_t b_n = RMC_BS(b, n); const size_t b_nnz = RMC_BS(b, nnz); const size_t* const b_row_ptr_pool = RMC_BP(b, row_ptr); const size_t* const b_col_idx_pool = RMC_BP(b, col_idx);
     RMC_MARK; size_t n = b_n; bool changed = false; int result = 0;
@@ -1711,7 +1735,12 @@ RMC_COLD {{ q }} int rmc_nudge(ModelInstance* m, const RmcBlock* b, const double
         for (size_t p = b_row_ptr_pool[row]; p < b_row_ptr_pool[row + 1]; ++p) dense[row * n + b_col_idx_pool[p]] = jac[p];
     int solved = rmc_scaled_newton_delta(m, dense, n, residual, rscale, vscale, delta);
     if (solved < 0) result = -1;
-    else if (converged && rmc_scaled_converged(m->rmc_tol, delta, vscale, n)) { update->changed = changed; update->settled = true; }
+    else if (converged && rmc_scaled_converged(m->rmc_tol, delta, vscale, n)) {
+        /* converged_correction.rs: Correction::apply; the correction marks no change */
+        const size_t* const b_y_pool = RMC_BP(b, y);
+        if (rmc_correction_significant(m->rmc_tol, delta, vscale, n)) for (size_t i = 0; i < n; ++i) m->y[b_y_pool[i]] += delta[i];
+        update->changed = changed; update->settled = true;
+    }
     else {
         RmcUpdate accepted = { false, false };
         result = rmc_accept_delta(m, b, delta, rscale, vscale, before, &accepted);
