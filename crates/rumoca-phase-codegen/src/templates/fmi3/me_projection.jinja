@@ -2244,18 +2244,20 @@ RMC_COLD {{ api }} int rmc_bad_program(ModelInstance* m, size_t program) {
 {%- set blocks = me.blocks|length > 0 %}
 {%- set assigns = me.assign.plan.programs|length > 0 %}
 {%- if device %}
-/* The word stream of one lane: a copy between arrays that do not overlap.
-   One device thread waits for each access in turn unless the accesses are
-   independent and wide, and a 16-byte access costs its price only in the
-   global space: a generic one costs more than two word accesses. So when
-   both arrays are global, a device moves 16-byte global pairs, eight in
-   flight: one word first when the source lies 8 bytes past a 16-byte
-   boundary, then pairs, then the last word; the destination takes pairs
-   when it shares the source's alignment, single words otherwise, each case
-   its own loop. An array outside the global space takes the word loop, and
-   a host build of the unit copies with `memcpy`. Every access moves bits;
-   none goes through a floating-point operation. Out of line, so the
-   stream's registers do not weigh on its callers. */
+/* Word streams of one lane: a copy, and a comparison of 64-bit patterns
+   (NaN payloads and signed zeros included), between arrays that do not
+   overlap. One device thread waits for each access in turn unless the
+   accesses are independent and wide, and a 16-byte access costs its price
+   only in the global space: a generic one costs more than two word
+   accesses. So when both arrays are global, a device moves 16-byte global
+   pairs, eight in flight: one word first when the source (the first array)
+   lies 8 bytes past a 16-byte boundary, then pairs, then the last word; the
+   destination (the second array) takes pairs when it shares the source's
+   alignment, single words otherwise, each case its own loop. An array
+   outside the global space takes the word loop, and a host build of the
+   unit copies with `memcpy` and compares word by word. Every access moves
+   bits; none goes through a floating-point operation. Out of line, so the
+   streams' registers do not weigh on their callers. */
 {%- raw %}
 #if defined(__CUDA_ARCH__)
 static __device__ __forceinline__ void rmc_global_pair_load(const double* p, unsigned long long* lo, unsigned long long* hi) {
@@ -2299,6 +2301,55 @@ static __device__ __forceinline__ void rmc_global_word_store(double* p, unsigned
     if (i < count) rmc_global_word_store(dst + i, rmc_global_word_load(src + i));
 #else
     memcpy(dst, src, count * sizeof(double));
+#endif
+}
+{{ q }} RMC_NOINLINE bool rmc_same_words(const double* a, const double* b, size_t count) {
+#if defined(__CUDA_ARCH__)
+    if (!__isGlobal(a) || !__isGlobal(b)) {
+        for (size_t i = 0; i < count; ++i) {
+            unsigned long long x, y;
+            memcpy(&x, a + i, sizeof x); memcpy(&y, b + i, sizeof y);
+            if (x != y) return false;
+        }
+        return true;
+    }
+    size_t i = 0; unsigned long long x[8], xh[8], y[8], yh[8], d;
+    if (count > 0 && !RMC_PAIRED(a)) { if (rmc_global_word_load(a) != rmc_global_word_load(b)) return false; i = 1; }
+    if (RMC_PAIRED(b + i)) {
+        for (; i + 16 <= count; i += 16) {
+            for (int k = 0; k < 8; ++k) rmc_global_pair_load(a + i + 2 * k, &x[k], &xh[k]);
+            for (int k = 0; k < 8; ++k) rmc_global_pair_load(b + i + 2 * k, &y[k], &yh[k]);
+            d = 0;
+            for (int k = 0; k < 8; ++k) d |= (x[k] ^ y[k]) | (xh[k] ^ yh[k]);
+            if (d != 0) return false;
+        }
+        for (; i + 2 <= count; i += 2) {
+            rmc_global_pair_load(a + i, &x[0], &xh[0]); rmc_global_pair_load(b + i, &y[0], &yh[0]);
+            if ((x[0] ^ y[0]) | (xh[0] ^ yh[0])) return false;
+        }
+    } else {
+        for (; i + 16 <= count; i += 16) {
+            for (int k = 0; k < 8; ++k) rmc_global_pair_load(a + i + 2 * k, &x[k], &xh[k]);
+            for (int k = 0; k < 8; ++k) { y[k] = rmc_global_word_load(b + i + 2 * k); yh[k] = rmc_global_word_load(b + i + 2 * k + 1); }
+            d = 0;
+            for (int k = 0; k < 8; ++k) d |= (x[k] ^ y[k]) | (xh[k] ^ yh[k]);
+            if (d != 0) return false;
+        }
+        for (; i + 2 <= count; i += 2) {
+            rmc_global_pair_load(a + i, &x[0], &xh[0]);
+            y[0] = rmc_global_word_load(b + i); yh[0] = rmc_global_word_load(b + i + 1);
+            if ((x[0] ^ y[0]) | (xh[0] ^ yh[0])) return false;
+        }
+    }
+    if (i < count && rmc_global_word_load(a + i) != rmc_global_word_load(b + i)) return false;
+    return true;
+#else
+    for (size_t i = 0; i < count; ++i) {
+        unsigned long long x, y;
+        memcpy(&x, a + i, sizeof x); memcpy(&y, b + i, sizeof y);
+        if (x != y) return false;
+    }
+    return true;
 #endif
 }
 {%- endif %}
@@ -3842,10 +3893,12 @@ typedef enum { {{ prefix }}OK, {{ prefix }}Warning, {{ prefix }}Discard, {{ pref
 {{- lane_status_type(me) }}
 {%- set bindings = solve.initialization.update_targets|length %}
 {#- With `views`, a lane's coordinate and parameters are the caller's own
-    arrays, which each entry points the instance at, instead of copies; with
-    `settled` too, the instance holds a coordinate of its own
-    (`rmc_settled_y`) for an entry that settles a copy of the caller's. #}
-typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_failed; double time;{% if views %} double* y; double* p;{% if settled %} double rmc_settled_y[Y_LEN];{% endif %}{% else %} double y[Y_LEN]; double p[P_LEN];{% endif %}{% if bindings > 0 %} double rmc_bind_before[{{ bindings }}]; double rmc_bind_output[{{ bindings }}];{% endif %}{{ workspace_fields(me, device=true) }} } ModelInstance;
+    arrays, which each entry points the instance at, instead of copies, and
+    the instance keeps the lane's last recorded fixed point of its refresh
+    (`rmc_fixed_*`, which cuda-ode records and reads); with `settled` too,
+    the instance holds a coordinate of its own (`rmc_settled_y`) for an entry
+    that settles a copy of the caller's. #}
+typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_failed; double time;{% if views %} double* y; double* p;{% if settled %} double rmc_settled_y[Y_LEN];{% endif %}{% else %} double y[Y_LEN]; double p[P_LEN];{% endif %}{% if bindings > 0 %} double rmc_bind_before[{{ bindings }}]; double rmc_bind_output[{{ bindings }}];{% endif %}{{ workspace_fields(me, device=true) }}{% if views %} bool rmc_fixed_valid; bool rmc_fixed_certify; double rmc_fixed_time; double rmc_fixed_tol; size_t rmc_fixed_chart; double rmc_fixed_y[Y_LEN]; double rmc_fixed_p[P_LEN];{% endif %} } ModelInstance;
 #define RMC_INFO(m, category, message) ((void)(m), (void)(category), (void)(message))
 /* The unit is a library: a lane kernel calls only the entries it needs, so
    every device function carries the unused attribute (RMC_UNUSED, which the
