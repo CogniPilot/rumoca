@@ -15,6 +15,7 @@ mod native;
 mod operation_visit;
 pub(super) mod parameter_stage;
 mod pass_flow;
+mod print_layout;
 pub(crate) mod print_plan;
 mod read_flow;
 mod storage_class;
@@ -592,6 +593,9 @@ pub struct TypedProgram {
     storage: SolveStoragePlan,
     #[serde(serialize_with = "storage_plan::derived")]
     print: SolvePrintPlan,
+    /// Per register, the slot a load reads in place (no storage, no copy);
+    /// see [`print_layout::aliased_loads`].
+    alias_of: Box<[Option<usize>]>,
     #[serde(skip)]
     read_flow: read_flow::ReadFlow,
     #[serde(skip)]
@@ -623,6 +627,7 @@ impl TypedProgram {
             read_flow.register_last_reads(),
         );
         let print = SolvePrintPlan::of(&slots, &register_types, &operations, &storage);
+        let alias_of = print_layout::aliased_loads(&slots, &register_types, &operations);
         let mut program = Self {
             arithmetic,
             slots: slots.into_boxed_slice(),
@@ -631,6 +636,7 @@ impl TypedProgram {
             assigned_states,
             storage,
             print,
+            alias_of,
             read_flow,
             fault_flow,
             loop_flow,

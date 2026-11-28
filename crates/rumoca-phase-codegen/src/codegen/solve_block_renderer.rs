@@ -241,19 +241,13 @@ fn mark_else_chains(json: &mut serde_json::Value) {
     }
 }
 
-/// Give every serialized program an `alias_of` table: register -> slot for a
-/// load the C can serve by reading the slot in place, so the register needs
-/// no storage and no copy. A load qualifies when no later operation of its
-/// program stores that slot (nested regions store only their own slots, and
-/// a call writes only its destination registers) and the register has the
-/// slot's exact type, Integer excepted: an `int32_t` field must still widen
-/// into the `int64_t` arithmetic.
+/// The storage passes still derived here over every serialized program:
+/// `forward_to`, `same_as`, static offsets, `unread` and `inline_of`. Each reads
+/// `alias_of`, which Solve IR issues with the program (a load served in place;
+/// `rumoca_ir_solve` `print_layout::aliased_loads`) and which serializes with it.
 fn mark_aliased_loads(json: &mut serde_json::Value) {
     match json {
         serde_json::Value::Object(fields) => {
-            if let Some(aliases) = program_aliases(fields) {
-                fields.insert("alias_of".to_owned(), aliases);
-            }
             if let Some(forwards) = program_forwards(fields) {
                 fields.insert("forward_to".to_owned(), forwards);
             }
@@ -275,44 +269,6 @@ fn mark_aliased_loads(json: &mut serde_json::Value) {
         serde_json::Value::Array(items) => items.iter_mut().for_each(mark_aliased_loads),
         _ => {}
     }
-}
-
-fn program_aliases(
-    program: &serde_json::Map<String, serde_json::Value>,
-) -> Option<serde_json::Value> {
-    let operations = program.get("operations")?.as_array()?;
-    let register_types = program.get("register_types")?.as_array()?;
-    let slots = program.get("slots")?.as_array()?;
-    let mut aliases = vec![serde_json::Value::Null; register_types.len()];
-    for (index, issued) in operations.iter().enumerate() {
-        let operation = &issued["operation"];
-        if operation["operation"] != "load" {
-            continue;
-        }
-        let (Some(slot), Some(register)) = (
-            operation["slot"].as_u64(),
-            operation["destination"].as_u64(),
-        ) else {
-            continue;
-        };
-        let (Ok(slot_index), Ok(register_index)) =
-            (usize::try_from(slot), usize::try_from(register))
-        else {
-            continue;
-        };
-        let value_type = &register_types[register_index];
-        let same_type = slots
-            .get(slot_index)
-            .is_some_and(|declared| declared["value_type"] == *value_type);
-        let integer = value_type["scalar"]["kind"] == "integer";
-        let stored_later = operations[index + 1..].iter().any(|later| {
-            later["operation"]["operation"] == "store" && later["operation"]["slot"] == slot
-        });
-        if same_type && !integer && !stored_later {
-            aliases[register_index] = serde_json::Value::from(slot);
-        }
-    }
-    Some(serde_json::Value::Array(aliases))
 }
 
 /// Operations that compute element-wise into their destination and never

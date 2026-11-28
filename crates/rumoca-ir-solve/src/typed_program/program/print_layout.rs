@@ -1,0 +1,47 @@
+//! Storage a printer may skip, issued with the program.
+//!
+//! A C printer serves some registers without storage of their own. These
+//! decisions are construction facts about the program, so they are issued
+//! here, once, and a printer reads them instead of re-deriving them from the
+//! program's serialized form.
+
+use super::{SolveOperation, SolveSlot, SolveSpannedOperation, SolveValueType};
+use crate::SolveScalarType;
+
+/// Per register: the slot a load reads in place, so the register needs no
+/// storage and no copy.
+///
+/// A load qualifies when no later operation of its program stores that slot
+/// (nested regions store only their own slots, and a call writes only its
+/// destination registers) and the register has the slot's exact type,
+/// Integer excepted: a narrower Integer field must still widen into the
+/// wider Integer arithmetic.
+pub(super) fn aliased_loads(
+    slots: &[SolveSlot],
+    register_types: &[SolveValueType],
+    operations: &[SolveSpannedOperation],
+) -> Box<[Option<usize>]> {
+    let mut aliases = vec![None; register_types.len()];
+    for (index, spanned) in operations.iter().enumerate() {
+        let SolveOperation::Load { destination, slot } = spanned.operation() else {
+            continue;
+        };
+        let Some(value_type) = register_types.get(destination.index()) else {
+            continue;
+        };
+        let same_type = slots
+            .get(slot.index())
+            .is_some_and(|declared| declared.value_type() == value_type);
+        let integer = matches!(value_type.element_type(), SolveScalarType::Integer(_));
+        let stored_later = operations[index + 1..].iter().any(|later| {
+            matches!(
+                later.operation(),
+                SolveOperation::Store { slot: stored, .. } if stored == slot
+            )
+        });
+        if same_type && !integer && !stored_later {
+            aliases[destination.index()] = Some(slot.index());
+        }
+    }
+    aliases.into_boxed_slice()
+}
