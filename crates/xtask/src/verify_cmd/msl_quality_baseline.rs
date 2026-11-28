@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod asset_tests;
 mod budget_metadata;
 mod cohort;
 pub(super) mod per_model_migration;
@@ -971,15 +973,60 @@ fn resolve_workspace_path(root: &Path, path: &Path) -> PathBuf {
     }
 }
 
+/// The promoted asset's bytes read from its URL, or why there are none.
+pub(super) type AssetGet = fn(&str) -> std::result::Result<Vec<u8>, String>;
+
+/// Where this run reads the promoted asset from: whether it runs in CI, where
+/// a missing asset fails the run, and the read of the asset's bytes.
+pub(super) struct AssetSource {
+    pub(super) in_ci: bool,
+    pub(super) get: AssetGet,
+}
+
+impl AssetSource {
+    /// This run's source: CI when `GITHUB_ACTIONS` is set, and the release
+    /// asset read over HTTP.
+    pub(super) fn live() -> Self {
+        Self {
+            in_ci: std::env::var_os("GITHUB_ACTIONS").is_some(),
+            get: |url| {
+                let response = ureq::get(url).call().map_err(|error| {
+                    format!("failed to download latest promoted asset ({error})")
+                })?;
+                let content_len = response
+                    .header("content-length")
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut data = Vec::with_capacity(content_len);
+                response
+                    .into_reader()
+                    .read_to_end(&mut data)
+                    .map_err(|error| format!("failed to read latest promoted asset ({error})"))?;
+                Ok(data)
+            },
+        }
+    }
+}
+
 /// The raw promoted asset, downloaded, or `None` offline (refused in CI).
-pub(super) fn download_promoted_asset(root: &Path) -> Result<Option<PathBuf>> {
-    download_msl_quality_baseline_asset(root)
+pub(super) fn download_promoted_asset(
+    root: &Path,
+    source: &AssetSource,
+) -> Result<Option<PathBuf>> {
+    require_promoted_asset(
+        source.in_ci,
+        fetch_msl_quality_baseline_asset(root, source.get)?,
+        &mut |line| println!("{line}"),
+    )
 }
 
 /// The baseline a re-measurement judges against: the raw promoted asset, or,
 /// offline only, the checked-in baseline (said out loud).
-pub(super) fn promoted_baseline_or_offline_fallback(root: &Path) -> Result<PathBuf> {
-    Ok(download_msl_quality_baseline_asset(root)?
+pub(super) fn promoted_baseline_or_offline_fallback(
+    root: &Path,
+    source: &AssetSource,
+) -> Result<PathBuf> {
+    Ok(download_promoted_asset(root, source)?
         .unwrap_or_else(|| checked_in_msl_quality_baseline_path(root)))
 }
 
@@ -987,12 +1034,7 @@ pub(super) fn promoted_baseline_or_offline_fallback(root: &Path) -> Result<PathB
 /// falling back would judge the PR against another baseline than promotion
 /// does. Elsewhere the checked-in baseline is the local/offline fallback.
 fn download_msl_quality_baseline_asset(root: &Path) -> Result<Option<PathBuf>> {
-    let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
-    require_promoted_asset(
-        in_ci,
-        fetch_msl_quality_baseline_asset(root)?,
-        &mut |line| println!("{line}"),
-    )
+    download_promoted_asset(root, &AssetSource::live())
 }
 
 /// The download result, refused in CI when there is none; offline, a missing
@@ -1016,7 +1058,10 @@ pub(super) fn require_promoted_asset(
     Ok(downloaded)
 }
 
-fn fetch_msl_quality_baseline_asset(root: &Path) -> Result<Option<PathBuf>> {
+/// Read the promoted asset with `get` into `target/msl/baselines`, replacing
+/// any earlier copy; `None` when it cannot be read, and an error when what was
+/// read is not JSON.
+fn fetch_msl_quality_baseline_asset(root: &Path, get: AssetGet) -> Result<Option<PathBuf>> {
     let output_path = downloaded_msl_quality_baseline_path(root);
     // A copy left by an earlier run is never this run's asset.
     match fs::remove_file(&output_path) {
@@ -1030,27 +1075,15 @@ fn fetch_msl_quality_baseline_asset(root: &Path) -> Result<Option<PathBuf>> {
         "MSL quality baseline: downloading latest promoted asset from {}",
         MSL_QUALITY_BASELINE_ASSET_URL
     );
-    let response = match ureq::get(MSL_QUALITY_BASELINE_ASSET_URL).call() {
-        Ok(response) => response,
-        Err(error) => {
+    let data = match get(MSL_QUALITY_BASELINE_ASSET_URL) {
+        Ok(data) => data,
+        Err(why) => {
             eprintln!(
-                "MSL quality baseline: failed to download latest promoted asset ({error}); falling back to the checked-in baseline (local/offline only)."
+                "MSL quality baseline: {why}; falling back to the checked-in baseline (local/offline only)."
             );
             return Ok(None);
         }
     };
-
-    let content_len = response
-        .header("content-length")
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0);
-    let mut data = Vec::with_capacity(content_len);
-    if let Err(error) = response.into_reader().read_to_end(&mut data) {
-        eprintln!(
-            "MSL quality baseline: failed to read latest promoted asset ({error}); falling back to the checked-in baseline (local/offline only)."
-        );
-        return Ok(None);
-    }
 
     serde_json::from_slice::<serde_json::Value>(&data).with_context(|| {
         format!(

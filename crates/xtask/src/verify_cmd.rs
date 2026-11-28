@@ -504,7 +504,12 @@ fn write_parity_config(root: &Path, args: &VerifyMslParityArgs) -> Result<()> {
         config.quality_baseline = Some(resolved.selected);
         resolved.promoted_raw
     } else {
-        shard_promoted_baseline(args, || msl_quality_baseline::download_promoted_asset(root))?
+        shard_promoted_baseline(args, || {
+            msl_quality_baseline::download_promoted_asset(
+                root,
+                &msl_quality_baseline::AssetSource::live(),
+            )
+        })?
     };
     let mut json = config.to_parity_config_json();
     // The per-model rule judges against the raw promoted asset, the baseline

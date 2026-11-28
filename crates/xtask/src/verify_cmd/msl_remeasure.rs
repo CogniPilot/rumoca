@@ -340,7 +340,10 @@ fn remeasured_record(
 pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
     let baseline_path = match &args.baseline {
         Some(path) => path.clone(),
-        None => super::msl_quality_baseline::promoted_baseline_or_offline_fallback(root)?,
+        None => super::msl_quality_baseline::promoted_baseline_or_offline_fallback(
+            root,
+            &super::msl_quality_baseline::AssetSource::live(),
+        )?,
     };
     let baseline = read_json(&baseline_path)?;
     // The reviewed chain of this commit, from the version it reaches down to
