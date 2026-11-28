@@ -26,6 +26,19 @@ pub(in crate::fmi_me) fn fail_initialization_entry() {
     FAIL_INITIALIZATION_ENTRY.with(|fault| fault.set(true));
 }
 
+/// Which algebraic slots an observation coordinate settles. Everything else
+/// a public observation refreshes (delay values, clock activation lanes and
+/// the observation-time discrete rows) is refreshed in both.
+#[derive(Clone, Copy)]
+enum ObservationScope {
+    /// Every algebraic and output slot: the public observation.
+    Public,
+    /// The closure the unclocked event consumers read (event conditions,
+    /// discrete rows and event actions), as Solve IR issues it in the event
+    /// refresh plan.
+    EventConsumers,
+}
+
 pub(super) struct ResolvedInstanceFacts {
     root_location: rumoca_ir_solve::fmi::RootLocationPlan,
     indicator_plan: FmiIndicatorPlan,
@@ -1060,6 +1073,22 @@ impl SolveMeKernel {
     /// in cloned storage prevents an event-internal pulse from leaking into
     /// public output without mutating the component's canonical event state.
     pub(super) fn observation_coordinate(&self) -> Result<(Vec<f64>, Vec<f64>), MeError> {
+        self.scoped_observation_coordinate(ObservationScope::Public)
+    }
+
+    /// The observation coordinate with only the algebraic closure the
+    /// unclocked event consumers read settled: every slot an event condition,
+    /// discrete row or event action (an accepted-step assertion among them)
+    /// reads holds its public value; other algebraic and output slots keep
+    /// their last values.
+    pub(super) fn event_consumer_coordinate(&self) -> Result<(Vec<f64>, Vec<f64>), MeError> {
+        self.scoped_observation_coordinate(ObservationScope::EventConsumers)
+    }
+
+    fn scoped_observation_coordinate(
+        &self,
+        scope: ObservationScope,
+    ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
         let time = self.public_time_eval_time(self.time);
         let parameters = self.params.clone();
         let mut solver_y = self.solver_y_guess.borrow().clone();
@@ -1071,7 +1100,39 @@ impl SolveMeKernel {
             )));
         }
         solver_y[..self.states.len()].copy_from_slice(&self.states);
-        self.refresh_public_observation_coordinate(solver_y, parameters, time)
+        self.refresh_public_observation_coordinate(solver_y, parameters, time, scope)
+    }
+
+    /// Settle the algebraic slots `scope` names: the full algebraic and
+    /// output plan, or the event refresh plan Solve IR issues for the event
+    /// consumers.
+    fn refresh_scoped_algebraics(
+        &self,
+        scope: ObservationScope,
+        time: f64,
+        solver_y: &mut [f64],
+        parameters: &[f64],
+        settle: AlgebraicSettle,
+    ) -> Result<(), MeError> {
+        match scope {
+            ObservationScope::Public => self.runtime.refresh_algebraic_and_output_slots_certified(
+                time,
+                solver_y,
+                parameters,
+                settle.tol,
+                settle.max_iters,
+            ),
+            ObservationScope::EventConsumers => {
+                self.runtime.refresh_event_dependency_slots_certified(
+                    time,
+                    solver_y,
+                    parameters,
+                    settle.tol,
+                    settle.max_iters,
+                )
+            }
+        }
+        .map_err(MeError::from)
     }
 
     fn refresh_public_observation_coordinate(
@@ -1079,6 +1140,7 @@ impl SolveMeKernel {
         mut solver_y: Vec<f64>,
         mut parameters: Vec<f64>,
         time: f64,
+        scope: ObservationScope,
     ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
         #[cfg(feature = "native-wasm")]
         if self.native_transport.is_some() {
@@ -1116,15 +1178,7 @@ impl SolveMeKernel {
         // Public values need coordinate convergence: a small residual can hide
         // a large variable error in a nearly singular algebraic block. Both
         // refreshes retain the frozen continuous-state prefix of this snapshot.
-        self.runtime
-            .refresh_algebraic_and_output_slots_certified(
-                time,
-                &mut solver_y,
-                &parameters,
-                settle.tol,
-                settle.max_iters,
-            )
-            .map_err(MeError::from)?;
+        self.refresh_scoped_algebraics(scope, time, &mut solver_y, &parameters, settle)?;
         if !self
             .runtime
             .model()
@@ -1148,15 +1202,7 @@ impl SolveMeKernel {
             if !changed {
                 return Ok((solver_y, parameters));
             }
-            self.runtime
-                .refresh_algebraic_and_output_slots_certified(
-                    time,
-                    &mut solver_y,
-                    &parameters,
-                    settle.tol,
-                    settle.max_iters,
-                )
-                .map_err(MeError::from)?;
+            self.refresh_scoped_algebraics(scope, time, &mut solver_y, &parameters, settle)?;
         }
         Err(MeError::from(
             crate::runtime::solve_ops::RuntimeSolveError::solve_ir(
@@ -1173,6 +1219,7 @@ impl SolveMeKernel {
             observation.y.clone(),
             observation.p.clone(),
             observation.t,
+            ObservationScope::Public,
         )?;
         Ok(MeObservation {
             time: observation.t,

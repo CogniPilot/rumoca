@@ -556,3 +556,94 @@ fn a_state_assertion_beside_a_parameter_one_is_still_checked_at_accepted_steps()
         "failed at t = {time}, expected an accepted step before the output point 0.6"
     );
 }
+
+fn failure_time_of(source: &str, model: &str, message: &str) -> f64 {
+    let options = SimOptions {
+        t_end: 1.0,
+        dt: Some(0.3),
+        solver_mode: SimSolverMode::VelImplicit,
+        ..SimOptions::default()
+    };
+    let error = simulate_dae(&compile(source, model), &options)
+        .expect_err("the violation must stop the run");
+    failure_time(&error, message)
+}
+
+/// An output-only algebraic (no derivative reads it) is settled only when
+/// something reads it. The accepted-step check reads it, so the event
+/// consumers' closure must settle it: the run stops at the accepted step
+/// where z first exceeds 0.1, near t = 0.21, before the output point at 0.3.
+/// Read on the stale coordinate it would pass there.
+#[test]
+fn an_output_only_algebraic_assertion_stops_at_its_accepted_step() {
+    let source = concat!(
+        "model OutputOnly\n",
+        "  Real x(start = 0, fixed = true);\n",
+        "  Real z(start = 0);\n",
+        "equation\n",
+        "  der(x) = sin(10*time);\n",
+        "  z + 0.5*sin(z) = x;\n",
+        "  assert(noEvent(z < 0.1), \"z bound\");\n",
+        "end OutputOnly;\n",
+    );
+    assert!(checks_at_accepted_steps(source, "OutputOnly"));
+    let time = failure_time_of(source, "OutputOnly", "z bound");
+    assert!(
+        (0.2..0.3).contains(&time),
+        "failed at t = {time}, expected an accepted step before the output point 0.3"
+    );
+}
+
+/// An algebraic fed by `delay` reads the delay value the observation
+/// refreshes, so the accepted-step coordinate refreshes the delay values as
+/// the public observation does: the run stops at the accepted step where the
+/// delayed sum first exceeds 0.1, before the output point at 0.3.
+#[test]
+fn a_delay_fed_algebraic_assertion_stops_at_its_accepted_step() {
+    let source = concat!(
+        "model DelayFed\n",
+        "  Real x(start = 0, fixed = true);\n",
+        "  Real z;\n",
+        "equation\n",
+        "  der(x) = sin(10*time);\n",
+        "  z = x + delay(x, 0.01);\n",
+        "  assert(noEvent(z < 0.2), \"delayed bound\");\n",
+        "end DelayFed;\n",
+    );
+    assert!(checks_at_accepted_steps(source, "DelayFed"));
+    let time = failure_time_of(source, "DelayFed", "delayed bound");
+    assert!(
+        (0.1..0.3).contains(&time),
+        "failed at t = {time}, expected an accepted step before the output point 0.3"
+    );
+}
+
+/// The accepted-step check settles only the event consumers' closure, so a
+/// failure in the rest of the observation refresh (an output-only algebraic
+/// with no real solution after t = 0.5) surfaces at the next output point, as
+/// it did before accepted-step assertions were checked. It still fails the run.
+#[test]
+fn a_failing_observation_refresh_still_fails_the_run() {
+    let source = concat!(
+        "model Unsolvable\n",
+        "  Real x(start = 0, fixed = true);\n",
+        "  Real z(start = 1);\n",
+        "equation\n",
+        "  der(x) = sin(10*time);\n",
+        "  z*z = 0.5 - time;\n",
+        "  assert(noEvent(time < 0.9 or x > 10), \"late\");\n",
+        "end Unsolvable;\n",
+    );
+    let options = SimOptions {
+        t_end: 1.0,
+        dt: Some(0.3),
+        solver_mode: SimSolverMode::VelImplicit,
+        ..SimOptions::default()
+    };
+    let error = simulate_dae(&compile(source, "Unsolvable"), &options)
+        .expect_err("an unsolvable observation must fail the run");
+    assert!(
+        !error.to_string().contains("late"),
+        "the refresh fails before the late assertion: {error}"
+    );
+}

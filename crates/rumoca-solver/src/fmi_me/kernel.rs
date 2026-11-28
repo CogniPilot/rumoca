@@ -966,7 +966,25 @@ impl SolveMeKernel {
     /// each step accepted without a pending event. A step that crossed an
     /// indicator ends past an event not yet located. At a located or scheduled
     /// event, assertion conditions read the settled event state.
+    ///
+    /// The rows are checked on a coordinate that settles only the closure
+    /// the event consumers read (Solve IR's event refresh plan, which covers
+    /// every unclocked event action), refreshed as the public observation
+    /// refreshes everything else. A pass there is a pass on the full
+    /// observation; anything else is decided on the full observation, so a
+    /// reported violation and its message are exactly the public ones.
     fn check_error_assertions_at_accepted_step(&self) -> Result<(), MeError> {
+        self.require_active_lifecycle("observe")?;
+        let (solver_y, parameters) = self.event_consumer_coordinate()?;
+        let outcome = self
+            .runtime
+            .check_error_assertions(&solver_y, &parameters, self.time)
+            .map_err(MeError::from)?;
+        if matches!(outcome, EventActionOutcome::Continue) {
+            #[cfg(debug_assertions)]
+            self.assert_event_consumer_pass_holds_on_the_observation()?;
+            return Ok(());
+        }
         let observation = self.observe()?;
         match self
             .runtime
@@ -982,6 +1000,27 @@ impl SolveMeKernel {
             }
             EventActionOutcome::Continue | EventActionOutcome::Terminated { .. } => Ok(()),
         }
+    }
+
+    /// Debug builds (every test build) check each accepted-step pass against
+    /// the full public observation it stands in for.
+    #[cfg(debug_assertions)]
+    fn assert_event_consumer_pass_holds_on_the_observation(&self) -> Result<(), MeError> {
+        let observation = self.observe()?;
+        let outcome = self
+            .runtime
+            .check_error_assertions(
+                &observation.solver_y,
+                &observation.parameters,
+                observation.time,
+            )
+            .map_err(MeError::from)?;
+        assert!(
+            matches!(outcome, EventActionOutcome::Continue),
+            "an accepted-step pass at t = {} on the event-consumer closure fails on the public observation",
+            self.time
+        );
+        Ok(())
     }
 
     /// The non-aborting diagnostics this component has reported.
