@@ -61,6 +61,7 @@ pub(super) struct VariableAttributesInput {
     pub(super) max: Option<u32>,
     pub(super) nominal: Option<u32>,
     pub(super) unit: Option<String>,
+    pub(super) display_unit: Option<String>,
     pub(super) state_select: rumoca_core::StateSelect,
     pub(super) description: Option<String>,
     pub(super) enumeration: Option<rumoca_core::EnumerationDeclaration>,
