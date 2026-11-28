@@ -596,6 +596,9 @@ pub struct TypedProgram {
     /// Per register, the slot a load reads in place (no storage, no copy);
     /// see [`print_layout::aliased_loads`].
     alias_of: Box<[Option<usize>]>,
+    /// Per operation, the direct offset of a constant-index element access;
+    /// see [`print_layout::static_offsets`].
+    static_offsets: Box<[Option<u64>]>,
     #[serde(skip)]
     read_flow: read_flow::ReadFlow,
     #[serde(skip)]
@@ -628,6 +631,7 @@ impl TypedProgram {
         );
         let print = SolvePrintPlan::of(&slots, &register_types, &operations, &storage);
         let alias_of = print_layout::aliased_loads(&slots, &register_types, &operations);
+        let static_offsets = print_layout::static_offsets(&register_types, &operations);
         let mut program = Self {
             arithmetic,
             slots: slots.into_boxed_slice(),
@@ -637,6 +641,7 @@ impl TypedProgram {
             storage,
             print,
             alias_of,
+            static_offsets,
             read_flow,
             fault_flow,
             loop_flow,

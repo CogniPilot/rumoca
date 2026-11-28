@@ -45,3 +45,46 @@ pub(super) fn aliased_loads(
     }
     aliases.into_boxed_slice()
 }
+
+/// Per operation: the row-major offset (from the 1-based indices) of an
+/// element read or update whose indices are all Integer constants inside the
+/// aggregate. Its bounds check cannot fail, so a printer indexes directly.
+pub(super) fn static_offsets(
+    register_types: &[SolveValueType],
+    operations: &[SolveSpannedOperation],
+) -> Box<[Option<u64>]> {
+    let mut constants = std::collections::BTreeMap::new();
+    operations
+        .iter()
+        .map(|spanned| match spanned.operation() {
+            SolveOperation::Constant { destination, value } => {
+                if let crate::SolveValueKind::Integer(value) = value.kind() {
+                    constants.insert(destination.index(), value);
+                }
+                None
+            }
+            SolveOperation::ProjectElementDynamic {
+                aggregate, indices, ..
+            }
+            | SolveOperation::UpdateElement {
+                aggregate, indices, ..
+            } => {
+                let dimensions = register_types.get(aggregate.index())?.dimensions();
+                if indices.len() != dimensions.len() {
+                    return None;
+                }
+                indices
+                    .iter()
+                    .zip(dimensions)
+                    .try_fold(0u64, |offset, (index, &extent)| {
+                        let value = *constants.get(&index.index())?;
+                        let value = u64::try_from(value)
+                            .ok()
+                            .filter(|value| (1..=u64::from(extent)).contains(value))?;
+                        Some(offset * u64::from(extent) + (value - 1))
+                    })
+            }
+            _ => None,
+        })
+        .collect()
+}

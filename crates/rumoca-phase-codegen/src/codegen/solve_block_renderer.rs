@@ -511,12 +511,13 @@ fn program_in_place(
     Some(serde_json::Value::Array(shared))
 }
 
-/// Mark each element read or update whose indices are all Integer constants
-/// inside the aggregate with its `static_offset` (row-major, from the 1-based
-/// indices): its bounds check cannot fail, so the C indexes directly.
+/// Copy each operation's issued `static_offset` (Solve IR's
+/// `print_layout::static_offsets`: a constant-index element access whose bounds
+/// check cannot fail, so the C indexes directly) onto that operation, where the
+/// templates read it. Nothing is decided here.
 fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>) {
-    let Some(register_types) = program
-        .get("register_types")
+    let Some(offsets) = program
+        .get("static_offsets")
         .and_then(serde_json::Value::as_array)
         .cloned()
     else {
@@ -528,51 +529,9 @@ fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>)
     else {
         return;
     };
-    let mut constants = BTreeMap::new();
-    for issued in operations.iter_mut() {
-        let operation = &mut issued["operation"];
-        let constant = &operation["value"]["kind"];
-        if operation["operation"] == "constant" && constant["kind"] == "integer" {
-            if let (Some(register), Some(value)) =
-                (operation["destination"].as_u64(), constant["bits"].as_i64())
-            {
-                constants.insert(register, value);
-            }
-            continue;
-        }
-        let kind = &operation["operation"];
-        if kind != "project_element_dynamic" && kind != "update_element" {
-            continue;
-        }
-        let Some(dimensions) = operation["aggregate"]
-            .as_u64()
-            .and_then(|id| usize::try_from(id).ok())
-            .and_then(|id| register_types.get(id))
-            .and_then(|value_type| value_type["dimensions"].as_array())
-        else {
-            continue;
-        };
-        let Some(indices) = operation["indices"].as_array() else {
-            continue;
-        };
-        if indices.len() != dimensions.len() {
-            continue;
-        }
-        let mut offset = 0u64;
-        let mut known = true;
-        for (index, extent) in indices.iter().zip(dimensions) {
-            let value = index.as_u64().and_then(|register| constants.get(&register));
-            match (value, extent.as_u64()) {
-                (Some(&value), Some(extent))
-                    if value >= 1 && u64::try_from(value).is_ok_and(|value| value <= extent) =>
-                {
-                    offset = offset * extent + (value.unsigned_abs() - 1);
-                }
-                _ => known = false,
-            }
-        }
-        if known {
-            operation["static_offset"] = serde_json::Value::from(offset);
+    for (issued, offset) in operations.iter_mut().zip(offsets) {
+        if !offset.is_null() {
+            issued["operation"]["static_offset"] = offset;
         }
     }
 }
