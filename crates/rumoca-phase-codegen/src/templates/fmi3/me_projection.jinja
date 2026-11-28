@@ -1532,6 +1532,18 @@ typedef struct {
     }
     return result;
 }
+/* affine.rs: AffineLinearization::keep_undetermined: an unknown the solve
+   leaves at zero whose Jacobian column holds no nonzero entry takes no part
+   in the residual, and keeps its incoming value */
+RMC_COLD {{ q }} void rmc_keep_undetermined(ModelInstance* m, const RmcBlock* b, const double* jac, const double* original) {
+    const size_t b_n = RMC_BS(b, n); const size_t b_nnz = RMC_BS(b, nnz); const size_t* const b_y_pool = RMC_BP(b, y); const size_t* const b_col_idx_pool = RMC_BP(b, col_idx);
+    for (size_t i = 0; i < b_n; ++i) {
+        if (!(m->y[b_y_pool[i]] == 0.0 && original[i] != 0.0 && isfinite(original[i]))) continue;
+        bool determined = false;
+        for (size_t e = 0; e < b_nnz && !determined; ++e) determined = b_col_idx_pool[e] == i && jac[e] != 0.0;
+        if (!determined) m->y[b_y_pool[i]] = original[i];
+    }
+}
 /* affine.rs: project_affine_block; -1 error, 0 otherwise */
 {{ q }} int rmc_project_affine(ModelInstance* m, const RmcBlock* b, RmcUpdate* update) {
     const size_t b_n = RMC_BS(b, n); const size_t b_nnz = RMC_BS(b, nnz); const size_t* const b_y_pool = RMC_BP(b, y);
@@ -1564,6 +1576,7 @@ typedef struct {
     if (result >= 0) {
         if (result == 0) { rmc_restore(m, b, original); update->changed = false; update->settled = false; }
         else {
+            for (size_t i = 0; i < n; ++i) if (m->y[b_y_pool[i]] == 0.0 && original[i] != 0.0 && isfinite(original[i])) { rmc_keep_undetermined(m, b, jac, original); break; }
             update->changed = false;
             for (size_t i = 0; i < n; ++i) if (m->y[b_y_pool[i]] != original[i]) update->changed = true;
             update->settled = true;

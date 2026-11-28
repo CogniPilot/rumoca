@@ -1,4 +1,5 @@
-//! Evaluate a certified affine block independently of its incoming guess.
+//! Evaluate a certified affine block independently of its incoming guess,
+//! except for an unknown the block does not determine.
 
 use super::*;
 use crate::runtime::hotpath_stats;
@@ -17,7 +18,14 @@ pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
     // The solve runs in `y` itself, which it changes only in the block
     // unknowns; they are restored when the block does not settle.
     let incoming = super::block_values(y, &block.y_indices);
-    let settled = settle_affine_block(model, y, (p, t), (block, owner), block_index, tol);
+    let settled = settle_affine_block(
+        model,
+        y,
+        (p, t),
+        (block, owner),
+        (block_index, &incoming),
+        tol,
+    );
     if !matches!(settled, Ok(true)) {
         super::restore_block_values(y, &block.y_indices, &incoming);
     }
@@ -30,7 +38,9 @@ pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
 /// Construction proves F(x) = A*x + b for this block. Evaluating b at x=0 and
 /// solving A*x=-b computes the coordinate itself. Accepting an incoming Newton
 /// iterate merely because its correction is below tol can retain the wrong
-/// side of a relation after a discrete branch change.
+/// side of a relation after a discrete branch change. An unknown the block
+/// does not determine keeps its incoming value
+/// ([`AffineLinearization::keep_undetermined`]).
 fn settle_affine_block<M: ImplicitProjectionModel>(
     model: &M,
     candidate: &mut [f64],
@@ -39,7 +49,7 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         &solve::AlgebraicProjectionBlock,
         Option<&solve::ProjectionBlocks>,
     ),
-    block_index: usize,
+    (block_index, incoming): (usize, &[f64]),
     tol: f64,
 ) -> Result<bool, RuntimeSolveError> {
     for &index in &block.y_indices {
@@ -86,6 +96,11 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
             candidate[index] = 0.0;
         }
         settled = system.project(candidate, &mut residual)?;
+    }
+    if settled {
+        system
+            .linearization
+            .keep_undetermined(candidate, block, structure, incoming);
     }
     if let (Some(_), Some(cache)) = (structure, model.affine_jacobian_cache(block_index)) {
         let mut linearization = system.linearization;
@@ -267,6 +282,45 @@ struct OriginPoint<'a> {
 }
 
 impl AffineLinearization {
+    /// Give its incoming value back to every unknown the block does not
+    /// determine. An unknown whose Jacobian column holds no nonzero entry
+    /// takes no part in the residual (an enthalpy `h` in `H_flow = m_flow * h`
+    /// at `m_flow = 0`): the solve from the origin leaves it at zero, one
+    /// point of its line of solutions, and its incoming value is another one
+    /// with the same residual. Only an unknown the solution leaves at exactly
+    /// zero can be one, so no other block looks at its column.
+    fn keep_undetermined(
+        &self,
+        candidate: &mut [f64],
+        block: &solve::AlgebraicProjectionBlock,
+        structure: Option<&solve::ColoredJacobianStructure>,
+        incoming: &[f64],
+    ) {
+        let kept = |value: f64, offset: usize| {
+            value == 0.0 && incoming[offset] != 0.0 && incoming[offset].is_finite()
+        };
+        if !block
+            .y_indices
+            .iter()
+            .enumerate()
+            .any(|(offset, &index)| kept(candidate[index], offset))
+        {
+            return;
+        }
+        let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
+        let mut determined = vec![false; block.y_indices.len()];
+        for row in 0..self.jacobian.nrows() {
+            self.jacobian.visit_row(row, pattern, &mut |column, value| {
+                determined[column] |= value != 0.0;
+            });
+        }
+        for (offset, &index) in block.y_indices.iter().enumerate() {
+            if !determined[offset] && kept(candidate[index], offset) {
+                candidate[index] = incoming[offset];
+            }
+        }
+    }
+
     /// The block's linearization at `point`, the arithmetic origin: `retained`
     /// refreshed when its certified parameter snapshot still holds, else
     /// formed afresh in the retained Jacobian's storage.

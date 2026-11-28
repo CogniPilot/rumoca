@@ -350,3 +350,89 @@ fn affine_projection_certifies_residual_at_the_solution_scale() {
         );
     }
 }
+
+/// `H = m * h` beside `H = m * h_up`: at `m = 0` the enthalpy `h` takes no
+/// part in the residual.
+struct ZeroFlowEnthalpy {
+    flow: f64,
+    plan: solve::AlgebraicProjectionPlan,
+}
+
+const UPSTREAM_ENTHALPY: f64 = 1_224_487.55;
+
+impl ImplicitProjectionModel for ZeroFlowEnthalpy {
+    fn eval_residual(
+        &self,
+        y: &[f64],
+        _p: &[f64],
+        _t: f64,
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        out[0] = y[0] - self.flow * y[1];
+        out[1] = y[0] - self.flow * UPSTREAM_ENTHALPY;
+        Ok(())
+    }
+
+    fn eval_jacobian_v(
+        &self,
+        _y: &[f64],
+        _p: &[f64],
+        _t: f64,
+        v: &[f64],
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        out[0] = v[0] - self.flow * v[1];
+        out[1] = v[0];
+        Ok(())
+    }
+
+    fn implicit_target(&self, row: usize) -> Option<solve::ScalarSlot> {
+        (row < 2).then(|| solve::scalar_slot_y(row))
+    }
+
+    fn algebraic_projection_plan(&self) -> &solve::AlgebraicProjectionPlan {
+        &self.plan
+    }
+
+    fn algebraic_projection_block_is_affine(&self, _block: usize) -> bool {
+        true
+    }
+}
+
+#[test]
+fn affine_projection_keeps_an_unknown_the_block_does_not_determine() {
+    for flow in [0.0, -0.0, 1e-17] {
+        let model = ZeroFlowEnthalpy {
+            flow,
+            plan: solve::AlgebraicProjectionPlan {
+                blocks: (vec![solve::AlgebraicProjectionBlock {
+                    rows: vec![0, 1],
+                    y_indices: vec![0, 1],
+                    tearing: None,
+                    alternate_charts: Vec::new(),
+                }])
+                .into(),
+            },
+        };
+        let mut y = [595.134, UPSTREAM_ENTHALPY];
+        project_algebraics_with_plan_certified(
+            &model,
+            model.algebraic_projection_plan(),
+            &mut y,
+            AlgebraicProjectionArgs {
+                parameters: &[],
+                time: 0.0,
+                state_count: 0,
+                tolerance: 1e-10,
+            },
+            ALGEBRAIC_PROJECTION_MAX_ITERS,
+        )
+        .unwrap();
+        assert_eq!(y[0], flow * UPSTREAM_ENTHALPY, "flow {flow}: {y:?}");
+        let tolerance = UPSTREAM_ENTHALPY * 1e-12;
+        assert!(
+            (y[1] - UPSTREAM_ENTHALPY).abs() <= tolerance,
+            "flow {flow}: the enthalpy must not fall to the origin: {y:?}"
+        );
+    }
+}
