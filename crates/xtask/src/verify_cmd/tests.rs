@@ -1,11 +1,12 @@
 use super::{
     LocalMslRunPlan, MSL_FULL_TEST_FEATURE, MslCargoSetupTimingStep, MslCiEnvironment,
     MslHotspotModelResult, MslHotspotSummary, ParityConfigLock, VERIFY_SUITE_STEPS,
-    VerifyMslParityArgs, VerifySuite, VerifyTimingReport, VerifyTimingStep,
-    debug_msl_merge_test_command, hottest_compile_model, hottest_sim_model, local_msl_run_plan,
-    msl_cache_layout_valid, prebuilt_sibling_binary, render_verify_timing_markdown,
-    run_resource_monitor_loop, should_log_process_tables, write_msl_cargo_setup_timing_report,
-    write_verify_timing_report,
+    VerifyMslAccuracyChangesArgs, VerifyMslParityArgs, VerifyMslRatchetArgs, VerifySuite,
+    VerifyTimingReport, VerifyTimingStep, debug_msl_merge_test_command, hottest_compile_model,
+    hottest_sim_model, local_msl_run_plan, msl_cache_layout_valid, msl_quality_baseline,
+    prebuilt_sibling_binary, render_verify_timing_markdown, run_msl_accuracy_changes,
+    run_msl_ratchet, run_resource_monitor_loop, should_log_process_tables,
+    write_msl_cargo_setup_timing_report, write_verify_timing_report,
 };
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -597,4 +598,58 @@ fn a_shard_is_given_the_raw_promoted_asset_its_snapshot_frames_against() {
             .to_string()
             .contains("CI never falls back")
     );
+}
+
+/// The checked-in quality baseline of this commit, in the source tree.
+fn checked_in_quality_baseline() -> (PathBuf, PathBuf) {
+    let root = crate::util::workspace_root_from_manifest_dir(env!("CARGO_MANIFEST_DIR"));
+    let checked_in = root.join(msl_quality_baseline::MSL_QUALITY_BASELINE_FALLBACK_REL);
+    (root, checked_in)
+}
+
+/// `verify msl-ratchet` judges the offered snapshot against the published
+/// baseline it is given, and leaves that baseline as it was when nothing
+/// improved; a published baseline it cannot read is an error naming it.
+#[test]
+fn the_ratchet_command_judges_the_published_baseline_it_is_given() {
+    let (root, checked_in) = checked_in_quality_baseline();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let published = dir.path().join("published.json");
+    std::fs::copy(&checked_in, &published).expect("published copy");
+    let before = std::fs::read(&published).expect("published bytes");
+    let args = VerifyMslRatchetArgs {
+        source: checked_in.clone(),
+        baseline: published.clone(),
+        checked_in: Some(checked_in),
+        accuracy_changes: Some(dir.path().join("msl_accuracy_changes.json")),
+    };
+    run_msl_ratchet(&root, &args).expect("the ratchet decides");
+    assert_eq!(std::fs::read(&published).expect("published bytes"), before);
+
+    let missing = VerifyMslRatchetArgs {
+        baseline: dir.path().join("never-published.json"),
+        ..args
+    };
+    let error = format!("{:#}", run_msl_ratchet(&root, &missing).unwrap_err());
+    assert!(error.contains("never-published.json"), "{error}");
+}
+
+/// `verify msl-accuracy-changes` writes no statement when no model's error
+/// rose against the baseline, and deletes a statement left from before.
+#[test]
+fn the_accuracy_changes_command_deletes_the_statement_when_nothing_rose() {
+    let (root, checked_in) = checked_in_quality_baseline();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let out = dir.path().join("msl_accuracy_changes.json");
+    std::fs::write(&out, "{}").expect("a statement from before");
+    let args = VerifyMslAccuracyChangesArgs {
+        source: checked_in.clone(),
+        baseline: checked_in.clone(),
+        checked_in: Some(checked_in),
+        out: Some(out.clone()),
+    };
+    run_msl_accuracy_changes(&root, &args).expect("the statement is generated");
+    assert!(!out.exists(), "a statement with no rise is deleted");
+    run_msl_accuracy_changes(&root, &args).expect("and stays absent");
+    assert!(!out.exists());
 }
