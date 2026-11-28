@@ -18,6 +18,7 @@ use rumoca_msl_quality::speed::{SpeedGauge, calibration_timings, frame_reference
 use rumoca_msl_quality::{ModelStage, ModelStates, Remeasurement, stage_at_kill, stage_of_row};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -220,23 +221,34 @@ fn replace_row(results: &mut Value, model: &str, row: Value) -> Result<()> {
 
 /// Re-run `candidate` alone into `dir`, and return its result row with the
 /// rumoca trace copied into the shard, or why it produced none.
+/// `focused_parity` runs the given `xtask` arguments (a focused
+/// `verify msl-parity`) and says how the run exited.
 fn remeasure_one(
     candidate: &Candidate,
     dir: &Path,
     shard_dir: &Path,
     parity_args: &[String],
+    focused_parity: &mut dyn FnMut(&[OsString]) -> Result<String>,
 ) -> Result<Option<Value>> {
     let Remeasurement { stage, factor, .. } = &candidate.remeasurement;
-    let status = Command::new(std::env::current_exe().context("locate xtask")?)
-        .args(["verify", "msl-parity", "--results-dir"])
-        .arg(dir)
-        .args(["--sim-match-exact", "--sim-match", &candidate.model])
-        .arg("--raise-stage")
-        .arg(format!("{stage}={factor}"))
-        .args(["--no-remote-quality-baseline", "--allow-unmeasured-parity"])
-        .args(parity_args)
-        .status()
-        .context("run a focused msl-parity")?;
+    let raised = format!("{stage}={factor}");
+    let mut focused: Vec<OsString> = vec!["verify".into(), "msl-parity".into()];
+    focused.extend(["--results-dir".into(), dir.as_os_str().to_owned()]);
+    focused.extend(
+        [
+            "--sim-match-exact",
+            "--sim-match",
+            candidate.model.as_str(),
+            "--raise-stage",
+            raised.as_str(),
+            "--no-remote-quality-baseline",
+            "--allow-unmeasured-parity",
+        ]
+        .into_iter()
+        .map(OsString::from),
+    );
+    focused.extend(parity_args.iter().map(OsString::from));
+    let status = focused_parity(&focused).context("run a focused msl-parity")?;
     println!(
         "msl-remeasure: {} with {stage} x{factor:.2}: exit {status}",
         candidate.model
@@ -363,6 +375,12 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
         .transpose()?;
     let (chosen, mut skipped) = candidates(&results, &old, gauge.as_ref());
     let mut remeasured = Map::new();
+    let mut focused_parity = |focused: &[OsString]| -> Result<String> {
+        let status = Command::new(std::env::current_exe().context("locate xtask")?)
+            .args(focused)
+            .status()?;
+        Ok(status.to_string())
+    };
     for (index, candidate) in chosen.iter().enumerate() {
         if index >= args.max_models {
             skipped.push(format!(
@@ -379,7 +397,13 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
             );
         }
         fs::create_dir_all(&dir)?;
-        match remeasure_one(candidate, &dir, &args.results_dir, &args.parity_args)? {
+        match remeasure_one(
+            candidate,
+            &dir,
+            &args.results_dir,
+            &args.parity_args,
+            &mut focused_parity,
+        )? {
             Some(row) => {
                 replace_row(&mut results, &candidate.model, row)?;
                 remeasured.insert(
@@ -688,5 +712,152 @@ mod tests {
         let error = parse(&["--tested-main-unavailable", ""])
             .expect_err("an unavailable main must say why");
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+
+    #[test]
+    fn a_raise_stage_argument_is_kept_as_given_when_it_parses() {
+        assert_eq!(parse_raised_stage("Sim=2.46"), Ok("Sim=2.46".to_string()));
+        assert!(parse_raised_stage("Sim=4").is_err());
+        let args = parse(&["--", "--raise-stage", "Sim=2"]).unwrap();
+        assert_eq!(args.parity_args, ["--raise-stage", "Sim=2"]);
+    }
+
+    fn killed() -> Candidate {
+        Candidate {
+            model: "Killed".to_string(),
+            remeasurement: Remeasurement {
+                stage: "Sim".to_string(),
+                factor: 2.46,
+                speed: Some(2.46),
+            },
+        }
+    }
+
+    /// A re-measurement runs one focused parity of the model alone, with only
+    /// the killed stage raised, and takes its row with the rumoca trace copied
+    /// into the shard.
+    #[test]
+    fn a_re_measurement_runs_the_model_alone_and_takes_its_row_and_trace() {
+        let shard = tempfile::tempdir().unwrap();
+        let dir = shard.path().join("remeasure/0");
+        fs::create_dir_all(&dir).unwrap();
+        let mut seen = Vec::new();
+        let mut focused_parity = |focused: &[OsString]| -> Result<String> {
+            seen = focused.to_vec();
+            let trace = dir.join("sim_traces/rumoca/Killed.json");
+            fs::create_dir_all(trace.parent().unwrap())?;
+            fs::write(&trace, "{}")?;
+            let row = json!({
+                "model_name": "Killed",
+                "sim_status": "sim_ok",
+                "sim_trace_file": "sim_traces/rumoca/Killed.json",
+            });
+            fs::write(
+                dir.join("msl_results.json"),
+                json!({ "model_results": [row] }).to_string(),
+            )?;
+            Ok("exit status: 0".to_string())
+        };
+        let parity_args = ["--budget-profile".to_string(), "ci".to_string()];
+        let row = remeasure_one(
+            &killed(),
+            &dir,
+            shard.path(),
+            &parity_args,
+            &mut focused_parity,
+        )
+        .unwrap()
+        .expect("the focused run wrote the model's row");
+        assert_eq!(row["sim_status"], "sim_ok");
+        assert!(shard.path().join("sim_traces/rumoca/Killed.json").is_file());
+        let seen = seen
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(seen[..3], ["verify", "msl-parity", "--results-dir"]);
+        assert_eq!(seen[3], dir.to_string_lossy());
+        assert_eq!(
+            seen[4..],
+            [
+                "--sim-match-exact",
+                "--sim-match",
+                "Killed",
+                "--raise-stage",
+                "Sim=2.46",
+                "--no-remote-quality-baseline",
+                "--allow-unmeasured-parity",
+                "--budget-profile",
+                "ci",
+            ]
+        );
+    }
+
+    /// A focused run that leaves no results, or none for the model, gives no
+    /// row: the model stays not re-measured.
+    #[test]
+    fn a_re_measurement_without_the_models_row_gives_none() {
+        let shard = tempfile::tempdir().unwrap();
+        let dir = shard.path().join("remeasure/0");
+        fs::create_dir_all(&dir).unwrap();
+        let mut nothing = |_: &[OsString]| -> Result<String> { Ok("exit status: 1".into()) };
+        assert_eq!(
+            remeasure_one(&killed(), &dir, shard.path(), &[], &mut nothing).unwrap(),
+            None
+        );
+        let mut another = |_: &[OsString]| -> Result<String> {
+            let results = json!({ "model_results": [{ "model_name": "Other" }] });
+            fs::write(dir.join("msl_results.json"), results.to_string())?;
+            Ok("exit status: 0".into())
+        };
+        assert_eq!(
+            remeasure_one(&killed(), &dir, shard.path(), &[], &mut another).unwrap(),
+            None
+        );
+        let mut failed = |_: &[OsString]| -> Result<String> { bail!("no xtask") };
+        let error = remeasure_one(&killed(), &dir, shard.path(), &[], &mut failed)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "run a focused msl-parity");
+    }
+
+    /// The pass over a shard: a lost stage over the re-measurement cap is
+    /// recorded as not re-measured, with what to do, and the shard's results
+    /// are left as they were.
+    #[test]
+    fn the_pass_records_what_it_did_not_re_measure() {
+        let shard = tempfile::tempdir().unwrap();
+        let mut baseline = json!({ "model_states": serde_json::to_value(promoted()).unwrap() });
+        baseline["quality_gate_version"] =
+            super::super::msl_quality_baseline::reference_boundary::reviewed_chain_snapshot()
+                .unwrap()["quality_gate_version"]
+                .clone();
+        let baseline_path = shard.path().join("baseline.json");
+        fs::write(&baseline_path, baseline.to_string()).unwrap();
+        let results = results().to_string();
+        fs::write(shard.path().join("msl_results.json"), &results).unwrap();
+        fs::write(shard.path().join("omc_simulation_reference.json"), "{}").unwrap();
+        let baseline_arg = baseline_path.to_string_lossy().into_owned();
+        let mut args = parse(&["--baseline", &baseline_arg, "--max-models", "0"]).unwrap();
+        args.results_dir = shard.path().to_path_buf();
+
+        run(shard.path(), &args).unwrap();
+
+        let record = read_json(&shard.path().join(REMEASURED_FILE)).unwrap();
+        assert_eq!(record["models"], json!({}));
+        let skipped = record["not_remeasured"].as_array().unwrap();
+        assert_eq!(skipped.len(), 2, "{record}");
+        assert!(
+            skipped
+                .iter()
+                .all(|line| line.as_str().is_some_and(|line| line
+                    .ends_with("over the cap of 0 re-measurements; re-run the shard job"))),
+            "{record}"
+        );
+        assert_eq!(record["tested_main"], json!({ "state": "not_given" }));
+        assert_eq!(
+            fs::read_to_string(shard.path().join("msl_results.json")).unwrap(),
+            results
+        );
+        assert!(!shard.path().join("remeasure").exists());
     }
 }
