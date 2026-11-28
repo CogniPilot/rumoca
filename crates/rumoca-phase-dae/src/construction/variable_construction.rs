@@ -325,6 +325,7 @@ fn lower_variable_attributes<'dae>(
         max,
         nominal,
         unit: variable.flat.unit.clone(),
+        display_unit: variable.flat.display_unit.clone(),
         state_select: variable.flat.state_select,
         description: variable.flat.description.clone(),
         enumeration: enumeration_declaration(context.flat, variable.flat),

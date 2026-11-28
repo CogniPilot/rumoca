@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 54,
+    "schema_version": 55,
     "source_map": {
       "files": [
         [
@@ -93,6 +93,7 @@
             "max": null,
             "nominal": null,
             "unit": null,
+            "display_unit": null,
             "state_select": "Default",
             "description": null,
             "enumeration": null,
@@ -145,6 +146,7 @@
             "max": null,
             "nominal": null,
             "unit": null,
+            "display_unit": null,
             "state_select": "Default",
             "description": null,
             "enumeration": null,

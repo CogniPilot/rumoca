@@ -1464,6 +1464,7 @@ fn define_variables<'dae>(
             max: attributes.max.map(mapped_expression).transpose()?,
             nominal: attributes.nominal.map(mapped_expression).transpose()?,
             unit: attributes.unit.clone(),
+            display_unit: attributes.display_unit.clone(),
             state_select: attributes.state_select,
             description: attributes.description.clone(),
             enumeration: attributes.enumeration.clone(),
