@@ -1,0 +1,216 @@
+//! Pure-call input ranges a renderer may pass without materializing them.
+//!
+//! A scalar program loads every input of a typed pure call into its register
+//! file and passes the address of each range. A rendered program whose call
+//! takes such an address keeps the whole register file in addressable memory,
+//! so every value the program forms is written there: a table read from the
+//! parameters is copied word by word before each call, and the zero tangent
+//! of such a table in a directional call is written as well. When the range
+//! is defined by one operation whose values the call alone reads, the call
+//! can read the same words where they already are.
+
+use super::{LinearOp, Reg, TensorInputKind, op_read_registers};
+
+/// Where a passed input range already holds its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassedCallInputSource {
+    /// The parameter slots `[start, start + count)`, which the range's
+    /// `TensorLoad` copied: a scalar program writes no parameter slot (it
+    /// writes registers and outputs; a binding run commits its outputs after
+    /// the program), so at the call they hold the values the load read.
+    Parameters { start: usize },
+    /// `count` positive zeros, which the range's `TensorFill` of a `+0.0`
+    /// constant wrote.
+    Zeros,
+}
+
+/// One input range of a top-level pure call that a renderer may pass as the
+/// address of its source instead of its registers, and the defining
+/// operation it then need not emit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PassedCallInput {
+    /// Index of the call (`PureCall` or `PureCallDirectional`) in the program.
+    pub call: usize,
+    /// Index of the input in the call's `input_starts`.
+    pub input: usize,
+    /// Width of the range.
+    pub count: usize,
+    pub source: PassedCallInputSource,
+    /// Index of the operation that defines the range, read by the call alone.
+    pub defined_by: usize,
+}
+
+/// The inputs of the top-level pure calls of `program` whose range is
+/// defined, entirely, by one earlier top-level operation, either a one-lane
+/// `TensorLoad` of parameters or a one-lane `TensorFill` of a `+0.0`
+/// constant, and whose registers no other operation reads while they hold
+/// those values (nor another input of the same call). Ranges inside nested
+/// regions are not considered. Empty when an operation's reads cannot be
+/// validated.
+#[must_use]
+pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
+    let Some(reads) = program
+        .iter()
+        .map(op_read_registers)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Vec::new();
+    };
+    let mut passed = Vec::new();
+    for (call, op) in program.iter().enumerate() {
+        let (starts, widths): (&[Reg], Vec<usize>) = match op {
+            LinearOp::PureCall {
+                input_starts, site, ..
+            } => (
+                input_starts,
+                site.inputs()
+                    .iter()
+                    .map(|ty| ty.scalar_count() as usize)
+                    .collect(),
+            ),
+            LinearOp::PureCallDirectional {
+                input_starts, site, ..
+            } => (
+                input_starts,
+                site.inputs()
+                    .iter()
+                    .map(|ty| ty.scalar_count() as usize)
+                    .collect(),
+            ),
+            _ => continue,
+        };
+        for (input, (&start, &count)) in starts.iter().zip(&widths).enumerate() {
+            if count == 0 || overlaps_other_input(starts, &widths, input) {
+                continue;
+            }
+            let Some(defined_by) = sole_definition(program, call, start, count) else {
+                continue;
+            };
+            let Some(source) = source_of(program, defined_by, start, count) else {
+                continue;
+            };
+            if read_elsewhere(program, &reads, (defined_by, call), start, count) {
+                continue;
+            }
+            passed.push(PassedCallInput {
+                call,
+                input,
+                count,
+                source,
+                defined_by,
+            });
+        }
+    }
+    passed
+}
+
+fn writes(op: &LinearOp, register: Reg) -> bool {
+    op.dst_register()
+        .is_some_and(|dst| register >= dst && ((register - dst) as usize) < op.dst_register_count())
+}
+
+/// The one operation before `call` whose write each register of the range
+/// last receives, when one operation is the last writer of all of them.
+fn sole_definition(program: &[LinearOp], call: usize, start: Reg, count: usize) -> Option<usize> {
+    let mut definer = None;
+    for offset in 0..count {
+        let register = start.checked_add(Reg::try_from(offset).ok()?)?;
+        let last = program[..call]
+            .iter()
+            .rposition(|op| writes(op, register))?;
+        match definer {
+            None => definer = Some(last),
+            Some(previous) if previous == last => {}
+            Some(_) => return None,
+        }
+    }
+    definer
+}
+
+fn source_of(
+    program: &[LinearOp],
+    defined_by: usize,
+    start: Reg,
+    count: usize,
+) -> Option<PassedCallInputSource> {
+    match &program[defined_by] {
+        LinearOp::TensorLoad {
+            dst_start,
+            input: TensorInputKind::P,
+            input_start,
+            count: loaded,
+            seed_start: None,
+            lanes: 1,
+        } if *dst_start == start && *loaded == count => Some(PassedCallInputSource::Parameters {
+            start: *input_start,
+        }),
+        LinearOp::TensorFill {
+            dst_start,
+            value_start,
+            count: filled,
+            lanes: 1,
+        } if *dst_start == start && *filled == count => {
+            let constant = program[..defined_by]
+                .iter()
+                .rposition(|op| writes(op, *value_start))?;
+            match program[constant] {
+                LinearOp::Const { dst, value }
+                    if dst == *value_start && value.to_bits() == 0.0f64.to_bits() =>
+                {
+                    Some(PassedCallInputSource::Zeros)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether any operation after the definition, other than the call, reads a
+/// register of the range before that register is written again.
+fn read_elsewhere(
+    program: &[LinearOp],
+    reads: &[Vec<Reg>],
+    (defined_by, call): (usize, usize),
+    start: Reg,
+    count: usize,
+) -> bool {
+    let mut live: Vec<bool> = vec![true; count];
+    let reads_live = |live: &[bool], register: Reg| {
+        let offset = (register as usize).wrapping_sub(start as usize);
+        offset < count && live[offset]
+    };
+    for (index, op) in program.iter().enumerate().skip(defined_by + 1) {
+        if index != call
+            && reads[index]
+                .iter()
+                .any(|&register| reads_live(&live, register))
+        {
+            return true;
+        }
+        for (offset, alive) in live.iter_mut().enumerate() {
+            if writes(op, start + offset as Reg) {
+                *alive = false;
+            }
+        }
+        if !live.iter().any(|alive| *alive) {
+            return false;
+        }
+    }
+    false
+}
+
+fn overlaps_other_input(starts: &[Reg], widths: &[usize], input: usize) -> bool {
+    let (start, end) = (
+        starts[input] as usize,
+        starts[input] as usize + widths[input],
+    );
+    starts
+        .iter()
+        .zip(widths)
+        .enumerate()
+        .any(|(other, (&s, &w))| other != input && (s as usize) < end && start < s as usize + w)
+}
+
+#[cfg(test)]
+mod tests;

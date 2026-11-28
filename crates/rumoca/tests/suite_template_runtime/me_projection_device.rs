@@ -62,7 +62,8 @@ fn render_device_unit(
 /// The test models: an affine block with its reduced elimination, an affine
 /// chain on its retained dense factorization, a torn loop
 /// with causal runs, an array equation whose rows are sliced singletons, a
-/// loop through a pure function with a loop, a loop through a function whose
+/// loop through a pure function with a loop, a loop through a function of a
+/// parameter table, a loop through a function whose
 /// assertion fails at some points, an initialization residual that
 /// calls a function, and a switching chart set.
 pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
@@ -82,6 +83,10 @@ pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
         (
             compile(AFFINE_SPLIT, "DeviceAffineSplit"),
             "DeviceAffineSplit",
+        ),
+        (
+            compile(TABLE_FUNCTION, "DeviceTableFunction"),
+            "DeviceTableFunction",
         ),
         (
             compile(ASSERTING_FUNCTION, "DeviceAssertingFunction"),
@@ -145,6 +150,28 @@ equation
   der(x) = -z;
   z + 0.1*partial_sum(z) = x;
 end DeviceFunctionLoop;";
+
+/// A loop through a function that takes a parameter table, which the
+/// programs pass in place, with a zero tangent in the directional calls.
+/// (The call has an equation of its own: nested in a wider expression, a
+/// call with an array argument is counted as one equation per element.)
+const TABLE_FUNCTION: &str = "model DeviceTableFunction
+  function weighted
+    input Real v;
+    input Real c[3];
+    output Real s;
+  algorithm
+    s := c[1]*sin(v) + c[2]*sin(v/2) + c[3]*sin(v/3);
+  end weighted;
+  parameter Real k[3] = {1, 0.5, 0.25};
+  Real x(start=1, fixed=true);
+  Real z(start=0.5);
+  Real u;
+equation
+  der(x) = -z;
+  u = weighted(z, k);
+  z + 0.1*u = x;
+end DeviceTableFunction;";
 
 const AFFINE_SPLIT: &str = "model DeviceAffineSplit
   parameter Real k = 2;

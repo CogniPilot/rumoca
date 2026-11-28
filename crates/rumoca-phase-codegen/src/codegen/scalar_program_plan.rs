@@ -22,6 +22,10 @@ struct ProgramMetadata {
     /// Per operation, the argument slot a shared row function's load reads
     /// its index from; empty for a program that is not shared.
     load_slots: Vec<Option<usize>>,
+    /// The pure-call inputs the program passes where their values already
+    /// are (`solve::passed_pure_call_inputs`); the operations that define
+    /// them are not emitted.
+    passed: Vec<solve::PassedCallInput>,
 }
 
 #[derive(Debug)]
@@ -220,6 +224,16 @@ impl Object for PlanOpValue {
                 .get(&self.op_index)
                 .map(|s| Value::from(s.as_str()));
         }
+        let passed = &self.metadata[self.program_index].passed;
+        match key.as_str()? {
+            "passed_away" => {
+                return Some(Value::from(
+                    passed.iter().any(|input| input.defined_by == self.op_index),
+                ));
+            }
+            "passed_inputs" => return Some(passed_inputs(passed, self.op_index, self.op())),
+            _ => {}
+        }
         if key.as_str()? == "load_arg" {
             return self.metadata[self.program_index]
                 .load_slots
@@ -251,6 +265,28 @@ impl Object for PlanOpValue {
     fn enumerate(self: &Arc<Self>) -> Enumerator {
         Enumerator::Str(op_keys(self.op()))
     }
+}
+
+/// Per input of the call `op` at `call`, how the renderer passes it: `none`
+/// for its registers, else `{ parameters: start }` or `{ zeros: count }`;
+/// empty for an operation that is no pure call.
+fn passed_inputs(passed: &[solve::PassedCallInput], call: usize, op: &solve::LinearOp) -> Value {
+    let count = match op {
+        solve::LinearOp::PureCall { input_starts, .. }
+        | solve::LinearOp::PureCallObservation { input_starts, .. }
+        | solve::LinearOp::PureCallDirectional { input_starts, .. } => input_starts.len(),
+        _ => 0,
+    };
+    let mut inputs = vec![Value::from(()); count];
+    for input in passed.iter().filter(|input| input.call == call) {
+        inputs[input.input] = match input.source {
+            solve::PassedCallInputSource::Parameters { start } => {
+                minijinja::context! { parameters => start }
+            }
+            solve::PassedCallInputSource::Zeros => minijinja::context! { zeros => input.count },
+        };
+    }
+    Value::from(inputs)
 }
 
 fn build_metadata(block: &solve::ScalarProgramBlock) -> Result<Vec<ProgramMetadata>, CodegenError> {
@@ -315,6 +351,7 @@ fn build_program_metadata(
                 )
             })
             .collect(),
+        passed: solve::passed_pure_call_inputs(program),
     })
 }
 

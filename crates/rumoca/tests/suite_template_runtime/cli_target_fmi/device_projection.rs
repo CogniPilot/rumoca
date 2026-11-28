@@ -326,6 +326,34 @@ fn a_device_unit_copies_its_coordinate_in_global_pairs() {
     );
 }
 
+/// A program passes a parameter table that only its pure call reads where
+/// the table is (`&m->p[...]`) and a zero tangent of it as the unit's zero
+/// table (`rmc_call_zeros`),
+/// without copying either: through them, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, bit for bit.
+#[test]
+fn a_program_passes_a_parameter_table_in_place() {
+    let (compiled, _) = models()
+        .into_iter()
+        .find(|(_, model)| *model == "DeviceTableFunction")
+        .expect("the table function model");
+    let unit = device_unit(&compiled);
+    let passed = unit
+        .lines()
+        .filter(|line| line.contains("const double* call_in[]={ ") && line.contains("&m->p["))
+        .count();
+    assert!(passed > 0, "a call reads its table in place");
+    assert!(
+        unit.contains("const double rmc_call_zeros[")
+            && unit
+                .lines()
+                .any(|line| line.contains("const double* call_in[]={ ")
+                    && line.contains("rmc_call_zeros,")),
+        "a directional call reads the unit's zero table for the table's tangent"
+    );
+}
+
 /// A lowered model reaches the device kernel through the admission of the C
 /// component: one whose initial vector disagrees with its layout is refused
 /// before any unit is rendered, with the component's reason.
