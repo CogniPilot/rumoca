@@ -334,8 +334,14 @@ fn the_host_lock_excludes_a_second_holder_until_released() {
     let other = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     assert!(other.try_lock().is_err(), "a second holder must wait");
     drop(held);
-    assert!(
-        other.try_lock().is_ok(),
-        "the lock is released with its file"
-    );
+    // A sibling test that forks a child (git, for one) while the lock is held
+    // shares its open file until that child execs, so the release can trail
+    // the drop by a moment. It must come; it need not be instant.
+    let released = (0..200).any(|_| {
+        other.try_lock().is_ok() || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            false
+        }
+    });
+    assert!(released, "the lock is released with its file");
 }
