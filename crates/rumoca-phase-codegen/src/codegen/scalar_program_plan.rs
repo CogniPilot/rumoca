@@ -5,12 +5,13 @@
 //! output slot, but deliberately contains no target-language text.
 
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
 
+use super::deferred_stores::{self, DeferredStores};
 use crate::errors::CodegenError;
 
 #[derive(Debug)]
@@ -26,6 +27,29 @@ struct ProgramMetadata {
     /// are (`solve::passed_pure_call_inputs`); the operations that define
     /// them are not emitted.
     passed: Vec<solve::PassedCallInput>,
+    /// The deferred output stores of a device assignment program
+    /// (`deferred_stores::defer_stores`), formed when a template first asks.
+    deferred: OnceLock<DeferredStores>,
+}
+
+impl ProgramMetadata {
+    /// The deferral of `program`, whose stores write the coordinate its
+    /// loads read.
+    fn deferred(&self, program: &[solve::LinearOp], output_indices: &[usize]) -> &DeferredStores {
+        self.deferred.get_or_init(|| {
+            let slots: Vec<Vec<usize>> = self
+                .output_targets
+                .iter()
+                .map(|range| {
+                    // An operation that stores no output has no slot.
+                    range
+                        .as_ref()
+                        .map_or_else(Vec::new, |range| output_indices[range.clone()].to_vec())
+                })
+                .collect();
+            deferred_stores::defer_stores(program, &slots, &self.load_slots, true)
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -154,6 +178,14 @@ impl Object for PlanProgramValue {
                     .collect::<Vec<_>>(),
             )),
             "temporary_count" => Some(Value::from(metadata.temporary_count)),
+            "flush_end" => Some(Value::from_serialize(
+                &metadata
+                    .deferred(
+                        &self.block.programs()[self.index],
+                        self.block.output_indices(),
+                    )
+                    .end,
+            )),
             _ => None,
         }
     }
@@ -210,6 +242,15 @@ impl PlanOpValue {
     fn op(&self) -> &solve::LinearOp {
         &self.block.programs()[self.program_index][self.op_index]
     }
+
+    fn deferral(&self) -> &deferred_stores::OpDeferral {
+        &self.metadata[self.program_index]
+            .deferred(
+                &self.block.programs()[self.program_index],
+                self.block.output_indices(),
+            )
+            .ops[self.op_index]
+    }
 }
 
 impl Object for PlanOpValue {
@@ -232,6 +273,8 @@ impl Object for PlanOpValue {
                 ));
             }
             "passed_inputs" => return Some(passed_inputs(passed, self.op_index, self.op())),
+            "flush" => return Some(Value::from_serialize(&self.deferral().flush)),
+            "held" => return self.deferral().held.as_ref().map(Value::from_serialize),
             _ => {}
         }
         if key.as_str()? == "load_arg" {
@@ -337,7 +380,7 @@ fn build_program_metadata(
             &mut output_count,
         )?);
     }
-    Ok(ProgramMetadata {
+    let metadata = ProgramMetadata {
         output_targets,
         output_count,
         temporary_count,
@@ -352,7 +395,9 @@ fn build_program_metadata(
             })
             .collect(),
         passed: solve::passed_pure_call_inputs(program),
-    })
+        deferred: OnceLock::new(),
+    };
+    Ok(metadata)
 }
 
 fn take_output_target(

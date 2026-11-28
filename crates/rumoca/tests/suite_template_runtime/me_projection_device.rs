@@ -65,7 +65,8 @@ fn render_device_unit(
 /// loop through a pure function with a loop, a loop through a function of a
 /// parameter table, a loop through a function whose
 /// assertion fails at some points, an initialization residual that
-/// calls a function, and a switching chart set.
+/// calls a function, a program whose second output is not finite at some
+/// points, and a switching chart set.
 pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
     let compile = |source: &str, model: &str| {
         rumoca::Compiler::new()
@@ -105,6 +106,10 @@ pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
             "DeviceAffineChain",
         ),
         (
+            compile(NONFINITE_OUTPUT, "DeviceNonfiniteOutput"),
+            "DeviceNonfiniteOutput",
+        ),
+        (
             compile(
                 include_str!("../fixtures/index_reduction/SplitCircleChart.mo"),
                 "SplitCircleChart",
@@ -113,6 +118,20 @@ pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
         ),
     ]
 }
+
+/// An assignment program of three outputs whose second overflows at the
+/// last points (`x` reaches 1.21 there): the refresh fails at that store,
+/// with the first output stored and the third not. (A loop beside it gives
+/// the unit a projection block.)
+const NONFINITE_OUTPUT: &str = "model DeviceNonfiniteOutput
+  Real x(start=1, fixed=true);
+  Real z(start=0.5);
+  Real v[3];
+equation
+  der(x) = -z;
+  z + 0.1*sin(z) = x;
+  v = {2*x, exp(600*x), x + 3};
+end DeviceNonfiniteOutput;";
 
 const TORN_LOOP: &str = "model DeviceTornLoop
   output Real x(start=1, fixed=true);

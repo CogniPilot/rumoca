@@ -354,6 +354,37 @@ fn a_program_passes_a_parameter_table_in_place() {
     );
 }
 
+/// A device assignment program holds its output values in locals and stores
+/// them together, in order, testing each held value: through it, the lanes
+/// of `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as
+/// the FMI component, bit for bit and by status, the second output of
+/// `DeviceNonfiniteOutput` overflowing at its last points.
+#[test]
+fn a_device_assignment_program_stores_its_outputs_together() {
+    let (compiled, _) = models()
+        .into_iter()
+        .find(|(_, model)| *model == "DeviceNonfiniteOutput")
+        .expect("the non-finite output model");
+    let unit = device_unit(&compiled);
+    let programs: Vec<&str> = unit
+        .split("int rmc_asg_p")
+        .skip(1)
+        .map(|rest| rest.split("\n}\n").next().unwrap_or(rest))
+        .collect();
+    assert!(
+        programs
+            .iter()
+            .any(|program| program.contains("const double o0 = r[")
+                && program.contains("const double o2 = r[")
+                && program.contains(
+                    "{ double* const y = m->y; if (isfinite(o0) && isfinite(o1) && isfinite(o2)) {"
+                )
+                && program.contains("if (!isfinite(o1)) return 1;")
+                && !program.contains("if (!isfinite(m->y[")),
+        "a program holds its three outputs and stores them together: {programs:#?}"
+    );
+}
+
 /// A lowered model reaches the device kernel through the admission of the C
 /// component: one whose initial vector disagrees with its layout is refused
 /// before any unit is rendered, with the component's reason.

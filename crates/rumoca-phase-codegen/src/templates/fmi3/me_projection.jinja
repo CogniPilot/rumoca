@@ -2502,14 +2502,30 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 {%- endif %}
 {%- endmacro %}
 
+{#- The held output values `stores` of a device assignment program
+    (`deferred_stores`), stored at once in their order when every one is
+    finite; otherwise stored in order up to the first non-finite one, which
+    fails the program as its own store would. #}
+{%- macro held_flush(stores) %}
+    { double* const y = m->y; if ({% for s in stores %}isfinite(o{{ s.local }}){{ " && " if not loop.last }}{% endfor %}) {{ "{" }}{% for s in stores %} y[{{ s.slot }}] = o{{ s.local }};{% endfor %} } else {{ "{" }}{% for s in stores %} y[{{ s.slot }}] = o{{ s.local }}; if (!isfinite(o{{ s.local }})) return 1;{% endfor %} } }
+{%- endmacro %}
 {#- Every issued exact-assignment program once: 0 stored, 1 a non-finite
-    store, -1 a failed pure call. -#}
+    store, -1 a failed pure call. A device program holds its output values
+    and stores them together (`held_flush`). -#}
 {%- macro assignment_functions(me, device=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
 {%- for program in me.assign.plan.programs %}
 {{ q }} {% if program.ops|length > rmc_inline_program_max_ops %}RMC_NOINLINE {% endif %}int rmc_asg_p{{ loop.index0 }}(ModelInstance* m) {
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
-{%- if op.kind == "StoreOutputRange" and op.output_span is defined %}
+{%- if device and op.flush|length > 0 %}{{ held_flush(op.flush) }}{% endif %}
+{%- if device and op.held is defined %}
+{%- for item in op.held %}
+{%- if item.hold is defined %}
+    const double o{{ item.hold.local }} = r[{{ item.hold.src }}];
+{%- else %}{{ held_flush(item.flush) }}
+{%- endif %}
+{%- endfor %}
+{%- elif op.kind == "StoreOutputRange" and op.output_span is defined %}
 {{ store_range(op, "m->y", "1") }}
 {%- elif op.kind == "StoreOutputRange" %}
 {%- for output_index in op.output_indices %}
@@ -2522,6 +2538,7 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 {%- endif %}
 {%- endif %}
 {%- endfor %}
+{%- if device and program.flush_end|length > 0 %}{{ held_flush(program.flush_end) }}{% endif %}
     return 0;
 }
 {%- endfor %}
