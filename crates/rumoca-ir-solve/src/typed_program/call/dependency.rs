@@ -365,14 +365,7 @@ fn derive_execution(
                 destinations,
                 ..
             } => {
-                substitute_call(
-                    *owner,
-                    arguments,
-                    destinations,
-                    &mut registers,
-                    available,
-                    spanned.provenance(),
-                )?;
+                substitute_call(*owner, arguments, destinations, &mut registers, context)?;
             }
             SolveOperation::Fold {
                 state_captures,
@@ -531,16 +524,21 @@ fn substitute_call(
     arguments: &[SolveRegisterId],
     destinations: &[SolveRegisterId],
     registers: &mut [Vec<SolveCallDependency>],
-    available: SolvePureCallTableView<'_>,
-    provenance: Span,
+    context: regions::Context<'_>,
 ) -> Result<(), SolveProgramConstructionError> {
+    let regions::Context {
+        available,
+        provenance,
+        work,
+        ..
+    } = context;
     let error = || SolveProgramConstructionError::InvalidCallInterface { provenance };
     let interface = available.get(owner.index() as usize).ok_or_else(error)?;
     let summaries = interface.dependencies;
     if summaries.len() != destinations.len() {
         return Err(error());
     }
-    let mut substitution = substitution::Substitution::default();
+    let mut substitution = substitution::Substitution::metered(work);
     for (output_index, (destination, inputs)) in destinations.iter().zip(summaries).enumerate() {
         let result = substitute_output(
             &mut substitution,
@@ -562,7 +560,7 @@ fn substitute_call(
 /// `registers` that holds the dependencies of an input leaf. A call and one
 /// followed pass of a loop are both this substitution.
 fn substitute_output(
-    substitution: &mut substitution::Substitution,
+    substitution: &mut substitution::Substitution<'_>,
     summary: &[SolveCallDependency],
     output: &SolveValueType,
     inputs: &[SolveValueType],

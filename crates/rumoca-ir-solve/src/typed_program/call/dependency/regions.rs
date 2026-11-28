@@ -113,9 +113,9 @@ fn insert_operand(
 
 /// The registers a region operation reads, with the substitution all its
 /// destinations share.
-struct Reads<'a> {
+struct Reads<'a, 'm> {
     registers: &'a [Vec<SolveCallDependency>],
-    substitution: Substitution,
+    substitution: Substitution<'m>,
 }
 
 /// Substitute readonly captures; carried inputs and static binders are handled
@@ -127,7 +127,7 @@ fn capture_dependencies(
     summary: &[SolveCallDependency],
     rank: usize,
     consume: Option<&Coordinates>,
-    reads: &mut Reads<'_>,
+    reads: &mut Reads<'_, '_>,
 ) -> Result<Vec<SolveCallDependency>, SolveProgramConstructionError> {
     let error = || SolveProgramConstructionError::InvalidCallInterface {
         provenance: context.provenance,
@@ -182,7 +182,7 @@ pub(super) fn conditional(
     let mut results = Vec::new();
     let mut reads = Reads {
         registers,
-        substitution: Substitution::default(),
+        substitution: Substitution::metered(context.work),
     };
     for (index, destination) in destinations.iter().enumerate() {
         let rank = context.body.register_types()[destination.index()]
@@ -257,7 +257,7 @@ fn fold(
     let mut results = Vec::new();
     let mut reads = Reads {
         registers,
-        substitution: Substitution::default(),
+        substitution: Substitution::metered(context.work),
     };
     for (index, destination) in destinations.iter().enumerate() {
         if continuation.is_none()

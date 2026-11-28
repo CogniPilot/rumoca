@@ -505,7 +505,16 @@ fn fold_followed_for_one_pass_leaves_the_unwritten_elements_on_their_initial_val
 /// `k := 0; a := y; for i in 1:count loop k := k + 1; a[k] := x[k]; end for`
 /// over `x[n]` and `y[n]`: the counter is a carried Integer the passes fix.
 fn rows_written_at_a_carried_counter(count: i64, size: u32) -> Vec<BTreeSet<usize>> {
-    let table = SolvePureCallTable::construct(profile(), |table| {
+    output_coordinates(
+        carried_counter_table(count, size).owners()[0].call_site(),
+        false,
+    )
+}
+
+/// The table of [`rows_written_at_a_carried_counter`]'s owner; building it
+/// derives the owner's dependencies.
+fn carried_counter_table(count: i64, size: u32) -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(), |table| {
         table.add_owner(
             identity(1420),
             vec![real_shape(vec![size]), real_shape(vec![size])],
@@ -522,16 +531,7 @@ fn rows_written_at_a_carried_counter(count: i64, size: u32) -> Vec<BTreeSet<usiz
                     &[x],
                     span(1424),
                     |region, carried, captures, _, result| {
-                        let k = region.load(carried[0], span(1425))?;
-                        let rows = region.load(carried[1], span(1426))?;
-                        let x = region.load(captures[0], span(1427))?;
-                        let one = region
-                            .constant(SolveValue::integer(profile(), 1).unwrap(), span(1428))?;
-                        let k = region.binary(SolveBinaryOperator::Add, k, one, span(1429))?;
-                        let value = region.project_element_dynamic(x, &[k], span(1430))?;
-                        let rows = region.update_element(rows, value, &[k], span(1431))?;
-                        region.store(result[0], k, span(1432))?;
-                        region.store(result[1], rows, span(1433))
+                        counter_pass(region, carried, captures, result)
                     },
                 )?;
                 builder.store(outputs[0], values[1], span(1434))
@@ -539,8 +539,102 @@ fn rows_written_at_a_carried_counter(count: i64, size: u32) -> Vec<BTreeSet<usiz
         )?;
         Ok(())
     })
-    .unwrap();
-    output_coordinates(table.owners()[0].call_site(), false)
+    .unwrap()
+}
+
+/// One pass of `k := k + 1; a[k] := x[k]` over the carried `(k, a)` and the
+/// captured `x`.
+fn counter_pass<'p>(
+    region: &mut crate::TypedProgramBuilder<'p>,
+    carried: &[crate::ProgramSlot<'p>],
+    captures: &[crate::ProgramSlot<'p>],
+    result: &[crate::ProgramSlot<'p>],
+) -> Result<(), SolveProgramConstructionError> {
+    let k = region.load(carried[0], span(1425))?;
+    let rows = region.load(carried[1], span(1426))?;
+    let x = region.load(captures[0], span(1427))?;
+    let one = region.constant(SolveValue::integer(profile(), 1).unwrap(), span(1428))?;
+    let k = region.binary(SolveBinaryOperator::Add, k, one, span(1429))?;
+    let value = region.project_element_dynamic(x, &[k], span(1430))?;
+    let rows = region.update_element(rows, value, &[k], span(1431))?;
+    region.store(result[0], k, span(1432))?;
+    region.store(result[1], rows, span(1433))
+}
+
+/// `a := y; for j in 1:outer loop k := 0; for i in 1:inner loop k := k + 1;
+/// a[k] := x[k]; end for; end for` over `x[n]` and `y[n]`: once the inner
+/// passes have run, every element of the carried `a` has its own relation.
+fn nested_carried_counter_table(outer: i64, inner: i64, size: u32) -> SolvePureCallTable {
+    SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(1440),
+            vec![real_shape(vec![size]), real_shape(vec![size])],
+            vec![SolvePureCallOutput::result(real_shape(vec![size]))],
+            span(1440),
+            |builder, inputs, outputs| {
+                let x = builder.load(inputs[0], span(1441))?;
+                let y = builder.load(inputs[1], span(1442))?;
+                let values = builder.fold(
+                    passes(outer),
+                    &[y],
+                    &[x],
+                    span(1443),
+                    |region, carried, captures, _, result| {
+                        rewrite_pass(region, carried, captures, result, inner)
+                    },
+                )?;
+                builder.store(outputs[0], values[0], span(1458))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// One outer pass of [`nested_carried_counter_table`]: `k := 0`, then
+/// `inner` passes of [`counter_pass`] over the carried `a`.
+fn rewrite_pass<'p>(
+    region: &mut crate::TypedProgramBuilder<'p>,
+    carried: &[crate::ProgramSlot<'p>],
+    captures: &[crate::ProgramSlot<'p>],
+    result: &[crate::ProgramSlot<'p>],
+    inner: i64,
+) -> Result<(), SolveProgramConstructionError> {
+    let rows = region.load(carried[0], span(1444))?;
+    let x = region.load(captures[0], span(1445))?;
+    let zero = region.constant(SolveValue::integer(profile(), 0).unwrap(), span(1446))?;
+    let written = region.fold(
+        passes(inner),
+        &[zero, rows],
+        &[x],
+        span(1447),
+        |region, carried, captures, _, result| counter_pass(region, carried, captures, result),
+    )?;
+    region.store(result[0], written[1], span(1457))
+}
+
+#[test]
+fn a_fold_stops_following_once_the_substitution_work_it_causes_is_spent() {
+    use crate::typed_program::call::dependency::followed_work;
+    // 64 outer passes around 64 inner ones walk about 38,000 operations,
+    // inside the budget by operations alone. But once the inner passes have
+    // run, every element of the carried array has its own relation, and each
+    // inner pass substitutes all of them: that work spends the budget long
+    // before the last pass, and the folds keep the summary over all passes
+    // from there.
+    followed_work::reset();
+    nested_carried_counter_table(64, 64, 64);
+    let nested = followed_work::most();
+    assert!(
+        nested.passes > 0 && nested.passes < 64 + 64 * 64,
+        "{} of {} passes followed",
+        nested.passes,
+        64 + 64 * 64
+    );
+    // The single fold costs little per pass and is followed in every pass.
+    followed_work::reset();
+    carried_counter_table(64, 64);
+    assert_eq!(followed_work::most().passes, 64);
 }
 
 #[test]

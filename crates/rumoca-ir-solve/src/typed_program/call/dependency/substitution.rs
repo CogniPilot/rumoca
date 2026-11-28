@@ -10,6 +10,7 @@
 //! order. Inserting a relation again adds nothing, so the result is the one
 //! composing and inserting every pair in turn would give.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 
@@ -58,8 +59,16 @@ impl Interned {
 
 /// One call's substitution state. Entries keyed by a register are dropped
 /// when the call assigns that register.
-#[derive(Default)]
-pub(super) struct Substitution {
+///
+/// A substitution inside a derivation charges what it does to that
+/// derivation's work budget: one unit per argument relation it walks and one
+/// per composition it builds, the work that grows with element-exact
+/// dependency sets. The followed passes of a loop stop once the budget cannot
+/// pay for another, so the cost of following is bounded by the cost it
+/// causes, not only by the operations it walks.
+pub(super) struct Substitution<'m> {
+    /// The derivation's work budget, `None` outside a derivation.
+    meter: Option<&'m Cell<usize>>,
     interned: Interned,
     /// Each argument register's relations.
     arguments: HashMap<usize, Vec<Relation>>,
@@ -113,7 +122,36 @@ pub(super) struct Read<'a> {
     pub access: Option<&'a Coordinates>,
 }
 
-impl Substitution {
+impl<'m> Substitution<'m> {
+    /// A substitution charging its work to `meter`, a derivation's budget.
+    pub(super) fn metered(meter: &'m Cell<usize>) -> Self {
+        Self::with_meter(Some(meter))
+    }
+
+    /// A substitution outside any derivation's budget, for unit tests.
+    #[cfg(test)]
+    pub(super) fn unmetered() -> Self {
+        Self::with_meter(None)
+    }
+
+    fn with_meter(meter: Option<&'m Cell<usize>>) -> Self {
+        Self {
+            meter,
+            interned: Interned::default(),
+            arguments: HashMap::new(),
+            composed: HashMap::new(),
+            reads: HashMap::new(),
+            finished: HashMap::new(),
+        }
+    }
+
+    /// Spend `units` of the derivation's budget; it never goes below zero.
+    fn charge(&self, units: usize) {
+        if let Some(meter) = self.meter {
+            meter.set(meter.get().saturating_sub(units));
+        }
+    }
+
     pub(super) fn finished(
         &self,
         summary: &[SolveCallDependency],
@@ -200,6 +238,7 @@ impl Substitution {
         compose: &mut impl FnMut(&Coordinates, &Coordinates) -> Result<Option<Coordinates>, E>,
         overflow: &impl Fn() -> E,
     ) -> Result<Option<u32>, E> {
+        self.charge(1);
         let relation = compose(
             &self.interned.coordinates[source as usize],
             &self.interned.coordinates[access as usize],
@@ -228,6 +267,7 @@ impl Substitution {
                 .ok_or_else(overflow)?;
             self.arguments.insert(register, relations);
         }
+        self.charge(self.arguments[&register].len());
         let mut composed = IndexSet::new();
         for index in 0..self.arguments[&register].len() {
             let (input, count, source) = self.arguments[&register][index];

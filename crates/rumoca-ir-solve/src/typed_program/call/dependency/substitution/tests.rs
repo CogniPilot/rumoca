@@ -105,7 +105,7 @@ fn shared_and_repeated_reads_give_the_original_union() {
             })
             .collect();
         let accesses: Vec<_> = (0..3).map(|_| relation(&mut random)).collect();
-        let mut substitution = Substitution::default();
+        let mut substitution = Substitution::unmetered();
         // Several outputs of one call, each with repeated reads.
         for _ in 0..4 {
             let reads: Vec<_> = (0..1 + random.next(8))
@@ -134,7 +134,7 @@ fn a_reassigned_register_is_read_again() {
     let second = vec![SolveCallDependency::whole_run(2, 3)];
     let mut registers = vec![first];
     let reads = [(0, Some(access))];
-    let mut substitution = Substitution::default();
+    let mut substitution = Substitution::unmetered();
     assert_eq!(
         substituted(&mut substitution, &reads, &registers),
         naive(&reads, &registers)
@@ -168,7 +168,7 @@ fn an_over_budget_composition_widens_as_before() {
     );
     let registers = vec![vec![SolveCallDependency::exact_run(0, 1, wide)]];
     let reads = [(0, Some(access))];
-    let result = substituted(&mut Substitution::default(), &reads, &registers);
+    let result = substituted(&mut Substitution::unmetered(), &reads, &registers);
     assert_eq!(result, naive(&reads, &registers));
     assert!(result.iter().all(SolveCallDependency::is_whole_input));
 }
