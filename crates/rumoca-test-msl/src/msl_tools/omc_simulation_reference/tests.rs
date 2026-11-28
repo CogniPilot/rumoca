@@ -1267,3 +1267,118 @@ fn a_timing_carries_its_run_and_runner_in_ci_and_none_locally() {
         serde_json::Value::Null
     );
 }
+
+/// The timed run's step on a live session: a finished run is a success with
+/// its wall time, and a run `omc` never answers is a timeout that poisons the
+/// session, so the pool kills and respawns it.
+#[test]
+fn a_timed_run_reports_a_finished_run_and_a_timeout_that_poisons_the_session() {
+    let job = TimedSimulation {
+        stop_time: 1.0,
+        use_experiment: false,
+        sim_timeout: Duration::from_secs(5),
+    };
+    let impatient = TimedSimulation {
+        sim_timeout: Duration::from_millis(200),
+        ..job
+    };
+    let work = tempfile::tempdir().expect("work dir");
+    let (mut session, server) =
+        omc_session::fake_session(work.path(), omc_session::finishing_omc(work.path()));
+    let (finished, poisoned) = job.run(&mut session, "M");
+    assert!(!poisoned);
+    assert!(!finished.timed_out);
+    assert_eq!(finished.result.status, "success", "{:?}", finished.result);
+    assert_eq!(
+        finished.result.omc_wall_seconds,
+        Some(round3(finished.elapsed_seconds))
+    );
+    drop(session);
+    let requests = server.join().expect("fake omc thread");
+    assert_eq!(
+        requests[0],
+        "simulate(M, stopTime=1, outputFormat=\"csv\", fileNamePrefix=\"M\")"
+    );
+
+    let (mut hung, server) = omc_session::fake_session(work.path(), |_| None);
+    let (timeout, poisoned) = impatient.run(&mut hung, "M");
+    assert!(poisoned);
+    assert!(timeout.timed_out);
+    assert_eq!(timeout.result.status, "timeout");
+    drop(hung);
+    server.join().expect("fake omc thread");
+
+    let failed = job.spawn_failed("omc session spawn failed: no omc".to_string());
+    assert_eq!(failed.result.status, "error");
+    assert_eq!(
+        failed.result.error.as_deref(),
+        Some("omc session spawn failed: no omc")
+    );
+    assert!(!failed.timed_out);
+}
+
+/// The calibration pass times every pinned calibration model in the session
+/// pool, and records each one even when no session can be spawned, under the
+/// context the timings were taken in.
+#[test]
+fn the_calibration_pass_records_every_calibration_model_and_its_context() {
+    let root = tempfile::tempdir().expect("root");
+    let paths = test_support::unspawnable_paths(root.path());
+    let args = test_support::test_args();
+    let section = calibration::time_calibration_set(&args, 2, &paths).expect("calibration pass");
+    let models = section["models"].as_object().expect("models");
+    assert_eq!(
+        models.len(),
+        rumoca_msl_quality::speed::CALIBRATION_MODELS.len()
+    );
+    for (model, timing) in models {
+        assert_eq!(timing["status"], "error", "{model}: {timing}");
+        assert_eq!(timing["timed_out"], false, "{model}: {timing}");
+    }
+    assert_eq!(section["context"]["workers"], 2);
+    assert_eq!(section["context"]["omc_threads"], 1);
+    assert!(section["context"].get("run").is_some());
+    assert!(section["elapsed_seconds"].as_f64().is_some());
+}
+
+/// A model's runtime timings are one definition: read from its result while
+/// the reference is built, and from that result's JSON by every later reader.
+#[test]
+fn runtime_seconds_read_the_same_from_a_result_and_from_its_json() {
+    let result = SimModelResult {
+        status: "success".to_string(),
+        sim_system_seconds: Some(0.5),
+        omc_wall_seconds: Some(1.5),
+        rumoca_status: Some("sim_ok".to_string()),
+        rumoca_sim_seconds: Some(0.2),
+        rumoca_sim_run_seconds: Some(0.1),
+        rumoca_sim_wall_seconds: Some(0.3),
+        ..empty_omc_result()
+    };
+    let seconds = runtime_seconds(&result);
+    assert!(seconds.both_succeeded);
+    assert_eq!(seconds.omc_sim_system_seconds, Some(0.5));
+    assert_eq!(seconds.rumoca_sim_run_seconds, Some(0.1));
+    let json = serde_json::to_value(&result).expect("result json");
+    assert_eq!(RuntimeSeconds::from_model_json(&json), seconds);
+
+    let rumoca_failed = SimModelResult {
+        rumoca_status: Some("sim_fail".to_string()),
+        ..result
+    };
+    assert!(!runtime_seconds(&rumoca_failed).both_succeeded);
+    assert_eq!(
+        RuntimeSeconds::from_model_json(&serde_json::to_value(&rumoca_failed).expect("json")),
+        runtime_seconds(&rumoca_failed)
+    );
+}
+
+/// OMC's timing window ends when the payload is written and lasted the run.
+#[test]
+fn the_timing_window_ends_now_and_lasts_the_run() {
+    let window = output::timing_window_ending_now(12.5);
+    let started = window["started_unix_seconds"].as_f64().expect("start");
+    let finished = window["finished_unix_seconds"].as_f64().expect("finish");
+    assert!((finished - started - 12.5).abs() < 1e-6, "{window}");
+    assert!(finished > 1.7e9, "{window}");
+}

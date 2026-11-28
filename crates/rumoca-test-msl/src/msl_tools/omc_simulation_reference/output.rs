@@ -764,10 +764,8 @@ fn print_omc_assertion_snapshot(state: &SimRunState) {
     }
 }
 
-/// The host these references were timed on: its CPU counts and, on a CI
-/// runner, the runner image and environment.
 /// The unix-seconds window that ends now and lasted `seconds`.
-fn timing_window_ending_now(seconds: f64) -> Value {
+pub(super) fn timing_window_ending_now(seconds: f64) -> Value {
     let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
         return Value::Null;
     };
@@ -793,6 +791,8 @@ pub(super) fn run_provenance_from(get: impl Fn(&str) -> Option<String>) -> Value
     })
 }
 
+/// The host these references were timed on: its CPU counts and, on a CI
+/// runner, the runner image and environment.
 pub(super) fn host_description() -> Value {
     json!({
         "logical_cpus": std::thread::available_parallelism().map(usize::from).ok(),

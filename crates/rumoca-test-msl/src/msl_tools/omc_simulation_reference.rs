@@ -32,6 +32,8 @@ mod simulation_result;
 mod speed_report;
 mod state_selection;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 mod tight_reference;
 use omc_session::{OmcEvalError, OmcSession, OmcSimOutcome};

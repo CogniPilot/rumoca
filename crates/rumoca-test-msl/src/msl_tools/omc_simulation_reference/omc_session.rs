@@ -454,9 +454,148 @@ fn extract_record_f64(record: &str, field: &str) -> Option<f64> {
     token.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// A session on a fake `omc`, for tests that drive the session's own
+/// transport without OpenModelica: the same ZeroMQ REQ socket, answered by a
+/// REP thread that replies to each request with `reply(request)`. A request
+/// `reply` answers with `None` is left unanswered, as a hung `omc` leaves it.
+/// The session's process is this test binary listing no tests, so the fake
+/// runs wherever the tests do. The thread returns every request it received.
+#[cfg(test)]
+pub(super) fn fake_session(
+    work_dir: &Path,
+    reply: impl Fn(&str) -> Option<String> + Send + 'static,
+) -> (OmcSession, std::thread::JoinHandle<Vec<String>>) {
+    std::fs::create_dir_all(work_dir).expect("fake omc work dir");
+    let ctx = zmq::Context::new();
+    let server = ctx.socket(zmq::REP).expect("fake omc REP socket");
+    server.set_linger(0).expect("fake omc linger");
+    server
+        .set_rcvtimeo(10_000)
+        .expect("fake omc receive timeout");
+    server.bind("tcp://127.0.0.1:*").expect("bind fake omc");
+    let endpoint = server
+        .get_last_endpoint()
+        .expect("fake omc endpoint")
+        .expect("utf-8 fake omc endpoint");
+    let socket = ctx.socket(zmq::REQ).expect("fake omc REQ socket");
+    socket.set_linger(0).expect("REQ linger");
+    socket.connect(&endpoint).expect("connect to fake omc");
+    let server = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        while let Ok(Ok(request)) = server.recv_string(0) {
+            let quit = request == "quit()";
+            let answer = if quit {
+                Some("true".to_string())
+            } else {
+                reply(&request)
+            };
+            requests.push(request);
+            let Some(answer) = answer else { break };
+            if server.send(answer.as_str(), 0).is_err() || quit {
+                break;
+            }
+        }
+        requests
+    });
+    let child = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--list", "--exact", "no test has this name"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("fake omc process");
+    let session = OmcSession {
+        child,
+        socket,
+        _ctx: ctx,
+        port_file: work_dir.join("openmodelica.fake.port"),
+        work_dir: work_dir.to_path_buf(),
+    };
+    (session, server)
+}
+
+/// A fake `omc` reply (see [`fake_session`]) that finishes every
+/// `simulate(...)`: it writes the request's `{fileNamePrefix}_res.csv` in
+/// `work_dir`, a channel `u` over [0, 1], and replies with the record of a run
+/// that finished with that result file. `getErrorString()` is answered with no
+/// error, and any other request with `true`.
+#[cfg(test)]
+pub(super) fn finishing_omc(work_dir: &Path) -> impl Fn(&str) -> Option<String> + Send + 'static {
+    let work_dir = work_dir.to_path_buf();
+    move |request: &str| {
+        if request == "getErrorString()" {
+            return Some("\"\"".to_string());
+        }
+        let Some(prefix) = request
+            .strip_prefix("simulate(")
+            .and_then(|rest| rest.split("fileNamePrefix=\"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+        else {
+            return Some("true".to_string());
+        };
+        let result = work_dir.join(format!("{prefix}_res.csv"));
+        std::fs::write(&result, "\"time\",\"u\"\n0,0\n0.5,1\n1,0\n").expect("fake result file");
+        Some(format!(
+            "record SimulationResult\n    resultFile = \"{}\",\n    \
+             simulationOptions = \"startTime = 0.0, stopTime = 1.0, numberOfIntervals = 2, \
+             tolerance = 1e-06, method = 'dassl', fileNamePrefix = '{prefix}', options = '', \
+             outputFormat = 'csv', variableFilter = '.*', cflags = '', simflags = ''\",\n    \
+             messages = \"LOG_SUCCESS | info | The initialization finished successfully without homotopy method.\n\
+             LOG_SUCCESS | info | The simulation finished successfully.\n\",\n    \
+             timeFrontend = 0.01,\n    timeSimulation = 0.02,\n    timeTotal = 0.5\n\
+             end SimulationResult;",
+            result.display().to_string().replace('\\', "/")
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The request a session sends for one model is exactly the
+    /// `simulate(...)` call with its options and file prefix, and the result
+    /// file that same request wrote is the outcome's fresh result.
+    #[test]
+    fn a_request_reads_the_result_file_that_same_request_wrote() {
+        let work = tempfile::tempdir().expect("work dir");
+        let (mut session, server) = fake_session(work.path(), finishing_omc(work.path()));
+        let outcome = session
+            .simulate_with_options("M", ", tolerance=1e-8", "M_tight", Duration::from_secs(5))
+            .expect("the fake omc replies");
+        assert!(outcome.fresh_result.is_some(), "{outcome:?}");
+        assert!(
+            outcome
+                .result_file
+                .as_deref()
+                .is_some_and(|file| file.ends_with("M_tight_res.csv")),
+            "{outcome:?}"
+        );
+        assert_eq!(outcome.settings.tolerance, Some(1e-6));
+        drop(session);
+        let requests = server.join().expect("fake omc thread");
+        assert_eq!(
+            requests[..2],
+            [
+                "simulate(M, tolerance=1e-8, outputFormat=\"csv\", fileNamePrefix=\"M_tight\")"
+                    .to_string(),
+                "getErrorString()".to_string(),
+            ]
+        );
+        assert_eq!(requests.last().map(String::as_str), Some("quit()"));
+    }
+
+    /// A request `omc` never answers times out within its budget, which tells
+    /// the caller to kill and respawn the session.
+    #[test]
+    fn an_unanswered_request_times_out() {
+        let work = tempfile::tempdir().expect("work dir");
+        let (mut session, server) = fake_session(work.path(), |_| None);
+        let outcome = session.simulate_with_options("M", "", "M", Duration::from_millis(200));
+        assert!(matches!(outcome, Err(OmcEvalError::Timeout)), "{outcome:?}");
+        drop(session);
+        assert_eq!(server.join().expect("fake omc thread").len(), 1);
+    }
 
     #[test]
     fn a_session_requires_the_pinned_services_package() {

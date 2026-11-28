@@ -467,4 +467,163 @@ mod tests {
             .expect("a flagged reference has one");
         assert_eq!(tight.data, trace(true).data);
     }
+
+    fn tight_job<'a>(
+        paths: &'a MslPaths,
+        model: &str,
+        sim_timeout: Duration,
+    ) -> TightSimulation<'a> {
+        TightSimulation {
+            paths,
+            options: HashMap::from([(model.to_string(), ", tolerance=1e-8".to_string())]),
+            tolerances: HashMap::from([(model.to_string(), 1e-8)]),
+            sim_timeout,
+        }
+    }
+
+    /// A tight rerun asks the session for the model's tight options under its
+    /// own file prefix, and declares the trace written from the result file
+    /// that same request produced, at the tight tolerance.
+    #[test]
+    fn a_tight_rerun_declares_the_trace_of_its_own_result_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(temp.path());
+        let job = tight_job(&paths, "Event", Duration::from_secs(5));
+        let (mut session, server) = super::super::omc_session::fake_session(
+            &paths.sim_work_dir,
+            super::super::omc_session::finishing_omc(&paths.sim_work_dir),
+        );
+        let (declared, poisoned) = job.run(&mut session, "Event");
+        assert!(!poisoned);
+        let relative = tight_trace_relative("Event");
+        assert_eq!(
+            declared,
+            TightReference::Trace {
+                file: relative.to_string_lossy().replace('\\', "/"),
+                tolerance: 1e-8,
+            }
+        );
+        let written = load_trace_json(&paths.results_dir.join(&relative)).expect("tight trace");
+        assert_eq!(written.names, vec!["u".to_string()]);
+        drop(session);
+        let requests = server.join().expect("fake omc thread");
+        assert_eq!(
+            requests[0],
+            format!(
+                "simulate(Event, tolerance=1e-8, outputFormat=\"csv\", fileNamePrefix=\"{}\")",
+                tight_file_prefix("Event")
+            )
+        );
+        assert_eq!(tight_file_prefix("Event"), "Event_tight");
+    }
+
+    /// A tight rerun that never answers, or whose run failed, declares why it
+    /// has no reference; only the unanswered one poisons its session.
+    #[test]
+    fn a_tight_rerun_without_a_result_declares_why() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(temp.path());
+        let job = tight_job(&paths, "Event", Duration::from_millis(200));
+        let (mut hung, server) =
+            super::super::omc_session::fake_session(&paths.sim_work_dir, |_| None);
+        let (declared, poisoned) = job.run(&mut hung, "Event");
+        assert!(poisoned);
+        assert!(
+            matches!(&declared, TightReference::Unavailable { reason } if reason == "Timeout"),
+            "{declared:?}"
+        );
+        drop(hung);
+        server.join().expect("fake omc thread");
+
+        let failed = SimModelResult {
+            status: "error".to_string(),
+            error: Some("division by zero".to_string()),
+            ..super::super::empty_omc_result()
+        };
+        assert_eq!(
+            job.declare("Event", &failed),
+            TightReference::Unavailable {
+                reason: "division by zero".to_string()
+            }
+        );
+        let untolerated = TightSimulation {
+            tolerances: HashMap::new(),
+            ..tight_job(&paths, "Event", Duration::from_secs(5))
+        };
+        let (mut session, server) = super::super::omc_session::fake_session(
+            &paths.sim_work_dir,
+            super::super::omc_session::finishing_omc(&paths.sim_work_dir),
+        );
+        let (declared, _) = untolerated.run(&mut session, "Event");
+        assert_eq!(
+            declared,
+            TightReference::Unavailable {
+                reason: "no tight tolerance for the model".to_string()
+            }
+        );
+        drop(session);
+        server.join().expect("fake omc thread");
+        assert_eq!(
+            job.spawn_failed("no omc".to_string()),
+            TightReference::Unavailable {
+                reason: "no omc".to_string()
+            }
+        );
+    }
+
+    /// The post-timing pass reruns only the flagged models, on the session
+    /// pool, and declares each one's outcome in its entry: here, that no
+    /// session could be spawned.
+    #[test]
+    fn the_tight_pass_declares_an_outcome_for_every_flagged_model() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = super::super::test_support::unspawnable_paths(temp.path());
+        let mut results = BTreeMap::from([
+            ("Event".to_string(), cached_entry(&paths, "Event", true)),
+            ("Flat".to_string(), cached_entry(&paths, "Flat", false)),
+        ]);
+        simulate_tight_references(
+            &super::super::test_support::test_args(),
+            1,
+            &paths,
+            &mut results,
+        )
+        .expect("tight pass");
+        assert!(
+            matches!(
+                &results["Event"].tight_reference,
+                Some(TightReference::Unavailable { reason })
+                    if reason.starts_with("omc session spawn failed")
+            ),
+            "{:?}",
+            results["Event"].tight_reference
+        );
+        assert_eq!(results["Flat"].tight_reference, None);
+    }
+
+    /// A model's declared tight trace is read from its entry's serialized
+    /// declaration wherever OMC artifacts are stored or restored.
+    #[test]
+    fn a_serialized_declaration_names_its_tight_trace() {
+        let entry = |reference: TightReference| serde_json::json!({ "tight_reference": serde_json::to_value(reference).unwrap() });
+        let trace = entry(TightReference::Trace {
+            file: "sim_traces/omc/M.tight.json".to_string(),
+            tolerance: 1e-8,
+        });
+        assert_eq!(
+            super::super::super::common::declared_tight_trace_file(&trace),
+            Some("sim_traces/omc/M.tight.json")
+        );
+        let unavailable = entry(TightReference::Unavailable {
+            reason: "timed out".to_string(),
+        });
+        assert_eq!(
+            super::super::super::common::declared_tight_trace_file(&unavailable),
+            None
+        );
+        assert_eq!(
+            super::super::super::common::declared_tight_trace_file(&serde_json::json!({})),
+            None
+        );
+    }
 }
