@@ -53,6 +53,7 @@ MultirotorInnerLoopTests
 Cubs2EstimatorTests
 DynamicsTests
 MicFusionCameraTests
+ExposureClockTests
 NeuralTests
 GroundVehicleTests
 All

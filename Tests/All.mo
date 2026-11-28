@@ -4,6 +4,7 @@ model All "Complete Modelica assertion suite"
   Tests.NeuralTests neural;
   Tests.GroundVehicleTests groundVehicles;
   Tests.MicFusionCameraTests micCamera;
+  Tests.ExposureClockTests exposureClock;
   Tests.RegistrationWeightedTests registrationWeighted;
   Tests.RGBDLoopConsistencyTests loopConsistency;
   Tests.LinearAlgebraTests linearAlgebra;
