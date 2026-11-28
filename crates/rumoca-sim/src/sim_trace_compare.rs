@@ -1330,10 +1330,10 @@ fn compare_single_instant(
     }
     let rumoca_value = settled_value_at_exact_start(rumoca)?;
     let omc_value = settled_value_at_exact_start(omc)?;
-    let error = (rumoca_value - omc_value).abs();
-    if !error.is_finite() {
-        return None;
-    }
+    // Both values are finite, so their difference overflows only between
+    // values at the edge of the finite range, of opposite sign. As on the
+    // trace path, that saturates instead of leaving the channel uncompared.
+    let error = saturate((rumoca_value - omc_value).abs());
     // One sample has no run, so a single-instant channel has no excursion.
     let scale = reference_scale(
         &[omc_value],
@@ -1344,6 +1344,11 @@ fn compare_single_instant(
     let normalization_scale = scale.normalization_scale;
     let normalized_l1_error = saturate(error / normalization_scale);
     let bounded_normalized_l1_error = bounded_error(normalized_l1_error);
+    // The instant is the start, and its initial error is read as the trace
+    // path reads it.
+    let initial_abs_error = initial_abs_error(rumoca, omc, None);
+    let initial_bounded_normalized_error =
+        initial_abs_error.map(|error| bounded_error(saturate(error / normalization_scale)));
     let shape = classify_channel_deviation_shape(
         &[(instant, rumoca_value, omc_value)],
         ChannelErrorSummary {
@@ -1367,8 +1372,8 @@ fn compare_single_instant(
         normalized_l1_error,
         bounded_normalized_l1_error,
         normalized_max_abs_error: normalized_l1_error,
-        initial_abs_error: Some(error),
-        initial_bounded_normalized_error: Some(bounded_normalized_l1_error),
+        initial_abs_error,
+        initial_bounded_normalized_error,
         phasor: None,
         reference_excursion: None,
     })
