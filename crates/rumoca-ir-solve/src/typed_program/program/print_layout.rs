@@ -88,3 +88,40 @@ pub(super) fn static_offsets(
         })
         .collect()
 }
+
+/// The else-if chain a conditional starts: its `if_false` body holds exactly
+/// one top-level conditional, at `link`, and `depth` counts the links of the
+/// chain. A printer prints the chain iteratively instead of nesting one call
+/// per link (#483: an entry-wise matrix built in a loop nests dozens).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub(super) struct SolveElseLink {
+    link: usize,
+    depth: u64,
+}
+
+/// Per operation: the else-if chain a conditional starts, if any. A region's
+/// body is assembled before the program holding it, so a link's depth reads
+/// the chain its target already issued.
+pub(super) fn else_chains(operations: &[SolveSpannedOperation]) -> Box<[Option<SolveElseLink>]> {
+    operations
+        .iter()
+        .map(|spanned| {
+            let SolveOperation::Conditional { if_false, .. } = spanned.operation() else {
+                return None;
+            };
+            let body = if_false.body();
+            let mut nested = body.operations().iter().enumerate().filter(|(_, issued)| {
+                matches!(issued.operation(), SolveOperation::Conditional { .. })
+            });
+            let (link, _) = nested.next()?;
+            if nested.next().is_some() {
+                return None;
+            }
+            let depth = body.else_chains[link].map_or(0, |inner| inner.depth);
+            Some(SolveElseLink {
+                link,
+                depth: depth + 1,
+            })
+        })
+        .collect()
+}

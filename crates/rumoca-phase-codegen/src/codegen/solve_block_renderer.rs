@@ -200,41 +200,38 @@ struct TracedView {
     digest_algorithm: &'static str,
 }
 
-/// Mark every `conditional` operation whose `if_false` body holds exactly one
-/// top-level `conditional`: `else_link` is that operation's index, and
-/// `else_depth` counts the links of the else-if chain it starts, so the
-/// template can print the chain iteratively instead of nesting one macro
-/// call per link (#483: an entry-wise matrix built in a loop nests dozens).
+/// Copy each conditional's issued else-if chain (Solve IR's
+/// `print_layout::else_chains`) onto that operation as `else_link` and
+/// `else_depth`, where the template reads them to print the chain iteratively
+/// (#483). A conditional that starts no chain gets a null link and depth 0, as
+/// before. Nothing is decided here.
 fn mark_else_chains(json: &mut serde_json::Value) {
     match json {
         serde_json::Value::Object(fields) => {
             for value in fields.values_mut() {
                 mark_else_chains(value);
             }
-            if fields.get("operation").and_then(serde_json::Value::as_str) != Some("conditional") {
-                return;
-            }
-            let link = fields
-                .get("if_false")
-                .and_then(|region| region.pointer("/body/operations"))
+            let Some(chains) = fields
+                .get("else_chains")
                 .and_then(serde_json::Value::as_array)
-                .and_then(|operations| {
-                    let mut nested = operations
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, issued)| issued["operation"]["operation"] == "conditional");
-                    let (index, issued) = nested.next()?;
-                    nested.next().is_none().then_some((index, issued))
-                })
-                .map(|(index, issued)| {
-                    let depth = issued["operation"]["else_depth"].as_u64().unwrap_or(0);
-                    (index, depth + 1)
-                });
-            let (link, depth) = link.map_or((serde_json::Value::Null, 0), |(index, depth)| {
-                (serde_json::Value::from(index), depth)
-            });
-            fields.insert("else_link".to_owned(), link);
-            fields.insert("else_depth".to_owned(), serde_json::Value::from(depth));
+                .cloned()
+            else {
+                return;
+            };
+            let Some(operations) = fields
+                .get_mut("operations")
+                .and_then(serde_json::Value::as_array_mut)
+            else {
+                return;
+            };
+            for (issued, chain) in operations.iter_mut().zip(chains) {
+                let operation = &mut issued["operation"];
+                if operation["operation"] != "conditional" {
+                    continue;
+                }
+                operation["else_link"] = chain["link"].clone();
+                operation["else_depth"] = chain["depth"].as_u64().unwrap_or(0).into();
+            }
         }
         serde_json::Value::Array(items) => items.iter_mut().for_each(mark_else_chains),
         _ => {}

@@ -599,6 +599,9 @@ pub struct TypedProgram {
     /// Per operation, the direct offset of a constant-index element access;
     /// see [`print_layout::static_offsets`].
     static_offsets: Box<[Option<u64>]>,
+    /// Per operation, the else-if chain a conditional starts; see
+    /// [`print_layout::else_chains`].
+    else_chains: Box<[Option<print_layout::SolveElseLink>]>,
     #[serde(skip)]
     read_flow: read_flow::ReadFlow,
     #[serde(skip)]
@@ -632,6 +635,7 @@ impl TypedProgram {
         let print = SolvePrintPlan::of(&slots, &register_types, &operations, &storage);
         let alias_of = print_layout::aliased_loads(&slots, &register_types, &operations);
         let static_offsets = print_layout::static_offsets(&register_types, &operations);
+        let else_chains = print_layout::else_chains(&operations);
         let mut program = Self {
             arithmetic,
             slots: slots.into_boxed_slice(),
@@ -642,6 +646,7 @@ impl TypedProgram {
             print,
             alias_of,
             static_offsets,
+            else_chains,
             read_flow,
             fault_flow,
             loop_flow,
