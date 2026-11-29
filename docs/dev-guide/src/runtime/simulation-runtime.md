@@ -17,6 +17,13 @@ in the shared runtime layer, and solver backends are thin adapters.
 | `rumoca-transport-udp`, `rumoca-transport-websocket` | External coupling and viewer transport |
 | `rumoca-web` | Browser viewer assets |
 
+## Native Compilation Reuse
+
+`native_compilation::NativeCompilationCache::during` scopes Cranelift's
+incremental compilation to a host-owned memory budget. Queued functions inherit
+that scope on the parallel compiler threads. Each module applies relocations
+from its own context. Completed scopes report fresh compilations and hits.
+
 ## Shared Responsibilities
 
 These belong in the shared runtime/solver API layer, never duplicated in a
@@ -58,6 +65,13 @@ accepts the backend-owned concrete configuration and derives its cache
 identity from that validated value. Absence and an explicitly supplied
 default are distinct requests; callers do not supply cache keys.
 
+Native embedding hosts can retain the checked component returned by
+`SimulationSession::prepare_component`. Store its retained FMI wire with the
+compiler build, source dependency identity and exact lowering inputs. Decode
+it through `deserialize_fmi_component` and pass it to
+`SimulationSession::from_prepared_component` with the matching options. Each
+call instantiates its own backend, clock, inputs and integrator history.
+
 ## Passive Numerical Observation
 
 `simulate_with_numerical_observation` selects the same numerical path as
@@ -91,6 +105,15 @@ surfaces), scheduled events (`sample`), event actions (`assert`,
 detect or schedule the event, advance to the event instant, write pre
 slots, apply discrete updates, and restart integration. No backend
 rediscovers event structure from expressions.
+
+## Native Entry Diagnostics
+
+Enable the `rumoca_exec_cranelift::native_entry=debug` tracing target before
+constructing native entries to record the first dispatch of each retained
+handle by family. This diagnoses which emitted entries a run actually uses;
+it does not count all emissions or repeated calls. Embedding hosts configure
+their existing tracing subscriber; the CLI accepts this raw target via
+`--trace` with its tracing feature enabled.
 
 ## Failure Diagnostics
 

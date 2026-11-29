@@ -231,6 +231,7 @@ fn define_variable<'target>(
         max: source.maximum().map(&expression),
         nominal: source.nominal().map(expression),
         unit: source.unit().map(str::to_owned),
+        display_unit: source.display_unit().map(str::to_owned),
         state_select: source.state_select(),
         description: source.description().map(str::to_owned),
         enumeration: source.enumeration().cloned(),

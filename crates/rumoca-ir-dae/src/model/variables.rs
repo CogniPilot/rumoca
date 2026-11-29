@@ -299,6 +299,7 @@ fn erase_variable_attributes(attributes: VariableAttributes<'_>) -> VariableAttr
         max: attributes.max.map(ExprId::index),
         nominal: attributes.nominal.map(ExprId::index),
         unit: attributes.unit,
+        display_unit: attributes.display_unit,
         state_select: attributes.state_select,
         description: attributes.description,
         enumeration: attributes.enumeration,

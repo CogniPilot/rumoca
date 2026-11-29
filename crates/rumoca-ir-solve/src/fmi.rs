@@ -51,6 +51,8 @@ pub use input_defaults::{
     FmiInputInstantiationDefault,
 };
 mod initial_mode;
+mod parameter_events;
+pub use parameter_events::FmiParameterEventError;
 mod max_step_duration;
 mod metadata;
 mod metadata_projection;
@@ -104,6 +106,7 @@ pub use root_location::{
     RootBracket, RootLocationPlan, RootRefinementMethod, RootTieBreak, SlidingModes,
 };
 pub use scalar_events::{ScalarEventProfile, scalar_event_profile};
+pub use static_assertions::accepted_step_assertions;
 
 /// Configuration-Mode capability declared by the checked FMI component.
 ///
@@ -485,12 +488,20 @@ impl FmiComponent {
     /// SPEC_0044 §8 is not among them: this constructor derives it, exactly
     /// when the checked kernel is delay-bearing.
     pub fn construct(
-        mut model: SolveModel,
+        model: SolveModel,
         inputs: Vec<FmiVariableInput>,
     ) -> Result<Self, FmiComponentError> {
-        model
-            .validate()
+        let checked = crate::ValidatedSolveModel::new(model)
             .map_err(|error| FmiComponentError::InvalidSolve(error.to_string()))?;
+        Self::construct_validated(checked, inputs)
+    }
+
+    /// Bind FMI declarations to the exact model consumed by Solve validation.
+    pub fn construct_validated(
+        checked: crate::ValidatedSolveModel,
+        inputs: Vec<FmiVariableInput>,
+    ) -> Result<Self, FmiComponentError> {
+        let mut model = checked.into_model();
         let mut metadata = checked_metadata(&model.problem, inputs)?;
         metadata.publication_defaults_complete =
             input_defaults::check_model_defaults(&model, &metadata)?;

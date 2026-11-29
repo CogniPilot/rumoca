@@ -194,7 +194,8 @@ pub(crate) use construction_checks::{
 /// state to the read (MLS §12.4.4): a function lists the parameters that may
 /// arrive absent, an assignedness action states whether it is carried rather
 /// than checked, and `pass_assigned` forwards a state to a call argument.
-pub const DAE_SCHEMA_VERSION: u16 = 54;
+/// 55 retains each variable's declared `displayUnit` attribute.
+pub const DAE_SCHEMA_VERSION: u16 = 55;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -247,6 +248,7 @@ pub(crate) struct VariableAttributesWire {
     max: Option<u32>,
     nominal: Option<u32>,
     unit: Option<String>,
+    display_unit: Option<String>,
     state_select: StateSelect,
     description: Option<String>,
     enumeration: Option<rumoca_core::EnumerationDeclaration>,
@@ -356,6 +358,9 @@ pub struct VariableAttributes<'dae> {
     pub max: Option<ExprId<'dae>>,
     pub nominal: Option<ExprId<'dae>>,
     pub unit: Option<String>,
+    /// The declared `displayUnit` attribute (MLS §4.9.3.1): the unit a tool
+    /// presents the value in, distinct from the `unit` it is computed in.
+    pub display_unit: Option<String>,
     pub state_select: StateSelect,
     pub description: Option<String>,
     /// The declaration of the enumeration type of an enumeration variable

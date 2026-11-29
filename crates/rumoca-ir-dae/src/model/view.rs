@@ -650,6 +650,8 @@ impl<'dae> VariableView<'dae> {
         fn nominal -> Option<ExprId<'dae>> =
             |view| view.attributes().nominal.map(ExprId::from_raw);
         fn unit -> Option<&'dae str> = |view| view.attributes().unit.as_deref();
+        fn display_unit -> Option<&'dae str> =
+            |view| view.attributes().display_unit.as_deref();
         fn state_select -> StateSelect = |view| view.attributes().state_select;
         fn description -> Option<&'dae str> =
             |view| view.attributes().description.as_deref();

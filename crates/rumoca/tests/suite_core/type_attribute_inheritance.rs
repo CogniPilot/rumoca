@@ -24,6 +24,14 @@ package TypeAttributes
   type Level = enumeration(low, mid, high);
   type MidLevel = Level(start = Level.mid);
 
+  function sameValue
+    input Real x;
+    output Real y;
+  algorithm
+    y := x;
+    annotation(Inline = true);
+  end sameValue;
+
   model Minimal
     Temp t;
   equation
@@ -39,7 +47,7 @@ package TypeAttributes
   equation
     der(b) = -b;
     der(n) = -n;
-    der(e) = -e;
+    der(e) = -sameValue(e);
     der(own) = -own;
     der(s) = -s;
   end Chain;
@@ -191,6 +199,34 @@ fn innermost_type_in_the_chain_wins_and_component_modifiers_win_over_it() {
     assert_eq!(s.state_select, StateSelect::Prefer);
     let (initial, _) = trace_at(&compiled, "s", 0.5);
     assert!((initial - 4.0).abs() < 1e-9, "s(0) = {initial}");
+}
+
+#[test]
+fn display_unit_reaches_the_checked_dae() {
+    let compiled = compile("TypeAttributes.Chain");
+    let json = serde_json::to_string(&compiled.dae).expect("checked DAE serializes");
+    let replayed: rumoca_compile::compile::Dae =
+        serde_json::from_str(&json).expect("checked DAE replays");
+    let inlined = rumoca_phase_structural::inline_annotated_calls(&replayed)
+        .expect("checked structural reconstruction succeeds")
+        .expect("the annotated call is inlined");
+    assert_display_units(&compiled.dae);
+    assert_display_units(&replayed);
+    assert_display_units(&inlined);
+}
+
+fn assert_display_units(dae: &rumoca_compile::compile::Dae) {
+    dae.inspect(|view| {
+        let units = |name: &str| {
+            view.variables()
+                .find(|(_, variable)| variable.name().as_str() == name)
+                .map(|(_, variable)| (variable.unit(), variable.display_unit()))
+                .unwrap_or_else(|| panic!("missing DAE variable {name}"))
+        };
+        assert_eq!(units("e"), (Some("K"), Some("degC")));
+        assert_eq!(units("own"), (Some("K"), Some("K")));
+        assert_eq!(units("s"), (None, None));
+    });
 }
 
 #[test]
