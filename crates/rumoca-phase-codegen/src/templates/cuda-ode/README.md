@@ -15,8 +15,22 @@ and integration (including event location and stopping at time events).
   assignment (`exact_algebraic_assignments`), the kernels assign them in
   checked order (`<model>_refresh`, `<model>_refresh_batch`).
   `<model>_rhs_batch` settles the algebraics in place, then writes derivatives.
-  Coupled or implicit algebraic blocks are still rejected
-  (`residual_equations`): the target holds no projection solver.
+  A refresh that retains projection stages (coupled or implicit algebraic
+  blocks) runs the shared Model-Exchange projection kernel
+  (`fmi3/me_projection.jinja`, SPEC_0044 ME-PROJ-001), compiled into the
+  source for the device: the target holds no projection solver of its own and
+  does not declare `algebraic_projection`. A source that embeds the kernel
+  builds with nvcc only: the kernel includes libc headers NVRTC lacks. Each
+  lane owns one kernel instance (its coordinate, projection workspace and
+  fallback counters) in a device
+  buffer of `<model>_LANE_WORKSPACE_BYTES` bytes per lane that the host
+  allocates and attaches once with `<model>_workspace_init_batch` before any
+  other kernel. `RUMOCA_LANE_INDEX` (default
+  `blockIdx.x * blockDim.x + threadIdx.x`) names the calling thread's lane.
+  The algebraic slots a kernel receives are the warm start of its
+  projections (SPEC_0044 ME-PROJ-005).
+  `<model>_refresh_batch` and `<model>_rhs_batch` report a failed refresh in
+  `status`, and `<model>_event_update_batch` reports it as `-1` passes.
 - Events: `<model>_event_indicators_batch` returns the root functions
   (those of the relation memories, then the crossings whose relation the
   rows read directly, such as `time < Tclose`; function assertions
@@ -50,11 +64,11 @@ and integration (including event location and stopping at time events).
 ## Unsupported
 
 This is not an NVRTC executor, an FMU, or a full simulator: there is no
-integrator. Coupled algebraic blocks, initialization residual blocks, a
-retained state-manifold projection, a reduced chart set with alternate charts,
-error-level model assertions, linear-solve tensor ops, clocks, external
-functions, callbacks, and unsupported operations fail before source is written.
-No GPU availability is inferred from successful source generation.
+integrator. Initialization residual blocks, a retained state-manifold
+projection, a reduced chart set with alternate charts, error-level model
+assertions, linear-solve tensor ops, clocks, external functions, callbacks, and
+unsupported operations fail before source is written. No GPU availability is
+inferred from successful source generation.
 
 ## Verification
 
@@ -62,8 +76,12 @@ No GPU availability is inferred from successful source generation.
   indexing and numerical outputs without requiring a GPU.
 - `cuda_ode_generated_kernel_compiles_with_required_nvcc` is a required CI source
   compilation with the pinned Nix CUDA compiler.
+- `cuda_ode_ladder_settles_its_nonlinear_nodes_per_lane` and
+  `cuda_ode_torn_block_settles_from_any_tear_guess` run the shared projection
+  kernel per lane in CPU emulation.
 - `cuda_ode_builtin_target_rejects_linsolve_before_writing_source` and
-  `explicit_rhs_targets_reject_implicit_algebraic_models` are negative controls.
+  `cuda_ode_refuses_an_initialization_it_would_have_to_solve` are negative
+  controls.
 
 ## Example
 
