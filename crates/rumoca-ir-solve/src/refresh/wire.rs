@@ -39,4 +39,3 @@ impl<'de> Deserialize<'de> for ContinuousRefreshOwners {
         .map_err(serde::de::Error::custom)
     }
 }
-
