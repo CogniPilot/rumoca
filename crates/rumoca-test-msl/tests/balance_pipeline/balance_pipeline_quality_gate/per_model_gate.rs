@@ -18,6 +18,12 @@ use rumoca_msl_quality::{
     stale_stage_drops, statement_baseline_key,
 };
 
+/// The checked-in accuracy statement this run reads: one path for the judge
+/// and the snapshot writer, so they never read different files.
+fn accuracy_statement_path() -> PathBuf {
+    msl_workspace_root().join(ACCURACY_STATEMENT_FILE)
+}
+
 /// The accuracy statement at `path`, or `None` when there is no file.
 fn read_accuracy_statement(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
@@ -31,7 +37,7 @@ fn read_accuracy_statement(path: &Path) -> io::Result<Option<Vec<u8>>> {
 /// records it in `ABSORBED_STATEMENT_FIELD`: a baseline promoted from the
 /// snapshot then names the statement it absorbed.
 pub(super) fn absorbed_statement_key() -> io::Result<serde_json::Value> {
-    let statement = read_accuracy_statement(&msl_workspace_root().join(ACCURACY_STATEMENT_FILE))?;
+    let statement = read_accuracy_statement(&accuracy_statement_path())?;
     let key = statement_baseline_key(statement.as_deref()).map_err(io::Error::other)?;
     Ok(key.map_or(serde_json::Value::Null, serde_json::Value::String))
 }
@@ -59,7 +65,7 @@ pub(super) fn per_model_verdict(gate_baseline: &Path) -> io::Result<Option<PerMo
     per_model_verdict_at(
         &baseline,
         &msl_quality_current_path(),
-        &msl_workspace_root().join(ACCURACY_STATEMENT_FILE),
+        &accuracy_statement_path(),
         &msl_workspace_root(),
     )
 }
