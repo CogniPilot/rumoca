@@ -578,14 +578,6 @@
         "severe_channels": 11
       }
     ],
-    "reviewed_changes": {
-      "stage_drops": {
-        "Modelica.Electrical.PowerConverters.Examples.ACDC.RectifierBridge2mPulse.ThyristorBridge2mPulse_DC_Drive": {
-          "phase": "Sim",
-          "reason": "Sim stage over its 45 s budget since #694 added a per-step assertion check (1.5x to 2.1x slower on this model, median 1.58x). Accepted until that per-step cost is cut; this entry is removed with that fix."
-        }
-      }
-    },
     "evidence_model_states": {
       "file": "crates/rumoca-test-msl/tests/msl_tests/msl_v15_crossing_model_states.json",
       "sha256": "a42ec85c245615df65401ce5715a8d707a71eefdb331e446f6b038d1e0b2b27a"
