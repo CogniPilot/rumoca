@@ -112,7 +112,7 @@ fn periodic_tick() {
     _ = arrayLength(&y);
     sampled_p[{{ solve.clocks.activation_parameter_indices[0] }}] = 1.0;
 {%- for update in solve.periodic_assignments %}
-{%- if update is undefined %}
+{%- if update is none %}
 {{ fail("unsupported-feature:events: WGSL periodic assignment needs one scalar parameter target and an uncaptured conditional") }}
 {%- endif %}
     {

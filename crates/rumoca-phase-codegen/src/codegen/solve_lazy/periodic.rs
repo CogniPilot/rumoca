@@ -44,6 +44,8 @@ fn scalar_assignment(update: &solve::GuardedAssignmentProgram) -> Option<Value> 
     Some(minijinja::context! { target => index, arms => arms, fallback => row(&program.fallback) })
 }
 
+/// Per clock partition step: its scalar guarded assignment, or `none` when
+/// the step is not one the WGSL periodic tick prints (the template refuses it).
 pub(super) fn assignments(problem: &solve::SolveProblem) -> Value {
     problem
         .discrete
@@ -51,10 +53,10 @@ pub(super) fn assignments(problem: &solve::SolveProblem) -> Value {
         .iter()
         .map(|step| {
             let solve::ClockPartitionStep::GuardedAssignment { program_index } = step else {
-                return Value::UNDEFINED;
+                return Value::from(());
             };
             scalar_assignment(&problem.discrete.guarded_assignments[*program_index])
-                .unwrap_or(Value::UNDEFINED)
+                .unwrap_or_else(|| Value::from(()))
         })
         .collect()
 }
