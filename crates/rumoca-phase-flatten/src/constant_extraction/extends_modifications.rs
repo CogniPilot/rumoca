@@ -111,9 +111,13 @@ pub(crate) fn extract_extends_modification_constants(
     resolve_context: &str,
     ctx: &mut Context,
 ) {
-    for ext_mod in &ext.modifications {
-        if !ext_mod.redeclare {
-            record_extends_modification(tree, class_index, prefix, ext_mod, resolve_context, ctx);
+    for ext_mod in ext
+        .modifications
+        .iter()
+        .filter(|ext_mod| !ext_mod.redeclare)
+    {
+        for expr in value_modifications(class_index, &ext_mod.expr) {
+            record_extends_modification(tree, class_index, prefix, &expr, resolve_context, ctx);
         }
     }
 }
@@ -134,17 +138,23 @@ fn extract_inner_extends_modification_constants(
     resolve_context: &str,
     ctx: &mut Context,
 ) {
-    for ext_mod in &ext.modifications {
-        let outer_modified = matches!(
-            &ext_mod.expr,
-            ast::Expression::Modification { target, .. }
-                if modified_by_outer_clause(
-                    &ctx.modified_constant_keys,
-                    &make_prefixed_name(prefix, &target.to_string()),
-                )
-        );
-        if !ext_mod.redeclare && !outer_modified {
-            record_extends_modification(tree, class_index, prefix, ext_mod, resolve_context, ctx);
+    for ext_mod in ext
+        .modifications
+        .iter()
+        .filter(|ext_mod| !ext_mod.redeclare)
+    {
+        for expr in value_modifications(class_index, &ext_mod.expr) {
+            let outer_modified = matches!(
+                &expr,
+                ast::Expression::Modification { target, .. }
+                    if modified_by_outer_clause(
+                        &ctx.modified_constant_keys,
+                        &make_prefixed_name(prefix, &target.to_string()),
+                    )
+            );
+            if !outer_modified {
+                record_extends_modification(tree, class_index, prefix, &expr, resolve_context, ctx);
+            }
         }
     }
 }
@@ -159,29 +169,270 @@ fn modified_by_outer_clause(modified: &rustc_hash::FxHashSet<String>, key: &str)
             .any(|(end, _)| modified.contains(&key[..end]))
 }
 
-/// Record one extends modification in `prefix`.
+/// An extends modification as the value modifications it makes (MLS 3.7
+/// §7.2): `data = Air` is itself, and a class modification of a component,
+/// `data(MM = 5)`, modifies that component's fields, so it is `data.MM = 5`.
+/// A class modification of a class (`Temperature(min = 0)` on a type) gives
+/// no constant a value and makes none.
+fn value_modifications(
+    class_index: &ast::ClassDefIndex<'_>,
+    expr: &ast::Expression,
+) -> Vec<ast::Expression> {
+    let mut values = Vec::new();
+    push_value_modifications(class_index, expr, &mut values);
+    values
+}
+
+fn push_value_modifications(
+    class_index: &ast::ClassDefIndex<'_>,
+    expr: &ast::Expression,
+    values: &mut Vec<ast::Expression>,
+) {
+    match expr {
+        ast::Expression::Modification { .. } => values.push(expr.clone()),
+        ast::Expression::ClassModification {
+            target,
+            modifications,
+            ..
+        } if target
+            .target_def_id()
+            .is_some_and(|def_id| class_index.get(def_id).is_none()) =>
+        {
+            for field in modifications {
+                match field {
+                    ast::Expression::Modification {
+                        target: field_target,
+                        value,
+                        span,
+                    } => values.push(ast::Expression::Modification {
+                        target: field_of(target, field_target),
+                        value: value.clone(),
+                        span: *span,
+                    }),
+                    ast::Expression::ClassModification {
+                        target: field_target,
+                        ..
+                    } => {
+                        let nested = retargeted(field, field_of(target, field_target));
+                        push_value_modifications(class_index, &nested, values);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The class modification `modification` with its target replaced by `target`
+/// (`i(x = 9)` inside `wrap(...)` as `wrap.i(x = 9)`).
+fn retargeted(modification: &ast::Expression, target: ast::ComponentReference) -> ast::Expression {
+    let mut modification = modification.clone();
+    if let ast::Expression::ClassModification { target: old, .. } = &mut modification {
+        *old = target;
+    }
+    modification
+}
+
+/// The reference to `field` of the component `component` refers to.
+fn field_of(
+    component: &ast::ComponentReference,
+    field: &ast::ComponentReference,
+) -> ast::ComponentReference {
+    let mut joined = component.clone();
+    joined.parts.extend(field.parts.iter().cloned());
+    joined.qualified_display_name = None;
+    joined
+}
+
+/// Record one value modification of an extends clause in `prefix`.
 fn record_extends_modification(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     prefix: &str,
-    ext_mod: &rumoca_ir_ast::ExtendModification,
+    expr: &ast::Expression,
     resolve_context: &str,
     ctx: &mut Context,
 ) {
     // MLS 3.7 §7.2: the modification gives the inherited declaration its
     // value in `prefix`, the package that extends with it (FLAT-C02).
-    if let Some((def_id, value)) = extract_extends_modification_expr(
-        tree,
-        class_index,
-        prefix,
-        &ext_mod.expr,
-        resolve_context,
-        ctx,
-    ) && let ast::Expression::Modification { target, .. } = &ext_mod.expr
+    if let Some((def_id, value)) =
+        extract_extends_modification_value(tree, class_index, prefix, expr, resolve_context, ctx)
+        && let ast::Expression::Modification { target, .. } = expr
     {
         let full_name = make_prefixed_name(prefix, &target.to_string());
-        ctx.record_constant_value(&full_name, def_id, value);
+        if target.parts.len() > 1 {
+            ctx.extends_field_values
+                .insert(full_name.clone(), value.clone());
+        }
+        if let Some(def_id) = def_id {
+            let at = RecordScope {
+                class_index,
+                scope: resolve_context,
+            };
+            let value = merge_modified_fields(ctx, at, &full_name, value);
+            ctx.record_constant_value(&full_name, def_id, value);
+        }
     }
+}
+
+/// The whole value of the constant `full_name` given `value`, with the fields
+/// an extends modification gave values replaced (MLS 3.7 §7.2): `B`'s
+/// `data = Gas` under `extends B(data(MM = 5))` is `Data(MM = 5, c = Gas.c)`.
+/// Its field reads take the same values from `extends_field_values`, so a
+/// field read and a whole read of the record agree.
+pub(crate) fn merge_modified_fields(
+    ctx: &mut Context,
+    at: RecordScope<'_, '_>,
+    full_name: &str,
+    value: rumoca_core::Expression,
+) -> rumoca_core::Expression {
+    let merged = with_modified_fields(ctx, at, full_name, value.clone());
+    // A read by name (`data` in a model of the package) takes the merged
+    // record too, not the alias or declaration default it was built from.
+    if !merged.semantically_eq_ignoring_spans(&value) {
+        ctx.constant_values
+            .insert(full_name.to_string(), merged.clone());
+    }
+    merged
+}
+
+/// The merge itself, for [`merge_modified_fields`].
+fn with_modified_fields(
+    ctx: &mut Context,
+    at: RecordScope<'_, '_>,
+    full_name: &str,
+    value: rumoca_core::Expression,
+) -> rumoca_core::Expression {
+    let mut fields = ctx
+        .extends_field_values
+        .iter()
+        .filter_map(|(key, field)| {
+            let path = key.strip_prefix(full_name)?.strip_prefix('.')?;
+            Some((path.to_string(), field.clone()))
+        })
+        .collect::<Vec<_>>();
+    if fields.is_empty() {
+        return value;
+    }
+    fields.sort_by(|a, b| a.0.cmp(&b.0));
+    let Some(mut record) = record_constructor_value(ctx, at, value.clone()) else {
+        return value;
+    };
+    for (path, field) in fields {
+        match replace_record_field(ctx, at, record, &path, field) {
+            Some(replaced) => record = replaced,
+            None => return value,
+        }
+    }
+    record
+}
+
+/// Where a record value is read: the tree and the scope its names resolve in.
+#[derive(Clone, Copy)]
+pub(crate) struct RecordScope<'a, 'tree> {
+    pub(crate) class_index: &'a ast::ClassDefIndex<'tree>,
+    pub(crate) scope: &'a str,
+}
+
+/// `value` as a record constructor call, following a reference to a record
+/// constant to the constructor it is bound to.
+fn record_constructor_value(
+    ctx: &mut Context,
+    at: RecordScope<'_, '_>,
+    value: rumoca_core::Expression,
+) -> Option<rumoca_core::Expression> {
+    match value {
+        rumoca_core::Expression::FunctionCall {
+            is_constructor: true,
+            ..
+        } => Some(value),
+        rumoca_core::Expression::VarRef { ref name, .. } => {
+            let bound =
+                lookup_constant_expr_with_scope(name.as_str(), at.scope, &ctx.constant_values)
+                    .or_else(|| declared_record_constructor(ctx, at, name.target_def_id()?))?;
+            if bound.semantically_eq_ignoring_spans(&value) {
+                return None;
+            }
+            record_constructor_value(ctx, at, bound)
+        }
+        _ => None,
+    }
+}
+
+/// The constructor the record constant `declaration` is declared with: its
+/// binding, or its modifiers (`constant Data Gas(MM = 2, c = 20)` is
+/// `Data(MM = 2, c = 20)`, MLS 3.7 §7.2). Built from the declaration itself,
+/// since a chain walk can reach it before its own package records it.
+fn declared_record_constructor(
+    ctx: &mut Context,
+    at: RecordScope<'_, '_>,
+    declaration: rumoca_core::DefId,
+) -> Option<rumoca_core::Expression> {
+    let qualified = ctx.target_def_names.get(&declaration)?.clone();
+    let (owner, local) = crate::path_utils::scope_split(&qualified)?;
+    let component = at
+        .class_index
+        .get_by_qualified_name(owner)?
+        .components
+        .get(local)?;
+    let synthesized;
+    let expr = match component.binding.as_ref() {
+        Some(binding) => binding,
+        None => {
+            synthesized = crate::record_constant_arrays::synthesize_component_modification_binding(
+                component,
+                at.class_index,
+            )?;
+            &synthesized
+        }
+    };
+    try_extract_named_record_constructor_constant(expr, ctx, owner, &qualified)
+}
+
+/// `record` with the field at `path` (`MM`, or `inner.x` through a nested
+/// record) replaced by `field`; `None` when the constructor names no such
+/// field, so the caller keeps the value it had.
+fn replace_record_field(
+    ctx: &mut Context,
+    at: RecordScope<'_, '_>,
+    record: rumoca_core::Expression,
+    path: &str,
+    field: rumoca_core::Expression,
+) -> Option<rumoca_core::Expression> {
+    let (name, rest) =
+        crate::path_utils::root_split(path).map_or((path, None), |(a, b)| (a, Some(b)));
+    let rumoca_core::Expression::FunctionCall {
+        name: constructor,
+        mut args,
+        is_constructor: true,
+        span,
+    } = record
+    else {
+        return None;
+    };
+    let named = format!("__rumoca_named_arg__.{name}");
+    let arg = args.iter_mut().find_map(|arg| match arg {
+        rumoca_core::Expression::FunctionCall { name, args, .. }
+            if name.as_str() == named && args.len() == 1 =>
+        {
+            Some(&mut args[0])
+        }
+        _ => None,
+    })?;
+    *arg = match rest {
+        None => field,
+        Some(rest) => {
+            let inner = record_constructor_value(ctx, at, arg.clone())?;
+            replace_record_field(ctx, at, inner, rest, field)?
+        }
+    };
+    Some(rumoca_core::Expression::FunctionCall {
+        name: constructor,
+        args,
+        is_constructor: true,
+        span,
+    })
 }
 
 /// Apply `redeclare package Alias = SomePackage` extends modifiers by injecting
@@ -278,6 +529,22 @@ pub(crate) fn extract_extends_modification_expr(
     resolve_context: &str,
     ctx: &mut Context,
 ) -> Option<(rumoca_core::DefId, rumoca_core::Expression)> {
+    let (def_id, value) =
+        extract_extends_modification_value(tree, class_index, prefix, expr, resolve_context, ctx)?;
+    Some((def_id?, value))
+}
+
+/// [`extract_extends_modification_expr`], with the value also when the target
+/// carries no declaration of its own: a field of a record constant
+/// (`data.MM`), whose value the record's whole value is built with.
+fn extract_extends_modification_value(
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    prefix: &str,
+    expr: &ast::Expression,
+    resolve_context: &str,
+    ctx: &mut Context,
+) -> Option<(Option<rumoca_core::DefId>, rumoca_core::Expression)> {
     if let ast::Expression::Modification { target, value, .. } = expr {
         let target_name = target.to_string();
         let full_name = make_prefixed_name(prefix, &target_name);
@@ -320,13 +587,8 @@ pub(crate) fn extract_extends_modification_expr(
             &qualified_value,
             alias_ref,
         );
-        return target
-            .target_def_id()
-            .zip(try_eval_const_flat_expr_with_scope(
-                &qualified_value,
-                ctx,
-                prefix,
-            ));
+        return try_eval_const_flat_expr_with_scope(&qualified_value, ctx, prefix)
+            .map(|value| (target.target_def_id(), value));
     }
     None
 }
@@ -488,7 +750,65 @@ fn extract_extends_shape_and_alias_modification(
 
 #[cfg(test)]
 mod tests {
-    use super::modified_by_outer_clause;
+    use super::{RecordScope, modified_by_outer_clause, replace_record_field};
+    use crate::pipeline::Context;
+
+    fn real(value: f64) -> rumoca_core::Expression {
+        rumoca_core::Expression::Literal {
+            value: rumoca_core::Literal::Real(value),
+            span: rumoca_core::Span::DUMMY,
+        }
+    }
+
+    /// `constructor(field = value, ...)`, as lowering spells a record value.
+    fn record(
+        constructor: &str,
+        fields: Vec<(&str, rumoca_core::Expression)>,
+    ) -> rumoca_core::Expression {
+        let args = fields
+            .into_iter()
+            .map(|(field, value)| rumoca_core::Expression::FunctionCall {
+                name: rumoca_core::Reference::new(format!("__rumoca_named_arg__.{field}")),
+                args: vec![value],
+                is_constructor: true,
+                span: rumoca_core::Span::DUMMY,
+            })
+            .collect();
+        rumoca_core::Expression::FunctionCall {
+            name: rumoca_core::Reference::new(constructor),
+            args,
+            is_constructor: true,
+            span: rumoca_core::Span::DUMMY,
+        }
+    }
+
+    /// A field of a nested record (`wrap(i(x = 9))`) replaces that field of
+    /// the inner record and keeps every other field; a path the record does
+    /// not have leaves no value to use.
+    #[test]
+    fn a_nested_field_modification_rebuilds_the_inner_record() {
+        let tree = rumoca_ir_ast::ClassTree::default();
+        let class_index = rumoca_ir_ast::ClassDefIndex::from_tree(&tree);
+        let at = RecordScope {
+            class_index: &class_index,
+            scope: "",
+        };
+        let mut ctx = Context::new();
+        let wrap = |x| {
+            record(
+                "Wrap",
+                vec![
+                    ("a", real(1.0)),
+                    ("i", record("Inner", vec![("x", real(x)), ("y", real(3.0))])),
+                ],
+            )
+        };
+        let replaced = replace_record_field(&mut ctx, at, wrap(2.0), "i.x", real(9.0))
+            .expect("the record has the field");
+        assert!(replaced.semantically_eq_ignoring_spans(&wrap(9.0)));
+        assert!(replace_record_field(&mut ctx, at, wrap(2.0), "i.z", real(9.0)).is_none());
+        assert!(replace_record_field(&mut ctx, at, wrap(2.0), "b", real(9.0)).is_none());
+    }
 
     #[test]
     fn an_outer_whole_record_modification_covers_its_fields_only() {

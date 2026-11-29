@@ -45,6 +45,7 @@ impl Context {
             predefined_string_declaration: None,
             predefined_intrinsics: ast_lower::PredefinedIntrinsicIds::default(),
             modified_constant_keys: rustc_hash::FxHashSet::default(),
+            extends_field_values: rustc_hash::FxHashMap::default(),
             flat_parameter_constant_keys: rustc_hash::FxHashSet::default(),
             expanded_component_keys: rustc_hash::FxHashSet::default(),
             array_dimensions: rustc_hash::FxHashMap::default(),

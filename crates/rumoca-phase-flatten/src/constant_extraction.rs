@@ -1245,6 +1245,16 @@ fn extract_single_constant_with_prefix_and_function_scope(
     {
         insert_with_prefix(&mut ctx.array_dimensions, prefix, local, full, dims);
     }
+    // MLS 3.7 §7.2: an extends modification of a field of this record
+    // (`extends Base(data(MM = 5))` over `constant Data data = Gas`) gives
+    // the declared value that field, by the same merge as an inner clause's.
+    if let Some(value) = ctx.constant_values.get(full).cloned() {
+        let at = RecordScope {
+            class_index,
+            scope: prefix,
+        };
+        merge_modified_fields(ctx, at, full, value);
+    }
 
     record_exact_constant_value(comp, full, expr.span(), ctx);
 }
@@ -1309,6 +1319,18 @@ pub(super) fn materialize_record_constant_alias_fields(
         return;
     };
     let indexed_fields = crate::record_constant_arrays::record_array_field_suffixes(value);
+    // MLS 3.7 §7.2: a field an extends modification gave its own value keeps
+    // it when the record it belongs to takes another record's value
+    // (`extends B(data(MM = 5))` with `B`'s `data = Gas`: `MM` stays 5).
+    let modified_fields = ctx
+        .modified_constant_keys
+        .iter()
+        .filter(|key| {
+            key.strip_prefix(full_name)
+                .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
+        })
+        .cloned()
+        .collect::<rustc_hash::FxHashSet<String>>();
 
     propagate_alias_fields_in_map(
         &mut ctx.parameter_values,
@@ -1317,6 +1339,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.real_parameter_values,
@@ -1325,6 +1348,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.boolean_parameter_values,
@@ -1333,6 +1357,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.enum_parameter_values,
@@ -1341,6 +1366,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.constant_values,
@@ -1349,6 +1375,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.array_dimensions,
@@ -1357,6 +1384,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
 }
 
@@ -1367,6 +1395,7 @@ pub(super) fn propagate_alias_fields_in_map<V: Clone>(
     full_name: &str,
     alias_name: &str,
     indexed_fields: Option<&[String]>,
+    modified_fields: &rustc_hash::FxHashSet<String>,
 ) {
     let fields: Vec<(String, V)> = if let Some(suffixes) = indexed_fields {
         // MLS 10.1: array elements retain their indices when an alias is copied.
@@ -1390,7 +1419,9 @@ pub(super) fn propagate_alias_fields_in_map<V: Clone>(
     for (suffix, value) in fields {
         let field_name = format!("{target_name}{suffix}");
         let field_full_name = format!("{full_name}{suffix}");
-        insert_with_prefix(map, prefix, &field_name, &field_full_name, value);
+        if !modified_fields.contains(&field_full_name) {
+            insert_with_prefix(map, prefix, &field_name, &field_full_name, value);
+        }
     }
 }
 
