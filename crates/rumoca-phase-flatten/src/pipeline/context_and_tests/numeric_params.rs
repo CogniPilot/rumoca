@@ -35,6 +35,17 @@ impl Context {
         self.constant_values_by_def_id.insert(def_id, value);
     }
 
+    /// Keep the first refused extends modification of a record field (EF037).
+    pub(crate) fn refuse_record_modification(&mut self, refusal: crate::FlattenError) {
+        self.record_modification_refusal.get_or_insert(refusal);
+    }
+
+    /// Raise the refused extends modification of a record field, if any: a
+    /// field read and a whole read of the record would disagree (MLS 3.7 §7.2).
+    pub(crate) fn raise_record_modification_refusal(&mut self) -> Result<(), crate::FlattenError> {
+        self.record_modification_refusal.take().map_or(Ok(()), Err)
+    }
+
     /// Try to evaluate integer parameters in one pass.
     ///
     /// Uses full context including enums to handle conditional bindings like:

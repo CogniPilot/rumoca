@@ -113,7 +113,11 @@ pub(crate) struct Context {
     /// The value each extends modification of a record constant's field gave
     /// (`data(MM = 5)`), by the field's fully qualified name: the one value its
     /// field reads and its record's whole value are both built from.
-    pub(crate) extends_field_values: rustc_hash::FxHashMap<String, rumoca_core::Expression>,
+    pub(crate) extends_field_values:
+        rustc_hash::FxHashMap<String, (rumoca_core::Expression, rumoca_core::Span)>,
+    /// The first extends modification of a record field that could not be
+    /// applied to the record's value (EF037), raised once extraction is done.
+    pub(crate) record_modification_refusal: Option<crate::FlattenError>,
     /// Parameter/constant variable keys materialized from the instantiated flat model.
     /// Injected class defaults must not overwrite these effective instance values.
     pub flat_parameter_constant_keys: rustc_hash::FxHashSet<String>,

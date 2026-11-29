@@ -19,6 +19,7 @@ package TwoLib
   package Datas
     constant Data Air(MM = 1, c = 10);
     constant Data Gas(MM = 2, c = 20);
+    constant Data Pos = Data(2, 20);
   end Datas;
   function twice
     input Data d;
@@ -67,6 +68,12 @@ package TwoLib
   package G
     extends B(data(MM = 5));
   end G;
+  package PB
+    extends Base(data = Datas.Pos);
+  end PB;
+  package PF
+    extends PB(data(MM = 5));
+  end PF;
   package H
     extends G(data(c = 7));
   end H;
@@ -96,6 +103,16 @@ model Fields
   TwoLib.Use bf(redeclare package M = TwoLib.BF);
   TwoLib.Use g(redeclare package M = TwoLib.G);
 end Fields;
+
+model Direct
+  TwoLib.Use g(redeclare package M = TwoLib.G);
+  Real y = TwoLib.G.data.MM;
+  Real z = TwoLib.twice(TwoLib.G.data);
+end Direct;
+
+model Positional
+  TwoLib.Use pf(redeclare package M = TwoLib.PF);
+end Positional;
 
 model Chain
   TwoLib.Use h(redeclare package M = TwoLib.H);
@@ -233,5 +250,77 @@ end Defaults;
     assert_eq!(
         values_in(DEFAULTS, "Defaults", ["k.p.y", "k.p.z"]),
         [5.0, 10.0]
+    );
+}
+
+/// A component of a package reads the record the package itself holds: the
+/// merge an instance of `G` makes and the one `G` makes agree, read through
+/// the component (`g.p`) and through the package (`TwoLib.G.data`).
+#[test]
+fn a_component_and_its_package_read_the_same_modified_record() {
+    assert_eq!(
+        values("Direct", ["g.p.y", "y", "g.p.z", "z"]),
+        [5.0, 5.0, 10.0, 10.0]
+    );
+}
+
+/// A record value written with positional arguments (`Data(2, 20)`, MLS 3.7
+/// §12.6) binds the fields in declaration order, so a field modification of
+/// it replaces `MM` and keeps `c`.
+#[test]
+fn an_extends_field_modification_of_a_positional_record_value_gives_that_field() {
+    assert_eq!(values("Positional", ["pf.p.y", "pf.p.z"]), [5.0, 10.0]);
+}
+
+/// A field modification the record's value cannot take is refused (EF037)
+/// rather than giving the field one value and the whole record another:
+/// positional arguments of a record that extends another are not mapped to
+/// its fields here.
+#[test]
+fn an_extends_field_modification_that_cannot_be_applied_is_refused() {
+    const UNMAPPED: &str = r#"
+package L
+  record Base0
+    Real MM;
+  end Base0;
+  record Data
+    extends Base0;
+    Real c;
+  end Data;
+  constant Data Pos = Data(2, 20);
+  partial package Base
+    constant Data data;
+    model Props
+      Real y;
+    equation
+      y = data.MM;
+    end Props;
+  end Base;
+  package PB
+    extends Base(data = Pos);
+  end PB;
+  package PF
+    extends PB(data(MM = 5));
+  end PF;
+  model Use
+    replaceable package M = Base;
+    M.Props p;
+  end Use;
+end L;
+
+model Unmapped
+  L.Use pf(redeclare package M = L.PF);
+end Unmapped;
+"#;
+    let Err(error) = Compiler::new()
+        .model("Unmapped")
+        .compile_str(UNMAPPED, "unmapped.mo")
+    else {
+        panic!("the modification cannot be applied, so the model must be refused");
+    };
+    let message = format!("{error:?}");
+    assert!(
+        message.contains("EF037") && message.contains("pf.p.data.MM"),
+        "{message}"
     );
 }

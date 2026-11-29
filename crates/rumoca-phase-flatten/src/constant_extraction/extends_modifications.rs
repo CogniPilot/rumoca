@@ -194,6 +194,8 @@ fn push_value_modifications(
             target,
             modifications,
             ..
+        // A target Resolve left without a declaration (a bare `final` target,
+        // for one) names no component whose fields could be modified.
         } if target
             .target_def_id()
             .is_some_and(|def_id| class_index.get(def_id).is_none()) =>
@@ -263,38 +265,53 @@ fn record_extends_modification(
         let full_name = make_prefixed_name(prefix, &target.to_string());
         if target.parts.len() > 1 {
             ctx.extends_field_values
-                .insert(full_name.clone(), value.clone());
+                .insert(full_name.clone(), (value.clone(), expr.span()));
         }
         if let Some(def_id) = def_id {
-            let at = RecordScope {
-                class_index,
-                scope: resolve_context,
+            let is_record = declaration_component(ctx, class_index, def_id)
+                .is_some_and(|component| component_type_is_record(component, class_index));
+            let value = if is_record {
+                let at = RecordScope {
+                    class_index,
+                    scope: resolve_context,
+                };
+                merge_modified_fields(ctx, at, &full_name, value)
+            } else {
+                value
             };
-            let value = merge_modified_fields(ctx, at, &full_name, value);
             ctx.record_constant_value(&full_name, def_id, value);
         }
     }
 }
 
-/// The whole value of the constant `full_name` given `value`, with the fields
-/// an extends modification gave values replaced (MLS 3.7 §7.2): `B`'s
-/// `data = Gas` under `extends B(data(MM = 5))` is `Data(MM = 5, c = Gas.c)`.
-/// Its field reads take the same values from `extends_field_values`, so a
-/// field read and a whole read of the record agree.
+/// The whole value of the record constant `full_name` given `value`, with
+/// the fields an extends modification gave values replaced (MLS 3.7 §7.2):
+/// `B`'s `data = Gas` under `extends B(data(MM = 5))` is
+/// `Data(MM = 5, c = Gas.c)`. Its field reads take the same values from
+/// `extends_field_values`, so a field read and a whole read of the record
+/// agree. A field value that cannot be applied to the record's value is
+/// refused (EF037) rather than leaving the two reads disagreeing.
 pub(crate) fn merge_modified_fields(
     ctx: &mut Context,
     at: RecordScope<'_, '_>,
     full_name: &str,
     value: rumoca_core::Expression,
 ) -> rumoca_core::Expression {
-    let merged = with_modified_fields(ctx, at, full_name, value.clone());
-    // A read by name (`data` in a model of the package) takes the merged
-    // record too, not the alias or declaration default it was built from.
-    if !merged.semantically_eq_ignoring_spans(&value) {
-        ctx.constant_values
-            .insert(full_name.to_string(), merged.clone());
+    match with_modified_fields(ctx, at, full_name, value.clone()) {
+        Ok(merged) => {
+            // A read by name (`data` in a model of the package) takes the
+            // merged record too, not the alias or default it was built from.
+            if !merged.semantically_eq_ignoring_spans(&value) {
+                ctx.constant_values
+                    .insert(full_name.to_string(), merged.clone());
+            }
+            merged
+        }
+        Err(refusal) => {
+            ctx.refuse_record_modification(refusal);
+            value
+        }
     }
-    merged
 }
 
 /// The merge itself, for [`merge_modified_fields`].
@@ -303,29 +320,32 @@ fn with_modified_fields(
     at: RecordScope<'_, '_>,
     full_name: &str,
     value: rumoca_core::Expression,
-) -> rumoca_core::Expression {
+) -> Result<rumoca_core::Expression, FlattenError> {
     let mut fields = ctx
         .extends_field_values
         .iter()
-        .filter_map(|(key, field)| {
+        .filter_map(|(key, (field, span))| {
             let path = key.strip_prefix(full_name)?.strip_prefix('.')?;
-            Some((path.to_string(), field.clone()))
+            Some((key.clone(), path.to_string(), field.clone(), *span))
         })
         .collect::<Vec<_>>();
     if fields.is_empty() {
-        return value;
+        return Ok(value);
     }
     fields.sort_by(|a, b| a.0.cmp(&b.0));
-    let Some(mut record) = record_constructor_value(ctx, at, value.clone()) else {
-        return value;
+    let refuse = |key: &str, span, reason: &str| {
+        FlattenError::unapplied_record_modification(key, full_name, reason, span)
     };
-    for (path, field) in fields {
-        match replace_record_field(ctx, at, record, &path, field) {
-            Some(replaced) => record = replaced,
-            None => return value,
-        }
+    let mut record =
+        record_constructor_value(ctx, at, value, &mut Vec::new()).map_err(|reason| {
+            let (key, _, _, span) = &fields[0];
+            refuse(key, *span, &reason)
+        })?;
+    for (key, path, field, span) in fields {
+        record = replace_record_field(ctx, at, record, &path, field)
+            .map_err(|reason| refuse(&key, span, &reason))?;
     }
-    record
+    Ok(record)
 }
 
 /// Where a record value is read: the tree and the scope its names resolve in.
@@ -335,29 +355,106 @@ pub(crate) struct RecordScope<'a, 'tree> {
     pub(crate) scope: &'a str,
 }
 
-/// `value` as a record constructor call, following a reference to a record
-/// constant to the constructor it is bound to.
+/// `value` as a record constructor call, following references to record
+/// constants (`followed` holds the ones already followed, so a cycle of
+/// bindings is refused rather than followed forever). `Err` says why the
+/// value has no constructor.
 fn record_constructor_value(
     ctx: &mut Context,
     at: RecordScope<'_, '_>,
     value: rumoca_core::Expression,
-) -> Option<rumoca_core::Expression> {
+    followed: &mut Vec<String>,
+) -> Result<rumoca_core::Expression, String> {
     match value {
         rumoca_core::Expression::FunctionCall {
             is_constructor: true,
             ..
-        } => Some(value),
+        } => Ok(value),
         rumoca_core::Expression::VarRef { ref name, .. } => {
-            let bound =
-                lookup_constant_expr_with_scope(name.as_str(), at.scope, &ctx.constant_values)
-                    .or_else(|| declared_record_constructor(ctx, at, name.target_def_id()?))?;
-            if bound.semantically_eq_ignoring_spans(&value) {
-                return None;
+            let reference = name.as_str().to_string();
+            if followed.contains(&reference) {
+                followed.push(reference);
+                return Err(format!("its binding is cyclic ({})", followed.join(" -> ")));
             }
-            record_constructor_value(ctx, at, bound)
+            followed.push(reference.clone());
+            let bound = lookup_constant_expr_with_scope(&reference, at.scope, &ctx.constant_values)
+                .filter(|bound| !bound.semantically_eq_ignoring_spans(&value))
+                .or_else(|| declared_record_constructor(ctx, at, name.target_def_id()?))
+                .ok_or_else(|| format!("`{reference}` has no record constructor value"))?;
+            record_constructor_value(ctx, at, bound, followed)
         }
-        _ => None,
+        rumoca_core::Expression::FunctionCall {
+            name, args, span, ..
+        } => positional_record_constructor(at, name, args, span),
+        _ => Err("its value is not a record constructor".to_string()),
     }
+}
+
+/// A call of a record's constructor with positional arguments (`Data(2, 20)`,
+/// MLS 3.7 §12.6) as the named form the merge works on: the arguments bind the
+/// record's fields in declaration order. A record that extends another, or has
+/// constant fields, takes its field order from flattening, so it is refused
+/// here rather than guessed.
+fn positional_record_constructor(
+    at: RecordScope<'_, '_>,
+    name: rumoca_core::Reference,
+    args: Vec<rumoca_core::Expression>,
+    span: rumoca_core::Span,
+) -> Result<rumoca_core::Expression, String> {
+    let record = name
+        .target_def_id()
+        .and_then(|class| at.class_index.get(class))
+        .filter(|class| class.class_type == rumoca_core::ClassType::Record)
+        .ok_or_else(|| "its value is not a record constructor".to_string())?;
+    if !record.extends.is_empty() {
+        return Err(format!(
+            "positional arguments of `{}`, a record that extends another, are not mapped to its fields",
+            name.as_str()
+        ));
+    }
+    let fields = record.components.values().collect::<Vec<_>>();
+    if fields
+        .iter()
+        .any(|field| matches!(field.variability, rumoca_core::Variability::Constant(_)))
+        || args.len() > fields.len()
+    {
+        return Err(format!(
+            "positional arguments of `{}` are not mapped to its fields",
+            name.as_str()
+        ));
+    }
+    let named = args
+        .into_iter()
+        .zip(fields)
+        .map(|(value, field)| rumoca_core::Expression::FunctionCall {
+            name: rumoca_core::Reference::generated(format!("__rumoca_named_arg__.{}", field.name)),
+            args: vec![value],
+            is_constructor: true,
+            span,
+        })
+        .collect();
+    Ok(rumoca_core::Expression::FunctionCall {
+        name,
+        args: named,
+        is_constructor: true,
+        span,
+    })
+}
+
+/// The component the declaration `declaration` names, from the class that
+/// declares it.
+pub(crate) fn declaration_component<'tree>(
+    ctx: &Context,
+    class_index: &ast::ClassDefIndex<'tree>,
+    declaration: rumoca_core::DefId,
+) -> Option<&'tree ast::Component> {
+    let qualified = ctx.target_def_names.get(&declaration)?;
+    let (owner, _) = crate::path_utils::scope_split(qualified)?;
+    class_index
+        .get_by_qualified_name(owner)?
+        .components
+        .values()
+        .find(|component| component.def_id == Some(declaration))
 }
 
 /// The constructor the record constant `declaration` is declared with: its
@@ -369,13 +466,9 @@ fn declared_record_constructor(
     at: RecordScope<'_, '_>,
     declaration: rumoca_core::DefId,
 ) -> Option<rumoca_core::Expression> {
+    let component = declaration_component(ctx, at.class_index, declaration)?;
     let qualified = ctx.target_def_names.get(&declaration)?.clone();
-    let (owner, local) = crate::path_utils::scope_split(&qualified)?;
-    let component = at
-        .class_index
-        .get_by_qualified_name(owner)?
-        .components
-        .get(local)?;
+    let (owner, _) = crate::path_utils::scope_split(&qualified)?;
     let synthesized;
     let expr = match component.binding.as_ref() {
         Some(binding) => binding,
@@ -387,19 +480,21 @@ fn declared_record_constructor(
             &synthesized
         }
     };
+    // A positional binding (`Data(2, 20)`) is lowered as it is written;
+    // `record_constructor_value` maps its arguments to the fields.
     try_extract_named_record_constructor_constant(expr, ctx, owner, &qualified)
+        .or_else(|| try_eval_const_flat_expr_with_scope(expr, ctx, owner))
 }
 
 /// `record` with the field at `path` (`MM`, or `inner.x` through a nested
-/// record) replaced by `field`; `None` when the constructor names no such
-/// field, so the caller keeps the value it had.
+/// record) replaced by `field`; `Err` says why it cannot be.
 fn replace_record_field(
     ctx: &mut Context,
     at: RecordScope<'_, '_>,
     record: rumoca_core::Expression,
     path: &str,
     field: rumoca_core::Expression,
-) -> Option<rumoca_core::Expression> {
+) -> Result<rumoca_core::Expression, String> {
     let (name, rest) =
         crate::path_utils::root_split(path).map_or((path, None), |(a, b)| (a, Some(b)));
     let rumoca_core::Expression::FunctionCall {
@@ -409,25 +504,33 @@ fn replace_record_field(
         span,
     } = record
     else {
-        return None;
+        return Err("its value is not a record constructor".to_string());
     };
     let named = format!("__rumoca_named_arg__.{name}");
-    let arg = args.iter_mut().find_map(|arg| match arg {
-        rumoca_core::Expression::FunctionCall { name, args, .. }
-            if name.as_str() == named && args.len() == 1 =>
-        {
-            Some(&mut args[0])
-        }
-        _ => None,
-    })?;
+    let arg = args
+        .iter_mut()
+        .find_map(|arg| match arg {
+            rumoca_core::Expression::FunctionCall { name, args, .. }
+                if name.as_str() == named && args.len() == 1 =>
+            {
+                Some(&mut args[0])
+            }
+            _ => None,
+        })
+        .ok_or_else(|| {
+            format!(
+                "its constructor `{}` has no named argument `{name}`",
+                constructor.as_str()
+            )
+        })?;
     *arg = match rest {
         None => field,
         Some(rest) => {
-            let inner = record_constructor_value(ctx, at, arg.clone())?;
+            let inner = record_constructor_value(ctx, at, arg.clone(), &mut Vec::new())?;
             replace_record_field(ctx, at, inner, rest, field)?
         }
     };
-    Some(rumoca_core::Expression::FunctionCall {
+    Ok(rumoca_core::Expression::FunctionCall {
         name: constructor,
         args,
         is_constructor: true,
@@ -806,8 +909,8 @@ mod tests {
         let replaced = replace_record_field(&mut ctx, at, wrap(2.0), "i.x", real(9.0))
             .expect("the record has the field");
         assert!(replaced.semantically_eq_ignoring_spans(&wrap(9.0)));
-        assert!(replace_record_field(&mut ctx, at, wrap(2.0), "i.z", real(9.0)).is_none());
-        assert!(replace_record_field(&mut ctx, at, wrap(2.0), "b", real(9.0)).is_none());
+        assert!(replace_record_field(&mut ctx, at, wrap(2.0), "i.z", real(9.0)).is_err());
+        assert!(replace_record_field(&mut ctx, at, wrap(2.0), "b", real(9.0)).is_err());
     }
 
     #[test]

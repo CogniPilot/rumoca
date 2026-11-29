@@ -516,6 +516,26 @@ pub enum FlattenError {
         #[label("unordered library-state access")]
         span: Span,
     },
+
+    /// An extends modification of a field of a record constant that cannot
+    /// be applied to the record's value, so a read of the field and a read of
+    /// the whole record would disagree (MLS 3.7 §7.2).
+    #[error(
+        "cannot apply the modification of `{field}` to the value of record `{record}`: {reason}"
+    )]
+    #[diagnostic(
+        code(rumoca::flatten::EF037),
+        help(
+            "MLS 3.7 §7.2: a modification of a record's field gives the record that field; the record's value must be a record constructor, or a constant bound to one, that names the field"
+        )
+    )]
+    UnappliedRecordModification {
+        field: String,
+        record: String,
+        reason: String,
+        #[label("modification of the record's field")]
+        span: Span,
+    },
 }
 
 impl FlattenError {
@@ -569,6 +589,21 @@ impl FlattenError {
         Self::ConflictingExposedConstant {
             name: name.into(),
             packages: packages.into(),
+            span,
+        }
+    }
+
+    /// Create an UnappliedRecordModification error.
+    pub fn unapplied_record_modification(
+        field: impl Into<String>,
+        record: impl Into<String>,
+        reason: impl Into<String>,
+        span: rumoca_core::Span,
+    ) -> Self {
+        Self::UnappliedRecordModification {
+            field: field.into(),
+            record: record.into(),
+            reason: reason.into(),
             span,
         }
     }
@@ -858,6 +893,7 @@ impl PhaseError for FlattenError {
             | Self::UnorderedForeignState { span, .. }
             | Self::UnsupportedExpandableConnectorAugmentation { span, .. }
             | Self::CyclicConstantBinding { span, .. }
+            | Self::UnappliedRecordModification { span, .. }
             | Self::InvalidConnectionGraph { span, .. }
             | Self::UnresolvedFlatReference { span, .. }
             | Self::MissingFlatVariableIdentity { span, .. } => std::slice::from_ref(span),

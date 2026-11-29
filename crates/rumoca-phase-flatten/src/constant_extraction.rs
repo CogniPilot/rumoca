@@ -1248,7 +1248,9 @@ fn extract_single_constant_with_prefix_and_function_scope(
     // MLS 3.7 §7.2: an extends modification of a field of this record
     // (`extends Base(data(MM = 5))` over `constant Data data = Gas`) gives
     // the declared value that field, by the same merge as an inner clause's.
-    if let Some(value) = ctx.constant_values.get(full).cloned() {
+    if component_type_is_record(comp, class_index)
+        && let Some(value) = ctx.constant_values.get(full).cloned()
+    {
         let at = RecordScope {
             class_index,
             scope: prefix,
