@@ -1,6 +1,7 @@
 //! Execute generated C with an incoming array that is also a read-only capture.
 use super::*;
 mod direct;
+mod limits;
 mod projection;
 
 /// The array the fold body edits: the read-only capture, or the carried one.

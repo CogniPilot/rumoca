@@ -1,6 +1,6 @@
 {%- from "fmi-c-kernel.jinja" import device_qualifier, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic %}
+{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary %}
 {%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection %}
 
 {#- A binder's trip count. The template engine's `//` does not floor a negative
@@ -71,7 +71,18 @@ return status;
 {% set candidate = homes[register]|default(none) -%}
 {{ candidate.register if candidate and candidate.home == "register" and homes[candidate.register].home == "own" else register }}
 {%- endmacro %}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[]) -%}
+{%- macro counted_fold(binder, limit) -%}
+{% set bound = limit.bound.operand -%}
+int64_t fold_bound = {% if bound.kind == "capture" %}r{{ bound.value }}[0]{% else %}{{ integer(bound.value) }}{% endif %};
+{% if limit.bound.adjustment -%}
+int64_t fold_adjustment = {{ integer(limit.bound.adjustment.amount) }};
+{{ integer_binary(limit.bound.adjustment.operator, "fold_bound", "fold_bound", "fold_adjustment") -}}
+{% endif -%}
+int64_t b0[1]={ {{ integer(binder.lower) }} };
+{% set tests = {"less":"<", "less_equal":"<=", "greater":">", "greater_equal":">="} -%}
+for (; {% if limit.guard is not none %}r{{ limit.guard }}[0] && {% endif %}b0[0] {{ "<" if binder.step > 0 else ">" }} {{ integer(limit.end) }} && b0[0] {{ tests[limit.comparison] }} fold_bound; b0[0] += {{ integer(binder.step) }}) {
+{% endmacro %}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -143,11 +154,14 @@ const RmcAssertionObserver* observer=&forwarded;
 {% set src = op.initial[loop.index0] -%}
 {% if dst not in direct_registers and register_root(homes, dst) != register_root(homes, src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
 {% endfor -%}
+{% if limit -%}
+{{ counted_fold(op.domain.binders[0], limit) -}}
+{% else -%}
 int fold_done=0; (void)fold_done;
 {% for binder in op.domain.binders -%}
 {% set count = trip_count(binder) -%}
 int64_t b{{ loop.index0 }}[1]={ {{ integer(binder.lower) }} };
-for (size_t i{{ loop.index0 }}=0; i{{ loop.index0 }}<{{ count }} && !fold_done; ++i{{ loop.index0 }}) {
+for (size_t i{{ loop.index0 }}=0; i{{ loop.index0 }}{{ "!=" if count == "0" else "<" }}{{ count }} && !fold_done; ++i{{ loop.index0 }}) {
 if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endfor -%}
 {% if op.continuation -%}
@@ -157,6 +171,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 { bool fold_continue[1]; int status={{ region_name }}_continue({{ fold_inputs(op) }}, (void*[]){ fold_continue }, observer); if (status) return status; fold_done = !fold_continue[0]; }
 {% endif -%}
 if (!fold_done)
+{% endif -%}
 {% endif -%}
 {% if fold_edit -%}
 {
@@ -240,6 +255,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endfor -%}
 {% set edited_results = patches.writes|map(attribute="result")|list -%}
 {% set edits = program.print.fold_edits|default({}) -%}
+{% set limits = program.print.fold_limits|default({}) -%}
 {% set converted_fills = program.print.converted_fills|default([]) -%}
 {% set projections = {} if direct_carries else program.print.borrowed_projections|default({}) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
@@ -261,7 +277,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% elif op.operation == "fold" -%}
 {{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([])) -}}
-{% if op.continuation -%}
+{% if op.continuation and loop.index0|string not in limits -%}
 {{ definition(op.continuation.body, child ~ "_continue", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% endif -%}
 {% endif -%}
@@ -322,7 +338,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {{ borrowed_projection(op, program.register_types[op.destination], projections[op.destination|string]) -}}
 {% else -%}
 {% set edit = patches.writes|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
-{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers) -}}
+{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers, limits[loop.index0|string]|default(none)) -}}
 {% endif -%}
 {% endif %}{% endfor -%}
 {% set output = namespace(index=0) -%}

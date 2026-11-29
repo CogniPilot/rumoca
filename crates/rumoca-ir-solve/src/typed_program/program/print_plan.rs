@@ -8,6 +8,7 @@
 //! item naming the audit ledger row that owns its remaining printer decision.
 
 mod fold_edit;
+mod fold_limit;
 mod scalar;
 mod span;
 mod tensor;
@@ -249,6 +250,8 @@ pub struct SolvePrintPlan {
     borrowed_projections: BTreeMap<usize, Span>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     fold_edits: std::collections::BTreeMap<usize, Vec<fold_edit::FoldEdit>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    fold_limits: BTreeMap<usize, fold_limit::FoldLimit>,
 }
 
 impl super::TypedProgram {
@@ -342,6 +345,11 @@ impl SolvePrintPlan {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, op)| Some((i, fold_edit::plan(op.operation())?)))
+                .collect(),
+            fold_limits: operations
+                .iter()
+                .enumerate()
+                .filter_map(|(i, op)| Some((i, fold_limit::FoldLimit::of(op.operation())?)))
                 .collect(),
         }
     }
