@@ -71,7 +71,7 @@ return status;
 {% set candidate = homes[register]|default(none) -%}
 {{ candidate.register if candidate and candidate.home == "register" and homes[candidate.register].home == "own" else register }}
 {%- endmacro %}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[]) -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[]) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -141,7 +141,7 @@ const RmcAssertionObserver* observer=&forwarded;
 {
 {% for dst in op.destinations -%}
 {% set src = op.initial[loop.index0] -%}
-{% if register_root(homes, dst) != register_root(homes, src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
+{% if dst not in direct_registers and register_root(homes, dst) != register_root(homes, src) %}{{ copy("r" ~ dst, "r" ~ src) }}{% endif -%}
 {% endfor -%}
 int fold_done=0; (void)fold_done;
 {% for binder in op.domain.binders -%}
@@ -164,7 +164,7 @@ if (!fold_done)
 {% if e.change.span|default(none) -%}
 {{ ctype(program.register_types[op.destinations[e.output]]) }} values{{ e.output }}[{{ e.capacity }}];
 RmcFoldSpan delta{{ e.output }}={0, values{{ e.output }}};
-{% elif e.change.kind != "unchanged" -%}
+{% elif e.change.kind in ["updates", "branch"] -%}
 RmcFoldEdit delta{{ e.output }}[{{ e.capacity }}];
 {% if e.change.kind == "branch" -%}
 for (size_t i=0; i<{{ e.capacity }}; ++i) delta{{ e.output }}[i].index=SIZE_MAX;
@@ -172,7 +172,7 @@ for (size_t i=0; i<{{ e.capacity }}; ++i) delta{{ e.output }}[i].index=SIZE_MAX;
 {% endif -%}
 {% endfor -%}
 const void* call_in[]={ {{ fold_items(op) }} };
-void* call_out[]={ {% for output in op.destinations %}{% set e = fold_edit|selectattr("output", "equalto", loop.index0)|first|default(none) %}{% if not e %}r{{ output }}{% elif e.change.kind == "unchanged" %}NULL{% else %}{% if e.change.span|default(none) %}&{% endif %}delta{{ e.output }}{% endif %},{% else %}NULL{% endfor %} };
+void* call_out[]={ {% for output in op.destinations %}{% set e = fold_edit|selectattr("output", "equalto", loop.index0)|first|default(none) %}{% if not e or e.change.kind == "direct" %}r{{ output }}{% elif e.change.kind == "unchanged" %}NULL{% else %}{% if e.change.span|default(none) %}&{% endif %}delta{{ e.output }}{% endif %},{% else %}NULL{% endfor %} };
 int status={{ region_name }}_fold(call_in, call_out, observer); if (status) return status;
 {% for e in fold_edit -%}
 {% set dest="r" ~ op.destinations[e.output] -%}
@@ -183,7 +183,7 @@ memcpy(&{{ dest }}[{{ delta }}.offset], values{{ e.output }}, sizeof(values{{ e.
 {% elif span -%}
 for (size_t i=0; i<{{ e.capacity }}; ++i)
     memcpy(&{{ dest }}[{{ delta }}.offset+i*{{ span.step }}], &values{{ e.output }}[i], sizeof({{ dest }}[0]));
-{% elif e.change.kind != "unchanged" -%}
+{% elif e.change.kind in ["updates", "branch"] -%}
 for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delta }}[i].index!=SIZE_MAX{% endif %}; ++i)
     memcpy(&{{ dest }}[{{ delta }}[i].index], &{{ delta }}[i].value, sizeof({{ dest }}[0]));
 {% endif -%}
@@ -218,7 +218,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 }
 {% else -%}
 {% if op.destination is undefined %}{{ fail("unsupported-feature:fmi.c.pure-call: " ~ op.operation) }}{% endif -%}
-{% set consumed = op.aggregate is defined and register_root(homes, op.destination) == register_root(homes, op.aggregate) -%}
+{% set consumed = op.destination in direct_registers or (op.aggregate is defined and register_root(homes, op.destination) == register_root(homes, op.aggregate)) -%}
 {{ tensor(op, program, edit, consumed) -}}
 {% endif -%}
 {% endmacro %}
@@ -227,7 +227,11 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set edited_slots = carries|map(attribute="slot")|list -%}
 {% set edited_stores = carries|map(attribute="store")|list -%}
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
-{% set patches = namespace(writes=branches, reads=[]) -%}
+{% set patches = namespace(writes=branches, reads=[], direct_registers=[]) -%}
+{% set direct_carries = carries|selectattr("change.kind", "equalto", "direct")|list -%}
+{% for carry in direct_carries -%}
+{% set patches.direct_registers = patches.direct_registers + carry.change.registers -%}
+{% endfor -%}
 {% for carry in carries|selectattr("change.kind", "equalto", "updates") -%}
 {% for write in carry.change.writes -%}
 {% set patches.writes = patches.writes + [{"producer": write.producer, "result": write.result, "output": carry.output, "offset": write.offset, "span": carry.change.span, "change": {"kind": "updates"}}] -%}
@@ -301,7 +305,11 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% for ty in program.register_types -%}
 {% set id = loop.index0 -%}
 {% set root = register_root(homes, id) -%}
-{% if root != id|string %}{{ "\n" }}#define r{{ id }} r{{ root }}
+{% if id in patches.direct_registers -%}
+{% for carry in direct_carries if id in carry.change.registers -%}
+{{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)out[{{ carry.output }}]; (void)r{{ id }};
+{% endfor -%}
+{% elif root != id|string %}{{ "\n" }}#define r{{ id }} r{{ root }}
 {% elif id not in alias.ids and id not in edited_results and id not in converted_fills %}{{ declaration("r" ~ id, ty) }}{% endif -%}
 {% endfor -%}
 {% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) %}{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
@@ -311,7 +319,7 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% else -%}
 {% set edit = patches.writes|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
-{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes) -}}
+{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers) -}}
 {% endif -%}
 {% endif %}{% endfor -%}
 {% set output = namespace(index=0) -%}

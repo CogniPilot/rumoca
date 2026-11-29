@@ -1,5 +1,5 @@
-//! Return sparse replacements to the caller, which already owns each carry.
-//! Reads still see the incoming arrays until the transition completes.
+//! A fold's private carries can receive sparse replacements or provide the
+//! storage for a checked chain of single-use updates and nested folds.
 use serde::Serialize;
 
 use super::super::{
@@ -8,6 +8,7 @@ use super::super::{
 };
 use updates::{RegisterUses, SparseUpdates};
 
+mod direct;
 mod span;
 mod updates;
 
@@ -30,6 +31,9 @@ enum Change {
     Branch {
         yes: Box<FoldEdit>,
         no: Box<FoldEdit>,
+    },
+    Direct {
+        registers: Vec<usize>,
     },
 }
 
@@ -64,7 +68,7 @@ fn region(
     uses: &RegisterUses,
     output: usize,
     inputs: &[usize],
-    allow_span: bool,
+    whole_carry_abi: bool,
 ) -> Option<FoldEdit> {
     let slot = program
         .slots()
@@ -92,52 +96,15 @@ fn region(
         return None;
     }
     let producer = uses.producer(result, store)?;
-    let change = if input(program, result).is_some_and(|arg| inputs.contains(&arg)) {
-        Change::Unchanged
-    } else {
-        match ops[producer].operation() {
-            SolveOperation::UpdateElement { .. }
-            | SolveOperation::UpdateSlice { .. }
-            | SolveOperation::UpdateView { .. } => Change::Updates(SparseUpdates::collect(
-                program, uses, result, store, inputs, allow_span,
-            )?),
-            SolveOperation::Conditional {
-                destinations,
-                captures,
-                if_true,
-                if_false,
-                ..
-            } if destinations.len() == 1 && uses.only_used_at(result, store) => {
-                let child_inputs: Vec<_> = captures
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, r)| {
-                        input(program, *r)
-                            .is_some_and(|arg| inputs.contains(&arg))
-                            .then_some(i)
-                    })
-                    .collect();
-                if child_inputs.is_empty() {
-                    return None;
-                }
-                let child = |program| {
-                    region(
-                        program,
-                        &RegisterUses::new(program),
-                        0,
-                        &child_inputs,
-                        false,
-                    )
-                    .map(Box::new)
-                };
-                Change::Branch {
-                    yes: child(if_true.body())?,
-                    no: child(if_false.body())?,
-                }
-            }
-            _ => return None,
-        }
-    };
+    let change = change(
+        program,
+        uses,
+        result,
+        producer,
+        store,
+        inputs,
+        whole_carry_abi,
+    )?;
     Some(FoldEdit {
         output,
         slot: slot.index(),
@@ -145,10 +112,74 @@ fn region(
         result: result.index(),
         producer,
         capacity: match &change {
-            Change::Unchanged => 1,
+            Change::Unchanged | Change::Direct { .. } => 1,
             Change::Updates(updates) => updates.capacity(),
             Change::Branch { yes, no } => yes.capacity.max(no.capacity),
         },
         change,
+    })
+}
+
+fn change(
+    program: &TypedProgram,
+    uses: &RegisterUses,
+    result: SolveRegisterId,
+    producer: usize,
+    store: usize,
+    inputs: &[usize],
+    whole_carry_abi: bool,
+) -> Option<Change> {
+    if input(program, result).is_some_and(|arg| inputs.contains(&arg)) {
+        return Some(Change::Unchanged);
+    }
+    let sparse = match program.operations()[producer].operation() {
+        SolveOperation::UpdateElement { .. }
+        | SolveOperation::UpdateSlice { .. }
+        | SolveOperation::UpdateView { .. } => {
+            SparseUpdates::collect(program, uses, result, store, inputs, whole_carry_abi)
+                .map(Change::Updates)
+        }
+        SolveOperation::Conditional {
+            destinations,
+            captures,
+            if_true,
+            if_false,
+            ..
+        } if destinations.len() == 1 && uses.only_used_at(result, store) => {
+            let child_inputs: Vec<_> = captures
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| {
+                    input(program, *r)
+                        .is_some_and(|arg| inputs.contains(&arg))
+                        .then_some(i)
+                })
+                .collect();
+            if child_inputs.is_empty() {
+                return None;
+            }
+            let child = |program| {
+                region(
+                    program,
+                    &RegisterUses::new(program),
+                    0,
+                    &child_inputs,
+                    false,
+                )
+                .map(Box::new)
+            };
+            Some(Change::Branch {
+                yes: child(if_true.body())?,
+                no: child(if_false.body())?,
+            })
+        }
+        _ => None,
+    };
+    sparse.or_else(|| {
+        if !whole_carry_abi {
+            return None;
+        }
+        let registers = direct::registers(program, uses, result, store, inputs)?;
+        Some(Change::Direct { registers })
     })
 }
