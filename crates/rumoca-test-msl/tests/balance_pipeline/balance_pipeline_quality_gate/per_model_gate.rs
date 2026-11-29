@@ -13,7 +13,10 @@
 
 use super::*;
 use rumoca_msl_quality::snapshot::{crossed_links, has_old_side, judge_snapshot};
-use rumoca_msl_quality::{ACCURACY_STATEMENT_FILE, PerModelVerdict, sha256_hex};
+use rumoca_msl_quality::{
+    ACCURACY_STATEMENT_FILE, ModelStates, PerModelVerdict, ReviewedChanges, sha256_hex,
+    stale_stage_drops,
+};
 
 fn read_json(path: &Path, what: &str) -> io::Result<(Vec<u8>, serde_json::Value)> {
     let bytes = fs::read(path)?;
@@ -66,7 +69,7 @@ pub(super) fn per_model_verdict_at(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    judge_snapshot(
+    let mut verdict = judge_snapshot(
         &current,
         &baseline,
         &sha256_hex(&baseline_bytes),
@@ -74,7 +77,22 @@ pub(super) fn per_model_verdict_at(
         statement.as_deref(),
         evidence_root,
     )
-    .map_err(io::Error::other)
+    .map_err(io::Error::other)?;
+    if let Some(verdict) = verdict.as_mut() {
+        // A reviewed stage drop whose model now completes well inside its
+        // budget has outlived its reason: refuse it until the entry is deleted.
+        let reviewed = ReviewedChanges::from_links(&crossed).map_err(io::Error::other)?;
+        let states: ModelStates = serde_json::from_value(current["model_states"].clone())
+            .map_err(|error| io::Error::other(format!("model_states: {error}")))?;
+        let budgets = PhaseBudgets::configured().map_err(io::Error::other)?;
+        verdict.regressions.extend(stale_stage_drops(
+            &reviewed,
+            &states,
+            budgets.simulation_seconds(),
+            CERTIFICATION_TIMING_MARGIN,
+        ));
+    }
+    Ok(verdict)
 }
 
 /// The gate's failure under the per-model rule, after the parity and context

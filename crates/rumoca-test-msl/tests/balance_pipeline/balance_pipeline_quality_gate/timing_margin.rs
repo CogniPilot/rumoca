@@ -77,6 +77,11 @@ impl PhaseBudgets {
         })
     }
 
+    /// The simulation run's budget.
+    pub(super) fn simulation_seconds(self) -> f64 {
+        self.simulation_seconds
+    }
+
     pub(super) fn configured() -> Result<Self, String> {
         Self::new(model_attempt_timeout_secs(), sim_timeout_secs())
     }

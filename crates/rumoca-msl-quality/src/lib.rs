@@ -343,6 +343,21 @@ pub struct ReviewedChanges {
     /// Models whose compared channel set the boundary changes (for example a
     /// compiler rename).
     pub channel_set_changes: BTreeSet<String>,
+    /// Models whose stage drop on a final watchdog kill (a stage re-measured
+    /// with its budget raised and still over it) the boundary accepts, each
+    /// bound to the killed stage and its reviewed reason: a known slowdown
+    /// whose fix is owned, removed when that fix lands. A drop for any other
+    /// cause, or a kill in another stage, still fails.
+    pub stage_drops: BTreeMap<String, ReviewedStageDrop>,
+}
+
+/// One reviewed stage drop: the stage whose final kill it accepts, by the
+/// worker's name for it, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedStageDrop {
+    pub phase: String,
+    pub reason: String,
 }
 
 impl ReviewedChanges {
@@ -359,6 +374,7 @@ impl ReviewedChanges {
             all.removed_targets.extend(changes.removed_targets);
             all.newly_excluded.extend(changes.newly_excluded);
             all.channel_set_changes.extend(changes.channel_set_changes);
+            all.stage_drops.extend(changes.stage_drops);
         }
         Ok(all)
     }
@@ -488,6 +504,39 @@ pub enum Verdict {
     Fail,
 }
 
+/// The reviewed Sim stage drops this run shows are no longer needed: the model
+/// completed its Sim stage within `margin` of `sim_budget_seconds`, its run
+/// time divided by its runner's speed. The entry must then be deleted, so an
+/// exception cannot outlive the fix it waited for. A model that completes
+/// above the margin keeps its entry (it may flip around its budget), as does
+/// one whose speed was not measured; an entry for another stage is not judged.
+pub fn stale_stage_drops(
+    reviewed: &ReviewedChanges,
+    after: &ModelStates,
+    sim_budget_seconds: f64,
+    margin: f64,
+) -> Vec<String> {
+    reviewed
+        .stage_drops
+        .iter()
+        .filter(|(_, drop)| drop.phase == "Sim")
+        .filter_map(|(model, _)| {
+            let state = after.get(model)?;
+            let timing = &state.stage_seconds;
+            if state.stage != ModelStage::Simulated || timing.timeout_phase.is_some() {
+                return None;
+            }
+            let share = timing.run? / timing.speed? / sim_budget_seconds;
+            (share <= margin).then(|| {
+                format!(
+                    "{model}: its reviewed Sim stage drop is no longer needed (Sim at {share:.2} \
+                     of its budget, within the {margin} margin); delete the entry"
+                )
+            })
+        })
+        .collect()
+}
+
 /// Compare `after` with `before` model by model; see the crate docs.
 pub fn transitions(
     before: &ModelStates,
@@ -523,6 +572,12 @@ fn transition(
         let final_kill = timing.remeasured.is_some() && timing.timing_inconclusive.is_none();
         return if killed && !final_kill {
             Transition::Inconclusive("watchdog kill")
+        } else if reviewed
+            .stage_drops
+            .get(model)
+            .is_some_and(|drop| timing.timeout_phase.as_deref() == Some(drop.phase.as_str()))
+        {
+            Transition::Reviewed
         } else {
             Transition::Regressed(Regression::StageDropped {
                 from: previous.stage,
