@@ -1,7 +1,7 @@
 //! Elide a private chain of tensor copies by recording its writes in order.
 use serde::Serialize;
 
-use super::span::Span;
+use super::super::span::Span;
 use super::{SolveOperation, SolveRegisterId, TypedProgram, input};
 
 pub(super) struct RegisterUses {
@@ -111,7 +111,7 @@ impl SparseUpdates {
         }
         let span = if allow_span && writes.len() == 1 && capacity > 1 {
             Span::of(
-                program,
+                program.register_types(),
                 program.operations()[writes[0].producer].operation(),
             )
         } else {

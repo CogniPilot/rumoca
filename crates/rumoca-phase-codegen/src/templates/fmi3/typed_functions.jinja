@@ -1,7 +1,7 @@
 {%- from "fmi-c-kernel.jinja" import device_qualifier, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
 {%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic %}
-{%- from "fmi-typed-tensors.jinja" import tensor %}
+{%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection %}
 
 {#- A binder's trip count. The template engine's `//` does not floor a negative
     span by a negative step, so both are scaled by the step: span * step and
@@ -241,6 +241,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set edited_results = patches.writes|map(attribute="result")|list -%}
 {% set edits = program.print.fold_edits|default({}) -%}
 {% set converted_fills = program.print.converted_fills|default([]) -%}
+{% set projections = {} if direct_carries else program.print.borrowed_projections|default({}) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
 {% set homes = [] if carries else program.storage.aliases.homes|default([]) -%}
 {% for issued in program.operations -%}
@@ -310,13 +311,15 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)out[{{ carry.output }}]; (void)r{{ id }};
 {% endfor -%}
 {% elif root != id|string %}{{ "\n" }}#define r{{ id }} r{{ root }}
-{% elif id not in alias.ids and id not in edited_results and id not in converted_fills %}{{ declaration("r" ~ id, ty) }}{% endif -%}
+{% elif id not in alias.ids and id not in edited_results and id not in converted_fills and id|string not in projections %}{{ declaration("r" ~ id, ty) }}{% endif -%}
 {% endfor -%}
 {% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) %}{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
 {% elif loop.index0 not in edited_stores -%}
 {% set read = patches.reads|selectattr("operation", "equalto", loop.index0)|first|default(none) -%}
 {% if read -%}
 r{{ read.destination }}[0]=r{{ read.value }}[0];
+{% elif op.destination is defined and op.destination|string in projections -%}
+{{ borrowed_projection(op, program.register_types[op.destination], projections[op.destination|string]) -}}
 {% else -%}
 {% set edit = patches.writes|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
 {{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers) -}}

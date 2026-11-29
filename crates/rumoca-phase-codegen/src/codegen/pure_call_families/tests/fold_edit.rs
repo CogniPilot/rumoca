@@ -1,6 +1,7 @@
 //! Execute generated C with an incoming array that is also a read-only capture.
 use super::*;
 mod direct;
+mod projection;
 
 /// The array the fold body edits: the read-only capture, or the carried one.
 fn edited_array<T>(use_capture: bool, original: T, old: T) -> T {

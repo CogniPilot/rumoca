@@ -9,7 +9,6 @@ use super::super::{
 use updates::{RegisterUses, SparseUpdates};
 
 mod direct;
-mod span;
 mod updates;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

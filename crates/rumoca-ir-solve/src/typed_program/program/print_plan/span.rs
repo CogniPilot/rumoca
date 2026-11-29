@@ -1,8 +1,7 @@
 //! Derive one constant stride across a ranked row-major slice.
 use serde::Serialize;
 
-use super::super::super::SolveTensorViewAxis;
-use super::{SolveOperation, TypedProgram};
+use super::super::{SolveOperation, SolveTensorViewAxis, SolveValueType};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Span {
@@ -19,31 +18,38 @@ struct DynamicIndex {
 }
 
 impl Span {
-    pub(super) fn of(program: &TypedProgram, update: &SolveOperation) -> Option<Self> {
-        let types = program.register_types();
-        match update {
+    pub(super) fn of(types: &[SolveValueType], operation: &SolveOperation) -> Option<Self> {
+        match operation {
             SolveOperation::UpdateSlice {
                 aggregate,
                 value,
                 origin,
                 ..
-            } => {
-                let shape = types[aggregate.index()].dimensions();
-                let slice = types[value.index()].dimensions();
-                Self::derive(
-                    shape,
-                    origin
-                        .iter()
-                        .copied()
-                        .zip(slice.iter().copied())
-                        .map(|(origin, extent)| SolveTensorViewAxis::Span { origin, extent }),
-                )
             }
+            | SolveOperation::ProjectSlice {
+                destination: value,
+                aggregate,
+                origin,
+            } => Self::derive(
+                types[aggregate.index()].dimensions(),
+                origin
+                    .iter()
+                    .copied()
+                    .zip(types[value.index()].dimensions().iter().copied())
+                    .map(|(origin, extent)| SolveTensorViewAxis::Span { origin, extent }),
+            ),
             SolveOperation::UpdateView {
+                aggregate, axes, ..
+            }
+            | SolveOperation::ProjectView {
                 aggregate, axes, ..
             } => Self::derive(types[aggregate.index()].dimensions(), axes.iter().copied()),
             _ => None,
         }
+    }
+
+    pub(super) fn is_contiguous(&self) -> bool {
+        self.step == 1
     }
 
     fn derive(

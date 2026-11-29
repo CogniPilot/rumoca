@@ -4,6 +4,13 @@
 if (r{{ index }}[0]<1 || r{{ index }}[0]>{{ extent }}) return 1;
 {% endmacro %}
 
+{%- macro borrowed_projection(op, ty, span) -%}
+{% for axis in span.indices -%}
+{{ bounds(axis.register, axis.extent) -}}
+{% endfor -%}
+const {{ ctype(ty) }}* r{{ op.destination }}=r{{ op.aggregate }}+{{ span.offset }}{% for axis in span.indices %}+(size_t)(r{{ axis.register }}[0]-1)*{{ axis.stride }}{% endfor %}; (void)r{{ op.destination }};
+{% endmacro %}
+
 {%- macro slice_edit(edit, value) -%}
 RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ value }}[0]));

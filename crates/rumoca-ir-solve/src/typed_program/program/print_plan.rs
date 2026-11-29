@@ -9,19 +9,23 @@
 
 mod fold_edit;
 mod scalar;
+mod span;
 mod tensor;
+
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 
 use super::{
-    SolveConversionOperator, SolveOperation, SolveRegisterPlacement, SolveSlot, SolveSlotPlacement,
-    SolveSpannedOperation, SolveStorageClass, SolveStoragePlan, SolveValueType,
+    SolveConversionOperator, SolveOperation, SolveRegisterHome, SolveRegisterPlacement, SolveSlot,
+    SolveSlotPlacement, SolveSpannedOperation, SolveStorageClass, SolveStoragePlan, SolveValueType,
 };
 use crate::{SolveRealFormat, SolveScalarType};
 pub use scalar::{
     SolveBinaryToken, SolveCheckedToken, SolveConversionToken, SolveDomainCheck,
     SolveElementOperand, SolveIntegerLiteral, SolveKernel, SolveLiteral, SolveUnaryToken,
 };
+use span::Span;
 pub use tensor::{SolveElementAxis, SolveTensorKernel, SolveTensorPart};
 
 /// The element token of an issued value: each printer has one fixed
@@ -241,6 +245,8 @@ pub struct SolvePrintPlan {
     outputs: Box<[SolveOutputCopy]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     converted_fills: Vec<usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    borrowed_projections: BTreeMap<usize, Span>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     fold_edits: std::collections::BTreeMap<usize, Vec<fold_edit::FoldEdit>>,
 }
@@ -331,6 +337,7 @@ impl SolvePrintPlan {
             body,
             outputs,
             converted_fills: converted_fills(register_types, operations),
+            borrowed_projections: borrowed_projections(register_types, operations, storage),
             fold_edits: operations
                 .iter()
                 .enumerate()
@@ -362,6 +369,55 @@ impl SolvePrintPlan {
     pub fn outputs(&self) -> &[SolveOutputCopy] {
         &self.outputs
     }
+}
+
+/// An FMI body can read a contiguous projection of an input in place. The
+/// original definition still checks all dynamic coordinates before use.
+/// A projection whose cells can be rewritten through a consuming update
+/// or fold needs its own storage. A directly edited fold carry also needs
+/// the snapshot, since its input is borrowed from a caller-owned buffer.
+fn borrowed_projections(
+    types: &[SolveValueType],
+    operations: &[SolveSpannedOperation],
+    storage: &SolveStoragePlan,
+) -> BTreeMap<usize, Span> {
+    let mut rewritten = vec![false; types.len()];
+    for home in storage.aliases().registers() {
+        if let SolveRegisterHome::Register { register } = *home {
+            rewritten[register] = true;
+        }
+    }
+    operations
+        .iter()
+        .filter_map(|issued| {
+            let operation = issued.operation();
+            let (SolveOperation::ProjectView {
+                destination,
+                aggregate,
+                ..
+            }
+            | SolveOperation::ProjectSlice {
+                destination,
+                aggregate,
+                ..
+            }) = operation
+            else {
+                return None;
+            };
+            let destination = destination.index();
+            if rewritten[destination]
+                || types[destination].scalar_count() <= 1
+                || !matches!(
+                    storage.registers()[aggregate.index()],
+                    SolveRegisterPlacement::View { .. }
+                )
+            {
+                return None;
+            }
+            let span = Span::of(types, operation)?;
+            span.is_contiguous().then_some((destination, span))
+        })
+        .collect()
 }
 
 /// A nonempty Integer fill read only by a Real widening needs just its
