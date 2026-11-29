@@ -551,6 +551,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         initial::initialization_value(problem, artifacts, (&mut table, &seed_blocks, seed_len))?;
     let init_sizes = init.get_attr("sizes")?.as_usize().unwrap_or(0);
     let kernel = !records.is_empty() || init_doubles > 0;
+    let lane_seed = table.lane_seed_storage(seed_len, lane_max)?;
     let table = table.into_value(&implicits)?;
     let iso_doubles = table.get_attr("iso_max_outputs")?.as_usize().unwrap_or(1);
     let doubles = arena_doubles(
@@ -575,6 +576,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         keep => minijinja::context! { doubles => keep.0.0, sizes => keep.0.1, flags => keep.1 },
         seed_len => seed_len,
         lane_max => lane_max,
+        lane_seed => lane_seed,
         variable_scales => variable_scales,
         policy => policy_value(),
         seed_rule => seed_rule(component),

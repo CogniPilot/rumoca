@@ -7,7 +7,7 @@
 //! the staged refresh, the torn and dense paths, and the complete-plan
 //! projection all dispatch through the same emitted text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use minijinja::Value;
@@ -276,6 +276,8 @@ pub(super) struct ProgramTable {
     /// Multi-lane forward Jacobian programs, one per colored application
     /// program ([`solve::ColoredTangentPlan`]).
     pub(super) lanes: LaneFamily,
+    /// Flattened seed positions the issued colored and torn plans can write.
+    pub(super) lane_seed_writes: BTreeSet<usize>,
     /// One checked widening per source program and lane count across blocks.
     pub(super) lane_catalog: solve::TangentLaneCatalog,
     /// Invariant parts of block residual splits keyed by (chart, block,
@@ -312,6 +314,41 @@ impl ProgramTable {
         let start = self.pool.len();
         self.pool.extend(values);
         start
+    }
+
+    /// Choose the storage of the shared multi-lane projection seed vector.
+    /// A compact vector reserves slot zero for the canonical positive zero.
+    /// Only the issued write positions have other slots.
+    pub(super) fn lane_seed_storage(
+        &self,
+        seed_len: usize,
+        lanes: usize,
+    ) -> Result<Value, CodegenError> {
+        let dense_len = seed_len
+            .max(1)
+            .checked_mul(lanes)
+            .ok_or_else(|| CodegenError::template("multi-lane projection seed extent overflows"))?;
+        if self
+            .lane_seed_writes
+            .last()
+            .is_some_and(|&last| last >= dense_len)
+        {
+            return Err(CodegenError::template(
+                "multi-lane projection writes a seed outside its storage",
+            ));
+        }
+        let compact_len = self.lane_seed_writes.len() + 1;
+        let slots = (compact_len < dense_len).then(|| {
+            self.lane_seed_writes
+                .iter()
+                .enumerate()
+                .map(|(index, position)| (position.to_string(), index + 1))
+                .collect::<BTreeMap<_, _>>()
+        });
+        Ok(minijinja::context! {
+            length => dense_len.min(compact_len),
+            slots => slots,
+        })
     }
 
     /// The index of an application source, interned by owner identity.

@@ -48,15 +48,30 @@
 
 {%- macro c_ref(name, values) -%}{% if values|length > 0 %}{{ name }}{% else %}NULL{% endif %}{%- endmacro %}
 
+{%- macro lane_seed_slot_helper(slots, device=false) %}
+{% if not device %}RMC_UNUSED {% endif %}{{ device_qualifier(device) }} inline size_t rmc_lane_seed_slot(size_t position) {
+{%- if slots is none %}
+    return position;
+{%- else %}
+    switch (position) {
+{%- for position in slots %}
+    case {{ position }}: return {{ slots[position] }};
+{%- endfor %}
+    default: return 0;
+    }
+{%- endif %}
+}
+{%- endmacro %}
+
 {#- One program; `dispatched` marks a program its family's dispatcher calls.
     Past rmc_inline_program_max_ops operations it stays out of line
     (RMC_NOINLINE); a smaller one is left to the compiler, which may inline
     it into its case. -#}
-{%- macro program_function(name, program, signature, seed, dispatched=false, args=false, device=false) %}{%- set q = device_qualifier(device) %}
+{%- macro program_function(name, program, signature, seed, dispatched=false, args=false, device=false, lane_seed_slots=none) %}{%- set q = device_qualifier(device) %}
 {{ q }} {% if dispatched and program.ops|length > rmc_inline_program_max_ops %}RMC_NOINLINE {% endif %}int {{ name }}({{ signature }}) {
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r; (void)m; (void)o;{% if seed %} (void)seed;{% endif %}{% if args %} (void)a;{% endif %}
 {%- for op in program.ops %}
-{{ scalar_op(op, "o", "-1", device=device) }}
+{{ scalar_op(op, "o", "-1", device=device, lane_seed_slots=lane_seed_slots) }}
 {%- endfor %}
     return 0;
 }
@@ -94,7 +109,7 @@
 {%- if me.kernel or me.assign.plan.programs|length > 0 %} bool rmc_fatal;{% endif -%}
 {%- if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %} double rmc_commit_y[Y_LEN]; double rmc_mark_x[STATE_LEN]; double rmc_mark_t; bool rmc_seeding; bool rmc_mark_pending; bool rmc_mark_resolved;{% endif -%}
 {%- if me.blocks|length > 0 %} double rmc_seed[{{ me.seed_len if me.seed_len > 0 else 1 }}]; size_t rmc_fb_calls[{{ me.blocks|length + 1 }}]; size_t rmc_fb_count[{{ me.blocks|length + 1 }}]; size_t rmc_fb_mark[{{ me.blocks|length + 1 }}]; bool rmc_fb_active[{{ me.blocks|length + 1 }}]; bool rmc_fb_reported[{{ me.blocks|length + 1 }}];{% endif -%}
-{%- if me.lane_max > 0 %} double rmc_lane_seed[{{ (me.seed_len if me.seed_len > 0 else 1) * me.lane_max }}];{% endif -%}
+{%- if me.lane_max > 0 %} double rmc_lane_seed[{{ me.lane_seed.length }}];{% endif -%}
 {%- if me.switching %} size_t rmc_chart; size_t rmc_chart_target; bool rmc_chart_pending; double rmc_chart_reference; double rmc_chart_target_reference; bool rmc_chart_log; double rmc_chart_y[Y_LEN];{% endif -%}
 {%- if me.kernel or me.assign.plan.programs|length > 0 %}
 #if defined(RMC_LANE_STATUS)
@@ -656,9 +671,9 @@ RMC_COLD {{ q }} void rmc_fb_note(ModelInstance* m, size_t site) {
         const size_t* seeds = RMC_BLOCK_POOL(b) + entry[2];
         const size_t* placements = RMC_BLOCK_POOL(b) + entry[4];
         size_t outputs = entry[6];
-        for (size_t s = 0; s < entry[3]; ++s) m->rmc_lane_seed[seeds[s]] = 1.0;
+        for (size_t s = 0; s < entry[3]; ++s) m->rmc_lane_seed[rmc_lane_seed_slot(seeds[s])] = 1.0;
         if (rmc_lane_call(entry[0], m, m->rmc_lane_seed, out) != 0) result = -1;
-        for (size_t s = 0; s < entry[3]; ++s) m->rmc_lane_seed[seeds[s]] = 0.0;
+        for (size_t s = 0; s < entry[3]; ++s) m->rmc_lane_seed[rmc_lane_seed_slot(seeds[s])] = 0.0;
         for (size_t p = 0; p < entry[5] && result == 0; ++p) values[placements[3 * p + 2]] = out[placements[3 * p] * outputs + placements[3 * p + 1]];
     }
     RMC_RELEASE; return result;
@@ -838,20 +853,20 @@ typedef struct { bool known; double value; } RmcKnownRow;
     double* out = rmc_dalloc_raw(m, b_lane_max_outputs + 1);
     if (!out) { RMC_RELEASE; return rmc_exhausted(m); }
     double* seed = m->rmc_lane_seed;
-    for (size_t c = 0; c < tears; ++c) seed[b_y_pool[b_tear_col_pool[c]] * lanes + c] = 1.0;
+    for (size_t c = 0; c < tears; ++c) seed[rmc_lane_seed_slot(b_y_pool[b_tear_col_pool[c]] * lanes + c)] = 1.0;
     for (size_t done = 0; done < b_ntangent_steps && result == 1; ++done) {
         const size_t* step = b_tangent_steps_pool + 5 * done;
         if (step[4] > 0) {
-            for (size_t g = 0; g < step[4]; ++g) seed[step[5 * g + 3] * lanes + tears] = 1.0;
+            for (size_t g = 0; g < step[4]; ++g) seed[rmc_lane_seed_slot(step[5 * g + 3] * lanes + tears)] = 1.0;
             if (rmc_lane_call(step[0], m, seed, out) != 0) result = -1;
-            for (size_t g = 0; g < step[4]; ++g) seed[step[5 * g + 3] * lanes + tears] = 0.0;
+            for (size_t g = 0; g < step[4]; ++g) seed[rmc_lane_seed_slot(step[5 * g + 3] * lanes + tears)] = 0.0;
             if (result != 1) break;
         }
         double coefficient = out[tears * step[1] + step[2]];
         if (!isfinite(coefficient)) { result = 0; break; }
         for (size_t lane = 0; lane < tears; ++lane) {
             double value = -out[lane * step[1] + step[2]] / coefficient;
-            seed[step[3] * lanes + lane] = value;
+            seed[rmc_lane_seed_slot(step[3] * lanes + lane)] = value;
             recovered[done * tears + lane] = value;
         }
     }
@@ -860,8 +875,8 @@ typedef struct { bool known; double value; } RmcKnownRow;
         if (entry[3] > 0 && rmc_lane_call(entry[0], m, seed, out) != 0) { result = -1; break; }
         for (size_t lane = 0; lane < tears; ++lane) jac[row * tears + lane] = out[lane * entry[1] + entry[2]];
     }
-    for (size_t c = 0; c < tears; ++c) seed[b_y_pool[b_tear_col_pool[c]] * lanes + c] = 0.0;
-    for (size_t s = 0; s < b_ntangent_steps; ++s) for (size_t lane = 0; lane < lanes; ++lane) seed[b_tangent_steps_pool[5 * s + 3] * lanes + lane] = 0.0;
+    for (size_t c = 0; c < tears; ++c) seed[rmc_lane_seed_slot(b_y_pool[b_tear_col_pool[c]] * lanes + c)] = 0.0;
+    for (size_t s = 0; s < b_ntangent_steps; ++s) for (size_t lane = 0; lane < lanes; ++lane) seed[rmc_lane_seed_slot(b_tangent_steps_pool[5 * s + 3] * lanes + lane)] = 0.0;
     RMC_RELEASE; return result;
 }
 {%- endif %}
@@ -2690,6 +2705,9 @@ RMC_COLD {{ q }} {{ prefix }}Status rmc_initialize(ModelInstance* m, double tole
 #define RMC_COLD
 #define RMC_UNUSED
 #endif
+{%- if me.lane_max > 0 %}
+{{ lane_seed_slot_helper(me.lane_seed.slots, device) }}
+{%- endif %}
 /* A dispatcher calls each large program of its family out of line: inlined
    into its switch, a family's programs become one large function, which slows
    the hot path and the host compilers. A small program costs less than the
@@ -2879,7 +2897,7 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
 {%- endif %}
 {%- if me.blocks|length > 0 %}
 {%- for program in me.table.lanes.programs %}
-{{ program_function("rmc_lane_p" ~ loop.index0, program, "ModelInstance* m, const double* seed, double* o", true, true, device=device) }}
+{{ program_function("rmc_lane_p" ~ loop.index0, program, "ModelInstance* m, const double* seed, double* o", true, true, device=device, lane_seed_slots=me.lane_seed.slots) }}
 {%- endfor %}
 {%- if me.table.lanes.programs|length > 0 %}
 {{ api }} int rmc_lane_call(size_t program, ModelInstance* m, const double* seed, double* out) {

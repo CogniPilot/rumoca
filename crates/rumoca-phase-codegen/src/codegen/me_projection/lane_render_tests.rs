@@ -4,7 +4,7 @@
 use rumoca_ir_solve as solve;
 use solve::{BinaryOp, LinearOp, TensorInputKind};
 
-use super::table::LaneFamily;
+use super::table::{LaneFamily, ProgramTable};
 use crate::codegen::codegen_test_support::builtin_template;
 
 const LANES: usize = 3;
@@ -175,16 +175,21 @@ fn lane_family_retains_owner_until_its_identity_key_is_retired() {
 }
 
 const HARNESS: &str = r#"{%- from "fmi-c-kernel.jinja" import scalar_op %}
+{%- from "fmi-me-projection.jinja" import lane_seed_slot_helper %}
 #include <math.h>
 #include <stdio.h>
 #include <stddef.h>
 typedef struct { const double* y; const double* p; double time; } ModelInstance;
+{% if lane_seed_slots is not none -%}
+#define RMC_UNUSED
+{{ lane_seed_slot_helper(lane_seed_slots) }}
+{% endif -%}
 {%- set program = plan.programs[plan.programs|length - 1] %}
 static int lane_program(ModelInstance* m, const double* seed, double* o) {
     double r[{{ program.temporary_count }}];
     (void)seed;
 {%- for op in program.ops %}
-{{ scalar_op(op, "o", "-1") }}
+{{ scalar_op(op, "o", "-1", lane_seed_slots=lane_seed_slots) }}
 {%- endfor %}
     return 0;
 }
@@ -214,6 +219,22 @@ fn lane_plan(program: &solve::TangentLaneProgram) -> minijinja::Value {
 }
 
 fn render_inputs(plan: minijinja::Value, outputs: usize, y: &[f64], seed: &[f64]) -> String {
+    render_with_seed_slots(
+        plan,
+        outputs,
+        y,
+        seed,
+        minijinja::Value::from_serialize(None::<()>),
+    )
+}
+
+fn render_with_seed_slots(
+    plan: minijinja::Value,
+    outputs: usize,
+    y: &[f64],
+    seed: &[f64],
+    slots: minijinja::Value,
+) -> String {
     let mut environment = crate::codegen::create_environment();
     environment
         .add_template(
@@ -238,8 +259,53 @@ fn render_inputs(plan: minijinja::Value, outputs: usize, y: &[f64], seed: &[f64]
             y => decimal(y),
             seed => decimal(seed),
             outputs => outputs,
+            lane_seed_slots => slots,
         })
         .expect("the tangent-lane program renders")
+}
+
+#[test]
+fn compact_projection_seed_slots_preserve_scalar_and_indexed_tensor_loads() {
+    let mut dual = dual_program();
+    dual.extend([
+        LinearOp::LoadSeed { dst: 56, index: 2 },
+        LinearOp::StoreOutput { src: 56 },
+    ]);
+    for lanes in [1, LANES] {
+        let program = solve::TangentLaneProgram::replicate(&dual, lanes).unwrap();
+        let outputs = solve::ScalarProgramBlock::program_output_count(program.ops());
+        let mut table = ProgramTable::default();
+        let positions = [1, 2 * lanes, 5 * lanes + lanes - 1];
+        let values = [0.75, -0.0, -1.25];
+        table.lane_seed_writes.extend(positions);
+        let layout = table.lane_seed_storage(Y.len(), lanes).unwrap();
+        let slots = layout.get_attr("slots").unwrap();
+        let mut dense = vec![0.0; Y.len() * lanes];
+        let mut compact = vec![0.0; layout.get_attr("length").unwrap().as_usize().unwrap()];
+        assert_eq!(compact.len(), 4);
+        for (position, value) in positions.into_iter().zip(values) {
+            dense[position] = value;
+            let index = slots
+                .get_attr(&position.to_string())
+                .unwrap()
+                .as_usize()
+                .unwrap();
+            compact[index] = value;
+        }
+        let plan = lane_plan(&program);
+        let expected = run_c(&render_inputs(plan.clone(), outputs, &Y, &dense));
+        let actual = run_c(&render_with_seed_slots(plan, outputs, &Y, &compact, slots));
+        assert_eq!(
+            actual
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+        );
+    }
 }
 
 fn run_c(source: &str) -> Vec<f64> {
