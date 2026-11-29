@@ -25,6 +25,7 @@
 //! bare test name still works, and `<file_stem>::` selects one member file.
 
 mod discrete_array_history_ranges;
+mod extends_order;
 mod history_operator_checked;
 mod inactive_when_assertion;
 mod initial_boolean_parameter;
