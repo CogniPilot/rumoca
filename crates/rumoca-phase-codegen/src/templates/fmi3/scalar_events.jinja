@@ -346,11 +346,15 @@ static {{ prefix }}Status rmc_event_indicators(ModelInstance* m, double* z) {
 static {{ prefix }}Status rmc_events_completed(ModelInstance* m, bool* enter) {
     double z[{{ [nind, 1]|max }}];
     *enter = false;
+    if (RMC_EVENT_INDICATORS == 0{% if fmi.accepted_assertions %} && !m->assertions_initialized{% endif %}) return {{ prefix }}OK;
+    /* ME-NUM-008: settle the full coordinate once. The accepted assertions
+       observe it without changing time, values or relation memory. */
+    if (settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- if fmi.accepted_assertions %}
-    if (m->assertions_initialized && (settle_values(m) != {{ prefix }}OK || check_accepted_assertions_at(m, false) != {{ prefix }}OK)) return {{ prefix }}Error;
-{%- endif %}
+    if (m->assertions_initialized && check_accepted_assertions_at(m, false) != {{ prefix }}OK) return {{ prefix }}Error;
     if (RMC_EVENT_INDICATORS == 0) return {{ prefix }}OK;
-    if (rmc_event_indicators(m, z) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
+    if (rmc_projected_indicators(m, z) != {{ prefix }}OK) return {{ prefix }}Error;
     if (!m->rmc_domain_valid) {
         for (size_t k = 0; k != RMC_EVENT_INDICATORS; ++k) m->rmc_domain[k] = z[k] > 0.0;
         m->rmc_domain_valid = true;
@@ -1222,7 +1226,7 @@ static {{ prefix }}Status rmc_cs_locate(ModelInstance* m, double t, double h, co
    a state root the substep integrator reaches a rounding short of the instant
    joins the time event's iteration, as it does in the simulation, whose
    integration reaches the instant. */
-static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, bool ends_at_time_event, double* advanced{% if skip_history %}, bool* history_ready{% endif %}) {
+static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, bool ends_at_time_event, double* advanced{% if skip_history %}, bool* history_ready{% endif %}{% if fmi.accepted_assertions %}, bool* endpoint_settled{% endif %}) {
     double y0[Y_LEN];
     /* Every indicator buffer is defined on every path: rmc_domains_changed
        leaves its output untouched while no domain is armed, and the
@@ -1231,6 +1235,9 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     double z_low[{{ [fmi.event_indicator_roots|length, 1]|max }}] = {0};
     double z_high[{{ [fmi.event_indicator_roots|length, 1]|max }}] = {0};
     bool changed = false;
+{%- if fmi.accepted_assertions %}
+    *endpoint_settled = false;
+{%- endif %}
     memcpy(y0, m->y, sizeof(m->y));
     bool slide_changed[{{ [fmi.event_indicator_roots|length, 1]|max }}] = {0};
     rmc_slide_begin(&m->rmc_slide, RMC_EVENT_INDICATORS);
@@ -1252,7 +1259,14 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
         /* The caller's time event iteration observes the changed domain. */
         return {{ prefix }}OK;
     }
-    if (!changed) return {{ prefix }}OK;
+    if (!changed) {
+{%- if fmi.accepted_assertions %}
+        /* With armed indicators, rmc_domains_changed fully settled the
+           unchanged endpoint. Probes and event updates issue no such fact. */
+        *endpoint_settled = RMC_EVENT_INDICATORS != 0 && m->rmc_domain_valid;
+{%- endif %}
+        return {{ prefix }}OK;
+    }
     /* A change made only by sliding indicators applies at the interval end
        that observed it, without refinement (sliding.rs, ME-EVENT-005); at a
        time event, the event's iteration handles it. */
@@ -1314,14 +1328,20 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
         if (next == RMC_EVENT_UNRESOLVED) { RMC_LOG(m, "a clock tick is finer than the time resolution"); return {{ prefix }}Error; }
         bool at_event = next == RMC_EVENT;
         if (at_event) h = fmin(event, t + h) - t;
-        {{ prefix }}Status interval = rmc_cs_interval(m, t, h, at_event, &advanced{% if skip_history %}, &history_ready{% endif %});
+{%- if fmi.accepted_assertions %}
+        bool endpoint_settled = false;
+{%- endif %}
+        {{ prefix }}Status interval = rmc_cs_interval(m, t, h, at_event, &advanced{% if skip_history %}, &history_ready{% endif %}{% if fmi.accepted_assertions %}, &endpoint_settled{% endif %});
         if (interval != {{ prefix }}OK) return interval == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
         t = advanced == end - t ? end : t + advanced;
+{%- if fmi.accepted_assertions %}
+        endpoint_settled = endpoint_settled && memcmp(&m->time, &t, sizeof(t)) == 0;
+{%- endif %}
         m->time = t;
 {%- if fmi.accepted_assertions %}
         /* The interval's end is an accepted point (its integrator may also
            probe past it, which the interval discards). */
-        if (m->assertions_initialized && (settle_values(m) != {{ prefix }}OK || check_accepted_assertions_at(m, false) != {{ prefix }}OK)) return {{ prefix }}Error;
+        if (m->assertions_initialized && ((!endpoint_settled && settle_values(m) != {{ prefix }}OK) || check_accepted_assertions_at(m, false) != {{ prefix }}OK)) return {{ prefix }}Error;
 {%- endif %}
         if (at_event && advanced == h && (rmc_events_update(m, NULL) != {{ prefix }}OK || rmc_events_continuous(m) != {{ prefix }}OK)) return {{ prefix }}Error;
     }
