@@ -101,7 +101,7 @@ pub(super) fn per_model_verdict_at(
     if let Some(verdict) = verdict.as_mut() {
         // A reviewed stage drop whose model now completes well inside its
         // budget has outlived its reason: refuse it until the entry is deleted.
-        let reviewed = ReviewedChanges::from_links(&crossed).map_err(io::Error::other)?;
+        let reviewed = ReviewedChanges::load(&crossed, evidence_root).map_err(io::Error::other)?;
         let states: ModelStates = serde_json::from_value(current["model_states"].clone())
             .map_err(|error| io::Error::other(format!("model_states: {error}")))?;
         let budgets = PhaseBudgets::configured().map_err(io::Error::other)?;
@@ -333,6 +333,60 @@ mod tests {
             behind.regressions,
             vec!["Gone: left the sim targets without a reviewed removal".to_string()]
         );
+    }
+
+    /// The standing list of reviewed stage drops applies with nothing crossed
+    /// (a promoted baseline of the run's own version): a final Sim kill of a
+    /// listed model passes, the same kill unlisted fails, and an entry whose
+    /// model now runs well inside its budget is refused until it is deleted.
+    #[test]
+    fn the_standing_stage_drop_list_applies_at_the_same_version_and_goes_stale() {
+        use rumoca_msl_quality::stage_drops::REVIEWED_STAGE_DROPS_FILE;
+        use rumoca_msl_quality::{Remeasurement, UnscoredCause};
+        let files = Files::new("standing-drops");
+        files.write(
+            "baseline.json",
+            &snapshot(Some(json!({ "M": simulated(1.0e-3) }))),
+        );
+        let killed = ModelState {
+            stage: ModelStage::Initialized,
+            outcome: Some("sim_timeout".to_string()),
+            trace: TraceState::Unscored(UnscoredCause::NotSimulated),
+            compared_channels: 0,
+            trace_violation_mass: None,
+            mean_channel_bounded_l1: None,
+            certified: false,
+            roster: false,
+            stage_seconds: StageSeconds {
+                timeout_phase: Some("Sim".to_string()),
+                remeasured: Some(Remeasurement {
+                    stage: "Sim".to_string(),
+                    factor: 3.0,
+                    speed: Some(1.0),
+                }),
+                speed: Some(1.0),
+                ..StageSeconds::default()
+            },
+        };
+        files.write("current.json", &snapshot(Some(json!({ "M": killed }))));
+        let unlisted = files.verdict().unwrap().unwrap();
+        assert_eq!(unlisted.regressions.len(), 1, "{:?}", unlisted.regressions);
+        let list = files.0.join(REVIEWED_STAGE_DROPS_FILE);
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(
+            &list,
+            r##"{ "schema_version": 1, "stage_drops": { "M": { "phase": "Sim", "cause": "#1" } } }"##,
+        )
+        .unwrap();
+        let listed = files.verdict().unwrap().unwrap();
+        assert!(listed.regressions.is_empty(), "{:?}", listed.regressions);
+        // Fixed: M simulates in 9 s of its 45 s budget, so the entry is stale.
+        let mut fast = simulated(1.0e-3);
+        fast["stage_seconds"] = json!({ "run": 9.0, "speed": 1.0 });
+        files.write("current.json", &snapshot(Some(json!({ "M": fast }))));
+        let stale = files.verdict().unwrap().unwrap();
+        assert_eq!(stale.regressions.len(), 1, "{:?}", stale.regressions);
+        assert!(stale.regressions[0].contains("delete the entry"));
     }
 
     #[test]

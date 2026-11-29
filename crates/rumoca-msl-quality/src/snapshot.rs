@@ -4,8 +4,8 @@
 //! The old side's states come from the baseline, or, for the first crossing
 //! from a baseline that predates them, from the evidence file a crossed
 //! reviewed boundary pins by sha256. The changes the crossed boundaries review
-//! (`reviewed_changes`) are honored, and the accuracy statement must be keyed
-//! to the baseline's sha256.
+//! (`reviewed_changes`) and the standing list of reviewed stage drops are
+//! honored, and the accuracy statement must be keyed to the baseline's sha256.
 
 use crate::{
     AccuracyChange, ModelStates, PerModelVerdict, ReviewedChanges, accuracy_change, judge,
@@ -141,7 +141,7 @@ pub fn judge_snapshot(
         return Ok(None);
     };
     let before = previous_states(baseline, crossed, evidence_root)?;
-    let reviewed = ReviewedChanges::from_links(crossed)?;
+    let reviewed = ReviewedChanges::load(crossed, evidence_root)?;
     let own_states = states_at(baseline, "baseline snapshot")?;
     let absorbed = baseline
         .get(crate::ABSORBED_STATEMENT_FIELD)

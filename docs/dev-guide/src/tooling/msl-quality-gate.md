@@ -115,6 +115,31 @@ comparison, whose cases are in
 
 `cargo test -p xtask ratchet` runs the ratchet's tests, including one that
 crosses from every version the tracked baseline's chain reaches.
+
+### Reviewed stage drops
+
+A model that the watchdog still kills after its stage is re-measured with a
+raised budget has dropped a stage. That fails the per-model gate, the
+promotion ratchet and the PR-vs-main loss check, unless
+`crates/rumoca-test-msl/tests/msl_tests/msl_reviewed_stage_drops.json` lists
+the model. This standing list is the one home for accepted stage drops; a
+reference boundary's `reviewed_changes` cannot carry them. All three checks
+read it at every version, not only while a boundary is crossed:
+
+```json
+{ "schema_version": 1, "stage_drops": {
+  "<model>": { "phase": "Sim", "cause": "<public issue/PR or short cause>" } } }
+```
+
+- `phase` is the killed stage: `Solve`, `SimBuild`, `IC` or `Sim`. A kill in
+  another stage, a drop that is not a watchdog kill, or a missing result still
+  fails. The loss check excuses only the stages that kill costs.
+- `cause` is required. It names a public issue or PR, gives a short plain-text
+  cause, or is `legitimate: OMC reference` or `legitimate: noise` for a cause
+  rumoca cannot fix. Internal tracker ids are refused.
+- The list is a burn-down list. An entry whose model now finishes its Sim
+  stage within half its budget is refused as stale until the entry is
+  deleted.
 Do not promote focused subsets or one-off explicit target files as the baseline.
 Promotion requires a full-run snapshot with non-empty `omc_version` metadata.
 

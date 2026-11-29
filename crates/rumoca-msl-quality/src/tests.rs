@@ -473,6 +473,61 @@ fn a_reviewed_removal_passes_and_the_same_removal_without_it_refuses() {
 }
 
 #[test]
+fn a_boundary_cannot_carry_stage_drops_and_the_checked_in_chain_has_none() {
+    let link = serde_json::json!({
+        "reviewed_changes": { "stage_drops": { "M": { "phase": "Sim", "cause": "#1" } } },
+    });
+    let error = ReviewedChanges::from_links(&[&link]).unwrap_err();
+    assert!(
+        error.contains(stage_drops::REVIEWED_STAGE_DROPS_FILE),
+        "{error}"
+    );
+    // Every link of the checked-in chain reads, so none carries stage drops.
+    let file: serde_json::Value = serde_json::from_str(include_str!(
+        "../../rumoca-test-msl/tests/msl_tests/msl_reference_boundaries.json"
+    ))
+    .unwrap();
+    let mut links = Vec::new();
+    let mut link = file.get("chain");
+    while let Some(boundary) = link {
+        links.push(boundary);
+        link = boundary.get("previous");
+    }
+    assert!(links.len() > 1);
+    ReviewedChanges::from_links(&links).unwrap();
+}
+
+#[test]
+fn the_standing_list_is_loaded_with_the_crossed_links() {
+    let root = std::env::temp_dir().join(format!("msl-standing-drops-{}", std::process::id()));
+    let path = root.join(stage_drops::REVIEWED_STAGE_DROPS_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r##"{ "schema_version": 1, "stage_drops": { "M": { "phase": "Sim", "cause": "#1" } } }"##,
+    )
+    .unwrap();
+    let link = serde_json::json!({ "reviewed_changes": { "removed_targets": ["Gone"] } });
+    let loaded = ReviewedChanges::load(&[&link], &root).unwrap();
+    assert!(loaded.removed_targets.contains("Gone"));
+    assert_eq!(loaded.stage_drops["M"].phase, "Sim");
+    // With nothing crossed, the standing list still applies.
+    let alone = ReviewedChanges::load(&[], &root).unwrap();
+    assert_eq!(alone.stage_drops.len(), 1);
+    std::fs::write(
+        &path,
+        r##"{ "schema_version": 1, "stage_drops": { "M": { "phase": "Sim", "cause": "" } } }"##,
+    )
+    .unwrap();
+    assert!(
+        ReviewedChanges::load(&[], &root)
+            .unwrap_err()
+            .contains("no cause")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_accuracy_statement_is_keyed_to_one_baseline_and_must_match_exactly() {
     let scored = |error: f64| ModelState {
         mean_channel_bounded_l1: Some(error),
@@ -664,7 +719,7 @@ fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage()
         "M".to_string(),
         ReviewedStageDrop {
             phase: "Sim".to_string(),
-            reason: "a known slowdown with an owned fix".to_string(),
+            cause: "a known slowdown with an owned fix".to_string(),
         },
     );
     let judged = |before: &ModelState, after: &ModelState| {
@@ -723,7 +778,7 @@ fn a_reviewed_stage_drop_is_stale_once_its_model_runs_well_inside_the_budget() {
     let mut reviewed = ReviewedChanges::default();
     let entry = |phase: &str| ReviewedStageDrop {
         phase: phase.to_string(),
-        reason: "a known slowdown with an owned fix".to_string(),
+        cause: "a known slowdown with an owned fix".to_string(),
     };
     reviewed.stage_drops.insert("M".to_string(), entry("Sim"));
     let completed = |run: f64, speed: Option<f64>| {

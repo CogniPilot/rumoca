@@ -11,6 +11,9 @@
 
 pub mod snapshot;
 pub mod speed;
+pub mod stage_drops;
+
+pub use stage_drops::{ReviewedStageDrop, ReviewedStageDrops};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -344,39 +347,48 @@ pub struct ReviewedChanges {
     /// compiler rename).
     pub channel_set_changes: BTreeSet<String>,
     /// Models whose stage drop on a final watchdog kill (a stage re-measured
-    /// with its budget raised and still over it) the boundary accepts, each
-    /// bound to the killed stage and its reviewed reason: a known slowdown
-    /// whose fix is owned, removed when that fix lands. A drop for any other
-    /// cause, or a kill in another stage, still fails.
-    pub stage_drops: BTreeMap<String, ReviewedStageDrop>,
-}
-
-/// One reviewed stage drop: the stage whose final kill it accepts, by the
-/// worker's name for it, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewedStageDrop {
-    pub phase: String,
-    pub reason: String,
+    /// with its budget raised and still over it) is accepted, each bound to
+    /// the killed stage and its cause. They come only from the standing list
+    /// ([`stage_drops::REVIEWED_STAGE_DROPS_FILE`]), never from a boundary,
+    /// so they apply at every version. A drop for any other cause, or a kill
+    /// in another stage, still fails.
+    #[serde(skip)]
+    pub stage_drops: ReviewedStageDrops,
 }
 
 impl ReviewedChanges {
     /// The changes of every boundary a promotion crosses, read from each
-    /// link's `reviewed_changes`.
+    /// link's `reviewed_changes`. A link that carries `stage_drops` is
+    /// refused: reviewed stage drops have one home, the standing list.
     pub fn from_links(links: &[&serde_json::Value]) -> Result<Self, String> {
         let mut all = Self::default();
         for link in links {
             let Some(changes) = link.get("reviewed_changes") else {
                 continue;
             };
+            if changes.get("stage_drops").is_some() {
+                return Err(format!(
+                    "a boundary's reviewed_changes carries stage_drops; reviewed stage drops \
+                     live only in {}",
+                    stage_drops::REVIEWED_STAGE_DROPS_FILE
+                ));
+            }
             let changes: Self = serde_json::from_value(changes.clone())
                 .map_err(|error| format!("a boundary's reviewed_changes: {error}"))?;
             all.removed_targets.extend(changes.removed_targets);
             all.newly_excluded.extend(changes.newly_excluded);
             all.channel_set_changes.extend(changes.channel_set_changes);
-            all.stage_drops.extend(changes.stage_drops);
         }
         Ok(all)
+    }
+
+    /// The crossed boundaries' changes plus the standing list of reviewed
+    /// stage drops under `root` (the workspace root): what the per-model gate
+    /// and the promotion ratchet both judge with.
+    pub fn load(links: &[&serde_json::Value], root: &std::path::Path) -> Result<Self, String> {
+        let mut reviewed = Self::from_links(links)?;
+        reviewed.stage_drops = stage_drops::read_reviewed_stage_drops(root)?;
+        Ok(reviewed)
     }
 }
 
