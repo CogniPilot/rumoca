@@ -93,3 +93,67 @@ fn scalar_output_storage_survives_fortify_and_wrapping_pointer_arithmetic() {
         ],
     );
 }
+
+fn add_update_owner(
+    table: &mut solve::SolvePureCallTableBuilder,
+    preserve_source: bool,
+) -> Result<(), solve::SolveProgramConstructionError> {
+    let scalar = solve::SolveValueType::scalar(solve::SolveScalarType::real(profile()));
+    let index = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile()));
+    table.add_owner(
+        identity(1210 + u64::from(preserve_source)),
+        vec![vector(), scalar, index],
+        vec![solve::SolvePureCallOutput::result(vector())],
+        span(1210),
+        |b, inputs, outputs| {
+            let values = b.load(inputs[0], span(1211))?;
+            let value = b.load(inputs[1], span(1212))?;
+            let i = b.load(inputs[2], span(1213))?;
+            let local = b.unary(solve::SolveUnaryOperator::Negate, values, span(1214))?;
+            let updated = b.update_element(local, value, &[i], span(1215))?;
+            let output = if preserve_source {
+                b.binary(solve::SolveBinaryOperator::Add, updated, local, span(1216))?
+            } else {
+                b.unary(solve::SolveUnaryOperator::Negate, updated, span(1216))?
+            };
+            b.store(outputs[0], output, span(1217))
+        },
+    )?;
+    Ok(())
+}
+
+fn update_table() -> solve::SolvePureCallTable {
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        add_update_owner(table, false)?;
+        add_update_owner(table, true)
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_functional_update_reuses_only_consumed_private_storage() {
+    let families = PureCallFamilies::new(&update_table()).unwrap();
+    let mut environment = super::super::super::create_environment();
+    let source = CONTROL.split("int main(void)").next().unwrap().to_owned()
+        + r#"
+int main(void) {
+    double values[]={2,3,4}, replacement=7, index=2;
+    double out[3];
+    const double* in[]={values,&replacement,&index};
+    assert(rumoca_scalar_pure_0(in,out,NULL)==0 && out[0]==2 && out[1]==-7 && out[2]==4);
+    assert(rumoca_scalar_pure_1(in,out,NULL)==0 && out[0]==-4 && out[1]==4 && out[2]==-8);
+    index=4;
+    assert(rumoca_scalar_pure_0(in,out,NULL)==1 && out[0]==-4 && out[1]==4 && out[2]==-8);
+    assert(values[0]==2 && values[1]==3 && values[2]==4);
+    return 0;
+}
+"#;
+    environment.add_template("update_storage", &source).unwrap();
+    let generated = environment
+        .get_template("update_storage")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value(), directional => serde_json::json!([]) })
+        .unwrap();
+    assert_eq!(generated.matches("#define r4 r3").count(), 1);
+    super::assertion_carrier::compile_and_execute_with_flags(&generated, &["-Wrestrict"]);
+}

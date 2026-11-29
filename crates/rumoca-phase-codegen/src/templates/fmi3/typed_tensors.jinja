@@ -9,7 +9,7 @@ RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ value }}[0]));
 {% endmacro %}
 
-{%- macro tensor(op, program, edit=none) -%}
+{%- macro tensor(op, program, edit=none, consumed=false) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
 {% if op.operation in ["scale", "matrix_multiply", "cross"] and ty.scalar.kind != "real" %}{{ fail("unsupported-feature:fmi.c.pure-call: non-Real tensor arithmetic") }}{% endif -%}
@@ -118,7 +118,7 @@ index=index*{{ shape[loop.index0] }}+(size_t)(r{{ index }}[0]-1);
 RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta->index=index; memcpy(&delta->value, r{{ op.value }}, sizeof(r{{ op.value }}[0]));
 {% else -%}
-{{ copy(dst, "r" ~ op.aggregate) -}}
+{% if not consumed %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
 {{ dst }}[index]=r{{ op.value }}[0];
 {% endif -%}
 {% else -%}
@@ -128,7 +128,7 @@ delta->index=index; memcpy(&delta->value, r{{ op.value }}, sizeof(r{{ op.value }
 {% elif op.operation in ["project_slice", "update_slice"] -%}
 {% set shape = program.register_types[op.aggregate].dimensions -%}
 {% set slice = program.register_types[op.value] if op.operation == "update_slice" else ty -%}
-{% if op.operation == "update_slice" and not edit %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
+{% if op.operation == "update_slice" and not edit and not consumed %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
 {% if slice.scalar_count > 0 -%}
 for (size_t k=0; k<{{ slice.scalar_count }}; ++k) { size_t rest=k; size_t offset=0; (void)rest;
 {% for i in range(slice.dimensions|length)|reverse -%}
@@ -147,7 +147,7 @@ offset+=({{ op.origin[i] }}+rest%{{ slice.dimensions[i] }})*{{ stride }}; rest/=
 {% elif op.operation in ["project_view", "update_view"] -%}
 {% set shape = program.register_types[op.aggregate].dimensions -%}
 {% set count = program.register_types[op.value].scalar_count if op.operation == "update_view" else ty.scalar_count -%}
-{% if op.operation == "update_view" and not edit %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
+{% if op.operation == "update_view" and not edit and not consumed %}{{ copy(dst, "r" ~ op.aggregate) }}{% endif -%}
 {% for axis in op.axes %}{% if axis.index is defined %}{{ bounds(axis.index, shape[loop.index0]) }}{% endif %}{% endfor -%}
 for (size_t k=0; k<{{ count }}; ++k) { size_t rest=k; size_t offset=0; (void)rest;
 {% for i in range(op.axes|length)|reverse -%}
