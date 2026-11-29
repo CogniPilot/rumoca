@@ -2,43 +2,7 @@
 use serde::Serialize;
 
 use super::super::span::Span;
-use super::{SolveOperation, SolveRegisterId, TypedProgram, input};
-
-pub(super) struct RegisterUses {
-    definitions: Vec<Option<usize>>,
-    reads: Vec<Vec<usize>>,
-}
-
-impl RegisterUses {
-    pub(super) fn new(program: &TypedProgram) -> Self {
-        let count = program.register_types().len();
-        let mut definitions = vec![None; count];
-        let mut reads = vec![Vec::new(); count];
-        for (index, op) in program.operations().iter().enumerate() {
-            op.operation()
-                .visit_output_registers(|r| definitions[r.index()] = Some(index));
-            op.operation()
-                .visit_input_registers(|r| reads[r.index()].push(index));
-        }
-        Self { definitions, reads }
-    }
-
-    pub(super) fn producer(&self, result: SolveRegisterId, before: usize) -> Option<usize> {
-        self.definitions[result.index()].filter(|index| *index < before)
-    }
-
-    pub(super) fn only_used_at(&self, result: SolveRegisterId, consumer: usize) -> bool {
-        self.reads[result.index()] == [consumer]
-    }
-
-    /// Every earlier read completed and the consuming operation lists the
-    /// old value once.
-    pub(super) fn consumed_at(&self, result: SolveRegisterId, consumer: usize) -> bool {
-        self.reads[result.index()]
-            .split_last()
-            .is_some_and(|(&last, earlier)| last == consumer && earlier.last() != Some(&consumer))
-    }
-}
+use super::{RegisterUses, SolveOperation, SolveRegisterId, TypedProgram, input};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct Write {
@@ -87,13 +51,7 @@ impl SparseUpdates {
             if capacity > (extent / 4).max(1) {
                 return None;
             }
-            record_reads(
-                program,
-                &uses.reads[result.index()],
-                consumer,
-                update,
-                &mut reads,
-            )?;
+            record_reads(program, uses.readers(result), consumer, update, &mut reads)?;
             writes.push(Write {
                 producer,
                 result: result.index(),

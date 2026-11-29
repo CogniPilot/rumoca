@@ -2,6 +2,7 @@
 use super::*;
 mod direct;
 mod limits;
+mod matrix_rows;
 mod projection;
 
 /// The array the fold body edits: the read-only capture, or the carried one.

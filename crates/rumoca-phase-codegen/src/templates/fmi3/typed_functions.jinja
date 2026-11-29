@@ -1,7 +1,7 @@
 {%- from "fmi-c-kernel.jinja" import device_qualifier, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
 {%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic, integer_binary %}
-{%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection %}
+{%- from "fmi-typed-tensors.jinja" import tensor, borrowed_projection, matrix_rows %}
 
 {#- A binder's trip count. The template engine's `//` does not floor a negative
     span by a negative step, so both are scaled by the step: span * step and
@@ -258,6 +258,10 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set limits = program.print.fold_limits|default({}) -%}
 {% set converted_fills = program.print.converted_fills|default([]) -%}
 {% set projections = {} if direct_carries else program.print.borrowed_projections|default({}) -%}
+{% set products = {} if direct_carries else program.print.matrix_rows|default({}) -%}
+{% set row_registers = products.omitted_registers|default([]) -%}
+{% set row_operations = products.omitted_operations|default([]) -%}
+{% set row_kernels = products.kernels|default({}) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
 {% set homes = [] if carries else program.storage.aliases.homes|default([]) -%}
 {% for issued in program.operations -%}
@@ -327,7 +331,15 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)out[{{ carry.output }}]; (void)r{{ id }};
 {% endfor -%}
 {% elif root != id|string %}{{ "\n" }}#define r{{ id }} r{{ root }}
-{% elif id not in alias.ids and id not in edited_results and id not in converted_fills and id|string not in projections %}{{ declaration("r" ~ id, ty) }}{% endif -%}
+{% elif id not in alias.ids and id not in edited_results and id not in converted_fills and id|string not in projections -%}
+{% if id in row_registers %}
+#ifndef RMC_CUDA_NUMERIC_LANE
+{% endif -%}
+{{ declaration("r" ~ id, ty) }}
+{% if id in row_registers %}
+#endif
+{% endif -%}
+{% endif -%}
 {% endfor -%}
 {% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) %}{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
 {% elif loop.index0 not in edited_stores -%}
@@ -338,7 +350,19 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {{ borrowed_projection(op, program.register_types[op.destination], projections[op.destination|string]) -}}
 {% else -%}
 {% set edit = patches.writes|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
+{% set row_kernel = row_kernels[loop.index0|string]|default(none) -%}
+{% set row_omitted = loop.index0 in row_operations -%}
+{% if row_kernel %}
+#ifdef RMC_CUDA_NUMERIC_LANE
+{{ matrix_rows(op.destination, program.register_types[op.destination], row_kernel) -}}
+#else
+{% elif row_omitted %}
+#ifndef RMC_CUDA_NUMERIC_LANE
+{% endif -%}
 {{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers, limits[loop.index0|string]|default(none)) -}}
+{% if row_kernel or row_omitted %}
+#endif
+{% endif -%}
 {% endif -%}
 {% endif %}{% endfor -%}
 {% set output = namespace(index=0) -%}

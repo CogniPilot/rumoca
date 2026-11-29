@@ -6,7 +6,8 @@ use super::super::{
     SolveOperation, SolveRegisterId, SolveRegisterPlacement, SolveSlotPlacement, SolveStorageClass,
     TypedProgram,
 };
-use updates::{RegisterUses, SparseUpdates};
+use super::register_uses::RegisterUses;
+use updates::SparseUpdates;
 
 mod direct;
 mod updates;
@@ -40,7 +41,7 @@ pub(super) fn plan(op: &SolveOperation) -> Option<Vec<FoldEdit>> {
     let SolveOperation::Fold { transition, .. } = op else {
         return None;
     };
-    let uses = RegisterUses::new(transition.body());
+    let uses = RegisterUses::for_program(transition.body());
     let edits: Vec<_> = transition
         .outputs()
         .iter()
@@ -160,7 +161,7 @@ fn change(
             let child = |program| {
                 region(
                     program,
-                    &RegisterUses::new(program),
+                    &RegisterUses::for_program(program),
                     0,
                     &child_inputs,
                     false,

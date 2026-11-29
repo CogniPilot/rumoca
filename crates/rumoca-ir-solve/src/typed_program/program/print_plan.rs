@@ -9,6 +9,8 @@
 
 mod fold_edit;
 mod fold_limit;
+mod matrix_rows;
+mod register_uses;
 mod scalar;
 mod span;
 mod tensor;
@@ -252,6 +254,8 @@ pub struct SolvePrintPlan {
     fold_edits: std::collections::BTreeMap<usize, Vec<fold_edit::FoldEdit>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     fold_limits: BTreeMap<usize, fold_limit::FoldLimit>,
+    #[serde(skip_serializing_if = "matrix_rows::MatrixRows::is_empty")]
+    matrix_rows: matrix_rows::MatrixRows,
 }
 
 impl super::TypedProgram {
@@ -351,6 +355,7 @@ impl SolvePrintPlan {
                 .enumerate()
                 .filter_map(|(i, op)| Some((i, fold_limit::FoldLimit::of(op.operation())?)))
                 .collect(),
+            matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
         }
     }
 

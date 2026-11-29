@@ -11,6 +11,35 @@ if (r{{ index }}[0]<1 || r{{ index }}[0]>{{ extent }}) return 1;
 const {{ ctype(ty) }}* r{{ op.destination }}=r{{ op.aggregate }}+{{ span.offset }}{% for axis in span.indices %}+(size_t)(r{{ axis.register }}[0]-1)*{{ axis.stride }}{% endfor %}; (void)r{{ op.destination }};
 {% endmacro %}
 
+{%- macro row_dot(lhs, start, rhs, columns, column, count, ty) -%}
+{{ ctype(ty) }} sum={{ "0.0f" if binary32(ty) else "0.0" }};
+{% for k in range(count) -%}
+sum += {{ lhs }}[{{ start+k }}]*r{{ rhs }}[{{ k*columns+column }}];
+{% endfor -%}
+{% endmacro %}
+
+{%- macro matrix_rows(dst, ty, plan) -%}
+{% for row in range(plan.rows) -%}
+{
+{{ ctype(ty) }} row_values[{{ plan.width }}];
+{% for column in range(plan.width) -%}
+{
+{{ row_dot("r" ~ plan.left, row*plan.inner, plan.middle, plan.width, column, plan.inner, ty) -}}
+row_values[{{ column }}]=sum;
+}
+{% endfor -%}
+{% for column in range(plan.columns) -%}
+{% set at = row*plan.columns+column -%}
+{% set addend = "r" ~ plan.addend ~ "[" ~ at ~ "]" -%}
+{
+{{ row_dot("row_values", 0, plan.right, plan.columns, column, plan.width, ty) -}}
+r{{ dst }}[{{ at }}]={{ addend ~ "+sum" if plan.addend_first else "sum+" ~ addend }};
+}
+{% endfor -%}
+}
+{% endfor -%}
+{% endmacro %}
+
 {%- macro slice_edit(edit, value) -%}
 RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ value }}[0]));
