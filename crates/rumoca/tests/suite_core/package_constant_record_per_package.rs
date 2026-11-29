@@ -492,3 +492,62 @@ fn an_all_named_record_value_in_another_order_keeps_each_field() {
         [5.0, 20.0]
     );
 }
+
+/// A record constant whose field is itself a record, bound with a nested
+/// constructor (`W0 = Wrap(a = 1, i = Inner(x = 2))`), gives a nested field
+/// read (`wrap.i.x`) and a whole read that field's value. The nested field
+/// had no value, so the model failed to compile ("unresolved Flat reference
+/// `Datas.W0.i.x`").
+#[test]
+fn a_nested_field_of_a_package_record_constant_reads_its_value() {
+    assert_eq!(values_in(NESTED, "Nested0", ["n.p.y", "n.p.z"]), [2.0, 2.0]);
+}
+
+const NESTED: &str = r#"
+package T
+  record Inner
+    Real x;
+  end Inner;
+  record Wrap
+    Real a;
+    Inner i;
+  end Wrap;
+  package Datas
+    constant Wrap W0 = Wrap(a = 1, i = Inner(x = 2));
+  end Datas;
+  function xOf
+    input Wrap w;
+    output Real y;
+  algorithm
+    y := w.i.x;
+  end xOf;
+  partial package NBase
+    constant Wrap wrap;
+    model NProps
+      Real y;
+      Real z;
+    equation
+      y = wrap.i.x;
+      z = xOf(wrap);
+    end NProps;
+  end NBase;
+  package N1
+    extends NBase(wrap = Datas.W0);
+  end N1;
+  package N2
+    extends N1(wrap(i(x = 9)));
+  end N2;
+  model UseN
+    replaceable package M = NBase;
+    M.NProps p;
+  end UseN;
+end T;
+
+model Nested0
+  T.UseN n(redeclare package M = T.N1);
+end Nested0;
+
+model Nested
+  T.UseN n(redeclare package M = T.N2);
+end Nested;
+"#;

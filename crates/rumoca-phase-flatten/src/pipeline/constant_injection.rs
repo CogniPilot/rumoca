@@ -767,8 +767,20 @@ pub(crate) fn try_extract_named_record_constructor_constant(
         let mut next_pending = Vec::new();
         let mut progress = false;
         for (field_name, field_expr) in std::mem::take(&mut pending) {
-            if let Some(value) = try_eval_const_flat_expr_with_scope(&field_expr, ctx, scope) {
-                let field_full_name = format!("{full_name}.{field_name}");
+            let field_full_name = format!("{full_name}.{field_name}");
+            // MLS 3.7 §12.6: a field that is itself a record (`i = Inner(x =
+            // 2)`) is extracted the same way, which records its own fields
+            // (`W0.i.x`).
+            let value =
+                try_eval_const_flat_expr_with_scope(&field_expr, ctx, scope).or_else(|| {
+                    try_extract_named_record_constructor_constant(
+                        &field_expr,
+                        ctx,
+                        scope,
+                        &field_full_name,
+                    )
+                });
+            if let Some(value) = value {
                 register_named_record_field_constant(
                     ctx,
                     full_name,
