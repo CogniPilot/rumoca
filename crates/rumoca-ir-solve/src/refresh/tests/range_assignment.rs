@@ -122,6 +122,7 @@ fn range_owners(source: &ComputeBlock, order: &[usize]) -> ContinuousRefreshOwne
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap()

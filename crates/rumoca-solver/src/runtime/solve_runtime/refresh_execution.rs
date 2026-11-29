@@ -144,6 +144,31 @@ impl ScalarExecutionView<'_> {
         Ok(())
     }
 
+    /// Refresh exactly the algebraic closure the unclocked error-assertion
+    /// conditions read, certified, for the check at an accepted integrator
+    /// step (MLS §8.3.7). No periodic clock is active between events, so no
+    /// clock closure joins it.
+    pub fn refresh_accepted_step_assertion_slots_certified(
+        &self,
+        t: f64,
+        solver_y: &mut [f64],
+        params: &[f64],
+        tol: f64,
+        max_iters: usize,
+    ) -> Result<(), RuntimeSolveError> {
+        self.refresh_slots_with_plan(
+            &self.scalar.accepted_step_assertion_refresh,
+            RefreshSlotArgs {
+                t,
+                solver_y,
+                params,
+                tol,
+                max_iters,
+                certify_coordinates: true,
+            },
+        )
+    }
+
     pub fn refresh_algebraic_and_output_slots(
         &self,
         t: f64,

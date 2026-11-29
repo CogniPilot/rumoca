@@ -12,6 +12,7 @@ struct ContinuousRefreshOwnersWire {
     derivative: RefreshPlan,
     root: RefreshPlan,
     event: RefreshPlan,
+    accepted_step_assertions: RefreshPlan,
     clock_events: Vec<RefreshPlan>,
 }
 
@@ -24,7 +25,13 @@ impl<'de> Deserialize<'de> for ContinuousRefreshOwners {
         if let Some(blocks) = wire.compact_projection {
             return Self::from_compact_wire(
                 blocks,
-                [wire.algebraic, wire.derivative, wire.root, wire.event],
+                [
+                    wire.algebraic,
+                    wire.derivative,
+                    wire.root,
+                    wire.event,
+                    wire.accepted_step_assertions,
+                ],
                 wire.clock_events,
             )
             .map_err(serde::de::Error::custom);
@@ -34,6 +41,7 @@ impl<'de> Deserialize<'de> for ContinuousRefreshOwners {
             wire.derivative,
             wire.root,
             wire.event,
+            wire.accepted_step_assertions,
             wire.clock_events,
         )
         .map_err(serde::de::Error::custom)

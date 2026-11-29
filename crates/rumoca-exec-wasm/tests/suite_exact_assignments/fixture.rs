@@ -286,6 +286,7 @@ fn assemble(
         Default::default(),
         Default::default(),
         Default::default(),
+        Default::default(),
         Vec::new(),
     )
     .unwrap();

@@ -357,6 +357,8 @@ struct ScalarExecutionInventory {
     derivative_refresh: solve::RefreshPlan,
     root_refresh: solve::RefreshPlan,
     event_refresh: solve::RefreshPlan,
+    /// The closure the unclocked error assertions read at an accepted step.
+    accepted_step_assertion_refresh: solve::RefreshPlan,
     root_refresh_after_derivative: Option<solve::RefreshRemainderRelation>,
     root_refresh_after_algebraic: Option<solve::RefreshRemainderRelation>,
     algebraic_refresh_after_derivative: Option<solve::RefreshRemainderRelation>,

@@ -114,6 +114,7 @@ fn certified_root_remainder_executes_an_uncovered_causal_owner() {
         owners.derivative().clone(),
         root,
         owners.event().clone(),
+        Default::default(),
         Vec::new(),
     )
     .unwrap();

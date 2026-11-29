@@ -93,6 +93,7 @@ fn solve_with_unsettled_algebraic_coordinate() -> solve::SolveProblem {
         solve::RefreshPlan::default(),
         solve::RefreshPlan::default(),
         solve::RefreshPlan::default(),
+        Default::default(),
         Vec::new(),
     )
     .expect("a one-row causal refresh is internally consistent");

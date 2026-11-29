@@ -286,6 +286,7 @@ impl ContinuousRefreshOwners {
             self.derivative.clone(),
             self.root.clone(),
             self.event.clone(),
+            self.accepted_step_assertions.clone(),
             self.clock_events.clone(),
         )?;
         self.root_after_derivative = rebuilt.root_after_derivative;

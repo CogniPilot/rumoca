@@ -7,6 +7,7 @@ fn issued(source: &ComputeBlock, plan: RefreshPlan) -> ContinuousRefreshOwners {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap()

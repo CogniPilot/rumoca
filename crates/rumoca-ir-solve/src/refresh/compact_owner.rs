@@ -68,7 +68,8 @@ impl ContinuousRefreshOwners {
             algebraic: plan.clone(),
             derivative: plan.clone(),
             root: plan.clone(),
-            event: plan,
+            event: plan.clone(),
+            accepted_step_assertions: plan,
             ..Self::default()
         }
     }
@@ -142,7 +143,7 @@ impl ContinuousRefreshOwners {
 
     pub(crate) fn from_compact_wire(
         blocks: ProjectionBlocks,
-        plans: [RefreshPlan; 4],
+        plans: [RefreshPlan; 5],
         clock_events: Vec<RefreshPlan>,
     ) -> Result<Self, ContinuousRefreshConstructionError> {
         let expected = Self::compact_from_projection(&blocks);
@@ -153,6 +154,7 @@ impl ContinuousRefreshOwners {
                     expected.derivative.clone(),
                     expected.root.clone(),
                     expected.event.clone(),
+                    expected.accepted_step_assertions.clone(),
                 ]
         {
             return refresh_error(

@@ -1,5 +1,5 @@
 {
-  "schema_version": 93,
+  "schema_version": 94,
   "layout": {
     "bindings": {
       "x": {
@@ -342,6 +342,21 @@
         "causal_solution_certified": false
       },
       "event": {
+        "simultaneous_plan": {
+          "blocks": []
+        },
+        "simultaneous_block_indices": [],
+        "value_projection_plan": {
+          "blocks": []
+        },
+        "rows": [],
+        "causal_seed_rows": [],
+        "static_causal_seed_rows": [],
+        "dynamic_causal_seed_rows": [],
+        "value_stages": [],
+        "causal_solution_certified": false
+      },
+      "accepted_step_assertions": {
         "simultaneous_plan": {
           "blocks": []
         },

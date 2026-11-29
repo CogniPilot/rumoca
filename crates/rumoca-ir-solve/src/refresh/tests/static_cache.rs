@@ -30,6 +30,7 @@ fn global_cache_keys_keep_other_family_and_complete_original_program_reads() {
         RefreshPlan::default(),
         root_plan,
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap();

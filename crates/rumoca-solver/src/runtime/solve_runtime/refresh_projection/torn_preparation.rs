@@ -62,6 +62,7 @@ impl ScalarExecutionView<'_> {
             owners.derivative(),
             owners.root(),
             owners.event(),
+            owners.accepted_step_assertions(),
         ]
         .into_iter()
         .chain(owners.clock_events())

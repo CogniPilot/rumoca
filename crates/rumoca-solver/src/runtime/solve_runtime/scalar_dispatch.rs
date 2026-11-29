@@ -775,6 +775,18 @@ impl SolveRuntime {
             .refresh_event_dependency_slots_certified(t, solver_y, params, tol, max_iters)
     }
 
+    pub fn refresh_accepted_step_assertion_slots_certified(
+        &self,
+        t: f64,
+        solver_y: &mut [f64],
+        params: &[f64],
+        tol: f64,
+        max_iters: usize,
+    ) -> Result<(), RuntimeSolveError> {
+        self.scalar_execution()?
+            .refresh_accepted_step_assertion_slots_certified(t, solver_y, params, tol, max_iters)
+    }
+
     pub fn refresh_algebraic_and_output_slots(
         &self,
         t: f64,

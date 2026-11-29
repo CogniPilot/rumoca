@@ -541,6 +541,9 @@ pub struct ContinuousRefreshOwners {
     derivative: RefreshPlan,
     root: RefreshPlan,
     event: RefreshPlan,
+    /// The closure the unclocked error-assertion conditions read: what an
+    /// accepted integrator step settles to check them (MLS §8.3.7).
+    accepted_step_assertions: RefreshPlan,
     clock_events: Vec<RefreshPlan>,
     #[serde(skip)]
     exact_assignment_programs: Vec<ExactRefreshAssignmentProgram>,
@@ -749,9 +752,17 @@ impl ContinuousRefreshOwners {
         derivative: RefreshPlan,
         root: RefreshPlan,
         event: RefreshPlan,
+        accepted_step_assertions: RefreshPlan,
         clock_events: Vec<RefreshPlan>,
     ) -> Result<Self, ContinuousRefreshConstructionError> {
-        Self::checked(algebraic, derivative, root, event, clock_events)
+        Self::checked(
+            algebraic,
+            derivative,
+            root,
+            event,
+            accepted_step_assertions,
+            clock_events,
+        )
     }
 
     #[must_use]
@@ -768,6 +779,7 @@ impl ContinuousRefreshOwners {
         mut derivative: RefreshPlan,
         mut root: RefreshPlan,
         mut event: RefreshPlan,
+        mut accepted_step_assertions: RefreshPlan,
         mut clock_events: Vec<RefreshPlan>,
     ) -> Result<Self, ContinuousRefreshConstructionError> {
         issue_refresh_sequence_ids(&mut algebraic, 0)?;
@@ -781,6 +793,7 @@ impl ContinuousRefreshOwners {
         validate_refresh_plan("derivative", &derivative)?;
         validate_refresh_plan("root", &root)?;
         validate_refresh_plan("event", &event)?;
+        validate_refresh_plan("accepted-step assertion", &accepted_step_assertions)?;
         for (clock, plan) in clock_events.iter().enumerate() {
             validate_refresh_plan(&format!("clock event {clock}"), plan)?;
         }
@@ -819,6 +832,12 @@ impl ContinuousRefreshOwners {
             }
         })?;
         issue_refresh_sequence_ids(&mut root_after_algebraic.remainder, root_algebraic_owner)?;
+        let accepted_step_owner = root_algebraic_owner.checked_add(1).ok_or_else(|| {
+            ContinuousRefreshConstructionError {
+                reason: "continuous refresh relation owner count overflows".to_string(),
+            }
+        })?;
+        issue_refresh_sequence_ids(&mut accepted_step_assertions, accepted_step_owner)?;
         Ok(Self {
             compact_projection: None,
             projection_affinities: BTreeMap::new(),
@@ -827,6 +846,7 @@ impl ContinuousRefreshOwners {
             derivative,
             root,
             event,
+            accepted_step_assertions,
             clock_events,
             exact_assignment_programs: Vec::new(),
             exact_assignment_schedules: Vec::new(),
@@ -843,9 +863,17 @@ impl ContinuousRefreshOwners {
         derivative: RefreshPlan,
         root: RefreshPlan,
         event: RefreshPlan,
+        accepted_step_assertions: RefreshPlan,
         clock_events: Vec<RefreshPlan>,
     ) -> Result<Self, ContinuousRefreshConstructionError> {
-        let mut owners = Self::checked(algebraic, derivative, root, event, clock_events)?;
+        let mut owners = Self::checked(
+            algebraic,
+            derivative,
+            root,
+            event,
+            accepted_step_assertions,
+            clock_events,
+        )?;
         owners.rederive_execution_orders(implicit_rhs)?;
         owners.validate_sources_against(implicit_rhs)?;
         owners.rebuild_exact_assignment_programs(implicit_rhs)?;
@@ -864,6 +892,7 @@ impl ContinuousRefreshOwners {
             ("derivative", &self.derivative),
             ("root", &self.root),
             ("event", &self.event),
+            ("accepted-step assertion", &self.accepted_step_assertions),
         ] {
             validate_refresh_sources(label, plan, &outputs, &mut queries)?;
         }
@@ -906,9 +935,15 @@ impl ContinuousRefreshOwners {
                 owned.entry(*owner).or_insert((program, position));
             }
         }
-        for plan in [&self.algebraic, &self.derivative, &self.root, &self.event]
-            .into_iter()
-            .chain(self.clock_events.iter())
+        for plan in [
+            &self.algebraic,
+            &self.derivative,
+            &self.root,
+            &self.event,
+            &self.accepted_step_assertions,
+        ]
+        .into_iter()
+        .chain(self.clock_events.iter())
         {
             for row in &plan.rows {
                 validate_row_assignment_program(row, owned.get(&row.owner_id).copied())?;
@@ -981,10 +1016,16 @@ impl ContinuousRefreshOwners {
     /// same canonical row.
     fn validate_canonical_row_owners(&self) -> Result<(), ContinuousRefreshConstructionError> {
         let mut rows = BTreeMap::new();
-        for row in [&self.algebraic, &self.derivative, &self.root, &self.event]
-            .into_iter()
-            .chain(self.clock_events.iter())
-            .flat_map(|plan| plan.rows.iter())
+        for row in [
+            &self.algebraic,
+            &self.derivative,
+            &self.root,
+            &self.event,
+            &self.accepted_step_assertions,
+        ]
+        .into_iter()
+        .chain(self.clock_events.iter())
+        .flat_map(|plan| plan.rows.iter())
         {
             if let Some(existing) = rows.insert(row.owner_id, row)
                 && existing != row
@@ -1017,6 +1058,7 @@ impl ContinuousRefreshOwners {
             derivative,
             root,
             event,
+            accepted_step_assertions,
             clock_events,
             exact_assignment_programs,
             exact_assignment_schedules,
@@ -1028,30 +1070,35 @@ impl ContinuousRefreshOwners {
         exact_assignment_programs.clear();
         exact_assignment_schedules.clear();
         let mut inventory = ExactProgramInventory::default();
-        for plan in [&*algebraic, &*derivative, &*root, &*event]
-            .into_iter()
-            .chain(clock_events.iter())
-            .chain(
-                root_after_derivative
-                    .iter()
-                    .map(|relation| relation.remainder()),
-            )
-            .chain(
-                root_after_algebraic
-                    .iter()
-                    .map(|relation| relation.remainder()),
-            )
-            .chain(
-                algebraic_after_derivative
-                    .iter()
-                    .map(|relation| relation.remainder()),
-            )
-            .chain(
-                clock_events_after_event
-                    .iter()
-                    .map(|relation| relation.remainder()),
-            )
-        {
+        for plan in [
+            &*algebraic,
+            &*derivative,
+            &*root,
+            &*event,
+            &*accepted_step_assertions,
+        ]
+        .into_iter()
+        .chain(clock_events.iter())
+        .chain(
+            root_after_derivative
+                .iter()
+                .map(|relation| relation.remainder()),
+        )
+        .chain(
+            root_after_algebraic
+                .iter()
+                .map(|relation| relation.remainder()),
+        )
+        .chain(
+            algebraic_after_derivative
+                .iter()
+                .map(|relation| relation.remainder()),
+        )
+        .chain(
+            clock_events_after_event
+                .iter()
+                .map(|relation| relation.remainder()),
+        ) {
             append_plan_assignment_schedules(
                 implicit_rhs,
                 exact_assignment_programs,
@@ -1066,9 +1113,15 @@ impl ContinuousRefreshOwners {
         }
         // A remainder consumes its predecessor's settlement relation. Check
         // the complete owners from which that ordered relation is derived.
-        for plan in [&*algebraic, &*derivative, &*root, &*event]
-            .into_iter()
-            .chain(clock_events.iter())
+        for plan in [
+            &*algebraic,
+            &*derivative,
+            &*root,
+            &*event,
+            &*accepted_step_assertions,
+        ]
+        .into_iter()
+        .chain(clock_events.iter())
         {
             if !exact_assignment_stages_are_causal(
                 plan,
@@ -1119,6 +1172,13 @@ impl ContinuousRefreshOwners {
     #[must_use]
     pub const fn event(&self) -> &RefreshPlan {
         &self.event
+    }
+
+    /// The closure an accepted integrator step settles to check the
+    /// unclocked error assertions.
+    #[must_use]
+    pub const fn accepted_step_assertions(&self) -> &RefreshPlan {
+        &self.accepted_step_assertions
     }
 
     #[must_use]

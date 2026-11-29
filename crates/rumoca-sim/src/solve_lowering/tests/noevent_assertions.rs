@@ -647,3 +647,79 @@ fn a_failing_observation_refresh_still_fails_the_run() {
         "the refresh fails before the late assertion: {error}"
     );
 }
+
+/// The accepted-step check settles only the closure its assertions read,
+/// issued by Solve IR as its own refresh plan. Here the assertion reads only
+/// the state, so the plan holds no projection block, while the event plan
+/// settles the nonlinear `w` block that the `if` condition reads.
+#[test]
+fn the_accepted_step_plan_settles_only_what_the_assertions_read() {
+    let source = concat!(
+        "model Scoped\n",
+        "  Real x(start = 0, fixed = true);\n",
+        "  Real w(start = 0);\n",
+        "  Real y;\n",
+        "equation\n",
+        "  der(x) = sin(10*time);\n",
+        "  w + 0.5*sin(w) = x;\n",
+        "  y = if w > 0.05 then 1 else 0;\n",
+        "  assert(noEvent(x < 10), \"x bound\");\n",
+        "end Scoped;\n",
+    );
+    let dae = compile(source, "Scoped");
+    let model = lower_dae_for_simulation(&dae, &SimOptions::default()).unwrap();
+    let owners = &model.problem.continuous.refresh_owners;
+    let projects = |plan: &rumoca_ir_solve::RefreshPlan| {
+        plan.value_stages
+            .iter()
+            .any(|stage| matches!(stage, rumoca_ir_solve::RefreshStage::ProjectionBlock { .. }))
+    };
+    assert!(
+        projects(owners.event()),
+        "the event plan settles the w block"
+    );
+    assert!(
+        !projects(owners.accepted_step_assertions()),
+        "the accepted-step plan must not settle a block no assertion reads"
+    );
+}
+
+/// An assertion checked at accepted steps may read a discrete value the
+/// observation refresh recomputes: here the pulse alias `s`, whose row also
+/// reads the output-only algebraic `z`. The accepted-step plan covers that
+/// row's reads, so it settles the nonlinear `z` block the assertion reads
+/// through `s`, as the public observation would.
+#[test]
+fn the_accepted_step_plan_settles_what_an_observation_refreshed_row_reads() {
+    let source = concat!(
+        "model Pulse\n",
+        "  Real x(start = 0, fixed = true);\n",
+        "  Real z(start = 0);\n",
+        "  Boolean s;\n",
+        "equation\n",
+        "  der(x) = sin(10*time);\n",
+        "  z + 0.5*sin(z) = x;\n",
+        "  s = sample(0, 0.1) or z > 10;\n",
+        "  assert(noEvent(x < 10) or s, \"pulse bound\");\n",
+        "end Pulse;\n",
+    );
+    let dae = compile(source, "Pulse");
+    let model = lower_dae_for_simulation(&dae, &SimOptions::default()).unwrap();
+    let discrete = &model.problem.discrete;
+    assert!(
+        discrete.observation_refresh_reads_y,
+        "the fixture needs an observation-refreshed row that reads Y"
+    );
+    assert!(checks_at_accepted_steps(source, "Pulse"));
+    let plan = model
+        .problem
+        .continuous
+        .refresh_owners
+        .accepted_step_assertions();
+    assert!(
+        plan.value_stages
+            .iter()
+            .any(|stage| matches!(stage, rumoca_ir_solve::RefreshStage::ProjectionBlock { .. })),
+        "the accepted-step plan must settle the z block the observation row reads"
+    );
+}

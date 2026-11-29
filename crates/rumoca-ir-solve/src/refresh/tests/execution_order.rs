@@ -116,6 +116,7 @@ fn algebraic_owners(source: &ComputeBlock, plan: RefreshPlan) -> ContinuousRefre
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .expect("the refresh owners are valid")

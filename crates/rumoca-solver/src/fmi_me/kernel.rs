@@ -975,14 +975,14 @@ impl SolveMeKernel {
     /// reported violation and its message are exactly the public ones.
     fn check_error_assertions_at_accepted_step(&self) -> Result<(), MeError> {
         self.require_active_lifecycle("observe")?;
-        let (solver_y, parameters) = self.event_consumer_coordinate()?;
+        let (solver_y, parameters) = self.accepted_step_assertion_coordinate()?;
         let outcome = self
             .runtime
             .check_error_assertions(&solver_y, &parameters, self.time)
             .map_err(MeError::from)?;
         if matches!(outcome, EventActionOutcome::Continue) {
             #[cfg(debug_assertions)]
-            self.assert_event_consumer_pass_holds_on_the_observation()?;
+            self.assert_accepted_step_assertion_pass_holds_on_the_observation()?;
             return Ok(());
         }
         let observation = self.observe()?;
@@ -1005,7 +1005,7 @@ impl SolveMeKernel {
     /// Debug builds (every test build) check each accepted-step pass against
     /// the full public observation it stands in for.
     #[cfg(debug_assertions)]
-    fn assert_event_consumer_pass_holds_on_the_observation(&self) -> Result<(), MeError> {
+    fn assert_accepted_step_assertion_pass_holds_on_the_observation(&self) -> Result<(), MeError> {
         let observation = self.observe()?;
         let outcome = self
             .runtime
