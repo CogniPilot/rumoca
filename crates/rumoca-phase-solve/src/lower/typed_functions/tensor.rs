@@ -19,7 +19,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
         let one = self
             .builder
-            .constant(solve::SolveValue::real(arithmetic_profile(), 1.0), at)?;
+            .constant(solve::SolveValue::real(self.builder.arithmetic(), 1.0), at)?;
         if plan.magnitude == 0 {
             return Ok(one);
         }
@@ -295,7 +295,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .iter()
             .position(|&extent| extent != 1)
             .unwrap_or(0);
-        let one = solve::SolveValue::integer(arithmetic_profile(), 1).map_err(|_| {
+        let one = solve::SolveValue::integer(self.builder.arithmetic(), 1).map_err(|_| {
             solve::SolveProgramConstructionError::ProfileMismatch { provenance: at }
         })?;
         let one = self.builder.constant(one, at)?;
@@ -374,7 +374,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             let extent = aggregate_type.dimensions().get(dimension).copied().ok_or(
                 solve::SolveProgramConstructionError::InvalidCallInterface { provenance: at },
             )?;
-            let value = solve::SolveValue::integer(arithmetic_profile(), i64::from(extent))
+            let value = solve::SolveValue::integer(self.builder.arithmetic(), i64::from(extent))
                 .map_err(
                     |_| solve::SolveProgramConstructionError::InvalidCallInterface {
                         provenance: at,
@@ -401,11 +401,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             // The element has the scalar type of the generated array.
             let value = match generated.scalar_type() {
                 dae::ScalarType::Real => {
-                    solve::SolveValue::real(arithmetic_profile(), element as f64)
+                    solve::SolveValue::real(self.builder.arithmetic(), element as f64)
                 }
-                _ => solve::SolveValue::integer(arithmetic_profile(), element).map_err(|_| {
-                    solve::SolveProgramConstructionError::ProfileMismatch { provenance: at }
-                })?,
+                _ => solve::SolveValue::integer(self.builder.arithmetic(), element).map_err(
+                    |_| solve::SolveProgramConstructionError::ProfileMismatch { provenance: at },
+                )?,
             };
             let dimensions = generated.dimensions().to_vec();
             let value = self.builder.constant(value, at)?;
@@ -479,7 +479,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 });
             }
             let element_type =
-                lower_primitive_type(self.view, value_type, arithmetic_profile())?.element_type();
+                lower_primitive_type(self.view, value_type, self.builder.arithmetic())?
+                    .element_type();
             let register = self.builder.identity(element_type, *rows, at)?;
             return Ok(LoweredValue::scalar(value_type, register));
         }
@@ -745,12 +746,14 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .scalar_type();
         let value = match scalar {
             dae::ScalarType::Real => {
-                solve::SolveValue::real(arithmetic_profile(), if sum { 0.0 } else { 1.0 })
+                solve::SolveValue::real(self.builder.arithmetic(), if sum { 0.0 } else { 1.0 })
             }
             dae::ScalarType::Integer => {
-                solve::SolveValue::integer(arithmetic_profile(), i64::from(!sum)).map_err(|_| {
-                    solve::SolveProgramConstructionError::InvalidCallInterface { provenance: at }
-                })?
+                solve::SolveValue::integer(self.builder.arithmetic(), i64::from(!sum)).map_err(
+                    |_| solve::SolveProgramConstructionError::InvalidCallInterface {
+                        provenance: at,
+                    },
+                )?
             }
             _ => {
                 return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
@@ -834,7 +837,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .unary(solve::SolveUnaryOperator::Negate, z, at)?;
         let zero = self
             .builder
-            .constant(solve::SolveValue::real(arithmetic_profile(), 0.0), at)?;
+            .constant(solve::SolveValue::real(self.builder.arithmetic(), 0.0), at)?;
         let elements = [
             zero, negative_z, y, z, zero, negative_x, negative_y, x, zero,
         ];
@@ -1023,7 +1026,7 @@ impl<'program> ExpressionLowerer<'_, 'program, '_> {
     ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
         let half = self
             .builder
-            .constant(solve::SolveValue::real(arithmetic_profile(), 0.5), at)?;
+            .constant(solve::SolveValue::real(self.builder.arithmetic(), 0.5), at)?;
         let shifted = if self
             .builder
             .value_type_of(register, at)?

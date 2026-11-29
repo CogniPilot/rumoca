@@ -189,7 +189,8 @@ pub use solve_lowering::{
 };
 #[cfg(feature = "fmi")]
 pub use solve_lowering::{
-    lower_fmi_c_export_component, lower_fmi_component, lower_fmi_export_component,
+    lower_fmi_c_export_component, lower_fmi_c_export_component_with_call_arithmetic,
+    lower_fmi_component, lower_fmi_export_component,
 };
 
 #[cfg(feature = "scenario-config")]

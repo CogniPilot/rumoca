@@ -33,7 +33,10 @@ pub use entry::{
 #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
 pub(crate) use fmi::{admit_runtime_component, finish_component};
 #[cfg(feature = "fmi")]
-pub use fmi::{lower_fmi_c_export_component, lower_fmi_component, lower_fmi_export_component};
+pub use fmi::{
+    lower_fmi_c_export_component, lower_fmi_c_export_component_with_call_arithmetic,
+    lower_fmi_component, lower_fmi_export_component,
+};
 pub use linearization::{Linearization, linearization_for_dae};
 pub use probe::{
     EvalAtProbe, JacobianProbe, ObjectiveGradientProbe, ParameterJacobianProbe,

@@ -927,6 +927,11 @@ pub struct SolvePureCallTableBuilder {
 
 impl SolvePureCallTableBuilder {
     #[must_use]
+    pub const fn arithmetic(&self) -> SolveArithmeticProfile {
+        self.arithmetic
+    }
+
+    #[must_use]
     pub fn finish(self) -> SolvePureCallTable {
         SolvePureCallTable {
             arithmetic: self.arithmetic,

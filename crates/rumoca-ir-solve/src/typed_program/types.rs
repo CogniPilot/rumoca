@@ -80,6 +80,9 @@ pub struct SolveArithmeticProfile {
 }
 
 impl SolveArithmeticProfile {
+    /// Standard Modelica real arithmetic with the full signed integer domain.
+    pub const BINARY64: Self = Self::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+
     #[must_use]
     pub const fn construct(
         real_format: SolveRealFormat,

@@ -62,6 +62,7 @@ pub(super) fn lower_correlated_for_host_driven_inputs<'source>(
         opts,
         dae::InputInitializationPolicy::HostDrivenStart,
         profile,
+        solve::SolveArithmeticProfile::BINARY64,
     )
 }
 
@@ -70,12 +71,14 @@ pub(super) fn lower_correlated_for_fmi_export<'source>(
     model: &'source dae::Dae,
     opts: &SimOptions,
     profile: RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
     lower_correlated_for_inputs(
         model,
         opts,
         dae::InputInitializationPolicy::FmiExportDefaults,
         profile,
+        call_arithmetic,
     )
 }
 
@@ -84,10 +87,18 @@ fn lower_correlated_for_inputs<'source>(
     opts: &SimOptions,
     input_policy: dae::InputInitializationPolicy,
     profile: RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
     let overrides = super::overrides::tunable_param_overrides(model, opts)?;
-    let (mut lowered, _) =
-        lower_correlated_with_input_policy(model, opts, &overrides, input_policy, profile, |_| {})?;
+    let (mut lowered, _) = lower_correlated_with_input_policy(
+        model,
+        opts,
+        &overrides,
+        input_policy,
+        profile,
+        call_arithmetic,
+        |_| {},
+    )?;
     super::overrides::apply_correlated_simulation_overrides(&mut lowered, model, opts)?;
     Ok(lowered)
 }
@@ -150,6 +161,7 @@ pub(crate) fn lower_correlated_for_simulation_with_profile<'source>(
         parameter_overrides,
         dae::InputInitializationPolicy::default(),
         profile,
+        solve::SolveArithmeticProfile::BINARY64,
         begin_stage,
     )
 }
@@ -160,6 +172,7 @@ fn lower_correlated_with_input_policy<'source>(
     parameter_overrides: &std::collections::HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
     profile: RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
     mut begin_stage: impl FnMut(&'static str),
 ) -> Result<
     (
@@ -170,11 +183,12 @@ fn lower_correlated_with_input_policy<'source>(
 > {
     let mut overrides = parameter_overrides.clone();
     overrides.extend(super::overrides::initial_input_values(model, opts)?);
-    let lowered = rumoca_phase_solve::lower_solve_model_for_profile(
+    let lowered = rumoca_phase_solve::lower_solve_model_with_call_arithmetic(
         model,
         &overrides,
         input_policy,
         profile,
+        call_arithmetic,
         |stage| match stage {
             rumoca_phase_solve::SolveModelLoweringStage::Programs => begin_stage("ir_solve"),
             rumoca_phase_solve::SolveModelLoweringStage::RuntimeValues => {

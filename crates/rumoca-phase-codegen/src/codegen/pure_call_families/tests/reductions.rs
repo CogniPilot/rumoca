@@ -7,12 +7,15 @@ fn reduction_table(
     operator: solve::SolveReductionOperator,
 ) -> solve::SolvePureCallTable {
     let tensor = solve::SolveValueType::tensor(scalar, dimensions).unwrap();
-    let domain = match scalar {
-        solve::SolveScalarType::Integer(domain) => domain,
-        _ => solve::SolveIntegerDomain::FULL,
+    let (format, domain) = match scalar {
+        solve::SolveScalarType::Real { format } => (format, solve::SolveIntegerDomain::FULL),
+        solve::SolveScalarType::Integer(domain) => (solve::SolveRealFormat::Binary64, domain),
+        solve::SolveScalarType::Boolean => (
+            solve::SolveRealFormat::Binary64,
+            solve::SolveIntegerDomain::FULL,
+        ),
     };
-    let arithmetic =
-        solve::SolveArithmeticProfile::construct(solve::SolveRealFormat::Binary64, domain);
+    let arithmetic = solve::SolveArithmeticProfile::construct(format, domain);
     solve::SolvePureCallTable::construct(arithmetic, |table| {
         table.add_owner(
             identity(1100),
@@ -34,12 +37,12 @@ fn reduction_table(
 
 fn c_value(value: solve::SolveValueKind) -> String {
     match value {
+        solve::SolveValueKind::Real32(bits) => format!("rumoca_real32(UINT32_C({bits}))"),
         solve::SolveValueKind::Real64(bits) => format!("rumoca_real64(UINT64_C({bits}))"),
         solve::SolveValueKind::Integer(i64::MIN) => "INT64_MIN".into(),
         solve::SolveValueKind::Integer(value) if value < 0 => format!("(-INT64_C({}))", -value),
         solve::SolveValueKind::Integer(value) => format!("INT64_C({value})"),
         solve::SolveValueKind::Boolean(value) => value.to_string(),
-        _ => panic!("the C profile supports binary64, Integer and Boolean"),
     }
 }
 
@@ -51,8 +54,10 @@ const CONTROL: &str = r#"{% from "fmi-typed-functions.jinja" import functions, f
 #include <string.h>
 #include <math.h>
 #define RMC_API
+#define RMC_FMI_CALL_REAL_BITS {{ real_bits|default(64) }}
 typedef struct ModelInstance ModelInstance;
 {{ real_extremum_prelude("c") }}
+{% if real_bits|default(64) == 32 %}{{ real_extremum_prelude("c-f32") }}{% endif %}
 {{ function_prototypes(table, directional if directional is defined else []) }}
 {{ functions(table, directional if directional is defined else []) }}
 {{ declarations if declarations is defined else "" }}
@@ -146,6 +151,42 @@ fn compiled_real_reductions_preserve_order_nan_ties_and_tensor_inputs() {
             &reduction_table(solve::SolveScalarType::real(profile()), vec![1], operator),
             &[vec![solve::SolveValueKind::Real64((-0.0_f64).to_bits())]],
         );
+    }
+}
+
+#[test]
+fn generated_scalar_boundary_keeps_binary32_reduction_rounding() {
+    use solve::SolveReductionOperator::{Minimum, Sum};
+    let binary32 = solve::SolveArithmeticProfile::construct(
+        solve::SolveRealFormat::Binary32,
+        solve::SolveIntegerDomain::FULL,
+    );
+    let mut environment = super::super::super::create_environment();
+    environment
+        .add_template("binary32_control", CONTROL)
+        .unwrap();
+    let template = environment.get_template("binary32_control").unwrap();
+    for (operator, checks) in [
+        (
+            Sum,
+            "double values[]={16777216.0,1.0,-16777216.0}, result=9.0; const double* in[]={values}; assert(rumoca_scalar_pure_0(in,&result,NULL)==0 && result==0.0);",
+        ),
+        (
+            Minimum,
+            "double values[]={NAN,0.0,-0.0}, result=9.0; const double* in[]={values}; assert(rumoca_scalar_pure_0(in,&result,NULL)==0 && result==0.0 && signbit(result));",
+        ),
+    ] {
+        let table = reduction_table(solve::SolveScalarType::real(binary32), vec![3], operator);
+        let families = PureCallFamilies::new(&table).unwrap();
+        let source = template
+            .render(minijinja::context! {
+                table => families.owners_value(),
+                uses_real_extremum => real_extremum_demand(&table),
+                real_bits => 32,
+                checks => checks,
+            })
+            .unwrap();
+        super::assertion_carrier::compile_and_execute(&source);
     }
 }
 

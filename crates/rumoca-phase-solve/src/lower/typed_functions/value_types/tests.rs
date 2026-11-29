@@ -1,4 +1,5 @@
 //! Nested record packed lanes select depth-first typed leaves.
+use super::super::arithmetic_profile;
 use super::*;
 use rumoca_core::{SourceMap, Span, VarName};
 

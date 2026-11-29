@@ -1,6 +1,6 @@
 {%- from "fmi-c-kernel.jinja" import device_qualifier, shared_prefix, shared_symbol %}
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import integer, declaration, copy, import_scalars, arithmetic %}
+{%- from "fmi-typed-arithmetic.jinja" import ctype, integer, declaration, copy, import_scalars, arithmetic %}
 {%- from "fmi-typed-tensors.jinja" import tensor %}
 
 {#- A binder's trip count. The template engine's `//` does not floor a negative
@@ -14,7 +14,6 @@
 {#- Whether a value of this type is a binary64 array a caller can pass
     through unconverted (nonempty; an empty type keeps its one-element local). -#}
 {%- macro direct(ty) -%}{% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" and ty.scalar_count > 0 %}1{% endif %}{%- endmacro %}
-{%- macro ctype(ty) -%}{% if ty.scalar.kind == "real" %}double{% elif ty.scalar.kind == "integer" %}int64_t{% else %}bool{% endif %}{%- endmacro %}
 
 {#- A device build (C++) takes no address of a compound literal: its argument
     arrays are named. -#}
@@ -341,6 +340,12 @@ typedef struct { size_t offset; void* values; } RmcFoldSpan;
 __attribute__((unused))
 #endif
 {{ device_qualifier(device) }} inline double rumoca_real64(uint64_t bits) { double value; memcpy(&value, &bits, sizeof(value)); return value; }
+#if RMC_FMI_CALL_REAL_BITS == 32
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+{{ device_qualifier(device) }} inline float rumoca_real32(uint32_t bits) { float value; memcpy(&value, &bits, sizeof(value)); return value; }
+#endif
 {% endif -%}
 {% for owner in table.owners %}{{ device_qualifier(device) }} int rumoca_pure_{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer);{% endfor %}
 {% for owner in table.owners -%}

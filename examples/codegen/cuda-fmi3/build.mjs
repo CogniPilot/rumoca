@@ -20,6 +20,8 @@ if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIR
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
 const out = resolve(output);
+const modelHeader = readFileSync(join(source, 'model.h'), 'utf8');
+const callRealBits = Number(modelHeader.match(/^#define RMC_FMI_CALL_REAL_BITS (32|64)$/m)?.[1] ?? 64);
 const xml = readFileSync(resolve(fmu, 'modelDescription.xml'), 'utf8');
 if (!xml.includes('<CoSimulation') || !xml.includes('fmiVersion="3.')) {
   throw Error('Expected an FMI 3 co-simulation component.');
@@ -94,5 +96,6 @@ writeFileSync(artifact('ensemble.json'), JSON.stringify({
   hostDefines: ['RMC_FMI3_INLINE_FACTORS'],
   token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}), workspacePointer: 'rmc_scratch', workspaceStride: 'rmc_stride',
   functionsWithWorkspace: workspace.functions, maxFrame: workspace.maxFrame, workspaceBytes,
+  callRealBits,
   ptxasOptimization: Number(optimization),
 }, null, 2) + '\n');

@@ -86,7 +86,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .to_vec();
         let zero = self
             .builder
-            .constant(solve::SolveValue::real(arithmetic_profile(), 0.0), at)?;
+            .constant(solve::SolveValue::real(self.builder.arithmetic(), 0.0), at)?;
         let result = if dimensions.is_empty() {
             zero
         } else {

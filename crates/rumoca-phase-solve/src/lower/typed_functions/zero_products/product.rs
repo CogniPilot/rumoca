@@ -82,6 +82,7 @@ impl<'dae> Product<'dae> {
         operator: dae::BinaryOperator,
         lhs: dae::ExprId<'dae>,
         rhs: dae::ExprId<'dae>,
+        arithmetic: solve::SolveArithmeticProfile,
         at: rumoca_core::Span,
     ) -> Result<Self, solve::SolveProgramConstructionError> {
         let lhs_source = SourceExpression::construct(view, lhs)?;
@@ -117,7 +118,7 @@ impl<'dae> Product<'dae> {
                 });
             }
         };
-        let ty = lower_primitive_type(view, value_type, arithmetic_profile())?;
+        let ty = lower_primitive_type(view, value_type, arithmetic)?;
         Ok(Self {
             value_type,
             operator,
@@ -153,7 +154,15 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         if self.is_zero_size(value_type)? {
             return Ok(LoweredValue::empty(value_type));
         }
-        let product = Product::construct(self.view, value_type, operator, lhs, rhs, at)?;
+        let product = Product::construct(
+            self.view,
+            value_type,
+            operator,
+            lhs,
+            rhs,
+            self.builder.arithmetic(),
+            at,
+        )?;
         let masks = issue_patterns(self.builder, &patterns, at)?;
         if product.dimensions.is_empty() {
             let value = self.issue_product_point(&product, masks, &[])?;
@@ -204,7 +213,15 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         coordinates: &[solve::ProgramRegister<'program>],
         at: rumoca_core::Span,
     ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
-        let product = Product::construct(self.view, value_type, operator, lhs, rhs, at)?;
+        let product = Product::construct(
+            self.view,
+            value_type,
+            operator,
+            lhs,
+            rhs,
+            self.builder.arithmetic(),
+            at,
+        )?;
         let patterns = [
             self.zero_coefficients.omission_pattern(self.view, rhs, lhs),
             self.zero_coefficients.omission_pattern(self.view, lhs, rhs),
@@ -457,10 +474,10 @@ fn zero<'program>(
     at: rumoca_core::Span,
 ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
     let value = if matches!(scalar, solve::SolveScalarType::Integer(_)) {
-        solve::SolveValue::integer(arithmetic_profile(), 0)
+        solve::SolveValue::integer(builder.arithmetic(), 0)
             .map_err(|_| solve::SolveProgramConstructionError::ProfileMismatch { provenance: at })?
     } else {
-        solve::SolveValue::real(arithmetic_profile(), 0.0)
+        solve::SolveValue::real(builder.arithmetic(), 0.0)
     };
     builder.constant(value, at)
 }

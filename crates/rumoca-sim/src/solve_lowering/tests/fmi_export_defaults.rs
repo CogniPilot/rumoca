@@ -19,6 +19,7 @@ fn export_with_options(source: &str, name: &str, options: &SimOptions) -> FmiCom
         &dae,
         options,
         rumoca_ir_solve::RefreshProfile::default(),
+        rumoca_ir_solve::SolveArithmeticProfile::BINARY64,
     )
     .unwrap();
     rumoca_phase_solve::fmi::finish_fmi_component(lowered).unwrap()

@@ -14,8 +14,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             return self.indexed_slice(value_type, base, subscripts, at);
         }
         let base = self.expression(base)?;
-        let base_types = lower_value_type_leaves(self.view, base.value_type, arithmetic_profile())?;
-        let result_types = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?;
+        let base_types =
+            lower_value_type_leaves(self.view, base.value_type, self.builder.arithmetic())?;
+        let result_types =
+            lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         if base.leaves.len() != base_types.len() || base.leaves.len() != result_types.len() {
             return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
                 provenance: at,

@@ -110,3 +110,19 @@ functions), sharing `model.h`.
 rumoca compile Plant.mo --model Plant --target fmi3 --output generated
 fmpy validate generated/Plant.fmu
 ```
+
+## Internal arithmetic precision
+
+The built-in targets use binary64. To select binary32 when deploying generated
+FMI C, copy the target directory and set `fmi_call_precision = "f32"` at the
+top level of its `target.toml`. Add `"f32"` alongside `"f64"` in
+`[capabilities.tensor].dtypes`, and pass the directory to `--target`.
+
+The choice applies to retained typed functions and their nested calls.
+Function inputs convert at the scalar boundary and results widen on return.
+The FMI variable types, scalar equations, time integration, and event
+localization use the original precision. Binary32 can change function results,
+assertion decisions and trajectories, so compare tolerances on the intended
+workload. `RMC_FMI_CALL_REAL_BITS` in the generated `model.h` records
+the selected width. The checked typed dense linear-solve operation currently
+requires binary64.

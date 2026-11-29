@@ -12,7 +12,7 @@ use super::model_coordinates::ModelCoordinateKey;
 use super::value_types::is_zero_size;
 use super::{
     AssertionSlot, CallLoweringError, ExpressionLowerer, FunctionAssertionMessage, LoweredValue,
-    PureCallRegistry, arithmetic_profile, lower_primitive_type,
+    PureCallRegistry, lower_primitive_type,
 };
 
 /// Analysis kernels retain their issuing formal root. They are not a prepared
@@ -296,11 +296,12 @@ fn residual_output_type<'formal>(
     view: dae::DaeView<'formal>,
     body: FormalExpressionBody<'formal>,
     domain: Option<&ResidualBodyDomain<'formal>>,
+    arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<solve::SolveValueType, solve::SolveProgramConstructionError> {
     let node = view
         .expression(body.value)
         .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-    let value_type = lower_primitive_type(view, body.value_type, arithmetic_profile())?;
+    let value_type = lower_primitive_type(view, body.value_type, arithmetic)?;
     let Some(domain) = domain else {
         return Ok(value_type);
     };
@@ -369,15 +370,16 @@ impl<'formal> PureCallRegistry<'formal> {
                 bodies.iter().map(|body| (body.value, ())),
                 homotopy,
             )?;
+        let arithmetic = self.arithmetic();
         let inputs = coordinates
             .inputs
             .iter()
-            .map(|(_, value_type)| lower_primitive_type(view, *value_type, arithmetic_profile()))
+            .map(|(_, value_type)| lower_primitive_type(view, *value_type, arithmetic))
             .collect::<Result<Vec<_>, _>>()?;
         let mut outputs = bodies
             .iter()
             .map(|&body| {
-                residual_output_type(view, body, domain.as_ref())
+                residual_output_type(view, body, domain.as_ref(), arithmetic)
                     .map(solve::SolvePureCallOutput::result)
             })
             .collect::<Result<Vec<_>, _>>()?;

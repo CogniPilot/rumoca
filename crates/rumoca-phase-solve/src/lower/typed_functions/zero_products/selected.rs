@@ -242,8 +242,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             }
             coordinates.truncate(arm.rank);
             let value = self.selected_expression(arm.expression, &coordinates)?;
-            let scalar =
-                lower_primitive_type(self.view, value_type, arithmetic_profile())?.element_type();
+            let scalar = lower_primitive_type(self.view, value_type, self.builder.arithmetic())?
+                .element_type();
             return self
                 .builder
                 .coerce_to(value, &solve::SolveValueType::scalar(scalar), at);
@@ -263,7 +263,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let count = captures.len();
         captures.extend_from_slice(coordinates);
         let output_type = solve::SolveValueType::scalar(
-            lower_primitive_type(self.view, value_type, arithmetic_profile())?.element_type(),
+            lower_primitive_type(self.view, value_type, self.builder.arithmetic())?.element_type(),
         );
         let left = SelectionRegion {
             environment: environment.clone(),

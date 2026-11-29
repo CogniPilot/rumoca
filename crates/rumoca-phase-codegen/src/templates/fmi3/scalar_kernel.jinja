@@ -625,7 +625,14 @@ rmc_captured_convert(&msg, {{ 0 if conversion.source == "real" else (1 if conver
 {% if observations|length > 0 -%}
 static inline bool rmc_captured_convert(RmcMessage* msg, int source, const void* value, int64_t minimum_length, bool left_justified, int64_t significant_digits) {
     if (minimum_length < 0 || minimum_length > 1048576 || significant_digits < 1 || significant_digits > 1024) return false;
-    if (source==0) return rmc_message_convert(msg, 0, *(const double*)value, (double)minimum_length, (double)left_justified, (double)significant_digits);
+    if (source==0) {
+#if RMC_FMI_CALL_REAL_BITS == 32
+        double real = *(const float*)value;
+#else
+        double real = *(const double*)value;
+#endif
+        return rmc_message_convert(msg, 0, real, (double)minimum_length, (double)left_justified, (double)significant_digits);
+    }
     char text[64];
     if (source==1) snprintf(text, sizeof text, "%" PRId64, *(const int64_t*)value);
     else snprintf(text, sizeof text, "%s", *(const bool*)value ? "true" : "false");

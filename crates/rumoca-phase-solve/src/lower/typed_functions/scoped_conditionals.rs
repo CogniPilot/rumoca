@@ -108,7 +108,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let mut state_offset = 0;
         for value in &plan.source.states {
             let value_type = function_value_type(self.view, *value, provenance)?;
-            let count = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?.len();
+            let count =
+                lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?.len();
             let end = state_offset + count;
             let states = results
                 .states
@@ -124,7 +125,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let mut offset = 0usize;
         for definition in &plan.outputs {
             let value_type = function_value_type(self.view, definition.target(), provenance)?;
-            let count = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?.len();
+            let count =
+                lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?.len();
             let end = offset
                 .checked_add(count)
                 .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?;
@@ -222,7 +224,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             output_types.extend(lower_value_type_leaves(
                 self.view,
                 ty,
-                arithmetic_profile(),
+                self.builder.arithmetic(),
             )?);
         }
         output_types.extend(self.pending_slot_types(&plan.pending));

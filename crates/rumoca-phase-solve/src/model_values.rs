@@ -184,12 +184,31 @@ pub fn lower_solve_model_for_profile<'source>(
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
     profile: crate::RefreshProfile,
+    begin_stage: impl FnMut(SolveModelLoweringStage),
+) -> Result<LoweredSolveModel<'source>, SolveModelLoweringError> {
+    lower_solve_model_with_call_arithmetic(
+        model,
+        overrides,
+        input_policy,
+        profile,
+        crate::lower::typed_functions::arithmetic_profile(),
+        begin_stage,
+    )
+}
+
+/// Construct a product with explicit refresh and typed call arithmetic profiles.
+pub fn lower_solve_model_with_call_arithmetic<'source>(
+    model: &'source dae::Dae,
+    overrides: &HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
+    profile: crate::RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
     mut begin_stage: impl FnMut(SolveModelLoweringStage),
 ) -> Result<LoweredSolveModel<'source>, SolveModelLoweringError> {
     begin_stage(SolveModelLoweringStage::Programs);
     let program_start = rumoca_core::maybe_start_timer();
     let selection = prepare_selection(model, overrides, input_policy)?;
-    let package = lower_selection(&selection, overrides, profile)?;
+    let package = lower_selection(&selection, overrides, profile, call_arithmetic)?;
     let prepared = selection.primary;
     let formal_aliases = selection.formal_aliases;
     let withheld_preferences = selection.withheld_preferences;

@@ -7,6 +7,8 @@
 //! facade rather than depending on a phase crate.
 
 use rumoca_ir_dae as dae;
+#[cfg(feature = "fmi")]
+use rumoca_ir_solve::SolveArithmeticProfile;
 use rumoca_ir_solve::fmi::FmiComponent;
 
 use super::diagnostics::SimulationDiagnosticError;
@@ -82,7 +84,11 @@ pub fn lower_fmi_component(model: &dae::Dae) -> Result<FmiComponent, SimulationD
 pub fn lower_fmi_export_component(
     model: &dae::Dae,
 ) -> Result<FmiComponent, SimulationDiagnosticError> {
-    lower_fmi_export_component_for(model, rumoca_ir_solve::RefreshProfile::NativeCompact)
+    lower_fmi_export_component_for(
+        model,
+        rumoca_ir_solve::RefreshProfile::NativeCompact,
+        SolveArithmeticProfile::BINARY64,
+    )
 }
 
 /// Package an FMI component for the generated scalar C kernel.
@@ -95,16 +101,34 @@ pub fn lower_fmi_export_component(
 pub fn lower_fmi_c_export_component(
     model: &dae::Dae,
 ) -> Result<FmiComponent, SimulationDiagnosticError> {
-    lower_fmi_export_component_for(model, rumoca_ir_solve::RefreshProfile::Scalar)
+    lower_fmi_c_export_component_with_call_arithmetic(model, SolveArithmeticProfile::BINARY64)
+}
+
+/// Select the checked arithmetic used inside generated C function bodies.
+#[cfg(feature = "fmi")]
+pub fn lower_fmi_c_export_component_with_call_arithmetic(
+    model: &dae::Dae,
+    call_arithmetic: SolveArithmeticProfile,
+) -> Result<FmiComponent, SimulationDiagnosticError> {
+    lower_fmi_export_component_for(
+        model,
+        rumoca_ir_solve::RefreshProfile::Scalar,
+        call_arithmetic,
+    )
 }
 
 #[cfg(feature = "fmi")]
 fn lower_fmi_export_component_for(
     model: &dae::Dae,
     profile: rumoca_ir_solve::RefreshProfile,
+    call_arithmetic: SolveArithmeticProfile,
 ) -> Result<FmiComponent, SimulationDiagnosticError> {
-    let lowered =
-        lower_correlated_for_fmi_export(model, &rumoca_solver::SimOptions::default(), profile)?;
+    let lowered = lower_correlated_for_fmi_export(
+        model,
+        &rumoca_solver::SimOptions::default(),
+        profile,
+        call_arithmetic,
+    )?;
     finish_component(lowered)
 }
 

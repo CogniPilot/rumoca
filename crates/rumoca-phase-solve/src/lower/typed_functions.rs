@@ -77,11 +77,18 @@ pub(crate) struct PureCallRegistry<'dae> {
 
 impl<'dae> PureCallRegistry<'dae> {
     pub(crate) fn new() -> Self {
-        let arithmetic = arithmetic_profile();
+        Self::with_arithmetic(arithmetic_profile())
+    }
+
+    pub(crate) fn with_arithmetic(arithmetic: solve::SolveArithmeticProfile) -> Self {
         Self {
             table: solve::SolvePureCallTable::builder(arithmetic),
             identities: CallRegistration::new(None),
         }
+    }
+
+    pub(crate) fn arithmetic(&self) -> solve::SolveArithmeticProfile {
+        self.table.arithmetic()
     }
 
     pub(crate) fn register_root(
@@ -89,19 +96,20 @@ impl<'dae> PureCallRegistry<'dae> {
         view: dae::DaeView<'dae>,
         call: dae::ExprId<'dae>,
     ) -> Result<RegisteredCall<'dae>, CallLoweringError> {
+        let arithmetic = self.arithmetic();
         register_call(
             &mut self.table,
             view,
             call,
             None,
-            arithmetic_profile(),
+            arithmetic,
             &mut self.identities,
             &mut Vec::new(),
         )
     }
 
     pub(crate) fn finish(&mut self) -> solve::SolvePureCallTable {
-        let replacement = solve::SolvePureCallTable::builder(arithmetic_profile());
+        let replacement = solve::SolvePureCallTable::builder(self.arithmetic());
         self.identities = CallRegistration::new(None);
         std::mem::replace(&mut self.table, replacement).finish()
     }
@@ -216,10 +224,10 @@ impl AssertionSlot {
             Self::Predicate { .. } => solve::SolveValue::boolean(true),
             Self::MessageValue { value_type, .. } => match value_type.element_type() {
                 solve::SolveScalarType::Real { .. } => {
-                    solve::SolveValue::real(arithmetic_profile(), 0.0)
+                    solve::SolveValue::real(builder.arithmetic(), 0.0)
                 }
                 solve::SolveScalarType::Integer(_) => {
-                    solve::SolveValue::integer(arithmetic_profile(), 0).map_err(|_| {
+                    solve::SolveValue::integer(builder.arithmetic(), 0).map_err(|_| {
                         solve::SolveProgramConstructionError::InvalidCallOutput { provenance }
                     })?
                 }
@@ -325,12 +333,8 @@ impl CallRegistration<'_> {
     }
 }
 
-pub(in crate::lower) fn arithmetic_profile() -> solve::SolveArithmeticProfile {
-    solve::SolveArithmeticProfile::construct(
-        solve::SolveRealFormat::Binary64,
-        solve::SolveIntegerDomain::construct(i64::MIN, i64::MAX)
-            .expect("the full i64 domain is nonempty"),
-    )
+pub(crate) const fn arithmetic_profile() -> solve::SolveArithmeticProfile {
+    solve::SolveArithmeticProfile::BINARY64
 }
 
 struct ExpressionLowerer<'builder, 'program, 'dae> {
@@ -566,7 +570,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let condition = self.expression(operands[0])?.only_register(provenance)?;
         let pending = self.pending_predicates(operands[1..].iter().copied())?;
         let mut output_types =
-            lower_value_type_leaves(self.view, value_type, arithmetic_profile())?;
+            lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         let value_leaf_count = output_types.len();
         output_types.extend(self.pending_slot_types(&pending));
         let (captures, environment) =
@@ -792,7 +796,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             output_types.extend(lower_value_type_leaves(
                 self.view,
                 *value_type,
-                arithmetic_profile(),
+                self.builder.arithmetic(),
             )?);
         }
         output_types.extend(self.pending_slot_types(pending));
@@ -922,7 +926,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let mut value_ranges = Vec::with_capacity(value_types.len());
         let mut value_leaf_count = 0;
         for value_type in value_types {
-            let leaves = lower_value_type_leaves(self.view, *value_type, arithmetic_profile())?;
+            let leaves =
+                lower_value_type_leaves(self.view, *value_type, self.builder.arithmetic())?;
             value_ranges.push((
                 *value_type,
                 value_leaf_count..value_leaf_count + leaves.len(),
@@ -1143,7 +1148,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             let field = self.expression(argument)?;
             leaves.extend(self.coerce_value(field, field_type, at)?.leaves);
         }
-        let expected = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?;
+        let expected = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         if leaves.len() != expected.len() {
             return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
                 provenance: at,
@@ -1189,7 +1194,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 provenance: at,
             });
         }
-        let expected = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?;
+        let expected = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         if expected.len() != first.leaves.len() {
             return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
                 provenance: at,
@@ -1239,7 +1244,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             return Ok(LoweredValue::empty(value_type));
         }
         let invalid = || solve::SolveProgramConstructionError::InvalidAggregate { provenance: at };
-        let expected = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?;
+        let expected = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         let [leaf_type] = expected.as_slice() else {
             return Err(invalid());
         };
@@ -1256,7 +1261,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         for ordinal in 0..i64::from(*count) {
             let element = start + ordinal * step;
             let value =
-                solve::SolveValue::integer(arithmetic_profile(), element).map_err(|_| {
+                solve::SolveValue::integer(self.builder.arithmetic(), element).map_err(|_| {
                     solve::SolveProgramConstructionError::ProfileMismatch { provenance: at }
                 })?;
             let register = self.builder.constant(value, at)?;
@@ -1283,14 +1288,14 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             self.view,
             base_value.value_type,
             field as usize,
-            arithmetic_profile(),
+            self.builder.arithmetic(),
         )?;
         let leaves = base_value
             .leaves
             .get(range)
             .ok_or(solve::SolveProgramConstructionError::InvalidCallInterface { provenance: at })?
             .to_vec();
-        let expected = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?;
+        let expected = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         if leaves.len() != expected.len() {
             return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
                 provenance: at,
@@ -1335,8 +1340,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         let value = body_value.only_register(at)?;
         if !body_node.value_type().dimensions().is_empty() {
-            let body_type =
-                lower_primitive_type(self.view, body_node.value_type_id(), arithmetic_profile())?;
+            let body_type = lower_primitive_type(
+                self.view,
+                body_node.value_type_id(),
+                self.builder.arithmetic(),
+            )?;
             let result = self.builder.map(
                 domain,
                 &[value],
@@ -1410,7 +1418,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 .expression(body)
                 .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
                 .value_type_id(),
-            arithmetic_profile(),
+            self.builder.arithmetic(),
         )?;
         if body_types.is_empty() {
             return Err(solve::SolveProgramConstructionError::InvalidMap { provenance: at });
@@ -1465,7 +1473,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                         self.view,
                         value_type,
                         ordinal,
-                        arithmetic_profile(),
+                        self.builder.arithmetic(),
                     )?;
                     selected = selected.or(range.contains(&leaf).then_some((
                         ordinal,
@@ -1709,9 +1717,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
         let value = match literal {
-            dae::DaeLiteral::Real(value) => solve::SolveValue::real(arithmetic_profile(), *value),
+            dae::DaeLiteral::Real(value) => {
+                solve::SolveValue::real(self.builder.arithmetic(), *value)
+            }
             dae::DaeLiteral::Integer(value) | dae::DaeLiteral::Enumeration(value) => {
-                solve::SolveValue::integer(arithmetic_profile(), *value).map_err(|_| {
+                solve::SolveValue::integer(self.builder.arithmetic(), *value).map_err(|_| {
                     solve::SolveProgramConstructionError::ProfileMismatch { provenance: at }
                 })?
             }

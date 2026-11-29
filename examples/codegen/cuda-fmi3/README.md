@@ -18,7 +18,7 @@ export FMI_INCLUDE="$PWD/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/f
 node "$example/build.mjs" /tmp/cuda-timed/TimedCrossing /tmp/cuda-timed/gpu
 ```
 
-The output directory contains an architecture-specific `ensemble.cubin` and an `ensemble.json` with its SHA-256, FMI instantiation token and workspace metadata.
+The output directory contains an architecture-specific `ensemble.cubin` and an `ensemble.json` with its SHA-256, FMI instantiation token, workspace metadata and the precision of retained typed function calls (`callRealBits`). The built-in target uses 64 bits. Select 32 bits at FMI export time using the [target precision setting](../../../crates/rumoca-phase-codegen/src/templates/fmi3/README.md#internal-arithmetic-precision).
 
 ## Hardware clock test
 

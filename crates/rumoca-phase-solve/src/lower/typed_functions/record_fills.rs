@@ -3,7 +3,7 @@
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
-use super::{ExpressionLowerer, LoweredValue, arithmetic_profile, lower_value_type_leaves};
+use super::{ExpressionLowerer, LoweredValue, lower_value_type_leaves};
 
 impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     /// A comprehension whose body is one record that no binder selects: every
@@ -19,7 +19,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         body: LoweredValue<'program, 'dae>,
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
-        let leaf_types = lower_value_type_leaves(self.view, body_type, arithmetic_profile())?;
+        let leaf_types = lower_value_type_leaves(self.view, body_type, self.builder.arithmetic())?;
         if leaf_types.len() != body.leaves.len() {
             return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
                 provenance: at,

@@ -8,7 +8,7 @@ use rumoca_ir_solve as solve;
 use rumoca_phase_structural::{self as structural, BltBlock, EquationRef, UnknownId};
 
 use crate::LowerError;
-use crate::layout::{LoweredLayout, StorageClass, lower_layout};
+use crate::layout::{LoweredLayout, StorageClass, lower_layout_with_call_arithmetic};
 
 mod algebraic_family;
 pub(crate) mod algorithm_block;
@@ -50,6 +50,7 @@ pub(crate) fn lower_solve_problem(
     overrides: &HashMap<String, f64>,
     primary: Option<&solve::SolveProblem>,
     profile: crate::RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<(solve::SolveProblem, solve::SolvePureCallTable), LowerError> {
     let structural::PreparedSystem {
         view,
@@ -69,7 +70,7 @@ pub(crate) fn lower_solve_problem(
         ));
     }
     carried_field_state::refuse_carried_field_states(view)?;
-    let mut lowered = lower_layout(view)?;
+    let mut lowered = lower_layout_with_call_arithmetic(view, call_arithmetic)?;
     lowered.refresh_profile = profile;
     lowered.assertion_roots = crate::layout::AssertionRoots::of_product(
         profile,

@@ -17,6 +17,7 @@ fn lower_simulation_package(dae: &dae::Dae) -> crate::LoweredSolvePackage {
         &selection,
         &std::collections::HashMap::new(),
         rumoca_ir_solve::RefreshProfile::Scalar,
+        rumoca_ir_solve::SolveArithmeticProfile::BINARY64,
     )
     .expect("fixture lowers")
 }

@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use rumoca_ir_dae as dae;
+use rumoca_ir_solve::{SolveArithmeticProfile, SolveIntegerDomain, SolveRealFormat};
 use rumoca_phase_codegen::templates;
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +35,13 @@ pub enum TargetTemplateIr {
     AlgorithmBlock,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FmiCallPrecision {
+    F32,
+    F64,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetManifest {
@@ -46,6 +54,8 @@ pub struct TargetManifest {
     pub readiness_level: Option<u8>,
     pub package: Option<TargetPackage>,
     pub integer: Option<TargetIntegerDomain>,
+    /// Selects arithmetic inside retained typed calls in generated FMI C.
+    fmi_call_precision: Option<FmiCallPrecision>,
     /// Final Solve IR construction profile; templates consume its issued plan.
     pub specialization: Option<rumoca_ir_solve::SolveTargetProfile>,
     pub fmi_deployment: Option<rumoca_ir_solve::fmi::FmiDeploymentCapabilities>,
@@ -706,6 +716,17 @@ fn feature_support(value: Option<bool>) -> TargetFeatureSupport {
 }
 
 impl TargetManifest {
+    /// Resolve the call arithmetic before constructing the checked FMI component.
+    pub fn fmi_call_arithmetic(&self) -> SolveArithmeticProfile {
+        match self.fmi_call_precision {
+            Some(FmiCallPrecision::F32) => SolveArithmeticProfile::construct(
+                SolveRealFormat::Binary32,
+                SolveIntegerDomain::FULL,
+            ),
+            Some(FmiCallPrecision::F64) | None => SolveArithmeticProfile::BINARY64,
+        }
+    }
+
     /// The arithmetic profile an `algorithm-block` target refines its GALEC
     /// package under: binary32 Real (the embedded C ABI) and the Integer
     /// domain the manifest declares, which it must.
@@ -1247,6 +1268,25 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     }
     if let Some(capabilities) = &manifest.capabilities {
         validate_target_capabilities(manifest, capabilities)?;
+    }
+    if let Some(precision) = manifest.fmi_call_precision {
+        if manifest.ir != TargetTemplateIr::Fmi {
+            bail!("fmi_call_precision is only valid for ir = \"fmi\" targets");
+        }
+        let dtype = match precision {
+            FmiCallPrecision::F32 => "f32",
+            FmiCallPrecision::F64 => "f64",
+        };
+        let tensor = manifest
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.tensor.as_ref());
+        if !tensor_dtypes(tensor)
+            .iter()
+            .any(|supported| supported == dtype)
+        {
+            bail!("fmi_call_precision = \"{dtype}\" requires target tensor dtype {dtype}");
+        }
     }
     for file in &manifest.files {
         if let Some(mode) = file.mode.as_deref() {

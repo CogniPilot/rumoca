@@ -122,8 +122,9 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         checks: &[(dae::ExprId<'dae>, u32)],
         provenance: rumoca_core::Span,
     ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
+        let arithmetic = self.builder.arithmetic();
         let integer = |value: i64| {
-            solve::SolveValue::integer(arithmetic_profile(), value)
+            solve::SolveValue::integer(arithmetic, value)
                 .map_err(|_| solve::SolveProgramConstructionError::InvalidCallOutput { provenance })
         };
         let mut all = None;
@@ -193,7 +194,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 .binary(solve::SolveBinaryOperator::Or, gate, in_bounds, provenance)?;
         let value_type = function_value_type(self.view, definition.target(), provenance)?;
         let pending = self.pending_predicates(std::iter::once(rhs))?;
-        let leaf_types = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?;
+        let leaf_types = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         let value_leaf_count = leaf_types.len();
         let mut output_types = leaf_types.clone();
         output_types.extend(self.pending_slot_types(&pending));
@@ -272,8 +273,8 @@ fn neutral_leaf<'program>(
     provenance: rumoca_core::Span,
 ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
     let value = match leaf.element_type() {
-        solve::SolveScalarType::Real { .. } => solve::SolveValue::real(arithmetic_profile(), 0.0),
-        solve::SolveScalarType::Integer(_) => solve::SolveValue::integer(arithmetic_profile(), 0)
+        solve::SolveScalarType::Real { .. } => solve::SolveValue::real(builder.arithmetic(), 0.0),
+        solve::SolveScalarType::Integer(_) => solve::SolveValue::integer(builder.arithmetic(), 0)
             .map_err(|_| {
             solve::SolveProgramConstructionError::InvalidCallOutput { provenance }
         })?,

@@ -1,5 +1,5 @@
 {#- Follows the whitespace convention stated in `typed_arithmetic.jinja`. -#}
-{%- from "fmi-typed-arithmetic.jinja" import copy, binary, integer_binary, domain_check %}
+{%- from "fmi-typed-arithmetic.jinja" import binary32, ctype, copy, binary, integer_binary, domain_check %}
 {%- macro bounds(index, extent) -%}
 if (r{{ index }}[0]<1 || r{{ index }}[0]>{{ extent }}) return 1;
 {% endmacro %}
@@ -12,7 +12,7 @@ delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ valu
 {%- macro tensor(op, program, edit=none) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
-{% if op.operation in ["scale", "matrix_multiply", "cross"] and (ty.scalar.kind != "real" or ty.scalar.profile.format != "binary64") %}{{ fail("unsupported-feature:fmi.c.pure-call: non-Real tensor arithmetic") }}{% endif -%}
+{% if op.operation in ["scale", "matrix_multiply", "cross"] and ty.scalar.kind != "real" %}{{ fail("unsupported-feature:fmi.c.pure-call: non-Real tensor arithmetic") }}{% endif -%}
 {% if edit and edit.span|default(none) -%}
 {
 {% for axis in edit.span.indices -%}
@@ -29,7 +29,7 @@ for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=r{{ op.value }}[0];
 for (size_t i=0; i<{{ size }}; ++i) for (size_t j=0; j<{{ size }}; ++j) {{ dst }}[i*{{ size }}+j]=(i==j)?1.0:0.0;
 {% elif op.operation == "diagonal" -%}
 {% set size = program.register_types[op.operand].dimensions[0] -%}
-for (size_t i=0; i<{{ size }}; ++i) for (size_t j=0; j<{{ size }}; ++j) {{ dst }}[i*{{ size }}+j]=(i==j)?r{{ op.operand }}[i]:0.0;
+for (size_t i=0; i<{{ size }}; ++i) for (size_t j=0; j<{{ size }}; ++j) {{ dst }}[i*{{ size }}+j]=(i==j)?r{{ op.operand }}[i]:{{ "0.0f" if binary32(ty) else "0.0" }};
 {% elif op.operation == "concatenate" -%}
 {% set inner = ty.dimensions[op.axis + 1:]|product -%}
 {% set outer = ty.dimensions[:op.axis]|product -%}
@@ -77,12 +77,12 @@ for (size_t i=0; i<{{ rows }}; ++i) for (size_t j=0; j<{{ columns }}; ++j) for (
 {% set rows = 1 if a|length == 1 else a[0] -%}
 {% set inner = a[0] if a|length == 1 else a[1] -%}
 {% set columns = 1 if b|length == 1 else b[1] -%}
-for (size_t i=0; i<{{ rows }}; ++i) for (size_t j=0; j<{{ columns }}; ++j) { double sum=0.0; for (size_t k=0; k<{{ inner }}; ++k) sum+=r{{ op.lhs }}[i*{{ inner }}+k]*r{{ op.rhs }}[k*{{ columns }}+j]; {{ dst }}[i*{{ columns }}+j]=sum; }
+for (size_t i=0; i<{{ rows }}; ++i) for (size_t j=0; j<{{ columns }}; ++j) { {{ ctype(ty) }} sum={{ "0.0f" if binary32(ty) else "0.0" }}; for (size_t k=0; k<{{ inner }}; ++k) sum+=r{{ op.lhs }}[i*{{ inner }}+k]*r{{ op.rhs }}[k*{{ columns }}+j]; {{ dst }}[i*{{ columns }}+j]=sum; }
 {% elif op.operation == "cross" -%}
 {% for i in range(3) %}{{ dst }}[{{ i }}]=r{{ op.lhs }}[{{ (i+1)%3 }}]*r{{ op.rhs }}[{{ (i+2)%3 }}]-r{{ op.lhs }}[{{ (i+2)%3 }}]*r{{ op.rhs }}[{{ (i+1)%3 }}];{% endfor %}
 {% elif op.operation == "reduce" -%}
 {% set operators = {"sum":"add", "product":"multiply", "minimum":"min", "maximum":"max", "all":"and"} -%}
-{% if op.operator not in operators or not (((ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64") or ty.scalar.kind == "integer") and op.operator != "all" or (ty.scalar.kind == "boolean" and op.operator in ["all", "minimum", "maximum"])) %}{{ fail("unsupported-feature:fmi.c.pure-call: reduction type or operator") }}{% endif -%}
+{% if op.operator not in operators or not (ty.scalar.kind in ["real", "integer"] and op.operator != "all" or (ty.scalar.kind == "boolean" and op.operator in ["all", "minimum", "maximum"])) %}{{ fail("unsupported-feature:fmi.c.pure-call: reduction type or operator") }}{% endif -%}
 {% set count = program.register_types[op.operand].scalar_count -%}
 {% set operator = operators[op.operator] -%}
 {#- Checked tensors are nonempty; preserve the canonical first-element seed
