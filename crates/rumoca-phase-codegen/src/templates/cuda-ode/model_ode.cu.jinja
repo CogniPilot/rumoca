@@ -1,3 +1,4 @@
+{%- from "cuda-typed-functions.jinja" import functions as typed_functions %}
 {%- macro scalar_const(op) -%}
 {%- if op.value_class == "finite" -%}{{ op.value }}
 {%- elif op.value_class == "positive_infinity" -%}INFINITY
@@ -40,23 +41,23 @@
 {%- endmacro %}
 {%- macro scalar_op(op, y="batch_y", out="batch_out") %}
 {%- if op.kind == "Const" %}
-    const double __r{{ op.dst }} = {{ scalar_const(op) }};
+    const double __r{{ op.dst }} = {{ scalar_const(op) }}; (void)__r{{ op.dst }};
 {%- elif op.kind == "LoadTime" %}
-    const double __r{{ op.dst }} = time;
+    const double __r{{ op.dst }} = time; (void)__r{{ op.dst }};
 {%- elif op.kind == "LoadY" %}
-    const double __r{{ op.dst }} = {{ y }}[{{ op.index }}];
+    const double __r{{ op.dst }} = {{ y }}[{{ op.index }}]; (void)__r{{ op.dst }};
 {%- elif op.kind == "LoadP" %}
-    const double __r{{ op.dst }} = batch_p[{{ op.index }}];
+    const double __r{{ op.dst }} = batch_p[{{ op.index }}]; (void)__r{{ op.dst }};
 {%- elif op.kind == "LoadIndexedP" %}
-    const double __r{{ op.dst }} = batch_p[{{ op.base }} + (size_t)fmin(fmax(round(__r{{ op.index_ref }}), 0.0), {{ op.count - 1 if op.count > 0 else 0 }}.0)];
+    const double __r{{ op.dst }} = batch_p[{{ op.base }} + (size_t)fmin(fmax(round(__r{{ op.index_ref }}), 0.0), {{ op.count - 1 if op.count > 0 else 0 }}.0)]; (void)__r{{ op.dst }};
 {%- elif op.kind == "Move" %}
-    const double __r{{ op.dst }} = __r{{ op.src }};
+    const double __r{{ op.dst }} = __r{{ op.src }}; (void)__r{{ op.dst }};
 {%- elif op.kind == "TensorLoad" %}
 {%- if op.lanes != 1 or op.seed_start is defined %}
 {{ fail("unsupported-feature:scalar.op.TensorLoad.directional") }}
 {%- endif %}
 {%- for offset in range(op.count) %}
-    const double __r{{ op.dst + offset }} = {% if op.input == "Y" %}batch_y{% elif op.input == "P" %}batch_p{% else %}{{ fail("unsupported-feature:scalar.op.TensorLoad.input") }}{% endif %}[{{ op.input_start + offset }}];
+    const double __r{{ op.dst + offset }} = {% if op.input == "Y" %}{{ y }}{% elif op.input == "P" %}batch_p{% else %}{{ fail("unsupported-feature:scalar.op.TensorLoad.input") }}{% endif %}[{{ op.input_start + offset }}]; (void)__r{{ op.dst + offset }};
 {%- endfor %}
 {%- elif op.kind == "MatrixMultiply" %}
 {%- if op.lanes != 1 %}
@@ -64,8 +65,45 @@
 {%- endif %}
 {%- for row in range(op.rows) %}
 {%- for column in range(op.columns) %}
-    const double __r{{ op.dst + row * op.columns + column }} = {% if op.inner == 0 %}0.0{% else %}{% for inner in range(op.inner) %}__r{{ op.lhs_start + row * op.inner + inner }} * __r{{ op.rhs_start + inner * op.columns + column }}{{ " + " if not loop.last else "" }}{% endfor %}{% endif %};
+    const double __r{{ op.dst + row * op.columns + column }} = {% if op.inner == 0 %}0.0{% else %}{% for inner in range(op.inner) %}__r{{ op.lhs_start + row * op.inner + inner }} * __r{{ op.rhs_start + inner * op.columns + column }}{{ " + " if not loop.last else "" }}{% endfor %}{% endif %}; (void)__r{{ op.dst + row * op.columns + column }};
 {%- endfor %}
+{%- endfor %}
+{%- elif op.kind in ["TensorBinary", "TensorTranspose", "TensorFill", "TensorIdentity", "TensorCross", "TensorConcatenate"] and op.lanes != 1 %}
+{{ fail("unsupported-feature:scalar.op." ~ op.kind ~ ".directional") }}
+{%- elif op.kind == "TensorBinary" %}
+{%- for k in range(op.count) %}
+    const double __r{{ op.dst + k }} = {{ binary(op.operator, op.lhs_start + k * op.lhs_stride, op.rhs_start + k * op.rhs_stride) }}; (void)__r{{ op.dst + k }};
+{%- endfor %}
+{%- elif op.kind == "TensorTranspose" %}
+{%- for i in range(op.rows) %}{% for j in range(op.columns) %}{% for k in range(op.element_width) %}
+    const double __r{{ op.dst + (i * op.columns + j) * op.element_width + k }} = __r{{ op.src_start + (j * op.rows + i) * op.element_width + k }}; (void)__r{{ op.dst + (i * op.columns + j) * op.element_width + k }};
+{%- endfor %}{% endfor %}{% endfor %}
+{%- elif op.kind == "TensorFill" %}
+{%- for k in range(op.count) %}
+    const double __r{{ op.dst + k }} = __r{{ op.value_start }}; (void)__r{{ op.dst + k }};
+{%- endfor %}
+{%- elif op.kind == "TensorIdentity" %}
+{%- for i in range(op.size) %}{% for j in range(op.size) %}
+    const double __r{{ op.dst + i * op.size + j }} = {{ "1.0" if i == j else "0.0" }}; (void)__r{{ op.dst + i * op.size + j }};
+{%- endfor %}{% endfor %}
+{%- elif op.kind == "TensorCross" %}
+{%- for i in range(3) %}
+    const double __r{{ op.dst + i }} = __r{{ op.lhs_start + (i+1)%3 }} * __r{{ op.rhs_start + (i+2)%3 }} - __r{{ op.lhs_start + (i+2)%3 }} * __r{{ op.rhs_start + (i+1)%3 }}; (void)__r{{ op.dst + i }};
+{%- endfor %}
+{%- elif op.kind == "TensorConcatenate" %}
+{%- set inner = op.dimensions[op.axis + 1:] | product %}
+{%- set result_axis = op.dimensions[op.axis] %}
+{%- set concat = namespace(offset=0) %}
+{%- for source in op.sources %}
+{%- set block = source.dimensions[op.axis] * inner %}
+{%- for e in range(source.dimensions | product) %}
+    const double __r{{ op.dst + (e // block) * result_axis * inner + concat.offset * inner + e % block }} = __r{{ source.start + e }}; (void)__r{{ op.dst + (e // block) * result_axis * inner + concat.offset * inner + e % block }};
+{%- endfor %}
+{%- set concat.offset = concat.offset + source.dimensions[op.axis] %}
+{%- endfor %}
+{%- elif op.kind == "LoadFunctionConditionalCaptureRange" %}
+{%- for k in range(op.count) %}
+    const double __r{{ op.dst + k }} = __captures[{{ op.index_start + k }}]; (void)__r{{ op.dst + k }};
 {%- endfor %}
 {%- elif op.kind == "LinearSolveComponent" %}
 {{ fail("unsupported-feature:tensor.linsolve: cuda-ode has no device linear-solve ABI") }}
@@ -84,8 +122,8 @@
     double __r{{ op.dst + offset }};
 {%- endfor %}
     {
-        const double __captures[{{ op.capture_count }}] = { {% for offset in range(op.capture_count) %}__r{{ op.capture_start + offset }}{{ ", " if not loop.last else "" }}{% endfor %} };
-        double __result[{{ op.result_count }}];
+        const double __captures[{{ [op.capture_count, 1] | max }}] = { {% for offset in range(op.capture_count) %}__r{{ op.capture_start + offset }}{{ ", " if not loop.last else "" }}{% else %}0.0{% endfor %} };
+        double __result[{{ [op.result_count, 1] | max }}];
         int __taken = 0;
         (void)__captures;
 {%- for arm in op.arms %}
@@ -126,6 +164,32 @@
         (void)__r{{ op.dst + offset }};
 {%- endfor %}
     }
+{%- elif op.kind == "PureCall" or op.kind == "PureCallObservation" %}
+{%- set functions = solve_blocks.lanes.functions %}
+{%- set shape = functions.shapes[op.owner] %}
+{%- set observe = op.kind == "PureCallObservation" %}
+{%- set result_count = op.predicate_outputs | length if observe else shape.outputs %}
+{%- for offset in range(result_count) %}
+    double __r{{ op.dst + offset }};
+{%- endfor %}
+    {
+{%- for width in shape.inputs %}
+{%- set start = op.input_starts[loop.index0] %}
+        const double __in{{ loop.index0 }}[{{ width if width > 0 else 1 }}] = { {% for offset in range(width) %}__r{{ start + offset }}{{ ", " if not loop.last else "" }}{% else %}0.0{% endfor %} };
+{%- endfor %}
+        const double *__inputs[{{ shape.inputs | length if shape.inputs | length > 0 else 1 }}] = { {% for width in shape.inputs %}__in{{ loop.index0 }}{{ ", " if not loop.last else "" }}{% else %}NULL{% endfor %} };
+        double __result[{{ result_count if result_count > 0 else 1 }}];
+        // A failed call (a domain error) makes the lane's results NaN, which
+        // its Newton or status check reports. An observation yields 1.0 per
+        // assertion predicate that holds and 0.0 per one that failed.
+        if ({{ model_name | default("model") | sanitize }}_pure_{{ "observe_" if observe else "scalar_" }}{{ functions.symbols[op.owner] }}(__inputs, __result) != 0) {
+            for (int __k = 0; __k < {{ result_count if result_count > 0 else 1 }}; ++__k) __result[__k] = NAN;
+        }
+{%- for offset in range(result_count) %}
+        __r{{ op.dst + offset }} = __result[{{ offset }}];
+        (void)__r{{ op.dst + offset }};
+{%- endfor %}
+    }
 {%- elif op.kind == "StoreOutput" %}
     {{ out }}[{{ op.output_index }}] = __r{{ op.src }};
 {%- elif op.kind == "StoreOutputRange" %}
@@ -136,20 +200,137 @@
 {{ fail("unsupported-feature:scalar.op." ~ op.kind) }}
 {%- endif %}
 {%- endmacro %}
+{#- Every program of one scalar block, each in its own scope, its registers
+    marked used; outputs go to `out`. -#}
+{%- macro programs(block, y="batch_y", out="batch_out") %}
+{%- for program in block.scalar_plan.programs %}
+    {
+{%- for op in program.ops %}
+{{ scalar_op(op, y=y, out=out) }}
+{%- endfor %}
+{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none %}
+        (void)__r{{ op.dst }};
+{%- endif %}{% endfor %}
+    }
+{%- endfor %}
+{%- endmacro %}
+{%- macro int_list(values) -%}
+{ {% for value in values %}{{ value }}{{ ", " if not loop.last else "" }}{% else %}0{% endfor %} }
+{%- endmacro %}
 // Generated by Rumoca.
 //
-// Readiness level 1: deterministic batched CUDA C ODE RHS using the checked
-// Solve-IR scalar view. Native tensor kernels require their own capability and
-// differential evidence before this target may advertise them.
+// Readiness level 1: deterministic batched CUDA C model kernels using the
+// checked Solve-IR scalar view. Every thread evaluates one independent model
+// instance (lane) with explicit strides. Native tensor kernels require their
+// own capability and differential evidence before this target may advertise
+// them.
 
 // NVRTC (runtime compilation) provides the math builtins but no libc headers.
 #ifndef __CUDACC_RTC__
 #include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#else
+typedef long long int64_t;
+typedef unsigned long long uint64_t;
+#ifndef NAN
+#define NAN nan("")
 #endif
-{{ real_extremum_prelude("cuda") }}
+#endif
+#if defined(__CUDACC__) && !defined(__CUDACC_RTC__)
+// Generated registers are often read by only one branch; keep nvcc quiet.
+#pragma nv_diag_suppress 550
+#pragma nv_diag_suppress 177
+#endif
+#if !defined(__CUDACC__) && !defined(__noinline__)
+#define __noinline__
+#endif
+{%- set lane_functions = solve_blocks.lanes.functions %}
+{%- set has_functions = lane_functions.table.owners | length > 0 %}
+{{ real_extremum_prelude("cuda", has_functions) }}
+{%- if has_functions %}
+// Typed pure functions the lane programs call (bodies with data-dependent
+// loops, which cannot be inlined into the scalar rows).
+{{ typed_functions(lane_functions.table, (model_name | default("model") | sanitize) ~ "_pure_") }}
+{%- endif %}
 {%- set name = model_name | default("model") | sanitize %}
+{%- set NAME = name | upper %}
 {%- set derivative = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs) %}
 {%- set nodes = derivative.nodes %}
+{%- set y_len = solve.layout.y_scalars %}
+{%- set p_len = solve.layout.p_scalars %}
+{%- set state_count = solve.solve_layout.state_scalar_count %}
+{%- set alg = solve_blocks.continuous.algebraic_assignments %}
+{%- set alg_plan = alg.scalar_plan if alg else none %}
+{%- set exact_refresh = alg_plan and alg_plan.output_count > 0 %}
+{%- set lanes = solve_blocks.lanes %}
+{%- set staged = (not exact_refresh) and solve.solve_layout.algebraic_scalar_count > 0 %}
+{%- set refresh = lanes.refresh if staged else none %}
+{%- set ev = lanes.events %}
+{%- set delays = lanes.delays %}
+{%- set init = lanes.initialization %}
+{%- set starts = lanes.starts %}
+{%- set nroots = ev.event_roots | length %}
+{%- set ncross = ev.crossings | length %}
+
+#define {{ NAME }}_Y_LEN {{ y_len }}
+#define {{ NAME }}_P_LEN {{ p_len }}
+#define {{ NAME }}_STATE_COUNT {{ state_count }}
+#define {{ NAME }}_EVENT_INDICATORS {{ nroots + ncross }}
+#define {{ NAME }}_TIME_EVENTS {{ ev.time_events | length }}
+#define {{ NAME }}_DELAYS {{ delays.count }}
+// Passes an event iteration may take. Override with -D before compiling.
+#ifndef {{ NAME }}_EVENT_MAX_PASSES
+#define {{ NAME }}_EVENT_MAX_PASSES 32
+#endif
+
+{%- if ev.time_events | length > 0 %}
+
+#ifndef __CUDACC_RTC__
+// Static time events (host memory): stop the integrator exactly at each
+// instant and launch `{{ name }}_event_update_batch` there.
+extern "C" {
+extern const double {{ name }}_time_events[{{ ev.time_events | length }}];
+const double {{ name }}_time_events[{{ ev.time_events | length }}] = { {% for time in ev.time_events %}{{ time }}{{ ", " if not loop.last else "" }}{% endfor %} };
+}
+#endif
+{%- endif %}
+
+// Algebraic refresh: settle every algebraic slot of one lane from its
+// states, parameters and time by the issued exact assignments, in checked
+// order.
+__device__ __noinline__ void {{ name }}_refresh(double time, double *batch_y, const double *batch_p)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+{%- if exact_refresh %}
+{{ programs(alg, out="batch_y") }}
+{%- elif refresh %}
+{%- for step in refresh.steps %}
+{{ programs(step.rows, out="batch_y") }}
+{%- endfor %}
+{%- endif %}
+}
+
+// The derivative rows over a settled lane.
+__device__ __noinline__ void {{ name }}_derivative_rows(double time, const double *batch_y, const double *batch_p, double *batch_out)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+    for (int i = 0; i < {{ derivative.output_count }}; ++i) {
+        batch_out[i] = 0.0;
+    }
+{%- for program in derivative.scalar_plan.programs %}
+    {
+{%- for op in program.ops %}
+{{ scalar_op(op) }}
+{%- endfor %}
+    }
+{%- endfor %}
+}
 
 // Compute the parameters defined by other parameters in place, for each batch
 // slot of p (stride p_stride), from the base parameters already there. Launch
@@ -167,16 +348,7 @@ extern "C" __global__ void {{ name }}_init_params_batch(
     (void)batch_p;
 {%- set pinit = solve_blocks.parameter_initialization %}
 {%- if pinit and pinit.output_count > 0 %}
-{%- for program in pinit.scalar_plan.programs %}
-    {
-{%- for op in program.ops %}
-{{ scalar_op(op, out="batch_p") }}
-{%- endfor %}
-{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none %}
-        (void)__r{{ op.dst }};
-{%- endif %}{% endfor %}
-    }
-{%- endfor %}
+{{ programs(pinit, out="batch_p") }}
 {%- endif %}
 }
 
@@ -199,19 +371,15 @@ extern "C" __global__ void {{ name }}_init_state_batch(
     (void)batch_y;
 {%- set sinit = solve_blocks.state_initialization %}
 {%- if sinit and sinit.output_count > 0 %}
-{%- for program in sinit.scalar_plan.programs %}
-    {
-{%- for op in program.ops %}
-{{ scalar_op(op, y="batch_y", out="batch_y") }}
-{%- endfor %}
-{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none %}
-        (void)__r{{ op.dst }};
-{%- endif %}{% endfor %}
-    }
-{%- endfor %}
+{{ programs(sinit, y="batch_y", out="batch_y") }}
 {%- endif %}
 }
 
+// The derivative of the states of every lane. Only the state slots of `y`
+// are read: the algebraic slots are settled on a per-thread copy first.
+// A model with many algebraic slots needs a large thread stack for that copy
+// (cudaDeviceSetLimit(cudaLimitStackSize, ...)); `{{ name }}_rhs_batch`
+// settles them in place instead.
 extern "C" __global__ void {{ name }}_derivative_rhs_batch(
     double time,
     const double *y,
@@ -230,46 +398,665 @@ extern "C" __global__ void {{ name }}_derivative_rhs_batch(
     const double *batch_y_in = y + ((long long)batch * (long long)y_stride);
     const double *batch_p = p + ((long long)batch * (long long)p_stride);
     double *batch_out = out + ((long long)batch * (long long)out_stride);
-
-{%- set alg = solve_blocks.continuous.algebraic_assignments %}
-{%- set alg_plan = alg.scalar_plan if alg else none %}
-{%- if alg_plan and alg_plan.output_count > 0 %}
-    // Algebraic refresh: the derivative rows read algebraic slots of y. Only
-    // the state slots of the input are read; every algebraic slot is assigned
-    // here first (per thread), in checked exact-assignment order.
-    double batch_y[{{ solve.layout.y_scalars }}];
-    for (int i = 0; i < {{ solve.layout.y_scalars }}; ++i) {
+{%- if exact_refresh or refresh %}
+    double batch_y[{{ y_len }}];
+    for (int i = 0; i < {{ y_len }}; ++i) {
         batch_y[i] = batch_y_in[i];
     }
-{%- for program in alg_plan.programs %}
-    {
-{%- for op in program.ops %}
-{{ scalar_op(op, y="batch_y", out="batch_y") }}
-{%- endfor %}
-{%- for op in program.ops %}{% if op.dst is defined and op.dst is not none %}
-        (void)__r{{ op.dst }};
-{%- endif %}{% endfor %}
-    }
-{%- endfor %}
+    {{ name }}_refresh(time, batch_y, batch_p);
 {%- else %}
     const double *batch_y = batch_y_in;
 {%- endif %}
+    {{ name }}_derivative_rows(time, batch_y, batch_p, batch_out);
+}
+
+// The derivative of every lane after settling its algebraic slots in place
+// in `y` (they are left there for observation). `status` (may be null)
+// receives, per lane, the number of non-finite derivatives: a failed function
+// call (a checked domain error) leaves NaN.
+extern "C" __global__ void {{ name }}_rhs_batch(
+    double time,
+    double *y,
+    const double *p,
+    double *out,
+    int *status,
+    int y_stride,
+    int p_stride,
+    int out_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    const double *batch_p = p + ((long long)batch * (long long)p_stride);
+    double *batch_out = out + ((long long)batch * (long long)out_stride);
+    int failures = 0;
+    {{ name }}_refresh(time, batch_y, batch_p);
+    {{ name }}_derivative_rows(time, batch_y, batch_p, batch_out);
+    for (int i = 0; i < {{ state_count }}; ++i) {
+        failures += !isfinite(batch_out[i]);
+    }
+    if (status) {
+        status[batch] = failures;
+    }
+}
+
+// Settle the algebraic slots of every lane in place.
+extern "C" __global__ void {{ name }}_refresh_batch(
+    double time,
+    double *y,
+    const double *p,
+    int y_stride,
+    int p_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    const double *batch_p = p + ((long long)batch * (long long)p_stride);
+    {{ name }}_refresh(time, batch_y, batch_p);
+}
+
+{%- if starts %}
+
+// ---------------------------------------------------------------------------
+// Start values of every y and p slot, as the compiler evaluated them.
+__device__ const double {{ name }}_start_y[{{ [y_len, 1] | max }}] = { {% for value in starts.y %}{{ value }}{{ ", " if not loop.last else "" }}{% else %}0.0{% endfor %} };
+__device__ const double {{ name }}_start_p[{{ [p_len, 1] | max }}] = { {% for value in starts.p %}{{ value }}{{ ", " if not loop.last else "" }}{% else %}0.0{% endfor %} };
+{%- if starts.y_names %}
+
+#ifndef __CUDACC_RTC__
+// Solver name of every y slot (host memory), for reporting.
+extern "C" {
+extern const char *const {{ name }}_y_names[{{ [starts.y_names | length, 1] | max }}];
+const char *const {{ name }}_y_names[{{ [starts.y_names | length, 1] | max }}] = {
+{%- for y_name in starts.y_names %}
+    "{{ y_name | replace("\\", "\\\\") | replace('"', '\\"') }}",
+{%- endfor %}
+};
+}
+#endif
+{%- endif %}
+
+// Copy the start values into every lane; launch first, then change any
+// parameter, then launch `{{ name }}_initialize_batch`.
+extern "C" __global__ void {{ name }}_load_starts_batch(
+    double *y,
+    double *p,
+    int y_stride,
+    int p_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    double *batch_p = p + ((long long)batch * (long long)p_stride);
+    for (int i = 0; i < {{ y_len }}; ++i) {
+        batch_y[i] = {{ name }}_start_y[i];
+    }
+    for (int i = 0; i < {{ p_len }}; ++i) {
+        batch_p[i] = {{ name }}_start_p[i];
+    }
+}
+{%- endif %}
+
+// ---------------------------------------------------------------------------
+// Events. Relations of the continuous rows read frozen relation memories in
+// p; they change only in `{{ name }}_event_update_batch`, which the host
+// launches at each static time event and whenever an event indicator of
+// `{{ name }}_event_indicators_batch` changes sign over a step.
+
+__device__ void {{ name }}_roots(double time, const double *batch_y, const double *batch_p, double *__roots)
+{
     (void)time;
     (void)batch_y;
     (void)batch_p;
-    for (int i = 0; i < {{ derivative.output_count }}; ++i) {
-        batch_out[i] = 0.0;
-    }
-{%- if derivative.scalar_plan.programs | length == 0 %}
-    (void)batch_out;
+    (void)__roots;
+{{ programs(ev.roots, out="__roots") }}
+}
+
+__device__ void {{ name }}_discrete_rows(double time, const double *batch_y, const double *batch_p, double *__values)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+    (void)__values;
+{{ programs(ev.discrete, out="__values") }}
+}
+
+// Whether storing `value` over `stored` changes its bits, as the runtime
+// compares a slot it writes (a NaN that stays NaN is no change).
+__device__ int {{ name }}_changes(double stored, double value)
+{
+    unsigned long long a;
+    unsigned long long b;
+    memcpy(&a, &stored, sizeof a);
+    memcpy(&b, &value, sizeof b);
+    return a != b;
+}
+
+// One event iteration at `time`: settle the algebraic slots, re-encode every
+// relation memory from its root, apply the discrete equations, and repeat
+// until nothing changes; then advance the condition memories. Returns the
+// number of passes, or -1 when the iteration did not settle or a root is not
+// finite (the runtime refuses a non-finite root condition).
+__device__ int {{ name }}_event_iterate(double time, double *batch_y, double *batch_p)
+{
+    double roots[{{ [ev.root_count, 1] | max }}];
+    double values[{{ [ev.discrete_count, 1] | max }}];
+    const int root_index[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="root") | list) }};
+    const int memory[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="memory") | list) }};
+    const int zero[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="zero") | list) }};
+    (void)roots;
+    (void)values;
+    (void)root_index;
+    (void)memory;
+    (void)zero;
+    int passes = 0;
+    int settled = 0;
+    for (; passes < {{ NAME }}_EVENT_MAX_PASSES && !settled; ++passes) {
+        {{ name }}_refresh(time, batch_y, batch_p);
+        int changed = 0;
+{%- if nroots + ncross > 0 %}
+        {{ name }}_roots(time, batch_y, batch_p, roots);
+{%- for crossing in ev.crossings %}
+        if (!isfinite(roots[{{ crossing.root }}])) {
+            return -1;
+        }
+{%- endfor %}
+        for (int k = 0; k < {{ nroots }}; ++k) {
+            double root = roots[root_index[k]];
+            if (!isfinite(root)) {
+                return -1;
+            }
+            // The runtime's `orient_typed_root_zero` and
+            // `relation_memory_value_from_root`: a zero left unoriented
+            // encodes false.
+            if (root == 0.0) {
+                root = zero[k] > 0 ? 2.220446049250313e-16 : (zero[k] < 0 ? -2.220446049250313e-16 : root);
+            }
+            double value = root < 0.0 ? 1.0 : 0.0;
+            changed |= {{ name }}_changes(batch_p[memory[k]], value);
+            batch_p[memory[k]] = value;
+        }
 {%- endif %}
-{%- for program in derivative.scalar_plan.programs %}
-    {
-{%- for op in program.ops %}
-{{ scalar_op(op) }}
+{%- if ev.discrete_count > 0 %}
+        {{ name }}_discrete_rows(time, batch_y, batch_p, values);
+{%- for target in ev.discrete_targets %}
+{%- if not ev.discrete_memory[loop.index0] %}
+        changed |= {{ name }}_changes(batch_{{ target.column }}[{{ target.index }}], values[{{ loop.index0 }}]);
+        batch_{{ target.column }}[{{ target.index }}] = values[{{ loop.index0 }}];
+{%- endif %}
 {%- endfor %}
+{%- endif %}
+        settled = !changed;
+    }
+    // A settled pass changed nothing after its own refresh, so the slots are
+    // settled already; refresh again only after the last unsettled pass.
+    if (!settled) {
+        {{ name }}_refresh(time, batch_y, batch_p);
+    }
+{%- if ev.discrete_count > 0 %}
+    {{ name }}_discrete_rows(time, batch_y, batch_p, values);
+{%- for target in ev.discrete_targets %}
+{%- if ev.discrete_memory[loop.index0] %}
+    batch_{{ target.column }}[{{ target.index }}] = values[{{ loop.index0 }}];
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+    return settled ? passes : -1;
+}
+
+// The event indicators of every lane (z, stride z_stride): a sign change of
+// indicator k over a step is a state event; an exact zero is reported on its
+// relation's current side. Settles the algebraic slots of y in place.
+extern "C" __global__ void {{ name }}_event_indicators_batch(
+    double time,
+    double *y,
+    const double *p,
+    double *z,
+    int y_stride,
+    int p_stride,
+    int z_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    const double *batch_p = p + ((long long)batch * (long long)p_stride);
+    double *batch_z = z + ((long long)batch * (long long)z_stride);
+    (void)batch_z;
+    {{ name }}_refresh(time, batch_y, batch_p);
+{%- if nroots + ncross > 0 %}
+    double roots[{{ [ev.root_count, 1] | max }}];
+    {{ name }}_roots(time, batch_y, batch_p, roots);
+{%- for event_root in ev.event_roots %}
+    {
+        double value = roots[{{ event_root.root }}];
+        if (value == 0.0) {
+{%- if event_root.zero > 0 %}
+            value = 2.220446049250313e-16;
+{%- elif event_root.zero < 0 %}
+            value = -2.220446049250313e-16;
+{%- else %}
+            value = batch_p[{{ event_root.memory }}] <= 0.5 ? 2.220446049250313e-16 : -2.220446049250313e-16;
+{%- endif %}
+        }
+        batch_z[{{ loop.index0 }}] = value;
     }
 {%- endfor %}
+{%- for crossing in ev.crossings %}
+    {
+        double value = roots[{{ crossing.root }}];
+{%- if crossing.zero != 0 %}
+        if (value == 0.0) {
+            value = {{ "" if crossing.zero > 0 else "-" }}2.220446049250313e-16;
+        }
+{%- endif %}
+        batch_z[{{ nroots + loop.index0 }}] = value;
+    }
+{%- endfor %}
+{%- endif %}
+}
+
+// Handle an event at `time` for every lane (static time event or located
+// state event): see `{{ name }}_event_iterate`. `passes` (may be null)
+// receives the passes taken, or -1 when the iteration did not settle or a
+// root is not finite.
+extern "C" __global__ void {{ name }}_event_update_batch(
+    double time,
+    double *y,
+    double *p,
+    int *passes,
+    int y_stride,
+    int p_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    double *batch_p = p + ((long long)batch * (long long)p_stride);
+    int taken = {{ name }}_event_iterate(time, batch_y, batch_p);
+    if (passes) {
+        passes[batch] = taken;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Initialization (MLS 8.6): parameter and start bindings, the algebraic
+// refresh, and the initial event. Launch after `{{ name }}_load_starts_batch`
+// (and after overriding any parameter) at the start time. `status` (may be
+// null) receives 0, or 1 when the initial event did not settle.
+
+__device__ void {{ name }}_bindings(double time, double *batch_y, double *batch_p)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+{%- for run in init.bindings %}
+{{ programs(run.rows, out="batch_" ~ run.column) }}
+{%- endfor %}
+}
+
+extern "C" __global__ void {{ name }}_initialize_batch(
+    double time,
+    double *y,
+    double *p,
+    int *status,
+    int y_stride,
+    int p_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    double *batch_p = p + ((long long)batch * (long long)p_stride);
+{%- if ev.homotopy_lambda is not none %}
+    batch_p[{{ ev.homotopy_lambda }}] = 1.0;
+{%- endif %}
+{%- if ev.initial_flag is not none %}
+    batch_p[{{ ev.initial_flag }}] = 1.0;
+{%- endif %}
+    {{ name }}_bindings(time, batch_y, batch_p);
+    int unsettled = {{ name }}_event_iterate(time, batch_y, batch_p) < 0;
+{%- if ev.initial_flag is not none %}
+    batch_p[{{ ev.initial_flag }}] = 0.0;
+{%- endif %}
+    {{ name }}_refresh(time, batch_y, batch_p);
+    if (status) {
+        status[batch] = unsettled;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// delay(): each lane keeps a ring buffer of accepted (time, source) points in
+// `history` (stride {{ NAME }}_DELAY_HISTORY_STRIDE doubles per lane). The
+// host launches `{{ name }}_delay_init_batch` once after initialization,
+// `{{ name }}_delay_apply_batch` at the time of every derivative evaluation
+// (before it), and `{{ name }}_delay_commit_batch` after every accepted step.
+// The capacity must cover the longest delay at the smallest step; override it
+// with -D{{ NAME }}_DELAY_CAPACITY=n. `history[0]` holds the number of points,
+// plus one once the ring has dropped its oldest point, and `history[1]` the
+// slot of the oldest one.
+#ifndef {{ NAME }}_DELAY_CAPACITY
+#define {{ NAME }}_DELAY_CAPACITY 1024
+#endif
+#define {{ NAME }}_DELAY_HISTORY_STRIDE (2 + {{ NAME }}_DELAY_CAPACITY * (1 + {{ NAME }}_DELAYS))
+{%- if delays.count > 0 %}
+
+__device__ void {{ name }}_delay_sources(double time, const double *batch_y, const double *batch_p, double *__sources)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+{{ programs(delays.source, out="__sources") }}
+}
+
+__device__ void {{ name }}_delay_times(double time, const double *batch_y, const double *batch_p, double *__times)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+{{ programs(delays.delay_time, out="__times") }}
+}
+
+__device__ void {{ name }}_delay_maxima(double time, const double *batch_y, const double *batch_p, double *__maxima)
+{
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+{{ programs(delays.delay_max, out="__maxima") }}
+}
+
+// The delayed value of channel `channel` at `time` (the runtime's
+// `delayed_value`, delay.rs): the current source `current` for a zero delay;
+// before the history, its first point, or NaN once the ring has dropped the
+// points the query needs; the left point for a discrete source
+// or an event's equal-time pair; otherwise, between the bracketing points (the
+// last one and (time, current) past the history), the cubic or quadratic
+// Lagrange stencil over them and one neighbour on each side across strictly
+// increasing times, or linear interpolation when it has fewer than three
+// finite points.
+__device__ double {{ name }}_delay_read(const double *history, int channel, double time, double delay_time, double current, int discrete)
+{
+    const int capacity = {{ NAME }}_DELAY_CAPACITY;
+    int count = (int)history[0];
+    int head = (int)history[1];
+    int dropped = count > capacity;
+    count = dropped ? capacity : count;
+    const double *times = history + 2;
+    const double *values = history + 2 + (long long)capacity * (long long)(1 + channel);
+#define {{ NAME }}_AT(i) ((head + (i)) % capacity)
+    double query = time - delay_time;
+    if (count <= 0 || (delay_time == 0.0 && times[{{ NAME }}_AT(count - 1)] <= time)) {
+        return current;
+    }
+    if (query <= times[head]) {
+        return dropped && query < times[head] ? NAN : values[head];
+    }
+    // The first point after `query` (`partition_point`); at least one is
+    // before it.
+    int low = 0;
+    int high = count;
+    while (low < high) {
+        int middle = (low + high) / 2;
+        if (times[{{ NAME }}_AT(middle)] <= query) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    int upper = low;
+    int lower = upper - 1;
+    double lower_time = times[{{ NAME }}_AT(lower)];
+    double lower_value = values[{{ NAME }}_AT(lower)];
+    if (discrete || (upper < count && times[{{ NAME }}_AT(upper)] == lower_time)) {
+        return lower_value;
+    }
+    double next_time = upper < count ? times[{{ NAME }}_AT(upper)] : time;
+    double next_value = upper < count ? values[{{ NAME }}_AT(upper)] : current;
+    if (next_time <= lower_time) {
+        return next_value;
+    }
+    double stencil_time[4];
+    double stencil_value[4];
+    int points = 0;
+    if (lower >= 1 && times[{{ NAME }}_AT(lower - 1)] < lower_time) {
+        stencil_time[points] = times[{{ NAME }}_AT(lower - 1)];
+        stencil_value[points++] = values[{{ NAME }}_AT(lower - 1)];
+    }
+    stencil_time[points] = lower_time;
+    stencil_value[points++] = lower_value;
+    stencil_time[points] = next_time;
+    stencil_value[points++] = next_value;
+    if (upper + 1 < count && times[{{ NAME }}_AT(upper + 1)] > next_time) {
+        stencil_time[points] = times[{{ NAME }}_AT(upper + 1)];
+        stencil_value[points++] = values[{{ NAME }}_AT(upper + 1)];
+    }
+#undef {{ NAME }}_AT
+    int finite = points >= 3;
+    for (int i = 0; i < points; ++i) {
+        finite = finite && isfinite(stencil_value[i]);
+    }
+    if (finite) {
+        // Offsets from the lower point, so that a constant run reads back
+        // exactly.
+        double offset = -0.0;
+        for (int i = 0; i < points; ++i) {
+            double weight = 1.0;
+            for (int j = 0; j < points; ++j) {
+                if (j != i) {
+                    weight *= (query - stencil_time[j]) / (stencil_time[i] - stencil_time[j]);
+                }
+            }
+            offset += weight * (stencil_value[i] - lower_value);
+        }
+        double value = lower_value + offset;
+        if (isfinite(value)) {
+            return value;
+        }
+    }
+    double fraction = (query - lower_time) / (next_time - lower_time);
+    fraction = fraction < 0.0 ? 0.0 : (fraction > 1.0 ? 1.0 : fraction);
+    return lower_value + fraction * (next_value - lower_value);
+}
+
+// Whether `{{ name }}_delay_read` reads the current source of a channel at
+// `time`: a zero delay, an empty history, or a query at or past its last
+// point.
+__device__ int {{ name }}_delay_reads_current(const double *history, double time, double delay_time)
+{
+    const int capacity = {{ NAME }}_DELAY_CAPACITY;
+    int count = (int)history[0];
+    count = count > capacity ? capacity : count;
+    int head = (int)history[1];
+    return count <= 0 || delay_time == 0.0 || time - delay_time >= history[2 + (head + count - 1) % capacity];
+}
+
+// The lane's coordinate with its algebraic slots settled, for the delay rows
+// that read them: `scratch` holds a settled copy of `batch_y`.
+__device__ const double *{{ name }}_delay_settle(double time, const double *batch_y, const double *batch_p, double *scratch)
+{
+    for (int i = 0; i < {{ y_len }}; ++i) {
+        scratch[i] = batch_y[i];
+    }
+    (void){{ name }}_refresh(time, scratch, batch_p);
+    return scratch;
+}
+
+__device__ void {{ name }}_delay_append(double *history, double time, const double *sources)
+{
+    const int capacity = {{ NAME }}_DELAY_CAPACITY;
+    int count = (int)history[0];
+    int head = (int)history[1];
+    int dropped = count > capacity;
+    count = dropped ? capacity : count;
+    if (count == capacity) {
+        head = (head + 1) % capacity;
+        count -= 1;
+        dropped = 1;
+    }
+    int slot = (head + count) % capacity;
+    history[2 + slot] = time;
+    for (int channel = 0; channel < {{ delays.count }}; ++channel) {
+        history[2 + (long long)capacity * (long long)(1 + channel) + slot] = sources[channel];
+    }
+    history[0] = (double)(count + 1 + dropped);
+    history[1] = (double)head;
+}
+{%- endif %}
+
+// Start every delay history at `time` from the initialized lane: the value
+// before the start time is the source's start value.
+extern "C" __global__ void {{ name }}_delay_init_batch(
+    double time,
+    double *y,
+    double *p,
+    double *history,
+    int y_stride,
+    int p_stride,
+    int history_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    double *batch_p = p + ((long long)batch * (long long)p_stride);
+    double *batch_history = history + ((long long)batch * (long long)history_stride);
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+    (void)batch_history;
+{%- if delays.count > 0 %}
+    batch_history[0] = 0.0;
+    batch_history[1] = 0.0;
+    const int value_parameter[{{ delays.count }}] = {{ int_list(delays.value_parameters) }};
+    double sources[{{ delays.count }}];
+    // The delayed values feed the rows their sources read: settle the
+    // start-time fixed point a few times.
+    for (int pass = 0; pass < 4; ++pass) {
+        {{ name }}_refresh(time, batch_y, batch_p);
+        {{ name }}_delay_sources(time, batch_y, batch_p, sources);
+        int changed = 0;
+        for (int channel = 0; channel < {{ delays.count }}; ++channel) {
+            changed |= {{ name }}_changes(batch_p[value_parameter[channel]], sources[channel]);
+            batch_p[value_parameter[channel]] = sources[channel];
+        }
+        if (!changed) {
+            break;
+        }
+    }
+    {{ name }}_refresh(time, batch_y, batch_p);
+    {{ name }}_delay_sources(time, batch_y, batch_p, sources);
+    {{ name }}_delay_append(batch_history, time, sources);
+{%- endif %}
+}
+
+// Write every delayed value at `time` into its parameter slot, or NaN for a
+// delay time outside [0, delayMax].
+extern "C" __global__ void {{ name }}_delay_apply_batch(
+    double time,
+    const double *y,
+    double *p,
+    const double *history,
+    int y_stride,
+    int p_stride,
+    int history_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    const double *batch_y = y + ((long long)batch * (long long)y_stride);
+    double *batch_p = p + ((long long)batch * (long long)p_stride);
+    const double *batch_history = history + ((long long)batch * (long long)history_stride);
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+    (void)batch_history;
+{%- if delays.count > 0 %}
+    const int value_parameter[{{ delays.count }}] = {{ int_list(delays.value_parameters) }};
+    const int discrete[{{ delays.count }}] = {{ int_list(delays.discrete) }};
+    double delay_time[{{ delays.count }}];
+    double delay_max[{{ delays.count }}];
+    double sources[{{ delays.count }}];
+    // Rows that read algebraic slots read them settled; the sources are read
+    // only when a channel needs its current value.
+    const double *view = batch_y;
+{%- if delays.settle_times or delays.settle_sources %}
+    double scratch[{{ [y_len, 1] | max }}];
+{%- endif %}
+{%- if delays.settle_times %}
+    view = {{ name }}_delay_settle(time, batch_y, batch_p, scratch);
+{%- endif %}
+    {{ name }}_delay_times(time, view, batch_p, delay_time);
+    {{ name }}_delay_maxima(time, view, batch_p, delay_max);
+{%- if delays.settle_sources and not delays.settle_times %}
+    int current = 0;
+    for (int channel = 0; channel < {{ delays.count }}; ++channel) {
+        current |= {{ name }}_delay_reads_current(batch_history, time, delay_time[channel]);
+    }
+    if (current) {
+        view = {{ name }}_delay_settle(time, batch_y, batch_p, scratch);
+    }
+{%- endif %}
+    {{ name }}_delay_sources(time, view, batch_p, sources);
+    for (int channel = 0; channel < {{ delays.count }}; ++channel) {
+        // A delay time outside [0, delayMax], which the runtime refuses, has
+        // no value: the lane reads NaN, which its derivatives carry to the host.
+        double value = NAN;
+        if (isfinite(delay_time[channel]) && delay_time[channel] >= 0.0 && isfinite(delay_max[channel]) && delay_max[channel] >= delay_time[channel]) {
+            value = {{ name }}_delay_read(batch_history, channel, time, delay_time[channel], sources[channel], discrete[channel]);
+        }
+        batch_p[value_parameter[channel]] = value;
+    }
+{%- endif %}
+}
+
+// Record the accepted point at `time` (after the step that reached it, with
+// the delayed values of `time` applied).
+extern "C" __global__ void {{ name }}_delay_commit_batch(
+    double time,
+    double *y,
+    const double *p,
+    double *history,
+    int y_stride,
+    int p_stride,
+    int history_stride,
+    int batch_count)
+{
+    int batch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (batch >= batch_count) {
+        return;
+    }
+    double *batch_y = y + ((long long)batch * (long long)y_stride);
+    const double *batch_p = p + ((long long)batch * (long long)p_stride);
+    double *batch_history = history + ((long long)batch * (long long)history_stride);
+    (void)time;
+    (void)batch_y;
+    (void)batch_p;
+    (void)batch_history;
+{%- if delays.count > 0 %}
+    double sources[{{ delays.count }}];
+    {{ name }}_refresh(time, batch_y, batch_p);
+    {{ name }}_delay_sources(time, batch_y, batch_p, sources);
+    {{ name }}_delay_append(batch_history, time, sources);
+{%- endif %}
 }
 
 // Solve-IR derivative block inventory:
