@@ -15,7 +15,6 @@ pub(super) fn registers(
     inputs: &[usize],
 ) -> Option<Vec<usize>> {
     let mut registers = Vec::new();
-    let mut has_nested_fold = false;
     loop {
         if !uses.consumed_at(result, consumer)
             || program.storage_plan().fusion().last_reads()[result.index()] != Some(consumer)
@@ -33,7 +32,6 @@ pub(super) fn registers(
                 destinations,
                 ..
             } => {
-                has_nested_fold = true;
                 let carry = destinations
                     .iter()
                     .position(|candidate| *candidate == result)?;
@@ -42,8 +40,10 @@ pub(super) fn registers(
             SolveOperation::Load { slot, .. } => {
                 let matching_input =
                     input(program, result).is_some_and(|arg| inputs.contains(&arg));
-                return (has_nested_fold && matching_input && sole_view(program, *slot, result))
-                    .then_some(registers);
+                return (!registers.is_empty()
+                    && matching_input
+                    && sole_view(program, *slot, result))
+                .then_some(registers);
             }
             _ => return None,
         };

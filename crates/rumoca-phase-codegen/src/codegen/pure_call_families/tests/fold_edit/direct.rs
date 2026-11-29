@@ -1,5 +1,7 @@
 use super::*;
 
+mod slices;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Snapshot {
     None,
