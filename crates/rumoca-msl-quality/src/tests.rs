@@ -565,3 +565,103 @@ fn a_kill_is_inconclusive_until_re_measured_and_final_after() {
         Transition::Inconclusive("watchdog kill")
     );
 }
+
+#[test]
+fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage() {
+    let before = simulated(BandLabel::High, 2);
+    let mut killed = failed(ModelStage::Initialized, "sim_timeout");
+    killed.stage_seconds.timeout_phase = Some("Sim".to_string());
+    killed.stage_seconds.remeasured = Some(Remeasurement {
+        stage: "Sim".to_string(),
+        factor: 3.0,
+        speed: Some(1.0),
+    });
+    let mut reviewed = ReviewedChanges::default();
+    reviewed.stage_drops.insert(
+        "M".to_string(),
+        ReviewedStageDrop {
+            phase: "Sim".to_string(),
+            reason: "a known slowdown with an owned fix".to_string(),
+        },
+    );
+    let judged = |before: &ModelState, after: &ModelState| {
+        transitions(
+            &BTreeMap::from([("M".to_string(), before.clone())]),
+            &BTreeMap::from([("M".to_string(), after.clone())]),
+            &reviewed,
+        )
+        .remove("M")
+        .unwrap()
+    };
+    // The reviewed model's final kill is accepted.
+    assert_eq!(judged(&before, &killed), Transition::Reviewed);
+    // A drop that is not a watchdog kill still fails, reviewed or not.
+    let crashed = failed(ModelStage::Initialized, "sim_failed");
+    assert_eq!(
+        judged(&before, &crashed),
+        Transition::Regressed(Regression::StageDropped {
+            from: ModelStage::Simulated,
+            to: ModelStage::Initialized,
+        })
+    );
+    // A kill not yet re-measured stays inconclusive.
+    let mut unmeasured = killed.clone();
+    unmeasured.stage_seconds.remeasured = None;
+    assert_eq!(
+        judged(&before, &unmeasured),
+        Transition::Inconclusive("watchdog kill")
+    );
+    // A final kill of the reviewed model in another stage is not covered.
+    let mut elsewhere = failed(ModelStage::Compiled, "ic_timeout");
+    elsewhere.stage_seconds.timeout_phase = Some("IC".to_string());
+    elsewhere.stage_seconds.remeasured = Some(Remeasurement {
+        stage: "IC".to_string(),
+        factor: 3.0,
+        speed: Some(1.0),
+    });
+    assert_eq!(
+        judged(&before, &elsewhere),
+        Transition::Regressed(Regression::StageDropped {
+            from: ModelStage::Simulated,
+            to: ModelStage::Compiled,
+        })
+    );
+    // Another model's final kill is not covered by this entry.
+    let other = transitions(
+        &BTreeMap::from([("N".to_string(), before.clone())]),
+        &BTreeMap::from([("N".to_string(), killed.clone())]),
+        &reviewed,
+    );
+    assert!(matches!(other["N"], Transition::Regressed(_)));
+}
+
+#[test]
+fn a_reviewed_stage_drop_is_stale_once_its_model_runs_well_inside_the_budget() {
+    let mut reviewed = ReviewedChanges::default();
+    let entry = |phase: &str| ReviewedStageDrop {
+        phase: phase.to_string(),
+        reason: "a known slowdown with an owned fix".to_string(),
+    };
+    reviewed.stage_drops.insert("M".to_string(), entry("Sim"));
+    let completed = |run: f64, speed: Option<f64>| {
+        let mut state = simulated(BandLabel::High, 2);
+        state.stage_seconds.run = Some(run);
+        state.stage_seconds.speed = speed;
+        BTreeMap::from([("M".to_string(), state)])
+    };
+    let stale = |after: &ModelStates| stale_stage_drops(&reviewed, after, 45.0, 0.5);
+    // Fixed: the Sim stage used 0.2 of its budget (18 s at speed 2.0 is 9 s).
+    let fixed = stale(&completed(18.0, Some(2.0)));
+    assert_eq!(fixed.len(), 1);
+    assert!(fixed[0].contains("delete the entry"), "{fixed:?}");
+    // Still near the budget (0.89): it may flip back over, so the entry stays.
+    assert!(stale(&completed(40.0, Some(1.0))).is_empty());
+    // Killed again, or not timed in the frame: nothing to judge.
+    let mut killed = completed(10.0, Some(1.0));
+    killed.get_mut("M").unwrap().stage_seconds.timeout_phase = Some("Sim".to_string());
+    assert!(stale(&killed).is_empty());
+    assert!(stale(&completed(10.0, None)).is_empty());
+    // An entry for another stage is not judged by the Sim budget.
+    reviewed.stage_drops.insert("M".to_string(), entry("IC"));
+    assert!(stale_stage_drops(&reviewed, &completed(10.0, Some(1.0)), 45.0, 0.5).is_empty());
+}
