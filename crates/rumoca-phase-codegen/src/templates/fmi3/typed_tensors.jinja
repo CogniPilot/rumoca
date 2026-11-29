@@ -23,7 +23,11 @@ delta->offset={{ edit.span.offset }}{% for axis in edit.span.indices %}+(size_t)
 memcpy(delta->values, r{{ op.value }}, {{ program.register_types[op.value].scalar_count }} * sizeof(r{{ op.value }}[0]));
 }
 {% elif op.operation == "fill" -%}
+{% if op.destination in program.print.converted_fills|default([]) -%}
+const int64_t fill_value{{ op.destination }}=r{{ op.value }}[0];
+{% else -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=r{{ op.value }}[0];
+{% endif -%}
 {% elif op.operation == "identity" -%}
 {% set size = ty.dimensions[0] -%}
 for (size_t i=0; i<{{ size }}; ++i) for (size_t j=0; j<{{ size }}; ++j) {{ dst }}[i*{{ size }}+j]=(i==j)?1.0:0.0;

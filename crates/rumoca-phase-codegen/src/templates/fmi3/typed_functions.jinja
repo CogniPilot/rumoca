@@ -236,6 +236,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endfor -%}
 {% set edited_results = patches.writes|map(attribute="result")|list -%}
 {% set edits = program.print.fold_edits|default({}) -%}
+{% set converted_fills = program.print.converted_fills|default([]) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
 {% set homes = [] if carries else program.storage.aliases.homes|default([]) -%}
 {% for issued in program.operations -%}
@@ -301,7 +302,7 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% set id = loop.index0 -%}
 {% set root = register_root(homes, id) -%}
 {% if root != id|string %}{{ "\n" }}#define r{{ id }} r{{ root }}
-{% elif id not in alias.ids and id not in edited_results %}{{ declaration("r" ~ id, ty) }}{% endif -%}
+{% elif id not in alias.ids and id not in edited_results and id not in converted_fills %}{{ declaration("r" ~ id, ty) }}{% endif -%}
 {% endfor -%}
 {% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) %}{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
 {% elif loop.index0 not in edited_stores -%}

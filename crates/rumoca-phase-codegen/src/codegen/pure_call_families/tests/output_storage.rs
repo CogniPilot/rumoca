@@ -157,3 +157,85 @@ int main(void) {
     assert_eq!(generated.matches("#define r4 r3").count(), 1);
     super::assertion_carrier::compile_and_execute_with_flags(&generated, &["-Wrestrict"]);
 }
+
+fn binary32_fill_owner(table: &mut Builder, retain_integer_fill: bool) -> Owner {
+    let arithmetic = binary32_profile();
+    let integer = solve::SolveScalarType::integer(arithmetic);
+    let integer_vector = solve::SolveValueType::tensor(integer, vec![128]).unwrap();
+    let real_vector =
+        solve::SolveValueType::tensor(solve::SolveScalarType::real(arithmetic), vec![128]).unwrap();
+    let mut outputs = vec![solve::SolvePureCallOutput::result(real_vector)];
+    if retain_integer_fill {
+        outputs.push(solve::SolvePureCallOutput::result(integer_vector));
+    }
+    table.add_owner(
+        identity(1220 + u64::from(retain_integer_fill)),
+        vec![solve::SolveValueType::scalar(integer)],
+        outputs,
+        span(1220),
+        |builder, input, output| {
+            let value = builder.load(input[0], span(1221))?;
+            let repeated = builder.fill(value, vec![128], span(1222))?;
+            let converted = builder.convert(
+                solve::SolveConversionOperator::IntegerToReal,
+                repeated,
+                span(1223),
+            )?;
+            builder.store(output[0], converted, span(1224))?;
+            if let Some(&original) = output.get(1) {
+                builder.store(original, repeated, span(1225))?;
+            }
+            Ok(())
+        },
+    )
+}
+
+fn binary32_profile() -> solve::SolveArithmeticProfile {
+    solve::SolveArithmeticProfile::construct(
+        solve::SolveRealFormat::Binary32,
+        solve::SolveIntegerDomain::construct(i64::MIN, i64::MAX).unwrap(),
+    )
+}
+
+#[test]
+fn widening_a_fill_converts_one_scalar_and_preserves_shared_integer_uses() {
+    let table = solve::SolvePureCallTable::construct(binary32_profile(), |table| {
+        binary32_fill_owner(table, false)?;
+        binary32_fill_owner(table, true)?;
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let source = CONTROL.split("int main(void)").next().unwrap().to_owned()
+        + r#"
+int main(void) {
+    const int64_t inputs[]={INT64_C(16777217), INT64_C(36028799166447617), INT64_MIN, INT64_MAX};
+    for (size_t i=0; i<sizeof(inputs)/sizeof(*inputs); ++i) {
+        const void* in[]={&inputs[i]};
+        float fused[128], separate[128];
+        int64_t original[128];
+        assert(rumoca_pure_0(in,(void*[]){fused},NULL)==0);
+        assert(rumoca_pure_1(in,(void*[]){separate,original},NULL)==0);
+        assert(memcmp(fused,separate,sizeof(fused))==0);
+        for (size_t k=0; k<128; ++k) {
+            assert(fused[k]==(float)inputs[i]);
+            assert(original[k]==inputs[i]);
+        }
+    }
+    return 0;
+}
+"#;
+    let mut environment = super::super::super::create_environment();
+    environment.add_template("converted_fill", &source).unwrap();
+    let generated = environment
+        .get_template("converted_fill")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value(), directional => serde_json::json!([]) })
+        .unwrap();
+    assert_eq!(generated.matches("int64_t r1[128]").count(), 1);
+    assert_eq!(generated.matches("const float widened_fill1=").count(), 1);
+    super::assertion_carrier::compile_and_execute_with_flags(
+        &generated,
+        &["-DRMC_FMI_CALL_REAL_BITS=32"],
+    );
+}

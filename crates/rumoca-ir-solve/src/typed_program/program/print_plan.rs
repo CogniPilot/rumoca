@@ -14,8 +14,8 @@ mod tensor;
 use serde::Serialize;
 
 use super::{
-    SolveOperation, SolveRegisterPlacement, SolveSlot, SolveSlotPlacement, SolveSpannedOperation,
-    SolveStorageClass, SolveStoragePlan, SolveValueType,
+    SolveConversionOperator, SolveOperation, SolveRegisterPlacement, SolveSlot, SolveSlotPlacement,
+    SolveSpannedOperation, SolveStorageClass, SolveStoragePlan, SolveValueType,
 };
 use crate::{SolveRealFormat, SolveScalarType};
 pub use scalar::{
@@ -239,6 +239,8 @@ pub struct SolvePrintPlan {
     registers: Box<[SolveRegisterFrame]>,
     body: Box<[SolveBodyItem]>,
     outputs: Box<[SolveOutputCopy]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    converted_fills: Vec<usize>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     fold_edits: std::collections::BTreeMap<usize, Vec<fold_edit::FoldEdit>>,
 }
@@ -328,6 +330,7 @@ impl SolvePrintPlan {
             registers: register_items,
             body,
             outputs,
+            converted_fills: converted_fills(register_types, operations),
             fold_edits: operations
                 .iter()
                 .enumerate()
@@ -359,6 +362,44 @@ impl SolvePrintPlan {
     pub fn outputs(&self) -> &[SolveOutputCopy] {
         &self.outputs
     }
+}
+
+/// A nonempty Integer fill read only by a Real widening needs just its
+/// original scalar. Capture it at the fill and widen at the original
+/// conversion, so neither operation depends on later storage reuse.
+fn converted_fills(
+    register_types: &[SolveValueType],
+    operations: &[SolveSpannedOperation],
+) -> Vec<usize> {
+    let mut reads = vec![0_u8; register_types.len()];
+    let mut widened = vec![false; register_types.len()];
+    for issued in operations {
+        issued.operation().visit_input_registers(|register| {
+            let count = &mut reads[register.index()];
+            *count = count.saturating_add(1);
+        });
+        if let SolveOperation::Convert {
+            operator: SolveConversionOperator::IntegerToReal,
+            operand,
+            ..
+        } = issued.operation()
+        {
+            widened[operand.index()] = true;
+        }
+    }
+    operations
+        .iter()
+        .filter_map(|issued| {
+            let SolveOperation::Fill { destination, .. } = issued.operation() else {
+                return None;
+            };
+            let register = destination.index();
+            (reads[register] == 1
+                && widened[register]
+                && register_types[register].scalar_count() > 1)
+                .then_some(register)
+        })
+        .collect()
 }
 
 fn body_item(
