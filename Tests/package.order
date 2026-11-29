@@ -76,6 +76,7 @@ RevoluteArmatureTests
 MultiBodyLieTests
 MicroduckTests
 CollisionTests
+WorldContactTests
 MeshContactTests
 MarinePhysicsTests
 MeshingTests

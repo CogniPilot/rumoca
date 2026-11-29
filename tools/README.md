@@ -9,6 +9,7 @@ scoring. Keep temporary builds, downloads and caches in a task-specific director
 | --- | --- |
 | Library structure, tests and vehicle qualification | `python -m tools.modelica_models_cli --help` |
 | ESKF, PX4 EKF2 and ArduPilot EKF3 comparison | [Estimator replay tools](estimator_comparison/README.md) |
+| Collision distance and overlap recovery comparisons | [Native collision benchmarks](collision_bench/README.md) |
 | Build the browsable Modelica reference | [Documentation publishing](../docs/publishing.md) |
 | Export SLAM snapshots for a browser consumer | [SLAM export](../docs/slam-export.md) |
 

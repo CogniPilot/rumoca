@@ -76,15 +76,5 @@ package Contact "Smooth sphere contact against the ground plane z = 0 (world z u
     end for;
   end groundWrench;
 
-  function contactSoftplus "Smooth max(x, 0) with transition width s; overflow-safe"
-    input Real x;
-    input Real s;
-    output Real y;
-  algorithm
-    if x > 0 then
-      y := x + s * log(1 + exp(-x / s));
-    else
-      y := s * log(1 + exp(x / s));
-    end if;
-  end contactSoftplus;
+  function contactSoftplus = .Collision.contactSoftplus;
 end Contact;

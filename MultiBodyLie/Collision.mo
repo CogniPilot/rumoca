@@ -21,16 +21,10 @@ package Collision "Collision shapes, the scene tables and contact points between
   // material, group), not an array of records: the tables are plain tensors all the way to the
   // functions that read them.
   //
-  // Shapes come from a closed set of kinds. maxPoints gives each pair of kinds its largest number of
-  // contact points; a pair the table marks with zero is outside the library. Of the seven pairs with a
-  // positive entry, the three plane pairs (plane against sphere, capsule and box) have their geometry
-  // in the geometry package, for a plane fixed in the world. The other four (sphere against sphere, capsule and box, and
-  // capsule against capsule) have one point each: sphereSphere, sphereCapsule, sphereBox and
-  // capsuleCapsule give their geometry (flipped exchanges the two shapes), shapePair chooses among
-  // them by the two kinds, and pairWrenches turns a point between two bodies into a balanced pair of
-  // wrenches. capsuleCapsule returns the nearest points of the two segments; the second point the
-  // table allows, for capsules lying along each other, is not written. A pair without geometry is
-  // refused by an assertion (in sceneWrench and in shapePair), never skipped.
+  // maxPoints gives an upper bound on the number of points for each kind pair. Zero marks an
+  // unsupported pair. The shared shapePair dispatch supplies one witness for finite pairs, and
+  // pairWrenches returns the balanced wrenches. Plane contacts are sampled against fixed world
+  // planes. An enabled pair without geometry raises an assertion.
   //
   // Where two centres coincide the line between them gives no normal. Two spheres then take the
   // world z axis by convention. A capsule has an axis, so a point on its centreline takes a normal
@@ -64,24 +58,10 @@ package Collision "Collision shapes, the scene tables and contact points between
   // law parameters and the larger friction coefficient. The mean is taken so that two shapes of one
   // material have exactly that material, for every finite value.
   //
-  // There are two consumers. sceneWrench (model BodyShapes) is the shapes of a body against the planes
+  // sceneWrench (model BodyShapes) is the shapes of a body against the planes
   // of the world. bodiesWrench (model BodyPair) is the shapes of one body against the shapes of
   // another; which pairs of bodies can touch is stated by the BodyPair instances of a model, one per
-  // pair, and nothing is searched for.
-
-  constant Real dampingSmoothing = 0.05
-    "Smoothing width of the Hunt-Crossley damping factor (the value Contact.groundWrench uses)";
-
-  constant Real clearMargin = 50
-    "A point whose gap is at least this many smoothing lengths carries exactly no force (the margin Contact.groundWrench uses)";
-
-  record Material "Parameters of the contact force law for one material"
-    Real k(unit = "N/m") = 1e5 "Contact stiffness";
-    Real d(unit = "s/m") = 0.5 "Hunt-Crossley damping";
-    Real mu = 0.8 "Friction coefficient";
-    Real eps(unit = "m") = 1e-4 "Penetration smoothing";
-    Real v_eps(unit = "m/s") = 0.01 "Friction regularization speed";
-  end Material;
+  // pair. WorldContacts builds both kinds of pair across an entire fixed scene.
 
   model Scene "The static shapes of the world, the materials and the groups that may collide"
     parameter Integer nStatic(min = 0) = 1 "Number of static shapes";
@@ -116,212 +96,6 @@ package Collision "Collision shapes, the scene tables and contact points between
     end for;
   end Scene;
 
-  function contactForce "Force on shape a at its witness point: Hunt-Crossley normal force and regularized Coulomb friction"
-    input ContactPoint point "The contact point";
-    input Real v[3](each unit = "m/s") "Velocity of shape a's witness point relative to shape b's, world frame";
-    input Material material "Material of the pair";
-    output Real f[3](each unit = "N") "Force on shape a, world frame; shape b receives its opposite";
-  protected
-    Real vn(unit = "m/s") "Speed along the normal, positive when the shapes separate";
-    Real vt[3](each unit = "m/s") "Sliding velocity in the tangent plane";
-    Real fn(unit = "N") "Normal force";
-    Real speed(unit = "m/s") "Regularized sliding speed";
-  algorithm
-    if point.gap < clearMargin * material.eps then
-      vn := v * point.n;
-      vt := v - vn * point.n;
-      fn := material.k * Contact.contactSoftplus(-point.gap, material.eps)
-        * Contact.contactSoftplus(1 - material.d * vn, dampingSmoothing);
-      speed := sqrt(vt * vt + material.v_eps ^ 2);
-      f := fn * point.n - material.mu * fn * vt / speed;
-    else
-      f := zeros(3);
-    end if;
-    annotation(Documentation(info="<html><p>The normal load uses a regularized linear-penetration form of the impact model described by Hunt and Crossley (1975), <a href=\"https://doi.org/10.1115/1.3423596\">Coefficient of Restitution Interpreted as Damping in Vibroimpact</a>. Tangential friction is regularized by the slip-speed scale in the material.</p></html>"));
-  end contactForce;
-
-  function materialRow "One row of a scene's material table as a Material"
-    input Integer row "The row";
-    input Real k[:](each unit = "N/m") "Contact stiffness of each material";
-    input Real d[size(k, 1)](each unit = "s/m") "Hunt-Crossley damping of each material";
-    input Real mu[size(k, 1)] "Friction coefficient of each material";
-    input Real eps[size(k, 1)](each unit = "m") "Penetration smoothing of each material";
-    input Real v_eps[size(k, 1)](each unit = "m/s") "Friction regularization speed of each material";
-    output Material material "The material of that row";
-  algorithm
-    material := Material(k = k[row], d = d[row], mu = mu[row], eps = eps[row], v_eps = v_eps[row]);
-  end materialRow;
-
-  function midpoint "Mean of two numbers: exactly x for two equal numbers x, the same in either order, and finite for finite numbers"
-    input Real x "One number";
-    input Real y "The other number";
-    output Real m "Their mean";
-  algorithm
-    // Numbers of one sign: half their difference added to the smaller, which cannot overflow and adds
-    // exactly zero to equal numbers. Numbers of opposite signs: half their sum, which cannot overflow.
-    m := if (x < 0) == (y < 0) then min(x, y) + (max(x, y) - min(x, y)) / 2 else (x + y) / 2;
-  end midpoint;
-
-  function pairMaterial "Material of a contact between a shape of material a and a shape of material b"
-    input Material a "Material of one shape";
-    input Material b "Material of the other shape";
-    output Material pair "Mean of the law parameters, larger friction coefficient";
-  algorithm
-    // A choice of this library: the mean of the law's parameters and the larger friction coefficient.
-    // It is modelled on MuJoCo's default for two geometries of equal priority, which mixes the fields of
-    // its own solver with equal weights and takes the larger friction; those are not this law's
-    // parameters, so this is an analogy and no matched physics is claimed. Two shapes of one material
-    // keep exactly that material, whatever its values (midpoint).
-    pair := Material(k = midpoint(a.k, b.k), d = midpoint(a.d, b.d), mu = max(a.mu, b.mu), eps = midpoint(a.eps, b.eps),
-      v_eps = midpoint(a.v_eps, b.v_eps));
-  end pairMaterial;
-
-  function pairWrenches "The balanced wrenches of one contact point on the two frames that own its shapes"
-    input ContactPoint point "A contact point of a shape a with a shape b";
-    input Real vA[3](each unit = "m/s") "Velocity of the origin of the frame that owns a, world frame";
-    input Real wA[3](each unit = "rad/s") "Angular velocity of that frame, resolved in the world frame";
-    input Real vB[3](each unit = "m/s") "Velocity of the origin of the frame that owns b, world frame";
-    input Real wB[3](each unit = "rad/s") "Angular velocity of that frame, resolved in the world frame";
-    input Material material "Material of the pair";
-    output Real fA[3](each unit = "N") "Force on a, world frame";
-    output Real tauA[3](each unit = "N.m") "Torque on a about the origin of its frame, world frame";
-    output Real fB[3](each unit = "N") "Force on b, world frame";
-    output Real tauB[3](each unit = "N.m") "Torque on b about the origin of its frame, world frame";
-  protected
-    Real pA[3](each unit = "m") "The point both forces act at, relative to the origin of a's frame";
-    Real pB[3](each unit = "m") "The same point relative to the origin of b's frame";
-  algorithm
-    // Both forces act at one point, midway between the witness points. Acting at the two witness
-    // points instead would leave the moment of a friction force over the gap between them unbalanced.
-    pA := point.armA - 0.5 * point.gap * point.n;
-    pB := point.armB + 0.5 * point.gap * point.n;
-    fA := contactForce(point, (vA + cross(wA, pA)) - (vB + cross(wB, pB)), material);
-    tauA := cross(pA, fA);
-    fB := -fA;
-    tauB := cross(pB, fB);
-  end pairWrenches;
-
-  function bodiesWrench "Balanced forces and torques on two bodies from the contacts between their shapes"
-    input Real r0A[3](each unit = "m") "Origin of body a's frame, world frame";
-    input Real TA[3, 3] "World-to-frame rotation of body a";
-    input Real wA[3](each unit = "rad/s") "Angular velocity of body a, resolved in its frame";
-    input Real v0A[3](each unit = "m/s") "Velocity of the origin of body a's frame, world frame";
-    input ShapeKind kindA[:] "Kind of each shape of body a";
-    input Real rA[size(kindA, 1), 3](each unit = "m") "Origin of each shape of a, body frame";
-    input Real shapeTA[size(kindA, 1), 3, 3] "Rotation from a's body frame to each shape's frame";
-    input Real sizeA[size(kindA, 1), 3](each unit = "m") "Dimensions of each shape of a";
-    input Integer materialA[size(kindA, 1)] "Material row of each shape of a";
-    input Integer groupA[size(kindA, 1)] "Collision group of each shape of a";
-    input Real r0B[3](each unit = "m") "Origin of body b's frame, world frame";
-    input Real TB[3, 3] "World-to-frame rotation of body b";
-    input Real wB[3](each unit = "rad/s") "Angular velocity of body b, resolved in its frame";
-    input Real v0B[3](each unit = "m/s") "Velocity of the origin of body b's frame, world frame";
-    input ShapeKind kindB[:] "Kind of each shape of body b";
-    input Real rB[size(kindB, 1), 3](each unit = "m") "Origin of each shape of b, body frame";
-    input Real shapeTB[size(kindB, 1), 3, 3] "Rotation from b's body frame to each shape's frame";
-    input Real sizeB[size(kindB, 1), 3](each unit = "m") "Dimensions of each shape of b";
-    input Integer materialB[size(kindB, 1)] "Material row of each shape of b";
-    input Integer groupB[size(kindB, 1)] "Collision group of each shape of b";
-    input Real k[:](each unit = "N/m") "Contact stiffness of each material";
-    input Real d[size(k, 1)](each unit = "s/m") "Hunt-Crossley damping of each material";
-    input Real mu[size(k, 1)] "Friction coefficient of each material";
-    input Real eps[size(k, 1)](each unit = "m") "Penetration smoothing of each material";
-    input Real v_eps[size(k, 1)](each unit = "m/s") "Friction regularization speed of each material";
-    input Boolean collides[:, :] "Groups that may touch";
-    output Real fA[3](each unit = "N") "Force on body a, world frame";
-    output Real tauA[3](each unit = "N.m") "Torque on body a about r0A, world frame";
-    output Real fB[3](each unit = "N") "Force on body b, world frame: the opposite of fA";
-    output Real tauB[3](each unit = "N.m") "Torque on body b about r0B, world frame";
-  protected
-    ContactPoint point "The contact point of the pair of shapes at hand";
-    Real wAWorld[3](each unit = "rad/s") "Angular velocity of body a, world frame";
-    Real wBWorld[3](each unit = "rad/s") "Angular velocity of body b, world frame";
-    Real fi[3](each unit = "N") "Force of one contact point on a";
-    Real taui[3](each unit = "N.m") "Its torque on a";
-    Real fj[3](each unit = "N") "Force of the same point on b";
-    Real tauj[3](each unit = "N.m") "Its torque on b";
-  algorithm
-    fA := zeros(3);
-    tauA := zeros(3);
-    fB := zeros(3);
-    tauB := zeros(3);
-    wAWorld := transpose(TA) * wA;
-    wBWorld := transpose(TB) * wB;
-    for i in 1:size(kindA, 1) loop
-      for j in 1:size(kindB, 1) loop
-        if collides[groupA[i], groupB[j]] then
-          point := shapePair(kindA[i], r0A, transpose(TA) * rA[i, :], shapeTA[i, :, :] * TA, sizeA[i, :],
-            kindB[j], r0B, transpose(TB) * rB[j, :], shapeTB[j, :, :] * TB, sizeB[j, :]);
-          (fi, taui, fj, tauj) := pairWrenches(point, v0A, wAWorld, v0B, wBWorld,
-            pairMaterial(materialRow(materialA[i], k, d, mu, eps, v_eps), materialRow(materialB[j], k, d, mu, eps, v_eps)));
-          fA := fA + fi;
-          tauA := tauA + taui;
-          fB := fB + fj;
-          tauB := tauB + tauj;
-        end if;
-      end for;
-    end for;
-  end bodiesWrench;
-
-  function sceneWrench "Force and torque on a body from its shapes against the static shapes of a scene"
-    input Real r0[3](each unit = "m") "Origin of the body frame, world frame";
-    input Real T[3, 3] "World-to-body-frame rotation";
-    input Real w[3](each unit = "rad/s") "Angular velocity of the body, resolved in the body frame";
-    input Real v0[3](each unit = "m/s") "Velocity of the body frame origin, world frame";
-    input ShapeKind kind[:] "Kind of each shape of the body";
-    input Real r[size(kind, 1), 3](each unit = "m") "Origin of each shape, body frame";
-    input Real shapeT[size(kind, 1), 3, 3] "Rotation from the body frame to each shape's frame";
-    input Real size[size(kind, 1), 3](each unit = "m") "Dimensions of each shape";
-    input Integer material[size(kind, 1)] "Material row of each shape";
-    input Integer group[size(kind, 1)] "Collision group of each shape";
-    input ShapeKind staticKind[:] "Kind of each static shape";
-    input Real staticR[size(staticKind, 1), 3](each unit = "m") "Origin of each static shape, world frame";
-    input Real staticT[size(staticKind, 1), 3, 3] "Rotation from the world frame to each static shape's frame";
-    input Integer staticMaterial[size(staticKind, 1)] "Material row of each static shape";
-    input Integer staticGroup[size(staticKind, 1)] "Collision group of each static shape";
-    input Real k[:](each unit = "N/m") "Contact stiffness of each material";
-    input Real d[size(k, 1)](each unit = "s/m") "Hunt-Crossley damping of each material";
-    input Real mu[size(k, 1)] "Friction coefficient of each material";
-    input Real eps[size(k, 1)](each unit = "m") "Penetration smoothing of each material";
-    input Real v_eps[size(k, 1)](each unit = "m/s") "Friction regularization speed of each material";
-    input Boolean collides[:, :] "Groups that may touch";
-    output Real f[3](each unit = "N") "Force on the body, world frame";
-    output Real tau[3](each unit = "N.m") "Torque on the body about r0, world frame";
-  protected
-    ContactPoint point "One contact point of the pair at hand";
-    Material own "Material of the body's shape at hand";
-    Integer count "Number of spheres that stand for the shape at hand";
-    Real centre[8, 3](each unit = "m") "Their centres, body frame";
-    Real radius(unit = "m") "Their radius";
-    Real arm[3](each unit = "m") "A sphere centre relative to r0, resolved in the world frame";
-    Real v[3](each unit = "m/s") "Velocity of the body's witness point, world frame";
-    Real fi[3](each unit = "N") "Force of one contact point";
-  algorithm
-    f := zeros(3);
-    tau := zeros(3);
-    for i in 1:size(kind, 1) loop
-      (count, centre, radius) := planeSpheres(kind[i], r[i, :], shapeT[i, :, :], size[i, :]);
-      own := materialRow(material[i], k, d, mu, eps, v_eps);
-      for j in 1:size(staticKind, 1) loop
-        if collides[group[i], staticGroup[j]] then
-          assert(count > 0 and staticKind[j] == ShapeKind.Plane,
-            "Collision.sceneWrench supports a sphere, capsule or box of a body against a plane of the world; other pairs are not implemented yet");
-          // Every shape has at most eight spheres; the rows after count are not contacts.
-          for p in 1:8 loop
-            if p <= count then
-              arm := transpose(T) * centre[p, :];
-              // The plane's normal is the z axis of its shape frame: the third row of its rotation.
-              point := planeSphere(staticR[j, :], staticT[j, 3, :], r0, arm, radius);
-              v := v0 + cross(transpose(T) * w, point.armA);
-              fi := contactForce(point, v, pairMaterial(own, materialRow(staticMaterial[j], k, d, mu, eps, v_eps)));
-              f := f + fi;
-              tau := tau + cross(point.armA, fi);
-            end if;
-          end for;
-        end if;
-      end for;
-    end for;
-  end sceneWrench;
 
   model BodyShapes "Collision shapes of one rigid body against the static shapes of the scene: one force and torque at frame_a"
     parameter Integer n(min = 0) "Number of shapes";
@@ -397,4 +171,52 @@ package Collision "Collision shapes, the scene tables and contact points between
     wrenchB.force = fB;
     wrenchB.torque = tauB;
   end BodyPair;
+
+
+  model WorldContacts "Apply one contact wrench per body or articulated link in a collision scene"
+    parameter Integer nBodies(min=1)=1;
+    parameter Integer nShapes(min=0)=0;
+    parameter ShapeKind kind[nShapes]=fill(ShapeKind.Sphere,nShapes);
+    parameter Integer owner[nShapes](each min=1,each max=nBodies)=fill(1,nShapes) "Body frame index for each shape";
+    parameter Real r[nShapes,3](each unit="m")=zeros(nShapes,3) "Shape origins in their owner's frame";
+    parameter Real T[nShapes,3,3]={identity(3) for i in 1:nShapes} "Rotation from owner frame to shape frame";
+    parameter Real size[nShapes,3](each unit="m",each min=0)=zeros(nShapes,3);
+    parameter Integer material[nShapes](each min=1)=ones(nShapes);
+    parameter Integer group[nShapes](each min=1)=ones(nShapes);
+    parameter Boolean bodyPairs[nBodies,nBodies]=fill(true,nBodies,nBodies) "Symmetric body-pair mask; a diagonal is ignored";
+    outer Scene scene "Static shapes, material parameters and group mask shared by the world";
+    Interfaces.Frame_a frames[nBodies];
+    output Real force[nBodies,3](each unit="N");
+    output Real torque[nBodies,3](each unit="N.m");
+    output Real evaluatedPairs;
+  protected
+    Forces.WorldForceAndTorque wrench[nBodies](each resolveInFrame=Types.ResolveInFrameB.world,each animation=false);
+    Real origin[nBodies,3],worldToBody[nBodies,9],velocity[nBodies,3],angularVelocity[nBodies,3];
+  initial equation
+    for i in 1:nBodies loop
+      for j in 1:nBodies loop
+        assert(bodyPairs[i,j]==bodyPairs[j,i],"WorldContacts.bodyPairs must be symmetric");
+      end for;
+    end for;
+    for i in 1:nShapes loop
+      assert(owner[i]>=1 and owner[i]<=nBodies,"WorldContacts shape has an invalid owner index");
+      assert(kind[i]<>ShapeKind.Plane,"WorldContacts planes must be static scene shapes");
+      assert(material[i]>=1 and material[i]<=scene.nMaterials,"WorldContacts shape has an invalid material row");
+      assert(group[i]>=1 and group[i]<=scene.nGroups,"WorldContacts shape has an invalid group row");
+    end for;
+  equation
+    for i in 1:nBodies loop
+      connect(frames[i],wrench[i].frame_b);
+      origin[i,:]=frames[i].r_0;
+      worldToBody[i,:]=cat(1,frames[i].R.T[1,:],frames[i].R.T[2,:],frames[i].R.T[3,:]);
+      velocity[i,:]=transpose(frames[i].R.T)*frames[i].v;
+      angularVelocity[i,:]=transpose(frames[i].R.T)*frames[i].R.w;
+      wrench[i].force=force[i,:];
+      wrench[i].torque=torque[i,:];
+    end for;
+    (force,torque,evaluatedPairs)=worldWrenches(origin,worldToBody,velocity,angularVelocity,kind,owner,r,T,size,material,group,
+      scene.staticKind,scene.staticR,scene.staticT,scene.staticSize,scene.staticMaterial,scene.staticGroup,
+      scene.k,scene.d,scene.mu,scene.eps,scene.v_eps,scene.collides,bodyPairs);
+    annotation(Documentation(info="<html><p>Use one assembly with an <code>inner MultiBodyLie.Collision.Scene</code> in the model containing the bodies. Connect each <code>frames[i]</code> to the frame that owns the corresponding body or articulated link. Each row of the shape table names its owner and its local placement. Shapes sharing a frame never collide. Use <code>bodyPairs</code> to exclude adjacent links and <code>scene.collides</code> to exclude group combinations.</p><p>Sphere bounds prune finite pairs. A plane projection prunes distant plane contacts. The scan uses fixed tables and is quadratic in the number of moving shapes. It evaluates the current pose and does not provide collision detection between integration steps. The existing primitive queries determine the supported pairs. An enabled unsupported pair is an error.</p></html>"));
+  end WorldContacts;
 end Collision;

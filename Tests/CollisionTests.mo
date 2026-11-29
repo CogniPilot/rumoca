@@ -610,9 +610,82 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     assert(clipped.gap<0 and abs(miss.gap)<1e-12,"Clipping admits the crossing triangle and rejects the separated one");
   end BoundsAndMesh;
 
+  model SurfaceWitnesses "Closest points on segments and two-sided triangles"
+    import Geometry = Collision;
+    constant Real face[3,3]=[0,0,0;2,0,0;0,2,0];
+    constant Real collapsed[3,3]=[0,0,0;1,0,0;2,0,0];
+    Real crossing[2,3],parallel[2,3],collapsedContact[2,3];
+    Real raised[3,3],separated[2,3],coplanar[2,3],opposite[2,3];
+  equation
+    crossing=Geometry.closestSegmentTriangle({.5,.5,-1-time},{.5,.5,1},face);
+    parallel=Geometry.closestSegmentTriangle({-1,.5,1+time},{3,.5,1+time},face);
+    collapsedContact=Geometry.closestSegmentTriangle({1,1,0},{1,1,0},collapsed);
+    raised=[.25,.25,.5+time;.75,.25,.5+time;.25,.75,.5+time];
+    separated=Geometry.closestTriangleTriangle(face,raised);
+    opposite=Geometry.closestTriangleTriangle(raised,face);
+    coplanar=Geometry.closestTriangleTriangle(face,[.25,.25,0;1,.25,0;.25,1,0]);
+    assert(max(abs(crossing[1,:]-{.5,.5,0}))<1e-12 and max(abs(crossing[1,:]-crossing[2,:]))<1e-12,
+      "A segment crossing a triangle has a common witness");
+    assert(max(abs(parallel[1,:]-parallel[2,:]-{0,0,1+time}))<1e-12,
+      "A segment over the face attains the plane distance even when both endpoints project outside");
+    assert(max(abs(collapsedContact[2,:]-{1,0,0}))<1e-12,"A collapsed triangle retains its edge witnesses");
+    assert(max(abs(separated[2,:]-separated[1,:]-{0,0,.5+time}))<1e-12
+      and max(abs(opposite[1,:]-opposite[2,:]-{0,0,.5+time}))<1e-12,
+      "Parallel triangles return the nearest witnesses in input order");
+    assert(max(abs(coplanar[1,:]-coplanar[2,:]))<1e-12,"Overlapping coplanar triangles share a witness");
+  end SurfaceWitnesses;
+
+  model SweptSpheres "Exact first hit for fixed-radius spheres over a finite sweep"
+    Boolean crossing, tangent, miss, overlap, apart, offsetHit;
+    Real crossTime, tangentTime, missTime, overlapTime, apartTime, offsetTime;
+  equation
+    (crossing,crossTime)=Collision.sweptSphereSphere({4,0,0},zeros(3),.5,{-4,0,0},
+      zeros(3),zeros(3),.5,zeros(3),1);
+    (tangent,tangentTime)=Collision.sweptSphereSphere({4,1,0},zeros(3),.5,{-4,0,0},
+      zeros(3),zeros(3),.5,zeros(3),1+time);
+    (miss,missTime)=Collision.sweptSphereSphere({4,1.000001,0},zeros(3),.5,{-4,0,0},
+      zeros(3),zeros(3),.5,zeros(3),2);
+    (overlap,overlapTime)=Collision.sweptSphereSphere({.75,0,0},zeros(3),.5,{2,0,0},
+      zeros(3),zeros(3),.5,zeros(3),2);
+    (apart,apartTime)=Collision.sweptSphereSphere({4,0,0},zeros(3),.5,{2,0,0},
+      zeros(3),zeros(3),.5,zeros(3),2);
+    (offsetHit,offsetTime)=Collision.sweptSphereSphere({1e16,1e16,0},{1.00000001,0,0},.5,{-2,0,0},
+      {1e16,1e16,0},zeros(3),.5,zeros(3),2);
+    assert(crossing and abs(crossTime-.75)<1e-12,"Sweep catches passage between clear endpoint poses");
+    assert(tangent and abs(tangentTime-1)<1e-12,"Tangency is a hit including at the end of the query");
+    assert(not miss and missTime==2 and not apart and apartTime==2,"Clear or separating trajectories miss");
+    assert(overlap and overlapTime==0,"An initial overlap hits at zero");
+    assert(offsetHit and abs(offsetTime-5e-9)<1e-15,"Separate origins preserve a small initial clearance");
+  end SweptSpheres;
+
+  model CapsuleBoxWitnesses
+    parameter Real R[3,3]=[0,1,0;-1,0,0;0,0,1];
+    Collision.ContactPoint separated, contained, swapped, degenerate;
+    Real centerline[3];
+  equation
+    centerline=Collision.closestSegmentBoxCenterline({-.7,.8,0},{.9,.4,0},{1,1,1});
+    separated=Collision.capsuleBox({0,0,0},{.3,0,1.5+time},{0,1,0},2,.2,
+      zeros(3),zeros(3),R,{.4,.7,1});
+    contained=Collision.shapePair(Collision.ShapeKind.Capsule,zeros(3),zeros(3),identity(3),{.2,2,0},
+      Collision.ShapeKind.Box,zeros(3),zeros(3),identity(3),{1,2,2});
+    swapped=Collision.shapePair(Collision.ShapeKind.Box,zeros(3),zeros(3),identity(3),{1,2,2},
+      Collision.ShapeKind.Capsule,zeros(3),zeros(3),identity(3),{.2,2,0});
+    degenerate=Collision.capsuleBox(zeros(3),{2,0,0},{1,0,0},0,.2,zeros(3),zeros(3),identity(3),{1,1,1});
+    assert(max(abs(centerline-{.5,.5,0}))<1e-12,
+      "A crossing of two face clearances can be the minimum inside a box");
+    assert(abs(separated.gap-(.3+time))<1e-12 and abs(separated.n[3]-1)<1e-12,
+      "A rotated box face is found with both endpoints outside its footprint");
+    assert(abs(contained.gap+1.2)<1e-12 and contained.gap==swapped.gap and
+      max(abs(contained.n+swapped.n))<1e-12,"Containment witness and argument exchange");
+    assert(abs(degenerate.gap-.8)<1e-12,"Capsule with zero half length reduces to a sphere");
+  end CapsuleBoxWitnesses;
+
   model Suite "Plane pairs and the scene tables against the ground wrench; sphere and capsule pairs against analytic cases and at their degenerate poses; two bodies against their pairs; a falling body on both contact models and two colliding bodies"
     StandaloneGeometry standaloneGeometry;
     BoundsAndMesh boundsAndMesh;
+    SurfaceWitnesses surfaceWitnesses;
+    SweptSpheres sweptSpheres;
+    CapsuleBoxWitnesses capsuleBoxWitnesses;
     PlaneSphereAgainstGroundWrench planeSphere;
     SoleAgainstGroundWrench sole;
     CapsuleAndBoxAgainstGroundWrench capsuleAndBox;

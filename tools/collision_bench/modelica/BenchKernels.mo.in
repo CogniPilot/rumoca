@@ -1,0 +1,27 @@
+package BenchKernels
+  function sphereSphere
+    input Real ax, ay, az, ra, bx, by, bz, rb;
+    output Real gap;
+  protected
+    Collision.ContactPoint p;
+  algorithm
+    p := Collision.sphereSphere({ax,ay,az}, zeros(3), ra, {bx,by,bz}, zeros(3), rb);
+    gap := p.gap;
+    annotation(Inline=false);
+  end sphereSphere;
+  function sphereBox
+    input Real ax, ay, az, ra, bx, by, bz, hx, hy, hz;
+    output Real gap;
+  protected
+    Collision.ContactPoint p;
+  algorithm
+    p := Collision.sphereBox({ax,ay,az}, zeros(3), ra, {bx,by,bz}, zeros(3), identity(3), {hx,hy,hz});
+    gap := p.gap;
+    annotation(Inline=false);
+  end sphereBox;
+  model Probe
+    input Real data[10];
+    output Real sphereGap=sphereSphere(data[1],data[2],data[3],data[4],data[5],data[6],data[7],data[8]);
+    output Real boxGap=sphereBox(data[1],data[2],data[3],data[4],data[5],data[6],data[7],data[8],data[9],data[10]);
+  end Probe;
+end BenchKernels;
