@@ -251,19 +251,7 @@ impl<'dae> PureCallRegistry<'dae> {
                         &mut values,
                     )?;
                 }
-                for (value, output) in values.into_iter().zip(outputs) {
-                    let register = value
-                        .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput {
-                            provenance,
-                        })?
-                        .only_register(provenance)?;
-                    lowerer.builder.store(*output, register, provenance)?;
-                }
-                for (slot, output) in outputs[definitions.len()..].iter().enumerate() {
-                    let predicate = lowerer.published_slot(slot, provenance)?;
-                    lowerer.builder.store(*output, predicate, provenance)?;
-                }
-                Ok(())
+                store_transaction_outputs(&mut lowerer, values, outputs, provenance)
             },
         )?;
         let site = self
@@ -272,6 +260,26 @@ impl<'dae> PureCallRegistry<'dae> {
             .ok_or(solve::SolveProgramConstructionError::UnknownCallOwner { provenance })?;
         Ok((site, assertions))
     }
+}
+
+fn store_transaction_outputs<'program, 'dae>(
+    lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
+    values: Vec<Option<LoweredValue<'program, 'dae>>>,
+    outputs: &[solve::ProgramSlot<'program>],
+    provenance: rumoca_core::Span,
+) -> Result<(), solve::SolveProgramConstructionError> {
+    let value_count = values.len();
+    for (value, output) in values.into_iter().zip(outputs) {
+        let register = value
+            .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?
+            .only_register(provenance)?;
+        lowerer.builder.store(*output, register, provenance)?;
+    }
+    for (slot, output) in outputs[value_count..].iter().enumerate() {
+        let predicate = lowerer.published_slot(slot, provenance)?;
+        lowerer.builder.store(*output, predicate, provenance)?;
+    }
+    Ok(())
 }
 
 /// Lower one exact clock region as a lazy typed conditional.
