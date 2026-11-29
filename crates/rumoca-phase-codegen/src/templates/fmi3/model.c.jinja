@@ -4,6 +4,15 @@
 {%- from "fmi-me-projection.jinja" import refresh_values, workspace_fields, workspace_reset, keep_storage %}
 {%- from "fmi-scalar-events.jinja" import scalar_events, event_reset, cs_events, initial_mode %}
 #include "model.h"
+{% if fmi_constant_parameters|default([])|length > 0 -%}
+#ifdef RMC_CUDA_NUMERIC_LANE
+/* The original FMI storage remains addressable. Numerical kernels may read
+   Modelica constants directly from this single copy for the entire ensemble. */
+const double rmc_constant_parameters[{{ fmi_constant_parameters|length }}] = {
+{% for value in fmi_constant_parameters %}{{ "    " if loop.index0 % 8 == 0 else " " }}{{ value }},{{ "\n" if loop.index0 % 8 == 7 or loop.last else "" }}{% endfor -%}
+};
+#endif
+{% endif -%}
 /* FMI 3 has no allocator callbacks; the same request/text owner uses libc. */
 static inline void* rmc_instance_allocate(const ModelInstance* m, size_t count, size_t size) {
     (void)m;

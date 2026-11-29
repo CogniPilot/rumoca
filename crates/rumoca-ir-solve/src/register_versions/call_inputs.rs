@@ -11,6 +11,7 @@ use crate::{LinearOp, TensorInputKind};
 pub struct BorrowedCallInput {
     source: TensorInputKind,
     start: usize,
+    count: usize,
 }
 
 /// The CUDA numeric call has no host callbacks. A source coordinate read
@@ -30,14 +31,8 @@ impl BorrowedCallInputs {
         let Some(versions) = RegisterVersionProgram::derive(program) else {
             return Self::default();
         };
-        for args in candidates.values_mut() {
-            for argument in args {
-                if let Some(candidate) = argument
-                    && !candidate.is_current(&versions)
-                {
-                    *argument = None;
-                }
-            }
+        for argument in candidates.values_mut().flatten() {
+            *argument = argument.filter(|candidate| candidate.is_current(&versions));
         }
         let mut allowed = BTreeSet::new();
         let mut skipped = BTreeSet::new();
@@ -45,11 +40,14 @@ impl BorrowedCallInputs {
             allowed.insert((candidate.call, candidate.load, candidate.register));
             skipped.insert(candidate.load);
         }
-        for (reader, op) in versions.operations().iter().enumerate() {
-            for piece in op.operands() {
-                if !allowed.contains(&(reader, piece.producer(), piece.selection().0)) {
-                    skipped.remove(&piece.producer());
-                }
+        let reads = versions
+            .operations()
+            .iter()
+            .enumerate()
+            .flat_map(|(reader, op)| op.operands().iter().map(move |piece| (reader, piece)));
+        for (reader, piece) in reads {
+            if !allowed.contains(&(reader, piece.producer(), piece.selection().0)) {
+                skipped.remove(&piece.producer());
             }
         }
         let calls = candidates
@@ -82,13 +80,12 @@ struct Candidate {
     call: usize,
     load: usize,
     register: usize,
-    count: usize,
     input: BorrowedCallInput,
 }
 
 impl Candidate {
     fn is_current(self, versions: &RegisterVersionProgram) -> bool {
-        let range = self.register..self.register + self.count;
+        let range = self.register..self.register + self.input.count;
         versions.operations()[self.call]
             .operands()
             .iter()
@@ -102,7 +99,7 @@ impl Candidate {
 
 fn candidates(program: &[LinearOp]) -> BTreeMap<usize, Vec<Option<Candidate>>> {
     let mut result = BTreeMap::new();
-    let mut staged = BTreeMap::new();
+    let mut staged = BTreeMap::<u32, (usize, BorrowedCallInput)>::new();
     for (index, op) in program.iter().enumerate() {
         match op {
             LinearOp::PureCall {
@@ -112,19 +109,20 @@ fn candidates(program: &[LinearOp]) -> BTreeMap<usize, Vec<Option<Candidate>>> {
                     .iter()
                     .zip(site.inputs())
                     .map(|(&register, ty)| {
-                        let &(load, count, input) = staged.get(&register)?;
+                        let &(load, input) = staged.get(&register)?;
                         let distinct = input_starts
                             .iter()
                             .filter(|&&start| start == register)
                             .count()
                             == 1;
-                        (distinct && count == ty.scalar_count() as usize).then_some(Candidate {
-                            call: index,
-                            load,
-                            register: register as usize,
-                            count,
-                            input,
-                        })
+                        (distinct && input.count == ty.scalar_count() as usize).then_some(
+                            Candidate {
+                                call: index,
+                                load,
+                                register: register as usize,
+                                input,
+                            },
+                        )
                     })
                     .collect();
                 if args.iter().any(Option::is_some) {
@@ -143,10 +141,10 @@ fn candidates(program: &[LinearOp]) -> BTreeMap<usize, Vec<Option<Candidate>>> {
                     *dst_start,
                     (
                         index,
-                        *count,
                         BorrowedCallInput {
                             source: *input,
                             start: *input_start,
+                            count: *count,
                         },
                     ),
                 );
@@ -223,7 +221,8 @@ mod tests {
             plan.arguments(1).unwrap(),
             [Some(BorrowedCallInput {
                 source: TensorInputKind::P,
-                start: 12
+                start: 12,
+                count: 3,
             })]
         );
         assert!(plan.skips(0));

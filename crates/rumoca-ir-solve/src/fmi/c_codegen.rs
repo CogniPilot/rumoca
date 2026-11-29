@@ -1,5 +1,6 @@
 //! Consuming C profiles retain the checked component and its indicator order.
 
+mod immutable_parameters;
 mod typed_capabilities;
 
 use super::{FmiCodegenView, FmiEventFreeCodegenView, FmiMetadata};

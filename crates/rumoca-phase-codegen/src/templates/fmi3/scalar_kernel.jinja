@@ -112,7 +112,8 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- macro scalar_call_arguments(op, borrowed=[]) -%}
 {% for start in op.input_starts -%}
 {% set input = borrowed[loop.index0]|default(none) -%}
-{% if input %}&m->{{ input.source|lower }}[{{ input.start }}],{% else %}&r[{{ start }}],{% endif -%}
+{% set shared = fmi_constant_parameter_index(input.start, input.count) if input and input.source == "P" and fmi_constant_parameter_index is defined else none -%}
+{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% else %}&r[{{ start }}],{% endif -%}
 {% else %}NULL{% endfor -%}
 {%- endmacro %}
 

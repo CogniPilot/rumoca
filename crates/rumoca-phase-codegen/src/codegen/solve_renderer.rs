@@ -198,6 +198,8 @@ impl SolveTemplateRenderer {
             solve::SolveRealFormat::Binary32 => 32,
             solve::SolveRealFormat::Binary64 => 64,
         };
+        let (constant_parameters, constant_parameter_index) =
+            super::fmi_constant_parameters::view(&component);
         let handle = super::solve_lazy::SolveRenderHandle::fmi(component);
         let fmi = handle.fmi_value()?;
         require_dense_value_references(&fmi)?;
@@ -206,6 +208,8 @@ impl SolveTemplateRenderer {
         renderer.context = minijinja::context! {
             uses_real_extremum => uses_real_extremum,
             fmi_call_real_bits => call_real_bits,
+            fmi_constant_parameters => constant_parameters,
+            fmi_constant_parameter_index => constant_parameter_index,
             typed_pure_calls => pure_calls.owners_value(),
             typed_directional_calls => pure_calls.directional_value(),
             pure_call_symbols => pure_calls.symbols_value(),

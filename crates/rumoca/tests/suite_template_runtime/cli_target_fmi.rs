@@ -16,6 +16,7 @@ mod c_profile_events;
 mod chart_block_folds;
 mod chart_switching;
 mod co_simulation_step;
+mod constant_parameters;
 mod declared_causality;
 mod derivative_kinks;
 mod device_initialization;
