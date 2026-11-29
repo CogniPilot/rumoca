@@ -537,6 +537,9 @@ package T
   package N2
     extends N1(wrap(i(x = 9)));
   end N2;
+  package N3
+    extends N1(wrap(i(x(start = 3))));
+  end N3;
   model UseN
     replaceable package M = NBase;
     M.NProps p;
@@ -550,4 +553,22 @@ end Nested0;
 model Nested
   T.UseN n(redeclare package M = T.N2);
 end Nested;
+
+model Attribute
+  T.UseN n(redeclare package M = T.N3);
+end Attribute;
 "#;
+
+/// MLS 3.7 §7.2: a modification of a field of a nested record
+/// (`wrap(i(x = 9))`) gives that field its value, by field and as a whole
+/// record; an attribute modification of a field (`wrap(i(x(start = 3)))`)
+/// gives no value and changes none. The nested target has no declaration of
+/// its own, so the nested modification was dropped.
+#[test]
+fn an_extends_modification_of_a_nested_record_field_gives_that_field() {
+    assert_eq!(values_in(NESTED, "Nested", ["n.p.y", "n.p.z"]), [9.0, 9.0]);
+    assert_eq!(
+        values_in(NESTED, "Attribute", ["n.p.y", "n.p.z"]),
+        [2.0, 2.0]
+    );
+}

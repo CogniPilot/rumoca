@@ -116,7 +116,7 @@ pub(crate) fn extract_extends_modification_constants(
         .iter()
         .filter(|ext_mod| !ext_mod.redeclare)
     {
-        for expr in value_modifications(class_index, &ext_mod.expr) {
+        for expr in value_modifications(ctx, class_index, &ext_mod.expr) {
             record_extends_modification(tree, class_index, prefix, &expr, resolve_context, ctx);
         }
     }
@@ -143,7 +143,7 @@ fn extract_inner_extends_modification_constants(
         .iter()
         .filter(|ext_mod| !ext_mod.redeclare)
     {
-        for expr in value_modifications(class_index, &ext_mod.expr) {
+        for expr in value_modifications(ctx, class_index, &ext_mod.expr) {
             let outer_modified = matches!(
                 &expr,
                 ast::Expression::Modification { target, .. }
@@ -172,68 +172,104 @@ fn modified_by_outer_clause(modified: &rustc_hash::FxHashSet<String>, key: &str)
 /// An extends modification as the value modifications it makes (MLS 3.7
 /// §7.2): `data = Air` is itself, and a class modification of a component,
 /// `data(MM = 5)`, modifies that component's fields, so it is `data.MM = 5`.
-/// A class modification of a class (`Temperature(min = 0)` on a type) gives
-/// no constant a value and makes none.
+/// A modification of a field that is itself a record recurses
+/// (`wrap(i(x = 9))` is `wrap.i.x = 9`). The fields are found by name in the
+/// record's type, since Resolve leaves a target nested in a modification
+/// without a declaration of its own; a class modification of a field that is
+/// not a record modifies its attributes (`x(start = 1)`) and gives no value.
+/// A class modification of a class (`Temperature(min = 0)` on a type), or of
+/// a target Resolve left without a declaration (a bare `final` target, for
+/// one), gives no constant a value and makes none.
 fn value_modifications(
+    ctx: &Context,
     class_index: &ast::ClassDefIndex<'_>,
     expr: &ast::Expression,
 ) -> Vec<ast::Expression> {
     let mut values = Vec::new();
-    push_value_modifications(class_index, expr, &mut values);
-    values
-}
-
-fn push_value_modifications(
-    class_index: &ast::ClassDefIndex<'_>,
-    expr: &ast::Expression,
-    values: &mut Vec<ast::Expression>,
-) {
     match expr {
         ast::Expression::Modification { .. } => values.push(expr.clone()),
         ast::Expression::ClassModification {
             target,
             modifications,
             ..
-        // A target Resolve left without a declaration (a bare `final` target,
-        // for one) names no component whose fields could be modified.
-        } if target
-            .target_def_id()
-            .is_some_and(|def_id| class_index.get(def_id).is_none()) =>
-        {
-            for field in modifications {
-                match field {
-                    ast::Expression::Modification {
-                        target: field_target,
-                        value,
-                        span,
-                    } => values.push(ast::Expression::Modification {
-                        target: field_of(target, field_target),
-                        value: value.clone(),
-                        span: *span,
-                    }),
-                    ast::Expression::ClassModification {
-                        target: field_target,
-                        ..
-                    } => {
-                        let nested = retargeted(field, field_of(target, field_target));
-                        push_value_modifications(class_index, &nested, values);
-                    }
-                    _ => {}
-                }
+        } => {
+            if let Some(declaration) = target
+                .target_def_id()
+                .filter(|def_id| class_index.get(*def_id).is_none())
+            {
+                let record = declaration_component(ctx, class_index, declaration)
+                    .and_then(|component| record_type(class_index, component));
+                push_field_modifications(class_index, target, record, modifications, &mut values);
             }
         }
         _ => {}
     }
+    values
 }
 
-/// The class modification `modification` with its target replaced by `target`
-/// (`i(x = 9)` inside `wrap(...)` as `wrap.i(x = 9)`).
-fn retargeted(modification: &ast::Expression, target: ast::ComponentReference) -> ast::Expression {
-    let mut modification = modification.clone();
-    if let ast::Expression::ClassModification { target: old, .. } = &mut modification {
-        *old = target;
+/// The record class a component is declared with, if it is a record.
+fn record_type<'tree>(
+    class_index: &ast::ClassDefIndex<'tree>,
+    component: &ast::Component,
+) -> Option<&'tree ast::ClassDef> {
+    component
+        .type_def_id
+        .and_then(|type_def_id| class_index.get(type_def_id))
+        .filter(|class_def| class_def.class_type == rumoca_core::ClassType::Record)
+}
+
+/// The value modifications `modifications` of the component `target` make,
+/// `record` its record type when known.
+fn push_field_modifications(
+    class_index: &ast::ClassDefIndex<'_>,
+    target: &ast::ComponentReference,
+    record: Option<&ast::ClassDef>,
+    modifications: &[ast::Expression],
+    values: &mut Vec<ast::Expression>,
+) {
+    for field in modifications {
+        match field {
+            ast::Expression::Modification {
+                target: field_target,
+                value,
+                span,
+            } => values.push(ast::Expression::Modification {
+                target: field_of(target, field_target),
+                value: value.clone(),
+                span: *span,
+            }),
+            ast::Expression::ClassModification {
+                target: field_target,
+                modifications: field_modifications,
+                ..
+            } => {
+                let field_record =
+                    record
+                        .zip(field_target.parts.first())
+                        .and_then(|(record, name)| {
+                            crate::functions::record_constructor_input_components(
+                                class_index,
+                                record,
+                            )
+                            .into_iter()
+                            .find(|(field, _)| *field == name.ident.text.as_ref())
+                            .and_then(|(_, component)| record_type(class_index, component))
+                        });
+                if field_target.parts.len() == 1
+                    && let Some(field_record) = field_record
+                {
+                    push_field_modifications(
+                        class_index,
+                        &field_of(target, field_target),
+                        Some(field_record),
+                        field_modifications,
+                        values,
+                    );
+                }
+            }
+            _ => {}
+        }
     }
-    modification
 }
 
 /// The reference to `field` of the component `component` refers to.
