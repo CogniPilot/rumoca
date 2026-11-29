@@ -89,19 +89,24 @@ fn span_step(extent: u32, covered: u32, stride: u32, step: u32) -> Option<u32> {
     }
 }
 
-#[test]
-fn row_major_spans_require_one_stride_across_rows() {
-    fn axis(origin: u32, extent: u32) -> SolveTensorViewAxis {
-        SolveTensorViewAxis::Span { origin, extent }
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let shape = [4, 4];
-    for (axes, offset, step) in [
-        ([axis(1, 2), axis(0, 4)], 4, 1),
-        ([axis(0, 4), axis(2, 1)], 2, 4),
-    ] {
-        let span = Span::derive(&shape, axes.into_iter()).unwrap();
-        assert_eq!((span.offset, span.step), (offset, step));
+    #[test]
+    fn row_major_spans_require_one_stride_across_rows() {
+        fn axis(origin: u32, extent: u32) -> SolveTensorViewAxis {
+            SolveTensorViewAxis::Span { origin, extent }
+        }
+
+        let shape = [4, 4];
+        for (axes, offset, step) in [
+            ([axis(1, 2), axis(0, 4)], 4, 1),
+            ([axis(0, 4), axis(2, 1)], 2, 4),
+        ] {
+            let span = Span::derive(&shape, axes.into_iter()).unwrap();
+            assert_eq!((span.offset, span.step), (offset, step));
+        }
+        assert!(Span::derive(&shape, [axis(1, 2), axis(1, 2)].into_iter()).is_none());
     }
-    assert!(Span::derive(&shape, [axis(1, 2), axis(1, 2)].into_iter()).is_none());
 }
