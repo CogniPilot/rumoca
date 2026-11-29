@@ -413,6 +413,7 @@ fn constructor_projected_field_binding(
     } else {
         &effective
     };
+    refuse_binding_a_final_field(comp, args, components, binding_expr)?;
 
     if let Some(arg_binding) = constructor_argument_field_binding(args, components, field_name) {
         return Ok(Some(arg_binding));
@@ -421,6 +422,47 @@ fn constructor_projected_field_binding(
     Ok(components
         .get(field_name)
         .and_then(|component| component.binding.clone()))
+}
+
+/// MLS 3.7 §12.6: a record component that does not allow a modification (a
+/// `final` one) is not an input of the record's constructor, but the fields
+/// here are bound over every component, so a positional argument or one
+/// naming a `final` field would bind the wrong field. Such a call is refused
+/// (EI036) rather than giving the record wrong values.
+fn refuse_binding_a_final_field(
+    comp: &ast::ComponentReference,
+    args: &[ast::Expression],
+    components: &IndexMap<String, ast::Component>,
+    binding_expr: &ast::Expression,
+) -> InstantiateResult<()> {
+    let Some((first_final, _)) = components.iter().find(|(_, component)| component.is_final) else {
+        return Ok(());
+    };
+    let named_final = args.iter().find_map(|arg| match arg {
+        ast::Expression::NamedArgument { name, .. }
+            if components
+                .get(name.text.as_ref())
+                .is_some_and(|component| component.is_final) =>
+        {
+            Some(name.text.to_string())
+        }
+        _ => None,
+    });
+    let reason = match named_final {
+        Some(field) => format!("its field `{field}` is final, so it is not a constructor input"),
+        None if args
+            .iter()
+            .any(|arg| !matches!(arg, ast::Expression::NamedArgument { .. })) =>
+        {
+            format!("positional arguments are not bound while its field `{first_final}` is final")
+        }
+        None => return Ok(()),
+    };
+    Err(Box::new(InstantiateError::unbound_final_record_field(
+        comp.to_string(),
+        reason,
+        binding_expr.span(),
+    )))
 }
 
 fn constructor_argument_field_binding(

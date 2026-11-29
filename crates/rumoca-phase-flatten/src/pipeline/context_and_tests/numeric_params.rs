@@ -52,11 +52,14 @@ impl Context {
                 .qualified_name(def_id)
                 .unwrap_or_default()
                 .to_string();
+            let final_modified = final_modified_fields(class_index, record);
             let inputs = crate::functions::record_constructor_input_components(class_index, record)
                 .into_iter()
                 .map(
                     |(name, component)| crate::pipeline::RecordConstructorInput {
                         name: name.to_string(),
+                        final_: component.is_final
+                            || final_modified.iter().any(|known| known == name),
                         fixed: component.is_final
                             || matches!(
                                 component.variability,
@@ -450,4 +453,42 @@ fn modification_first<T>(
         .then(|| evaluate(None))
         .flatten()
         .or_else(|| evaluate(Some(name)))
+}
+
+/// The fields one extends clause gives a `final` value modification.
+fn final_modified_in(ext: &rumoca_ir_ast::Extend) -> impl Iterator<Item = String> + '_ {
+    ext.modifications
+        .iter()
+        .filter(|m| m.final_ && !m.redeclare)
+        .filter_map(|modification| match &modification.expr {
+            rumoca_ir_ast::Expression::Modification { target, .. } => match target.parts.as_slice()
+            {
+                [part] => Some(part.ident.text.to_string()),
+                _ => None,
+            },
+            _ => None,
+        })
+}
+
+/// The fields an extends clause of `record`, or of a record it extends, gives a
+/// `final` value modification (`extends Base(final b = 3)`, MLS 3.7 §7.2.6).
+fn final_modified_fields(
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    record: &rumoca_ir_ast::ClassDef,
+) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut pending = vec![record];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(class) = pending.pop() {
+        if !seen.insert(class as *const rumoca_ir_ast::ClassDef as usize) {
+            continue;
+        }
+        for ext in &class.extends {
+            names.extend(final_modified_in(ext));
+            if let Some(base) = ext.base_def_id.and_then(|def_id| class_index.get(def_id)) {
+                pending.push(base);
+            }
+        }
+    }
+    names
 }

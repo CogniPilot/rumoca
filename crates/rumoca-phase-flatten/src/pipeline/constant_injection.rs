@@ -752,6 +752,9 @@ pub(crate) fn try_extract_named_record_constructor_constant(
     scope: &str,
     full_name: &str,
 ) -> Option<rumoca_core::Expression> {
+    if refuse_record_call_binding_a_final_field(ctx, full_name, expr) {
+        return None;
+    }
     let (constructor, named_fields) = extract_named_record_constructor_fields(expr)?;
 
     if named_fields.is_empty() {
@@ -881,6 +884,58 @@ pub(crate) fn try_lower_positional_record_value(
         crate::constant_extraction::positional_record_constructor(ctx, name, args, span).ok()?;
     register_record_value_fields(ctx, full_name, &record);
     Some(record)
+}
+
+/// Refuse (EF037) a call of the constructor of a record with a `final` field
+/// that passes a positional argument or names the `final` field: MLS 3.7
+/// §12.6 makes no `final` field an input, and this compiler binds such calls
+/// as if it were one, so the record would read the wrong values. Returns
+/// whether the call was refused.
+pub(crate) fn refuse_record_call_binding_a_final_field(
+    ctx: &mut Context,
+    full_name: &str,
+    expr: &ast::Expression,
+) -> bool {
+    let ast::Expression::FunctionCall { comp, args, .. } = expr else {
+        return false;
+    };
+    let Some(inputs) = comp
+        .target_def_id()
+        .and_then(|class| ctx.record_constructor_inputs.get(&class))
+    else {
+        return false;
+    };
+    let Some(first_final) = inputs.iter().find(|input| input.final_) else {
+        return false;
+    };
+    let named_final = args.iter().find_map(|arg| match arg {
+        ast::Expression::NamedArgument { name, .. }
+            if inputs
+                .iter()
+                .any(|input| input.final_ && input.name == name.text.as_ref()) =>
+        {
+            Some(name.text.to_string())
+        }
+        _ => None,
+    });
+    let positional = args
+        .iter()
+        .any(|arg| !matches!(arg, ast::Expression::NamedArgument { .. }));
+    let reason = match named_final {
+        Some(field) => format!("its field `{field}` is final, so it is not an input of `{comp}`"),
+        None if positional => format!(
+            "positional arguments of `{comp}` are not bound while its field `{}` is final",
+            first_final.name
+        ),
+        None => return false,
+    };
+    ctx.refuse_record_modification(crate::FlattenError::unapplied_record_modification(
+        full_name,
+        full_name,
+        reason,
+        expr.span(),
+    ));
+    true
 }
 
 /// Whether `expr` calls a record class's constructor: its value comes only

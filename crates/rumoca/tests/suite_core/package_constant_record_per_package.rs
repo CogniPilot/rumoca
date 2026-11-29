@@ -319,7 +319,7 @@ end Unmapped;
     };
     let message = format!("{error:?}");
     assert!(
-        message.contains("EF037") && message.contains("pf.p.data.MM"),
+        message.contains("EF037") && message.contains("its field `b` is final"),
         "{message}"
     );
 }

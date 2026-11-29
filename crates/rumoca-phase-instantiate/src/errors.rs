@@ -30,6 +30,7 @@
 //! | EI033 | MissingResolvedIdentity | compiler phase-order invariant |
 //! | EI034 | TypeNotFound | type lookup |
 //! | EI035 | UnsupportedFixedAttribute | §8.6 |
+//! | EI036 | UnboundFinalRecordField | §12.6 |
 //! | EI098 | MissingSourceContext | compiler provenance invariant |
 //!
 //! Uses miette for rich diagnostic output with error codes and help text.
@@ -391,6 +392,22 @@ pub enum InstantiateError {
         span: Span,
     },
 
+    /// A record constructor call that binds a `final` field, by position or
+    /// by name, which this compiler would bind to the wrong field.
+    #[error("record constructor `{record}` cannot be bound here: {reason}")]
+    #[diagnostic(
+        code(rumoca::instantiate::EI036),
+        help(
+            "MLS 3.7 §12.6: a record component that does not allow a modification (a `final` one) is not an input of the record's constructor; give the other fields by name"
+        )
+    )]
+    UnboundFinalRecordField {
+        record: String,
+        reason: String,
+        #[label("constructor call binding a final record field")]
+        span: Span,
+    },
+
     /// Resolve did not attach an exact declaration identity required by Instantiation.
     #[error("component `{name}` is missing its resolved declaration identity")]
     #[diagnostic(code(rumoca::instantiate::EI033))]
@@ -413,6 +430,13 @@ impl InstantiateError {
         ModelNotFoundWithSpan { name: String }
     );
     error_constructor!(type_not_found, TypeNotFound { name: String });
+    error_constructor!(
+        unbound_final_record_field,
+        UnboundFinalRecordField {
+            record: String,
+            reason: String
+        }
+    );
     error_constructor!(invalid_mod_path, InvalidModPath { path: String });
     error_constructor!(
         mod_type_mismatch,
@@ -559,6 +583,7 @@ impl PhaseError for InstantiateError {
             | Self::InstantiationCycle { span, .. }
             | Self::InvalidTypeAttribute { span, .. }
             | Self::UnsupportedFixedAttribute { span, .. }
+            | Self::UnboundFinalRecordField { span, .. }
             | Self::MissingResolvedIdentity { span, .. } => std::slice::from_ref(span),
             Self::ModelNotFound(_) | Self::MissingSourceContext { .. } => &[],
         };

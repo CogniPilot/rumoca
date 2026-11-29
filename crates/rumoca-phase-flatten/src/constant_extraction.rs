@@ -1176,6 +1176,13 @@ fn extract_single_constant_with_prefix_and_function_scope(
     if ctx.modified_constant_keys.contains(full) {
         return;
     }
+    // A record constant bound by a constructor call this compiler cannot bind
+    // correctly (a `final` field, MLS 3.7 §12.6) is refused, not read wrong.
+    if component_type_is_record(comp, class_index)
+        && crate::pipeline::refuse_record_call_binding_a_final_field(ctx, full, expr)
+    {
+        return;
+    }
 
     let type_name = comp.type_name.to_string();
     let preserve_existing = ctx.flat_parameter_constant_keys.contains(full);

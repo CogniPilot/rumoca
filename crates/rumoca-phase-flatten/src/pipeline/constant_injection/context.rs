@@ -219,6 +219,10 @@ pub(crate) struct RecordConstructorInput {
     /// Whether the field is `final` or constant: laid out as an input, though
     /// MLS 3.7 §12.6 does not make it one.
     pub(crate) fixed: bool,
+    /// Whether the field is `final`, by its declaration or an extends clause's
+    /// `final` modification: MLS 3.7 §12.6 does not make it an input, so a
+    /// positional call or one naming it cannot be bound here.
+    pub(crate) final_: bool,
     /// The field's declared default, when it lowers to a constant.
     pub(crate) default: Option<rumoca_core::Expression>,
 }
