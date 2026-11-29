@@ -30,6 +30,14 @@ impl RegisterUses {
     pub(super) fn only_used_at(&self, result: SolveRegisterId, consumer: usize) -> bool {
         self.reads[result.index()] == [consumer]
     }
+
+    /// Every earlier read completed and the consuming operation lists the
+    /// old value once.
+    pub(super) fn consumed_at(&self, result: SolveRegisterId, consumer: usize) -> bool {
+        self.reads[result.index()]
+            .split_last()
+            .is_some_and(|(&last, earlier)| last == consumer && earlier.last() != Some(&consumer))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

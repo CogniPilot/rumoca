@@ -1,5 +1,5 @@
 //! A fold's private carries can receive sparse replacements or provide the
-//! storage for a checked chain of single-use updates and nested folds.
+//! storage for a checked chain of consuming updates and nested folds.
 use serde::Serialize;
 
 use super::super::{

@@ -1,7 +1,8 @@
 //! A transition can keep an updated value in the calling fold's private
 //! carry. Trace the value from its sole output store to the matching input.
-//! Only single-use versions and a single view of the input may participate.
-//! A nested fold consumes that same version through exactly one entry.
+//! The chain may consume only the last read of a version. Earlier reads may
+//! finish before the write, and a nested fold consumes that same version
+//! through exactly one entry.
 
 use super::{RegisterUses, SolveOperation, SolveRegisterId, TypedProgram, input};
 use crate::SolveSlotId;
@@ -16,7 +17,9 @@ pub(super) fn registers(
     let mut registers = Vec::new();
     let mut has_nested_fold = false;
     loop {
-        if !uses.only_used_at(result, consumer) {
+        if !uses.consumed_at(result, consumer)
+            || program.storage_plan().fusion().last_reads()[result.index()] != Some(consumer)
+        {
             return None;
         }
         let producer = uses.producer(result, consumer)?;
