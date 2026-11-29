@@ -426,3 +426,69 @@ end Both;
         [5.0, 25.0, 5.0, 25.0, 5.0, 35.0, 2.0, 32.0]
     );
 }
+
+const NAMED_CALLS: &str = r#"
+package N
+  record Data
+    Real MM;
+    Real c;
+  end Data;
+  constant Data Mixed = Data(2, c = 20);
+  constant Data Swapped = Data(c = 20, MM = 2);
+  partial package Base
+    constant Data data;
+    model Props
+      Real y;
+      Real k;
+    equation
+      y = data.MM;
+      k = data.c;
+    end Props;
+  end Base;
+  package MB
+    extends Base(data = Mixed);
+  end MB;
+  package MF
+    extends MB(data(MM = 5));
+  end MF;
+  package SB
+    extends Base(data = Swapped);
+  end SB;
+  package SF
+    extends SB(data(MM = 5));
+  end SF;
+  model Use
+    replaceable package M = Base;
+    M.Props p;
+  end Use;
+end N;
+
+model MixedCall
+  N.Use u(redeclare package M = N.MF);
+end MixedCall;
+
+model SwappedCall
+  N.Use u(redeclare package M = N.SF);
+end SwappedCall;
+"#;
+
+/// A record value written with positional and named arguments
+/// (`Data(2, c = 20)`) keeps the named field under a modification of the
+/// positional one, read field by field (it failed to compile before).
+#[test]
+fn a_mixed_positional_and_named_record_value_keeps_each_field() {
+    assert_eq!(
+        values_in(NAMED_CALLS, "MixedCall", ["u.p.y", "u.p.k"]),
+        [5.0, 20.0]
+    );
+}
+
+/// A record value with every argument named, in another order than the
+/// fields (`Data(c = 20, MM = 2)`), keeps each field under a modification.
+#[test]
+fn an_all_named_record_value_in_another_order_keeps_each_field() {
+    assert_eq!(
+        values_in(NAMED_CALLS, "SwappedCall", ["u.p.y", "u.p.k"]),
+        [5.0, 20.0]
+    );
+}
