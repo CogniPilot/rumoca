@@ -187,3 +187,51 @@ fn a_channel_unbounded_in_opposite_directions_is_scored_as_a_full_deviation() {
         .unwrap();
     assert_eq!(channel.bounded_normalized_l1_error, 1.0);
 }
+
+#[test]
+fn a_single_instant_channel_unbounded_in_opposite_directions_scores_as_on_the_trace_path() {
+    // `experiment(StopTime=0)` with values at the edge of the finite range, of
+    // opposite sign: their difference overflows. The trace path saturates it, and the
+    // single-instant path left the channel uncompared, so the same
+    // disagreement scored on one path and vanished on the other.
+    let instant = |rumoca: f64, omc: f64| {
+        (
+            trace("Instant", vec![0.0], vec!["x"], vec![vec![rumoca]]),
+            trace("Instant", vec![0.0, 0.0], vec!["x"], vec![vec![omc, omc]]),
+        )
+    };
+    let held = |rumoca: f64, omc: f64| {
+        (
+            trace(
+                "Held",
+                vec![0.0, 1.0],
+                vec!["x"],
+                vec![vec![rumoca, rumoca]],
+            ),
+            trace("Held", vec![0.0, 1.0], vec!["x"], vec![vec![omc, omc]]),
+        )
+    };
+    let (rumoca, omc) = instant(f64::MAX, -f64::MAX);
+    let at_instant = compare_model_traces("Instant", &rumoca, &omc, None).unwrap();
+    assert_eq!(
+        at_instant.compared_variables, 1,
+        "the channel stays compared"
+    );
+    let (rumoca, omc) = held(f64::MAX, -f64::MAX);
+    let over_run = compare_model_traces("Held", &rumoca, &omc, None).unwrap();
+    let (instant_channel, run_channel) =
+        (&at_instant.worst_variables[0], &over_run.worst_variables[0]);
+    assert_eq!(instant_channel.mean_abs_error, f64::MAX);
+    assert_eq!(instant_channel.mean_abs_error, run_channel.mean_abs_error);
+    assert_eq!(
+        instant_channel.bounded_normalized_l1_error, run_channel.bounded_normalized_l1_error,
+        "one disagreement, one score, on either path"
+    );
+    assert_eq!(
+        instant_channel.initial_abs_error,
+        run_channel.initial_abs_error
+    );
+    assert_eq!(at_instant.channel_high_count, 0);
+    serde_json::from_value::<ModelDeviationMetric>(serde_json::to_value(&at_instant).unwrap())
+        .expect("the single-instant metric reads back from its JSON");
+}

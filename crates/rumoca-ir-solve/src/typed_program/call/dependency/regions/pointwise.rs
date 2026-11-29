@@ -8,7 +8,7 @@ pub(super) fn fold_output(
     transition: &SolveProgramRegion,
     summary: &[SolveCallDependency],
     index: usize,
-    reads: &mut Reads<'_>,
+    reads: &mut Reads<'_, '_>,
 ) -> Result<Option<Vec<SolveCallDependency>>, SolveProgramConstructionError> {
     let Some(value) = initial.get(index) else {
         return Ok(None);

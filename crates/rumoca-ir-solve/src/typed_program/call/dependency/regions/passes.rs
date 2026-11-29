@@ -13,13 +13,16 @@ use super::*;
 /// all passes, which only adds dependencies.
 pub(in crate::typed_program::call::dependency) const FOLLOWED_PASS_BUDGET: usize = 64;
 
-/// Most operations the followed passes of one owner's derivation may walk,
-/// over all its folds together. Each followed pass is charged the operations
-/// one walk of its transition visits, nested regions included, so a nest of
-/// short folds cannot multiply the work: a fold whose next pass costs more
-/// than is left keeps the summary over all passes, which only adds
-/// dependencies. What is left stays available to the folds after it, so the
-/// passes followed in one derivation never cost more than the budget.
+/// Most work one owner's derivation may spend before it stops following
+/// passes, over all its folds together. Work is the operations a followed
+/// pass walks, nested regions included, plus every argument relation a
+/// substitution of the derivation walks and every composition it builds,
+/// whether or not inside a pass: element-exact carries make the substitutions
+/// after the passes larger too. A fold whose next pass is expected to cost
+/// more than is left (what its last pass spent) keeps the summary over all
+/// passes, which only adds dependencies. What is left stays available to the
+/// folds after it, so the passes followed in one derivation never cost more
+/// than the budget plus one pass.
 pub(in crate::typed_program::call::dependency) const FOLLOWED_WORK_BUDGET: usize = 65_536;
 
 /// What the followed passes of one derivation came to, for tests of the
@@ -122,28 +125,23 @@ pub(super) fn follow(
     arguments.resize(inputs.len(), Vec::new());
     let mut known: Vec<_> = values.map(|value| integers.value(*value)).collect();
     known.resize(inputs.len(), None);
+    // What the next pass is expected to cost: everything the last one spent,
+    // its walked operations and the substitution work it caused (carries
+    // only grow more exact pass by pass), and at least its operations.
+    let mut price = cost;
     for tuple in domain.index_tuple_iter().map_err(|_| error())? {
         for (binder, value) in known[binders..].iter_mut().zip(&tuple) {
             *binder = Some(*value);
         }
-        // Charged before the pass is walked; a pass that costs more than is
-        // left ends the following of this fold and charges nothing.
-        let Some(remaining) = context.work.get().checked_sub(cost) else {
+        // A pass that is expected to cost more than is left ends the
+        // following of this fold and charges nothing. Its operations are
+        // charged before it is walked; the substitution work it causes is
+        // charged as it happens.
+        let before = context.work.get();
+        if before < price {
             return Ok(None);
-        };
-        context.work.set(remaining);
-        #[cfg(test)]
-        FOLLOWED.with(|followed| {
-            let (mut current, most) = followed.get();
-            current.passes += 1;
-            current.charged += cost;
-            let most = if current.charged > most.charged {
-                current
-            } else {
-                most
-            };
-            followed.set((current, most));
-        });
+        }
+        context.work.set(before - cost);
         let execution = super::super::derive_execution(
             transition.body(),
             inputs.len(),
@@ -152,7 +150,7 @@ pub(super) fn follow(
             &known,
             context.work,
         )?;
-        let mut substitution = Substitution::default();
+        let mut substitution = Substitution::metered(context.work);
         let next = execution
             .summaries
             .iter()
@@ -173,6 +171,20 @@ pub(super) fn follow(
             arguments[index] = carried;
             known[index] = value;
         }
+        let spent = before.saturating_sub(context.work.get());
+        price = spent.max(cost);
+        #[cfg(test)]
+        FOLLOWED.with(|followed| {
+            let (mut current, most) = followed.get();
+            current.passes += 1;
+            current.charged += cost;
+            let most = if current.charged > most.charged {
+                current
+            } else {
+                most
+            };
+            followed.set((current, most));
+        });
     }
     arguments.truncate(initial.len());
     known.truncate(initial.len());
