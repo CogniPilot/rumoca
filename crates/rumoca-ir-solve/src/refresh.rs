@@ -25,6 +25,7 @@ mod singleton_coverage;
 mod source_outputs;
 mod staged_execution;
 mod static_cache;
+mod wire;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -682,42 +683,6 @@ impl<'de> Deserialize<'de> for AlgebraicRefreshRow {
             direct_assignment_certified: wire.direct_assignment_certified,
             exact_assignment_certified: wire.exact_assignment_certified,
         })
-        .map_err(serde::de::Error::custom)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ContinuousRefreshOwnersWire {
-    compact_projection: Option<crate::ProjectionBlocks>,
-    algebraic: RefreshPlan,
-    derivative: RefreshPlan,
-    root: RefreshPlan,
-    event: RefreshPlan,
-    clock_events: Vec<RefreshPlan>,
-}
-
-impl<'de> Deserialize<'de> for ContinuousRefreshOwners {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let wire = ContinuousRefreshOwnersWire::deserialize(deserializer)?;
-        if let Some(blocks) = wire.compact_projection {
-            return Self::from_compact_wire(
-                blocks,
-                [wire.algebraic, wire.derivative, wire.root, wire.event],
-                wire.clock_events,
-            )
-            .map_err(serde::de::Error::custom);
-        }
-        Self::checked(
-            wire.algebraic,
-            wire.derivative,
-            wire.root,
-            wire.event,
-            wire.clock_events,
-        )
         .map_err(serde::de::Error::custom)
     }
 }
