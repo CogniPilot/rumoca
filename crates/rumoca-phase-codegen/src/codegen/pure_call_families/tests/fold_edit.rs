@@ -339,7 +339,7 @@ fn write_chain(same_coordinate: bool) -> solve::SolvePureCallTable {
                         let first = b.update_element(array, negated, &[i], span(8))?;
                         let other =
                             b.constant(solve::SolveValue::integer(profile(), 3).unwrap(), span(9))?;
-                        let read_index = if same_coordinate { i } else { other };
+                        let read_index = [other, i][usize::from(same_coordinate)];
                         let value = b.project_element_dynamic(first, &[read_index], span(10))?;
                         let result = b.unary(solve::SolveUnaryOperator::Negate, value, span(11))?;
                         let final_array = b.update_element(first, result, &[i], span(12))?;
