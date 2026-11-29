@@ -123,8 +123,15 @@ pub(crate) fn prelude(language: &str) -> Option<String> {
 /// The helper definitions of `language` for exactly the demanded operators, so
 /// a translation unit never defines an unused helper.
 pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<String> {
+    // `c-f32` prints the binary32 helpers, which only binary32 typed
+    // operations call; every other language prints the binary64 ones.
+    let (minimum, maximum) = if language == "c-f32" {
+        (demand.minimum32, demand.maximum32)
+    } else {
+        (demand.minimum, demand.maximum)
+    };
     let helpers = |each: &dyn Fn(bool) -> String| {
-        [(true, demand.minimum), (false, demand.maximum)]
+        [(true, minimum), (false, maximum)]
             .into_iter()
             .filter(|(_, wanted)| *wanted)
             .map(|(minimum, _)| format!("{}\n", each(minimum)))
@@ -206,35 +213,62 @@ pub(crate) fn mlir_call(minimum: bool, dst: &str, lhs: &str, rhs: &str) -> Strin
     )
 }
 
-/// Which Real extremum operators a rendered product applies, so each helper is
-/// defined only when its own operator is used.
+/// Which Real extremum operators a rendered product applies, per Real format,
+/// so each helper is defined only when its own operator is used on its own
+/// format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct ExtremumDemand {
+    /// `min`/`max` on binary64 operands: scalar, linear and inlined
+    /// operations, and typed operations of binary64 element type.
     pub(crate) minimum: bool,
     pub(crate) maximum: bool,
+    /// `min`/`max` of typed operations of binary32 element type, the only
+    /// callers of the `32` helpers.
+    pub(crate) minimum32: bool,
+    pub(crate) maximum32: bool,
 }
 
 impl ExtremumDemand {
     pub(crate) const BOTH: Self = Self {
         minimum: true,
         maximum: true,
+        minimum32: true,
+        maximum32: true,
     };
 
+    /// One binary64 operator: the minimum when `minimum`, else the maximum.
     pub(crate) const fn of(minimum: bool) -> Self {
         Self {
             minimum,
             maximum: !minimum,
+            minimum32: false,
+            maximum32: false,
+        }
+    }
+
+    /// One operator on operands of `format`.
+    const fn of_format(minimum: bool, format: rumoca_ir_solve::SolveRealFormat) -> Self {
+        match format {
+            rumoca_ir_solve::SolveRealFormat::Binary32 => Self {
+                minimum: false,
+                maximum: false,
+                minimum32: minimum,
+                maximum32: !minimum,
+            },
+            rumoca_ir_solve::SolveRealFormat::Binary64 => Self::of(minimum),
         }
     }
 
     #[cfg(test)]
     pub(crate) const fn any(self) -> bool {
-        self.minimum || self.maximum
+        self.minimum || self.maximum || self.minimum32 || self.maximum32
     }
 
     fn merge(&mut self, other: Self) {
         self.minimum |= other.minimum;
         self.maximum |= other.maximum;
+        self.minimum32 |= other.minimum32;
+        self.maximum32 |= other.maximum32;
     }
 }
 
@@ -291,11 +325,12 @@ pub(super) fn used_by(
                 ),
                 _ => return Ok(()),
             };
-            if matches!(
-                program.register_types()[destination.index()].element_type(),
-                SolveScalarType::Real { .. }
-            ) {
-                self.0.merge(ExtremumDemand::of(minimum));
+            // The typed C body calls the helper of the destination's own Real
+            // format (fmi3/typed_arithmetic.jinja: real_extremum).
+            if let SolveScalarType::Real { format } =
+                program.register_types()[destination.index()].element_type()
+            {
+                self.0.merge(ExtremumDemand::of_format(minimum, format));
             }
             Ok(())
         }
@@ -399,6 +434,8 @@ pub(super) fn real_extremum_prelude_function(
             ExtremumDemand {
                 minimum: wanted("minimum"),
                 maximum: wanted("maximum"),
+                minimum32: wanted("minimum32"),
+                maximum32: wanted("maximum32"),
             }
         }
         _ => ExtremumDemand::BOTH,
