@@ -27,11 +27,14 @@ With Bullet split impulse enabled, each sphere moved about 20 mm in the first mi
 
 ## Run
 
-Use OpenModelica with Modelica Standard Library 4.1.0. The MuJoCo and Bullet adapters require C and C++ toolchains and the corresponding native SDKs. Rapier builds from the checked-in Cargo lockfile with Rust and Cargo. Omit all optional engine flags to run Modelica alone.
-
-```bash
-python3 tools/collision_bench/recovery/run.py --output /tmp/contact-recovery \
-  --msl /path/to/msl --mujoco-dir /path/to/mujoco-4.0.1 --bullet-dir /path/to/bullet-3.25 --rapier
+```sh
+nix develop .#benchmarks --max-jobs 1 --cores 2
+cargo xtask collision recovery
 ```
 
-The output directory contains each engine's sampled state CSV, a derived trajectory CSV with gap, velocity, displacement and momentum, and `summary.json` with fixture settings, source hashes, recovery metrics and three wall-time samples per configuration. The wall times include simulator startup, text output and process shutdown. Compilation and parsing the saved trajectories are outside those timings.
+Use repeated `--engine` flags to select OpenModelica, MuJoCo, Bullet, or
+Rapier. See the [benchmark shell and tool overrides](../README.md#reproduce).
+The output directory contains sampled state CSVs, normalized trajectory
+CSVs, and `summary.json` with fixture settings, source hashes, recovery
+metrics, and three wall-time samples per configuration. The wall times
+include simulator startup, text output, and shutdown.

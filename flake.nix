@@ -64,6 +64,34 @@
             ];
           };
           openModelicaCli = openmodelica.packages.${system}.default;
+          mujocoVersion = "4.0.1";
+          mujocoArch = if pkgs.stdenv.hostPlatform.isAarch64 then "aarch64" else "x86_64";
+          mujocoHashes = {
+            aarch64 = "sha256-4W3A7STTEnm85nS9A7n473XyCdEYm+/me3w7Nml4prM=";
+            x86_64 = "sha256-jfEwiykApO1sGHF+u8nWbVOrP+ek2oYKfVsh+UYHKZ0=";
+          };
+          mujocoSdk = pkgs.stdenvNoCC.mkDerivation {
+            pname = "mujoco-native-sdk";
+            version = mujocoVersion;
+            src = pkgs.fetchurl {
+              url = "https://github.com/google-deepmind/mujoco/releases/download/${mujocoVersion}/mujoco-${mujocoVersion}-linux-${mujocoArch}.tar.gz";
+              hash = mujocoHashes.${mujocoArch};
+            };
+            dontBuild = true;
+            installPhase = ''
+              runHook preInstall
+              mkdir -p "$out"
+              cp -a include lib "$out/"
+              runHook postInstall
+            '';
+          };
+          coalPkgConfig = pkgs.runCommand "coal-pkg-config" { } ''
+            mkdir -p "$out/lib/pkgconfig"
+            # Coal 3.0.4 prepends a relative prefix to absolute split-output paths.
+            sed -e 's|\''${pcfiledir}/../../\(/nix/store/\)|\1|g' \
+              -e 's|^Cflags:|Cflags: -I${pkgs.lib.getDev pkgs.boost}/include|' \
+              ${pkgs.lib.getDev pkgs.coal}/lib/pkgconfig/coal.pc > "$out/lib/pkgconfig/coal.pc"
+          '';
 
           # Supply MSL 4.1.0 independently of image or per-user library caches.
           # Both runners use the same checksum-pinned, readable release.
@@ -132,6 +160,28 @@
               MODELICA_MODELS_OMC = "${openModelicaCli}/bin/omc";
             }
           );
+          benchmarkShell = pkgs.mkShell {
+            packages = with pkgs; [
+              cargo
+              rustc
+              pkg-config
+              gnumake
+              bullet
+              coalPkgConfig
+              eigen
+              octomap
+              perf
+              binutils
+              rumocaCli
+              openModelicaCli
+            ];
+            CARGO_BUILD_JOBS = "2";
+            MODELICA_MODELS_OMC = "${openModelicaCli}/bin/omc";
+            MODELICA_MODELS_RUMOCA = "${rumocaCli}/bin/rumoca";
+            MODELICA_MODELS_MSL = "${mslSource}";
+            FMI3_INCLUDE = "${openModelicaCli}/include/omc/c/fmi";
+            MUJOCO_DIR = "${mujocoSdk}";
+          };
         in
         {
           packages.default = modelicaModelsTools;
@@ -144,7 +194,9 @@
             program = "${modelicaModelsTools}/bin/modelica-models";
             meta.description = "Run the cross-platform Modelica repository tools";
           };
-          devShells.default = developmentShell;
+          devShells = { default = developmentShell; } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+            benchmarks = benchmarkShell;
+          };
         }
       );
 }

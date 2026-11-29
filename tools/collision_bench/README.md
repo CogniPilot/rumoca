@@ -21,25 +21,53 @@ All 6,252 engine–case gap comparisons passed on every sample. The run does not
 
 ## Reproduce
 
-From the repository root, build the native executables with the [OpenModelica](modelica/), [Rumoca](rumoca/), [MuJoCo](mujoco/), and [Coal](coal/) adapter instructions. Use the project's pinned MSL release. Parry builds with a Rust toolchain supporting edition 2024. Bullet requires an installed Bullet 3.25 SDK and a C++17 compiler.
+Use the opt-in Linux benchmark shell. It supplies Rust, OpenModelica,
+Rumoca, Modelica 4.1.0, Bullet, Coal, and the native MuJoCo 4.0.1 SDK.
+The ordinary development shell shares the pinned compiler packages.
+Nix realizes the benchmark SDKs when the benchmark shell is selected.
 
 ```sh
-cargo build --release --locked --manifest-path tools/collision_bench/parry/Cargo.toml
-BULLET_DIR=/path/to/bullet-3.25 tools/collision_bench/bullet/build.sh /tmp/bullet-query
-python3 tools/collision_bench/compare.py \
-  --engine OpenModelica /tmp/modelica-query --engine Rumoca /tmp/rumoca-query \
-  --engine Parry tools/collision_bench/parry/target/release/parry-collision-bench \
-  --engine MuJoCo /tmp/mujoco-query --engine Coal /tmp/coal-query \
-  --engine Bullet /tmp/bullet-query --float32-engine Bullet \
-  --samples 7 --repetitions 200 --json /tmp/collision-results.json
+nix develop .#benchmarks --max-jobs 1 --cores 2
+cargo xtask collision distance
+cargo xtask collision recovery
 ```
 
-Each executable takes a repetition count and one batch on stdin. It writes one signed gap per input line and timing on stderr. The harness checks each gap before reporting timings and saves the fixture hashes, tolerances, per-sample timings, and maximum errors. Use the same CPU affinity for every native adapter when measuring a local regression. For an SDK built with double-precision Bullet, rebuild the adapter with `BULLET_DOUBLE_PRECISION=1` to match its ABI and choose an appropriate tolerance before comparing it with binary64 engines.
+Both commands build and run their adapters sequentially. Cargo uses one
+workspace lockfile and reuses the root `target` directory for the Rust
+adapters. The benchmark shell defaults to two Cargo build jobs. Lower
+`CARGO_BUILD_JOBS` to one in a tighter memory budget.
 
-To profile a longer native replay, generate one fixture group and run more internal passes so initialization and text parsing account for little of the trace.
+Select only the engines you need with repeated `--engine` flags:
 
 ```sh
-python3 -c 'from tools.collision_bench.compare import corpus; print("\n".join(row for kind, row, _ in corpus() if kind == "sphere_box"))' > /tmp/sphere-box.txt
-perf record -e cpu-clock:u -F 499 -o /tmp/collision.data -- /tmp/modelica-query 2200 < /tmp/sphere-box.txt > /dev/null
-perf report -i /tmp/collision.data --no-children --stdio
+cargo xtask collision distance --engine rumoca --engine rumoca-lto --engine mujoco
+cargo xtask collision recovery --engine openmodelica --engine rapier
+```
+
+The commands also run outside Nix with matching native tools installed.
+Set `MODELICA_MODELS_OMC`, `MODELICA_MODELS_RUMOCA`,
+`MODELICA_MODELS_MSL`, `FMI3_INCLUDE`, and `MUJOCO_DIR` as needed.
+`rumoca-lto` requires a C compiler and linker with `-flto` support.
+Bullet and Coal use pkg-config. `BULLET_DIR` and `COAL_DIR` can select
+alternate SDKs. Set `BULLET_DOUBLE_PRECISION=1` when using a double build
+that needs the corresponding C++ macro.
+
+Distance saves `results.json` with fixture hashes, tolerances, timing
+samples, and maximum errors. The two frozen fixture files reproduce the
+original geometric inputs byte for byte. Rust recomputes the analytic
+reference gaps. Each native adapter takes one fixture on stdin and a
+repetition count. It writes one gap per input line and timing on stderr.
+
+## Profile on Linux
+
+The [CPU profile and controlled experiments](PROFILE.md) break down the
+cost of geometry, FMI, and generated record fields.
+
+Build the adapters first, then choose one CPU allowed by your process
+affinity. Run each adapter on the same fixture and CPU.
+
+```sh
+taskset -c 0 perf record -e cycles:u -F 997 -o target/rumoca-box.data -- \
+  target/collision-distance/adapters/Rumoca 30000 < tools/collision_bench/fixtures/sphere_box.txt
+perf report --stdio --no-children -i target/rumoca-box.data
 ```

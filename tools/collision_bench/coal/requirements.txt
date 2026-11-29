@@ -1,8 +1,0 @@
-libcoal==3.0.3
-cmeel-eigen==3.4.1
-cmeel==0.62.0
-cmeel-assimp==6.0.5
-cmeel-boost==1.90.0
-cmeel-octomap==1.10.0
-cmeel-qhull==8.0.2.1
-cmeel-zlib==1.3.2

@@ -1,18 +1,10 @@
 # MuJoCo primitive distance adapter
 
-Build on Linux with a C11 compiler, Python and the official MuJoCo 4.0.1
-binary wheel. The wheel supplies the headers and shared library. The compiled
-adapter has no Python or graphics dependency.
+Run this adapter in the [benchmark shell](../README.md#reproduce).
 
 ```sh
-python3 -m pip install --only-binary=:all: --no-deps --target /tmp/mujoco-sdk mujoco-core==4.0.1
-MUJOCO_DIR=/tmp/mujoco-sdk/mujoco tools/collision_bench/mujoco/build.sh /tmp/mujoco-query
-/tmp/mujoco-query 1000 < cases.txt > gaps.txt
+cargo xtask collision distance --engine mujoco
 ```
-
-With the package installed in a virtual environment, activate it and omit
-`MUJOCO_DIR`. Alternatively, set that variable to an extracted Linux
-MuJoCo 4.0.1 SDK. The executable loads the shared library from that directory.
 
 Supply one whitespace-delimited query per line. Coordinates, radii and box
 half-extents are in metres. Radii and extents must be positive. For example,
