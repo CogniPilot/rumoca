@@ -540,6 +540,15 @@ package T
   package N3
     extends N1(wrap(i(x(start = 3))));
   end N3;
+  package N4
+    extends N1(wrap(i = Inner(x = 9)));
+  end N4;
+  package N5
+    extends N1(wrap(j(x = 9)));
+  end N5;
+  package N6
+    extends N1(wrap(i.x(start = 1)));
+  end N6;
   model UseN
     replaceable package M = NBase;
     M.NProps p;
@@ -557,6 +566,18 @@ end Nested;
 model Attribute
   T.UseN n(redeclare package M = T.N3);
 end Attribute;
+
+model WholeBinding
+  T.UseN n(redeclare package M = T.N4);
+end WholeBinding;
+
+model NoSuchField
+  T.UseN n(redeclare package M = T.N5);
+end NoSuchField;
+
+model MultiPart
+  T.UseN n(redeclare package M = T.N6);
+end MultiPart;
 "#;
 
 /// MLS 3.7 §7.2: a modification of a field of a nested record
@@ -571,4 +592,38 @@ fn an_extends_modification_of_a_nested_record_field_gives_that_field() {
         values_in(NESTED, "Attribute", ["n.p.y", "n.p.z"]),
         [2.0, 2.0]
     );
+}
+
+/// A nested record field given a whole record value (`wrap(i = Inner(x =
+/// 9))`) takes it, by field and as a whole record: the constructor value was
+/// not a constant expression, so the modification was dropped.
+#[test]
+fn an_extends_modification_binding_a_nested_record_field_whole_gives_that_record() {
+    assert_eq!(
+        values_in(NESTED, "WholeBinding", ["n.p.y", "n.p.z"]),
+        [9.0, 9.0]
+    );
+}
+
+/// A record modification of a name the record has no field for
+/// (`wrap(j(x = 9))`), or of a multi-part target (`wrap(i.x(start = 1))`),
+/// is refused (EF037) rather than dropped.
+#[test]
+fn an_extends_record_modification_of_no_field_or_a_multi_part_target_is_refused() {
+    for (model, reason) in [
+        ("NoSuchField", "record `Wrap` has no field `j`"),
+        ("MultiPart", "a multi-part target `i.x`"),
+    ] {
+        let Err(error) = Compiler::new()
+            .model(model)
+            .compile_str(NESTED, "nested.mo")
+        else {
+            panic!("{model}: the modification cannot be applied, so the model must be refused");
+        };
+        let message = format!("{error:?}");
+        assert!(
+            message.contains("EF037") && message.contains(reason),
+            "{model}: {message}"
+        );
+    }
 }

@@ -116,7 +116,11 @@ pub(crate) fn extract_extends_modification_constants(
         .iter()
         .filter(|ext_mod| !ext_mod.redeclare)
     {
-        for expr in value_modifications(ctx, class_index, &ext_mod.expr) {
+        let (values, refusals) = value_modifications(ctx, class_index, &ext_mod.expr);
+        for refusal in refusals {
+            ctx.refuse_record_modification(refusal);
+        }
+        for expr in values {
             record_extends_modification(tree, class_index, prefix, &expr, resolve_context, ctx);
         }
     }
@@ -143,7 +147,11 @@ fn extract_inner_extends_modification_constants(
         .iter()
         .filter(|ext_mod| !ext_mod.redeclare)
     {
-        for expr in value_modifications(ctx, class_index, &ext_mod.expr) {
+        let (values, refusals) = value_modifications(ctx, class_index, &ext_mod.expr);
+        for refusal in refusals {
+            ctx.refuse_record_modification(refusal);
+        }
+        for expr in values {
             let outer_modified = matches!(
                 &expr,
                 ast::Expression::Modification { target, .. }
@@ -179,13 +187,16 @@ fn modified_by_outer_clause(modified: &rustc_hash::FxHashSet<String>, key: &str)
 /// not a record modifies its attributes (`x(start = 1)`) and gives no value.
 /// A class modification of a class (`Temperature(min = 0)` on a type), or of
 /// a target Resolve left without a declaration (a bare `final` target, for
-/// one), gives no constant a value and makes none.
+/// one), gives no constant a value and makes none. A class modification of
+/// a name the record has no field for, or of a multi-part target, is refused
+/// (EF037) rather than dropped.
 fn value_modifications(
     ctx: &Context,
     class_index: &ast::ClassDefIndex<'_>,
     expr: &ast::Expression,
-) -> Vec<ast::Expression> {
+) -> (Vec<ast::Expression>, Vec<FlattenError>) {
     let mut values = Vec::new();
+    let mut refusals = Vec::new();
     match expr {
         ast::Expression::Modification { .. } => values.push(expr.clone()),
         ast::Expression::ClassModification {
@@ -199,12 +210,18 @@ fn value_modifications(
             {
                 let record = declaration_component(ctx, class_index, declaration)
                     .and_then(|component| record_type(class_index, component));
-                push_field_modifications(class_index, target, record, modifications, &mut values);
+                push_field_modifications(
+                    class_index,
+                    (target, record),
+                    modifications,
+                    &mut values,
+                    &mut refusals,
+                );
             }
         }
         _ => {}
     }
-    values
+    (values, refusals)
 }
 
 /// The record class a component is declared with, if it is a record.
@@ -222,10 +239,10 @@ fn record_type<'tree>(
 /// `record` its record type when known.
 fn push_field_modifications(
     class_index: &ast::ClassDefIndex<'_>,
-    target: &ast::ComponentReference,
-    record: Option<&ast::ClassDef>,
+    (target, record): (&ast::ComponentReference, Option<&ast::ClassDef>),
     modifications: &[ast::Expression],
     values: &mut Vec<ast::Expression>,
+    refusals: &mut Vec<FlattenError>,
 ) {
     for field in modifications {
         match field {
@@ -243,27 +260,45 @@ fn push_field_modifications(
                 modifications: field_modifications,
                 ..
             } => {
-                let field_record =
-                    record
-                        .zip(field_target.parts.first())
-                        .and_then(|(record, name)| {
-                            crate::functions::record_constructor_input_components(
-                                class_index,
-                                record,
-                            )
-                            .into_iter()
-                            .find(|(field, _)| *field == name.ident.text.as_ref())
-                            .and_then(|(_, component)| record_type(class_index, component))
-                        });
-                if field_target.parts.len() == 1
-                    && let Some(field_record) = field_record
-                {
+                let Some(record) = record else {
+                    continue;
+                };
+                let refuse = |reason: String| {
+                    FlattenError::unapplied_record_modification(
+                        field_of(target, field_target).to_string(),
+                        target.to_string(),
+                        reason,
+                        field.span(),
+                    )
+                };
+                let [name] = field_target.parts.as_slice() else {
+                    refusals.push(refuse(format!(
+                        "a multi-part target `{field_target}` in a modification of record `{}` is not applied",
+                        record.name.text
+                    )));
+                    continue;
+                };
+                let inputs =
+                    crate::functions::record_constructor_input_components(class_index, record);
+                let Some((_, component)) = inputs
+                    .into_iter()
+                    .find(|(field, _)| *field == name.ident.text.as_ref())
+                else {
+                    refusals.push(refuse(format!(
+                        "record `{}` has no field `{}`",
+                        record.name.text, name.ident.text
+                    )));
+                    continue;
+                };
+                // A field that is not a record: its attributes are modified
+                // (`x(start = 3)`), which gives no value.
+                if let Some(field_record) = record_type(class_index, component) {
                     push_field_modifications(
                         class_index,
-                        &field_of(target, field_target),
-                        Some(field_record),
+                        (&field_of(target, field_target), Some(field_record)),
                         field_modifications,
                         values,
+                        refusals,
                     );
                 }
             }
@@ -736,7 +771,18 @@ fn extract_extends_modification_value(
             &qualified_value,
             alias_ref,
         );
+        // A record value given as a constructor (`i = Inner(x = 9)`, MLS 3.7
+        // §12.6) is extracted as a record constant is, which records its
+        // fields (`wrap.i.x`) too.
         return try_eval_const_flat_expr_with_scope(&qualified_value, ctx, prefix)
+            .or_else(|| {
+                try_extract_named_record_constructor_constant(
+                    &qualified_value,
+                    ctx,
+                    prefix,
+                    &full_name,
+                )
+            })
             .map(|value| (target.target_def_id(), value));
     }
     None
