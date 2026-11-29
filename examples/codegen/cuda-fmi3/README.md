@@ -46,7 +46,7 @@ Compile the host from exactly the same generated source, architecture width and 
 
 This implementation supports numeric components with inline state and null diagnostic callbacks. Host-owned storage, external services, strings and binaries require a serialization or device binding. Diagnostic formatting can trap on GPU. Numerical event clocks and both sides of the FMI transfer require model-specific regression tests. Each lane runs its own scalar solver. Throughput and latency depend heavily on model size, batch size, code generation and hardware.
 
-The numeric CUDA build omits calls to diagnostic callbacks because the kernel already rejects any lane carrying one. The normal FMI host build retains its callback behavior and uses the manifest's `hostDefines` unchanged. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap still use the driver's limits.
+The numeric CUDA build only accepts lanes with null host diagnostic callbacks. Nested assertions follow the generated predicate bindings and invoke the internal model observer directly, preserving assertion evaluation and failure status. The normal FMI host build uses the manifest's `hostDefines` and retains its callbacks. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap use the driver's limits.
 
 Run `node --test examples/codegen/cuda-fmi3/check-workspace.mjs` for nested-frame, indirect-call, and unbounded-call cases. If an older FMU build omits the workspace field, run the small timed hardware fixture with the default stride by leaving out its third argument.
 

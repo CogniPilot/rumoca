@@ -45,7 +45,7 @@ fn ordered_assertion_checks_keep_the_stop_before_output_publication() {
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
         .unwrap();
-    let check = generated.find("observer->observe").unwrap();
+    let check = generated.find("rmc_observe_assertion").unwrap();
     let stop = generated.find("return 2;").unwrap();
     let output = generated.find("if (out[0]) memcpy").unwrap();
     assert!(check < stop && stop < output, "{generated}");

@@ -96,11 +96,7 @@ if (!r{{ op.condition }}[0]) {
 {% if op.message.kind == "captures" -%}
 {{ call(region_name ~ "_message", op.captures, op.destinations, device) -}}
 {% endif -%}
-{% if device -%}
-{ const void* captures[]={ {% for destination in op.destinations %}r{{ destination }},{% else %}NULL{% endfor %} }; if (!observer || !observer->observe || observer->observe(observer->context, {{ source_predicate_outputs[op.predicate_output ~ ""] }}, captures, {{ op.destinations|length }})) return 1; }
-{% else -%}
-if (!observer || !observer->observe || observer->observe(observer->context, {{ source_predicate_outputs[op.predicate_output ~ ""] }}, (const void*[]){ {% for destination in op.destinations %}r{{ destination }},{% else %}NULL{% endfor %} }, {{ op.destinations|length }})) return 1;
-{% endif -%}
+{ const void* captures[]={ {% for destination in op.destinations %}r{{ destination }},{% else %}NULL{% endfor %} }; if (rmc_observe_assertion(observer, {{ source_predicate_outputs[op.predicate_output ~ ""] }}, captures, {{ op.destinations|length }})) return 1; }
 {% if assertion_outputs[op.predicate_output].role.level == "error" %}return 2;
 {% endif -%}
 } else {
@@ -124,7 +120,7 @@ else { {{ call(region_name ~ "_false", op.captures, op.destinations, device)|tri
 {
 const RmcAssertionForwarding bindings[]={ {% for binding in op.assertion_forwarding %}{ {{ binding.child_predicate }}, {{ binding.parent_predicate }} },{% endfor %} };
 RmcAssertionForwardContext forwarding={observer, bindings, {{ op.assertion_forwarding|length }}};
-const RmcAssertionObserver forwarded={&forwarding, rmc_forward_assertion};
+const RmcAssertionObserver forwarded=RMC_FORWARDED_OBSERVER(&forwarding);
 const RmcAssertionObserver* observer=&forwarded;
 {{ call(prefix ~ op.owner, op.arguments, op.destinations, device) -}}
 }
@@ -321,22 +317,59 @@ __attribute__((unused))
 
 {#- The wrapper declarations every program translation unit includes. -#}
 {%- macro function_prototypes(table, directional=[], device=false) -%}
+#ifdef RMC_CUDA_NUMERIC_LANE
+typedef struct { void* context; bool forwarded; } RmcAssertionObserver;
+#define RMC_MODEL_OBSERVER(context) { (context), false }
+{% if table.forwards_assertions -%}
+#define RMC_FORWARDED_OBSERVER(context) { (context), true }
+{% endif -%}
+#else
 typedef struct { void* context; int (*observe)(void*, size_t, const void* const[], size_t); } RmcAssertionObserver;
+#define RMC_MODEL_OBSERVER(context) { (context), rmc_model_assertion }
+{% if table.forwards_assertions -%}
+#define RMC_FORWARDED_OBSERVER(context) { (context), rmc_forward_assertion }
+{% endif -%}
+#endif
 typedef struct { size_t child; size_t parent; } RmcAssertionForwarding;
 typedef struct { const RmcAssertionObserver* parent; const RmcAssertionForwarding* bindings; size_t count; } RmcAssertionForwardContext;
 {% if table.forwards_assertions -%}
+{{ device_qualifier(device) }} inline const RmcAssertionForwarding* rmc_find_assertion_binding(
+    const RmcAssertionForwardContext* forwarding, size_t predicate) {
+    for (size_t k=0; k<forwarding->count; ++k)
+        if (forwarding->bindings[k].child==predicate) return &forwarding->bindings[k];
+    return NULL;
+}
+#ifndef RMC_CUDA_NUMERIC_LANE
 {{ device_qualifier(device) }} inline int rmc_forward_assertion(void* context, size_t predicate, const void* const captures[], size_t count) {
     const RmcAssertionForwardContext* forwarding={% if device %}(const RmcAssertionForwardContext*){% endif %}context;
     if (!forwarding->parent || !forwarding->parent->observe) return 1;
-    for (size_t k=0; k<forwarding->count; ++k) if (forwarding->bindings[k].child==predicate)
-        return forwarding->parent->observe(forwarding->parent->context, forwarding->bindings[k].parent, captures, count);
-    return 1;
+    const RmcAssertionForwarding* binding=rmc_find_assertion_binding(forwarding, predicate);
+    return binding ? forwarding->parent->observe(forwarding->parent->context, binding->parent, captures, count) : 1;
 }
+#endif
 {% endif -%}
 typedef struct RmcAssertionNotice { size_t action; char* message; struct RmcAssertionNotice* next; } RmcAssertionNotice;
 typedef struct { ModelInstance* instance; size_t owner; int mode; double* predicates; RmcAssertionNotice* notices; } RmcModelAssertionContext;
 {{ device_qualifier(device, true) }} int rmc_model_assertion(void* context, size_t predicate, const void* const captures[], size_t count);
 {{ device_qualifier(device, true) }} void rmc_finish_assertion_observation(RmcModelAssertionContext* context, int status);
+{{ device_qualifier(device) }} inline int rmc_observe_assertion(const RmcAssertionObserver* observer,
+    size_t predicate, const void* const captures[], size_t count) {
+#ifdef RMC_CUDA_NUMERIC_LANE
+    /* Numeric lanes only create model observers and generated forwarding scopes. */
+{% if table.forwards_assertions -%}
+    while (observer && observer->forwarded) {
+        const RmcAssertionForwardContext* forwarding=(const RmcAssertionForwardContext*)observer->context;
+        const RmcAssertionForwarding* binding=rmc_find_assertion_binding(forwarding, predicate);
+        if (!binding) return 1;
+        predicate=binding->parent;
+        observer=forwarding->parent;
+    }
+{% endif -%}
+    return observer ? rmc_model_assertion(observer->context, predicate, captures, count) : 1;
+#else
+    return observer && observer->observe ? observer->observe(observer->context, predicate, captures, count) : 1;
+#endif
+}
 {# Each shared typed function carries the model identifier, like the kernel
     symbols (kernel_declarations). -#}
 {{ shared_prefix() }}{% for owner in table.owners %}{{ shared_symbol("rumoca_scalar_pure_" ~ emitted_symbol(owner)) }}{{ device_qualifier(device, true) }} int rumoca_scalar_pure_{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer);

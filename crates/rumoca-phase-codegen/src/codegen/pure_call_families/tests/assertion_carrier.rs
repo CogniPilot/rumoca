@@ -499,10 +499,10 @@ const FORWARDING_CONTROL: &str = r#"{% from "fmi-typed-functions.jinja" import f
 typedef struct ModelInstance ModelInstance;
 {{ function_prototypes(table) }}
 {{ functions(table) }}
-int main(void) { return 0; }
+{{ driver }}
 "#;
 
-fn render_unit(table: &solve::SolvePureCallTable) -> String {
+fn render_unit(table: &solve::SolvePureCallTable, driver: &str) -> String {
     let families = PureCallFamilies::new(table).unwrap();
     let mut environment = super::super::super::create_environment();
     environment
@@ -511,25 +511,59 @@ fn render_unit(table: &solve::SolvePureCallTable) -> String {
     environment
         .get_template("forwarding_control")
         .unwrap()
-        .render(minijinja::context! { table => families.owners_value() })
+        .render(minijinja::context! { table => families.owners_value(), driver => driver })
         .unwrap()
 }
 
 #[test]
 fn forwarding_helper_is_absent_when_no_call_forwards_assertions() {
-    let source = render_unit(&fault_table());
+    let source = render_unit(&fault_table(), "int main(void) { return 0; }");
     assert!(!source.contains("rmc_forward_assertion"), "{source}");
     compile_and_execute(&source);
 }
 
 #[test]
 fn forwarding_helper_is_emitted_and_compiles_when_a_call_forwards_assertions() {
-    let source = render_unit(&forwarding_table());
+    let source = render_unit(&forwarding_table(), "int main(void) { return 0; }");
     assert!(source.contains("static inline int rmc_forward_assertion"));
     assert!(
         source.contains("rmc_forward_assertion, ") || source.contains(", rmc_forward_assertion")
     );
     compile_and_execute(&source);
+}
+
+#[test]
+fn cuda_observer_remaps_nested_assertions_and_keeps_first_fault() {
+    let driver = r#"
+#include <assert.h>
+int rmc_model_assertion(void* context, size_t predicate, const void* const captures[], size_t count) {
+    int* observations=context;
+    assert(predicate==7 && count==1);
+    assert(*(const int64_t*)captures[0]==INT64_C(9007199254740993));
+    ++*observations;
+    return 0;
+}
+int main(void) {
+    int observations=0;
+    const RmcAssertionObserver observer=RMC_MODEL_OBSERVER(&observations);
+    RmcAssertionForwarding binding={1, 7};
+    RmcAssertionForwardContext forwarding={&observer, &binding, 1};
+    const RmcAssertionObserver forwarded=RMC_FORWARDED_OBSERVER(&forwarding);
+    double condition=0.0, index=2.0, outputs[]={91.0, 92.0, 93.0};
+    const double* inputs[]={&condition, &index};
+    assert(rumoca_scalar_pure_1(inputs, outputs, &forwarded)==2);
+    assert(observations==1 && outputs[0]==91.0 && outputs[1]==92.0 && outputs[2]==93.0);
+    binding.child=2;
+    assert(rumoca_scalar_pure_1(inputs, outputs, &forwarded)==1);
+    assert(observations==1 && outputs[0]==91.0 && outputs[1]==92.0 && outputs[2]==93.0);
+    condition=1.0; index=1.0;
+    assert(rumoca_scalar_pure_1(inputs, outputs, &forwarded)==0);
+    assert(observations==1 && outputs[0]==1.0 && outputs[1]==1.0 && outputs[2]==0.0);
+    return 0;
+}
+"#;
+    let source = render_unit(&forwarding_table(), driver);
+    compile_and_execute_with_flags(&source, &["-DRMC_CUDA_NUMERIC_LANE"]);
 }
 
 /// A fold whose continuation region reads the pass binder, so the emitted
