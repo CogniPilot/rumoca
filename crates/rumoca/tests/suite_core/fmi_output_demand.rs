@@ -101,8 +101,20 @@ fn a_possible_assertion_inside_a_discarded_result_loop_is_observable() {
     );
     let (caller, body) = generated(&source, "First");
     let typed = scalar_symbol(&caller).replace("scalar_", "");
-    assert!(body.lines().any(|line| line.starts_with("static int ")
-        && line.contains(&format!("{typed}_region_"))
-        && line.contains("_fold(")));
-    assert!(body.contains("observer->observe"));
+    let region = format!("{typed}_region_");
+    let folds: Vec<&str> = body
+        .split("\nstatic int ")
+        .filter(|function| {
+            let signature = function.lines().next().unwrap_or_default();
+            signature.contains(&region) && signature.contains("_fold(")
+        })
+        .collect();
+    assert!(!folds.is_empty(), "the loop is emitted as a region fold");
+    // A region fold itself reports the assertion through the shared observer
+    // helper; the helper's own definition is not a fold, so it cannot match.
+    assert!(
+        folds
+            .iter()
+            .any(|fold| fold.contains("rmc_observe_assertion(observer"))
+    );
 }
