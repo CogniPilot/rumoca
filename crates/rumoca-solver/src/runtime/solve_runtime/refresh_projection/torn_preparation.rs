@@ -57,36 +57,30 @@ impl ScalarExecutionView<'_> {
         }
         self.prepare_torn_plan(&self.model.problem.continuous.algebraic_projection_plan);
         let owners = &self.model.problem.continuous.refresh_owners;
-        for plan in [
-            owners.algebraic(),
-            owners.derivative(),
-            owners.root(),
-            owners.event(),
-            owners.accepted_step_assertions(),
-        ]
-        .into_iter()
-        .chain(owners.clock_events())
-        .chain(
-            owners
-                .root_after_derivative()
-                .map(|relation| relation.remainder()),
-        )
-        .chain(
-            owners
-                .root_after_algebraic()
-                .map(|relation| relation.remainder()),
-        )
-        .chain(
-            owners
-                .algebraic_after_derivative()
-                .map(|relation| relation.remainder()),
-        )
-        .chain(
-            owners
-                .clock_events_after_event()
-                .iter()
-                .map(|relation| relation.remainder()),
-        ) {
+        for plan in owners
+            .plans()
+            .chain(
+                owners
+                    .root_after_derivative()
+                    .map(|relation| relation.remainder()),
+            )
+            .chain(
+                owners
+                    .root_after_algebraic()
+                    .map(|relation| relation.remainder()),
+            )
+            .chain(
+                owners
+                    .algebraic_after_derivative()
+                    .map(|relation| relation.remainder()),
+            )
+            .chain(
+                owners
+                    .clock_events_after_event()
+                    .iter()
+                    .map(|relation| relation.remainder()),
+            )
+        {
             self.prepare_torn_refresh(plan);
         }
     }

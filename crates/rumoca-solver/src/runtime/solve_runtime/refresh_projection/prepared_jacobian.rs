@@ -25,31 +25,24 @@ pub(crate) fn projection_jacobian_demand(
 ) -> Result<BTreeSet<usize>, EvalSolveError> {
     let owners = &model.problem.continuous.refresh_owners;
     let mut demanded = BTreeSet::new();
-    let plans = [
-        owners.algebraic(),
-        owners.derivative(),
-        owners.root(),
-        owners.event(),
-        owners.accepted_step_assertions(),
-    ]
-    .into_iter()
-    .chain(owners.clock_events())
-    .chain(
-        owners
-            .root_after_derivative()
-            .map(|relation| relation.remainder()),
-    )
-    .chain(
-        owners
-            .algebraic_after_derivative()
-            .map(|relation| relation.remainder()),
-    )
-    .chain(
-        owners
-            .clock_events_after_event()
-            .iter()
-            .map(|relation| relation.remainder()),
-    );
+    let plans = owners
+        .plans()
+        .chain(
+            owners
+                .root_after_derivative()
+                .map(|relation| relation.remainder()),
+        )
+        .chain(
+            owners
+                .algebraic_after_derivative()
+                .map(|relation| relation.remainder()),
+        )
+        .chain(
+            owners
+                .clock_events_after_event()
+                .iter()
+                .map(|relation| relation.remainder()),
+        );
     for plan in plans {
         if !plan.causal_solution_certified {
             demanded.extend(&plan.simultaneous_block_indices);

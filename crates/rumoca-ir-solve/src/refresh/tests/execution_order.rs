@@ -434,3 +434,53 @@ fn a_guard_read_of_a_later_stage_target_refuses_the_staged_schedule() {
             .contains("refresh execution-order certificate differs from its canonical source")
     );
 }
+
+// The accepted-step assertion plan gets the same execution-order checks as
+// every other refresh owner.
+#[test]
+fn the_accepted_step_plan_execution_order_is_rederived() {
+    let source = source(vec![checked_reader(1, true), checked_reader(5, false)]);
+    let plan = projection_plan(
+        vec![residual_row(1, 1), residual_row(0, 0)],
+        vec![block(vec![0], vec![0]), block(vec![1], vec![1])],
+    );
+    let owners = ContinuousRefreshOwners::checked_for_source(
+        &source,
+        RefreshPlan::default(),
+        RefreshPlan::default(),
+        RefreshPlan::default(),
+        RefreshPlan::default(),
+        plan,
+        Vec::new(),
+    )
+    .expect("the refresh owners are valid");
+    assert_eq!(
+        owners.accepted_step_assertions().execution_order_refusal,
+        Some(RefreshExecutionRefusal::ForwardRead {
+            row: RefreshRowOwnerId::checked(0).unwrap(),
+            target: 0,
+            read: 1,
+        }),
+        "accepted-step plan kept an unchecked execution order"
+    );
+}
+
+#[test]
+fn the_accepted_step_plan_causal_claim_is_rechecked() {
+    let (source, mut plan) = simultaneous_value_reads();
+    plan.causal_solution_certified = true;
+    let owners = ContinuousRefreshOwners::checked_for_source(
+        &source,
+        RefreshPlan::default(),
+        RefreshPlan::default(),
+        RefreshPlan::default(),
+        RefreshPlan::default(),
+        plan,
+        Vec::new(),
+    )
+    .expect("the refresh owners are valid");
+    assert!(
+        !owners.accepted_step_assertions().causal_solution_certified,
+        "accepted-step plan kept a causal certificate its row order breaks"
+    );
+}

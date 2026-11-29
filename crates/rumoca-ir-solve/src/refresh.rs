@@ -17,6 +17,7 @@ mod leaf_dependencies;
 mod materialization;
 mod native_assignment;
 mod output_stores;
+mod plans;
 mod projection;
 mod range_assignment;
 mod schedule_identity;
@@ -887,13 +888,7 @@ impl ContinuousRefreshOwners {
     ) -> Result<(), ContinuousRefreshConstructionError> {
         let outputs = source_outputs::SourceOutputs::new(implicit_rhs)?;
         let mut queries = SourceCertificateQueries::new(implicit_rhs);
-        for (label, plan) in [
-            ("algebraic", &self.algebraic),
-            ("derivative", &self.derivative),
-            ("root", &self.root),
-            ("event", &self.event),
-            ("accepted-step assertion", &self.accepted_step_assertions),
-        ] {
+        for (label, plan) in self.fixed_plans() {
             validate_refresh_sources(label, plan, &outputs, &mut queries)?;
         }
         for (clock, plan) in self.clock_events.iter().enumerate() {
@@ -935,16 +930,7 @@ impl ContinuousRefreshOwners {
                 owned.entry(*owner).or_insert((program, position));
             }
         }
-        for plan in [
-            &self.algebraic,
-            &self.derivative,
-            &self.root,
-            &self.event,
-            &self.accepted_step_assertions,
-        ]
-        .into_iter()
-        .chain(self.clock_events.iter())
-        {
+        for plan in self.plans() {
             for row in &plan.rows {
                 validate_row_assignment_program(row, owned.get(&row.owner_id).copied())?;
             }
@@ -1016,17 +1002,7 @@ impl ContinuousRefreshOwners {
     /// same canonical row.
     fn validate_canonical_row_owners(&self) -> Result<(), ContinuousRefreshConstructionError> {
         let mut rows = BTreeMap::new();
-        for row in [
-            &self.algebraic,
-            &self.derivative,
-            &self.root,
-            &self.event,
-            &self.accepted_step_assertions,
-        ]
-        .into_iter()
-        .chain(self.clock_events.iter())
-        .flat_map(|plan| plan.rows.iter())
-        {
+        for row in self.plans().flat_map(|plan| plan.rows.iter()) {
             if let Some(existing) = rows.insert(row.owner_id, row)
                 && existing != row
             {

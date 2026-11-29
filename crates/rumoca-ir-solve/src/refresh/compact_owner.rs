@@ -194,12 +194,7 @@ impl ContinuousRefreshOwners {
             .is_some_and(|blocks| blocks == canonical)
         {
             self.compact_projection = Some(canonical.clone());
-            for plan in [
-                &mut self.algebraic,
-                &mut self.derivative,
-                &mut self.root,
-                &mut self.event,
-            ] {
+            for plan in self.plans_mut() {
                 plan.simultaneous_plan.blocks = canonical.clone();
                 plan.value_projection_plan.blocks = canonical.clone();
             }
