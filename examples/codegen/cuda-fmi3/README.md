@@ -1,6 +1,6 @@
 # Numeric FMI 3 co-simulation on CUDA
 
-This example runs Rumoca's generated FMI 3 co-simulation step on an NVIDIA GPU. Each CUDA thread advances one independent, initialized component. The numerical integrator, event localization, discrete iteration and scheduled clocks all come from the emitted FMI source. Host code initializes instances, sets inputs and reads output variables. A batch must share its communication start time and step size. Each lane has independent inputs and state.
+This example runs Rumoca's generated FMI 3 co-simulation step on an NVIDIA GPU. Each CUDA thread advances one independent, initialized component. The numerical integrator, event localization, discrete iteration and scheduled clocks all come from the emitted FMI source. The host initializes instances. The default launch transfers inputs and outputs through the host, and the resident launch uses device buffers. A batch shares its communication start time and step size. Each lane has independent inputs and state.
 
 ## Build
 
@@ -49,6 +49,16 @@ This implementation supports numeric components with inline state and null diagn
 The numeric CUDA build omits calls to diagnostic callbacks because the kernel already rejects any lane carrying one. The normal FMI host build retains its callback behavior and uses the manifest's `hostDefines` unchanged. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap still use the driver's limits.
 
 Run `node --test examples/codegen/cuda-fmi3/check-workspace.mjs` for nested-frame, indirect-call, and unbounded-call cases. If an older FMU build omits the workspace field, run the small timed hardware fixture with the default stride by leaving out its third argument.
+
+## Device-resident policy buffers
+
+Pass `--resident-buffers` in place of the default launch or `--block-copies` to build `rmc_fmi3_step_resident_v1(instances, currentTime, dt, statuses, laneCount, buffers)`. Use a one-dimensional grid and block with one thread per instance and at least `laneCount` threads in total. The initial upload and arena setup follow the driver contract above. Initialize each device status to `fmi3OK`.
+
+Upload a `RmcFmi3CudaBuffers` descriptor from [resident.h](resident.h). It contains optional Float64 and Boolean input and output groups. Each group shares one device reference list across the batch and has a device values buffer with one row per instance. The stride and value count are in elements of the group's FMI type. The value count includes the flattened lengths of array references. Set both counts to zero for an unused group. Allocate the complete rows on the device and keep the descriptor, reference lists, input values, output values, statuses and instances in disjoint device ranges.
+
+The kernel applies the generated FMI setters, advances the existing solver, and calls the generated getters. Queue a policy kernel on the same stream to read the observations and write the next actions. State and port buffers can stay on the GPU between calls. The caller supplies the shared communication time for each launch. Check the status per lane before using its observation. A status more severe than `fmi3Warning` disables that lane on subsequent launches. After a failed step or port access, reinitialize its instance and status before resuming it. An unsuccessful read may leave an earlier output group populated.
+
+Run the hardware clock test against the resident build to check two queued steps, device-side observation feedback, Boolean ports, array flattening, padded rows and rejection of a bad stride. Compare wall and kernel time on the intended workload to measure the value of removing the host transfers.
 
 ## Bulk copy verification
 

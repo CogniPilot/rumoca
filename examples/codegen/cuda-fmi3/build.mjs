@@ -11,9 +11,11 @@ import {laneWorkspaceBound} from './workspace-bound.mjs';
 
 const [fmu, output, option] = process.argv.slice(2);
 const blockCopies = option === '--block-copies';
-if (option && !blockCopies) throw Error('Unknown CUDA build option: ' + option);
-const kernel = blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
-if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY');
+const resident = option === '--resident-buffers';
+if (option && !blockCopies && !resident) throw Error('Unknown CUDA build option: ' + option);
+const kernel = resident ? 'rmc_fmi3_step_resident_v1' :
+  blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
+if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers]');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
@@ -41,13 +43,14 @@ mkdirSync(out, {recursive: true});
 const deviceFlags = ['--target=nvptx64-nvidia-cuda', '-march=' + arch, '-x', 'c', '-std=c11',
   '-DNDEBUG', '-DRMC_FMI3_INLINE_FACTORS', '-DRMC_CUDA_NUMERIC_LANE',
   ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-ffreestanding',
-  '-I' + join(here, 'freestanding'), '-I' + source, '-I' + FMI_INCLUDE];
+  '-I' + join(here, 'freestanding'), '-I' + here, '-I' + source, '-I' + FMI_INCLUDE];
 const layout = execFileSync(clang, [...deviceFlags, '-Xclang', '-ast-dump=json', '-fsyntax-only',
   join(source, 'model.h')], {encoding: 'utf8', maxBuffer: 128 * 1024 * 1024});
 checkNumericInstance(JSON.parse(layout));
 
 const entryFile = artifact('rmc_cuda_step.c');
-writeFileSync(entryFile, readFileSync(join(source, 'rmc_cuda_step.c.inc')));
+const generatedEntry = readFileSync(join(source, 'rmc_cuda_step.c.inc'), 'utf8');
+writeFileSync(entryFile, resident ? generatedEntry + '\n#include "resident.c"\n' : generatedEntry);
 const units = ['rmc_assign', 'rmc_functions', 'rmc_rows', 'rmc_isolators', 'rmc_jacobian'];
 const sources = [entryFile, ...units.map(unit => join(source, unit + '.c')), join(here, 'support.c')];
 const intermediates = sources.map((path, index) => {

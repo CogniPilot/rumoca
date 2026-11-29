@@ -3,6 +3,8 @@ model TimedCrossing "Cross scheduled ticks and a state event while solving a res
   Real position(start=0, fixed=true);
   discrete Real tickCount(start=0, fixed=true);
   discrete Real crossingTime(start=-1, fixed=true);
+  input Boolean flag=false;
+  output Boolean observedFlag;
 protected
   Real node[12];
 equation
@@ -14,6 +16,7 @@ equation
   end for;
   node[11] - node[12] = (node[12] - rate) / 10;
   der(position)=node[12];
+  observedFlag=flag;
   when sample(.005,.01) then
     tickCount=pre(tickCount)+1;
   end when;

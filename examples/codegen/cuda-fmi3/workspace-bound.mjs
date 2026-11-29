@@ -5,7 +5,7 @@ import {laneHeaderBytes} from './arena.mjs';
 const definitions = /^define [^\n]*?@([-\w.$]+)\([^\n]* \{\n([\s\S]*?)^\}/gm;
 const call = /^\s*(?:%[-\w.$]+ = )?(?:(?:musttail|tail|notail) )?(?:call|invoke|callbr)\b(.*)$/;
 const runtimeLeaves = new Set(['malloc', 'free', '__nvvm_reflect']);
-const llvmLeaves = /^llvm\.(?:lifetime\.(?:start|end)|memcpy|memmove|memset|fabs|is\.fpclass|maxnum|minnum|smin|smax|umin|umax|uadd\.sat|sqrt|round|floor|ceil|trunc|copysign|ctlz|fshl|fma|trap)(?:\.\w+)*$/;
+const llvmLeaves = /^llvm\.(?:lifetime\.(?:start|end)|memcpy|memmove|memset|fabs|is\.fpclass|maxnum|minnum|smin|smax|umin|umax|uadd\.sat|umul\.with\.overflow|sqrt|round|floor|ceil|trunc|copysign|ctlz|fshl|fma|trap)(?:\.\w+)*$/;
 const nvvmLeaves = /^llvm\.nvvm\.(?:read\.ptx\.sreg|fabs|mul\.rn|add\.rn|d2i|lohi\.i2d|rcp\.approx|f2i\.rn|fma\.rn\.ftz\.f|sqrt\.(?:rn|approx)(?:\.ftz)?\.f|barrier0)(?:\.\w+)*$/;
 const nvvmFloatLeaves = /^llvm\.nvvm\.(?:floor|fmin|fmax|saturate|round|rsqrt\.approx|ex2\.approx|div\.approx|fma\.rm)(?:\.ftz)?\.f$/;
 const reserve = /%rmc\.arena = call ptr @rmc_reserve\(i64 (\d+)\)/;
