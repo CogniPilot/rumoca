@@ -1,4 +1,4 @@
-//! Borrow contiguous model inputs in the adjacent operand staging of a pure call.
+//! Borrow contiguous model inputs staged for a pure call.
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
@@ -150,10 +150,18 @@ fn candidates(program: &[LinearOp]) -> BTreeMap<usize, Vec<Option<Candidate>>> {
                 );
                 continue;
             }
+            // Additional scalar arguments may be staged after a tensor.
+            // These operations leave model storage unchanged. The register
+            // version proof still rejects any overwrite of the tensor span.
+            LinearOp::Const { .. }
+            | LinearOp::LoadTime { .. }
+            | LinearOp::LoadY { .. }
+            | LinearOp::LoadP { .. }
+            | LinearOp::LoadSeed { .. } => continue,
             _ => {}
         }
-        // Every other operation ends this adjacent run. In particular, a
-        // call or store can never intervene between the owned load and its use.
+        // Other operations end staging. In particular, a call or store
+        // cannot intervene between the owned load and its use.
         staged.clear();
     }
     result
@@ -230,6 +238,22 @@ mod tests {
         let plan = BorrowedCallInputs::derive(&program);
         assert!(!plan.skips(0));
         assert!(plan.arguments(1).is_none());
+    }
+
+    #[test]
+    fn tensor_staging_crosses_read_only_scalar_staging() {
+        let mut program = fixture();
+        program.insert(1, LinearOp::LoadY { dst: 6, index: 20 });
+        program.insert(2, LinearOp::LoadP { dst: 7, index: 21 });
+        program.insert(3, LinearOp::Const { dst: 8, value: 0.0 });
+        let plan = BorrowedCallInputs::derive(&program);
+        assert!(plan.skips(0));
+        assert!(plan.arguments(4).unwrap()[0].is_some());
+
+        program[2] = LinearOp::LoadP { dst: 1, index: 21 };
+        let plan = BorrowedCallInputs::derive(&program);
+        assert!(!plan.skips(0));
+        assert!(plan.arguments(4).is_none());
     }
 
     #[test]

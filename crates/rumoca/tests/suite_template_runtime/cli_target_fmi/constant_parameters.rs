@@ -33,8 +33,9 @@ fn cuda_calls_share_constants_and_read_each_instances_parameters() {
     fs::write(
         &driver,
         format!(
-            "#define TOKEN {token:?}\n#define GAIN {}\n#define U {}\n#define Y {}\n{DRIVER}",
+            "#define TOKEN {token:?}\n#define GAIN {}\n#define SCALE {}\n#define U {}\n#define Y {}\n{DRIVER}",
             reference("gain"),
+            reference("scale"),
             reference("u"),
             reference("y"),
         ),
@@ -89,19 +90,21 @@ const SOURCE: &str = r#"
 model ConstantCall
   function apply
     input Real coefficients[3];
+    input Real scale;
     input Real gain[3];
     input Real x[3];
     output Real result[3];
   algorithm
     for i in 1:3 loop
-      result[i] := coefficients[i] * x[i] + gain[i];
+      result[i] := scale * coefficients[i] * x[i] + gain[i];
     end for;
     annotation(Inline=false);
   end apply;
   constant Real coefficients[3] = {1.25, -0.0, 3.5};
   parameter Real gain[3] = {4, 5, 6};
+  input Real scale;
   input Real u[3];
-  output Real y[3] = apply(coefficients, gain, u);
+  output Real y[3] = apply(coefficients, scale, gain, u);
 end ConstantCall;
 "#;
 
@@ -115,11 +118,12 @@ static void run(double gain) {
     assert(m != NULL);
     assert(fmi3EnterInitializationMode(m, false, 0, 0, false, 0) == fmi3OK);
     assert(fmi3SetFloat64(m, (fmi3ValueReference[]){GAIN}, 1, (double[]){gain, 2, 3}, 3) == fmi3OK);
+    assert(fmi3SetFloat64(m, (fmi3ValueReference[]){SCALE}, 1, (double[]){2}, 1) == fmi3OK);
     assert(fmi3SetFloat64(m, (fmi3ValueReference[]){U}, 1, (double[]){2, 1, 4}, 3) == fmi3OK);
     assert(fmi3ExitInitializationMode(m) == fmi3OK);
     double out[3];
     assert(fmi3GetFloat64(m, (fmi3ValueReference[]){Y}, 1, out, 3) == fmi3OK);
-    assert(out[0] == gain + 2.5 && out[1] == 2 && out[2] == 17);
+    assert(out[0] == gain + 5 && out[1] == 2 && out[2] == 31);
     fmi3FreeInstance(m);
 }
 
