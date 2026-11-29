@@ -787,3 +787,517 @@ fn function_index_parameter_preserves_call_site_specialization() {
         ));
     });
 }
+
+/// Expression ids of [`exact_index_model`].
+struct ExactIndexIds {
+    base: u32,
+    exact: u32,
+    difference: u32,
+    dynamic: u32,
+    overflow: u32,
+    quotient: u32,
+    negative: u32,
+    past_end: u32,
+}
+
+fn integer_literals<'dae, const N: usize>(
+    expressions: &mut dae::Expressions<'_, 'dae>,
+    at: dae::DaeProvenance,
+    values: [i64; N],
+) -> Result<[dae::ExprId<'dae>; N], dae::DaeConstructionError> {
+    let mut ids = Vec::with_capacity(N);
+    for value in values {
+        ids.push(
+            expressions
+                .at(at)
+                .literal(dae::DaeLiteral::Integer(value))?,
+        );
+    }
+    Ok(ids
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("one expression per literal")))
+}
+
+/// `x[2^53 + 1 - 2^53]`, a dynamic index, overflow, a Real quotient of two
+/// Integers and out-of-range indices.
+fn exact_index_model() -> (dae::Dae, ExactIndexIds) {
+    let mut sources = SourceMap::new();
+    let source = sources.add(
+        "exact_index.mo",
+        "Real x[1]; input Integer runtimeIndex; x[9007199254740993 - 9007199254740992]; x[runtimeIndex];",
+    );
+    let declaration = provenance(source, 0, 10);
+    let input_at = provenance(source, 12, 36);
+    let use_at = provenance(source, 38, 94);
+    let mut ids = None;
+    let model = dae::Dae::construct(sources, |model| {
+        let (real_array, integer) = model.types(|types| {
+            Ok((
+                types.intern(
+                    TypeId::new(0),
+                    dae::ValueType::array(dae::ScalarType::Real, [1]),
+                    declaration,
+                )?,
+                types.intern(
+                    TypeId::new(1),
+                    dae::ValueType::scalar(dae::ScalarType::Integer),
+                    input_at,
+                )?,
+            ))
+        })?;
+        let (x, runtime_index) = model.variables(|variables| {
+            Ok((
+                variables.algebraic(
+                    VarName::new("x"),
+                    real_array,
+                    declaration,
+                    dae::VariableAttributes::default(),
+                )?,
+                variables.input(
+                    VarName::new("runtimeIndex"),
+                    integer,
+                    dae::InputVariability::Discrete,
+                    input_at,
+                    dae::VariableAttributes::default(),
+                )?,
+            ))
+        })?;
+        ids = Some(model.expressions(|expressions| {
+            let [lhs, rhs, negative, two, maximum, one, three] = integer_literals(
+                expressions,
+                use_at,
+                [
+                    9_007_199_254_740_993,
+                    9_007_199_254_740_992,
+                    -1,
+                    2,
+                    i64::MAX,
+                    1,
+                    3,
+                ],
+            )?;
+            let difference =
+                expressions
+                    .at(use_at)
+                    .binary(dae::BinaryOperator::Subtract, lhs, rhs)?;
+            let base = expressions
+                .at(use_at)
+                .coordinate(dae::CoordinateInput::Algebraic(x))?;
+            let dynamic = expressions
+                .at(use_at)
+                .coordinate(dae::CoordinateInput::Input(runtime_index))?;
+            let overflow = expressions
+                .at(use_at)
+                .binary(dae::BinaryOperator::Add, maximum, one)?;
+            let quotient =
+                expressions
+                    .at(use_at)
+                    .binary(dae::BinaryOperator::Divide, three, two)?;
+            let mut indexed = [0_u32; 4];
+            for (slot, index) in indexed.iter_mut().zip([difference, dynamic, negative, two]) {
+                let subscript = dae::Subscript::Index {
+                    expression: index,
+                    provenance: use_at,
+                };
+                *slot = expressions.at(use_at).index(base, [subscript])?.index();
+            }
+            Ok(ExactIndexIds {
+                base: base.index(),
+                exact: indexed[0],
+                difference: difference.index(),
+                dynamic: indexed[1],
+                overflow: overflow.index(),
+                quotient: quotient.index(),
+                negative: indexed[2],
+                past_end: indexed[3],
+            })
+        })?);
+        Ok(())
+    })
+    .unwrap();
+
+    (model, ids.unwrap())
+}
+
+#[test]
+fn exact_static_index_projection_preserves_i64_arithmetic() {
+    let (model, ids) = exact_index_model();
+    model.inspect(|view| {
+        let id = |raw: u32| view.expression_id(raw as usize).unwrap();
+        assert_eq!(
+            project_static_integer(view, id(ids.difference), 0, None),
+            Ok(1)
+        );
+        assert_eq!(
+            project_indexed_scalar(view, id(ids.exact), 0, None),
+            Ok((id(ids.base), 0))
+        );
+        assert!(matches!(
+            project_indexed_scalar(view, id(ids.exact), 1, None),
+            Err(StaticProjectionError::Projection(
+                ProjectionError::ScalarOutOfBounds {
+                    index: 1,
+                    count: 1,
+                    ..
+                }
+            ))
+        ));
+        assert!(matches!(
+            project_indexed_scalar(view, id(ids.dynamic), 0, None),
+            Err(StaticProjectionError::Projection(
+                ProjectionError::DynamicSubscript { .. }
+            ))
+        ));
+        assert!(matches!(
+            project_static_integer(view, id(ids.overflow), 0, None),
+            Err(StaticProjectionError::Projection(
+                ProjectionError::IntegerOverflow { .. }
+            ))
+        ));
+        for (indexed, index) in [(ids.negative, -1), (ids.past_end, 2)] {
+            assert!(matches!(
+                project_indexed_scalar(view, id(indexed), 0, None),
+                Err(StaticProjectionError::Projection(
+                    ProjectionError::IndexOutOfBounds {
+                        index: found,
+                        extent: 1,
+                        ..
+                    }
+                )) if found == index
+            ));
+        }
+    });
+}
+
+/// MLS §10.6: `3 / 2` is the Real 1.5, so it has no exact i64 value even
+/// though both operands are Integer literals.
+#[test]
+fn exact_static_integer_rejects_real_quotients_of_integers() {
+    let (model, ids) = exact_index_model();
+    model.inspect(|view| {
+        let quotient = view.expression_id(ids.quotient as usize).unwrap();
+        assert!(matches!(
+            project_static_integer(view, quotient, 0, None),
+            Err(StaticProjectionError::NotIntegerExpression { .. })
+        ));
+        let base = view.expression_id(ids.base as usize).unwrap();
+        assert!(matches!(
+            project_static_integer(view, base, 0, None),
+            Err(StaticProjectionError::NotIntegerExpression { .. })
+        ));
+        assert!(matches!(
+            project_indexed_scalar(view, base, 0, None),
+            Err(StaticProjectionError::NotIndexExpression { .. })
+        ));
+    });
+}
+
+#[test]
+fn exact_index_projection_requires_a_valid_domain_point_for_binders() {
+    let mut sources = SourceMap::new();
+    let source = sources.add(
+        "domain_index.mo",
+        "Real R[3]; for phase in 1:3 loop R[phase]",
+    );
+    let at = provenance(source, 0, 41);
+    let mut domain_id = 0_u32;
+    let mut indexed_id = 0_u32;
+    let model = dae::Dae::construct(sources, |model| {
+        let real_array = model.types(|types| {
+            types.intern(
+                TypeId::new(0),
+                dae::ValueType::array(dae::ScalarType::Real, [3]),
+                at,
+            )
+        })?;
+        let x = model.variables(|variables| {
+            variables.algebraic(
+                VarName::new("R"),
+                real_array,
+                at,
+                dae::VariableAttributes::default(),
+            )
+        })?;
+        let domain = model.domains(|domains| {
+            domains.structured(
+                StructuredIndexDomain {
+                    binders: vec![StructuredIndexBinder {
+                        provenance: rumoca_core::IndexBinderProvenance::Generated,
+                        id: 0,
+                        display_name: "phase".to_owned(),
+                        lower: 1,
+                        upper: 3,
+                        step: 1,
+                    }],
+                },
+                at,
+            )
+        })?;
+        let binder = model.domains(|domains| domains.binder(domain, 0, at))?;
+        let indexed = model.expressions(|expressions| {
+            let base = expressions
+                .at(at)
+                .coordinate(dae::CoordinateInput::Algebraic(x))?;
+            let phase = expressions.at(at).binder(binder)?;
+            expressions.at(at).index(
+                base,
+                [dae::Subscript::Index {
+                    expression: phase,
+                    provenance: at,
+                }],
+            )
+        })?;
+        domain_id = domain.index();
+        indexed_id = indexed.index();
+        Ok(())
+    })
+    .unwrap();
+    model.inspect(|view| {
+        let domain = view.domain_id(domain_id as usize).unwrap();
+        let indexed = view.expression_id(indexed_id as usize).unwrap();
+        let (_, flat) = project_indexed_scalar(view, indexed, 0, Some((domain, &[2]))).unwrap();
+        assert_eq!(flat, 1);
+        assert!(matches!(
+            project_indexed_scalar(view, indexed, 0, None),
+            Err(StaticProjectionError::Projection(
+                ProjectionError::DynamicSubscript { .. }
+            ))
+        ));
+        assert!(matches!(
+            project_indexed_scalar(view, indexed, 0, Some((domain, &[4]))),
+            Err(StaticProjectionError::InvalidDomainPoint { .. })
+        ));
+    });
+}
+
+#[test]
+fn enumeration_integer_subscripts_remain_supported() {
+    let mut sources = SourceMap::new();
+    let source_text = "enumeration subscript x[2]";
+    let source = sources.add("enumeration_index.mo", source_text);
+    let at = provenance(source, 0, source_text.len());
+    let mut indexed_id = 0_u32;
+    let model = dae::Dae::construct(sources, |model| {
+        let target_type = model.types(|types| {
+            types.intern(
+                TypeId::new(0),
+                dae::ValueType::array(dae::ScalarType::Real, [3]),
+                at,
+            )
+        })?;
+        let target = model.variables(|variables| {
+            variables.algebraic(
+                VarName::new("x"),
+                target_type,
+                at,
+                dae::VariableAttributes::default(),
+            )
+        })?;
+        let indexed = model.expressions(|expressions| {
+            let base = expressions
+                .at(at)
+                .coordinate(dae::CoordinateInput::Algebraic(target))?;
+            let index = expressions.at(at).enumeration_literal(2)?;
+            expressions.at(at).index(
+                base,
+                [dae::Subscript::Index {
+                    expression: index,
+                    provenance: at,
+                }],
+            )
+        })?;
+        indexed_id = indexed.index();
+        Ok(())
+    })
+    .unwrap();
+
+    model.inspect(|view| {
+        let indexed = view.expression_id(indexed_id as usize).unwrap();
+        assert_eq!(project_indexed_scalar(view, indexed, 0, None).unwrap().1, 1);
+        let dae::ExpressionOperation::Index { subscripts, .. } =
+            view.expression(indexed).unwrap().operation()
+        else {
+            unreachable!("the fixture is an index expression");
+        };
+        let Some(dae::SubscriptView::Index { expression, .. }) = subscripts.get(0) else {
+            unreachable!("the fixture has one scalar subscript");
+        };
+        assert_eq!(project_static_integer(view, expression, 0, None), Ok(2));
+    });
+}
+
+#[test]
+fn integer_matrix_products_and_scalar_broadcasts_select_exact_index_slices() {
+    let mut sources = SourceMap::new();
+    let source_text = "{1,1} * {{1,2},{3,4}}; x[{4,6}]";
+    let source = sources.add("integer_matrix_index.mo", source_text);
+    let at = provenance(source, 0, source_text.len());
+    let mut indexed_ids = [0_u32; 3];
+    let model = dae::Dae::construct(sources, |model| {
+        let target_type = model.types(|types| {
+            types.intern(
+                TypeId::new(0),
+                dae::ValueType::array(dae::ScalarType::Real, [6]),
+                at,
+            )
+        })?;
+        let target = model.variables(|variables| {
+            variables.algebraic(
+                VarName::new("x"),
+                target_type,
+                at,
+                dae::VariableAttributes::default(),
+            )
+        })?;
+        let (matrix_index, scaled_index, elementwise_index) = model.expressions(|expressions| {
+            let one = expressions.at(at).literal(dae::DaeLiteral::Integer(1))?;
+            let two = expressions.at(at).literal(dae::DaeLiteral::Integer(2))?;
+            let three = expressions.at(at).literal(dae::DaeLiteral::Integer(3))?;
+            let four = expressions.at(at).literal(dae::DaeLiteral::Integer(4))?;
+            let row_vector = expressions.at(at).array([one, one])?;
+            let row_one = expressions.at(at).array([one, two])?;
+            let row_two = expressions.at(at).array([three, four])?;
+            let matrix = expressions.at(at).array([row_one, row_two])?;
+            let matrix_product =
+                expressions
+                    .at(at)
+                    .binary(dae::BinaryOperator::Multiply, row_vector, matrix)?;
+
+            let vector = expressions.at(at).array([one, two])?;
+            let scaled = expressions
+                .at(at)
+                .binary(dae::BinaryOperator::Multiply, two, vector)?;
+            let elementwise =
+                expressions
+                    .at(at)
+                    .binary(dae::BinaryOperator::ElementwiseMultiply, two, vector)?;
+            let base = expressions
+                .at(at)
+                .coordinate(dae::CoordinateInput::Algebraic(target))?;
+            let matrix_index = expressions.at(at).index(
+                base,
+                [dae::Subscript::Value {
+                    expression: matrix_product,
+                    provenance: at,
+                }],
+            )?;
+            let scaled_index = expressions.at(at).index(
+                base,
+                [dae::Subscript::Value {
+                    expression: scaled,
+                    provenance: at,
+                }],
+            )?;
+            let elementwise_index = expressions.at(at).index(
+                base,
+                [dae::Subscript::Value {
+                    expression: elementwise,
+                    provenance: at,
+                }],
+            )?;
+            Ok((matrix_index, scaled_index, elementwise_index))
+        })?;
+        indexed_ids = [
+            matrix_index.index(),
+            scaled_index.index(),
+            elementwise_index.index(),
+        ];
+        Ok(())
+    })
+    .unwrap();
+
+    model.inspect(|view| {
+        for (expression_id, expected) in [
+            (indexed_ids[0], [3, 5]),
+            (indexed_ids[1], [1, 3]),
+            (indexed_ids[2], [1, 3]),
+        ] {
+            let indexed = view.expression_id(expression_id as usize).unwrap();
+            for (scalar, expected_flat) in expected.into_iter().enumerate() {
+                let mut visited = Vec::new();
+                let record = |_, base_scalar| visited.push(base_scalar);
+                for_each_scalar_coordinate(view, indexed, scalar, None, record).unwrap();
+                assert_eq!(visited, [expected_flat]);
+                let (_, flat) = project_indexed_scalar(view, indexed, scalar, None).unwrap();
+                assert_eq!(flat, expected_flat);
+            }
+        }
+    });
+}
+
+/// MLS §10.6: `M ^ 2` is the matrix product `M * M`, so its entries are not
+/// the element-wise powers of `M`. `x[(M ^ 2) * {1, 0}]` with
+/// `M = {{1, 2}, {2, 1}}` selects `x[{5, 4}]`, which projection does not
+/// compute: every scalar of `x` remains a conservative dependency.
+#[test]
+fn integer_matrix_power_subscripts_remain_dynamic() {
+    let mut sources = SourceMap::new();
+    let source_text = "x[({{1,2},{2,1}} ^ 2) * {1,0}]";
+    let source = sources.add("integer_matrix_power_index.mo", source_text);
+    let at = provenance(source, 0, source_text.len());
+    let mut indexed_id = 0_u32;
+    let model = dae::Dae::construct(sources, |model| {
+        let target_type = model.types(|types| {
+            types.intern(
+                TypeId::new(0),
+                dae::ValueType::array(dae::ScalarType::Real, [6]),
+                at,
+            )
+        })?;
+        let target = model.variables(|variables| {
+            variables.algebraic(
+                VarName::new("x"),
+                target_type,
+                at,
+                dae::VariableAttributes::default(),
+            )
+        })?;
+        let indexed = model.expressions(|expressions| {
+            let zero = expressions.at(at).literal(dae::DaeLiteral::Integer(0))?;
+            let one = expressions.at(at).literal(dae::DaeLiteral::Integer(1))?;
+            let two = expressions.at(at).literal(dae::DaeLiteral::Integer(2))?;
+            let row_one = expressions.at(at).array([one, two])?;
+            let row_two = expressions.at(at).array([two, one])?;
+            let matrix = expressions.at(at).array([row_one, row_two])?;
+            let power = expressions
+                .at(at)
+                .binary(dae::BinaryOperator::Power, matrix, two)?;
+            let column = expressions.at(at).array([one, zero])?;
+            let product =
+                expressions
+                    .at(at)
+                    .binary(dae::BinaryOperator::Multiply, power, column)?;
+            let base = expressions
+                .at(at)
+                .coordinate(dae::CoordinateInput::Algebraic(target))?;
+            expressions.at(at).index(
+                base,
+                [dae::Subscript::Value {
+                    expression: product,
+                    provenance: at,
+                }],
+            )
+        })?;
+        indexed_id = indexed.index();
+        Ok(())
+    })
+    .unwrap();
+
+    model.inspect(|view| {
+        let indexed = view.expression_id(indexed_id as usize).unwrap();
+        for scalar in 0..2 {
+            let mut visited = Vec::new();
+            let record = |_, base_scalar| visited.push(base_scalar);
+            for_each_scalar_coordinate(view, indexed, scalar, None, record).unwrap();
+            visited.sort_unstable();
+            visited.dedup();
+            assert_eq!(visited, [0, 1, 2, 3, 4, 5]);
+            assert!(matches!(
+                project_indexed_scalar(view, indexed, scalar, None),
+                Err(StaticProjectionError::Projection(
+                    ProjectionError::DynamicSubscript { .. }
+                ))
+            ));
+        }
+    });
+}
