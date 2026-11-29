@@ -9,10 +9,26 @@
 use super::*;
 use rumoca_ir_ast::ExpressionTransformer;
 
+/// A record binding's value and source, each with its record constructor
+/// calls in their bound form.
+pub(super) fn normalize_binding(
+    tree: &ast::ClassTree,
+    table: &ast::RecordConstructorTable,
+    binding: &RecordBindingProjection<'_>,
+) -> InstantiateResult<(ast::Expression, Option<ast::Expression>)> {
+    let scope = binding.source_scope.as_ref();
+    let value = normalize_record_calls(tree, table, scope, binding.value)?;
+    let source = binding
+        .source
+        .map(|source| normalize_record_calls(tree, table, scope, source))
+        .transpose()?;
+    Ok((value, source))
+}
+
 /// The record binding `expr` with every record constructor call it holds
 /// given named arguments in input order; a call that cannot be bound is
 /// refused.
-pub(super) fn normalize_record_calls(
+fn normalize_record_calls(
     tree: &ast::ClassTree,
     table: &ast::RecordConstructorTable,
     scope: Option<&ast::QualifiedName>,
@@ -50,20 +66,19 @@ impl ExpressionTransformer for RecordCallNormalizer<'_> {
             .into_iter()
             .map(|arg| self.transform_expression(arg))
             .collect::<Vec<_>>();
-        let inputs = constructor_class_for_call(self.tree, &comp, self.scope)
-            .and_then(|record| record.def_id)
-            .and_then(|record| self.table.get(&record));
-        let args = match inputs {
-            Some(inputs) if self.refusal.is_none() => {
-                match bind_constructor_arguments(&comp, args.clone(), inputs, span) {
-                    Ok(bound) => bound,
-                    Err(refusal) => {
-                        self.refusal = Some(refusal);
-                        args
-                    }
-                }
+        let bound = match self.constructor_inputs(&comp, span) {
+            Ok(Some(inputs)) if self.refusal.is_none() => {
+                bind_constructor_arguments(&comp, args.clone(), inputs, span)
             }
-            _ => args,
+            Ok(_) => Ok(args.clone()),
+            Err(refusal) => Err(refusal),
+        };
+        let args = match bound {
+            Ok(bound) => bound,
+            Err(refusal) => {
+                self.refusal.get_or_insert(refusal);
+                args
+            }
         };
         ast::Expression::FunctionCall {
             comp: self.transform_component_ref_inner(comp),
@@ -71,6 +86,36 @@ impl ExpressionTransformer for RecordCallNormalizer<'_> {
             is_partial_application,
             span,
         }
+    }
+}
+
+impl<'a> RecordCallNormalizer<'a> {
+    /// The constructor inputs of the record class `comp` calls, or `None` when
+    /// the call is no record constructor call. A record with no issued
+    /// signature is refused: no binding is derived anew here.
+    ///
+    /// A record that declares its own constructors has no signature in the
+    /// table: its call is a call of one of them (MLS 3.7 §14.3), which
+    /// `constructor_class_for_call` does not take for a record constructor.
+    fn constructor_inputs(
+        &self,
+        comp: &ast::ComponentReference,
+        span: rumoca_core::Span,
+    ) -> InstantiateResult<Option<&'a [ast::RecordConstructorInput]>> {
+        let Some(record) = constructor_class_for_call(self.tree, comp, self.scope) else {
+            return Ok(None);
+        };
+        record
+            .def_id
+            .and_then(|def_id| self.table.get(&def_id))
+            .map(|inputs| Some(inputs.as_slice()))
+            .ok_or_else(|| {
+                Box::new(InstantiateError::record_constructor_arguments(
+                    comp.to_string(),
+                    "no constructor signature was issued for this record".to_string(),
+                    span,
+                ))
+            })
     }
 }
 

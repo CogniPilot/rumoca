@@ -60,23 +60,8 @@ pub(crate) fn propagate_record_binding_to_fields(
     };
     // MLS 3.7 §12.6: the binding's record constructor calls, each in its one
     // bound form (named arguments in input order) before any field is taken.
-    let value = record_calls::normalize_record_calls(
-        tree,
-        &ctx.record_constructors,
-        binding.source_scope.as_ref(),
-        binding.value,
-    )?;
-    let source = binding
-        .source
-        .map(|source| {
-            record_calls::normalize_record_calls(
-                tree,
-                &ctx.record_constructors,
-                binding.source_scope.as_ref(),
-                source,
-            )
-        })
-        .transpose()?;
+    let (value, source) =
+        record_calls::normalize_binding(tree, &ctx.record_constructors, &binding)?;
     let binding = RecordBindingProjection {
         value: &value,
         source: source.as_ref(),

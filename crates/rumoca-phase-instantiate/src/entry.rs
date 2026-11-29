@@ -180,7 +180,8 @@ impl InstantiateContext {
     }
 }
 
-/// MLS 3.7 §12.6: every record class's constructor inputs, in order, from
+/// MLS 3.7 §12.6: the constructor inputs of every record class the tree
+/// holds (each nested class visited, keyed by its declaration), in order, from
 /// its effective components (inherited ones first, the record's own
 /// overriding in place, extends modifications applied): the one table every
 /// later phase binds a constructor call by. A component that does not allow a
@@ -190,13 +191,19 @@ pub(crate) fn record_constructor_table(
 ) -> InstantiateResult<ast::RecordConstructorTable> {
     let mut cache = crate::inheritance::InheritanceCache::default();
     let mut table = ast::RecordConstructorTable::default();
-    for &def_id in tree.def_map.keys() {
-        let Some(record) = tree
-            .get_class_by_def_id(def_id)
-            .filter(|class| class.class_type == rumoca_core::ClassType::Record)
+    let mut pending: Vec<&ast::ClassDef> = tree.definitions.classes.values().collect();
+    while let Some(class) = pending.pop() {
+        pending.extend(class.classes.values());
+        let (rumoca_core::ClassType::Record, Some(def_id)) = (&class.class_type, class.def_id)
         else {
             continue;
         };
+        let record = class;
+        // A record that declares its own constructors has no automatic one
+        // (MLS 3.7 §14.3), so no signature is issued for it.
+        if ast::declared_record_constructors(record, |id| tree.get_class_by_def_id(id)).is_some() {
+            continue;
+        }
         let effective =
             crate::inheritance::get_effective_components_with_cache(tree, record, &mut cache)?;
         let components = if effective.is_empty() {
