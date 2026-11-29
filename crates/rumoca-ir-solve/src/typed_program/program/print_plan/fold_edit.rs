@@ -1,13 +1,15 @@
-//! A fold transition may return its incoming array with an element or a small slice
-//! replaced. Return those edits to the caller, which already owns the array.
-//! All other carried outputs and all reads see the ordinary old values until
-//! the transition completes. Both arms of a conditional must prove the fact.
+//! Return sparse replacements to the caller, which already owns each carry.
+//! Reads still see the incoming arrays until the transition completes.
 use serde::Serialize;
 
 use super::super::{
     SolveOperation, SolveRegisterId, SolveRegisterPlacement, SolveSlotPlacement, SolveStorageClass,
     TypedProgram,
 };
+use updates::{RegisterUses, SparseUpdates};
+
+mod span;
+mod updates;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct FoldEdit {
@@ -24,26 +26,26 @@ pub(super) struct FoldEdit {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Change {
     Unchanged,
-    Element,
-    Slice {
-        count: u32,
-    },
+    Updates(SparseUpdates),
     Branch {
         yes: Box<FoldEdit>,
         no: Box<FoldEdit>,
     },
 }
 
-pub(super) fn plan(op: &SolveOperation) -> Option<FoldEdit> {
+pub(super) fn plan(op: &SolveOperation) -> Option<Vec<FoldEdit>> {
     let SolveOperation::Fold { transition, .. } = op else {
         return None;
     };
-    transition
+    let uses = RegisterUses::new(transition.body());
+    let edits: Vec<_> = transition
         .outputs()
         .iter()
         .enumerate()
         .filter(|(_, ty)| ty.scalar_count() > 1)
-        .find_map(|(output, _)| region(transition.body(), output, &[output]))
+        .filter_map(|(output, _)| region(transition.body(), &uses, output, &[output], true))
+        .collect();
+    (!edits.is_empty()).then_some(edits)
 }
 
 fn input(program: &TypedProgram, register: SolveRegisterId) -> Option<usize> {
@@ -57,7 +59,13 @@ fn input(program: &TypedProgram, register: SolveRegisterId) -> Option<usize> {
     Some(argument)
 }
 
-fn region(program: &TypedProgram, output: usize, inputs: &[usize]) -> Option<FoldEdit> {
+fn region(
+    program: &TypedProgram,
+    uses: &RegisterUses,
+    output: usize,
+    inputs: &[usize],
+    allow_span: bool,
+) -> Option<FoldEdit> {
     let slot = program
         .slots()
         .iter()
@@ -83,44 +91,23 @@ fn region(program: &TypedProgram, output: usize, inputs: &[usize]) -> Option<Fol
     {
         return None;
     }
-    let (producer, op) = ops[..store].iter().enumerate().rev().find(|(_, op)| {
-        let mut defines = false;
-        op.operation()
-            .visit_output_registers(|r| defines |= r == result);
-        defines
-    })?;
+    let producer = uses.producer(result, store)?;
     let change = if input(program, result).is_some_and(|arg| inputs.contains(&arg)) {
         Change::Unchanged
     } else {
-        let mut uses = 0;
-        for op in ops {
-            op.operation()
-                .visit_input_registers(|r| uses += usize::from(r == result));
-        }
-        if uses != 1 {
-            return None;
-        }
-        match op.operation() {
-            SolveOperation::UpdateElement { aggregate, .. }
-                if input(program, *aggregate).is_some_and(|arg| inputs.contains(&arg)) =>
-            {
-                Change::Element
-            }
-            SolveOperation::UpdateSlice {
-                aggregate, value, ..
-            }
-            | SolveOperation::UpdateView {
-                aggregate, value, ..
-            } if input(program, *aggregate).is_some_and(|arg| inputs.contains(&arg)) => {
-                sparse_slice(program, *aggregate, *value)?
-            }
+        match ops[producer].operation() {
+            SolveOperation::UpdateElement { .. }
+            | SolveOperation::UpdateSlice { .. }
+            | SolveOperation::UpdateView { .. } => Change::Updates(SparseUpdates::collect(
+                program, uses, result, store, inputs, allow_span,
+            )?),
             SolveOperation::Conditional {
                 destinations,
                 captures,
                 if_true,
                 if_false,
                 ..
-            } if destinations.len() == 1 => {
+            } if destinations.len() == 1 && uses.only_used_at(result, store) => {
                 let child_inputs: Vec<_> = captures
                     .iter()
                     .enumerate()
@@ -133,9 +120,19 @@ fn region(program: &TypedProgram, output: usize, inputs: &[usize]) -> Option<Fol
                 if child_inputs.is_empty() {
                     return None;
                 }
+                let child = |program| {
+                    region(
+                        program,
+                        &RegisterUses::new(program),
+                        0,
+                        &child_inputs,
+                        false,
+                    )
+                    .map(Box::new)
+                };
                 Change::Branch {
-                    yes: Box::new(region(if_true.body(), 0, &child_inputs)?),
-                    no: Box::new(region(if_false.body(), 0, &child_inputs)?),
+                    yes: child(if_true.body())?,
+                    no: child(if_false.body())?,
                 }
             }
             _ => return None,
@@ -148,21 +145,10 @@ fn region(program: &TypedProgram, output: usize, inputs: &[usize]) -> Option<Fol
         result: result.index(),
         producer,
         capacity: match &change {
-            Change::Unchanged | Change::Element => 1,
-            Change::Slice { count } => *count,
+            Change::Unchanged => 1,
+            Change::Updates(updates) => updates.capacity(),
             Change::Branch { yes, no } => yes.capacity.max(no.capacity),
         },
         change,
     })
-}
-
-fn sparse_slice(
-    program: &TypedProgram,
-    aggregate: SolveRegisterId,
-    value: SolveRegisterId,
-) -> Option<Change> {
-    let count = program.register_types()[value.index()].scalar_count();
-    let extent = program.register_types()[aggregate.index()].scalar_count();
-    // Each returned value carries an index. Keep dense replacements on the ordinary path.
-    (count > 0 && count <= extent / 4).then_some(Change::Slice { count })
 }

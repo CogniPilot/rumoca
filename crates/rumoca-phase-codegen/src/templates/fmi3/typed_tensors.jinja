@@ -4,8 +4,8 @@
 if (r{{ index }}[0]<1 || r{{ index }}[0]>{{ extent }}) return 1;
 {% endmacro %}
 
-{%- macro slice_edit(output, value) -%}
-RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ output }}];
+{%- macro slice_edit(edit, value) -%}
+RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ value }}[0]));
 {% endmacro %}
 
@@ -13,7 +13,16 @@ delta[k].index=offset; memcpy(&delta[k].value, &r{{ value }}[k], sizeof(r{{ valu
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
 {% if op.operation in ["scale", "matrix_multiply", "cross"] and (ty.scalar.kind != "real" or ty.scalar.profile.format != "binary64") %}{{ fail("unsupported-feature:fmi.c.pure-call: non-Real tensor arithmetic") }}{% endif -%}
-{% if op.operation == "fill" -%}
+{% if edit and edit.span|default(none) -%}
+{
+{% for axis in edit.span.indices -%}
+{{ bounds(axis.register, axis.extent) -}}
+{% endfor -%}
+RmcFoldSpan* delta=(RmcFoldSpan*)out[{{ edit.output }}];
+delta->offset={{ edit.span.offset }}{% for axis in edit.span.indices %}+(size_t)(r{{ axis.register }}[0]-1)*{{ axis.stride }}{% endfor %};
+memcpy(delta->values, r{{ op.value }}, {{ program.register_types[op.value].scalar_count }} * sizeof(r{{ op.value }}[0]));
+}
+{% elif op.operation == "fill" -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=r{{ op.value }}[0];
 {% elif op.operation == "identity" -%}
 {% set size = ty.dimensions[0] -%}
@@ -106,7 +115,7 @@ index=index*{{ shape[loop.index0] }}+(size_t)(r{{ index }}[0]-1);
 {% endfor -%}
 {% if op.operation == "update_element" -%}
 {% if edit -%}
-RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}];
+RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
 delta->index=index; memcpy(&delta->value, r{{ op.value }}, sizeof(r{{ op.value }}[0]));
 {% else -%}
 {{ copy(dst, "r" ~ op.aggregate) -}}
@@ -127,7 +136,7 @@ for (size_t k=0; k<{{ slice.scalar_count }}; ++k) { size_t rest=k; size_t offset
 offset+=({{ op.origin[i] }}+rest%{{ slice.dimensions[i] }})*{{ stride }}; rest/={{ slice.dimensions[i] }};
 {% endfor -%}
 {% if edit -%}
-{{ slice_edit(edit.output, op.value) -}}
+{{ slice_edit(edit, op.value) -}}
 {% elif op.operation == "update_slice" -%}
 {{ dst }}[offset]=r{{ op.value }}[k];
 {% else -%}
@@ -151,7 +160,7 @@ offset+=({{ axis.span.origin }}+rest%{{ axis.span.extent }})*{{ stride }}; rest/
 {% endif -%}
 {% endfor -%}
 {% if edit -%}
-{{ slice_edit(edit.output, op.value) -}}
+{{ slice_edit(edit, op.value) -}}
 {% elif op.operation == "update_view" -%}
 {{ dst }}[offset]=r{{ op.value }}[k];
 {% else -%}

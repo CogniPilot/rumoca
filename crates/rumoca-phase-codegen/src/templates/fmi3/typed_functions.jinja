@@ -146,13 +146,35 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 if (!fold_done)
 {% endif -%}
 {% if fold_edit -%}
-{ RmcFoldEdit delta[{{ fold_edit.capacity }}];
-for (size_t i=0; i<{{ fold_edit.capacity }}; ++i) delta[i].index=SIZE_MAX;
+{
+{% for e in fold_edit -%}
+{% if e.change.span|default(none) -%}
+{{ ctype(program.register_types[op.destinations[e.output]]) }} values{{ e.output }}[{{ e.capacity }}];
+RmcFoldSpan delta{{ e.output }}={0, values{{ e.output }}};
+{% elif e.change.kind != "unchanged" -%}
+RmcFoldEdit delta{{ e.output }}[{{ e.capacity }}];
+{% if e.change.kind == "branch" -%}
+for (size_t i=0; i<{{ e.capacity }}; ++i) delta{{ e.output }}[i].index=SIZE_MAX;
+{% endif -%}
+{% endif -%}
+{% endfor -%}
 const void* call_in[]={ {{ fold_items(op) }} };
-void* call_out[]={ {% for output in op.destinations %}{% if loop.index0 == fold_edit.output %}delta{% else %}r{{ output }}{% endif %},{% else %}NULL{% endfor %} };
+void* call_out[]={ {% for output in op.destinations %}{% set e = fold_edit|selectattr("output", "equalto", loop.index0)|first|default(none) %}{% if not e %}r{{ output }}{% elif e.change.kind == "unchanged" %}NULL{% else %}{% if e.change.span|default(none) %}&{% endif %}delta{{ e.output }}{% endif %},{% else %}NULL{% endfor %} };
 int status={{ region_name }}_fold(call_in, call_out, observer); if (status) return status;
-{% set dest="r" ~ op.destinations[fold_edit.output] -%}
-for (size_t i=0; i<{{ fold_edit.capacity }} && delta[i].index!=SIZE_MAX; ++i) memcpy(&{{ dest }}[delta[i].index], &delta[i].value, sizeof({{ dest }}[0]));
+{% for e in fold_edit -%}
+{% set dest="r" ~ op.destinations[e.output] -%}
+{% set delta="delta" ~ e.output -%}
+{% set span=e.change.span|default(none) -%}
+{% if span and span.step == 1 -%}
+memcpy(&{{ dest }}[{{ delta }}.offset], values{{ e.output }}, sizeof(values{{ e.output }}));
+{% elif span -%}
+for (size_t i=0; i<{{ e.capacity }}; ++i)
+    memcpy(&{{ dest }}[{{ delta }}.offset+i*{{ span.step }}], &values{{ e.output }}[i], sizeof({{ dest }}[0]));
+{% elif e.change.kind != "unchanged" -%}
+for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delta }}[i].index!=SIZE_MAX{% endif %}; ++i)
+    memcpy(&{{ dest }}[{{ delta }}[i].index], &{{ delta }}[i].value, sizeof({{ dest }}[0]));
+{% endif -%}
+{% endfor -%}
 }
 {% else -%}
 {% if device -%}
@@ -187,12 +209,22 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endif -%}
 {% endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, edit=none) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[]) -%}
+{% set edited_slots = carries|map(attribute="slot")|list -%}
+{% set edited_stores = carries|map(attribute="store")|list -%}
+{% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
+{% set patches = namespace(writes=branches, reads=[]) -%}
+{% for carry in carries|selectattr("change.kind", "equalto", "updates") -%}
+{% for write in carry.change.writes -%}
+{% set patches.writes = patches.writes + [{"producer": write.producer, "result": write.result, "output": carry.output, "offset": write.offset, "span": carry.change.span, "change": {"kind": "updates"}}] -%}
+{% endfor -%}
+{% set patches.reads = patches.reads + carry.change.reads -%}
+{% endfor -%}
+{% set edited_results = patches.writes|map(attribute="result")|list -%}
+{% set edits = program.print.fold_edits|default({}) -%}
 {% for issued in program.operations -%}
 {% set op = issued.operation -%}
 {% set child = name ~ "_region_" ~ loop.index0 -%}
-{% set edits=program.print.fold_edits|default({}) -%}
-{% set conditional_edit=edit and edit.producer == loop.index0 and edit.change.kind == "branch" -%}
 {% if issued.omitted|default(false) -%}
 {% elif op.operation == "check_assertion" and op.message.kind == "captures" -%}
 {{ definition(op.message.program.body, child ~ "_message", prefix, assertion_outputs, source_predicate_outputs, device) -}}
@@ -200,12 +232,13 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {{ definition(op.program.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {{ definition(op.program.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% elif op.operation == "conditional" -%}
-{{ definition(op.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, edit.change.yes if conditional_edit else none) -}}
-{{ definition(op.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, edit.change.no if conditional_edit else none) -}}
+{% set branch = branches|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
+{{ definition(op.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else []) -}}
+{{ definition(op.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else []) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% elif op.operation == "fold" -%}
-{{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none)) -}}
+{{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([])) -}}
 {% if op.continuation -%}
 {{ definition(op.continuation.body, child ~ "_continue", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% endif -%}
@@ -217,7 +250,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% for slot in program.slots -%}
 {% set stored = namespace(value=false) -%}
 {% for issued in program.operations %}{% if issued.operation.operation == "store" and issued.operation.slot == slot.id %}{% set stored.value = true %}{% endif %}{% endfor -%}
-{% if edit and edit.slot == slot.id %}{# The caller owns this fold carry. #}
+{% if slot.id in edited_slots %}{# The caller owns this fold carry. #}
 {% elif slot.storage == "input" and not stored.value and slot.value_type.scalar_count > 0 -%}
 {#- An input slot the body never writes reads the caller's array. -#}
 const {{ ctype(slot.value_type) }}* s{{ slot.id }} = {% if device %}(const {{ ctype(slot.value_type) }}*){% endif %}in[{{ input.index }}]; (void)s{{ slot.id }};
@@ -244,15 +277,21 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% if op.operation == "load" and op.slot in input.pointers and written.ids|select("equalto", op.destination)|list|length == 1 %}{% set alias.ids = alias.ids + [op.destination] %}{% endif -%}
 {% endfor -%}
 {% for ty in program.assigned_states.types|default([]) %}bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }}; {{ declaration("v" ~ loop.index0, ty) }}{% endfor %}
-{% for ty in program.register_types %}{% if loop.index0 not in alias.ids and not (edit and loop.index0 == edit.result and edit.change.kind != "unchanged") %}{{ declaration("r" ~ loop.index0, ty) }}{% endif %}{% endfor %}
+{% for ty in program.register_types %}{% if loop.index0 not in alias.ids and loop.index0 not in edited_results %}{{ declaration("r" ~ loop.index0, ty) }}{% endif %}{% endfor %}
 {% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) %}{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
-{% elif not edit or loop.index0 != edit.store -%}
-{% set edits=program.print.fold_edits|default({}) -%}
-{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit if edit and loop.index0 == edit.producer else none) }}{% endif %}{% endfor -%}
+{% elif loop.index0 not in edited_stores -%}
+{% set read = patches.reads|selectattr("operation", "equalto", loop.index0)|first|default(none) -%}
+{% if read -%}
+r{{ read.destination }}[0]=r{{ read.value }}[0];
+{% else -%}
+{% set edit = patches.writes|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
+{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit) -}}
+{% endif -%}
+{% endif %}{% endfor -%}
 {% set output = namespace(index=0) -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "output" -%}
-{% if not (slot.omitted|default(false)) and (not edit or edit.slot != slot.id) %}if (out[{{ output.index }}]) memcpy(out[{{ output.index }}], s{{ slot.id }}, sizeof(s{{ slot.id }}));
+{% if not (slot.omitted|default(false)) and slot.id not in edited_slots %}if (out[{{ output.index }}]) memcpy(out[{{ output.index }}], s{{ slot.id }}, sizeof(s{{ slot.id }}));
 {% endif -%}
 {% set output.index = output.index + 1 -%}
 {% endif -%}
@@ -295,6 +334,7 @@ if (!out) return 1;
 {%- macro functions(table, directional=[], device=false) -%}
 {% if table.owners|length > 0 -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
+typedef struct { size_t offset; void* values; } RmcFoldSpan;
 {#- Only typed constants call it, so a unit without one must not trip
     `-Wunused-function` under the wasm build's `-Werror`. #}
 #if defined(__GNUC__) || defined(__clang__)
