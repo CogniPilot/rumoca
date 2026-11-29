@@ -45,8 +45,9 @@ const run = (executable, ...args) => execFileSync(executable, args, {stdio: 'inh
 const artifact = name => join(out, name);
 mkdirSync(out, {recursive: true});
 
+const hostDefines = ['RMC_FMI3_INLINE_FACTORS', 'RMC_FMI3_NO_FALLBACK_REPORTS'];
 const deviceFlags = ['--target=nvptx64-nvidia-cuda', '-march=' + arch, '-x', 'c', '-std=c11',
-  '-DNDEBUG', '-DRMC_FMI3_INLINE_FACTORS', '-DRMC_CUDA_NUMERIC_LANE',
+  '-DNDEBUG', ...hostDefines.map(name => '-D' + name), '-DRMC_CUDA_NUMERIC_LANE',
   ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-ffreestanding',
   '-I' + join(here, 'freestanding'), '-I' + here, '-I' + source, '-I' + FMI_INCLUDE];
 const layout = execFileSync(clang, [...deviceFlags, '-Xclang', '-ast-dump=json', '-fsyntax-only',
@@ -108,7 +109,7 @@ run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
     artifact('ensemble.ptx'), '-o', artifact('ensemble.cubin'));
 const sha256 = createHash('sha256').update(readFileSync(artifact('ensemble.cubin'))).digest('hex');
 writeFileSync(artifact('ensemble.json'), JSON.stringify({
-  hostDefines: ['RMC_FMI3_INLINE_FACTORS'],
+  hostDefines,
   token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}),
   ...workspaceMetadata,
   callRealBits,

@@ -24,7 +24,9 @@ The output directory contains an architecture-specific `ensemble.cubin` and an `
 
 ```sh
 src=/tmp/cuda-timed/TimedCrossing/sources
-cc -O2 -ffp-contract=off -DNDEBUG -DRMC_FMI3_INLINE_FACTORS -I"$src" -I"$FMI_INCLUDE" -I"$CUDA_HOME/include" \
+manifest=/tmp/cuda-timed/gpu/ensemble.json
+mapfile -t host_flags < <(node -e 'for (const name of require(process.argv[1]).hostDefines) console.log("-D" + name)' "$manifest")
+cc -O2 -ffp-contract=off -DNDEBUG "${host_flags[@]}" -I"$src" -I"$FMI_INCLUDE" -I"$CUDA_HOME/include" \
   "$example/check-timed.c" "$src"/*.c -lcuda -lm -o /tmp/cuda-timed/check
 token=$(sed -n 's/.*instantiationToken="\([^"]*\)".*/\1/p' /tmp/cuda-timed/TimedCrossing/modelDescription.xml)
 workspace=$(node -p 'require("/tmp/cuda-timed/gpu/ensemble.json").workspaceBytes')
@@ -33,7 +35,7 @@ workspace=$(node -p 'require("/tmp/cuda-timed/gpu/ensemble.json").workspaceBytes
 
 Both lanes solve a 12-node resistive network whose voltages equal the input rate. The host and GPU retain its coupled factors across steps. The test compares two rates against the native CPU implementation and independent expected values. Both lanes process four clock ticks over 40 ms, with distinct state crossings at 11 ms and 5.5 ms.
 
-For models with coupled affine equations the CUDA build embeds persistent solver factors in each instance. Compile all host source units and the copy driver with the flags in the manifest’s `hostDefines` array. The GPU builder inspects Clang’s resolved field types and rejects host-owned pointers, including pointer typedefs nested in records. Run `node --test examples/codegen/cuda-fmi3/check-layout.mjs` to exercise these checks.
+For models with coupled affine equations the CUDA build embeds persistent solver factors in each instance. Its numeric deployment omits the per-instance projection fallback counters. Compile all host source units and the copy driver with the flags in the manifest’s `hostDefines` array. The GPU builder inspects Clang’s resolved field types and rejects host-owned pointers, including pointer typedefs nested in records. Run `node --test examples/codegen/cuda-fmi3/check-layout.mjs` to exercise these checks.
 
 ## Driver contract
 
@@ -46,7 +48,7 @@ Compile the host from exactly the same generated source, architecture width and 
 
 This implementation supports numeric components with inline state and null diagnostic callbacks. Host-owned storage, external services, strings and binaries require a serialization or device binding. Diagnostic formatting can trap on GPU. Numerical event clocks and both sides of the FMI transfer require model-specific regression tests. Each lane runs its own scalar solver. Throughput and latency depend heavily on model size, batch size, code generation and hardware.
 
-The numeric CUDA build only accepts lanes with null host diagnostic callbacks. Nested assertions follow the generated predicate bindings and invoke the internal model observer directly, preserving assertion evaluation and failure status. The normal FMI host build uses the manifest's `hostDefines` and retains its callbacks. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap use the driver's limits.
+The numeric CUDA build only accepts lanes with null host diagnostic callbacks. Nested assertions follow the generated predicate bindings and invoke the internal model observer directly, preserving assertion evaluation and failure status. The host build that supplies instances uses `hostDefines` for the matching layout. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap use the driver's limits.
 
 Arena aggregates can share an offset when their full-object LLVM lifetime markers prove they are never live together along the function's control flow. The lowering checks that every memory access occurs within the object's lifetime and keeps separate storage for addresses whose uses it cannot verify. The resulting frames contribute to the same workspace bound as separate allocations.
 

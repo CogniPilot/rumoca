@@ -26,16 +26,23 @@
 #pragma STDC FP_CONTRACT OFF
 #endif
 #define FMI3_FUNCTION_PREFIX {{ model_identifier }}_
-/* The prefix of the symbols the component's translation units share, in
-   every build (shared_prefix). A lane build (RMC_LANE_STATUS, SPEC_0044
-   ME-PROJ-003) adds a member to ModelInstance, so its units share names of
-   their own: a unit built without it does not link with one built with it. */
+/* Each ModelInstance layout has its own names for cross-unit symbols. */
 {% if me_refresh.keep.doubles > 0 -%}
 #if defined(RMC_FMI3_INLINE_FACTORS)
 #define RMC_INLINE_KEEP
 #endif
 {% endif -%}
-#if defined(RMC_INLINE_KEEP) && defined(RMC_LANE_STATUS)
+#if defined(RMC_FMI3_NO_FALLBACK_REPORTS)
+#if defined(RMC_LANE_STATUS)
+#error "RMC_FMI3_NO_FALLBACK_REPORTS cannot be combined with RMC_LANE_STATUS"
+#endif
+#define RMC_NO_FALLBACK_REPORTS
+#if defined(RMC_INLINE_KEEP)
+#define RMC_MODEL_PREFIX {{ model_identifier }}_inline_noreports_
+#else
+#define RMC_MODEL_PREFIX {{ model_identifier }}_noreports_
+#endif
+#elif defined(RMC_INLINE_KEEP) && defined(RMC_LANE_STATUS)
 #define RMC_MODEL_PREFIX {{ model_identifier }}_inline_lane_
 #elif defined(RMC_INLINE_KEEP)
 #define RMC_MODEL_PREFIX {{ model_identifier }}_inline_

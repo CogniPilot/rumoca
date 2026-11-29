@@ -84,6 +84,11 @@ and restoring an FMU state keeps the reports. The macro adds a member to
 `ModelInstance`, so it goes in every translation unit: the units of a lane
 build share names of their own and do not link with units built without it,
 and its `rmc_lane_report` is a hidden symbol for a host linked with them.
+The numeric CUDA example sets `RMC_FMI3_NO_FALLBACK_REPORTS` on every device
+unit and publishes it in `hostDefines` for its paired host build. This
+layout omits per-block fallback counters. The numerical fallback paths,
+assertion evaluation and FMI failure statuses remain available. Build
+all units with the same layout flags.
 Non-finite refreshed values fail the FMI call and a failed CS step rolls
 back its state.
 Unimplemented FMI capabilities are absent from metadata and reject at the ABI.
