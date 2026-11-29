@@ -15,8 +15,26 @@ use super::*;
 use rumoca_msl_quality::snapshot::{crossed_links, has_old_side, judge_snapshot};
 use rumoca_msl_quality::{
     ACCURACY_STATEMENT_FILE, ModelStates, PerModelVerdict, ReviewedChanges, sha256_hex,
-    stale_stage_drops,
+    stale_stage_drops, statement_baseline_key,
 };
+
+/// The accuracy statement at `path`, or `None` when there is no file.
+fn read_accuracy_statement(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The key of the accuracy statement in this run's tree, as the snapshot
+/// records it in `ABSORBED_STATEMENT_FIELD`: a baseline promoted from the
+/// snapshot then names the statement it absorbed.
+pub(super) fn absorbed_statement_key() -> io::Result<serde_json::Value> {
+    let statement = read_accuracy_statement(&msl_workspace_root().join(ACCURACY_STATEMENT_FILE))?;
+    let key = statement_baseline_key(statement.as_deref()).map_err(io::Error::other)?;
+    Ok(key.map_or(serde_json::Value::Null, serde_json::Value::String))
+}
 
 fn read_json(path: &Path, what: &str) -> io::Result<(Vec<u8>, serde_json::Value)> {
     let bytes = fs::read(path)?;
@@ -64,11 +82,7 @@ pub(super) fn per_model_verdict_at(
             current_path.display()
         )));
     }
-    let statement = match fs::read(statement_path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
+    let statement = read_accuracy_statement(statement_path)?;
     let mut verdict = judge_snapshot(
         &current,
         &baseline,
@@ -243,6 +257,47 @@ mod tests {
         files.write("msl_accuracy_changes.json", &statement(&"0".repeat(64)));
         let error = files.verdict().unwrap_err().to_string();
         assert!(error.starts_with("stale accuracy statement"), "{error}");
+    }
+
+    /// After main promotes the snapshot of a run that carried a statement, the
+    /// promoted baseline names that statement as absorbed: the same tree still
+    /// passes against it (no stale refusal), a new rise against it still has
+    /// to be stated, and a row the baseline contradicts is refused.
+    #[test]
+    fn a_statement_the_promoted_baseline_absorbed_does_not_stale_the_gate() {
+        let files = Files::new("absorbed");
+        let old_key = "e".repeat(64);
+        let statement = json!({
+            "schema_version": 1,
+            "baseline_sha256": old_key,
+            "rose": [{ "model": "A", "before": 1.0e-3, "after": 2.0e-3 }],
+        });
+        files.write("msl_accuracy_changes.json", &statement);
+        let promoted = |error: f64| {
+            let mut baseline = snapshot(Some(json!({ "A": simulated(error) })));
+            baseline[rumoca_msl_quality::ABSORBED_STATEMENT_FIELD] = json!(old_key);
+            baseline
+        };
+        files.write("baseline.json", &promoted(2.0e-3));
+        // The promoting run's own values again: passes, nothing stated.
+        files.write(
+            "current.json",
+            &snapshot(Some(json!({ "A": simulated(2.0e-3) }))),
+        );
+        let same = files.verdict().unwrap().unwrap();
+        assert!(same.regressions.is_empty(), "{:?}", same.regressions);
+        // A new rise against the promoted baseline is unstated, so refused.
+        files.write(
+            "current.json",
+            &snapshot(Some(json!({ "A": simulated(3.0e-3) }))),
+        );
+        let risen = files.verdict().unwrap().unwrap();
+        assert_eq!(risen.regressions.len(), 1, "{:?}", risen.regressions);
+        assert!(risen.regressions[0].contains("mean channel error rose"));
+        // The baseline scoring A worse than the statement's row: refused.
+        files.write("baseline.json", &promoted(2.5e-3));
+        let error = files.verdict().unwrap_err().to_string();
+        assert!(error.contains("disagrees with the baseline"), "{error}");
     }
 
     #[test]

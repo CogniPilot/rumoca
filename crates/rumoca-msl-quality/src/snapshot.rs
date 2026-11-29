@@ -142,7 +142,16 @@ pub fn judge_snapshot(
     };
     let before = previous_states(baseline, crossed, evidence_root)?;
     let reviewed = ReviewedChanges::from_links(crossed)?;
-    let stated = stated_accuracy(statement, baseline_sha256)?;
+    let own_states = states_at(baseline, "baseline snapshot")?;
+    let absorbed = baseline
+        .get(crate::ABSORBED_STATEMENT_FIELD)
+        .and_then(Value::as_str)
+        .zip(own_states.as_ref())
+        .map(|(baseline_sha256, states)| crate::AbsorbedStatement {
+            baseline_sha256,
+            states,
+        });
+    let stated = stated_accuracy(statement, baseline_sha256, absorbed)?;
     let omc_context_changed = current.get("omc_version") != baseline.get("omc_version");
     Ok(Some(judge(
         &before,

@@ -785,8 +785,9 @@ pub const ACCURACY_STATEMENT_SCHEMA_VERSION: u32 = 1;
 
 /// The checked-in, generated statement of every model whose mean channel error
 /// rose against one baseline, keyed to that baseline's sha256. Once another
-/// baseline is promoted the key no longer matches and the file is refused as
-/// stale, so a statement is used against exactly one baseline.
+/// baseline is promoted the key no longer matches: the file is refused as
+/// stale, unless that baseline was promoted from a run that carried it (see
+/// [`ABSORBED_STATEMENT_FIELD`]), when it states nothing more.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccuracyStatement {
@@ -802,12 +803,45 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// The snapshot field recording the key (`baseline_sha256`) of the accuracy
+/// statement in the run's tree, or null when there was none. A baseline is
+/// promoted byte for byte from a snapshot whose gate passed, so a promoted
+/// baseline names the statement it already absorbed: its rises are that
+/// baseline's own values.
+pub const ABSORBED_STATEMENT_FIELD: &str = "accuracy_statement_baseline_sha256";
+
+/// The key of the statement `statement`, for [`ABSORBED_STATEMENT_FIELD`];
+/// `None` when there is no file.
+pub fn statement_baseline_key(statement: Option<&[u8]>) -> Result<Option<String>, String> {
+    statement
+        .map(|bytes| {
+            serde_json::from_slice::<AccuracyStatement>(bytes)
+                .map(|statement| statement.baseline_sha256)
+                .map_err(|error| format!("invalid accuracy statement: {error}"))
+        })
+        .transpose()
+}
+
+/// What a baseline says about the statement it absorbed: the key its own run
+/// recorded in [`ABSORBED_STATEMENT_FIELD`], and its model states.
+#[derive(Debug, Clone, Copy)]
+pub struct AbsorbedStatement<'a> {
+    pub baseline_sha256: &'a str,
+    pub states: &'a ModelStates,
+}
+
 /// The accuracy change a statement file states against the baseline whose
 /// sha256 is `baseline_sha256`; `None` when there is no file. A file keyed to
-/// another baseline, of another schema, or stating no rise is refused.
+/// another baseline, of another schema, or stating no rise is refused, except
+/// a statement the baseline `absorbed`: promoted from a run that carried it,
+/// the baseline already holds its rises, so it states nothing more. It is
+/// still refused if a row disagrees with the baseline (a model the baseline
+/// lacks or scores worse than the row's `after`), so it cannot stand for an
+/// absorption that did not happen.
 pub fn stated_accuracy(
     statement: Option<&[u8]>,
     baseline_sha256: &str,
+    absorbed: Option<AbsorbedStatement<'_>>,
 ) -> Result<Option<AccuracyChange>, String> {
     let Some(bytes) = statement else {
         return Ok(None);
@@ -819,6 +853,12 @@ pub fn stated_accuracy(
             "accuracy statement schema {} is not {ACCURACY_STATEMENT_SCHEMA_VERSION}",
             statement.schema_version
         ));
+    }
+    if let Some(absorbed) = absorbed.filter(|absorbed| {
+        statement.baseline_sha256 != baseline_sha256
+            && statement.baseline_sha256 == absorbed.baseline_sha256
+    }) {
+        return superseded_statement(&statement, absorbed);
     }
     if statement.baseline_sha256 != baseline_sha256 {
         return Err(format!(
@@ -834,6 +874,34 @@ pub fn stated_accuracy(
     Ok(Some(AccuracyChange {
         rose: statement.rose,
     }))
+}
+
+/// A statement the baseline absorbed states no change, once each row agrees
+/// with the baseline: the model is scored there no worse than the row's
+/// `after`. Equality is the promoting run itself; a lower score is a later
+/// promotion in which the model improved.
+fn superseded_statement(
+    statement: &AccuracyStatement,
+    absorbed: AbsorbedStatement<'_>,
+) -> Result<Option<AccuracyChange>, String> {
+    for row in &statement.rose {
+        let held = absorbed
+            .states
+            .get(&row.model)
+            .and_then(|state| state.mean_channel_bounded_l1);
+        if !held.is_some_and(|held| held <= row.after) {
+            return Err(format!(
+                "accuracy statement keyed to {} was absorbed by the baseline, but its row {} \
+                 (after {:e}) disagrees with the baseline ({}); regenerate it with \
+                 `cargo xtask verify msl-accuracy-changes`",
+                statement.baseline_sha256,
+                row.model,
+                row.after,
+                held.map_or_else(|| "not scored".to_string(), |held| format!("{held:e}"))
+            ));
+        }
+    }
+    Ok(None)
 }
 
 /// The statement file for `measured` against the baseline `baseline_sha256`,

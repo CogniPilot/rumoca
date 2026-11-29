@@ -485,7 +485,7 @@ fn the_accuracy_statement_is_keyed_to_one_baseline_and_must_match_exactly() {
     let measured = accuracy_change(&before, &after);
     let text = accuracy_statement(&key, measured.as_ref()).expect("A rose");
     // Generated, then read back against the same baseline: it passes.
-    let stated = stated_accuracy(Some(text.as_bytes()), &key).unwrap();
+    let stated = stated_accuracy(Some(text.as_bytes()), &key, None).unwrap();
     assert_eq!(stated, measured);
     let verdict = judge(&before, &after, &reviewed, stated.as_ref(), false);
     assert!(verdict.regressions.is_empty(), "{:?}", verdict.regressions);
@@ -499,7 +499,7 @@ fn the_accuracy_statement_is_keyed_to_one_baseline_and_must_match_exactly() {
     let verdict = judge(&before, &after, &reviewed, None, false);
     assert_eq!(verdict.regressions.len(), 1, "{:?}", verdict.regressions);
     // Keyed to another baseline: refused as stale.
-    let stale = stated_accuracy(Some(text.as_bytes()), &sha256_hex(b"promoted since"));
+    let stale = stated_accuracy(Some(text.as_bytes()), &sha256_hex(b"promoted since"), None);
     assert!(stale.unwrap_err().starts_with("stale accuracy statement"));
     // Stated with no rise measured: refused.
     let verdict = judge(&before, &before, &reviewed, stated.as_ref(), false);
@@ -507,10 +507,93 @@ fn the_accuracy_statement_is_keyed_to_one_baseline_and_must_match_exactly() {
     // No rise: no file to generate; an empty file or another schema is refused.
     assert_eq!(accuracy_statement(&key, None), None);
     let empty = format!(r#"{{"schema_version":1,"baseline_sha256":"{key}","rose":[]}}"#);
-    assert!(stated_accuracy(Some(empty.as_bytes()), &key).is_err());
+    assert!(stated_accuracy(Some(empty.as_bytes()), &key, None).is_err());
     let other = text.replace("\"schema_version\": 1", "\"schema_version\": 2");
-    assert!(stated_accuracy(Some(other.as_bytes()), &key).is_err());
-    assert_eq!(stated_accuracy(None, &key), Ok(None));
+    assert!(stated_accuracy(Some(other.as_bytes()), &key, None).is_err());
+    assert_eq!(stated_accuracy(None, &key, None), Ok(None));
+}
+
+/// A promotion absorbs the statement its run carried: against the promoted
+/// baseline, a statement keyed to the one before states nothing more, as long
+/// as each row agrees with the baseline. A key the baseline did not absorb is
+/// still stale, and a row the baseline contradicts is refused.
+#[test]
+fn a_statement_the_promoted_baseline_absorbed_states_no_change() {
+    let scored = |error: f64| ModelState {
+        mean_channel_bounded_l1: Some(error),
+        ..simulated(BandLabel::High, 10)
+    };
+    let before = ModelStates::from([("A".to_string(), scored(1.0e-3))]);
+    let after = ModelStates::from([("A".to_string(), scored(1.5e-3))]);
+    let old_key = sha256_hex(b"released baseline");
+    let text =
+        accuracy_statement(&old_key, accuracy_change(&before, &after).as_ref()).expect("A rose");
+    let promoted_key = sha256_hex(b"promoted from the run that carried it");
+    let absorbed = |states| AbsorbedStatement {
+        baseline_sha256: &old_key,
+        states,
+    };
+    // The promoted baseline holds the run's own values: superseded, no change.
+    assert_eq!(
+        stated_accuracy(Some(text.as_bytes()), &promoted_key, Some(absorbed(&after))),
+        Ok(None)
+    );
+    // A later promotion in which A improved still absorbed it.
+    let improved = ModelStates::from([("A".to_string(), scored(1.2e-3))]);
+    assert_eq!(
+        stated_accuracy(
+            Some(text.as_bytes()),
+            &promoted_key,
+            Some(absorbed(&improved))
+        ),
+        Ok(None)
+    );
+    // A row the baseline contradicts (A worse there, or not scored) is refused.
+    let worse = ModelStates::from([("A".to_string(), scored(2.0e-3))]);
+    let error =
+        stated_accuracy(Some(text.as_bytes()), &promoted_key, Some(absorbed(&worse))).unwrap_err();
+    assert!(
+        error.contains("row A") && error.contains("disagrees"),
+        "{error}"
+    );
+    let unscored = ModelStates::from([(
+        "A".to_string(),
+        ModelState {
+            mean_channel_bounded_l1: None,
+            ..simulated(BandLabel::High, 10)
+        },
+    )]);
+    assert!(
+        stated_accuracy(
+            Some(text.as_bytes()),
+            &promoted_key,
+            Some(absorbed(&unscored))
+        )
+        .is_err()
+    );
+    let empty = ModelStates::new();
+    assert!(stated_accuracy(Some(text.as_bytes()), &promoted_key, Some(absorbed(&empty))).is_err());
+    // A baseline that absorbed another statement does not excuse this one.
+    let other = AbsorbedStatement {
+        baseline_sha256: &promoted_key,
+        states: &after,
+    };
+    let stale = stated_accuracy(
+        Some(text.as_bytes()),
+        &sha256_hex(b"promoted again"),
+        Some(other),
+    );
+    assert!(stale.unwrap_err().starts_with("stale accuracy statement"));
+    // Keyed to the baseline itself, the statement is read as before.
+    assert_eq!(
+        stated_accuracy(Some(text.as_bytes()), &old_key, Some(absorbed(&after))),
+        Ok(accuracy_change(&before, &after))
+    );
+    assert_eq!(
+        statement_baseline_key(Some(text.as_bytes())),
+        Ok(Some(old_key.clone()))
+    );
+    assert_eq!(statement_baseline_key(None), Ok(None));
 }
 
 #[test]

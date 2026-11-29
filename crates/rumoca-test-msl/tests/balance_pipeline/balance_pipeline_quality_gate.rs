@@ -1139,6 +1139,12 @@ pub(super) fn write_current_msl_quality_snapshot(
             "parity_measured".to_string(),
             serde_json::Value::Bool(measurement.is_measured()),
         );
+        // The accuracy statement this run's tree carries: a baseline promoted
+        // from this snapshot names the statement it absorbed.
+        root.insert(
+            rumoca_msl_quality::ABSORBED_STATEMENT_FIELD.to_string(),
+            absorbed_statement_key()?,
+        );
         if let Some(reason) = measurement.unmeasured_reason() {
             root.insert(
                 "parity_unmeasured_reason".to_string(),
