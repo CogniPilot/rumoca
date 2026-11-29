@@ -35,6 +35,45 @@ impl Context {
         self.constant_values_by_def_id.insert(def_id, value);
     }
 
+    /// Record each record class's constructor inputs (MLS 3.7 §12.6), for
+    /// binding positional constructor arguments.
+    pub(crate) fn seed_record_constructor_inputs(
+        &mut self,
+        class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    ) {
+        for def_id in class_index.def_ids() {
+            let Some(record) = class_index
+                .get(def_id)
+                .filter(|class| class.class_type == rumoca_core::ClassType::Record)
+            else {
+                continue;
+            };
+            let scope = class_index
+                .qualified_name(def_id)
+                .unwrap_or_default()
+                .to_string();
+            let inputs = crate::functions::record_constructor_input_components(class_index, record)
+                .into_iter()
+                .map(
+                    |(name, component)| crate::pipeline::RecordConstructorInput {
+                        name: name.to_string(),
+                        fixed: component.is_final
+                            || matches!(
+                                component.variability,
+                                rumoca_core::Variability::Constant(_)
+                            ),
+                        default: component.binding.as_ref().and_then(|binding| {
+                            crate::pipeline::try_eval_const_flat_expr_with_scope(
+                                binding, self, &scope,
+                            )
+                        }),
+                    },
+                )
+                .collect();
+            self.record_constructor_inputs.insert(def_id, inputs);
+        }
+    }
+
     /// Keep the first refused extends modification of a record field (EF037).
     pub(crate) fn refuse_record_modification(&mut self, refusal: crate::FlattenError) {
         self.record_modification_refusal.get_or_insert(refusal);

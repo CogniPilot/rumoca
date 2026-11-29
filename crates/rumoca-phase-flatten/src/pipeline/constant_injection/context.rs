@@ -118,6 +118,10 @@ pub(crate) struct Context {
     /// The first extends modification of a record field that could not be
     /// applied to the record's value (EF037), raised once extraction is done.
     pub(crate) record_modification_refusal: Option<crate::FlattenError>,
+    /// Each record class's constructor inputs in order, from the one walk the
+    /// constructor is built with.
+    pub(crate) record_constructor_inputs:
+        rustc_hash::FxHashMap<rumoca_core::DefId, Vec<RecordConstructorInput>>,
     /// Parameter/constant variable keys materialized from the instantiated flat model.
     /// Injected class defaults must not overwrite these effective instance values.
     pub flat_parameter_constant_keys: rustc_hash::FxHashSet<String>,
@@ -205,4 +209,16 @@ pub(crate) struct Context {
     /// Checked occurrence-scoped evidence for continuous algebraic family
     /// targets (SPEC_0043 §6c).
     pub continuous_algebraic_targets: crate::continuous_algebraic::ContinuousAlgebraicTargets,
+}
+
+/// One input of a record constructor (MLS 3.7 §12.6).
+#[derive(Debug, Clone)]
+pub(crate) struct RecordConstructorInput {
+    /// The field's name.
+    pub(crate) name: String,
+    /// Whether the field is `final` or constant: laid out as an input, though
+    /// MLS 3.7 §12.6 does not make it one.
+    pub(crate) fixed: bool,
+    /// The field's declared default, when it lowers to a constant.
+    pub(crate) default: Option<rumoca_core::Expression>,
 }

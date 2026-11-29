@@ -627,3 +627,129 @@ fn an_extends_record_modification_of_no_field_or_a_multi_part_target_is_refused(
         );
     }
 }
+
+/// A nested record value written with positional arguments, alone or mixed
+/// with named ones (MLS 3.7 §12.6), binds the record's fields in order, an
+/// omitted one taking its default: `wrap(i = Inner(9))` is `x = 9, y = 0`,
+/// `wrap(i = Inner(9, y = 1))` is `x = 9, y = 1`, and a declaration's
+/// `Wrap(a = 1, i = Inner(2, 3))` is `x = 2, y = 3`, each by field and as a
+/// whole record. The mixed value was dropped (the old record read on), and
+/// the positional ones failed to compile.
+#[test]
+fn positional_and_mixed_nested_record_values_bind_their_fields() {
+    for (model, expected) in [
+        ("TPos", [9.0, 0.0, 9.0]),
+        ("TMix", [9.0, 1.0, 10.0]),
+        ("TDeclPos", [2.0, 3.0, 5.0]),
+    ] {
+        assert_eq!(
+            values_in(NESTED_POSITIONAL, model, ["n.p.x", "n.p.y", "n.p.s"]),
+            expected,
+            "{model}"
+        );
+    }
+}
+
+/// A positional record value that leaves out a field with no default cannot
+/// be built, so its modification is refused (EF037) rather than dropped.
+#[test]
+fn a_positional_nested_record_value_missing_a_field_is_refused() {
+    let Err(error) = Compiler::new()
+        .model("TMissing")
+        .compile_str(NESTED_POSITIONAL, "nested_positional.mo")
+    else {
+        panic!("the record value has no `y`, so the model must be refused");
+    };
+    let message = format!("{error:?}");
+    assert!(message.contains("EF037"), "{message}");
+}
+
+const NESTED_POSITIONAL: &str = r#"
+package U
+  record Inner
+    Real x;
+    Real y = 0;
+  end Inner;
+  record Wrap
+    Real a;
+    Inner i;
+  end Wrap;
+  package Datas
+    constant Wrap W0 = Wrap(a = 1, i = Inner(x = 2, y = 3));
+    constant Wrap WP = Wrap(a = 1, i = Inner(2, 3));
+  end Datas;
+  function sumOf
+    input Wrap w;
+    output Real s;
+  algorithm
+    s := w.i.x + w.i.y;
+  end sumOf;
+  partial package NBase
+    constant Wrap wrap;
+    model NProps
+      Real x;
+      Real y;
+      Real s;
+    equation
+      x = wrap.i.x;
+      y = wrap.i.y;
+      s = sumOf(wrap);
+    end NProps;
+  end NBase;
+  package N1
+    extends NBase(wrap = Datas.W0);
+  end N1;
+  package Pos
+    extends N1(wrap(i = Inner(9)));
+  end Pos;
+  package Mix
+    extends N1(wrap(i = Inner(9, y = 1)));
+  end Mix;
+  record Pair
+    Real x;
+    Real y;
+  end Pair;
+  record PWrap
+    Real a;
+    Pair i;
+  end PWrap;
+  constant PWrap PW0 = PWrap(a = 1, i = Pair(x = 2, y = 3));
+  partial package PBase
+    constant PWrap wrap;
+    model NProps
+      Real x;
+    equation
+      x = wrap.i.x;
+    end NProps;
+  end PBase;
+  package P1
+    extends PBase(wrap = PW0);
+  end P1;
+  package Missing
+    extends P1(wrap(i = Pair(9)));
+  end Missing;
+  model UseP
+    replaceable package M = PBase;
+    M.NProps p;
+  end UseP;
+  package DeclPos
+    extends NBase(wrap = Datas.WP);
+  end DeclPos;
+  model UseN
+    replaceable package M = NBase;
+    M.NProps p;
+  end UseN;
+end U;
+model TPos
+  U.UseN n(redeclare package M = U.Pos);
+end TPos;
+model TMix
+  U.UseN n(redeclare package M = U.Mix);
+end TMix;
+model TDeclPos
+  U.UseN n(redeclare package M = U.DeclPos);
+end TDeclPos;
+model TMissing
+  U.UseP n(redeclare package M = U.Missing);
+end TMissing;
+"#;
