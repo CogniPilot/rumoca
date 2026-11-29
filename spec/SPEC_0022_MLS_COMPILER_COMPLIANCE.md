@@ -349,7 +349,7 @@ Defines state-to-state transitions with priority and timing control.
 | LEX-010 | Float range minimum | §2.4.1 | "At least IEEE double precision range (1.797×10³⁰⁸ to 2.225×10⁻³⁰⁸)" |
 | LEX-011 | Integer range minimum | §2.4.2 | "Range at least  enough to represent largest positive IntegerType value" |
 | LEX-012 | Boolean literals only | §2.4.3 | "Only true and false permitted as Boolean literals" |
-| LEX-013 | String escapes required | §2.4.4 | "Backslash escape sequences required for quote, backslash, newline, tab, etc."
+| LEX-013 | String escapes required | §2.4.4 | "Backslash escape sequences required for quote, backslash, newline, tab, etc." Rumoca: a backslash followed by any other character is refused. The opt-in `StringEscapePolicy::OpenModelica` of one parse keeps such a pair as written and reports it as a warning, as OpenModelica does. Tested in `rumoca-phase-parse` (`unknown_string_escapes_are_strict_by_default_and_omc_compatible_on_request`)
 
 ### 4.2 Declaration Contracts (DECL)
 
@@ -582,7 +582,7 @@ Defines state-to-state transitions with priority and timing control.
 | CONN-002 | Type matching | §9.2 | "Matched primitive components must have the same primitive types" |
 | CONN-003 | Flow-to-flow | §9.2 | "Flow variables may only connect to other flow variables" |
 | CONN-004 | Single source | §9.2 | "At most one inside output connector or one public outside input connector". Rumoca: the equalities of a discrete-valued connection set are oriented away from its one producer (a defined coordinate), each defining the member farther from it; a set whose output member is the right side of a plain alias `a = b` whose `a` already has a definition (`Modelica.StateGraph.Interfaces.CompositeStepState.suspend = subgraphStatePort.suspend` under the composite step's binding) is produced by that member through the reversed alias (MLS Appendix B). Tested in `suite_core/discrete_alias_fed_connections.rs`. A connection set is a set of scalar coordinates, so the distance from the producer is kept per array element: `connect(b, and.x[1])` and `connect(a, and.x[2])` orient each element from its own set's producer, and an element connection reads that producer directly, so two arrays whose elements feed each other in opposite directions form no whole-coordinate cycle. Tested in `suite_core/element_connection_sets.rs` External Boolean, Integer, String and enumeration inputs are producer roots, but never assignment targets; Real inputs stay on the continuous path. Compile-only typed-definition coverage: `suite_core/boolean_connections.rs`. |
-| CONN-005 | Quantity matching | §9.2 | "Variables with non-empty quantity attribute must match" |
+| CONN-005 | Quantity matching | §9.2 | "Variables with non-empty quantity attribute must match". Rumoca: unequal non-empty quantities are refused as incompatible connectors. The opt-in `ConnectorQuantityPolicy::Warn` (`SessionConfig::connector_quantity_policy`) reports them as an EF037 warning naming both variables and keeps the declarations. Tested in `rumoca-compile` (`connector_quantity_warnings_survive_phase_caches_and_uncached_queries`) |
 | CONN-006 | No outer-to-outer | §9.2 | "Cannot connect two connectors of outer elements" |
 | CONN-007 | Connector not parameter | §9.1 | "Connector component shall not be declared with parameter or constant" |
 | CONN-008 | Same dimensions | §9.2 | "Two connectors must have same named elements with same dimensions" |
@@ -979,7 +979,7 @@ areas.
 
 | ID | Contract | MLS | Requirement |
 |----|----------|-----|-------------|
-| UNIT-001 | Syntax match | §19.1 | "Unit string shall match the unit-expression rule" |
+| UNIT-001 | Syntax match | §19.1 | "Unit string shall match the unit-expression rule". Rumoca: a non-empty `unit` or `displayUnit` that does not match is refused (ET010). The opt-in `UnitMetadataPolicy::Warn` (`SessionConfig::unit_metadata_policy`) reports ET010 as a warning and keeps the string as written. Tested in `rumoca-phase-typecheck` (`unit_metadata_warn_policy_preserves_et010_and_keeps_legacy_strict`) |
 | UNIT-002 | No whitespace | §19.1 | "Modelica unit string syntax allows neither comments nor white-space" |
 | UNIT-003 | No multiple divisors | §19.1 | "SI standard does not allow multiple units right of division-symbol (ambiguous)" |
 | UNIT-004 | No exponent spacing | §19.1 | "There must be no spacing between unit-operand and possible unit-exponent" |

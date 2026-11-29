@@ -15,6 +15,7 @@ mod helpers;
 mod recovery;
 mod references;
 mod sections;
+mod string_escapes;
 mod take_cell;
 
 use generated::modelica_grammar_trait;
@@ -28,8 +29,9 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use errors::{ParseError, format_parse_error};
+pub use errors::{ParseError, format_parse_error, format_parse_errors};
 pub use recovery::parse_to_recovered_ast;
+pub use string_escapes::{StringEscapePolicy, StringEscapeWarning};
 
 // Re-export at crate root for parol-generated code expectations
 pub use generated::modelica_grammar_trait as grammar_trait;
@@ -262,12 +264,63 @@ pub struct ModelicaGrammar<'t> {
     pub modelica: Option<rumoca_ir_ast::StoredDefinition>,
     /// Comments collected during parsing, in order of appearance
     pub comments: Vec<ParsedComment>,
+    file_name: String,
+    string_escape_policy: StringEscapePolicy,
+    string_escape_warnings: Vec<StringEscapeWarning>,
     _phantom: std::marker::PhantomData<&'t str>,
 }
 
-impl ModelicaGrammar<'_> {
+impl<'t> ModelicaGrammar<'t> {
+    /// Construct a strict parser grammar, preserving the original public
+    /// constructor used by direct generated-parser clients.
     pub fn new() -> Self {
-        ModelicaGrammar::default()
+        Self::new_with_string_escape_policy("", StringEscapePolicy::Strict)
+    }
+
+    /// Construct a grammar with a per-parse unknown-escape policy.
+    pub fn new_with_string_escape_policy(
+        file_name: &str,
+        string_escape_policy: StringEscapePolicy,
+    ) -> Self {
+        Self {
+            modelica: None,
+            comments: Vec::new(),
+            file_name: file_name.to_owned(),
+            string_escape_policy,
+            string_escape_warnings: Vec::new(),
+            _phantom: std::marker::PhantomData,
+        }
+    }
+
+    fn inspect_string_escapes(&mut self, string: &ParserToken) -> parol_runtime::Result<()> {
+        let token = &string.0;
+        let token_start = token.location.start as usize;
+        for (relative_start, relative_end, escape) in
+            string_escapes::unknown_string_escapes(&token.text)
+        {
+            let byte_start = token_start + relative_start;
+            let byte_end = token_start + relative_end;
+            match self.string_escape_policy {
+                StringEscapePolicy::Strict => {
+                    let semantic_error = errors::ParseSemanticError {
+                        message: format!("invalid Modelica string escape `{escape}`"),
+                        span: Span::from_offsets(token.location.source, byte_start, byte_end),
+                    };
+                    return Err(parol_runtime::ParolError::UserError(anyhow::Error::new(
+                        semantic_error,
+                    )));
+                }
+                StringEscapePolicy::OpenModelica => {
+                    self.string_escape_warnings.push(StringEscapeWarning {
+                        file_name: self.file_name.clone(),
+                        byte_start,
+                        byte_end,
+                        escape,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -289,6 +342,11 @@ impl Display for ModelicaGrammar<'_> {
 impl<'t> modelica_grammar_trait::ModelicaGrammarTrait for ModelicaGrammar<'t> {
     fn stored_definition(&mut self, arg: &modelica_grammar_trait::StoredDefinition) -> Result<()> {
         self.modelica = Some(arg.try_into()?);
+        Ok(())
+    }
+
+    fn string(&mut self, arg: &modelica_grammar_trait::String) -> Result<()> {
+        self.inspect_string_escapes(&arg.string)?;
         Ok(())
     }
 
@@ -319,11 +377,10 @@ pub fn parse_to_ast(source: &str, file_name: &str) -> anyhow::Result<ast::Stored
         Ok(ast) => Ok(ast),
         Err(parse_errors) => {
             // Format all errors with source context
-            let formatted: Vec<String> = parse_errors
-                .iter()
-                .map(|e| format_parse_error(e, file_name, source))
-                .collect();
-            Err(anyhow::anyhow!("{}", formatted.join("\n\n")))
+            Err(anyhow::anyhow!(
+                "{}",
+                format_parse_errors(&parse_errors, file_name, source)
+            ))
         }
     }
 }
@@ -339,6 +396,18 @@ pub fn parse_to_ast_with_errors(
     parse_to_syntax(source, file_name).into_parsed_result()
 }
 
+/// Parse a Modelica source string under an explicit unknown-string-escape
+/// policy. The AST contains decoded standard escapes and, in OpenModelica mode,
+/// preserves unknown backslash-character pairs. Warning offsets address the
+/// original UTF-8 source bytes; the source itself is never rewritten.
+pub fn parse_to_ast_with_string_escape_policy(
+    source: &str,
+    file_name: &str,
+    policy: StringEscapePolicy,
+) -> std::result::Result<(ast::StoredDefinition, Vec<StringEscapeWarning>), Vec<ParseError>> {
+    parse_once_to_ast_with_string_escape_policy(source, file_name, policy)
+}
+
 /// Parse a Modelica source string into a recoverable syntax artifact.
 ///
 /// Architecture note, following rust-analyzer's syntax-layer rule: parsing at
@@ -349,13 +418,7 @@ pub fn parse_to_syntax(source: &str, file_name: &str) -> SyntaxFile {
         Ok(parsed) => SyntaxFile::from_parsed(parsed),
         Err(initial_errors) => {
             let parse_errors = collect_recovered_parse_errors(source, file_name, initial_errors);
-            let parse_error = Some(
-                parse_errors
-                    .iter()
-                    .map(|error| format_parse_error(error, file_name, source))
-                    .collect::<Vec<_>>()
-                    .join("\n\n"),
-            );
+            let parse_error = Some(format_parse_errors(&parse_errors, file_name, source));
             SyntaxFile::from_recovered(
                 parse_to_recovered_ast(source, file_name),
                 parse_errors,
@@ -387,8 +450,17 @@ fn parse_once_to_ast(
     source: &str,
     file_name: &str,
 ) -> std::result::Result<ast::StoredDefinition, Vec<ParseError>> {
+    parse_once_to_ast_with_string_escape_policy(source, file_name, StringEscapePolicy::Strict)
+        .map(|(parsed, _)| parsed)
+}
+
+fn parse_once_to_ast_with_string_escape_policy(
+    source: &str,
+    file_name: &str,
+    policy: StringEscapePolicy,
+) -> std::result::Result<(ast::StoredDefinition, Vec<StringEscapeWarning>), Vec<ParseError>> {
     let parse_source = ParserSourceContext::new(file_name);
-    let mut grammar = ModelicaGrammar::new();
+    let mut grammar = ModelicaGrammar::new_with_string_escape_policy(file_name, policy);
     let parse_result = generated::modelica_parser::parse(source, file_name, &mut grammar);
     if let Err(parol_err) = parse_result {
         return Err(errors::convert_parol_error(
@@ -398,7 +470,7 @@ fn parse_once_to_ast(
         ));
     }
     match grammar.modelica {
-        Some(ast) => Ok(ast),
+        Some(ast) => Ok((ast, grammar.string_escape_warnings)),
         None => Err(vec![ParseError::NoAstProduced {
             span: errors::default_parse_span(parse_source.source_id),
         }]),
