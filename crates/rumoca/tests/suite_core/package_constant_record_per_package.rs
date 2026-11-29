@@ -273,18 +273,17 @@ fn an_extends_field_modification_of_a_positional_record_value_gives_that_field()
 }
 
 /// A field modification the record's value cannot take is refused (EF037)
-/// rather than giving the field one value and the whole record another:
-/// positional arguments of a record that extends another are not mapped to
-/// its fields here.
+/// rather than giving the field one value and the whole record another: a
+/// record with a `final` field is not constructed from its fields in order
+/// (the field is not an input, MLS 3.7 §12.6), so its positional arguments
+/// are not mapped.
 #[test]
 fn an_extends_field_modification_that_cannot_be_applied_is_refused() {
     const UNMAPPED: &str = r#"
 package L
-  record Base0
-    Real MM;
-  end Base0;
   record Data
-    extends Base0;
+    Real MM;
+    final Real b = 1;
     Real c;
   end Data;
   constant Data Pos = Data(2, 20);
@@ -322,5 +321,108 @@ end Unmapped;
     assert!(
         message.contains("EF037") && message.contains("pf.p.data.MM"),
         "{message}"
+    );
+}
+
+/// Positional arguments bind the record constructor's inputs in its own order
+/// (MLS 3.7 §12.6): an extended record's fields first (`Ext(2, 20)` is
+/// `MM = 2, c = 20`), and an argument left out takes the field's default
+/// (`Def(2)` keeps `c = 20`), and positional arguments come before named ones
+/// (`Def(2, c = 30)`, read unmodified too). Each gives the modified field and keeps the
+/// others, by field and as a whole record.
+#[test]
+fn positional_record_values_of_extended_and_defaulted_records_take_the_modified_field() {
+    const POSITIONAL: &str = r#"
+package L
+  record Base0
+    Real MM;
+  end Base0;
+  record Ext
+    extends Base0;
+    Real c;
+  end Ext;
+  record Def
+    Real MM;
+    Real c = 20;
+  end Def;
+  constant Ext E = Ext(2, 20);
+  constant Def D = Def(2);
+  constant Def DM = Def(2, c = 30);
+  function sumE
+    input Ext d;
+    output Real y;
+  algorithm
+    y := d.MM + d.c;
+  end sumE;
+  function sumD
+    input Def d;
+    output Real y;
+  algorithm
+    y := d.MM + d.c;
+  end sumD;
+  partial package BE
+    constant Ext data;
+    model P
+      Real y;
+      Real z;
+    equation
+      y = data.MM;
+      z = sumE(data);
+    end P;
+  end BE;
+  partial package BD
+    constant Def data;
+    model P
+      Real y;
+      Real z;
+    equation
+      y = data.MM;
+      z = sumD(data);
+    end P;
+  end BD;
+  package E1
+    extends BE(data = E);
+  end E1;
+  package E2
+    extends E1(data(MM = 5));
+  end E2;
+  package D1
+    extends BD(data = D);
+  end D1;
+  package D2
+    extends D1(data(MM = 5));
+  end D2;
+  package M1
+    extends BD(data = DM);
+  end M1;
+  package M2
+    extends M1(data(MM = 5));
+  end M2;
+  model UE
+    replaceable package M = BE;
+    M.P p;
+  end UE;
+  model UD
+    replaceable package M = BD;
+    M.P p;
+  end UD;
+end L;
+
+model Both
+  L.UE e(redeclare package M = L.E2);
+  L.UD d(redeclare package M = L.D2);
+  L.UD m(redeclare package M = L.M2);
+  L.UD m0(redeclare package M = L.M1);
+end Both;
+"#;
+    assert_eq!(
+        values_in(
+            POSITIONAL,
+            "Both",
+            [
+                "e.p.y", "e.p.z", "d.p.y", "d.p.z", "m.p.y", "m.p.z", "m0.p.y", "m0.p.z"
+            ]
+        ),
+        [5.0, 25.0, 5.0, 25.0, 5.0, 35.0, 2.0, 32.0]
     );
 }

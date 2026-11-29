@@ -359,7 +359,7 @@ pub(crate) struct RecordScope<'a, 'tree> {
 /// constants (`followed` holds the ones already followed, so a cycle of
 /// bindings is refused rather than followed forever). `Err` says why the
 /// value has no constructor.
-fn record_constructor_value(
+pub(crate) fn record_constructor_value(
     ctx: &mut Context,
     at: RecordScope<'_, '_>,
     value: rumoca_core::Expression,
@@ -391,10 +391,14 @@ fn record_constructor_value(
 }
 
 /// A call of a record's constructor with positional arguments (`Data(2, 20)`,
-/// MLS 3.7 §12.6) as the named form the merge works on: the arguments bind the
-/// record's fields in declaration order. A record that extends another, or has
-/// constant fields, takes its field order from flattening, so it is refused
-/// here rather than guessed.
+/// `Data(2, c = 20)`, MLS 3.7 §12.6) as the named form the merge works on.
+/// The leading positional arguments bind the constructor's inputs in the
+/// order the constructor itself is built with
+/// ([`crate::functions::record_constructor_input_components`]), extended
+/// records included; named arguments stay as they are. A record with a
+/// `final` or constant field is refused: such a field is not an input of the
+/// constructor (MLS 3.7 §12.6) but is laid out as one, so an argument could
+/// bind the wrong field.
 fn positional_record_constructor(
     at: RecordScope<'_, '_>,
     name: rumoca_core::Reference,
@@ -406,33 +410,37 @@ fn positional_record_constructor(
         .and_then(|class| at.class_index.get(class))
         .filter(|class| class.class_type == rumoca_core::ClassType::Record)
         .ok_or_else(|| "its value is not a record constructor".to_string())?;
-    if !record.extends.is_empty() {
+    let inputs = crate::functions::record_constructor_input_components(at.class_index, record);
+    if let Some((field, _)) = inputs.iter().find(|(_, component)| {
+        component.is_final || matches!(component.variability, rumoca_core::Variability::Constant(_))
+    }) {
         return Err(format!(
-            "positional arguments of `{}`, a record that extends another, are not mapped to its fields",
+            "positional arguments of `{}` are not mapped to its fields, since its field `{field}` is final or constant",
             name.as_str()
         ));
     }
-    let fields = record.components.values().collect::<Vec<_>>();
-    if fields
-        .iter()
-        .any(|field| matches!(field.variability, rumoca_core::Variability::Constant(_)))
-        || args.len() > fields.len()
-    {
+    let is_named = |arg: &rumoca_core::Expression| {
+        matches!(arg, rumoca_core::Expression::FunctionCall { name, .. }
+            if name.as_str().starts_with("__rumoca_named_arg__."))
+    };
+    let positional = args.iter().take_while(|arg| !is_named(arg)).count();
+    if positional > inputs.len() || args[positional..].iter().any(|arg| !is_named(arg)) {
         return Err(format!(
-            "positional arguments of `{}` are not mapped to its fields",
+            "the arguments of `{}` do not match its fields",
             name.as_str()
         ));
     }
-    let named = args
-        .into_iter()
-        .zip(fields)
-        .map(|(value, field)| rumoca_core::Expression::FunctionCall {
-            name: rumoca_core::Reference::generated(format!("__rumoca_named_arg__.{}", field.name)),
+    let mut named = Vec::with_capacity(args.len());
+    let mut args = args.into_iter();
+    for ((field, _), value) in inputs.iter().zip(args.by_ref().take(positional)) {
+        named.push(rumoca_core::Expression::FunctionCall {
+            name: rumoca_core::Reference::generated(format!("__rumoca_named_arg__.{field}")),
             args: vec![value],
             is_constructor: true,
             span,
-        })
-        .collect();
+        });
+    }
+    named.extend(args);
     Ok(rumoca_core::Expression::FunctionCall {
         name,
         args: named,
@@ -480,9 +488,11 @@ fn declared_record_constructor(
             &synthesized
         }
     };
-    // A positional binding (`Data(2, 20)`) is lowered as it is written;
-    // `record_constructor_value` maps its arguments to the fields.
+    // A binding with positional arguments (`Data(2, 20)`, `Data(2, c = 20)`) is
+    // lowered as it is written; `record_constructor_value` binds them to the
+    // constructor's inputs.
     try_extract_named_record_constructor_constant(expr, ctx, owner, &qualified)
+        .or_else(|| crate::pipeline::try_lower_record_constructor_call(expr, ctx, owner))
         .or_else(|| try_eval_const_flat_expr_with_scope(expr, ctx, owner))
 }
 
@@ -853,7 +863,9 @@ fn extract_extends_shape_and_alias_modification(
 
 #[cfg(test)]
 mod tests {
-    use super::{RecordScope, modified_by_outer_clause, replace_record_field};
+    use super::{
+        RecordScope, modified_by_outer_clause, record_constructor_value, replace_record_field,
+    };
     use crate::pipeline::Context;
 
     fn real(value: f64) -> rumoca_core::Expression {
@@ -924,5 +936,117 @@ mod tests {
         assert!(!modified_by_outer_clause(&modified, "D.datas[1]"));
         assert!(!modified_by_outer_clause(&modified, "D"));
         assert!(!modified_by_outer_clause(&modified, "E.data.MM"));
+    }
+    fn literal(expr: &rumoca_core::Expression) -> String {
+        match expr {
+            rumoca_core::Expression::Literal {
+                value: rumoca_core::Literal::Integer(value),
+                ..
+            } => value.to_string(),
+            rumoca_core::Expression::Literal {
+                value: rumoca_core::Literal::Real(value),
+                ..
+            } => value.to_string(),
+            _ => "?".to_string(),
+        }
+    }
+
+    /// `record` as `field=value, ...`, or `Err` with the reason it is refused.
+    fn rendered(record: Result<rumoca_core::Expression, String>) -> Result<String, String> {
+        let rumoca_core::Expression::FunctionCall { args, .. } = record? else {
+            return Err("not a constructor call".to_string());
+        };
+        Ok(args
+            .iter()
+            .map(|arg| match arg {
+                rumoca_core::Expression::FunctionCall { name, args, .. } => format!(
+                    "{}={}",
+                    name.as_str().trim_start_matches("__rumoca_named_arg__."),
+                    args.iter().map(literal).collect::<String>()
+                ),
+                other => format!("positional {}", literal(other)),
+            })
+            .collect::<Vec<_>>()
+            .join(", "))
+    }
+
+    /// Positional arguments bind the constructor's inputs in its own order
+    /// (MLS 3.7 §12.6): an extended record's fields first, fewer arguments
+    /// than fields, and positional arguments before named ones. A record with
+    /// a `final` field is refused, since that field is not an input.
+    #[test]
+    fn positional_constructor_arguments_bind_the_constructor_inputs_in_order() {
+        const SOURCE: &str = r#"
+package L
+  record Base0
+    Real MM;
+  end Base0;
+  record Ext
+    extends Base0;
+    Real c;
+  end Ext;
+  record Def
+    Real MM;
+    Real c = 20;
+  end Def;
+  record Fin
+    Real MM;
+    final Real b = 1;
+    Real c;
+  end Fin;
+  constant Ext E = Ext(2, 20);
+  constant Def D1 = Def(2);
+  constant Def D2 = Def(2, c = 30);
+  constant Fin F = Fin(2, 20);
+end L;
+"#;
+        let stored = rumoca_phase_parse::parse_to_ast(SOURCE, "records.mo").expect("parses");
+        let mut tree = rumoca_ir_ast::ClassTree::from_parsed(stored);
+        tree.source_map.add("records.mo", SOURCE);
+        let tree = rumoca_phase_resolve::resolve(rumoca_ir_ast::ParsedTree::new(tree))
+            .expect("resolves")
+            .into_inner();
+        let class_index = rumoca_ir_ast::ClassDefIndex::from_tree(&tree);
+        let package = class_index.get_by_qualified_name("L").expect("package L");
+        let at = RecordScope {
+            class_index: &class_index,
+            scope: "L",
+        };
+        let mut ctx = Context::new();
+        let lowered = |name: &str| {
+            let binding = package.components[name]
+                .binding
+                .as_ref()
+                .expect("a binding");
+            super::try_eval_const_flat_expr_with_scope(binding, &ctx, "L").expect("lowers")
+        };
+        let (e, d1, f) = (lowered("E"), lowered("D1"), lowered("F"));
+        let mixed = crate::pipeline::try_lower_record_constructor_call(
+            package.components["D2"]
+                .binding
+                .as_ref()
+                .expect("a binding"),
+            &mut ctx,
+            "L",
+        )
+        .expect("a constructor call lowers");
+        let mut map = |value| {
+            rendered(record_constructor_value(
+                &mut ctx,
+                at,
+                value,
+                &mut Vec::new(),
+            ))
+        };
+        assert_eq!(map(e).as_deref(), Ok("MM=2, c=20"));
+        assert_eq!(map(d1).as_deref(), Ok("MM=2"));
+        assert_eq!(map(mixed).as_deref(), Ok("MM=2, c=30"));
+        let refused = map(f);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|reason| reason.contains("`b` is final")),
+            "{refused:?}"
+        );
     }
 }

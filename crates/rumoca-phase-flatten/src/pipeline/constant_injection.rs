@@ -806,6 +806,40 @@ pub(crate) fn try_extract_named_record_constructor_constant(
     })
 }
 
+/// A record constructor call with any mix of positional and named arguments
+/// (`Data(2, c = 20)`, MLS 3.7 §12.6), each argument lowered, the named ones
+/// in the named-argument form. The positional ones are left for the caller,
+/// which binds them to the constructor's inputs in order.
+pub(crate) fn try_lower_record_constructor_call(
+    expr: &ast::Expression,
+    ctx: &mut Context,
+    scope: &str,
+) -> Option<rumoca_core::Expression> {
+    let ast::Expression::FunctionCall { comp, args, .. } = expr else {
+        return None;
+    };
+    let constructor = rumoca_core::Reference::with_component_reference(
+        QualifiedName::from_component_reference(comp).to_flat_string(),
+        core_component_reference_from_ast(comp)?,
+    );
+    let mut lowered = Vec::with_capacity(args.len());
+    for arg in args {
+        lowered.push(match arg {
+            ast::Expression::NamedArgument { name, value, .. } => {
+                let value = try_eval_const_flat_expr_with_scope(value, ctx, scope)?;
+                named_record_constructor_arg((name.text.to_string(), value), expr.span())?
+            }
+            positional => try_eval_const_flat_expr_with_scope(positional, ctx, scope)?,
+        });
+    }
+    Some(rumoca_core::Expression::FunctionCall {
+        name: constructor,
+        args: lowered,
+        is_constructor: false,
+        span: expr.span(),
+    })
+}
+
 fn named_record_constructor_arg(
     (field_name, value): (String, rumoca_core::Expression),
     owner_span: rumoca_core::Span,

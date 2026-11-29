@@ -164,6 +164,50 @@ fn constructor_inputs_match(
         })
 }
 
+/// The record's components in the order of its constructor's inputs, as
+/// [`collect_constructor_params`] lays them out: each extended record's first,
+/// then the record's own, a redeclared component keeping its first position.
+/// A positional constructor call binds its arguments in this order.
+pub(crate) fn record_constructor_input_components<'tree>(
+    class_index: &ast::ClassDefIndex<'tree>,
+    class_def: &'tree ast::ClassDef,
+) -> Vec<(&'tree str, &'tree ast::Component)> {
+    fn collect<'tree>(
+        class_index: &ast::ClassDefIndex<'tree>,
+        class_def: &'tree ast::ClassDef,
+        visited: &mut HashSet<usize>,
+        inputs: &mut Vec<(&'tree str, &'tree ast::Component)>,
+    ) {
+        if !visited.insert(class_def as *const ast::ClassDef as usize) {
+            return;
+        }
+        for ext in &class_def.extends {
+            if let Some(base) = constructor_base_class(class_index, ext) {
+                collect(class_index, base, visited, inputs);
+            }
+        }
+        for (name, component) in &class_def.components {
+            match inputs.iter_mut().find(|(known, _)| *known == name.as_str()) {
+                Some(input) => input.1 = component,
+                None => inputs.push((name.as_str(), component)),
+            }
+        }
+    }
+    let mut inputs = Vec::new();
+    collect(class_index, class_def, &mut HashSet::new(), &mut inputs);
+    inputs
+}
+
+/// The record an extends clause of a record names, for its constructor.
+fn constructor_base_class<'tree>(
+    class_index: &ast::ClassDefIndex<'tree>,
+    ext: &ast::Extend,
+) -> Option<&'tree ast::ClassDef> {
+    ext.base_def_id
+        .and_then(|def_id| class_index.get(def_id))
+        .or_else(|| class_index.get_by_qualified_name(&ext.base_name.to_string()))
+}
+
 fn collect_constructor_params(
     class_index: &ast::ClassDefIndex<'_>,
     class_def: &ast::ClassDef,
@@ -179,14 +223,7 @@ fn collect_constructor_params(
     }
 
     for ext in &class_def.extends {
-        let base_class = ext
-            .base_def_id
-            .and_then(|def_id| class_index.get(def_id))
-            .or_else(|| {
-                let name = ext.base_name.to_string();
-                class_index.get_by_qualified_name(&name)
-            });
-        if let Some(base_class) = base_class {
+        if let Some(base_class) = constructor_base_class(class_index, ext) {
             collect_constructor_params(
                 class_index,
                 base_class,

@@ -1245,6 +1245,21 @@ fn extract_single_constant_with_prefix_and_function_scope(
     {
         insert_with_prefix(&mut ctx.array_dimensions, prefix, local, full, dims);
     }
+    // MLS 3.7 §12.6: a record constant bound by a constructor call that mixes
+    // positional and named arguments (`Def(2, c = 30)`) has the value of that
+    // call, its positional arguments bound to the constructor's inputs.
+    if component_type_is_record(comp, class_index)
+        && !ctx.constant_values.contains_key(full)
+        && let Some(call) = crate::pipeline::try_lower_record_constructor_call(expr, ctx, prefix)
+    {
+        let at = RecordScope {
+            class_index,
+            scope: prefix,
+        };
+        if let Ok(record) = record_constructor_value(ctx, at, call, &mut Vec::new()) {
+            insert_with_prefix(&mut ctx.constant_values, prefix, local, full, record);
+        }
+    }
     // MLS 3.7 §7.2: an extends modification of a field of this record
     // (`extends Base(data(MM = 5))` over `constant Data data = Gas`) gives
     // the declared value that field, by the same merge as an inner clause's.
