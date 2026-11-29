@@ -31,6 +31,7 @@
 //! | EI034 | TypeNotFound | type lookup |
 //! | EI035 | UnsupportedFixedAttribute | §8.6 |
 //! | EI036 | UnboundFinalRecordField | §12.6 |
+//! | EI037 | RecordConstructorArguments | §12.6 |
 //! | EI098 | MissingSourceContext | compiler provenance invariant |
 //!
 //! Uses miette for rich diagnostic output with error codes and help text.
@@ -408,6 +409,23 @@ pub enum InstantiateError {
         span: Span,
     },
 
+    /// A record constructor call whose arguments do not match the record's
+    /// inputs (more positional arguments than inputs, or a positional argument
+    /// after a named one).
+    #[error("record constructor `{record}`: {reason}")]
+    #[diagnostic(
+        code(rumoca::instantiate::EI037),
+        help(
+            "MLS 3.7 §12.6: a record constructor takes the record's components as inputs, in declaration order, inherited ones first; positional arguments come before named ones"
+        )
+    )]
+    RecordConstructorArguments {
+        record: String,
+        reason: String,
+        #[label("record constructor call")]
+        span: Span,
+    },
+
     /// Resolve did not attach an exact declaration identity required by Instantiation.
     #[error("component `{name}` is missing its resolved declaration identity")]
     #[diagnostic(code(rumoca::instantiate::EI033))]
@@ -430,6 +448,13 @@ impl InstantiateError {
         ModelNotFoundWithSpan { name: String }
     );
     error_constructor!(type_not_found, TypeNotFound { name: String });
+    error_constructor!(
+        record_constructor_arguments,
+        RecordConstructorArguments {
+            record: String,
+            reason: String
+        }
+    );
     error_constructor!(
         unbound_final_record_field,
         UnboundFinalRecordField {
@@ -584,6 +609,7 @@ impl PhaseError for InstantiateError {
             | Self::InvalidTypeAttribute { span, .. }
             | Self::UnsupportedFixedAttribute { span, .. }
             | Self::UnboundFinalRecordField { span, .. }
+            | Self::RecordConstructorArguments { span, .. }
             | Self::MissingResolvedIdentity { span, .. } => std::slice::from_ref(span),
             Self::ModelNotFound(_) | Self::MissingSourceContext { .. } => &[],
         };

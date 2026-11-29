@@ -77,6 +77,9 @@ pub fn instantiate_model_with_outcome_options(
     // into the context (the inner Vec is empty on the common path).
     let mut ctx = InstantiateContext::with_options(options.clone());
     ctx.index_source_scopes(tree);
+    if let Err(error) = ctx.issue_record_constructors(tree) {
+        return InstantiationOutcome::Error(error);
+    }
 
     // Seed the root modification environment with any synthetic structural
     // overrides. These flow down to nested components exactly like source-level
@@ -114,7 +117,11 @@ pub fn instantiate_model_with_outcome_options(
                     .collect::<std::collections::BTreeSet<_>>()
                     .into_iter()
                     .collect();
-                successful_instantiation_outcome(tree, retry_overlay)
+                successful_instantiation_outcome(
+                    tree,
+                    retry_overlay,
+                    ctx.record_constructors.clone(),
+                )
             }
             Err(SyntheticInnerError::StillMissing { names }) => {
                 let span_by_name: std::collections::HashMap<_, _> = missing
@@ -143,18 +150,71 @@ pub fn instantiate_model_with_outcome_options(
             Err(SyntheticInnerError::Rejected(error)) => InstantiationOutcome::Error(error),
         }
     } else {
-        successful_instantiation_outcome(tree, overlay)
+        successful_instantiation_outcome(tree, overlay, ctx.record_constructors.clone())
     }
 }
 
 fn successful_instantiation_outcome(
     tree: &ast::ClassTree,
     mut overlay: ast::InstanceOverlay,
+    record_constructors: ast::RecordConstructorTable,
 ) -> InstantiationOutcome {
     match resolve_post_materialization_component_targets(tree, &mut overlay) {
-        Ok(()) => InstantiationOutcome::Success(overlay),
+        Ok(()) => {
+            overlay.record_constructors = record_constructors;
+            InstantiationOutcome::Success(overlay)
+        }
         Err(error) => InstantiationOutcome::Error(error),
     }
+}
+
+impl InstantiateContext {
+    /// Issue the record constructor table for `tree` before anything is
+    /// instantiated, so every record constructor call binds by it.
+    pub(crate) fn issue_record_constructors(
+        &mut self,
+        tree: &ast::ClassTree,
+    ) -> InstantiateResult<()> {
+        self.record_constructors = record_constructor_table(tree)?;
+        Ok(())
+    }
+}
+
+/// MLS 3.7 §12.6: every record class's constructor inputs, in order, from
+/// its effective components (inherited ones first, the record's own
+/// overriding in place, extends modifications applied): the one table every
+/// later phase binds a constructor call by. A component that does not allow a
+/// modification (`final`) is marked: it is no input of the constructor.
+pub(crate) fn record_constructor_table(
+    tree: &ast::ClassTree,
+) -> InstantiateResult<ast::RecordConstructorTable> {
+    let mut cache = crate::inheritance::InheritanceCache::default();
+    let mut table = ast::RecordConstructorTable::default();
+    for &def_id in tree.def_map.keys() {
+        let Some(record) = tree
+            .get_class_by_def_id(def_id)
+            .filter(|class| class.class_type == rumoca_core::ClassType::Record)
+        else {
+            continue;
+        };
+        let effective =
+            crate::inheritance::get_effective_components_with_cache(tree, record, &mut cache)?;
+        let components = if effective.is_empty() {
+            &record.components
+        } else {
+            &effective
+        };
+        let inputs = components
+            .iter()
+            .map(|(name, component)| ast::RecordConstructorInput {
+                name: name.clone(),
+                final_: component.is_final,
+                has_default: component.binding.is_some(),
+            })
+            .collect();
+        table.insert(def_id, inputs);
+    }
+    Ok(table)
 }
 
 /// Instantiate a model, returning an error if instantiation fails.

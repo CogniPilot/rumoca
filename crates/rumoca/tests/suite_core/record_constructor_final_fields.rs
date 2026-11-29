@@ -113,3 +113,33 @@ fn a_constructor_call_naming_only_the_other_fields_keeps_the_final_binding() {
     };
     assert_eq!([value("ya"), value("yb"), value("yc")], [2.0, 1.0, 20.0]);
 }
+
+/// MLS 3.7 §12.6: a record constructor takes one input per component, so a
+/// call with more positional arguments than the record has components is an
+/// error (EI037). The extra argument was dropped silently.
+#[test]
+fn a_constructor_call_with_more_positional_arguments_than_inputs_is_refused() {
+    const SOURCE: &str = r#"
+package P
+  record Base0
+    Real a;
+    Real c;
+  end Base0;
+  model TooMany
+    parameter Base0 b = Base0(1, 2, 3);
+    Real y = b.a;
+  end TooMany;
+end P;
+"#;
+    let Err(error) = Compiler::new()
+        .model("P.TooMany")
+        .compile_str(SOURCE, "too_many.mo")
+    else {
+        panic!("three positional arguments for two inputs must be refused");
+    };
+    let message = format!("{error:?}");
+    assert!(
+        message.contains("EI037") && message.contains("3 positional arguments for 2 inputs"),
+        "{message}"
+    );
+}

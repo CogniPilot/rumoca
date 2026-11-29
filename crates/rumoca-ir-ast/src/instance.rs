@@ -941,6 +941,12 @@ pub struct InstanceOverlay {
     /// Typecheck constructs this set from its resolved `TypeTable`; later
     /// phases never infer enumeration semantics from a rendered type name.
     pub enumeration_types: IndexSet<TypeId>,
+    /// MLS 3.7 §12.6: each record class's constructor inputs, in order, from
+    /// the record's effective components. Instantiation issues it for every
+    /// record class of the tree, so a later phase binds a constructor call by
+    /// reading it rather than walking the record again.
+    #[serde(default)]
+    pub record_constructors: RecordConstructorTable,
     /// Number of occurrence identities allocated so far.
     ///
     /// Allocation is one-based because `InstanceId::UNSET` reserves zero, so
@@ -1407,4 +1413,22 @@ mod tests {
         assert_eq!(second, InstanceId::new(2));
         assert_eq!(overlay.allocated_instance_count(), 2);
     }
+}
+
+/// The record constructor table: each record class's constructor inputs,
+/// in order, by the record's declaration.
+pub type RecordConstructorTable = FastIndexMap<DefId, Vec<RecordConstructorInput>>;
+
+/// One input of a record's constructor (MLS 3.7 §12.6), in the record
+/// constructor table instantiation issues.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordConstructorInput {
+    /// The field's name.
+    pub name: String,
+    /// The field does not allow a modification (`final`, by its declaration or
+    /// an extends clause's modification): MLS 3.7 §12.6 makes it no input of
+    /// the constructor; it keeps its binding.
+    pub final_: bool,
+    /// The field has a declared binding, which an omitted argument takes.
+    pub has_default: bool,
 }

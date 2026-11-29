@@ -93,7 +93,7 @@ pub use instance::{
     ClassInstanceData, ClassOverride, ClassOverrideMap, InstanceBranchSelection,
     InstanceConnection, InstanceConnectionEndpoint, InstanceConnectionFamily, InstanceData,
     InstanceEquation, InstanceOverlay, InstanceStatement, InstancedTree, ModificationEnvironment,
-    ModificationValue, QualifiedName,
+    ModificationValue, QualifiedName, RecordConstructorInput, RecordConstructorTable,
 };
 pub use scope::{Import as ScopeImport, InheritedMember, Scope, ScopeKind, ScopeTree};
 pub use state_machines::{State, StateMachine, StateMachineState, StateMachines, Transition};
