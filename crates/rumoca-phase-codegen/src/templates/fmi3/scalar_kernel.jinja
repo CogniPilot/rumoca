@@ -109,6 +109,13 @@
 seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else %}{{ index }}{% endif %}]
 {%- endmacro %}
 
+{%- macro scalar_call_arguments(op, borrowed=[]) -%}
+{% for start in op.input_starts -%}
+{% set input = borrowed[loop.index0]|default(none) -%}
+{% if input %}&m->{{ input.source|lower }}[{{ input.start }}],{% else %}&r[{{ start }}],{% endif -%}
+{% else %}NULL{% endfor -%}
+{%- endmacro %}
+
 {%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false, lane_seed_slots=none) %}
 {%- if op.kind == "Const" %}    r[{{ op.dst }}] = {{ scalar_const(op) }};
 {%- elif op.kind == "LoadTime" %}    r[{{ op.dst }}] = rmc_now(m);
@@ -130,12 +137,19 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
     const RmcAssertionObserver observer=RMC_MODEL_OBSERVER(&context);
 {%- set callee = ("rumoca_scalar_observe_" if op.kind == "PureCallObservation" else ("rumoca_scalar_pure_directional_" if op.kind == "PureCallDirectional" else "rumoca_scalar_pure_")) ~ pure_symbol(op.owner) %}
 {%- if op.call_demand is defined and pure_call_variants is defined and pure_call_variants[callee ~ op.call_demand] is defined %}{% set callee = callee ~ op.call_demand %}{% endif -%}
-{%- if device %}
+{%- if op.borrowed_call_inputs is defined %}
+#ifdef RMC_CUDA_NUMERIC_LANE
+    const double* call_in[]={ {{ scalar_call_arguments(op, op.borrowed_call_inputs) }} };
+#else
+    const double* call_in[]={ {{ scalar_call_arguments(op) }} };
+#endif
+    int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
+{%- elif device %}
     {#- C++ takes no address of a compound literal: the inputs are a named array. #}
-    const double* call_in[]={ {% for start in op.input_starts %}&r[{{ start }}],{% else %}NULL{% endfor %} };
+    const double* call_in[]={ {{ scalar_call_arguments(op) }} };
     int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
 {%- else %}
-    int status={{ callee }}((const double*[]){ {% for start in op.input_starts %}&r[{{ start }}],{% else %}NULL{% endfor %} }, &r[{{ op.dst }}], &observer);
+    int status={{ callee }}((const double*[]){ {{ scalar_call_arguments(op) }} }, &r[{{ op.dst }}], &observer);
 {%- endif %}
 {% if observation_mode == 2 %}
     warnings.notices=context.notices;
@@ -145,7 +159,14 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
     if (status{% if op.kind == "PureCallObservation" and observation_mode == 0 %} && status!=2{% endif %}) return {{ error_status }};
 {% endif %}
     }
-{%- elif op.kind == "TensorLoad" and op.lanes == 1 %}    for (size_t k=0; k<{{ op.count }}; ++k) r[{{ op.dst }}+k] = m->{{ op.input | lower }}[{{ op.input_start }}+k];
+{%- elif op.kind == "TensorLoad" and op.lanes == 1 %}
+{% if op.borrowed_tensor_load|default(false) -%}
+#ifndef RMC_CUDA_NUMERIC_LANE
+{% endif -%}
+    for (size_t k=0; k<{{ op.count }}; ++k) r[{{ op.dst }}+k] = m->{{ op.input | lower }}[{{ op.input_start }}+k];
+{% if op.borrowed_tensor_load|default(false) -%}
+#endif
+{% endif -%}
 {%- elif op.kind == "TensorBinary" and op.lanes == 1 %}    for (size_t k=0; k<{{ op.count }}; ++k) r[{{ op.dst }}+k] = {{ binary(op.operator, op.lhs_start ~ "+k*" ~ op.lhs_stride, op.rhs_start ~ "+k*" ~ op.rhs_stride) }};
 {%- elif op.kind == "TensorIntegerPower" and op.lanes == 1 %}    for (size_t k=0; k<{{ op.count }}; ++k) {
         /* The plan of x^{{ op.exponent }}: the products of the TensorBinary chain, in order. */
