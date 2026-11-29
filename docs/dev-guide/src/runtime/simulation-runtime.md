@@ -72,6 +72,11 @@ it through `deserialize_fmi_component` and pass it to
 `SimulationSession::from_prepared_component` with the matching options. Each
 call instantiates its own backend, clock, inputs and integrator history.
 
+A host that starts sessions in the same process can skip the wire: take the
+fresh component with `PreparedSimulationComponent::into_component` and pass it
+to `SimulationSession::from_prepared_component`. No workspace caller uses this
+method; it is kept as an embedding contract.
+
 ## Passive Numerical Observation
 
 `simulate_with_numerical_observation` selects the same numerical path as

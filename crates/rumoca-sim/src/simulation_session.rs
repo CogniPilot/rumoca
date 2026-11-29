@@ -30,6 +30,8 @@ impl PreparedSimulationComponent {
             .then(|| self.component.runtime_view().retain_assertion_root())
     }
 
+    /// The checked component itself, for a host that starts sessions in this process
+    /// without the retained wire.
     pub fn into_component(self) -> rumoca_ir_solve::fmi::FmiComponent {
         self.component
     }

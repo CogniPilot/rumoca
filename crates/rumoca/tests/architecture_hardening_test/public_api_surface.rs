@@ -187,6 +187,11 @@ const DOCUMENTED_CONTRACT_SURFACES: &[(&str, &str, &str)] = &[
         "evaluation_bound",
         "docs/user-guide/src/codegen/targets.md",
     ),
+    (
+        "crates/rumoca-sim/src/simulation_session.rs",
+        "into_component",
+        "docs/dev-guide/src/runtime/simulation-runtime.md",
+    ),
 ];
 
 /// Workspace directories whose sources can reference a public item.
