@@ -9,13 +9,16 @@ import {lowerLaneWorkspace} from './arena.mjs';
 import {checkNumericInstance} from './layout.mjs';
 import {laneWorkspaceBound} from './workspace-bound.mjs';
 
-const [fmu, output, option] = process.argv.slice(2);
-const blockCopies = option === '--block-copies';
-const resident = option === '--resident-buffers';
-if (option && !blockCopies && !resident) throw Error('Unknown CUDA build option: ' + option);
+const [fmu, output, ...options] = process.argv.slice(2);
+const blockCopies = options.includes('--block-copies');
+const resident = options.includes('--resident-buffers');
+const localScratch = options.includes('--local-scratch');
+const unknown = options.find(option => !['--block-copies', '--resident-buffers', '--local-scratch'].includes(option));
+if (unknown) throw Error('Unknown CUDA build option: ' + unknown);
+if (blockCopies && resident) throw Error('Choose either --block-copies or --resident-buffers.');
 const kernel = resident ? 'rmc_fmi3_step_resident_v1' :
   blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
-if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers]');
+if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers] [--local-scratch]');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
@@ -72,8 +75,9 @@ run(join(LLVM_BIN, 'opt'), '-passes=internalize,globaldce,default<O2>',
     '-internalize-public-api-list=' + kernel + ',rmc_fmi3_token,rmc_fmi3_instance_bytes',
     artifact('linked.bc'), '-o', artifact('optimized.bc'));
 run(join(LLVM_BIN, 'llvm-dis'), artifact('optimized.bc'), '-o', artifact('optimized.ll'));
-const workspace = lowerLaneWorkspace(readFileSync(artifact('optimized.ll'), 'utf8'), blockCopies);
-writeFileSync(artifact('arena.ll'), lowerBulkCopies(workspace.ir));
+const optimized = readFileSync(artifact('optimized.ll'), 'utf8');
+const workspace = localScratch ? null : lowerLaneWorkspace(optimized, blockCopies);
+writeFileSync(artifact('arena.ll'), lowerBulkCopies(workspace?.ir ?? optimized));
 run(clang, '--target=nvptx64-nvidia-cuda', '-march=' + arch, '-O2', '-ffreestanding',
     ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-emit-llvm', '-c', join(here, 'bulk-copy.c'), '-o', artifact('bulk-copy.bc'));
 const copyModules = [artifact('bulk-copy.bc')];
@@ -83,10 +87,21 @@ if (blockCopies) {
   copyModules.push(artifact('block-copy.bc'));
 }
 run(join(LLVM_BIN, 'llvm-link'), artifact('arena.ll'), ...copyModules, '-o', artifact('arena.bc'));
-const linkedArena = artifact('linked-arena.ll');
-run(join(LLVM_BIN, 'llvm-dis'), artifact('arena.bc'), '-o', linkedArena);
-const workspaceBytes = laneWorkspaceBound(readFileSync(linkedArena, 'utf8'), kernel);
-unlinkSync(linkedArena);
+let workspaceMetadata = {workspaceStorage: 'cuda-local'};
+if (workspace) {
+  const linkedArena = artifact('linked-arena.ll');
+  run(join(LLVM_BIN, 'llvm-dis'), artifact('arena.bc'), '-o', linkedArena);
+  const workspaceBytes = laneWorkspaceBound(readFileSync(linkedArena, 'utf8'), kernel);
+  unlinkSync(linkedArena);
+  workspaceMetadata = {
+    workspaceStorage: 'global-arena',
+    workspacePointer: 'rmc_scratch',
+    workspaceStride: 'rmc_stride',
+    functionsWithWorkspace: workspace.functions,
+    maxFrame: workspace.maxFrame,
+    workspaceBytes,
+  };
+}
 run(join(LLVM_BIN, 'llc'), '-O2', '-mtriple=nvptx64-nvidia-cuda', '-mcpu=' + arch, '-mattr=+ptx80',
     artifact('arena.bc'), '-o', artifact('ensemble.ptx'));
 run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
@@ -94,8 +109,8 @@ run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
 const sha256 = createHash('sha256').update(readFileSync(artifact('ensemble.cubin'))).digest('hex');
 writeFileSync(artifact('ensemble.json'), JSON.stringify({
   hostDefines: ['RMC_FMI3_INLINE_FACTORS'],
-  token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}), workspacePointer: 'rmc_scratch', workspaceStride: 'rmc_stride',
-  functionsWithWorkspace: workspace.functions, maxFrame: workspace.maxFrame, workspaceBytes,
+  token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}),
+  ...workspaceMetadata,
   callRealBits,
   ptxasOptimization: Number(optimization),
 }, null, 2) + '\n');

@@ -198,10 +198,22 @@ int main(int argc, char **argv) {
     GPU(cuMemcpyDtoH(token, token_address, token_length));
     if (memcmp(token, argv[2], token_length) != 0) return 2;
     free(token);
-    GPU(cuMemAlloc(&arena, count * stride));
-    GPU(cuMemsetD8(arena, 0, count * stride));
-    bind_global(module, "rmc_scratch", &arena, sizeof arena);
-    bind_global(module, "rmc_stride", &stride, sizeof stride);
+    CUdeviceptr workspace_address;
+    CUresult workspace = cuModuleGetGlobal(&workspace_address, NULL, module, "rmc_scratch");
+    if (workspace == CUDA_SUCCESS) {
+        GPU(cuMemAlloc(&arena, count * stride));
+        GPU(cuMemsetD8(arena, 0, count * stride));
+        bind_global(module, "rmc_scratch", &arena, sizeof arena);
+        bind_global(module, "rmc_stride", &stride, sizeof stride);
+    } else if (workspace == CUDA_ERROR_NOT_FOUND) {
+        if (argc == 4) {
+            fprintf(stderr, "CUDA-local scratch uses the device stack. Omit WORKSPACE_BYTES.\n");
+            return 2;
+        }
+        GPU(cuCtxSetLimit(CU_LIMIT_STACK_SIZE, 64 * 1024));
+    } else {
+        GPU(workspace);
+    }
     GPU(cuMemAlloc(&instances, sizeof copy));
     GPU(cuMemAlloc(&results, sizeof(int) * count));
     for (int lane = 0; lane < count; ++lane) {

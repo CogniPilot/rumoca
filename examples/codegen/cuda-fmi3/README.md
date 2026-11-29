@@ -60,6 +60,16 @@ The kernel applies the generated FMI setters, advances the existing solver, and 
 
 Run the hardware clock test against the resident build to check two queued steps, device-side observation feedback, Boolean ports, array flattening, padded rows and rejection of a bad stride. Compare wall and kernel time on the intended workload to measure the value of removing the host transfers.
 
+## CUDA-local workspace
+
+Pass `--local-scratch` to the build to leave temporary
+allocations to the CUDA compiler. The manifest records
+`workspaceStorage: "cuda-local"`. The driver skips the per-instance arena.
+CUDA can size the stack from the generated kernel's frames. The driver can
+raise `CU_LIMIT_STACK_SIZE` when needed. Check the ptxas stack and spill report, total memory usage and
+throughput at the intended batch size. Run the hardware clock test with no
+workspace argument to exercise this build.
+
 ## Bulk copy verification
 
 For large arrays in global memory, pass `--block-copies` to `build.mjs` using an FMU exported with the block entry. Launch the resulting `rmc_fmi3_step_block` kernel on a one-dimensional grid with one block per instance and exactly 33 threads per block. One warp copies buffers for the solver running on the final thread. The manifest records this launch shape. An incorrect block size returns an FMI error for each addressed instance. Benchmark this option on the intended model and device.
