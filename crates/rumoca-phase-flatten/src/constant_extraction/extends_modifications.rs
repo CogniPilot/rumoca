@@ -123,8 +123,9 @@ pub(crate) fn extract_extends_modification_constants(
 ///
 /// MLS 3.7 §7.2.4: the outer modification wins. The outer clause's
 /// modifications are recorded before its chain is walked, so a constant one
-/// of them modified in `prefix` keeps that value; this inner clause only
-/// gives the constants no outer clause modified.
+/// of them modified in `prefix`, or a field of a record one of them modified
+/// whole, keeps that value; this inner clause only gives the constants no
+/// outer clause modified.
 fn extract_inner_extends_modification_constants(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
@@ -137,14 +138,25 @@ fn extract_inner_extends_modification_constants(
         let outer_modified = matches!(
             &ext_mod.expr,
             ast::Expression::Modification { target, .. }
-                if ctx
-                    .modified_constant_keys
-                    .contains(&make_prefixed_name(prefix, &target.to_string()))
+                if modified_by_outer_clause(
+                    &ctx.modified_constant_keys,
+                    &make_prefixed_name(prefix, &target.to_string()),
+                )
         );
         if !ext_mod.redeclare && !outer_modified {
             record_extends_modification(tree, class_index, prefix, ext_mod, resolve_context, ctx);
         }
     }
+}
+
+/// Whether an outer clause modified `key`, or a record or array `key` is a
+/// field or element of: a whole modification `data = Air` covers `data.MM`
+/// and `data[1].x`.
+fn modified_by_outer_clause(modified: &rustc_hash::FxHashSet<String>, key: &str) -> bool {
+    modified.contains(key)
+        || key
+            .match_indices(['.', '['])
+            .any(|(end, _)| modified.contains(&key[..end]))
 }
 
 /// Record one extends modification in `prefix`.
@@ -471,5 +483,23 @@ fn extract_extends_shape_and_alias_modification(
     }
     if let Some(alias_name) = alias_ref {
         materialize_record_constant_alias_fields(ctx, prefix, target_name, full_name, &alias_name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::modified_by_outer_clause;
+
+    #[test]
+    fn an_outer_whole_record_modification_covers_its_fields_only() {
+        let modified = ["D.data".to_string()].into_iter().collect();
+        assert!(modified_by_outer_clause(&modified, "D.data"));
+        assert!(modified_by_outer_clause(&modified, "D.data.MM"));
+        assert!(modified_by_outer_clause(&modified, "D.data.inner.x"));
+        assert!(modified_by_outer_clause(&modified, "D.data[1].x"));
+        assert!(!modified_by_outer_clause(&modified, "D.database"));
+        assert!(!modified_by_outer_clause(&modified, "D.datas[1]"));
+        assert!(!modified_by_outer_clause(&modified, "D"));
+        assert!(!modified_by_outer_clause(&modified, "E.data.MM"));
     }
 }

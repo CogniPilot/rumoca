@@ -48,6 +48,12 @@ package TwoLib
   package D
     extends B(data = Datas.Air);
   end D;
+  package BF
+    extends B(data(MM = 3));
+  end BF;
+  package F
+    extends BF(data = Datas.Air);
+  end F;
   model Use
     replaceable package M = Base;
     M.Props p;
@@ -65,6 +71,10 @@ model Four
   TwoLib.Use c(redeclare package M = TwoLib.C);
   TwoLib.Use d(redeclare package M = TwoLib.D);
 end Four;
+
+model Covered
+  TwoLib.Use f(redeclare package M = TwoLib.F);
+end Covered;
 "#;
 
 fn values<const N: usize>(model: &str, names: [&str; N]) -> [f64; N] {
@@ -116,4 +126,12 @@ fn an_outer_extends_modification_wins_over_an_inner_one() {
         values("Four", names),
         [1.0, 2.0, 1.0, 1.0, 2.0, 4.0, 2.0, 2.0]
     );
+}
+
+/// An outer whole-record modification also wins over an inner modification
+/// of one of the record's fields: `F` extends `BF(data = Datas.Air)` and `BF`
+/// extends `B(data(MM = 3))`, so `F`'s `data` is all of `Air`.
+#[test]
+fn an_outer_record_modification_wins_over_an_inner_field_modification() {
+    assert_eq!(values("Covered", ["f.p.y", "f.p.z"]), [1.0, 2.0]);
 }
