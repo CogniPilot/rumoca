@@ -42,6 +42,12 @@ package TwoLib
   package B
     extends Base(data = Datas.Gas);
   end B;
+  package C
+    extends A;
+  end C;
+  package D
+    extends B(data = Datas.Air);
+  end D;
   model Use
     replaceable package M = Base;
     M.Props p;
@@ -52,13 +58,20 @@ model Two
   TwoLib.Use a(redeclare package M = TwoLib.A);
   TwoLib.Use b(redeclare package M = TwoLib.B);
 end Two;
+
+model Four
+  TwoLib.Use a(redeclare package M = TwoLib.A);
+  TwoLib.Use b(redeclare package M = TwoLib.B);
+  TwoLib.Use c(redeclare package M = TwoLib.C);
+  TwoLib.Use d(redeclare package M = TwoLib.D);
+end Four;
 "#;
 
-fn values() -> [f64; 4] {
+fn values<const N: usize>(model: &str, names: [&str; N]) -> [f64; N] {
     let compiled = Compiler::new()
-        .model("Two")
+        .model(model)
         .compile_str(SOURCE, "two.mo")
-        .unwrap_or_else(|error| panic!("Two: {error:#}"));
+        .unwrap_or_else(|error| panic!("{model}: {error:#}"));
     let result = simulate_dae_with_diagnostics(
         &compiled.dae,
         &SimOptions {
@@ -66,8 +79,8 @@ fn values() -> [f64; 4] {
             ..Default::default()
         },
     )
-    .unwrap_or_else(|error| panic!("Two: {error}"));
-    ["a.p.y", "b.p.y", "a.p.z", "b.p.z"].map(|name| {
+    .unwrap_or_else(|error| panic!("{model}: {error}"));
+    names.map(|name| {
         let column = result
             .names
             .iter()
@@ -82,6 +95,25 @@ fn values() -> [f64; 4] {
 #[test]
 fn each_component_reads_its_own_package_s_constant_record() {
     for round in 0..24 {
-        assert_eq!(values(), [1.0, 2.0, 2.0, 4.0], "round {round}");
+        assert_eq!(
+            values("Two", ["a.p.y", "b.p.y", "a.p.z", "b.p.z"]),
+            [1.0, 2.0, 2.0, 4.0],
+            "round {round}"
+        );
     }
+}
+
+/// MLS 3.7 section 7.2.4: an outer modification wins over an inner one. `D`
+/// extends `B(data = Datas.Air)` and `B` extends `Base(data = Datas.Gas)`, so
+/// `D`'s `data` is `Air`, by field and as a whole record. `C` extends `A` and
+/// keeps `A`'s `Air`, and `A` and `B` keep their own.
+#[test]
+fn an_outer_extends_modification_wins_over_an_inner_one() {
+    let names = [
+        "a.p.y", "b.p.y", "c.p.y", "d.p.y", "a.p.z", "b.p.z", "c.p.z", "d.p.z",
+    ];
+    assert_eq!(
+        values("Four", names),
+        [1.0, 2.0, 1.0, 1.0, 2.0, 4.0, 2.0, 2.0]
+    );
 }

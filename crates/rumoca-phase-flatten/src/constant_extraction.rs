@@ -1058,7 +1058,7 @@ pub(super) fn extract_extends_chain_constants_inner(
             }),
     );
     for ext in &base_class.extends {
-        extract_extends_modification_constants(tree, class_index, alias, ext, &qname, ctx);
+        extract_inner_extends_modification_constants(tree, class_index, alias, ext, &qname, ctx);
         if let Some(base_qname) =
             resolve_extends_base_qname(class_index, &ext.base_name.to_string(), &qname)
             && base_qname != alias
@@ -1097,23 +1097,63 @@ pub(super) fn extract_extends_modification_constants(
     ctx: &mut Context,
 ) {
     for ext_mod in &ext.modifications {
-        if ext_mod.redeclare {
-            continue;
+        if !ext_mod.redeclare {
+            record_extends_modification(tree, class_index, prefix, ext_mod, resolve_context, ctx);
         }
-        // MLS 3.7 §7.2: the modification gives the inherited declaration its
-        // value in `prefix`, the package that extends with it (FLAT-C02).
-        if let Some((def_id, value)) = extract_extends_modification_expr(
-            tree,
-            class_index,
-            prefix,
+    }
+}
+
+/// The modifications of an extends clause an outer clause's chain reaches, in
+/// `prefix`, the package that outer clause extends from.
+///
+/// MLS 3.7 §7.2.4: the outer modification wins. The outer clause's
+/// modifications are recorded before its chain is walked, so a constant one
+/// of them modified in `prefix` keeps that value; this inner clause only
+/// gives the constants no outer clause modified.
+fn extract_inner_extends_modification_constants(
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    prefix: &str,
+    ext: &rumoca_ir_ast::Extend,
+    resolve_context: &str,
+    ctx: &mut Context,
+) {
+    for ext_mod in &ext.modifications {
+        let outer_modified = matches!(
             &ext_mod.expr,
-            resolve_context,
-            ctx,
-        ) && let ast::Expression::Modification { target, .. } = &ext_mod.expr
-        {
-            let full_name = make_prefixed_name(prefix, &target.to_string());
-            ctx.record_constant_value(&full_name, def_id, value);
+            ast::Expression::Modification { target, .. }
+                if ctx
+                    .modified_constant_keys
+                    .contains(&make_prefixed_name(prefix, &target.to_string()))
+        );
+        if !ext_mod.redeclare && !outer_modified {
+            record_extends_modification(tree, class_index, prefix, ext_mod, resolve_context, ctx);
         }
+    }
+}
+
+/// Record one extends modification in `prefix`.
+fn record_extends_modification(
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    prefix: &str,
+    ext_mod: &rumoca_ir_ast::ExtendModification,
+    resolve_context: &str,
+    ctx: &mut Context,
+) {
+    // MLS 3.7 §7.2: the modification gives the inherited declaration its
+    // value in `prefix`, the package that extends with it (FLAT-C02).
+    if let Some((def_id, value)) = extract_extends_modification_expr(
+        tree,
+        class_index,
+        prefix,
+        &ext_mod.expr,
+        resolve_context,
+        ctx,
+    ) && let ast::Expression::Modification { target, .. } = &ext_mod.expr
+    {
+        let full_name = make_prefixed_name(prefix, &target.to_string());
+        ctx.record_constant_value(&full_name, def_id, value);
     }
 }
 
