@@ -83,7 +83,7 @@ if (status) return status; }
 {% if x.state == "absent" %}present{{ x.destination }}=false;
 {% elif x.state == "present" %}present{{ x.destination }}=true; {{ copy("v" ~ x.destination,"r" ~ x.source) }}
 {% elif x.state == "input" %}present{{ x.destination }}=*(const bool*)in[{{ input_count(program) }}+2*{{ x.input }}]; if(present{{ x.destination }}) {{ copy("v" ~ x.destination, "in[" ~ input_count(program) ~ "+2*" ~ x.input ~ "+1]") }}
-{% elif x.state == "output" %}*(bool*)out[{{ output_count(program) }}+2*{{ x.output }}]=present{{ x.source }}; if(present{{ x.source }}) memcpy(out[{{ output_count(program) }}+2*{{ x.output }}+1],v{{ x.source }},sizeof(v{{ x.source }}));
+{% elif x.state == "output" %}*(bool*)out[{{ output_count(program) }}+2*{{ x.output }}]=present{{ x.source }}; if(present{{ x.source }}) memcpy(RMC_TYPED_OUTPUT(out[{{ output_count(program) }}+2*{{ x.output }}+1], {{ ctype(program.assigned_states.types[x.source]) }}),v{{ x.source }},sizeof(v{{ x.source }}));
 {% elif x.state == "is_present" %}r{{ x.destination }}[0]=present{{ x.source }};
 {% elif x.state == "all_present" %}r{{ x.destination }}[0]=true{% for i in x.sources %} && present{{ i }}{% endfor %};
 {% elif x.state == "project_checked" %}if(!present{{ x.source }})return 1; {{ copy("r" ~ x.destination,"v" ~ x.source) }}
@@ -325,7 +325,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set output = namespace(index=0) -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "output" -%}
-{% if not (slot.omitted|default(false)) and slot.id not in edited_slots %}if (out[{{ output.index }}]) memcpy(out[{{ output.index }}], s{{ slot.id }}, sizeof(s{{ slot.id }}));
+{% if not (slot.omitted|default(false)) and slot.id not in edited_slots %}if (out[{{ output.index }}]) memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
 {% endif -%}
 {% set output.index = output.index + 1 -%}
 {% endif -%}
@@ -367,7 +367,18 @@ if (!out) return 1;
 {#- The pure-function translation unit: each function family's body stays
     private to the unit; the scalar wrappers every program calls are the
     unit's interface. -#}
+{%- macro output_alignment() -%}
+/* Internal callers supply a buffer of the issued element type. Preserve its
+   alignment through the void pointer ABI so NVPTX can store whole elements. */
+#ifdef RMC_CUDA_NUMERIC_LANE
+#define RMC_TYPED_OUTPUT(pointer, type) __builtin_assume_aligned((pointer), _Alignof(type))
+#else
+#define RMC_TYPED_OUTPUT(pointer, type) (pointer)
+#endif
+{% endmacro %}
+
 {%- macro functions(table, directional=[], device=false) -%}
+{{ output_alignment() -}}
 {% if table.owners|length > 0 -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
 typedef struct { size_t offset; void* values; } RmcFoldSpan;
@@ -397,6 +408,7 @@ __attribute__((unused))
 {{ definition(owner.body, "rumoca_pure_directional_" ~ emitted_symbol(owner), "rumoca_pure_directional_", owner.outputs, owner.source_predicate_outputs, device) -}}
 {% if not owner.typed_only|default(false) -%}{{ wrapper(owner, "directional_", device) -}}{% endif -%}
 {% endfor -%}
+#undef RMC_TYPED_OUTPUT
 {% endmacro %}
 
 {#- The wrapper declarations every program translation unit includes. -#}

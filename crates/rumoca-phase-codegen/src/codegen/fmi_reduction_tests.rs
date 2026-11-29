@@ -49,7 +49,7 @@ fn render(program: &solve::TypedProgram, name: &str) -> Result<String, minijinja
         environment.add_template(name, builtin_template("fmi3", file))?;
     }
     environment.render_str(
-        "{% from 'functions' import definition %}{{ definition(program, name) }}",
+        "{% from 'functions' import definition, output_alignment %}{{ output_alignment() }}{{ definition(program, name) }}#undef RMC_TYPED_OUTPUT\n",
         minijinja::context! { program => program, name => name },
     )
 }
