@@ -595,13 +595,19 @@ pub struct TypedProgram {
     print: SolvePrintPlan,
     /// Per register, the slot a load reads in place (no storage, no copy);
     /// see [`print_layout::aliased_loads`].
+    #[serde(serialize_with = "storage_plan::derived")]
     alias_of: Box<[Option<usize>]>,
     /// Per operation, the direct offset of a constant-index element access;
     /// see [`print_layout::static_offsets`].
+    #[serde(serialize_with = "storage_plan::derived")]
     static_offsets: Box<[Option<u64>]>,
     /// Per operation, the else-if chain a conditional starts; see
     /// [`print_layout::else_chains`].
+    #[serde(serialize_with = "storage_plan::derived")]
     else_chains: Box<[Option<print_layout::SolveElseLink>]>,
+    /// Registers served without a temporary; see [`print_layout::StorageLayout`].
+    #[serde(serialize_with = "storage_plan::derived")]
+    storage_layout: print_layout::StorageLayout,
     #[serde(skip)]
     read_flow: read_flow::ReadFlow,
     #[serde(skip)]
@@ -636,6 +642,14 @@ impl TypedProgram {
         let alias_of = print_layout::aliased_loads(&slots, &register_types, &operations);
         let static_offsets = print_layout::static_offsets(&register_types, &operations);
         let else_chains = print_layout::else_chains(&operations);
+        let storage_layout = print_layout::StorageLayout::of(&print_layout::StorageInputs {
+            slots: &slots,
+            register_types: &register_types,
+            operations: &operations,
+            assigned_states: serde_json::to_value(&assigned_states).unwrap_or_default(),
+            alias_of: &alias_of,
+            static_offsets: &static_offsets,
+        });
         let mut program = Self {
             arithmetic,
             slots: slots.into_boxed_slice(),
@@ -647,6 +661,7 @@ impl TypedProgram {
             alias_of,
             static_offsets,
             else_chains,
+            storage_layout,
             read_flow,
             fault_flow,
             loop_flow,

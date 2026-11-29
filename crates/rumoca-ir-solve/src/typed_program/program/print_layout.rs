@@ -8,6 +8,9 @@
 use super::{SolveOperation, SolveSlot, SolveSpannedOperation, SolveValueType};
 use crate::SolveScalarType;
 
+mod storage;
+pub(super) use storage::{StorageInputs, StorageLayout};
+
 /// Per register: the slot a load reads in place, so the register needs no
 /// storage and no copy.
 ///
