@@ -1,5 +1,9 @@
 #[cfg(feature = "fmu-packaging")]
 mod cuda_device_projection;
+mod cuda_ode_initialization;
+mod cuda_ode_ladder;
+mod cuda_ode_lane_kernels;
+mod cuda_ode_lane_target_renderer;
 mod jax_compact_stencils;
 mod jax_lazy_conditionals;
 mod rust_fixed_ode_event_guards;
@@ -69,16 +73,18 @@ end ImplicitAlgebraic;
         ("fmi2", "sources/model.c"),
         ("fmi3", "sources/model.c"),
         ("fmi-ls-wasm", "csrc/model.c"),
+        // Not an FMI target: each lane embeds the same kernel's device build.
+        ("cuda-ode", "ImplicitAlgebraic_ode.cu"),
     ] {
         let files = rumoca::render_target_files(&compiled, "ImplicitAlgebraic", target, None)
-            .expect("FMI projects the implicit algebraic block with the shared ME kernel");
+            .expect("the shared ME kernel projects the implicit algebraic block");
         let model_c = files
             .iter()
             .find(|file| file.path == model_c_path)
-            .expect("FMI emits its C kernel");
+            .expect("the target emits its C kernel");
         assert!(
             model_c.content.contains("rmc_project_stage"),
-            "the FMI kernel must project the coupled block"
+            "the kernel of {target} must project the coupled block"
         );
     }
     for target in [
@@ -87,7 +93,6 @@ end ImplicitAlgebraic;
         "rust-fixed-ode",
         "casadi-ode",
         "jax-ode",
-        "cuda-ode",
         "wgsl-ode",
     ] {
         let error = rumoca::render_target_files(&compiled, "ImplicitAlgebraic", target, None)
@@ -1159,20 +1164,26 @@ int main() {{
         ),
     )
     .expect("write CUDA CPU-emulation harness");
-    let executable = directory.path().join("cuda-ode-emulation");
-    run_checked(
-        Command::new("c++")
-            .args(["-std=c++17", "-Wall", "-Wextra", "-Werror"])
-            .arg(&harness)
-            .arg("-o")
-            .arg(&executable)
-            .current_dir(directory.path()),
-        "compile CUDA ODE CPU emulation",
-    );
-    run_checked(
-        &mut Command::new(executable),
-        "execute CUDA ODE CPU emulation",
-    );
+    // The default build, then a step-only build: the derivative kernel must
+    // not depend on what the option leaves out.
+    let builds: [&[&str]; 2] = [&[], &["-DRUMOCA_OMIT_INITIALIZATION"]];
+    for (index, options) in builds.into_iter().enumerate() {
+        let executable = directory.path().join(format!("cuda-ode-emulation-{index}"));
+        run_checked(
+            Command::new("c++")
+                .args(["-std=c++17", "-Wall", "-Wextra", "-Werror"])
+                .args(options)
+                .arg(&harness)
+                .arg("-o")
+                .arg(&executable)
+                .current_dir(directory.path()),
+            "compile CUDA ODE CPU emulation",
+        );
+        run_checked(
+            &mut Command::new(executable),
+            "execute CUDA ODE CPU emulation",
+        );
+    }
 }
 
 #[test]

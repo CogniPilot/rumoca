@@ -980,7 +980,11 @@ const TEMPLATE_RUNTIME_GROUPS: &[TemplateRuntimeTestGroup] = &[
     TemplateRuntimeTestGroup {
         backend: TemplateRuntimeBackend::Fmi,
         test: TEMPLATE_RUNTIME_TEST,
-        filters: &["cli_target_fmi::", "fmi_ls_dae_contract::"],
+        filters: &[
+            "cli_target_fmi::",
+            "fmi_ls_dae_contract::",
+            "me_projection_device_initialization::",
+        ],
     },
     TemplateRuntimeTestGroup {
         backend: TemplateRuntimeBackend::Fmi,
