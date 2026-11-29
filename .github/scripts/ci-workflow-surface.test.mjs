@@ -16,10 +16,21 @@ function jobs(text) {
 
 test('the Actions list holds the PR and scheduled workflows, no helpers', () => {
   // Helpers fired after CI or on branch deletion add an Actions entry per run;
-  // their work now happens inside CI. msl-pr-comment is the fork-PR comment
-  // publisher, the one workflow that needs a write token a fork's CI lacks.
+  // their work now happens inside CI. A fork PR's MSL summary goes to its own
+  // job summary, so no workflow_run publisher with a write token is needed.
   const names = readdirSync(workflows).filter(name => /\.ya?ml$/.test(name)).sort();
-  assert.deepEqual(names, ['ci.yml', 'msl-pr-comment.yml', 'nightly.yml']);
+  assert.deepEqual(names, ['ci.yml', 'nightly.yml']);
+});
+
+test('a fork PR writes its MSL summary to the job summary, and only a same-repo PR comments', () => {
+  const comment = ci.slice(ci.indexOf('      - name: Publish MSL PR summary comment\n'));
+  assert.match(comment.slice(0, 400), /head\.repo\.full_name == github\.repository/);
+  const fork = ci.slice(ci.indexOf('      - name: Write MSL PR summary to the job summary (fork PRs)\n'));
+  assert.ok(fork.startsWith('      - name: Write MSL PR summary'), 'the fork summary step exists');
+  const step = fork.slice(0, fork.indexOf('\n      - name:', 10));
+  assert.match(step, /head\.repo\.full_name != github\.repository/);
+  assert.match(step, /msl_pr_comment\.md/);
+  assert.match(step, /\$GITHUB_STEP_SUMMARY/);
 });
 
 test('closing a PR triggers CI so its concurrency group cancels the PR runs', () => {

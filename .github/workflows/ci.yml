@@ -1915,6 +1915,18 @@ jobs:
             const upsertMslPrComment = require('./.github/scripts/upsert-msl-pr-comment.cjs');
             await upsertMslPrComment({ github, context, body });
 
+      # A fork's run has a read-only token and cannot comment, so its summary goes
+      # to the job summary of this run instead.
+      - name: Write MSL PR summary to the job summary (fork PRs)
+        if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          summary=target/msl/results/msl_pr_comment.md
+          if [ -f "$summary" ]; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "MSL PR summary was not produced by this run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Locate MSL quality snapshot
         id: msl-quality-snapshot
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}

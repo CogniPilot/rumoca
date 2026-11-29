@@ -69,10 +69,10 @@ and states how many compiled models did not complete a simulation. The split
 comes from the band table and must sum to the completed count; the comment says
 so when it does not. `Simulated` always counts completed runs and never a parity
 rate; strict-high parity is the `High` column. Every table defines its columns
-in a legend directly under it, rendered from the same column list as the header. Forked pull requests
-receive the uploaded artifacts from the read-only CI run, then a separate
-`workflow_run` publisher comments from the artifact using repository write
-permissions.
+in a legend directly under it, rendered from the same column list as the header. A pull request
+from a fork runs CI with a read-only token, so CI cannot comment on it. The same
+summary is written to that run's job summary instead, and the full report is in
+the `msl-compatibility-report` artifact.
 
 When a full main CI run improves every ratcheted metric without regressions, the
 MSL Baseline Ratchet workflow publishes the new baseline to that release asset.
