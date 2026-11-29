@@ -242,10 +242,11 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set edited_slots = carries|map(attribute="slot")|list -%}
 {% set edited_stores = carries|map(attribute="store")|list -%}
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
-{% set patches = namespace(writes=branches, reads=[], direct_registers=[]) -%}
+{% set patches = namespace(writes=branches, reads=[], direct_registers=[], direct_branches=[]) -%}
 {% set direct_carries = carries|selectattr("change.kind", "equalto", "direct")|list -%}
 {% for carry in direct_carries -%}
 {% set patches.direct_registers = patches.direct_registers + carry.change.registers -%}
+{% set patches.direct_branches = patches.direct_branches + carry.change.conditionals -%}
 {% endfor -%}
 {% for carry in carries|selectattr("change.kind", "equalto", "updates") -%}
 {% for write in carry.change.writes -%}
@@ -275,8 +276,9 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {{ definition(op.program.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% elif op.operation == "conditional" -%}
 {% set branch = branches|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
-{{ definition(op.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else []) -}}
-{{ definition(op.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else []) -}}
+{% set direct = patches.direct_branches|selectattr("operation", "equalto", loop.index0)|list -%}
+{{ definition(op.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list) -}}
+{{ definition(op.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% elif op.operation == "fold" -%}

@@ -32,9 +32,7 @@ enum Change {
         yes: Box<FoldEdit>,
         no: Box<FoldEdit>,
     },
-    Direct {
-        registers: Vec<usize>,
-    },
+    Direct(direct::Trace),
 }
 
 pub(super) fn plan(op: &SolveOperation) -> Option<Vec<FoldEdit>> {
@@ -70,65 +68,85 @@ fn region(
     inputs: &[usize],
     whole_carry_abi: bool,
 ) -> Option<FoldEdit> {
-    let slot = program
-        .slots()
-        .iter()
-        .filter(|s| s.storage() == SolveStorageClass::Output)
-        .nth(output)?
-        .id();
-    let ops = program.operations();
-    let mut stores = ops
-        .iter()
-        .enumerate()
-        .filter_map(|(i, op)| match op.operation() {
-            SolveOperation::Store {
-                slot: target,
-                source,
-            } if *target == slot => Some((i, *source)),
-            _ => None,
-        });
-    let (store, result) = stores.next()?;
-    if stores.next().is_some()
-        || ops.iter().any(
+    let output_write = OutputWrite::find(program, uses, output)?;
+    let change = change(program, uses, &output_write, inputs, whole_carry_abi)?;
+    Some(output_write.edit(change))
+}
+
+struct OutputWrite {
+    output: usize,
+    slot: usize,
+    store: usize,
+    result: SolveRegisterId,
+    producer: usize,
+}
+
+impl OutputWrite {
+    fn find(program: &TypedProgram, uses: &RegisterUses, output: usize) -> Option<Self> {
+        let slot = program
+            .slots()
+            .iter()
+            .filter(|s| s.storage() == SolveStorageClass::Output)
+            .nth(output)?
+            .id();
+        let ops = program.operations();
+        let mut stores = ops
+            .iter()
+            .enumerate()
+            .filter_map(|(i, op)| match op.operation() {
+                SolveOperation::Store {
+                    slot: target,
+                    source,
+                } if *target == slot => Some((i, *source)),
+                _ => None,
+            });
+        let (store, result) = stores.next()?;
+        let output_is_read = ops.iter().any(
             |op| matches!(op.operation(), SolveOperation::Load { slot: read, .. } if *read == slot),
-        )
-    {
-        return None;
+        );
+        if stores.next().is_some() || output_is_read {
+            return None;
+        }
+        let producer = uses.producer(result, store)?;
+        Some(Self {
+            output,
+            slot: slot.index(),
+            store,
+            result,
+            producer,
+        })
     }
-    let producer = uses.producer(result, store)?;
-    let change = change(
-        program,
-        uses,
-        result,
-        producer,
-        store,
-        inputs,
-        whole_carry_abi,
-    )?;
-    Some(FoldEdit {
-        output,
-        slot: slot.index(),
-        store,
-        result: result.index(),
-        producer,
-        capacity: match &change {
-            Change::Unchanged | Change::Direct { .. } => 1,
-            Change::Updates(updates) => updates.capacity(),
-            Change::Branch { yes, no } => yes.capacity.max(no.capacity),
-        },
-        change,
-    })
+
+    fn edit(self, change: Change) -> FoldEdit {
+        FoldEdit {
+            output: self.output,
+            slot: self.slot,
+            store: self.store,
+            result: self.result.index(),
+            producer: self.producer,
+            capacity: match &change {
+                Change::Unchanged | Change::Direct(_) => 1,
+                Change::Updates(updates) => updates.capacity(),
+                Change::Branch { yes, no } => yes.capacity.max(no.capacity),
+            },
+            change,
+        }
+    }
 }
 
 fn change(
     program: &TypedProgram,
     uses: &RegisterUses,
-    result: SolveRegisterId,
-    producer: usize,
-    store: usize,
+    output: &OutputWrite,
     inputs: &[usize],
     whole_carry_abi: bool,
 ) -> Option<Change> {
+    let OutputWrite {
+        result,
+        producer,
+        store,
+        ..
+    } = *output;
     if input(program, result).is_some_and(|arg| inputs.contains(&arg)) {
         return Some(Change::Unchanged);
     }
@@ -145,7 +163,7 @@ fn change(
             if_true,
             if_false,
             ..
-        } if destinations.len() == 1 && uses.only_used_at(result, store) => {
+        } if destinations.len() == 1 && uses.only_used_at(result, store) => (|| {
             let child_inputs: Vec<_> = captures
                 .iter()
                 .enumerate()
@@ -172,14 +190,14 @@ fn change(
                 yes: child(if_true.body())?,
                 no: child(if_false.body())?,
             })
-        }
+        })(),
         _ => None,
     };
     sparse.or_else(|| {
         if !whole_carry_abi {
             return None;
         }
-        let registers = direct::registers(program, uses, result, store, inputs)?;
-        Some(Change::Direct { registers })
+        let (argument, trace) = direct::trace(program, uses, result, store)?;
+        inputs.contains(&argument).then_some(Change::Direct(trace))
     })
 }

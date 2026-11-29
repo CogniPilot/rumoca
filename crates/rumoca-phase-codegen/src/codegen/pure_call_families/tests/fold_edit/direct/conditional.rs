@@ -1,0 +1,192 @@
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Case {
+    Normal,
+    ReadOldAfterBranch,
+    SwapOnFalse,
+    ReadDuplicateAfterWrite,
+}
+
+fn integer<'p>(
+    b: &mut solve::TypedProgramBuilder<'p>,
+    value: i64,
+) -> Result<solve::ProgramRegister<'p>, solve::SolveProgramConstructionError> {
+    b.constant(
+        solve::SolveValue::integer(profile(), value).unwrap(),
+        span(1),
+    )
+}
+
+fn edit_both<'p>(
+    b: &mut solve::TypedProgramBuilder<'p>,
+    inputs: &[solve::ProgramSlot<'p>],
+    outputs: &[solve::ProgramSlot<'p>],
+    read_duplicate: bool,
+) -> Result<(), solve::SolveProgramConstructionError> {
+    let a = b.load(inputs[0], span(2))?;
+    let other = b.load(inputs[1], span(3))?;
+    let index = b.load(inputs[2], span(4))?;
+    let fault = b.load(inputs[3], span(5))?;
+    let zero = integer(b, 0)?;
+    let three = integer(b, 3)?;
+    let offset = b.select(fault, three, zero, span(6))?;
+    let coordinate = b.binary(solve::SolveBinaryOperator::Add, index, offset, span(7))?;
+    let a0 = b.project_element(a, vec![0], span(8))?;
+    let b0 = b.project_element(other, vec![0], span(9))?;
+    let new_a = b.update_element(a, b0, &[coordinate], span(10))?;
+    // Always use the valid index on the second carry. On step three a
+    // failing first update happens after an earlier iteration wrote both.
+    let new_b = b.update_element(other, a0, &[index], span(11))?;
+    let duplicate = b.load(inputs[4], span(39))?;
+    let observed = if read_duplicate {
+        b.project_element_dynamic(duplicate, &[index], span(40))?
+    } else {
+        a0
+    };
+    b.store(outputs[0], new_a, span(12))?;
+    b.store(outputs[1], new_b, span(13))?;
+    b.store(outputs[2], observed, span(14))
+}
+
+fn forward_both<'p>(
+    b: &mut solve::TypedProgramBuilder<'p>,
+    inputs: &[solve::ProgramSlot<'p>],
+    outputs: &[solve::ProgramSlot<'p>],
+    swap: bool,
+) -> Result<(), solve::SolveProgramConstructionError> {
+    let a = b.load(inputs[0], span(27))?;
+    let other = b.load(inputs[1], span(28))?;
+    let (left, right) = if swap {
+        (other, a)
+    } else {
+        (b.load(inputs[4], span(41))?, b.load(inputs[5], span(42))?)
+    };
+    b.store(outputs[0], left, span(29))?;
+    b.store(outputs[1], right, span(30))?;
+    let a0 = b.project_element(a, vec![0], span(31))?;
+    b.store(outputs[2], a0, span(32))
+}
+
+fn owner_for_case(table: &mut Builder, case: Case) -> Owner {
+    let real = solve::SolveScalarType::real(profile());
+    let vector = solve::SolveValueType::tensor(real, vec![4]).unwrap();
+    let scalar = solve::SolveValueType::scalar(real);
+    let types = vec![vector.clone(), vector.clone(), scalar];
+    table.add_owner(
+        identity(1650 + case as u64),
+        vec![
+            vector.clone(),
+            vector,
+            solve::SolveValueType::scalar(solve::SolveScalarType::Boolean),
+        ],
+        types
+            .iter()
+            .cloned()
+            .map(solve::SolvePureCallOutput::result)
+            .collect(),
+        span(15),
+        |b, inputs, outputs| {
+            let a = b.load(inputs[0], span(16))?;
+            let other = b.load(inputs[1], span(17))?;
+            let fault = b.load(inputs[2], span(18))?;
+            let zero = b.constant(solve::SolveValue::real(profile(), 0.0), span(19))?;
+            let result = b.fold(
+                domain(1, 3),
+                &[a, other, zero],
+                &[fault],
+                span(20),
+                |b, carries, captures, binders, out| {
+                    let a = b.load(carries[0], span(21))?;
+                    let other = b.load(carries[1], span(22))?;
+                    let index = b.load(binders[0], span(23))?;
+                    let fault = b.load(captures[0], span(24))?;
+                    let two = integer(b, 2)?;
+                    let active =
+                        b.compare(solve::SolveCompareOperator::NotEqual, index, two, span(25))?;
+                    let next = b.conditional(
+                        active,
+                        &[a, other, index, fault, a, other],
+                        types,
+                        span(26),
+                        |b, inputs, outputs| {
+                            edit_both(b, inputs, outputs, case == Case::ReadDuplicateAfterWrite)
+                        },
+                        |b, inputs, outputs| {
+                            forward_both(b, inputs, outputs, case == Case::SwapOnFalse)
+                        },
+                    )?;
+                    let mut observation = next[2];
+                    if case == Case::ReadOldAfterBranch {
+                        let old_a = b.project_element(a, vec![0], span(33))?;
+                        observation = b.binary(
+                            solve::SolveBinaryOperator::Add,
+                            observation,
+                            old_a,
+                            span(34),
+                        )?;
+                    }
+                    b.store(out[0], next[0], span(35))?;
+                    b.store(out[1], next[1], span(36))?;
+                    b.store(out[2], observation, span(37))
+                },
+            )?;
+            for (slot, register) in outputs.iter().zip(result) {
+                b.store(*slot, register, span(38))?;
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn conditional_fold_carries_reuse_only_matching_consumed_captures() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        for case in [
+            Case::Normal,
+            Case::ReadOldAfterBranch,
+            Case::SwapOnFalse,
+            Case::ReadDuplicateAfterWrite,
+        ] {
+            owner_for_case(table, case)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("conditional_fold_storage", EMIT).unwrap();
+    let mut source = env
+        .get_template("conditional_fold_storage")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    assert_eq!(source.matches("=(double*)out[0]; (void)r").count(), 2);
+    assert_eq!(source.matches("=(double*)out[1]; (void)r").count(), 6);
+    source.push_str(
+        r#"
+int main(void) {
+    double left[]={2,3,5,7}, right[]={11,13,17,19}, fault=0, out[9];
+    const double* args[]={left,right,&fault};
+    assert(rumoca_scalar_pure_0(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){11,3,2,7,2,13,11,19,11},sizeof(out))==0);
+    assert(rumoca_scalar_pure_1(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){11,3,2,7,2,13,11,19,22},sizeof(out))==0);
+    assert(rumoca_scalar_pure_2(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){2,13,11,19,11,3,2,7,2},sizeof(out))==0);
+    assert(rumoca_scalar_pure_3(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){11,3,2,7,2,13,11,19,5},sizeof(out))==0);
+    fault=1;
+    assert(rumoca_scalar_pure_0(args,out,NULL)==1);
+    assert(memcmp(out,(double[]){11,3,2,7,2,13,11,19,5},sizeof(out))==0);
+    assert(memcmp(left,(double[]){2,3,5,7},sizeof(left))==0);
+    assert(memcmp(right,(double[]){11,13,17,19},sizeof(right))==0);
+    return 0;
+}
+"#,
+    );
+    super::super::super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-Wrestrict"],
+    );
+}
