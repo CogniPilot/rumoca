@@ -6,9 +6,10 @@
 //! semantic inputs, and the staged token regenerates every produced
 //! identity through the same checked constructors. These pins prove the
 //! round trip is dense and idempotent, that a function-owned quotient
-//! replays through its open body without any event surface, and that every
-//! marker adversary — duplicate, missing, wrong kind, forged activation —
-//! is an exact typed rejection with no partially consumed owner reaching a
+//! replays through its open body, or through a checked loop's body, without
+//! any event surface, and that every adversary — duplicate, missing, or
+//! wrong-kind marker, forged activation, forged owner function — is an
+//! exact typed rejection with no partially consumed owner reaching a
 //! finalized DAE.
 
 use super::*;
@@ -122,6 +123,84 @@ fn function_owner_fixture() -> Dae {
     .expect("a function quotient owner constructs completely")
 }
 
+fn function_fold_owner_fixture() -> Dae {
+    let source = TestSource::new(
+        "function f\n input Real u;\n output Real y;\nalgorithm\n y := 0.0;\n for k in 1:2 loop\n  y := mod(u, 2.0);\n end for;\nend f;",
+    );
+    let function_at = source.source("function f", 0);
+    let parameter_at = source.source("input Real u", 0);
+    let output_at = source.source("output Real y", 0);
+    let loop_at = source.source("for k in 1:2 loop", 0);
+    let initial_assignment = source.source("y := 0.0", 0);
+    let zero_at = source.source("0.0", 0);
+    // The sixth `u` is the read inside `mod(u, 2.0)`.
+    let parameter_use = source.source("u", 5);
+    let two_at = source.source("2.0", 0);
+    let quotient_at = source.source("mod(u, 2.0)", 0);
+    let assignment_at = source.source("y := mod(u, 2.0)", 0);
+    let finish_at = source.source("end for", 0);
+    Dae::construct(source.map, |dae| {
+        let real =
+            dae.types(|types| types.derived(ValueType::scalar(ScalarType::Real), function_at))?;
+        dae.function(
+            FunctionSignature::new(VarName::new("f"), [real], [real], function_at),
+            |dae, reservation| {
+                let parameter = dae.functions(|functions| {
+                    functions.parameter(&reservation, VarName::new("u"), 0, parameter_at)
+                })?;
+                let output = dae.functions(|functions| {
+                    functions.output(&reservation, VarName::new("y"), 0, output_at)
+                })?;
+                let mut body =
+                    dae.functions(|functions| functions.begin(reservation, function_at))?;
+                let zero = dae.expressions(|expressions| {
+                    expressions.at(zero_at).literal(DaeLiteral::Real(0.0))
+                })?;
+                dae.functions(|functions| {
+                    functions.assign(&mut body, output, zero, initial_assignment)
+                })?;
+                let domain = dae.domains(|domains| {
+                    domains.structured(
+                        StructuredIndexDomain {
+                            binders: vec![StructuredIndexBinder {
+                                provenance: rumoca_core::IndexBinderProvenance::Generated,
+                                id: 0,
+                                display_name: "k".to_owned(),
+                                lower: 1,
+                                upper: 2,
+                                step: 1,
+                            }],
+                        },
+                        loop_at,
+                    )
+                })?;
+                let mut loop_body = dae
+                    .functions(|functions| functions.begin_loop(body, domain, [output], loop_at))?;
+                let u = dae.expressions(|expressions| {
+                    expressions.at(parameter_use).function_parameter(parameter)
+                })?;
+                let two = dae.expressions(|expressions| {
+                    expressions.at(two_at).literal(DaeLiteral::Real(2.0))
+                })?;
+                let quotient = dae.function_runtime_quotient(
+                    loop_body.body(),
+                    PureBuiltin::Mod,
+                    [u, two],
+                    quotient_at,
+                )?;
+                dae.functions(|functions| {
+                    functions.assign_loop(&mut loop_body, output, quotient, assignment_at)
+                })?;
+                let body =
+                    dae.functions(|functions| functions.finish_loop(loop_body, finish_at))?;
+                dae.functions(|functions| functions.define(body, function_at))
+            },
+        )?;
+        Ok(())
+    })
+    .expect("a function quotient owner inside a checked fold constructs")
+}
+
 fn assert_model_owner_shape(dae: &Dae) {
     dae.inspect(|view| {
         assert_eq!(view.root_count(), 1);
@@ -211,6 +290,60 @@ fn function_owner_round_trips_event_free() {
     });
     let re_encoded = serde_json::to_string(&replayed).unwrap();
     assert_eq!(encoded, re_encoded);
+}
+
+#[test]
+fn function_owner_inside_checked_fold_round_trips_densely_and_idempotently() {
+    let dae = function_fold_owner_fixture();
+    let encoded = serde_json::to_string(&dae).unwrap();
+    let replayed: Dae = serde_json::from_str(&encoded).unwrap();
+    dae.inspect(|source_view| {
+        replayed.inspect(|view| {
+            assert_eq!(view.expression_count(), source_view.expression_count());
+            assert_eq!(view.root_count(), 0);
+            assert_eq!(view.condition_count(), 0);
+            assert_eq!(view.runtime_quotient_owner_count(), 1);
+            let owner = view
+                .runtime_quotient_owner_at(0)
+                .expect("the fold-scoped function owner survives replay");
+            assert_eq!(owner.builtin(), PureBuiltin::Mod);
+            let RuntimeQuotientOwnerKind::FunctionBody { function } = owner.kind() else {
+                panic!("the fold-scoped owner keeps its function kind");
+            };
+            assert_eq!(Some(function), view.function_id(0));
+            let Some(FunctionStatementView::For { mut statements, .. }) =
+                view.function(function).unwrap().statements().nth(1)
+            else {
+                panic!("the quotient's assignment stays inside the loop");
+            };
+            let Some(FunctionStatementView::Assignment { definition }) = statements.next() else {
+                panic!("the loop assigns the quotient");
+            };
+            assert_eq!(definition.rhs(), owner.quotient());
+        });
+    });
+    assert_eq!(
+        serde_json::to_string(&replayed).unwrap(),
+        encoded,
+        "fold-scoped owner replay re-serializes identically"
+    );
+}
+
+#[test]
+fn forged_fold_owner_function_identity_rejects() {
+    let mut wire = serde_json::to_value(function_fold_owner_fixture()).unwrap();
+    let function = wire["storage"]["expressions"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find_map(|node| node.pointer_mut("/runtime_quotient_owner/kind/function/function"))
+        .expect("the function quotient is one function owner record");
+    *function = serde_json::json!(99_u32);
+    let message = expect_rejected(wire);
+    assert!(
+        message.contains("expressions.nodes.function_scope"),
+        "{message}"
+    );
 }
 
 fn model_owner_wire() -> serde_json::Value {
