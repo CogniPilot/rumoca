@@ -1,12 +1,13 @@
 // Compile the generated FMI step, including its solver and event iteration, for CUDA.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {lowerBulkCopies} from './bulk-copy.mjs';
 import {lowerLaneWorkspace} from './arena.mjs';
 import {checkNumericInstance} from './layout.mjs';
+import {laneWorkspaceBound} from './workspace-bound.mjs';
 
 const [fmu, output, option] = process.argv.slice(2);
 const blockCopies = option === '--block-copies';
@@ -38,7 +39,8 @@ const artifact = name => join(out, name);
 mkdirSync(out, {recursive: true});
 
 const deviceFlags = ['--target=nvptx64-nvidia-cuda', '-march=' + arch, '-x', 'c', '-std=c11',
-  '-DNDEBUG', '-DRMC_FMI3_INLINE_FACTORS', ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-ffreestanding',
+  '-DNDEBUG', '-DRMC_FMI3_INLINE_FACTORS', '-DRMC_CUDA_NUMERIC_LANE',
+  ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-ffreestanding',
   '-I' + join(here, 'freestanding'), '-I' + source, '-I' + FMI_INCLUDE];
 const layout = execFileSync(clang, [...deviceFlags, '-Xclang', '-ast-dump=json', '-fsyntax-only',
   join(source, 'model.h')], {encoding: 'utf8', maxBuffer: 128 * 1024 * 1024});
@@ -76,6 +78,10 @@ if (blockCopies) {
   copyModules.push(artifact('block-copy.bc'));
 }
 run(join(LLVM_BIN, 'llvm-link'), artifact('arena.ll'), ...copyModules, '-o', artifact('arena.bc'));
+const linkedArena = artifact('linked-arena.ll');
+run(join(LLVM_BIN, 'llvm-dis'), artifact('arena.bc'), '-o', linkedArena);
+const workspaceBytes = laneWorkspaceBound(readFileSync(linkedArena, 'utf8'), kernel);
+unlinkSync(linkedArena);
 run(join(LLVM_BIN, 'llc'), '-O2', '-mtriple=nvptx64-nvidia-cuda', '-mcpu=' + arch, '-mattr=+ptx80',
     artifact('arena.bc'), '-o', artifact('ensemble.ptx'));
 run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
@@ -84,5 +90,6 @@ const sha256 = createHash('sha256').update(readFileSync(artifact('ensemble.cubin
 writeFileSync(artifact('ensemble.json'), JSON.stringify({
   hostDefines: ['RMC_FMI3_INLINE_FACTORS'],
   token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}), workspacePointer: 'rmc_scratch', workspaceStride: 'rmc_stride',
-  functionsWithWorkspace: workspace.functions, maxFrame: workspace.maxFrame, ptxasOptimization: Number(optimization),
+  functionsWithWorkspace: workspace.functions, maxFrame: workspace.maxFrame, workspaceBytes,
+  ptxasOptimization: Number(optimization),
 }, null, 2) + '\n');

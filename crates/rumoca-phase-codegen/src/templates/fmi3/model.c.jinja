@@ -23,16 +23,22 @@ static void initialize_values(ModelInstance* m) {
     m->assertions_initialized=false; m->assertion_failed=false; m->parameters_dirty=true; m->tolerance=0.0; m->rmc_cs_substep=0.0; rmc_release_text(m);{% if fmi.assertions and (solve.events.actions | selectattr("kind", "equalto", "Warning") | list | length > 0) %} memset(m->rmc_warned, 0, sizeof(m->rmc_warned));{% endif %}{{ workspace_reset(me_refresh) }}{{ event_reset(fmi) }}
     m->time = 0.0;
 }
+#ifdef RMC_CUDA_NUMERIC_LANE
+/* cuda_step rejects host callbacks before entering the numeric component. */
+#define RMC_EMIT_LOG(m, status, category, message) ((void)sizeof(m), (void)sizeof(message))
+#else
+#define RMC_EMIT_LOG(m, status, category, message) do { if ((m)->logger) (m)->logger((m)->environment, (status), (category), (message)); } while (0)
+#endif
 {% if fmi.assertions and (solve.events.actions | rejectattr("kind", "equalto", "Warning") | list | length > 0) %}
-static void log_assertion(ModelInstance* m, const char* message) { if (m->logger) m->logger(m->environment, fmi3Error, "assertion", message); }
+static void log_assertion(ModelInstance* m, const char* message) { RMC_EMIT_LOG(m, fmi3Error, "assertion", message); }
 {% endif %}
 {% if fmi.assertions and (solve.events.actions | selectattr("kind", "equalto", "Warning") | list | length > 0) %}
-static void log_warning(ModelInstance* m, const char* message) { if (m->logger) m->logger(m->environment, fmi3Warning, "warning", message); }
+static void log_warning(ModelInstance* m, const char* message) { RMC_EMIT_LOG(m, fmi3Warning, "warning", message); }
 {% endif %}
-#define RMC_LOG(m, message) do { if ((m)->logger) (m)->logger((m)->environment, fmi3Error, "error", (message)); } while (0)
-#define RMC_LOG_AT(m, category, message) do { if ((m)->logger) (m)->logger((m)->environment, fmi3Warning, (category), (message)); } while (0)
+#define RMC_LOG(m, message) RMC_EMIT_LOG(m, fmi3Error, "error", message)
+#define RMC_LOG_AT(m, category, message) RMC_EMIT_LOG(m, fmi3Warning, category, message)
 {%- if me_refresh.switching %}
-#define RMC_INFO(m, category, message) do { if ((m)->logger) (m)->logger((m)->environment, fmi3OK, (category), (message)); } while (0)
+#define RMC_INFO(m, category, message) RMC_EMIT_LOG(m, fmi3OK, category, message)
 {%- endif %}
 {{ assertions(solve, fmi, fmi_assertion_messages, fmi_assertion_message_rows, "fmi3", fmi_assertion_observations) }}
 {{ refresh_values(solve, me_refresh, "fmi3") }}

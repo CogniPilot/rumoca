@@ -1,7 +1,9 @@
 /* Hardware regression for TimedCrossing.mo. Link against the same FMU sources. */
 #include <cuda.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "model.h"
@@ -38,13 +40,24 @@ static void bind_global(CUmodule module, const char *name, const void *value, si
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        fprintf(stderr, "Usage: check-timed ENSEMBLE.cubin INSTANTIATION_TOKEN\n");
+    if (argc != 3 && argc != 4) {
+        fprintf(stderr, "Usage: check-timed ENSEMBLE.cubin INSTANTIATION_TOKEN [WORKSPACE_BYTES]\n");
         return 2;
     }
     enum { N = 2 };
     int count = N;
-    const size_t stride = 64 * 1024;
+    size_t stride = 64 * 1024;
+    if (argc == 4) {
+        char *end;
+        errno = 0;
+        unsigned long long bytes = strtoull(argv[3], &end, 10);
+        if (argv[3][0] < '0' || argv[3][0] > '9' || *end || errno ||
+            bytes < 256 || bytes % 256 || bytes > SIZE_MAX / N) {
+            fprintf(stderr, "Workspace must be a lane stride of at least 256 bytes, aligned to 256\n");
+            return 2;
+        }
+        stride = (size_t)bytes;
+    }
     const fmi3ValueReference rate_ref = 1, observed[] = {2, 3, 4};
     ModelInstance *cpu[N], copy[N];
     CUdevice device;
@@ -95,11 +108,21 @@ int main(int argc, char **argv) {
         memset(copy[lane].rmc_keep_s, 0, sizeof copy[lane].rmc_keep_s);
         memset(copy[lane].rmc_keep_d, 0xa5, sizeof copy[lane].rmc_keep_d);
     }
-    GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
     double dt = .02;
+    double start = 0.0;
+    const unsigned blocks = block_step == CUDA_SUCCESS ? count : 1;
+    const unsigned threads = block_step == CUDA_SUCCESS ? 33 : count;
+    void *args[] = {&instances, &start, &dt, &results, &count};
+    /* A host-only environment must be rejected before any diagnostic can run. */
+    copy[0].environment = &copy[0];
+    GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
+    GPU(cuLaunchKernel(step, blocks, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
+    int rejected;
+    GPU(cuMemcpyDtoH(&rejected, results, sizeof rejected));
+    if (rejected != fmi3Error) return 2;
+    copy[0].environment = NULL;
+    GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
     if (block_step == CUDA_SUCCESS) {
-        double start = 0.0;
-        void *args[] = {&instances, &start, &dt, &results, &count};
         GPU(cuMemsetD32(results, fmi3OK, count));
         GPU(cuLaunchKernel(step, count, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
         int invalid_shape[N];
@@ -108,10 +131,8 @@ int main(int argc, char **argv) {
             if (invalid_shape[lane] != fmi3Error) return 2;
     }
     for (int i = 0; i < 2; ++i) {
-        double start = i * dt;
-        void *args[] = {&instances, &start, &dt, &results, &count};
-        GPU(cuLaunchKernel(step, block_step == CUDA_SUCCESS ? count : 1, 1, 1,
-                           block_step == CUDA_SUCCESS ? 33 : count, 1, 1, 0, NULL, args, NULL));
+        start = i * dt;
+        GPU(cuLaunchKernel(step, blocks, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
         int status[N];
         GPU(cuMemcpyDtoH(status, results, sizeof status));
         GPU(cuMemcpyDtoH(copy, instances, sizeof copy));
