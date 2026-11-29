@@ -63,13 +63,7 @@ impl Span {
                     stride,
                 }),
                 SolveTensorViewAxis::Span { origin, extent } => {
-                    if extent > 1 {
-                        if covered == 1 {
-                            step = stride;
-                        } else if stride != covered.checked_mul(step)? {
-                            return None;
-                        }
-                    }
+                    step = span_step(extent, covered, stride, step)?;
                     offset = offset.checked_add(origin.checked_mul(stride)?)?;
                     covered = covered.checked_mul(extent)?;
                 }
@@ -82,6 +76,16 @@ impl Span {
             step,
             indices,
         })
+    }
+}
+
+fn span_step(extent: u32, covered: u32, stride: u32, step: u32) -> Option<u32> {
+    if extent <= 1 {
+        Some(step)
+    } else if covered == 1 {
+        Some(stride)
+    } else {
+        (stride == covered.checked_mul(step)?).then_some(step)
     }
 }
 
