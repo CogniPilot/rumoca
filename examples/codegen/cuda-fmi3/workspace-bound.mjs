@@ -41,7 +41,8 @@ function dependencies(body, calleeSets) {
 }
 
 function leaf(name) {
-  return runtimeLeaves.has(name) || llvmLeaves.test(name) ||
+  return name === 'llvm.experimental.noalias.scope.decl' ||
+    runtimeLeaves.has(name) || llvmLeaves.test(name) ||
     nvvmLeaves.test(name) || nvvmFloatLeaves.test(name);
 }
 

@@ -18,6 +18,11 @@ test('the largest nested path determines bytes per lane', () => {
   assert.equal(laneWorkspaceBound(ir, 'step'), 1280);
 });
 
+test('LLVM noalias scope metadata uses no lane workspace', () => {
+  const ir = arena + fn('step', reserve(256) + '\n  call void @llvm.experimental.noalias.scope.decl(metadata !0)');
+  assert.equal(laneWorkspaceBound(ir, 'step'), 512);
+});
+
 test('indirect calls with exhaustive LLVM metadata include every target', () => {
   const ir = arena + fn('step', '  call void %function(), !callees !0') +
     fn('a', reserve(256)) + fn('b', reserve(1024)) + '!0 = !{ptr @a, ptr @b}\n';
