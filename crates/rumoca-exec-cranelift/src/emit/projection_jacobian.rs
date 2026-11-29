@@ -40,9 +40,8 @@ impl CompiledProjectionJacobian {
                 jit.input_requirements
             } else {
                 let rows = application.source().programs();
-                for row in rows {
-                    validate_row_supported_by_jit(row, RowKind::JacobianV)?;
-                }
+                rows.iter()
+                    .try_for_each(|row| validate_row_supported_by_jit(row, RowKind::JacobianV))?;
                 input_requirements_for_plans(&plan_rows(rows)?)
             };
             prepared.push((inputs, program_output_capacity(application)?));

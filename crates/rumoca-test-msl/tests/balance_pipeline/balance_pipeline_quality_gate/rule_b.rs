@@ -211,6 +211,23 @@ pub(super) fn read_required_json(path: &Path, what: &str) -> io::Result<serde_js
         .map_err(|error| io::Error::other(format!("{what} {}: {error}", path.display())))
 }
 
+/// The baseline whose stored calibration references fix rule B's frame: the raw
+/// promoted asset, unless it predates the frame (carries no references) while
+/// the gate's own baseline, the checked-in one a migration selects, carries
+/// them. A frame once set is never re-set from the runners one run happened to
+/// draw; only when neither baseline carries references does this run set it.
+fn frame_baseline<'a>(
+    promoted: Option<&'a serde_json::Value>,
+    own: &'a serde_json::Value,
+) -> &'a serde_json::Value {
+    let carries_frame =
+        |baseline: &serde_json::Value| baseline.get("omc_calibration_references").is_some();
+    match promoted {
+        Some(promoted) if carries_frame(promoted) || !carries_frame(own) => promoted,
+        _ => own,
+    }
+}
+
 /// Apply rule B to the `model_states` just written into `root`.
 pub(super) fn insert_normalized_certification(
     root: &mut serde_json::Map<String, serde_json::Value>,
@@ -235,12 +252,13 @@ pub(super) fn insert_normalized_certification(
         }
         root.insert("shard_timing_windows".to_string(), windows.clone());
     }
-    let baseline = read_required_json(
-        &promoted_baseline_file().unwrap_or_else(msl_quality_baseline_path),
-        "rule B baseline",
-    )?;
+    let own = read_required_json(&msl_quality_baseline_path(), "rule B baseline")?;
+    let promoted = promoted_baseline_file()
+        .map(|path| read_required_json(&path, "rule B promoted baseline"))
+        .transpose()?;
     let timings = calibration_timings(&reference);
-    let references = frame_references(&baseline, &timings).map_err(io::Error::other)?;
+    let references = frame_references(frame_baseline(promoted.as_ref(), &own), &timings)
+        .map_err(io::Error::other)?;
     let gauge = references
         .as_ref()
         .map(|references| SpeedGauge::new(&timings, references));
@@ -295,6 +313,58 @@ mod tests {
         CALIBRATION_MODELS, FRAME_GATE_VERSION, OmcTiming, bootstrap_references,
     };
     use rumoca_msl_quality::{ModelStage, ModelState, Regression, StageSeconds};
+
+    /// #771: the promoted asset predated the frame while the checked-in v15
+    /// baseline the migration selected carried it. Reading the frame from the
+    /// promoted asset re-set it from that run's median runner, two of four
+    /// shards about 2x slow, and uncertified a model whose shard was slow.
+    #[test]
+    fn a_set_frame_is_read_from_the_baseline_that_carries_it() {
+        let walls: Vec<(&str, f64)> = CALIBRATION_MODELS
+            .iter()
+            .map(|model| (*model, 4.0))
+            .collect();
+        let stored: BTreeMap<String, f64> = walls
+            .iter()
+            .map(|(model, wall)| ((*model).to_string(), *wall))
+            .collect();
+        let own = serde_json::json!({
+            "quality_gate_version": FRAME_GATE_VERSION,
+            "omc_calibration_references": stored,
+        });
+        let predating = serde_json::json!({ "quality_gate_version": FRAME_GATE_VERSION - 1 });
+        assert_eq!(frame_baseline(Some(&predating), &own), &own);
+        assert_eq!(frame_baseline(None, &own), &own);
+        let promoted = own.clone();
+        assert!(std::ptr::eq(
+            frame_baseline(Some(&promoted), &own),
+            &promoted
+        ));
+        let bare = predating.clone();
+        assert!(std::ptr::eq(
+            frame_baseline(Some(&predating), &bare),
+            &predating
+        ));
+        // The selected frame is the stored one, not one this run would set
+        // from shards running 2x slower than when it was set.
+        let slow: Vec<OmcTiming> = walls
+            .iter()
+            .map(|(model, wall)| OmcTiming {
+                model: (*model).to_string(),
+                shard: 1,
+                wall_seconds: wall * 2.0,
+                fresh: true,
+            })
+            .collect();
+        let frame = frame_references(frame_baseline(Some(&predating), &own), &slow)
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame, stored);
+        let speed = SpeedGauge::new(&slow, &frame)
+            .speed_for(CALIBRATION_MODELS[0], 1)
+            .unwrap();
+        assert!((speed - 2.0).abs() < 1e-9, "{speed}");
+    }
 
     /// Budgets of CI: 45 s per phase, 45 s for the run.
     fn budgets() -> PhaseBudgets {
