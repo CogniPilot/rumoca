@@ -48,7 +48,9 @@ This implementation supports numeric components with inline state and null diagn
 
 The numeric CUDA build only accepts lanes with null host diagnostic callbacks. Nested assertions follow the generated predicate bindings and invoke the internal model observer directly, preserving assertion evaluation and failure status. The normal FMI host build uses the manifest's `hostDefines` and retains its callbacks. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap use the driver's limits.
 
-Run `node --test examples/codegen/cuda-fmi3/check-workspace.mjs` for nested-frame, indirect-call, and unbounded-call cases. If an older FMU build omits the workspace field, run the small timed hardware fixture with the default stride by leaving out its third argument.
+Arena aggregates can share an offset when their full-object LLVM lifetime markers prove they are never live together along the function's control flow. The lowering checks that every memory access occurs within the object's lifetime and keeps separate storage for addresses whose uses it cannot verify. The resulting frames contribute to the same workspace bound as separate allocations.
+
+Run `node --test examples/codegen/cuda-fmi3/check-workspace.mjs examples/codegen/cuda-fmi3/check-arena.mjs` to check arena sharing and call-path bounds. If an older FMU build omits the workspace field, run the small timed hardware fixture with the default stride by leaving out its third argument.
 
 ## Device-resident policy buffers
 

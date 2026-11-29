@@ -1,3 +1,5 @@
+import {shareArenaSlots} from './arena-slots.mjs';
+
 // Place fixed-size entry-block aggregates on a bounded stack per active CUDA lane.
 export const laneHeaderBytes = 256;
 
@@ -13,19 +15,31 @@ export function lowerLaneWorkspace(input, blockCopies = false) {
     const prefix = body.match(/^[^ \n][^\n]*:\s*(?:;[^\n]*)?\n/)?.[0] ?? '';
     const statements = body.slice(prefix.length);
     const nextBlock = statements.search(/^[^ ;\n][^\n]*:/m);
+    const entry = nextBlock < 0 ? statements : statements.slice(0, nextBlock);
+    const offsets = new Map();
+    const allocations = [];
     let size = 0;
-    const entry = (nextBlock < 0 ? statements : statements.slice(0, nextBlock)).replace(
-      aggregate, (line, indent, destination, count, type, alignment) => {
-        const length = bytes[type] * Number(count);
-        if (length < 32 || Number(alignment) > laneHeaderBytes) return line;
-        const offset = alignUp(size, Number(alignment));
-        size = offset + length;
-        return indent + destination + ' = getelementptr i8, ptr %rmc.arena, i64 ' + offset;
-      });
+    for (const [, , name, count, type, align] of entry.matchAll(aggregate)) {
+      const alignment = Number(align);
+      const length = bytes[type] * Number(count);
+      if (length < 32 || alignment > laneHeaderBytes) continue;
+      const offset = alignUp(size, alignment);
+      allocations.push({name, size: length, alignment});
+      offsets.set(name, offset);
+      size = offset + length;
+    }
     if (size === 0) return original;
-    const frame = alignUp(size, laneHeaderBytes);
+    const packed = shareArenaSlots(statements, allocations);
+    const usePacked = packed && alignUp(packed.size, laneHeaderBytes) < alignUp(size, laneHeaderBytes);
+    const frame = alignUp(usePacked ? packed.size : size, laneHeaderBytes);
+    const layout = usePacked ? packed.offsets : offsets;
+    const loweredEntry = entry.replace(aggregate, (line, indent, name) => layout.has(name)
+      ? indent + name + ' = getelementptr i8, ptr %rmc.arena, i64 ' + layout.get(name)
+      : line);
     const tail = nextBlock < 0 ? '' : statements.slice(nextBlock);
-    const lowered = (entry + tail).replace(/^  ret (.+)$/gm,
+    let lowered = loweredEntry + tail;
+    if (usePacked) lowered = lowered.split('\n').filter((_, line) => !packed.markers.has(line)).join('\n');
+    lowered = lowered.replace(/^  ret (.+)$/gm,
       '  call void @rmc_release(i64 ' + frame + ')\n  ret $1');
     maxFrame = Math.max(maxFrame, frame);
     functions++;
