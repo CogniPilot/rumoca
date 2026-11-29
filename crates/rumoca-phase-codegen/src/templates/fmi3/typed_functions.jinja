@@ -397,6 +397,7 @@ typedef struct RmcAssertionNotice { size_t action; char* message; struct RmcAsse
 typedef struct { ModelInstance* instance; size_t owner; int mode; double* predicates; RmcAssertionNotice* notices; } RmcModelAssertionContext;
 {{ device_qualifier(device, true) }} int rmc_model_assertion(void* context, size_t predicate, const void* const captures[], size_t count);
 {{ device_qualifier(device, true) }} void rmc_finish_assertion_observation(RmcModelAssertionContext* context, int status);
+{% if table.observes_assertions -%}
 {{ device_qualifier(device) }} inline int rmc_observe_assertion(const RmcAssertionObserver* observer,
     size_t predicate, const void* const captures[], size_t count) {
 #ifdef RMC_CUDA_NUMERIC_LANE
@@ -415,6 +416,7 @@ typedef struct { ModelInstance* instance; size_t owner; int mode; double* predic
     return observer && observer->observe ? observer->observe(observer->context, predicate, captures, count) : 1;
 #endif
 }
+{% endif -%}
 {# Each shared typed function carries the model identifier, like the kernel
     symbols (kernel_declarations). -#}
 {{ shared_prefix() }}{% for owner in table.owners %}{{ shared_symbol("rumoca_scalar_pure_" ~ emitted_symbol(owner)) }}{{ device_qualifier(device, true) }} int rumoca_scalar_pure_{{ emitted_symbol(owner) }}(const double* const in[], double* out, const RmcAssertionObserver* observer);

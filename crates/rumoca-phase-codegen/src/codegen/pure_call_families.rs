@@ -54,6 +54,9 @@ pub(super) struct PureCallFamilies {
     /// Whether any emitted body hands a callee's assertions to its own
     /// observer, the only user of `rmc_forward_assertion`.
     forwards_assertions: bool,
+    /// Whether any emitted body checks an assertion, the only caller of
+    /// `rmc_observe_assertion`.
+    observes_assertions: bool,
 }
 
 impl PureCallFamilies {
@@ -77,10 +80,12 @@ impl PureCallFamilies {
             }
         }
         let forwards_assertions = owners.iter().chain(&directional).any(forwards_assertion);
+        let observes_assertions = owners.iter().chain(&directional).any(observes_assertion);
         Ok(Self {
             symbols,
             variants: Default::default(),
             forwards_assertions,
+            observes_assertions,
             owners: owners.into(),
             directional: directional.into(),
         })
@@ -91,6 +96,7 @@ impl PureCallFamilies {
         minijinja::context! {
             owners => json_view::array_value(Arc::clone(&self.owners)),
             forwards_assertions => self.forwards_assertions,
+            observes_assertions => self.observes_assertions,
         }
     }
 
@@ -128,21 +134,34 @@ impl PureCallFamilies {
     }
 }
 
-/// Whether any call operation inside `json` forwards child assertions.
-fn forwards_assertion(json: &Json) -> bool {
+/// Whether any object field inside `json` satisfies `field`, searched
+/// depth-first through every nested object and array.
+fn any_field(json: &Json, field: &impl Fn(&str, &Json) -> bool) -> bool {
     match json {
-        Json::Object(fields) => fields.iter().any(|(key, value)| {
-            if key == "assertion_forwarding" {
-                value
-                    .as_array()
-                    .is_some_and(|bindings| !bindings.is_empty())
-            } else {
-                forwards_assertion(value)
-            }
-        }),
-        Json::Array(items) => items.iter().any(forwards_assertion),
+        Json::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| field(key, value) || any_field(value, field)),
+        Json::Array(items) => items.iter().any(|item| any_field(item, field)),
         _ => false,
     }
+}
+
+/// Whether any call operation inside `json` forwards child assertions.
+fn forwards_assertion(json: &Json) -> bool {
+    any_field(json, &|key, value| {
+        key == "assertion_forwarding"
+            && value
+                .as_array()
+                .is_some_and(|bindings| !bindings.is_empty())
+    })
+}
+
+/// Whether any body inside `json` checks an assertion, the only caller of
+/// `rmc_observe_assertion`.
+fn observes_assertion(json: &Json) -> bool {
+    any_field(json, &|key, value| {
+        key == "operation" && value.as_str() == Some("check_assertion")
+    })
 }
 
 /// Derived directional bodies stay in the retained model, outside canonical wire JSON.
