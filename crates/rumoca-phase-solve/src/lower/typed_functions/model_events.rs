@@ -7,8 +7,7 @@ use rumoca_ir_solve as solve;
 
 use super::{
     AssertionSlot, CallLoweringError, EagerScope, ExpressionLowerer, LoweredValue,
-    PureCallRegistry, RegisteredAssertion, arithmetic_profile, lower_primitive_type,
-    lower_value_type_leaves,
+    PureCallRegistry, RegisteredAssertion, lower_primitive_type, lower_value_type_leaves,
     model_calls::RegisteredExpressionAssertion,
     model_coordinates::{ModelCoordinateKey, collect_model_coordinate_types},
     regions::{RegionOutput, RegionValues, lower_region_values},
@@ -180,8 +179,13 @@ impl<'dae> PureCallRegistry<'dae> {
                     .map(|definition| (definition.value, definition.clock)),
                 Default::default(),
             )?;
-        let (coordinate_inputs, inputs, outputs) =
-            event_transaction_interface(view, transaction, coordinate_types, &assertion_slots)?;
+        let (coordinate_inputs, inputs, outputs) = event_transaction_interface(
+            view,
+            transaction,
+            coordinate_types,
+            &assertion_slots,
+            self.arithmetic(),
+        )?;
         let identity = self.identities.issue(provenance)?;
         let owner = self.table.add_owner(
             identity,
@@ -247,19 +251,7 @@ impl<'dae> PureCallRegistry<'dae> {
                         &mut values,
                     )?;
                 }
-                for (value, output) in values.into_iter().zip(outputs) {
-                    let register = value
-                        .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput {
-                            provenance,
-                        })?
-                        .only_register(provenance)?;
-                    lowerer.builder.store(*output, register, provenance)?;
-                }
-                for (slot, output) in outputs[definitions.len()..].iter().enumerate() {
-                    let predicate = lowerer.published_slot(slot, provenance)?;
-                    lowerer.builder.store(*output, predicate, provenance)?;
-                }
-                Ok(())
+                store_transaction_outputs(&mut lowerer, values, outputs, provenance)
             },
         )?;
         let site = self
@@ -268,6 +260,26 @@ impl<'dae> PureCallRegistry<'dae> {
             .ok_or(solve::SolveProgramConstructionError::UnknownCallOwner { provenance })?;
         Ok((site, assertions))
     }
+}
+
+fn store_transaction_outputs<'program, 'dae>(
+    lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
+    values: Vec<Option<LoweredValue<'program, 'dae>>>,
+    outputs: &[solve::ProgramSlot<'program>],
+    provenance: rumoca_core::Span,
+) -> Result<(), solve::SolveProgramConstructionError> {
+    let value_count = values.len();
+    for (value, output) in values.into_iter().zip(outputs) {
+        let register = value
+            .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?
+            .only_register(provenance)?;
+        lowerer.builder.store(*output, register, provenance)?;
+    }
+    for (slot, output) in outputs[value_count..].iter().enumerate() {
+        let predicate = lowerer.published_slot(slot, provenance)?;
+        lowerer.builder.store(*output, predicate, provenance)?;
+    }
+    Ok(())
 }
 
 /// Lower one exact clock region as a lazy typed conditional.
@@ -347,7 +359,7 @@ fn lower_value_type_outputs<'dae>(
         output_types.extend(lower_value_type_leaves(
             lowerer.view,
             value_type,
-            arithmetic_profile(),
+            lowerer.builder.arithmetic(),
         )?);
         output_ranges.push(start..output_types.len());
     }
@@ -370,10 +382,11 @@ fn event_transaction_interface<'dae>(
     transaction: &EligibleEventTransaction<'dae>,
     coordinate_types: &[(ModelCoordinateKey<'dae>, dae::ValueTypeId<'dae>)],
     assertion_slots: &[AssertionSlot],
+    arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<EventTransactionInterface, solve::SolveProgramConstructionError> {
     let coordinate_inputs = coordinate_types
         .iter()
-        .map(|(_, value_type)| lower_primitive_type(view, *value_type, arithmetic_profile()))
+        .map(|(_, value_type)| lower_primitive_type(view, *value_type, arithmetic))
         .collect::<Result<Vec<_>, _>>()?;
     let mut inputs = coordinate_inputs.clone();
     inputs.extend(std::iter::repeat_n(
@@ -384,7 +397,7 @@ fn event_transaction_interface<'dae>(
         .definitions
         .iter()
         .map(|definition| {
-            lower_primitive_type(view, definition.value_type, arithmetic_profile())
+            lower_primitive_type(view, definition.value_type, arithmetic)
                 .map(solve::SolvePureCallOutput::result)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -495,6 +508,7 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
 ) -> Result<Vec<PendingEventTransaction<'dae>>, LowerError> {
     let mut programs = Vec::new();
     let mut registry = layout.pure_calls.borrow_mut();
+    let arithmetic = registry.arithmetic();
     for (_, transaction) in view.model_event_transactions() {
         let provenance = transaction.provenance().span();
         let eligible = eligible_event_transaction(view, transaction).ok_or_else(|| {
@@ -526,9 +540,10 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
             layout,
             &coordinate_types,
             &eligible.clock_owners,
+            arithmetic,
             provenance,
         )?;
-        let targets = transaction_targets(view, layout, &eligible, clocks, provenance)?;
+        let targets = transaction_targets(view, layout, &eligible, clocks, arithmetic, provenance)?;
         let provenance_span = provenance
             .require_provenance("model-event transaction")
             .map_err(|error| LowerError::contract(error.to_string(), provenance))?;
@@ -560,6 +575,7 @@ fn transaction_inputs<'dae>(
     layout: &LoweredLayout<'dae>,
     coordinate_types: &[(ModelCoordinateKey<'dae>, dae::ValueTypeId<'dae>)],
     clock_owners: &[dae::ClockId<'dae>],
+    arithmetic: solve::SolveArithmeticProfile,
     provenance: rumoca_core::Span,
 ) -> Result<Vec<(solve::ScalarSlot, solve::SolveValueType)>, LowerError> {
     let mut inputs = coordinate_types
@@ -567,7 +583,7 @@ fn transaction_inputs<'dae>(
         .map(|(key, value_type)| {
             Ok::<_, LowerError>((
                 model_coordinate_source(view, layout, *key, provenance)?,
-                lower_primitive_type(view, *value_type, arithmetic_profile())
+                lower_primitive_type(view, *value_type, arithmetic)
                     .map_err(|error| LowerError::contract(error.to_string(), provenance))?,
             ))
         })
@@ -596,6 +612,7 @@ fn transaction_targets<'dae>(
     layout: &LoweredLayout<'dae>,
     transaction: &EligibleEventTransaction<'dae>,
     clocks: &LoweredClocks<'dae>,
+    arithmetic: solve::SolveArithmeticProfile,
     provenance: rumoca_core::Span,
 ) -> Result<
     Vec<(
@@ -619,7 +636,7 @@ fn transaction_targets<'dae>(
             Ok((
                 variable,
                 variable_scalar_slot(layout, target.variable(), 0, provenance)?,
-                lower_primitive_type(view, definition.value_type, arithmetic_profile())
+                lower_primitive_type(view, definition.value_type, arithmetic)
                     .map_err(|error| LowerError::contract(error.to_string(), provenance))?,
                 clocks.clock(definition.clock)?,
             ))

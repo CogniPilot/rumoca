@@ -60,7 +60,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             state_types.extend(lower_value_type_leaves(
                 self.view,
                 ty,
-                arithmetic_profile(),
+                self.builder.arithmetic(),
             )?);
         }
         let true_environment = environment.clone();

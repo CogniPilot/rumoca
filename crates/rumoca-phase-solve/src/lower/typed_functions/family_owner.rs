@@ -17,7 +17,7 @@ use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
 use super::{
-    ExpressionLowerer, LoweredValue, PureCallRegistry, arithmetic_profile, lower_primitive_type,
+    ExpressionLowerer, LoweredValue, PureCallRegistry, lower_primitive_type,
     model_coordinates::{ModelCoordinateKey, collect_model_coordinate_types},
 };
 
@@ -212,13 +212,13 @@ impl<'dae> PureCallRegistry<'dae> {
         let inputs = form
             .inputs
             .iter()
-            .map(|(_, value_type, _)| lower_primitive_type(view, *value_type, arithmetic_profile()))
+            .map(|(_, value_type, _)| lower_primitive_type(view, *value_type, self.arithmetic()))
             .collect::<Result<Vec<_>, _>>()?;
         let result_type = view
             .expression(form.target_expression)
             .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
             .value_type_id();
-        let output = lower_primitive_type(view, result_type, arithmetic_profile())?;
+        let output = lower_primitive_type(view, result_type, self.arithmetic())?;
         let selected_calls = super::zero_products::register_selections(
             &mut self.table,
             view,

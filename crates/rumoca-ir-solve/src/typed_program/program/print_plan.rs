@@ -240,7 +240,7 @@ pub struct SolvePrintPlan {
     body: Box<[SolveBodyItem]>,
     outputs: Box<[SolveOutputCopy]>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    fold_edits: std::collections::BTreeMap<usize, fold_edit::FoldEdit>,
+    fold_edits: std::collections::BTreeMap<usize, Vec<fold_edit::FoldEdit>>,
 }
 
 impl super::TypedProgram {

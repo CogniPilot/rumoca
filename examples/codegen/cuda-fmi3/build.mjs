@@ -1,22 +1,30 @@
 // Compile the generated FMI step, including its solver and event iteration, for CUDA.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {lowerBulkCopies} from './bulk-copy.mjs';
 import {lowerLaneWorkspace} from './arena.mjs';
 import {checkNumericInstance} from './layout.mjs';
+import {laneWorkspaceBound} from './workspace-bound.mjs';
 
-const [fmu, output, option] = process.argv.slice(2);
-const blockCopies = option === '--block-copies';
-if (option && !blockCopies) throw Error('Unknown CUDA build option: ' + option);
-const kernel = blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
-if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY');
+const [fmu, output, ...options] = process.argv.slice(2);
+const blockCopies = options.includes('--block-copies');
+const resident = options.includes('--resident-buffers');
+const localScratch = options.includes('--local-scratch');
+const unknown = options.find(option => !['--block-copies', '--resident-buffers', '--local-scratch'].includes(option));
+if (unknown) throw Error('Unknown CUDA build option: ' + unknown);
+if (blockCopies && resident) throw Error('Choose either --block-copies or --resident-buffers.');
+const kernel = resident ? 'rmc_fmi3_step_resident_v1' :
+  blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
+if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers] [--local-scratch]');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
 const out = resolve(output);
+const modelHeader = readFileSync(join(source, 'model.h'), 'utf8');
+const callRealBits = Number(modelHeader.match(/^#define RMC_FMI_CALL_REAL_BITS (32|64)$/m)?.[1] ?? 64);
 const xml = readFileSync(resolve(fmu, 'modelDescription.xml'), 'utf8');
 if (!xml.includes('<CoSimulation') || !xml.includes('fmiVersion="3.')) {
   throw Error('Expected an FMI 3 co-simulation component.');
@@ -38,14 +46,16 @@ const artifact = name => join(out, name);
 mkdirSync(out, {recursive: true});
 
 const deviceFlags = ['--target=nvptx64-nvidia-cuda', '-march=' + arch, '-x', 'c', '-std=c11',
-  '-DNDEBUG', '-DRMC_FMI3_INLINE_FACTORS', ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-ffreestanding',
-  '-I' + join(here, 'freestanding'), '-I' + source, '-I' + FMI_INCLUDE];
+  '-DNDEBUG', '-DRMC_FMI3_INLINE_FACTORS', '-DRMC_CUDA_NUMERIC_LANE',
+  ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-ffreestanding',
+  '-I' + join(here, 'freestanding'), '-I' + here, '-I' + source, '-I' + FMI_INCLUDE];
 const layout = execFileSync(clang, [...deviceFlags, '-Xclang', '-ast-dump=json', '-fsyntax-only',
   join(source, 'model.h')], {encoding: 'utf8', maxBuffer: 128 * 1024 * 1024});
 checkNumericInstance(JSON.parse(layout));
 
 const entryFile = artifact('rmc_cuda_step.c');
-writeFileSync(entryFile, readFileSync(join(source, 'rmc_cuda_step.c.inc')));
+const generatedEntry = readFileSync(join(source, 'rmc_cuda_step.c.inc'), 'utf8');
+writeFileSync(entryFile, resident ? generatedEntry + '\n#include "resident.c"\n' : generatedEntry);
 const units = ['rmc_assign', 'rmc_functions', 'rmc_rows', 'rmc_isolators', 'rmc_jacobian'];
 const sources = [entryFile, ...units.map(unit => join(source, unit + '.c')), join(here, 'support.c')];
 const intermediates = sources.map((path, index) => {
@@ -65,8 +75,9 @@ run(join(LLVM_BIN, 'opt'), '-passes=internalize,globaldce,default<O2>',
     '-internalize-public-api-list=' + kernel + ',rmc_fmi3_token,rmc_fmi3_instance_bytes',
     artifact('linked.bc'), '-o', artifact('optimized.bc'));
 run(join(LLVM_BIN, 'llvm-dis'), artifact('optimized.bc'), '-o', artifact('optimized.ll'));
-const workspace = lowerLaneWorkspace(readFileSync(artifact('optimized.ll'), 'utf8'), blockCopies);
-writeFileSync(artifact('arena.ll'), lowerBulkCopies(workspace.ir));
+const optimized = readFileSync(artifact('optimized.ll'), 'utf8');
+const workspace = localScratch ? null : lowerLaneWorkspace(optimized, blockCopies);
+writeFileSync(artifact('arena.ll'), lowerBulkCopies(workspace?.ir ?? optimized));
 run(clang, '--target=nvptx64-nvidia-cuda', '-march=' + arch, '-O2', '-ffreestanding',
     ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-emit-llvm', '-c', join(here, 'bulk-copy.c'), '-o', artifact('bulk-copy.bc'));
 const copyModules = [artifact('bulk-copy.bc')];
@@ -76,6 +87,21 @@ if (blockCopies) {
   copyModules.push(artifact('block-copy.bc'));
 }
 run(join(LLVM_BIN, 'llvm-link'), artifact('arena.ll'), ...copyModules, '-o', artifact('arena.bc'));
+let workspaceMetadata = {workspaceStorage: 'cuda-local'};
+if (workspace) {
+  const linkedArena = artifact('linked-arena.ll');
+  run(join(LLVM_BIN, 'llvm-dis'), artifact('arena.bc'), '-o', linkedArena);
+  const workspaceBytes = laneWorkspaceBound(readFileSync(linkedArena, 'utf8'), kernel);
+  unlinkSync(linkedArena);
+  workspaceMetadata = {
+    workspaceStorage: 'global-arena',
+    workspacePointer: 'rmc_scratch',
+    workspaceStride: 'rmc_stride',
+    functionsWithWorkspace: workspace.functions,
+    maxFrame: workspace.maxFrame,
+    workspaceBytes,
+  };
+}
 run(join(LLVM_BIN, 'llc'), '-O2', '-mtriple=nvptx64-nvidia-cuda', '-mcpu=' + arch, '-mattr=+ptx80',
     artifact('arena.bc'), '-o', artifact('ensemble.ptx'));
 run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
@@ -83,6 +109,8 @@ run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
 const sha256 = createHash('sha256').update(readFileSync(artifact('ensemble.cubin'))).digest('hex');
 writeFileSync(artifact('ensemble.json'), JSON.stringify({
   hostDefines: ['RMC_FMI3_INLINE_FACTORS'],
-  token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}), workspacePointer: 'rmc_scratch', workspaceStride: 'rmc_stride',
-  functionsWithWorkspace: workspace.functions, maxFrame: workspace.maxFrame, ptxasOptimization: Number(optimization),
+  token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}),
+  ...workspaceMetadata,
+  callRealBits,
+  ptxasOptimization: Number(optimization),
 }, null, 2) + '\n');

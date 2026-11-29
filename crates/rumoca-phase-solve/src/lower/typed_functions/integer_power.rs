@@ -46,7 +46,7 @@ impl<'program> ExpressionLowerer<'_, 'program, '_> {
         self.builder.map(
             domain,
             &[base, exponent],
-            solve::SolveValueType::scalar(solve::SolveScalarType::real(arithmetic_profile())),
+            solve::SolveValueType::scalar(solve::SolveScalarType::real(self.builder.arithmetic())),
             at,
             |builder, captures, binders, output| {
                 let base = builder.load(captures[0], at)?;
@@ -79,7 +79,7 @@ fn scalar_exponent_power<'program>(
     at: rumoca_core::Span,
 ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
     let shape = builder.value_type_of(base, at)?.dimensions().to_vec();
-    let one = builder.constant(solve::SolveValue::real(arithmetic_profile(), 1.0), at)?;
+    let one = builder.constant(solve::SolveValue::real(builder.arithmetic(), 1.0), at)?;
     let one = if shape.is_empty() {
         one
     } else {
@@ -150,7 +150,7 @@ fn integer_constant<'program>(
     value: i64,
     at: rumoca_core::Span,
 ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
-    let value = solve::SolveValue::integer(arithmetic_profile(), value)
+    let value = solve::SolveValue::integer(builder.arithmetic(), value)
         .map_err(|_| solve::SolveProgramConstructionError::ProfileMismatch { provenance: at })?;
     builder.constant(value, at)
 }

@@ -251,9 +251,9 @@ impl<'dae> PureCallRegistry<'dae> {
         let inputs = form
             .inputs
             .iter()
-            .map(|(_, ty, _)| lower_primitive_type(view, *ty, arithmetic_profile()))
+            .map(|(_, ty, _)| lower_primitive_type(view, *ty, self.arithmetic()))
             .collect::<Result<Vec<_>, _>>()?;
-        let output = lower_primitive_type(view, node.value_type_id(), arithmetic_profile())?;
+        let output = lower_primitive_type(view, node.value_type_id(), self.arithmetic())?;
         let (callees, predicate_ranges, assertions, assertion_slots, selected_calls) =
             self.register_expression_calls(view, [(form.expression, ())], Default::default())?;
         let assertion_projections = assertions.iter().map(|entry| entry.projection).collect();

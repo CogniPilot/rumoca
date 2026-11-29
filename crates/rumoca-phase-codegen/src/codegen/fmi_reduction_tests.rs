@@ -177,21 +177,6 @@ int main(void) {
 }
 "#;
 
-#[test]
-fn reductions_outside_the_supported_profile_fail_during_rendering() {
-    for operator in [
-        Reduction::Sum,
-        Reduction::Product,
-        Reduction::Minimum,
-        Reduction::Maximum,
-    ] {
-        let scalar = Scalar::Real {
-            format: solve::SolveRealFormat::Binary32,
-        };
-        assert!(render(&program(operator, scalar, 3), "unsupported").is_err());
-    }
-}
-
 /// The assertion observer the generated typed-function signature names; these
 /// reductions carry no assertion, so every call passes no observer.
 const OBSERVER_TYPE: &str = "typedef struct { void* context; int (*observe)(void*, size_t, const void* const[], size_t); } RmcAssertionObserver;\n\

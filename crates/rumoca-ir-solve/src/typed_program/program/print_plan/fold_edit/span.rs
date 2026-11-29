@@ -1,0 +1,107 @@
+//! Derive one constant stride across a ranked row-major slice.
+use serde::Serialize;
+
+use super::super::super::SolveTensorViewAxis;
+use super::{SolveOperation, TypedProgram};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Span {
+    offset: u32,
+    step: u32,
+    indices: Vec<DynamicIndex>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct DynamicIndex {
+    register: usize,
+    extent: u32,
+    stride: u32,
+}
+
+impl Span {
+    pub(super) fn of(program: &TypedProgram, update: &SolveOperation) -> Option<Self> {
+        let types = program.register_types();
+        match update {
+            SolveOperation::UpdateSlice {
+                aggregate,
+                value,
+                origin,
+                ..
+            } => {
+                let shape = types[aggregate.index()].dimensions();
+                let slice = types[value.index()].dimensions();
+                Self::derive(
+                    shape,
+                    origin
+                        .iter()
+                        .copied()
+                        .zip(slice.iter().copied())
+                        .map(|(origin, extent)| SolveTensorViewAxis::Span { origin, extent }),
+                )
+            }
+            SolveOperation::UpdateView {
+                aggregate, axes, ..
+            } => Self::derive(types[aggregate.index()].dimensions(), axes.iter().copied()),
+            _ => None,
+        }
+    }
+
+    fn derive(
+        shape: &[u32],
+        axes: impl ExactSizeIterator<Item = SolveTensorViewAxis> + DoubleEndedIterator,
+    ) -> Option<Self> {
+        if shape.len() != axes.len() {
+            return None;
+        }
+        let (mut offset, mut covered, mut stride, mut step) = (0u32, 1u32, 1u32, 1u32);
+        let mut indices = Vec::new();
+        for (extent, axis) in shape.iter().copied().zip(axes).rev() {
+            match axis {
+                SolveTensorViewAxis::Index(register) => indices.push(DynamicIndex {
+                    register: register.index(),
+                    extent,
+                    stride,
+                }),
+                SolveTensorViewAxis::Span { origin, extent } => {
+                    step = span_step(extent, covered, stride, step)?;
+                    offset = offset.checked_add(origin.checked_mul(stride)?)?;
+                    covered = covered.checked_mul(extent)?;
+                }
+            }
+            stride = stride.checked_mul(extent)?;
+        }
+        indices.reverse();
+        Some(Self {
+            offset,
+            step,
+            indices,
+        })
+    }
+}
+
+fn span_step(extent: u32, covered: u32, stride: u32, step: u32) -> Option<u32> {
+    if extent <= 1 {
+        Some(step)
+    } else if covered == 1 {
+        Some(stride)
+    } else {
+        (stride == covered.checked_mul(step)?).then_some(step)
+    }
+}
+
+#[test]
+fn row_major_spans_require_one_stride_across_rows() {
+    fn axis(origin: u32, extent: u32) -> SolveTensorViewAxis {
+        SolveTensorViewAxis::Span { origin, extent }
+    }
+
+    let shape = [4, 4];
+    for (axes, offset, step) in [
+        ([axis(1, 2), axis(0, 4)], 4, 1),
+        ([axis(0, 4), axis(2, 1)], 2, 4),
+    ] {
+        let span = Span::derive(&shape, axes.into_iter()).unwrap();
+        assert_eq!((span.offset, span.step), (offset, step));
+    }
+    assert!(Span::derive(&shape, [axis(1, 2), axis(1, 2)].into_iter()).is_none());
+}

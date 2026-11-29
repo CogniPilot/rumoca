@@ -77,7 +77,7 @@ pub(super) fn integer<'program>(
     value: i64,
     at: rumoca_core::Span,
 ) -> Result<solve::ProgramRegister<'program>, solve::SolveProgramConstructionError> {
-    let value = solve::SolveValue::integer(arithmetic_profile(), value)
+    let value = solve::SolveValue::integer(builder.arithmetic(), value)
         .map_err(|_| solve::SolveProgramConstructionError::ProfileMismatch { provenance: at })?;
     builder.constant(value, at)
 }

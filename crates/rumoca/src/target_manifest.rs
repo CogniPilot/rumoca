@@ -914,8 +914,11 @@ fn validate_target_requirements(
             validate_dae_target_capabilities(&result.dae, manifest, capabilities)?;
             #[cfg(feature = "fmi")]
             if manifest.ir == TargetTemplateIr::Fmi {
-                let component = rumoca_sim::lower_fmi_c_export_component(&result.dae)
-                    .map_err(|error| fmi_component_error(result, error))?;
+                let component = rumoca_sim::lower_fmi_c_export_component_with_call_arithmetic(
+                    &result.dae,
+                    manifest.fmi_call_arithmetic(),
+                )
+                .map_err(|error| fmi_component_error(result, error))?;
                 validate_solve_target_capabilities(component.problem(), manifest, capabilities)?;
                 validated.fmi_component = Some(component);
                 return Ok(validated);

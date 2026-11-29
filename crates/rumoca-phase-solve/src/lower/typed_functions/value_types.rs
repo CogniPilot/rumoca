@@ -1,7 +1,6 @@
 //! Typed leaves of DAE value types: the interface width every pure-call
 //! consumer agrees on.
 
-use super::arithmetic_profile;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 use std::ops::Range;
@@ -169,7 +168,6 @@ pub(crate) struct FunctionResultsLayout<'dae> {
     /// The function the layout belongs to; none for a model expression owner.
     function: Option<dae::FunctionId<'dae>>,
     pub(super) signature: Vec<dae::ValueTypeId<'dae>>,
-    arithmetic: solve::SolveArithmeticProfile,
     pub(super) leaves: Vec<solve::SolveValueType>,
     pub(super) ranges: Vec<Range<usize>>,
     projections: Vec<Projection>,
@@ -213,7 +211,6 @@ impl<'dae> FunctionResultsLayout<'dae> {
         Ok(Self {
             function: Some(function.id()),
             signature,
-            arithmetic,
             leaves,
             ranges,
             projections,
@@ -231,7 +228,6 @@ impl<'dae> FunctionResultsLayout<'dae> {
         Self {
             function: None,
             signature: vec![id],
-            arithmetic: arithmetic_profile(),
             leaves: vec![leaf],
             ranges: std::iter::once(0..1).collect(),
             projections: vec![Projection::Leaf],
@@ -252,10 +248,7 @@ impl<'dae> FunctionResultsLayout<'dae> {
         field: usize,
         scalar: usize,
     ) -> Option<usize> {
-        if Some(function) != self.function
-            || self.arithmetic != arithmetic_profile()
-            || !*self.scalar_records.get(output)?
-        {
+        if Some(function) != self.function || !*self.scalar_records.get(output)? {
             return None;
         }
         let range = self.ranges.get(output)?;

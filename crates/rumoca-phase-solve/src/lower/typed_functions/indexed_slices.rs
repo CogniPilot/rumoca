@@ -25,7 +25,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
         let base = self.expression(base)?.only_register(at)?;
-        let result_types = lower_value_type_leaves(self.view, value_type, arithmetic_profile())?;
+        let result_types =
+            lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         let [result_type] = result_types.as_slice() else {
             return Err(solve::SolveProgramConstructionError::InvalidProjection { provenance: at });
         };
@@ -57,10 +58,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         captures.extend(indices);
         let zero = match result_type.element_type() {
             solve::SolveScalarType::Real { .. } => {
-                solve::SolveValue::real(arithmetic_profile(), 0.0)
+                solve::SolveValue::real(self.builder.arithmetic(), 0.0)
             }
             solve::SolveScalarType::Integer(_) => {
-                solve::SolveValue::integer(arithmetic_profile(), 0).map_err(|_| {
+                solve::SolveValue::integer(self.builder.arithmetic(), 0).map_err(|_| {
                     solve::SolveProgramConstructionError::ProfileMismatch { provenance: at }
                 })?
             }
@@ -226,8 +227,9 @@ fn selection_coordinates<'program>(
                 step,
             } => {
                 let index = builder.load(binders[binder], at)?;
+                let arithmetic = builder.arithmetic();
                 let literal = |value| {
-                    solve::SolveValue::integer(arithmetic_profile(), value).map_err(|_| {
+                    solve::SolveValue::integer(arithmetic, value).map_err(|_| {
                         solve::SolveProgramConstructionError::ProfileMismatch { provenance: at }
                     })
                 };

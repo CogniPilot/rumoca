@@ -100,6 +100,13 @@ pub fn build_var_layout(dae: &dae::Dae) -> Result<solve::VarLayout, LowerError> 
 pub(crate) fn lower_layout<'dae>(
     view: dae::DaeView<'dae>,
 ) -> Result<LoweredLayout<'dae>, LowerError> {
+    lower_layout_with_call_arithmetic(view, crate::lower::typed_functions::arithmetic_profile())
+}
+
+pub(crate) fn lower_layout_with_call_arithmetic<'dae>(
+    view: dae::DaeView<'dae>,
+    arithmetic: solve::SolveArithmeticProfile,
+) -> Result<LoweredLayout<'dae>, LowerError> {
     let mut bindings = IndexMap::new();
     let mut shapes = IndexMap::new();
     let mut shape_spans = IndexMap::new();
@@ -188,7 +195,9 @@ pub(crate) fn lower_layout<'dae>(
         layout,
         solve_layout,
         call_scoped_actions: std::cell::RefCell::default(),
-        pure_calls: std::cell::RefCell::new(crate::lower::typed_functions::PureCallRegistry::new()),
+        pure_calls: std::cell::RefCell::new(
+            crate::lower::typed_functions::PureCallRegistry::with_arithmetic(arithmetic),
+        ),
         assertion_roots: AssertionRoots::Event,
         refresh_profile: crate::RefreshProfile::default(),
         marker: std::marker::PhantomData,

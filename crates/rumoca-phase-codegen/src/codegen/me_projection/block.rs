@@ -529,6 +529,7 @@ fn record_lane_calls(
         let seeds = lane_seed_positions(program.ops(), &call.colors, application);
         let function = table.lanes.intern(program, span);
         let seed_count = seeds.len();
+        table.lane_seed_writes.extend(seeds.iter().copied());
         let seeds = table.push(seeds);
         let mut placements = Vec::with_capacity(3 * call.placements.len());
         for &(lane, offset, destination) in call.placements.iter() {
@@ -598,13 +599,12 @@ pub(super) fn check_seed_loads(
     seed_len: usize,
     lanes: usize,
 ) -> Result<(), CodegenError> {
+    let positions = seed_len
+        .checked_mul(lanes)
+        .ok_or_else(|| refuse(canonical, "has a seed extent that overflows"))?;
     for operation in operations {
         match operation {
-            solve::LinearOp::LoadSeed { index, .. }
-                if seed_len
-                    .checked_mul(lanes)
-                    .is_none_or(|positions| *index >= positions) =>
-            {
+            solve::LinearOp::LoadSeed { index, .. } if *index >= positions => {
                 return Err(refuse(
                     canonical,
                     "loads a seed outside the solver-Y and parameter lanes",
@@ -706,6 +706,7 @@ fn record_torn_tangent(
         record.tangent_directional = true;
         tangent_directions(sources, table, canonical, &plan, record)?
     } else {
+        note_torn_lane_seed_writes(sources.seed_len, table, canonical, &plan)?;
         tangent_lanes(sources, table, canonical, &plan, record)?
     };
     let steps = plan.steps().iter().flat_map(|step| {
@@ -726,6 +727,41 @@ fn record_torn_tangent(
     });
     record.tangent_residuals = table.push(residuals.collect::<Vec<_>>());
     record.tangent_lanes = lanes;
+    Ok(())
+}
+
+fn note_torn_lane_seed_writes(
+    seed_len: usize,
+    table: &mut ProgramTable,
+    canonical: usize,
+    plan: &solve::TornTangentPlan,
+) -> Result<(), CodegenError> {
+    let lanes = plan.lanes();
+    let targets = plan.steps().iter().map(|step| step.target);
+    if seed_len.checked_mul(lanes).is_none()
+        || plan
+            .tear_targets()
+            .iter()
+            .copied()
+            .chain(targets.clone())
+            .any(|target| target >= seed_len)
+    {
+        return Err(refuse(
+            canonical,
+            "writes a torn seed outside the solver-Y and parameter lanes",
+        ));
+    }
+    let writable = plan
+        .tear_targets()
+        .iter()
+        .enumerate()
+        .map(|(lane, target)| target * lanes + lane);
+    table.lane_seed_writes.extend(writable);
+    // A causal target receives the coefficient seed and then the recovered
+    // tear tangents. The exit path clears every lane of every such target.
+    table
+        .lane_seed_writes
+        .extend(targets.flat_map(|target| target * lanes..(target + 1) * lanes));
     Ok(())
 }
 

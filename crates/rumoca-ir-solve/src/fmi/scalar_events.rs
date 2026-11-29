@@ -12,6 +12,7 @@
 //! clock schedules are the component's time events. Dynamic time events,
 //! delays, structured updates, and event transactions are refused here.
 
+mod entry;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +34,8 @@ pub struct ScalarEventProfile {
     seed_rows: Vec<SeedRow>,
     /// Destination and source of every pre binding, in binding order.
     pre_bindings: Vec<PreLane>,
+    /// Event-entry storage for the C projection of this profile.
+    entry: entry::EventEntryStorage,
     /// The pre bindings (indices into `pre_bindings`) an event pass advances
     /// and whose settlement ends the iteration.
     iteration_lanes: Vec<usize>,
@@ -242,6 +245,11 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
         seed_rows: seed_rows(problem)?,
         roots,
+        entry: entry::EventEntryStorage::new(
+            &pre_bindings,
+            &events.condition_memory_parameter_indices,
+            !events.scheduled_time_events.is_empty(),
+        ),
         pre_bindings,
         pre_commit_needs_snapshot,
         iteration_lanes,

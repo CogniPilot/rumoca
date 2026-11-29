@@ -12,7 +12,10 @@
 #include <stdint.h>
 {# Typed pure-function bodies may call the helpers; the solve-IR scan cannot see them. #}
 #include <inttypes.h>
-{{ real_extremum_prelude("c") }}#include <stdbool.h>
+#define RMC_FMI_CALL_REAL_BITS {{ fmi_call_real_bits|default(64) }}
+{{ real_extremum_prelude("c") -}}
+{% if fmi_call_real_bits|default(64) == 32 %}{{ real_extremum_prelude("c-f32") }}{% endif -%}
+#include <stdbool.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>

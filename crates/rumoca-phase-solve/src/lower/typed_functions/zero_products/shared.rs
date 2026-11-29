@@ -148,17 +148,17 @@ pub(in crate::lower::typed_functions) fn register_selections<'dae>(
         let captures = collect_captures(view, expression)?;
         let mut inputs = captures
             .iter()
-            .map(|capture| lower_primitive_type(view, capture.value_type, arithmetic_profile()))
+            .map(|capture| lower_primitive_type(view, capture.value_type, table.arithmetic()))
             .collect::<Result<Vec<_>, _>>()?;
         let rank = node.value_type().dimensions().len();
         inputs.extend(std::iter::repeat_n(
             solve::SolveValueType::scalar(solve::SolveScalarType::Integer(
-                arithmetic_profile().integer_domain(),
+                table.arithmetic().integer_domain(),
             )),
             rank,
         ));
         let scalar =
-            lower_primitive_type(view, node.value_type_id(), arithmetic_profile())?.element_type();
+            lower_primitive_type(view, node.value_type_id(), table.arithmetic())?.element_type();
         let output = solve::SolveValueType::scalar(scalar);
         let selected: SelectedCalls<'dae> = Arc::new(identities.selected_calls.clone());
         let identity = identities.issue(at)?;

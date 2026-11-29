@@ -194,12 +194,30 @@ impl SolveTemplateRenderer {
             Some(component.pure_calls()),
             None,
         );
+        let call_real_bits = match component.pure_calls().arithmetic().real_format() {
+            solve::SolveRealFormat::Binary32 => 32,
+            solve::SolveRealFormat::Binary64 => 64,
+        };
         let handle = super::solve_lazy::SolveRenderHandle::fmi(component);
         let fmi = handle.fmi_value()?;
         require_dense_value_references(&fmi)?;
         let text_starts = super::fmi_c_assertions::text_starts(&fmi)?;
         let mut renderer = solve_render_context_value_with_handles(handle, None, Value::default())?;
-        renderer.context = minijinja::context! { uses_real_extremum => uses_real_extremum, typed_pure_calls => pure_calls.owners_value(), typed_directional_calls => pure_calls.directional_value(), pure_call_symbols => pure_calls.symbols_value(), pure_call_variants => pure_calls.variants_value(), fmi_assertion_observations => assertion_observations, fmi_assertion_messages => assertion_messages, fmi_assertion_message_rows => assertion_message_rows, fmi_text_starts => text_starts, me_refresh => me_refresh, fmi_tangents => fmi_tangents, ..renderer.context };
+        renderer.context = minijinja::context! {
+            uses_real_extremum => uses_real_extremum,
+            fmi_call_real_bits => call_real_bits,
+            typed_pure_calls => pure_calls.owners_value(),
+            typed_directional_calls => pure_calls.directional_value(),
+            pure_call_symbols => pure_calls.symbols_value(),
+            pure_call_variants => pure_calls.variants_value(),
+            fmi_assertion_observations => assertion_observations,
+            fmi_assertion_messages => assertion_messages,
+            fmi_assertion_message_rows => assertion_message_rows,
+            fmi_text_starts => text_starts,
+            me_refresh => me_refresh,
+            fmi_tangents => fmi_tangents,
+            ..renderer.context
+        };
         Ok(renderer)
     }
 

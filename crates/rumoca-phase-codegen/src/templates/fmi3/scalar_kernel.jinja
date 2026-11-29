@@ -105,12 +105,18 @@
 { {% if observation_mode == 2 %}rmc_finish_assertion_observation(&warnings, 1); {% endif %}return {{ error_status }}; }
 {%- endmacro %}
 
-{%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false) %}
+{%- macro indexed_seed(index, lane_seed_slots) -%}
+seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else %}{{ index }}{% endif %}]
+{%- endmacro %}
+
+{%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false, lane_seed_slots=none) %}
 {%- if op.kind == "Const" %}    r[{{ op.dst }}] = {{ scalar_const(op) }};
 {%- elif op.kind == "LoadTime" %}    r[{{ op.dst }}] = rmc_now(m);
 {%- elif op.kind == "LoadY" %}    r[{{ op.dst }}] = m->y[{% if op.load_arg is defined %}a[{{ op.load_arg }}]{% else %}{{ op.index }}{% endif %}];
 {%- elif op.kind == "LoadP" %}    r[{{ op.dst }}] = m->p[{% if op.load_arg is defined %}a[{{ op.load_arg }}]{% else %}{{ op.index }}{% endif %}];
-{%- elif op.kind == "LoadSeed" %}    r[{{ op.dst }}] = seed[{{ op.index }}];
+{%- elif op.kind == "LoadSeed" %}
+{%- set slot = op.index if lane_seed_slots is none else lane_seed_slots[op.index ~ ""]|default(0) %}
+    r[{{ op.dst }}] = {% if lane_seed_slots is not none and slot == 0 %}0.0{% else %}seed[{{ slot }}]{% endif %};
 {%- elif op.kind == "LoadIndexedP" %}    r[{{ op.dst }}] = m->p[{{ op.base }} + (size_t)fmin(fmax(round(r[{{ op.index_ref }}]), 0.0), {{ op.count - 1 if op.count > 0 else 0 }}.0)];
 {%- elif op.kind == "Move" %}    r[{{ op.dst }}] = r[{{ op.src }}];
 {%- elif op.kind == "LinearSolveComponent" %}    { double w[{{ op.n * (op.n + 1) }}]; if (!rmc_linear_solve_component(&r[{{ op.matrix_start }}], &r[{{ op.rhs_start }}], {{ op.n }}, {{ op.component }}, w, &r[{{ op.dst }}])) {{ scalar_failure(error_status, observation_mode) }} }
@@ -121,7 +127,7 @@
 {%- elif op.kind == "PureCall" or op.kind == "PureCallDirectional" or op.kind == "PureCallObservation" %}
     {
     RmcModelAssertionContext context={m, {{ op.owner }}, {{ observation_mode }}, {% if op.kind == "PureCallObservation" %}&r[{{ op.dst }}]{% else %}NULL{% endif %}, {% if observation_mode == 2 %}warnings.notices{% else %}NULL{% endif %}};
-    const RmcAssertionObserver observer={&context, rmc_model_assertion};
+    const RmcAssertionObserver observer=RMC_MODEL_OBSERVER(&context);
 {%- set callee = ("rumoca_scalar_observe_" if op.kind == "PureCallObservation" else ("rumoca_scalar_pure_directional_" if op.kind == "PureCallDirectional" else "rumoca_scalar_pure_")) ~ pure_symbol(op.owner) %}
 {%- if op.call_demand is defined and pure_call_variants is defined and pure_call_variants[callee ~ op.call_demand] is defined %}{% set callee = callee ~ op.call_demand %}{% endif -%}
 {%- if device %}
@@ -187,7 +193,7 @@
     for (size_t k=0; k<{{ op.size }}; ++k) r[{{ op.dst }}+(k*{{ op.size }}+k)*{{ op.lanes }}] = 1.0;
 {%- elif op.kind == "TensorCross" and op.lanes == 1 %}{%- for i in range(3) %}    r[{{ op.dst + i }}] = r[{{ op.lhs_start + (i+1)%3 }}]*r[{{ op.rhs_start + (i+2)%3 }}] - r[{{ op.lhs_start + (i+2)%3 }}]*r[{{ op.rhs_start + (i+1)%3 }}];
 {%- endfor %}
-{%- elif op.kind == "TensorLoad" and op.lanes == 2 %}    for (size_t k=0; k<{{ op.count }}; ++k) { r[{{ op.dst }}+2*k] = m->{{ op.input | lower }}[{{ op.input_start }}+k]; r[{{ op.dst }}+2*k+1] = {% if op.seed_start is defined and op.seed_start is not none %}seed[{{ op.seed_start }}+k]{% else %}0.0{% endif %}; }
+{%- elif op.kind == "TensorLoad" and op.lanes == 2 %}    for (size_t k=0; k<{{ op.count }}; ++k) { r[{{ op.dst }}+2*k] = m->{{ op.input | lower }}[{{ op.input_start }}+k]; r[{{ op.dst }}+2*k+1] = {% if op.seed_start is defined and op.seed_start is not none %}{{ indexed_seed(op.seed_start ~ "+k", lane_seed_slots) }}{% else %}0.0{% endif %}; }
 {%- elif op.kind == "TensorBinary" and op.lanes == 2 and op.operator in ["Add", "Sub", "Mul", "Div"] %}    for (size_t k=0; k<{{ op.count }}; ++k) {
         double a = r[{{ op.lhs_start }}+k*{{ op.lhs_stride * 2 }}], da = r[{{ op.lhs_start }}+k*{{ op.lhs_stride * 2 }}+1];
         double b = r[{{ op.rhs_start }}+k*{{ op.rhs_stride * 2 }}], db = r[{{ op.rhs_start }}+k*{{ op.rhs_stride * 2 }}+1];
@@ -231,7 +237,7 @@
     is a render-time constant, so every local array has a fixed size. -#}
 {%- elif op.kind == "TensorLoad" and op.lanes > 2 %}{% set w = op.lanes %}    for (size_t k=0; k<{{ op.count }}; ++k) {
         r[{{ op.dst }}+{{ w }}*k] = m->{{ op.input | lower }}[{{ op.input_start }}+k];
-        for (size_t l=1; l<{{ w }}; ++l) r[{{ op.dst }}+{{ w }}*k+l] = {% if op.seed_start is defined and op.seed_start is not none %}seed[({{ op.seed_start }}+k)*{{ w - 1 }}+(l-1)]{% else %}0.0{% endif %};
+        for (size_t l=1; l<{{ w }}; ++l) r[{{ op.dst }}+{{ w }}*k+l] = {% if op.seed_start is defined and op.seed_start is not none %}{{ indexed_seed("(" ~ op.seed_start ~ "+k)*" ~ (w - 1) ~ "+(l-1)", lane_seed_slots) }}{% else %}0.0{% endif %};
     }
 {%- elif op.kind == "TensorBinary" and op.lanes > 2 and op.operator in ["Add", "Sub", "Mul", "Div"] %}{% set w = op.lanes %}    for (size_t k=0; k<{{ op.count }}; ++k) {
         size_t x = {{ op.lhs_start }}+k*{{ op.lhs_stride * w }}, y = {{ op.rhs_start }}+k*{{ op.rhs_stride * w }}, z = {{ op.dst }}+k*{{ w }};
@@ -302,14 +308,14 @@
             {
                 double r[{{ arm.condition.register_count if arm.condition.register_count > 0 else 1 }}];
 {%- for region_op in arm.condition.ops %}
-{{ scalar_op(region_op, "fc_cond", error_status, observation_mode=observation_mode, device=device) }}
+{{ scalar_op(region_op, "fc_cond", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots) }}
 {%- endfor %}
             }
             if (fc_cond[0] != 0.0) {
                 double r[{{ arm.result.register_count if arm.result.register_count > 0 else 1 }}];
                 fc_taken = 1;
 {%- for region_op in arm.result.ops %}
-{{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device) }}
+{{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots) }}
 {%- endfor %}
             }
         }
@@ -317,7 +323,7 @@
         if (!fc_taken) {
             double r[{{ op.fallback.register_count if op.fallback.register_count > 0 else 1 }}];
 {%- for region_op in op.fallback.ops %}
-{{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device) }}
+{{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots) }}
 {%- endfor %}
         }
         for (size_t k=0; k<{{ op.result_count }}; ++k) fc_outer[{{ op.dst }}+k] = fc_out[k];
@@ -387,7 +393,7 @@
                 double fold_predicate[1];
                 double r[{{ [op.continuation.register_count, 1]|max }}]; (void)r;
 {%- for continuation_op in op.continuation.ops %}
-{{ scalar_op(continuation_op, "fold_predicate", error_status, observation_mode=observation_mode, device=device) }}
+{{ scalar_op(continuation_op, "fold_predicate", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots) }}
 {%- endfor %}
                 fold_done = fold_predicate[0] == 0.0;
             }
@@ -397,7 +403,7 @@
             {
                 double r[{{ [op.update.register_count, 1]|max }}]; (void)r;
 {%- for update_op in op.update.ops %}
-{{ scalar_op(update_op, "fold_next", error_status, observation_mode=observation_mode, device=device) }}
+{{ scalar_op(update_op, "fold_next", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots) }}
 {%- endfor %}
             }
             {%- if op.carried_count > 0 %}
@@ -619,7 +625,14 @@ rmc_captured_convert(&msg, {{ 0 if conversion.source == "real" else (1 if conver
 {% if observations|length > 0 -%}
 static inline bool rmc_captured_convert(RmcMessage* msg, int source, const void* value, int64_t minimum_length, bool left_justified, int64_t significant_digits) {
     if (minimum_length < 0 || minimum_length > 1048576 || significant_digits < 1 || significant_digits > 1024) return false;
-    if (source==0) return rmc_message_convert(msg, 0, *(const double*)value, (double)minimum_length, (double)left_justified, (double)significant_digits);
+    if (source==0) {
+#if RMC_FMI_CALL_REAL_BITS == 32
+        double real = *(const float*)value;
+#else
+        double real = *(const double*)value;
+#endif
+        return rmc_message_convert(msg, 0, real, (double)minimum_length, (double)left_justified, (double)significant_digits);
+    }
     char text[64];
     if (source==1) snprintf(text, sizeof text, "%" PRId64, *(const int64_t*)value);
     else snprintf(text, sizeof text, "%s", *(const bool*)value ? "true" : "false");

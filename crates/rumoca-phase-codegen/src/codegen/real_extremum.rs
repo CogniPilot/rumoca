@@ -131,15 +131,20 @@ pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<Stri
             .collect::<String>()
     };
     Some(match language {
-        "c" | "cuda" => {
+        "c" | "c-f32" | "cuda" => {
             let qualifier = if language == "cuda" {
                 "__host__ __device__ static inline"
             } else {
                 "static inline"
             };
+            let (real, suffix) = if language == "c-f32" {
+                ("float", "32")
+            } else {
+                ("double", "")
+            };
             helpers(&|minimum| {
                 format!(
-                    "{qualifier} double {}(double a, double b) {{ return {}; }}",
+                    "{qualifier} {real} {}{suffix}({real} a, {real} b) {{ return {}; }}",
                     helper_name(minimum),
                     print(&rule(), &C, minimum)
                 )

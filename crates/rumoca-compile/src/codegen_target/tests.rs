@@ -181,6 +181,49 @@ template = "model.out.jinja"
     .expect("parse and validate target manifest")
 }
 
+#[test]
+fn fmi_call_precision_requires_an_fmi_target_and_matching_dtype() {
+    use rumoca_ir_solve::{SolveArithmeticProfile, SolveRealFormat};
+
+    let source = |ir, dtypes| {
+        format!(
+            r#"
+version = 1
+ir = "{ir}"
+fmi_call_precision = "f32"
+
+[capabilities.tensor]
+dtypes = {dtypes}
+
+[[files]]
+path = "model.c"
+template = "model.c.jinja"
+"#
+        )
+    };
+    let manifest = parse_target_manifest(&source("fmi", r#"["f32", "f64"]"#)).unwrap();
+    assert_eq!(
+        manifest.fmi_call_arithmetic().real_format(),
+        SolveRealFormat::Binary32
+    );
+
+    let default = source("fmi", r#"["f64"]"#).replace("fmi_call_precision = \"f32\"", "");
+    assert_eq!(
+        parse_target_manifest(&default)
+            .unwrap()
+            .fmi_call_arithmetic(),
+        SolveArithmeticProfile::BINARY64,
+    );
+    let unsupported = parse_target_manifest(&source("fmi", r#"["f64"]"#)).unwrap_err();
+    assert!(
+        unsupported
+            .to_string()
+            .contains("requires target tensor dtype f32")
+    );
+    let wrong_ir = parse_target_manifest(&source("solve", r#"["f32", "f64"]"#)).unwrap_err();
+    assert!(wrong_ir.to_string().contains("only valid for"));
+}
+
 fn solve_with_issued_exact_algebraic_assignment() -> rumoca_ir_solve::SolveProblem {
     bulk_owner_union::fixture(1)
 }

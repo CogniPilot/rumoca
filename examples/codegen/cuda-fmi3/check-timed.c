@@ -1,10 +1,13 @@
 /* Hardware regression for TimedCrossing.mo. Link against the same FMU sources. */
 #include <cuda.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "model.h"
+#include "resident.h"
 
 #ifndef RMC_INLINE_KEEP
 #error "Build the coupled fixture and all host units with -DRMC_FMI3_INLINE_FACTORS"
@@ -37,15 +40,129 @@ static void bind_global(CUmodule module, const char *name, const void *value, si
     GPU(cuMemcpyHtoD(address, value, size));
 }
 
+enum { N = 2 };
+static const fmi3ValueReference port_refs[] = {1, 2, 3, 4, 7, 5, 6};
+
+typedef struct {
+    double rates[N][2];
+    double observations[N][16];
+    fmi3Boolean flags[N][2];
+    fmi3Boolean observed_flags[N][2];
+} TimedPorts;
+
+static void verify_values(int lane, double start, double dt, const double *host,
+                          const double *gpu, const double *expected, size_t count) {
+    printf("lane %d t %.3f position %.9g ticks %.9g crossing %.9g\n",
+           lane, start + dt, gpu[0], gpu[1], gpu[2]);
+    for (size_t column = 0; column < count; ++column) {
+        if (!isfinite(host[column]) || !isfinite(gpu[column]) ||
+            fabs(gpu[column] - host[column]) > 1e-10 ||
+            fabs(host[column] - expected[column]) > 1e-7) {
+            fprintf(stderr, "column %zu expected %.12g CPU %.12g GPU %.12g\n",
+                    column, expected[column], host[column], gpu[column]);
+            exit(1);
+        }
+    }
+}
+
+static void check_resident(CUfunction kernel, CUdeviceptr instances, CUdeviceptr results,
+                           ModelInstance *const *cpu) {
+    CUdeviceptr data, config, refs;
+    TimedPorts ports = {.rates = {{1}, {2}}, .flags = {{true}, {false}}};
+    GPU(cuMemAlloc(&data, sizeof ports));
+    GPU(cuMemAlloc(&config, sizeof(RmcFmi3CudaBuffers)));
+    GPU(cuMemAlloc(&refs, sizeof port_refs));
+    GPU(cuMemcpyHtoD(data, &ports, sizeof ports));
+    GPU(cuMemcpyHtoD(refs, port_refs, sizeof port_refs));
+    CUdeviceptr rates = data + offsetof(TimedPorts, rates);
+    CUdeviceptr observations = data + offsetof(TimedPorts, observations);
+    CUdeviceptr flags = data + offsetof(TimedPorts, flags);
+    CUdeviceptr observed_flags = data + offsetof(TimedPorts, observed_flags);
+    /* Reference 7 expands to twelve values. Keep it after the first three
+       outputs in device memory. */
+    const fmi3ValueReference *observed = port_refs + 1;
+    const fmi3ValueReference *flag_refs = port_refs + 5;
+    RmcFmi3CudaBuffers buffers = {
+        .real_inputs = {(const void *)refs, (void *)rates, 1, 1, 0},
+        .boolean_inputs = {(const void *)(refs + 5 * sizeof(*port_refs)), (void *)flags, 1, 1, 2},
+        .real_outputs = {(const void *)(refs + sizeof(*port_refs)), (void *)observations, 4, 15, 16},
+        .boolean_outputs = {(const void *)(refs + 6 * sizeof(*port_refs)), (void *)observed_flags, 1, 1, 2},
+    };
+    double start = 0, dt = .02;
+    int count = N, status[N];
+    void *args[] = {&instances, &start, &dt, &results, &count, &config};
+
+    /* An invalid row stride must fail before stepping. Repairing the
+       descriptor alone must not restart the failed lanes. */
+    GPU(cuMemsetD32(results, fmi3OK, N));
+    for (int rejected = 0; rejected < 2; ++rejected) {
+        buffers.real_inputs.lane_stride = rejected ? 2 : 0;
+        GPU(cuMemcpyHtoD(config, &buffers, sizeof buffers));
+        GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
+        GPU(cuMemcpyDtoH(status, results, sizeof status));
+        for (int lane = 0; lane < N; ++lane) {
+            if (status[lane] != fmi3Error) exit(1);
+        }
+    }
+
+    GPU(cuMemsetD32(results, fmi3OK, N));
+    GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
+    /* Feed each lane's position back as its rate. Swap Boolean outputs to
+       generate a distinct input for the next launch. No host read intervenes. */
+    for (int lane = 0; lane < N; ++lane) {
+        GPU(cuMemcpyDtoDAsync(rates + lane * sizeof ports.rates[0],
+                            observations + lane * sizeof ports.observations[0],
+                            sizeof(double), NULL));
+        GPU(cuMemcpyDtoDAsync(flags + lane * sizeof ports.flags[0],
+                            observed_flags + (1 - lane) * sizeof ports.observed_flags[0],
+                            sizeof(fmi3Boolean), NULL));
+    }
+    start += dt;
+    GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
+    GPU(cuMemcpyDtoH(status, results, sizeof status));
+    GPU(cuMemcpyDtoH(&ports, data, sizeof ports));
+    for (int lane = 0; lane < N; ++lane) {
+        check_fmi(status[lane]);
+        bool event = false, terminate = false, early = false;
+        double last, first_position, host[15];
+        fmi3Boolean flag = lane == 0, observed_flag;
+        check_fmi(fmi3SetBoolean(cpu[lane], flag_refs, 1, &flag, 1));
+        check_fmi(fmi3DoStep(cpu[lane], 0, dt, true, &event, &terminate, &early, &last));
+        check_fmi(fmi3GetFloat64(cpu[lane], observed, 1, &first_position, 1));
+        check_fmi(fmi3SetFloat64(cpu[lane], port_refs, 1, &first_position, 1));
+        flag = !flag;
+        check_fmi(fmi3SetBoolean(cpu[lane], flag_refs, 1, &flag, 1));
+        check_fmi(fmi3DoStep(cpu[lane], start, dt, true, &event, &terminate, &early, &last));
+        check_fmi(fmi3GetFloat64(cpu[lane], observed, 4, host, 15));
+        check_fmi(fmi3GetBoolean(cpu[lane], flag_refs + 1, 1, &observed_flag, 1));
+        double expected[15] = {(lane + 1) * dt * (1 + dt), 4, .011 / (lane + 1)};
+        for (int column = 3; column < 15; ++column) expected[column] = (lane + 1) * dt;
+        verify_values(lane, start, dt, host, ports.observations[lane], expected, 15);
+        if (ports.observed_flags[lane][0] != flag || flag != observed_flag ||
+            ports.observations[lane][15] != 0 || ports.observed_flags[lane][1]) exit(1);
+    }
+}
+
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        fprintf(stderr, "Usage: check-timed ENSEMBLE.cubin INSTANTIATION_TOKEN\n");
+    if (argc != 3 && argc != 4) {
+        fprintf(stderr, "Usage: check-timed ENSEMBLE.cubin INSTANTIATION_TOKEN [WORKSPACE_BYTES]\n");
         return 2;
     }
-    enum { N = 2 };
     int count = N;
-    const size_t stride = 64 * 1024;
-    const fmi3ValueReference rate_ref = 1, observed[] = {2, 3, 4};
+    size_t stride = 64 * 1024;
+    if (argc == 4) {
+        char *end;
+        errno = 0;
+        unsigned long long bytes = strtoull(argv[3], &end, 10);
+        if (argv[3][0] < '0' || argv[3][0] > '9' || *end || errno ||
+            bytes < 256 || bytes % 256 || bytes > SIZE_MAX / N) {
+            fprintf(stderr, "Workspace must be a lane stride of at least 256 bytes, aligned to 256\n");
+            return 2;
+        }
+        stride = (size_t)bytes;
+    }
+    const fmi3ValueReference rate_ref = port_refs[0];
+    const fmi3ValueReference *observed = port_refs + 1;
     ModelInstance *cpu[N], copy[N];
     CUdevice device;
     CUcontext context;
@@ -56,10 +173,16 @@ int main(int argc, char **argv) {
     GPU(cuDeviceGet(&device, 0));
     GPU(cuCtxCreate_v2(&context, 0, device));
     GPU(cuModuleLoad(&module, argv[1]));
-    CUresult block_step = cuModuleGetFunction(&step, module, "rmc_fmi3_step_block");
-    if (block_step != CUDA_SUCCESS) {
-        if (block_step != CUDA_ERROR_NOT_FOUND) GPU(block_step);
-        GPU(cuModuleGetFunction(&step, module, "rmc_fmi3_step"));
+    CUresult resident_step = cuModuleGetFunction(&step, module, "rmc_fmi3_step_resident_v1");
+    bool block_step = false;
+    if (resident_step != CUDA_SUCCESS) {
+        if (resident_step != CUDA_ERROR_NOT_FOUND) GPU(resident_step);
+        CUresult lookup = cuModuleGetFunction(&step, module, "rmc_fmi3_step_block");
+        block_step = lookup == CUDA_SUCCESS;
+        if (!block_step) {
+            if (lookup != CUDA_ERROR_NOT_FOUND) GPU(lookup);
+            GPU(cuModuleGetFunction(&step, module, "rmc_fmi3_step"));
+        }
     }
     CUdeviceptr token_address, size_address;
     size_t token_length, size_length;
@@ -75,10 +198,22 @@ int main(int argc, char **argv) {
     GPU(cuMemcpyDtoH(token, token_address, token_length));
     if (memcmp(token, argv[2], token_length) != 0) return 2;
     free(token);
-    GPU(cuMemAlloc(&arena, count * stride));
-    GPU(cuMemsetD8(arena, 0, count * stride));
-    bind_global(module, "rmc_scratch", &arena, sizeof arena);
-    bind_global(module, "rmc_stride", &stride, sizeof stride);
+    CUdeviceptr workspace_address;
+    CUresult workspace = cuModuleGetGlobal(&workspace_address, NULL, module, "rmc_scratch");
+    if (workspace == CUDA_SUCCESS) {
+        GPU(cuMemAlloc(&arena, count * stride));
+        GPU(cuMemsetD8(arena, 0, count * stride));
+        bind_global(module, "rmc_scratch", &arena, sizeof arena);
+        bind_global(module, "rmc_stride", &stride, sizeof stride);
+    } else if (workspace == CUDA_ERROR_NOT_FOUND) {
+        if (argc == 4) {
+            fprintf(stderr, "CUDA-local scratch uses the device stack. Omit WORKSPACE_BYTES.\n");
+            return 2;
+        }
+        GPU(cuCtxSetLimit(CU_LIMIT_STACK_SIZE, 64 * 1024));
+    } else {
+        GPU(workspace);
+    }
     GPU(cuMemAlloc(&instances, sizeof copy));
     GPU(cuMemAlloc(&results, sizeof(int) * count));
     for (int lane = 0; lane < count; ++lane) {
@@ -95,11 +230,28 @@ int main(int argc, char **argv) {
         memset(copy[lane].rmc_keep_s, 0, sizeof copy[lane].rmc_keep_s);
         memset(copy[lane].rmc_keep_d, 0xa5, sizeof copy[lane].rmc_keep_d);
     }
-    GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
+    if (resident_step == CUDA_SUCCESS) {
+        GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
+        check_resident(step, instances, results, cpu);
+        for (int lane = 0; lane < count; ++lane) fmi3FreeInstance(cpu[lane]);
+        GPU(cuCtxDestroy(context));
+        return 0;
+    }
     double dt = .02;
-    if (block_step == CUDA_SUCCESS) {
-        double start = 0.0;
-        void *args[] = {&instances, &start, &dt, &results, &count};
+    double start = 0.0;
+    const unsigned blocks = block_step ? count : 1;
+    const unsigned threads = block_step ? 33 : count;
+    void *args[] = {&instances, &start, &dt, &results, &count};
+    /* A host-only environment must be rejected before any diagnostic can run. */
+    copy[0].environment = &copy[0];
+    GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
+    GPU(cuLaunchKernel(step, blocks, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
+    int rejected;
+    GPU(cuMemcpyDtoH(&rejected, results, sizeof rejected));
+    if (rejected != fmi3Error) return 2;
+    copy[0].environment = NULL;
+    GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
+    if (block_step) {
         GPU(cuMemsetD32(results, fmi3OK, count));
         GPU(cuLaunchKernel(step, count, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
         int invalid_shape[N];
@@ -108,10 +260,8 @@ int main(int argc, char **argv) {
             if (invalid_shape[lane] != fmi3Error) return 2;
     }
     for (int i = 0; i < 2; ++i) {
-        double start = i * dt;
-        void *args[] = {&instances, &start, &dt, &results, &count};
-        GPU(cuLaunchKernel(step, block_step == CUDA_SUCCESS ? count : 1, 1, 1,
-                           block_step == CUDA_SUCCESS ? 33 : count, 1, 1, 0, NULL, args, NULL));
+        start = i * dt;
+        GPU(cuLaunchKernel(step, blocks, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
         int status[N];
         GPU(cuMemcpyDtoH(status, results, sizeof status));
         GPU(cuMemcpyDtoH(copy, instances, sizeof copy));
@@ -127,16 +277,7 @@ int main(int argc, char **argv) {
             check_fmi(fmi3GetFloat64(cpu[lane], observed, 3, host, 3));
             check_fmi(fmi3GetFloat64(&copy[lane], observed, 3, gpu, 3));
             double expected[] = {(lane + 1) * (start + dt), (i + 1) * 2, .011 / (lane + 1)};
-            printf("lane %d t %.3f position %.9g ticks %.9g crossing %.9g\n",
-                   lane, start + dt, gpu[0], gpu[1], gpu[2]);
-            for (int k = 0; k < 3; ++k) {
-                if (!isfinite(host[k]) || !isfinite(gpu[k]) || fabs(gpu[k] - host[k]) > 1e-10 ||
-                    fabs(host[k] - expected[k]) > 1e-7) {
-                    fprintf(stderr, "column %d expected %.12g CPU %.12g GPU %.12g\n",
-                            k, expected[k], host[k], gpu[k]);
-                    return 1;
-                }
-            }
+            verify_values(lane, start, dt, host, gpu, expected, 3);
         }
     }
     for (int lane = 0; lane < count; ++lane) fmi3FreeInstance(cpu[lane]);

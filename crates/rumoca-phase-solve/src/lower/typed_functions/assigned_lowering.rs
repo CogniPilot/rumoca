@@ -54,7 +54,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         {
             dae::FunctionAssignedState::Unassigned => {
                 let value_type = function_value_type(self.view, value, provenance)?;
-                lower_value_type_leaves(self.view, value_type, arithmetic_profile())?
+                lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?
                     .into_iter()
                     .map(|value_type| self.builder.absent_assigned_state(value_type, provenance))
                     .collect()

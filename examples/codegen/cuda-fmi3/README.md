@@ -1,6 +1,6 @@
 # Numeric FMI 3 co-simulation on CUDA
 
-This example runs Rumoca's generated FMI 3 co-simulation step on an NVIDIA GPU. Each CUDA thread advances one independent, initialized component. The numerical integrator, event localization, discrete iteration and scheduled clocks all come from the emitted FMI source. Host code initializes instances, sets inputs and reads output variables. A batch must share its communication start time and step size. Each lane has independent inputs and state.
+This example runs Rumoca's generated FMI 3 co-simulation step on an NVIDIA GPU. Each CUDA thread advances one independent, initialized component. The numerical integrator, event localization, discrete iteration and scheduled clocks all come from the emitted FMI source. The host initializes instances. The default launch transfers inputs and outputs through the host, and the resident launch uses device buffers. A batch shares its communication start time and step size. Each lane has independent inputs and state.
 
 ## Build
 
@@ -18,7 +18,7 @@ export FMI_INCLUDE="$PWD/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/f
 node "$example/build.mjs" /tmp/cuda-timed/TimedCrossing /tmp/cuda-timed/gpu
 ```
 
-The output directory contains an architecture-specific `ensemble.cubin` and an `ensemble.json` with its SHA-256, FMI instantiation token and workspace metadata.
+The output directory contains an architecture-specific `ensemble.cubin` and an `ensemble.json` with its SHA-256, FMI instantiation token, workspace metadata and the precision of retained typed function calls (`callRealBits`). The built-in target uses 64 bits. Select 32 bits at FMI export time using the [target precision setting](../../../crates/rumoca-phase-codegen/src/templates/fmi3/README.md#internal-arithmetic-precision).
 
 ## Hardware clock test
 
@@ -27,7 +27,8 @@ src=/tmp/cuda-timed/TimedCrossing/sources
 cc -O2 -ffp-contract=off -DNDEBUG -DRMC_FMI3_INLINE_FACTORS -I"$src" -I"$FMI_INCLUDE" -I"$CUDA_HOME/include" \
   "$example/check-timed.c" "$src"/*.c -lcuda -lm -o /tmp/cuda-timed/check
 token=$(sed -n 's/.*instantiationToken="\([^"]*\)".*/\1/p' /tmp/cuda-timed/TimedCrossing/modelDescription.xml)
-/tmp/cuda-timed/check /tmp/cuda-timed/gpu/ensemble.cubin "$token"
+workspace=$(node -p 'require("/tmp/cuda-timed/gpu/ensemble.json").workspaceBytes')
+/tmp/cuda-timed/check /tmp/cuda-timed/gpu/ensemble.cubin "$token" "$workspace"
 ```
 
 Both lanes solve a 12-node resistive network whose voltages equal the input rate. The host and GPU retain its coupled factors across steps. The test compares two rates against the native CPU implementation and independent expected values. Both lanes process four clock ticks over 40 ms, with distinct state crossings at 11 ms and 5.5 ms.
@@ -39,11 +40,35 @@ For models with coupled affine equations the CUDA build embeds persistent solver
 Compile the host from exactly the same generated source, architecture width and instantiation token as the CUBIN. Read `rmc_fmi3_token` (null-terminated UTF-8) and `rmc_fmi3_instance_bytes` (uint64) with `cuModuleGetGlobal`. Reject any mismatch before copying instances.
 
 1. Initialize each numeric component on the host with null callbacks and environment, transfer its complete inline `ModelInstance` to consecutive device storage and allocate one integer status per lane.
-2. Allocate device workspace for the active lanes. Publish the global device pointer in `rmc_scratch` and a per-lane stride in bytes in `rmc_stride`. The stride must be a multiple of 256. Zero the initial 256-byte header of each lane. The compiled manifest's `maxFrame` is the largest individual aggregate frame. Nested call depth determines total workspace. The bounds check traps on overflow. The diver fixture used 4 MiB per lane.
+2. Allocate device workspace for the active lanes. Publish the device pointer in `rmc_scratch` and a per-lane stride in bytes in `rmc_stride`. Use the manifest's `workspaceBytes` when available. It includes the 256-byte header and the largest sum of arena frames along any reachable call path. Align the stride to 256 bytes and zero each lane's header. If the compiler cannot bound the call graph, provision the stride separately and use the arena's overflow check. Use `maxFrame` to inspect the largest single-function frame.
 3. Reserve enough CUDA device stack and heap using `cuCtxSetLimit` before launch. Events use the standard device heap for temporary iteration history. Size provision must cover concurrent lanes. The full diver needed a 24,576-byte stack limit and a larger heap than the default at 64 lanes.
 4. Launch `rmc_fmi3_step(instances, currentTime, dt, statuses, laneCount)`. Check CUDA execution and every FMI status before consuming a batch. Copy back the numeric instances to use the usual FMI getters. Reinitialize the batch after a failed step.
 
 This implementation supports numeric components with inline state and null diagnostic callbacks. Host-owned storage, external services, strings and binaries require a serialization or device binding. Diagnostic formatting can trap on GPU. Numerical event clocks and both sides of the FMI transfer require model-specific regression tests. Each lane runs its own scalar solver. Throughput and latency depend heavily on model size, batch size, code generation and hardware.
+
+The numeric CUDA build only accepts lanes with null host diagnostic callbacks. Nested assertions follow the generated predicate bindings and invoke the internal model observer directly, preserving assertion evaluation and failure status. The normal FMI host build uses the manifest's `hostDefines` and retains its callbacks. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap use the driver's limits.
+
+Run `node --test examples/codegen/cuda-fmi3/check-workspace.mjs` for nested-frame, indirect-call, and unbounded-call cases. If an older FMU build omits the workspace field, run the small timed hardware fixture with the default stride by leaving out its third argument.
+
+## Device-resident policy buffers
+
+Pass `--resident-buffers` in place of the default launch or `--block-copies` to build `rmc_fmi3_step_resident_v1(instances, currentTime, dt, statuses, laneCount, buffers)`. Use a one-dimensional grid and block with one thread per instance and at least `laneCount` threads in total. The initial upload and arena setup follow the driver contract above. Initialize each device status to `fmi3OK`.
+
+Upload a `RmcFmi3CudaBuffers` descriptor from [resident.h](resident.h). It contains optional Float64 and Boolean input and output groups. Each group shares one device reference list across the batch and has a device values buffer with one row per instance. The stride and value count are in elements of the group's FMI type. The value count includes the flattened lengths of array references. Set both counts to zero for an unused group. Allocate the complete rows on the device and keep the descriptor, reference lists, input values, output values, statuses and instances in disjoint device ranges.
+
+The kernel applies the generated FMI setters, advances the existing solver, and calls the generated getters. Queue a policy kernel on the same stream to read the observations and write the next actions. State and port buffers can stay on the GPU between calls. The caller supplies the shared communication time for each launch. Check the status per lane before using its observation. A status more severe than `fmi3Warning` disables that lane on subsequent launches. After a failed step or port access, reinitialize its instance and status before resuming it. An unsuccessful read may leave an earlier output group populated.
+
+Run the hardware clock test against the resident build to check two queued steps, device-side observation feedback, Boolean ports, array flattening, padded rows and rejection of a bad stride. Compare wall and kernel time on the intended workload to measure the value of removing the host transfers.
+
+## CUDA-local workspace
+
+Pass `--local-scratch` to the build to leave temporary
+allocations to the CUDA compiler. The manifest records
+`workspaceStorage: "cuda-local"`. The driver skips the per-instance arena.
+CUDA can size the stack from the generated kernel's frames. The driver can
+raise `CU_LIMIT_STACK_SIZE` when needed. Check the ptxas stack and spill report, total memory usage and
+throughput at the intended batch size. Run the hardware clock test with no
+workspace argument to exercise this build.
 
 ## Bulk copy verification
 

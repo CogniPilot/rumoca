@@ -8,12 +8,22 @@
 {%- else -%}INT64_C({{ value }}){%- endif -%}
 {%- endmacro %}
 
-{%- macro declaration(name, ty) %}
-{%- if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" %}double
-{%- elif ty.scalar.kind == "integer" %}int64_t
-{%- elif ty.scalar.kind == "boolean" %}bool
-{%- else %}{{ fail("unsupported-feature:fmi.c.pure-call: scalar type") }}{% endif %} {{ name }}[{{ ty.scalar_count if ty.scalar_count > 0 else 1 }}]; (void){{ name }};
+{%- macro binary32(ty) -%}{% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary32" %}1{% endif %}{%- endmacro %}
+
+{%- macro ctype(ty) -%}
+{%- if binary32(ty) -%}float
+{%- elif ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" -%}double
+{%- elif ty.scalar.kind == "integer" -%}int64_t
+{%- elif ty.scalar.kind == "boolean" -%}bool
+{%- else -%}{{ fail("unsupported-feature:fmi.c.pure-call: scalar type") }}{% endif -%}
 {%- endmacro %}
+
+{%- macro declaration(name, ty) %}
+{{ ctype(ty) }} {{ name }}[{{ ty.scalar_count if ty.scalar_count > 0 else 1 }}]; (void){{ name }};
+{%- endmacro %}
+
+{%- macro real_math(name, ty) -%}{{ name }}{{ "f" if binary32(ty) else "" }}{%- endmacro %}
+{%- macro real_extremum(name, ty) -%}rumoca_real_{{ name }}{{ "32" if binary32(ty) else "" }}{%- endmacro %}
 
 {%- macro copy(dst, src) -%}
 memcpy({{ dst }}, {{ src }}, sizeof({{ dst }}));
@@ -33,6 +43,8 @@ for (size_t k=0; k<{{ ty.scalar_count }}; ++k) { double v={{ expression }}; if (
 {%- macro import_scalars(dst, src, ty) -%}
 {% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" -%}
 {{ copy(dst, src) -}}
+{% elif binary32(ty) -%}
+for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=(float){{ src }}[k];
 {% elif ty.scalar.kind == "integer" -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) if (trunc({{ src }}[k]) != {{ src }}[k]) return 1;
 {{ to_integer(dst, src ~ "[k]", ty) -}}
@@ -46,14 +58,15 @@ for (size_t k=0; k<{{ ty.scalar_count }}; ++k) { if ({{ src }}[k] != 0.0 && {{ s
 {%- elif operator == "not" -%}(!{{ a }})
 {%- elif operator == "sign" -%}({{ a }}>0 ? 1 : ({{ a }}<0 ? -1 : 0))
 {%- elif operator == "abs" and ty.scalar.kind == "integer" -%}({{ a }}<0 ? -{{ a }} : {{ a }})
-{%- elif operator in ["abs", "ceiling", "truncate"] -%}{{ {"abs":"fabs", "ceiling":"ceil", "truncate":"trunc"}[operator] }}({{ a }})
-{%- elif operator in ["sqrt", "floor", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10"] -%}{{ operator }}({{ a }})
+{%- elif operator in ["abs", "ceiling", "truncate"] -%}{{ real_math({"abs":"fabs", "ceiling":"ceil", "truncate":"trunc"}[operator], ty) }}({{ a }})
+{%- elif operator in ["sqrt", "floor", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log", "log10"] -%}{{ real_math(operator, ty) }}({{ a }})
 {%- else -%}{{ fail("unsupported-feature:fmi.c.pure-call: unary " ~ operator) }}{% endif -%}
 {%- endmacro %}
 
 {%- macro binary(operator, a, b, ty) -%}
 {%- if operator in ["min", "max"] and ty.scalar.kind == "boolean" -%}({{ a }} {{ "&&" if operator == "min" else "||" }} {{ b }})
-{%- elif operator in ["power", "atan2", "min", "max"] -%}{{ {"power":"pow", "atan2":"atan2", "min":"rumoca_real_min", "max":"rumoca_real_max"}[operator] }}({{ a }},{{ b }})
+{%- elif operator in ["min", "max"] -%}{{ real_extremum(operator, ty) }}({{ a }},{{ b }})
+{%- elif operator in ["power", "atan2"] -%}{{ real_math("pow" if operator == "power" else operator, ty) }}({{ a }},{{ b }})
 {%- elif operator in ["add", "subtract", "multiply", "divide", "and", "or"] -%}({{ a }} {{ {"add":"+", "subtract":"-", "multiply":"*", "divide":"/", "and":"&&", "or":"||"}[operator] }} {{ b }})
 {%- else -%}{{ fail("unsupported-feature:fmi.c.pure-call: binary " ~ operator) }}{% endif -%}
 {%- endmacro %}
@@ -89,7 +102,9 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {{ dst }} += {{ b }};
 {% set ty = program.register_types[op.destination] -%}
 {% if op.operation == "constant" -%}
 {% set value = op.value.kind -%}
-{% if value.kind == "real64" -%}
+{% if value.kind == "real32" -%}
+{{ dst }}[0] = rumoca_real32(UINT32_C({{ value.bits }}));
+{% elif value.kind == "real64" -%}
 {{ dst }}[0] = rumoca_real64(UINT64_C({{ value.bits }}));
 {% elif value.kind == "integer" -%}
 {{ dst }}[0] = {{ integer(value.bits) }};
@@ -98,7 +113,7 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {{ dst }} += {{ b }};
 {% else %}{{ fail("unsupported-feature:fmi.c.pure-call: constant type") }}{% endif -%}
 {% elif op.operation == "convert" -%}
 {% if op.operator == "integer_to_real" -%}
-for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k] = (double)r{{ op.operand }}[k];
+for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k] = ({{ ctype(ty) }})r{{ op.operand }}[k];
 {% elif op.operator in ["real_to_integer_toward_zero", "real_to_integer_toward_negative_infinity"] -%}
 {{ to_integer(dst, ("trunc" if op.operator == "real_to_integer_toward_zero" else "floor") ~ "(r" ~ op.operand ~ "[k])", ty) -}}
 {% else %}{{ fail("unsupported-feature:fmi.c.pure-call: conversion") }}{% endif -%}

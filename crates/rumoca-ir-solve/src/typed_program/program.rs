@@ -807,6 +807,11 @@ pub struct TypedProgramBuilder<'program> {
 }
 
 impl<'program> TypedProgramBuilder<'program> {
+    #[must_use]
+    pub const fn arithmetic(&self) -> SolveArithmeticProfile {
+        self.arithmetic
+    }
+
     pub(in crate::typed_program) fn bound_call_indices(
         &self,
     ) -> Option<(

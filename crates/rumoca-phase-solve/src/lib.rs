@@ -28,7 +28,8 @@ pub use lower::typed_functions::formal_stages::{
 pub use lower::typed_functions::{CallLoweringError, FunctionAssertionMessage};
 pub use model_values::{
     LoweredSolveModel, SolveModelLoweringError, SolveModelLoweringStage, lower_solve_model,
-    lower_solve_model_for_profile, lower_solve_model_with_input_policy,
+    lower_solve_model_for_profile, lower_solve_model_with_call_arithmetic,
+    lower_solve_model_with_input_policy,
 };
 pub use sensitivity_parameters::{independent_tunable_parameters, select_sensitivity_parameters};
 
@@ -63,6 +64,7 @@ pub fn lower_solve_package(dae: &dae::Dae) -> Result<LoweredSolvePackage, LowerE
         &selection,
         &std::collections::HashMap::new(),
         RefreshProfile::default(),
+        solve::SolveArithmeticProfile::BINARY64,
     )
 }
 
@@ -112,8 +114,15 @@ pub(crate) fn lower_selection(
     selection: &state_selection::PreparedSelection<'_>,
     overrides: &std::collections::HashMap<String, f64>,
     profile: RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<LoweredSolvePackage, LowerError> {
-    let mut package = lower_prepared_solve_package(&selection.primary, overrides, None, profile)?;
+    let mut package = lower_prepared_solve_package(
+        &selection.primary,
+        overrides,
+        None,
+        profile,
+        call_arithmetic,
+    )?;
     package.problem.continuous.reduced_chart_set.exchanges = selection.exchanges.clone();
     attach_alternate_chart_plans(
         &mut package.problem,
@@ -170,8 +179,13 @@ fn attach_alternate_chart_plans(
             ));
             continue;
         };
-        let lowered = match lower_prepared_solve_package(alternate, overrides, Some(&base), profile)
-        {
+        let lowered = match lower_prepared_solve_package(
+            alternate,
+            overrides,
+            Some(&base),
+            profile,
+            primary_calls.arithmetic(),
+        ) {
             Ok(lowered) => lowered.problem,
             Err(_) if exchange => {
                 withheld.push((
@@ -278,9 +292,12 @@ fn lower_prepared_solve_package(
     overrides: &std::collections::HashMap<String, f64>,
     primary: Option<&solve::SolveProblem>,
     profile: RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<LoweredSolvePackage, LowerError> {
     prepared
-        .inspect(|system| lower::lower_solve_problem(system, overrides, primary, profile))
+        .inspect(|system| {
+            lower::lower_solve_problem(system, overrides, primary, profile, call_arithmetic)
+        })
         .map(|(problem, pure_calls)| LoweredSolvePackage {
             problem,
             pure_calls,

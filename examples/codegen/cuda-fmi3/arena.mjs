@@ -1,4 +1,6 @@
 // Place fixed-size entry-block aggregates on a bounded stack per active CUDA lane.
+export const laneHeaderBytes = 256;
+
 export function lowerLaneWorkspace(input, blockCopies = false) {
   let functions = 0;
   let maxFrame = 0;
@@ -15,13 +17,13 @@ export function lowerLaneWorkspace(input, blockCopies = false) {
     const entry = (nextBlock < 0 ? statements : statements.slice(0, nextBlock)).replace(
       aggregate, (line, indent, destination, count, type, alignment) => {
         const length = bytes[type] * Number(count);
-        if (length < 32 || Number(alignment) > 256) return line;
+        if (length < 32 || Number(alignment) > laneHeaderBytes) return line;
         const offset = alignUp(size, Number(alignment));
         size = offset + length;
         return indent + destination + ' = getelementptr i8, ptr %rmc.arena, i64 ' + offset;
       });
     if (size === 0) return original;
-    const frame = alignUp(size, 256);
+    const frame = alignUp(size, laneHeaderBytes);
     const tail = nextBlock < 0 ? '' : statements.slice(nextBlock);
     const lowered = (entry + tail).replace(/^  ret (.+)$/gm,
       '  call void @rmc_release(i64 ' + frame + ')\n  ret $1');
@@ -54,7 +56,7 @@ define internal ptr @rmc_reserve(i64 %size){
   %lane = call ptr @rmc_lane_ptr()
   %sp = load volatile i64, ptr %lane
   %end = add i64 %sp,%size
-  %last = add i64 %end,256
+  %last = add i64 %end,${laneHeaderBytes}
   %stride = load volatile i64, ptr addrspace(1) @rmc_stride
   %overflow = icmp ugt i64 %last,%stride
   br i1 %overflow,label %bad,label %ok
@@ -63,7 +65,7 @@ bad:
   unreachable
 ok:
   store volatile i64 %end,ptr %lane
-  %offset = add i64 %sp,256
+  %offset = add i64 %sp,${laneHeaderBytes}
   %p = getelementptr i8,ptr %lane,i64 %offset
   ret ptr %p
 }
