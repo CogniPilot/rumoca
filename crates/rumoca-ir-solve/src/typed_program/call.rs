@@ -1,6 +1,7 @@
 mod articulated;
 mod assertion_flow;
 pub use articulated::ArticulatedJointReduction;
+mod boolean_link;
 mod bound_body;
 pub(super) mod dependency;
 pub(in crate::typed_program) mod execution_reads;

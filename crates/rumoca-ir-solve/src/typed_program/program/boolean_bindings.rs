@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::{
     SolveOperation, SolveSlot, SolveSlotAccess, SolveStorageClass, SolveValue, TypedProgram,
 };
-use crate::{SolveScalarType, SolveValueKind};
+use crate::{SolvePureCallOwnerId, SolveScalarType, SolveValueKind};
 
 /// The value a caller proves for one input ordinal of a typed call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -18,17 +18,36 @@ impl TypedProgram {
     /// Ordered literal Boolean arguments for each call in this SSA body.
     /// Arguments still run, including those the callee binds to constants.
     pub fn literal_boolean_call_inputs(&self) -> BTreeMap<usize, Vec<SolveBooleanInput>> {
-        let mut values = BTreeMap::new();
         let mut calls = BTreeMap::new();
+        self.visit_boolean_call_inputs(|position, _, inputs| {
+            if !inputs.is_empty() {
+                calls.insert(position, inputs);
+            }
+        });
+        calls
+    }
+
+    pub(in crate::typed_program) fn visit_boolean_call_inputs(
+        &self,
+        mut visit: impl FnMut(usize, SolvePureCallOwnerId, Vec<SolveBooleanInput>),
+    ) {
+        let mut values = BTreeMap::new();
         for (position, op) in self.operations().iter().enumerate() {
             if let SolveOperation::Constant { destination, value } = op.operation()
                 && let SolveValueKind::Boolean(value) = value.kind()
             {
                 values.insert(destination.index(), value);
             }
-            let SolveOperation::Call { arguments, .. } = op.operation() else {
+            let SolveOperation::Call {
+                owner, arguments, ..
+            } = op.operation()
+            else {
                 continue;
             };
+            if values.is_empty() {
+                visit(position, *owner, Vec::new());
+                continue;
+            }
             let inputs = arguments
                 .iter()
                 .enumerate()
@@ -38,11 +57,8 @@ impl TypedProgram {
                         .map(|&value| SolveBooleanInput { input, value })
                 })
                 .collect::<Vec<_>>();
-            if !inputs.is_empty() {
-                calls.insert(position, inputs);
-            }
+            visit(position, *owner, inputs);
         }
-        calls
     }
 
     /// A body for a call whose input bindings were proved by the caller.

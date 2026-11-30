@@ -3,6 +3,7 @@ mod aggregate_ops;
 mod assertion_outputs;
 mod assigned_inputs;
 mod assigned_reads;
+mod boolean_bindings;
 mod broadcast;
 mod call_region_laziness;
 mod calls;

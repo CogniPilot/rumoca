@@ -20,6 +20,7 @@ const INTEGER_ARITHMETIC_FAILURE: i64 = 8;
 pub(super) const TABLE_FAILURE: u8 = 10;
 /// An explicit finite-domain guard retained its source/phase/element diagnostic.
 pub(super) const NON_FINITE_FAILURE: u8 = 11;
+pub(super) const INTEGER_CONVERSION_FAILURE: u8 = 12;
 
 pub(super) fn check(status: u8) -> Result<(), CompileError> {
     if let Some(fault) = super::native_fault::take(status) {
@@ -70,6 +71,11 @@ pub(super) fn check(status: u8) -> Result<(), CompileError> {
         NON_FINITE_FAILURE => Err(CompileError::Backend(
             "finite-domain status has no source diagnostic".into(),
         )),
+        INTEGER_CONVERSION_FAILURE => Err(CompileError::SourceOperation {
+            span: None,
+            kind: NativeSourceFault::IntegerConversion,
+            message: "Real value cannot be converted to the checked Integer domain".into(),
+        }),
         TABLE_FAILURE => match super::host_runtime::take_table_fault() {
             Some(error) => Err(CompileError::SourceOperation {
                 kind: NativeSourceFault::ExternalTable,

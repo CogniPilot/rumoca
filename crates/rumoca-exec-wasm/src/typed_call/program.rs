@@ -277,7 +277,7 @@ impl ProgramHelpers {
                 Some(crate::ScratchOwner {
                     owner: owner.id().index() as usize,
                     provenance: owner.provenance(),
-                    frame: plan.report(linked.form.body(owner).ok()?),
+                    frame: plan.report(linked.body(owner).ok()?),
                 })
             })
             .collect()

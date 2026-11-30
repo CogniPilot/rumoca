@@ -581,7 +581,7 @@ impl ProgramLowerer<'_, '_> {
             }
             solve::SolveConversionOperator::RealToIntegerTowardZero => {
                 let source = promote_conversion_source(self.builder, source, value)?;
-                self.builder.ins().fcvt_to_sint(types::I64, source)
+                self.checked_real_to_integer(source, destination)?
             }
             solve::SolveConversionOperator::RealToIntegerTowardNegativeInfinity => {
                 let source = promote_conversion_source(self.builder, source, value)?;
@@ -592,7 +592,7 @@ impl ProgramLowerer<'_, '_> {
                     rumoca_ir_solve::UnaryOp::Floor,
                     source,
                 )?;
-                self.builder.ins().fcvt_to_sint(types::I64, floored)
+                self.checked_real_to_integer(floored, destination)?
             }
         })
     }

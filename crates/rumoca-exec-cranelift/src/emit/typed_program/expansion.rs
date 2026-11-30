@@ -11,12 +11,13 @@ impl ProgramLowerer<'_, '_> {
         operation: &solve::SolveSpannedOperation,
         (program, ordinal): (Option<usize>, usize),
         original: &solve::TypedProgram,
+        bindings: &[solve::SolveBooleanInput],
     ) -> Result<(), CompileError> {
         if let Some(cache) = self.scalar_forwarding.as_mut() {
             cache.prepare(operation.operation(), original);
         }
         if program.is_none() {
-            return self.lower_operation(operation.operation());
+            return self.lower_operation(operation.operation(), bindings);
         }
         let opened = program.and_then(|program| {
             crate::expansion::open(
@@ -43,7 +44,7 @@ impl ProgramLowerer<'_, '_> {
                 self.fused_source_operations(operation.operation(), original),
             );
         }
-        let lowered = self.lower_operation(operation.operation());
+        let lowered = self.lower_operation(operation.operation(), bindings);
         crate::expansion::finish(opened, self.builder.func.dfg.num_insts(), lowered.is_ok());
         lowered
     }

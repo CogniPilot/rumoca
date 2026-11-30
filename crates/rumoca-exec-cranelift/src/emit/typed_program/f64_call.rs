@@ -320,6 +320,7 @@ impl TableCompiler {
             observation: None,
             table: Some(table),
             inline_depth: 0,
+            bound_bodies: &mut self.bound_bodies,
             input_placement: Some(placement),
             output_placement: None,
         };

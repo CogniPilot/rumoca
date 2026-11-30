@@ -212,7 +212,7 @@ fn compile_helper_with(
         Ok(())
     })?;
     let mut chunks = Vec::new();
-    for (index, operation) in linked.form.body(owner)?.operations().iter().enumerate() {
+    for (index, operation) in linked.body(owner)?.operations().iter().enumerate() {
         chunks.push(emitter.encode(|e| e.operation(index, operation))?);
     }
     let epilogue = emitter.encode(|e| {
@@ -254,7 +254,7 @@ impl<'a> Emitter<'a> {
         plan: &'a FramePlan,
         fault_offset: usize,
     ) -> Result<Self, TypedCallCompileError> {
-        let program = linked.form.body(owner)?;
+        let program = linked.body(owner)?;
         // Include check/capacity faults and each issued forwarding descriptor.
         // Return codes must remain positive i32 values rather than wrap at export.
         if operation_budget(program)
