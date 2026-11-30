@@ -1017,13 +1017,14 @@ static bool rmc_observes_right_limit(double t) {
 
 /* Event Mode: the initial event after initialization, else the state event
    the completed step captured. Without a captured entry (a host-requested
-   event), the entry is the current coordinate. */
-static {{ prefix }}Status rmc_events_update(ModelInstance* m, bool* states_changed) {
+   event), the entry is the current coordinate. A scheduled CS event can
+   reuse the full settle from the accepted assertion check (ME-NUM-008). */
+static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_changed, bool entry_settled) {
     bool initial = m->rmc_initial_event;
     double states[STATE_LEN];
     if (states_changed) memcpy(states, m->y, sizeof(states));
     if (!m->rmc_entry_captured) {
-        if (settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
+        if (!entry_settled && settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
         rmc_capture_event_entry(m);
         m->rmc_override_count = 0;
     }
@@ -1045,6 +1046,10 @@ static {{ prefix }}Status rmc_events_update(ModelInstance* m, bool* states_chang
     m->rmc_initial_event = false;
     m->rmc_override_count = 0;
     return status;
+}
+
+static {{ prefix }}Status rmc_events_update(ModelInstance* m, bool* states_changed) {
+    return rmc_events_update_at(m, states_changed, false);
 }
 
 /* component.rs seed_settled_indicator_domains. */
@@ -1318,12 +1323,16 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
         if (interval != {{ prefix }}OK) return interval == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
         t = advanced == end - t ? end : t + advanced;
         m->time = t;
+        bool entry_settled = false;
 {%- if fmi.accepted_assertions %}
         /* The interval's end is an accepted point (its integrator may also
            probe past it, which the interval discards). */
-        if (m->assertions_initialized && (settle_values(m) != {{ prefix }}OK || check_accepted_assertions_at(m, false) != {{ prefix }}OK)) return {{ prefix }}Error;
+        if (m->assertions_initialized) {
+            if (settle_values(m) != {{ prefix }}OK || check_accepted_assertions_at(m, false) != {{ prefix }}OK) return {{ prefix }}Error;
+            entry_settled = true;
+        }
 {%- endif %}
-        if (at_event && advanced == h && (rmc_events_update(m, NULL) != {{ prefix }}OK || rmc_events_continuous(m) != {{ prefix }}OK)) return {{ prefix }}Error;
+        if (at_event && advanced == h && (rmc_events_update_at(m, NULL, entry_settled) != {{ prefix }}OK || rmc_events_continuous(m) != {{ prefix }}OK)) return {{ prefix }}Error;
     }
     return {{ prefix }}OK;
 }
