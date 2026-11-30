@@ -525,8 +525,7 @@ fn chart_records(
 /// The complete ME refresh view of one checked model: an FMI C component, or
 /// a lowered model whose target builds the kernel for a device.
 pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, CodegenError> {
-    let problem = component.problem();
-    let artifacts = component.artifacts();
+    let (problem, artifacts) = (component.problem(), component.artifacts());
     require_settleable_bindings(component)?;
     if let Some(reason) = unsupported_runtime_shape(problem, component.projects_state_manifold()) {
         return Err(CodegenError::dae_preparation_failed(
@@ -626,7 +625,19 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         variable_scales => variable_scales,
         policy => policy_value(),
         seed_rule => seed_rule(component),
+        state_manifold => certifies_state_manifold(component),
     })
+}
+
+/// Whether the target's `rmc_initialize` certifies the settled states on the
+/// retained manifold (`manifold_kernel`).
+fn certifies_state_manifold(component: &impl RefreshSource) -> bool {
+    component.projects_state_manifold()
+        && !component
+            .problem()
+            .continuous
+            .manifold_projection_plan
+            .is_empty()
 }
 
 /// The arena `(doubles, sizes)` of a refresh view: the refresh's own, or for a
