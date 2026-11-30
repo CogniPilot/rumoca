@@ -195,7 +195,9 @@ pub(crate) use construction_checks::{
 /// arrive absent, an assignedness action states whether it is carried rather
 /// than checked, and `pass_assigned` forwards a state to a call argument.
 /// 55 retains each variable's declared `displayUnit` attribute.
-pub const DAE_SCHEMA_VERSION: u16 = 55;
+/// 56 records whether the root class is declared `partial` (MLS §4.6), which
+/// Solve lowering refuses as a simulation model.
+pub const DAE_SCHEMA_VERSION: u16 = 56;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -756,6 +758,10 @@ pub struct Dae {
     /// operators instead of calling foreign C code.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     external_tables: Vec<ExternalTableData>,
+    /// The root class is declared `partial` (MLS §4.6). It compiles and is
+    /// classified, but it is not a simulation model, so Solve lowering refuses
+    /// it (`EL008`).
+    partial_root: bool,
 }
 
 impl Dae {
@@ -785,7 +791,21 @@ impl Dae {
             storage,
             active_discrete_scalar_count,
             external_tables: Vec::new(),
+            partial_root: false,
         })
+    }
+
+    /// Record whether the root class is declared `partial`. Set once by the DAE
+    /// construction phase, and carried by every replay of this DAE.
+    #[must_use]
+    pub fn with_partial_root(mut self, partial_root: bool) -> Self {
+        self.partial_root = partial_root;
+        self
+    }
+
+    /// Whether the root class is declared `partial`: not a simulation model.
+    pub fn partial_root(&self) -> bool {
+        self.partial_root
     }
 
     /// Attach the loaded native table descriptors produced by the constructor

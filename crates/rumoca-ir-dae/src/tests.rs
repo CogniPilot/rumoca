@@ -13,6 +13,7 @@ mod function_wire;
 mod linear_solve;
 mod model_conditionals;
 mod model_event_transactions;
+mod partial_root_wire;
 mod provenance;
 mod range_wire;
 mod runtime_owner_replay;

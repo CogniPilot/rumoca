@@ -64,6 +64,7 @@ struct DaeWire {
     schema_version: u16,
     source_map: SourceMap,
     storage: StorageWire,
+    partial_root: bool,
 }
 
 impl Serialize for FrozenStorage {
@@ -226,6 +227,7 @@ impl<'de> Deserialize<'de> for Dae {
             ));
         }
         Dae::construct(wire.source_map, |dae| reconstruct(&wire.storage, dae))
+            .map(|dae| dae.with_partial_root(wire.partial_root))
             .map_err(serde::de::Error::custom)
     }
 }

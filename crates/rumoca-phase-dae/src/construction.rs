@@ -286,7 +286,9 @@ pub(crate) fn construct_with_evidence(
     })
     .map_err(ToDaeError::from)?;
     Ok(crate::DaeConstructionResult {
-        dae: dae.with_external_tables(external_tables),
+        dae: dae
+            .with_external_tables(external_tables)
+            .with_partial_root(flat.is_partial),
         balance_detail: analysis.balance,
         structural_selections: analysis.structural_selections,
     })

@@ -73,11 +73,26 @@ struct AlternateSelections {
 pub(crate) fn prepare<'source>(
     model: &'source dae::Dae,
     overrides: &HashMap<String, f64>,
-) -> Result<PreparedSelection<'source>, StructuralError> {
+) -> Result<PreparedSelection<'source>, crate::LowerError> {
     prepare_with_input_policy(model, overrides, dae::InputInitializationPolicy::default())
 }
 
+/// The one admission of a DAE into Solve lowering (SPEC_0040 SOLVE-C114): every lowering entry
+/// prepares its selection here. A partial root class is refused (`EL008`, MLS
+/// §4.6: a partial class is not a simulation model), and a structural failure
+/// is reported as a lowering error at its source span.
 pub(crate) fn prepare_with_input_policy<'source>(
+    model: &'source dae::Dae,
+    overrides: &HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
+) -> Result<PreparedSelection<'source>, crate::LowerError> {
+    if model.partial_root() {
+        return Err(crate::LowerError::PartialRoot);
+    }
+    prepare_admitted(model, overrides, input_policy).map_err(crate::LowerError::structural)
+}
+
+fn prepare_admitted<'source>(
     model: &'source dae::Dae,
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,

@@ -247,19 +247,14 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
     })
 }
 
-/// Prepare the executable state selection of `model`, reporting a structural
-/// failure as a lowering error at its source span.
+/// Prepare the executable state selection of `model` (the admission of
+/// [`crate::state_selection::prepare_with_input_policy`]).
 fn prepare_selection<'source>(
     model: &'source dae::Dae,
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
 ) -> Result<crate::state_selection::PreparedSelection<'source>, LowerError> {
-    crate::state_selection::prepare_with_input_policy(model, overrides, input_policy).map_err(
-        |error| LowerError::Structural {
-            reason: error.to_string(),
-            span: error.source_span(),
-        },
-    )
+    crate::state_selection::prepare_with_input_policy(model, overrides, input_policy)
 }
 
 struct RuntimeVectors {

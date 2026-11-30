@@ -29,6 +29,11 @@ pub enum LowerError {
     UnspannedContractViolation {
         reason: String,
     },
+    /// The root class is declared `partial` (MLS §4.6): it compiles, but it is
+    /// not a simulation model, so it is refused before any lowering work.
+    /// Span-free: the refusal is of the whole root class, and the checked DAE
+    /// keeps no span for the class declaration itself.
+    PartialRoot,
 }
 
 impl LowerError {
@@ -49,6 +54,14 @@ impl LowerError {
     pub(crate) fn unspanned_non_computable(reason: impl Into<String>) -> Self {
         Self::UnspannedContractViolation {
             reason: reason.into(),
+        }
+    }
+
+    /// A structural failure of state selection, at its source span.
+    pub(crate) fn structural(error: rumoca_phase_structural::StructuralError) -> Self {
+        Self::Structural {
+            reason: error.to_string(),
+            span: error.source_span(),
         }
     }
 
@@ -78,6 +91,7 @@ impl LowerError {
             Self::Unsupported { .. } => codes::EL001_UNSUPPORTED_EXPRESSION,
             Self::NonComputable { .. } => codes::EL005_INVALID_SOLVE_CONTRACT,
             Self::BudgetExceeded { .. } => codes::EL006_SOLVE_RESOURCE_BUDGET,
+            Self::PartialRoot => codes::EL008_PARTIAL_ROOT_CLASS,
             Self::Structural { .. }
             | Self::ContractViolation { .. }
             | Self::UnspannedContractViolation { .. } => codes::EL005_INVALID_SOLVE_CONTRACT,
@@ -100,7 +114,8 @@ impl LowerError {
             | Self::NonComputable { .. }
             | Self::ContractViolation { .. }
             | Self::BudgetExceeded { .. }
-            | Self::UnspannedContractViolation { .. } => None,
+            | Self::UnspannedContractViolation { .. }
+            | Self::PartialRoot => None,
         }
     }
 }
@@ -124,6 +139,10 @@ impl std::fmt::Display for LowerError {
             | Self::UnspannedContractViolation { reason } => {
                 write!(formatter, "invalid Solve IR contract: {reason}")
             }
+            Self::PartialRoot => write!(
+                formatter,
+                "the root class is declared partial, so it cannot be the simulation model (MLS §4.6); simulate a non-partial class that extends it"
+            ),
         }
     }
 }
