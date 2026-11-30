@@ -34,6 +34,12 @@ test('LLVM noalias scope metadata uses no lane workspace', () => {
   assert.equal(laneWorkspaceBound(ir, 'step'), 512);
 });
 
+test('LLVM alignment assumptions use no lane workspace', () => {
+  const assumption = '  call void @llvm.assume(i1 true) [ "align"(ptr %values, i64 4) ]';
+  const ir = arena + fn('step', reserve(256) + '\n' + assumption);
+  assert.equal(laneWorkspaceBound(ir, 'step'), 512);
+});
+
 test('indirect calls with exhaustive LLVM metadata include every target', () => {
   const ir = arena + fn('step', '  call void %function(), !callees !0') +
     fn('a', reserve(256)) + fn('b', reserve(1024)) + '!0 = !{ptr @a, ptr @b}\n';
