@@ -74,9 +74,17 @@ impl PrintLayout {
 /// It is a function of the program's slots, register types, operations and
 /// assigned states, which never change after assembly, so it takes no part in
 /// equality: two programs equal in those are equal in their layouts too,
-/// whether or not either has been built yet.
-#[derive(Debug, Clone, Default)]
+/// whether or not either has been built yet. For the same reason its `Debug`
+/// output does not say whether it has been built: a program reads the same
+/// before and after its first print.
+#[derive(Clone, Default)]
 pub(super) struct PrintLayoutCell(OnceLock<Result<PrintLayout, PrintLayoutError>>);
+
+impl std::fmt::Debug for PrintLayoutCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PrintLayoutCell")
+    }
+}
 
 impl PartialEq for PrintLayoutCell {
     fn eq(&self, _: &Self) -> bool {
