@@ -7,35 +7,20 @@ use super::{
 
 impl ContinuousRefreshOwners {
     pub(super) fn omit_affine_projection_seeds(&mut self) {
-        for plan in [
-            &mut self.algebraic,
-            &mut self.derivative,
-            &mut self.root,
-            &mut self.event,
-        ]
-        .into_iter()
-        .chain(self.clock_events.iter_mut())
-        .chain(
-            self.root_after_derivative
-                .iter_mut()
-                .map(|relation| &mut relation.remainder),
-        )
-        .chain(
-            self.root_after_algebraic
-                .iter_mut()
-                .map(|relation| &mut relation.remainder),
-        )
-        .chain(
-            self.algebraic_after_derivative
-                .iter_mut()
-                .map(|relation| &mut relation.remainder),
-        )
-        .chain(
-            self.clock_events_after_event
-                .iter_mut()
-                .map(|relation| &mut relation.remainder),
-        ) {
-            omit_affine_seeds(plan, &self.projection_affinities);
+        // The affinity proof is read while every plan is rewritten.
+        let affinities = self.projection_affinities.clone();
+        for plan in self.plans_mut() {
+            omit_affine_seeds(plan, &affinities);
+        }
+        for remainder in self
+            .root_after_derivative
+            .iter_mut()
+            .chain(self.root_after_algebraic.iter_mut())
+            .chain(self.algebraic_after_derivative.iter_mut())
+            .chain(self.clock_events_after_event.iter_mut())
+            .map(|relation| &mut relation.remainder)
+        {
+            omit_affine_seeds(remainder, &affinities);
         }
     }
 
@@ -53,9 +38,7 @@ impl ContinuousRefreshOwners {
         if !self.is_issued() {
             return Ok(());
         }
-        [&self.algebraic, &self.derivative, &self.root, &self.event]
-            .into_iter()
-            .chain(self.clock_events.iter())
+        self.plans()
             .try_for_each(|plan| validate_projection_plan(plan, canonical))
     }
 

@@ -15,8 +15,32 @@ use super::*;
 use rumoca_msl_quality::snapshot::{crossed_links, has_old_side, judge_snapshot};
 use rumoca_msl_quality::{
     ACCURACY_STATEMENT_FILE, ModelStates, PerModelVerdict, ReviewedChanges, sha256_hex,
-    stale_stage_drops,
+    stale_stage_drops, statement_baseline_key,
 };
+
+/// The checked-in accuracy statement this run reads: one path for the judge
+/// and the snapshot writer, so they never read different files.
+fn accuracy_statement_path() -> PathBuf {
+    msl_workspace_root().join(ACCURACY_STATEMENT_FILE)
+}
+
+/// The accuracy statement at `path`, or `None` when there is no file.
+fn read_accuracy_statement(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The key of the accuracy statement in this run's tree, as the snapshot
+/// records it in `ABSORBED_STATEMENT_FIELD`: a baseline promoted from the
+/// snapshot then names the statement it absorbed.
+pub(super) fn absorbed_statement_key() -> io::Result<serde_json::Value> {
+    let statement = read_accuracy_statement(&accuracy_statement_path())?;
+    let key = statement_baseline_key(statement.as_deref()).map_err(io::Error::other)?;
+    Ok(key.map_or(serde_json::Value::Null, serde_json::Value::String))
+}
 
 fn read_json(path: &Path, what: &str) -> io::Result<(Vec<u8>, serde_json::Value)> {
     let bytes = fs::read(path)?;
@@ -41,7 +65,7 @@ pub(super) fn per_model_verdict(gate_baseline: &Path) -> io::Result<Option<PerMo
     per_model_verdict_at(
         &baseline,
         &msl_quality_current_path(),
-        &msl_workspace_root().join(ACCURACY_STATEMENT_FILE),
+        &accuracy_statement_path(),
         &msl_workspace_root(),
     )
 }
@@ -64,11 +88,7 @@ pub(super) fn per_model_verdict_at(
             current_path.display()
         )));
     }
-    let statement = match fs::read(statement_path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
+    let statement = read_accuracy_statement(statement_path)?;
     let mut verdict = judge_snapshot(
         &current,
         &baseline,
@@ -81,7 +101,7 @@ pub(super) fn per_model_verdict_at(
     if let Some(verdict) = verdict.as_mut() {
         // A reviewed stage drop whose model now completes well inside its
         // budget has outlived its reason: refuse it until the entry is deleted.
-        let reviewed = ReviewedChanges::from_links(&crossed).map_err(io::Error::other)?;
+        let reviewed = ReviewedChanges::load(&crossed, evidence_root).map_err(io::Error::other)?;
         let states: ModelStates = serde_json::from_value(current["model_states"].clone())
             .map_err(|error| io::Error::other(format!("model_states: {error}")))?;
         let budgets = PhaseBudgets::configured().map_err(io::Error::other)?;
@@ -245,6 +265,47 @@ mod tests {
         assert!(error.starts_with("stale accuracy statement"), "{error}");
     }
 
+    /// After main promotes the snapshot of a run that carried a statement, the
+    /// promoted baseline names that statement as absorbed: the same tree still
+    /// passes against it (no stale refusal), a new rise against it still has
+    /// to be stated, and a row the baseline contradicts is refused.
+    #[test]
+    fn a_statement_the_promoted_baseline_absorbed_does_not_stale_the_gate() {
+        let files = Files::new("absorbed");
+        let old_key = "e".repeat(64);
+        let statement = json!({
+            "schema_version": 1,
+            "baseline_sha256": old_key,
+            "rose": [{ "model": "A", "before": 1.0e-3, "after": 2.0e-3 }],
+        });
+        files.write("msl_accuracy_changes.json", &statement);
+        let promoted = |error: f64| {
+            let mut baseline = snapshot(Some(json!({ "A": simulated(error) })));
+            baseline[rumoca_msl_quality::ABSORBED_STATEMENT_FIELD] = json!(old_key);
+            baseline
+        };
+        files.write("baseline.json", &promoted(2.0e-3));
+        // The promoting run's own values again: passes, nothing stated.
+        files.write(
+            "current.json",
+            &snapshot(Some(json!({ "A": simulated(2.0e-3) }))),
+        );
+        let same = files.verdict().unwrap().unwrap();
+        assert!(same.regressions.is_empty(), "{:?}", same.regressions);
+        // A new rise against the promoted baseline is unstated, so refused.
+        files.write(
+            "current.json",
+            &snapshot(Some(json!({ "A": simulated(3.0e-3) }))),
+        );
+        let risen = files.verdict().unwrap().unwrap();
+        assert_eq!(risen.regressions.len(), 1, "{:?}", risen.regressions);
+        assert!(risen.regressions[0].contains("mean channel error rose"));
+        // The baseline scoring A worse than the statement's row: refused.
+        files.write("baseline.json", &promoted(2.5e-3));
+        let error = files.verdict().unwrap_err().to_string();
+        assert!(error.contains("disagrees with the baseline"), "{error}");
+    }
+
     #[test]
     fn the_gate_honors_a_crossed_reviewed_removal_only() {
         let files = Files::new("reviewed");
@@ -272,6 +333,60 @@ mod tests {
             behind.regressions,
             vec!["Gone: left the sim targets without a reviewed removal".to_string()]
         );
+    }
+
+    /// The standing list of reviewed stage drops applies with nothing crossed
+    /// (a promoted baseline of the run's own version): a final Sim kill of a
+    /// listed model passes, the same kill unlisted fails, and an entry whose
+    /// model now runs well inside its budget is refused until it is deleted.
+    #[test]
+    fn the_standing_stage_drop_list_applies_at_the_same_version_and_goes_stale() {
+        use rumoca_msl_quality::stage_drops::REVIEWED_STAGE_DROPS_FILE;
+        use rumoca_msl_quality::{Remeasurement, UnscoredCause};
+        let files = Files::new("standing-drops");
+        files.write(
+            "baseline.json",
+            &snapshot(Some(json!({ "M": simulated(1.0e-3) }))),
+        );
+        let killed = ModelState {
+            stage: ModelStage::Initialized,
+            outcome: Some("sim_timeout".to_string()),
+            trace: TraceState::Unscored(UnscoredCause::NotSimulated),
+            compared_channels: 0,
+            trace_violation_mass: None,
+            mean_channel_bounded_l1: None,
+            certified: false,
+            roster: false,
+            stage_seconds: StageSeconds {
+                timeout_phase: Some("Sim".to_string()),
+                remeasured: Some(Remeasurement {
+                    stage: "Sim".to_string(),
+                    factor: 3.0,
+                    speed: Some(1.0),
+                }),
+                speed: Some(1.0),
+                ..StageSeconds::default()
+            },
+        };
+        files.write("current.json", &snapshot(Some(json!({ "M": killed }))));
+        let unlisted = files.verdict().unwrap().unwrap();
+        assert_eq!(unlisted.regressions.len(), 1, "{:?}", unlisted.regressions);
+        let list = files.0.join(REVIEWED_STAGE_DROPS_FILE);
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(
+            &list,
+            r##"{ "schema_version": 1, "stage_drops": { "M": { "phase": "Sim", "cause": "#1" } } }"##,
+        )
+        .unwrap();
+        let listed = files.verdict().unwrap().unwrap();
+        assert!(listed.regressions.is_empty(), "{:?}", listed.regressions);
+        // Fixed: M simulates in 9 s of its 45 s budget, so the entry is stale.
+        let mut fast = simulated(1.0e-3);
+        fast["stage_seconds"] = json!({ "run": 9.0, "speed": 1.0 });
+        files.write("current.json", &snapshot(Some(json!({ "M": fast }))));
+        let stale = files.verdict().unwrap().unwrap();
+        assert_eq!(stale.regressions.len(), 1, "{:?}", stale.regressions);
+        assert!(stale.regressions[0].contains("delete the entry"));
     }
 
     #[test]

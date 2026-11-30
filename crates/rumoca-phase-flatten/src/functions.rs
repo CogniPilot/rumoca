@@ -47,6 +47,7 @@ use call_collection::collect_function_call_requests;
 #[cfg(test)]
 use call_collection::collect_function_calls;
 pub(crate) use call_collection::collect_function_dep_requests;
+pub(crate) use constructor_signature::record_constructor_input_components;
 use constructor_signature::{
     convert_constructor_signature, inherit_operator_constructor_defaults,
     normalize_function_local_references,

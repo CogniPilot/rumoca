@@ -4,12 +4,12 @@
 //! The old side's states come from the baseline, or, for the first crossing
 //! from a baseline that predates them, from the evidence file a crossed
 //! reviewed boundary pins by sha256. The changes the crossed boundaries review
-//! (`reviewed_changes`) are honored, and the accuracy statement must be keyed
-//! to the baseline's sha256.
+//! (`reviewed_changes`) and the standing list of reviewed stage drops are
+//! honored, and the accuracy statement must be keyed to the baseline's sha256.
 
 use crate::{
     AccuracyChange, ModelStates, PerModelVerdict, ReviewedChanges, accuracy_change, judge,
-    stated_accuracy, verify_evidence,
+    off_frame_certifications, stated_accuracy, verify_evidence,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -141,8 +141,17 @@ pub fn judge_snapshot(
         return Ok(None);
     };
     let before = previous_states(baseline, crossed, evidence_root)?;
-    let reviewed = ReviewedChanges::from_links(crossed)?;
-    let stated = stated_accuracy(statement, baseline_sha256)?;
+    let reviewed = ReviewedChanges::load(crossed, evidence_root)?;
+    let own_states = states_at(baseline, "baseline snapshot")?;
+    let absorbed = baseline
+        .get(crate::ABSORBED_STATEMENT_FIELD)
+        .and_then(Value::as_str)
+        .zip(own_states.as_ref())
+        .map(|(baseline_sha256, states)| crate::AbsorbedStatement {
+            baseline_sha256,
+            states,
+        });
+    let stated = stated_accuracy(statement, baseline_sha256, absorbed)?;
     let omc_context_changed = current.get("omc_version") != baseline.get("omc_version");
     Ok(Some(judge(
         &before,
@@ -165,6 +174,22 @@ pub fn measured_accuracy_change(
         .ok_or("the current snapshot records no model_states")?;
     let before = previous_states(baseline, crossed, evidence_root)?;
     Ok(accuracy_change(&before, &after))
+}
+
+/// The certifications `current` gains over `baseline` on an off-frame shard
+/// ([`off_frame_certifications`]), or `None` when `current` predates
+/// `model_states`. Promotion holds while this is non-empty.
+pub fn off_frame_certifications_in(
+    current: &Value,
+    baseline: &Value,
+    crossed: &[&Value],
+    evidence_root: &Path,
+) -> Result<Option<Vec<String>>, String> {
+    let Some(after) = states_at(current, "current snapshot")? else {
+        return Ok(None);
+    };
+    let before = previous_states(baseline, crossed, evidence_root)?;
+    Ok(Some(off_frame_certifications(&before, &after)))
 }
 
 #[cfg(test)]

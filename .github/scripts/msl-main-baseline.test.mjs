@@ -5,7 +5,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { ARTIFACT_NAME, testedMainSha, findMainArtifact, resolveMainArtifact, readFullSnapshot,
-  recordMainSnapshot, readMainBaseline, compareModels, compareAndAnnotate,
+  recordMainSnapshot, readMainBaseline, compareModels, compareAndAnnotate, readReviewedStageDrops,
+  STAGE_DROPS_FILE,
   writeBaselineFailure, resolveTestedMainBaseline } from './msl-main-baseline.mjs';
 
 const MAIN = '1'.repeat(40), MERGE = '2'.repeat(40), HEAD = '3'.repeat(40);
@@ -265,6 +266,67 @@ test('producer stage predicates distinguish IR and IC timeouts from completed si
   assert.deepEqual(comparison.counts.Simulated, { main: 0, current: 0 });
 });
 
+
+function killed(model_name, timeout_phase) {
+  return { ...row(model_name, timeout_phase === 'Sim' ? 'sim_timeout' : null), timeout_phase,
+    ...(timeout_phase === 'Sim' ? {} : { ic_status: null }) };
+}
+
+const DC = 'Modelica.A';
+const listed = { [DC]: { phase: 'Sim', cause: 'a known slowdown; fix in flight' } };
+
+test('a listed final Sim kill is accepted; any other loss still fails', () => {
+  const base = snapshot();
+  const accepted = compareModels(base, snapshot(MERGE, [killed(DC, 'Sim'), row('Modelica.B')]), listed);
+  assert.deepEqual(accepted.losses, []);
+  assert.deepEqual(accepted.reviewed, [{ model: DC, stage: 'Simulated', status: 'sim_timeout',
+    cause: 'a known slowdown; fix in flight' }]);
+  assert.deepEqual(accepted.counts.Simulated, { main: 2, current: 1 });
+  // The same kill of a model with no entry fails.
+  const unlisted = compareModels(base, snapshot(MERGE, [row(DC), killed('Modelica.B', 'Sim')]), listed);
+  assert.deepEqual(unlisted.losses.map(l => [l.model, l.stage]), [['Modelica.B', 'Simulated']]);
+  assert.deepEqual(unlisted.reviewed, []);
+  // The listed model killed in another stage, or failing without a kill, fails.
+  const elsewhere = compareModels(base, snapshot(MERGE, [killed(DC, 'IC'), row('Modelica.B')]), listed);
+  assert.deepEqual(elsewhere.losses.map(l => l.stage), ['IC solved', 'Simulated']);
+  const crashed = compareModels(base, snapshot(MERGE, [row(DC, 'sim_solver_fail'), row('Modelica.B')]), listed);
+  assert.deepEqual(crashed.losses.map(l => l.stage), ['Simulated']);
+  // A missing row is never excused.
+  assert.equal(compareModels(base, snapshot(MERGE, [row('Modelica.B')]), listed).losses.length, 7);
+});
+
+test('an IC entry accepts only the stages an IC kill costs', () => {
+  const ic = { [DC]: { phase: 'IC', cause: '#1' } };
+  const accepted = compareModels(snapshot(), snapshot(MERGE, [killed(DC, 'IC'), row('Modelica.B')]), ic);
+  assert.deepEqual(accepted.losses, []);
+  assert.deepEqual(accepted.reviewed.map(l => l.stage), ['IC solved', 'Simulated']);
+  const balance = { ...killed(DC, 'IC'), is_balanced: false };
+  assert.deepEqual(compareModels(snapshot(), snapshot(MERGE, [balance, row('Modelica.B')]), ic)
+    .losses.map(l => l.stage), ['Balanced']);
+});
+
+test('the standing list is read from the checked-in file and refused when malformed', t => {
+  const repoRoot = new URL('../..', import.meta.url).pathname;
+  const checkedIn = readReviewedStageDrops(repoRoot);
+  assert.ok(Object.values(checkedIn).every(entry => entry.cause.trim()));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'msl-stage-drops-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.deepEqual(readReviewedStageDrops(root), {});
+  const write = list => {
+    fs.mkdirSync(path.dirname(path.join(root, STAGE_DROPS_FILE)), { recursive: true });
+    fs.writeFileSync(path.join(root, STAGE_DROPS_FILE), JSON.stringify(list));
+  };
+  const entry = fields => ({ schema_version: 1, stage_drops: { M: fields } });
+  write(entry({ phase: 'Sim', cause: '#1' }));
+  assert.deepEqual(readReviewedStageDrops(root), { M: { phase: 'Sim', cause: '#1' } });
+  for (const [fields, why] of [[{ phase: 'Sim', cause: ' ' }, /no cause/], [{ phase: 'Sim' }, /unexpected fields/],
+    [{ phase: 'Flatten', cause: '#1' }, /not reviewable/], [{ phase: 'Sim', cause: '#1', reason: 'x' }, /unexpected fields/]]) {
+    write(entry(fields));
+    assert.throws(() => readReviewedStageDrops(root), why);
+  }
+  write({ schema_version: 2, stage_drops: {} });
+  assert.throws(() => readReviewedStageDrops(root), /unsupported schema/);
+});
 test('changed corpus/reference/schema context fails explicitly', () => {
   for (const key of ['msl_version', 'omc_version', 'quality_gate_version', 'sim_target_models']) {
     const current = snapshot(MERGE); current.quality[key] = 'changed';
@@ -298,20 +360,26 @@ test('missing baseline writes red unavailable status without stale counts', t =>
   assert.doesNotMatch(text, /quality gate v14|Δ\+|Compiled \|/);
 });
 
-test('executed Actions comparison step fails red on loss and passes equal results', t => {
+test('executed Actions comparison step fails red on loss and passes equal results or a listed kill', t => {
   const workflow = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const script = workflow.split('      - name: Check PR model losses against tested main')[1]
     .split('      - name: Publish MSL PR summary comment')[0].split('          script: |\n')[1]
     .split('\n').map(line => line.slice(12)).join('\n');
-  for (const loss of [false, true]) {
+  const cases = { equal: [row('Modelica.A'), null, false], solverFail: [row('Modelica.A', 'sim_solver_fail'), null, true],
+    listedKill: [killed('Modelica.A', 'Sim'), 'Modelica.A', false], unlistedKill: [killed('Modelica.A', 'Sim'), 'Modelica.B', true] };
+  for (const [name, [changed, listedModel, loss]] of Object.entries(cases)) {
     const root = directory(t, snapshot());
     const base = path.join(root, 'target/msl/pr-main-baseline');
     const current = path.join(root, 'target/msl/results');
     fs.mkdirSync(base, { recursive: true }); fs.mkdirSync(current, { recursive: true });
-    for (const [dir, data] of [[base, snapshot()], [current, snapshot(MERGE,
-      [row('Modelica.A', loss ? 'sim_solver_fail' : 'sim_ok'), row('Modelica.B')])]]) {
+    for (const [dir, data] of [[base, snapshot()], [current, snapshot(MERGE, [changed, row('Modelica.B')])]]) {
       fs.writeFileSync(path.join(dir, 'msl_quality_current.json'), JSON.stringify(data.quality));
       fs.writeFileSync(path.join(dir, 'msl_results.json'), JSON.stringify(data.results));
+    }
+    if (listedModel) {
+      fs.mkdirSync(path.dirname(path.join(root, STAGE_DROPS_FILE)), { recursive: true });
+      fs.writeFileSync(path.join(root, STAGE_DROPS_FILE), JSON.stringify({ schema_version: 1,
+        stage_drops: { [listedModel]: { phase: 'Sim', cause: 'a known slowdown; fix in flight' } } }));
     }
     fs.writeFileSync(path.join(current, 'msl_pr_comment.md'), marker + '\nCurrent report\n');
     const helper = path.join(root, '.github/scripts/msl-main-baseline.mjs');
@@ -325,10 +393,11 @@ test('executed Actions comparison step fails red on loss and passes equal result
     const result = spawnSync(process.execPath, [runner], { cwd: root, encoding: 'utf8',
       env: { ...process.env, CI_SOURCE_SHA: MERGE, MAIN_BASELINE_SHA: MAIN,
         MAIN_BASELINE_RUN_ID: '7', MAIN_BASELINE_ARTIFACT_ID: '9' } });
-    assert.equal(result.status, loss ? 1 : 0, result.stderr);
+    assert.equal(result.status, loss ? 1 : 0, name + ': ' + result.stderr);
     const comment = fs.readFileSync(path.join(current, 'msl_pr_comment.md'), 'utf8');
     assert.match(comment, loss ? /🔴 Model regression/ : /No previously successful/);
     if (loss) assert.match(result.stderr, /Model regression vs tested main: 1/);
+    if (name === 'listedKill') assert.match(comment, /Accepted by the reviewed stage-drop list[\s\S]*a known slowdown/);
   }
 });
 

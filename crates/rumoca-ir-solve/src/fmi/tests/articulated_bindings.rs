@@ -266,6 +266,7 @@ fn model(increment: f64, targets: usize) -> SolveModel {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap();

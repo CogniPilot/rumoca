@@ -44,6 +44,7 @@ fn mixed_owners() -> ContinuousRefreshOwners {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .expect("the projection settles the following exact assignment")
@@ -86,6 +87,7 @@ fn uncertified_schedule_warm_starts_the_complete_projection() {
     let causal = ContinuousRefreshOwners::checked_for_source(
         &two_output_source(false),
         two_row_dynamic_plan(),
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
@@ -205,6 +207,7 @@ fn derivative_component(plan: RefreshPlan) -> crate::fmi::FmiComponent {
         &model.problem.continuous.implicit_rhs,
         RefreshPlan::default(),
         plan,
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         Vec::new(),
@@ -354,6 +357,7 @@ fn algebraic_component_with_history(history_destination: usize) -> crate::fmi::F
     model.problem.continuous.refresh_owners = ContinuousRefreshOwners::checked_for_source(
         &model.problem.continuous.implicit_rhs,
         plan,
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),

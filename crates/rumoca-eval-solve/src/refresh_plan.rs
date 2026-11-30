@@ -45,7 +45,7 @@ use capacity::{
     reserve_refresh_vec_capacity,
 };
 use dependency_domain::{CompactYDependencyError, CompactYDependencySet};
-use event_dependencies::event_consumer_dependencies;
+use event_dependencies::{accepted_step_assertion_dependencies, event_consumer_dependencies};
 pub use input_event_reach::{InputEventReach, derive_input_event_reach};
 use row_analysis::{PriorRowAnalysis, RowAnalysisCache, analyze_refresh_row};
 use row_candidates::refresh_row_candidates;
@@ -691,6 +691,13 @@ fn build_scalar_refresh_owners(
         event_dependencies,
         catalog.positions(),
     )?;
+    let accepted_step_assertions = build_dependency_refresh_plan_from_access(
+        problem,
+        &catalog,
+        &algebraic,
+        accepted_step_assertion_dependencies(problem, state_count)?,
+        catalog.positions(),
+    )?;
     let clock_events = (0..problem.clocks.periodic_event_schedules.len())
         .map(|clock_index| {
             let clock = problem
@@ -716,6 +723,7 @@ fn build_scalar_refresh_owners(
         derivative,
         root,
         event,
+        accepted_step_assertions,
         clock_events,
     )
     .map_err(|error| EvalSolveError::InvalidRow {

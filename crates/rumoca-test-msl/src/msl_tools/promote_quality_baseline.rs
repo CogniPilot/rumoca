@@ -176,16 +176,25 @@ fn ensure_certified_roster_preserved(
     baseline: &Path,
 ) -> Result<()> {
     let certified = certified_roster(current, baseline)?;
-    if let Some(model) = certified_roster(previous, baseline)?
+    let previous_roster = certified_roster(previous, baseline)?;
+    // Every departure in one refusal, so they are all seen in one run.
+    let departed = previous_roster
         .difference(&certified)
-        .next()
-    {
-        bail!(
+        .copied()
+        .collect::<Vec<_>>();
+    match departed.as_slice() {
+        [] => Ok(()),
+        [model] => bail!(
             "cannot promote {}: baseline-certified strict-high model {model} left the certified roster",
             baseline.display()
-        );
+        ),
+        models => bail!(
+            "cannot promote {}: {} baseline-certified strict-high models left the certified roster: {}",
+            baseline.display(),
+            models.len(),
+            models.join(", ")
+        ),
     }
-    Ok(())
 }
 
 fn certified_roster<'a>(
@@ -265,6 +274,33 @@ mod tests {
                 original
             );
         }
+    }
+
+    /// One refusal names every certified model that left the roster, so a
+    /// promotion that loses several is fixed in one pass, not one per run.
+    #[test]
+    fn manual_promotion_names_every_model_that_left_the_certified_roster() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let baseline = dir.path().join("baseline.json");
+        let source = dir.path().join("current.json");
+        let mut previous = full_snapshot();
+        previous["certified_strict_high_models"] = json!(["High0", "High1", "High2"]);
+        std::fs::write(&baseline, previous.to_string()).expect("write baseline");
+        let mut current = previous.clone();
+        current["certified_strict_high_models"] = json!(["High1"]);
+        std::fs::write(&source, current.to_string()).expect("write current");
+        let err = run(Args {
+            source: Some(source),
+            baseline: Some(baseline),
+        })
+        .expect_err("certification loss must refuse promotion")
+        .to_string();
+        assert!(
+            err.contains("2 baseline-certified strict-high models left the certified roster"),
+            "{err}"
+        );
+        assert!(err.contains("High0") && err.contains("High2"), "{err}");
+        assert!(!err.contains("High1"), "{err}");
     }
 
     #[test]

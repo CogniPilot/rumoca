@@ -1,5 +1,8 @@
 use super::*;
 
+mod extends_modifications;
+pub(crate) use extends_modifications::*;
+
 pub(super) fn resolve_constants_from_tree(
     tree: &ast::ClassTree,
     eval_ctx: &mut rumoca_eval_flat::constant::EvalContext,
@@ -988,437 +991,6 @@ pub(super) fn extract_inherited_referenced_nested_class_constants(
     }
 }
 
-/// Recursively extract constants from an extends chain, using a prefix alias.
-/// Uses scope-based resolution for relative extends names.
-pub(super) fn extract_extends_chain_constants(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    alias: &str,
-    (owner, base_name): (&ast::ClassDef, &str),
-    resolve_context: &str,
-    ctx: &mut Context,
-) {
-    // MLS §7.1: the package whose extends clause starts the chain inherits
-    // every constant the chain declares, and their bindings name its members.
-    let exposing_package = owner
-        .def_id
-        .filter(|_| owner.class_type == rumoca_core::ClassType::Package)
-        .and_then(|package| Some((class_index.qualified_name(package)?, package)));
-    let mut walk = ExtendsChainWalk {
-        visited: std::collections::HashSet::new(),
-        exposing_package,
-    };
-    extract_extends_chain_constants_inner(
-        tree,
-        class_index,
-        alias,
-        base_name,
-        resolve_context,
-        ctx,
-        &mut walk,
-    );
-}
-
-/// The state of one extends-chain walk: the classes already visited and the
-/// package that inherits their constants.
-pub(super) struct ExtendsChainWalk<'a> {
-    visited: std::collections::HashSet<String>,
-    exposing_package: Option<(&'a str, rumoca_core::DefId)>,
-}
-
-pub(super) fn extract_extends_chain_constants_inner(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    alias: &str,
-    base_name: &str,
-    resolve_context: &str,
-    ctx: &mut Context,
-    walk: &mut ExtendsChainWalk<'_>,
-) {
-    let (base_class, resolved_qname) =
-        resolve_class_in_scope_indexed(class_index, base_name, resolve_context);
-    let Some(base_class) = base_class else {
-        return;
-    };
-    let qname = resolved_qname.unwrap_or_else(|| base_name.to_string());
-    if !walk.visited.insert(qname.clone()) {
-        return;
-    }
-    extract_scoped_constants_from_class_with_prefix(
-        class_index,
-        alias,
-        base_class,
-        ctx,
-        walk.exposing_package
-            .map(|exposing_package| FunctionCanonicalScope {
-                tree,
-                class_index,
-                source_scope: exposing_package.0,
-                exposing_package: Some(exposing_package),
-            }),
-    );
-    for ext in &base_class.extends {
-        extract_extends_modification_constants(tree, class_index, alias, ext, &qname, ctx);
-        if let Some(base_qname) =
-            resolve_extends_base_qname(class_index, &ext.base_name.to_string(), &qname)
-            && base_qname != alias
-        {
-            extract_extends_modification_constants(
-                tree,
-                class_index,
-                &base_qname,
-                ext,
-                &base_qname,
-                ctx,
-            );
-        }
-        extract_extends_chain_constants_inner(
-            tree,
-            class_index,
-            alias,
-            &ext.base_name.to_string(),
-            &qname,
-            ctx,
-            walk,
-        );
-    }
-}
-
-/// Extract constant-affecting extends modifiers into the flatten context.
-///
-/// MLS §7.2/§7.3: extends modifiers override inherited constants and must be
-/// applied before evaluating dependent constants such as nS/nX/nXi.
-pub(super) fn extract_extends_modification_constants(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
-    ext: &rumoca_ir_ast::Extend,
-    resolve_context: &str,
-    ctx: &mut Context,
-) {
-    for ext_mod in &ext.modifications {
-        if ext_mod.redeclare {
-            continue;
-        }
-        // MLS 3.7 §7.2: the modification gives the inherited declaration its
-        // value in `prefix`, the package that extends with it (FLAT-C02).
-        if let Some((def_id, value)) = extract_extends_modification_expr(
-            tree,
-            class_index,
-            prefix,
-            &ext_mod.expr,
-            resolve_context,
-            ctx,
-        ) && let ast::Expression::Modification { target, .. } = &ext_mod.expr
-        {
-            let full_name = make_prefixed_name(prefix, &target.to_string());
-            ctx.record_constant_value(&full_name, def_id, value);
-        }
-    }
-}
-
-/// Apply `redeclare package Alias = SomePackage` extends modifiers by injecting
-/// constants from the redeclared package into the current scope.
-pub(super) fn extract_extends_redeclare_package_constants(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
-    ext: &rumoca_ir_ast::Extend,
-    resolve_context: &str,
-    ctx: &mut Context,
-) {
-    for ext_mod in &ext.modifications {
-        if !ext_mod.redeclare {
-            continue;
-        }
-        let ast::Expression::Modification { target, value, .. } = &ext_mod.expr else {
-            continue;
-        };
-        if target.parts.len() != 1 {
-            continue;
-        }
-
-        let alias_name = target.parts[0].ident.text.as_ref();
-        if !alias_name.starts_with(char::is_uppercase) {
-            continue;
-        }
-
-        let package_name = match value.as_ref() {
-            ast::Expression::ClassModification { target, .. } => target.to_string(),
-            ast::Expression::ComponentReference(cr) => cr.to_string(),
-            _ => continue,
-        };
-
-        let package_class =
-            resolve_class_in_scope_indexed(class_index, &package_name, resolve_context)
-                .0
-                .or_else(|| class_index.get_by_qualified_name(&package_name));
-        let Some(package_class) = package_class else {
-            continue;
-        };
-        if !matches!(package_class.class_type, rumoca_core::ClassType::Package) {
-            continue;
-        }
-
-        let alias_scope = make_prefixed_name(prefix, alias_name);
-        extract_constants_from_class_with_prefix(class_index, &alias_scope, package_class, ctx);
-        extract_constants_from_class_with_prefix(class_index, prefix, package_class, ctx);
-
-        for pkg_ext in &package_class.extends {
-            extract_extends_modification_constants(
-                tree,
-                class_index,
-                &alias_scope,
-                pkg_ext,
-                resolve_context,
-                ctx,
-            );
-            extract_extends_chain_constants(
-                tree,
-                class_index,
-                &alias_scope,
-                (package_class, &pkg_ext.base_name.to_string()),
-                resolve_context,
-                ctx,
-            );
-
-            extract_extends_modification_constants(
-                tree,
-                class_index,
-                prefix,
-                pkg_ext,
-                resolve_context,
-                ctx,
-            );
-            extract_extends_chain_constants(
-                tree,
-                class_index,
-                prefix,
-                (package_class, &pkg_ext.base_name.to_string()),
-                resolve_context,
-                ctx,
-            );
-        }
-    }
-}
-
-/// Walk an extends-modification expression and record scalar/dimension overrides.
-pub(super) fn extract_extends_modification_expr(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
-    expr: &ast::Expression,
-    resolve_context: &str,
-    ctx: &mut Context,
-) -> Option<(rumoca_core::DefId, rumoca_core::Expression)> {
-    if let ast::Expression::Modification { target, value, .. } = expr {
-        let target_name = target.to_string();
-        let full_name = make_prefixed_name(prefix, &target_name);
-        let mut imports = crate::qualify::ImportMap::default();
-        crate::qualify::collect_lexical_package_aliases(
-            tree,
-            class_index,
-            resolve_context,
-            &mut imports,
-        );
-        let qualified_value = crate::qualify::qualify_expression_with_imports(
-            value,
-            &ast::QualifiedName::new(),
-            crate::qualify::QualifyOptions::default(),
-            &imports,
-        );
-        let alias_ref = constant_reference_name(&qualified_value);
-        // MLS §7.2: extends modifiers override inherited declarations.
-        // Preserve explicitly modified keys from later default-constant extraction.
-        ctx.modified_constant_keys.insert(full_name.clone());
-        extract_extends_numeric_modification(
-            ctx,
-            prefix,
-            &target_name,
-            &full_name,
-            &qualified_value,
-        );
-        extract_extends_constant_modification(
-            ctx,
-            prefix,
-            &target_name,
-            &full_name,
-            &qualified_value,
-        );
-        extract_extends_shape_and_alias_modification(
-            ctx,
-            prefix,
-            &target_name,
-            &full_name,
-            &qualified_value,
-            alias_ref,
-        );
-        return target
-            .target_def_id()
-            .zip(try_eval_const_flat_expr_with_scope(
-                &qualified_value,
-                ctx,
-                prefix,
-            ));
-    }
-    None
-}
-
-pub(super) fn extract_class_occurrence_modifiers(
-    tree: &ast::ClassTree,
-    class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
-    class_name: &str,
-    owner: rumoca_core::InstanceId,
-    ctx: &mut Context,
-) {
-    let classes = collect_ancestor_classes_with_index(tree, class_index, class_name);
-    for class in classes.into_iter().rev() {
-        let resolve_context = class
-            .def_id
-            .and_then(|def_id| tree.def_map.get(&def_id))
-            .map_or(class_name, String::as_str);
-        for modification in class
-            .extends
-            .iter()
-            .flat_map(|extend| &extend.modifications)
-            .filter(|modification| !modification.redeclare)
-        {
-            if let Some((declaration, value)) = extract_extends_modification_expr(
-                tree,
-                class_index,
-                prefix,
-                &modification.expr,
-                resolve_context,
-                ctx,
-            ) {
-                ctx.constant_values_by_occurrence
-                    .insert(ConstantOccurrenceId::new(owner, declaration), value);
-            }
-        }
-    }
-}
-
-fn extract_extends_numeric_modification(
-    ctx: &mut Context,
-    prefix: &str,
-    target_name: &str,
-    full_name: &str,
-    qualified_value: &ast::Expression,
-) {
-    if let Some(val) = try_eval_const_integer_with_scope(qualified_value, ctx, prefix) {
-        insert_with_prefix(
-            &mut ctx.parameter_values,
-            prefix,
-            target_name,
-            full_name,
-            val,
-        );
-    }
-    if let Some(val) = try_eval_const_boolean_with_scope(qualified_value, ctx, prefix) {
-        insert_with_prefix(
-            &mut ctx.boolean_parameter_values,
-            prefix,
-            target_name,
-            full_name,
-            val,
-        );
-    }
-    if let Some(val) = try_eval_const_real_with_scope(qualified_value, ctx, prefix)
-        && val.is_finite()
-    {
-        insert_with_prefix(
-            &mut ctx.real_parameter_values,
-            prefix,
-            target_name,
-            full_name,
-            val,
-        );
-    }
-}
-
-fn extract_extends_constant_modification(
-    ctx: &mut Context,
-    prefix: &str,
-    target_name: &str,
-    full_name: &str,
-    qualified_value: &ast::Expression,
-) {
-    if let Some(val) = try_eval_const_flat_expr_with_scope(qualified_value, ctx, prefix) {
-        insert_with_prefix(
-            &mut ctx.constant_values,
-            prefix,
-            target_name,
-            full_name,
-            val,
-        );
-    } else if let Some(val) =
-        try_extract_record_array_constructor_constant(qualified_value, ctx, prefix, full_name)
-    {
-        insert_with_prefix(
-            &mut ctx.constant_values,
-            prefix,
-            target_name,
-            full_name,
-            val,
-        );
-    } else if let Some(val) =
-        try_extract_named_record_constructor_constant(qualified_value, ctx, prefix, full_name)
-    {
-        insert_with_prefix(
-            &mut ctx.constant_values,
-            prefix,
-            target_name,
-            full_name,
-            val,
-        );
-    } else if let ast::Expression::ComponentReference(_) = qualified_value
-        && let Ok(symbolic) = crate::ast_lower::expression_from_ast_with_intrinsics(
-            qualified_value,
-            ctx.predefined_intrinsics,
-        )
-    {
-        insert_with_prefix(
-            &mut ctx.constant_values,
-            prefix,
-            target_name,
-            full_name,
-            symbolic,
-        );
-    }
-}
-
-fn extract_extends_shape_and_alias_modification(
-    ctx: &mut Context,
-    prefix: &str,
-    target_name: &str,
-    full_name: &str,
-    qualified_value: &ast::Expression,
-    alias_ref: Option<String>,
-) {
-    if let Some(val) = try_eval_const_enum_with_scope(qualified_value, ctx, prefix) {
-        insert_with_prefix(
-            &mut ctx.enum_parameter_values,
-            prefix,
-            target_name,
-            full_name,
-            val,
-        );
-    }
-    if let Some(dims) = infer_dims_from_expr(qualified_value, ctx, prefix) {
-        insert_with_prefix(
-            &mut ctx.array_dimensions,
-            prefix,
-            target_name,
-            full_name,
-            dims,
-        );
-    }
-    if let Some(alias_name) = alias_ref {
-        materialize_record_constant_alias_fields(ctx, prefix, target_name, full_name, &alias_name);
-    }
-}
-
 /// Extract integer constants and array dimensions from a class, using a prefix for names.
 /// Constants are stored as both `prefix.name` (e.g., `Medium.nX`) and unprefixed `name`.
 pub(super) fn extract_constants_from_class_with_prefix(
@@ -1604,6 +1176,13 @@ fn extract_single_constant_with_prefix_and_function_scope(
     if ctx.modified_constant_keys.contains(full) {
         return;
     }
+    // A record constant bound by a constructor call this compiler cannot bind
+    // correctly (a `final` field, MLS 3.7 §12.6) is refused, not read wrong.
+    if component_type_is_record(comp, class_index)
+        && crate::pipeline::refuse_record_call_binding_a_final_field(ctx, full, expr)
+    {
+        return;
+    }
 
     let type_name = comp.type_name.to_string();
     let preserve_existing = ctx.flat_parameter_constant_keys.contains(full);
@@ -1673,6 +1252,28 @@ fn extract_single_constant_with_prefix_and_function_scope(
     {
         insert_with_prefix(&mut ctx.array_dimensions, prefix, local, full, dims);
     }
+    // MLS 3.7 §12.6: a record constant bound by a constructor call that mixes
+    // positional and named arguments (`Def(2, c = 30)`) has the value of that
+    // call, its positional arguments bound to the constructor's inputs.
+    if component_type_is_record(comp, class_index)
+        && !ctx.constant_values.contains_key(full)
+        && let Some(record) =
+            crate::pipeline::try_lower_positional_record_value(expr, ctx, prefix, full)
+    {
+        insert_with_prefix(&mut ctx.constant_values, prefix, local, full, record);
+    }
+    // MLS 3.7 §7.2: an extends modification of a field of this record
+    // (`extends Base(data(MM = 5))` over `constant Data data = Gas`) gives
+    // the declared value that field, by the same merge as an inner clause's.
+    if component_type_is_record(comp, class_index)
+        && let Some(value) = ctx.constant_values.get(full).cloned()
+    {
+        let at = RecordScope {
+            class_index,
+            scope: prefix,
+        };
+        merge_modified_fields(ctx, at, full, value);
+    }
 
     record_exact_constant_value(comp, full, expr.span(), ctx);
 }
@@ -1737,6 +1338,18 @@ pub(super) fn materialize_record_constant_alias_fields(
         return;
     };
     let indexed_fields = crate::record_constant_arrays::record_array_field_suffixes(value);
+    // MLS 3.7 §7.2: a field an extends modification gave its own value keeps
+    // it when the record it belongs to takes another record's value
+    // (`extends B(data(MM = 5))` with `B`'s `data = Gas`: `MM` stays 5).
+    let modified_fields = ctx
+        .modified_constant_keys
+        .iter()
+        .filter(|key| {
+            key.strip_prefix(full_name)
+                .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
+        })
+        .cloned()
+        .collect::<rustc_hash::FxHashSet<String>>();
 
     propagate_alias_fields_in_map(
         &mut ctx.parameter_values,
@@ -1745,6 +1358,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.real_parameter_values,
@@ -1753,6 +1367,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.boolean_parameter_values,
@@ -1761,6 +1376,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.enum_parameter_values,
@@ -1769,6 +1385,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.constant_values,
@@ -1777,6 +1394,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
     propagate_alias_fields_in_map(
         &mut ctx.array_dimensions,
@@ -1785,6 +1403,7 @@ pub(super) fn materialize_record_constant_alias_fields(
         full_name,
         alias_name,
         indexed_fields.as_deref(),
+        &modified_fields,
     );
 }
 
@@ -1795,6 +1414,7 @@ pub(super) fn propagate_alias_fields_in_map<V: Clone>(
     full_name: &str,
     alias_name: &str,
     indexed_fields: Option<&[String]>,
+    modified_fields: &rustc_hash::FxHashSet<String>,
 ) {
     let fields: Vec<(String, V)> = if let Some(suffixes) = indexed_fields {
         // MLS 10.1: array elements retain their indices when an alias is copied.
@@ -1818,7 +1438,9 @@ pub(super) fn propagate_alias_fields_in_map<V: Clone>(
     for (suffix, value) in fields {
         let field_name = format!("{target_name}{suffix}");
         let field_full_name = format!("{full_name}{suffix}");
-        insert_with_prefix(map, prefix, &field_name, &field_full_name, value);
+        if !modified_fields.contains(&field_full_name) {
+            insert_with_prefix(map, prefix, &field_name, &field_full_name, value);
+        }
     }
 }
 

@@ -18,6 +18,7 @@ fn validate_rejects_a_tampered_leaf_dependency_certificate() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap();
@@ -335,6 +336,7 @@ fn affine_projection_seeds_are_omitted_from_all_owners_and_remainders() {
             predecessor.clone(),
             plan.clone(),
             predecessor,
+            RefreshPlan::default(),
             vec![plan.clone()],
         )
         .unwrap();
@@ -417,6 +419,7 @@ fn exact_assignment_stage_rejects_a_non_exact_row() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .expect_err("an exact stage cannot select a non-exact row");
@@ -434,6 +437,7 @@ fn exact_assignment_completeness_requires_full_blt_coverage() {
     let incomplete = ContinuousRefreshOwners::checked_for_source(
         &source_block(),
         incomplete,
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
@@ -470,6 +474,7 @@ fn exact_assignment_completeness_requires_full_blt_coverage() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .expect("the exact singleton schedule is valid");
@@ -481,6 +486,7 @@ fn projection_output_settles_a_following_exact_assignment_dependency() {
     let owners = ContinuousRefreshOwners::checked_for_source(
         &two_output_source(true),
         mixed_projection_exact_plan(true),
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
@@ -497,6 +503,7 @@ fn exact_assignment_rejects_a_dependency_settled_by_a_later_projection() {
     let error = ContinuousRefreshOwners::checked_for_source(
         &two_output_source(true),
         mixed_projection_exact_plan(false),
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
@@ -526,6 +533,7 @@ fn every_refresh_purpose_requires_settled_assignment_dependencies() {
                 derivative,
                 root,
                 event,
+                RefreshPlan::default(),
                 clocks,
             );
             assert_eq!(
@@ -565,6 +573,7 @@ fn refresh_proofs_require_the_same_canonical_rows_and_unknowns_for_every_purpose
             derivative,
             root,
             event,
+            RefreshPlan::default(),
             clocks,
         )
         .unwrap();
@@ -592,6 +601,7 @@ fn ordered_remainder_consumes_dependencies_settled_by_its_predecessor() {
         &two_output_source(true),
         algebraic,
         derivative,
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         Vec::new(),
@@ -629,6 +639,7 @@ fn refresh_owner_rejects_a_stage_row_without_a_canonical_owner() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .expect_err("a stage cannot forge another row owner");
@@ -653,6 +664,7 @@ fn refresh_owner_rejects_an_isolator_for_another_target() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .expect_err("an isolator cannot change target ownership");
@@ -670,6 +682,7 @@ fn refresh_owner_rejects_a_source_outside_the_canonical_compute_block() {
     let error = ContinuousRefreshOwners::checked_for_source(
         &source_block(),
         plan,
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
@@ -698,6 +711,7 @@ fn refresh_owner_rejects_a_source_output_for_another_equation() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .expect_err("a refresh row cannot claim another equation");
@@ -716,6 +730,7 @@ fn exact_assignment_program_is_constructed_once_and_not_serialized() {
     let owners = ContinuousRefreshOwners::checked_for_source(
         &source,
         plan,
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
@@ -767,6 +782,7 @@ fn independent_outputs_from_one_source_keep_one_checked_program_owner() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap();
@@ -795,6 +811,7 @@ fn dependent_outputs_from_one_source_preserve_sequential_program_owners() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap();
@@ -817,6 +834,7 @@ fn dependent_outputs_from_one_source_preserve_sequential_program_owners() {
 #[test]
 fn wire_reconstructs_the_root_remainder_relation() {
     let owners = ContinuousRefreshOwners::checked(
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
@@ -854,6 +872,7 @@ fn wire_reconstructs_clock_remainders_after_event_coverage() {
         RefreshPlan::default(),
         RefreshPlan::default(),
         event,
+        RefreshPlan::default(),
         vec![clock],
     )
     .unwrap();
@@ -904,6 +923,7 @@ fn wire_reconstructs_clock_remainders_after_event_coverage() {
 #[test]
 fn construction_issues_distinct_sequence_identities() {
     let owners = ContinuousRefreshOwners::checked(
+        RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
@@ -1079,6 +1099,7 @@ fn full_algebraic_root_remainder_reissues_exact_uncovered_order_on_wire() {
         RefreshPlan::default(),
         root,
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap();
@@ -1122,6 +1143,7 @@ fn full_algebraic_root_remainder_covers_only_the_exact_predecessor_inventory() {
         complete.clone(),
         RefreshPlan::default(),
         complete,
+        RefreshPlan::default(),
         RefreshPlan::default(),
         Vec::new(),
     )

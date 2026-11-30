@@ -171,7 +171,8 @@ pub use initialization::{InitializationSolveSystem, InitializationSystemInput};
 /// 91 carries source-bound coupled mechanical mass/damping plans.
 /// 93 carries `LinearOp::TensorIntegerPower`, the elementwise literal power,
 /// which renumbers every later `LinearOp` variant.
-pub const SOLVE_SCHEMA_VERSION: u16 = 93;
+/// 94 carries the accepted-step assertion refresh plan in the refresh owners.
+pub const SOLVE_SCHEMA_VERSION: u16 = 94;
 
 pub fn source_span_from_offsets(source: u64, start: usize, end: usize) -> Span {
     Span::from_offsets(SourceId(source), start, end)

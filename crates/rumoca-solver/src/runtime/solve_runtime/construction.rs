@@ -221,12 +221,14 @@ impl SolveRuntime {
         let derivative_refresh = refresh_owners.derivative().clone();
         let root_refresh = refresh_owners.root().clone();
         let event_refresh = refresh_owners.event().clone();
+        let accepted_step_assertion_refresh = refresh_owners.accepted_step_assertions().clone();
         let clock_event_refresh = refresh_owners.clock_events().to_vec();
         for row in [
             &algebraic_refresh,
             &derivative_refresh,
             &root_refresh,
             &event_refresh,
+            &accepted_step_assertion_refresh,
         ]
         .into_iter()
         .flat_map(|plan| &plan.rows)
@@ -279,6 +281,11 @@ impl SolveRuntime {
         trace_refresh_plan(model, "derivative", &derivative_refresh);
         trace_refresh_plan(model, "root", &root_refresh);
         trace_refresh_plan(model, "event", &event_refresh);
+        trace_refresh_plan(
+            model,
+            "accepted-step-assertion",
+            &accepted_step_assertion_refresh,
+        );
         for (clock, plan) in clock_event_refresh.iter().enumerate() {
             trace_refresh_plan(model, &format!("clock-event-{clock}"), plan);
         }
@@ -595,6 +602,7 @@ impl SolveRuntime {
             derivative_refresh,
             root_refresh,
             event_refresh,
+            accepted_step_assertion_refresh,
             root_refresh_after_derivative,
             root_refresh_after_algebraic,
             algebraic_refresh_after_derivative,

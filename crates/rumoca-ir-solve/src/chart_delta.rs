@@ -468,6 +468,7 @@ pub(crate) struct RefreshOwnersDelta {
     derivative: RefreshPlanDelta,
     root: RefreshPlanDelta,
     event: RefreshPlanDelta,
+    accepted_step_assertions: RefreshPlanDelta,
     clock_events: Vec<RefreshPlan>,
 }
 
@@ -479,6 +480,10 @@ impl RefreshOwnersDelta {
             derivative: RefreshPlanDelta::diff(base.derivative(), target.derivative()),
             root: RefreshPlanDelta::diff(base.root(), target.root()),
             event: RefreshPlanDelta::diff(base.event(), target.event()),
+            accepted_step_assertions: RefreshPlanDelta::diff(
+                base.accepted_step_assertions(),
+                target.accepted_step_assertions(),
+            ),
             clock_events: target.clock_events().to_vec(),
         }
     }
@@ -495,6 +500,8 @@ impl RefreshOwnersDelta {
                     self.derivative.apply(base.derivative())?,
                     self.root.apply(base.root())?,
                     self.event.apply(base.event())?,
+                    self.accepted_step_assertions
+                        .apply(base.accepted_step_assertions())?,
                 ],
                 self.clock_events.clone(),
             )
@@ -505,6 +512,8 @@ impl RefreshOwnersDelta {
             self.derivative.apply(base.derivative())?,
             self.root.apply(base.root())?,
             self.event.apply(base.event())?,
+            self.accepted_step_assertions
+                .apply(base.accepted_step_assertions())?,
             self.clock_events.clone(),
         )
         .map_err(|_| ChartDeltaError::InvalidRefreshOwners)
@@ -525,6 +534,7 @@ fn same_refresh_owners(a: &ContinuousRefreshOwners, b: &ContinuousRefreshOwners)
         && same_refresh_plan(a.derivative(), b.derivative())
         && same_refresh_plan(a.root(), b.root())
         && same_refresh_plan(a.event(), b.event())
+        && same_refresh_plan(a.accepted_step_assertions(), b.accepted_step_assertions())
         && a.clock_events().len() == b.clock_events().len()
         && a.clock_events()
             .iter()

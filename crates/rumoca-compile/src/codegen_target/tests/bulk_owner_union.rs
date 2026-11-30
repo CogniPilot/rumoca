@@ -95,6 +95,7 @@ pub(super) fn fixture(count: usize) -> solve::SolveProblem {
         Default::default(),
         Default::default(),
         Default::default(),
+        Default::default(),
         vec![],
     )
     .unwrap();

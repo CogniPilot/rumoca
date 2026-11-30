@@ -110,6 +110,18 @@ pub(crate) struct Context {
     /// Fully qualified constant names explicitly modified by extends clauses.
     /// These must not be overwritten by inherited declaration defaults.
     pub(crate) modified_constant_keys: rustc_hash::FxHashSet<String>,
+    /// The value each extends modification of a record constant's field gave
+    /// (`data(MM = 5)`), by the field's fully qualified name: the one value its
+    /// field reads and its record's whole value are both built from.
+    pub(crate) extends_field_values:
+        rustc_hash::FxHashMap<String, (rumoca_core::Expression, rumoca_core::Span)>,
+    /// The first extends modification of a record field that could not be
+    /// applied to the record's value (EF038), raised once extraction is done.
+    pub(crate) record_modification_refusal: Option<crate::FlattenError>,
+    /// Each record class's constructor inputs in order, from the one walk the
+    /// constructor is built with.
+    pub(crate) record_constructor_inputs:
+        rustc_hash::FxHashMap<rumoca_core::DefId, Vec<RecordConstructorInput>>,
     /// Parameter/constant variable keys materialized from the instantiated flat model.
     /// Injected class defaults must not overwrite these effective instance values.
     pub flat_parameter_constant_keys: rustc_hash::FxHashSet<String>,
@@ -197,4 +209,20 @@ pub(crate) struct Context {
     /// Checked occurrence-scoped evidence for continuous algebraic family
     /// targets (SPEC_0043 §6c).
     pub continuous_algebraic_targets: crate::continuous_algebraic::ContinuousAlgebraicTargets,
+}
+
+/// One input of a record constructor (MLS 3.7 §12.6).
+#[derive(Debug, Clone)]
+pub(crate) struct RecordConstructorInput {
+    /// The field's name.
+    pub(crate) name: String,
+    /// Whether the field is `final` or constant: laid out as an input, though
+    /// MLS 3.7 §12.6 does not make it one.
+    pub(crate) fixed: bool,
+    /// Whether the field is `final`, by its declaration or an extends clause's
+    /// `final` modification: MLS 3.7 §12.6 does not make it an input, so a
+    /// positional call or one naming it cannot be bound here.
+    pub(crate) final_: bool,
+    /// The field's declared default, when it lowers to a constant.
+    pub(crate) default: Option<rumoca_core::Expression>,
 }

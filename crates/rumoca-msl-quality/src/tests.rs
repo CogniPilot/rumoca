@@ -170,6 +170,64 @@ fn losing_certification_is_a_regression() {
     );
 }
 
+/// A certified state measured on a shard of `speed` (`None`: no gauge).
+fn certified_at(speed: Option<f64>) -> ModelState {
+    let mut state = simulated(BandLabel::High, 10);
+    state.stage_seconds.speed = speed;
+    state
+}
+
+fn uncertified() -> ModelState {
+    let mut state = simulated(BandLabel::High, 10);
+    state.certified = false;
+    state
+}
+
+#[test]
+fn only_a_certification_gained_off_the_frame_is_listed_for_promotion() {
+    // The two hosted runner classes sit at about 1.0 and 2.6 (rumoca's
+    // 3aeedb55 promotion certified SMEE_Rectifier and RoomCO2 at 2.55).
+    let before: ModelStates = [
+        ("Slow".to_string(), uncertified()),
+        ("Fast".to_string(), uncertified()),
+        ("Edge".to_string(), uncertified()),
+        ("Quick".to_string(), uncertified()),
+        ("NoGauge".to_string(), uncertified()),
+        ("Kept".to_string(), certified_at(Some(1.0))),
+    ]
+    .into();
+    let after: ModelStates = [
+        ("Slow".to_string(), certified_at(Some(2.55))),
+        ("Fast".to_string(), certified_at(Some(0.98))),
+        ("Edge".to_string(), certified_at(Some(1.5))),
+        ("Quick".to_string(), certified_at(Some(0.5))),
+        ("NoGauge".to_string(), certified_at(None)),
+        // Already certified: re-measured on a slow shard, it gains nothing.
+        ("Kept".to_string(), certified_at(Some(2.6))),
+        // A new target certified on a slow shard is a gain too.
+        ("New".to_string(), certified_at(Some(2.6))),
+        ("NewFast".to_string(), certified_at(Some(1.0))),
+    ]
+    .into();
+    assert_eq!(
+        off_frame_certifications(&before, &after),
+        vec![
+            "New: certified at shard speed 2.60",
+            "NoGauge: certified with no shard speed",
+            "Quick: certified at shard speed 0.50",
+            "Slow: certified at shard speed 2.55",
+        ]
+    );
+    // The PR gate's own judgment is unchanged: a gain is not a regression.
+    let verdict = judge(&before, &after, &ReviewedChanges::default(), None, false);
+    assert!(verdict.regressions.is_empty(), "{:?}", verdict.regressions);
+    assert!(
+        verdict.inconclusive.is_empty(),
+        "{:?}",
+        verdict.inconclusive
+    );
+}
+
 #[test]
 fn a_target_that_disappears_needs_a_reviewed_removal() {
     let before = ModelStates::from([("Gone".to_string(), simulated(BandLabel::High, 3))]);
@@ -473,6 +531,61 @@ fn a_reviewed_removal_passes_and_the_same_removal_without_it_refuses() {
 }
 
 #[test]
+fn a_boundary_cannot_carry_stage_drops_and_the_checked_in_chain_has_none() {
+    let link = serde_json::json!({
+        "reviewed_changes": { "stage_drops": { "M": { "phase": "Sim", "cause": "#1" } } },
+    });
+    let error = ReviewedChanges::from_links(&[&link]).unwrap_err();
+    assert!(
+        error.contains(stage_drops::REVIEWED_STAGE_DROPS_FILE),
+        "{error}"
+    );
+    // Every link of the checked-in chain reads, so none carries stage drops.
+    let file: serde_json::Value = serde_json::from_str(include_str!(
+        "../../rumoca-test-msl/tests/msl_tests/msl_reference_boundaries.json"
+    ))
+    .unwrap();
+    let mut links = Vec::new();
+    let mut link = file.get("chain");
+    while let Some(boundary) = link {
+        links.push(boundary);
+        link = boundary.get("previous");
+    }
+    assert!(links.len() > 1);
+    ReviewedChanges::from_links(&links).unwrap();
+}
+
+#[test]
+fn the_standing_list_is_loaded_with_the_crossed_links() {
+    let root = std::env::temp_dir().join(format!("msl-standing-drops-{}", std::process::id()));
+    let path = root.join(stage_drops::REVIEWED_STAGE_DROPS_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r##"{ "schema_version": 1, "stage_drops": { "M": { "phase": "Sim", "cause": "#1" } } }"##,
+    )
+    .unwrap();
+    let link = serde_json::json!({ "reviewed_changes": { "removed_targets": ["Gone"] } });
+    let loaded = ReviewedChanges::load(&[&link], &root).unwrap();
+    assert!(loaded.removed_targets.contains("Gone"));
+    assert_eq!(loaded.stage_drops["M"].phase, "Sim");
+    // With nothing crossed, the standing list still applies.
+    let alone = ReviewedChanges::load(&[], &root).unwrap();
+    assert_eq!(alone.stage_drops.len(), 1);
+    std::fs::write(
+        &path,
+        r##"{ "schema_version": 1, "stage_drops": { "M": { "phase": "Sim", "cause": "" } } }"##,
+    )
+    .unwrap();
+    assert!(
+        ReviewedChanges::load(&[], &root)
+            .unwrap_err()
+            .contains("no cause")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_accuracy_statement_is_keyed_to_one_baseline_and_must_match_exactly() {
     let scored = |error: f64| ModelState {
         mean_channel_bounded_l1: Some(error),
@@ -485,7 +598,7 @@ fn the_accuracy_statement_is_keyed_to_one_baseline_and_must_match_exactly() {
     let measured = accuracy_change(&before, &after);
     let text = accuracy_statement(&key, measured.as_ref()).expect("A rose");
     // Generated, then read back against the same baseline: it passes.
-    let stated = stated_accuracy(Some(text.as_bytes()), &key).unwrap();
+    let stated = stated_accuracy(Some(text.as_bytes()), &key, None).unwrap();
     assert_eq!(stated, measured);
     let verdict = judge(&before, &after, &reviewed, stated.as_ref(), false);
     assert!(verdict.regressions.is_empty(), "{:?}", verdict.regressions);
@@ -499,7 +612,7 @@ fn the_accuracy_statement_is_keyed_to_one_baseline_and_must_match_exactly() {
     let verdict = judge(&before, &after, &reviewed, None, false);
     assert_eq!(verdict.regressions.len(), 1, "{:?}", verdict.regressions);
     // Keyed to another baseline: refused as stale.
-    let stale = stated_accuracy(Some(text.as_bytes()), &sha256_hex(b"promoted since"));
+    let stale = stated_accuracy(Some(text.as_bytes()), &sha256_hex(b"promoted since"), None);
     assert!(stale.unwrap_err().starts_with("stale accuracy statement"));
     // Stated with no rise measured: refused.
     let verdict = judge(&before, &before, &reviewed, stated.as_ref(), false);
@@ -507,10 +620,93 @@ fn the_accuracy_statement_is_keyed_to_one_baseline_and_must_match_exactly() {
     // No rise: no file to generate; an empty file or another schema is refused.
     assert_eq!(accuracy_statement(&key, None), None);
     let empty = format!(r#"{{"schema_version":1,"baseline_sha256":"{key}","rose":[]}}"#);
-    assert!(stated_accuracy(Some(empty.as_bytes()), &key).is_err());
+    assert!(stated_accuracy(Some(empty.as_bytes()), &key, None).is_err());
     let other = text.replace("\"schema_version\": 1", "\"schema_version\": 2");
-    assert!(stated_accuracy(Some(other.as_bytes()), &key).is_err());
-    assert_eq!(stated_accuracy(None, &key), Ok(None));
+    assert!(stated_accuracy(Some(other.as_bytes()), &key, None).is_err());
+    assert_eq!(stated_accuracy(None, &key, None), Ok(None));
+}
+
+/// A promotion absorbs the statement its run carried: against the promoted
+/// baseline, a statement keyed to the one before states nothing more, as long
+/// as each row agrees with the baseline. A key the baseline did not absorb is
+/// still stale, and a row the baseline contradicts is refused.
+#[test]
+fn a_statement_the_promoted_baseline_absorbed_states_no_change() {
+    let scored = |error: f64| ModelState {
+        mean_channel_bounded_l1: Some(error),
+        ..simulated(BandLabel::High, 10)
+    };
+    let before = ModelStates::from([("A".to_string(), scored(1.0e-3))]);
+    let after = ModelStates::from([("A".to_string(), scored(1.5e-3))]);
+    let old_key = sha256_hex(b"released baseline");
+    let text =
+        accuracy_statement(&old_key, accuracy_change(&before, &after).as_ref()).expect("A rose");
+    let promoted_key = sha256_hex(b"promoted from the run that carried it");
+    let absorbed = |states| AbsorbedStatement {
+        baseline_sha256: &old_key,
+        states,
+    };
+    // The promoted baseline holds the run's own values: superseded, no change.
+    assert_eq!(
+        stated_accuracy(Some(text.as_bytes()), &promoted_key, Some(absorbed(&after))),
+        Ok(None)
+    );
+    // A later promotion in which A improved still absorbed it.
+    let improved = ModelStates::from([("A".to_string(), scored(1.2e-3))]);
+    assert_eq!(
+        stated_accuracy(
+            Some(text.as_bytes()),
+            &promoted_key,
+            Some(absorbed(&improved))
+        ),
+        Ok(None)
+    );
+    // A row the baseline contradicts (A worse there, or not scored) is refused.
+    let worse = ModelStates::from([("A".to_string(), scored(2.0e-3))]);
+    let error =
+        stated_accuracy(Some(text.as_bytes()), &promoted_key, Some(absorbed(&worse))).unwrap_err();
+    assert!(
+        error.contains("row A") && error.contains("disagrees"),
+        "{error}"
+    );
+    let unscored = ModelStates::from([(
+        "A".to_string(),
+        ModelState {
+            mean_channel_bounded_l1: None,
+            ..simulated(BandLabel::High, 10)
+        },
+    )]);
+    assert!(
+        stated_accuracy(
+            Some(text.as_bytes()),
+            &promoted_key,
+            Some(absorbed(&unscored))
+        )
+        .is_err()
+    );
+    let empty = ModelStates::new();
+    assert!(stated_accuracy(Some(text.as_bytes()), &promoted_key, Some(absorbed(&empty))).is_err());
+    // A baseline that absorbed another statement does not excuse this one.
+    let other = AbsorbedStatement {
+        baseline_sha256: &promoted_key,
+        states: &after,
+    };
+    let stale = stated_accuracy(
+        Some(text.as_bytes()),
+        &sha256_hex(b"promoted again"),
+        Some(other),
+    );
+    assert!(stale.unwrap_err().starts_with("stale accuracy statement"));
+    // Keyed to the baseline itself, the statement is read as before.
+    assert_eq!(
+        stated_accuracy(Some(text.as_bytes()), &old_key, Some(absorbed(&after))),
+        Ok(accuracy_change(&before, &after))
+    );
+    assert_eq!(
+        statement_baseline_key(Some(text.as_bytes())),
+        Ok(Some(old_key.clone()))
+    );
+    assert_eq!(statement_baseline_key(None), Ok(None));
 }
 
 #[test]
@@ -581,7 +777,7 @@ fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage()
         "M".to_string(),
         ReviewedStageDrop {
             phase: "Sim".to_string(),
-            reason: "a known slowdown with an owned fix".to_string(),
+            cause: "a known slowdown with an owned fix".to_string(),
         },
     );
     let judged = |before: &ModelState, after: &ModelState| {
@@ -640,7 +836,7 @@ fn a_reviewed_stage_drop_is_stale_once_its_model_runs_well_inside_the_budget() {
     let mut reviewed = ReviewedChanges::default();
     let entry = |phase: &str| ReviewedStageDrop {
         phase: phase.to_string(),
-        reason: "a known slowdown with an owned fix".to_string(),
+        cause: "a known slowdown with an owned fix".to_string(),
     };
     reviewed.stage_drops.insert("M".to_string(), entry("Sim"));
     let completed = |run: f64, speed: Option<f64>| {

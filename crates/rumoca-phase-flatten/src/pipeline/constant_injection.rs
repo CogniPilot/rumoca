@@ -10,7 +10,7 @@ mod structural_asserts;
 
 pub(crate) use assertion_levels::{predefined_assertion_levels, settle_assertion_levels};
 pub(crate) use component_binding_values::collect_component_binding_values;
-pub(crate) use context::{ConstantOccurrenceId, Context};
+pub(crate) use context::{ConstantOccurrenceId, Context, RecordConstructorInput};
 pub(crate) use function_resolution::resolve_function_name;
 pub(crate) use structural_asserts::fold_structural_initial_asserts;
 
@@ -752,6 +752,9 @@ pub(crate) fn try_extract_named_record_constructor_constant(
     scope: &str,
     full_name: &str,
 ) -> Option<rumoca_core::Expression> {
+    if refuse_record_call_binding_a_final_field(ctx, full_name, expr) {
+        return None;
+    }
     let (constructor, named_fields) = extract_named_record_constructor_fields(expr)?;
 
     if named_fields.is_empty() {
@@ -767,8 +770,28 @@ pub(crate) fn try_extract_named_record_constructor_constant(
         let mut next_pending = Vec::new();
         let mut progress = false;
         for (field_name, field_expr) in std::mem::take(&mut pending) {
-            if let Some(value) = try_eval_const_flat_expr_with_scope(&field_expr, ctx, scope) {
-                let field_full_name = format!("{full_name}.{field_name}");
+            let field_full_name = format!("{full_name}.{field_name}");
+            // MLS 3.7 §12.6: a field that is itself a record (`i = Inner(x =
+            // 2)`, or `Inner(2, 3)`) is extracted the same way, which records
+            // its own fields (`W0.i.x`).
+            // A positional record value is bound to its fields first; the plain
+            // evaluation would keep it as an unmapped call.
+            let value =
+                try_lower_positional_record_value(&field_expr, ctx, scope, &field_full_name)
+                    .or_else(|| {
+                        (!is_record_constructor_call(&field_expr, ctx))
+                            .then(|| try_eval_const_flat_expr_with_scope(&field_expr, ctx, scope))
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        try_extract_named_record_constructor_constant(
+                            &field_expr,
+                            ctx,
+                            scope,
+                            &field_full_name,
+                        )
+                    });
+            if let Some(value) = value {
                 register_named_record_field_constant(
                     ctx,
                     full_name,
@@ -804,6 +827,145 @@ pub(crate) fn try_extract_named_record_constructor_constant(
         is_constructor: true,
         span: expr.span(),
     })
+}
+
+/// A record constructor call with any mix of positional and named arguments
+/// (`Data(2, c = 20)`, MLS 3.7 §12.6), each argument lowered, the named ones
+/// in the named-argument form. The positional ones are left for the caller,
+/// which binds them to the constructor's inputs in order.
+pub(crate) fn try_lower_record_constructor_call(
+    expr: &ast::Expression,
+    ctx: &mut Context,
+    scope: &str,
+) -> Option<rumoca_core::Expression> {
+    let ast::Expression::FunctionCall { comp, args, .. } = expr else {
+        return None;
+    };
+    let constructor = rumoca_core::Reference::with_component_reference(
+        QualifiedName::from_component_reference(comp).to_flat_string(),
+        core_component_reference_from_ast(comp)?,
+    );
+    let mut lowered = Vec::with_capacity(args.len());
+    for arg in args {
+        lowered.push(match arg {
+            ast::Expression::NamedArgument { name, value, .. } => {
+                let value = try_eval_const_flat_expr_with_scope(value, ctx, scope)?;
+                named_record_constructor_arg((name.text.to_string(), value), expr.span())?
+            }
+            positional => try_eval_const_flat_expr_with_scope(positional, ctx, scope)?,
+        });
+    }
+    Some(rumoca_core::Expression::FunctionCall {
+        name: constructor,
+        args: lowered,
+        is_constructor: false,
+        span: expr.span(),
+    })
+}
+
+/// The value of a record written as a constructor call with positional
+/// arguments (`Inner(9)`, `Inner(9, y = 1)`, MLS 3.7 §12.6): the call lowered,
+/// its positional arguments bound to the constructor's inputs in order, and
+/// each field recorded under `full_name`, as a named constructor's are.
+/// `None` when the call does not lower or its arguments do not map.
+pub(crate) fn try_lower_positional_record_value(
+    expr: &ast::Expression,
+    ctx: &mut Context,
+    scope: &str,
+    full_name: &str,
+) -> Option<rumoca_core::Expression> {
+    let rumoca_core::Expression::FunctionCall {
+        name, args, span, ..
+    } = try_lower_record_constructor_call(expr, ctx, scope)?
+    else {
+        return None;
+    };
+    let record =
+        crate::constant_extraction::positional_record_constructor(ctx, name, args, span).ok()?;
+    register_record_value_fields(ctx, full_name, &record);
+    Some(record)
+}
+
+/// Refuse (EF038) a call of the constructor of a record with a `final` field
+/// that passes a positional argument or names the `final` field: MLS 3.7
+/// §12.6 makes no `final` field an input, and this compiler binds such calls
+/// as if it were one, so the record would read the wrong values. Returns
+/// whether the call was refused.
+pub(crate) fn refuse_record_call_binding_a_final_field(
+    ctx: &mut Context,
+    full_name: &str,
+    expr: &ast::Expression,
+) -> bool {
+    let ast::Expression::FunctionCall { comp, args, .. } = expr else {
+        return false;
+    };
+    let Some(inputs) = comp
+        .target_def_id()
+        .and_then(|class| ctx.record_constructor_inputs.get(&class))
+    else {
+        return false;
+    };
+    let Some(first_final) = inputs.iter().find(|input| input.final_) else {
+        return false;
+    };
+    let named_final = args.iter().find_map(|arg| match arg {
+        ast::Expression::NamedArgument { name, .. }
+            if inputs
+                .iter()
+                .any(|input| input.final_ && input.name == name.text.as_ref()) =>
+        {
+            Some(name.text.to_string())
+        }
+        _ => None,
+    });
+    let positional = args
+        .iter()
+        .any(|arg| !matches!(arg, ast::Expression::NamedArgument { .. }));
+    let reason = match named_final {
+        Some(field) => format!("its field `{field}` is final, so it is not an input of `{comp}`"),
+        None if positional => format!(
+            "positional arguments of `{comp}` are not bound while its field `{}` is final",
+            first_final.name
+        ),
+        None => return false,
+    };
+    ctx.refuse_record_modification(crate::FlattenError::unapplied_record_modification(
+        full_name,
+        full_name,
+        reason,
+        expr.span(),
+    ));
+    true
+}
+
+/// Whether `expr` calls a record class's constructor: its value comes only
+/// from binding the arguments to the record's fields, never from evaluating
+/// the call as written (an unmapped call names no field).
+pub(crate) fn is_record_constructor_call(expr: &ast::Expression, ctx: &Context) -> bool {
+    matches!(expr, ast::Expression::FunctionCall { comp, .. }
+        if comp.target_def_id().is_some_and(|class| ctx.record_constructor_inputs.contains_key(&class)))
+}
+
+/// Record each field of the named record constructor `record` under
+/// `full_name`, nested records included (`W0.i.x`).
+fn register_record_value_fields(
+    ctx: &mut Context,
+    full_name: &str,
+    record: &rumoca_core::Expression,
+) {
+    let rumoca_core::Expression::FunctionCall { args, .. } = record else {
+        return;
+    };
+    for arg in args {
+        if let rumoca_core::Expression::FunctionCall { name, args, .. } = arg
+            && let Some(field) = name.as_str().strip_prefix(NAMED_CONSTRUCTOR_ARG_PREFIX)
+            && let [value] = args.as_slice()
+        {
+            let field_full_name = format!("{full_name}.{field}");
+            register_named_record_field_constant(ctx, full_name, field, &field_full_name, value);
+            register_record_value_fields(ctx, &field_full_name, value);
+        }
+    }
 }
 
 fn named_record_constructor_arg(

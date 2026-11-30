@@ -257,15 +257,7 @@ impl ContinuousRefreshOwners {
         &mut self,
         source: &ComputeBlock,
     ) -> Result<(), ContinuousRefreshConstructionError> {
-        for plan in [
-            &mut self.algebraic,
-            &mut self.derivative,
-            &mut self.root,
-            &mut self.event,
-        ]
-        .into_iter()
-        .chain(self.clock_events.iter_mut())
-        {
+        for plan in self.plans_mut() {
             plan.check_execution_order(|owner| {
                 scalar_source_program(source, owner)
                     .ok()
@@ -286,6 +278,7 @@ impl ContinuousRefreshOwners {
             self.derivative.clone(),
             self.root.clone(),
             self.event.clone(),
+            self.accepted_step_assertions.clone(),
             self.clock_events.clone(),
         )?;
         self.root_after_derivative = rebuilt.root_after_derivative;

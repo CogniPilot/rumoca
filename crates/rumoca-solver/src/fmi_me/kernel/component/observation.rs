@@ -1,4 +1,4 @@
-//! The public observation coordinate and its event-consumer scope.
+//! The public observation coordinate and its accepted-step assertion scope.
 
 use super::*;
 
@@ -9,10 +9,9 @@ use super::*;
 enum ObservationScope {
     /// Every algebraic and output slot: the public observation.
     Public,
-    /// The closure the unclocked event consumers read (event conditions,
-    /// discrete rows and event actions), as Solve IR issues it in the event
-    /// refresh plan.
-    EventConsumers,
+    /// The closure the unclocked error assertions read at an accepted step,
+    /// as Solve IR issues it in the accepted-step assertion refresh plan.
+    AcceptedStepAssertions,
 }
 
 impl SolveMeKernel {
@@ -30,14 +29,13 @@ impl SolveMeKernel {
     }
 
     /// The observation coordinate with only the algebraic closure the
-    /// unclocked event consumers read settled: every slot an event condition,
-    /// discrete row or event action (an accepted-step assertion among them)
-    /// reads holds its public value; other algebraic and output slots keep
-    /// their last values.
-    pub(in crate::fmi_me::kernel) fn event_consumer_coordinate(
+    /// unclocked error assertions read settled: every slot such a condition,
+    /// or an observation-refreshed owner it may read through, reads holds its
+    /// public value; other algebraic and output slots keep their last values.
+    pub(in crate::fmi_me::kernel) fn accepted_step_assertion_coordinate(
         &self,
     ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
-        self.scoped_observation_coordinate(ObservationScope::EventConsumers)
+        self.scoped_observation_coordinate(ObservationScope::AcceptedStepAssertions)
     }
 
     fn scoped_observation_coordinate(
@@ -59,8 +57,7 @@ impl SolveMeKernel {
     }
 
     /// Settle the algebraic slots `scope` names: the full algebraic and
-    /// output plan, or the event refresh plan Solve IR issues for the event
-    /// consumers.
+    /// output plan, or the accepted-step assertion plan Solve IR issues.
     fn refresh_scoped_algebraics(
         &self,
         scope: ObservationScope,
@@ -77,15 +74,15 @@ impl SolveMeKernel {
                 settle.tol,
                 settle.max_iters,
             ),
-            ObservationScope::EventConsumers => {
-                self.runtime.refresh_event_dependency_slots_certified(
+            ObservationScope::AcceptedStepAssertions => self
+                .runtime
+                .refresh_accepted_step_assertion_slots_certified(
                     time,
                     solver_y,
                     parameters,
                     settle.tol,
                     settle.max_iters,
-                )
-            }
+                ),
         }
         .map_err(MeError::from)
     }

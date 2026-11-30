@@ -11,6 +11,9 @@
 
 pub mod snapshot;
 pub mod speed;
+pub mod stage_drops;
+
+pub use stage_drops::{ReviewedStageDrop, ReviewedStageDrops};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -344,39 +347,48 @@ pub struct ReviewedChanges {
     /// compiler rename).
     pub channel_set_changes: BTreeSet<String>,
     /// Models whose stage drop on a final watchdog kill (a stage re-measured
-    /// with its budget raised and still over it) the boundary accepts, each
-    /// bound to the killed stage and its reviewed reason: a known slowdown
-    /// whose fix is owned, removed when that fix lands. A drop for any other
-    /// cause, or a kill in another stage, still fails.
-    pub stage_drops: BTreeMap<String, ReviewedStageDrop>,
-}
-
-/// One reviewed stage drop: the stage whose final kill it accepts, by the
-/// worker's name for it, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewedStageDrop {
-    pub phase: String,
-    pub reason: String,
+    /// with its budget raised and still over it) is accepted, each bound to
+    /// the killed stage and its cause. They come only from the standing list
+    /// ([`stage_drops::REVIEWED_STAGE_DROPS_FILE`]), never from a boundary,
+    /// so they apply at every version. A drop for any other cause, or a kill
+    /// in another stage, still fails.
+    #[serde(skip)]
+    pub stage_drops: ReviewedStageDrops,
 }
 
 impl ReviewedChanges {
     /// The changes of every boundary a promotion crosses, read from each
-    /// link's `reviewed_changes`.
+    /// link's `reviewed_changes`. A link that carries `stage_drops` is
+    /// refused: reviewed stage drops have one home, the standing list.
     pub fn from_links(links: &[&serde_json::Value]) -> Result<Self, String> {
         let mut all = Self::default();
         for link in links {
             let Some(changes) = link.get("reviewed_changes") else {
                 continue;
             };
+            if changes.get("stage_drops").is_some() {
+                return Err(format!(
+                    "a boundary's reviewed_changes carries stage_drops; reviewed stage drops \
+                     live only in {}",
+                    stage_drops::REVIEWED_STAGE_DROPS_FILE
+                ));
+            }
             let changes: Self = serde_json::from_value(changes.clone())
                 .map_err(|error| format!("a boundary's reviewed_changes: {error}"))?;
             all.removed_targets.extend(changes.removed_targets);
             all.newly_excluded.extend(changes.newly_excluded);
             all.channel_set_changes.extend(changes.channel_set_changes);
-            all.stage_drops.extend(changes.stage_drops);
         }
         Ok(all)
+    }
+
+    /// The crossed boundaries' changes plus the standing list of reviewed
+    /// stage drops under `root` (the workspace root): what the per-model gate
+    /// and the promotion ratchet both judge with.
+    pub fn load(links: &[&serde_json::Value], root: &std::path::Path) -> Result<Self, String> {
+        let mut reviewed = Self::from_links(links)?;
+        reviewed.stage_drops = stage_drops::read_reviewed_stage_drops(root)?;
+        Ok(reviewed)
     }
 }
 
@@ -785,8 +797,9 @@ pub const ACCURACY_STATEMENT_SCHEMA_VERSION: u32 = 1;
 
 /// The checked-in, generated statement of every model whose mean channel error
 /// rose against one baseline, keyed to that baseline's sha256. Once another
-/// baseline is promoted the key no longer matches and the file is refused as
-/// stale, so a statement is used against exactly one baseline.
+/// baseline is promoted the key no longer matches: the file is refused as
+/// stale, unless that baseline was promoted from a run that carried it (see
+/// [`ABSORBED_STATEMENT_FIELD`]), when it states nothing more.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccuracyStatement {
@@ -802,12 +815,45 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// The snapshot field recording the key (`baseline_sha256`) of the accuracy
+/// statement in the run's tree, or null when there was none. A baseline is
+/// promoted byte for byte from a snapshot whose gate passed, so a promoted
+/// baseline names the statement it already absorbed: its rises are that
+/// baseline's own values.
+pub const ABSORBED_STATEMENT_FIELD: &str = "accuracy_statement_baseline_sha256";
+
+/// The key of the statement `statement`, for [`ABSORBED_STATEMENT_FIELD`];
+/// `None` when there is no file.
+pub fn statement_baseline_key(statement: Option<&[u8]>) -> Result<Option<String>, String> {
+    statement
+        .map(|bytes| {
+            serde_json::from_slice::<AccuracyStatement>(bytes)
+                .map(|statement| statement.baseline_sha256)
+                .map_err(|error| format!("invalid accuracy statement: {error}"))
+        })
+        .transpose()
+}
+
+/// What a baseline says about the statement it absorbed: the key its own run
+/// recorded in [`ABSORBED_STATEMENT_FIELD`], and its model states.
+#[derive(Debug, Clone, Copy)]
+pub struct AbsorbedStatement<'a> {
+    pub baseline_sha256: &'a str,
+    pub states: &'a ModelStates,
+}
+
 /// The accuracy change a statement file states against the baseline whose
 /// sha256 is `baseline_sha256`; `None` when there is no file. A file keyed to
-/// another baseline, of another schema, or stating no rise is refused.
+/// another baseline, of another schema, or stating no rise is refused, except
+/// a statement the baseline `absorbed`: promoted from a run that carried it,
+/// the baseline already holds its rises, so it states nothing more. It is
+/// still refused if a row disagrees with the baseline (a model the baseline
+/// lacks or scores worse than the row's `after`), so it cannot stand for an
+/// absorption that did not happen.
 pub fn stated_accuracy(
     statement: Option<&[u8]>,
     baseline_sha256: &str,
+    absorbed: Option<AbsorbedStatement<'_>>,
 ) -> Result<Option<AccuracyChange>, String> {
     let Some(bytes) = statement else {
         return Ok(None);
@@ -819,6 +865,12 @@ pub fn stated_accuracy(
             "accuracy statement schema {} is not {ACCURACY_STATEMENT_SCHEMA_VERSION}",
             statement.schema_version
         ));
+    }
+    if let Some(absorbed) = absorbed.filter(|absorbed| {
+        statement.baseline_sha256 != baseline_sha256
+            && statement.baseline_sha256 == absorbed.baseline_sha256
+    }) {
+        return superseded_statement(&statement, absorbed);
     }
     if statement.baseline_sha256 != baseline_sha256 {
         return Err(format!(
@@ -834,6 +886,34 @@ pub fn stated_accuracy(
     Ok(Some(AccuracyChange {
         rose: statement.rose,
     }))
+}
+
+/// A statement the baseline absorbed states no change, once each row agrees
+/// with the baseline: the model is scored there no worse than the row's
+/// `after`. Equality is the promoting run itself; a lower score is a later
+/// promotion in which the model improved.
+fn superseded_statement(
+    statement: &AccuracyStatement,
+    absorbed: AbsorbedStatement<'_>,
+) -> Result<Option<AccuracyChange>, String> {
+    for row in &statement.rose {
+        let held = absorbed
+            .states
+            .get(&row.model)
+            .and_then(|state| state.mean_channel_bounded_l1);
+        if !held.is_some_and(|held| held <= row.after) {
+            return Err(format!(
+                "accuracy statement keyed to {} was absorbed by the baseline, but its row {} \
+                 (after {:e}) disagrees with the baseline ({}); regenerate it with \
+                 `cargo xtask verify msl-accuracy-changes`",
+                statement.baseline_sha256,
+                row.model,
+                row.after,
+                held.map_or_else(|| "not scored".to_string(), |held| format!("{held:e}"))
+            ));
+        }
+    }
+    Ok(None)
 }
 
 /// The statement file for `measured` against the baseline `baseline_sha256`,
@@ -936,6 +1016,31 @@ pub fn judge(
         });
     }
     verdict
+}
+
+/// The certifications `after` gains over `before` (a model certified now and
+/// not before, or new and certified) on a shard more than
+/// [`speed::MAX_CERTIFYING_OFF_FRAME`] off the frame, as lines naming the
+/// model and its shard speed. A gain with no recorded speed has no gauge to
+/// vouch for it and is listed too. Only promotion reads this: a PR's own run
+/// is still judged by [`judge`], so a slow PR runner can pass, but the
+/// baseline never records a certification a frame-speed run cannot reach.
+pub fn off_frame_certifications(before: &ModelStates, after: &ModelStates) -> Vec<String> {
+    let (slowest, fastest) = (
+        speed::MAX_CERTIFYING_OFF_FRAME,
+        1.0 / speed::MAX_CERTIFYING_OFF_FRAME,
+    );
+    after
+        .iter()
+        .filter(|(model, state)| {
+            state.certified && !before.get(*model).is_some_and(|state| state.certified)
+        })
+        .filter_map(|(model, state)| match state.stage_seconds.speed {
+            Some(speed) if (fastest..=slowest).contains(&speed) => None,
+            Some(speed) => Some(format!("{model}: certified at shard speed {speed:.2}")),
+            None => Some(format!("{model}: certified with no shard speed")),
+        })
+        .collect()
 }
 
 /// Fail on any regression; otherwise inconclusive while anything must be

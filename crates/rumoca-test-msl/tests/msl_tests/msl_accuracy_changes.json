@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "baseline_sha256": "07652622e6affc7b10171deadb2485e778dc1434fd3dc182b618676625444c57",
+  "rose": [
+    {
+      "model": "Modelica.Electrical.PowerConverters.Examples.ACDC.RectifierBridge2mPulse.ThyristorBridge2mPulse_DC_Drive",
+      "before": 0.000010298113400585475,
+      "after": 0.000010535984399436123
+    }
+  ]
+}

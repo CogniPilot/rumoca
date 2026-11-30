@@ -11,10 +11,7 @@ impl ContinuousRefreshOwners {
         source: &ComputeBlock,
     ) -> Result<Box<[usize]>, ContinuousRefreshConstructionError> {
         let mut programs = BTreeSet::new();
-        for plan in [&self.algebraic, &self.derivative, &self.root, &self.event]
-            .into_iter()
-            .chain(self.clock_events.iter())
-        {
+        for plan in self.plans() {
             programs.extend(
                 plan.static_causal_rows()
                     .iter()

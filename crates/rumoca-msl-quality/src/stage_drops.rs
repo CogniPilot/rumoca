@@ -1,0 +1,207 @@
+//! The standing list of reviewed stage drops: the one home of the fact "this
+//! model's final watchdog kill in this stage is accepted, for this cause".
+//!
+//! Both MSL checks read it: the per-model gate and the promotion ratchet
+//! (through [`crate::ReviewedChanges::load`]), and the PR-vs-main loss check
+//! (`.github/scripts/msl-main-baseline.mjs`). It applies at every version,
+//! not only while a boundary is crossed, so an accepted drop does not go
+//! inert once a baseline of the same version is promoted. A reference
+//! boundary's `reviewed_changes` cannot carry stage drops.
+//!
+//! The list is a burn-down list. Every entry names its cause: a public issue
+//! or PR, a short plain-text cause, or one of [`LEGITIMATE_CAUSES`] for a
+//! cause rumoca cannot fix. An entry whose model completes well inside its
+//! budget is refused as stale ([`crate::stale_stage_drops`]) until it is
+//! deleted.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// The checked-in standing list, relative to the workspace root.
+pub const REVIEWED_STAGE_DROPS_FILE: &str =
+    "crates/rumoca-test-msl/tests/msl_tests/msl_reviewed_stage_drops.json";
+
+/// The schema of the standing list file.
+pub const REVIEWED_STAGE_DROPS_SCHEMA_VERSION: u32 = 1;
+
+/// The causes that keep an entry with no fix to wait for.
+pub const LEGITIMATE_CAUSES: [&str; 2] = ["legitimate: OMC reference", "legitimate: noise"];
+
+/// The watchdog stages an entry may name, by the worker's name for them: the
+/// stages killed after the model compiled. A compile-stage kill is never
+/// accepted.
+pub const REVIEWABLE_KILL_PHASES: [&str; 4] = ["Solve", "SimBuild", "IC", "Sim"];
+
+/// One reviewed stage drop: the stage whose final kill it accepts, by the
+/// worker's name for it, and its cause.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedStageDrop {
+    pub phase: String,
+    pub cause: String,
+}
+
+/// Reviewed stage drops by model name.
+pub type ReviewedStageDrops = BTreeMap<String, ReviewedStageDrop>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StandingListFile {
+    schema_version: u32,
+    stage_drops: ReviewedStageDrops,
+}
+
+/// Parse the standing list, refusing another schema, a stage that is not
+/// reviewable, and an entry without a valid cause.
+pub fn parse_reviewed_stage_drops(text: &str) -> Result<ReviewedStageDrops, String> {
+    let file: StandingListFile = serde_json::from_str(text)
+        .map_err(|error| format!("{REVIEWED_STAGE_DROPS_FILE}: {error}"))?;
+    if file.schema_version != REVIEWED_STAGE_DROPS_SCHEMA_VERSION {
+        return Err(format!(
+            "{REVIEWED_STAGE_DROPS_FILE}: schema {} is not the supported \
+             {REVIEWED_STAGE_DROPS_SCHEMA_VERSION}",
+            file.schema_version
+        ));
+    }
+    for (model, drop) in &file.stage_drops {
+        check_entry(drop).map_err(|why| format!("{REVIEWED_STAGE_DROPS_FILE}: {model}: {why}"))?;
+    }
+    Ok(file.stage_drops)
+}
+
+fn check_entry(drop: &ReviewedStageDrop) -> Result<(), String> {
+    if !REVIEWABLE_KILL_PHASES.contains(&drop.phase.as_str()) {
+        return Err(format!(
+            "stage {:?} is not one of {REVIEWABLE_KILL_PHASES:?}",
+            drop.phase
+        ));
+    }
+    let cause = drop.cause.trim();
+    if cause.is_empty() {
+        return Err(
+            "no cause: name a public issue or PR, a short cause, or a legitimate cause".to_string(),
+        );
+    }
+    if cause.starts_with("legitimate:") && !LEGITIMATE_CAUSES.contains(&cause) {
+        return Err(format!(
+            "cause {cause:?} is not one of the legitimate causes {LEGITIMATE_CAUSES:?}"
+        ));
+    }
+    if let Some(id) = internal_card_id(cause) {
+        return Err(format!(
+            "cause cites the internal id {id:?}; cite a public issue or PR instead"
+        ));
+    }
+    Ok(())
+}
+
+/// An internal board id (`i-` and eight hex digits) in `text`: the list is
+/// public, so a cause must not cite one.
+fn internal_card_id(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    (0..bytes.len().saturating_sub(9)).find_map(|start| {
+        let starts_word = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let end = start + 10;
+        let ends_word = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        let id = text.get(start..end)?;
+        let hex = id.strip_prefix("i-")?;
+        (starts_word && ends_word && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id)
+    })
+}
+
+/// The standing list under `root`, or none when the file is absent (a tree
+/// without the file accepts no stage drop).
+pub fn read_reviewed_stage_drops(root: &Path) -> Result<ReviewedStageDrops, String> {
+    let path = root.join(REVIEWED_STAGE_DROPS_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => parse_reviewed_stage_drops(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(format!("read {}: {error}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(entry: serde_json::Value) -> String {
+        serde_json::json!({ "schema_version": 1, "stage_drops": { "M": entry } }).to_string()
+    }
+
+    #[test]
+    fn the_checked_in_list_parses() {
+        let text =
+            include_str!("../../rumoca-test-msl/tests/msl_tests/msl_reviewed_stage_drops.json");
+        parse_reviewed_stage_drops(text).expect("the checked-in standing list parses");
+    }
+
+    #[test]
+    fn an_entry_needs_a_cause() {
+        for cause in ["", "   "] {
+            let error = parse_reviewed_stage_drops(&file(
+                serde_json::json!({ "phase": "Sim", "cause": cause }),
+            ))
+            .unwrap_err();
+            assert!(error.contains("no cause"), "{error}");
+        }
+        let missing = parse_reviewed_stage_drops(&file(serde_json::json!({ "phase": "Sim" })));
+        assert!(missing.unwrap_err().contains("missing field `cause`"));
+    }
+
+    #[test]
+    fn a_cause_is_public_and_a_legitimate_cause_is_one_of_the_two() {
+        let parsed = |cause: &str| {
+            parse_reviewed_stage_drops(&file(serde_json::json!({ "phase": "Sim", "cause": cause })))
+        };
+        for cause in LEGITIMATE_CAUSES {
+            parsed(cause).unwrap();
+        }
+        parsed("#694's per-step assertion check; fix in flight").unwrap();
+        let invented = parsed("legitimate: slow runner").unwrap_err();
+        assert!(
+            invented.contains("not one of the legitimate causes"),
+            "{invented}"
+        );
+        let internal = parsed("fixed by i-0123abcd").unwrap_err();
+        assert!(
+            internal.contains("internal id \"i-0123abcd\""),
+            "{internal}"
+        );
+        // Not an id: too long, or inside a word.
+        parsed("see wiki-0123abcd9 and xi-0123abcd").unwrap();
+    }
+
+    #[test]
+    fn a_compile_stage_or_unknown_stage_is_refused() {
+        for phase in ["Flatten", "ToDae", "sim", ""] {
+            let error = parse_reviewed_stage_drops(&file(
+                serde_json::json!({ "phase": phase, "cause": "#1" }),
+            ))
+            .unwrap_err();
+            assert!(error.contains("is not one of"), "{error}");
+        }
+    }
+
+    #[test]
+    fn another_schema_or_an_unknown_field_is_refused() {
+        let other = serde_json::json!({ "schema_version": 2, "stage_drops": {} }).to_string();
+        assert!(
+            parse_reviewed_stage_drops(&other)
+                .unwrap_err()
+                .contains("schema 2")
+        );
+        let typo = file(serde_json::json!({ "phase": "Sim", "cause": "#1", "reason": "x" }));
+        assert!(
+            parse_reviewed_stage_drops(&typo)
+                .unwrap_err()
+                .contains("unknown field")
+        );
+    }
+
+    #[test]
+    fn an_absent_file_accepts_nothing() {
+        let root = std::env::temp_dir().join(format!("msl-no-stage-drops-{}", std::process::id()));
+        assert!(read_reviewed_stage_drops(&root).unwrap().is_empty());
+    }
+}

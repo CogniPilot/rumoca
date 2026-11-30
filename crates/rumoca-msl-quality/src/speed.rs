@@ -82,6 +82,14 @@ pub const MIN_FRESH_TIMINGS: usize = 30;
 pub const SPEED_BOUNDS: (f64, f64) = (1.0 / 3.0, 3.0);
 /// The widest p90/p10 spread of a shard's OMC ratios a gauge is trusted for.
 pub const MAX_RATIO_SPREAD: f64 = 1.5;
+/// The farthest off the frame, either way, a runner may be for a certification
+/// it newly gains to be promoted. The gauge divides rumoca's times by OMC's
+/// slowdown, but rumoca slows less than OMC on a slow runner (about 1.5-1.8x
+/// against 2.5x between the two hosted runner classes, at 1.0 and 2.6), so a
+/// slow shard shows a share about 1.5x smaller than the frame would. A
+/// certification only such a shard reaches would then be locked in by the
+/// promotion and lost on every frame-speed run.
+pub const MAX_CERTIFYING_OFF_FRAME: f64 = 1.5;
 
 /// One calibration model's OMC timing on one shard in this run.
 #[derive(Debug, Clone, PartialEq)]

@@ -438,6 +438,7 @@ fn solve_with_dependent_algebraic_projection(
         solve::RefreshPlan::default(),
         solve::RefreshPlan::default(),
         solve::RefreshPlan::default(),
+        Default::default(),
         Vec::new(),
     )
     .expect("fixture refresh owners are internally consistent");
@@ -1182,6 +1183,7 @@ fn exact_assignment_consumer_rejects_incomplete_algebraic_schedule() {
         rumoca_ir_solve::RefreshPlan::default(),
         rumoca_ir_solve::RefreshPlan::default(),
         rumoca_ir_solve::RefreshPlan::default(),
+        Default::default(),
         Vec::new(),
     )
     .expect("an incomplete residual schedule is valid checked Solve input");

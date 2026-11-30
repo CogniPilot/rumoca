@@ -170,23 +170,63 @@ function stages(row) {
     'IR-Solve': solve, 'IC solved': ic, Simulated: ic && row.sim_status === 'sim_ok' };
 }
 
-export function compareModels(baseline, current) {
+// The standing list of reviewed stage drops: the one home of that fact, which
+// the per-model gate and the promotion ratchet read too
+// (rumoca_msl_quality::stage_drops). Its Rust parser, run by the tests on every
+// PR, also enforces the cause rules (a legitimate cause is one of two; no
+// internal ids).
+export const STAGE_DROPS_FILE = 'crates/rumoca-test-msl/tests/msl_tests/msl_reviewed_stage_drops.json';
+// The stages of stages() a final watchdog kill in each reviewable phase costs.
+// No other loss is ever excused.
+const KILL_LOSSES = { Solve: ['IR-Solve', 'IC solved', 'Simulated'], SimBuild: ['IC solved', 'Simulated'],
+  IC: ['IC solved', 'Simulated'], Sim: ['Simulated'] };
+
+// Read the standing list under root, or none when the file is absent (a tree
+// without it accepts no stage drop). Refuses another schema, an unknown field,
+// a stage that is not reviewable and an entry without a cause.
+export function readReviewedStageDrops(root = process.cwd()) {
+  const file = path.join(root, STAGE_DROPS_FILE);
+  if (!fs.existsSync(file)) return {};
+  const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(list).sort(), ['schema_version', 'stage_drops'], STAGE_DROPS_FILE + ': unexpected fields');
+  assert.equal(list.schema_version, 1, STAGE_DROPS_FILE + ': unsupported schema');
+  for (const [model, entry] of Object.entries(list.stage_drops)) {
+    assert.deepEqual(Object.keys(entry).sort(), ['cause', 'phase'], STAGE_DROPS_FILE + ': ' + model + ': unexpected fields');
+    assert.ok(Object.hasOwn(KILL_LOSSES, entry.phase), STAGE_DROPS_FILE + ': ' + model + ': stage is not reviewable');
+    assert.ok(typeof entry.cause === 'string' && entry.cause.trim(), STAGE_DROPS_FILE + ': ' + model + ': no cause');
+  }
+  return list.stage_drops;
+}
+
+// Whether a reviewed stage drop excuses losing `stage`: the model has an entry,
+// its current row is a watchdog kill in the entry's stage, and the kill costs
+// `stage`. Results are uploaded only after each kill was re-measured, so a
+// kill here is final.
+function excused(stageDrops, model, row, stage) {
+  const entry = Object.hasOwn(stageDrops, model) ? stageDrops[model] : undefined;
+  return entry !== undefined && row?.timeout_phase === entry.phase && KILL_LOSSES[entry.phase].includes(stage);
+}
+
+export function compareModels(baseline, current, stageDrops = {}) {
   const previous = modelMap(baseline.results), next = modelMap(current.results);
   for (const key of ['msl_version', 'omc_version', 'quality_gate_version', 'sim_target_models']) {
     assert.deepEqual(current.quality[key], baseline.quality[key], 'incomparable main baseline context: ' + key);
   }
-  const losses = [], counts = {};
+  const losses = [], reviewed = [], counts = {};
   for (const stage of Object.keys(stages(previous.values().next().value))) counts[stage] = { main: 0, current: 0 };
   for (const row of next.values()) for (const [stage, ok] of Object.entries(stages(row))) counts[stage].current += Number(ok);
   for (const [model, row] of previous) {
     const after = next.has(model) ? stages(next.get(model)) : {};
     for (const [stage, ok] of Object.entries(stages(row))) {
       counts[stage].main += Number(ok);
-      if (ok && !after[stage]) losses.push({ model, stage,
-        status: next.get(model)?.sim_status ?? next.get(model)?.phase_reached ?? 'missing-result' });
+      if (!ok || after[stage]) continue;
+      const loss = { model, stage,
+        status: next.get(model)?.sim_status ?? next.get(model)?.phase_reached ?? 'missing-result' };
+      if (excused(stageDrops, model, next.get(model), stage)) reviewed.push({ ...loss, cause: stageDrops[model].cause });
+      else losses.push(loss);
     }
   }
-  return { counts, losses };
+  return { counts, losses, reviewed };
 }
 
 function code(value) {
@@ -210,14 +250,21 @@ export function renderMainComparison(binding, comparison, provenance) {
     for (const loss of comparison.losses.slice(0, 20)) lines.push('| ' + code(loss.model) + ' | ' + loss.stage + ' | ' + code(loss.status) + ' |');
     lines.push('', 'Every loss is recorded in msl_main_comparison.json in the current run artifact. Gains never offset losses.');
   }
+  if (comparison.reviewed?.length) {
+    lines.push('', 'Accepted by the reviewed stage-drop list (' + code(STAGE_DROPS_FILE) + '):', '',
+      '| Model | Stage | Current status | Cause |', '|---|---|---|---|');
+    for (const loss of comparison.reviewed) {
+      lines.push('| ' + code(loss.model) + ' | ' + loss.stage + ' | ' + code(loss.status) + ' | ' + code(loss.cause) + ' |');
+    }
+  }
   lines.push('', 'Simulated means execution completed, not trace parity. The promoted quality-floor gate is separate.', '');
   return lines.join('\n');
 }
 
-export function compareAndAnnotate({ baselineDir, resultsDir, binding, currentSha }) {
+export function compareAndAnnotate({ baselineDir, resultsDir, binding, currentSha, root = process.cwd() }) {
   const baseline = readMainBaseline(baselineDir, binding);
   const current = readFullSnapshot(resultsDir, currentSha);
-  const comparison = compareModels(baseline, current);
+  const comparison = compareModels(baseline, current, readReviewedStageDrops(root));
   return writeComparison(resultsDir, binding, comparison, baseline.provenance);
 }
 

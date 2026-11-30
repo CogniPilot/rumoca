@@ -168,6 +168,7 @@ fn with_refresh(mut model: SolveModel) -> SolveModel {
         RefreshPlan::default(),
         RefreshPlan::default(),
         RefreshPlan::default(),
+        RefreshPlan::default(),
         Vec::new(),
     )
     .unwrap();

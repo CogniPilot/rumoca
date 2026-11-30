@@ -107,6 +107,49 @@ pub(super) fn event_consumer_dependencies(
     Ok(reads.y)
 }
 
+/// What an accepted integrator step settles to check the unclocked
+/// error assertions (MLS §8.3.7): the reads of every such condition, and of
+/// every unclocked owner the observation refresh recomputes, since a
+/// condition may read a discrete value that owner writes. It covers every
+/// such assertion, so any runtime selection among them reads within it.
+pub(super) fn accepted_step_assertion_dependencies(
+    problem: &solve::SolveProblem,
+    state_count: usize,
+) -> Result<CompactYDependencySet, EvalSolveError> {
+    let mut reads = EventConsumerReads::default();
+    extend_selected_scalar_output_dependencies(
+        &mut reads,
+        &problem.events.action_conditions,
+        problem
+            .events
+            .actions
+            .iter()
+            .enumerate()
+            .filter_map(|(output, action)| {
+                (action.clock_owner.is_none() && action.kind == solve::SolveEventActionKind::Assert)
+                    .then_some(output)
+            }),
+        state_count,
+    )?;
+    let discrete = &problem.discrete;
+    extend_selected_scalar_output_dependencies(
+        &mut reads,
+        &discrete.rhs,
+        (0..discrete.observation_refresh.len()).filter(|row| {
+            discrete.observation_refresh[*row]
+                && discrete.clock_owners.get(*row).is_some_and(Option::is_none)
+        }),
+        state_count,
+    )?;
+    extend_structured_update_dependencies(&mut reads, problem, state_count, |update| {
+        update.clock_owner.is_none() && update.observation_refresh
+    })?;
+    extend_guarded_assignment_dependencies(&mut reads, problem, state_count, |program| {
+        program.clock_owner().is_none() && program.observation_refresh()
+    })?;
+    Ok(reads.y)
+}
+
 /// The one list of event consumers: every owner the event iteration of
 /// `clock_owner` (the unclocked iteration for `None`) evaluates.
 pub(super) fn extend_event_consumer_reads(
@@ -140,8 +183,12 @@ pub(super) fn extend_event_consumer_reads(
             .filter_map(|(output, action)| (action.clock_owner == clock_owner).then_some(output)),
         state_count,
     )?;
-    extend_structured_update_dependencies(dependencies, problem, state_count, clock_owner)?;
-    extend_guarded_assignment_dependencies(dependencies, problem, state_count, clock_owner)?;
+    extend_structured_update_dependencies(dependencies, problem, state_count, |update| {
+        update.clock_owner == clock_owner
+    })?;
+    extend_guarded_assignment_dependencies(dependencies, problem, state_count, |program| {
+        program.clock_owner() == clock_owner
+    })?;
     extend_transaction_dependencies(dependencies, problem, state_count, clock_owner)?;
     extend_action_message_dependencies(dependencies, problem, state_count, clock_owner)
 }
@@ -165,7 +212,7 @@ fn extend_structured_update_dependencies(
     dependencies: &mut EventConsumerReads,
     problem: &solve::SolveProblem,
     state_count: usize,
-    clock_owner: Option<solve::PeriodicClockId>,
+    selected: impl Fn(&solve::StructuredDiscreteUpdate) -> bool,
 ) -> Result<(), EvalSolveError> {
     problem
         .discrete
@@ -175,7 +222,7 @@ fn extend_structured_update_dependencies(
         .discrete
         .structured_updates
         .iter()
-        .filter(|update| update.clock_owner == clock_owner)
+        .filter(|update| selected(update))
     {
         let node = problem
             .discrete
@@ -201,10 +248,10 @@ fn extend_guarded_assignment_dependencies(
     dependencies: &mut EventConsumerReads,
     problem: &solve::SolveProblem,
     state_count: usize,
-    clock_owner: Option<solve::PeriodicClockId>,
+    selected: impl Fn(&solve::GuardedAssignmentProgram) -> bool,
 ) -> Result<(), EvalSolveError> {
     for program in &problem.discrete.guarded_assignments {
-        if program.clock_owner() == clock_owner {
+        if selected(program) {
             dependencies.extend_program(program.program(), state_count, Some(program.span()))?;
         }
     }
