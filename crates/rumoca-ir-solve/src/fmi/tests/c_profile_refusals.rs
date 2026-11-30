@@ -80,10 +80,13 @@ fn one_initial_row(model: &mut SolveModel, role: InitializationRowRole) {
 
 const SETTLED: InitializationRowRole = InitializationRowRole::SurplusAlgebraicCheck;
 
+/// A row over the seed of a solver coordinate past the states (here the
+/// fixture has none) reads a continuous algebraic, whose value only the
+/// settled refresh gives, so a role that does not select that view is refused.
 #[test]
-fn initialization_rows_over_declaration_seeds_are_refused() {
+fn an_initialization_row_reading_an_algebraic_without_its_role_is_refused() {
     assert_refused(
-        "C initialization evaluates residual rows only on the settled algebraic refresh",
+        "C initialization evaluates a row that reads a continuous algebraic only on the settled algebraic refresh",
         |model| {
             one_initial_row(model, InitializationRowRole::SurplusCheck);
             model.problem.layout = crate::VarLayout::from_parts(Default::default(), 1, 2);
@@ -95,7 +98,7 @@ fn initialization_rows_over_declaration_seeds_are_refused() {
             ]]));
             model.problem.initialization =
                 crate::InitializationSolveSystem::construct(initialization)
-                    .expect("one declaration-seed row is a checked initialization");
+                    .expect("one algebraic-seed row is a checked initialization");
         },
     );
 }
@@ -123,16 +126,25 @@ fn homotopy_initialization_is_refused() {
     );
 }
 
+/// An initialization residual beside a delay: `delay(u, ...) = u` while
+/// initializing (MLS §3.7.2), so the shared kernel's initialization admits it
+/// for a Solve target, and the FMI C profile still refuses the delay itself
+/// as a runtime event.
 #[test]
-fn delay_histories_in_initialization_are_refused() {
+fn delays_in_initialization_are_refused_only_as_runtime_events() {
+    let with_delay = |model: &mut SolveModel| {
+        one_initial_row(model, SETTLED);
+        let (delayed, _) = super::max_step_duration_local::delay_bearing_model_with_one_run();
+        model.problem.events.delays = delayed.problem.events.delays;
+    };
     assert_refused(
-        "C initialization cannot synchronize delay histories",
-        |model| {
-            one_initial_row(model, SETTLED);
-            let (delayed, _) = super::max_step_duration_local::delay_bearing_model_with_one_run();
-            model.problem.events.delays = delayed.problem.events.delays;
-        },
+        "the C profile cannot execute delays or terminal events",
+        with_delay,
     );
+    let (mut model, _) = super::max_step_duration_local::delay_bearing_model_with_one_run();
+    with_delay(&mut model);
+    crate::fmi::SolveBindingExecution::checked(&model)
+        .expect("the shared initialization holds each delayed value at its source");
 }
 
 #[test]

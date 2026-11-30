@@ -173,7 +173,11 @@ typedef struct { unsigned fault; size_t fault_site; size_t faults;{% if me.block
     ("INIT_PROJECTION", "initial algebraic/update projection did not converge"),
     ("CHART_CONDITIONING", "reduced-chart conditioning failed"),
     ("CHART_FOLD", "the active reduced chart crossed its fold before a basis change could be requested"),
-    ("CHART_TRANSFER", "the reduced-chart basis transfer did not establish the target chart")
+    ("CHART_TRANSFER", "the reduced-chart basis transfer did not establish the target chart"),
+    ("MANIFOLD", "index-reduction manifold projection did not converge"),
+    ("MANIFOLD_INCONSISTENT", "initial state manifold is inconsistent; settled initial states cannot be corrected"),
+    ("DELAY_TIME", "a delay channel produced an invalid delayTime; expected a finite non-negative value"),
+    ("DELAY_MAX", "a delay channel produced delayMax below delayTime")
 ] %}
 {%- if not cases %}
     RMC_FAULT_{{ name }},
@@ -300,23 +304,15 @@ static inline bool rmc_keep_allocate(ModelInstance* m) { (void)m; return true; }
 {%- endmacro %}
 
 {#- ── generic kernel ─────────────────────────────────────────────────────── -#}
-{%- macro projection_kernel(me, device=false) %}{%- set q = device_qualifier(device) %}
-{%- if me.kernel %}
-#define RMC_TOL {{ me.policy.tolerance }}
-#define RMC_REFRESH_ITERS {{ me.policy.refresh_iters }}
-#define RMC_REFINE_ITERS {{ me.policy.refine_iters }}
-#define RMC_TRUST_FRACTION {{ me.policy.trust_fraction }}
-#define RMC_TORN_ITERS {{ me.policy.torn_iters }}
-#define RMC_TORN_BACKTRACKS {{ me.policy.torn_backtracks }}
-#define RMC_TORN_DECREASE {{ me.policy.torn_decrease }}
-#define RMC_SEED_LEN {{ me.seed_len if me.seed_len > 0 else 1 }}
-#define RMC_DWORK {{ me.work.doubles }}
-#define RMC_SWORK {{ me.work.sizes }}
-#define RMC_ISOLATION_UNAVAILABLE 0
-#define RMC_ISOLATION_OUTPUT_VALUE 1
-#define RMC_ISOLATION_PROGRAM 2
-#define RMC_RUN_ISOLATOR 1
-{{ c_array("rmc_variable_scale", "double", me.variable_scales, device=device) }}
+{#- The arena, the scaled convergence tests and the scaled dense Newton
+    solve every projection of the kernel shares: the refresh blocks, the
+    initialization and the state manifold. `work` sizes the per-instance
+    arena (`doubles`, `sizes`); `keep` adds the solve over the nonzero lists
+    of a retained dense factor (a refresh kernel with a retaining affine
+    block, ME-PROJ-001). -#}
+{%- macro projection_numerics(work, device=false, keep=false) %}{%- set q = device_qualifier(device) %}
+#define RMC_DWORK {{ work.doubles }}
+#define RMC_SWORK {{ work.sizes }}
 typedef struct { bool changed; bool settled; } RmcUpdate;
 
 /* ── workspace: one per-instance arena, released on every return ─────── */
@@ -365,11 +361,6 @@ RMC_UNUSED {{ q }} inline double* rmc_dalloc_raw(ModelInstance* m, size_t count)
         norm = rmc_max(norm, quotient);
     }
     return norm;
-}
-/* scaling.rs: model_variable_scale over SolveModel::solver_variable_scale */
-{{ q }} double rmc_model_scale(size_t index, double value) {
-    double magnitude = isfinite(value) ? fabs(value) : 0.0;
-    return rmc_max(rmc_valid_scale(rmc_variable_scale[index]), magnitude);
 }
 {{ q }} bool rmc_all_finite(const double* values, size_t n) {
     for (size_t i = 0; i < n; ++i) if (!isfinite(values[i])) return false;
@@ -435,7 +426,7 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
 {{ q }} int rmc_dense_factor(ModelInstance* m, const double* jac, size_t n, const double* rscale, const double* vscale, RmcDenseFactor* f) {
     return rmc_dense_factor_in(m, jac, n, rscale, vscale, NULL, NULL, f);
 }
-{%- if me.keep.doubles > 0 %}
+{%- if keep %}
 /* The rows of the nonzero entries of each column of a factored `lu`, in
    ascending order: L's below the diagonal from lists[i] to lists[i + 1],
    U's above it from lists[n + 1 + i] to lists[n + 2 + i], both offsets into
@@ -497,7 +488,7 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
     double* rhs = rmc_dalloc(m, n); double* x = rmc_dalloc(m, n);
     if (!rhs || !x) { RMC_RELEASE; return rmc_exhausted(m); }
     for (size_t row = 0; row < n; ++row) { rhs[row] = -residual[row] / rmc_valid_scale(f->rscale[row]); x[row] = rhs[row]; }
-{%- if me.keep.doubles > 0 %}
+{%- if keep %}
     size_t* zeros = f->lists ? rmc_salloc(m, n) : NULL;
     if (f->lists && !zeros) { RMC_RELEASE; return rmc_exhausted(m); }
     bool solved = f->lists ? rmc_lu_solve_lists(f->lu, n, f->ipiv, f->lists, x, zeros) : rmc_lu_solve(f->lu, n, f->ipiv, x);
@@ -515,6 +506,29 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
     int result = rmc_dense_factor(m, jac, n, rscale, vscale, &factor);
     if (result == 0) result = rmc_dense_solve(m, &factor, residual, delta);
     RMC_RELEASE; return result;
+}
+{%- endmacro %}
+
+{%- macro projection_kernel(me, device=false) %}{%- set q = device_qualifier(device) %}
+{%- if me.kernel %}
+#define RMC_TOL {{ me.policy.tolerance }}
+#define RMC_REFRESH_ITERS {{ me.policy.refresh_iters }}
+#define RMC_REFINE_ITERS {{ me.policy.refine_iters }}
+#define RMC_TRUST_FRACTION {{ me.policy.trust_fraction }}
+#define RMC_TORN_ITERS {{ me.policy.torn_iters }}
+#define RMC_TORN_BACKTRACKS {{ me.policy.torn_backtracks }}
+#define RMC_TORN_DECREASE {{ me.policy.torn_decrease }}
+#define RMC_SEED_LEN {{ me.seed_len if me.seed_len > 0 else 1 }}
+#define RMC_ISOLATION_UNAVAILABLE 0
+#define RMC_ISOLATION_OUTPUT_VALUE 1
+#define RMC_ISOLATION_PROGRAM 2
+#define RMC_RUN_ISOLATOR 1
+{{- projection_numerics(me.work, device=device, keep=me.keep.doubles > 0) }}
+{{ c_array("rmc_variable_scale", "double", me.variable_scales, device=device) }}
+/* scaling.rs: model_variable_scale over SolveModel::solver_variable_scale */
+{{ q }} double rmc_model_scale(size_t index, double value) {
+    double magnitude = isfinite(value) ? fabs(value) : 0.0;
+    return rmc_max(rmc_valid_scale(rmc_variable_scale[index]), magnitude);
 }
 {%- if me.blocks|length > 0 %}
 /* The kernel reads a block through its descriptor (`rmc_block`): scalar
@@ -1689,6 +1703,267 @@ RMC_COLD {{ q }} int rmc_plan_converged(ModelInstance* m, const size_t* entries,
 {%- endif %}
 {%- endmacro %}
 
+{#- Projection onto the retained state manifold (`solve_blocks.state_manifold`):
+    manifold.rs `project_state_manifold` and `certify_state_manifold`. The
+    including unit emits `projection_numerics` first (with an arena at least
+    `mf.work`) and defines `ModelInstance` with `y` (the states first), `p`,
+    `rmc_tol`, the arena fields and `rmc_now(m)`, and declares `rmc_fault`
+    and its codes (`fault_declarations`), which report its faults. A
+    target calls `rmc_project_state_manifold` after each accepted step and
+    `rmc_certify_state_manifold` on a settled initialization point. With
+    `device=true` every function and table is `static __device__`: a lane
+    target passes the manifold to `device_kernel`, which emits it after the
+    refresh entries and before the device shims of `device_instance` end; its
+    numerics already size the arena for it (the refresh view of a lowered
+    model holds `mf.work`), and a smaller arena fails the build. -#}
+{%- macro manifold_kernel(mf, device=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
+{%- if mf.blocks|length > 0 %}
+#define RMC_MF_ROWS {{ mf.rows }}
+#define RMC_MF_STATES {{ mf.state_count }}
+#define RMC_MF_ITERS {{ mf.max_iters }}
+#define RMC_MF_MAX_M {{ mf.max_m }}
+#define RMC_MF_MAX_N {{ mf.max_n }}
+/* The including unit's arena holds this projection (a negative array size
+   otherwise fails the build, in C and in C++ alike). */
+typedef char rmc_mf_arena_check[(RMC_DWORK >= {{ mf.work.doubles }} && RMC_SWORK >= {{ mf.work.sizes }}) ? 1 : -1];
+/* One block: `m` residual rows over `n` state coordinates (m <= n), and the
+   `rmc_mf_pool` offsets of its rows and coordinates. */
+typedef struct { size_t m; size_t n; size_t rows; size_t y; } RmcManifoldBlock;
+{{ q }} const size_t rmc_mf_pool[{{ mf.pool|length }}] = {
+{%- for chunk in mf.pool|batch(24) %}
+    {% for value in chunk %}{{ value }},{% endfor %}
+{%- endfor %}
+};
+{{ q }} const RmcManifoldBlock rmc_mf_blocks[] = {
+{%- for b in mf.blocks %}
+    { {{ b.m }}, {{ b.n }}, {{ b.rows }}, {{ b.y }} },
+{%- endfor %}
+};
+#define RMC_MF_BLOCKS (sizeof(rmc_mf_blocks) / sizeof(rmc_mf_blocks[0]))
+/* ManifoldProjectionModel::manifold_variable_scale: each state's solver
+   variable scale */
+{{ q }} const double rmc_mf_scale[RMC_MF_STATES] = { {% for value in mf.state_scales %}{{ value }},{% endfor %} };
+/* manifold_execution.rs: eval_residual, every retained row. -1 error */
+{{ q }} int rmc_mf_residual(ModelInstance* m, double* o) {
+    (void)m;
+{%- for program in mf.residual.programs %}
+    {
+    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
+{%- for op in program.ops %}
+{{ scalar_op(op, "o", "-1", device=device) }}
+{%- endfor %}
+    }
+{%- endfor %}
+    return 0;
+}
+/* manifold_execution.rs: eval_directional, every retained row's derivative
+   along the state direction `seed`. -1 error */
+{{ q }} int rmc_mf_jvp(ModelInstance* m, const double* seed, double* o) {
+    (void)m; (void)seed;
+{%- for program in mf.jvp.programs %}
+    {
+    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
+{%- for op in program.ops %}
+{{ scalar_op(op, "o", "-1", device=device) }}
+{%- endfor %}
+    }
+{%- endfor %}
+    return 0;
+}
+/* manifold.rs: manifold_block_jacobian, column by column from the complete
+   directional rows (`seed` is all zero on entry and on return), into the
+   row-major m x n matrix `jac`. -1 error */
+{{ q }} int rmc_mf_jacobian(ModelInstance* m, const RmcManifoldBlock* b, double* seed, double* jvp, double* jac) {
+    const size_t* rows = rmc_mf_pool + b->rows; const size_t* y = rmc_mf_pool + b->y;
+    for (size_t col = 0; col < b->n; ++col) {
+        seed[y[col]] = 1.0;
+        for (size_t i = 0; i < RMC_MF_ROWS; ++i) jvp[i] = 0.0;
+        int evaluated = rmc_mf_jvp(m, seed, jvp);
+        seed[y[col]] = 0.0;
+        if (evaluated != 0) return -1;
+        for (size_t row = 0; row < b->m; ++row) jac[row * b->n + col] = jvp[rows[row]];
+    }
+    return 0;
+}
+/* manifold.rs: manifold_block_scales: the states' own scales and
+   scaling.rs: jacobian_row_scales with unit fallbacks */
+{{ q }} void rmc_mf_scales(const RmcManifoldBlock* b, const double* jac, double* rscale, double* vscale) {
+    const size_t* y = rmc_mf_pool + b->y;
+    for (size_t col = 0; col < b->n; ++col) vscale[col] = rmc_mf_scale[y[col]];
+    for (size_t row = 0; row < b->m; ++row) {
+        double scale = 0.0;
+        for (size_t col = 0; col < b->n; ++col) {
+            double contribution = fabs(jac[row * b->n + col]) * rmc_valid_scale(vscale[col]);
+            if (isfinite(contribution)) scale = rmc_max(scale, contribution);
+        }
+        rscale[row] = scale > 0.0 ? scale : 1.0;
+    }
+}
+/* nalgebra SVD::solve of a wide system (m < n): one-sided Jacobi on the
+   transpose, A^T V = W with orthogonal columns of norms sigma, so the
+   minimum-norm solution is W diag(1/sigma^2) V^T rhs, dropping singular
+   values at or below `eps`. -1 error */
+RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t rows, size_t cols, const double* rhs, double eps, double* x) {
+    RMC_MARK;
+    double* w = rmc_dalloc(m, cols * rows); double* v = rmc_dalloc(m, rows * rows);
+    if (!w || !v) { RMC_RELEASE; return rmc_exhausted(m); }
+    for (size_t i = 0; i < cols; ++i) for (size_t j = 0; j < rows; ++j) w[i * rows + j] = a[j * cols + i];
+    for (size_t j = 0; j < rows; ++j) v[j * rows + j] = 1.0;
+    for (int sweep = 0; sweep < 64; ++sweep) {
+        bool rotated = false;
+        for (size_t p = 0; p + 1 < rows; ++p) for (size_t q = p + 1; q < rows; ++q) {
+            double alpha = 0.0, beta = 0.0, gamma = 0.0;
+            for (size_t i = 0; i < cols; ++i) { alpha += w[i * rows + p] * w[i * rows + p]; beta += w[i * rows + q] * w[i * rows + q]; gamma += w[i * rows + p] * w[i * rows + q]; }
+            if (fabs(gamma) <= DBL_EPSILON * sqrt(alpha * beta)) continue;
+            rotated = true;
+            double zeta = (beta - alpha) / (2.0 * gamma);
+            double t = (zeta >= 0.0 ? 1.0 : -1.0) / (fabs(zeta) + sqrt(1.0 + zeta * zeta));
+            double c = 1.0 / sqrt(1.0 + t * t), s = c * t;
+            for (size_t i = 0; i < cols; ++i) { double wp = w[i * rows + p], wq = w[i * rows + q]; w[i * rows + p] = c * wp - s * wq; w[i * rows + q] = s * wp + c * wq; }
+            for (size_t i = 0; i < rows; ++i) { double vp = v[i * rows + p], vq = v[i * rows + q]; v[i * rows + p] = c * vp - s * vq; v[i * rows + q] = s * vp + c * vq; }
+        }
+        if (!rotated) break;
+    }
+    for (size_t i = 0; i < cols; ++i) x[i] = 0.0;
+    for (size_t j = 0; j < rows; ++j) {
+        double sigma2 = 0.0, projection = 0.0;
+        for (size_t i = 0; i < cols; ++i) sigma2 += w[i * rows + j] * w[i * rows + j];
+        for (size_t i = 0; i < rows; ++i) projection += v[i * rows + j] * rhs[i];
+        if (!(sqrt(sigma2) > eps)) continue;
+        double coefficient = projection / sigma2;
+        for (size_t i = 0; i < cols; ++i) x[i] += coefficient * w[i * rows + j];
+    }
+    RMC_RELEASE; return 0;
+}
+/* scaling.rs: scaled_newton_delta of a manifold block: the square system
+   through the dense LU and its SVD fallback, a wide one through its
+   minimum-norm SVD solution, both with the rank tolerance `tol`. -1 error,
+   1 solved */
+{{ q }} int rmc_mf_newton_delta(ModelInstance* m, const RmcManifoldBlock* b, const double* jac, const double* residual, const double* rscale, const double* vscale, double tol, double* delta) {
+    if (b->m == b->n) {
+        double saved = m->rmc_tol; m->rmc_tol = tol;
+        int result = rmc_scaled_newton_delta(m, jac, b->n, residual, rscale, vscale, delta);
+        m->rmc_tol = saved; return result;
+    }
+    RMC_MARK; int result = 1;
+    double* scaled = rmc_dalloc(m, b->m * b->n); double* rhs = rmc_dalloc(m, b->m); double* x = rmc_dalloc(m, b->n);
+    if (!scaled || !rhs || !x) { RMC_RELEASE; return rmc_exhausted(m); }
+    for (size_t row = 0; row < b->m; ++row) {
+        rhs[row] = -residual[row] / rmc_valid_scale(rscale[row]);
+        for (size_t col = 0; col < b->n; ++col) scaled[row * b->n + col] = jac[row * b->n + col] * rmc_valid_scale(vscale[col]) / rmc_valid_scale(rscale[row]);
+    }
+    if (rmc_mf_wide_solve(m, scaled, b->m, b->n, rhs, tol, x) != 0) result = -1;
+    if (result == 1) for (size_t col = 0; col < b->n; ++col) delta[col] = x[col] * rmc_valid_scale(vscale[col]);
+    RMC_RELEASE; return result;
+}
+/* projection.rs: algebraic_step_at_resolution */
+{{ q }} bool rmc_mf_at_resolution(double current, double candidate) {
+    return candidate == current || candidate == nextafter(current, {{ "HUGE_VAL" if device else "INFINITY" }}) || candidate == nextafter(current, {{ "-HUGE_VAL" if device else "-INFINITY" }});
+}
+/* projection.rs: next_scaled_backtrack; false when no halved correction is
+   larger than its variable's scaled tolerance */
+{{ q }} bool rmc_mf_backtrack(double* alpha, const double* delta, const double* vscale, size_t n, double tol) {
+    double next = *alpha * 0.5;
+    if (!(next > 0.0 && next < *alpha)) return false;
+    for (size_t i = 0; i < n; ++i) if (fabs(next * delta[i]) > rmc_scaled_tolerance(tol, vscale[i])) { *alpha = next; return true; }
+    return false;
+}
+/* manifold.rs: evaluate_manifold_block: the complete residual `full`, the
+   block's rows, Jacobian and scales. -1 error */
+{{ q }} int rmc_mf_evaluate(ModelInstance* m, const RmcManifoldBlock* b, double* seed, double* full, double* residual, double* jac, double* rscale, double* vscale) {
+    const size_t* rows = rmc_mf_pool + b->rows;
+    if (rmc_mf_residual(m, full) != 0) return -1;
+    for (size_t row = 0; row < b->m; ++row) residual[row] = full[rows[row]];
+    double* jvp = residual + b->m;
+    if (rmc_mf_jacobian(m, b, seed, jvp, jac) != 0) return -1;
+    rmc_mf_scales(b, jac, rscale, vscale);
+    return 0;
+}
+/* manifold.rs: project_manifold_block: one scaled Newton correction of the
+   block states, halved until the scaled residual decreases; the states are
+   restored when no trial is accepted. -1 error */
+{{ q }} int rmc_mf_project_block(ModelInstance* m, const RmcManifoldBlock* b, double tol, double* seed, double* full, RmcUpdate* update) {
+    RMC_MARK; int result = 0;
+    const size_t* rows = rmc_mf_pool + b->rows; const size_t* y = rmc_mf_pool + b->y;
+    size_t mm = b->m, n = b->n;
+    double* residual = rmc_dalloc(m, mm + RMC_MF_ROWS); double* jac = rmc_dalloc(m, mm * n); double* rscale = rmc_dalloc(m, mm); double* vscale = rmc_dalloc(m, n); double* delta = rmc_dalloc(m, n); double* saved = rmc_dalloc(m, n);
+    if (!residual || !jac || !rscale || !vscale || !delta || !saved) { RMC_RELEASE; return rmc_exhausted(m); }
+    update->changed = false; update->settled = false;
+    if (rmc_mf_evaluate(m, b, seed, full, residual, jac, rscale, vscale) != 0) { RMC_RELEASE; return -1; }
+    if (rmc_scaled_converged(tol, residual, rscale, mm)) { update->settled = true; RMC_RELEASE; return 0; }
+    double before = rmc_scaled_norm(residual, rscale, mm);
+    int solved = rmc_mf_newton_delta(m, b, jac, residual, rscale, vscale, tol, delta);
+    if (solved != 1) { RMC_RELEASE; return solved < 0 ? -1 : 0; }
+    for (size_t i = 0; i < n; ++i) saved[i] = m->y[y[i]];
+    double alpha = 1.0;
+    for (;;) {
+        for (size_t i = 0; i < n; ++i) m->y[y[i]] = saved[i];
+        bool changed = false, at_resolution = true, finite_step = true;
+        for (size_t i = 0; i < n; ++i) {
+            double candidate = saved[i] + alpha * delta[i];
+            if (!isfinite(candidate)) { finite_step = false; break; }
+            changed = changed || candidate != saved[i];
+            at_resolution = at_resolution && rmc_mf_at_resolution(saved[i], candidate);
+            m->y[y[i]] = candidate;
+        }
+        if (finite_step && changed) {
+            if (rmc_mf_residual(m, full) != 0) { result = -1; break; }
+            for (size_t row = 0; row < mm; ++row) residual[row] = full[rows[row]];
+            double after = rmc_scaled_norm(residual, rscale, mm);
+            if (isfinite(after) && (after <= fabs(tol) || (!at_resolution && after < before))) {
+                update->changed = true; update->settled = after <= fabs(tol);
+                RMC_RELEASE; return 0;
+            }
+        }
+        if (at_resolution || !rmc_mf_backtrack(&alpha, delta, vscale, n, tol)) break;
+    }
+    for (size_t i = 0; i < n; ++i) m->y[y[i]] = saved[i];
+    RMC_RELEASE; return result;
+}
+/* manifold.rs: project_state_manifold: up to RMC_MF_ITERS sweeps over the
+   blocks until every block settles; on a failure the states are restored and
+   the worst retained row is reported. `*changed` tells whether a state
+   moved. -1 error */
+{{ api }} int rmc_project_state_manifold(ModelInstance* m, double tol, bool* changed) {
+    RMC_MARK; int result = -1;
+    *changed = false;
+    double* before = rmc_dalloc(m, RMC_MF_STATES); double* full = rmc_dalloc(m, RMC_MF_ROWS); double* seed = rmc_dalloc(m, RMC_MF_STATES);
+    if (!before || !full || !seed) { RMC_RELEASE; return rmc_exhausted(m); }
+    for (size_t i = 0; i < RMC_MF_STATES; ++i) before[i] = m->y[i];
+    bool failed = false;
+    for (int sweep = 0; sweep < RMC_MF_ITERS && !failed; ++sweep) {
+        bool settled = true, moved = false;
+        for (size_t k = 0; k < RMC_MF_BLOCKS; ++k) {
+            RmcUpdate update;
+            if (rmc_mf_project_block(m, &rmc_mf_blocks[k], tol, seed, full, &update) != 0) { failed = true; break; }
+            settled = settled && update.settled; moved = moved || update.changed;
+        }
+        if (failed) break;
+        if (settled) { result = 0; break; }
+        if (!moved) break;
+    }
+    if (result != 0 && !failed) rmc_fault(m, RMC_FAULT_MANIFOLD, RMC_NO_SITE);
+    if (result != 0) for (size_t i = 0; i < RMC_MF_STATES; ++i) m->y[i] = before[i];
+    else for (size_t i = 0; i < RMC_MF_STATES; ++i) *changed = *changed || before[i] != m->y[i];
+    RMC_RELEASE; return result;
+}
+/* manifold.rs: certify_state_manifold: every block's rows within the scaled
+   tolerance at the current states, which it never changes. -1 error */
+{{ api }} int rmc_certify_state_manifold(ModelInstance* m, double tol) {
+    RMC_MARK;
+    double* full = rmc_dalloc(m, RMC_MF_ROWS); double* seed = rmc_dalloc(m, RMC_MF_STATES);
+    double* residual = rmc_dalloc(m, RMC_MF_MAX_M + RMC_MF_ROWS); double* jac = rmc_dalloc(m, RMC_MF_MAX_M * RMC_MF_MAX_N); double* rscale = rmc_dalloc(m, RMC_MF_MAX_M); double* vscale = rmc_dalloc(m, RMC_MF_MAX_N);
+    if (!full || !seed || !residual || !jac || !rscale || !vscale) { RMC_RELEASE; return rmc_exhausted(m); }
+    for (size_t k = 0; k < RMC_MF_BLOCKS; ++k) {
+        const RmcManifoldBlock* b = &rmc_mf_blocks[k];
+        if (rmc_mf_evaluate(m, b, seed, full, residual, jac, rscale, vscale) != 0) { RMC_RELEASE; return -1; }
+        if (!rmc_scaled_converged(tol, residual, rscale, b->m)) { rmc_fault(m, RMC_FAULT_MANIFOLD_INCONSISTENT, RMC_NO_SITE); RMC_RELEASE; return -1; }
+    }
+    RMC_RELEASE; return 0;
+}
+{%- endif %}
+{%- endmacro %}
+
 {#- Every issued exact-assignment program once: 0 stored, 1 a non-finite
     store, -1 a failed pure call. -#}
 {%- macro assignment_functions(me, device=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
@@ -2285,17 +2560,20 @@ typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nen
 {%- endmacro %}
 
 {#- The MLS §8.6 initialization of solve_runtime/initial_projection.rs:
-    settle_initialization_system, for a system whose residual rows are all
-    evaluated on the settled coordinates (the admitted C profile). Combined
-    unknown indices below the solver length are solver coordinates, the rest
-    parameters. -#}
-{%- macro initialization_kernel(me, prefix, device=false) %}{%- set q = device_qualifier(device) %}
+    settle_initialization_system. Its residual rows are evaluated on the
+    settled coordinates when a row role reads a reconstructed algebraic
+    (`init.settled`), else on the instance coordinates, where a one-row block
+    first tries its row's isolation of the unknown and the block Jacobian is
+    the residual's partial forward derivative (InitialProjectionModel without
+    refreshes_algebraic_reads). Combined unknown indices below the solver
+    length are solver coordinates, the rest parameters. -#}
+{%- macro initialization_kernel(me, prefix, device=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
 {%- set init = me.init %}
 {%- if init.rows > 0 %}
 #define RMC_INIT_ROWS {{ init.rows }}
 #define RMC_INIT_Y_LEN {{ init.y_len }}
 #define RMC_UPDATE_ITERS {{ me.policy.update_iters }}
-typedef struct { size_t n; size_t rows; size_t unknowns; size_t fallback; size_t relax; size_t row_ptr; size_t col_idx; bool pattern; } RmcInitBlock;
+typedef struct { size_t n; size_t rows; size_t unknowns; size_t fallback; size_t relax; size_t row_ptr; size_t col_idx; bool pattern; size_t single; size_t row; size_t iso; } RmcInitBlock;
 {{ q }} const size_t rmc_init_pool[{{ init.pool|length }}] = {
 {%- for chunk in init.pool|batch(24) %}
     {% for value in chunk %}{{ value }},{% endfor %}
@@ -2303,9 +2581,9 @@ typedef struct { size_t n; size_t rows; size_t unknowns; size_t fallback; size_t
 };
 {{ q }} const RmcInitBlock rmc_init_blocks[] = {
 {%- for b in init.blocks %}
-    { {{ b.n }}, {{ b.rows }}, {{ b.unknowns }}, {{ b.fallback }}, {{ b.relax }}, {{ b.row_ptr }}, {{ b.col_idx }}, {{ "true" if b.pattern else "false" }} },
+    { {{ b.n }}, {{ b.rows }}, {{ b.unknowns }}, {{ b.fallback }}, {{ b.relax }}, {{ b.row_ptr }}, {{ b.col_idx }}, {{ "true" if b.pattern else "false" }}, {{ b.single }}, {{ b.row }}, {{ b.iso }} },
 {%- else %}
-    { 0, 0, 0, 0, 0, 0, 0, false },
+    { 0, 0, 0, 0, 0, 0, 0, false, 0, 0, 0 },
 {%- endfor %}
 };
 #define RMC_INIT_BLOCKS (sizeof(rmc_init_blocks) / sizeof(rmc_init_blocks[0]))
@@ -2331,6 +2609,7 @@ typedef struct { size_t n; size_t rows; size_t unknowns; size_t fallback; size_t
     if (combined < RMC_INIT_Y_LEN) return rmc_model_scale(combined, value);
     return fmax(rmc_valid_scale(pscale[combined - RMC_INIT_Y_LEN]), isfinite(value) ? fabs(value) : 0.0);
 }
+{%- if init.settled %}
 /* initial_projection.rs: settled_initial_coordinates: the bindings and the
    uncertified algebraic refresh alternate on the instance coordinates until
    the bindings stop changing; the caller saves and restores them. -1 error */
@@ -2356,6 +2635,53 @@ RMC_COLD {{ q }} int rmc_init_settled(ModelInstance* m, double* out) {
     memcpy(m->y, y, sizeof(m->y)); memcpy(m->p, p, sizeof(m->p)); m->parameters_dirty = dirty;
     RMC_RELEASE; return result;
 }
+{%- else %}
+/* initial_projection.rs: InitialProjectionModel::eval_initial_residual on the
+   instance coordinates: no row reads a continuous algebraic. -1 error */
+RMC_COLD {{ q }} int rmc_init_settled(ModelInstance* m, double* out) {
+    return rmc_init_residual(m, out) != 0 ? -1 : 0;
+}
+{%- if init.single_rows.programs|length > 0 %}
+{%- for program in init.single_rows.programs %}
+{{ program_function("rmc_init_row_p" ~ loop.index0, program, "ModelInstance* m, double* o", false, false, device=device) }}
+{%- endfor %}
+{%- for program in init.single_isolators.programs %}
+{{ program_function("rmc_init_iso_p" ~ loop.index0, program, "ModelInstance* m, double* o", false, false, device=device) }}
+{%- endfor %}
+/* InitialProjectionModel::eval_initial_residual_row: the one-row block's row
+   output on the instance coordinates. -1 error */
+RMC_COLD {{ q }} int rmc_init_row(ModelInstance* m, const RmcInitBlock* b, double* value) {
+    double o[1] = { 0.0 }; int result = -1;
+    switch (b->row) {
+{%- for program in init.single_rows.programs %}
+    case {{ loop.index0 }}: result = rmc_init_row_p{{ loop.index0 }}(m, o); break;
+{%- endfor %}
+    default: break;
+    }
+    *value = o[0];
+    return result != 0 ? -1 : 0;
+}
+/* InitialProjectionModel::eval_initial_target_value: the row's isolation of
+   the block unknown, or the row's own value when the row does not read the
+   unknown (single 1). -1 error */
+RMC_COLD {{ q }} int rmc_init_target(ModelInstance* m, const RmcInitBlock* b, double* value) {
+    if (b->single == 1) return rmc_init_row(m, b, value);
+{%- if init.single_isolators.programs|length > 0 %}
+    double o[1] = { 0.0 }; int result = -1;
+    switch (b->iso) {
+{%- for program in init.single_isolators.programs %}
+    case {{ loop.index0 }}: result = rmc_init_iso_p{{ loop.index0 }}(m, o); break;
+{%- endfor %}
+    default: break;
+    }
+    *value = o[0];
+    return result != 0 ? -1 : 0;
+{%- else %}
+    *value = NAN; return -1;
+{%- endif %}
+}
+{%- endif %}
+{%- endif %}
 {%- set tan = init.tangent %}
 #define RMC_TAN_OUTPUTS {{ tan.max_outputs }}
 /* JVP rows `(function, output offset, ...)` with `stride` entries each, under
@@ -2370,6 +2696,7 @@ RMC_COLD {{ q }} int rmc_tan_rows(ModelInstance* m, const size_t* entries, size_
     }
     return 0;
 }
+{%- if init.settled %}
 {%- if tan.nblocks > 0 %}
 #define RMC_TAN_BLOCKS {{ tan.nblocks }}
 #define RMC_TAN_ROWS {{ tan.nrows }}
@@ -2519,6 +2846,26 @@ RMC_COLD {{ q }} int rmc_init_jacobian(ModelInstance* m, const RmcInitBlock* b, 
     memcpy(m->y, y, sizeof(m->y)); memcpy(m->p, p, sizeof(m->p)); m->parameters_dirty = dirty;
     RMC_RELEASE; return result;
 }
+{%- else %}
+/* initial.rs: initial_block_jacobian through eval_partial_initial_jacobian_v:
+   the residual rows' JVP at the instance coordinates along each unknown.
+   Row-major over the block. -1 error */
+RMC_COLD {{ q }} int rmc_init_jacobian(ModelInstance* m, const RmcInitBlock* b, double* jac) {
+    RMC_MARK; int result = 0; size_t n = b->n;
+    const size_t* rows = rmc_init_pool + {{ tan.residual }};
+    double* seed = rmc_dalloc(m, RMC_SEED_LEN); double* residual = rmc_dalloc(m, RMC_INIT_ROWS); double* out = rmc_dalloc(m, RMC_TAN_OUTPUTS + 1);
+    if (!seed || !residual || !out) { RMC_RELEASE; return rmc_exhausted(m); }
+    memset(seed, 0, RMC_SEED_LEN * sizeof(double));
+    for (size_t col = 0; col < n && result == 0; ++col) {
+        size_t unknown = rmc_init_pool[b->unknowns + col];
+        seed[unknown] = 1.0;
+        if (rmc_tan_rows(m, rows, RMC_INIT_ROWS, 2, seed, out, residual) != 0) result = -1;
+        seed[unknown] = 0.0;
+        for (size_t row = 0; row < n && result == 0; ++row) jac[row * n + col] = residual[rmc_init_pool[b->rows + row]];
+    }
+    RMC_RELEASE; return result;
+}
+{%- endif %}
 /* scaling.rs: initial_block_scales (variable scales, the row-target
    fallbacks, and jacobian_row_scales over the issued pattern when present). */
 RMC_COLD {{ q }} void rmc_init_scales(ModelInstance* m, const RmcInitBlock* b, const double* pscale, const double* jac, double* rscale, double* vscale) {
@@ -2593,12 +2940,61 @@ RMC_COLD {{ q }} int rmc_init_relax(ModelInstance* m, const RmcInitBlock* b, con
     if (result != 1) *slot = previous;
     RMC_RELEASE; return result;
 }
-/* initial.rs: project_initial_block on the settled rows, where neither
-   singleton assignment applies (the settled model isolates no row); -1 error */
+{%- if not init.settled and init.single_rows.programs|length > 0 %}
+/* initial.rs: project_initial_singleton_assignment at the row-target
+   fallback scale; -1 error, 0 declined, 1 done */
+RMC_COLD {{ q }} int rmc_init_singleton(ModelInstance* m, const RmcInitBlock* b, const double* pscale, RmcUpdate* update) {
+    size_t unknown = rmc_init_pool[b->unknowns]; size_t target = rmc_init_pool[b->fallback];
+    double* slot = rmc_init_slot(m, unknown);
+    double vscale = rmc_init_scale(pscale, unknown, *slot);
+    double row_tol = rmc_scaled_tolerance(m->rmc_tol, target != 0 ? rmc_init_scale(pscale, target - 1, m->y[target - 1]) : vscale);
+    double variable_tol = rmc_scaled_tolerance(m->rmc_tol, vscale);
+    double before = 0.0, value = 0.0, after = 0.0;
+    if (rmc_init_row(m, b, &before) != 0) return -1;
+    if (!isfinite(before)) return 1;
+    if (rmc_init_target(m, b, &value) != 0) return -1;
+    if (!isfinite(value)) return 0;
+    double previous = *slot; *slot = value;
+    if (rmc_init_row(m, b, &after) != 0) return -1;
+    double step = previous - value;
+    /* singleton.rs: singleton_assignment_improves */
+    bool improves = isfinite(after) && (fabs(after) + row_tol < fabs(before)
+        || (fabs(after) <= row_tol && fabs(after) < fabs(before) && fabs(step) <= variable_tol));
+    if (improves) { update->changed = fabs(step) > variable_tol; update->settled = fabs(after) <= row_tol; return 1; }
+    *slot = previous; return 0;
+}
+/* initial.rs: project_initial_full_residual_singleton_assignment at the
+   block's Jacobian scales; -1 error, 0 declined, 1 done */
+RMC_COLD {{ q }} int rmc_init_full_singleton(ModelInstance* m, const RmcInitBlock* b, double before, double rscale, double vscale, RmcUpdate* update) {
+    double value = 0.0;
+    if (rmc_init_target(m, b, &value) != 0) return -1;
+    if (!isfinite(value)) return 0;
+    RMC_MARK;
+    double* residual = rmc_dalloc(m, RMC_INIT_ROWS);
+    if (!residual) { RMC_RELEASE; return rmc_exhausted(m); }
+    double* slot = rmc_init_slot(m, rmc_init_pool[b->unknowns]); double previous = *slot;
+    *slot = value;
+    if (rmc_init_settled(m, residual) != 0) { RMC_RELEASE; return -1; }
+    double after = residual[rmc_init_pool[b->rows]];
+    double row_tol = rmc_scaled_tolerance(m->rmc_tol, rscale), variable_tol = rmc_scaled_tolerance(m->rmc_tol, vscale);
+    int result = 0;
+    if (isfinite(after) && fabs(after) + row_tol < fabs(before)) { update->changed = fabs(previous - value) > variable_tol; update->settled = fabs(after) <= row_tol; result = 1; }
+    else *slot = previous;
+    RMC_RELEASE; return result;
+}
+{%- endif %}
+/* initial.rs: project_initial_block; the singleton assignments apply on the
+   instance coordinates alone (the settled model isolates no row); -1 error */
 RMC_COLD {{ q }} int rmc_init_block(ModelInstance* m, const RmcInitBlock* b, const double* pscale, RmcUpdate* update) {
     RMC_MARK; size_t n = b->n; int result = 0;
     update->changed = false; update->settled = false;
     if (n == 0) { update->settled = true; RMC_RELEASE; return 0; }
+{%- if not init.settled and init.single_rows.programs|length > 0 %}
+    if (b->single != 0) {
+        int done = rmc_init_singleton(m, b, pscale, update);
+        if (done != 0) { RMC_RELEASE; return done < 0 ? -1 : 0; }
+    }
+{%- endif %}
     double* residual = rmc_dalloc(m, RMC_INIT_ROWS); double* selected = rmc_dalloc(m, n); double* jac = rmc_dalloc(m, n * n);
     double* rscale = rmc_dalloc(m, n); double* vscale = rmc_dalloc(m, n); double* delta = rmc_dalloc(m, n);
     if (!residual || !selected || !jac || !rscale || !vscale || !delta) { RMC_RELEASE; return rmc_exhausted(m); }
@@ -2608,6 +3004,12 @@ RMC_COLD {{ q }} int rmc_init_block(ModelInstance* m, const RmcInitBlock* b, con
     if (rmc_init_jacobian(m, b, jac) != 0) { RMC_RELEASE; return -1; }
     rmc_init_scales(m, b, pscale, jac, rscale, vscale);
     if (rmc_scaled_converged(m->rmc_tol, selected, rscale, n)) { update->settled = true; RMC_RELEASE; return 0; }
+{%- if not init.settled and init.single_rows.programs|length > 0 %}
+    if (b->single != 0) {
+        int done = rmc_init_full_singleton(m, b, selected[0], rscale[0], vscale[0], update);
+        if (done != 0) { RMC_RELEASE; return done < 0 ? -1 : 0; }
+    }
+{%- endif %}
     if (n == 1) {
         int relaxed = rmc_init_relax(m, b, selected, jac, rscale, vscale);
         if (relaxed != 0) { update->changed = relaxed == 1; RMC_RELEASE; return relaxed < 0 ? -1 : 0; }
@@ -2674,21 +3076,97 @@ RMC_COLD {{ q }} int rmc_init_project(ModelInstance* m) {
     }
     RMC_RELEASE; return result;
 }
+{%- if me.state_manifold %}
+/* manifold_kernel, which the including unit emits after this kernel. */
+{{ api }} int rmc_certify_state_manifold(ModelInstance* m, double tol);
+{%- endif %}
+{%- set delays = init.delays %}
+{%- if delays.count > 0 %}
+#define RMC_INIT_DELAYS {{ delays.count }}
+{{ q }} const size_t rmc_init_delay_slot[RMC_INIT_DELAYS] = { {% for value in delays.value_parameters %}{{ value }},{% endfor %} };
+/* delay.rs: DelayRuntime::evaluate_channel_rows: every channel's source,
+   delay time and maximum delay at the instance coordinate. -1 error */
+{{ q }} int rmc_init_delay_rows(ModelInstance* m, double* source, double* delay_time, double* delay_max) {
+{%- for rows in [(delays.source, "source"), (delays.delay_time, "delay_time"), (delays.delay_max, "delay_max")] %}
+{%- for program in rows[0].programs %}
+    {
+    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
+{%- for op in program.ops %}
+{{ scalar_op(op, rows[1], "-1", device=device) }}
+{%- endfor %}
+    }
+{%- endfor %}
+{%- endfor %}
+    return 0;
+}
+/* initial_projection.rs: refresh_initial_delay_values, DelayRuntime::refresh
+   before any history is committed (MLS §3.7.2: delay(u, ...) = u during
+   initialization): the delay times and maxima are checked
+   (validate_delay_values) and each delayed value is its source at the
+   current coordinate{% if delays.reads_algebraics %}, its algebraics refreshed on a copy (the stored ones
+   are only seeds){% endif %}. -1 error, 0 unchanged, 1 a delayed value moved
+   beyond the tolerance (solve_ops.rs: runtime_value_changed). */
+RMC_COLD {{ q }} int rmc_init_delays(ModelInstance* m) {
+    RMC_MARK; int result = 0;
+    double* source = rmc_dalloc(m, 3 * RMC_INIT_DELAYS);
+    if (!source) { RMC_RELEASE; return rmc_exhausted(m); }
+    double* delay_time = source + RMC_INIT_DELAYS; double* delay_max = delay_time + RMC_INIT_DELAYS;
+{%- if delays.reads_algebraics %}
+    double* y = rmc_dalloc(m, Y_LEN);
+    if (!y) { RMC_RELEASE; return rmc_exhausted(m); }
+    memcpy(y, m->y, sizeof(m->y));
+    int rows = refresh_algebraics(m) == {{ prefix }}OK ? rmc_init_delay_rows(m, source, delay_time, delay_max) : -1;
+    memcpy(m->y, y, sizeof(m->y));
+    if (rows != 0) { RMC_RELEASE; return -1; }
+{%- else %}
+    if (rmc_init_delay_rows(m, source, delay_time, delay_max) != 0) { RMC_RELEASE; return -1; }
+{%- endif %}
+    for (size_t k = 0; k < RMC_INIT_DELAYS; ++k) {
+        if (!isfinite(delay_time[k]) || delay_time[k] < 0.0) { rmc_fault(m, RMC_FAULT_DELAY_TIME, RMC_NO_SITE); RMC_RELEASE; return -1; }
+        if (!isfinite(delay_max[k]) || delay_max[k] < delay_time[k]) { rmc_fault(m, RMC_FAULT_DELAY_MAX, RMC_NO_SITE); RMC_RELEASE; return -1; }
+    }
+    for (size_t k = 0; k < RMC_INIT_DELAYS; ++k) {
+        double* slot = &m->p[rmc_init_delay_slot[k]];
+        const double before = *slot, after = source[k];
+        if (before != after && (!isfinite(before) || !isfinite(after)
+            || fabs(before - after) > fabs(m->rmc_tol) * fmax(1.0, fmax(fabs(before), fabs(after))))) result = 1;
+        *slot = after;
+    }
+    RMC_RELEASE; return result;
+}
+{%- endif %}
 /* solve_runtime/initial_projection.rs: settle_initialization_system at the
-   FMI tolerance; the certified continuous refresh follows at the refresh
-   tolerance. */
+   FMI tolerance{% if me.state_manifold %}, then the settled states certified on the retained
+   manifold at that tolerance (the linked kernel's CertifyInitial){% endif %};
+   the certified continuous refresh follows at the refresh tolerance.{% if delays.count > 0 %} Every
+   pass first holds each delayed value at its source, and refreshes it again
+   after the projection: a moved value sends the pass round again, as a
+   changed binding does.{% endif %} */
 RMC_COLD {{ q }} {{ prefix }}Status rmc_initialize(ModelInstance* m, double tolerance) {
     {{ prefix }}Status status = {{ prefix }}Error;
     if (m->rmc_fatal) return status;
     m->rmc_tol = tolerance > 0.0 ? tolerance : RMC_TOL; m->rmc_certify = false;
     for (int iteration = 0; iteration < RMC_UPDATE_ITERS; ++iteration) {
+{%- if delays.count > 0 %}
+        if (rmc_init_delays(m) < 0) break;
+{%- endif %}
         if (rmc_apply_updates(m, true) < 0) break;
         m->parameters_dirty = false;
         if (rmc_init_project(m) != 0) break;
+{%- if delays.count > 0 %}
+        int delayed = rmc_init_delays(m);
+        if (delayed < 0) break;
+{%- endif %}
         int changed = rmc_apply_updates(m, true);
         if (changed < 0) break;
-        if (changed == 0) { status = {{ prefix }}OK; break; }
+        if (changed == 0{% if delays.count > 0 %} && delayed == 0{% endif %}) { status = {{ prefix }}OK; break; }
     }
+{%- if me.state_manifold %}
+    if (status == {{ prefix }}OK && !m->rmc_fatal && rmc_certify_state_manifold(m, m->rmc_tol) != 0) {
+        m->rmc_tol = RMC_TOL; m->rmc_certify = true;
+        return {{ prefix }}Error;
+    }
+{%- endif %}
     m->rmc_tol = RMC_TOL; m->rmc_certify = true;
     if (m->rmc_fatal) return {{ prefix }}Error;
     if (status != {{ prefix }}OK) rmc_fault(m, RMC_FAULT_INIT_PROJECTION, RMC_NO_SITE);
@@ -3042,7 +3520,8 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
 
     `device_instance` declares the instance and what the kernel reads around
     it; `device_kernel` defines the kernel and `rmc_lane_reset`, which resets
-    a lane's workspace. Between the two, the including unit defines the
+    a lane's workspace, and given a retained state manifold
+    (`solve_blocks.state_manifold`) its projection (`manifold_kernel`). Between the two, the including unit defines the
     parameter refresh every refresh entry runs first,
     `static __device__ <prefix>Status refresh_parameters(ModelInstance* m)`,
     and, for a kernel with an initialization (`me.init.rows > 0`), the
@@ -3111,7 +3590,7 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
 {{ kernel_declarations(me, device=true) }}{{ linear_solve_kernel(device=true) }}
 {{ typed_function_prototypes(typed_pure_calls, typed_directional_calls if me.blocks|length > 0 or me.table.jvp.programs|length > 0 else [], device=true) }}
 {%- endmacro %}
-{%- macro device_kernel(solve, me, prefix) %}
+{%- macro device_kernel(solve, me, prefix, manifold=none) %}
 /* A pure call's assertion, as the component's observer answers it
    (scalar_kernel.jinja: observers) without its messages: an observation the
    model does not issue, or one with another capture count, fails the call;
@@ -3157,6 +3636,9 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
 {{ jacobian_unit(me, device=true) }}
 {{ assignment_functions(me, device=true) }}
 {{ refresh_entries(solve, me, prefix, device=true) }}
+{%- if manifold %}
+{{ manifold_kernel(manifold, device=true) }}
+{%- endif %}
 #pragma pop_macro("memcmp")
 #pragma pop_macro("snprintf")
 {%- endmacro %}

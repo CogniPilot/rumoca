@@ -7,7 +7,9 @@
 //! `Modelica.Electrical.Digital.Delay.TransportDelay` indexes a Logic table
 //! with `integer(delay(Integer(pre(x)), d))`. A loop through a delay identity
 //! settles to its initial solution within the event iteration tolerance,
-//! the same change test every other settle step uses.
+//! the same change test every other settle step uses. An initial equation
+//! that reads a delay reads its source, settled with the rest of the
+//! initialization.
 
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae};
@@ -89,4 +91,83 @@ fn initialization_solves_a_loop_through_a_delay_identity() {
     // delay(x, d) = x at the start, so x = 1 + 0.5 * x gives x = 2.
     assert!((value_at("P.IdentityLoop", "x", 0.05) - 2.0).abs() < 1.0e-6);
     assert_eq!(value_at("P.IdentityLoop", "k", 0.05), 1.0);
+}
+
+const INITIAL_EQUATIONS: &str = r#"
+package Q
+  model DelayedState
+    parameter Real g = 3;
+    parameter Real k(fixed = false, start = 1);
+    Real x(start = 1, fixed = true);
+    Real w;
+    Real d;
+    Real gain;
+  initial equation
+    w = g + 0.5 * x;
+  equation
+    gain = k;
+    d = delay(x, 0.2);
+    w = k * k * k + k + d;
+    der(x) = -k * x;
+  end DelayedState;
+  model DelayedAlgebraic
+    parameter Real g = 3.25;
+    parameter Real k(fixed = false, start = 1);
+    Real x(start = 0.5);
+    Real y;
+    Real w;
+    Real d;
+    Real gain;
+  initial equation
+    y = 2;
+    w = g;
+  equation
+    gain = k;
+    y = x + x * x * x;
+    d = delay(y, 0.1);
+    w = k * k * k + k + d;
+    der(x) = -k * x;
+  end DelayedAlgebraic;
+end Q;
+"#;
+
+/// The values of `names` at the start of `model` of `INITIAL_EQUATIONS`.
+fn initial_values<const N: usize>(model: &str, names: [&str; N]) -> [f64; N] {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(INITIAL_EQUATIONS, "DelayInitialEquations.mo")
+        .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
+    let result = simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.05,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("{model} simulates: {error:?}"));
+    names.map(|name| {
+        let column = result
+            .names
+            .iter()
+            .position(|candidate| candidate == name)
+            .unwrap_or_else(|| panic!("{model} exposes {name}"));
+        result.data[column][0]
+    })
+}
+
+/// `delay(x, 0.2) = x = 1` while initializing, so `k^3 + k = 3 + 0.5 - 1`.
+#[test]
+fn an_initial_equation_reads_a_delay_through_its_source() {
+    let [k, d] = initial_values("Q.DelayedState", ["gain", "d"]);
+    assert_eq!(d, 1.0);
+    assert!((k * k * k + k - 2.5).abs() <= 1e-6, "k = {k}");
+}
+
+/// The initial equations give `y = 2`, so `delay(y, 0.1)` is 2, not the
+/// value of `y` at its seed, and `k^3 + k = 3.25 - 2`.
+#[test]
+fn a_delayed_algebraic_initializes_at_its_settled_value() {
+    let [k, d] = initial_values("Q.DelayedAlgebraic", ["gain", "d"]);
+    assert!((d - 2.0).abs() <= 1e-6, "d = {d}");
+    assert!((k * k * k + k - 1.25).abs() <= 1e-6, "k = {k}");
 }
