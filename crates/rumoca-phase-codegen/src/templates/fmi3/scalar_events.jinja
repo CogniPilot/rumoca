@@ -1234,7 +1234,17 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     memcpy(y0, m->y, sizeof(m->y));
     bool slide_changed[{{ [fmi.event_indicator_roots|length, 1]|max }}] = {0};
     rmc_slide_begin(&m->rmc_slide, RMC_EVENT_INDICATORS);
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+    double probe_coordinate[Y_LEN];
+    double extended_end = ends_at_time_event ? t + (h + rmc_location_tolerance(t, h)) : t;
+    RmcHeunProbe probe = { probe_coordinate, t, extended_end, 0 };
+    /* A ready history lets both trajectories read identical parameters.
+       Capture only while there is no pending binding or seed work. */
+    bool capture = *history_ready && ends_at_time_event && m->rmc_domain_valid && rmc_heun_probe_clean(m);
+    {{ prefix }}Status integrated = integrate_heun_to(m, t, t + h, !*history_ready, 0, capture ? &probe : NULL);
+#else
     {{ prefix }}Status integrated = {{ integrate }}(m, t, h, {{ "!*history_ready" if skip_history else "true" }});
+#endif
     if (integrated != {{ prefix }}OK) return integrated == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
     if (rmc_domains_changed(m, z_high, &changed) != {{ prefix }}OK) return {{ prefix }}Error;
     *advanced = h;
@@ -1242,12 +1252,28 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     *history_ready = !changed && !ends_at_time_event;
 {%- endif %}
     if (!changed && ends_at_time_event && RMC_EVENT_INDICATORS != 0 && m->rmc_domain_valid) {
-        double settled[Y_LEN], substep = m->rmc_cs_substep;
-        memcpy(settled, m->y, sizeof(settled));
-        memcpy(m->y, y0, sizeof(m->y));
+        double substep = m->rmc_cs_substep;
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+        bool resume = probe.attempts != 0 && rmc_heun_probe_clean(m);
+        /* Once the entry is no longer needed for replay, use that buffer
+           to preserve the accepted endpoint. Both paths use two buffers. */
+        double* settled = resume ? y0 : probe_coordinate;
+        const double* entry = resume ? probe_coordinate : y0;
+#else
+        double settled[Y_LEN];
+        const double* entry = y0;
+#endif
+        memcpy(settled, m->y, sizeof(m->y));
+        memcpy(m->y, entry, sizeof(m->y));
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+        {{ prefix }}Status probed = integrate_heun_to(m, resume ? probe.time : t, probe.extended_end,
+                                                      false, resume ? probe.attempts : 0, NULL);
+#else
+        {{ prefix }}Status probed = {{ integrate }}(m, t, h + rmc_location_tolerance(t, h), {{ "false" if skip_history else "true" }});
+#endif
         bool past_end = false;
-        if ({{ integrate }}(m, t, h + rmc_location_tolerance(t, h), {{ "false" if skip_history else "true" }}) != {{ prefix }}OK || rmc_domains_changed(m, z, &past_end) != {{ prefix }}OK) return {{ prefix }}Error;
-        if (!past_end) { memcpy(m->y, settled, sizeof(settled)); m->rmc_cs_substep = substep; }
+        if (probed != {{ prefix }}OK || rmc_domains_changed(m, z, &past_end) != {{ prefix }}OK) return {{ prefix }}Error;
+        if (!past_end) { memcpy(m->y, settled, sizeof(m->y)); m->rmc_cs_substep = substep; }
         m->time = t + h;
         /* The caller's time event iteration observes the changed domain. */
         return {{ prefix }}OK;

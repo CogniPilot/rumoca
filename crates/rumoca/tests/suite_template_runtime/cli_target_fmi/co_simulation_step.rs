@@ -7,10 +7,8 @@
 
 use super::*;
 
-#[test]
-fn fixed_co_simulation_bounds_substeps_and_stops_at_events() {
-    let work = tempdir().expect("fixed Co-Simulation work directory");
-    let target = work.path().join("fixed-fmi3");
+fn fixed_target(work: &Path, step: f64) -> PathBuf {
+    let target = work.join("fixed-fmi3");
     fs::create_dir(&target).unwrap();
     let builtin = workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi3");
     for entry in fs::read_dir(builtin).unwrap() {
@@ -22,12 +20,18 @@ fn fixed_co_simulation_bounds_substeps_and_stops_at_events() {
             let manifest = fs::read_to_string(entry.path()).unwrap();
             fs::write(
                 target.join("target.toml"),
-                format!("fmi_fixed_step = 0.05\n{manifest}"),
+                format!("fmi_fixed_step = {step}\n{manifest}"),
             )
             .unwrap();
         }
     }
+    target
+}
 
+#[test]
+fn fixed_co_simulation_bounds_substeps_and_stops_at_events() {
+    let work = tempdir().expect("fixed Co-Simulation work directory");
+    let target = fixed_target(work.path(), 0.05);
     for (model, status, expected) in [
         (
             "Plain",
@@ -73,25 +77,124 @@ fn fixed_co_simulation_bounds_substeps_and_stops_at_events() {
                 .replace("@EXPECTED@", &format!("{expected:.17e}")),
         )
         .unwrap();
-        let binary = root.join("driver");
-        let headers = workspace_root()
-            .join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
-        checked_output(
-            Command::new("cc")
-                .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
-                .arg(format!("-I{}", headers.display()))
-                .args(lifecycle::source_units(&root))
-                .arg(driver)
-                .args(["-lm", "-o"])
-                .arg(&binary),
-            &format!("build fixed-step {model} driver"),
-        );
-        checked_output(
-            &mut Command::new(binary),
-            &format!("execute fixed-step {model} driver"),
-        );
+        run_fixed_driver(&root, &driver, model);
     }
 }
+
+#[test]
+fn fixed_co_simulation_joins_state_crossing_found_by_clock_lookahead() {
+    const SOURCE: &str = r#"
+model ClockLookahead
+  parameter Real crossing = 0.00390625000000004;
+  output Real x(start=0, fixed=true);
+  output Integer clocks(start=0, fixed=true);
+  output Integer crossings(start=0, fixed=true);
+equation
+  der(x) = 1;
+  when sample(0.00390625, 0.00390625) then
+    clocks = pre(clocks) + 1;
+  end when;
+  when x > crossing then
+    crossings = pre(crossings) + 1;
+  end when;
+end ClockLookahead;
+"#;
+    let work = tempdir().unwrap();
+    let target = fixed_target(work.path(), 0.0009765625);
+    let compiled = rumoca::Compiler::new()
+        .model("ClockLookahead")
+        .compile_str(SOURCE, "ClockLookahead.mo")
+        .unwrap();
+    let out = work.path().join("out");
+    rumoca::compile_packaged_target(
+        &compiled,
+        "ClockLookahead",
+        target.to_str().unwrap(),
+        out.clone(),
+    )
+    .unwrap();
+    let root = out.join("ClockLookahead");
+    let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    let reference = |name: &str| {
+        lifecycle::attribute(
+            xml.split_once(&format!("name=\"{name}\"")).unwrap().1,
+            "valueReference",
+        )
+    };
+    let driver = work.path().join("driver.c");
+    fs::write(
+        &driver,
+        LOOKAHEAD_DRIVER
+            .replace(
+                "@IDENTIFIER@",
+                lifecycle::attribute(&xml, "modelIdentifier"),
+            )
+            .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+            .replace("@CLOCKS@", reference("clocks"))
+            .replace("@CROSSINGS@", reference("crossings"))
+            .replace("@THRESHOLD@", reference("crossing")),
+    )
+    .unwrap();
+    run_fixed_driver(&root, &driver, "ClockLookahead");
+}
+
+fn run_fixed_driver(root: &Path, driver: &Path, model: &str) {
+    let binary = root.join("driver");
+    let headers =
+        workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
+    checked_output(
+        Command::new("cc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+            .arg(format!("-I{}", headers.display()))
+            .args(lifecycle::source_units(root))
+            .arg(driver)
+            .args(["-lm", "-o"])
+            .arg(&binary),
+        &format!("build fixed-step {model} driver"),
+    );
+    checked_output(
+        &mut Command::new(binary),
+        &format!("execute fixed-step {model} driver"),
+    );
+}
+
+const LOOKAHEAD_DRIVER: &str = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <stdio.h>
+
+#define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "check failed at %d\n", __LINE__); return __LINE__; } } while (0)
+
+static int check(double crossing, int joined) {
+    const fmi3ValueReference threshold = @THRESHOLD@;
+    const fmi3ValueReference refs[] = {@CLOCKS@, @CROSSINGS@};
+    const double tick = 0.00390625;
+    fmi3Instance m = fmi3InstantiateCoSimulation("clock-lookahead", "@TOKEN@", NULL,
+        false, false, false, false, NULL, 0, NULL, NULL, NULL);
+    CHECK(m != NULL);
+    CHECK(fmi3EnterInitializationMode(m, false, 0, 0, true, 0.0078125) == fmi3OK);
+    CHECK(fmi3SetFloat64(m, &threshold, 1, &crossing, 1) == fmi3OK);
+    CHECK(fmi3ExitInitializationMode(m) == fmi3OK);
+    fmi3Boolean event, terminate, early;
+    double last;
+    fmi3Int64 values[2];
+    CHECK(fmi3DoStep(m, 0, tick, true, &event, &terminate, &early, &last) == fmi3OK);
+    CHECK(last == tick && !event && !terminate && !early);
+    CHECK(fmi3GetInt64(m, refs, 2, values, 2) == fmi3OK);
+    CHECK(values[0] == 1 && values[1] == joined);
+    CHECK(fmi3DoStep(m, tick, tick, true, &event, &terminate, &early, &last) == fmi3OK);
+    CHECK(last == 2*tick && !event && !terminate && !early);
+    CHECK(fmi3GetInt64(m, refs, 2, values, 2) == fmi3OK);
+    CHECK(values[0] == 2 && values[1] == 1);
+    fmi3FreeInstance(m);
+    return 0;
+}
+
+int main(void) {
+    int first = check(0.00390625000000004, 1);
+    return first ? first : check(0.00439453125, 0);
+}
+"#;
 
 fn heun_growth(step: f64) -> f64 {
     1.0 + step + 0.5 * step * step

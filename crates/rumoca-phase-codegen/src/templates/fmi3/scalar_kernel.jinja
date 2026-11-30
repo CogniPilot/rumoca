@@ -990,28 +990,66 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
 {%- endif -%}
 {%- endmacro %}
 
-{%- macro cs_integrator_function(fmi, solve, prefix) %}
+{%- macro cs_integrator_function(fmi, solve, me, prefix) %}
 {%- if cs_integrator(fmi) == "integrate_heun" %}
-{{- cs_integrator_heun(fmi, solve, prefix) }}
+{{- cs_integrator_heun(fmi, solve, me, prefix) }}
 {%- else %}
 {{- cs_integrator_dopri5(fmi, solve, prefix) }}
 {%- endif %}
 {%- endmacro %}
 
-{%- macro cs_integrator_heun(fmi, solve, prefix) %}
+{%- macro cs_integrator_heun(fmi, solve, me, prefix) %}
 {%- set plan = fmi.co_simulation.fixed_step %}
+{%- if fmi.scalar_events and fmi.reuse_interval_history and fmi.event_indicator_roots|length > 0 and (fmi.scalar_events.time_events.clocks|length > 0 or fmi.scalar_events.time_events.instants|length > 0) %}
+/* Replaying a successful prefix also replays any projection diagnostics.
+   Share substeps only in builds without those diagnostics. */
+{%- if me.blocks|length > 0 %}
+#if defined(RMC_NO_FALLBACK_REPORTS)
+#define RMC_HEUN_PROBE_CHECKPOINT 1
+#endif
+{%- else %}
+#define RMC_HEUN_PROBE_CHECKPOINT 1
+{%- endif %}
+{%- endif %}
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+typedef struct {
+    double* coordinate;
+    double time;
+    double extended_end;
+    unsigned long attempts;
+} RmcHeunProbe;
+
+static bool rmc_heun_probe_clean(const ModelInstance* m) {
+    return !m->parameters_dirty && !m->assertion_failed && !RMC_FAULTED(m)
+{%- if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %} && !m->rmc_seeding{% endif %};
+}
+
+static void rmc_heun_save_probe(const ModelInstance* m, RmcHeunProbe* probe, double time, unsigned long attempts) {
+    memcpy(probe->coordinate, m->y, sizeof(m->y));
+    probe->time = time;
+    probe->attempts = attempts;
+}
+
+static {{ prefix }}Status integrate_heun_to(
+    ModelInstance* m, double start, double end, bool update_history, unsigned long attempt, RmcHeunProbe* probe)
+#else
 /* Heun's explicit trapezoidal rule with a target-declared maximum substep. */
-static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double step, bool update_history) {
+static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double step, bool update_history)
+#endif
+{
     double y0[STATE_LEN];
     double k0[STATE_LEN];
     const size_t n = {{ solve.solve_layout.state_scalar_count }};
+#ifndef RMC_HEUN_PROBE_CHECKPOINT
     const double end = start + step;
+    unsigned long attempt = 0;
+#endif
     const double max_step = {{ plan.max_step_seconds }};
     if (!isfinite(end)) {
         RMC_LOG(m, "Co-Simulation step end is not finite");
         return {{ prefix }}Discard;
     }
-    for (unsigned long attempt = 0; start < end; ++attempt) {
+    for (; start < end; ++attempt) {
         if (attempt >= {{ fmi.co_simulation.controller.max_substeps }}UL) {
             RMC_LOG(m, "Co-Simulation step exceeded its substep budget");
             return {{ prefix }}Discard;
@@ -1022,6 +1060,16 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
             RMC_LOG(m, "Co-Simulation substep underflowed");
             return {{ prefix }}Discard;
         }
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+        double full_end = start + max_step;
+        bool last = probe && next == end;
+        /* Check the extended interval's actual step choice, including the
+           bits of its next time if the shorter interval clipped the step. */
+        bool shared_last = last && next < probe->extended_end &&
+                           probe->extended_end - start > max_step &&
+                           memcmp(&next, &full_end, sizeof next) == 0;
+        if (last && !shared_last && attempt != 0) rmc_heun_save_probe(m, probe, start, attempt);
+#endif
         m->time = start;
         if (evaluate_derivatives(m) != {{ prefix }}OK) {
             RMC_LOG(m, "Co-Simulation derivative evaluation failed at an accepted substep start");
@@ -1056,6 +1104,9 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
             return {{ prefix }}Error;
         }
 {%- endif %}
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+        if (shared_last) rmc_heun_save_probe(m, probe, next, attempt + 1);
+#endif
         start = next;
     }
     m->time = end;
@@ -1063,6 +1114,11 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
     if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
     return settled;
 }
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double step, bool update_history) {
+    return integrate_heun_to(m, start, start + step, update_history, 0, NULL);
+}
+#endif
 {%- endmacro %}
 
 {#- Adaptive tableau and controller of rumoca-solver-rk45, with the

@@ -100,7 +100,7 @@ static fmi3Status evaluate_derivatives(ModelInstance* m) {
     return fmi3OK;
 }
 {%- endif %}
-{{ cs_integrator_function(fmi, solve, "fmi3") }}
+{{ cs_integrator_function(fmi, solve, me_refresh, "fmi3") }}
 {%- if fmi.scalar_events %}
 {{ cs_events(fmi, cs_integrate, "fmi3") }}
 {%- endif %}

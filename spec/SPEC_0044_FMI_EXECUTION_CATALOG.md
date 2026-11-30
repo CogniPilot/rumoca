@@ -123,6 +123,13 @@ obligation:
 
 The shared C Co-Simulation executor also accepts this target-level option.
 
+The Heun lookahead at a scheduled event may resume from the last substep
+whose time and coordinate the extended interval would reproduce. The
+generated executor uses this checkpoint only with stable parameter history
+and no pending parameter or coordinate seed work. The checkpoint retains the
+consumed attempt count and uses the same extended endpoint. Builds that
+report projection diagnostics replay the original interval.
+
 | ID | Rule | Owner | Gate |
 |---|---|---|---|
 | ME-CS-001 | An FMI target manifest with `fmi_fixed_step` issues a finite, positive maximum duration in seconds for explicit Heun substeps. The shared C executor shortens substeps at communication and event boundaries, checks accepted-point assertions on the corrected state and rolls back failed steps through the FMI lifecycle. The built-in manifests use the component's adaptive plan. The option selects no Model Exchange solver. | checked FMI C rendering profile and shared scalar kernel | The target-manifest test rejects invalid durations and non-FMI targets. `cli_target_fmi/co_simulation_step.rs` drives a generated FMI 3 FMU through the public Co-Simulation API and checks the substep recurrence, a clocked reset and a state crossing. |
