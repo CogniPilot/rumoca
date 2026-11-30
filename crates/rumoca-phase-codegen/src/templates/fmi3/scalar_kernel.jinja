@@ -725,7 +725,12 @@ RMC_API void rmc_finish_assertion_observation(RmcModelAssertionContext* context,
 {{ message_support(rows, prefix, observed_actions|length > 0) }}
 {%- endif %}
 {{ observers(observed_actions) }}
+{%- if fmi.accepted_assertions %}
+static {{ prefix }}Status rmc_check_error_assertions(ModelInstance* m, bool event_commit, bool ordinary, bool accepted) {
+    (void)ordinary;
+{%- else %}
 static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
+{%- endif %}
     (void)event_commit;
     (void)m;
 {%- if fmi.assertions and (solve.events.actions | rejectattr("kind", "equalto", "Warning") | list | length > 0) %}
@@ -740,6 +745,9 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
 {%- endfor %}
     }
 {%- endfor %}
+{%- if fmi.accepted_assertions %}
+    if (ordinary) {
+{%- endif %}
 {%- for action in solve.events.actions %}{% if action.kind != "Warning" and action.assertion_projection is none and not fmi.accepted_actions[loop.index0] %}
     if (actions[{{ loop.index0 }}] != 0.0) {
 {{- log_message(messages[loop.index0], rows, prefix) }}
@@ -747,37 +755,40 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
         return {{ prefix }}Error;
     }
 {%- endif %}{%- endfor %}
+{%- if fmi.accepted_assertions %}
+    }
+    if (accepted) {
+        /* A retained pure-call assertion may have latched a failure during
+           the program even when the call itself returned success. */
+        if (ordinary && m->assertion_failed) return {{ prefix }}Error;
+{%- for action in solve.events.actions %}{% if fmi.accepted_actions[loop.index0] and action.assertion_projection is none %}
+        if (actions[{{ loop.index0 }}] != 0.0) {
+{{- log_message(messages[loop.index0], rows, prefix) }}
+            m->assertion_failed = true;
+            return {{ prefix }}Error;
+        }
+{%- endif %}{%- endfor %}
+    }
+{%- endif %}
 {%- endif %}
     return {{ prefix }}OK;
 }
 {%- if fmi.accepted_assertions %}
-/* MLS §8.3.7 error-level assertions whose condition changes between events
-   (through noEvent): an assertion owns no event, so each is checked only at
-   an accepted point (initialization, an accepted step, an event commit) and
-   never at a trial point the integrator may still reject. A failure aborts
-   the run as any error-level assertion does. */
-static {{ prefix }}Status check_accepted_assertions_at(ModelInstance* m, bool event_commit) {
-    (void)event_commit;
-    if (m->assertion_failed) return {{ prefix }}Error;
-    double actions[{{ solve.events.actions|length }}] = {0}; (void)actions;
-{%- for program in solve.events.action_plan.programs %}
-{%- set clock_lane = fmi.scalar_events.action_clock_lanes[loop.index0] if fmi.scalar_events else none %}
-    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif %}{
-    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
-{%- for op in program.ops %}
-{{ scalar_op(op, "actions", prefix ~ "Error") }}
-{%- endfor %}
-    }
-{%- endfor %}
-{%- for action in solve.events.actions %}{% if fmi.accepted_actions[loop.index0] and action.assertion_projection is none %}
-    if (actions[{{ loop.index0 }}] != 0.0) {
-{{- log_message(messages[loop.index0], rows, prefix) }}
-        m->assertion_failed = true;
-        return {{ prefix }}Error;
-    }
-{%- endif %}{%- endfor %}
-    return {{ prefix }}OK;
+static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
+    return rmc_check_error_assertions(m, event_commit, true, false);
 }
+/* Assertions whose condition changes under noEvent are checked at accepted
+   points (MLS §8.3.7). */
+static {{ prefix }}Status check_accepted_assertions_at(ModelInstance* m, bool event_commit) {
+    return rmc_check_error_assertions(m, event_commit, false, true);
+}
+{%- if fmi.scalar_events %}
+/* Both groups read the event-entry coordinate and clock activation. The
+   checked error-action program stages one tuple for the two tests. */
+static {{ prefix }}Status check_event_assertions(ModelInstance* m) {
+    return rmc_check_error_assertions(m, true, true, true);
+}
+{%- endif %}
 {%- endif %}
 /* MLS §8.3.7 warning-level assertions (SPEC_0008 WX001): evaluated only at
    an accepted point, never aborting, each site logged once at the importer's

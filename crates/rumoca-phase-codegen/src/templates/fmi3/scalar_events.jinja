@@ -877,15 +877,12 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
         held[k] = m->p[memories[k]];
         m->p[memories[k]] = {% if ev.entry.full_parameters %}m->rmc_entry_p[memories[k]]{% else %}m->rmc_entry_values[captured[k]]{% endif %};
     }
-    {{ prefix }}Status actions = check_assertions_at(m, true);
-{%- if fmi.accepted_assertions %}
-    if (actions == {{ prefix }}OK) actions = check_accepted_assertions_at(m, true);
-{%- endif %}
+    {{ prefix }}Status actions = {{ "check_event_assertions(m)" if fmi.accepted_assertions else "check_assertions_at(m, true)" }};
     if (actions == {{ prefix }}OK) actions = report_warnings_at(m, true);
     for (size_t k = 0; k < {{ ev.condition_memories|length }}; ++k) m->p[memories[k]] = held[k];
     if (actions != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}
-    if (check_assertions_at(m, true) != {{ prefix }}OK{% if fmi.accepted_assertions %} || check_accepted_assertions_at(m, true) != {{ prefix }}OK{% endif %} || report_warnings_at(m, true) != {{ prefix }}OK) return {{ prefix }}Error;
+    if ({{ "check_event_assertions(m)" if fmi.accepted_assertions else "check_assertions_at(m, true)" }} != {{ prefix }}OK || report_warnings_at(m, true) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- endif %}
 {%- if ev.pulse_rows|length > 0 %}
     if (rmc_release_condition_pulses(m) != {{ prefix }}OK) return {{ prefix }}Error;
