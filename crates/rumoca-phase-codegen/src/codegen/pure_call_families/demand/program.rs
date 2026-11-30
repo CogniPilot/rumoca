@@ -145,26 +145,27 @@ impl<'table> Entry<'_, 'table> {
                 constant_booleans.insert(destination.index(), value);
             }
             let view = &mut issued["operation"];
-            if let Op::Call {
+            let Op::Call {
                 owner,
                 arguments,
                 destinations,
                 ..
             } = op
-            {
-                let literals = arguments
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(input, register)| {
-                        Some(ConstantBoolean {
-                            input,
-                            value: *constant_booleans.get(&register.index())?,
-                        })
-                    });
-                self.call(*owner, destinations, view, &live, literals.collect())?;
-            } else {
+            else {
                 self.operation(op, view, &live, live.unused_captures(index), prune_regions)?;
-            }
+                continue;
+            };
+            let literals = arguments
+                .iter()
+                .enumerate()
+                .filter_map(|(input, register)| {
+                    Some(ConstantBoolean {
+                        input,
+                        value: *constant_booleans.get(&register.index())?,
+                    })
+                })
+                .collect();
+            self.call(*owner, destinations, view, &live, literals)?;
         }
         Ok(())
     }
