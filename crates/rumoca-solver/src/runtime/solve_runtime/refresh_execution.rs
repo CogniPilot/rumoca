@@ -794,6 +794,20 @@ impl ScalarExecutionView<'_> {
         )
     }
 
+    /// Refresh the portion of the root refresh that another owner has not
+    /// already settled at this coordinate (`relation`, issued at construction).
+    pub(super) fn refresh_root_remainder(
+        &self,
+        relation: &solve::RefreshRemainderRelation,
+        args: RefreshSlotArgs<'_>,
+    ) -> Result<(), RuntimeSolveError> {
+        let remainder = relation.remainder();
+        if remainder.causal_solution_certified || !remainder.value_stages.is_empty() {
+            self.refresh_slots_with_plan(remainder, args)?;
+        }
+        Ok(())
+    }
+
     // SPEC_0021: Exception - the selected constructor-issued remainder is part of the checked coordinate.
     #[allow(clippy::too_many_arguments)]
     fn eval_root_search_conditions_after_settle(
@@ -813,20 +827,17 @@ impl ScalarExecutionView<'_> {
                 solver_y.len()
             )));
         }
-        let remainder = relation.remainder();
-        if remainder.causal_solution_certified || !remainder.value_stages.is_empty() {
-            self.refresh_slots_with_plan(
-                remainder,
-                RefreshSlotArgs {
-                    t,
-                    solver_y,
-                    params,
-                    tol,
-                    max_iters,
-                    certify_coordinates: true,
-                },
-            )?;
-        }
+        self.refresh_root_remainder(
+            relation,
+            RefreshSlotArgs {
+                t,
+                solver_y,
+                params,
+                tol,
+                max_iters,
+                certify_coordinates: true,
+            },
+        )?;
         let root_count = self.root_condition_count();
         if root_count == 0 {
             return fill_inactive_root_output(out);

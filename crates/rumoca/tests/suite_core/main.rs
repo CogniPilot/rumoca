@@ -28,6 +28,7 @@ mod discrete_array_history_ranges;
 mod history_operator_checked;
 mod inactive_when_assertion;
 mod initial_boolean_parameter;
+mod initial_relation_refresh_owner;
 mod initialization_parameter_conditionals;
 mod model_jacobian_product;
 mod nested_function_receiver;
