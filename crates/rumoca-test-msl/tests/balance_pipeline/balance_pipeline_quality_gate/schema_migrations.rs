@@ -194,15 +194,21 @@ fn a_roster_additions_reviewed_channel_counts_survive_parse_and_serialize() {
     let text = include_str!("../../msl_tests/msl_reference_boundaries.json");
     let chain = parse_reference_boundary_chain(text).expect("the checked-in chain parses");
     let written = serde_json::to_value(&chain).expect("the chain serializes");
-    let additions = written["roster_additions"]
+    // The boundary into version 15 added TwoTanks to the roster.
+    let mut boundary = &written;
+    while boundary["to_quality_gate_version"] != 15 {
+        boundary = &boundary["previous"];
+        assert!(!boundary.is_null(), "the chain has a boundary into 15");
+    }
+    let additions = boundary["roster_additions"]
         .as_array()
-        .expect("head roster additions");
+        .expect("the boundary's roster additions");
     let two_tanks = additions
         .iter()
         .find(|addition| {
             addition["model_name"] == "Modelica.Fluid.Examples.AST_BatchPlant.Test.TwoTanks"
         })
-        .expect("the head boundary adds TwoTanks");
+        .expect("the boundary into 15 adds TwoTanks");
     assert_eq!(two_tanks["deviation_channels"], 11);
     assert_eq!(two_tanks["severe_channels"], 11);
 }
