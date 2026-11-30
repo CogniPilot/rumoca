@@ -524,7 +524,7 @@ pub enum FlattenError {
         "cannot apply the modification of `{field}` to the value of record `{record}`: {reason}"
     )]
     #[diagnostic(
-        code(rumoca::flatten::EF037),
+        code(rumoca::flatten::EF038),
         help(
             "MLS 3.7 §7.2: a modification of a record's field gives the record that field; the record's value must be a record constructor, or a constant bound to one, that names the field"
         )

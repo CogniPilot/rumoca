@@ -189,7 +189,7 @@ fn modified_by_outer_clause(modified: &rustc_hash::FxHashSet<String>, key: &str)
 /// a target Resolve left without a declaration (a bare `final` target, for
 /// one), gives no constant a value and makes none. A class modification of
 /// a name the record has no field for, or of a multi-part target, is refused
-/// (EF037) rather than dropped.
+/// (EF038) rather than dropped.
 fn value_modifications(
     ctx: &Context,
     class_index: &ast::ClassDefIndex<'_>,
@@ -361,7 +361,7 @@ fn record_extends_modification(
 /// `Data(MM = 5, c = Gas.c)`. Its field reads take the same values from
 /// `extends_field_values`, so a field read and a whole read of the record
 /// agree. A field value that cannot be applied to the record's value is
-/// refused (EF037) rather than leaving the two reads disagreeing.
+/// refused (EF038) rather than leaving the two reads disagreeing.
 pub(crate) fn merge_modified_fields(
     ctx: &mut Context,
     at: RecordScope<'_, '_>,
@@ -818,7 +818,7 @@ fn extract_extends_modification_value(
             try_extract_named_record_constructor_constant(&qualified_value, ctx, prefix, &full_name)
         });
         // A record constructor value that cannot be lowered is refused, not
-        // dropped: the field would keep its old value (EF037).
+        // dropped: the field would keep its old value (EF038).
         if value.is_none()
             && crate::pipeline::is_record_constructor_call(&qualified_value, ctx)
             && let ast::Expression::FunctionCall { comp, .. } = &qualified_value

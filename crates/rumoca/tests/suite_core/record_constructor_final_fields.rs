@@ -6,7 +6,7 @@
 //! 20` with `b = 1`, and `Fin(a = 2, b = 9, c = 20)` is an error. This
 //! compiler bound such calls over every component, giving `b = 20` or `b = 9`
 //! silently. Until it binds them correctly they are refused (EI036 where a
-//! component's binding is split into its fields, EF037 for a package
+//! component's binding is split into its fields, EF038 for a package
 //! constant), and a call that gives only the other fields by name is read
 //! correctly.
 
@@ -79,7 +79,7 @@ fn a_constructor_call_binding_a_final_field_is_refused_not_read_wrong() {
             "EI036",
             "its field `b` is final, so it is not a constructor input",
         ),
-        ("Z.PackageConstant", "EF037", "while its field `b` is final"),
+        ("Z.PackageConstant", "EF038", "while its field `b` is final"),
     ] {
         let message = refusal(model);
         assert!(

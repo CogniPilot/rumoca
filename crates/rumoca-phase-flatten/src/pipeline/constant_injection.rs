@@ -886,7 +886,7 @@ pub(crate) fn try_lower_positional_record_value(
     Some(record)
 }
 
-/// Refuse (EF037) a call of the constructor of a record with a `final` field
+/// Refuse (EF038) a call of the constructor of a record with a `final` field
 /// that passes a positional argument or names the `final` field: MLS 3.7
 /// §12.6 makes no `final` field an input, and this compiler binds such calls
 /// as if it were one, so the record would read the wrong values. Returns

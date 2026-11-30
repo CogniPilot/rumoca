@@ -272,7 +272,7 @@ fn an_extends_field_modification_of_a_positional_record_value_gives_that_field()
     assert_eq!(values("Positional", ["pf.p.y", "pf.p.z"]), [5.0, 10.0]);
 }
 
-/// A field modification the record's value cannot take is refused (EF037)
+/// A field modification the record's value cannot take is refused (EF038)
 /// rather than giving the field one value and the whole record another: a
 /// record with a `final` field is not constructed from its fields in order
 /// (the field is not an input, MLS 3.7 §12.6), so its positional arguments
@@ -319,7 +319,7 @@ end Unmapped;
     };
     let message = format!("{error:?}");
     assert!(
-        message.contains("EF037") && message.contains("its field `b` is final"),
+        message.contains("EF038") && message.contains("its field `b` is final"),
         "{message}"
     );
 }
@@ -607,7 +607,7 @@ fn an_extends_modification_binding_a_nested_record_field_whole_gives_that_record
 
 /// A record modification of a name the record has no field for
 /// (`wrap(j(x = 9))`), or of a multi-part target (`wrap(i.x(start = 1))`),
-/// is refused (EF037) rather than dropped.
+/// is refused (EF038) rather than dropped.
 #[test]
 fn an_extends_record_modification_of_no_field_or_a_multi_part_target_is_refused() {
     for (model, reason) in [
@@ -622,7 +622,7 @@ fn an_extends_record_modification_of_no_field_or_a_multi_part_target_is_refused(
         };
         let message = format!("{error:?}");
         assert!(
-            message.contains("EF037") && message.contains(reason),
+            message.contains("EF038") && message.contains(reason),
             "{model}: {message}"
         );
     }
@@ -651,7 +651,7 @@ fn positional_and_mixed_nested_record_values_bind_their_fields() {
 }
 
 /// A positional record value that leaves out a field with no default cannot
-/// be built, so its modification is refused (EF037) rather than dropped.
+/// be built, so its modification is refused (EF038) rather than dropped.
 #[test]
 fn a_positional_nested_record_value_missing_a_field_is_refused() {
     let Err(error) = Compiler::new()
@@ -661,7 +661,7 @@ fn a_positional_nested_record_value_missing_a_field_is_refused() {
         panic!("the record value has no `y`, so the model must be refused");
     };
     let message = format!("{error:?}");
-    assert!(message.contains("EF037"), "{message}");
+    assert!(message.contains("EF038"), "{message}");
 }
 
 const NESTED_POSITIONAL: &str = r#"

@@ -77,7 +77,7 @@ impl Context {
         }
     }
 
-    /// Keep the first refused extends modification of a record field (EF037).
+    /// Keep the first refused extends modification of a record field (EF038).
     pub(crate) fn refuse_record_modification(&mut self, refusal: crate::FlattenError) {
         self.record_modification_refusal.get_or_insert(refusal);
     }
