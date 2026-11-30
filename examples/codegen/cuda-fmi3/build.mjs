@@ -1,7 +1,7 @@
 // Compile the generated FMI step, including its solver and event iteration, for CUDA.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {lowerBulkCopies} from './bulk-copy.mjs';
@@ -12,13 +12,14 @@ import {laneWorkspaceBound} from './workspace-bound.mjs';
 const [fmu, output, ...options] = process.argv.slice(2);
 const blockCopies = options.includes('--block-copies');
 const resident = options.includes('--resident-buffers');
+const packets = options.includes('--packet-buffers');
 const localScratch = options.includes('--local-scratch');
-const unknown = options.find(option => !['--block-copies', '--resident-buffers', '--local-scratch'].includes(option));
+const unknown = options.find(option => !['--block-copies', '--resident-buffers', '--packet-buffers', '--local-scratch'].includes(option));
 if (unknown) throw Error('Unknown CUDA build option: ' + unknown);
-if (blockCopies && resident) throw Error('Choose either --block-copies or --resident-buffers.');
-const kernel = resident ? 'rmc_fmi3_step_resident_v1' :
+if ([blockCopies, resident, packets].filter(Boolean).length > 1) throw Error('Choose one CUDA step entry.');
+const kernel = packets ? 'rmc_fmi3_packet_threads_v1' : resident ? 'rmc_fmi3_step_resident_v1' :
   blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
-if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers] [--local-scratch]');
+if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers|--packet-buffers] [--local-scratch]');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
@@ -55,7 +56,8 @@ checkNumericInstance(JSON.parse(layout));
 
 const entryFile = artifact('rmc_cuda_step.c');
 const generatedEntry = readFileSync(join(source, 'rmc_cuda_step.c.inc'), 'utf8');
-writeFileSync(entryFile, resident ? generatedEntry + '\n#include "resident.c"\n' : generatedEntry);
+const bufferEntry = packets ? 'packet.c' : resident ? 'resident.c' : null;
+writeFileSync(entryFile, bufferEntry ? generatedEntry + '\n#include "' + bufferEntry + '"\n' : generatedEntry);
 const units = ['rmc_assign', 'rmc_functions', 'rmc_rows', 'rmc_isolators', 'rmc_jacobian'];
 const sources = [entryFile, ...units.map(unit => join(source, unit + '.c')), join(here, 'support.c')];
 const intermediates = sources.map((path, index) => {
@@ -106,6 +108,7 @@ run(join(LLVM_BIN, 'llc'), '-O2', '-mtriple=nvptx64-nvidia-cuda', '-mcpu=' + arc
     artifact('arena.bc'), '-o', artifact('ensemble.ptx'));
 run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
     artifact('ensemble.ptx'), '-o', artifact('ensemble.cubin'));
+if (packets) copyFileSync(join(here, 'packet.h'), artifact('rmc_cuda_packet.h'));
 const sha256 = createHash('sha256').update(readFileSync(artifact('ensemble.cubin'))).digest('hex');
 writeFileSync(artifact('ensemble.json'), JSON.stringify({
   hostDefines: ['RMC_FMI3_INLINE_FACTORS'],

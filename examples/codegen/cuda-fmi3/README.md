@@ -60,6 +60,22 @@ The kernel applies the generated FMI setters, advances the existing solver, and 
 
 Run the hardware clock test against the resident build to check two queued steps, device-side observation feedback, Boolean ports, array flattening, padded rows and rejection of a bad stride. Compare wall and kernel time on the intended workload to measure the value of removing the host transfers.
 
+Use `--packet-buffers` when the input or output references vary by lane.
+The manifest selects `rmc_fmi3_packet_threads_v1(instances, currentTime, dt,
+statuses, laneCount, lanes, runs, references, reals, flags)`. Launch a
+one-dimensional grid with one thread per instance and optional padding.
+Use the exported `rmc_cuda_packet.h` [packet layout](packet.h) to supply one lane entry and two ranges
+of runs per world. Each run selects a reference range and a flattened value
+range in the Float64 or Boolean buffer. The importer allocates and bounds
+the arrays, keeps writes to different lanes disjoint, and may share
+read-only references. An empty range has a zero run count.
+
+The kernel applies each lane's input runs in order, calls its generated
+FMI step, then fills its output runs. Check each status before reading
+observations or advancing again. Reinitialize a lane after an unsuccessful
+step. The hardware clock test also exercises this entry with separate lane
+descriptors, device feedback, Boolean ports and an invalid input length.
+
 ## CUDA-local workspace
 
 Pass `--local-scratch` to the build to leave temporary
