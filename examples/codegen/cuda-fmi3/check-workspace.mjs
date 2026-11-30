@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {lowerLaneWorkspace} from './arena.mjs';
 import {laneWorkspaceBound, planLaneWorkspace} from './workspace-bound.mjs';
+import {groupLaneWorkspace} from './workspace-groups.mjs';
 
 const fn = (name, body) => `define void @${name}() {
 ${body}
@@ -81,4 +82,27 @@ test('static frames retain the dynamic path when the rewrite cannot prove placem
   for (const ir of [missingRelease, wrongRelease, indirectRelease]) {
     assert.deepEqual(planLaneWorkspace(ir, 'step'), {workspaceBytes: 512, staticIr: undefined});
   }
+});
+
+test('grouped workspace keeps one lane mapping across overlapping sibling frames', () => {
+  const ir = arena + fn('step', [call('@a'), call('@b')].join('\n')) +
+    framed('a', 512, '  %a1 = getelementptr i8, ptr %rmc.arena, i64 0',
+      '  %a2 = getelementptr i8, ptr %rmc.arena, i64 64') +
+    framed('b', 256, '  %b1 = getelementptr i8, ptr %rmc.arena, i64 0');
+  const allocation = (offset, length) => ({offset, length, alignment: 8});
+  const objects = new Map([
+    ['a', [allocation(0, 64), allocation(64, 96)]],
+    ['b', [allocation(0, 128)]],
+  ]);
+  const {workspaceBytes, staticIr} = planLaneWorkspace(ir, 'step');
+  const grouped = groupLaneWorkspace(staticIr, objects, workspaceBytes);
+  assert.equal(workspaceBytes, 768);
+  // The smaller frame's allocation crosses the larger frame's object
+  // boundary. Both must use the same 160-byte interval for each lane.
+  assert.equal([...grouped.matchAll(/\.lane = mul i64 %rmc\.group\.thread, 160/g)].length, 3);
+  assert.equal([...grouped.matchAll(/@rmc_group_frame\(i64 768\)/g)].length, 2);
+  assert.match(grouped, /select i1 %full, i64 %width, i64 %available/);
+  assert.equal(groupLaneWorkspace(staticIr, new Map(), workspaceBytes), undefined);
+  const escaping = staticIr.replace('  %a2 =', '  call void @escape(ptr %rmc.arena)\n  %a2 =');
+  assert.equal(groupLaneWorkspace(escaping, objects, workspaceBytes), undefined);
 });

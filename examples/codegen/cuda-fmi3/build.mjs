@@ -8,17 +8,23 @@ import {lowerBulkCopies} from './bulk-copy.mjs';
 import {lowerLaneWorkspace} from './arena.mjs';
 import {checkNumericInstance} from './layout.mjs';
 import {planLaneWorkspace} from './workspace-bound.mjs';
+import {groupLaneWorkspace} from './workspace-groups.mjs';
 
 const [fmu, output, ...options] = process.argv.slice(2);
 const blockCopies = options.includes('--block-copies');
 const resident = options.includes('--resident-buffers');
 const localScratch = options.includes('--local-scratch');
-const unknown = options.find(option => !['--block-copies', '--resident-buffers', '--local-scratch'].includes(option));
+const groupedWorkspace = options.includes('--grouped-workspace');
+const unknown = options.find(option =>
+  !['--block-copies', '--resident-buffers', '--local-scratch', '--grouped-workspace'].includes(option));
 if (unknown) throw Error('Unknown CUDA build option: ' + unknown);
 if (blockCopies && resident) throw Error('Choose either --block-copies or --resident-buffers.');
+if (groupedWorkspace && (blockCopies || localScratch)) {
+  throw Error('Grouped workspace requires a per-thread CUDA entry and global arena.');
+}
 const kernel = resident ? 'rmc_fmi3_step_resident_v1' :
   blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
-if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers] [--local-scratch]');
+if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers] [--local-scratch|--grouped-workspace]');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
@@ -76,7 +82,8 @@ run(join(LLVM_BIN, 'opt'), '-passes=internalize,globaldce,default<O2>',
     artifact('linked.bc'), '-o', artifact('optimized.bc'));
 run(join(LLVM_BIN, 'llvm-dis'), artifact('optimized.bc'), '-o', artifact('optimized.ll'));
 const optimized = readFileSync(artifact('optimized.ll'), 'utf8');
-const workspace = localScratch ? null : lowerLaneWorkspace(optimized, blockCopies);
+const groupedObjects = groupedWorkspace ? new Map() : undefined;
+const workspace = localScratch ? null : lowerLaneWorkspace(optimized, blockCopies, groupedObjects);
 writeFileSync(artifact('arena.ll'), lowerBulkCopies(workspace?.ir ?? optimized));
 run(clang, '--target=nvptx64-nvidia-cuda', '-march=' + arch, '-O2', '-ffreestanding',
     ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-emit-llvm', '-c', join(here, 'bulk-copy.c'), '-o', artifact('bulk-copy.bc'));
@@ -92,8 +99,10 @@ if (workspace) {
   const linkedArena = artifact('linked-arena.ll');
   run(join(LLVM_BIN, 'llvm-dis'), artifact('arena.bc'), '-o', linkedArena);
   const {workspaceBytes, staticIr} = planLaneWorkspace(readFileSync(linkedArena, 'utf8'), kernel);
-  if (staticIr) {
-    writeFileSync(linkedArena, staticIr);
+  const emitted = groupedWorkspace ? groupLaneWorkspace(staticIr, groupedObjects, workspaceBytes) : staticIr;
+  if (groupedWorkspace && !emitted) throw Error('Could not prove a grouped CUDA workspace layout.');
+  if (emitted) {
+    writeFileSync(linkedArena, emitted);
     run(join(LLVM_BIN, 'opt'), '-passes=always-inline,verify', linkedArena, '-o', artifact('arena.bc'));
   }
   unlinkSync(linkedArena);
@@ -101,6 +110,7 @@ if (workspace) {
     workspaceStorage: 'global-arena',
     workspacePointer: 'rmc_scratch',
     workspaceStride: 'rmc_stride',
+    ...(groupedWorkspace ? {workspaceLanes: 'rmc_group_lanes'} : {}),
     functionsWithWorkspace: workspace.functions,
     maxFrame: workspace.maxFrame,
     workspaceBytes,

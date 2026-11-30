@@ -214,6 +214,13 @@ int main(int argc, char **argv) {
     } else {
         GPU(workspace);
     }
+    CUdeviceptr lanes_address;
+    CUresult grouped = cuModuleGetGlobal(&lanes_address, NULL, module, "rmc_group_lanes");
+    if (grouped != CUDA_ERROR_NOT_FOUND) {
+        GPU(grouped);
+        const uint64_t lanes = count;
+        bind_global(module, "rmc_group_lanes", &lanes, sizeof lanes);
+    }
     GPU(cuMemAlloc(&instances, sizeof copy));
     GPU(cuMemAlloc(&results, sizeof(int) * count));
     for (int lane = 0; lane < count; ++lane) {
@@ -240,7 +247,8 @@ int main(int argc, char **argv) {
     double dt = .02;
     double start = 0.0;
     const unsigned blocks = block_step ? count : 1;
-    const unsigned threads = block_step ? 33 : count;
+    /* A grouped launch exercises the partially filled last block. */
+    const unsigned threads = block_step ? 33 : grouped == CUDA_SUCCESS ? 8 : count;
     void *args[] = {&instances, &start, &dt, &results, &count};
     /* A host-only environment must be rejected before any diagnostic can run. */
     copy[0].environment = &copy[0];

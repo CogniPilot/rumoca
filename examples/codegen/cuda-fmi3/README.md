@@ -62,6 +62,15 @@ constant memory for uniform reads by the kernel. Bind both symbols before
 launch and let launches using those values finish before rebinding them.
 Scratch arrays and dynamic stack cursors live in global memory.
 
+Use `--grouped-workspace` with a per-thread CUDA entry to try placing
+neighboring lanes' scratch objects closer together. The build checks the
+linked call graph and assigns one physical mapping for all functions that
+reuse logical offsets. A grouped manifest includes `workspaceLanes`.
+Bind this 64-bit device symbol to the number of lane strides in the
+allocated workspace before launch. The last block uses only the lanes
+covered by that allocation. The workspace bound in bytes per lane stays
+the same.
+
 ## Device-resident policy buffers
 
 Pass `--resident-buffers` in place of the default launch or `--block-copies` to build `rmc_fmi3_step_resident_v1(instances, currentTime, dt, statuses, laneCount, buffers)`. Use a one-dimensional grid and block with one thread per instance and at least `laneCount` threads in total. The initial upload and arena setup follow the driver contract above. Initialize each device status to `fmi3OK`.

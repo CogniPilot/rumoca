@@ -1,7 +1,7 @@
 // Place fixed-size entry-block aggregates on a bounded stack per active CUDA lane.
 export const laneHeaderBytes = 256;
 
-export function lowerLaneWorkspace(input, blockCopies = false) {
+export function lowerLaneWorkspace(input, blockCopies = false, groupedObjects) {
   let functions = 0;
   let maxFrame = 0;
   const definitions = /^define ([^\n]*) \{\n([\s\S]*?)^\}/gm;
@@ -9,20 +9,26 @@ export function lowerLaneWorkspace(input, blockCopies = false) {
   const bytes = {double:8, float:4, i8:1, i16:2, i32:4, i64:8, ptr:8};
   const alignUp = (n, alignment) => Math.ceil(n / alignment) * alignment;
   const ir = input.replace(definitions, (original, heading, body) => {
-    if (body.includes('musttail call')) return original;
+    if (body.includes('musttail call') || (groupedObjects && heading.startsWith('ptx_kernel '))) return original;
     const prefix = body.match(/^[^ \n][^\n]*:\s*(?:;[^\n]*)?\n/)?.[0] ?? '';
     const statements = body.slice(prefix.length);
     const nextBlock = statements.search(/^[^ ;\n][^\n]*:/m);
     let size = 0;
+    const objects = groupedObjects && [];
     const entry = (nextBlock < 0 ? statements : statements.slice(0, nextBlock)).replace(
       aggregate, (line, indent, destination, count, type, alignment) => {
         const length = bytes[type] * Number(count);
         if (length < 32 || Number(alignment) > laneHeaderBytes) return line;
         const offset = alignUp(size, Number(alignment));
         size = offset + length;
+        objects?.push({offset, length, alignment: Number(alignment)});
         return indent + destination + ' = getelementptr i8, ptr %rmc.arena, i64 ' + offset;
       });
     if (size === 0) return original;
+    if (groupedObjects) {
+      const name = heading.match(/@([-\w.$]+)\(/)?.[1];
+      if (name) groupedObjects.set(name, objects);
+    }
     const frame = alignUp(size, laneHeaderBytes);
     const tail = nextBlock < 0 ? '' : statements.slice(nextBlock);
     const lowered = (entry + tail).replace(/^  ret (.+)$/gm,
