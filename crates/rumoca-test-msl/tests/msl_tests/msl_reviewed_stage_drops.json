@@ -1,9 +1,4 @@
 {
   "schema_version": 1,
-  "stage_drops": {
-    "Modelica.Electrical.PowerConverters.Examples.ACDC.RectifierBridge2mPulse.ThyristorBridge2mPulse_DC_Drive": {
-      "phase": "Sim",
-      "cause": "Sim stage over its 45 s budget since #694 added a per-step assertion check (1.5x to 2.1x slower on this model, median 1.58x), plus extra event restarts from event indicator re-crossing; fixes in flight. Delete this entry once the stale-entry check reports it."
-    }
-  }
+  "stage_drops": {}
 }
