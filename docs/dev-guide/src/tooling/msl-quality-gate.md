@@ -116,22 +116,47 @@ comparison, whose cases are in
 `cargo test -p xtask ratchet` runs the ratchet's tests, including one that
 crosses from every version the tracked baseline's chain reaches.
 
-### Certifications gained off the frame
+### Certification moves only on a frame-speed run
 
-The ratchet holds a promotion while the run newly certifies a model (certified
-now and not in the baseline, or a new certified target) on a shard more than
-1.5x off the frame, either way, or on a shard with no speed recorded. The
-gauge divides rumoca's stage times by OMC's slowdown, but rumoca slows less
-than OMC on a slow runner: the hosted runners come in two classes, at about
-1.0 and 2.6, and rumoca slows about 1.5-1.8x between them. A slow shard
-therefore shows a share about 1.5x smaller than the frame would, and a
-certification only that shard reaches would be locked in by the promotion and
-then lost on every frame-speed PR. The held run prints
-`certification gained on a runner more than 1.5x off the frame` with each
-model and its shard speed; a later run that measures the gain on a frame-speed
-shard promotes it. The PR gate does not apply this rule: a PR's run is still
-judged per model, so a PR on a slow runner can pass. The bound is
-`MAX_CERTIFYING_OFF_FRAME` in `rumoca_msl_quality::speed`.
+A run decides a model's certification only when its shard ran within 1.25x of
+the frame, either way (`CERTIFYING_FRAME_WINDOW` in `rumoca_msl_quality::speed`).
+The gauge divides rumoca's stage times by OMC's slowdown, and rumoca scales
+with runner speed almost as OMC does, but not model by model: a few models
+scale far less, so their share reads too small on a slow runner and too large
+on a fast one. The hosted runners come in classes at about 1.0, 1.44 and 2.6,
+and every certification that flipped between full runs had a measurement off
+the frame.
+
+Each model state records `certified_at`, the shard speed of the run that
+decided its certification. A run off the frame, or with no shard speed,
+decides nothing:
+
+- A model still scored strict-high keeps the certification the baseline holds
+  and the speed that decided it. It is neither gained nor lost.
+- A model the baseline does not certify stays uncertified. It appears in
+  `timing_margin_models` with the shard speed, and its share may be within the
+  margin.
+- A model that left strict-high is not carried, and a run whose speed gauge
+  was not trusted is still inconclusive (re-measure), as before.
+
+The snapshot a run writes already holds these decided states, and its
+`certified_strict_high_models` and `timing_margin_models` are derived from
+them, so the PR gate, the promotion ratchet and the promoted baseline all read
+one decision. A baseline never records a certification decided off the frame,
+so promotion needs no separate hold.
+
+A certification lost on a frame-speed run is judged by where it was decided.
+Decided in the frame, the loss is a regression. Decided off the frame, it is a
+correction: not a regression, listed as
+`certification corrected (it was decided off the frame)`, and written by the
+promotion; `promote-quality-baseline` lets only such a model leave the
+certified roster. A baseline from before gate version 16 records no
+`certified_at`; each of its certifications is read as decided by its own run,
+at that run's shard speed.
+
+The cost is that a certification change registers only when a frame-speed
+shard measures the model, and that a PR's real loss on an off-frame shard
+surfaces on a later frame-speed run.
 
 ### Reviewed stage drops
 
