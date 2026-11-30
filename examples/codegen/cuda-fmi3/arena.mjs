@@ -9,7 +9,8 @@ export function lowerLaneWorkspace(input, blockCopies = false) {
   const bytes = {double:8, float:4, i8:1, i16:2, i32:4, i64:8, ptr:8};
   const alignUp = (n, alignment) => Math.ceil(n / alignment) * alignment;
   const ir = input.replace(definitions, (original, heading, body) => {
-    if (body.includes('musttail call')) return original;
+    // A kernel starts before its launch guard has established arena ownership.
+    if (heading.startsWith('ptx_kernel ') || body.includes('musttail call')) return original;
     const prefix = body.match(/^[^ \n][^\n]*:\s*(?:;[^\n]*)?\n/)?.[0] ?? '';
     const statements = body.slice(prefix.length);
     const nextBlock = statements.search(/^[^ ;\n][^\n]*:/m);

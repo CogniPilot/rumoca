@@ -239,8 +239,9 @@ int main(int argc, char **argv) {
     }
     double dt = .02;
     double start = 0.0;
-    const unsigned blocks = block_step ? count : 1;
-    const unsigned threads = block_step ? 33 : count;
+    /* Exercise a padded grid with storage only for the active worlds. */
+    const unsigned blocks = block_step ? count + 1 : 1;
+    const unsigned threads = block_step ? 33 : 32;
     void *args[] = {&instances, &start, &dt, &results, &count};
     /* A host-only environment must be rejected before any diagnostic can run. */
     copy[0].environment = &copy[0];

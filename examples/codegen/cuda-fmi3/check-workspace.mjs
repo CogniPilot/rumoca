@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {lowerLaneWorkspace} from './arena.mjs';
 import {laneWorkspaceBound} from './workspace-bound.mjs';
 
 const fn = (name, body) => `define void @${name}() {
@@ -10,6 +11,16 @@ ${body}
 const reserve = bytes => `  %rmc.arena = call ptr @rmc_reserve(i64 ${bytes})`;
 const call = target => `  call void ${target}()`;
 const arena = fn('rmc_reserve', '') + fn('rmc_release', '');
+
+test('only the guarded device function reserves lane storage', () => {
+  const storage = '  %values = alloca [32 x i64], align 8';
+  const kernel = fn('step', storage + '\n' + call('@advance')).replace('define void', 'define ptx_kernel void');
+  const result = lowerLaneWorkspace(kernel + fn('advance', storage));
+  assert.ok(result.ir.startsWith(kernel));
+  assert.equal(result.functions, 1);
+  assert.equal(result.maxFrame, 256);
+  assert.match(result.ir, /define void @advance\(\) \{\n  %rmc\.arena = call ptr @rmc_reserve\(i64 256\)/);
+});
 
 test('the largest nested path determines bytes per lane', () => {
   const ir = arena + fn('step', [reserve(256), call('@advance'), call('@output')].join('\n')) +
