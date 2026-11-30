@@ -15,7 +15,8 @@ use rumoca_compile::compile::{
     capture_recomputes, recompute_set,
 };
 
-use RecomputePhase::*;
+use RecomputePhase::{Parse, ResolveStrict};
+use rumoca_compile::compile::FailedPhase::{Flatten, Instantiate, ToDae, Typecheck};
 
 fn file(uri: &str, phase: RecomputePhase) -> RecomputeEvent {
     RecomputeEvent::new(phase, RecomputeUnit::File(uri.to_string()))
@@ -28,7 +29,12 @@ fn program(phase: RecomputePhase) -> RecomputeEvent {
 fn model_stages(model: &str) -> Vec<RecomputeEvent> {
     [Instantiate, Typecheck, Flatten, ToDae]
         .into_iter()
-        .map(|phase| RecomputeEvent::new(phase, RecomputeUnit::Model(model.to_string())))
+        .map(|phase| {
+            RecomputeEvent::new(
+                RecomputePhase::Model(phase),
+                RecomputeUnit::Model(model.to_string()),
+            )
+        })
         .collect()
 }
 

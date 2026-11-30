@@ -19,14 +19,9 @@ pub enum RecomputePhase {
     ResolveStandard,
     /// The strict-compile resolved tree was built.
     ResolveStrict,
-    /// A model was instantiated.
-    Instantiate,
-    /// A model was typechecked.
-    Typecheck,
-    /// A model was flattened.
-    Flatten,
-    /// A model was lowered to a DAE.
-    ToDae,
+    /// A model phase ran for one model: instantiate, typecheck, flatten or
+    /// lowering to a DAE.
+    Model(super::FailedPhase),
 }
 
 /// The unit a phase ran for.

@@ -6,8 +6,8 @@
 //!   `session/phase_run.rs`;
 //! * the raw phase work is called only from its one wrapper in
 //!   `session/compile_support.rs`, which runs it through the owner;
-//! * every parallel iterator in the session hands its items the caller's
-//!   recompute capture.
+//! * every hand-off to rayon in the session (parallel iterators, `join`,
+//!   `scope`, `spawn`) carries the caller's recompute capture.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,18 @@ const INSTRUMENTS: &[&str] = &[
     "record_document_parse_duration(",
 ];
 const INSTRUMENT_DEFINITIONS: &[&str] = &["instrumentation.rs", "session/compile_phase_timing.rs"];
+
+/// Every way the session can hand work to rayon. Each occurrence must carry the
+/// recompute capture to the work it hands over.
+const PARALLEL_FORMS: &[&str] = &[
+    ".par_iter()",
+    ".par_iter_mut()",
+    ".into_par_iter()",
+    ".par_bridge()",
+    "rayon::join(",
+    "rayon::scope(",
+    "rayon::spawn(",
+];
 
 /// Raw phase work, each called exactly once, from its wrapper.
 const RAW_PHASES: &[&str] = &[
@@ -128,12 +140,15 @@ fn every_parallel_iterator_in_the_session_carries_the_capture() {
         if !path.starts_with("session") {
             continue;
         }
-        let parallel = text.matches(".par_iter()").count();
+        let parallel: usize = PARALLEL_FORMS
+            .iter()
+            .map(|form| text.matches(form).count())
+            .sum();
         let carried =
             calls(&text, "in_current_capture(") + calls(&text, "in_current_capture_with(");
         assert_eq!(
             parallel, carried,
-            "{path}: {parallel} parallel iterators, {carried} carry the recompute capture"
+            "{path}: {parallel} hand-offs to rayon, {carried} carry the recompute capture"
         );
     }
 }

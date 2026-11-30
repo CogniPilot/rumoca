@@ -66,7 +66,12 @@ pub(super) fn run_phase<T>(
     instruments: PhaseInstruments,
     work: impl FnOnce() -> (T, bool),
 ) -> (T, bool) {
-    let model_phase = model_phase(phase);
+    let model_phase = match phase {
+        RecomputePhase::Model(model_phase) => Some(model_phase),
+        RecomputePhase::Parse | RecomputePhase::ResolveStandard | RecomputePhase::ResolveStrict => {
+            None
+        }
+    };
     if phase == RecomputePhase::Parse {
         record_document_parse();
     }
@@ -84,29 +89,28 @@ pub(super) fn run_phase<T>(
     let (output, ran) = work();
 
     if ran {
-        match (phase, model_phase) {
-            (_, Some(model_phase)) => {
+        match phase {
+            RecomputePhase::Model(model_phase) => {
                 maybe_record_compile_phase_timing(model_phase, started);
                 if instruments.stage_counter {
                     record_stage_build(model_phase);
                 }
             }
-            (RecomputePhase::Parse, None) => {
+            RecomputePhase::Parse => {
                 if let Some(elapsed) = maybe_elapsed_duration(started) {
                     record_document_parse_duration(elapsed);
                 }
             }
-            (RecomputePhase::ResolveStandard, None) => {
+            RecomputePhase::ResolveStandard => {
                 if let Some(elapsed) = maybe_elapsed_duration(started) {
                     record_standard_resolved_build(elapsed);
                 }
             }
-            (RecomputePhase::ResolveStrict, None) => {
+            RecomputePhase::ResolveStrict => {
                 if let Some(elapsed) = maybe_elapsed_duration(started) {
                     record_strict_resolved_build(elapsed);
                 }
             }
-            (_, None) => unreachable!("every model phase maps to a FailedPhase"),
         }
         record_recompute(phase, unit);
     }
@@ -126,32 +130,11 @@ pub(super) fn run_model_phase<T>(
     work: impl FnOnce() -> (T, bool),
 ) -> (T, bool) {
     run_phase(
-        recompute_phase(phase),
+        RecomputePhase::Model(phase),
         || RecomputeUnit::Model(model_name.to_string()),
         instruments,
         work,
     )
-}
-
-fn model_phase(phase: RecomputePhase) -> Option<FailedPhase> {
-    match phase {
-        RecomputePhase::Instantiate => Some(FailedPhase::Instantiate),
-        RecomputePhase::Typecheck => Some(FailedPhase::Typecheck),
-        RecomputePhase::Flatten => Some(FailedPhase::Flatten),
-        RecomputePhase::ToDae => Some(FailedPhase::ToDae),
-        RecomputePhase::Parse | RecomputePhase::ResolveStandard | RecomputePhase::ResolveStrict => {
-            None
-        }
-    }
-}
-
-fn recompute_phase(phase: FailedPhase) -> RecomputePhase {
-    match phase {
-        FailedPhase::Instantiate => RecomputePhase::Instantiate,
-        FailedPhase::Typecheck => RecomputePhase::Typecheck,
-        FailedPhase::Flatten => RecomputePhase::Flatten,
-        FailedPhase::ToDae => RecomputePhase::ToDae,
-    }
 }
 
 fn record_stage_build(phase: FailedPhase) {

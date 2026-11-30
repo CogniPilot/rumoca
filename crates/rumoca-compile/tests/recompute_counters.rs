@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rumoca_compile::compile::{
-    CompilePhaseEvent, RecomputePhase, SemanticDiagnosticsMode, capture_recomputes,
+    CompilePhaseEvent, FailedPhase, RecomputePhase, SemanticDiagnosticsMode, capture_recomputes,
     compile_phase_timing_stats, install_compile_phase_observer, reset_compile_phase_timing_stats,
     reset_session_cache_stats, session_cache_stats,
 };
@@ -123,10 +123,10 @@ fn log_matches_the_build_counters() {
     let count = |phase: RecomputePhase| events.iter().filter(|e| e.phase == phase).count() as u64;
     assert_eq!(
         [
-            count(RecomputePhase::Instantiate),
-            count(RecomputePhase::Typecheck),
-            count(RecomputePhase::Flatten),
-            count(RecomputePhase::ToDae),
+            count(RecomputePhase::Model(FailedPhase::Instantiate)),
+            count(RecomputePhase::Model(FailedPhase::Typecheck)),
+            count(RecomputePhase::Model(FailedPhase::Flatten)),
+            count(RecomputePhase::Model(FailedPhase::ToDae)),
             count(RecomputePhase::ResolveStandard),
         ],
         [
