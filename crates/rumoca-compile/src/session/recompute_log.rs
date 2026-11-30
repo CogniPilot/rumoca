@@ -30,7 +30,7 @@ pub enum RecomputePhase {
 }
 
 /// The unit a phase ran for.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RecomputeUnit {
     /// One document, by URI.
     File(String),
@@ -41,7 +41,7 @@ pub enum RecomputeUnit {
 }
 
 /// One phase that ran for one unit.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RecomputeEvent {
     pub phase: RecomputePhase,
     pub unit: RecomputeUnit,

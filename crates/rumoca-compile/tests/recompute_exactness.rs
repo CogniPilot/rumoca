@@ -5,7 +5,6 @@
 //! that a later step of the incremental plan removes names that step, so a
 //! change to what recompiles has to change an expected set on purpose.
 
-#[path = "common/recompute_fixture.rs"]
 mod common;
 
 use std::collections::BTreeSet;

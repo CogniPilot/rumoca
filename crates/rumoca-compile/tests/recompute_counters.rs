@@ -4,7 +4,6 @@
 //! must leave them unchanged. This binary holds one test: the counters are
 //! process-wide, and no other test may run beside it.
 
-#[path = "common/recompute_fixture.rs"]
 mod common;
 
 use std::cell::RefCell;
