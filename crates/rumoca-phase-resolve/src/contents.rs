@@ -33,7 +33,7 @@ impl ResolveTraversalCallbacks for Resolver {
     }
 
     fn bind_loop_index_name(&mut self, loop_scope: ScopeId, index_name: &str) -> DefId {
-        let def_id = self.alloc_local_def_id();
+        let def_id = self.alloc_local_def_id(loop_scope, index_name);
         self.scope_tree.add_member(
             loop_scope,
             ComponentPath::from_flat_path(index_name),

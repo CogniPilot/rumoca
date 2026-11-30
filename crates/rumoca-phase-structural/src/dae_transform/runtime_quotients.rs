@@ -359,7 +359,7 @@ impl<'target> RuntimeQuotientReplayPlan<'target> {
                     .get_mut(source as usize)
                     .ok_or(dae::DaeConstructionError::UnknownId {
                         kind: "runtime quotient generated expression",
-                        index: source,
+                        index: u64::from(source),
                         span: provenance.span(),
                     })?;
             if slot.replace(target).is_some() {
@@ -640,7 +640,7 @@ fn source_expression<'source>(
         .expression_id(raw as usize)
         .ok_or(dae::DaeConstructionError::UnknownId {
             kind: "runtime quotient operand",
-            index: raw,
+            index: u64::from(raw),
             span: provenance.span(),
         })
 }
@@ -656,7 +656,7 @@ fn claim<T: Copy>(
         .get_mut(index as usize)
         .ok_or(dae::DaeConstructionError::UnknownId {
             kind,
-            index,
+            index: u64::from(index),
             span: provenance.span(),
         })?;
     if slot.replace(owner).is_some() {

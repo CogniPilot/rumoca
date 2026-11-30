@@ -126,7 +126,7 @@ impl<'target> ModelConditionalReplay<'target> {
             .copied()
             .ok_or(dae::DaeConstructionError::UnknownId {
                 kind: "rebuilt model arm",
-                index: arm,
+                index: u64::from(arm),
                 span: at.span(),
             })
     }

@@ -746,7 +746,7 @@ mod tests {
             .map(|value| {
                 (tagged && (*value as u32).is_multiple_of(2)).then_some(ComponentOccurrence {
                     class_equation: rumoca_core::ClassEquation {
-                        scope: rumoca_core::ScopeId(3),
+                        class: rumoca_core::DefId(3),
                         span: span.span(),
                     },
                     instance: rumoca_core::InstanceId(*value as u32),

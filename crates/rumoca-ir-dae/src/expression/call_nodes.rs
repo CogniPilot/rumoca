@@ -195,7 +195,7 @@ impl<'dae> ExpressionAt<'_, 'dae> {
                 .copied()
                 .ok_or_else(|| DaeConstructionError::UnknownId {
                     kind: "expression",
-                    index: argument.index(),
+                    index: u64::from(argument.index()),
                     span: self.provenance.span(),
                 })?;
             self.storage

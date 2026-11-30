@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 56,
+    "schema_version": 57,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -12,7 +12,7 @@
       ]
     },
     "storage": {
-      "predefined_string_declaration": 4,
+      "predefined_string_declaration": "6539946174086453837",
       "value_types": [
         {
           "scalar": "real",
@@ -65,7 +65,7 @@
                     "end": 25
                   },
                   "subs": [],
-                  "def_id": 99
+                  "def_id": "12300575413613889811"
                 }
               ]
             },
@@ -118,7 +118,7 @@
                     "end": 40
                   },
                   "subs": [],
-                  "def_id": 100
+                  "def_id": "12300588607753428343"
                 }
               ]
             },

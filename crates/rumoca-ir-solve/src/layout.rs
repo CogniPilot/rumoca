@@ -833,7 +833,7 @@ mod tests {
             ident: ident.to_string(),
             span,
             subs: Vec::new(),
-            def_id: rumoca_core::DefId::new(def_id),
+            def_id: rumoca_core::DefId::new(u64::from(def_id)),
         };
         let reference =
             ComponentReference::construct(false, span, vec![part("gear", 9), part("ratio", 10)])

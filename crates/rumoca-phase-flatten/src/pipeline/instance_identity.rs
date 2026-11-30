@@ -277,7 +277,7 @@ mod tests {
                         ident: name.to_string(),
                         span,
                         subs: Vec::new(),
-                        def_id: rumoca_core::DefId::new(def_id),
+                        def_id: rumoca_core::DefId::new(u64::from(def_id)),
                     }],
                 )
                 .expect("test reference carries exact declaration identity"),
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(name.instance_id(), Some(expected_scope));
         assert_eq!(
             name.target_def_id(),
-            Some(rumoca_core::DefId::new(expected_def_id))
+            Some(rumoca_core::DefId::new(u64::from(expected_def_id)))
         );
         assert_eq!(*span, self::span());
     }
@@ -488,7 +488,9 @@ mod tests {
         Expression::ArrayComprehension {
             expr: Box::new(body),
             indices: vec![rumoca_core::ComprehensionIndex {
-                binder: rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(id)),
+                binder: rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(
+                    u64::from(id),
+                )),
                 name: "i".to_string(),
                 range,
             }],

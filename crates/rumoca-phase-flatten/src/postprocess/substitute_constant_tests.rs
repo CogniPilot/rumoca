@@ -154,7 +154,7 @@ fn fixture_def_id(name: &str) -> rumoca_core::DefId {
     let hash = name.bytes().fold(2_166_136_261_u32, |hash, byte| {
         hash.wrapping_mul(16_777_619) ^ u32::from(byte)
     });
-    rumoca_core::DefId::new(hash.max(1))
+    rumoca_core::DefId::new(u64::from(hash.max(1)))
 }
 
 fn component_ref(path: &str) -> rumoca_core::ComponentReference {
@@ -407,7 +407,10 @@ fn add_primitive_variable(model: &mut flat::Model, name: &str) {
     model.add_variable(
         rumoca_core::VarName::new(name),
         flat::Variable {
-            instance_id: rumoca_core::InstanceId::new(fixture_def_id(name).index()),
+            instance_id: rumoca_core::InstanceId::new(
+                u32::try_from(fixture_def_id(name).index())
+                    .expect("a fixture id fits an instance id"),
+            ),
             name: rumoca_core::VarName::new(name),
             component_ref: Some(component_ref(name)),
             is_primitive: true,
@@ -422,7 +425,10 @@ fn collapse_index_refs_collapses_indexed_field_access_to_known_var() {
     model.add_variable(
         rumoca_core::VarName::new("port_a[1].Q_flow"),
         flat::Variable {
-            instance_id: rumoca_core::InstanceId::new(fixture_def_id("port_a[1].Q_flow").index()),
+            instance_id: rumoca_core::InstanceId::new(
+                u32::try_from(fixture_def_id("port_a[1].Q_flow").index())
+                    .expect("a fixture id fits an instance id"),
+            ),
             name: rumoca_core::VarName::new("port_a[1].Q_flow"),
             component_ref: Some(component_ref("port_a[1].Q_flow")),
             is_primitive: true,

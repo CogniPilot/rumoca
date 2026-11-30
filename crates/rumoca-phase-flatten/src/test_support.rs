@@ -93,11 +93,13 @@ pub(crate) fn type_overlay(tree: &ast::ClassTree) -> ast::InstanceOverlay {
             overlay.type_roots.insert(type_id, type_id);
         }
     }
-    for def_id in tree.def_map.keys().copied() {
+    for (ordinal, def_id) in tree.def_map.keys().copied().enumerate() {
         if overlay.type_ids_by_def_id.contains_key(&def_id) {
             continue;
         }
-        let type_id = TypeId(0x0100_0000 | def_id.index());
+        // A declaration's identity is not a small number; its position is.
+        let ordinal = u32::try_from(ordinal).expect("a test tree's declarations fit a type id");
+        let type_id = TypeId(0x0100_0000 | ordinal);
         overlay.type_ids_by_def_id.insert(def_id, type_id);
         overlay.type_roots.insert(type_id, type_id);
     }

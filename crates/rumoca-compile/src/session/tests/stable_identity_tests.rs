@@ -92,16 +92,70 @@ fn session_with(earlier: &str) -> Session {
     session
 }
 
+/// The fields of a DAE's wire form that still depend on what else the session
+/// holds, each with why. The row below compares everything else; a field
+/// leaves this list when its cause is fixed.
+const STILL_SESSION_DEPENDENT: &[(&str, &str)] = &[
+    (
+        "source_map",
+        "it holds the text of every document, and a reused DAE keeps the old text",
+    ),
+    (
+        "flat_type_ids",
+        "a type id is still a counter over the whole tree",
+    ),
+];
+
+/// `value` without the [`STILL_SESSION_DEPENDENT`] fields, at any depth, and
+/// how often each was removed.
+fn session_independent_part(value: &mut serde_json::Value, removed: &mut [usize]) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (index, (field, _)) in STILL_SESSION_DEPENDENT.iter().enumerate() {
+                removed[index] += usize::from(fields.remove(*field).is_some());
+            }
+            for field in fields.values_mut() {
+                session_independent_part(field, removed);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                session_independent_part(item, removed);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `B`'s DAE as its wire form, without the fields that are still
+/// session-dependent. Each such field must be present, so a renamed field
+/// cannot silently widen the exclusion.
+fn model_of_b(session: &mut Session) -> serde_json::Value {
+    match session.compile_model_phases("B").expect("B compiles") {
+        PhaseResult::Success(result) => {
+            let mut dae = serde_json::to_value(&result.dae).expect("the DAE serializes");
+            let mut removed = vec![0; STILL_SESSION_DEPENDENT.len()];
+            session_independent_part(&mut dae, &mut removed);
+            for ((field, why), count) in STILL_SESSION_DEPENDENT.iter().zip(removed) {
+                assert!(count > 0, "the DAE has no `{field}` ({why})");
+            }
+            dae
+        }
+        other => panic!("expected B to compile, got {other:?}"),
+    }
+}
+
 /// Compile `B`, edit an earlier document `B` does not use, and compile `B`
-/// again: the result is the one a fresh session gives for the final sources.
+/// again: the model is the one a fresh session gives for the final sources,
+/// in every identity and every field outside [`STILL_SESSION_DEPENDENT`].
 #[test]
 fn an_edit_to_an_earlier_document_leaves_a_later_model_as_a_fresh_session_builds_it() {
-    let expected = dae_of_b(&mut session_with(EARLIER_AFTER));
+    let expected = model_of_b(&mut session_with(EARLIER_AFTER));
 
     let mut session = session_with(EARLIER_BEFORE);
-    let _ = dae_of_b(&mut session);
+    let _ = model_of_b(&mut session);
     assert!(session.update_document("a.mo", EARLIER_AFTER).is_none());
-    assert_eq!(dae_of_b(&mut session), expected);
+    assert_eq!(model_of_b(&mut session), expected);
 }
 
 /// Every declaration identity in a DAE's debug text, in order: the number in
@@ -129,4 +183,63 @@ fn a_declaration_has_the_same_identity_whatever_an_unrelated_document_holds() {
         before,
         declaration_ids(&dae_of_b(&mut session_with(EARLIER_AFTER)))
     );
+}
+
+/// Every `field` object in `value`, at any depth.
+fn fields_named<'a>(
+    value: &'a serde_json::Value,
+    field: &str,
+    found: &mut Vec<&'a serde_json::Value>,
+) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (name, inner) in fields {
+                if name == field {
+                    found.push(inner);
+                }
+                fields_named(inner, field, found);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                fields_named(item, field, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An equation's occurrence names the class that declares it by that class's
+/// identity, a string in JSON. It carries no scope id: a scope id is a
+/// position in one session's scope tree.
+#[test]
+fn an_occurrence_names_its_declaring_class_and_no_scope() {
+    let dae = model_of_b(&mut session_with(EARLIER_BEFORE));
+    let mut class_equations = Vec::new();
+    fields_named(&dae, "class_equation", &mut class_equations);
+    assert!(
+        !class_equations.is_empty(),
+        "B's equations have occurrences"
+    );
+    for class_equation in class_equations {
+        assert!(
+            class_equation["class"].is_string(),
+            "the declaring class is an identity: {class_equation}"
+        );
+        assert!(class_equation.get("scope").is_none(), "{class_equation}");
+    }
+}
+
+/// The order documents were added in is session history too: the same
+/// documents added the other way round give the same identities.
+#[test]
+fn a_declaration_has_the_same_identity_whatever_order_documents_were_added_in() {
+    let mut reversed = Session::default();
+    reversed.add_document("b.mo", LATER).expect("b.mo parses");
+    reversed
+        .add_document("a.mo", EARLIER_AFTER)
+        .expect("a.mo parses");
+    let ids = declaration_ids(&dae_of_b(&mut session_with(EARLIER_AFTER)));
+    assert!(!ids.is_empty(), "the DAE names declarations");
+    assert_eq!(ids, declaration_ids(&dae_of_b(&mut reversed)));
 }

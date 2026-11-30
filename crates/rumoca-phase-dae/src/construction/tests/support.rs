@@ -112,7 +112,7 @@ pub(super) fn test_component_reference(name: &str, span: Span) -> ComponentRefer
             ident: name.to_string(),
             span,
             subs: Vec::new(),
-            def_id: rumoca_core::DefId::new(test_instance_id(name).index().max(1)),
+            def_id: rumoca_core::DefId::new(u64::from(test_instance_id(name).index().max(1))),
         }],
     )
     .expect("test component reference has exact identity")

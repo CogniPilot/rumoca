@@ -158,14 +158,14 @@ mod tests {
         let record = EffectiveType::new(TypeId(2), TypeId(2), Vec::new()).unwrap();
         let mut value = FunctionParam::new(name, "Pkg.R", record, Span::DUMMY);
         value.type_class = Some(ClassType::Record);
-        value.type_def_id = Some(DefId::new(RECORD_DEF));
+        value.type_def_id = Some(DefId::new(u64::from(RECORD_DEF)));
         value
     }
 
     #[test]
     fn record_field_roots_name_the_owning_result_or_local_of_each_field_path() {
         let mut constructor = rumoca_core::Function::new("Pkg.R", Span::DUMMY);
-        constructor.def_id = Some(DefId::new(RECORD_DEF));
+        constructor.def_id = Some(DefId::new(u64::from(RECORD_DEF)));
         constructor.is_constructor = true;
         constructor.add_input(real("a"));
         constructor.add_input(real("b"));

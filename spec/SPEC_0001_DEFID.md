@@ -11,15 +11,21 @@ instance-unique identity for post-instantiation Flat/DAE runtime components.
 
 ### DefId Structure
 ```rust
-/// Located in rumoca-core/src/lib.rs
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub struct DefId(pub u32);
+/// Located in rumoca-core/src/ir_primitives.rs
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct DefId(pub u64);
 
 impl DefId {
-    pub fn new(index: u32) -> Self;
-    pub fn index(&self) -> u32;
+    pub fn new(index: u64) -> Self;
+    pub fn index(&self) -> u64;
 }
 ```
+
+A `DefId` is an identity: its size and order mean nothing. In a human-readable
+format (JSON) it is written as a decimal string, because a JSON number is exact
+only up to 2^53 in JavaScript; in a binary format it is the plain `u64`. A
+reader also accepts the plain number that artifacts recorded before this rule
+carry.
 
 ### Identity Domains
 
@@ -41,9 +47,11 @@ component and MUST have unique post-instantiation identity.
 | DefIds are assigned during resolve for source/class-tree declarations | Resolve | Declaration lookup needs stable ids |
 | Each syntactic declaration gets exactly one source declaration DefId | Resolve | Source declarations are not duplicated |
 | Flat/DAE runtime components use instance-unique identity | Flatten and later | Reused classes create distinct unknowns |
-| `DefId(0)` is reserved for root/global scope | Core ids | Stable sentinel |
-| DefIds are local to a compilation unit | Whole compiler | No cross-unit global registry |
-| Flat output identity never includes a `DefId` or `TypeId` value | Flat ([FLAT-C07](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2)) | Session-local numbers differ between compiles of one source; `Model::canonical_json` renumbers them by first appearance |
+| `DefId(0)` is the unset identity; resolve never mints it | Core ids, resolve | A defaulted field is provably unset |
+| A DefId is derived from what the declaration is: a builtin, class or component from its kind, qualified name and ordinal among declarations of that kind and name; a loop or comprehension iterator from its enclosing class's DefId, its order in that class and its name. Never from allocation order or a source position | Resolve (`identity`, the one mint) | The same declaration has the same DefId in every session and on every machine, so an artifact reused after an unrelated edit, or fetched from a shared cache, names the same declarations |
+| Two different declarations never share a DefId: a hash collision is recorded at the mint and fails the resolve (`ER140`) | Resolve | A collision must refuse the build, not merge two declarations |
+| No code reads a DefId's magnitude: builtin membership is a set, not a range | Resolve and later | A hash has no order |
+| Flat output identity never includes a `DefId` or `TypeId` value | Flat ([FLAT-C07](SPEC_0040_IR_STAGE_CONTRACT_CATALOG.md#0-flat-stage-contract-catalog-spec_0007-stage-2)) | A `TypeId` is still session-local; `Model::canonical_json` renumbers both by first appearance |
 
 Instance-unique identity may be represented by a dedicated instance `DefId`, or
 by a small structured key whose identity fields are all `DefId` /
@@ -70,7 +78,9 @@ component-reference display text are not valid identity fields.
 structures that identify declarations MUST key by `DefId`; compiler data
 structures that identify concrete post-instantiation components MUST key by an
 instance-unique resolved id/key. After name resolution, string hashing is not
-permitted for compiler semantic identity.
+permitted for compiler semantic identity. Inside name resolution, the identity
+mint is the one place that hashes a declaration's qualified name, to derive
+its `DefId`.
 Rendered strings, `VarName`, flat names, component-reference display text, and
 other textual names are display/source/protocol data, not semantic identity.
 
@@ -122,7 +132,9 @@ unset and stage contracts reject it instead of accepting it as an instance.
 
 ## Rationale
 - Inspired by Rust compiler's `DefId` which provides stable cross-crate references
-- u32 is sufficient for any realistic model (4B declarations)
+- 64 bits keep a collision between content-derived ids negligible (about one
+  library in 3.7 billion at 100,000 declarations), and the collision check
+  makes the remainder a refused build
 - Copy semantics enable efficient passing without cloning
 
 ## References

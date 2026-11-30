@@ -19,15 +19,11 @@ pub use generated_names::*;
 mod shape_rules;
 pub use shape_rules::*;
 
+mod def_id;
+pub use def_id::DefId;
+
 mod reference_serde;
 pub use reference_serde::ReferenceContractError;
-
-/// A unique identifier for a definition (class, component, etc.).
-///
-/// DefIds are assigned during semantic analysis to enable efficient
-/// lookup and cross-referencing between compiler phases.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub struct DefId(pub u32);
 
 /// Unique identity of one concrete component or class instance.
 ///
@@ -66,24 +62,6 @@ impl InstanceId {
 impl Display for InstanceId {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "InstanceId({})", self.0)
-    }
-}
-
-impl DefId {
-    /// Create a new DefId from an index.
-    pub fn new(index: u32) -> Self {
-        Self(index)
-    }
-
-    /// Get the underlying index.
-    pub fn index(&self) -> u32 {
-        self.0
-    }
-}
-
-impl Display for DefId {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "DefId({})", self.0)
     }
 }
 

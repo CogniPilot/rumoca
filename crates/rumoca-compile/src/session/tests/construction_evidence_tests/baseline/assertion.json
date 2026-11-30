@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 56,
+    "schema_version": 57,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -12,7 +12,7 @@
       ]
     },
     "storage": {
-      "predefined_string_declaration": 4,
+      "predefined_string_declaration": "6539946174086453837",
       "value_types": [
         {
           "scalar": "boolean",
@@ -127,7 +127,7 @@
                     "end": 199
                   },
                   "subs": [],
-                  "def_id": 104
+                  "def_id": "6503906874674015378"
                 }
               ]
             },
@@ -180,7 +180,7 @@
                     "end": 216
                   },
                   "subs": [],
-                  "def_id": 105
+                  "def_id": "1856039245138526139"
                 }
               ]
             },
@@ -233,7 +233,7 @@
                     "end": 235
                   },
                   "subs": [],
-                  "def_id": 106
+                  "def_id": "2407930302361123958"
                 }
               ]
             },
@@ -286,7 +286,7 @@
                     "end": 253
                   },
                   "subs": [],
-                  "def_id": 107
+                  "def_id": "1856021652952474763"
                 }
               ]
             },

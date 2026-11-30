@@ -1113,3 +1113,55 @@ fn array_constructor_preserves_higher_rank_and_checks_extent_overflow() {
         Some(vec![0, 2])
     );
 }
+
+/// A DefId is a 64-bit identity. JSON carries it as a decimal string, because
+/// a JSON number is exact only up to 2^53 in JavaScript; a binary format
+/// carries the plain `u64`.
+#[test]
+fn a_def_id_is_a_string_in_json_and_a_plain_u64_in_binary() {
+    let id = DefId::new(u64::MAX - 1);
+    assert_eq!(
+        serde_json::to_string(&id).unwrap(),
+        "\"18446744073709551614\""
+    );
+    assert_eq!(
+        serde_json::from_str::<DefId>("\"18446744073709551614\"").unwrap(),
+        id
+    );
+    let binary = bincode::serialize(&id).unwrap();
+    assert_eq!(binary, (u64::MAX - 1).to_le_bytes());
+    assert_eq!(bincode::deserialize::<DefId>(&binary).unwrap(), id);
+}
+
+/// A map keyed by DefId is a JSON object: its keys are the same strings.
+#[test]
+fn a_def_id_map_key_is_the_same_string() {
+    let map = std::collections::BTreeMap::from([(u64::MAX, "x")])
+        .into_iter()
+        .map(|(id, value)| (DefId::new(id), value))
+        .collect::<indexmap::IndexMap<_, _>>();
+    let text = serde_json::to_string(&map).unwrap();
+    assert_eq!(text, "{\"18446744073709551615\":\"x\"}");
+    let read: indexmap::IndexMap<DefId, String> = serde_json::from_str(&text).unwrap();
+    assert_eq!(read[&DefId::new(u64::MAX)], "x");
+}
+
+/// An artifact recorded before ids were strings carries a plain number. Rust
+/// reads it exactly; anything that is not a 64-bit decimal is refused.
+#[test]
+fn a_def_id_reads_a_recorded_number_and_refuses_anything_else() {
+    assert_eq!(
+        serde_json::from_str::<DefId>("113").unwrap(),
+        DefId::new(113)
+    );
+    for refused in [
+        "\"x\"",
+        "\"-1\"",
+        "\"18446744073709551616\"",
+        "1.5",
+        "-1",
+        "null",
+    ] {
+        assert!(serde_json::from_str::<DefId>(refused).is_err(), "{refused}");
+    }
+}

@@ -70,7 +70,7 @@ fn snapshot_definition_stays_inside_its_outer_loop_and_before_the_selected_branc
         assert_eq!(reads.definition_depths, [1]);
         assert_eq!(reads.loop_depth, 0);
         assert_eq!(reads.generated, reads.definitions);
-        assert!(reads.source.contains(&DefId::new(VALID)));
+        assert!(reads.source.contains(&DefId::new(u64::from(VALID))));
         let NormalizedStatement::For { statements, .. } = &normalized[2] else {
             panic!("outer loop retained")
         };
@@ -125,7 +125,7 @@ impl ExpressionRewriter for ReplaceInput {
         if let Expression::VarRef { name, .. } = expression
             && name
                 .component_ref()
-                .is_some_and(|reference| reference.target_def_id() == DefId::new(VALID))
+                .is_some_and(|reference| reference.target_def_id() == DefId::new(u64::from(VALID)))
         {
             return self.replacement.clone();
         }
@@ -161,8 +161,8 @@ fn canonical_source_rewriting_preserves_snapshot_keys_and_definition_provenance(
         assert_eq!(result.generated, original.generated);
         assert_eq!(result.definitions, original.definitions);
         assert_eq!(result.definition_depths, original.definition_depths);
-        assert!(!result.source.contains(&DefId::new(VALID)));
-        assert!(result.source.contains(&DefId::new(REPLACEMENT)));
+        assert!(!result.source.contains(&DefId::new(u64::from(VALID))));
+        assert!(result.source.contains(&DefId::new(u64::from(REPLACEMENT))));
         let NormalizedStatement::For { statements, .. } = &rewritten[2] else {
             panic!()
         };
@@ -201,7 +201,10 @@ fn guard_dependencies_visit_index_leaves_and_all_reads_before_the_target_kill() 
         let mut reads = Reads::default();
         definition.visit(&mut reads);
         assert_eq!(reads.generated, [a.key(), b.key()]);
-        assert_eq!(reads.source, [DefId::new(DATA), DefId::new(INDEX)]);
+        assert_eq!(
+            reads.source,
+            [DefId::new(u64::from(DATA)), DefId::new(u64::from(INDEX))]
+        );
         assert_eq!(reads.definitions, [c.key()]);
         assert_eq!(reads.source_counts_at_definition, [2]);
         assert_eq!(reads.generated_counts_at_definition, [2]);
@@ -323,7 +326,11 @@ fn default_loop_hooks_still_observe_every_target_in_execution_order() {
         for statement in &normalize(&function, catalog).unwrap() {
             statement.visit(&mut targets);
         }
-        let ids = |ids: &[u32]| ids.iter().copied().map(DefId::new).collect::<Vec<_>>();
+        let ids = |ids: &[u32]| {
+            ids.iter()
+                .map(|id| DefId::new(u64::from(*id)))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(targets.targets, ids(&[RESULT, VALID, VALID, VALID, RESULT]));
         assert_eq!(targets.indices, ["i", "j"]);
     });

@@ -1304,8 +1304,9 @@ mod tests {
                 .iter()
                 .position(|candidate| *candidate == literal)
                 .expect("fixture literal belongs to Logic");
-            let literal_def_id =
-                DefId::new(43 + u32::try_from(literal_offset).expect("literal index fits u32"));
+            let literal_def_id = DefId::new(u64::from(
+                43 + u32::try_from(literal_offset).expect("literal index fits u32"),
+            ));
             let component_ref =
                 core_component_ref(&[("Logic", logic_def_id), (literal, literal_def_id)]);
             Expression::VarRef {

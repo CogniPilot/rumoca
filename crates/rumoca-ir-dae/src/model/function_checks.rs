@@ -306,7 +306,7 @@ pub(super) fn function_fold_raw(
     if entry.function != fold.function().index() || entry.ordinal != fold.ordinal() {
         return Err(DaeConstructionError::UnknownId {
             kind: "function fold",
-            index: fold.ordinal(),
+            index: u64::from(fold.ordinal()),
             span: provenance.span(),
         });
     }

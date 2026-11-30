@@ -4,6 +4,7 @@
 //! for the scope tree. All names are registered before resolution begins.
 
 use crate::Resolver;
+use crate::identity::DeclarationKind;
 use rumoca_core::{ComponentPath, ScopeId};
 use rumoca_ir_ast as ast;
 
@@ -18,7 +19,11 @@ impl Resolver {
         // Register all top-level class names
         for (name, class) in def.classes.iter_mut() {
             let enclosing = prefix.trim_end_matches('.');
-            let def_id = self.alloc_def_id((!enclosing.is_empty()).then_some(enclosing), name);
+            let def_id = self.alloc_def_id(
+                DeclarationKind::Class,
+                (!enclosing.is_empty()).then_some(enclosing),
+                name,
+            );
             class.def_id = Some(def_id);
             self.class_types.insert(def_id, class.class_type.clone());
             self.scope_tree
@@ -62,7 +67,7 @@ impl Resolver {
 
         // Register component names
         for (name, comp) in class.components.iter_mut() {
-            let def_id = self.alloc_def_id(Some(qualified_name), name);
+            let def_id = self.alloc_def_id(DeclarationKind::Component, Some(qualified_name), name);
             comp.def_id = Some(def_id);
             self.scope_tree
                 .add_member(class_scope, ComponentPath::from_flat_path(name), def_id);
@@ -76,7 +81,7 @@ impl Resolver {
 
         // Register nested class names
         for (name, nested) in class.classes.iter_mut() {
-            let def_id = self.alloc_def_id(Some(qualified_name), name);
+            let def_id = self.alloc_def_id(DeclarationKind::Class, Some(qualified_name), name);
             nested.def_id = Some(def_id);
             self.class_types.insert(def_id, nested.class_type.clone());
             self.scope_tree

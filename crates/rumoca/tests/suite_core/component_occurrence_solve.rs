@@ -80,8 +80,8 @@ fn instances_by_class_equation(
 ) -> BTreeMap<String, BTreeSet<u32>> {
     let mut seen = BTreeMap::<String, BTreeSet<u32>>::new();
     for occurrence in occurrences {
-        let ClassEquation { scope, span } = occurrence.class_equation;
-        seen.entry(format!("{scope:?}@{span:?}"))
+        let ClassEquation { class, span } = occurrence.class_equation;
+        seen.entry(format!("{class:?}@{span:?}"))
             .or_default()
             .insert(occurrence.instance.0);
     }

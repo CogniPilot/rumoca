@@ -165,7 +165,7 @@ fn rows_keep_their_component_occurrence_without_changing_fusion() {
     let span = Span::from_offsets(source, 0, 3);
     let occurrence = |instance| rumoca_core::ComponentOccurrence {
         class_equation: rumoca_core::ClassEquation {
-            scope: rumoca_core::ScopeId(2),
+            class: rumoca_core::DefId(2),
             span,
         },
         instance: rumoca_core::InstanceId(instance),
@@ -228,7 +228,7 @@ fn a_program_serving_several_owners_names_only_their_common_occurrence() {
     let span = Span::from_offsets(source, 0, 2);
     let occurrence = |instance| rumoca_core::ComponentOccurrence {
         class_equation: rumoca_core::ClassEquation {
-            scope: rumoca_core::ScopeId(1),
+            class: rumoca_core::DefId(1),
             span,
         },
         instance: rumoca_core::InstanceId(instance),

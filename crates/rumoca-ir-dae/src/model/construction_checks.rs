@@ -76,7 +76,7 @@ pub(crate) fn function_definition_rhs<'dae>(
 pub(crate) fn unknown(kind: &'static str, index: u32, at: DaeProvenance) -> DaeConstructionError {
     DaeConstructionError::UnknownId {
         kind,
-        index,
+        index: u64::from(index),
         span: at.span(),
     }
 }

@@ -583,7 +583,7 @@ mod tests {
         for (name, id) in CONSTRUCTOR_IDENTITIES {
             tree.scope_tree.add_predefined_member(
                 rumoca_core::ComponentPath::from_flat_path(name),
-                rumoca_core::DefId::new(id),
+                rumoca_core::DefId::new(u64::from(id)),
             );
         }
         let mut ctx = Context::new();
@@ -633,9 +633,9 @@ mod tests {
 
     fn function_call(name: &str, args: Vec<ast::Expression>) -> ast::Expression {
         let mut comp = component_reference(name);
-        comp.parts[0].def_id = CONSTRUCTOR_IDENTITIES
-            .iter()
-            .find_map(|(builtin, id)| (*builtin == name).then(|| rumoca_core::DefId::new(*id)));
+        comp.parts[0].def_id = CONSTRUCTOR_IDENTITIES.iter().find_map(|(builtin, id)| {
+            (*builtin == name).then(|| rumoca_core::DefId::new(u64::from(*id)))
+        });
         ast::Expression::FunctionCall {
             comp,
             args,

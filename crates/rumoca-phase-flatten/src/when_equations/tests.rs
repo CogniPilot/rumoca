@@ -27,7 +27,7 @@ fn comp_ref(path: &str) -> ast::ComponentReference {
             .map(|(index, part)| ast::ComponentRefPart {
                 ident: token(&part),
                 subs: None,
-                def_id: Some(rumoca_core::DefId::new(19_001 + index as u32)),
+                def_id: Some(rumoca_core::DefId::new(u64::from(19_001 + index as u32))),
             })
             .collect(),
         span: test_span(),
