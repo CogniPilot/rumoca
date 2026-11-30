@@ -119,7 +119,7 @@ fn render(count: usize, targets: &[usize], with_harness: bool, calls: usize) -> 
                 assign => minijinja::context! {
                     plan => minijinja::Value::from_object(plan), sequence => sequence,
                 },
-                derivative => minijinja::context! { steps => vec![[0, 0, calls]] },
+                algebraic => minijinja::context! { steps => vec![[0, 0, calls]] },
             },
             y_count => first_unused + usize::from(marker.is_some()),
             marker => marker,
@@ -152,7 +152,7 @@ fn native_range_c_preserves_strided_descending_and_irregular_first_faults() {
 }
 
 #[test]
-fn cuda_direct_schedule_preserves_the_first_fault() {
+fn cuda_direct_algebraic_schedule_preserves_the_first_fault() {
     let source = render(3, &[7, 5, 3], true, 33);
     assert!(source.contains("count == 33"));
     assert!(source.contains("rmc_asg_block_0_1"));
