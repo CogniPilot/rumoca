@@ -347,6 +347,7 @@ These rows are normative by reference from SPEC_0007 Structural Lowering Scope.
 | Rule | Contract | Owner |
 |---|---|---|
 | SOLVE-C114 | A CUDA numeric pure call may read a contiguous model span directly when the checked register versions prove that the span supplies the complete argument and all reads of its staging copy. Other scalar arguments may be loaded or set to literals between staging and the call. A model write, a call, or an unsupported operation ends staging. Model-wide constant storage additionally requires the FMI component's immutable-parameter proof. | Solve register versions and FMI numeric code generation |
+| SOLVE-C115 | A CUDA numeric typed call may bind a scalar Boolean input to the literal read by that call's exact typed SSA argument. An entry is keyed by its checked family, primal or directional form, output demand, and ordered literal inputs. Only immutable scalar Boolean slots qualify. Every actual argument and the original checked body retain their evaluation, status, and assertion semantics. Calls with dynamic arguments, other targets, and the ordinary scalar wrappers retain the existing entries. | Typed call linking and the FMI CUDA numeric call ABI |
 
 ## References
 

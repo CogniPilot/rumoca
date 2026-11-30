@@ -18,11 +18,18 @@ pub(crate) fn demand_suffix(reads: &[bool]) -> String {
     name
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+struct ConstantBoolean {
+    input: usize,
+    value: bool,
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Demand {
     family: usize,
     directional: bool,
     reads: Vec<bool>,
+    constant_booleans: Vec<ConstantBoolean>,
 }
 
 impl Demand {
@@ -86,6 +93,7 @@ impl PureCallFamilies {
                     family: linker.family(owner)?,
                     directional,
                     reads,
+                    constant_booleans: Vec::new(),
                 })
             })
             .collect::<Result<BTreeSet<_>, CodegenError>>()?;

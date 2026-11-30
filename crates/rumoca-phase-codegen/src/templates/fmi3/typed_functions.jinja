@@ -28,8 +28,25 @@
 {% endif -%}
 {% endmacro %}
 
+{%- macro boolean_suffix(arguments) -%}
+{% for argument in arguments %}_b{{ argument.input }}_{{ 1 if argument.value else 0 }}{% endfor %}
+{%- endmacro %}
+
 {#- A specialized entry retains the identity of the original checked owner. -#}
-{%- macro emitted_symbol(owner) -%}{{ owner.symbol|default(owner.id) }}{%- endmacro %}
+{%- macro emitted_symbol(owner) -%}{{ owner.symbol|default(owner.id) }}{{ boolean_suffix(owner.constant_booleans|default([])) }}{%- endmacro %}
+
+{%- macro typed_call(prefix, op, device) -%}
+{% set unread = op.unread_outputs|default([]) -%}
+{% if op.constant_booleans is defined -%}
+#ifdef RMC_CUDA_NUMERIC_LANE
+{{ call(prefix ~ op.constant_callee_symbol ~ boolean_suffix(op.constant_booleans), op.arguments, op.destinations, device, unread_outputs=unread) -}}
+#else
+{% endif -%}
+{{ call(prefix ~ op.callee_symbol|default(op.owner), op.arguments, op.destinations, device, unread_outputs=unread) -}}
+{% if op.constant_booleans is defined -%}
+#endif
+{% endif -%}
+{%- endmacro %}
 {%- macro observation_wrapper(owner, device=false) -%}
 {% set predicates = owner.outputs|selectattr("role.kind", "equalto", "assertion_predicate")|list -%}
 {% if predicates|length > 0 -%}
@@ -135,18 +152,16 @@ if (!r{{ op.condition }}[0]) {
 if (r{{ op.condition }}[0]) { {{ call(region_name ~ "_true", op.captures, op.destinations, device, unused, unread)|trim }} }
 else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unused, unread)|trim }} }
 {% elif op.operation == "call" -%}
-{% set callee = prefix ~ (op.callee_symbol|default(op.owner)) -%}
-{% set unread = op.unread_outputs|default([]) -%}
 {% if op.assertion_forwarding|length > 0 -%}
 {
 const RmcAssertionForwarding bindings[]={ {% for binding in op.assertion_forwarding %}{ {{ binding.child_predicate }}, {{ binding.parent_predicate }} },{% endfor %} };
 RmcAssertionForwardContext forwarding={observer, bindings, {{ op.assertion_forwarding|length }}};
 const RmcAssertionObserver forwarded=RMC_FORWARDED_OBSERVER(&forwarding);
 const RmcAssertionObserver* observer=&forwarded;
-{{ call(callee, op.arguments, op.destinations, device, unread_outputs=unread) -}}
+{{ typed_call(prefix, op, device) -}}
 }
 {% else -%}
-{{ call(callee, op.arguments, op.destinations, device, unread_outputs=unread) -}}
+{{ typed_call(prefix, op, device) -}}
 {% endif -%}
 {% elif op.operation == "fold" -%}
 {
@@ -238,7 +253,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endif -%}
 {% endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, constant_booleans=[]) -%}
 {% set edited_slots = carries|map(attribute="slot")|list -%}
 {% set edited_stores = carries|map(attribute="store")|list -%}
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
@@ -292,6 +307,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 (void)in; (void)out; (void)observer; (void)rumoca_real64;
 {% set input = namespace(index=0, pointers=[]) -%}
 {% for slot in program.slots -%}
+{% set constant = constant_booleans|selectattr("input","equalto",input.index)|first|default(none) -%}
 {% set stored = namespace(value=false) -%}
 {% for issued in program.operations %}{% if issued.operation.operation == "store" and issued.operation.slot == slot.id %}{% set stored.value = true %}{% endif %}{% endfor -%}
 {% if slot.id in edited_slots %}{# The caller owns this fold carry. #}
@@ -299,6 +315,10 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% elif slot.unused_input|default(false) %}
 {% if stored.value %}{{ declaration("s" ~ slot.id, slot.value_type) }}{% endif %}
 {% set input.index = input.index + 1 -%}
+{% elif slot.storage == "input" and constant -%}
+static const bool s{{ slot.id }}[1]={ {{ "true" if constant.value else "false" }} }; (void)s{{ slot.id }};
+{% set input.index = input.index + 1 -%}
+{% set input.pointers = input.pointers + [slot.id] -%}
 {% elif slot.storage == "input" and not stored.value and slot.value_type.scalar_count > 0 -%}
 {#- An input slot the body never writes reads the caller's array. -#}
 const {{ ctype(slot.value_type) }}* s{{ slot.id }} = {% if device %}(const {{ ctype(slot.value_type) }}*){% endif %}in[{{ input.index }}]; (void)s{{ slot.id }};
@@ -422,6 +442,31 @@ if (!out) return 1;
 #endif
 {% endmacro %}
 
+{%- macro owner_prototype(owner, kind, device) -%}
+{% if owner.constant_booleans is defined -%}
+#ifdef RMC_CUDA_NUMERIC_LANE
+{% endif -%}
+{{ device_qualifier(device) }} int rumoca_pure_{{ kind }}{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer);
+{% if owner.constant_booleans is defined -%}
+#endif
+{% endif -%}
+{%- endmacro %}
+
+{%- macro owner_definition(owner, kind, device) -%}
+{% set prefix = "rumoca_pure_" ~ kind -%}
+{% if owner.constant_booleans is defined -%}
+#ifdef RMC_CUDA_NUMERIC_LANE
+{% endif -%}
+{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, constant_booleans=owner.constant_booleans|default([])) -}}
+{% if not owner.typed_only|default(false) -%}
+{{ wrapper(owner, kind, device) -}}
+{% endif -%}
+{% if not kind and owner.symbol is undefined -%}{{ observation_wrapper(owner, device) -}}{% endif -%}
+{% if owner.constant_booleans is defined -%}
+#endif
+{% endif -%}
+{%- endmacro %}
+
 {%- macro functions(table, directional=[], device=false) -%}
 {{ output_alignment() -}}
 {% if table.owners|length > 0 -%}
@@ -440,19 +485,10 @@ __attribute__((unused))
 {{ device_qualifier(device) }} inline float rumoca_real32(uint32_t bits) { float value; memcpy(&value, &bits, sizeof(value)); return value; }
 #endif
 {% endif -%}
-{% for owner in table.owners %}{{ device_qualifier(device) }} int rumoca_pure_{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer);{% endfor %}
-{% for owner in table.owners -%}
-{{ definition(owner.body, "rumoca_pure_" ~ emitted_symbol(owner), assertion_outputs=owner.outputs, source_predicate_outputs=owner.source_predicate_outputs, device=device, entry=true) -}}
-{% if not owner.typed_only|default(false) -%}
-{{ wrapper(owner, device=device) -}}
-{% endif -%}
-{% if owner.symbol is undefined -%}{{ observation_wrapper(owner, device) -}}{% endif -%}
-{% endfor -%}
-{% for owner in directional %}{{ device_qualifier(device) }} int rumoca_pure_directional_{{ emitted_symbol(owner) }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer);{% endfor %}
-{% for owner in directional -%}
-{{ definition(owner.body, "rumoca_pure_directional_" ~ emitted_symbol(owner), "rumoca_pure_directional_", owner.outputs, owner.source_predicate_outputs, device, entry=true) -}}
-{% if not owner.typed_only|default(false) -%}{{ wrapper(owner, "directional_", device) -}}{% endif -%}
-{% endfor -%}
+{% for owner in table.owners %}{{ owner_prototype(owner, "", device) -}}{% endfor %}
+{% for owner in directional %}{{ owner_prototype(owner, "directional_", device) -}}{% endfor %}
+{% for owner in table.owners %}{{ owner_definition(owner, "", device) -}}{% endfor %}
+{% for owner in directional %}{{ owner_definition(owner, "directional_", device) -}}{% endfor %}
 #undef RMC_TYPED_OUTPUT
 {% endmacro %}
 

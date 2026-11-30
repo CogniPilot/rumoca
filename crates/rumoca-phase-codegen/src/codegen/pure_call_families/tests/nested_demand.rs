@@ -64,6 +64,7 @@ fn caller(
     callee: solve::SolvePureCallOwnerId,
     outputs: usize,
     id: u64,
+    guard: Option<bool>,
 ) -> Owner {
     let arguments = types();
     table.add_owner(
@@ -78,7 +79,11 @@ fn caller(
         |b, inputs, destinations| {
             let values = inputs
                 .iter()
-                .map(|&input| b.load(input, span(31)))
+                .enumerate()
+                .map(|(index, &input)| match guard.filter(|_| index == 2) {
+                    Some(value) => b.constant(solve::SolveValue::boolean(value), span(31)),
+                    None => b.load(input, span(31)),
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let results = b.call(callee, &values, span(32))?;
             for (&destination, &result) in destinations.iter().zip(&results) {
@@ -93,8 +98,8 @@ fn caller(
 fn linked_typed_entries_prune_nested_results_and_keep_executed_faults() {
     let table = solve::SolvePureCallTable::construct(profile(), |table| {
         let leaf = leaf(table)?;
-        let middle = caller(table, leaf, 2, 2)?;
-        caller(table, middle, 1, 3)?;
+        let middle = caller(table, leaf, 2, 2, None)?;
+        caller(table, middle, 1, 3, None)?;
         Ok(())
     })
     .unwrap();
@@ -138,6 +143,59 @@ fn linked_typed_entries_prune_nested_results_and_keep_executed_faults() {
         .unwrap();
     assert!(!source.contains("int rumoca_scalar_pure_0_reads_0("));
     super::assertion_carrier::compile_and_execute(&source);
+}
+
+#[test]
+fn constant_boolean_entries_keep_generic_calls_and_checked_faults() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        let leaf = leaf(table)?;
+        caller(table, leaf, 1, 2, Some(false))?;
+        caller(table, leaf, 1, 3, Some(true))?;
+        caller(table, leaf, 1, 4, None)?;
+        Ok(())
+    })
+    .unwrap();
+    let mut families = PureCallFamilies::new(&table).unwrap();
+    families.link_demands(&table, Vec::new()).unwrap();
+    let mut environment = super::super::super::create_environment();
+    let (header, _) = CONTROL.split_once("int main(void)").unwrap();
+    environment
+        .add_template("constant_boolean", header)
+        .unwrap();
+    let mut source = environment
+        .get_template("constant_boolean")
+        .unwrap()
+        .render(minijinja::context! {
+            table => families.owners_value(), directional => families.directional_value(),
+        })
+        .unwrap();
+    assert!(source.contains("rumoca_pure_0_reads_0_b2_0("));
+    assert!(source.contains("rumoca_pure_0_reads_0_b2_1("));
+    assert!(source.contains("static const bool s2[1]={ false };"));
+    assert!(source.contains("static const bool s2[1]={ true };"));
+    assert!(!source.contains("int rumoca_scalar_pure_0_reads_0_b2_"));
+    source.push_str(
+        r#"
+int main(void) {
+    double x=-0.0, bulk[]={2,3,5}, guard=1, index=4, extra=17, value=99;
+    const double* input[]={&x,bulk,&guard,&index,&extra};
+    assert(rumoca_scalar_pure_1(input,&value,NULL)==0 && signbit(value));
+    value=99;
+    assert(rumoca_scalar_pure_2(input,&value,NULL)==1 && value==99);
+    assert(rumoca_scalar_pure_3(input,&value,NULL)==1 && value==99);
+    guard=0;
+    assert(rumoca_scalar_pure_3(input,&value,NULL)==0 && signbit(value));
+    index=2;
+    assert(rumoca_scalar_pure_2(input,&value,NULL)==0 && signbit(value));
+    return 0;
+}
+"#,
+    );
+    super::assertion_carrier::compile_and_execute(&source);
+    super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-DRMC_CUDA_NUMERIC_LANE"],
+    );
 }
 
 fn operation<'a>(owner: &'a Json, kind: &str) -> &'a Json {
