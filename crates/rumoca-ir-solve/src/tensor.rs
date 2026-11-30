@@ -153,11 +153,19 @@ impl TensorOutputMap {
         &self,
         domain: &StructuredIndexDomain,
     ) -> Result<usize, TensorOutputMapError> {
+        Ok(self.output_span(domain)?.end)
+    }
+
+    /// Enclosing storage span of the affine image, including any stride gaps.
+    pub(crate) fn output_span(
+        &self,
+        domain: &StructuredIndexDomain,
+    ) -> Result<std::ops::Range<usize>, TensorOutputMapError> {
         let extents = domain
             .extents()
             .map_err(|error| TensorOutputMapError::StructuredIndexDomain { error })?;
         if extents.contains(&0) {
-            return Ok(0);
+            return Ok(0..0);
         }
         let (minimum, maximum) = self.output_bounds(&extents, domain.binders.len())?;
         if minimum < 0 {
@@ -167,9 +175,12 @@ impl TensorOutputMap {
         }
         let max_index =
             usize::try_from(maximum).map_err(|_| TensorOutputMapError::OutputIndexOverflow)?;
-        max_index
+        let end = max_index
             .checked_add(1)
-            .ok_or(TensorOutputMapError::OutputIndexOverflow)
+            .ok_or(TensorOutputMapError::OutputIndexOverflow)?;
+        let start =
+            usize::try_from(minimum).map_err(|_| TensorOutputMapError::OutputIndexOverflow)?;
+        Ok(start..end)
     }
 
     fn output_bounds(
