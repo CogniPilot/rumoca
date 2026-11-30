@@ -1119,7 +1119,7 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
     return integrate_heun_to(m, start, start + step, update_history, 0, NULL);
 }
 #endif
-{%- endmacro %}
+{% endmacro %}
 
 {#- Adaptive tableau and controller of rumoca-solver-rk45, with the
     controller constants read from the plan. -#}
