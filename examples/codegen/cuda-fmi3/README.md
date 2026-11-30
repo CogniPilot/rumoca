@@ -76,6 +76,26 @@ observations or advancing again. Reinitialize a lane after an unsuccessful
 step. The hardware clock test also exercises this entry with separate lane
 descriptors, device feedback, Boolean ports and an invalid input length.
 
+### Reuse workspace across worlds
+
+Build with `--packet-workers` to select `rmc_fmi3_packet_workers_v1` with
+the same arguments and packet layout. A CUDA worker advances worlds
+`worker`, `worker + workers`, and so on, where `workers = gridDim.x * blockDim.x`.
+Launch a one-dimensional grid with any positive worker count. A worker
+may handle multiple worlds during the communication step. All state,
+status and writable packet ranges belong to their logical world. A world
+must not read a packet value written by another world in the same launch.
+
+The global arena manifest records `workspaceSlots: "cuda-workers"`.
+Allocate and zero `min(laneCount, workers)` arena headers, with
+`workspaceBytes` per slot when the compiler provides the bound. Keep each
+world's full persistent instance, status and packet buffers. Size the
+device heap for concurrent workers. Use enough blocks to occupy the GPU
+and measure throughput and memory at the intended batch size. Avoid
+very long kernels when the GPU also drives a display. The hardware clock
+test runs both independent worlds on one worker and checks that an invalid
+grid reports an FMI error without advancing either world.
+
 ## CUDA-local workspace
 
 Pass `--local-scratch` to the build to leave temporary
