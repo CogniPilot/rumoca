@@ -41,14 +41,16 @@ const threadLane = `%nt = call i32 @llvm.nvvm.read.ptx.sreg.ntid.x()
   %ix = add i32 %i,%tx
   %lane = zext i32 %ix to i64`;
 
-const deviceStack = blockCopies => `@rmc_scratch = addrspace(1) externally_initialized global ptr null, align 8
-@rmc_stride = addrspace(1) externally_initialized global i64 0, align 8
+// The host binds both values before launch. Every thread reads the same
+// constant-memory locations, while the arena itself lives in global memory.
+const deviceStack = blockCopies => `@rmc_scratch = addrspace(4) externally_initialized global ptr null, align 8
+@rmc_stride = addrspace(4) externally_initialized global i64 0, align 8
 define internal ptr @rmc_lane_ptr(){
   %bx = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()
   ${blockCopies ? '%lane = zext i32 %bx to i64' : threadLane}
-  %stride = load volatile i64, ptr addrspace(1) @rmc_stride
+  %stride = load i64, ptr addrspace(4) @rmc_stride
   %offset = mul i64 %lane,%stride
-  %base = load volatile ptr, ptr addrspace(1) @rmc_scratch
+  %base = load ptr, ptr addrspace(4) @rmc_scratch
   %p = getelementptr i8,ptr %base,i64 %offset
   ret ptr %p
 }
@@ -57,7 +59,7 @@ define internal ptr @rmc_reserve(i64 %size){
   %sp = load volatile i64, ptr %lane
   %end = add i64 %sp,%size
   %last = add i64 %end,${laneHeaderBytes}
-  %stride = load volatile i64, ptr addrspace(1) @rmc_stride
+  %stride = load i64, ptr addrspace(4) @rmc_stride
   %overflow = icmp ugt i64 %last,%stride
   br i1 %overflow,label %bad,label %ok
 bad:

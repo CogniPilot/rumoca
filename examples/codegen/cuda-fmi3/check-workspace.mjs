@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {lowerLaneWorkspace} from './arena.mjs';
 import {laneWorkspaceBound, planLaneWorkspace} from './workspace-bound.mjs';
 
 const fn = (name, body) => `define void @${name}() {
@@ -58,7 +59,17 @@ test('static frames use the largest incoming call path including indirect target
   assert.match(staticIr, /@shared\(\) \{\n  %rmc\.arena = call ptr @rmc_fixed_frame\(i64 1536, i64 2048\)/);
   assert.match(staticIr, /@other\(\) \{\n  %rmc\.arena = call ptr @rmc_fixed_frame\(i64 1536, i64 1792\)/);
   assert.match(staticIr, /icmp uge i64 %stride, %end/);
+  assert.match(staticIr, /load i64, ptr addrspace\(4\) @rmc_stride/);
   assert.doesNotMatch(staticIr, /call [^@]*@rmc_(?:reserve|release)\(/);
+});
+
+test('CUDA arena configuration is read from host-bound constant memory', () => {
+  const {ir} = lowerLaneWorkspace(fn('step', ''));
+  assert.match(ir, /^@rmc_scratch = addrspace\(4\) externally_initialized global ptr null/m);
+  assert.match(ir, /^@rmc_stride = addrspace\(4\) externally_initialized global i64 0/m);
+  assert.match(ir, /load ptr, ptr addrspace\(4\) @rmc_scratch/);
+  assert.match(ir, /load i64, ptr addrspace\(4\) @rmc_stride/);
+  assert.match(ir, /store volatile i64 %end,ptr %lane/);
 });
 
 test('static frames retain the dynamic path when the rewrite cannot prove placement', () => {

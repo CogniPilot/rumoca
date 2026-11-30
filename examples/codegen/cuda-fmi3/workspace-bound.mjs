@@ -132,7 +132,7 @@ function placeFrames(ir, kernel, {functions, done, bytes, indirectStackCalls}) {
 
 const fixedFrame = `
 define internal ptr @rmc_fixed_frame(i64 %offset, i64 %end) alwaysinline {
-  %stride = load volatile i64, ptr addrspace(1) @rmc_stride
+  %stride = load i64, ptr addrspace(4) @rmc_stride
   %fits = icmp uge i64 %stride, %end
   br i1 %fits, label %ok, label %bad
 bad:
