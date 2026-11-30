@@ -74,6 +74,7 @@ mod boolean_connections;
 mod call_actual_faults;
 mod call_owner_refresh_units;
 mod captured_assertion_directional;
+mod cli_compile_root_kind;
 mod cli_diagnostic_rendering;
 mod cli_emit;
 mod cli_fmt_lint;
