@@ -253,6 +253,7 @@ impl BlockCatalog<'_> {
         plan: &solve::RefreshPlan,
         seed_rows: &solve::RefreshRowSelection,
         block_index: usize,
+        rollback: Option<&solve::RefreshRollback>,
     ) -> Result<(usize, usize), CodegenError> {
         let block = self
             .sources
@@ -267,7 +268,20 @@ impl BlockCatalog<'_> {
             })?;
         let targets = solve::projection_seed_rescue_targets(plan.selected_rows(seed_rows), block);
         let count = targets.len();
-        Ok((self.table.push(targets), count))
+        let mut entries = Vec::with_capacity(2 * count);
+        for coordinate in targets {
+            let snapshot = match rollback {
+                None => coordinate,
+                Some(rollback) => rollback.snapshot_index(coordinate).ok_or_else(|| {
+                    block::refuse(
+                        block_index,
+                        "has a seed rescue outside its rollback snapshot",
+                    )
+                })?,
+            };
+            entries.extend([coordinate, snapshot]);
+        }
+        Ok((self.table.push(entries), count))
     }
 
     /// The complete simultaneous plan a failed seed or exact-assignment stage
@@ -303,6 +317,10 @@ fn plan_value(
     catalog: &mut BlockCatalog<'_>,
     assignments: &mut AssignmentCatalog,
 ) -> Result<Value, CodegenError> {
+    let rollback = catalog
+        .sources
+        .problem
+        .refresh_rollback(plan, &catalog.sources.artifacts.continuous.structural);
     let mut rows = Vec::with_capacity(steps.len());
     let mut fallback = false;
     for step in steps {
@@ -320,7 +338,8 @@ fn plan_value(
                 seed_rows,
             } => {
                 let block = catalog.intern(*block_index)?;
-                let (rescue, nrescue) = catalog.rescue_targets(plan, seed_rows, *block_index)?;
+                let (rescue, nrescue) =
+                    catalog.rescue_targets(plan, seed_rows, *block_index, rollback.as_ref())?;
                 let (seed_first, seed_count) = match seeds {
                     Some(schedule) => {
                         fallback = true;
@@ -348,13 +367,9 @@ fn plan_value(
     } else {
         None
     };
-    let effects = catalog
-        .sources
-        .problem
-        .direct_refresh_effects(plan, &catalog.sources.artifacts.continuous.structural);
-    let runs = effects
+    let runs = rollback
         .as_ref()
-        .map_or(&[][..], solve::DirectRefreshEffects::rollback_runs);
+        .map_or(&[][..], solve::RefreshRollback::runs);
     let backup_size: usize = runs.iter().map(|run| run[1]).sum();
     Ok(minijinja::context! {
         steps => rows,

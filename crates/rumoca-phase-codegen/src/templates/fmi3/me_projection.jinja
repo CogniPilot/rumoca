@@ -2232,6 +2232,10 @@ RMC_COLD {{ api }} int rmc_bad_program(ModelInstance* m, size_t program) {
 {%- if me.derivative.steps|length > 0 or me.algebraic.steps|length > 0 %}
 enum { RMC_STEP_ASSIGN, RMC_STEP_COMPLETE, RMC_STEP_PROJECT };
 typedef struct { unsigned char kind; size_t first; size_t count; size_t block; size_t seed_first; size_t seed_count; size_t rescue; size_t nrescue; } RmcStep;
+{{ q }} inline void rmc_restore_refresh(ModelInstance* m, const double* incoming, const size_t (*runs)[2], size_t nruns) {
+    for (size_t j=0, offset=0; j<nruns; offset+=runs[j++][1])
+        rmc_copy_doubles(m->y+runs[j][0], incoming+offset, runs[j][1]);
+}
 {{ q }} {{ prefix }}Status rmc_refresh(ModelInstance* m, const RmcStep* steps, size_t nsteps, const size_t* complete, size_t ncomplete, double* incoming, const size_t (*runs)[2], size_t nruns) {
     /* A faulted instance runs no step, logs nothing more and opens no frame. */
     if (RMC_FAULTED(m)) return {{ prefix }}Error;
@@ -2275,7 +2279,10 @@ typedef struct { unsigned char kind; size_t first; size_t count; size_t block; s
                 result = rmc_assign(m, step->seed_first, step->seed_count);
                 if (result < 0) goto fail;
                 if (result > 0) {
-                    for (size_t e = 0; e < step->nrescue; ++e) { size_t index = rmc_pool[step->rescue + e]; m->y[index] = incoming[index]; }
+                    for (size_t e = 0; e < step->nrescue; ++e) {
+                        const size_t* entry = rmc_pool + step->rescue + 2 * e;
+                        m->y[entry[0]] = incoming[entry[1]];
+                    }
                     rmc_fb_note(m, step->block);
                     if (rmc_project_stage(m, rmc_block(step->block)) == 0) break;
                     failed_site = step->block;
@@ -2303,7 +2310,7 @@ failure:
 {%- if blocks %}
     if (complete) {
         rmc_fb_note(m, failed_site); rmc_fb_end(m, RMC_FB_PLAN);
-        rmc_copy_doubles(m->y, incoming, Y_LEN);
+        rmc_restore_refresh(m, incoming, runs, nruns);
         const int rescued = rmc_project_complete(m, complete, ncomplete);
         /* A program fault during the rescue is neither a convergence failure
            nor a non-finite trial value. */
@@ -2320,8 +2327,7 @@ failure:
     m->rmc_nonfinite = true;
 {%- endif %}
 fail:
-    for (size_t j=0, offset=0; j<nruns; offset+=runs[j++][1])
-        rmc_copy_doubles(m->y+runs[j][0], incoming+offset, runs[j][1]);
+    rmc_restore_refresh(m, incoming, runs, nruns);
 {%- if blocks and assigns %}
     rmc_fb_end(m, RMC_FB_PLAN);
 {%- endif %}

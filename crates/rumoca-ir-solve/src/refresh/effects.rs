@@ -1,7 +1,7 @@
 //! Effects of a chart's issued continuous refresh and its event history.
 use std::collections::BTreeSet;
 
-use super::{RefreshPlan, StagedRefreshStep};
+use super::{ExactRefreshAssignmentSchedule, RefreshPlan, StagedRefreshStep};
 use crate::{ContinuousStructuralArtifacts, PreParamSource, SolveLayout, SolveProblem};
 
 /// Solver coordinates an assignment-only refresh can write, grouped into contiguous ranges.
@@ -14,6 +14,32 @@ impl DirectRefreshEffects {
     /// Each pair is the first coordinate and the number of coordinates to save.
     pub fn rollback_runs(&self) -> &[[usize; 2]] {
         &self.runs
+    }
+}
+
+/// Packed snapshot of the solver coordinates a checked refresh may write.
+pub struct RefreshRollback {
+    runs: Vec<[usize; 2]>,
+}
+
+impl RefreshRollback {
+    /// Pairs of source coordinate and length in packed snapshot order.
+    pub fn runs(&self) -> &[[usize; 2]] {
+        &self.runs
+    }
+
+    /// The slot a seed rescue restores for this source coordinate.
+    pub fn snapshot_index(&self, coordinate: usize) -> Option<usize> {
+        let mut offset = 0;
+        for &[start, count] in &self.runs {
+            if let Some(local) = coordinate.checked_sub(start)
+                && local < count
+            {
+                return Some(offset + local);
+            }
+            offset += count;
+        }
+        None
     }
 }
 
@@ -35,8 +61,76 @@ impl SolveProblem {
 }
 
 impl SolveProblem {
-    /// Certify the rollback set of this problem's own refresh. Partial projections and
-    /// uncertified fallback paths require preserving the full incoming state.
+    /// Issue a snapshot covering assignments, projected unknowns, and every
+    /// block a complete fallback may update. Only the selected refresh owner
+    /// can grant the write footprint.
+    pub fn refresh_rollback(
+        &self,
+        plan: &RefreshPlan,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> Option<RefreshRollback> {
+        let owners = &self.continuous.refresh_owners;
+        if !std::ptr::eq(plan, owners.algebraic()) && !std::ptr::eq(plan, owners.derivative()) {
+            return None;
+        }
+        let steps = owners
+            .staged_refresh_steps(plan, plan.stage_schedule(structural))
+            .ok()?;
+        let blocks = self
+            .continuous
+            .algebraic_projection_plan
+            .blocks
+            .scalar_blocks();
+        let mut targets = BTreeSet::new();
+        let include_assignments = |schedule: &ExactRefreshAssignmentSchedule,
+                                   targets: &mut BTreeSet<usize>|
+         -> Option<()> {
+            for &id in schedule.program_ids() {
+                let program = owners.exact_assignment_program(id)?;
+                program.bind_source(&self.continuous.implicit_rhs).ok()?;
+                targets.extend(program.target_indices().iter().copied());
+            }
+            Some(())
+        };
+        for &step in &steps {
+            let schedule = match step {
+                StagedRefreshStep::Assignments(schedule) => Some(schedule),
+                StagedRefreshStep::Project {
+                    block_index,
+                    seeds,
+                    seed_rows,
+                } => {
+                    let block = blocks.get(block_index)?;
+                    targets.extend(super::projection_seed_rescue_targets(
+                        plan.selected_rows(seed_rows),
+                        block,
+                    ));
+                    seeds
+                }
+                StagedRefreshStep::ProjectComplete => None,
+            };
+            if let Some(schedule) = schedule {
+                include_assignments(schedule, &mut targets)?;
+            }
+        }
+        if !steps.is_empty() && !plan.causal_solution_certified {
+            for &index in &plan.simultaneous_block_indices {
+                targets.extend(blocks.get(index)?.y_indices.iter().copied());
+            }
+        }
+        if targets
+            .last()
+            .is_some_and(|&last| last >= self.layout.y_scalars())
+        {
+            return None;
+        }
+        Some(RefreshRollback {
+            runs: contiguous_runs(targets),
+        })
+    }
+
+    /// Describe the assignment-only refresh footprint and its history dependencies.
+    /// Projection and fallback paths require their own rollback and history proofs.
     pub fn direct_refresh_effects(
         &self,
         plan: &RefreshPlan,
@@ -66,18 +160,8 @@ impl SolveProblem {
                     && (history.is_empty() || self.reads_no_history(program, &history)?);
             }
         }
-        let mut runs: Vec<[usize; 2]> = Vec::new();
-        for target in targets {
-            if let Some([first, len]) = runs.last_mut()
-                && target - *first == *len
-            {
-                *len += 1;
-            } else {
-                runs.push([target, 1]);
-            }
-        }
         Some(DirectRefreshEffects {
-            runs,
+            runs: contiguous_runs(targets),
             history_independent,
         })
     }
@@ -99,6 +183,20 @@ impl SolveProblem {
                 .direct_refresh_effects(owners.algebraic(), structural)
                 .is_some_and(|effects| effects.history_independent)
     }
+}
+
+fn contiguous_runs(targets: BTreeSet<usize>) -> Vec<[usize; 2]> {
+    let mut runs: Vec<[usize; 2]> = Vec::new();
+    for target in targets {
+        if let Some([first, len]) = runs.last_mut()
+            && target - *first == *len
+        {
+            *len += 1;
+        } else {
+            runs.push([target, 1]);
+        }
+    }
+    runs
 }
 
 impl SolveLayout {

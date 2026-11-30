@@ -396,6 +396,16 @@ fn packaged_fmi_runs_the_complete_plan_after_a_failed_rescue() {
         "the seeded stage rescues its block"
     );
     assert!(
+        source
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("static const size_t runs[][2] = { { ")
+            })
+            .any(|first_run| !first_run.starts_with("0,")),
+        "the failed-rescue fixture must exercise a snapshot that skips the state prefix"
+    );
+    assert!(
         source.contains("failure:\n    if (m->rmc_fatal) goto fail;\n    if (complete) {"),
         "the staged plans project the complete plan in their fallback"
     );
