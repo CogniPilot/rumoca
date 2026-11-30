@@ -7,6 +7,7 @@ mod slices;
 enum Snapshot {
     None,
     BeforeWrite,
+    SeparateBeforeWrite,
     AfterFold,
     DuringFold,
 }
@@ -66,8 +67,16 @@ fn transition<'p>(
         solve::SolveValue::integer(profile(), 1).unwrap(),
         span(1604),
     )?;
-    let updated = if snapshot == Snapshot::BeforeWrite {
-        let before = builder.project_element(old, vec![0], span(1623))?;
+    let updated = if matches!(
+        snapshot,
+        Snapshot::BeforeWrite | Snapshot::SeparateBeforeWrite
+    ) {
+        let observed = if snapshot == Snapshot::SeparateBeforeWrite {
+            builder.load(input, span(1626))?
+        } else {
+            old
+        };
+        let before = builder.project_element(observed, vec![0], span(1623))?;
         let negated = builder.unary(solve::SolveUnaryOperator::Negate, before, span(1624))?;
         builder.update_element(old, negated, &[first], span(1625))?
     } else {
@@ -133,6 +142,7 @@ fn private_nested_fold_updates_preserve_old_reads_and_failed_outputs() {
         owner(table, 1602, 5, Snapshot::None)?;
         owner(table, 1603, 3, Snapshot::BeforeWrite)?;
         owner(table, 1604, 3, Snapshot::DuringFold)?;
+        owner(table, 1605, 3, Snapshot::SeparateBeforeWrite)?;
         Ok(())
     })
     .unwrap();
@@ -144,7 +154,7 @@ fn private_nested_fold_updates_preserve_old_reads_and_failed_outputs() {
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
         .unwrap();
-    assert_eq!(source.matches("=(double*)out[0]; (void)r").count(), 6);
+    assert_eq!(source.matches("=(double*)out[0]; (void)r").count(), 8);
     source.push_str(
         r#"
 int main(void) {
@@ -160,6 +170,8 @@ int main(void) {
     assert(memcmp(out,(double[]){-2,8,8,7},sizeof(out))==0);
     assert(rumoca_scalar_pure_4(args,out,NULL)==0);
     assert(memcmp(out,(double[]){9,9,3,7},sizeof(out))==0);
+    assert(rumoca_scalar_pure_5(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){-2,8,8,7},sizeof(out))==0);
     assert(memcmp(input,(double[]){2,3,5,7},sizeof(input))==0);
     return 0;
 }

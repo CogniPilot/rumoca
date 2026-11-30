@@ -9,7 +9,7 @@ use super::{
     Change, FoldEdit, OutputWrite, RegisterUses, SolveOperation, SolveRegisterId,
     SolveSlotPlacement, TypedProgram, input,
 };
-use crate::SolveSlotId;
+use crate::{SolveRegisterPlacement, SolveSlotId};
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -84,8 +84,9 @@ pub(super) fn trace(
             }
             SolveOperation::Load { slot, .. } => {
                 let argument = input(program, result)?;
-                return (!trace.registers.is_empty() && sole_view(program, *slot, result))
-                    .then_some((argument, trace));
+                return (!trace.registers.is_empty()
+                    && slot_reads_finished(program, *slot, result, consumer))
+                .then_some((argument, trace));
             }
             _ => return None,
         };
@@ -123,10 +124,22 @@ fn arm(
     (!other_capture_is_read).then(|| (source, write.edit(Change::Direct(trace))))
 }
 
-fn sole_view(program: &TypedProgram, slot: SolveSlotId, register: SolveRegisterId) -> bool {
-    !program.operations().iter().any(|issued| {
-        matches!(issued.operation(), SolveOperation::Load {
-            slot: other_slot, destination,
-        } if *other_slot == slot && *destination != register)
-    })
+fn slot_reads_finished(
+    program: &TypedProgram,
+    slot: SolveSlotId,
+    register: SolveRegisterId,
+    first_write: usize,
+) -> bool {
+    let storage = program.storage_plan();
+    let last_reads = storage.fusion().last_reads();
+    !storage
+        .registers()
+        .iter()
+        .enumerate()
+        .any(|(index, placement)| {
+            matches!(placement, SolveRegisterPlacement::View { slot: other }
+            if *other == slot.index()
+                && index != register.index()
+                && last_reads[index].is_some_and(|read| read >= first_write))
+        })
 }
