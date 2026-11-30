@@ -347,6 +347,13 @@ Event Mode. No sample is requested after truncation. A failure is typed
 or repair evidence. Root-search types and capabilities are host-private and
 have no unchecked constructor.
 
+The generated scalar event profile records the last successfully committed
+ordinal of each periodic schedule. Rounding identifies a candidate ordinal.
+An event grants the activation lane only for a new ordinal, and the guarded
+equations and assertions use that same activation throughout the event.
+Time-event queries advance beyond committed ordinals. FMI state restoration
+restores the ordinals with the component, and reset clears them.
+
 The scan begins at the previous completed point and never queries before it or
 the last Event Mode boundary. Its checked policy limits every adjacent sampled
 interval and takes its tolerance from session options, so a backend supplies

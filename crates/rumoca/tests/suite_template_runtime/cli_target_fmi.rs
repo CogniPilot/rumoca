@@ -15,6 +15,7 @@ mod batched_getters;
 mod c_profile_events;
 mod chart_block_folds;
 mod chart_switching;
+mod clock_occurrence;
 mod co_simulation_step;
 mod declared_causality;
 mod derivative_kinks;

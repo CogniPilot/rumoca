@@ -64,6 +64,7 @@ static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, siz
 {%- macro event_fields(fmi) -%}
 {%- if fmi.scalar_events %} bool rmc_domain[{{ [fmi.event_indicator_roots|length, 1]|max }}]; bool rmc_domain_valid; double rmc_indicator[{{ [fmi.event_indicator_roots|length, 1]|max }}];
 {%- if fmi.scalar_events.entry.scalar_count > 0 %} double rmc_entry_values[{{ fmi.scalar_events.entry.scalar_count }}];{% endif -%}
+{%- if fmi.scalar_events.time_events.clocks|length > 0 %} double rmc_clock_committed[{{ fmi.scalar_events.time_events.clocks|length }}];{% endif -%}
 {%- if fmi.scalar_events.entry.full_parameters %} double rmc_entry_p[P_LEN];{% endif %} bool rmc_entry_captured; bool rmc_initial_event; double rmc_scan; size_t rmc_override_root[{{ [fmi.scalar_events.roots|length, 1]|max }}]; double rmc_override_value[{{ [fmi.scalar_events.roots|length, 1]|max }}]; size_t rmc_override_count; size_t rmc_pass; double rmc_input_seen[{{ [fmi.scalar_events.discrete_input_runs.scalar_count, 1]|max }}]; bool rmc_right_valid; double rmc_anchor; double rmc_right; {{ sliding_modes_struct([fmi.event_indicator_roots|length, 1]|max) }} rmc_slide; bool rmc_slide_logged;{% endif -%}
 {%- endmacro %}
 
@@ -88,6 +89,7 @@ static inline double rmc_now(const ModelInstance* m) { return m->time; }
 
 {%- macro event_reset(fmi) -%}
 {%- if fmi.scalar_events %} m->rmc_domain_valid=false; m->rmc_entry_captured=false; m->rmc_initial_event=false; m->rmc_override_count=0; m->rmc_scan=0.0; m->rmc_pass=0; m->rmc_right_valid=false; {{ sliding_modes_reset("m->rmc_slide", [fmi.event_indicator_roots|length, 1]|max) }} m->rmc_slide_logged = false;{% endif -%}
+{%- if fmi.scalar_events and fmi.scalar_events.time_events.clocks|length > 0 %} for (size_t k = 0; k < {{ fmi.scalar_events.time_events.clocks|length }}; ++k) m->rmc_clock_committed[k] = -1.0;{% endif -%}
 {%- endmacro %}
 
 {#- One named change step of a pass; `flag` accumulates whether it changed the
@@ -257,14 +259,16 @@ static bool rmc_time_in_window(double event, double current, double target) {
 static double rmc_clock_tick_time(size_t clock, double tick) {
     return (rmc_clock_phase_numerator[clock] + tick * rmc_clock_period_numerator[clock]) / rmc_clock_denominator[clock];
 }
-/* timeline.rs periodic_schedule_matches_time. */
-static bool rmc_clock_active(size_t clock, double t) {
+{%- if nclock > 0 %}
+/* timeline.rs periodic_schedule_matches_time, retaining the matched ordinal. */
+static double rmc_matching_clock_tick(size_t clock, double t) {
     double period = rmc_clock_period[clock], phase = rmc_clock_phase[clock];
-    if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || t + period < phase) return false;
+    if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || t + period < phase) return -1.0;
     double ticks = (t - phase) / period;
     double tick = round(ticks);
-    return tick >= 0.0 && rmc_time_match(ticks, tick);
+    return tick >= 0.0 && isfinite(tick) && rmc_time_match(ticks, tick) ? tick : -1.0;
 }
+{%- endif %}
 /* The answer of a time-event query: no event in the window, the next event, or
    a clock whose ticks the match tolerance cannot tell apart from `current`
    (the schedule lattice is finer than the time resolution). */
@@ -273,10 +277,12 @@ typedef enum { RMC_NO_EVENT, RMC_EVENT, RMC_EVENT_UNRESOLVED } RmcNext;
    `current` and within `target`. The linked runtime gives up after four ticks
    and reports no event; a tick it cannot resolve here is RMC_EVENT_UNRESOLVED,
    which the entry points return as an FMI error, never a dropped tick. */
-static RmcNext rmc_clock_next(size_t clock, double current, double target, double* event) {
+static RmcNext rmc_clock_next(size_t clock, double committed, double current, double target, double* event) {
     double period = rmc_clock_period[clock], phase = rmc_clock_phase[clock];
     if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || !isfinite(current) || !isfinite(target)) return RMC_NO_EVENT;
-    double tick = fmax(floor((current - phase) / period), 0.0);
+    double first = committed + 1.0;
+    if (first <= committed) return RMC_EVENT_UNRESOLVED;
+    double tick = fmax(floor((current - phase) / period), first);
     for (int attempt = 0; attempt < 4; ++attempt) {
         double at = rmc_clock_tick_time(clock, tick);
         if (rmc_time_in_window(at, current, target) && !rmc_time_match(at, current)) { *event = at; return RMC_EVENT; }
@@ -290,7 +296,8 @@ static RmcNext rmc_clock_next(size_t clock, double current, double target, doubl
 }
 /* runtime/schedule.rs next_stop: the earliest time event after `current` and
    within `target`, instants and clock ticks alike. */
-static RmcNext rmc_next_time_event(double current, double target, double* event) {
+static RmcNext rmc_next_time_event(const ModelInstance* m, double current, double target, double* event) {
+    (void)m;
     bool found = false;
     for (size_t k = 0; k != RMC_TIME_INSTANTS; ++k) {
         double at = rmc_time_instant[k];
@@ -298,7 +305,7 @@ static RmcNext rmc_next_time_event(double current, double target, double* event)
     }
     for (size_t k = 0; k != RMC_CLOCKS; ++k) {
         double at = 0.0;
-        RmcNext next = rmc_clock_next(k, current, target, &at);
+        RmcNext next = rmc_clock_next(k, {{ "m->rmc_clock_committed[k]" if nclock > 0 else "-1.0" }}, current, target, &at);
         if (next == RMC_EVENT_UNRESOLVED) return RMC_EVENT_UNRESOLVED;
         if (next == RMC_EVENT && (!found || at < *event)) { *event = at; found = true; }
     }
@@ -306,9 +313,20 @@ static RmcNext rmc_next_time_event(double current, double target, double* event)
 }
 /* solve_ops.rs write_clock_activation_params: every activation lane reads
    whether its clock ticks at `t`; an event holds them for its iteration. */
-static void rmc_write_clock_lanes(ModelInstance* m, double t) {
-    for (size_t k = 0; k != RMC_CLOCKS; ++k) m->p[rmc_clock_activation[k]] = rmc_clock_active(k, t) ? 1.0 : 0.0;
-    (void)m; (void)t;
+static bool rmc_prepare_clock_lanes(ModelInstance* m, double* occurrences) {
+    bool active = false;
+{%- if nclock > 0 %}
+    for (size_t k = 0; k != RMC_CLOCKS; ++k) {
+        double tick = rmc_matching_clock_tick(k, m->time);
+        bool due = tick > m->rmc_clock_committed[k];
+        occurrences[k] = due ? tick : -1.0;
+        m->p[rmc_clock_activation[k]] = due ? 1.0 : 0.0;
+        active |= due;
+    }
+{%- else %}
+    (void)m; (void)occurrences;
+{%- endif %}
+    return active;
 }
 /* solve_ops.rs write_observation_clock_activation_params: outside an event no
    clock ticks. */
@@ -483,7 +501,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     if (!memories_only) {
 {%- for program in guarded_programs %}
 {%- set clock = ev.guarded_clocks[program.output_indices[0]] %}
-    {% if clock is not none %}if (enable_clocked && m->rmc_pass == 0 && rmc_clock_active({{ clock }}, m->time)) {% endif %}{
+    {% if clock is not none %}if (enable_clocked && m->rmc_pass == 0 && m->p[rmc_clock_activation[{{ clock }}]] != 0.0) {% endif %}{
 {%- if program.temporary_count >= 256 %}
         if (rmc_guarded_rhs_{{ loop.index0 }}(m, gvalues) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}
@@ -517,7 +535,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
         }
         for (size_t run = 0; run + 1 < sizeof(runs)/sizeof(runs[0]); ++run) {
             long clock = runs[run].clock;
-            if (clock >= 0 && (!enable_clocked || m->rmc_pass != 0 || !rmc_clock_active((size_t)clock, m->time))) continue;
+            if (clock >= 0 && (!enable_clocked || m->rmc_pass != 0 || m->p[rmc_clock_activation[clock]] == 0.0)) continue;
             for (size_t g = runs[run].begin; g < runs[run+1].begin; ++g) {
                 double* slot = gin_y[g] ? &m->y[gindex[g]] : &m->p[gindex[g]];
                 *changed |= memcmp(slot, &gvalues[g], sizeof(double)) != 0;
@@ -918,7 +936,6 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
 /* One event at `m->time`: every clock that ticks there reads active for the
    whole iteration, and none reads active once it has settled. */
 static {{ prefix }}Status rmc_event_iterate(ModelInstance* m, bool canonicalize) {
-    rmc_write_clock_lanes(m, m->time);
     {{ prefix }}Status status = rmc_event_iterate_passes(m, canonicalize);
     rmc_clear_clock_lanes(m);
     m->rmc_pass = 0;
@@ -1007,10 +1024,10 @@ static {{ prefix }}Status rmc_events_initialize(ModelInstance* m) {
 /* runtime/schedule.rs coincident_scheduled_event: an event at a static instant
    is observed at its right limit unless a clock ticks there (EventEntry wins
    the merge of the two owners' pre modes). */
-static bool rmc_observes_right_limit(double t) {
+static bool rmc_observes_right_limit(double t, bool clock_active) {
+    if (clock_active) return false;
     bool instant = false;
     for (size_t k = 0; k != RMC_TIME_INSTANTS; ++k) instant |= rmc_time_match(rmc_time_instant[k], t);
-    for (size_t k = 0; k != RMC_CLOCKS; ++k) if (rmc_clock_active(k, t)) return false;
     return instant;
 }
 {%- endif %}
@@ -1028,17 +1045,26 @@ static {{ prefix }}Status rmc_events_update(ModelInstance* m, bool* states_chang
         m->rmc_override_count = 0;
     }
     m->rmc_right_valid = false;
+    double occurrences[{{ [nclock, 1]|max }}];
+    bool clock_active = rmc_prepare_clock_lanes(m, occurrences);
+    (void)clock_active;
     {{ prefix }}Status status = rmc_event_iterate(m, !initial);
 {%- if ev.entry.full_parameters %}
     /* event_boundary.rs apply_event_right_limit: the right limit observes the
        same event, so it starts again from the event-entry discrete values. */
-    if (status == {{ prefix }}OK && !initial && rmc_observes_right_limit(m->time)) {
+    if (status == {{ prefix }}OK && !initial && rmc_observes_right_limit(m->time, clock_active)) {
         m->rmc_anchor = m->time; m->rmc_right = nextafter(m->time, DBL_MAX); m->rmc_right_valid = true;
         memcpy(m->p, m->rmc_entry_p, sizeof(m->p));
         status = rmc_event_iterate(m, true);
     }
 {%- endif %}
-    if (status == {{ prefix }}OK) rmc_discrete_inputs_seen(m);
+    if (status == {{ prefix }}OK) {
+{%- if nclock > 0 %}
+        for (size_t k = 0; k != RMC_CLOCKS; ++k)
+            if (occurrences[k] >= 0.0) m->rmc_clock_committed[k] = occurrences[k];
+{%- endif %}
+        rmc_discrete_inputs_seen(m);
+    }
     if (states_changed) *states_changed = memcmp(states, m->y, sizeof(states)) != 0;
     m->rmc_entry_captured = false;
     if (initial && status == {{ prefix }}OK) { {{ initial_mode(solve, false) }} }
@@ -1069,7 +1095,7 @@ static {{ prefix }}Status rmc_cs_start(ModelInstance* m) {
 /* The time event Event Mode announces: the first instant or clock tick after
    the current time (`nextEventTime`). */
 static RmcNext rmc_next_event(const ModelInstance* m, double* event) {
-    return rmc_next_time_event(m->time, DBL_MAX, event);
+    return rmc_next_time_event(m, m->time, DBL_MAX, event);
 }
 {%- endmacro %}
 
@@ -1310,7 +1336,7 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
         double h = fmin(end - t, scan), advanced = 0.0, event = 0.0;
         /* A time event inside the interval ends it exactly at the event, and
            an event at the interval's end is handled at the end. */
-        RmcNext next = rmc_next_time_event(t, t + h, &event);
+        RmcNext next = rmc_next_time_event(m, t, t + h, &event);
         if (next == RMC_EVENT_UNRESOLVED) { RMC_LOG(m, "a clock tick is finer than the time resolution"); return {{ prefix }}Error; }
         bool at_event = next == RMC_EVENT;
         if (at_event) h = fmin(event, t + h) - t;
