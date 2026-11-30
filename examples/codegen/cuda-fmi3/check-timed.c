@@ -260,6 +260,16 @@ int main(int argc, char **argv) {
             if (invalid_shape[lane] != fmi3Error) return 2;
     }
     for (int i = 0; i < 2; ++i) {
+        if (i == 1 && workspace == CUDA_SUCCESS) {
+            /* Both bindings must be visible to the next launch. */
+            CUdeviceptr previous = arena;
+            stride += 256;
+            GPU(cuMemAlloc(&arena, count * stride));
+            GPU(cuMemsetD8(arena, 0, count * stride));
+            bind_global(module, "rmc_scratch", &arena, sizeof arena);
+            bind_global(module, "rmc_stride", &stride, sizeof stride);
+            GPU(cuMemFree(previous));
+        }
         start = i * dt;
         GPU(cuLaunchKernel(step, blocks, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
         int status[N];
