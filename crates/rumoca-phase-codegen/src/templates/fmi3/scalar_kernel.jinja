@@ -652,6 +652,11 @@ RMC_API int rmc_model_assertion(void* context, size_t predicate, const void* con
         if (observed->predicates) observed->predicates[{{ observation.predicate_index }}]=0.0;
 {% for action in observation.actions -%}
         if (observed->mode=={{ 1 if action.kind == "error" else 2 }}) {
+{% if action.kind == "error" -%}
+#if defined(RMC_CUDA_NUMERIC_LANE)
+            m->assertion_failed=true;
+#else
+{% endif -%}
 {% if action.kind == "warning" -%}
             bool repeated=m->rmc_warned[{{ action.index }}];
             for (RmcAssertionNotice* old=observed->notices; old; old=old->next) if (old->action=={{ action.index }}) repeated=true;
@@ -667,6 +672,7 @@ RMC_API int rmc_model_assertion(void* context, size_t predicate, const void* con
             log_assertion(m, msg.failed ? "assertion failed (its message could not be formatted)" : (msg.data ? msg.data : ""));
             m->assertion_failed=true;
             rmc_instance_free(msg.owner, msg.data);
+#endif
 {% else -%}
             if (msg.failed) { rmc_instance_free(msg.owner, msg.data); return 1; }
             RmcAssertionNotice* notice=rmc_instance_allocate(m, 1, sizeof *notice);
