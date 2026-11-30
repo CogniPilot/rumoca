@@ -46,8 +46,8 @@ const NOT_A_HAND_OFF: &[&str] = &["rayon::prelude", "rayon::ThreadPoolBuilder"];
 
 /// The `std::thread` scopes in the session, each by file and the one result
 /// consumer it spawns. A consumer drains finished phase results and runs no
-/// phase, so it needs no capture. Any other `thread::` path in the session
-/// (a spawn, a scope, a `use`) has no entry here and fails the scan.
+/// phase, so it needs no capture. Any other use of `std::thread` in the session
+/// (a spawn, a scope, a `use`, an alias) has no entry here and fails the scan.
 const THREAD_CONSUMERS: &[(&str, &str)] = &[
     ("session/compiled_source_root.rs", "drain_compile_results("),
     (
@@ -95,6 +95,27 @@ fn production_sources() -> Vec<(String, String)> {
     walk(&root, &root, &mut out);
     out.sort();
     out
+}
+
+/// Uses of `std::thread` in code (comments stripped): every path segment
+/// `thread`, so `std::thread::scope`, `use std::thread as t` and
+/// `use std::{thread}` all count, as does `thread::spawn` after a glob
+/// `use std::*`. A re-export of `std::thread` under another name, made
+/// outside the session, would not.
+fn thread_paths(text: &str) -> usize {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .map(|code| {
+            code.match_indices("thread")
+                .filter(|(at, _)| {
+                    let before = code[..*at].chars().next_back();
+                    let after = code[at + "thread".len()..].chars().next();
+                    !before.is_some_and(ident) && !after.is_some_and(ident)
+                })
+                .count()
+        })
+        .sum()
 }
 
 /// Calls of `name` in `text`, not counting its definition (`fn name(`).
@@ -176,7 +197,7 @@ fn every_thread_in_the_session_spawns_only_a_named_result_consumer() {
             .filter(|(file, _)| *file == path)
             .map(|(_, consumer)| *consumer)
             .collect();
-        let threads = text.matches("thread::").count();
+        let threads = thread_paths(&text);
         let spawns = text.matches("scope.spawn(").count();
         assert_eq!(
             (threads, spawns),
