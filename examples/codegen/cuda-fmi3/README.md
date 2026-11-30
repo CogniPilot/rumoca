@@ -50,6 +50,13 @@ The numeric CUDA build only accepts lanes with null host diagnostic callbacks. N
 
 Run `node --test examples/codegen/cuda-fmi3/check-workspace.mjs` for nested-frame, indirect-call, and unbounded-call cases. If an older FMU build omits the workspace field, run the small timed hardware fixture with the default stride by leaving out its third argument.
 
+When the linked call graph bounds every reachable frame, the builder can
+assign a fixed offset per function. A shared function starts beyond the
+largest caller prefix, so its frame cannot overlap a live ancestor. The
+device still checks the stride before accessing the frame. If the proof is
+unavailable, the dynamic arena remains in use. Both layouts use the same
+manifest bound, lane header and host ABI.
+
 ## Device-resident policy buffers
 
 Pass `--resident-buffers` in place of the default launch or `--block-copies` to build `rmc_fmi3_step_resident_v1(instances, currentTime, dt, statuses, laneCount, buffers)`. Use a one-dimensional grid and block with one thread per instance and at least `laneCount` threads in total. The initial upload and arena setup follow the driver contract above. Initialize each device status to `fmi3OK`.

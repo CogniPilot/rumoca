@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {lowerBulkCopies} from './bulk-copy.mjs';
 import {lowerLaneWorkspace} from './arena.mjs';
 import {checkNumericInstance} from './layout.mjs';
-import {laneWorkspaceBound} from './workspace-bound.mjs';
+import {planLaneWorkspace} from './workspace-bound.mjs';
 
 const [fmu, output, ...options] = process.argv.slice(2);
 const blockCopies = options.includes('--block-copies');
@@ -91,7 +91,11 @@ let workspaceMetadata = {workspaceStorage: 'cuda-local'};
 if (workspace) {
   const linkedArena = artifact('linked-arena.ll');
   run(join(LLVM_BIN, 'llvm-dis'), artifact('arena.bc'), '-o', linkedArena);
-  const workspaceBytes = laneWorkspaceBound(readFileSync(linkedArena, 'utf8'), kernel);
+  const {workspaceBytes, staticIr} = planLaneWorkspace(readFileSync(linkedArena, 'utf8'), kernel);
+  if (staticIr) {
+    writeFileSync(linkedArena, staticIr);
+    run(join(LLVM_BIN, 'opt'), '-passes=always-inline,verify', linkedArena, '-o', artifact('arena.bc'));
+  }
   unlinkSync(linkedArena);
   workspaceMetadata = {
     workspaceStorage: 'global-arena',

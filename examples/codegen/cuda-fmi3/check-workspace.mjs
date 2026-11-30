@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {laneWorkspaceBound} from './workspace-bound.mjs';
+import {laneWorkspaceBound, planLaneWorkspace} from './workspace-bound.mjs';
 
 const fn = (name, body) => `define void @${name}() {
 ${body}
@@ -10,6 +10,9 @@ ${body}
 const reserve = bytes => `  %rmc.arena = call ptr @rmc_reserve(i64 ${bytes})`;
 const call = target => `  call void ${target}()`;
 const arena = fn('rmc_reserve', '') + fn('rmc_release', '');
+const release = bytes => `  call void @rmc_release(i64 ${bytes})`;
+const framed = (name, bytes, ...instructions) =>
+  fn(name, [reserve(bytes), ...instructions, release(bytes)].join('\n'));
 
 test('the largest nested path determines bytes per lane', () => {
   const ir = arena + fn('step', [reserve(256), call('@advance'), call('@output')].join('\n')) +
@@ -18,8 +21,9 @@ test('the largest nested path determines bytes per lane', () => {
   assert.equal(laneWorkspaceBound(ir, 'step'), 1280);
 });
 
-test('LLVM noalias scope metadata uses no lane workspace', () => {
-  const ir = arena + fn('step', reserve(256) + '\n  call void @llvm.experimental.noalias.scope.decl(metadata !0)');
+test('LLVM assumptions and noalias scope metadata use no lane workspace', () => {
+  const ir = arena + fn('step', [reserve(256), '  call void @llvm.experimental.noalias.scope.decl(metadata !0)',
+    '  call void @llvm.assume(i1 true) [ "align"(ptr %rmc.arena, i64 8) ]'].join('\n'));
   assert.equal(laneWorkspaceBound(ir, 'step'), 512);
 });
 
@@ -41,4 +45,29 @@ test('nothing is inferred from a partially parsed module', () => {
   assert.equal(laneWorkspaceBound(fn('step', '') + 'define void @"quoted"() {\n  ret void\n}\n',
     'step'), undefined);
   assert.equal(laneWorkspaceBound(fn('step', ''), 'absent'), undefined);
+});
+
+test('static frames use the largest incoming call path including indirect targets', () => {
+  const ir = arena + framed('step', 256, call('@a'), call('@b')) +
+    framed('a', 256, call('@shared')) +
+    framed('b', 1024, '  call void %callee(), !callees !0') +
+    framed('shared', 512) + framed('other', 256) +
+    '!0 = !{ptr @shared, ptr @other}\n';
+  const {workspaceBytes, staticIr} = planLaneWorkspace(ir, 'step');
+  assert.equal(workspaceBytes, 2048);
+  assert.match(staticIr, /@shared\(\) \{\n  %rmc\.arena = call ptr @rmc_fixed_frame\(i64 1536, i64 2048\)/);
+  assert.match(staticIr, /@other\(\) \{\n  %rmc\.arena = call ptr @rmc_fixed_frame\(i64 1536, i64 1792\)/);
+  assert.match(staticIr, /icmp uge i64 %stride, %end/);
+  assert.doesNotMatch(staticIr, /call [^@]*@rmc_(?:reserve|release)\(/);
+});
+
+test('static frames retain the dynamic path when the rewrite cannot prove placement', () => {
+  assert.deepEqual(planLaneWorkspace(arena + framed('step', 256, call('%callee')), 'step'), {});
+  const missingRelease = arena + fn('step', reserve(256));
+  const wrongRelease = arena + fn('step', [reserve(256), release(512)].join('\n'));
+  const indirectRelease = arena + framed('step', 256, '  call void %release(), !callees !0') +
+    '!0 = !{ptr @rmc_release}\n';
+  for (const ir of [missingRelease, wrongRelease, indirectRelease]) {
+    assert.deepEqual(planLaneWorkspace(ir, 'step'), {workspaceBytes: 512, staticIr: undefined});
+  }
 });
