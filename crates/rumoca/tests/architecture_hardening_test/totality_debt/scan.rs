@@ -2,7 +2,8 @@
 //!
 //! The scan never parses Rust. It strips comment text, string literals and
 //! character literals from each line, walks the stripped lines tracking whether
-//! a line belongs to a `#[cfg(test)]` item, and counts the call forms whose
+//! a line belongs to a test-only item (`#[cfg(test)]`, `#[test]` or `#[bench]`),
+//! and counts the call forms whose
 //! totality argument is carried by a message string rather than by a type.
 //!
 //! Block comments and string literals span lines, so the stripper carries which
@@ -33,7 +34,10 @@ pub(crate) const TOTALITY_DEBT_FORMS: &[&str] = &[
 /// rewriting `.expect("...")` into `.unwrap()` cannot make the debt look smaller.
 pub(crate) const SILENT_TOTALITY_DEBT_FORM: &str = ".unwrap(";
 
-const CFG_TEST_ATTRIBUTE: &str = "#[cfg(test)]";
+/// Attributes whose item exists only in a test build. `#[test]` and `#[bench]`
+/// items are compiled only under the test harness, exactly like a
+/// `#[cfg(test)]` item, so a bare test function at file level is test code too.
+const TEST_ONLY_ATTRIBUTES: &[&str] = &["#[cfg(test)]", "#[test]", "#[bench]"];
 
 /// Where a line sits relative to the nearest `#[cfg(test)]` item.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,7 +68,11 @@ impl ItemScan {
     }
 
     fn advance_production(code: &str) -> (Self, bool) {
-        let Some(rest) = code.trim_start().strip_prefix(CFG_TEST_ATTRIBUTE) else {
+        let line = code.trim_start();
+        let Some(rest) = TEST_ONLY_ATTRIBUTES
+            .iter()
+            .find_map(|attribute| line.strip_prefix(attribute))
+        else {
             return (Self::Production, true);
         };
         (Self::advance_attributes(rest), false)
@@ -590,6 +598,41 @@ fn after() {
             vec![(1, ".expect("), (8, ".expect("), (9, "unreachable!(")],
             "production lines on both sides of a semicolon-form cfg(test) module must be counted"
         );
+    }
+
+    /// A bare `#[test]` or `#[bench]` function at file level is built only by
+    /// the test harness, so it is hidden like a `#[cfg(test)]` item, including
+    /// when further attributes follow it. The code after it is still counted.
+    #[test]
+    fn bare_test_and_bench_functions_are_test_code() {
+        let source = "\
+fn before() {
+    let a = one().expect(\"before\");
+}
+
+#[test]
+fn bare_test() {
+    two().unwrap();
+    three().expect(\"inside a test\");
+}
+
+#[bench]
+#[allow(dead_code)]
+fn bare_bench() {
+    four().unwrap();
+}
+
+fn after() {
+    todo!(\"tail\");
+}
+";
+        assert_eq!(
+            totality_debt_sites(source),
+            vec![(1, ".expect("), (17, "todo!(")],
+            "only the production lines around the bare test items are counted"
+        );
+        assert!(silent_totality_debt_sites(source).is_empty());
+        assert!(scan_tracks_file_to_its_end(source));
     }
 
     /// The brace form hides its whole block, including nested braces, and

@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
     branches: ['main']
+    # `closed` lets the PR's concurrency group below cancel its queued and
+    # running CI the moment the PR is merged or closed, without waiting for a
+    # runner. Every job is gated off for that event, so the closing run itself
+    # is an instant no-op.
+    types: [opened, synchronize, reopened, closed]
   # One bounded recovery of the immutable release; execute this workflow on main.
   workflow_dispatch:
     inputs:
@@ -41,7 +46,7 @@ permissions:
 jobs:
   detect-release-tag:
     name: Detect release tag on commit
-    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    if: github.event.action != 'closed' && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     outputs:
       is_release: ${{ steps.detect.outputs.is_release }}
@@ -104,6 +109,7 @@ jobs:
   # Rust Testing
   # ============================================================================
   fmt:
+    if: github.event.action != 'closed'
     name: Format
     runs-on: ubuntu-24.04
     steps:
@@ -141,6 +147,7 @@ jobs:
         run: node --test .github/scripts/*.test.mjs
 
   lint:
+    if: github.event.action != 'closed'
     name: Lint
     runs-on: ubuntu-24.04
     steps:
@@ -217,6 +224,7 @@ jobs:
   # are cached privately in GitHub Actions, so pull requests need no external
   # cache credentials.
   nix-checks:
+    if: github.event.action != 'closed'
     name: Nix flake checks (Linux)
     runs-on: ubuntu-24.04
     steps:
@@ -365,6 +373,7 @@ jobs:
           cachix push cognipilot "$rumoca" "$deps"
 
   kani:
+    if: github.event.action != 'closed'
     name: Kani symbolic event-history contract
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -411,6 +420,7 @@ jobs:
           retention-days: 7
 
   test:
+    if: github.event.action != 'closed'
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -775,6 +785,7 @@ jobs:
           retention-days: 7
 
   template-runtime-tests:
+    if: github.event.action != 'closed'
     name: Template Runtime (${{ matrix.backend }})
     runs-on: ubuntu-24.04
     strategy:
@@ -1005,6 +1016,7 @@ jobs:
           if-no-files-found: error
 
   editor-msl-smoke:
+    if: github.event.action != 'closed'
     name: Full-MSL LSP/Editor Gate
     runs-on: ubuntu-24.04
     # This gate runs full-MSL LSP probes, VS Code smoke, and a WASM browser
@@ -1150,6 +1162,7 @@ jobs:
           retention-days: 7
 
   coverage-gate:
+    if: github.event.action != 'closed'
     name: Coverage Gate
     runs-on: ubuntu-24.04
     # This job installs cargo-llvm-cov and generates full workspace artifacts
@@ -1287,6 +1300,7 @@ jobs:
   # then exports both as workflow artifacts. Consumers never rebuild either
   # closure independently.
   nix-build-msl:
+    if: github.event.action != 'closed'
     name: Build MSL artifacts (Nix, once)
     runs-on: ubuntu-24.04
     steps:
@@ -1430,6 +1444,7 @@ jobs:
   # light `cargo xtask` wrapper builds.
   # ============================================================================
   msl-shards:
+    if: github.event.action != 'closed'
     name: MSL Quality Gate (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -1669,6 +1684,7 @@ jobs:
           retention-days: 7
 
   msl-merge:
+    if: github.event.action != 'closed'
     name: MSL Quality Gate (merge + gate)
     runs-on: ubuntu-24.04
     needs: [nix-build-msl, msl-shards]
@@ -1899,6 +1915,18 @@ jobs:
             const upsertMslPrComment = require('./.github/scripts/upsert-msl-pr-comment.cjs');
             await upsertMslPrComment({ github, context, body });
 
+      # A fork's run has a read-only token and cannot comment, so its summary goes
+      # to the job summary of this run instead.
+      - name: Write MSL PR summary to the job summary (fork PRs)
+        if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          summary=target/msl/results/msl_pr_comment.md
+          if [ -f "$summary" ]; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "MSL PR summary was not produced by this run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Locate MSL quality snapshot
         id: msl-quality-snapshot
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -2085,7 +2113,8 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [nix-build-msl, msl-shards, msl-merge]
     if: >-
-      ${{ always() && github.event_name == 'pull_request' &&
+      ${{ always() && github.event.action != 'closed' &&
+          github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           needs.msl-merge.result != 'success' }}
     steps:
@@ -2135,6 +2164,7 @@ jobs:
             await upsertMslPrComment({ github, context, body });
 
   modelicatest-gate:
+    if: github.event.action != 'closed'
     name: ModelicaTest Semantic Gate
     runs-on: ubuntu-24.04
     needs: [nix-build-msl]
@@ -2346,6 +2376,7 @@ jobs:
           retention-days: 7
 
   modelica-models-gate:
+    if: github.event.action != 'closed'
     name: modelica_models Compatibility Gate
     runs-on: ubuntu-24.04
     needs: [nix-build-msl]
@@ -2426,6 +2457,7 @@ jobs:
   # Documentation
   # ============================================================================
   docs:
+    if: github.event.action != 'closed'
     name: Documentation
     runs-on: ubuntu-24.04
     steps:
@@ -2475,6 +2507,7 @@ jobs:
   # VS Code Extension
   # ============================================================================
   vscode:
+    if: github.event.action != 'closed'
     name: VS Code Extension
     runs-on: ubuntu-24.04
     steps:
@@ -2522,7 +2555,7 @@ jobs:
     name: Build WASM
     # Regular CI builds the optimized WASM packages so the release package path
     # cannot drift until tag time. Only tag pushes prepare/upload Pages content.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -2673,7 +2706,7 @@ jobs:
     # Publish the docs/WASM site only on a release. Gated to the tag-push event
     # (not the co-pushed main branch ref) so a `git push origin main vX.Y.Z`
     # deploys exactly once instead of racing a duplicate from the branch push.
-    if: ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && needs.detect-release-tag.outputs.is_release == 'true'
+    if: github.event.action != 'closed' && (((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && needs.detect-release-tag.outputs.is_release == 'true')
     needs: [detect-release-tag, build-wasm]
     runs-on: ubuntu-24.04
     environment:
@@ -2692,7 +2725,7 @@ jobs:
     # Relocated out of build-wasm so PRs keep the playground/WASM contract test
     # without the heavy release build. Self-contained: builds the FullWeb wasm
     # bundle and runs the native + Node smoke harnesses with pinned guide libraries (no browser/GPU).
-    if: github.event_name == 'pull_request' || (((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')))
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || (((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -2738,6 +2771,7 @@ jobs:
   # Cross-platform Rust binary builds
   # ============================================================================
   musl-setup-smoke:
+    if: github.event.action != 'closed'
     name: Musl setup (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -2787,7 +2821,7 @@ jobs:
     # tag-time deploy job, so they are deferred off PRs (native build/test
     # coverage on PRs comes from the `test` job). A PR that breaks a cross
     # target is caught at tag time.
-    if: ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    if: github.event.action != 'closed' && (((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')))
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -3012,7 +3046,7 @@ jobs:
     # Keep the full wheel matrix on PRs/main as well as tags. Python packaging
     # has target-specific native build risk, so a linux-only smoke check leaves
     # release-only macOS/Windows/aarch64 failures hidden until tag time.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -3212,7 +3246,7 @@ jobs:
     name: Build Python sdist
     # Build the sdist on PRs/main too so packaging metadata breaks before tag
     # time. Tag deploy still consumes the artifact from the release run.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -3261,7 +3295,7 @@ jobs:
     # Publish from a tag push, or the explicitly pinned v0.10.3 recovery on main.
     # Ordinary main pushes never publish. Recovery keeps content and workflow
     # identities separate and reuses the full gate set below.
-    if: ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && needs.detect-release-tag.outputs.is_release == 'true'
+    if: github.event.action != 'closed' && (((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && needs.detect-release-tag.outputs.is_release == 'true')
     # Gate every publish on a fully green build: the release deploys to all
     # sites only when every test, gate, and build job has passed, so we never
     # publish to one site off a partially red run. A publish step failing is the

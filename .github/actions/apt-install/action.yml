@@ -130,6 +130,21 @@ runs:
           exit 0
         fi
 
+        # A DNS outage at the mirror can outlast the attempts above. Wait it out
+        # here, inside the job, instead of re-running the whole job afterwards:
+        # a few more refresh/install attempts with backoff, only while the
+        # failure stays a DNS failure.
+        for delay in 30 60 120; do
+          (( last_apt_dns_failure )) || break
+          echo "apt DNS failure: retrying in ${delay}s"
+          sleep "$delay"
+          recover_dpkg
+          if bounded_apt update &&
+            bounded_apt install -y --no-install-recommends "${missing[@]}"; then
+            exit 0
+          fi
+        done
+
         if (( last_apt_dns_failure )); then
           echo "::error title=APT mirror DNS failure::apt mirror DNS resolution failed after bounded retries"
         fi

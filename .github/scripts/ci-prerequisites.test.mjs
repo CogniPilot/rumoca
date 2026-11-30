@@ -68,9 +68,31 @@ test('persistent install failure remains fatal after bounded retries', () => {
 });
 
 test('exhausted DNS setup is explicitly marked without changing failure status', () => {
-  const r = runApt([100, 100, 100, 100], [1, 2, 3, 4]);
+  // Install, two refreshes, the canonical refresh, then three DNS backoff refreshes.
+  const r = runApt([100, 100, 100, 100, 100, 100, 100], [1, 2, 3, 4, 5, 6, 7]);
   assert.equal(r.status, 1);
+  assert.equal(r.commands.trim().split('\n').length, 7);
+  assert.match(r.stdout, /retrying in 30s[\s\S]*retrying in 60s[\s\S]*retrying in 120s/);
   assert.match(r.stdout, /::error title=APT mirror DNS failure::/);
+});
+
+test('a DNS outage that clears during backoff installs inside the job', () => {
+  // DNS fails through the canonical refresh, then the first backoff refresh
+  // and install succeed: no job rerun, no failure marker.
+  const r = runApt([100, 100, 100, 100, 0, 0], [1, 2, 3, 4]);
+  assert.equal(r.status, 0);
+  assert.equal(r.commands.trim().split('\n').length, 6);
+  assert.match(r.stdout, /retrying in 30s/);
+  assert.doesNotMatch(r.stdout, /::error title=APT mirror DNS failure::/);
+});
+
+test('backoff stops once the failure is no longer DNS', () => {
+  // The first backoff refresh fails for another reason: no further backoff.
+  const r = runApt([100, 100, 100, 100, 100], [1, 2, 3, 4]);
+  assert.equal(r.status, 1);
+  assert.equal(r.commands.trim().split('\n').length, 5);
+  assert.doesNotMatch(r.stdout, /retrying in 60s/);
+  assert.doesNotMatch(r.stdout, /::error title=APT mirror DNS failure::/);
 });
 
 test('an earlier DNS error cannot mark a later permanent package failure', () => {

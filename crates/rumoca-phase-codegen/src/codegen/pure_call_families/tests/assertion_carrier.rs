@@ -532,6 +532,24 @@ fn forwarding_helper_is_emitted_and_compiles_when_a_call_forwards_assertions() {
     compile_and_execute(&source);
 }
 
+/// `rmc_observe_assertion` is `static inline` in the unit it is rendered into,
+/// so clang's `-Wunused-function` rejects it under `-Werror` when no body of
+/// the table calls it. It is emitted exactly when an assertion site is.
+#[test]
+fn observer_helper_is_absent_when_no_body_checks_an_assertion() {
+    let source = render_unit(&binder_continuation_table(), "int main(void) { return 0; }");
+    assert!(!source.contains("rmc_observe_assertion"), "{source}");
+    compile_and_execute(&source);
+}
+
+#[test]
+fn observer_helper_is_emitted_and_called_when_a_body_checks_an_assertion() {
+    let source = render_unit(&fault_table(), "int main(void) { return 0; }");
+    assert!(source.contains("static inline int rmc_observe_assertion("));
+    assert!(source.contains("if (rmc_observe_assertion(observer, "));
+    compile_and_execute(&source);
+}
+
 #[test]
 fn cuda_observer_remaps_nested_assertions_and_keeps_first_fault() {
     let driver = r#"

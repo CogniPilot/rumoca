@@ -518,3 +518,57 @@ fn compiled_helpers_are_defined_for_min_only_max_only_and_both() {
         super::assertion_carrier::compile_and_execute(&source);
     }
 }
+
+/// A binary32 typed reduction calls only the `32` helper, so the binary64
+/// helper of the same operator is not demanded and a unit rendering both
+/// preludes (`c` and `c-f32`) defines no unused helper.
+#[test]
+fn binary32_extrema_demand_only_the_binary32_helpers() {
+    use solve::SolveReductionOperator::{Maximum, Minimum};
+    let binary32 = solve::SolveScalarType::real(solve::SolveArithmeticProfile::construct(
+        solve::SolveRealFormat::Binary32,
+        solve::SolveIntegerDomain::FULL,
+    ));
+    for (operator, minimum) in [(Minimum, true), (Maximum, false)] {
+        let table = reduction_table(binary32, vec![3], operator);
+        let demand = real_extremum_demand(&table);
+        assert_eq!(
+            (
+                demand.minimum,
+                demand.maximum,
+                demand.minimum32,
+                demand.maximum32
+            ),
+            (false, false, minimum, !minimum)
+        );
+        let families = PureCallFamilies::new(&table).unwrap();
+        let mut environment = super::super::super::create_environment();
+        environment
+            .add_template("binary32_demand", CONTROL)
+            .unwrap();
+        let source = environment
+            .get_template("binary32_demand")
+            .unwrap()
+            .render(minijinja::context! {
+                table => families.owners_value(),
+                uses_real_extremum => demand,
+                real_bits => 32,
+                checks => "",
+            })
+            .unwrap();
+        let name = if minimum {
+            "rumoca_real_min"
+        } else {
+            "rumoca_real_max"
+        };
+        assert!(
+            !source.contains(&format!("static inline double {name}(")),
+            "{source}"
+        );
+        assert!(
+            source.contains(&format!("static inline float {name}32(")),
+            "{source}"
+        );
+        super::assertion_carrier::compile_and_execute(&source);
+    }
+}
