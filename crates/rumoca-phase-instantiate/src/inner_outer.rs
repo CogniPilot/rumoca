@@ -78,7 +78,7 @@ pub(crate) fn retry_with_synthetic_inners(
 
     let mut ctx = InstantiateContext::with_options(options);
     ctx.index_source_scopes(tree);
-    let mut overlay = super::entry::begin_root_overlay(&mut ctx, model);
+    let mut overlay = super::entry::begin_root_overlay(tree, &mut ctx, model);
     let root_instance_id = overlay.alloc_id();
 
     let mut messages: Vec<String> = Vec::new();
