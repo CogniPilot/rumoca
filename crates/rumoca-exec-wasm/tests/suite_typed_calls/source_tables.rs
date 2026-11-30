@@ -1,17 +1,43 @@
 //! Exact source-issued fixture wires; integer bit patterns never pass JS Number.
 use super::*;
 
+/// The Solve schema from which a declaration id travels as a JSON string. A
+/// wire that declares an earlier schema, or none (the historical wires predate
+/// the field), carried it as a number.
+const IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA: u64 = 96;
+
 /// The table of an issued wire, in the current carry.
 ///
-/// Every wire in this suite was issued when a declaration id travelled as a
-/// JSON number. The reader accepts only a decimal string, so the one place the
-/// suite loads an issued wire rewrites that carry and nothing else: an
-/// iterator's `{"provenance": {"Source": 113}}` becomes `"113"`. A wire issued
-/// by a compiler that writes strings passes through unchanged.
+/// The reader accepts a declaration id only as a decimal string. A wire that
+/// declares a Solve schema before [`IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA`] is
+/// brought to that carry here, in the one place the suite loads one, and
+/// nothing else in it is touched: an iterator's
+/// `{"provenance": {"Source": 113}}` becomes `"113"`. A wire that declares
+/// that schema or a later one is not converted, so a number in it is refused.
 fn issued_table(wire: &mut serde_json::Value) -> serde_json::Value {
+    let issued_with_numbers = wire["solveSchemaVersion"]
+        .as_u64()
+        .is_none_or(|schema| schema < IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA);
     let mut table = wire["table"].take();
-    declaration_ids_as_strings(&mut table);
+    if issued_with_numbers {
+        declaration_ids_as_strings(&mut table);
+    }
     table
+}
+
+/// A wire that declares the string carry and still holds a number is refused,
+/// not converted.
+#[test]
+fn a_wire_declaring_the_string_carry_is_not_converted() {
+    let mut wire: serde_json::Value =
+        serde_json::from_str(include_str!("fixed_tables/baseline.json")).unwrap();
+    assert!(wire["solveSchemaVersion"].as_u64().unwrap() < IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA);
+    serde_json::from_value::<solve::SolvePureCallTable>(issued_table(&mut wire.clone()))
+        .expect("a wire of an earlier schema is converted and read");
+    wire["solveSchemaVersion"] = IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA.into();
+    let error = serde_json::from_value::<solve::SolvePureCallTable>(issued_table(&mut wire))
+        .expect_err("a number in a wire that declares strings");
+    assert!(error.to_string().contains("expected a string"), "{error}");
 }
 
 fn declaration_ids_as_strings(value: &mut serde_json::Value) {
