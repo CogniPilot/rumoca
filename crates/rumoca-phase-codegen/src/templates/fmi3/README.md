@@ -28,6 +28,8 @@ checked component state.
   point. Accuracy follows the tolerance rather than the communication step
   size; a step that cannot meet it within the plan's substep budget is rolled
   back and returns Discard. The FMI 2 target shares this rule.
+  A custom FMI manifest can set `fmi_fixed_step` to a positive duration in
+  seconds to select explicit Heun substeps with that maximum size.
 
 ## Unsupported
 

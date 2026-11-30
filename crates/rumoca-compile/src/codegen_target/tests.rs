@@ -224,6 +224,37 @@ template = "model.c.jinja"
     assert!(wrong_ir.to_string().contains("only valid for"));
 }
 
+#[test]
+fn fmi_fixed_step_requires_an_fmi_target_and_a_positive_finite_duration() {
+    let source = |ir, step| {
+        format!(
+            r#"
+version = 1
+ir = "{ir}"
+fmi_fixed_step = {step}
+
+[capabilities]
+
+[[files]]
+path = "model.c"
+template = "model.c.jinja"
+"#
+        )
+    };
+    assert!(
+        parse_target_manifest(&source("fmi", "0.001"))
+            .unwrap()
+            .fmi_fixed_step
+            .is_some()
+    );
+    for invalid in ["0.0", "-0.001", "inf", "nan"] {
+        let error = parse_target_manifest(&source("fmi", invalid)).unwrap_err();
+        assert!(format!("{error:#}").contains("must be finite and positive"));
+    }
+    let error = parse_target_manifest(&source("solve", "0.001")).unwrap_err();
+    assert!(error.to_string().contains("only valid for"));
+}
+
 fn solve_with_issued_exact_algebraic_assignment() -> rumoca_ir_solve::SolveProblem {
     bulk_owner_union::fixture(1)
 }

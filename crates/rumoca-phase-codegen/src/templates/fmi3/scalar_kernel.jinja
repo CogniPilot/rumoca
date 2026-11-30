@@ -985,14 +985,89 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
     SPEC_0044 ME-LSW-001): the name of the substep integrator it selects. -#}
 {%- macro cs_integrator(fmi) -%}
 {%- if fmi.co_simulation.method == "DormandPrince54" and fmi.co_simulation.substep == "ErrorControlled" -%}integrate_dopri5
+{%- elif fmi.co_simulation.method == "Heun" and fmi.co_simulation.substep == "FixedMaximum" -%}integrate_heun
 {%- else -%}{{ fail("unsupported-feature:fmi.c.co-simulation-step " ~ fmi.co_simulation.method ~ "/" ~ fmi.co_simulation.substep) }}
 {%- endif -%}
 {%- endmacro %}
 
-{#- The substep integrator the plan selects, shared by the FMI 2 and FMI 3
-    components: the tableau and controller of rumoca-solver-rk45, with the
-    controller constants read from the plan. -#}
 {%- macro cs_integrator_function(fmi, solve, prefix) %}
+{%- if cs_integrator(fmi) == "integrate_heun" %}
+{{- cs_integrator_heun(fmi, solve, prefix) }}
+{%- else %}
+{{- cs_integrator_dopri5(fmi, solve, prefix) }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro cs_integrator_heun(fmi, solve, prefix) %}
+{%- set plan = fmi.co_simulation.fixed_step %}
+/* Heun's explicit trapezoidal rule with a target-declared maximum substep. */
+static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double step, bool update_history) {
+    double y0[STATE_LEN];
+    double k0[STATE_LEN];
+    const size_t n = {{ solve.solve_layout.state_scalar_count }};
+    const double end = start + step;
+    const double max_step = {{ plan.max_step_seconds }};
+    if (!isfinite(end)) {
+        RMC_LOG(m, "Co-Simulation step end is not finite");
+        return {{ prefix }}Discard;
+    }
+    for (unsigned long attempt = 0; start < end; ++attempt) {
+        if (attempt >= {{ fmi.co_simulation.controller.max_substeps }}UL) {
+            RMC_LOG(m, "Co-Simulation step exceeded its substep budget");
+            return {{ prefix }}Discard;
+        }
+        const double next = end - start <= max_step ? end : start + max_step;
+        const double h = next - start;
+        if (!(h > 0.0)) {
+            RMC_LOG(m, "Co-Simulation substep underflowed");
+            return {{ prefix }}Discard;
+        }
+        m->time = start;
+        if (evaluate_derivatives(m) != {{ prefix }}OK) {
+            RMC_LOG(m, "Co-Simulation derivative evaluation failed at an accepted substep start");
+            return {{ prefix }}Error;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            y0[i] = m->y[i];
+            k0[i] = m->derivative[i];
+            m->y[i] = y0[i] + h * ({{ plan.predictor_weight }} * k0[i]);
+            if (!isfinite(m->y[i])) {
+                RMC_LOG(m, "Fixed Co-Simulation predictor is not finite");
+                return {{ prefix }}Discard;
+            }
+        }
+        m->time = next;
+        m->rmc_nonfinite = false;
+        if (evaluate_derivatives(m) != {{ prefix }}OK) {
+            RMC_LOG(m, "Co-Simulation predictor evaluation failed");
+            return m->rmc_nonfinite && !m->assertion_failed ? {{ prefix }}Discard : {{ prefix }}Error;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            m->y[i] = y0[i] + h * ({{ plan.update_weights[0] }} * k0[i] + {{ plan.update_weights[1] }} * m->derivative[i]);
+            if (!isfinite(m->y[i])) {
+                RMC_LOG(m, "Fixed Co-Simulation corrected state is not finite");
+                return {{ prefix }}Discard;
+            }
+        }
+{%- if fmi.accepted_assertions and not fmi.scalar_events %}
+        if (next < end && m->assertions_initialized &&
+            (settle_values(m) != {{ prefix }}OK || check_accepted_assertions_at(m, false) != {{ prefix }}OK)) {
+            RMC_LOG(m, "Co-Simulation step failed an assertion at an accepted substep");
+            return {{ prefix }}Error;
+        }
+{%- endif %}
+        start = next;
+    }
+    m->time = end;
+    const {{ prefix }}Status settled = settle_assertion_event(m, update_history);
+    if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
+    return settled;
+}
+{%- endmacro %}
+
+{#- Adaptive tableau and controller of rumoca-solver-rk45, with the
+    controller constants read from the plan. -#}
+{%- macro cs_integrator_dopri5(fmi, solve, prefix) %}
 {%- set plan = fmi.co_simulation.controller %}
 /* Co-Simulation step rule (Solve IR CoSimulationStepPlan): error-controlled
    Dormand-Prince 5(4) over one communication step [start, start + step].

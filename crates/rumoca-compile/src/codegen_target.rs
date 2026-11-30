@@ -56,6 +56,8 @@ pub struct TargetManifest {
     pub integer: Option<TargetIntegerDomain>,
     /// Selects arithmetic inside retained typed calls in generated FMI C.
     fmi_call_precision: Option<FmiCallPrecision>,
+    /// Opts in to fixed Heun substeps bounded by this duration in seconds.
+    pub fmi_fixed_step: Option<rumoca_ir_solve::fmi::FixedCoSimulationStep>,
     /// Final Solve IR construction profile; templates consume its issued plan.
     pub specialization: Option<rumoca_ir_solve::SolveTargetProfile>,
     pub fmi_deployment: Option<rumoca_ir_solve::fmi::FmiDeploymentCapabilities>,
@@ -1268,6 +1270,9 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     }
     if let Some(capabilities) = &manifest.capabilities {
         validate_target_capabilities(manifest, capabilities)?;
+    }
+    if manifest.fmi_fixed_step.is_some() && manifest.ir != TargetTemplateIr::Fmi {
+        bail!("fmi_fixed_step is only valid for ir = \"fmi\" targets");
     }
     if let Some(precision) = manifest.fmi_call_precision {
         if manifest.ir != TargetTemplateIr::Fmi {

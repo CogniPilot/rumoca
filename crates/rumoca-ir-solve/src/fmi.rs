@@ -70,6 +70,7 @@ pub use binding_execution::{FmiBindingProgram, SolveBindingExecution};
 pub use c_codegen::{FmiCCodegenError, FmiCCodegenView, FmiInstantiationBuffer};
 pub use co_simulation::{
     CoSimulationController, CoSimulationMethod, CoSimulationStepPlan, CoSimulationSubstep,
+    FixedCoSimulationStep, FixedCoSimulationStepError,
 };
 pub use deployment::{
     FmiDeploymentCapabilities, FmiDeploymentError, FmiDeploymentView, FmiInterfaceProfile,

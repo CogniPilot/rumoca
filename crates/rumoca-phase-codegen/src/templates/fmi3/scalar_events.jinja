@@ -1129,7 +1129,7 @@ static void rmc_root_narrow(RmcRootBracket* b, double trial, bool entered) {
 
 {#- Co-Simulation stepping with located state events (ME-EVENT-004). The scan
     cadence, the location tolerance, the refinement method, and its budget are
-    the component's RootLocationPlan; `integrate` is the plan's error-controlled
+    the component's RootLocationPlan; `integrate` is the selected
     substep integrator over one interval. -#}
 {%- macro cs_events(fmi, integrate, prefix) %}
 {%- set plan = fmi.root_location %}

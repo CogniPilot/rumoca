@@ -45,6 +45,23 @@ retains the original residual's output indices, including derivative-row
 holes. Test `is not none` before rendering it: unsupported scalar programs
 yield `none`. The original `residual` and `implicit_rhs` remain available.
 
+### Fixed substeps for FMI Co-Simulation
+
+An FMI target using the shared FMI 2 or FMI 3 C kernel can select
+second-order Heun integration. Add `fmi_fixed_step` at the top level of
+its `target.toml`.
+
+```toml
+fmi_fixed_step = 0.001
+```
+
+The value is a finite, positive maximum substep duration in seconds. The
+runtime shortens substeps at communication points and event boundaries.
+Choose and validate the duration against the model's stability and accuracy
+requirements. Heun does not estimate local integration error. The built-in
+manifests use adaptive Dormand–Prince by default. Model Exchange uses the
+importer's solver.
+
 ## Design Rule: Language Knowledge Lives in Targets
 
 Rumoca's compiler phases are deliberately target-agnostic: no Rust code
