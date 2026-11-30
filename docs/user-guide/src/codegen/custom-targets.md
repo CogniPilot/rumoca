@@ -48,12 +48,8 @@ yield `none`. The original `residual` and `implicit_rhs` remain available.
 ### Fixed substeps for FMI Co-Simulation
 
 An FMI target using the shared FMI 2 or FMI 3 C kernel can select
-second-order Heun integration. Add `fmi_fixed_step` at the top level of
-its `target.toml`.
-
-```toml
-fmi_fixed_step = 0.001
-```
+second-order Heun integration. For a 1 ms maximum substep, add
+`fmi_fixed_step = 0.001` at the top level of its `target.toml`.
 
 The value is a finite, positive maximum substep duration in seconds. The
 runtime shortens substeps at communication points and event boundaries.
