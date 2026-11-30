@@ -161,4 +161,34 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn the_c_view_serializes_the_selected_step_rule() {
+        let component = super::super::FmiComponent::construct(crate::SolveModel::default(), vec![])
+            .expect("empty component");
+        let c_view = component.into_codegen_view().try_c().expect("C view");
+        let standard = serde_json::to_value(CoSimulationStepPlan::STANDARD).unwrap();
+        let step = FixedCoSimulationStep::try_from(0.025).unwrap();
+        let view = c_view.with_fixed_co_simulation_step(Some(step));
+        let fixed = serde_json::to_value(&view).unwrap();
+        assert_eq!(
+            fixed["co_simulation"],
+            serde_json::json!({
+                "method": "Heun",
+                "substep": "FixedMaximum",
+                "controller": standard["controller"],
+                "fixed_step": {
+                    "max_step_seconds": 0.025,
+                    "predictor_weight": 1.0,
+                    "update_weights": [0.5, 0.5],
+                },
+            })
+        );
+
+        let view = view.with_fixed_co_simulation_step(None);
+        assert_eq!(
+            serde_json::to_value(view).unwrap()["co_simulation"],
+            standard
+        );
+    }
 }
