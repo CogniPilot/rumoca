@@ -1,6 +1,36 @@
 //! Exact source-issued fixture wires; integer bit patterns never pass JS Number.
 use super::*;
 
+/// The table of an issued wire, in the current carry.
+///
+/// Every wire in this suite was issued when a declaration id travelled as a
+/// JSON number. The reader accepts only a decimal string, so the one place the
+/// suite loads an issued wire rewrites that carry and nothing else: an
+/// iterator's `{"provenance": {"Source": 113}}` becomes `"113"`. A wire issued
+/// by a compiler that writes strings passes through unchanged.
+fn issued_table(wire: &mut serde_json::Value) -> serde_json::Value {
+    let mut table = wire["table"].take();
+    declaration_ids_as_strings(&mut table);
+    table
+}
+
+fn declaration_ids_as_strings(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if let Some(source) = fields
+                .get_mut("provenance")
+                .and_then(|provenance| provenance.get_mut("Source"))
+                .filter(|source| source.is_u64())
+            {
+                *source = serde_json::Value::String(source.to_string());
+            }
+            fields.values_mut().for_each(declaration_ids_as_strings);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(declaration_ids_as_strings),
+        _ => {}
+    }
+}
+
 pub(super) fn issued_revision(
     json: &str,
     source: &str,
@@ -9,7 +39,7 @@ pub(super) fn issued_revision(
     let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
     assert_eq!(wire["source"].as_str().unwrap(), source);
     assert_eq!(wire["compilerRevision"], revision);
-    let table: solve::SolvePureCallTable = serde_json::from_value(wire["table"].take()).unwrap();
+    let table: solve::SolvePureCallTable = serde_json::from_value(issued_table(&mut wire)).unwrap();
     assert_eq!(table.owners().len(), 1);
     assert_eq!(table.owners()[0].inputs()[0].dimensions(), &[14400]);
     table
@@ -32,7 +62,7 @@ fn legacy_wire_is_refused(json: &str, source: &str) {
     let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
     assert_eq!(wire["source"], source);
     assert_eq!(wire["compilerRevision"], "943aa7d7b745");
-    let error = serde_json::from_value::<solve::SolvePureCallTable>(wire["table"].take())
+    let error = serde_json::from_value::<solve::SolvePureCallTable>(issued_table(&mut wire))
         .expect_err("historical table must not receive missing current-shape defaults");
     assert!(error.is_data(), "historical checked-shape refusal: {error}");
 }

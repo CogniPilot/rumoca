@@ -1146,17 +1146,17 @@ fn a_def_id_map_key_is_the_same_string() {
     assert_eq!(read[&DefId::new(u64::MAX)], "x");
 }
 
-/// An artifact recorded before ids were strings carries a plain number. Rust
-/// reads it exactly; anything that is not a 64-bit decimal is refused.
+/// JSON carries a DefId only as a decimal string of a 64-bit value. A JSON
+/// number is refused, whatever its size: a writer that emitted one would lose
+/// precision in JavaScript, and must fail its own round trip.
 #[test]
-fn a_def_id_reads_a_recorded_number_and_refuses_anything_else() {
-    assert_eq!(
-        serde_json::from_str::<DefId>("113").unwrap(),
-        DefId::new(113)
-    );
+fn a_def_id_in_json_is_refused_unless_it_is_a_decimal_string() {
     for refused in [
+        "113",
         "\"x\"",
         "\"-1\"",
+        "\"+1\"",
+        "\"01\"",
         "\"18446744073709551616\"",
         "1.5",
         "-1",

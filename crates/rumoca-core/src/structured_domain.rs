@@ -664,8 +664,7 @@ mod tests {
                 .to_string()
                 .contains("missing field `provenance`")
         );
-        let invalid =
-            r#"{"provenance":{"Source":0},"id":0,"display_name":"i","lower":1,"upper":2,"step":1}"#;
+        let invalid = r#"{"provenance":{"Source":"0"},"id":0,"display_name":"i","lower":1,"upper":2,"step":1}"#;
         assert!(
             serde_json::from_str::<StructuredIndexBinder>(invalid)
                 .unwrap_err()

@@ -11,7 +11,8 @@ use std::fmt::{Display, Formatter};
 /// a 64-bit value with no meaning in its size or order.
 ///
 /// In a human-readable format (JSON) it is written as a decimal string: a JSON
-/// number is exact only up to 2^53 in JavaScript. In a binary format it is the
+/// number is exact only up to 2^53 in JavaScript, and a JSON number is refused
+/// on read, so no writer can emit one unnoticed. In a binary format it is the
 /// plain `u64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct DefId(pub u64);
@@ -31,33 +32,17 @@ impl<'de> Deserialize<'de> for DefId {
         if !deserializer.is_human_readable() {
             return u64::deserialize(deserializer).map(Self);
         }
-        deserializer.deserialize_any(DefIdText)
-    }
-}
-
-/// Reads a DefId from a human-readable format: the decimal string every
-/// writer emits, or the plain number artifacts recorded before that carry.
-/// Rust reads a JSON integer exactly, so the number form loses nothing here;
-/// it is only unsafe to write.
-struct DefIdText;
-
-impl serde::de::Visitor<'_> for DefIdText {
-    type Value = DefId;
-
-    fn expecting(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("a declaration id as a decimal string")
-    }
-
-    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<DefId, E> {
-        text.parse().map(DefId).map_err(|_| {
-            E::custom(format!(
-                "declaration id `{text}` is not a decimal 64-bit number"
-            ))
-        })
-    }
-
-    fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<DefId, E> {
-        Ok(DefId(value))
+        let text = String::deserialize(deserializer)?;
+        // Only the form the writer emits: no sign, no leading zero.
+        text.parse()
+            .ok()
+            .filter(|value: &u64| value.to_string() == text)
+            .map(Self)
+            .ok_or_else(|| {
+                serde::de::Error::custom(format!(
+                    "declaration id `{text}` is not a decimal 64-bit number"
+                ))
+            })
     }
 }
 

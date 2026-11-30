@@ -24,8 +24,7 @@ impl DefId {
 A `DefId` is an identity: its size and order mean nothing. In a human-readable
 format (JSON) it is written as a decimal string, because a JSON number is exact
 only up to 2^53 in JavaScript; in a binary format it is the plain `u64`. A
-reader also accepts the plain number that artifacts recorded before this rule
-carry.
+reader refuses a JSON number, so no writer can emit one unnoticed.
 
 ### Identity Domains
 
