@@ -86,8 +86,8 @@ pub(crate) fn prepare_with_input_policy<'source>(
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
 ) -> Result<PreparedSelection<'source>, crate::LowerError> {
-    if model.partial_root() {
-        return Err(crate::LowerError::PartialRoot);
+    if let Some(root) = model.partial_root() {
+        return Err(crate::LowerError::PartialRoot { span: root.span });
     }
     prepare_admitted(model, overrides, input_policy).map_err(crate::LowerError::structural)
 }

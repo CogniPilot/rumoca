@@ -286,9 +286,11 @@ pub(crate) fn construct_with_evidence(
     })
     .map_err(ToDaeError::from)?;
     Ok(crate::DaeConstructionResult {
-        dae: dae
-            .with_external_tables(external_tables)
-            .with_partial_root(flat.is_partial),
+        dae: dae.with_external_tables(external_tables).with_partial_root(
+            flat.is_partial.then_some(dae::PartialRoot {
+                span: flat.root_class_span,
+            }),
+        ),
         balance_detail: analysis.balance,
         structural_selections: analysis.structural_selections,
     })

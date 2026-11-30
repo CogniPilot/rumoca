@@ -26,6 +26,36 @@ pub(crate) fn description_tokens_to_string(tokens: &[rumoca_core::Token]) -> Opt
     Some(tokens.iter().map(|token| token.text.as_ref()).collect())
 }
 
+/// Begin the overlay of root class `model`: the root facts every instantiation
+/// of it records, whether or not inner declarations are synthesized later.
+/// MLS §4.7: a partial root may legally contain partial components.
+pub(crate) fn begin_root_overlay(
+    ctx: &mut InstantiateContext,
+    model: &ast::ClassDef,
+) -> ast::InstanceOverlay {
+    let mut overlay = ast::InstanceOverlay::new();
+    ctx.set_allow_partial_instantiation(model.partial);
+    overlay.is_partial = model.partial;
+    overlay.root_class_span = root_class_span(model);
+    overlay.class_type = model.class_type.clone();
+    overlay.root_description = description_tokens_to_string(&model.description);
+    overlay
+}
+
+/// The span of the root class's name token, when it has a source. Built from
+/// the token's own location, not looked up in a tree's source map, which a
+/// reachable-subset tree does not always carry in full.
+fn root_class_span(model: &ast::ClassDef) -> Option<rumoca_core::Span> {
+    let location = &model.name.location;
+    location.has_source().then(|| {
+        rumoca_core::Span::from_offsets(
+            location.source,
+            location.start as usize,
+            location.end as usize,
+        )
+    })
+}
+
 /// Instantiate a model and return structured outcome.
 ///
 /// This function distinguishes between:
@@ -70,14 +100,7 @@ pub fn instantiate_model_with_outcome_options(
         }
     };
 
-    let mut overlay = ast::InstanceOverlay::new();
-
-    // MLS §4.7: Track if the root model is partial (incomplete for standalone use).
-    // Partial models may legally contain partial components.
-    ctx.set_allow_partial_instantiation(model.partial);
-    overlay.is_partial = model.partial;
-    overlay.class_type = model.class_type.clone();
-    overlay.root_description = description_tokens_to_string(&model.description);
+    let mut overlay = begin_root_overlay(&mut ctx, model);
 
     // Instantiate the root model
     if let Err(e) = instantiate_class(tree, model, None, None, &mut ctx, &mut overlay) {

@@ -166,8 +166,8 @@ the declared `input`/`output` prefix are orthogonal metadata (SPEC_0040 DAE-C24)
 The variable catalog retains the declared `unit` and `displayUnit` separately
 through structural reconstruction and wire replay; `displayUnit` is presentation
 metadata, not a conversion of the computed values (MLS §4.9.3.1).
-The DAE also records whether its root class is declared `partial` (MLS §4.6),
-through structural reconstruction and wire replay; Solve lowering refuses such a
+The DAE also records the class-name span of a root class declared `partial`
+(MLS §4.6), through structural reconstruction and wire replay; Solve lowering refuses such a
 root as a simulation model (SPEC_0040 SOLVE-C114, `EL008`).
 Continuous, initialization, discrete,
 condition, event, and clock systems own behavior. The current

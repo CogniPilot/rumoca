@@ -1394,13 +1394,15 @@ fn structural_reconstruction_preserves_retained_table_resources() {
 /// keeps it, so Solve lowering still refuses a partial root after reduction.
 #[test]
 fn structural_reconstruction_preserves_the_partial_root_fact() {
-    let model = alias_chain_model().with_partial_root(true);
+    let span = rumoca_core::Span::from_offsets(rumoca_core::SourceId::DUMMY, 0, 7);
+    let root = dae::PartialRoot { span: Some(span) };
+    let model = alias_chain_model().with_partial_root(Some(root));
     let prepared = prepare_for_solve(&model).expect("alias chain rebuilds");
     let transformed = match prepared {
         PreparedDae::Transformed { dae, .. } => dae,
         PreparedDae::Borrowed { .. } => panic!("fixture must exercise reconstruction"),
     };
-    assert!(transformed.partial_root());
+    assert_eq!(transformed.partial_root(), Some(root));
 }
 
 #[test]

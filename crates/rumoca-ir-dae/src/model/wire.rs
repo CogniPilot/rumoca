@@ -64,7 +64,7 @@ struct DaeWire {
     schema_version: u16,
     source_map: SourceMap,
     storage: StorageWire,
-    partial_root: bool,
+    partial_root: Option<super::PartialRoot>,
 }
 
 impl Serialize for FrozenStorage {

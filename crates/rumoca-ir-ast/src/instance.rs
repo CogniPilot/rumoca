@@ -870,6 +870,10 @@ pub struct InstanceOverlay {
     /// True if the root model is declared with the `partial` keyword.
     /// MLS §4.7: Partial models are incomplete and shouldn't be balance-checked.
     pub is_partial: bool,
+    /// Where the root class is declared (its name token), when the source has
+    /// one: the span a refusal of the root class points at.
+    #[serde(default)]
+    pub root_class_span: Option<Span>,
     /// MLS §4.7: The class type of the root model (model, connector, record, etc.)
     pub class_type: ClassType,
     /// Optional description string from the root class declaration.
