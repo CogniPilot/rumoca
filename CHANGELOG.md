@@ -2,6 +2,10 @@
 
 High-level release summary by `0.x` line. Patch releases are rolled up into their parent series.
 
+## 0.11.0
+
+See [release notes](https://github.com/CogniPilot/rumoca/releases/tag/v0.11.0) for changes since 0.10.4, including numeric FMI 3 co-simulation ensembles and hybrid models on CUDA, Modelica events and typed records in the `rust-fixed-ode` target, callable WGSL for stateless models, opt-in OpenModelica compatibility policies, checked parameter-only event admission for FMI hosts, `break` and early exit in function loops, Diffsol on a pinned maintenance fork, many redeclaration, flattening and structural fixes, and faster preparation, projection and Cranelift execution.
+
 ## 0.10.4
 
 See [release notes](https://github.com/CogniPilot/rumoca/releases/tag/v0.10.4) for changes since 0.10.3, including external-call diagnostics, the optional `velimplicit` solver, exact FMI directional and adjoint derivatives, constraining-clause modifiers on replaceable declarations, `reinit` and initialization fixes, GALEC and generated-C fixes, batched stdio values, and lower memory use and preparation time for large models.
