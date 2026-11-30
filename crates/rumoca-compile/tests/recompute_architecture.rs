@@ -7,7 +7,7 @@
 //! * the raw phase work is called only from its one wrapper in
 //!   `session/compile_support.rs`, which runs it through the owner;
 //! * every hand-off to rayon in the session (parallel iterators, `join`,
-//!   `scope`, `spawn`) carries the caller's recompute capture.
+//!   `scope`, `spawn`, any `rayon::` path) carries the caller's recompute capture.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,17 +31,16 @@ const INSTRUMENTS: &[&str] = &[
 ];
 const INSTRUMENT_DEFINITIONS: &[&str] = &["instrumentation.rs", "session/compile_phase_timing.rs"];
 
-/// Every way the session can hand work to rayon. Each occurrence must carry the
-/// recompute capture to the work it hands over.
-const PARALLEL_FORMS: &[&str] = &[
-    ".par_iter()",
-    ".par_iter_mut()",
-    ".into_par_iter()",
-    ".par_bridge()",
-    "rayon::join(",
-    "rayon::scope(",
-    "rayon::spawn(",
-];
+/// Every way the session can hand work to rayon: any `par_*` or `into_par_*`
+/// method (rayon's parallel iterator and slice methods all start so), and any
+/// `rayon::` path (`join`, `scope`, `in_place_scope`, `spawn`, the `_fifo`
+/// forms, and any later one, including a `use` that imports one). Each
+/// occurrence must carry the recompute capture to the work it hands over.
+const PARALLEL_FORMS: &[&str] = &[".par_", ".into_par_", "rayon::"];
+
+/// `rayon::` paths that hand over no work: the prelude import (its methods are
+/// counted as `par_*` calls) and the pool builder.
+const NOT_A_HAND_OFF: &[&str] = &["rayon::prelude", "rayon::ThreadPoolBuilder"];
 
 /// Raw phase work, each called exactly once, from its wrapper.
 const RAW_PHASES: &[&str] = &[
@@ -140,10 +139,9 @@ fn every_parallel_iterator_in_the_session_carries_the_capture() {
         if !path.starts_with("session") {
             continue;
         }
-        let parallel: usize = PARALLEL_FORMS
-            .iter()
-            .map(|form| text.matches(form).count())
-            .sum();
+        let count =
+            |forms: &[&str]| -> usize { forms.iter().map(|form| text.matches(form).count()).sum() };
+        let parallel = count(PARALLEL_FORMS) - count(NOT_A_HAND_OFF);
         let carried =
             calls(&text, "in_current_capture(") + calls(&text, "in_current_capture_with(");
         assert_eq!(
