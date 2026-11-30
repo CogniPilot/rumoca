@@ -65,10 +65,17 @@ fn refusals(model: &str) -> Vec<(&'static str, String)> {
     .collect()
 }
 
+/// What every refusal shares: the typed code, and none of the old guess or an
+/// internal-compiler note.
+fn assert_plain_refusal(path: &str, stderr: &str) {
+    assert!(!stderr.contains("resolve/parse failed"), "{path}: {stderr}");
+    assert!(!stderr.contains("internal compiler"), "{path}: {stderr}");
+    assert!(stderr.contains("ER100"), "{path}: {stderr}");
+}
+
 fn assert_refused(model: &str, kind: &str, location: &str) {
     for (path, stderr) in refusals(model) {
-        assert!(!stderr.contains("resolve/parse failed"), "{path}: {stderr}");
-        assert!(stderr.contains("ER100"), "{path}: {stderr}");
+        assert_plain_refusal(path, &stderr);
         assert!(
             stderr.contains(&format!("{model} is a {kind}")),
             "{path}: {stderr}"
@@ -96,16 +103,29 @@ fn a_connector_root_is_refused_by_kind_at_its_declaration() {
     assert_refused("PD.C", "connector", "PD.mo:11:13");
 }
 
-/// A class that does not exist is refused by name; there is nothing to locate.
+/// A class missing from a package that exists is refused at the package:
+/// `package PD`, whose name is at line 1, column 9.
 #[test]
-fn a_missing_root_is_refused_by_name() {
+fn a_root_missing_from_its_package_is_refused_at_the_package() {
     for (path, stderr) in refusals("PD.Nope") {
-        assert!(!stderr.contains("resolve/parse failed"), "{path}: {stderr}");
-        assert!(stderr.contains("ER100"), "{path}: {stderr}");
-        assert!(
-            stderr.contains("PD.Nope is not defined"),
-            "{path}: {stderr}"
-        );
+        assert_plain_refusal(path, &stderr);
+        assert!(stderr.contains("PD has no class Nope"), "{path}: {stderr}");
+        assert!(stderr.contains("PD.mo:1:9"), "{path}: {stderr}");
+    }
+}
+
+/// A name with nothing in the source to point at (no such top-level class, or
+/// no such enclosing package) is refused by name alone.
+#[test]
+fn a_root_with_nothing_to_point_at_is_refused_by_name() {
+    for model in ["Nope", "Zz.Nope"] {
+        for (path, stderr) in refusals(model) {
+            assert_plain_refusal(path, &stderr);
+            assert!(
+                stderr.contains(&format!("{model} is not defined")),
+                "{path}: {stderr}"
+            );
+        }
     }
 }
 
