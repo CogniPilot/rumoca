@@ -76,6 +76,10 @@ pub(crate) fn session() -> Session {
 
 /// `text` with `from` replaced by `to` exactly once.
 pub(crate) fn edit(text: &str, from: &str, to: &str) -> String {
-    assert_eq!(text.matches(from).count(), 1, "edit anchor `{from}` is unique");
+    assert_eq!(
+        text.matches(from).count(),
+        1,
+        "edit anchor `{from}` is unique"
+    );
     text.replacen(from, to, 1)
 }

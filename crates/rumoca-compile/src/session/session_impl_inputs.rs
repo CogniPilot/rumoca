@@ -254,20 +254,24 @@ impl Session {
             .documents
             .get(uri)
             .and_then(|doc| doc.parsed().cloned());
-        record_document_parse();
-        let parse_started = maybe_start_timer();
         // A refused expansion keeps the document's own text and reports the
         // refusal where a parse error would go: the stored text and the stored
         // tree always describe the same program.
-        let (content, refusal) = match crate::parse::expanded_document_source(content, uri) {
-            Ok(expanded) => (expanded, None),
-            Err(refusal) => (std::borrow::Cow::Borrowed(content), Some(refusal)),
-        };
-        let syntax =
-            expanded_syntax(&content, uri, refusal).with_fallback_parsed(previous_parsed.clone());
-        if let Some(elapsed) = maybe_elapsed_duration(parse_started) {
-            record_document_parse_duration(elapsed);
-        }
+        let ((content, syntax), _) = run_phase(
+            RecomputePhase::Parse,
+            || RecomputeUnit::File(uri.to_string()),
+            PhaseInstruments::SESSION_INPUT,
+            || {
+                let (content, refusal) = match crate::parse::expanded_document_source(content, uri)
+                {
+                    Ok(expanded) => (expanded, None),
+                    Err(refusal) => (std::borrow::Cow::Borrowed(content), Some(refusal)),
+                };
+                let syntax = expanded_syntax(&content, uri, refusal)
+                    .with_fallback_parsed(previous_parsed.clone());
+                ((content, syntax), true)
+            },
+        );
         if syntax.has_errors() {
             record_document_parse_error();
         }

@@ -219,28 +219,22 @@ impl Session {
     pub fn add_document(&mut self, uri: &str, content: &str) -> Result<()> {
         let was_source_root_backed_document = self.is_source_root_backed_uri(uri);
         let revision = self.bump_revision();
-        record_document_parse();
-        let parse_started = maybe_start_timer();
         // The stored text is the expanded text: a document's spans are offsets
         // into the text it carries, so the expansion has to happen before the
-        // parse that mints them.
-        let content = crate::parse::expanded_document_source(content, uri).map_err(|refusal| {
-            record_document_parse_error();
-            anyhow::Error::new(refusal)
-        })?;
-        let parsed = match crate::parse::parse_source_to_ast(&content, uri) {
-            Ok(parsed) => parsed,
-            Err(error) => {
-                if let Some(elapsed) = maybe_elapsed_duration(parse_started) {
-                    record_document_parse_duration(elapsed);
+        // parse that mints them. A refused expansion is not a parse.
+        let (parsed, _) = run_phase(
+            RecomputePhase::Parse,
+            || RecomputeUnit::File(uri.to_string()),
+            PhaseInstruments::SESSION_INPUT,
+            || match crate::parse::expanded_document_source(content, uri) {
+                Ok(content) => {
+                    let parsed = crate::parse::parse_source_to_ast(&content, uri);
+                    (parsed.map(|parsed| (content, parsed)), true)
                 }
-                record_document_parse_error();
-                return Err(error);
-            }
-        };
-        if let Some(elapsed) = maybe_elapsed_duration(parse_started) {
-            record_document_parse_duration(elapsed);
-        }
+                Err(refusal) => (Err(anyhow::Error::new(refusal)), false),
+            },
+        );
+        let (content, parsed) = parsed.inspect_err(|_| record_document_parse_error())?;
         self.detach_uri_from_source_sets(uri, revision, was_source_root_backed_document);
         self.insert_document(
             Document::new(
@@ -415,18 +409,24 @@ impl Session {
             ));
         }
 
-        let build_started = maybe_start_timer();
-        let (tree, diagnostics, model_names) =
-            self.resolve_documents_for_mode(ResolveBuildMode::StrictCompileRecovery)?;
+        let (built, _) = run_phase(
+            RecomputePhase::ResolveStrict,
+            || RecomputeUnit::Program,
+            PhaseInstruments::SESSION_INPUT,
+            || {
+                let built =
+                    self.resolve_documents_for_mode(ResolveBuildMode::StrictCompileRecovery);
+                let ran = built.is_ok();
+                (built, ran)
+            },
+        );
+        let (tree, diagnostics, model_names) = built?;
         self.query_state.resolved.model_names = model_names;
         self.query_state.resolved.builds.strict_compile_recovery =
             Some(ResolutionPlanningArtifact {
                 tree: tree.clone(),
                 diagnostics: diagnostics.iter().cloned().collect(),
             });
-        if let Some(elapsed) = maybe_elapsed_duration(build_started) {
-            record_strict_resolved_build(elapsed);
-        }
         Ok((tree, diagnostics))
     }
 
@@ -656,20 +656,26 @@ impl Session {
             ));
         }
 
-        let build_started = maybe_start_timer();
-        let (tree, diagnostics, model_names) =
-            self.resolve_documents_for_mode(ResolveBuildMode::Standard)?;
-        let ResolutionPlanningTree::Complete(resolved) = tree else {
-            return Err(diagnostics);
-        };
+        let (built, _) = run_phase(
+            RecomputePhase::ResolveStandard,
+            || RecomputeUnit::Program,
+            PhaseInstruments::SESSION_INPUT,
+            || match self.resolve_documents_for_mode(ResolveBuildMode::Standard) {
+                Ok((ResolutionPlanningTree::Complete(resolved), diagnostics, model_names)) => {
+                    (Ok((resolved, diagnostics, model_names)), true)
+                }
+                Ok((ResolutionPlanningTree::Incomplete(_), diagnostics, _)) => {
+                    (Err(diagnostics), false)
+                }
+                Err(diagnostics) => (Err(diagnostics), false),
+            },
+        );
+        let (resolved, diagnostics, model_names) = built?;
         self.query_state.resolved.model_names = model_names;
         self.query_state
             .resolved
             .builds
             .set_standard(resolved.clone(), diagnostics.iter().cloned().collect());
-        if let Some(elapsed) = maybe_elapsed_duration(build_started) {
-            record_standard_resolved_build(elapsed);
-        }
 
         Ok((resolved, diagnostics))
     }
@@ -1440,18 +1446,17 @@ impl Session {
             let dae_options = self.dae_options;
             let compiled_misses: Vec<(String, Fingerprint, PhaseResult)> = misses
                 .par_iter()
-                .map(|(name, fingerprint)| {
-                    (
-                        name.clone(),
-                        *fingerprint,
-                        compile_model_internal_with_options(
+                .map(in_current_capture(
+                    |(name, fingerprint): &(String, Fingerprint)| {
+                        let result = compile_model_internal_with_options(
                             tree,
                             name,
                             instantiation_options.clone(),
                             dae_options,
-                        ),
-                    )
-                })
+                        );
+                        (name.clone(), *fingerprint, result)
+                    },
+                ))
                 .collect();
 
             for (name, fingerprint, result) in compiled_misses {

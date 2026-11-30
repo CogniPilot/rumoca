@@ -11,8 +11,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rumoca_compile::compile::{
-    CompilePhaseEvent, SemanticDiagnosticsMode, compile_phase_timing_stats, install_compile_phase_observer,
-    reset_compile_phase_timing_stats, reset_session_cache_stats, session_cache_stats,
+    CompilePhaseEvent, RecomputePhase, SemanticDiagnosticsMode, capture_recomputes,
+    compile_phase_timing_stats, install_compile_phase_observer, reset_compile_phase_timing_stats,
+    reset_session_cache_stats, session_cache_stats,
 };
 
 /// The counters one step moved, in a fixed order.
@@ -104,10 +105,40 @@ fn moving_phase_sites_onto_one_owner_leaves_every_counter_unchanged() {
         session.update_document(B_URI, &edit(B, "-x * par.R", "-3 * x * par.R"));
         let _ = session.semantic_diagnostics_query(MODEL, SemanticDiagnosticsMode::Save);
     }));
+    // Same process, after the pinned steps: the log agrees with the counters.
+    log_matches_the_build_counters();
     let actual = lines.join("\n");
     // Measured on the code before the recompute log, unchanged since.
     let expected = MEASURED_ON_THE_BASE.trim_end();
     assert_eq!(actual, expected, "\n--- actual ---\n{actual}\n");
+}
+
+/// The recompute log and the stage build counters see the same builds.
+fn log_matches_the_build_counters() {
+    let mut session = common::session();
+    reset_session_cache_stats();
+    let ((), events) = capture_recomputes(|| {
+        session.compile_model(common::MODEL).expect("M compiles");
+    });
+    let s = session_cache_stats();
+    let count = |phase: RecomputePhase| events.iter().filter(|e| e.phase == phase).count() as u64;
+    assert_eq!(
+        [
+            count(RecomputePhase::Instantiate),
+            count(RecomputePhase::Typecheck),
+            count(RecomputePhase::Flatten),
+            count(RecomputePhase::ToDae),
+            count(RecomputePhase::ResolveStandard),
+        ],
+        [
+            s.instantiated_model_builds,
+            s.typed_model_builds,
+            s.flat_model_builds,
+            s.dae_model_builds,
+            s.standard_resolved_builds,
+        ],
+        "{events:?}"
+    );
 }
 
 const MEASURED_ON_THE_BASE: &str = "\

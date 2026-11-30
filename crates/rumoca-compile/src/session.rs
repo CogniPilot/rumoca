@@ -46,12 +46,11 @@ use crate::experiment::{ExperimentSettings, experiment_settings_for_model};
 use crate::instrumentation::{
     CacheInvalidationCause, record_body_semantic_diagnostics_build,
     record_body_semantic_diagnostics_cache_hit, record_body_semantic_diagnostics_cache_miss,
-    record_dae_model_build, record_dae_model_cache_hit, record_dae_model_cache_miss,
-    record_document_parse, record_document_parse_duration, record_document_parse_error,
-    record_file_item_index_query_hit, record_file_item_index_query_miss, record_flat_model_build,
-    record_flat_model_cache_hit, record_flat_model_cache_miss, record_instantiated_model_build,
-    record_instantiated_model_cache_hit, record_instantiated_model_cache_miss,
-    record_interface_semantic_diagnostics_build, record_interface_semantic_diagnostics_cache_hit,
+    record_dae_model_cache_hit, record_dae_model_cache_miss, record_document_parse_error,
+    record_file_item_index_query_hit, record_file_item_index_query_miss,
+    record_flat_model_cache_hit, record_flat_model_cache_miss, record_instantiated_model_cache_hit,
+    record_instantiated_model_cache_miss, record_interface_semantic_diagnostics_build,
+    record_interface_semantic_diagnostics_cache_hit,
     record_interface_semantic_diagnostics_cache_miss,
     record_model_stage_semantic_diagnostics_build,
     record_model_stage_semantic_diagnostics_cache_hit,
@@ -63,9 +62,8 @@ use crate::instrumentation::{
     record_recovered_file_query_hit, record_recovered_file_query_miss,
     record_resolved_state_invalidation, record_semantic_navigation_build,
     record_semantic_navigation_cache_hit, record_semantic_navigation_cache_miss,
-    record_standard_resolved_build, record_standard_resolved_cache_hit,
-    record_strict_resolved_build, record_strict_resolved_state_invalidation,
-    record_typed_model_build, record_typed_model_cache_hit, record_typed_model_cache_miss,
+    record_standard_resolved_cache_hit, record_strict_resolved_state_invalidation,
+    record_typed_model_cache_hit, record_typed_model_cache_miss,
 };
 use crate::merge::{collect_class_type_counts, collect_model_names, merge_stored_definitions};
 use crate::source_root_cache::{
@@ -111,17 +109,19 @@ pub use compile_phase_timing::{
     CompilePhaseTimingStat, compile_phase_timing_stats, install_compile_phase_observer,
     reset_compile_phase_timing_stats,
 };
-use compile_phase_timing::{maybe_record_compile_phase_timing, notify_compile_phase};
+mod phase_run;
+use phase_run::{PhaseInstruments, run_model_phase, run_phase};
+pub(crate) mod recompute_log;
+use recompute_log::{RecomputePhase, RecomputeUnit, in_current_capture, in_current_capture_with};
 mod compile_support;
 use compile_support::{
     CompilePolicies, PolicyWarnings, compile_model_dae_internal,
     compile_model_dae_internal_with_warnings, compile_model_internal,
-    compile_model_internal_with_options, compile_phase_result_from_dae,
-    dae_model_outcome_from_flat, dae_phase_result_from_dae, diagnostics_from_vec,
-    diagnostics_to_anyhow, finalize_strict_compile_report,
-    finalize_strict_compile_report_from_uncached_targets, flat_model_outcome_from_typed,
-    is_simulatable_class_type, missing_inner_label, split_cached_target_results,
-    typed_model_outcome_from_instantiated,
+    compile_model_internal_with_options, compile_phase_result_from_dae, dae_phase_result_from_dae,
+    diagnostics_from_vec, diagnostics_to_anyhow, finalize_strict_compile_report,
+    finalize_strict_compile_report_from_uncached_targets, flatten_phase, instantiate_phase,
+    is_simulatable_class_type, missing_inner_label, split_cached_target_results, todae_phase,
+    typecheck_phase,
 };
 mod compiled_source_root;
 pub use compiled_source_root::CompiledSourceRoot;
