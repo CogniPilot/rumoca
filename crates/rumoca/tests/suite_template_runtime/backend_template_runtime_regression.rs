@@ -4,6 +4,7 @@ mod cuda_ode_initialization;
 mod cuda_ode_ladder;
 mod cuda_ode_lane_kernels;
 mod cuda_ode_lane_target_renderer;
+mod cuda_ode_state_manifold;
 mod jax_compact_stencils;
 mod jax_lazy_conditionals;
 mod rust_fixed_ode_event_guards;
