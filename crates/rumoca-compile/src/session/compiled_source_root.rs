@@ -159,7 +159,12 @@ impl CompiledSourceRoot {
         &self,
         model_name: &str,
     ) -> std::result::Result<Arc<ResolvedTree>, StrictTargetResolutionFailure> {
-        admit_requested_root(self.tree(), model_name)?;
+        let tree = self.tree();
+        admit_root(
+            &requested_root(tree, model_name),
+            model_name,
+            &tree.source_map,
+        )?;
         self.resolve_target_detailed_unadmitted(model_name)
     }
 
@@ -200,7 +205,7 @@ impl CompiledSourceRoot {
                 phase: None,
                 error_code: None,
                 error: "target resolution cache poisoned".to_string(),
-                primary_label: None,
+                anchor: FailureAnchor::Unlabelled,
                 secondary_labels: Vec::new(),
                 notes: Vec::new(),
             }],

@@ -135,11 +135,11 @@ mod reachability;
 use reachability::{ReachabilityPlanner, ReachableModelClosure, RootRefusal, requested_root};
 pub(crate) use reachability::{RootKind, root_kind};
 mod model_failure_diagnostic;
-pub use model_failure_diagnostic::ModelFailureDiagnostic;
+pub use model_failure_diagnostic::{FailureAnchor, ModelFailureDiagnostic};
 mod strict_compile_diagnostics;
 pub use strict_compile_diagnostics::StrictCompileFailure;
 use strict_compile_diagnostics::{
-    admit_requested_root, class_primary_span, collect_parse_error_diagnostics,
+    admit_root, class_name_span, class_primary_span, collect_parse_error_diagnostics,
     collect_parse_failures_for_files, collect_target_source_files, dae_phase_result_to_failures,
     default_tree_span, document_parse_diagnostics, phase_result_to_failures,
     requested_missing_result_message, same_path,

@@ -1,5 +1,5 @@
 use indexmap::{IndexMap, IndexSet};
-use rumoca_core::ClassType;
+use rumoca_core::{ClassType, Span};
 use rumoca_ir_ast as ast;
 
 /// What a class can be for compilation, by its specialized-class kind
@@ -32,13 +32,24 @@ pub(crate) fn root_kind(class_type: &ClassType) -> RootKind {
     }
 }
 
-/// Why a requested class cannot be the compiled model.
+/// Why a requested class cannot be the compiled model, with the place in the
+/// source that shows it. The place is read from the tree the refusal is decided
+/// on, which holds every class; a tree scoped to the requested model's closure
+/// holds none of them when the class is missing.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RootRefusal {
-    /// The class exists, but its kind is refused (see [`RootKind::Refused`]).
-    Kind(ClassType),
-    /// Span-free: no class of that name exists, so there is no declaration to
-    /// point at.
+    /// The class exists, but its kind is refused (see [`RootKind::Refused`]);
+    /// `declared_at` is its name.
+    Kind { kind: ClassType, declared_at: Span },
+    /// The enclosing package exists and has no such class; `package_at` is the
+    /// package's name.
+    MissingFrom {
+        package: String,
+        class: String,
+        package_at: Span,
+    },
+    /// No class of that name, and nothing in the source stands for it: no such
+    /// top-level class, or no such enclosing package.
     NotFound,
 }
 
@@ -47,13 +58,31 @@ pub(crate) fn requested_root(
     tree: &ast::ClassTree,
     requested_model: &str,
 ) -> Result<String, RootRefusal> {
-    let class = tree
-        .get_class_by_qualified_name(requested_model)
-        .ok_or(RootRefusal::NotFound)?;
+    let Some(class) = tree.get_class_by_qualified_name(requested_model) else {
+        return Err(missing_root(tree, requested_model));
+    };
     match root_kind(&class.class_type) {
         RootKind::Listed | RootKind::RequestableOnly => Ok(requested_model.to_string()),
-        RootKind::Refused => Err(RootRefusal::Kind(class.class_type.clone())),
+        RootKind::Refused => Err(RootRefusal::Kind {
+            kind: class.class_type.clone(),
+            declared_at: super::class_name_span(tree, class),
+        }),
     }
+}
+
+/// The refusal of a name that is no class: at its enclosing package when that
+/// exists, since the package is where the class is missing.
+fn missing_root(tree: &ast::ClassTree, requested_model: &str) -> RootRefusal {
+    rumoca_core::split_last_top_level(requested_model)
+        .and_then(|(package, class)| {
+            let enclosing = tree.get_class_by_qualified_name(package)?;
+            Some(RootRefusal::MissingFrom {
+                package: package.to_string(),
+                class: class.to_string(),
+                package_at: super::class_name_span(tree, enclosing),
+            })
+        })
+        .unwrap_or(RootRefusal::NotFound)
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1166,8 +1166,7 @@ fn test_strict_reachable_keeps_collecting_when_requested_fails() {
         .find(|failure| failure.model_name == "P.BadNeedsInner")
         .expect("requested failure should be reported");
     let primary = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("NeedsInner failure should have a primary outer declaration label");
     assert_eq!(primary.span, requested_span);
     assert_eq!(primary.message.as_deref(), Some("missing matching `inner`"));
@@ -1567,8 +1566,7 @@ end Ball;
         .find(|failure| failure.error.contains("unresolved import"))
         .expect("reachable unresolved import must retain its Resolve failure");
     let span = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("reachable Resolve failure must retain exact provenance")
         .span;
     assert_eq!(

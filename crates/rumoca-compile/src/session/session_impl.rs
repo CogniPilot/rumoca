@@ -32,7 +32,7 @@ fn resolve_error_diagnostic_failure(diagnostic: &CommonDiagnostic) -> ModelFailu
         phase: None,
         error_code: diagnostic.code.clone(),
         error: diagnostic.message.clone(),
-        primary_label,
+        anchor: FailureAnchor::from_label(primary_label),
         secondary_labels: secondary_labels.unwrap_or_default(),
         notes: diagnostic.notes.clone(),
     }
@@ -541,7 +541,11 @@ impl Session {
         model_name: &str,
     ) -> Result<StrictTargetResolution, StrictTargetResolutionFailure> {
         let target = self.resolve_strict_compilation_target_unadmitted(model_name)?;
-        admit_requested_root(target.resolved.inner(), model_name)?;
+        admit_root(
+            &target.closure.compile_target,
+            model_name,
+            &target.resolved.inner().source_map,
+        )?;
         Ok(target)
     }
 
@@ -1218,7 +1222,11 @@ impl Session {
         let target = self
             .resolve_strict_target(model_name)
             .and_then(|target| {
-                admit_requested_root(target.resolved.inner(), model_name)?;
+                admit_root(
+                    &target.closure.compile_target,
+                    model_name,
+                    &target.resolved.inner().source_map,
+                )?;
                 Ok(target)
             })
             .map_err(|failure| {

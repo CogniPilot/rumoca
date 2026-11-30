@@ -120,7 +120,7 @@ fn periodic_real_mixed_tick_activation_stays_refused() {
                 && failure
                     .error
                     .contains("duplicate condition clock owner key")
-                && failure.primary_label.is_some()
+                && failure.primary_label().is_some()
         }),
         "expected the checked mixed-clock refusal, got {error}"
     );

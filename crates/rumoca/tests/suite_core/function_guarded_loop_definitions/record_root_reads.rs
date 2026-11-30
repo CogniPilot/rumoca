@@ -115,10 +115,7 @@ fn an_unwritten_field_read_cannot_use_an_unrelated_written_field() {
             .as_deref(),
         Some("ToDae")
     );
-    let label = failure
-        .primary_label
-        .as_ref()
-        .expect("source-owned read refusal");
+    let label = failure.primary_label().expect("source-owned read refusal");
     let (_, actual_source) = source_map
         .as_ref()
         .expect("source map")
@@ -191,7 +188,7 @@ fn require_source_refusal(
             .is_some_and(|actual| actual.ends_with(code)),
         "{error}"
     );
-    let label = failure.primary_label.as_ref().unwrap();
+    let label = failure.primary_label().unwrap();
     assert!(label.primary);
     let (_, issued) = source_map
         .as_ref()

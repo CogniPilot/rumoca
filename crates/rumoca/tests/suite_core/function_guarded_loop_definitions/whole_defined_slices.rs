@@ -57,8 +57,7 @@ fn a_partial_loop_local_refuses_a_reached_undefined_element_read() {
         "{error}"
     );
     let label = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("the undefined source read has a primary owner");
     assert!(label.primary);
     let (_, issued) = source_map

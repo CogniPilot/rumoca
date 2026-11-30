@@ -1,11 +1,13 @@
 use super::*;
 use clap::CommandFactory;
-use rumoca_compile::compile::ModelFailureDiagnostic;
+use rumoca_compile::compile::{FailureAnchor, ModelFailureDiagnostic};
 use rumoca_core::{Label, SourceMap};
 use rumoca_core::{SourceId, Span};
 use std::io::Write;
 use tempfile::NamedTempFile;
 
+/// A diagnostic that carried no label is a compiler bug, and the report says
+/// so: a missing label never becomes a stated "not in source".
 #[test]
 fn compile_failure_report_handles_missing_primary_label() {
     let failure = ModelFailureDiagnostic {
@@ -13,7 +15,7 @@ fn compile_failure_report_handles_missing_primary_label() {
         phase: None,
         error_code: Some("ZZ999".to_string()),
         error: "phase failed before labeling source".to_string(),
-        primary_label: None,
+        anchor: FailureAnchor::from_label(None),
         secondary_labels: Vec::new(),
         notes: Vec::new(),
     };
@@ -24,6 +26,31 @@ fn compile_failure_report_handles_missing_primary_label() {
     assert!(rendered.contains("missing a primary source label"));
 }
 
+/// A failure stated to have no place in the source renders plainly: its code
+/// and message, with no internal-compiler note.
+#[test]
+fn compile_failure_report_renders_a_failure_not_in_source_plainly() {
+    let failure = ModelFailureDiagnostic {
+        model_name: "Nope".to_string(),
+        phase: None,
+        error_code: Some("ER100".to_string()),
+        error: "Nope is not defined".to_string(),
+        anchor: FailureAnchor::NotInSource,
+        secondary_labels: Vec::new(),
+        notes: Vec::new(),
+    };
+    let rendered = format!(
+        "{:?}",
+        build_compile_failure_report(&failure, &SourceMap::new())
+    );
+
+    assert!(
+        rendered.contains("[ER100] Nope is not defined"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("internal compiler"), "{rendered}");
+}
+
 #[test]
 fn compile_failure_report_handles_missing_label_source() {
     let failure = ModelFailureDiagnostic {
@@ -31,7 +58,7 @@ fn compile_failure_report_handles_missing_label_source() {
         phase: None,
         error_code: Some("ZZ998".to_string()),
         error: "phase emitted stale source id".to_string(),
-        primary_label: Some(Label::primary(Span::from_offsets(
+        anchor: FailureAnchor::At(Label::primary(Span::from_offsets(
             SourceId::from_source_name("rumoca_main_tests_source_99.mo"),
             0,
             1,
@@ -60,7 +87,7 @@ fn compile_failure_report_names_a_label_from_another_file() {
         phase: None,
         error_code: Some("ZZ997".to_string()),
         error: "two files, one report".to_string(),
-        primary_label: Some(
+        anchor: FailureAnchor::At(
             Label::primary(Span::from_offsets(anchor_source, 10, 14)).with_message("used here"),
         ),
         // `Real e;` starts at byte 14 of other.mo: line 2, column 3 one-based.

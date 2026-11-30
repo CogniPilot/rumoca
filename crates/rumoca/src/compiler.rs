@@ -958,7 +958,7 @@ mod tests {
                     failures
                         .iter()
                         .any(|failure| failure.error_code.as_deref() == Some("EP001")
-                            && failure.primary_label.is_some()),
+                            && failure.primary_label().is_some()),
                     "DAE-only compile must preserve structured parse failures: {failures:?}"
                 );
             }
@@ -997,8 +997,7 @@ mod tests {
                     .find(|failure| failure.error_code.as_deref() == Some("ET004"))
                     .unwrap_or_else(|| panic!("expected an ET004 failure: {failures:?}"));
                 let label = failure
-                    .primary_label
-                    .as_ref()
+                    .primary_label()
                     .expect("typecheck failure must carry its own source label");
                 assert_ne!(
                     label.message.as_deref(),

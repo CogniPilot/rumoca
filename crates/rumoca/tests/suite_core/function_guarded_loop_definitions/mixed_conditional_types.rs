@@ -38,8 +38,7 @@ fn refuse_integer(selector: &str) {
         "canonical DAE construction rejected an invalid operation: expression shape mismatch"
     );
     let label = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("canonical type refusal retains its source provenance");
     assert!(label.primary);
     let (_, issued) = source_map

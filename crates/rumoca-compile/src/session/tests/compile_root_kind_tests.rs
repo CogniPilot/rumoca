@@ -36,7 +36,7 @@ fn assert_refusal(context: &str, failures: &[ModelFailureDiagnostic]) {
         failure.error
     );
     assert!(
-        failure.primary_label.is_some(),
+        failure.primary_label().is_some(),
         "{context}: labelled at the class name"
     );
 }

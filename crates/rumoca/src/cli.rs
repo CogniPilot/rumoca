@@ -58,7 +58,7 @@ use crate::{CompilationResult, Compiler, CompilerError, DaeCompilationResult, Te
 use rumoca_compile::parsing::StoredDefinition;
 use rumoca_compile::{
     codegen::{CodegenError, render_flat_template_with_name},
-    compile::{Dae, FlatModel},
+    compile::{Dae, FailureAnchor, FlatModel},
 };
 use rumoca_core::{Diagnostic as CommonDiagnostic, DiagnosticSeverity, SourceMap};
 use rumoca_sim::{SimOptions, SimSolverMode};
@@ -890,16 +890,23 @@ pub fn build_compile_failure_report(
     failure: &rumoca_compile::compile::ModelFailureDiagnostic,
     source_map: &rumoca_core::SourceMap,
 ) -> Report {
-    let Some(label) = failure.primary_label.as_ref() else {
-        return build_compile_failure_fallback_report(
-            failure,
-            "internal compiler diagnostic is missing a primary source label",
-        );
+    let label = match &failure.anchor {
+        FailureAnchor::At(label) => label,
+        // Stated where the failure was raised: nothing in the source stands for it.
+        FailureAnchor::NotInSource => {
+            return build_compile_failure_unanchored_report(failure, None);
+        }
+        FailureAnchor::Unlabelled => {
+            return build_compile_failure_unanchored_report(
+                failure,
+                Some("internal compiler diagnostic is missing a primary source label"),
+            );
+        }
     };
     let Some((file_name, source)) = source_map.get_source(label.span.source) else {
-        return build_compile_failure_fallback_report(
+        return build_compile_failure_unanchored_report(
             failure,
-            "internal compiler diagnostic references a missing source file",
+            Some("internal compiler diagnostic references a missing source file"),
         );
     };
     let display_name = display_source_name(file_name);
@@ -972,14 +979,19 @@ fn cross_source_label_note(
     }
 }
 
-fn build_compile_failure_fallback_report(
+/// A failure with no source to draw: its code and message, and, when that is a
+/// compiler bug rather than a stated fact, the note that says so.
+fn build_compile_failure_unanchored_report(
     failure: &rumoca_compile::compile::ModelFailureDiagnostic,
-    internal_note: &str,
+    internal_note: Option<&str>,
 ) -> Report {
-    let message = if let Some(code) = &failure.error_code {
-        format!("[{code}] {}\n\n{internal_note}", failure.error)
-    } else {
-        format!("{}\n\n{internal_note}", failure.error)
+    let headline = match &failure.error_code {
+        Some(code) => format!("[{code}] {}", failure.error),
+        None => failure.error.clone(),
+    };
+    let message = match internal_note {
+        Some(note) => format!("{headline}\n\n{note}"),
+        None => headline,
     };
     Report::new(MietteDiagnostic::new(message).with_severity(Severity::Error))
 }

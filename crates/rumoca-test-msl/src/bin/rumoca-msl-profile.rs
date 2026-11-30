@@ -92,8 +92,7 @@ fn compile_report_to_result(report: StrictCompileReport) -> Result<Box<Compilati
 fn print_strict_failures(report: &StrictCompileReport) {
     for failure in &report.failures {
         let location = failure
-            .primary_label
-            .as_ref()
+            .primary_label()
             .and_then(|label| report.source_map.as_ref().map(|map| (map, label.span)))
             .and_then(|(map, span)| {
                 let (name, source) = map.get_source(span.source)?;
