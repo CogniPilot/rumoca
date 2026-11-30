@@ -26,6 +26,7 @@ mod discrete_render_view;
 mod expr_config;
 mod flat_family_loops;
 mod fmi_c_assertions;
+mod fmi_constant_parameters;
 #[cfg(test)]
 mod fmi_projection_tests;
 #[cfg(test)]

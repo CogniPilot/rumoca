@@ -1,0 +1,106 @@
+use super::*;
+use solve::{SolveBinaryOperator as Binary, SolveCompareOperator as Compare};
+
+fn bounded_fold(table: &mut Builder, key: u64, (lower, step, upper): (i64, i64, i64)) -> Owner {
+    let integer = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile()));
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let real = solve::SolveValueType::scalar(solve::SolveScalarType::real(profile()));
+    let domain = rumoca_core::StructuredIndexDomain {
+        binders: vec![rumoca_core::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "i".into(),
+            lower,
+            upper,
+            step,
+        }],
+    };
+    let at = span(1680);
+    table.add_owner(
+        identity(key),
+        vec![integer, boolean],
+        vec![solve::SolvePureCallOutput::result(real)],
+        at,
+        |b, inputs, outputs| {
+            let seed = b.constant(solve::SolveValue::real(profile(), 0.0), at)?;
+            let bound = b.load(inputs[0], at)?;
+            let enabled = b.load(inputs[1], at)?;
+            let values = b.fold_while(
+                domain,
+                &[seed],
+                &[bound, enabled],
+                at,
+                |r, _, captures, binders, out| {
+                    let bound = r.load(captures[0], at)?;
+                    let enabled = r.load(captures[1], at)?;
+                    let pass = r.load(binders[0], at)?;
+                    let one = r.constant(solve::SolveValue::integer(profile(), 1).unwrap(), at)?;
+                    let last = r.binary(Binary::Subtract, bound, one, at)?;
+                    let proceed = if step > 0 {
+                        r.compare(Compare::LessEqual, pass, last, at)?
+                    } else {
+                        r.compare(Compare::Less, last, pass, at)?
+                    };
+                    let disabled = r.constant(solve::SolveValue::boolean(false), at)?;
+                    let test = r.select(enabled, proceed, disabled, at)?;
+                    r.store(out[0], test, at)
+                },
+                |r, carried, _, binders, out| {
+                    let total = r.load(carried[0], at)?;
+                    let pass = r.load(binders[0], at)?;
+                    let append =
+                        r.convert(solve::SolveConversionOperator::IntegerToReal, pass, at)?;
+                    let ten = r.constant(solve::SolveValue::real(profile(), 10.0), at)?;
+                    let shifted = r.binary(Binary::Multiply, total, ten, at)?;
+                    let next = r.binary(Binary::Add, shifted, append, at)?;
+                    r.store(out[0], next, at)
+                },
+            )?;
+            b.store(outputs[0], values[0], at)
+        },
+    )
+}
+
+#[test]
+fn counted_fmi_fold_keeps_stride_order_and_eager_bound_failure() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        bounded_fold(table, 1680, (1, 2, 7))?;
+        bounded_fold(table, 1681, (8, -3, 2))?;
+        bounded_fold(table, 1682, (7, 2, 1))?;
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("counted_fold", EMIT).unwrap();
+    let mut source = env
+        .get_template("counted_fold")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap();
+    assert_eq!(source.matches("int64_t fold_bound =").count(), 2);
+    source.push_str(
+        r#"
+int main(void) {
+    double bound=6.0, enabled=1.0, result=-1.0;
+    const double* args[]={&bound,&enabled};
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==0 && result==135.0);
+    bound=100.0;
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==0 && result==1357.0);
+    bound=3.0;
+    assert(rumoca_scalar_pure_1(args,&result,NULL)==0 && result==85.0);
+    enabled=0.0;
+    assert(rumoca_scalar_pure_1(args,&result,NULL)==0 && result==0.0);
+    result=-1.0;
+    bound=-0x1p63;
+    assert(rumoca_scalar_pure_0(args,&result,NULL)==1 && result==-1.0);
+    assert(rumoca_scalar_pure_2(args,&result,NULL)==0 && result==0.0);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-Wrestrict"],
+    );
+}

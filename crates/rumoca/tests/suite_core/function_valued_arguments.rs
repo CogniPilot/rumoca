@@ -127,6 +127,76 @@ fn a_non_function_value_at_a_function_input_is_refused() {
     );
 }
 
+const TUPLE_CALLS: &str = r#"
+package FunctionalTuple
+  partial function Pair
+    input Real x;
+    output Real a;
+    output Real b;
+  end Pair;
+  function shifted
+    extends Pair;
+    input Real offset;
+  algorithm
+    a := x + offset;
+    b := 2*x - offset;
+  end shifted;
+  function unshifted
+    extends Pair;
+  algorithm
+    a := x;
+    b := 2*x;
+  end unshifted;
+  function apply
+    input Pair f;
+    input Real x;
+    output Real a;
+    output Real b;
+  algorithm
+    (a, b) := f(x);
+  end apply;
+  function evaluate
+    input Real x;
+    input Real offset;
+    output Real a;
+    output Real b;
+  protected
+    Real baseA, baseB;
+  algorithm
+    (a, b) := apply(function shifted(offset = offset), x);
+    (baseA, baseB) := apply(unshifted, x);
+    a := a + baseA;
+    b := b + baseB;
+  end evaluate;
+  model Probe
+    output Real a, b;
+  equation
+    (a, b) = evaluate(time, 0.25 + time);
+  end Probe;
+end FunctionalTuple;
+"#;
+
+#[test]
+fn function_values_specialize_through_algorithm_tuple_calls() {
+    let compiled = Compiler::new()
+        .model("FunctionalTuple.Probe")
+        .compile_str(TUPLE_CALLS, "FunctionalTuple.mo")
+        .expect("algorithm tuple calls specialize");
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            ..SimOptions::default()
+        },
+    )
+    .expect("both tuple outputs evaluate");
+    for (name, expected) in [("a", 3.25), ("b", 2.75)] {
+        let index = result.names.iter().position(|n| n == name).unwrap();
+        let actual = result.data[index].last().unwrap();
+        assert!((actual - expected).abs() < 1e-12, "{name}: {actual}");
+    }
+}
+
 /// Specializations are identified by callee, argument function, and bound
 /// formals, never by their generated spelling: `P.f_g` and `P_f.g`, and the
 /// bindings `{a_b}` and `{a, b}`, spell alike once joined with `_`.

@@ -212,7 +212,11 @@ static __device__ RMC_NOINLINE int {{ name }}_g{{ g.open }}({{ params }}) {
 {% endif %}{% endif %} size_t rmc_dtop; size_t rmc_stop; double rmc_tol; bool rmc_certify;{% endif -%}
 {%- if me.kernel or me.assign.plan.programs|length > 0 %} bool rmc_fatal;{% endif -%}
 {%- if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %} double rmc_commit_y[Y_LEN]; double rmc_mark_x[STATE_LEN]; double rmc_mark_t; bool rmc_seeding; bool rmc_mark_pending; bool rmc_mark_resolved;{% endif -%}
-{%- if me.blocks|length > 0 %} double rmc_seed[{{ me.seed_len if me.seed_len > 0 else 1 }}]; size_t rmc_fb_calls[{{ me.blocks|length + 1 }}]; size_t rmc_fb_count[{{ me.blocks|length + 1 }}]; size_t rmc_fb_mark[{{ me.blocks|length + 1 }}]; bool rmc_fb_active[{{ me.blocks|length + 1 }}]; bool rmc_fb_reported[{{ me.blocks|length + 1 }}];{% endif -%}
+{%- if me.blocks|length > 0 %} double rmc_seed[{{ me.seed_len if me.seed_len > 0 else 1 }}];
+#ifndef RMC_NO_FALLBACK_REPORTS
+ size_t rmc_fb_calls[{{ me.blocks|length + 1 }}]; size_t rmc_fb_count[{{ me.blocks|length + 1 }}]; size_t rmc_fb_mark[{{ me.blocks|length + 1 }}]; bool rmc_fb_active[{{ me.blocks|length + 1 }}]; bool rmc_fb_reported[{{ me.blocks|length + 1 }}];
+#endif
+{% endif -%}
 {%- if me.lane_max > 0 %} double rmc_lane_seed[{{ me.lane_seed.length }}];{% endif -%}
 {%- if me.switching %} size_t rmc_chart; size_t rmc_chart_target; bool rmc_chart_pending; double rmc_chart_reference; double rmc_chart_target_reference; bool rmc_chart_log; double rmc_chart_y[Y_LEN];{% endif -%}
 {%- if me.kernel or me.assign.plan.programs|length > 0 %}
@@ -244,7 +248,11 @@ typedef struct { unsigned fault; size_t fault_site; size_t faults;{% if me.block
 {%- if me.kernel %} m->rmc_dtop = 0; m->rmc_stop = 0; m->rmc_tol = {{ me.policy.tolerance }}; m->rmc_certify = true;{% endif -%}
 {%- if me.kernel or me.assign.plan.programs|length > 0 %} m->rmc_fatal = false;{% endif -%}
 {%- if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %} m->rmc_seeding = false; m->rmc_mark_pending = false; m->rmc_mark_resolved = false;{% endif -%}
-{%- if me.blocks|length > 0 %} memset(m->rmc_seed, 0, sizeof(m->rmc_seed)); memset(m->rmc_fb_calls, 0, sizeof(m->rmc_fb_calls)); memset(m->rmc_fb_count, 0, sizeof(m->rmc_fb_count)); memset(m->rmc_fb_mark, 0, sizeof(m->rmc_fb_mark)); memset(m->rmc_fb_active, 0, sizeof(m->rmc_fb_active)); memset(m->rmc_fb_reported, 0, sizeof(m->rmc_fb_reported));{% endif -%}
+{%- if me.blocks|length > 0 %} memset(m->rmc_seed, 0, sizeof(m->rmc_seed));
+#ifndef RMC_NO_FALLBACK_REPORTS
+ memset(m->rmc_fb_calls, 0, sizeof(m->rmc_fb_calls)); memset(m->rmc_fb_count, 0, sizeof(m->rmc_fb_count)); memset(m->rmc_fb_mark, 0, sizeof(m->rmc_fb_mark)); memset(m->rmc_fb_active, 0, sizeof(m->rmc_fb_active)); memset(m->rmc_fb_reported, 0, sizeof(m->rmc_fb_reported));
+#endif
+{% endif -%}
 {%- if me.lane_max > 0 %} memset(m->rmc_lane_seed, 0, sizeof(m->rmc_lane_seed));{% endif -%}
 {%- if me.keep.doubles > 0 %}{% if not device %} if (RMC_KEEP_AVAILABLE(m)){% endif %} { {%- for at in me.keep.flags %} m->rmc_keep_s[{{ at }}] = 0;{% endfor %} }{% endif -%}
 {%- if me.switching %} m->rmc_chart = 0; m->rmc_chart_target = 0; m->rmc_chart_pending = false; m->rmc_chart_reference = {{ me.switching[0].trial_rcond }}; m->rmc_chart_target_reference = 0.0;{% endif -%}
@@ -321,6 +329,7 @@ static const size_t rmc_block_fold[{{ me.blocks|length }}] = {
     {% if offset is none %}RMC_NO_FOLD{% else %}{{ offset }}{% endif %},
 {%- endfor %}
 };
+#ifndef RMC_NO_FALLBACK_REPORTS
 /* Each block's canonical index and row count, as its fallback report names
    them. */
 static const size_t rmc_site_canonical[{{ me.blocks|length }}] = { {% for b in me.blocks %}{{ b.canonical }}{% if not loop.last %}, {% endif %}{% endfor %} };
@@ -330,6 +339,7 @@ static void rmc_fallback_message(size_t site, size_t count, size_t calls, char* 
     if (site == RMC_FB_PLAN) (snprintf)(message, capacity, "the staged algebraic refresh fell back on %zu of %zu calls", count, calls);
     else (snprintf)(message, capacity, "projection block %zu (%zu rows) fell back on %zu of %zu calls", rmc_site_canonical[site], rmc_site_rows[site], count, calls);
 }
+#endif
 {%- endif %}
 /* The message of fault `code` at `site`: a failed stage names its block's
    ES016 fold when it has one. */
@@ -675,8 +685,16 @@ typedef struct RmcBlockDescS {
 {%- endfor %}
 };
 {{ q }} inline const RmcBlock* rmc_block(size_t id) { return &rmc_block_desc[id]; }
+#ifndef RMC_NO_FALLBACK_REPORTS
 #define RMC_FALLBACK_RATE {{ me.policy.fallback_rate }}
 #define RMC_FALLBACK_MIN_CALLS {{ me.policy.fallback_min_calls }}
+{{ q }} inline void rmc_fb_begin(ModelInstance* m, size_t site) {
+    m->rmc_fb_calls[site] += 1;
+    m->rmc_fb_active[site] = true;
+}
+{{ q }} inline void rmc_fb_end(ModelInstance* m, size_t site) {
+    m->rmc_fb_active[site] = false;
+}
 /* projection_fallbacks.rs: note_fallback. A call counts once however many
    fallbacks it takes, and a fallback ahead of a site's next call (a seed
    rescue) belongs to that call. The first time the share of calls that fell
@@ -699,6 +717,11 @@ RMC_COLD {{ q }} void rmc_fb_note(ModelInstance* m, size_t site) {
     RMC_LOG_AT(m, "projection", message);
 #endif
 }
+#else
+#define rmc_fb_begin(m, site) ((void)(m), (void)(site))
+#define rmc_fb_end(m, site) ((void)(m), (void)(site))
+#define rmc_fb_note(m, site) ((void)(m), (void)(site))
+#endif
 {{ q }} bool rmc_all_zero(const double* values, size_t n) {
     for (size_t i = 0; i < n; ++i) if (values[i] != 0.0) return false;
     return true;
@@ -1730,9 +1753,9 @@ RMC_COLD {{ q }} int rmc_nudge(ModelInstance* m, const RmcBlock* b, const double
 /* projection_fallbacks.rs: begin_call around the block projection */
 {{ q }} int rmc_project_block(ModelInstance* m, const RmcBlock* b, RmcUpdate* update) {
     size_t site = b->id;
-    m->rmc_fb_calls[site] += 1; m->rmc_fb_active[site] = true;
+    rmc_fb_begin(m, site);
     int result = rmc_project_block_paths(m, b, update);
-    m->rmc_fb_active[site] = false;
+    rmc_fb_end(m, site);
     return result;
 }
 /* Zero the non-finite unknowns of block `id`. */
@@ -2110,8 +2133,46 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
     {% for value in chunk %}{{ value }},{% endfor %}
 {%- endfor %}
 };
+{%- set derivative_steps = me.derivative.steps if me.derivative is defined else [] %}
+{%- set algebraic_steps = me.algebraic.steps if me.algebraic is defined else [] %}
+{%- set refresh_steps = derivative_steps + algebraic_steps %}
+{%- if not device and refresh_steps %}
+/* Keep dispatch out of the hot refresh schedules in the numeric CUDA lane.
+   Keep direct sequences in bounded functions so backends can compile them
+   individually. Other schedules use the same shared dispatcher below. */
+#if defined(RMC_CUDA_NUMERIC_LANE)
+{%- for step in refresh_steps if step[0] == 0 and step[2] >= 32 %}
+{%- set first = step[1] %}
+{%- for chunk in me.assign.sequence[first:first + step[2]]|batch(24) %}
+{{ q }} RMC_NOINLINE int rmc_asg_block_{{ first }}_{{ loop.index0 }}(ModelInstance* m) {
+    int result;
+{%- for index in chunk %}
+    result = rmc_asg_p{{ index }}(m);
+    if (result != 0) return result;
+{%- endfor %}
+    return 0;
+}
+{%- endfor %}
+{{ q }} int rmc_asg_schedule_{{ first }}(ModelInstance* m) {
+    int result;
+{%- for chunk in me.assign.sequence[first:first + step[2]]|batch(24) %}
+    result = rmc_asg_block_{{ first }}_{{ loop.index0 }}(m);
+    if (result != 0) return result;
+{%- endfor %}
+    return 0;
+}
+{%- endfor %}
+#endif
+{%- endif %}
 /* One issued schedule, in order; the first non-zero program result stops it. */
 {{ api }} int rmc_assign(ModelInstance* m, size_t first, size_t count) {
+{%- if not device and refresh_steps %}
+#if defined(RMC_CUDA_NUMERIC_LANE)
+{%- for step in refresh_steps if step[0] == 0 and step[2] >= 32 %}
+    if (first == {{ step[1] }} && count == {{ step[2] }}) return rmc_asg_schedule_{{ step[1] }}(m);
+{%- endfor %}
+#endif
+{%- endif %}
     for (size_t k = first; k < first + count; ++k) { int result = rmc_asg_call(rmc_asg_seq[k], m); if (result != 0) return result; }
     return 0;
 }
@@ -2189,7 +2250,7 @@ typedef struct { unsigned char kind; size_t first; size_t count; size_t block; s
     (void)complete; (void)ncomplete;
 {%- if blocks and assigns %}
     size_t failed_site = RMC_FB_PLAN; (void)failed_site;
-    if (complete) { m->rmc_fb_calls[RMC_FB_PLAN] += 1; m->rmc_fb_active[RMC_FB_PLAN] = true; }
+    if (complete) rmc_fb_begin(m, RMC_FB_PLAN);
 {%- endif %}
     for (size_t s = 0; s < nsteps; ++s) {
         const RmcStep* step = &steps[s];{% if assigns or not device %} int result = 0; (void)result;{% endif %}
@@ -2232,7 +2293,7 @@ typedef struct { unsigned char kind; size_t first; size_t count; size_t block; s
         }
     }
 {%- if blocks and assigns %}
-    m->rmc_fb_active[RMC_FB_PLAN] = false;
+    rmc_fb_end(m, RMC_FB_PLAN);
 {%- endif %}
     if (m->rmc_fatal) goto fail;
     {% if me.kernel %}RMC_RELEASE; {% endif %}return {{ prefix }}OK;
@@ -2241,7 +2302,7 @@ failure:
     if (m->rmc_fatal) goto fail;
 {%- if blocks %}
     if (complete) {
-        rmc_fb_note(m, failed_site); m->rmc_fb_active[RMC_FB_PLAN] = false;
+        rmc_fb_note(m, failed_site); rmc_fb_end(m, RMC_FB_PLAN);
         rmc_copy_doubles(m->y, incoming, Y_LEN);
         const int rescued = rmc_project_complete(m, complete, ncomplete);
         /* A program fault during the rescue is neither a convergence failure
@@ -2262,7 +2323,7 @@ fail:
     for (size_t j=0, offset=0; j<nruns; offset+=runs[j++][1])
         rmc_copy_doubles(m->y+runs[j][0], incoming+offset, runs[j][1]);
 {%- if blocks and assigns %}
-    m->rmc_fb_active[RMC_FB_PLAN] = false;
+    rmc_fb_end(m, RMC_FB_PLAN);
 {%- endif %}
     {% if me.kernel %}RMC_RELEASE; {% endif %}return {{ prefix }}Error;
 }

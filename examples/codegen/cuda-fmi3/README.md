@@ -24,7 +24,9 @@ The output directory contains an architecture-specific `ensemble.cubin` and an `
 
 ```sh
 src=/tmp/cuda-timed/TimedCrossing/sources
-cc -O2 -ffp-contract=off -DNDEBUG -DRMC_FMI3_INLINE_FACTORS -I"$src" -I"$FMI_INCLUDE" -I"$CUDA_HOME/include" \
+manifest=/tmp/cuda-timed/gpu/ensemble.json
+mapfile -t host_flags < <(node -e 'for (const name of require(process.argv[1]).hostDefines) console.log("-D" + name)' "$manifest")
+cc -O2 -ffp-contract=off -DNDEBUG "${host_flags[@]}" -I"$src" -I"$FMI_INCLUDE" -I"$CUDA_HOME/include" \
   "$example/check-timed.c" "$src"/*.c -lcuda -lm -o /tmp/cuda-timed/check
 token=$(sed -n 's/.*instantiationToken="\([^"]*\)".*/\1/p' /tmp/cuda-timed/TimedCrossing/modelDescription.xml)
 workspace=$(node -p 'require("/tmp/cuda-timed/gpu/ensemble.json").workspaceBytes')
@@ -33,7 +35,7 @@ workspace=$(node -p 'require("/tmp/cuda-timed/gpu/ensemble.json").workspaceBytes
 
 Both lanes solve a 12-node resistive network whose voltages equal the input rate. The host and GPU retain its coupled factors across steps. The test compares two rates against the native CPU implementation and independent expected values. Both lanes process four clock ticks over 40 ms, with distinct state crossings at 11 ms and 5.5 ms.
 
-For models with coupled affine equations the CUDA build embeds persistent solver factors in each instance. Compile all host source units and the copy driver with the flags in the manifest’s `hostDefines` array. The GPU builder inspects Clang’s resolved field types and rejects host-owned pointers, including pointer typedefs nested in records. Run `node --test examples/codegen/cuda-fmi3/check-layout.mjs` to exercise these checks.
+For models with coupled affine equations the CUDA build embeds persistent solver factors in each instance. Its numeric deployment omits the per-instance projection fallback counters. Compile all host source units and the copy driver with the flags in the manifest’s `hostDefines` array. The GPU builder inspects Clang’s resolved field types and rejects host-owned pointers, including pointer typedefs nested in records. Run `node --test examples/codegen/cuda-fmi3/check-layout.mjs` to exercise these checks.
 
 ## Driver contract
 
@@ -46,9 +48,32 @@ Compile the host from exactly the same generated source, architecture width and 
 
 This implementation supports numeric components with inline state and null diagnostic callbacks. Host-owned storage, external services, strings and binaries require a serialization or device binding. Diagnostic formatting can trap on GPU. Numerical event clocks and both sides of the FMI transfer require model-specific regression tests. Each lane runs its own scalar solver. Throughput and latency depend heavily on model size, batch size, code generation and hardware.
 
-The numeric CUDA build only accepts lanes with null host diagnostic callbacks. Nested assertions follow the generated predicate bindings and invoke the internal model observer directly, preserving assertion evaluation and failure status. The normal FMI host build uses the manifest's `hostDefines` and retains its callbacks. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap use the driver's limits.
+The numeric CUDA build only accepts lanes with null host diagnostic callbacks. Nested assertions follow the generated predicate bindings and invoke the internal model observer directly, preserving assertion evaluation and failure status. The host build that supplies instances uses `hostDefines` for the matching layout. A partial call graph, an unresolved call, or recursion leaves `workspaceBytes` out of the manifest. The bound covers the lane arena. CUDA native stack and device heap use the driver's limits.
 
-Run `node --test examples/codegen/cuda-fmi3/check-workspace.mjs` for nested-frame, indirect-call, and unbounded-call cases. If an older FMU build omits the workspace field, run the small timed hardware fixture with the default stride by leaving out its third argument.
+Arena aggregates can share an offset when their full-object LLVM lifetime markers prove they are never live together along the function's control flow. The lowering checks that every memory access occurs within the object's lifetime and keeps separate storage for addresses whose uses it cannot verify. The resulting frames contribute to the same workspace bound as separate allocations.
+
+Run `node --test examples/codegen/cuda-fmi3/check-workspace.mjs examples/codegen/cuda-fmi3/check-arena.mjs` to check arena sharing and call-path bounds. If an older FMU build omits the workspace field, run the small timed hardware fixture with the default stride by leaving out its third argument.
+
+When the linked call graph bounds every reachable frame, the builder can
+assign a fixed offset per function. A shared function starts beyond the
+largest caller prefix, so its frame cannot overlap a live ancestor. The
+device still checks the stride before accessing the frame. If the proof is
+unavailable, the dynamic arena remains in use. Both layouts use the same
+manifest bound, lane header and host ABI.
+
+The CUDA module stores the published workspace pointer and stride in
+constant memory for uniform reads by the kernel. Bind both symbols before
+launch and let launches using those values finish before rebinding them.
+Scratch arrays and dynamic stack cursors live in global memory.
+
+Use `--grouped-workspace` with a per-thread CUDA entry to try placing
+neighboring lanes' scratch objects closer together. The build checks the
+linked call graph and assigns one physical mapping for all functions that
+reuse logical offsets. A grouped manifest includes `workspaceLanes`.
+Bind this 64-bit device symbol to the number of lane strides in the
+allocated workspace before launch. The last block uses only the lanes
+covered by that allocation. The workspace bound in bytes per lane stays
+the same.
 
 ## Device-resident policy buffers
 
@@ -59,6 +84,58 @@ Upload a `RmcFmi3CudaBuffers` descriptor from [resident.h](resident.h). It conta
 The kernel applies the generated FMI setters, advances the existing solver, and calls the generated getters. Queue a policy kernel on the same stream to read the observations and write the next actions. State and port buffers can stay on the GPU between calls. The caller supplies the shared communication time for each launch. Check the status per lane before using its observation. A status more severe than `fmi3Warning` disables that lane on subsequent launches. After a failed step or port access, reinitialize its instance and status before resuming it. An unsuccessful read may leave an earlier output group populated.
 
 Run the hardware clock test against the resident build to check two queued steps, device-side observation feedback, Boolean ports, array flattening, padded rows and rejection of a bad stride. Compare wall and kernel time on the intended workload to measure the value of removing the host transfers.
+
+Use `--packet-buffers` when the input or output references vary by lane.
+The manifest selects `rmc_fmi3_packet_threads_v1(instances, currentTime, dt,
+statuses, laneCount, lanes, runs, references, reals, flags)`. Launch a
+one-dimensional grid with one thread per instance and optional padding.
+Use the exported `rmc_cuda_packet.h` [packet layout](packet.h) to supply one lane entry and two ranges
+of runs per world. Each run selects a reference range and a flattened value
+range in the Float64 or Boolean buffer. The importer allocates and bounds
+the arrays, keeps writes to different lanes disjoint, and may share
+read-only references. An empty range has a zero run count.
+
+The kernel applies each lane's input runs in order, calls its generated
+FMI step, then fills its output runs. Check each status before reading
+observations or advancing again. Reinitialize a lane after an unsuccessful
+step. The hardware clock test also exercises this entry with separate lane
+descriptors, device feedback, Boolean ports and an invalid input length.
+
+Add `--retain-packet-status` to `--packet-buffers` for sequences of steps
+on one CUDA stream. The manifest then names `rmc_fmi3_packet_sequence_v1`
+with the same arguments. Initialize a single device status array to
+`fmi3OK` and reuse it across launches. Each lane retains its most severe
+status across the sequence. A status above `fmi3Warning` disables that lane
+before later launches can write its inputs or outputs. Healthy lanes
+continue advancing. Synchronize before consuming end-of-sequence outputs
+and check the status array. Reinitialize a failed lane and its status
+before using it again.
+
+Pass each actual FMI communication point to the kernel, even when the host
+queues multiple launches together. For a global arena, clear the first
+eight bytes of each lane's workspace before each launch on the same stream.
+The hardware clock test also checks preservation of warnings and errors
+with this entry.
+
+### Reuse workspace across worlds
+
+Build with `--packet-workers` to select `rmc_fmi3_packet_workers_v1` with
+the same arguments and packet layout. A CUDA worker advances worlds
+`worker`, `worker + workers`, and so on, where `workers = gridDim.x * blockDim.x`.
+Launch a one-dimensional grid with any positive worker count. A worker
+may handle multiple worlds during the communication step. All state,
+status and writable packet ranges belong to their logical world. A world
+must not read a packet value written by another world in the same launch.
+
+The global arena manifest records `workspaceSlots: "cuda-workers"`.
+Allocate and zero `min(laneCount, workers)` arena headers, with
+`workspaceBytes` per slot when the compiler provides the bound. Keep each
+world's full persistent instance, status and packet buffers. Size the
+device heap for concurrent workers. Use enough blocks to occupy the GPU
+and measure throughput and memory at the intended batch size. Avoid
+very long kernels when the GPU also drives a display. The hardware clock
+test runs both independent worlds on one worker and checks that an invalid
+grid reports an FMI error without advancing either world.
 
 ## CUDA-local workspace
 

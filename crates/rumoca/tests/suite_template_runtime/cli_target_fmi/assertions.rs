@@ -529,3 +529,102 @@ end ClockedCheck;
         );
     }
 }
+
+#[test]
+fn generated_fmi_event_assertions_preserve_failure_priority() {
+    const SOURCE: &str = r#"
+model EventAssertionPriority
+  Real x(start=0, fixed=true);
+  parameter Boolean ordinaryEnabled=true annotation(Evaluate=false);
+  Boolean inBounds(start=true, fixed=true);
+equation
+  der(x) = 1;
+  when sample(0.1, 1) then
+    inBounds = false;
+  end when;
+  assert(noEvent(inBounds or time < 0.1), "accepted assertion failed");
+  assert(inBounds or not ordinaryEnabled, "ordinary assertion failed");
+end EventAssertionPriority;
+"#;
+    let model = "EventAssertionPriority";
+    let compiled = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(SOURCE, "EventAssertionPriority.mo")
+        .unwrap();
+    let work = tempdir().unwrap();
+    let out = work.path().join("out");
+    rumoca::compile_packaged_target(&compiled, model, "fmi3", out.clone()).unwrap();
+    let root = out.join(model);
+    let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    let enabled = xml.split_once("name=\"ordinaryEnabled\"").unwrap().1;
+    let driver = work.path().join("driver.c");
+    fs::write(
+        &driver,
+        PRIORITY_DRIVER
+            .replace(
+                "@IDENTIFIER@",
+                lifecycle::attribute(&xml, "modelIdentifier"),
+            )
+            .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+            .replace("@ENABLED@", lifecycle::attribute(enabled, "valueReference")),
+    )
+    .unwrap();
+    let headers =
+        workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
+    let binary = work.path().join("assertion-priority");
+    checked_output(
+        Command::new("cc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+            .arg(format!("-I{}", headers.display()))
+            .args(lifecycle::source_units(&root))
+            .arg(driver)
+            .args(["-lm", "-o"])
+            .arg(&binary),
+        "build event assertion priority test",
+    );
+    checked_output(&mut Command::new(binary), "check event assertion priority");
+}
+
+const PRIORITY_DRIVER: &str = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(ok) do { if (!(ok)) { fprintf(stderr, "check failed at %d\n", __LINE__); exit(1); } } while (0)
+typedef struct { unsigned ordinary; unsigned accepted; } Failures;
+
+static void logger(fmi3InstanceEnvironment environment, fmi3Status status,
+                   fmi3String category, fmi3String message) {
+    (void)category;
+    Failures *failures = environment;
+    if (status == fmi3Error) {
+        failures->ordinary += strstr(message, "ordinary assertion failed") != NULL;
+        failures->accepted += strstr(message, "accepted assertion failed") != NULL;
+    }
+}
+
+static void run(bool ordinary) {
+    Failures failures = {0};
+    fmi3Instance m = fmi3InstantiateCoSimulation("priority", "@TOKEN@", NULL,
+        false, true, false, false, NULL, 0, &failures, logger, NULL);
+    const fmi3ValueReference enabled = @ENABLED@;
+    CHECK(m);
+    CHECK(fmi3EnterInitializationMode(m, false, 0, 0, false, 0) == fmi3OK);
+    CHECK(fmi3SetBoolean(m, &enabled, 1, &ordinary, 1) == fmi3OK);
+    CHECK(fmi3ExitInitializationMode(m) == fmi3OK);
+    bool event, terminate, early;
+    double last;
+    CHECK(fmi3DoStep(m, 0, 0.05, true, &event, &terminate, &early, &last) == fmi3OK);
+    CHECK(fmi3DoStep(m, 0.05, 0.05, true, &event, &terminate, &early, &last) == fmi3Error);
+    CHECK(failures.ordinary == ordinary && failures.accepted == !ordinary);
+    fmi3FreeInstance(m);
+}
+
+int main(void) {
+    run(true);
+    run(false);
+    return 0;
+}
+"#;

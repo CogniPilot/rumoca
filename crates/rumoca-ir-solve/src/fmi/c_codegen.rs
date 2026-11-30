@@ -1,5 +1,6 @@
 //! Consuming C profiles retain the checked component and its indicator order.
 
+mod immutable_parameters;
 mod typed_capabilities;
 
 use super::{FmiCodegenView, FmiEventFreeCodegenView, FmiMetadata};
@@ -32,6 +33,7 @@ enum Profile {
 pub struct FmiCCodegenView {
     profile: Profile,
     deployment: super::FmiDeploymentCapabilities,
+    fixed_step: Option<super::FixedCoSimulationStep>,
     /// The dependency order of the parameter-binding programs.
     update_order: Vec<usize>,
     /// Whole-program evaluation and lifecycle-specific commits share one owner.
@@ -110,6 +112,7 @@ impl FmiCCodegenView {
         Ok(Self {
             profile,
             deployment,
+            fixed_step: None,
             update_order,
             binding_execution,
             update_levels,
@@ -139,6 +142,7 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
         Ok(Self {
             profile: Profile::EventFree(value),
             deployment,
+            fixed_step: None,
             update_order,
             binding_execution,
             update_levels,
@@ -260,11 +264,22 @@ fn validate_variables(metadata: &FmiMetadata) -> Result<(), FmiCCodegenError> {
 }
 
 impl FmiCCodegenView {
-    /// The component's Co-Simulation step rule (ME-LSW-001).
-    fn co_simulation(&self) -> &super::CoSimulationStepPlan {
+    /// Select the step rule for this C artifact's Co-Simulation interface.
+    pub fn with_fixed_co_simulation_step(
+        mut self,
+        step: Option<super::FixedCoSimulationStep>,
+    ) -> Self {
+        self.fixed_step = step;
+        self
+    }
+
+    fn co_simulation(&self) -> super::CoSimulationStepPlan {
+        if let Some(step) = self.fixed_step {
+            return super::CoSimulationStepPlan::fixed_step(step);
+        }
         match &self.profile {
-            Profile::EventFree(v) => &v.co_simulation,
-            Profile::StaticAssertions(v) | Profile::ScalarEvents(v, _) => &v.co_simulation,
+            Profile::EventFree(v) => v.co_simulation,
+            Profile::StaticAssertions(v) | Profile::ScalarEvents(v, _) => v.co_simulation,
         }
     }
 

@@ -17,6 +17,7 @@ use crate::errors::CodegenError;
 struct ProgramMetadata {
     output_targets: Vec<Option<Range<usize>>>,
     call_demands: std::collections::BTreeMap<usize, String>,
+    call_inputs: solve::BorrowedCallInputs,
     output_count: usize,
     temporary_count: usize,
     /// Per operation, the argument slot a shared row function's load reads
@@ -220,6 +221,19 @@ impl Object for PlanOpValue {
                 .get(&self.op_index)
                 .map(|s| Value::from(s.as_str()));
         }
+        if key.as_str()? == "borrowed_call_inputs" {
+            return self.metadata[self.program_index]
+                .call_inputs
+                .arguments(self.op_index)
+                .map(Value::from_serialize);
+        }
+        if key.as_str()? == "borrowed_tensor_load" {
+            return Some(Value::from(
+                self.metadata[self.program_index]
+                    .call_inputs
+                    .skips(self.op_index),
+            ));
+        }
         if key.as_str()? == "load_arg" {
             return self.metadata[self.program_index]
                 .load_slots
@@ -306,6 +320,7 @@ fn build_program_metadata(
         output_count,
         temporary_count,
         load_slots: Vec::new(),
+        call_inputs: solve::BorrowedCallInputs::derive(program),
         call_demands: solve::ScalarCallDemand::in_program(program)
             .into_iter()
             .map(|(index, demand)| {

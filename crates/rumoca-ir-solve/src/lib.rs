@@ -910,8 +910,8 @@ mod root_storage;
 pub use root_storage::{RootRegisterLayout, RootRegisterTarget};
 mod structural_pattern;
 pub use register_versions::{
-    BorrowedParameterGathers, RegisterOperandPiece, RegisterOperationVersions,
-    RegisterVersionProgram, ScalarCallDemand,
+    BorrowedCallInput, BorrowedCallInputs, BorrowedParameterGathers, RegisterOperandPiece,
+    RegisterOperationVersions, RegisterVersionProgram, ScalarCallDemand,
 };
 pub use structural_pattern::{
     ColoredStructuralPattern, ColumnColoring, ExecutionYReadPrefix, KinematicStates,

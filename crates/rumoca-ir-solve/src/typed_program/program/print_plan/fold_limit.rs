@@ -1,0 +1,239 @@
+//! Turn a checked monotone continuation into the limit of a counted loop.
+
+use rumoca_core::StructuredIndexBinder;
+use serde::Serialize;
+
+use super::super::{
+    SolveBinaryOperator as Binary, SolveCompareOperator as Compare, SolveOperation as Op,
+    SolveRegisterId as Register, SolveSlotId, SolveStorageClass, TypedProgram,
+};
+use crate::{SolveIntegerDomain, SolveScalarType, SolveValueKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct FoldLimit {
+    /// A representable one-past value for the static domain.
+    end: i64,
+    comparison: Compare,
+    bound: Bound,
+    guard: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+struct Bound {
+    operand: Operand,
+    adjustment: Option<Adjustment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+struct Adjustment {
+    operator: Binary,
+    amount: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+enum Operand {
+    Capture(usize),
+    Literal(i64),
+}
+
+impl FoldLimit {
+    pub(super) fn of(operation: &Op) -> Option<Self> {
+        let Op::Fold {
+            domain,
+            initial,
+            captures,
+            continuation: Some(predicate),
+            ..
+        } = operation
+        else {
+            return None;
+        };
+        let [axis] = domain.binders.as_slice() else {
+            return None;
+        };
+        let end = loop_end(axis)?;
+        let first = initial.len();
+        let proof = Predicate {
+            body: predicate.body(),
+            captures,
+            first,
+        };
+        let (comparison, bound, guard) = proof.limit()?;
+        let ends_loop = if axis.step > 0 {
+            matches!(comparison, Compare::Less | Compare::LessEqual)
+        } else {
+            matches!(comparison, Compare::Greater | Compare::GreaterEqual)
+        };
+        ends_loop.then_some(Self {
+            end,
+            comparison,
+            bound,
+            guard,
+        })
+    }
+}
+
+/// A loop with zero passes never evaluates its continuation. An induction
+/// variable that cannot advance after the last pass keeps the counted form.
+fn loop_end(axis: &StructuredIndexBinder) -> Option<i64> {
+    let (start, end, step) = (
+        i128::from(axis.lower),
+        i128::from(axis.upper),
+        i128::from(axis.step),
+    );
+    let distance = (end - start) * step.signum();
+    if distance < 0 || step == 0 {
+        return None;
+    }
+    let passes = distance / step.abs() + 1;
+    i64::try_from(start + passes * step).ok()
+}
+
+struct Predicate<'a> {
+    body: &'a TypedProgram,
+    captures: &'a [Register],
+    first: usize,
+}
+
+impl Predicate<'_> {
+    fn limit(&self) -> Option<(Compare, Bound, Option<usize>)> {
+        let (store, operations) = self.body.operations().split_last()?;
+        let Op::Store { slot, source } = store.operation() else {
+            return None;
+        };
+        if self.body.slots()[slot.index()].storage() != SolveStorageClass::Output {
+            return None;
+        }
+        let mut adjustments = 0;
+        for issued in operations {
+            match issued.operation() {
+                Op::Load { slot, .. } if self.input(*slot).is_some() => {}
+                Op::Constant { .. } | Op::Compare { .. } | Op::Select { .. } => {}
+                Op::Binary {
+                    operator: Binary::Add | Binary::Subtract,
+                    ..
+                } => adjustments += 1,
+                _ => return None,
+            }
+        }
+        let (test, guard) = self.test(*source)?;
+        let (comparison, bound) = self.comparison(test)?;
+        // The adjustment, even under an eager Select, can fail. Refuse any
+        // extra arithmetic, including arithmetic whose result is unread.
+        (adjustments == usize::from(bound.adjustment.is_some()))
+            .then_some((comparison, bound, guard))
+    }
+
+    fn test(&self, source: Register) -> Option<(Register, Option<usize>)> {
+        match self.definition(source)? {
+            Op::Select {
+                condition,
+                if_true,
+                if_false,
+                ..
+            } if self.literal(*if_false) == Some(SolveValueKind::Boolean(false)) => {
+                Some((*if_true, Some(self.capture(*condition)?)))
+            }
+            Op::Compare { .. } => Some((source, None)),
+            _ => None,
+        }
+    }
+
+    fn comparison(&self, test: Register) -> Option<(Compare, Bound)> {
+        let Op::Compare {
+            operator, lhs, rhs, ..
+        } = self.definition(test)?
+        else {
+            return None;
+        };
+        let binder = self.first + self.captures.len();
+        if self.loaded_input(*lhs) == Some(binder) {
+            Some((*operator, self.bound(*rhs)?))
+        } else if self.loaded_input(*rhs) == Some(binder) {
+            Some((reverse(*operator), self.bound(*lhs)?))
+        } else {
+            None
+        }
+    }
+
+    fn bound(&self, register: Register) -> Option<Bound> {
+        let ty = &self.body.register_types()[register.index()];
+        if !ty.dimensions().is_empty()
+            || ty.element_type() != SolveScalarType::Integer(SolveIntegerDomain::FULL)
+        {
+            return None;
+        }
+        if let Op::Binary {
+            operator, lhs, rhs, ..
+        } = self.definition(register)?
+        {
+            let SolveValueKind::Integer(amount) = self.literal(*rhs)? else {
+                return None;
+            };
+            return Some(Bound {
+                operand: self.operand(*lhs)?,
+                adjustment: Some(Adjustment {
+                    operator: *operator,
+                    amount,
+                }),
+            });
+        }
+        Some(Bound {
+            operand: self.operand(register)?,
+            adjustment: None,
+        })
+    }
+
+    fn operand(&self, register: Register) -> Option<Operand> {
+        if let Some(SolveValueKind::Integer(value)) = self.literal(register) {
+            Some(Operand::Literal(value))
+        } else {
+            self.capture(register).map(Operand::Capture)
+        }
+    }
+
+    fn capture(&self, register: Register) -> Option<usize> {
+        let index = self.loaded_input(register)?.checked_sub(self.first)?;
+        self.captures.get(index).map(|capture| capture.index())
+    }
+
+    fn literal(&self, register: Register) -> Option<SolveValueKind> {
+        let Op::Constant { value, .. } = self.definition(register)? else {
+            return None;
+        };
+        Some(value.kind())
+    }
+
+    fn loaded_input(&self, register: Register) -> Option<usize> {
+        let Op::Load { slot, .. } = self.definition(register)? else {
+            return None;
+        };
+        self.input(*slot)
+    }
+
+    fn input(&self, slot: SolveSlotId) -> Option<usize> {
+        // Region construction validates a leading, ordered input interface.
+        (self.body.slots().get(slot.index())?.storage() == SolveStorageClass::Input)
+            .then_some(slot.index())
+    }
+
+    fn definition(&self, register: Register) -> Option<&Op> {
+        self.body.operations().iter().find_map(|issued| {
+            let operation = issued.operation();
+            let mut found = false;
+            operation.visit_output_registers(|output| found |= output == register);
+            found.then_some(operation)
+        })
+    }
+}
+
+fn reverse(operator: Compare) -> Compare {
+    match operator {
+        Compare::Less => Compare::Greater,
+        Compare::LessEqual => Compare::GreaterEqual,
+        Compare::Greater => Compare::Less,
+        Compare::GreaterEqual => Compare::LessEqual,
+        Compare::Equal | Compare::NotEqual => operator,
+    }
+}

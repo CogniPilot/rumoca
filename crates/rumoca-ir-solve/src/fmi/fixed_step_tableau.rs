@@ -130,10 +130,13 @@ const EULER: Butcher = Butcher {
     extension_order: 1,
 };
 
+pub(super) const HEUN_PREDICTOR: [f64; 1] = [1.0];
+pub(super) const HEUN_UPDATE: [f64; 2] = [0.5, 0.5];
+
 const HEUN: Butcher = Butcher {
     abscissae: &[0.0, 1.0],
-    rows: &[&[], &[1.0]],
-    weights: &[0.5, 0.5],
+    rows: &[&[], &HEUN_PREDICTOR],
+    weights: &HEUN_UPDATE,
     end_stage: Some(1),
     extension_order: 2,
 };

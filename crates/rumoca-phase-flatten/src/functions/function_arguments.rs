@@ -175,13 +175,12 @@ impl Specializer {
         })?;
         let instance_id = function.instance_id?;
         Some(
-            rumoca_core::Reference::from_var_name(function.name.clone()).with_resolved_function(
-                rumoca_core::ResolvedFunctionReference {
+            name.with_var_name(function.name.clone())
+                .with_resolved_function(rumoca_core::ResolvedFunctionReference {
                     instance_id,
                     base_part_count: 0,
                     transitively_non_replaceable: function.transitively_non_replaceable,
-                },
-            ),
+                }),
         )
     }
 
@@ -339,7 +338,7 @@ impl FallibleExpressionRewriter for Specializer {
             .or_else(|| self.functions.get(&specialized))
             .and_then(|function| function.instance_id)
             .expect("a specialization carries its own instance identity");
-        let reference = rumoca_core::Reference::from_var_name(specialized).with_resolved_function(
+        let reference = name.with_var_name(specialized).with_resolved_function(
             rumoca_core::ResolvedFunctionReference {
                 instance_id,
                 base_part_count: name
@@ -359,7 +358,22 @@ impl FallibleExpressionRewriter for Specializer {
     }
 }
 
-impl FallibleStatementRewriter for Specializer {}
+impl FallibleStatementRewriter for Specializer {
+    fn rewrite_statement(
+        &mut self,
+        statement: &rumoca_core::Statement,
+    ) -> Result<rumoca_core::Statement, Self::Error> {
+        if let rumoca_core::Statement::FunctionCall { comp, .. } = statement
+            && self
+                .functions
+                .get(comp.var_name())
+                .is_some_and(has_function_input)
+        {
+            return rewrite_call_statement(self, statement);
+        }
+        self.walk_statement(statement)
+    }
+}
 
 /// A named formal association `name = value` of a partial application.
 fn named_association(
@@ -462,7 +476,64 @@ impl FallibleExpressionRewriter for FormalSubstitution {
     }
 }
 
-impl FallibleStatementRewriter for FormalSubstitution {}
+impl FallibleStatementRewriter for FormalSubstitution {
+    fn rewrite_statement(
+        &mut self,
+        statement: &rumoca_core::Statement,
+    ) -> Result<rumoca_core::Statement, Self::Error> {
+        if let rumoca_core::Statement::FunctionCall { comp, .. } = statement
+            && self.names_formal(comp)
+        {
+            return rewrite_call_statement(self, statement);
+        }
+        self.walk_statement(statement)
+    }
+}
+
+// Algorithm call statements own their output slots separately. Specialize
+// the invocation through the same path as a call expression, then retain
+// the output slots, including omitted outputs and indexed destinations.
+fn rewrite_call_statement<R: FallibleStatementRewriter<Error = FlattenError>>(
+    rewriter: &mut R,
+    statement: &rumoca_core::Statement,
+) -> Result<rumoca_core::Statement, FlattenError> {
+    let rumoca_core::Statement::FunctionCall {
+        comp,
+        args,
+        outputs,
+        span,
+    } = statement
+    else {
+        return rewriter.walk_statement(statement);
+    };
+    let call = rumoca_core::Expression::FunctionCall {
+        name: comp.clone(),
+        args: args.clone(),
+        is_constructor: false,
+        span: *span,
+    };
+    let rumoca_core::Expression::FunctionCall { name, args, .. } =
+        rewriter.rewrite_expression(&call)?
+    else {
+        return Err(FlattenError::internal(
+            "function argument specialization removed an algorithm invocation",
+        ));
+    };
+    Ok(rumoca_core::Statement::FunctionCall {
+        comp: name,
+        args,
+        outputs: outputs
+            .iter()
+            .map(|output| {
+                output
+                    .as_ref()
+                    .map(|output| rewriter.rewrite_component_reference(output))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        span: *span,
+    })
+}
 
 /// Add one input per formal a partial application binds, named after the
 /// functional formal, and return the (bound formal, new input) pairs.
