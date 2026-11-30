@@ -76,6 +76,22 @@ observations or advancing again. Reinitialize a lane after an unsuccessful
 step. The hardware clock test also exercises this entry with separate lane
 descriptors, device feedback, Boolean ports and an invalid input length.
 
+Add `--retain-packet-status` to `--packet-buffers` for sequences of steps
+on one CUDA stream. The manifest then names `rmc_fmi3_packet_sequence_v1`
+with the same arguments. Initialize a single device status array to
+`fmi3OK` and reuse it across launches. Each lane retains its most severe
+status across the sequence. A status above `fmi3Warning` disables that lane
+before later launches can write its inputs or outputs. Healthy lanes
+continue advancing. Synchronize before consuming end-of-sequence outputs
+and check the status array. Reinitialize a failed lane and its status
+before using it again.
+
+Pass each actual FMI communication point to the kernel, even when the host
+queues multiple launches together. For a global arena, clear the first
+eight bytes of each lane's workspace before each launch on the same stream.
+The hardware clock test also checks preservation of warnings and errors
+with this entry.
+
 ## CUDA-local workspace
 
 Pass `--local-scratch` to the build to leave temporary

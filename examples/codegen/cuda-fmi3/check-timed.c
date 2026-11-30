@@ -67,7 +67,7 @@ static void verify_values(int lane, double start, double dt, const double *host,
 }
 
 static void check_resident(CUfunction kernel, CUdeviceptr instances, CUdeviceptr results,
-                           ModelInstance *const *cpu, bool packed) {
+                           ModelInstance *const *cpu, bool packed, bool retain_packet_status) {
     CUdeviceptr data, config, refs, device_runs = 0;
     TimedPorts ports = {.rates = {{1}, {2}}, .flags = {{true}, {false}}};
     GPU(cuMemAlloc(&data, sizeof ports));
@@ -116,6 +116,13 @@ static void check_resident(CUfunction kernel, CUdeviceptr instances, CUdeviceptr
             runs[4 * lane].value_count = 1;
         }
         GPU(cuMemcpyHtoD(device_runs, runs, sizeof runs));
+        if (retain_packet_status) {
+            /* A valid packet cannot restart lanes that failed an earlier launch. */
+            GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
+            GPU(cuMemcpyDtoH(status, results, sizeof status));
+            for (int lane = 0; lane < N; ++lane)
+                if (status[lane] != fmi3Error) exit(1);
+        }
     } else {
         GPU(cuMemAlloc(&config, sizeof buffers));
         /* Repairing the invalid row stride only must leave failed lanes stopped. */
@@ -131,6 +138,7 @@ static void check_resident(CUfunction kernel, CUdeviceptr instances, CUdeviceptr
     }
 
     GPU(cuMemsetD32(results, fmi3OK, N));
+    if (retain_packet_status) GPU(cuMemsetD32(results, fmi3Warning, 1));
     GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
     /* Feed each lane's position back as its rate. Swap Boolean outputs to
        generate a distinct input for the next launch. No host read intervenes. */
@@ -145,6 +153,7 @@ static void check_resident(CUfunction kernel, CUdeviceptr instances, CUdeviceptr
     start += dt;
     GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
     GPU(cuMemcpyDtoH(status, results, sizeof status));
+    if (retain_packet_status && (status[0] != fmi3Warning || status[1] != fmi3OK)) exit(1);
     GPU(cuMemcpyDtoH(&ports, data, sizeof ports));
     for (int lane = 0; lane < N; ++lane) {
         check_fmi(status[lane]);
@@ -198,7 +207,11 @@ int main(int argc, char **argv) {
     GPU(cuDeviceGet(&device, 0));
     GPU(cuCtxCreate_v2(&context, 0, device));
     GPU(cuModuleLoad(&module, argv[1]));
-    const CUresult packet_step = cuModuleGetFunction(&step, module, "rmc_fmi3_packet_threads_v1");
+    const CUresult sequence_step = cuModuleGetFunction(&step, module, "rmc_fmi3_packet_sequence_v1");
+    const bool retain_packet_status = sequence_step == CUDA_SUCCESS;
+    if (!retain_packet_status && sequence_step != CUDA_ERROR_NOT_FOUND) GPU(sequence_step);
+    const CUresult packet_step = retain_packet_status ? sequence_step :
+        cuModuleGetFunction(&step, module, "rmc_fmi3_packet_threads_v1");
     const bool packed = packet_step == CUDA_SUCCESS;
     if (!packed && packet_step != CUDA_ERROR_NOT_FOUND) GPU(packet_step);
     CUresult resident_step = packed ? packet_step : cuModuleGetFunction(&step, module, "rmc_fmi3_step_resident_v1");
@@ -260,7 +273,7 @@ int main(int argc, char **argv) {
     }
     if (resident_step == CUDA_SUCCESS) {
         GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
-        check_resident(step, instances, results, cpu, packed);
+        check_resident(step, instances, results, cpu, packed, retain_packet_status);
         for (int lane = 0; lane < count; ++lane) fmi3FreeInstance(cpu[lane]);
         GPU(cuCtxDestroy(context));
         return 0;

@@ -13,13 +13,17 @@ const [fmu, output, ...options] = process.argv.slice(2);
 const blockCopies = options.includes('--block-copies');
 const resident = options.includes('--resident-buffers');
 const packets = options.includes('--packet-buffers');
+const retainPacketStatus = options.includes('--retain-packet-status');
 const localScratch = options.includes('--local-scratch');
-const unknown = options.find(option => !['--block-copies', '--resident-buffers', '--packet-buffers', '--local-scratch'].includes(option));
+const unknown = options.find(option => !['--block-copies', '--resident-buffers', '--packet-buffers',
+  '--retain-packet-status', '--local-scratch'].includes(option));
 if (unknown) throw Error('Unknown CUDA build option: ' + unknown);
 if ([blockCopies, resident, packets].filter(Boolean).length > 1) throw Error('Choose one CUDA step entry.');
-const kernel = packets ? 'rmc_fmi3_packet_threads_v1' : resident ? 'rmc_fmi3_step_resident_v1' :
+if (retainPacketStatus && !packets) throw Error('--retain-packet-status requires --packet-buffers.');
+const packetEntry = retainPacketStatus ? 'rmc_fmi3_packet_sequence_v1' : 'rmc_fmi3_packet_threads_v1';
+const kernel = packets ? packetEntry : resident ? 'rmc_fmi3_step_resident_v1' :
   blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
-if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers|--packet-buffers] [--local-scratch]');
+if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers|--packet-buffers] [--retain-packet-status] [--local-scratch]');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
@@ -48,7 +52,8 @@ mkdirSync(out, {recursive: true});
 
 const deviceFlags = ['--target=nvptx64-nvidia-cuda', '-march=' + arch, '-x', 'c', '-std=c11',
   '-DNDEBUG', '-DRMC_FMI3_INLINE_FACTORS', '-DRMC_CUDA_NUMERIC_LANE',
-  ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-ffreestanding',
+  ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []),
+  ...(retainPacketStatus ? ['-DRMC_CUDA_RETAIN_PACKET_STATUS'] : []), '-ffreestanding',
   '-I' + join(here, 'freestanding'), '-I' + here, '-I' + source, '-I' + FMI_INCLUDE];
 const layout = execFileSync(clang, [...deviceFlags, '-Xclang', '-ast-dump=json', '-fsyntax-only',
   join(source, 'model.h')], {encoding: 'utf8', maxBuffer: 128 * 1024 * 1024});

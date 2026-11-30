@@ -55,17 +55,32 @@ __attribute__((noinline)) static void rmc_advance_packet(void *instances, double
         ports->output_count, refs, reals, flags, advanced > written ? advanced : written);
 }
 
-void rmc_fmi3_packet_threads_v1(void *instances, double current, double dt, int *statuses, int count,
-                               const RmcFmi3PacketLane *lanes, const RmcFmi3PacketRun *runs,
-                               const fmi3ValueReference *refs, fmi3Float64 *reals, fmi3Boolean *flags) {
+#ifdef RMC_CUDA_RETAIN_PACKET_STATUS
+#define RMC_PACKET_ENTRY rmc_fmi3_packet_sequence_v1
+#else
+#define RMC_PACKET_ENTRY rmc_fmi3_packet_threads_v1
+#endif
+
+void RMC_PACKET_ENTRY(void *instances, double current, double dt, int *statuses, int count,
+                      const RmcFmi3PacketLane *lanes, const RmcFmi3PacketRun *runs,
+                      const fmi3ValueReference *refs, fmi3Float64 *reals, fmi3Boolean *flags) {
     const size_t lane = (size_t)__nvvm_read_ptx_sreg_ctaid_x() * __nvvm_read_ptx_sreg_ntid_x()
                       + __nvvm_read_ptx_sreg_tid_x();
     if (count <= 0 || lane >= (size_t)count || __nvvm_read_ptx_sreg_tid_y() || __nvvm_read_ptx_sreg_tid_z() ||
         __nvvm_read_ptx_sreg_ctaid_y() || __nvvm_read_ptx_sreg_ctaid_z()) return;
+#ifdef RMC_CUDA_RETAIN_PACKET_STATUS
+    const int prior = statuses[lane];
+    if (prior > fmi3Warning) return;
+#endif
     if (__nvvm_read_ptx_sreg_ntid_y() != 1 || __nvvm_read_ptx_sreg_ntid_z() != 1 ||
         __nvvm_read_ptx_sreg_nctaid_y() != 1 || __nvvm_read_ptx_sreg_nctaid_z() != 1) {
         statuses[lane] = fmi3Error;
         return;
     }
     rmc_advance_packet(instances, current, dt, statuses, count, (unsigned)lane, lanes, runs, refs, reals, flags);
+#ifdef RMC_CUDA_RETAIN_PACKET_STATUS
+    if (prior > statuses[lane]) statuses[lane] = prior;
+#endif
 }
+
+#undef RMC_PACKET_ENTRY
