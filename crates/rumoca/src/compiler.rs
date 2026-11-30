@@ -46,7 +46,8 @@ use rumoca_compile::codegen::{
 };
 use rumoca_compile::compile::{
     Dae, DaeCompilationResult as CompileDaeCompilationResult, FlatModel, ParsedSourceRootLoad,
-    SemanticDiagnosticsMode, Session, SessionConfig, SourceRootKind, VariableRole,
+    SemanticDiagnosticsMode, Session, SessionConfig, SourceRootKind, StrictCompileFailure,
+    VariableRole,
 };
 use rumoca_compile::parsing::{StoredDefinition, collect_compile_unit_source_files};
 use rumoca_compile::source_roots::{
@@ -719,8 +720,8 @@ impl Compiler {
         // A sibling file may be the only one referring to a source root.
         self.load_required_source_roots(&mut session, source)?;
         let flat = session
-            .compile_model_flat_strict_reachable_uncached_with_recovery(model_name)
-            .map_err(CompilerError::FlattenError)?;
+            .compile_model_flat_strict_reachable_uncached_with_recovery_detailed(model_name)
+            .map_err(|failure| strict_failure_error(*failure, CompilerError::FlattenError))?;
         report_compile_warnings(&mut session, model_name);
         Ok(flat)
     }
@@ -755,24 +756,15 @@ impl Compiler {
             eprintln!("[rumoca] Phase 3-6: Strict-reachable DAE compile...");
         }
 
-        let result =
-            match session.compile_model_dae_strict_reachable_uncached_with_recovery(model_name) {
-                Ok(result) => result,
-                Err(summary) => {
-                    let report =
-                        session.compile_model_strict_reachable_uncached_with_recovery(model_name);
-                    let summary = if report.failures.is_empty() {
-                        summary
-                    } else {
-                        report.failure_summary(usize::MAX)
-                    };
-                    return Err(CompilerError::CompileDiagnosticsError {
-                        summary,
-                        failures: report.failures,
-                        source_map: report.source_map.map(Box::new),
-                    });
-                }
-            };
+        let result = session
+            .compile_model_dae_strict_reachable_uncached_with_recovery_detailed(model_name)
+            .map_err(|failure| {
+                strict_failure_error(*failure, |summary| CompilerError::CompileDiagnosticsError {
+                    summary,
+                    failures: Vec::new(),
+                    source_map: None,
+                })
+            })?;
 
         report_compile_warnings(&mut session, model_name);
 
@@ -822,6 +814,24 @@ fn loaded_source_root_document_uri(
     })?;
     let file_text = fs::read_to_string(&canonical_file).ok()?;
     (file_text == source).then_some(uri)
+}
+
+/// The error for a failed strict compile, rendered as it was raised: a failure
+/// that carries structured diagnostics (code, labels, and their source map) is
+/// the typed compile diagnostic, so every path renders the same failure alike;
+/// one with only a summary goes to `plain`.
+fn strict_failure_error(
+    failure: StrictCompileFailure,
+    plain: impl FnOnce(String) -> CompilerError,
+) -> CompilerError {
+    if failure.failures.is_empty() {
+        return plain(failure.summary);
+    }
+    CompilerError::CompileDiagnosticsError {
+        summary: failure.summary,
+        failures: failure.failures,
+        source_map: Some(failure.source_map),
+    }
 }
 
 /// Print every warning-severity diagnostic the compiled model carries.

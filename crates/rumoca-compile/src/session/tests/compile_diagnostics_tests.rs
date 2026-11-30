@@ -1397,14 +1397,10 @@ fn planned_reachability(
         .expect("resolved tree should be available")
         .inner();
     let dep_cache = super::dependency_fingerprint::DependencyFingerprintCache::from_tree(tree);
-    let planner = super::reachability::ReachabilityPlanner::new(
-        dep_cache.class_dependencies(),
-        &session.query_state.resolved.model_names,
-    );
-    (
-        planner.reachable_classes(requested_model),
-        planner.compile_targets(requested_model),
-    )
+    let closure = super::reachability::ReachabilityPlanner::new(dep_cache.class_dependencies())
+        .model_closure(tree, requested_model);
+    let compile_targets = closure.compile_targets().to_vec();
+    (closure.reachable_classes, compile_targets)
 }
 
 #[test]

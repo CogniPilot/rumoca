@@ -88,11 +88,18 @@ pub struct StrictCompileFailure {
     pub error_code: Option<String>,
     pub balance_detail: Option<Box<rumoca_phase_dae::balance::BalanceDetail>>,
     pub failures: Vec<ModelFailureDiagnostic>,
+    /// The source map the failures' labels point into, so a renderer can show
+    /// their locations.
+    pub source_map: Box<SourceMap>,
 }
 
 impl StrictCompileFailure {
     /// Failure that never reached a model phase (parse/resolve stage).
-    pub(super) fn pre_phase(summary: String, failures: Vec<ModelFailureDiagnostic>) -> Self {
+    pub(super) fn pre_phase(
+        summary: String,
+        failures: Vec<ModelFailureDiagnostic>,
+        source_map: Box<SourceMap>,
+    ) -> Self {
         let error_code = first_error_code(&failures);
         Self {
             summary,
@@ -100,6 +107,7 @@ impl StrictCompileFailure {
             error_code,
             balance_detail: None,
             failures,
+            source_map,
         }
     }
 
@@ -108,6 +116,7 @@ impl StrictCompileFailure {
         summary: String,
         result: &DaePhaseResult,
         failures: Vec<ModelFailureDiagnostic>,
+        source_map: Box<SourceMap>,
     ) -> Self {
         match result {
             DaePhaseResult::Failed {
@@ -121,6 +130,7 @@ impl StrictCompileFailure {
                 error_code: error_code.as_deref().map(short_error_code),
                 balance_detail: balance_detail.clone(),
                 failures,
+                source_map,
             },
             // A missing `inner` is diagnosed by instantiation, so the model did
             // reach a model phase. Reporting `phase: None` here would render as
@@ -131,8 +141,9 @@ impl StrictCompileFailure {
                 error_code: first_error_code(&failures),
                 balance_detail: None,
                 failures,
+                source_map,
             },
-            DaePhaseResult::Success(_) => Self::pre_phase(summary, failures),
+            DaePhaseResult::Success(_) => Self::pre_phase(summary, failures, source_map),
         }
     }
 
@@ -473,6 +484,82 @@ fn canonicalized_path_key(path: &str) -> PathBuf {
     resolved
 }
 
+/// SPEC_0008: the requested class cannot be the compiled model.
+const ER100_ROOT_NOT_COMPILABLE: &str = "ER100";
+
+/// The failure for a requested class that cannot be the compiled model: its
+/// kind is refused (labelled at its name), or no class of that name exists.
+pub(super) fn root_refusal_failure(
+    tree: &ast::ClassTree,
+    model_name: &str,
+    refusal: &super::RootRefusal,
+) -> ModelFailureDiagnostic {
+    let (error, primary_label) = match refusal {
+        super::RootRefusal::Kind(kind) => (
+            format!(
+                "{model_name} is a {}, which cannot be compiled as the model; \
+                 only a model, block, class or record can",
+                kind.as_str()
+            ),
+            class_primary_label(
+                tree,
+                model_name,
+                &format!("{} declared here", kind.as_str()),
+            ),
+        ),
+        super::RootRefusal::NotFound => (
+            format!("{model_name} is not defined, so it cannot be compiled as the model"),
+            None,
+        ),
+    };
+    ModelFailureDiagnostic {
+        model_name: model_name.to_string(),
+        phase: None,
+        error_code: Some(ER100_ROOT_NOT_COMPILABLE.to_string()),
+        error,
+        primary_label,
+        secondary_labels: Vec::new(),
+        notes: Vec::new(),
+    }
+}
+
+/// Admit `model_name` as the compiled model, or fail with the typed refusal.
+/// Every compile entry point admits its root here (`requested_root` is the one
+/// rule); diagnostics-only resolution does not, so an editor may still check a
+/// package or a function.
+pub(super) fn admit_requested_root(
+    tree: &ast::ClassTree,
+    model_name: &str,
+) -> Result<(), super::StrictTargetResolutionFailure> {
+    match super::requested_root(tree, model_name) {
+        Ok(_) => Ok(()),
+        Err(refusal) => Err(super::StrictTargetResolutionFailure {
+            failures: vec![root_refusal_failure(tree, model_name, &refusal)],
+            diagnostics: Vec::new(),
+            source_map: Box::new(tree.source_map.clone()),
+        }),
+    }
+}
+
+/// Why the requested model has no result: its first failure. Every path that
+/// ends without a result records why (a refused or missing root is refused at
+/// admission, `admit_requested_root`), so no cause is ever guessed.
+pub(super) fn requested_missing_result_message(
+    requested_model: &str,
+    failures: &[ModelFailureDiagnostic],
+) -> String {
+    debug_assert!(
+        !failures.is_empty(),
+        "a compile that ends without a result records why"
+    );
+    match failures.first() {
+        Some(failure) => format!("{requested_model} could not be compiled: {}", failure.error),
+        None => format!(
+            "{requested_model} could not be compiled, and no diagnostic was recorded (internal error)"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +574,7 @@ mod tests {
             "model needs inner declarations: world".to_string(),
             &result,
             Vec::new(),
+            Box::new(SourceMap::new()),
         );
         assert_eq!(failure.phase, Some(FailedPhase::Instantiate));
         assert_eq!(failure.phase_name(), "Instantiate");

@@ -12,12 +12,12 @@ const STRICT_MAX_RELATED: usize = 8;
 /// phase, i.e. parse or resolve failed first.
 fn strict_pre_phase_failure(
     model_name: &str,
-    failures: Vec<ModelFailureDiagnostic>,
+    failure: StrictTargetResolutionFailure,
 ) -> StrictCompileFailure {
-    let requested = requested_missing_result_message(model_name, &failures);
+    let requested = requested_missing_result_message(model_name, &failure.failures);
     let summary =
-        format_strict_failure_summary(model_name, requested, &failures, STRICT_MAX_RELATED);
-    StrictCompileFailure::pre_phase(summary, failures)
+        format_strict_failure_summary(model_name, requested, &failure.failures, STRICT_MAX_RELATED);
+    StrictCompileFailure::pre_phase(summary, failure.failures, failure.source_map)
 }
 
 fn resolve_error_diagnostic_failure(diagnostic: &CommonDiagnostic) -> ModelFailureDiagnostic {
@@ -534,7 +534,18 @@ impl Session {
     /// resolution is reused so editor sessions share one construction;
     /// otherwise only the target's reachable closure is resolved. A
     /// single-model request never builds the session-wide tree.
+    /// Resolve `model_name` as the compiled model: refused when its class cannot
+    /// be one (`requested_root`).
     fn resolve_strict_compilation_target(
+        &mut self,
+        model_name: &str,
+    ) -> Result<StrictTargetResolution, StrictTargetResolutionFailure> {
+        let target = self.resolve_strict_compilation_target_unadmitted(model_name)?;
+        admit_requested_root(target.resolved.inner(), model_name)?;
+        Ok(target)
+    }
+
+    fn resolve_strict_compilation_target_unadmitted(
         &mut self,
         model_name: &str,
     ) -> Result<StrictTargetResolution, StrictTargetResolutionFailure> {
@@ -1061,38 +1072,64 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> std::result::Result<rumoca_ir_flat::Model, String> {
+        self.compile_model_flat_strict_reachable_uncached_with_recovery_detailed(model_name)
+            .map_err(|failure| failure.summary)
+    }
+
+    /// Same as [`Self::compile_model_flat_strict_reachable_uncached_with_recovery`]
+    /// but the failure keeps the structure it was raised with: a refused or
+    /// unresolved target carries its diagnostics (code, labels) and the source
+    /// map they point into, so a renderer shows them as raised.
+    pub fn compile_model_flat_strict_reachable_uncached_with_recovery_detailed(
+        &mut self,
+        model_name: &str,
+    ) -> std::result::Result<rumoca_ir_flat::Model, Box<StrictCompileFailure>> {
         self.clear_policy_warnings(model_name);
         let target = self
             .resolve_strict_compilation_target(model_name)
-            .map_err(|failure| {
-                let requested = requested_missing_result_message(model_name, &failure.failures);
-                format_strict_failure_summary(model_name, requested, &failure.failures, 8)
-            })?;
+            .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure)))?;
         self.retain_strict_target_proof(model_name, &target);
         let tree = target.resolved.inner();
-        match self.flat_model_query_impl(tree, target.query_mode, model_name, false) {
-            FlatModelOutcome::Success(result) => Ok(result.flat),
-            FlatModelOutcome::NeedsInner { missing_inners, .. } => Err(format!(
-                "{model_name} failed in Instantiate: model needs inner declarations: {}",
-                missing_inners.join(", ")
-            )),
-            FlatModelOutcome::InstantiateError(error) => {
-                Err(format!("{model_name} failed in Instantiate: {error}"))
-            }
-            FlatModelOutcome::TypecheckError(diags) => Err(format!(
-                "{model_name} failed in Typecheck: {}",
-                diags
-                    .iter()
-                    .map(|diag| {
-                        diagnostic_message_with_primary_location(diag, &tree.source_map)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            )),
-            FlatModelOutcome::FlattenError { error } => {
-                Err(format!("{model_name} failed in Flatten: {error}"))
-            }
-        }
+        let (phase, summary) =
+            match self.flat_model_query_impl(tree, target.query_mode, model_name, false) {
+                FlatModelOutcome::Success(result) => return Ok(result.flat),
+                FlatModelOutcome::NeedsInner { missing_inners, .. } => (
+                    FailedPhase::Instantiate,
+                    format!(
+                        "{model_name} failed in Instantiate: model needs inner declarations: {}",
+                        missing_inners.join(", ")
+                    ),
+                ),
+                FlatModelOutcome::InstantiateError(error) => (
+                    FailedPhase::Instantiate,
+                    format!("{model_name} failed in Instantiate: {error}"),
+                ),
+                FlatModelOutcome::TypecheckError(diags) => (
+                    FailedPhase::Typecheck,
+                    format!(
+                        "{model_name} failed in Typecheck: {}",
+                        diags
+                            .iter()
+                            .map(|diag| {
+                                diagnostic_message_with_primary_location(diag, &tree.source_map)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ),
+                ),
+                FlatModelOutcome::FlattenError { error } => (
+                    FailedPhase::Flatten,
+                    format!("{model_name} failed in Flatten: {error}"),
+                ),
+            };
+        Err(Box::new(StrictCompileFailure {
+            summary,
+            phase: Some(phase),
+            error_code: None,
+            balance_detail: None,
+            failures: Vec::new(),
+            source_map: Box::new(tree.source_map.clone()),
+        }))
     }
 
     /// Compile a model with phase-level tracking.
@@ -1178,10 +1215,16 @@ impl Session {
         let total_started = maybe_start_timer();
 
         let build_resolved_started = maybe_start_timer();
-        let target = self.resolve_strict_target(model_name).map_err(|failure| {
-            let requested = requested_missing_result_message(model_name, &failure.failures);
-            format_strict_failure_summary(model_name, requested, &failure.failures, 8)
-        })?;
+        let target = self
+            .resolve_strict_target(model_name)
+            .and_then(|target| {
+                admit_requested_root(target.resolved.inner(), model_name)?;
+                Ok(target)
+            })
+            .map_err(|failure| {
+                let requested = requested_missing_result_message(model_name, &failure.failures);
+                format_strict_failure_summary(model_name, requested, &failure.failures, 8)
+            })?;
         let target_resolution_ms = maybe_elapsed_duration(build_resolved_started)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
@@ -1261,7 +1304,7 @@ impl Session {
         self.clear_policy_warnings(model_name);
         let target = self
             .resolve_strict_compilation_target(model_name)
-            .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure.failures)))?;
+            .map_err(|failure| Box::new(strict_pre_phase_failure(model_name, failure)))?;
         self.retain_strict_target_proof(model_name, &target);
         let tree = target.resolved.inner();
         let mut failures = Vec::new();
@@ -1288,6 +1331,7 @@ impl Session {
                 summary,
                 &requested_result,
                 failures,
+                Box::new(tree.source_map.clone()),
             )));
         }
 
@@ -1304,6 +1348,7 @@ impl Session {
                         .to_string(),
                     &requested_result,
                     Vec::new(),
+                    Box::new(tree.source_map.clone()),
                 )))
             }
         }
@@ -1335,7 +1380,7 @@ impl Session {
             let results = self.compile_models_with_cache(
                 tree,
                 target.query_mode,
-                &target.closure.compile_targets,
+                target.closure.compile_targets(),
             );
             finalize_strict_compile_report(tree, model_name, failures, results)
         } else {
@@ -1343,7 +1388,7 @@ impl Session {
                 tree,
                 model_name,
                 failures,
-                &target.closure.compile_targets,
+                target.closure.compile_targets(),
                 self.instantiation_options.clone(),
                 self.dae_options,
                 self.compile_policies,

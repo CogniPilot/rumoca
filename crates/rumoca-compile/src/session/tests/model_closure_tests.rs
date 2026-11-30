@@ -85,7 +85,7 @@ fn reachable_model_closure_query_collects_dependency_closure() {
         "closure query should track the requested model and its reachable class dependencies"
     );
     assert_eq!(
-        closure.compile_targets,
+        closure.compile_targets(),
         vec!["Lib.Derived".to_string()],
         "strict closure planning should compile only the requested model root"
     );
@@ -126,7 +126,7 @@ fn reachable_model_closure_query_cache_stays_warm_for_unrelated_edits_and_rebuil
         .expect("closure query should be cached")
         .closure = ReachableModelClosure {
         reachable_classes: vec!["SENTINEL".to_string()],
-        compile_targets: vec!["Lib.Derived".to_string()],
+        compile_target: Ok("Lib.Derived".to_string()),
     };
 
     let parse_error = session.update_document(
@@ -155,7 +155,7 @@ fn reachable_model_closure_query_cache_stays_warm_for_unrelated_edits_and_rebuil
         "dependency edits should rebuild the reachable model closure"
     );
     assert_eq!(
-        rebuilt.compile_targets,
+        rebuilt.compile_targets(),
         vec!["Lib.Derived".to_string()],
         "rebuild should keep strict compile targets scoped to the requested model"
     );
@@ -216,7 +216,7 @@ fn warm_source_root_restore_keeps_reachable_model_closure_warm_for_unchanged_tar
         "warm reopen should build the reachable-model closure from the hydrated dependency graph inputs"
     );
     assert_eq!(
-        first_closure.compile_targets,
+        first_closure.compile_targets(),
         vec!["Lib.Derived".to_string()],
         "warm reopen should keep strict compile targets scoped to the requested model"
     );
@@ -230,7 +230,7 @@ fn warm_source_root_restore_keeps_reachable_model_closure_warm_for_unchanged_tar
         .expect("closure query should be cached after the first warm-reopen query")
         .closure = ReachableModelClosure {
         reachable_classes: vec!["SENTINEL".to_string()],
-        compile_targets: vec!["Lib.Derived".to_string()],
+        compile_target: Ok("Lib.Derived".to_string()),
     };
 
     let warm = second.reachable_model_closure_query(

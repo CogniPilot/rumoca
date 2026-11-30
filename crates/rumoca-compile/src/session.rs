@@ -132,15 +132,17 @@ use model_diagnostics::{
     global_resolution_failure_diagnostics, merge_model_diagnostics, model_diagnostics_for_tree,
 };
 mod reachability;
-use reachability::{ReachabilityPlanner, ReachableModelClosure};
+use reachability::{ReachabilityPlanner, ReachableModelClosure, RootRefusal, requested_root};
+pub(crate) use reachability::{RootKind, root_kind};
 mod model_failure_diagnostic;
 pub use model_failure_diagnostic::ModelFailureDiagnostic;
 mod strict_compile_diagnostics;
 pub use strict_compile_diagnostics::StrictCompileFailure;
 use strict_compile_diagnostics::{
-    class_primary_span, collect_parse_error_diagnostics, collect_parse_failures_for_files,
-    collect_target_source_files, dae_phase_result_to_failures, default_tree_span,
-    document_parse_diagnostics, phase_result_to_failures, same_path,
+    admit_requested_root, class_primary_span, collect_parse_error_diagnostics,
+    collect_parse_failures_for_files, collect_target_source_files, dae_phase_result_to_failures,
+    default_tree_span, document_parse_diagnostics, phase_result_to_failures,
+    requested_missing_result_message, same_path,
 };
 mod strict_compile_report;
 pub use strict_compile_report::{StrictCompilation, StrictCompileReport};
@@ -1732,18 +1734,6 @@ pub struct StrictCheckTiming {
     pub target_resolution_ms: u64,
     pub dae_phase_query_ms: u64,
     pub total_ms: u64,
-}
-
-fn requested_missing_result_message(
-    requested_model: &str,
-    failures: &[ModelFailureDiagnostic],
-) -> String {
-    failures
-        .first()
-        .map(|failure| format!("{requested_model} could not be compiled: {}", failure.error))
-        .unwrap_or_else(|| {
-            format!("{requested_model} could not be compiled because resolve/parse failed")
-        })
 }
 
 fn dae_phase_result_requested_message(model_name: &str, result: &DaePhaseResult) -> String {

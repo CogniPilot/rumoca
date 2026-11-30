@@ -153,7 +153,17 @@ impl CompiledSourceRoot {
             .len()
     }
 
+    /// Resolve `model_name` as the compiled model: refused when its class cannot
+    /// be one (`requested_root`).
     fn resolve_target_detailed(
+        &self,
+        model_name: &str,
+    ) -> std::result::Result<Arc<ResolvedTree>, StrictTargetResolutionFailure> {
+        admit_requested_root(self.tree(), model_name)?;
+        self.resolve_target_detailed_unadmitted(model_name)
+    }
+
+    fn resolve_target_detailed_unadmitted(
         &self,
         model_name: &str,
     ) -> std::result::Result<Arc<ResolvedTree>, StrictTargetResolutionFailure> {
@@ -233,8 +243,7 @@ impl CompiledSourceRoot {
     }
 
     fn reachable_model_closure(&self, model_name: &str) -> ReachableModelClosure {
-        ReachabilityPlanner::new(&self.class_dependencies, &self.model_names)
-            .model_closure(model_name)
+        ReachabilityPlanner::new(&self.class_dependencies).model_closure(self.tree(), model_name)
     }
 
     fn compile_targets_with_cache(&self, targets: &[String]) -> Result<Vec<(String, PhaseResult)>> {
@@ -432,7 +441,7 @@ impl CompiledSourceRoot {
         let closure = self.reachable_model_closure(model_name);
         let failures = Vec::new();
         let results =
-            self.compile_targets_with_resolved_cache(&resolved, &closure.compile_targets)?;
+            self.compile_targets_with_resolved_cache(&resolved, closure.compile_targets())?;
         Ok(finalize_strict_compile_report(
             tree, model_name, failures, results,
         ))
@@ -463,7 +472,7 @@ impl CompiledSourceRoot {
             tree,
             model_name,
             failures,
-            &closure.compile_targets,
+            closure.compile_targets(),
             InstantiateOptions::default(),
             rumoca_phase_dae::ToDaeOptions::default(),
             CompilePolicies::default(),
