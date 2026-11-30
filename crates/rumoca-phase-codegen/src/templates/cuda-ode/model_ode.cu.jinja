@@ -350,6 +350,26 @@ static __device__ rmcStatus update_discrete_equations(ModelInstance* m) { (void)
 #pragma GCC diagnostic pop
 #endif
 #define {{ NAME }}_LANE_WORKSPACE_BYTES sizeof(ModelInstance)
+{%- if me_refresh.kernel or me_refresh.assign.plan.programs | length > 0 %}
+#ifndef __CUDACC_RTC__
+// A lane's projection reports (SPEC_0044 ME-PROJ-003): the kernel keeps its
+// fallbacks and faults in the {{ NAME }}_LANE_STATUS_BYTES bytes at offset
+// {{ NAME }}_LANE_STATUS_OFFSET of the lane's instance. Copy them back (for
+// instance by a pitched copy of the lane instances, pitch
+// {{ NAME }}_LANE_WORKSPACE_BYTES) and pass each copy to
+// `{{ name }}_lane_report`, which gives `sink` each report, its category
+// (`projection` for a fallback rate, `error` for a fault) and its message,
+// and answers their number. `{{ name }}_workspace_init_batch` clears them.
+#define {{ NAME }}_LANE_STATUS_OFFSET offsetof(ModelInstance, rmc_lane_status)
+#define {{ NAME }}_LANE_STATUS_BYTES sizeof(RmcLaneStatus)
+extern "C" size_t {{ name }}_lane_report(const void *status, void (*sink)(void *environment, const char *category, const char *message), void *environment)
+{
+    RmcLaneStatus copy;
+    memcpy(&copy, status, sizeof copy);
+    return rmc_lane_report(&copy, sink, environment);
+}
+#endif
+{%- endif %}
 // The lane of the calling thread. Override with -D for another launch shape.
 #ifndef RUMOCA_LANE_INDEX
 #define RUMOCA_LANE_INDEX (blockIdx.x * blockDim.x + threadIdx.x)
@@ -669,7 +689,10 @@ extern "C" __global__ void {{ name }}_load_starts_batch(
 // launches at each static time event and whenever an event indicator of
 // `{{ name }}_event_indicators_batch` changes sign over a step.
 
-__device__ void {{ name }}_roots(double time, const double *batch_y, const double *batch_p, double *__roots)
+// The row functions below are called from several kernels and grow with the
+// model; like the refresh and the derivative rows they stay out of line, so
+// no kernel's compiled size is the sum of the rows it reaches.
+__device__ __noinline__ void {{ name }}_roots(double time, const double *batch_y, const double *batch_p, double *__roots)
 {
     (void)time;
     (void)batch_y;
@@ -678,7 +701,7 @@ __device__ void {{ name }}_roots(double time, const double *batch_y, const doubl
 {{ programs(ev.roots, out="__roots") }}
 }
 
-__device__ void {{ name }}_discrete_rows(double time, const double *batch_y, const double *batch_p, double *__values)
+__device__ __noinline__ void {{ name }}_discrete_rows(double time, const double *batch_y, const double *batch_p, double *__values)
 {
     (void)time;
     (void)batch_y;
@@ -871,7 +894,7 @@ extern "C" __global__ void {{ name }}_event_update_batch(
 #define {{ NAME }}_INIT_TOLERANCE 0.0
 #endif
 
-__device__ int {{ name }}_initial_projection(double time, double *batch_y, double *batch_p)
+__device__ __noinline__ int {{ name }}_initial_projection(double time, double *batch_y, double *batch_p)
 {
     ModelInstance *m = {{ name }}_lane_instances + RUMOCA_LANE_INDEX;
     rmc_lane_reset(m);
@@ -899,7 +922,7 @@ __device__ int {{ name }}_initial_projection(double time, double *batch_y, doubl
 // event. `status` (may be null) receives 0, or 1 when the initial event did
 // not settle or a refresh failed.
 
-__device__ void {{ name }}_bindings(double time, double *batch_y, double *batch_p)
+__device__ __noinline__ void {{ name }}_bindings(double time, double *batch_y, double *batch_p)
 {
     (void)time;
     (void)batch_y;
@@ -963,7 +986,7 @@ extern "C" __global__ void {{ name }}_initialize_batch(
 #define {{ NAME }}_DELAY_HISTORY_STRIDE (2 + {{ NAME }}_DELAY_CAPACITY * (1 + {{ NAME }}_DELAYS))
 {%- if delays.count > 0 %}
 
-__device__ void {{ name }}_delay_sources(double time, const double *batch_y, const double *batch_p, double *__sources)
+__device__ __noinline__ void {{ name }}_delay_sources(double time, const double *batch_y, const double *batch_p, double *__sources)
 {
     (void)time;
     (void)batch_y;
@@ -971,7 +994,7 @@ __device__ void {{ name }}_delay_sources(double time, const double *batch_y, con
 {{ programs(delays.source, out="__sources") }}
 }
 
-__device__ void {{ name }}_delay_times(double time, const double *batch_y, const double *batch_p, double *__times)
+__device__ __noinline__ void {{ name }}_delay_times(double time, const double *batch_y, const double *batch_p, double *__times)
 {
     (void)time;
     (void)batch_y;
