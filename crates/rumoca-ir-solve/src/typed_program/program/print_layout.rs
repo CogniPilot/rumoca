@@ -5,11 +5,164 @@
 //! here, once, and a printer reads them instead of re-deriving them from the
 //! program's serialized form.
 
-use super::{SolveOperation, SolveSlot, SolveSpannedOperation, SolveValueType};
-use crate::SolveScalarType;
+use std::sync::OnceLock;
+
+use serde::Serialize;
+
+use super::assigned_state::AssignedStateLayout;
+use super::{
+    SolveOperation, SolvePrintPlan, SolveSlot, SolveSpannedOperation, SolveStoragePlan,
+    SolveValueType, TypedProgram, storage_plan,
+};
+use crate::{SolveArithmeticProfile, SolveScalarType};
 
 mod storage;
-pub(super) use storage::{StorageInputs, StorageLayout};
+use storage::{StorageInputs, StorageLayout};
+
+/// Everything a C printer reads beside the program: the loads read in place,
+/// the constant-index offsets, the else-if chains and the storage decisions.
+///
+/// Solve IR issues it, from the program alone, but only a printer reads it,
+/// so it is built on first use rather than with every program: simulation,
+/// which never prints, never pays for it.
+#[derive(Debug, Clone)]
+pub(super) struct PrintLayout {
+    alias_of: Box<[Option<usize>]>,
+    static_offsets: Box<[Option<u64>]>,
+    else_chains: Box<[Option<SolveElseLink>]>,
+    storage_layout: StorageLayout,
+}
+
+/// Why a [`PrintLayout`] could not be built: a form its storage decisions
+/// read did not serialize. It surfaces as the printer's serialization error,
+/// never as a silently different decision.
+type PrintLayoutError = String;
+
+impl PrintLayout {
+    fn of(program: &TypedProgram) -> Result<Self, PrintLayoutError> {
+        let (slots, register_types, operations) = (
+            &*program.slots,
+            &*program.register_types,
+            &*program.operations,
+        );
+        let alias_of = aliased_loads(slots, register_types, operations);
+        let static_offsets = static_offsets(register_types, operations);
+        let else_chains = else_chains(operations)?;
+        let storage_layout = serde_json::to_value(&program.assigned_states)
+            .and_then(|assigned_states| {
+                StorageLayout::of(&StorageInputs {
+                    slots,
+                    register_types,
+                    operations,
+                    assigned_states,
+                    alias_of: &alias_of,
+                    static_offsets: &static_offsets,
+                })
+            })
+            .map_err(|error| format!("print layout: {error}"))?;
+        Ok(Self {
+            alias_of,
+            static_offsets,
+            else_chains,
+            storage_layout,
+        })
+    }
+}
+
+/// A program's [`PrintLayout`], built the first time it is read.
+///
+/// It is a function of the program's slots, register types, operations and
+/// assigned states, which never change after assembly, so it takes no part in
+/// equality: two programs equal in those are equal in their layouts too,
+/// whether or not either has been built yet.
+#[derive(Debug, Clone, Default)]
+pub(super) struct PrintLayoutCell(OnceLock<Result<PrintLayout, PrintLayoutError>>);
+
+impl PartialEq for PrintLayoutCell {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PrintLayoutCell {}
+
+impl TypedProgram {
+    /// What a C printer reads beside this program, built the first time it is
+    /// asked for.
+    fn print_layout(&self) -> Result<&PrintLayout, &str> {
+        self.print_layout
+            .0
+            .get_or_init(|| PrintLayout::of(self))
+            .as_ref()
+            .map_err(String::as_str)
+    }
+}
+
+/// One table of a program's [`PrintLayout`], serialized as derived content.
+/// The layout is built only when this is serialized, which the block digest
+/// never does: it leaves derived content out unread.
+struct PrintLayoutTable<'a, T> {
+    program: &'a TypedProgram,
+    table: fn(&PrintLayout) -> &T,
+}
+
+impl<'a, T> PrintLayoutTable<'a, T> {
+    fn new(program: &'a TypedProgram, table: fn(&PrintLayout) -> &T) -> Self {
+        Self { program, table }
+    }
+}
+
+impl<T: Serialize> Serialize for PrintLayoutTable<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let layout = self
+            .program
+            .print_layout()
+            .map_err(serde::ser::Error::custom)?;
+        (self.table)(layout).serialize(serializer)
+    }
+}
+
+impl Serialize for TypedProgram {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// The serialized form: the program, its derived plans, and the four
+        /// print-layout tables under the names a printer reads.
+        #[derive(Serialize)]
+        #[serde(rename = "TypedProgram")]
+        struct Form<'a> {
+            arithmetic: &'a SolveArithmeticProfile,
+            slots: &'a [SolveSlot],
+            register_types: &'a [SolveValueType],
+            operations: &'a [SolveSpannedOperation],
+            assigned_states: &'a AssignedStateLayout,
+            #[serde(serialize_with = "storage_plan::derived")]
+            storage: &'a SolveStoragePlan,
+            #[serde(serialize_with = "storage_plan::derived")]
+            print: &'a SolvePrintPlan,
+            #[serde(serialize_with = "storage_plan::derived")]
+            alias_of: PrintLayoutTable<'a, Box<[Option<usize>]>>,
+            #[serde(serialize_with = "storage_plan::derived")]
+            static_offsets: PrintLayoutTable<'a, Box<[Option<u64>]>>,
+            #[serde(serialize_with = "storage_plan::derived")]
+            else_chains: PrintLayoutTable<'a, Box<[Option<SolveElseLink>]>>,
+            #[serde(serialize_with = "storage_plan::derived")]
+            storage_layout: PrintLayoutTable<'a, StorageLayout>,
+        }
+        Form {
+            arithmetic: &self.arithmetic,
+            slots: &self.slots,
+            register_types: &self.register_types,
+            operations: &self.operations,
+            assigned_states: &self.assigned_states,
+            storage: &self.storage,
+            print: &self.print,
+            alias_of: PrintLayoutTable::new(self, |layout| &layout.alias_of),
+            static_offsets: PrintLayoutTable::new(self, |layout| &layout.static_offsets),
+            else_chains: PrintLayoutTable::new(self, |layout| &layout.else_chains),
+            storage_layout: PrintLayoutTable::new(self, |layout| &layout.storage_layout),
+        }
+        .serialize(serializer)
+    }
+}
 
 /// Per register: the slot a load reads in place, so the register needs no
 /// storage and no copy.
@@ -102,29 +255,32 @@ pub(super) struct SolveElseLink {
     depth: u64,
 }
 
-/// Per operation: the else-if chain a conditional starts, if any. A region's
-/// body is assembled before the program holding it, so a link's depth reads
-/// the chain its target already issued.
-pub(super) fn else_chains(operations: &[SolveSpannedOperation]) -> Box<[Option<SolveElseLink>]> {
+/// Per operation: the else-if chain a conditional starts, if any. A link's
+/// depth reads the chain its target body issues.
+fn else_chains(
+    operations: &[SolveSpannedOperation],
+) -> Result<Box<[Option<SolveElseLink>]>, PrintLayoutError> {
     operations
         .iter()
         .map(|spanned| {
             let SolveOperation::Conditional { if_false, .. } = spanned.operation() else {
-                return None;
+                return Ok(None);
             };
             let body = if_false.body();
             let mut nested = body.operations().iter().enumerate().filter(|(_, issued)| {
                 matches!(issued.operation(), SolveOperation::Conditional { .. })
             });
-            let (link, _) = nested.next()?;
+            let Some((link, _)) = nested.next() else {
+                return Ok(None);
+            };
             if nested.next().is_some() {
-                return None;
+                return Ok(None);
             }
-            let depth = body.else_chains[link].map_or(0, |inner| inner.depth);
-            Some(SolveElseLink {
+            let depth = body.print_layout()?.else_chains[link].map_or(0, |inner| inner.depth);
+            Ok(Some(SolveElseLink {
                 link,
                 depth: depth + 1,
-            })
+            }))
         })
         .collect()
 }

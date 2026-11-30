@@ -66,14 +66,24 @@ pub(in crate::typed_program::program) struct StorageInputs<'a> {
 }
 
 impl StorageLayout {
-    pub(in crate::typed_program::program) fn of(inputs: &StorageInputs<'_>) -> Self {
-        let register_types: Vec<Value> = inputs.register_types.iter().map(json).collect();
+    pub(in crate::typed_program::program) fn of(
+        inputs: &StorageInputs<'_>,
+    ) -> Result<Self, serde_json::Error> {
+        let register_types: Vec<Value> = inputs
+            .register_types
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
         let slot_types: Vec<Value> = inputs
             .slots
             .iter()
-            .map(|slot| json(slot.value_type()))
-            .collect();
-        let issued: Vec<Value> = inputs.operations.iter().map(json).collect();
+            .map(|slot| serde_json::to_value(slot.value_type()))
+            .collect::<Result<_, _>>()?;
+        let issued: Vec<Value> = inputs
+            .operations
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
         // The forms after constant-index accesses carry their direct offset.
         let placed: Vec<Value> = issued
             .iter()
@@ -102,19 +112,14 @@ impl StorageLayout {
             },
             unread: &unread,
         });
-        Self {
+        Ok(Self {
             forward_to,
             same_as,
             unread,
             loaded_slots,
             inline_of,
-        }
+        })
     }
-}
-
-/// A value's serialized form, as a printer receives it.
-fn json<T: Serialize>(value: &T) -> Value {
-    serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
 fn index(value: &Value) -> Option<usize> {
