@@ -329,6 +329,7 @@ pub(crate) fn ratchet_decision_with(
     // state, which subsumes the stage and trace count floors and the
     // certified roster; otherwise the aggregate rule applies.
     let per_model = per_model::judge_snapshot(current, baseline, &crossed, accuracy)?;
+    let off_frame = per_model::off_frame_certifications(current, baseline, &crossed)?;
     let mut verdict = Verdict::default();
     let floored = applies_timing_margin(current) && applies_timing_margin(baseline);
     if per_model.is_none() {
@@ -386,7 +387,25 @@ pub(crate) fn ratchet_decision_with(
         improvements,
         regressions,
     } = verdict;
-    let reason = if !regressions.is_empty() {
+    let reason = hold_reason(&regressions, &inconclusive, off_frame, &improvements);
+    Ok(RatchetDecision {
+        promote: reason.is_none(),
+        reason,
+        improvements,
+        regressions,
+        report,
+    })
+}
+
+/// Why the run is not promoted, first match wins: a regression, a model to
+/// re-measure, a certification gained off the frame, or nothing improved.
+fn hold_reason(
+    regressions: &[String],
+    inconclusive: &[String],
+    off_frame: Option<Vec<String>>,
+    improvements: &[String],
+) -> Option<String> {
+    if !regressions.is_empty() {
         Some(format!(
             "ratchet metric regression(s): {}",
             regressions.join("; ")
@@ -396,18 +415,18 @@ pub(crate) fn ratchet_decision_with(
             "re-measure first, these models are inconclusive: {}",
             inconclusive.join("; ")
         ))
+    } else if let Some(off_frame) = off_frame.filter(|gains| !gains.is_empty()) {
+        Some(format!(
+            "certification gained on a runner more than {}x off the frame; promote from a \
+             frame-speed run: {}",
+            rumoca_msl_quality::speed::MAX_CERTIFYING_OFF_FRAME,
+            off_frame.join("; ")
+        ))
     } else if improvements.is_empty() {
         Some("source snapshot is equivalent to the committed baseline".to_string())
     } else {
         None
-    };
-    Ok(RatchetDecision {
-        promote: reason.is_none(),
-        reason,
-        improvements,
-        regressions,
-        report,
-    })
+    }
 }
 
 /// The metrics only comparable under one OMC context: trace agreement, the

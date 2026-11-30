@@ -116,6 +116,23 @@ comparison, whose cases are in
 `cargo test -p xtask ratchet` runs the ratchet's tests, including one that
 crosses from every version the tracked baseline's chain reaches.
 
+### Certifications gained off the frame
+
+The ratchet holds a promotion while the run newly certifies a model (certified
+now and not in the baseline, or a new certified target) on a shard more than
+1.5x off the frame, either way, or on a shard with no speed recorded. The
+gauge divides rumoca's stage times by OMC's slowdown, but rumoca slows less
+than OMC on a slow runner: the hosted runners come in two classes, at about
+1.0 and 2.6, and rumoca slows about 1.5-1.8x between them. A slow shard
+therefore shows a share about 1.5x smaller than the frame would, and a
+certification only that shard reaches would be locked in by the promotion and
+then lost on every frame-speed PR. The held run prints
+`certification gained on a runner more than 1.5x off the frame` with each
+model and its shard speed; a later run that measures the gain on a frame-speed
+shard promotes it. The PR gate does not apply this rule: a PR's run is still
+judged per model, so a PR on a slow runner can pass. The bound is
+`MAX_CERTIFYING_OFF_FRAME` in `rumoca_msl_quality::speed`.
+
 ### Reviewed stage drops
 
 A model that the watchdog still kills after its stage is re-measured with a

@@ -9,7 +9,7 @@
 
 use crate::{
     AccuracyChange, ModelStates, PerModelVerdict, ReviewedChanges, accuracy_change, judge,
-    stated_accuracy, verify_evidence,
+    off_frame_certifications, stated_accuracy, verify_evidence,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -174,6 +174,22 @@ pub fn measured_accuracy_change(
         .ok_or("the current snapshot records no model_states")?;
     let before = previous_states(baseline, crossed, evidence_root)?;
     Ok(accuracy_change(&before, &after))
+}
+
+/// The certifications `current` gains over `baseline` on an off-frame shard
+/// ([`off_frame_certifications`]), or `None` when `current` predates
+/// `model_states`. Promotion holds while this is non-empty.
+pub fn off_frame_certifications_in(
+    current: &Value,
+    baseline: &Value,
+    crossed: &[&Value],
+    evidence_root: &Path,
+) -> Result<Option<Vec<String>>, String> {
+    let Some(after) = states_at(current, "current snapshot")? else {
+        return Ok(None);
+    };
+    let before = previous_states(baseline, crossed, evidence_root)?;
+    Ok(Some(off_frame_certifications(&before, &after)))
 }
 
 #[cfg(test)]

@@ -795,6 +795,43 @@ mod per_model_rule {
     }
 
     #[test]
+    fn a_certification_gained_off_the_frame_holds_promotion() {
+        let not_simulated = || {
+            state(
+                ModelStage::Compiled,
+                TraceState::Unscored(UnscoredCause::NotSimulated),
+                None,
+            )
+        };
+        let baseline = with_states(
+            full_snapshot(4),
+            json!({ "A": simulated(1.0e-3), "B": not_simulated() }),
+        );
+        // B newly simulates (progress), and A gains certification on a shard
+        // of `speed`: the slow hosted runner class sits at about 2.6.
+        let run = |speed: f64| {
+            let mut certified = simulated(1.0e-3);
+            certified["certified"] = json!(true);
+            certified["stage_seconds"]["speed"] = json!(speed);
+            with_states(
+                full_snapshot(4),
+                json!({ "A": certified, "B": simulated(2.0e-3) }),
+            )
+        };
+        let slow = decide(&run(2.55), &baseline);
+        assert!(!slow.promote);
+        let reason = slow.reason.unwrap();
+        assert!(
+            reason.starts_with("certification gained on a runner more than 1.5x off the frame")
+                && reason.contains("A: certified at shard speed 2.55"),
+            "{reason}"
+        );
+        // The same gain at frame speed promotes with B's progress.
+        let frame = decide(&run(0.98), &baseline);
+        assert!(frame.promote, "{:?}", frame.reason);
+    }
+
+    #[test]
     fn a_watchdog_kill_holds_promotion_until_it_is_re_measured() {
         let baseline = with_states(full_snapshot(4), json!({ "A": simulated(1.0e-3) }));
         let mut killed = state(

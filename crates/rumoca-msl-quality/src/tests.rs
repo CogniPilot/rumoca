@@ -170,6 +170,64 @@ fn losing_certification_is_a_regression() {
     );
 }
 
+/// A certified state measured on a shard of `speed` (`None`: no gauge).
+fn certified_at(speed: Option<f64>) -> ModelState {
+    let mut state = simulated(BandLabel::High, 10);
+    state.stage_seconds.speed = speed;
+    state
+}
+
+fn uncertified() -> ModelState {
+    let mut state = simulated(BandLabel::High, 10);
+    state.certified = false;
+    state
+}
+
+#[test]
+fn only_a_certification_gained_off_the_frame_is_listed_for_promotion() {
+    // The two hosted runner classes sit at about 1.0 and 2.6 (rumoca's
+    // 3aeedb55 promotion certified SMEE_Rectifier and RoomCO2 at 2.55).
+    let before: ModelStates = [
+        ("Slow".to_string(), uncertified()),
+        ("Fast".to_string(), uncertified()),
+        ("Edge".to_string(), uncertified()),
+        ("Quick".to_string(), uncertified()),
+        ("NoGauge".to_string(), uncertified()),
+        ("Kept".to_string(), certified_at(Some(1.0))),
+    ]
+    .into();
+    let after: ModelStates = [
+        ("Slow".to_string(), certified_at(Some(2.55))),
+        ("Fast".to_string(), certified_at(Some(0.98))),
+        ("Edge".to_string(), certified_at(Some(1.5))),
+        ("Quick".to_string(), certified_at(Some(0.5))),
+        ("NoGauge".to_string(), certified_at(None)),
+        // Already certified: re-measured on a slow shard, it gains nothing.
+        ("Kept".to_string(), certified_at(Some(2.6))),
+        // A new target certified on a slow shard is a gain too.
+        ("New".to_string(), certified_at(Some(2.6))),
+        ("NewFast".to_string(), certified_at(Some(1.0))),
+    ]
+    .into();
+    assert_eq!(
+        off_frame_certifications(&before, &after),
+        vec![
+            "New: certified at shard speed 2.60",
+            "NoGauge: certified with no shard speed",
+            "Quick: certified at shard speed 0.50",
+            "Slow: certified at shard speed 2.55",
+        ]
+    );
+    // The PR gate's own judgment is unchanged: a gain is not a regression.
+    let verdict = judge(&before, &after, &ReviewedChanges::default(), None, false);
+    assert!(verdict.regressions.is_empty(), "{:?}", verdict.regressions);
+    assert!(
+        verdict.inconclusive.is_empty(),
+        "{:?}",
+        verdict.inconclusive
+    );
+}
+
 #[test]
 fn a_target_that_disappears_needs_a_reviewed_removal() {
     let before = ModelStates::from([("Gone".to_string(), simulated(BandLabel::High, 3))]);

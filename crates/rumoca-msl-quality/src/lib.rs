@@ -1018,6 +1018,31 @@ pub fn judge(
     verdict
 }
 
+/// The certifications `after` gains over `before` (a model certified now and
+/// not before, or new and certified) on a shard more than
+/// [`speed::MAX_CERTIFYING_OFF_FRAME`] off the frame, as lines naming the
+/// model and its shard speed. A gain with no recorded speed has no gauge to
+/// vouch for it and is listed too. Only promotion reads this: a PR's own run
+/// is still judged by [`judge`], so a slow PR runner can pass, but the
+/// baseline never records a certification a frame-speed run cannot reach.
+pub fn off_frame_certifications(before: &ModelStates, after: &ModelStates) -> Vec<String> {
+    let (slowest, fastest) = (
+        speed::MAX_CERTIFYING_OFF_FRAME,
+        1.0 / speed::MAX_CERTIFYING_OFF_FRAME,
+    );
+    after
+        .iter()
+        .filter(|(model, state)| {
+            state.certified && !before.get(*model).is_some_and(|state| state.certified)
+        })
+        .filter_map(|(model, state)| match state.stage_seconds.speed {
+            Some(speed) if (fastest..=slowest).contains(&speed) => None,
+            Some(speed) => Some(format!("{model}: certified at shard speed {speed:.2}")),
+            None => Some(format!("{model}: certified with no shard speed")),
+        })
+        .collect()
+}
+
 /// Fail on any regression; otherwise inconclusive while anything must be
 /// re-measured; otherwise pass.
 pub fn verdict(transitions: &BTreeMap<String, Transition>) -> Verdict {
