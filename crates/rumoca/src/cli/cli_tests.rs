@@ -808,9 +808,12 @@ fn simulate_to_value_failure_carries_its_spec_0008_code() {
 
 #[test]
 fn simulation_failure_error_renders_the_code_prefix() {
-    let error = simulation_failure_error(&rumoca_sim::SimulationDiagnosticError::InvalidOverride {
-        message: "`k` is not a parameter of this model".to_string(),
-    });
+    let error = simulation_failure_error(
+        rumoca_sim::SimulationDiagnosticError::InvalidOverride {
+            message: "`k` is not a parameter of this model".to_string(),
+        },
+        None,
+    );
 
     assert_eq!(
         error.to_string(),

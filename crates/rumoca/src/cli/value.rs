@@ -183,7 +183,7 @@ pub fn simulate_to_value(args: &SimCommandArgs, source: &str) -> Result<Value> {
     // failure is rendered by the shared `[CODE] message` helper so the typed
     // error's SPEC_0008 code survives the conversion to `anyhow`.
     let sim = rumoca_sim::simulate_dae_with_diagnostics(result.dae.as_ref(), &opts)
-        .map_err(|error| simulation_failure_error(&error))?;
+        .map_err(|error| simulation_failure_error(error, Some(result.dae.source_map())))?;
 
     let request = SimulationRequestSummary {
         solver: solver.as_label().to_string(),

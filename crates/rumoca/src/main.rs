@@ -92,6 +92,12 @@ fn print_cli_error(error: &anyhow::Error) {
     {
         return;
     }
+    if let Some(failure) = error.downcast_ref::<cli::SimulationFailure>()
+        && let Some((located, source_map)) = failure.located()
+        && print_compile_failures(&[located], Some(source_map))
+    {
+        return;
+    }
     #[cfg(feature = "scheduled-sim")]
     if let Some(scheduled_error) =
         error.downcast_ref::<rumoca_sim::scheduled_sim::ScheduledSimError>()
