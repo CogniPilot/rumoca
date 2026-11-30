@@ -815,6 +815,25 @@ fn admissible_event_left_coordinate(
     }
 }
 
+/// `fmi3SetTime` + `fmi3SetContinuousStates` + `fmi3GetEventIndicators` at
+/// exactly `(time, states)`: the one place the host evaluates event indicators.
+///
+/// The root scan and the retained left value both read through here, so the
+/// two sides of every sign comparison describe the same coordinate.
+pub(super) fn indicators_at_coordinate(
+    kernel: &Rc<MeKernelCell>,
+    time: MeTime,
+    states: &[f64],
+    indicators: &mut Vec<f64>,
+) -> Result<(), MeSessionError> {
+    let mut kernel = kernel.borrow_mut()?;
+    kernel.set_time(time)?;
+    kernel.set_continuous_states(states)?;
+    indicators.clear();
+    kernel.get_event_indicators(indicators)?;
+    Ok(())
+}
+
 fn observe_current(
     kernel: &Rc<MeKernelCell>,
     selected_names: Option<&[String]>,
@@ -883,17 +902,22 @@ impl AcceptedAnchor<'_> {
         self.settle(attempted)
     }
 
-    /// `fmi3GetEventIndicators` at a coordinate the session does not stand on.
+    /// `fmi3GetEventIndicators` at exactly `(time, states)`, closed back onto
+    /// the accepted point.
+    ///
+    /// The value is judged where the root scan judges every sample: at the raw
+    /// coordinate, through [`indicators_at_coordinate`]. Whether the accepted
+    /// point is projected was decided when it was adopted; projecting again
+    /// here would retain a left value for a point the session never accepted.
     pub(super) fn indicators_at(
         &self,
         time: f64,
         states: &[f64],
     ) -> Result<Vec<f64>, MeSessionError> {
-        let attempted = self.read_at(time, states, |kernel| {
-            let mut indicators = Vec::new();
-            kernel.borrow()?.get_event_indicators(&mut indicators)?;
-            Ok(indicators)
-        });
+        let mut indicators = Vec::new();
+        let attempted =
+            indicators_at_coordinate(self.kernel, MeTime::at(time), states, &mut indicators)
+                .map(|()| indicators);
         self.settle(attempted)
     }
 

@@ -1793,12 +1793,12 @@ impl RootScanTarget for SessionScanTarget<'_> {
         states: &[f64],
         indicators: &mut Vec<f64>,
     ) -> Result<(), MeSessionError> {
-        let mut kernel = self.kernel.borrow_mut()?;
-        kernel.set_time(MeTime::new(time, self.event_boundary))?;
-        kernel.set_continuous_states(states)?;
-        indicators.clear();
-        kernel.get_event_indicators(indicators)?;
-        Ok(())
+        host_state::indicators_at_coordinate(
+            self.kernel,
+            MeTime::new(time, self.event_boundary),
+            states,
+            indicators,
+        )
     }
 
     fn check_budget(&self) -> Result<(), MeSessionError> {

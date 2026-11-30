@@ -109,3 +109,95 @@ fn a_manifold_program_cannot_consume_an_algebraic_warm_start() {
     assert!(matches!(error.into_kind(), MeError::Evaluation { message } if message == expected));
     assert_eq!(state, [4.0], "failed projection preserves the input state");
 }
+
+/// `x` drifts off its manifold `x = 4` by more than the projection residual
+/// tolerance (1e-10) but less than the component's runtime
+/// tolerance (1e-6), so every accepted endpoint keeps its native state while an
+/// off-point projection would still move it. The indicator
+/// `x - 4 - 2e-9` crosses once on that native trajectory (near t = 0.04).
+fn sub_tolerance_drift_across_a_manifold_root() -> solve::SolveModel {
+    use solve::LinearOp::{Binary, Const, LoadY, StoreOutput};
+    let mut model = constrained_state_with_nonlinear_output(4.0);
+    model.problem.continuous.derivative_rhs =
+        solve::ComputeBlock::from_scalar_program_block(block(
+            vec![vec![
+                Const {
+                    dst: 0,
+                    value: 5.0e-8,
+                },
+                StoreOutput { src: 0 },
+            ]],
+            "fmi_me_sub_tolerance_drift.mo",
+        ));
+    model.problem.events.root_conditions = block(
+        vec![vec![
+            LoadY { dst: 0, index: 0 },
+            Const {
+                dst: 1,
+                value: 4.0 + 2.0e-9,
+            },
+            Binary {
+                dst: 2,
+                op: solve::BinaryOp::Sub,
+                lhs: 0,
+                rhs: 1,
+            },
+            StoreOutput { src: 2 },
+        ]],
+        "fmi_me_manifold_root.mo",
+    );
+    crate::test_fixtures::derive_structural_artifacts(&mut model);
+    refresh_owned(model)
+}
+
+#[test]
+fn retained_indicators_are_judged_at_the_point_the_scan_reads() {
+    use super::super::integrator::conformance::{HermiteStepIntegrator, SamplerQuality};
+    use super::super::session::{MeOutputCursor, MeSessionOptions, MeSessionOptionsInput};
+    use crate::runtime::hotpath_stats;
+
+    let model = sub_tolerance_drift_across_a_manifold_root();
+    // A simulation-sized runtime tolerance, as an rtol of 1e-6 gives the component.
+    let config = MeInstanceConfig::new("fmi-me-session", 1.0e-6, 0.0, 1.0)
+        .expect("fixture instance configuration constructs");
+    let mut retained =
+        MeRetainedComponent::instantiate(MeModelSource::fixture(&model), &config, None)
+            .expect("the drifting fixture instantiates");
+    let options = MeSessionOptions::new(MeSessionOptionsInput {
+        start_time: 0.0,
+        stop_time: Some(0.5),
+        relative_tolerance: 1.0e-8,
+        absolute_tolerance: 1.0e-8,
+        output_interval: 0.1,
+        root_scan_resolution: 0.05,
+        root_location_tolerance: 1.0e-10,
+        max_wall_seconds: None,
+        records_trace: false,
+    })
+    .expect("the fixture options are admissible");
+    let host = retained.lease(options).expect("the sole lease is granted");
+    let state_count = host.state_count();
+    let mut session = host
+        .into_session(Some(Box::new(HermiteStepIntegrator::new(
+            state_count,
+            SamplerQuality::Native,
+        ))))
+        .expect("a state-carrying plugin is admitted");
+    let mut cursor = MeOutputCursor::new(
+        (0..=5)
+            .map(|tenth| f64::from(tenth) / 10.0)
+            .collect::<Vec<_>>(),
+    )
+    .expect("the output schedule is sorted and unique");
+
+    hotpath_stats::reset();
+    for tenth in 1..=5 {
+        session
+            .advance_to(f64::from(tenth) / 10.0, &mut cursor)
+            .expect("the session reaches each boundary");
+    }
+    // The native trajectory crosses once. A retained left value judged at a
+    // re-projected point (x = 4, indicator -2e-9) disagrees with the native
+    // point every scan starts from, which would report a crossing per step.
+    assert_eq!(hotpath_stats::snapshot().root_hits, 1);
+}
