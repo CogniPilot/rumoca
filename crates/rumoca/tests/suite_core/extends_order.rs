@@ -169,6 +169,89 @@ package DUP
 end DUP;
 "#;
 
+/// Redeclare elements against plain repeats (omc/RD.mo, omc/omc.out): a
+/// `redeclare` element takes its own place; a plain repeat or a redeclare in an
+/// extends modifier keeps the earlier one.
+const REDECLARES: &str = r#"
+package RD
+  record RB
+    replaceable Real x;
+    Real y;
+  end RB;
+  // redeclare after the extends (record)
+  record After
+    Real a;
+    extends RB;
+    redeclare Real x;
+  end After;
+  model MAfter parameter After r = After(1, 2, 3); end MAfter;
+  // one level down
+  record Down
+    extends After;
+  end Down;
+  model MDown parameter Down r = Down(1, 2, 3); end MDown;
+  // one level down, with an own component after
+  record Down2
+    extends After;
+    Real z;
+  end Down2;
+  model MDown2 parameter Down2 r = Down2(1, 2, 3, 4); end MDown2;
+  // redeclare in the extends modifier (not an element)
+  record InMod
+    Real a;
+    extends RB(redeclare Real x);
+    Real b;
+  end InMod;
+  model MInMod parameter InMod r = InMod(1, 2, 3, 4); end MInMod;
+  // redeclare after, with an own element between
+  record Mid
+    extends RB;
+    Real m;
+    redeclare Real x;
+  end Mid;
+  model MMid parameter Mid r = Mid(1, 2, 3); end MMid;
+  // plain repeat after (no redeclare) keeps the earlier place (control)
+  record RC
+    Real x;
+    Real y;
+  end RC;
+  record Plain
+    Real a;
+    extends RC;
+    Real x;
+  end Plain;
+  model MPlain parameter Plain r = Plain(1, 2, 3); end MPlain;
+  // model components, flat order
+  model PinM
+    Real v = 1;
+  end PinM;
+  model PinN
+    Real v = 2;
+  end PinN;
+  model PB
+    replaceable PinM p;
+    PinM q;
+  end PB;
+  model PAfter
+    PinM a;
+    extends PB;
+    redeclare PinN p;
+  end PAfter;
+  // redeclare of the first of two replaceables, in a base two levels up
+  record RB2
+    replaceable Real x;
+    replaceable Real y;
+    Real w;
+  end RB2;
+  record Two
+    extends RB2;
+    redeclare Real y;
+    redeclare Real x;
+  end Two;
+  model MTwo parameter Two r = Two(1, 2, 3); end MTwo;
+end RD;
+"#;
+
 /// The flat model's `prefix*` fields, in declaration order, with their values.
 fn fields_of(source: &str, model: &str, prefix: &str) -> Vec<(String, f64)> {
     let flat = Compiler::new()
@@ -341,5 +424,91 @@ fn a_base_declaring_a_name_before_the_extends_bringing_it_keeps_its_place() {
         "DUP.MZ",
         "r.",
         &[("r.m", 1.0), ("r.r", 2.0), ("r.a", 3.0)],
+    );
+}
+
+/// `After` declares `a`, extends `RB` (`x`, `y`), then `redeclare Real x`:
+/// the redeclare element stands where it is written, after `y`.
+#[test]
+fn a_redeclare_element_after_its_extends_takes_its_own_place() {
+    expect_in(
+        REDECLARES,
+        "RD.MAfter",
+        "r.",
+        &[("r.a", 1.0), ("r.y", 2.0), ("r.x", 3.0)],
+    );
+}
+
+/// `Down` extends `After`: one level down, `x` keeps the place `After`'s
+/// redeclare gives it.
+#[test]
+fn a_bases_redeclare_element_keeps_its_own_place_one_level_down() {
+    expect_in(
+        REDECLARES,
+        "RD.MDown",
+        "r.",
+        &[("r.a", 1.0), ("r.y", 2.0), ("r.x", 3.0)],
+    );
+    expect_in(
+        REDECLARES,
+        "RD.MDown2",
+        "r.",
+        &[("r.a", 1.0), ("r.y", 2.0), ("r.x", 3.0), ("r.z", 4.0)],
+    );
+}
+
+/// `extends RB(redeclare Real x)`: a redeclare in the extends modifier is no
+/// element of the class, so `x` keeps the place `RB` gives it.
+#[test]
+fn a_redeclare_in_an_extends_modifier_keeps_the_inherited_place() {
+    expect_in(
+        REDECLARES,
+        "RD.MInMod",
+        "r.",
+        &[("r.a", 1.0), ("r.x", 2.0), ("r.y", 3.0), ("r.b", 4.0)],
+    );
+}
+
+/// An own element between the extends and the redeclare: `x` follows it.
+#[test]
+fn a_redeclare_element_follows_the_own_elements_before_it() {
+    expect_in(
+        REDECLARES,
+        "RD.MMid",
+        "r.",
+        &[("r.y", 1.0), ("r.m", 2.0), ("r.x", 3.0)],
+    );
+}
+
+/// A plain repeat (no `redeclare`) after the extends keeps the earlier place.
+#[test]
+fn a_plain_repeat_after_its_extends_keeps_the_inherited_place() {
+    expect_in(
+        REDECLARES,
+        "RD.MPlain",
+        "r.",
+        &[("r.a", 1.0), ("r.x", 2.0), ("r.y", 3.0)],
+    );
+}
+
+/// Model components: `redeclare PinN p` after `extends PB` comes after `q`.
+#[test]
+fn a_models_redeclared_component_takes_its_own_place() {
+    expect_in(
+        REDECLARES,
+        "RD.PAfter",
+        "",
+        &[("a.v", 1.0), ("q.v", 1.0), ("p.v", 2.0)],
+    );
+}
+
+/// Two redeclare elements stand in the order they are written.
+#[test]
+fn redeclare_elements_stand_in_the_order_written() {
+    expect_in(
+        REDECLARES,
+        "RD.MTwo",
+        "r.",
+        &[("r.w", 1.0), ("r.y", 2.0), ("r.x", 3.0)],
     );
 }
