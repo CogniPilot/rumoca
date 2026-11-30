@@ -91,8 +91,29 @@ pub struct InheritedContent {
     /// Per extends clause, in source order: where the clause stands (its
     /// source start) and the end of the components it brought in
     /// `components`. MLS 3.7 §7.1 places a derived class's own components
-    /// among these by position.
-    pub clause_bounds: Vec<(u32, usize)>,
+    /// among these by position. Written only by `close_clause`, so every
+    /// component merged by an extends clause lies within a bound.
+    clause_bounds: Vec<(u32, usize)>,
+}
+
+impl InheritedContent {
+    /// The extends clause standing at `at` is merged: it brought every
+    /// component merged since the previous clause.
+    fn close_clause(&mut self, at: u32) {
+        self.clause_bounds.push((at, self.components.len()));
+    }
+
+    /// MLS 3.7 §7.1: the place of each component its extends clauses brought,
+    /// in order. The `nth` component stands at the clause that brought it.
+    fn clause_places(&self) -> Vec<Place> {
+        let mut start = 0;
+        let mut places = Vec::with_capacity(self.components.len());
+        for &(at, end) in &self.clause_bounds {
+            places.extend((start..end).map(|nth| Place { at, nth }));
+            start = end;
+        }
+        places
+    }
 }
 
 /// Apply protected visibility to a component if the extend is protected.
@@ -950,32 +971,16 @@ pub fn process_extends_with_cache(
         // Look up the base class
         let base_class = resolve_base_class(tree, extend)?;
 
-        // MLS §7.1: First merge the base class's own content
+        // MLS §7.1: First merge the base class's own content, each new
+        // component placed at its declaration in the base.
         let first_from_base = inherited.components.len();
-        merge_class_content(tree, &mut inherited, base_class, extend)?;
+        let own = merge_class_content(tree, &mut inherited, base_class, extend)?;
 
         // Then recursively process the base class's extends (with cache), each
         // inherited component placed where the base's extends clause bringing
         // it stands among the base's own components.
         let base_inherited = process_extends_with_cache(tree, base_class, cache)?;
-        let own = inherited
-            .components
-            .keys()
-            .skip(first_from_base)
-            .map(|name| {
-                base_class.components.get(name).map_or(
-                    Place {
-                        at: u32::MAX,
-                        nth: 0,
-                    },
-                    Place::own,
-                )
-            });
-        let mut place = InPlace::new(
-            first_from_base,
-            own.collect(),
-            base_inherited.clause_bounds.clone(),
-        );
+        let mut place = InPlace::new(first_from_base, own);
         merge_inherited(
             &mut inherited,
             base_inherited,
@@ -983,9 +988,7 @@ pub fn process_extends_with_cache(
             &tree.source_map,
             &mut place,
         )?;
-        inherited
-            .clause_bounds
-            .push((extend.location.start, inherited.components.len()));
+        inherited.close_clause(extend.location.start);
 
         // MLS §7.2: Apply extends modifications after recursive merge so
         // transitively inherited targets are available.
@@ -1029,28 +1032,12 @@ struct InPlace {
     first: usize,
     /// The place of each component in the segment, ascending.
     places: Vec<Place>,
-    /// Bounds of the clauses being merged (see `InheritedContent::clause_bounds`).
-    bounds: Vec<(u32, usize)>,
 }
 
 impl InPlace {
-    fn new(first: usize, places: Vec<Place>, bounds: Vec<(u32, usize)>) -> Self {
+    fn new(first: usize, places: Vec<Place>) -> Self {
         debug_assert!(places.is_sorted());
-        Self {
-            first,
-            places,
-            bounds,
-        }
-    }
-
-    /// The place of the `index`-th component the merged clauses bring.
-    fn clause_place(&self, index: usize) -> Place {
-        let at = self
-            .bounds
-            .iter()
-            .find(|(_, end)| index < *end)
-            .map_or(u32::MAX, |(start, _)| *start);
-        Place { at, nth: index }
+        Self { first, places }
     }
 
     /// Insert a component not yet merged at `place`.
@@ -1262,13 +1249,14 @@ fn merge_inherited(
     // so identity is decided on the merged class, not on each base in isolation.
     let merged = merged_element_names(target, &base);
 
-    // Merge components, checking for conflicts
-    for (index, (name, comp)) in base.components.into_iter().enumerate() {
+    // Merge components, checking for conflicts. Each stands at the clause of
+    // `base` that brought it.
+    let places = base.clause_places();
+    for ((name, comp), here) in base.components.into_iter().zip(places) {
         // Check if this component is deselected via `break`
         if extend.break_names.contains(&name) {
             continue;
         }
-        let here = place.clause_place(index);
 
         if let Some(existing) = target.components.get(&name) {
             // MLS §5.6: Check if components are from same origin or have compatible types
@@ -1551,8 +1539,9 @@ fn merge_class_content(
     target: &mut InheritedContent,
     class: &ast::ClassDef,
     extend: &ast::Extend,
-) -> InstantiateResult<()> {
+) -> InstantiateResult<Vec<Place>> {
     let extend_span = location_to_span(&extend.location, &tree.source_map, "extends clause")?;
+    let mut appended = Vec::new();
     let mut validation_error: Option<Box<InstantiateError>> = None;
 
     validate_break_names(class, extend, extend_span)?;
@@ -1594,6 +1583,7 @@ fn merge_class_content(
             let mut inherited_comp = comp.clone();
             apply_protected_visibility(&mut inherited_comp, extend.is_protected);
             target.components.insert(name.clone(), inherited_comp);
+            appended.push(Place::own(comp));
         }
     }
 
@@ -1692,7 +1682,7 @@ fn merge_class_content(
         return Err(err);
     }
 
-    Ok(())
+    Ok(appended)
 }
 
 fn collect_value_modifications(
@@ -1850,10 +1840,7 @@ pub fn get_effective_components_with_cache(
     // The class's own components override inherited ones. MLS 3.7 §7.1: each
     // stands at its declaration among the extends clauses, and a name met
     // again keeps the earlier of its places.
-    let mut place = InPlace::new(0, Vec::new(), inherited.clause_bounds.clone());
-    place.places = (0..inherited.components.len())
-        .map(|index| place.clause_place(index))
-        .collect();
+    let mut place = InPlace::new(0, inherited.clause_places());
     for (name, comp) in &class.components {
         let own = Place::own(comp);
         if let Some(existing) = inherited.components.get_mut(name) {
