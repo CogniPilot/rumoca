@@ -11,9 +11,7 @@
 //! `msl_accuracy_changes.json` keyed to the baseline's sha256.
 
 use anyhow::{Context, Result};
-use rumoca_msl_quality::snapshot::{
-    judge_snapshot as judge_shared, measured_accuracy_change, off_frame_certifications_in,
-};
+use rumoca_msl_quality::snapshot::{judge_snapshot as judge_shared, measured_accuracy_change};
 use rumoca_msl_quality::{AccuracyChange, PerModelVerdict, sha256_hex};
 use serde_json::Value;
 use std::fs;
@@ -86,16 +84,5 @@ pub(super) fn measured(
     crossed: &[&Value],
 ) -> Result<Option<AccuracyChange>> {
     measured_accuracy_change(current, baseline, crossed, &workspace_root())
-        .map_err(anyhow::Error::msg)
-}
-
-/// The certifications `current` gains over `baseline` on an off-frame shard,
-/// or `None` when the current snapshot predates `model_states`.
-pub(super) fn off_frame_certifications(
-    current: &Value,
-    baseline: &Value,
-    crossed: &[&Value],
-) -> Result<Option<Vec<String>>> {
-    off_frame_certifications_in(current, baseline, crossed, &workspace_root())
         .map_err(anyhow::Error::msg)
 }

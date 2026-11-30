@@ -455,6 +455,7 @@ mod tests {
             trace_violation_mass: Some(0.0),
             mean_channel_bounded_l1: Some(0.0),
             certified: true,
+            certified_at: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         }

@@ -74,6 +74,11 @@ pub const CALIBRATION_MODELS: &[&str] = &[
 /// never re-set the frame on whichever runner ran today.
 pub const FRAME_GATE_VERSION: u64 = 15;
 
+/// The quality gate version from which a model's state records the speed that
+/// decided its certification, and a run off the frame carries it. In a
+/// baseline older than this, every certification was decided by its own run.
+pub const CARRY_GATE_VERSION: u64 = 16;
+
 /// The fewest fresh same-shard OMC timings a gauge is read from. With 36
 /// calibration models, seven failed calibration timings on one shard make its
 /// gauge inconclusive (fail closed, re-run the shard job).
@@ -82,14 +87,24 @@ pub const MIN_FRESH_TIMINGS: usize = 30;
 pub const SPEED_BOUNDS: (f64, f64) = (1.0 / 3.0, 3.0);
 /// The widest p90/p10 spread of a shard's OMC ratios a gauge is trusted for.
 pub const MAX_RATIO_SPREAD: f64 = 1.5;
-/// The farthest off the frame, either way, a runner may be for a certification
-/// it newly gains to be promoted. The gauge divides rumoca's times by OMC's
-/// slowdown, but rumoca slows less than OMC on a slow runner (about 1.5-1.8x
-/// against 2.5x between the two hosted runner classes, at 1.0 and 2.6), so a
-/// slow shard shows a share about 1.5x smaller than the frame would. A
-/// certification only such a shard reaches would then be locked in by the
-/// promotion and lost on every frame-speed run.
-pub const MAX_CERTIFYING_OFF_FRAME: f64 = 1.5;
+/// The farthest off the frame, either way, a runner may be for its measurement
+/// to decide a certification. The gauge divides rumoca's times by OMC's
+/// slowdown, and rumoca scales with runner speed almost as OMC does (as
+/// `k^0.94` in the median), but not model by model: a few models scale far
+/// less, and their share reads too small on a slow runner and too large on a
+/// fast one. Every certification that flipped between full runs had a
+/// measurement outside this window. It is 1.25 rather than 1.5 because a
+/// hosted runner class sits at about 1.44.
+pub const CERTIFYING_FRAME_WINDOW: f64 = 1.25;
+
+/// Whether a measurement at shard speed `speed` decides a certification: the
+/// runner is within [`CERTIFYING_FRAME_WINDOW`] of the frame. A measurement
+/// with no speed has no gauge to vouch for it and decides nothing.
+pub fn in_certifying_frame(speed: Option<f64>) -> bool {
+    speed.is_some_and(|speed| {
+        (1.0 / CERTIFYING_FRAME_WINDOW..=CERTIFYING_FRAME_WINDOW).contains(&speed)
+    })
+}
 
 /// One calibration model's OMC timing on one shard in this run.
 #[derive(Debug, Clone, PartialEq)]

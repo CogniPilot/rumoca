@@ -164,6 +164,7 @@ mod tests {
             trace_violation_mass: Some(0.0),
             mean_channel_bounded_l1: Some(error),
             certified: false,
+            certified_at: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         })
@@ -356,6 +357,7 @@ mod tests {
             trace_violation_mass: None,
             mean_channel_bounded_l1: None,
             certified: false,
+            certified_at: None,
             roster: false,
             stage_seconds: StageSeconds {
                 timeout_phase: Some("Sim".to_string()),

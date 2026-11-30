@@ -325,8 +325,75 @@ pub struct ModelState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_channel_bounded_l1: Option<f64>,
     pub certified: bool,
+    /// The shard speed of the measurement that decided `certified`, or `None`
+    /// when no measurement in the frame has decided it yet. A later
+    /// measurement off the frame carries both forward (see
+    /// [`carry_certifications`]), so this can differ from `stage_seconds`'
+    /// speed. Records written before gate version 16 have none and are
+    /// converted when read ([`ModelState::decided_by_own_run`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certified_at: Option<f64>,
     pub roster: bool,
     pub stage_seconds: StageSeconds,
+}
+
+impl ModelState {
+    /// A record from before gate version 16, whose certification its own run
+    /// decided whatever the runner's speed.
+    pub fn decided_by_own_run(mut self) -> Self {
+        self.certified_at = self.measured_speed();
+        self
+    }
+
+    /// The shard speed this state's own run was certified at: the speed its
+    /// stage times were divided by. A re-measured stage is judged at that same
+    /// speed; the re-measurement's own speed is the shard-local one that set
+    /// its budget, and decides nothing.
+    fn measured_speed(&self) -> Option<f64> {
+        self.stage_seconds.speed
+    }
+
+    /// Whether this state's own run decides its certification: it was measured
+    /// on a runner within the certifying frame window.
+    fn decides_certification(&self) -> bool {
+        speed::in_certifying_frame(self.measured_speed())
+    }
+
+    /// Whether an earlier certification can be carried onto this state: it is
+    /// still scored strict-high (certification needs that whatever the
+    /// timing), and its gauge was trusted. An untrusted gauge is not a run off
+    /// the frame: it measured nothing, and the model is re-measured.
+    fn can_carry_certification(&self) -> bool {
+        self.trace == TraceState::Scored(BandLabel::High)
+            && self.stage_seconds.timing_inconclusive.is_none()
+    }
+}
+
+/// `after` with every certification decided as gate version 16 rules: a run
+/// measured within the certifying frame window decides its model's
+/// certification and records its speed. A run measured off the frame decides
+/// nothing: a model still scored strict-high keeps the certification `before`
+/// holds and the speed that decided it, and a model `before` does not hold is
+/// not certified. A model that left strict-high, or whose gauge was not
+/// trusted, is left as its run measured it. Every other field is `after`'s
+/// own. A run's snapshot holds these states, so its rosters, the gate and the
+/// promotion all read one decision, and a baseline never records a
+/// certification decided off the frame.
+pub fn carry_certifications(before: &ModelStates, after: &ModelStates) -> ModelStates {
+    after
+        .iter()
+        .map(|(model, current)| {
+            let mut state = current.clone();
+            if current.decides_certification() {
+                state.certified_at = current.measured_speed();
+            } else if current.can_carry_certification() {
+                let previous = before.get(model);
+                state.certified = previous.is_some_and(|previous| previous.certified);
+                state.certified_at = previous.and_then(|previous| previous.certified_at);
+            }
+            (model.clone(), state)
+        })
+        .collect()
 }
 
 /// Every sim target's state, by model name.
@@ -504,6 +571,10 @@ pub enum Transition {
     New,
     /// A change a reviewed boundary allows.
     Reviewed,
+    /// A certification decided off the frame, lost on a frame-speed run: the
+    /// earlier decision was a runner-speed accident, and this run corrects it.
+    /// Not a regression, and promotion records it.
+    Corrected,
     Unchanged,
 }
 
@@ -636,7 +707,14 @@ fn transition(
         if current.stage_seconds.timing_inconclusive.is_some() {
             return Transition::Inconclusive("certification timing gauge inconclusive");
         }
-        return Transition::Regressed(Regression::Uncertified);
+        // A run off the frame decides no certification: the model keeps it.
+        if current.decides_certification() {
+            return if speed::in_certifying_frame(previous.certified_at) {
+                Transition::Regressed(Regression::Uncertified)
+            } else {
+                Transition::Corrected
+            };
+        }
     }
     if current.stage > previous.stage {
         Transition::Progressed
@@ -975,6 +1053,9 @@ pub fn judge(
             Transition::Reviewed => verdict
                 .report
                 .push(format!("{model}: changed as a crossed boundary reviews")),
+            Transition::Corrected => verdict.improvements.push(format!(
+                "{model}: certification corrected (it was decided off the frame)"
+            )),
             Transition::Unchanged => {}
         }
     }
@@ -1016,31 +1097,6 @@ pub fn judge(
         });
     }
     verdict
-}
-
-/// The certifications `after` gains over `before` (a model certified now and
-/// not before, or new and certified) on a shard more than
-/// [`speed::MAX_CERTIFYING_OFF_FRAME`] off the frame, as lines naming the
-/// model and its shard speed. A gain with no recorded speed has no gauge to
-/// vouch for it and is listed too. Only promotion reads this: a PR's own run
-/// is still judged by [`judge`], so a slow PR runner can pass, but the
-/// baseline never records a certification a frame-speed run cannot reach.
-pub fn off_frame_certifications(before: &ModelStates, after: &ModelStates) -> Vec<String> {
-    let (slowest, fastest) = (
-        speed::MAX_CERTIFYING_OFF_FRAME,
-        1.0 / speed::MAX_CERTIFYING_OFF_FRAME,
-    );
-    after
-        .iter()
-        .filter(|(model, state)| {
-            state.certified && !before.get(*model).is_some_and(|state| state.certified)
-        })
-        .filter_map(|(model, state)| match state.stage_seconds.speed {
-            Some(speed) if (fastest..=slowest).contains(&speed) => None,
-            Some(speed) => Some(format!("{model}: certified at shard speed {speed:.2}")),
-            None => Some(format!("{model}: certified with no shard speed")),
-        })
-        .collect()
 }
 
 /// Fail on any regression; otherwise inconclusive while anything must be

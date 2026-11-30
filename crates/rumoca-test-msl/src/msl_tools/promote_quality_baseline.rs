@@ -51,7 +51,7 @@ pub fn run(args: Args) -> Result<()> {
             .with_context(|| format!("failed to read {}", baseline.display()))?;
         let previous: serde_json::Value = serde_json::from_str(&previous_text)
             .with_context(|| format!("invalid JSON in {}", baseline.display()))?;
-        ensure_certified_roster_preserved(&snapshot, &previous, &baseline)?;
+        ensure_certified_roster_preserved(&snapshot, &previous, &baseline, &paths.repo_root)?;
         let mut promoted = snapshot;
         if carry_reviewed_headers(&mut promoted, &previous, &baseline)? {
             promoted_text = serde_json::to_string_pretty(&promoted)?;
@@ -170,17 +170,26 @@ fn ensure_promotable_quality_snapshot(snapshot: &serde_json::Value, source: &Pat
     }
 }
 
+/// Every model the previous baseline certified stays certified, except one
+/// whose certification this snapshot corrects: decided off the frame before,
+/// and lost on a run in it (the judge's `Corrected` transition).
 fn ensure_certified_roster_preserved(
     current: &serde_json::Value,
     previous: &serde_json::Value,
     baseline: &Path,
+    evidence_root: &Path,
 ) -> Result<()> {
     let certified = certified_roster(current, baseline)?;
     let previous_roster = certified_roster(previous, baseline)?;
+    let corrected =
+        rumoca_msl_quality::snapshot::corrected_certifications(current, previous, evidence_root)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("cannot promote {}", baseline.display()))?;
     // Every departure in one refusal, so they are all seen in one run.
     let departed = previous_roster
         .difference(&certified)
         .copied()
+        .filter(|model| !corrected.contains(*model))
         .collect::<Vec<_>>();
     match departed.as_slice() {
         [] => Ok(()),
@@ -301,6 +310,63 @@ mod tests {
         );
         assert!(err.contains("High0") && err.contains("High2"), "{err}");
         assert!(!err.contains("High1"), "{err}");
+    }
+
+    /// A strict-high state certified or not at shard speed `speed`, as the
+    /// run at that speed decided it.
+    fn state_decided_at(speed: f64, certified: bool) -> serde_json::Value {
+        use rumoca_msl_quality::{BandLabel, ModelStage, ModelState, StageSeconds, TraceState};
+        serde_json::to_value(ModelState {
+            stage: ModelStage::Simulated,
+            outcome: None,
+            trace: TraceState::Scored(BandLabel::High),
+            compared_channels: 1,
+            trace_violation_mass: Some(0.0),
+            mean_channel_bounded_l1: Some(0.0),
+            certified,
+            certified_at: Some(speed),
+            roster: false,
+            stage_seconds: StageSeconds {
+                speed: Some(speed),
+                ..Default::default()
+            },
+        })
+        .expect("serialize state")
+    }
+
+    /// A model may leave the certified roster only as a correction: certified
+    /// by a run off the frame, and not by a run in it. The same loss of a
+    /// certification decided in the frame is still refused.
+    #[test]
+    fn manual_promotion_lets_only_a_corrected_certification_leave_the_roster() {
+        let promote = |decided_at: f64| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let baseline = dir.path().join("baseline.json");
+            let source = dir.path().join("current.json");
+            let mut previous = full_snapshot();
+            previous["model_states"] = json!({
+                "High0": state_decided_at(decided_at, true),
+                "High1": state_decided_at(1.0, true),
+            });
+            std::fs::write(&baseline, previous.to_string()).expect("write baseline");
+            let mut current = full_snapshot();
+            current["certified_strict_high_models"] = json!(["High1"]);
+            current["model_states"] = json!({
+                "High0": state_decided_at(1.0, false),
+                "High1": state_decided_at(1.0, true),
+            });
+            std::fs::write(&source, current.to_string()).expect("write current");
+            run(Args {
+                source: Some(source),
+                baseline: Some(baseline),
+            })
+        };
+        // The slow hosted runner class sits at about 2.6 of the frame.
+        promote(2.55).expect("a correction may leave the roster");
+        let err = promote(1.0)
+            .expect_err("a certification decided in the frame may not")
+            .to_string();
+        assert!(err.contains("High0 left the certified roster"), "{err}");
     }
 
     #[test]

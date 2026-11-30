@@ -329,7 +329,6 @@ pub(crate) fn ratchet_decision_with(
     // state, which subsumes the stage and trace count floors and the
     // certified roster; otherwise the aggregate rule applies.
     let per_model = per_model::judge_snapshot(current, baseline, &crossed, accuracy)?;
-    let off_frame = per_model::off_frame_certifications(current, baseline, &crossed)?;
     let mut verdict = Verdict::default();
     let floored = applies_timing_margin(current) && applies_timing_margin(baseline);
     if per_model.is_none() {
@@ -387,7 +386,7 @@ pub(crate) fn ratchet_decision_with(
         improvements,
         regressions,
     } = verdict;
-    let reason = hold_reason(&regressions, &inconclusive, off_frame, &improvements);
+    let reason = hold_reason(&regressions, &inconclusive, &improvements);
     Ok(RatchetDecision {
         promote: reason.is_none(),
         reason,
@@ -398,11 +397,11 @@ pub(crate) fn ratchet_decision_with(
 }
 
 /// Why the run is not promoted, first match wins: a regression, a model to
-/// re-measure, a certification gained off the frame, or nothing improved.
+/// re-measure, or nothing improved. A certification gained off the frame needs
+/// no hold: the snapshot does not record one (it carries the baseline's).
 fn hold_reason(
     regressions: &[String],
     inconclusive: &[String],
-    off_frame: Option<Vec<String>>,
     improvements: &[String],
 ) -> Option<String> {
     if !regressions.is_empty() {
@@ -414,13 +413,6 @@ fn hold_reason(
         Some(format!(
             "re-measure first, these models are inconclusive: {}",
             inconclusive.join("; ")
-        ))
-    } else if let Some(off_frame) = off_frame.filter(|gains| !gains.is_empty()) {
-        Some(format!(
-            "certification gained on a runner more than {}x off the frame; promote from a \
-             frame-speed run: {}",
-            rumoca_msl_quality::speed::MAX_CERTIFYING_OFF_FRAME,
-            off_frame.join("; ")
         ))
     } else if improvements.is_empty() {
         Some("source snapshot is equivalent to the committed baseline".to_string())
