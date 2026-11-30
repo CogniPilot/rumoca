@@ -2,7 +2,8 @@
 //! in `fmi_me::tests`. None of this is compiled outside tests.
 
 use super::MeSimulationSession;
-use crate::fmi_me::{MeSessionError, MeTime};
+use crate::fmi_me::MeSessionError;
+use crate::fmi_me::root::RootScanTarget;
 use crate::runtime::timeout::TimeoutBudget;
 
 impl MeSimulationSession<'_, '_> {
@@ -38,23 +39,12 @@ impl MeSimulationSession<'_, '_> {
             .refresh_retained_indicators()
             .expect("the retained indicators refresh");
         let retained = self.host.retained_indicators.clone();
+        let states = self.host.states.clone();
         let mut scan = Vec::new();
-        {
-            let mut kernel = self
-                .host
-                .kernel
-                .borrow_mut()
-                .expect("verification requires an active session");
-            kernel
-                .set_time(MeTime::new(time, self.host.next_event_time))
-                .expect("the scan coordinate is admissible");
-            kernel
-                .set_continuous_states(&self.host.states)
-                .expect("the scan states are admissible");
-            kernel
-                .get_event_indicators(&mut scan)
-                .expect("the scan reads its indicators");
-        }
+        // The root scan's own read, not a copy of it.
+        self.scan_target()
+            .indicators_at(time, &states, &mut scan)
+            .expect("the scan reads its indicators");
         (retained, scan)
     }
 
