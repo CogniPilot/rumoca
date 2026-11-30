@@ -7,7 +7,9 @@
 //! * the raw phase work is called only from its one wrapper in
 //!   `session/compile_support.rs`, which runs it through the owner;
 //! * every hand-off to rayon in the session (parallel iterators, `join`,
-//!   `scope`, `spawn`, any `rayon::` path) carries the caller's recompute capture.
+//!   `scope`, `spawn`, any `rayon::` path) carries the caller's recompute capture;
+//! * every `std::thread` scope in the session spawns only a named result
+//!   consumer, which runs no phase.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,6 +43,18 @@ const PARALLEL_FORMS: &[&str] = &[".par_", ".into_par_", "rayon::"];
 /// `rayon::` paths that hand over no work: the prelude import (its methods are
 /// counted as `par_*` calls) and the pool builder.
 const NOT_A_HAND_OFF: &[&str] = &["rayon::prelude", "rayon::ThreadPoolBuilder"];
+
+/// The `std::thread` scopes in the session, each by file and the one result
+/// consumer it spawns. A consumer drains finished phase results and runs no
+/// phase, so it needs no capture. Any other `thread::` path in the session
+/// (a spawn, a scope, a `use`) has no entry here and fails the scan.
+const THREAD_CONSUMERS: &[(&str, &str)] = &[
+    ("session/compiled_source_root.rs", "drain_compile_results("),
+    (
+        "session/compile_support.rs",
+        "finalize_strict_compile_report_from_policy_results(",
+    ),
+];
 
 /// Raw phase work, each called exactly once, from its wrapper.
 const RAW_PHASES: &[&str] = &[
@@ -148,5 +162,35 @@ fn every_parallel_iterator_in_the_session_carries_the_capture() {
             parallel, carried,
             "{path}: {parallel} hand-offs to rayon, {carried} carry the recompute capture"
         );
+    }
+}
+
+#[test]
+fn every_thread_in_the_session_spawns_only_a_named_result_consumer() {
+    for (path, text) in production_sources() {
+        if !path.starts_with("session") {
+            continue;
+        }
+        let consumers: Vec<&str> = THREAD_CONSUMERS
+            .iter()
+            .filter(|(file, _)| *file == path)
+            .map(|(_, consumer)| *consumer)
+            .collect();
+        let threads = text.matches("thread::").count();
+        let spawns = text.matches("scope.spawn(").count();
+        assert_eq!(
+            (threads, spawns),
+            (consumers.len(), consumers.len()),
+            "{path}: {threads} std::thread paths and {spawns} scoped spawns, {} named result consumers",
+            consumers.len()
+        );
+        let compact: String = text.split_whitespace().collect();
+        for consumer in consumers {
+            assert!(
+                compact.contains(&format!("scope.spawn(move||{consumer}"))
+                    || compact.contains(&format!("scope.spawn(move||{{{consumer}")),
+                "{path}: its thread scope must spawn {consumer}..) and nothing else"
+            );
+        }
     }
 }
