@@ -17,6 +17,7 @@ use crate::errors::CodegenError;
 struct ProgramMetadata {
     output_targets: Vec<Option<Range<usize>>>,
     call_demands: std::collections::BTreeMap<usize, String>,
+    boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
     call_inputs: solve::BorrowedCallInputs,
     output_count: usize,
     temporary_count: usize,
@@ -51,6 +52,9 @@ impl ScalarProgramPlan {
             ));
         }
         for (program, slots) in metadata.iter_mut().zip(slots) {
+            if slots.iter().any(Option::is_some) {
+                program.boolean_calls.clear();
+            }
             program.load_slots = slots;
         }
         Ok(Self {
@@ -215,6 +219,12 @@ impl Object for PlanOpValue {
     }
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        if key.as_str()? == "boolean_call" {
+            return self.metadata[self.program_index]
+                .boolean_calls
+                .get(&self.op_index)
+                .map(super::pure_call_families::scalar_boolean_call_value);
+        }
         if key.as_str()? == "call_demand" {
             return self.metadata[self.program_index]
                 .call_demands
@@ -321,6 +331,7 @@ fn build_program_metadata(
         temporary_count,
         load_slots: Vec::new(),
         call_inputs: solve::BorrowedCallInputs::derive(program),
+        boolean_calls: solve::ScalarBooleanCall::in_program(program),
         call_demands: solve::ScalarCallDemand::in_program(program)
             .into_iter()
             .map(|(index, demand)| {

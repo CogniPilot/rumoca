@@ -80,6 +80,7 @@ impl SolveTemplateRenderer {
                 typed_pure_calls => pure_calls.owners_value(),
                 typed_directional_calls => pure_calls.directional_value(),
                 pure_call_symbols => pure_calls.symbols_value(), pure_call_variants => pure_calls.variants_value(),
+                fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(Default::default()),
                 fmi_assertion_observations => assertion_observations,
                 ..renderer.context
             },
@@ -178,10 +179,12 @@ impl SolveTemplateRenderer {
         require_builtin_fmi_template_domain(component.problem())?;
         let me_refresh = super::me_projection::me_refresh_value(&component)?;
         let fmi_tangents = super::fmi_tangents::value(&component)?;
-        let pure_calls = super::pure_call_families::PureCallFamilies::for_model(
+        let fixed_booleans = component.immutable_boolean_parameters().collect();
+        let pure_calls = super::pure_call_families::PureCallFamilies::for_model_with_booleans(
             component.pure_calls(),
             component.problem(),
             component.artifacts(),
+            &fixed_booleans,
         )?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
@@ -214,6 +217,7 @@ impl SolveTemplateRenderer {
             typed_directional_calls => pure_calls.directional_value(),
             pure_call_symbols => pure_calls.symbols_value(),
             pure_call_variants => pure_calls.variants_value(),
+            fmi_bound_scalar_callee => pure_calls.bound_scalar_callees(fixed_booleans),
             fmi_assertion_observations => assertion_observations,
             fmi_assertion_messages => assertion_messages,
             fmi_assertion_message_rows => assertion_message_rows,

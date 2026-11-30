@@ -113,7 +113,7 @@ impl RegisterVersionProgram {
         Some(None)
     }
 
-    fn derive_checked(row: &[LinearOp]) -> Option<Self> {
+    pub(super) fn derive_checked(row: &[LinearOp]) -> Option<Self> {
         let mut inventory = RegisterVersionInventory::<Write>::default();
         let mut operations = Vec::with_capacity(row.len());
         let mut storage_count = 0usize;

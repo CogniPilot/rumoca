@@ -138,6 +138,10 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
     const RmcAssertionObserver observer=RMC_MODEL_OBSERVER(&context);
 {%- set callee = ("rumoca_scalar_observe_" if op.kind == "PureCallObservation" else ("rumoca_scalar_pure_directional_" if op.kind == "PureCallDirectional" else "rumoca_scalar_pure_")) ~ pure_symbol(op.owner) %}
 {%- if op.call_demand is defined and pure_call_variants is defined and pure_call_variants[callee ~ op.call_demand] is defined %}{% set callee = callee ~ op.call_demand %}{% endif -%}
+{%- if op.boolean_call is defined and fmi_bound_scalar_callee is defined %}
+{%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call) %}
+{%- if bound_callee %}{% set callee = bound_callee %}{% endif -%}
+{%- endif -%}
 {%- if op.borrowed_call_inputs is defined %}
 #ifdef RMC_CUDA_NUMERIC_LANE
     const double* call_in[]={ {{ scalar_call_arguments(op, op.borrowed_call_inputs) }} };

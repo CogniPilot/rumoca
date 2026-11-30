@@ -1,9 +1,9 @@
 //! Attach the Solve liveness facts to the C view without changing a typed body.
-use super::{CodegenError, ConstantBoolean, Demand, Json, owner_json, route_calls};
+use super::{CodegenError, Demand, Json, owner_json, route_calls};
 use rumoca_ir_solve::{
     self as solve, SolveLiveness, SolveOperation as Op, SolveOutputDemand as Outputs,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) struct Linker<'a> {
     pub(super) table: &'a solve::SolvePureCallTable,
@@ -16,6 +16,22 @@ impl Linker<'_> {
             .get(owner)
             .map(|&id| id as usize)
             .ok_or_else(|| CodegenError::template("typed call has no family"))
+    }
+
+    pub(super) fn admits_bound_inputs(&self, demand: &Demand) -> bool {
+        let owner = &self.table.owners()[demand.family];
+        let body = if demand.directional {
+            let Some(owner) = owner.directional() else {
+                return false;
+            };
+            owner.body()
+        } else {
+            owner.body()
+        };
+        demand
+            .constant_booleans
+            .iter()
+            .all(|binding| body.boolean_input_slot(binding.input).is_some())
     }
 
     pub(super) fn link_complete(
@@ -44,6 +60,7 @@ impl Linker<'_> {
         &self,
         demand: &Demand,
         scalar_entry: bool,
+        observation: bool,
         pending: &mut BTreeSet<Demand>,
     ) -> Result<Json, CodegenError> {
         let owner = &self.table.owners()[demand.family];
@@ -60,17 +77,28 @@ impl Linker<'_> {
             ));
         }
         let reads = output_reads(outputs, |index| demand.reads[index]);
-        let view = if demand.directional {
+        let mut view = if demand.directional {
             view.directional
                 .ok_or_else(|| CodegenError::template("missing directional C view"))?
         } else {
             view.primal
         };
+        let bound;
+        let body = if demand.constant_booleans.is_empty() {
+            body
+        } else {
+            bound = body
+                .bind_boolean_inputs(&demand.constant_booleans)
+                .ok_or_else(|| CodegenError::template("invalid typed Boolean call bindings"))?;
+            view["body"] = serde_json::to_value(&bound)
+                .map_err(|error| CodegenError::template(error.to_string()))?;
+            &bound
+        };
         let mut view = route_calls(view, self.symbols)?;
         view["symbol"] = Json::String(demand.symbol());
         view["typed_only"] = Json::Bool(!scalar_entry);
-        if !demand.constant_booleans.is_empty() {
-            view["constant_booleans"] = boolean_view(&demand.constant_booleans)?;
+        if observation {
+            view["observation_entry"] = Json::Bool(true);
         }
         for (output, &read) in array(&mut view["outputs"])?.iter_mut().zip(&reads) {
             if !read {
@@ -128,7 +156,7 @@ impl<'table> Entry<'_, 'table> {
                 slot["unused_input"] = Json::Bool(true);
             }
         }
-        let mut constant_booleans = BTreeMap::new();
+        let mut constant_booleans = body.literal_boolean_call_inputs();
         for (index, (issued, operation)) in array(&mut view["operations"])?
             .iter_mut()
             .zip(body.operations())
@@ -139,15 +167,9 @@ impl<'table> Entry<'_, 'table> {
                 continue;
             }
             let op = operation.operation();
-            if let Op::Constant { destination, value } = op
-                && let solve::SolveValueKind::Boolean(value) = value.kind()
-            {
-                constant_booleans.insert(destination.index(), value);
-            }
             let view = &mut issued["operation"];
             let Op::Call {
                 owner,
-                arguments,
                 destinations,
                 ..
             } = op
@@ -155,16 +177,7 @@ impl<'table> Entry<'_, 'table> {
                 self.operation(op, view, &live, live.unused_captures(index), prune_regions)?;
                 continue;
             };
-            let literals = arguments
-                .iter()
-                .enumerate()
-                .filter_map(|(input, register)| {
-                    Some(ConstantBoolean {
-                        input,
-                        value: *constant_booleans.get(&register.index())?,
-                    })
-                })
-                .collect();
+            let literals = constant_booleans.remove(&index).unwrap_or_default();
             self.call(*owner, destinations, view, &live, literals)?;
         }
         Ok(())
@@ -268,7 +281,7 @@ impl<'table> Entry<'_, 'table> {
         destinations: &[solve::SolveRegisterId],
         view: &mut Json,
         live: &SolveLiveness,
-        mut constant_booleans: Vec<ConstantBoolean>,
+        mut constant_booleans: Vec<solve::SolveBooleanInput>,
     ) -> Result<(), CodegenError> {
         let family = self.linker.family(owner.index() as usize)?;
         let (body, outputs) = self.interface(family)?;
@@ -278,44 +291,20 @@ impl<'table> Entry<'_, 'table> {
             ));
         }
         let reads = output_reads(outputs, |index| live.needs(destinations[index]));
-        let mut demand = Demand {
+        constant_booleans.retain(|argument| body.boolean_input_slot(argument.input).is_some());
+        let demand = Demand {
             family,
             directional: self.directional,
             reads,
-            constant_booleans: Vec::new(),
+            constant_booleans,
         };
-        if demand.reads.contains(&false) {
+        if demand.reads.contains(&false) || !demand.constant_booleans.is_empty() {
             view["callee_symbol"] = Json::String(demand.symbol());
             view["unread_outputs"] = mask(demand.reads.iter().map(|read| !read));
-            self.pending.insert(demand.clone());
-        }
-        constant_booleans.retain(|argument| readonly_boolean_input(body, argument.input));
-        if !constant_booleans.is_empty() {
-            view["constant_callee_symbol"] = Json::String(demand.symbol());
-            view["constant_booleans"] = boolean_view(&constant_booleans)?;
-            demand.constant_booleans = constant_booleans;
             self.pending.insert(demand);
         }
         Ok(())
     }
-}
-
-/// The caller's literal can replace a read of this input without hiding any
-/// writes to the input slot. Tensor Booleans still use their ordinary ABI.
-fn readonly_boolean_input(body: &solve::TypedProgram, input: usize) -> bool {
-    body.slots()
-        .iter()
-        .filter(|slot| slot.storage() == solve::SolveStorageClass::Input)
-        .nth(input)
-        .is_some_and(|slot| {
-            slot.access() == solve::SolveSlotAccess::ReadOnly
-                && slot.value_type().dimensions().is_empty()
-                && slot.value_type().element_type() == solve::SolveScalarType::Boolean
-        })
-}
-
-fn boolean_view(values: &[ConstantBoolean]) -> Result<Json, CodegenError> {
-    serde_json::to_value(values).map_err(|error| CodegenError::template(error.to_string()))
 }
 
 fn array(view: &mut Json) -> Result<&mut Vec<Json>, CodegenError> {

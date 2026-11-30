@@ -1,6 +1,7 @@
 mod arithmetic;
 mod assertions;
 mod assigned_state;
+mod boolean_bindings;
 mod calls;
 mod construction;
 mod construction_checks;
@@ -25,6 +26,7 @@ mod tests;
 mod value_numbering;
 pub(in crate::typed_program) mod wire;
 
+pub use boolean_bindings::SolveBooleanInput;
 pub use calls::{ProgramCall, SolveAssertionForwarding};
 use construction_checks::{
     binary_operator_accepts, checked_ordinal, construct_region, declare_interface_slots,

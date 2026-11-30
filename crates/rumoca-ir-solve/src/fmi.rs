@@ -44,6 +44,7 @@ mod deployment;
 mod derivative_operation;
 mod event_free;
 mod fixed_step_tableau;
+mod immutable_parameters;
 mod indicator_plan;
 mod input_defaults;
 pub use input_defaults::{

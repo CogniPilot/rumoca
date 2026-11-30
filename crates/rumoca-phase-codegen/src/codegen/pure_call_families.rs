@@ -22,7 +22,7 @@ use crate::errors::CodegenError;
 
 mod demand;
 mod json_view;
-pub(super) use demand::demand_suffix;
+pub(super) use demand::{demand_suffix, scalar_boolean_call_value};
 
 /// Target-neutral view of a checked typed function owner (primal or
 /// directional), exactly the fields the typed-function templates read.

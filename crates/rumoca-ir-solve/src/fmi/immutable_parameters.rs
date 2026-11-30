@@ -1,8 +1,8 @@
-//! Modelica Real constants with an invariant value in the admitted component.
+//! Modelica constants with an invariant value in the admitted component.
 
 use std::{collections::BTreeSet, ops::Range};
 
-use super::FmiCCodegenView;
+use super::{FmiCCodegenView, FmiComponent};
 use crate::fmi::{FmiCausality, FmiStorageColumn, FmiVariability, FmiVariable};
 use crate::{ScalarSlot, SolveProblem, SolveVariableStorageRole, SolveVariableValueKind};
 
@@ -10,21 +10,68 @@ impl FmiCCodegenView {
     /// Complete declaration runs with the same bits at initialization and at
     /// every subsequent read. A Modelica parameter start grants no such proof.
     pub fn immutable_real_parameter_runs(&self) -> impl Iterator<Item = (usize, &[f64])> {
-        let writes = ParameterWrites::of(self.problem(), self.variables());
         let (_, defaults) = self.instantiation_point();
-        self.variables().iter().filter_map(move |variable| {
-            if !is_real_constant(variable) {
-                return None;
-            }
-            let range = parameter_range(variable)?;
-            (!range.is_empty() && !writes.overlaps(&range)).then(|| (range.start, &defaults[range]))
-        })
+        immutable_parameter_runs(
+            self.problem(),
+            self.variables(),
+            defaults,
+            SolveVariableValueKind::Real,
+        )
+    }
+
+    /// Boolean cells with a proven invariant value in the checked FMI storage.
+    pub fn immutable_boolean_parameters(&self) -> impl Iterator<Item = (usize, bool)> {
+        let (_, defaults) = self.instantiation_point();
+        immutable_boolean_parameters(self.problem(), self.variables(), defaults)
     }
 }
 
-fn is_real_constant(variable: &FmiVariable) -> bool {
+impl FmiComponent {
+    /// Boolean cells with a proven invariant value in the checked FMI storage.
+    pub fn immutable_boolean_parameters(&self) -> impl Iterator<Item = (usize, bool)> {
+        immutable_boolean_parameters(self.problem(), self.variables(), &self.model.parameters)
+    }
+}
+
+fn immutable_boolean_parameters<'a>(
+    problem: &SolveProblem,
+    variables: &'a [FmiVariable],
+    defaults: &'a [f64],
+) -> impl Iterator<Item = (usize, bool)> + use<'a> {
+    immutable_parameter_runs(
+        problem,
+        variables,
+        defaults,
+        SolveVariableValueKind::Boolean,
+    )
+    .flat_map(|(start, values)| {
+        values
+            .iter()
+            .enumerate()
+            .filter_map(move |(offset, value)| {
+                (*value == 0.0 || *value == 1.0).then_some((start + offset, *value != 0.0))
+            })
+    })
+}
+
+fn immutable_parameter_runs<'a>(
+    problem: &SolveProblem,
+    variables: &'a [FmiVariable],
+    defaults: &'a [f64],
+    kind: SolveVariableValueKind,
+) -> impl Iterator<Item = (usize, &'a [f64])> + use<'a> {
+    let writes = ParameterWrites::of(problem, variables);
+    variables.iter().filter_map(move |variable| {
+        if !is_constant(variable) || variable.value_kind() != kind {
+            return None;
+        }
+        let range = parameter_range(variable)?;
+        (!range.is_empty() && !writes.overlaps(&range)).then(|| (range.start, &defaults[range]))
+    })
+}
+
+fn is_constant(variable: &FmiVariable) -> bool {
     variable.role() == Some(SolveVariableStorageRole::Constant)
-        && variable.value_kind() == SolveVariableValueKind::Real
         && variable.variability() == FmiVariability::Constant
         && matches!(
             variable.causality(),

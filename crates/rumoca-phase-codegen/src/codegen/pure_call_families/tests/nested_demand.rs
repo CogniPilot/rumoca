@@ -104,7 +104,9 @@ fn linked_typed_entries_prune_nested_results_and_keep_executed_faults() {
     })
     .unwrap();
     let mut families = PureCallFamilies::new(&table).unwrap();
-    families.link_demands(&table, Vec::new()).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
     let find = |symbol| {
         families
             .owners()
@@ -156,7 +158,9 @@ fn constant_boolean_entries_keep_generic_calls_and_checked_faults() {
     })
     .unwrap();
     let mut families = PureCallFamilies::new(&table).unwrap();
-    families.link_demands(&table, Vec::new()).unwrap();
+    families
+        .link_demands(&table, [], Default::default())
+        .unwrap();
     let mut environment = super::super::super::create_environment();
     let (header, _) = CONTROL.split_once("int main(void)").unwrap();
     environment
@@ -171,8 +175,6 @@ fn constant_boolean_entries_keep_generic_calls_and_checked_faults() {
         .unwrap();
     assert!(source.contains("rumoca_pure_0_reads_0_b2_0("));
     assert!(source.contains("rumoca_pure_0_reads_0_b2_1("));
-    assert!(source.contains("static const bool s2[1]={ false };"));
-    assert!(source.contains("static const bool s2[1]={ true };"));
     assert!(!source.contains("int rumoca_scalar_pure_0_reads_0_b2_"));
     source.push_str(
         r#"
