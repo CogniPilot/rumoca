@@ -1,4 +1,6 @@
 //! Controls execute the issued WASM, not a model of its effect instructions.
+#[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
+mod carried_values;
 mod fixtures;
 #[cfg(all(feature = "host-engine", not(target_arch = "wasm32")))]
 mod host_preparation;
