@@ -142,10 +142,6 @@ impl FramePlan {
                 real: false,
             });
         }
-        // Unread, pure and unable to fault (Solve's class): no code defines it.
-        if !self.read[destination.index()] && prunable {
-            return Some(super::Home::Unused);
-        }
         let real = matches!(
             program.register_types()[destination.index()].element_type(),
             solve::SolveScalarType::Real { .. }
@@ -167,6 +163,14 @@ impl FramePlan {
             | O::Select { .. }
             | O::ProjectElementDynamic { .. }
             | O::Load { .. } => {
+                // Unread, pure and unable to fault (Solve's class): no code
+                // defines it. Only an operation whose whole effect is this
+                // one register can go unrun; a fold, a map or a conditional
+                // that is prunable as a whole still writes each destination
+                // when it runs, and a fold reads its own from pass to pass.
+                if !self.read[destination.index()] && prunable {
+                    return Some(super::Home::Unused);
+                }
                 let counter = if real {
                     &mut self.own_locals.reals
                 } else {
