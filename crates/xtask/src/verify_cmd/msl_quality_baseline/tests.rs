@@ -799,6 +799,29 @@ fn a_second_model_that_worsens_is_refused_beside_the_reviewed_addition() {
     }
 }
 
+/// A model that stays in its band is worse only when its violation mass rises
+/// out of the ranking band (`rumoca_msl_quality::ranking`). A change in the
+/// last digits of a non-high model is no loss here, as it is none in the
+/// ratchet; the masses are those of one model in two full runs.
+#[test]
+fn a_non_high_model_that_moves_within_the_ranking_band_is_not_worse() {
+    let mass = 7.562470813274366;
+    let side = |version, mass| {
+        trace_side(
+            version,
+            &[("Z", Some("deviation"), mass), ("X", Some("high"), 0.0)],
+        )
+    };
+    let promoted = side(15, mass);
+    ensure_trace_error_not_raised(&promoted, &side(16, 7.562470833403613))
+        .expect("2.7e-9 of its violation mass is no loss");
+
+    let error = ensure_trace_error_not_raised(&promoted, &side(16, mass * 1.03))
+        .expect_err("3% is out of the band")
+        .to_string();
+    assert!(error.contains('Z'), "{error}");
+}
+
 #[test]
 fn a_newly_scored_model_outside_the_reviewed_additions_counts_as_a_rise() {
     let promoted = trace_side(14, &[("W", None, 0.0)]);
