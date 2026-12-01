@@ -3,7 +3,7 @@
   "chain": {
     "from_quality_gate_version": 15,
     "to_quality_gate_version": 16,
-    "change": "certification-frame-v1",
+    "change": "certification-frame-angle-zero-band-v1",
     "strict_high_before": 334,
     "strict_high_after": 334,
     "policy_excluded_after": 48,
