@@ -456,6 +456,7 @@ mod tests {
             mean_channel_bounded_l1: Some(0.0),
             certified: true,
             certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         }

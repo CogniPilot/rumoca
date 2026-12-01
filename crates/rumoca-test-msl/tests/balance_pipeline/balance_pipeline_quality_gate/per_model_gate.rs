@@ -155,6 +155,17 @@ mod tests {
     use rumoca_msl_quality::{BandLabel, ModelStage, ModelState, StageSeconds, TraceState};
     use serde_json::json;
 
+    /// The ranking floor is stated in `rumoca-msl-quality`, which depends on
+    /// no workspace crate, as 1% of the mean channel error a high-agreement
+    /// model may have. This is where both are visible.
+    #[test]
+    fn the_ranking_floor_is_one_percent_of_the_high_agreement_mean() {
+        assert_eq!(
+            rumoca_msl_quality::ranking::RANKING_FLOOR,
+            rumoca_sim::sim_trace_compare::HIGH_AGREEMENT_MEAN_CHANNEL_THRESHOLD / 100.0
+        );
+    }
+
     fn simulated(error: f64) -> serde_json::Value {
         serde_json::to_value(ModelState {
             stage: ModelStage::Simulated,
@@ -165,6 +176,7 @@ mod tests {
             mean_channel_bounded_l1: Some(error),
             certified: false,
             certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         })
@@ -358,6 +370,7 @@ mod tests {
             mean_channel_bounded_l1: None,
             certified: false,
             certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
             roster: false,
             stage_seconds: StageSeconds {
                 timeout_phase: Some("Sim".to_string()),

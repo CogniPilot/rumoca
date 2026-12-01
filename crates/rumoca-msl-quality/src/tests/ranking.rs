@@ -220,3 +220,104 @@ fn of_the_recorded_rises_only_the_branch_cut_is_ranked() {
         ["Mechanics.MultiBody.Examples.Constraints.UniversalConstraint"]
     );
 }
+
+fn anchored(anchor: f64, error: f64) -> ModelState {
+    ModelState {
+        ranked_mean_channel_bounded_l1: Some(anchor),
+        ..scored(error)
+    }
+}
+
+/// One run of model `M` at `error`, decided against `before`: the state its
+/// snapshot records, and whether the run is listed as a rise.
+fn run(before: &ModelState, error: f64) -> (ModelState, bool) {
+    let before = ModelStates::from([("M".to_string(), before.clone())]);
+    let measured = ModelStates::from([("M".to_string(), scored(error))]);
+    let mut decided = carry_certifications(&before, &measured);
+    let listed = accuracy_change(&before, &decided).is_some();
+    (decided.remove("M").unwrap(), listed)
+}
+
+/// A band against the last baseline would let every change add just under the
+/// band. The anchor does not move inside the band, so the second such change
+/// is ranked against where the first started, and listed.
+#[test]
+fn rises_inside_the_band_do_not_add_up_unranked() {
+    let start = anchored(1.0e-3, 1.0e-3);
+    let (first, listed) = run(&start, 1.019e-3);
+    assert!(!listed);
+    assert_eq!(first.ranked_mean_channel_bounded_l1, Some(1.0e-3));
+    assert_eq!(first.mean_channel_bounded_l1, Some(1.019e-3));
+    let before = ModelStates::from([("M".to_string(), first)]);
+    let after = ModelStates::from([("M".to_string(), scored(1.038e-3))]);
+    let change = accuracy_change(&before, &after).expect("3.8% above the anchor");
+    assert_eq!(
+        change.rose,
+        vec![ModelAccuracy {
+            model: "M".to_string(),
+            before: 1.0e-3,
+            after: 1.038e-3
+        }]
+    );
+}
+
+/// A ranked change, either way, moves the anchor to the run's error.
+#[test]
+fn a_ranked_change_moves_the_anchor() {
+    let start = anchored(1.0e-3, 1.0e-3);
+    let (risen, listed) = run(&start, 1.5e-3);
+    assert!(listed);
+    assert_eq!(risen.ranked_mean_channel_bounded_l1, Some(1.5e-3));
+    let (improved, listed) = run(&start, 5.0e-4);
+    assert!(!listed);
+    assert_eq!(improved.ranked_mean_channel_bounded_l1, Some(5.0e-4));
+    // An improvement inside the band is not one: the anchor stays, so the
+    // way back up is not a rise either.
+    let (inside, _) = run(&start, 0.99e-3);
+    assert_eq!(inside.ranked_mean_channel_bounded_l1, Some(1.0e-3));
+    assert!(!run(&inside, 1.015e-3).1);
+}
+
+/// Under the floor nothing is ranked, and leaving it is ranked from the
+/// anchor: above the floor and beyond the band.
+#[test]
+fn the_floor_ranks_nothing_under_it() {
+    use crate::ranking::{RANKING_FLOOR, Ranked, ranked};
+    assert_eq!(ranked(1.0e-6, 0.99 * RANKING_FLOOR), Ranked::Unranked);
+    assert_eq!(ranked(0.99 * RANKING_FLOOR, 1.0e-9), Ranked::Unranked);
+    assert_eq!(ranked(1.0e-6, 1.01 * RANKING_FLOOR), Ranked::Risen);
+    // Just above the floor, and inside the band of an anchor just under it.
+    assert_eq!(
+        ranked(0.995 * RANKING_FLOOR, 1.005 * RANKING_FLOOR),
+        Ranked::Unranked
+    );
+    // An anchor above the floor improves by falling under it.
+    assert_eq!(ranked(2.0 * RANKING_FLOOR, 1.0e-6), Ranked::Improved);
+}
+
+/// A model scored for the first time is its own anchor; one not scored has
+/// none.
+#[test]
+fn a_newly_scored_model_is_anchored_at_its_own_error() {
+    let none = ModelStates::new();
+    let after = ModelStates::from([
+        ("New".to_string(), scored(3.0e-3)),
+        ("Failed".to_string(), failed(ModelStage::Compiled, "sim")),
+    ]);
+    let decided = carry_certifications(&none, &after);
+    assert_eq!(decided["New"].ranked_mean_channel_bounded_l1, Some(3.0e-3));
+    assert_eq!(decided["Failed"].ranked_mean_channel_bounded_l1, None);
+}
+
+/// A record from before the band has no anchor: it was ranked at its own
+/// error, which is what a later run is ranked against.
+#[test]
+fn a_record_without_an_anchor_is_ranked_at_its_own_error() {
+    let old = scored(1.0e-3);
+    assert_eq!(old.ranking_anchor(), Some(1.0e-3));
+    assert_eq!(
+        old.decided_by_own_run().ranked_mean_channel_bounded_l1,
+        Some(1.0e-3)
+    );
+    assert_eq!(anchored(2.0e-3, 1.0e-3).ranking_anchor(), Some(2.0e-3));
+}

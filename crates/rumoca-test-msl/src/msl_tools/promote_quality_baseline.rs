@@ -325,6 +325,7 @@ mod tests {
             mean_channel_bounded_l1: Some(0.0),
             certified,
             certified_at: Some(speed),
+            ranked_mean_channel_bounded_l1: None,
             roster: false,
             stage_seconds: StageSeconds {
                 speed: Some(speed),

@@ -149,6 +149,7 @@ pub(super) fn model_states(
                 certified: certified.contains(model),
                 // Decided when the run's shard speed is known (rule B).
                 certified_at: None,
+                ranked_mean_channel_bounded_l1: None,
                 roster: roster.contains(model),
                 stage_seconds: StageSeconds {
                     build: result.sim_build_seconds,
@@ -445,6 +446,7 @@ mod tests {
             mean_channel_bounded_l1: None,
             certified: false,
             certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         };

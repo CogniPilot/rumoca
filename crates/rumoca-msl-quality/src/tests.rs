@@ -12,6 +12,7 @@ fn simulated(band: BandLabel, channels: usize) -> ModelState {
         mean_channel_bounded_l1: Some(0.0),
         certified: band == BandLabel::High,
         certified_at: None,
+        ranked_mean_channel_bounded_l1: None,
         roster: false,
         stage_seconds: StageSeconds::default(),
     }
@@ -27,6 +28,7 @@ fn failed(stage: ModelStage, outcome: &str) -> ModelState {
         mean_channel_bounded_l1: None,
         certified: false,
         certified_at: None,
+        ranked_mean_channel_bounded_l1: None,
         roster: false,
         stage_seconds: StageSeconds::default(),
     }

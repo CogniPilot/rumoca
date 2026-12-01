@@ -751,6 +751,7 @@ mod per_model_rule {
             mean_channel_bounded_l1: error,
             certified: false,
             certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         })

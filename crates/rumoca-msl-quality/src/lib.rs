@@ -9,6 +9,7 @@
 //! This crate depends on no workspace crate, so xtask can share the rules
 //! without building the compiler.
 
+pub mod ranking;
 pub mod snapshot;
 pub mod speed;
 pub mod stage_drops;
@@ -324,6 +325,13 @@ pub struct ModelState {
     /// band, where violation mass (deviation channels only) stays zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_channel_bounded_l1: Option<f64>,
+    /// The error this model was last ranked at: the anchor a later run's
+    /// `mean_channel_bounded_l1` is ranked against (see [`ranking`]). A run
+    /// inside the band carries it unchanged ([`carry_certifications`]).
+    /// Records written before gate version 16 have none and are converted
+    /// when read ([`ModelState::decided_by_own_run`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranked_mean_channel_bounded_l1: Option<f64>,
     pub certified: bool,
     /// The shard speed of the measurement that decided `certified`, or `None`
     /// when no measurement in the frame has decided it yet. A later
@@ -342,7 +350,15 @@ impl ModelState {
     /// decided whatever the runner's speed.
     pub fn decided_by_own_run(mut self) -> Self {
         self.certified_at = self.measured_speed();
+        self.ranked_mean_channel_bounded_l1 = self.mean_channel_bounded_l1;
         self
+    }
+
+    /// The error a later run is ranked against: the recorded anchor, or this
+    /// state's own error where none was recorded.
+    pub fn ranking_anchor(&self) -> Option<f64> {
+        self.ranked_mean_channel_bounded_l1
+            .or(self.mean_channel_bounded_l1)
     }
 
     /// The shard speed this state's own run was certified at: the speed its
@@ -384,6 +400,10 @@ pub fn carry_certifications(before: &ModelStates, after: &ModelStates) -> ModelS
         .iter()
         .map(|(model, current)| {
             let mut state = current.clone();
+            state.ranked_mean_channel_bounded_l1 = ranking::carried_anchor(
+                before.get(model).and_then(ModelState::ranking_anchor),
+                current.mean_channel_bounded_l1,
+            );
             if current.decides_certification() {
                 state.certified_at = current.measured_speed();
             } else if current.can_carry_certification() {
@@ -773,8 +793,9 @@ pub fn shared_floors(before: &ModelStates, after: &ModelStates) -> SharedFloors 
 
 impl SharedFloors {
     /// The rise of the shared models' summed mean channel error, as a sentence,
-    /// when it rose at all. Simulations are deterministic, so on the same
-    /// comparator unchanged accuracy is bit-equal and any rise is real.
+    /// when it rose at all. It is reported, not ruled on: a change in the last
+    /// bit of a run moves it, and each model is ranked on its own
+    /// ([`accuracy_change`]).
     pub fn accuracy_change(&self) -> Option<String> {
         let (was, is) = self.mean_channel_bounded_l1;
         (is > was).then(|| {
@@ -814,34 +835,34 @@ pub struct ModelAccuracy {
     pub after: f64,
 }
 
-/// Every model scored on both sides whose mean channel bounded L1 error rose.
+/// Every model scored on both sides whose mean channel bounded L1 error rose
+/// out of its ranking band ([`ranking`]): above the band around the error it
+/// was last ranked at, and above the ranking floor.
 ///
 /// The unit is the model, not the sum: a sum can fall while one model gets
-/// worse. A rise is never refused on its size, since a legitimate change can
-/// trade some models' accuracy for others'. It must instead be **stated** by the
-/// generated, checked-in [`AccuracyStatement`] keyed to the baseline, and the
-/// statement must equal the measured list exactly: every rising model, with its values. Simulations and
-/// the comparator are deterministic (bit-equal across runners), so a stale,
-/// incomplete or guessed statement cannot match, and an unstated rise is
-/// refused. The summed error is reported, not ruled on.
+/// worse. A ranked rise is never refused on its size, since a legitimate change
+/// can trade some models' accuracy for others'. It must instead be **stated**
+/// by the generated, checked-in [`AccuracyStatement`] keyed to the baseline,
+/// and the statement must equal the measured list exactly: every rising model,
+/// with its anchor and its error. A run is deterministic on one build, so a
+/// stale, incomplete or guessed statement cannot match, and an unstated rise
+/// is refused. The summed error is reported, not ruled on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccuracyChange {
     /// The rising models, by name.
     pub rose: Vec<ModelAccuracy>,
 }
 
-/// The models scored on both sides whose mean channel error rose, or `None`
-/// when none did.
+/// The models scored on both sides whose mean channel error rose out of its
+/// ranking band, each with the anchor it was ranked against, or `None` when
+/// none did.
 pub fn accuracy_change(before: &ModelStates, after: &ModelStates) -> Option<AccuracyChange> {
     let rose = before
         .iter()
         .filter_map(|(model, previous)| {
             let current = after.get(model)?;
-            let (was, is) = (
-                previous.mean_channel_bounded_l1?,
-                current.mean_channel_bounded_l1?,
-            );
-            (is > was).then(|| ModelAccuracy {
+            let (was, is) = (previous.ranking_anchor()?, current.mean_channel_bounded_l1?);
+            (ranking::ranked(was, is) == ranking::Ranked::Risen).then(|| ModelAccuracy {
                 model: model.clone(),
                 before: was,
                 after: is,
