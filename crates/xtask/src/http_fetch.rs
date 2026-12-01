@@ -7,9 +7,11 @@ use anyhow::{Result, anyhow};
 use std::io::Read;
 use std::time::Duration;
 
-/// How a download is tried. Only a server error (5xx) or a timeout is tried
-/// again, after a pause that doubles each time; anything else (a 404, a refused connection, a bad
-/// URL) fails at once. What arrives is the caller's to check.
+/// How a download is tried. A server error (5xx), a timeout, or a release asset
+/// its storage briefly does not find ([`is_storage_blob_not_found`]) is tried
+/// again, after a pause that doubles each time, up to `attempts`; anything else
+/// (another 404, a refused connection, a bad URL) fails at once. What arrives
+/// is the caller's to check.
 #[derive(Debug, Clone)]
 pub(crate) struct RetryPolicy {
     attempts: u32,
@@ -105,10 +107,16 @@ pub(crate) fn with_retries<T>(
 fn fetch_once(agent: &ureq::Agent, url: &str) -> std::result::Result<Vec<u8>, Failure> {
     let response = match agent.get(url).call() {
         Ok(response) => response,
-        Err(ureq::Error::Status(code, _)) => {
+        Err(ureq::Error::Status(code, response)) => {
+            let storage_miss = code == 404 && is_storage_blob_not_found(response);
+            let detail = if storage_miss {
+                " (storage BlobNotFound)"
+            } else {
+                ""
+            };
             return Err(Failure::new(
-                (500..600).contains(&code),
-                anyhow!("download failed for {url}: HTTP {code}"),
+                (500..600).contains(&code) || storage_miss,
+                anyhow!("download failed for {url}: HTTP {code}{detail}"),
             ));
         }
         Err(error) => {
@@ -132,6 +140,22 @@ fn fetch_once(agent: &ureq::Agent, url: &str) -> std::result::Result<Vec<u8>, Fa
     Ok(data)
 }
 
+/// Whether a 404 is the storage behind a GitHub release asset briefly not
+/// finding the blob, not the asset being absent. GitHub redirects a release
+/// download to Azure storage, which answers a blob it cannot find at that
+/// moment with a 404 whose body carries the code `BlobNotFound`; GitHub's own
+/// 404 for an asset that does not exist has no such body. The asset is there
+/// on a later try, so this 404 is retried like a server error.
+fn is_storage_blob_not_found(response: ureq::Response) -> bool {
+    let mut body = String::new();
+    response
+        .into_reader()
+        .take(64 * 1024)
+        .read_to_string(&mut body)
+        .is_ok()
+        && body.contains("<Code>BlobNotFound</Code>")
+}
+
 /// Whether `error`, or any error beneath it, is an I/O timeout.
 fn is_timeout(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut current = Some(error);
@@ -149,13 +173,13 @@ fn is_timeout(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// A loopback HTTP server answering each connection as told, for the
+/// download rules' rows here and in their callers.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
+pub(crate) mod loopback {
     /// What the loopback server does with one connection.
     #[derive(Clone, Copy)]
-    enum Reply {
+    pub(crate) enum Reply {
         Status(u16),
         Body(&'static [u8]),
         /// A status with its own body.
@@ -196,7 +220,9 @@ mod tests {
     }
 
     /// Serves `replies` in order, one connection each; returns the URL and the request count.
-    fn serve(replies: Vec<Reply>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    pub(crate) fn serve(
+        replies: Vec<Reply>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}/MSL.zip", listener.local_addr().expect("addr"));
         let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -219,6 +245,19 @@ mod tests {
             held.extend(answer(stream, reply, seen));
         }
     }
+
+    /// What Azure storage answers for a GitHub release asset it does not
+    /// find at that moment.
+    pub(crate) const BLOB_NOT_FOUND: &[u8] =
+        b"\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"utf-8\"?><Error>\
+        <Code>BlobNotFound</Code><Message>The specified blob does not exist.\n\
+        RequestId:0f2e</Message></Error>";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loopback::{BLOB_NOT_FOUND, Reply, serve};
+    use super::*;
 
     fn test_policy() -> RetryPolicy {
         RetryPolicy {
@@ -306,12 +345,6 @@ mod tests {
             std::io::ErrorKind::TimedOut
         )));
     }
-
-    /// What Azure storage answers for a GitHub release asset it does not
-    /// find at that moment.
-    const BLOB_NOT_FOUND: &[u8] = b"\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"utf-8\"?><Error>\
-        <Code>BlobNotFound</Code><Message>The specified blob does not exist.\n\
-        RequestId:0f2e</Message></Error>";
 
     /// A release asset that storage briefly does not find is there on the
     /// next try: the 404 it answers with is retried like a server error.

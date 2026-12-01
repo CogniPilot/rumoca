@@ -4,9 +4,8 @@ use super::{
     VerifyMslAccuracyChangesArgs, VerifyMslParityArgs, VerifyMslRatchetArgs, VerifySuite,
     VerifyTimingReport, VerifyTimingStep, debug_msl_merge_test_command, hottest_compile_model,
     hottest_sim_model, local_msl_run_plan, msl_cache_layout_valid, msl_quality_baseline,
-    prebuilt_sibling_binary, render_verify_timing_markdown, run_msl_accuracy_changes,
-    run_msl_ratchet, run_resource_monitor_loop, should_log_process_tables,
-    write_msl_cargo_setup_timing_report, write_verify_timing_report,
+    prebuilt_sibling_binary, render_verify_timing_markdown, run_resource_monitor_loop,
+    should_log_process_tables, write_msl_cargo_setup_timing_report, write_verify_timing_report,
 };
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -623,14 +622,17 @@ fn the_ratchet_command_judges_the_published_baseline_it_is_given() {
         checked_in: Some(checked_in),
         accuracy_changes: Some(dir.path().join("msl_accuracy_changes.json")),
     };
-    run_msl_ratchet(&root, &args).expect("the ratchet decides");
+    msl_quality_baseline::run_ratchet(&root, &args).expect("the ratchet decides");
     assert_eq!(std::fs::read(&published).expect("published bytes"), before);
 
     let missing = VerifyMslRatchetArgs {
         baseline: dir.path().join("never-published.json"),
         ..args
     };
-    let error = format!("{:#}", run_msl_ratchet(&root, &missing).unwrap_err());
+    let error = format!(
+        "{:#}",
+        msl_quality_baseline::run_ratchet(&root, &missing).unwrap_err()
+    );
     assert!(error.contains("never-published.json"), "{error}");
 }
 
@@ -648,8 +650,8 @@ fn the_accuracy_changes_command_deletes_the_statement_when_nothing_rose() {
         checked_in: Some(checked_in),
         out: Some(out.clone()),
     };
-    run_msl_accuracy_changes(&root, &args).expect("the statement is generated");
+    msl_quality_baseline::run_accuracy_changes(&root, &args).expect("the statement is generated");
     assert!(!out.exists(), "a statement with no rise is deleted");
-    run_msl_accuracy_changes(&root, &args).expect("and stays absent");
+    msl_quality_baseline::run_accuracy_changes(&root, &args).expect("and stays absent");
     assert!(!out.exists());
 }

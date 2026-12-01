@@ -13,7 +13,6 @@ use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::VerifyMslParityArgs;
@@ -989,23 +988,75 @@ impl AssetSource {
     pub(super) fn live() -> Self {
         Self {
             in_ci: std::env::var_os("GITHUB_ACTIONS").is_some(),
-            get: |url| {
-                let response = ureq::get(url).call().map_err(|error| {
-                    format!("failed to download latest promoted asset ({error})")
-                })?;
-                let content_len = response
-                    .header("content-length")
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .unwrap_or(0);
-                let mut data = Vec::with_capacity(content_len);
-                response
-                    .into_reader()
-                    .read_to_end(&mut data)
-                    .map_err(|error| format!("failed to read latest promoted asset ({error})"))?;
-                Ok(data)
-            },
+            get: fetch_over_http,
         }
     }
+}
+
+/// The asset's bytes over HTTP, under the download rules every xtask
+/// download follows ([`crate::http_fetch`]): a failure that may pass, such as
+/// the release storage briefly not finding the asset, is tried again a bounded
+/// number of times, then reported.
+pub(super) fn fetch_over_http(url: &str) -> std::result::Result<Vec<u8>, String> {
+    crate::http_fetch::download_to_memory(url).map_err(|error| format!("{error:#}"))
+}
+
+/// `verify msl-ratchet`.
+pub(super) fn run_ratchet(root: &Path, args: &super::VerifyMslRatchetArgs) -> Result<()> {
+    let checked_in = args
+        .checked_in
+        .clone()
+        .unwrap_or_else(|| root.join(MSL_QUALITY_BASELINE_FALLBACK_REL));
+    let accuracy_changes = args
+        .accuracy_changes
+        .clone()
+        .unwrap_or_else(|| root.join(rumoca_msl_quality::ACCURACY_STATEMENT_FILE));
+    ratchet::promote_baseline_if_improved(
+        &args.source,
+        &args.baseline,
+        &checked_in,
+        &accuracy_changes,
+        &mut |line| println!("{line}"),
+    )
+    .map(|_| ())
+}
+
+/// `verify msl-accuracy-changes`.
+pub(super) fn run_accuracy_changes(
+    root: &Path,
+    args: &super::VerifyMslAccuracyChangesArgs,
+) -> Result<()> {
+    let checked_in = args
+        .checked_in
+        .clone()
+        .unwrap_or_else(|| root.join(MSL_QUALITY_BASELINE_FALLBACK_REL));
+    let out = args
+        .out
+        .clone()
+        .unwrap_or_else(|| root.join(rumoca_msl_quality::ACCURACY_STATEMENT_FILE));
+    let done = ratchet::write_accuracy_statement(&args.source, &args.baseline, &checked_in, &out)?;
+    println!("{done}");
+    Ok(())
+}
+
+/// `verify msl-promoted-asset`: the published baseline a promotion judges
+/// against, written to `out`. It is required: a run that cannot read it
+/// fails, naming the asset and why, wherever it runs, since a promotion
+/// judged against any other baseline would publish the wrong one.
+pub(super) fn run_promoted_asset(root: &Path, out: &Path, get: AssetGet) -> Result<()> {
+    let fetched = fetch_msl_quality_baseline_asset(root, get)?;
+    let asset = require_promoted_asset(true, fetched, &mut |line| eprintln!("{line}"))?
+        .context("a required promoted asset was read")?;
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    fs::copy(&asset, out)
+        .with_context(|| format!("copy {} to {}", asset.display(), out.display()))?;
+    println!(
+        "MSL quality baseline: promoted asset written to {}",
+        out.display()
+    );
+    Ok(())
 }
 
 /// The raw promoted asset, downloaded, or `None` offline (refused in CI).
@@ -1016,7 +1067,7 @@ pub(super) fn download_promoted_asset(
     require_promoted_asset(
         source.in_ci,
         fetch_msl_quality_baseline_asset(root, source.get)?,
-        &mut |line| println!("{line}"),
+        &mut |line| eprintln!("{line}"),
     )
 }
 
@@ -1037,31 +1088,38 @@ fn download_msl_quality_baseline_asset(root: &Path) -> Result<Option<PathBuf>> {
     download_promoted_asset(root, &AssetSource::live())
 }
 
-/// The download result, refused in CI when there is none; offline, a missing
-/// asset is allowed and said out loud.
+/// The download result: the asset, or in CI a failure that names the asset
+/// and why it could not be read; offline, a missing asset is allowed and said
+/// out loud.
 pub(super) fn require_promoted_asset(
     in_ci: bool,
-    downloaded: Option<PathBuf>,
+    fetched: Fetched,
     log: &mut dyn FnMut(&str),
 ) -> Result<Option<PathBuf>> {
-    if downloaded.is_none() {
-        ensure!(
-            !in_ci,
-            "MSL quality baseline: the promoted asset could not be downloaded; CI never falls \
-             back to the checked-in baseline"
-        );
-        log(
-            "MSL quality baseline: no promoted asset; the checked-in fallback is for \
-             local/offline runs only",
-        );
+    match fetched {
+        Ok(asset) => Ok(Some(asset)),
+        Err(why) => {
+            ensure!(
+                !in_ci,
+                "MSL quality baseline: the promoted asset {MSL_QUALITY_BASELINE_ASSET_URL} could \
+                 not be downloaded ({why}); CI never falls back to the checked-in baseline"
+            );
+            log(&format!(
+                "MSL quality baseline: no promoted asset ({why}); the checked-in fallback is for \
+                 local/offline runs only"
+            ));
+            Ok(None)
+        }
     }
-    Ok(downloaded)
 }
 
 /// Read the promoted asset with `get` into `target/msl/baselines`, replacing
 /// any earlier copy; `None` when it cannot be read, and an error when what was
 /// read is not JSON.
-fn fetch_msl_quality_baseline_asset(root: &Path, get: AssetGet) -> Result<Option<PathBuf>> {
+/// Where this run's promoted asset was written, or why it could not be read.
+pub(super) type Fetched = std::result::Result<PathBuf, String>;
+
+fn fetch_msl_quality_baseline_asset(root: &Path, get: AssetGet) -> Result<Fetched> {
     let output_path = downloaded_msl_quality_baseline_path(root);
     // A copy left by an earlier run is never this run's asset.
     match fs::remove_file(&output_path) {
@@ -1077,12 +1135,7 @@ fn fetch_msl_quality_baseline_asset(root: &Path, get: AssetGet) -> Result<Option
     );
     let data = match get(MSL_QUALITY_BASELINE_ASSET_URL) {
         Ok(data) => data,
-        Err(why) => {
-            eprintln!(
-                "MSL quality baseline: {why}; falling back to the checked-in baseline (local/offline only)."
-            );
-            return Ok(None);
-        }
+        Err(why) => return Ok(Err(why)),
     };
 
     serde_json::from_slice::<serde_json::Value>(&data).with_context(|| {
@@ -1101,5 +1154,5 @@ fn fetch_msl_quality_baseline_asset(root: &Path, get: AssetGet) -> Result<Option
         "MSL quality baseline: downloaded promoted asset {}",
         output_path.display()
     );
-    Ok(Some(output_path))
+    Ok(Ok(output_path))
 }

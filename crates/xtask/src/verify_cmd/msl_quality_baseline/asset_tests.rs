@@ -3,9 +3,10 @@
 
 use super::{
     AssetSource, MSL_QUALITY_BASELINE_ASSET_URL, MSL_QUALITY_BASELINE_FALLBACK_REL,
-    download_promoted_asset, fetch_msl_quality_baseline_asset,
-    promoted_baseline_or_offline_fallback,
+    download_promoted_asset, fetch_msl_quality_baseline_asset, fetch_over_http,
+    promoted_baseline_or_offline_fallback, run_promoted_asset,
 };
+use crate::http_fetch::loopback::{BLOB_NOT_FOUND, Reply, serve};
 use std::fs;
 use std::path::Path;
 
@@ -53,14 +54,15 @@ fn a_read_asset_replaces_the_copy_an_earlier_run_left() {
 fn an_unreadable_asset_leaves_no_copy_behind() {
     let root = tempfile::tempdir().unwrap();
     let stale = stale_copy(root.path());
-    assert_eq!(
-        fetch_msl_quality_baseline_asset(root.path(), unreachable).unwrap(),
-        None
-    );
+    let why = fetch_msl_quality_baseline_asset(root.path(), unreachable)
+        .unwrap()
+        .expect_err("nothing was read");
+    assert!(why.contains("offline"), "{why}");
     assert!(!stale.exists());
-    assert_eq!(
-        fetch_msl_quality_baseline_asset(tempfile::tempdir().unwrap().path(), unreachable).unwrap(),
-        None
+    assert!(
+        fetch_msl_quality_baseline_asset(tempfile::tempdir().unwrap().path(), unreachable)
+            .unwrap()
+            .is_err()
     );
 }
 
@@ -133,4 +135,43 @@ fn the_live_source_is_ci_exactly_under_github_actions() {
         AssetSource::live().in_ci,
         std::env::var_os("GITHUB_ACTIONS").is_some()
     );
+}
+
+/// The live fetch follows the download rules: an asset its release storage
+/// briefly does not find is read on the next try (#829 shard 3, and twice
+/// before it, failed on this).
+#[test]
+fn the_live_fetch_reads_an_asset_storage_briefly_did_not_find() {
+    let (url, count) = serve(vec![
+        Reply::Response(404, BLOB_NOT_FOUND),
+        Reply::Body(ASSET),
+    ]);
+    assert_eq!(fetch_over_http(&url).expect("second try"), ASSET);
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// A promotion's baseline is written where it is asked for.
+#[test]
+fn the_promoted_asset_command_writes_the_asset() {
+    let root = tempfile::tempdir().unwrap();
+    let out = root.path().join("ratchet/current-baseline.json");
+    run_promoted_asset(root.path(), &out, served).expect("the asset was read");
+    assert_eq!(fs::read(&out).unwrap(), ASSET);
+}
+
+/// A promotion never judges against another baseline: an asset that cannot
+/// be read fails the command on any machine, names the asset and why, and
+/// leaves nothing to read.
+#[test]
+fn the_promoted_asset_command_fails_without_the_asset_and_never_falls_back() {
+    let root = tempfile::tempdir().unwrap();
+    let out = root.path().join("ratchet/current-baseline.json");
+    let error = format!(
+        "{:#}",
+        run_promoted_asset(root.path(), &out, unreachable).unwrap_err()
+    );
+    assert!(error.contains(MSL_QUALITY_BASELINE_ASSET_URL), "{error}");
+    assert!(error.contains("offline"), "{error}");
+    assert!(error.contains("never falls back"), "{error}");
+    assert!(!out.exists());
 }

@@ -1945,51 +1945,14 @@ jobs:
       - name: Load current promoted MSL baseline
         id: release-baseline
         if: ${{ steps.msl-quality-snapshot.outputs.found == 'true' }}
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const fs = require('fs');
-            const path = require('path');
-            const { owner, repo } = context.repo;
-            const tag = process.env.MSL_BASELINE_RELEASE_TAG;
-            const assetName = process.env.MSL_BASELINE_RELEASE_ASSET;
-            const outputPath = 'target/msl-baseline-ratchet/current-baseline.json';
-            fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-
-            try {
-              const release = await github.rest.repos.getReleaseByTag({
-                owner,
-                repo,
-                tag,
-              });
-              const asset = release.data.assets.find(item => item.name === assetName);
-              if (!asset) {
-                core.info(`Release ${tag} has no ${assetName}; using checked-in fallback.`);
-                fs.copyFileSync(
-                  'crates/rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json',
-                  outputPath
-                );
-              } else {
-                const download = await github.rest.repos.getReleaseAsset({
-                  owner,
-                  repo,
-                  asset_id: asset.id,
-                  headers: { accept: 'application/octet-stream' },
-                });
-                fs.writeFileSync(outputPath, Buffer.from(download.data));
-                core.info(`Loaded current promoted baseline from release ${tag}/${assetName}.`);
-              }
-            } catch (error) {
-              if (error.status !== 404) {
-                throw error;
-              }
-              core.info(`Release ${tag} does not exist; using checked-in fallback.`);
-              fs.copyFileSync(
-                'crates/rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json',
-                outputPath
-              );
-            }
-            core.setOutput('path', outputPath);
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The baseline a promotion judges against is the published asset and
+          # nothing else: xtask retries a storage miss, then fails the job.
+          path=target/msl-baseline-ratchet/current-baseline.json
+          cargo xtask verify msl-promoted-asset --out "$path"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Promote MSL baseline if the current run improves it
         id: promote-msl-baseline
