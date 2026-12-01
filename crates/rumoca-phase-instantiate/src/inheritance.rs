@@ -22,6 +22,8 @@ use rumoca_ir_ast::{
 
 mod constraining;
 mod duplicate_identity;
+mod in_place;
+use in_place::{InPlace, Place};
 mod function_interfaces;
 mod nested_modifications;
 mod redeclaration;
@@ -109,7 +111,11 @@ impl InheritedContent {
         let mut start = 0;
         let mut places = Vec::with_capacity(self.components.len());
         for &(at, end) in &self.clause_bounds {
-            places.extend((start..end).map(|nth| Place { at, nth }));
+            places.extend((start..end).map(|nth| Place {
+                at,
+                nth,
+                fixed: false,
+            }));
             start = end;
         }
         places
@@ -1006,78 +1012,6 @@ pub fn process_extends_with_cache(
     Ok(Arc::unwrap_or_clone(inherited_arc))
 }
 
-/// MLS 3.7 §7.1: where a component stands among a class's elements. An own
-/// component stands at its declaration; the `nth` component an extends clause
-/// brings stands at the clause, in its base's order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Place {
-    at: u32,
-    nth: usize,
-}
-
-impl Place {
-    fn own(component: &ast::Component) -> Self {
-        Self {
-            at: component.name_token.location.start,
-            nth: 0,
-        }
-    }
-}
-
-/// The places of the components in the segment one class contributes to the
-/// merged components. Each component is inserted at its place, and a name met
-/// again keeps the earlier of its places.
-struct InPlace {
-    /// Index in the merged components where the segment starts.
-    first: usize,
-    /// The place of each component in the segment, ascending.
-    places: Vec<Place>,
-}
-
-impl InPlace {
-    fn new(first: usize, places: Vec<Place>) -> Self {
-        debug_assert!(places.is_sorted());
-        Self { first, places }
-    }
-
-    /// Insert a component not yet merged at `place`.
-    fn insert(
-        &mut self,
-        components: &mut IndexMap<String, ast::Component>,
-        name: String,
-        component: ast::Component,
-        place: Place,
-    ) {
-        let at = self.places.partition_point(|other| *other <= place);
-        components.shift_insert(self.first + at, name, component);
-        self.places.insert(at, place);
-    }
-
-    /// `name`, already merged, is met again at `place`: it keeps the earlier
-    /// of its places.
-    fn meet_again(
-        &mut self,
-        components: &mut IndexMap<String, ast::Component>,
-        name: &str,
-        place: Place,
-    ) {
-        let Some(index) = components.get_index_of(name) else {
-            return;
-        };
-        // A component from an earlier clause already stands earlier.
-        let Some(current) = index.checked_sub(self.first) else {
-            return;
-        };
-        if place >= self.places[current] {
-            return;
-        }
-        self.places.remove(current);
-        let at = self.places.partition_point(|other| *other <= place);
-        components.move_index(index, self.first + at);
-        self.places.insert(at, place);
-    }
-}
-
 /// Apply non-redeclare extends modifications to merged inherited components.
 ///
 /// This post-merge pass ensures modifications like `extends Mid(c(k=2))` also
@@ -1259,8 +1193,14 @@ fn merge_inherited(
         }
 
         if let Some(existing) = target.components.get(&name) {
+            // MLS 3.7 §7.3: the base's own `redeclare` element replaces the
+            // replaceable declaration the base inherits; it is no second
+            // definition of the name.
+            let redeclared = existing.is_redeclare
+                && comp.is_replaceable
+                && place.in_segment(&target.components, &name);
             // MLS §5.6: Check if components are from same origin or have compatible types
-            if !inherited_components_are_identical(existing, &comp, &merged) {
+            if !redeclared && !inherited_components_are_identical(existing, &comp, &merged) {
                 return Err(Box::new(InstantiateError::conflicting_inheritance(
                     name.clone(),
                     "previous base",
@@ -1839,7 +1779,8 @@ pub fn get_effective_components_with_cache(
 
     // The class's own components override inherited ones. MLS 3.7 §7.1: each
     // stands at its declaration among the extends clauses, and a name met
-    // again keeps the earlier of its places.
+    // again keeps the earlier of its places, unless it is a `redeclare`
+    // element (§7.3), which stands where it is written.
     let mut place = InPlace::new(0, inherited.clause_places());
     for (name, comp) in &class.components {
         let own = Place::own(comp);
