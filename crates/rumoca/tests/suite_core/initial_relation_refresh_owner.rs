@@ -11,6 +11,7 @@ use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
 
 /// The tank example `Modelica.Fluid.Examples.AST_BatchPlant.Test
 /// .TankWithEmptyingPipe2`, its five components declared in `order`.
+#[cfg(feature = "msl-sim-tests")]
 fn tank_in_order(order: [&str; 5]) -> String {
     let declaration = |name: &str| match name {
         "ambient_fixed" => {
@@ -50,11 +51,15 @@ end Tank;
 /// Two declaration orders whose initialization did not converge (each declares
 /// `pipe2` before its boundary `ambient_fixed1`): the example's own, and one
 /// that starts with the pipe.
+#[cfg(feature = "msl-sim-tests")]
 const ORDERS: [[&str; 5]; 2] = [
     ["ambient_fixed", "tank1", "pipe1", "pipe2", "ambient_fixed1"],
     ["pipe2", "ambient_fixed1", "ambient_fixed", "tank1", "pipe1"],
 ];
 
+/// Needs the MSL on disk, so it is built only where the MSL tests are: a run
+/// without them does not have the fixture, and with them it is required.
+#[cfg(feature = "msl-sim-tests")]
 #[test]
 fn initialization_converges_whatever_order_the_components_are_declared_in() {
     let root = super::native_linear_solve::msl_root().expect("the required MSL fixture exists");
