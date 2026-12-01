@@ -124,11 +124,12 @@ pub use linear_op::{
     FoldInitialSource, FoldTensorNode, FoldTensorUpdate, FoldTensorUpdateStore,
     FunctionConditionalArmProgram, FunctionConditionalOwnerId, FunctionConditionalProgram,
     FunctionFoldProgram, IntegerPower, IntegerPowerStep, IntegerPowerSteps, LinearOp,
-    LoadIndexClass, MAX_TENSOR_LANES, MatrixProductShape, RandomGenerator, Reg,
-    ScalarProgramRegisterError, ScalarProgramRegisterFlow, StridedOperand, TargetAssignmentShape,
-    TensorConcatenateSource, TensorIndex, TensorInputKind, TensorUpdateSubscript, UnaryOp,
-    load_index_classes, pack_registers, prune_dead_constants, prune_unread_pure_operations,
-    resolve_indexed_slot, slice_to_output, slice_to_outputs,
+    LoadIndexClass, MAX_TENSOR_LANES, MatrixProductShape, PassedCallInput, PassedCallInputSource,
+    RandomGenerator, Reg, ScalarProgramRegisterError, ScalarProgramRegisterFlow, StridedOperand,
+    TargetAssignmentShape, TensorConcatenateSource, TensorIndex, TensorInputKind,
+    TensorUpdateSubscript, UnaryOp, load_index_classes, pack_registers, passed_pure_call_inputs,
+    prune_dead_constants, prune_unread_pure_operations, resolve_indexed_slot, slice_to_output,
+    slice_to_outputs,
 };
 pub use model::*;
 pub use parameter_classification::{ExcludedParameter, ExclusionReason, ParameterClassification};

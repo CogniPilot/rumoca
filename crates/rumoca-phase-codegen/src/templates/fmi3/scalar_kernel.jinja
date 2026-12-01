@@ -109,8 +109,19 @@
 seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else %}{{ index }}{% endif %}]
 {%- endmacro %}
 
+{#- The address a pure call reads input `index` from: its registers, or, for a
+    range only that call reads and one load of parameters or one fill of zeros
+    defines (`solve::passed_pure_call_inputs`), the parameter slots themselves
+    or the unit's zero table (`rmc_call_zeros`, as wide as the widest input
+    of any owner), so the program copies neither. #}
+{%- macro call_input(op, index, start) -%}
+{%- set passed = op.passed_inputs[index] if op.passed_inputs is defined else none -%}
+{%- if passed and passed.parameters is defined %}&m->p[{{ passed.parameters }}]{% elif passed and passed.zeros is defined %}rmc_call_zeros{% else %}&r[{{ start }}]{% endif -%}
+{%- endmacro %}
 {%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false, lane_seed_slots=none) %}
-{%- if op.kind == "Const" %}    r[{{ op.dst }}] = {{ scalar_const(op) }};
+{%- if op.passed_away is defined and op.passed_away %}
+{#- A pure call reads this range where its values already are (`call_input`). #}
+{%- elif op.kind == "Const" %}    r[{{ op.dst }}] = {{ scalar_const(op) }};
 {%- elif op.kind == "LoadTime" %}    r[{{ op.dst }}] = rmc_now(m);
 {%- elif op.kind == "LoadY" %}    r[{{ op.dst }}] = m->y[{% if op.load_arg is defined %}a[{{ op.load_arg }}]{% else %}{{ op.index }}{% endif %}];
 {%- elif op.kind == "LoadP" %}    r[{{ op.dst }}] = m->p[{% if op.load_arg is defined %}a[{{ op.load_arg }}]{% else %}{{ op.index }}{% endif %}];
@@ -132,10 +143,10 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- if op.call_demand is defined and pure_call_variants is defined and pure_call_variants[callee ~ op.call_demand] is defined %}{% set callee = callee ~ op.call_demand %}{% endif -%}
 {%- if device %}
     {#- C++ takes no address of a compound literal: the inputs are a named array. #}
-    const double* call_in[]={ {% for start in op.input_starts %}&r[{{ start }}],{% else %}NULL{% endfor %} };
+    const double* call_in[]={ {% for start in op.input_starts %}{{ call_input(op, loop.index0, start) }},{% else %}NULL{% endfor %} };
     int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
 {%- else %}
-    int status={{ callee }}((const double*[]){ {% for start in op.input_starts %}&r[{{ start }}],{% else %}NULL{% endfor %} }, &r[{{ op.dst }}], &observer);
+    int status={{ callee }}((const double*[]){ {% for start in op.input_starts %}{{ call_input(op, loop.index0, start) }},{% else %}NULL{% endfor %} }, &r[{{ op.dst }}], &observer);
 {%- endif %}
 {% if observation_mode == 2 %}
     warnings.notices=context.notices;

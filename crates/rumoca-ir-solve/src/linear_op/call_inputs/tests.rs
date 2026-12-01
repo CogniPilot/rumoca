@@ -1,0 +1,191 @@
+//! The pure-call input ranges a renderer may pass where their values are.
+
+use super::*;
+use crate::{
+    SolveArithmeticProfile, SolveIntegerDomain, SolvePureCallIdentity, SolvePureCallOutput,
+    SolvePureCallSite, SolvePureCallTable, SolveRealFormat, SolveScalarType, SolveValueType,
+};
+use rumoca_core::{SourceId, Span};
+
+fn span() -> Span {
+    Span::from_offsets(SourceId::from_source_name("PassedInputs.mo"), 0, 1)
+}
+
+/// A pure call of two vectors of three reals returning the first, whose
+/// site carries a directional form (inputs: primal, tangent, primal, tangent).
+fn site() -> SolvePureCallSite {
+    let profile =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+    let vector = SolveValueType::tensor(SolveScalarType::real(profile), vec![3]).unwrap();
+    let table = SolvePureCallTable::construct(profile, |table| {
+        table.add_owner(
+            SolvePureCallIdentity::issued(std::num::NonZeroU64::new(1).unwrap()),
+            vec![vector.clone(), vector.clone()],
+            vec![SolvePureCallOutput::result(vector)],
+            span(),
+            |builder, inputs, outputs| {
+                let value = builder.load(inputs[0], span())?;
+                builder.store(outputs[0], value, span())
+            },
+        )?;
+        Ok(())
+    })
+    .expect("a passthrough owner constructs");
+    table.owners()[0].call_site()
+}
+
+fn parameters(dst_start: Reg, input_start: usize) -> LinearOp {
+    LinearOp::TensorLoad {
+        dst_start,
+        input: TensorInputKind::P,
+        input_start,
+        count: 3,
+        seed_start: None,
+        lanes: 1,
+    }
+}
+
+fn call(input_starts: &[Reg]) -> LinearOp {
+    LinearOp::PureCall {
+        dst_start: 20,
+        input_starts: input_starts.into(),
+        site: site(),
+    }
+}
+
+#[test]
+fn a_parameter_table_only_the_call_reads_is_passed_in_place() {
+    let program = [
+        parameters(0, 10),
+        parameters(3, 40),
+        call(&[0, 3]),
+        LinearOp::StoreOutput { src: 20 },
+    ];
+    assert_eq!(
+        passed_pure_call_inputs(&program),
+        vec![
+            PassedCallInput {
+                call: 2,
+                input: 0,
+                count: 3,
+                source: PassedCallInputSource::Parameters { start: 10 },
+                defined_by: 0,
+            },
+            PassedCallInput {
+                call: 2,
+                input: 1,
+                count: 3,
+                source: PassedCallInputSource::Parameters { start: 40 },
+                defined_by: 1,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_table_read_elsewhere_or_loaded_otherwise_keeps_its_registers() {
+    // Read again after the call, read by a move before it, loaded from the
+    // coordinate, loaded word by word, or loaded with a seed lane.
+    let read_after = [
+        parameters(0, 10),
+        parameters(3, 40),
+        call(&[0, 3]),
+        LinearOp::StoreOutput { src: 1 },
+    ];
+    let read_before = [
+        parameters(0, 10),
+        LinearOp::Move { dst: 9, src: 2 },
+        parameters(3, 40),
+        call(&[0, 3]),
+        LinearOp::StoreOutput { src: 9 },
+    ];
+    let coordinate = [
+        LinearOp::TensorLoad {
+            dst_start: 0,
+            input: TensorInputKind::Y,
+            input_start: 10,
+            count: 3,
+            seed_start: None,
+            lanes: 1,
+        },
+        parameters(3, 40),
+        call(&[0, 3]),
+        LinearOp::StoreOutput { src: 20 },
+    ];
+    let scalar_loads = [
+        LinearOp::LoadP { dst: 0, index: 10 },
+        LinearOp::LoadP { dst: 1, index: 11 },
+        LinearOp::LoadP { dst: 2, index: 12 },
+        parameters(3, 40),
+        call(&[0, 3]),
+        LinearOp::StoreOutput { src: 20 },
+    ];
+    for (name, program) in [
+        ("read after", &read_after[..]),
+        ("read before", &read_before[..]),
+        ("coordinate", &coordinate[..]),
+        ("scalar loads", &scalar_loads[..]),
+    ] {
+        let passed = passed_pure_call_inputs(program);
+        assert!(
+            passed.iter().all(|input| input.input == 1),
+            "{name}: only the second table is passed: {passed:?}"
+        );
+        assert_eq!(passed.len(), 1, "{name}: {passed:?}");
+    }
+}
+
+#[test]
+fn a_zero_tangent_of_a_directional_call_is_passed_as_zeros() {
+    let directional = site().directional().expect("a directional form").clone();
+    let program = |zero: f64| {
+        vec![
+            parameters(0, 10),
+            LinearOp::Const {
+                dst: 9,
+                value: zero,
+            },
+            LinearOp::TensorFill {
+                dst_start: 3,
+                value_start: 9,
+                count: 3,
+                lanes: 1,
+            },
+            parameters(10, 40),
+            LinearOp::TensorFill {
+                dst_start: 13,
+                value_start: 9,
+                count: 3,
+                lanes: 1,
+            },
+            LinearOp::PureCallDirectional {
+                dst_start: 20,
+                input_starts: vec![0, 3, 10, 13].into(),
+                site: directional.clone(),
+            },
+            LinearOp::StoreOutput { src: 20 },
+        ]
+    };
+    let passed = passed_pure_call_inputs(&program(0.0));
+    let sources: Vec<_> = passed
+        .iter()
+        .map(|input| (input.input, input.source))
+        .collect();
+    assert_eq!(
+        sources,
+        vec![
+            (0, PassedCallInputSource::Parameters { start: 10 }),
+            (1, PassedCallInputSource::Zeros),
+            (2, PassedCallInputSource::Parameters { start: 40 }),
+            (3, PassedCallInputSource::Zeros),
+        ]
+    );
+    // A negative zero is not the table of positive zeros.
+    let passed = passed_pure_call_inputs(&program(-0.0));
+    assert!(
+        passed
+            .iter()
+            .all(|input| input.source != PassedCallInputSource::Zeros),
+        "{passed:?}"
+    );
+}
