@@ -95,7 +95,7 @@ impl<'dae> PhasorSources<'dae> {
             .filter_map(|(target, value)| {
                 let query = ProofQuery::default();
                 let target = scalar_coordinate(view, target, None, &query)?;
-                Some((target, phasor_of(view, value, target, &query)?))
+                Some((target, phasor_of(view, value, target, None, &query)?))
             });
         let array_facts = view
             .continuous_owners()
@@ -132,12 +132,14 @@ impl<'dae> PhasorSources<'dae> {
     }
 }
 
-/// The phasor `value` is a function of, when it reduces to an angle of two
-/// visible scalars other than `target`, or to the cosine of one.
+/// The phasor `value`, read in `frame`, is a function of, when it reduces to
+/// an angle of two visible scalars other than `target`, or to the cosine of
+/// one.
 fn phasor_of<'dae>(
     view: dae::DaeView<'dae>,
     value: dae::ExprId<'dae>,
     target: ScalarCoordinate,
+    frame: Option<&CallFrame<'_, 'dae>>,
     query: &ProofQuery<'dae>,
 ) -> Option<PhasorFact> {
     let (function, operands) = match view.expression(value)?.operation() {
@@ -146,11 +148,11 @@ fn phasor_of<'dae>(
             arguments,
         } if arguments.len() == 1 => (
             solve::SolvePhasorFunction::CosineOfAngle,
-            angle_operands(view, arguments.get(0)?, None, query)?,
+            angle_operands(view, arguments.get(0)?, frame, query)?,
         ),
         _ => (
             solve::SolvePhasorFunction::Angle,
-            angle_operands(view, value, None, query)?,
+            angle_operands(view, value, frame, query)?,
         ),
     };
     if operands.im == target || operands.re == target || operands.im == operands.re {
