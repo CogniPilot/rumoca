@@ -123,3 +123,13 @@ fn a_discrete_channel_is_scored_as_before() {
     let metric = compared(&constant(NOISE).1, &constant(0.0).1, true);
     assert!(metric.normalized_l1_error > 0.0);
 }
+
+/// The metric says which channels the rule decided, so triage can list them.
+#[test]
+fn the_metric_records_an_exact_zero() {
+    assert!(compared(&constant(NOISE).1, &constant(0.0).1, false).exact_zero);
+    assert!(!compared(&constant(0.5).1, &constant(0.0).1, false).exact_zero);
+    assert!(!compared(&constant(NOISE).1, &constant(2.0 * NOISE).1, false).exact_zero);
+    // Both exactly zero: there is no error to remove, and the rule holds.
+    assert!(compared(&constant(0.0).1, &constant(0.0).1, false).exact_zero);
+}
