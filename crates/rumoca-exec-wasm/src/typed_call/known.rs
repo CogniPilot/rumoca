@@ -176,23 +176,6 @@ impl Emitter<'_> {
             None => self.intervals[register.index()],
         }
     }
-
-    /// Bound the Integer `operation` defines from what is known of its
-    /// operands, when the plan did not.
-    pub(super) fn refine_interval(&mut self, operation: &solve::SolveOperation) {
-        let mut destination = None;
-        operation.visit_output_registers(|register| destination = Some(register));
-        let Some(destination) = destination else {
-            return;
-        };
-        if self.intervals[destination.index()].is_some() || !self.is_scalar(destination) {
-            return;
-        }
-        let bounds = self
-            .plan
-            .interval_with(self.program, operation, |register| self.interval(register));
-        self.intervals[destination.index()] = bounds;
-    }
 }
 
 /// Aggregates with more cells than this are not tracked.

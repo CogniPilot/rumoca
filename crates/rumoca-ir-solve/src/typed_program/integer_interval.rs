@@ -107,6 +107,33 @@ impl SolveIntegerInterval {
         Self::span(domain, *corners.iter().min()?, *corners.iter().max()?)
     }
 
+    /// Truncating quotient by a divisor whose every member is at least one.
+    /// Division is then monotone in each operand and cannot overflow or divide
+    /// by zero; any other divisor has no interval, because it may fault.
+    #[must_use]
+    pub fn quotient(self, divisor: Self, domain: SolveIntegerDomain) -> Option<Self> {
+        if divisor.low < 1 {
+            return None;
+        }
+        let corners = [
+            self.low / divisor.low,
+            self.low / divisor.high,
+            self.high / divisor.low,
+            self.high / divisor.high,
+        ];
+        Self::span(domain, *corners.iter().min()?, *corners.iter().max()?)
+    }
+
+    /// Either value: the smallest interval holding both, as a selection between
+    /// them yields.
+    #[must_use]
+    pub fn hull(self, other: Self) -> Self {
+        Self {
+            low: self.low.min(other.low),
+            high: self.high.max(other.high),
+        }
+    }
+
     /// The smaller of two values; it never leaves the operands' range.
     #[must_use]
     pub fn minimum(self, other: Self) -> Self {
@@ -150,6 +177,7 @@ impl SolveIntegerInterval {
             SolveBinaryOperator::Add => self.add(other, domain),
             SolveBinaryOperator::Subtract => self.subtract(other, domain),
             SolveBinaryOperator::Multiply => self.multiply(other, domain),
+            SolveBinaryOperator::IntegerQuotient => self.quotient(other, domain),
             SolveBinaryOperator::Min => Some(self.minimum(other)),
             SolveBinaryOperator::Max => Some(self.maximum(other)),
             _ => None,
@@ -265,6 +293,43 @@ mod tests {
         assert_eq!((negative.low(), negative.high()), (2, 5));
         let positive = span(domain, 2, 5).abs(domain).unwrap();
         assert_eq!((positive.low(), positive.high()), (2, 5));
+    }
+
+    #[test]
+    fn a_quotient_by_a_positive_divisor_is_bounded_by_its_corners() {
+        let domain = domain(-100, 100);
+        let q = span(domain, -7, 9)
+            .binary(
+                SolveBinaryOperator::IntegerQuotient,
+                span(domain, 2, 3),
+                domain,
+            )
+            .unwrap();
+        // -7/2 = -3 (truncating), 9/2 = 4.
+        assert_eq!((q.low(), q.high()), (-3, 4));
+    }
+
+    #[test]
+    fn a_quotient_whose_divisor_may_be_zero_or_negative_has_no_interval() {
+        let domain = domain(-100, 100);
+        let dividend = span(domain, 1, 9);
+        for divisor in [
+            span(domain, 0, 3),
+            span(domain, -3, -1),
+            span(domain, -1, 1),
+        ] {
+            assert_eq!(
+                dividend.binary(SolveBinaryOperator::IntegerQuotient, divisor, domain),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn the_hull_of_two_intervals_holds_both() {
+        let domain = domain(-100, 100);
+        let hull = span(domain, -5, 1).hull(span(domain, 3, 8));
+        assert_eq!((hull.low(), hull.high()), (-5, 8));
     }
 
     #[test]

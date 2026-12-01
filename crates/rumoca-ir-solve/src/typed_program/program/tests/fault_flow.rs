@@ -208,3 +208,79 @@ fn bounded_fold_keeps_an_integer_fault_and_prunes_a_proven_total_transition() {
         assert_eq!(class_of_last(&program), expected);
     }
 }
+
+fn destination_of(operation: &SolveOperation) -> SolveRegisterId {
+    let mut found = None;
+    operation.visit_output_registers(|register| found = Some(register));
+    found.expect("operation defines a register")
+}
+
+fn interval_of_last(program: &TypedProgram) -> Option<(i64, i64)> {
+    let last = program.operations().last().unwrap().operation();
+    program
+        .integer_intervals()
+        .register(destination_of(last))
+        .map(|interval| (interval.low(), interval.high()))
+}
+
+#[test]
+fn a_quotient_by_a_positive_divisor_cannot_fault_and_has_its_interval() {
+    let arithmetic = profile();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let seven = builder.constant(SolveValue::integer(arithmetic, 7).unwrap(), span(0))?;
+        let two = builder.constant(SolveValue::integer(arithmetic, 2).unwrap(), span(1))?;
+        builder.binary(SolveBinaryOperator::IntegerQuotient, seven, two, span(2))?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(class_of_last(&program), FaultClass::CannotFault);
+    assert_eq!(interval_of_last(&program), Some((3, 3)));
+}
+
+#[test]
+fn a_quotient_by_a_divisor_that_may_be_zero_may_fault_and_has_no_interval() {
+    let arithmetic = profile();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let seven = builder.constant(SolveValue::integer(arithmetic, 7).unwrap(), span(0))?;
+        let zero = builder.constant(SolveValue::integer(arithmetic, 0).unwrap(), span(1))?;
+        builder.binary(SolveBinaryOperator::IntegerQuotient, seven, zero, span(2))?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        class_of_last(&program),
+        FaultClass::MayFault(FaultKind::IntegerArithmetic)
+    );
+    assert_eq!(interval_of_last(&program), None);
+}
+
+#[test]
+fn a_select_between_bounded_integers_has_the_hull_of_both() {
+    let arithmetic = profile();
+    let program = TypedProgram::construct(arithmetic, |builder| {
+        let two = builder.constant(SolveValue::integer(arithmetic, 2).unwrap(), span(0))?;
+        let nine = builder.constant(SolveValue::integer(arithmetic, 9).unwrap(), span(1))?;
+        let less = builder.compare(SolveCompareOperator::Less, two, nine, span(2))?;
+        builder.select(less, two, nine, span(3))?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(interval_of_last(&program), Some((2, 9)));
+}
+
+#[test]
+fn a_region_body_sees_the_intervals_of_its_binders_as_entered() {
+    // 1..=4 squared: inside the map body, the binder spans 1..=4 and its
+    // square 1..=16; the body's own construction alone knows neither.
+    let program = map_squaring_binder(4);
+    let SolveOperation::Map { body, .. } = program.operations()[0].operation() else {
+        panic!("operation 0 is the map");
+    };
+    let body = body.body();
+    let square = destination_of(body.operations()[1].operation());
+    let entered = program.integer_intervals().region(0, 0).unwrap();
+    let interval = entered.register(square).unwrap();
+    assert_eq!((interval.low(), interval.high()), (1, 16));
+    assert_eq!(body.integer_intervals().register(square), None);
+    assert!(program.integer_intervals().region(0, 1).is_none());
+}

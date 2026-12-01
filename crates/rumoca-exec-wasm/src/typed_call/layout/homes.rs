@@ -26,22 +26,6 @@ pub(in crate::typed_call) enum Home {
 /// Closed bounds `(lowest, highest)` of an Integer value.
 pub(in crate::typed_call) type Interval = (i64, i64);
 
-/// The bounds a fold, map or comprehension binder stays within.
-pub(super) fn binder_intervals(
-    domain: &rumoca_core::StructuredIndexDomain,
-) -> Vec<Option<Interval>> {
-    domain
-        .binders
-        .iter()
-        .map(|binder| {
-            Some((
-                binder.lower.min(binder.upper),
-                binder.lower.max(binder.upper),
-            ))
-        })
-        .collect()
-}
-
 /// How many wasm locals of each kind a plan (or a plan and its regions) needs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::typed_call) struct LocalCounts {
@@ -142,7 +126,7 @@ impl FramePlan {
         program: &solve::TypedProgram,
         operation: &solve::SolveOperation,
         destination: solve::SolveRegisterId,
-        interval: Option<Interval>,
+        (interval, prunable): (Option<Interval>, bool),
     ) -> Option<super::Home> {
         use solve::SolveOperation as O;
         if !self.promotes || self.escapes[destination.index()] || !is_single(program, destination) {
@@ -158,8 +142,8 @@ impl FramePlan {
                 real: false,
             });
         }
-        let proven = interval.is_some();
-        if !self.read[destination.index()] && cannot_fault(operation, proven) {
+        // Unread, pure and unable to fault (Solve's class): no code defines it.
+        if !self.read[destination.index()] && prunable {
             return Some(super::Home::Unused);
         }
         let real = matches!(
@@ -194,112 +178,5 @@ impl FramePlan {
             }
             _ => None,
         }
-    }
-}
-
-impl FramePlan {
-    pub(super) fn register_intervals(
-        &self,
-        registers: &[solve::SolveRegisterId],
-    ) -> Vec<Option<Interval>> {
-        registers
-            .iter()
-            .map(|register| self.intervals[register.index()])
-            .collect()
-    }
-
-    /// The bounds of the Integer value `operation` defines, when every operand
-    /// is bounded and the result cannot leave its domain or the `i64` range.
-    pub(super) fn interval_of(
-        &self,
-        program: &solve::TypedProgram,
-        operation: &solve::SolveOperation,
-    ) -> Option<Interval> {
-        self.interval_with(program, operation, |register| {
-            self.intervals[register.index()]
-        })
-    }
-
-    /// The bounds of the Integer value `operation` defines, given the bounds
-    /// `operand` knows of its operands.
-    pub(in crate::typed_call) fn interval_with(
-        &self,
-        program: &solve::TypedProgram,
-        operation: &solve::SolveOperation,
-        known: impl Fn(solve::SolveRegisterId) -> Option<Interval>,
-    ) -> Option<Interval> {
-        use solve::SolveBinaryOperator as B;
-        use solve::SolveOperation as O;
-        let operand = |register: &solve::SolveRegisterId| known(*register);
-        let result = match operation {
-            O::Constant { value, .. } => match value.kind() {
-                solve::SolveValueKind::Integer(value) => (value, value),
-                _ => return None,
-            },
-            O::Load { slot, .. } => self.slot_intervals.get(slot.index()).copied().flatten()?,
-            O::Binary {
-                operator, lhs, rhs, ..
-            } => {
-                let ((low_l, high_l), (low_r, high_r)) = (operand(lhs)?, operand(rhs)?);
-                match operator {
-                    B::Add => (low_l.checked_add(low_r)?, high_l.checked_add(high_r)?),
-                    B::Subtract => (low_l.checked_sub(high_r)?, high_l.checked_sub(low_r)?),
-                    B::Multiply => {
-                        let corners = [
-                            low_l.checked_mul(low_r)?,
-                            low_l.checked_mul(high_r)?,
-                            high_l.checked_mul(low_r)?,
-                            high_l.checked_mul(high_r)?,
-                        ];
-                        (*corners.iter().min()?, *corners.iter().max()?)
-                    }
-                    // A divisor above zero: truncating division is monotone in each
-                    // operand and cannot overflow.
-                    B::IntegerQuotient if low_r >= 1 => {
-                        let corners = [
-                            low_l / low_r,
-                            low_l / high_r,
-                            high_l / low_r,
-                            high_l / high_r,
-                        ];
-                        (*corners.iter().min()?, *corners.iter().max()?)
-                    }
-                    B::Min => (low_l.min(low_r), high_l.min(high_r)),
-                    B::Max => (low_l.max(low_r), high_l.max(high_r)),
-                    _ => return None,
-                }
-            }
-            O::Select {
-                if_true, if_false, ..
-            } => {
-                let ((low_t, high_t), (low_f, high_f)) = (operand(if_true)?, operand(if_false)?);
-                (low_t.min(low_f), high_t.max(high_f))
-            }
-            _ => return None,
-        };
-        let destination = {
-            let mut found = None;
-            operation.visit_output_registers(|register| found = Some(register));
-            found?
-        };
-        let solve::SolveScalarType::Integer(domain) =
-            program.register_types()[destination.index()].element_type()
-        else {
-            return None;
-        };
-        (result.0 >= domain.minimum() && result.1 <= domain.maximum()).then_some(result)
-    }
-}
-
-/// Whether `operation` has no effect besides defining its register, so that
-/// an unread result needs no code. `proven` is set when the result's Integer
-/// bounds exclude every overflow.
-fn cannot_fault(operation: &solve::SolveOperation, proven: bool) -> bool {
-    use solve::SolveOperation as O;
-    match operation {
-        O::Load { .. } | O::Constant { .. } | O::Compare { .. } | O::Select { .. } => true,
-        O::Convert { operator, .. } => *operator == solve::SolveConversionOperator::IntegerToReal,
-        O::Unary { .. } | O::Binary { .. } => proven,
-        _ => false,
     }
 }
