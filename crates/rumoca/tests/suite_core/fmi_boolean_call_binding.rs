@@ -1,6 +1,10 @@
-//! A pure call whose Boolean input is a proven constant is bound in Solve IR
-//! and rendered through its own specialized body; a call whose Boolean is an
-//! editable parameter or an input keeps the general body. This is the render
+//! A pure call whose Boolean input has a proven value is bound in Solve IR and
+//! rendered through its own specialized body; a call whose Boolean is an
+//! editable parameter or an input keeps the general body. An input is proven
+//! in one of two ways (`ScalarBooleanCall::bindings`): it is loaded from a
+//! cell the FMI storage proof shows no one can write (a `constant`), or it
+//! already reached the call as a literal (a `final` parameter, which is
+//! evaluated at translation). This is the render
 //! half of `cli_target_fmi::constant_parameters`, which also runs the FMU and
 //! is built only with the template-runtime tests.
 
@@ -22,7 +26,9 @@ fn rendered(file: &str) -> String {
 
 /// Only the call bound to the constant `fixedOff` takes the specialized body,
 /// for value calls (`rmc_assign.c`) and fault-observation calls (`model.c`)
-/// alike.
+/// alike. `fixedOff` is read from its parameter cell, so the call is bound
+/// only because the FMI storage proof holds for that cell: with no proven
+/// cell reaching the renderer this row fails.
 #[test]
 fn only_the_proven_constant_boolean_selects_the_bound_body() {
     for (file, kind) in [
@@ -45,11 +51,13 @@ fn only_the_proven_constant_boolean_selects_the_bound_body() {
     }
 }
 
-/// A `final` Boolean parameter is not a literal: the call is bound through the
-/// FMI storage proof that its value never changes (`calculatedParameter`,
-/// `variability="fixed"`), not through argument folding.
+/// A `final` Boolean parameter is evaluated at translation, so its value
+/// reaches the call as a literal and the call is bound without the storage
+/// proof (which admits only constants; a parameter start grants none). This
+/// row is the literal arm of the binding: it passes with no proven cell at
+/// all and fails when literal inputs are not bound.
 #[test]
-fn a_final_boolean_parameter_binds_through_the_storage_proof() {
+fn a_final_boolean_parameter_reaches_the_call_as_a_literal_and_binds() {
     let source = format!(
         "{SOURCE}\nmodel FinalFlag\n  extends BooleanControl;\n  final parameter Boolean on = true;\n  \
          output Real finalPressure = pressure(on,speed,{{2,3,4}});\nend FinalFlag;\n"
