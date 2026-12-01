@@ -178,10 +178,14 @@ pub(super) fn judge_trace_errors(
         if band.is_none_or(|band| band == rumoca_msl_quality::BandLabel::High) {
             continue;
         }
-        // The old side's mass is its anchor: the mass it was last ranked at.
-        let (old_band, old_mass) = before.get(model).map_or((None, 0.0), |old| {
-            (trace_of(old).0, old.mass_anchor().unwrap_or(0.0))
-        });
+        // The verdict is against the old side's anchor, the mass it was last
+        // ranked at. The totals are sums of the runs' own masses, so a model's
+        // share of their rise is measured from the old side's own mass.
+        let (old_band, old_run_mass) = before.get(model).map_or((None, 0.0), trace_of);
+        let old_mass = before
+            .get(model)
+            .and_then(rumoca_msl_quality::ModelState::mass_anchor)
+            .unwrap_or(0.0);
         let got_worse = match old_band {
             None | Some(rumoca_msl_quality::BandLabel::High) => true,
             // A model that stays in its band is ranked by the one ranking
@@ -190,7 +194,7 @@ pub(super) fn judge_trace_errors(
         };
         if !got_worse {
             // A model judged no worse adds no rise to the total.
-            remainder.violation_mass_total -= (mass - old_mass).max(0.0);
+            remainder.violation_mass_total -= (mass - old_run_mass).max(0.0);
             continue;
         }
         let Some(entry) = reviewed.get(model).filter(|_| old_band.is_none()) else {

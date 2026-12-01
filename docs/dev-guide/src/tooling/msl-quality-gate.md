@@ -190,7 +190,9 @@ A model's violation mass is ranked by the same rule against its own anchor,
 `ranked_trace_violation_mass`, in the two places that compare it: the floor
 over the models scored in both runs, and the crossing from one gate version to
 the next. A model inside its band holds that floor where it was. There is no
-other tolerance on a single model's movement.
+other tolerance on a single model's movement. The ranking floor was chosen for
+the mean channel error; applied to the mass it means a violation mass under
+1e-4 is never ranked.
 
 Both constants are engineering choices, not measurements. A model that
 amplifies a last-bit change by more than the band is still listed, and the
