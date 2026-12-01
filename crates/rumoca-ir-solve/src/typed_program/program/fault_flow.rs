@@ -11,9 +11,9 @@
 //! definition.
 
 use super::{
-    LaneExactness, SolveBinaryOperator, SolveFiniteCheck, SolveOperation, SolveProgramRegion,
-    SolveRegisterId, SolveScalarType, SolveSlot, SolveSpannedOperation, SolveStorageClass,
-    SolveTensorViewAxis, SolveUnaryOperator, SolveValueType,
+    LaneExactness, SolveAssertionMessage, SolveBinaryOperator, SolveFiniteCheck, SolveOperation,
+    SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlot, SolveSpannedOperation,
+    SolveStorageClass, SolveTensorViewAxis, SolveUnaryOperator, SolveValueType,
 };
 use crate::SolveValueKind;
 use crate::fault::{FaultClass, FaultKind};
@@ -29,6 +29,13 @@ pub(super) struct FaultFlow {
     lanes: Box<[LaneExactness]>,
     /// For a loop operation: the exactness of the operations of one pass.
     pass_lanes: Box<[Option<LaneExactness>]>,
+    /// The Integer interval of each register, by register index.
+    intervals: Box<[Interval]>,
+    /// For each operation: the flows of its region bodies, analysed under
+    /// the intervals of their captures and binders: a map one; a fold its
+    /// transition, then its predicate when it has one; a conditional or an
+    /// assigned conditional two, true then false; an assertion its message.
+    regions: Box<[Box<[FaultFlow]>]>,
 }
 
 impl FaultFlow {
@@ -54,11 +61,24 @@ impl FaultFlow {
             classes: facts.iter().map(|facts| facts.class).collect(),
             lanes: facts.iter().map(|facts| facts.lanes).collect(),
             pass_lanes: facts.iter().map(|facts| facts.pass_lanes).collect(),
+            regions: facts.into_iter().map(|facts| facts.regions).collect(),
+            intervals: flow.intervals.into_boxed_slice(),
         }
     }
 
     pub(super) fn classes(&self) -> &[FaultClass] {
         &self.classes
+    }
+
+    /// The Integer interval of `register`, when one is proven.
+    pub(super) fn interval(&self, register: SolveRegisterId) -> Interval {
+        self.intervals.get(register.index()).copied().flatten()
+    }
+
+    /// The flows of the region bodies of `operation`, in region order (see
+    /// [`FaultFlow::regions`]); empty for an operation without regions.
+    pub(super) fn regions(&self, operation: usize) -> &[FaultFlow] {
+        self.regions.get(operation).map_or(&[], |regions| regions)
     }
 
     /// The exactness of the operations of one pass of loop operation
@@ -95,6 +115,39 @@ impl FaultFlow {
     }
 }
 
+/// The Integer intervals one program's construction proved for its
+/// registers, with the intervals of each region body as entered from it (see
+/// [`super::TypedProgram::integer_intervals`]).
+#[derive(Debug, Clone, Copy)]
+pub struct SolveIntegerIntervals<'a> {
+    pub(super) flow: &'a FaultFlow,
+}
+
+impl<'a> SolveIntegerIntervals<'a> {
+    /// The interval of `register`, when one is proven.
+    #[must_use]
+    pub fn register(self, register: SolveRegisterId) -> Option<SolveIntegerInterval> {
+        self.flow.interval(register)
+    }
+
+    /// The interval of every register, in register order.
+    pub fn registers(self) -> impl Iterator<Item = Option<SolveIntegerInterval>> + 'a {
+        self.flow.intervals.iter().copied()
+    }
+
+    /// The intervals of region body `index` of operation `operation`, under
+    /// the intervals of its captures and binders. A map has region 0; a fold
+    /// its transition 0 and its predicate 1; a conditional or an assigned
+    /// conditional 0 for true and 1 for false; an assertion its message 0.
+    #[must_use]
+    pub fn region(self, operation: usize, index: usize) -> Option<Self> {
+        self.flow
+            .regions(operation)
+            .get(index)
+            .map(|flow| Self { flow })
+    }
+}
+
 fn slot_intervals(slots: &[SolveSlot], inputs: &[Interval]) -> Vec<Interval> {
     let mut next = inputs.iter().copied();
     slots
@@ -112,14 +165,16 @@ struct Facts {
     class: FaultClass,
     lanes: LaneExactness,
     pass_lanes: Option<LaneExactness>,
+    regions: Box<[FaultFlow]>,
 }
 
 impl Facts {
-    const fn of(class: FaultClass, lanes: LaneExactness) -> Self {
+    fn of(class: FaultClass, lanes: LaneExactness) -> Self {
         Self {
             class,
             lanes,
             pass_lanes: None,
+            regions: Box::default(),
         }
     }
 }
@@ -128,6 +183,7 @@ impl Facts {
 struct RegionFacts {
     class: FaultClass,
     lanes: LaneExactness,
+    flow: FaultFlow,
 }
 
 struct Analysis<'a> {
@@ -173,6 +229,7 @@ impl Analysis<'_> {
                     class: region.class,
                     lanes: LaneExactness::PassOrdered,
                     pass_lanes: Some(region.lanes),
+                    regions: Box::new([region.flow]),
                 }
             }
             O::Fold {
@@ -185,6 +242,11 @@ impl Analysis<'_> {
                 ..
             } => {
                 let region = self.region(initial.len(), captures, &domain.binders, transition);
+                // The early-exit predicate is entered like the transition.
+                let predicate = continuation.as_deref().map(|predicate| {
+                    self.region(initial.len(), captures, &domain.binders, predicate)
+                        .flow
+                });
                 Facts {
                     class: if state_captures.is_empty() && continuation.is_none() {
                         region.class
@@ -193,6 +255,7 @@ impl Analysis<'_> {
                     },
                     lanes: LaneExactness::PassOrdered,
                     pass_lanes: Some(region.lanes),
+                    regions: std::iter::once(region.flow).chain(predicate).collect(),
                 }
             }
             O::Conditional {
@@ -205,12 +268,36 @@ impl Analysis<'_> {
                     self.region(0, captures, &[], if_true),
                     self.region(0, captures, &[], if_false),
                 );
-                Facts::of(taken.class.join(other.class), taken.lanes.join(other.lanes))
+                let mut facts =
+                    Facts::of(taken.class.join(other.class), taken.lanes.join(other.lanes));
+                facts.regions = Box::new([taken.flow, other.flow]);
+                facts
             }
             _ => {
                 let class = self.leaf_class(operation);
-                Facts::of(class, self.leaf_lanes(operation, class))
+                let mut facts = Facts::of(class, self.leaf_lanes(operation, class));
+                facts.regions = self.effect_regions(operation);
+                facts
             }
+        }
+    }
+
+    /// The bodies of an operation classified as a whole (an assigned
+    /// conditional, an assertion's message), analysed only for the intervals
+    /// they are entered with.
+    fn effect_regions(&self, operation: &SolveOperation) -> Box<[FaultFlow]> {
+        use SolveOperation as O;
+        match operation {
+            O::AssignedConditional { program } => [program.if_true(), program.if_false()]
+                .into_iter()
+                .map(|arm| self.region(0, program.captures(), &[], arm).flow)
+                .collect(),
+            O::CheckAssertion {
+                captures,
+                message: SolveAssertionMessage::Captures { program },
+                ..
+            } => Box::new([self.region(0, captures, &[], program).flow]),
+            _ => Box::default(),
         }
     }
 
@@ -247,8 +334,20 @@ impl Analysis<'_> {
             } => self.integer_scalar(operation, *destination, |this, domain| {
                 this.intervals[lhs.index()]?.binary(*operator, this.intervals[rhs.index()]?, domain)
             }),
+            O::Select {
+                destination,
+                if_true,
+                if_false,
+                ..
+            } => {
+                if self.is_integer(*destination) && self.is_scalar(*destination) {
+                    self.intervals[destination.index()] = self.intervals[if_true.index()]
+                        .zip(self.intervals[if_false.index()])
+                        .map(|(taken, other)| taken.hull(other));
+                }
+                FaultClass::CannotFault
+            }
             O::Compare { .. }
-            | O::Select { .. }
             | O::Fill { .. }
             | O::ConstructAggregate { .. }
             | O::Concatenate { .. }
@@ -423,6 +522,7 @@ impl Analysis<'_> {
         RegionFacts {
             class: flow.region_class(body.operations(), body.slots()),
             lanes: flow.region_lanes(),
+            flow,
         }
     }
 }

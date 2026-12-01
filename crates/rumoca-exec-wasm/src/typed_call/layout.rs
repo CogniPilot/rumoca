@@ -9,7 +9,6 @@ mod report;
 use super::TypedCallCompileError;
 pub(crate) use demand::Demand;
 pub(super) use demand::{Liveness, visit_calls, visit_reads};
-use homes::binder_intervals;
 pub(super) use homes::{Home, Interval, LocalCounts};
 use lifetimes::Lifetimes;
 use outputs::OutputPolicy;
@@ -263,8 +262,9 @@ pub(super) struct FramePlan {
     /// Closed bounds an Integer register provably stays within, so operations
     /// that cannot fault emit no check.
     pub intervals: Vec<Option<Interval>>,
-    /// The same bounds for each slot, set by the parent for region inputs.
-    slot_intervals: Vec<Option<Interval>>,
+    /// The intervals Solve proved for this body's registers, read as each
+    /// register is planned.
+    proven: Vec<Option<Interval>>,
     /// Locals this body promotes, and the most it and its regions need at once.
     pub own_locals: LocalCounts,
     pub demand: LocalCounts,
@@ -487,7 +487,7 @@ impl FramePlan {
             read: Vec::new(),
             homes: Vec::new(),
             intervals: Vec::new(),
-            slot_intervals: Vec::new(),
+            proven: Vec::new(),
             own_locals: LocalCounts::default(),
             demand: LocalCounts::default(),
         }
@@ -616,7 +616,6 @@ impl FramePlan {
                 plan.output_slots.push(plan.slots.len());
             }
             plan.slots.push(range);
-            plan.slot_intervals.push(None);
             plan.placed.push(true);
             plan.slot_reusable.push(false);
         }
@@ -635,7 +634,7 @@ impl FramePlan {
             })
             .collect::<Vec<_>>();
         plan.hint_returned_registers(program, &hints);
-        plan.plan_regions(program, callees)?;
+        plan.plan_regions(program, callees, program.integer_intervals())?;
         plan.summarize_output_aliases(program);
         Ok(plan)
     }
@@ -648,13 +647,13 @@ impl FramePlan {
         callees: &Callees<'_>,
         input_borrows: &[Option<InputBorrow>],
         output_policy: OutputPolicy,
-        input_intervals: &[Option<Interval>],
+        entered: Option<solve::SolveIntegerIntervals<'_>>,
     ) -> Result<Self, TypedCallCompileError> {
         Self::region_hinted(
             program,
             base,
             callees,
-            (input_borrows, input_intervals),
+            (input_borrows, entered),
             (output_policy, &[], &Demand::all(), &[]),
         )
     }
@@ -665,7 +664,10 @@ impl FramePlan {
         program: &solve::TypedProgram,
         base: u32,
         callees: &Callees<'_>,
-        (input_borrows, input_intervals): (&[Option<InputBorrow>], &[Option<Interval>]),
+        (input_borrows, entered): (
+            &[Option<InputBorrow>],
+            Option<solve::SolveIntegerIntervals<'_>>,
+        ),
         (output_policy, hints, demand, inherited): RegionOutputs<'_>,
     ) -> Result<Self, TypedCallCompileError> {
         let mut plan = Self::at(base);
@@ -675,14 +677,12 @@ impl FramePlan {
         let mut input_index = 0;
         for slot in program.slots() {
             let count = bytes(slot.value_type())?;
-            let mut interval = None;
             let unloaded = slot.storage() == solve::SolveStorageClass::Input
                 && !plan.liveness.loads(plan.slots.len());
             let borrowed = if slot.storage() == solve::SolveStorageClass::Input {
                 let range = *input_borrows
                     .get(input_index)
                     .ok_or(TypedCallCompileError::SizeLimit)?;
-                interval = input_intervals.get(input_index).copied().flatten();
                 input_index += 1;
                 range
             } else {
@@ -713,7 +713,6 @@ impl FramePlan {
                 plan.output_slots.push(plan.slots.len());
             }
             plan.placed.push(!output);
-            plan.slot_intervals.push(interval);
             plan.slots.push(range);
             plan.slot_reusable
                 .push(borrowed.is_some_and(|borrow| borrow.reusable));
@@ -722,7 +721,9 @@ impl FramePlan {
             return Err(TypedCallCompileError::SizeLimit);
         }
         plan.hint_returned_registers(program, hints);
-        plan.plan_regions(program, callees)?;
+        // Solve proves the intervals of every region body it issues.
+        let entered = entered.ok_or(TypedCallCompileError::MissingRegionIntervals)?;
+        plan.plan_regions(program, callees, entered)?;
         Ok(plan)
     }
 
@@ -730,7 +731,12 @@ impl FramePlan {
         &mut self,
         program: &solve::TypedProgram,
         callees: &Callees<'_>,
+        intervals: solve::SolveIntegerIntervals<'_>,
     ) -> Result<(), TypedCallCompileError> {
+        self.proven = intervals
+            .registers()
+            .map(|interval| interval.map(|interval| (interval.low(), interval.high())))
+            .collect();
         self.find_forwardable_calls(program);
         self.plan_assigned_storage(program)?;
         let reads = homes::register_reads(
@@ -753,8 +759,12 @@ impl FramePlan {
             // Every register is below `base`; nothing the operation places at
             // or above it outlives the operation.
             let base = self.cursor;
-            let (regions, call, top) =
-                self.plan_private_storage(program, index, operation.operation(), base, callees)?;
+            let (regions, call, top) = self.plan_private_storage(
+                (program, index, operation.operation()),
+                base,
+                callees,
+                intervals,
+            )?;
             self.scratch_bytes = self.scratch_bytes.max(top);
             self.regions.push(regions);
             self.references
@@ -811,18 +821,20 @@ impl FramePlan {
     /// from `base`, and the end of that storage.
     fn plan_private_storage(
         &mut self,
-        program: &solve::TypedProgram,
-        index: usize,
-        operation: &solve::SolveOperation,
+        (program, index, operation): (&solve::TypedProgram, usize, &solve::SolveOperation),
         base: u32,
         callees: &Callees<'_>,
+        intervals: solve::SolveIntegerIntervals<'_>,
     ) -> Result<(Vec<Self>, Option<CallFrame>, u32), TypedCallCompileError> {
+        // Region `k` of this operation, entered under the intervals Solve
+        // proved for it.
+        let entered = |k: usize| intervals.region(index, k);
         match operation {
             solve::SolveOperation::CheckAssertion {
                 captures,
                 message: solve::SolveAssertionMessage::Captures { program: message },
                 ..
-            } => self.plan_assertion_message(captures, message, base, callees),
+            } => self.plan_assertion_message(captures, message, base, callees, entered(0)),
             solve::SolveOperation::AssignedConditional {
                 program: conditional,
             } => self.plan_conditional_storage(
@@ -831,7 +843,7 @@ impl FramePlan {
                 conditional.destinations(),
                 [conditional.if_true(), conditional.if_false()],
                 base,
-                callees,
+                (callees, [entered(0), entered(1)]),
             ),
             solve::SolveOperation::Conditional {
                 captures,
@@ -850,7 +862,7 @@ impl FramePlan {
                 destinations,
                 [if_true, if_false],
                 base,
-                callees,
+                (callees, [entered(0), entered(1)]),
             ),
             solve::SolveOperation::Map {
                 domain,
@@ -858,7 +870,8 @@ impl FramePlan {
                 body,
                 ..
             } => {
-                let region = self.plan_map_region(domain, captures, body, callees, base)?;
+                let region =
+                    self.plan_map_region((domain, captures, body), callees, base, entered(0))?;
                 let top = region.counter.offset + region.counter.bytes;
                 self.adopt(region.unshared_bytes)?;
                 Ok((vec![region], None, top))
@@ -880,16 +893,13 @@ impl FramePlan {
                 // Invariants must also survive all later iterations.
                 borrows.extend(self.capture_borrows(captures, false));
                 borrows.extend(vec![None; domain.binders.len()]);
-                let mut intervals = vec![None; destinations.len()];
-                intervals.extend(self.register_intervals(captures));
-                intervals.extend(binder_intervals(domain));
                 let mut region = Self::region(
                     transition.body(),
                     base,
                     callees,
                     &borrows,
                     OutputPolicy::Carried(destinations.len()),
-                    &intervals,
+                    entered(0),
                 )?;
                 let mut top = region.scratch_bytes;
                 region.counter = alloc(2, &mut top, 8)?;
@@ -902,8 +912,9 @@ impl FramePlan {
                 let predicate = self.plan_fold_predicate(
                     continuation.as_deref(),
                     top,
-                    (destinations, captures, binder_intervals(domain)),
+                    (destinations, captures, domain.binders.len()),
                     callees,
+                    entered(1),
                 )?;
                 if let Some(predicate) = predicate {
                     top = predicate.scratch_bytes;
@@ -928,11 +939,10 @@ impl FramePlan {
         destinations: &[solve::SolveRegisterId],
         branches: [&solve::SolveProgramRegion; 2],
         base: u32,
-        callees: &Callees<'_>,
+        (callees, entered): (&Callees<'_>, [Option<solve::SolveIntegerIntervals<'_>>; 2]),
     ) -> Result<(Vec<Self>, Option<CallFrame>, u32), TypedCallCompileError> {
         let (program, index, references, demand) = source;
         let borrows = self.conditional_borrows(index, captures);
-        let intervals = self.register_intervals(captures);
         // The buffers the arms may build large results in are the parent's, so
         // they are reserved before the arms start above them.
         let buffers = if references {
@@ -951,7 +961,7 @@ impl FramePlan {
             }
         }
         let mut arms = Vec::new();
-        for arm in branches {
+        for (arm, entered) in branches.into_iter().zip(entered) {
             let hints = buffers
                 .iter()
                 .map(|reserved| {
@@ -965,7 +975,7 @@ impl FramePlan {
                 arm.body(),
                 base,
                 callees,
-                (&borrows, &intervals),
+                (&borrows, entered),
                 (OutputPolicy::Returned, &hints, &demand, &inherited),
             )?;
             self.adopt(arm.unshared_bytes)?;
@@ -1056,16 +1066,16 @@ impl FramePlan {
         message: &solve::SolveProgramRegion,
         base: u32,
         callees: &Callees<'_>,
+        entered: Option<solve::SolveIntegerIntervals<'_>>,
     ) -> Result<(Vec<Self>, Option<CallFrame>, u32), TypedCallCompileError> {
         let borrows = self.capture_borrows(captures, false);
-        let intervals = self.register_intervals(captures);
         let region = Self::region(
             message.body(),
             base,
             callees,
             &borrows,
             OutputPolicy::Returned,
-            &intervals,
+            entered,
         )?;
         let top = region.scratch_bytes;
         self.adopt(region.unshared_bytes)?;
@@ -1079,54 +1089,49 @@ impl FramePlan {
         &self,
         predicate: Option<&solve::SolveProgramRegion>,
         base: u32,
-        (carried, captures, binders): (
-            &[solve::SolveRegisterId],
-            &[solve::SolveRegisterId],
-            Vec<Option<Interval>>,
-        ),
+        (carried, captures, binders): (&[solve::SolveRegisterId], &[solve::SolveRegisterId], usize),
         callees: &Callees<'_>,
+        entered: Option<solve::SolveIntegerIntervals<'_>>,
     ) -> Result<Option<Self>, TypedCallCompileError> {
         let Some(predicate) = predicate else {
             return Ok(None);
         };
         let mut borrows = self.capture_borrows(carried, false);
         borrows.extend(self.capture_borrows(captures, false));
-        borrows.extend(vec![None; binders.len()]);
-        let mut intervals = vec![None; carried.len()];
-        intervals.extend(self.register_intervals(captures));
-        intervals.extend(binders);
+        borrows.extend(vec![None; binders]);
         Self::region(
             predicate.body(),
             base,
             callees,
             &borrows,
             OutputPolicy::Returned,
-            &intervals,
+            entered,
         )
         .map(Some)
     }
 
     fn plan_map_region(
         &self,
-        domain: &rumoca_core::StructuredIndexDomain,
-        captures: &[solve::SolveRegisterId],
-        body: &solve::SolveProgramRegion,
+        (domain, captures, body): (
+            &rumoca_core::StructuredIndexDomain,
+            &[solve::SolveRegisterId],
+            &solve::SolveProgramRegion,
+        ),
         callees: &Callees<'_>,
         base: u32,
+        entered: Option<solve::SolveIntegerIntervals<'_>>,
     ) -> Result<Self, TypedCallCompileError> {
         // Captures are immutable for every iteration; child updates cannot
         // consume their borrowed storage. Binder/counter ranges are private.
         let mut borrows = self.capture_borrows(captures, false);
         borrows.extend(vec![None; domain.binders.len()]);
-        let mut intervals = self.register_intervals(captures);
-        intervals.extend(binder_intervals(domain));
         let mut region = Self::region(
             body.body(),
             base,
             callees,
             &borrows,
             OutputPolicy::Element,
-            &intervals,
+            entered,
         )?;
         let mut top = region.scratch_bytes;
         region.counter = alloc(2, &mut top, 8)?;
@@ -1338,8 +1343,11 @@ impl FramePlan {
         destination: solve::SolveRegisterId,
     ) -> Result<(), TypedCallCompileError> {
         let count = bytes(&program.register_types()[destination.index()])?;
-        let interval = self.interval_of(program, operation);
-        if let Some(home) = self.promoted_home(program, operation, destination, interval) {
+        let interval = self.proven.get(destination.index()).copied().flatten();
+        let prunable = program.fault_class(index).is_prunable();
+        if let Some(home) =
+            self.promoted_home(program, operation, destination, (interval, prunable))
+        {
             // The value never has an address: this range holds no cell.
             let unused = CellRange {
                 base: 2,
@@ -1390,7 +1398,7 @@ impl FramePlan {
             None => self.recycled_register(count)?,
         };
         self.push_register(destination, range)?;
-        self.intervals[destination.index()] = self.interval_of(program, operation);
+        self.intervals[destination.index()] = interval;
         self.register_reusable.push(match operation {
             solve::SolveOperation::Load { slot, .. }
                 if program.slots()[slot.index()].storage() == solve::SolveStorageClass::Input =>

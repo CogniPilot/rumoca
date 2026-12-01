@@ -207,9 +207,9 @@ impl<'a, 'dae> DaeFaults<'a, 'dae> {
             B::Sqrt | B::Log | B::Log10 | B::Asin | B::Acos if self.differentiable => {
                 FaultClass::MayFault(FaultKind::RealDomain)
             }
-            B::Div | B::Mod | B::Rem if integer => arithmetic,
+            B::Mod | B::Rem if integer => arithmetic,
             B::Sign if real_first_argument && self.scalar_signum => FaultClass::CannotFault,
-            B::Abs | B::Sign | B::Min | B::Max
+            B::Abs | B::Sign | B::Min | B::Max | B::Div
                 if integer && self.integer_interval(id).is_none() =>
             {
                 arithmetic
@@ -303,6 +303,14 @@ impl<'a, 'dae> DaeFaults<'a, 'dae> {
             dae::ExpressionOperation::Builtin { builtin, arguments } => {
                 self.builtin_interval(builtin, arguments, domain)
             }
+            // A conditional takes one of its values: the hull of them all.
+            dae::ExpressionOperation::Conditional(operands) => {
+                let operands = operands.conditional()?;
+                operands.branches().try_fold(
+                    self.integer_interval(operands.fallback())?,
+                    |hull, (_, value)| Some(hull.hull(self.integer_interval(value)?)),
+                )
+            }
             _ => None,
         }
     }
@@ -321,6 +329,7 @@ impl<'a, 'dae> DaeFaults<'a, 'dae> {
             }
             dae::PureBuiltin::Min => solve::SolveBinaryOperator::Min,
             dae::PureBuiltin::Max => solve::SolveBinaryOperator::Max,
+            dae::PureBuiltin::Div => solve::SolveBinaryOperator::IntegerQuotient,
             _ => return None,
         };
         if arguments.len() != 2 {

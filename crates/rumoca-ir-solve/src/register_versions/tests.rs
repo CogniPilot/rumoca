@@ -50,3 +50,72 @@ fn captured_register_versions_follow_range_pieces_instead_of_tensor_extent() {
         assert_eq!(plan.storage_count(), count + 2);
     }
 }
+
+fn two_result_call() -> crate::SolvePureCallTable {
+    use crate::{
+        SolveArithmeticProfile, SolveIntegerDomain, SolvePureCallIdentity, SolvePureCallOutput,
+        SolveRealFormat, SolveScalarType, SolveValue, SolveValueType,
+    };
+    let span = rumoca_core::Span::from_offsets(
+        rumoca_core::SourceId::from_source_name("call-output-reads.mo"),
+        1,
+        2,
+    );
+    let profile =
+        SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
+    let real =
+        || SolvePureCallOutput::result(SolveValueType::scalar(SolveScalarType::real(profile)));
+    crate::SolvePureCallTable::construct(profile, |table| {
+        table.add_owner(
+            SolvePureCallIdentity::issued(std::num::NonZeroU64::new(1).unwrap()),
+            vec![],
+            vec![real(), real()],
+            span,
+            |body, _, outputs| {
+                let value = body.constant(SolveValue::real(profile, 7.0), span)?;
+                body.store(outputs[0], value, span)?;
+                body.store(outputs[1], value, span)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// A read belongs to the operation that produced the register version read:
+/// register 0 is overwritten before its store, so only the second result of
+/// the call is read. The per-call query and `ScalarCallDemand` agree.
+#[test]
+fn call_output_reads_follow_register_versions_not_register_numbers() {
+    let table = two_result_call();
+    let site = table.owners()[0].call_site();
+    let program = vec![
+        LinearOp::PureCall {
+            dst_start: 0,
+            input_starts: vec![].into(),
+            site: site.clone(),
+        },
+        LinearOp::Const { dst: 0, value: 2.0 },
+        LinearOp::StoreOutput { src: 0 },
+        LinearOp::StoreOutput { src: 1 },
+    ];
+    let versions = RegisterVersionProgram::derive(&program).unwrap();
+    assert_eq!(
+        versions.call_output_reads(0, 0, site.outputs()),
+        [false, true]
+    );
+    let demand = crate::ScalarCallDemand::in_program(&program);
+    assert_eq!(demand[&0].reads, [false, true]);
+
+    let all_read = vec![
+        program[0].clone(),
+        LinearOp::StoreOutput { src: 0 },
+        LinearOp::StoreOutput { src: 1 },
+    ];
+    let versions = RegisterVersionProgram::derive(&all_read).unwrap();
+    assert_eq!(
+        versions.call_output_reads(0, 0, site.outputs()),
+        [true, true]
+    );
+    assert!(crate::ScalarCallDemand::in_program(&all_read).is_empty());
+}

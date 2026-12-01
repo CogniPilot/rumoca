@@ -331,34 +331,18 @@ fn output_of_cell(site: &solve::SolvePureCallSite, cell: u32) -> Option<usize> {
 }
 
 /// Per output of a call: whether no operation reads any of its registers.
+/// The Solve IR owns the read rule (`RegisterVersionProgram::call_output_reads`).
 fn unread_outputs(
     versions: &RegisterVersionProgram,
     call: usize,
     dst_start: Reg,
     site: &solve::SolvePureCallSite,
 ) -> Vec<bool> {
-    let mut starts = Vec::with_capacity(site.outputs().len());
-    let mut next = dst_start as usize;
-    for output in site.outputs() {
-        starts.push(next);
-        next += output.value_type().scalar_count() as usize;
-    }
-    let mut read = vec![false; starts.len()];
-    for operation in versions.operations().iter().skip(call + 1) {
-        for piece in operation
-            .operands()
-            .iter()
-            .filter(|piece| piece.producer() == call)
-        {
-            let registers = piece.registers();
-            let first = starts
-                .partition_point(|start| *start <= registers.start)
-                .saturating_sub(1);
-            let last = starts.partition_point(|start| *start < registers.end);
-            read[first..last].fill(true);
-        }
-    }
-    read.into_iter().map(|read| !read).collect()
+    versions
+        .call_output_reads(call, dst_start as usize, site.outputs())
+        .into_iter()
+        .map(|read| !read)
+        .collect()
 }
 
 /// The first target of every contiguous ranged store, by operation index.

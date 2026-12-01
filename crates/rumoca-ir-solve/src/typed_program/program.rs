@@ -9,6 +9,7 @@ mod construction_error;
 mod directional;
 mod entry_interface;
 mod fault_flow;
+pub use fault_flow::SolveIntegerIntervals;
 mod finite;
 mod linear_solve;
 mod loop_flow;
@@ -716,6 +717,18 @@ impl TypedProgram {
     #[must_use]
     pub fn is_prunable(&self, operation: usize) -> bool {
         self.fault_class(operation).is_prunable()
+    }
+
+    /// The Integer intervals this program's construction proved for its
+    /// registers (SPEC_0040 SOLVE-C102), with those of every region body as
+    /// entered from this program: under the intervals of its captures and
+    /// binders, which its own construction cannot know. Executors read these
+    /// rather than bounding values again.
+    #[must_use]
+    pub fn integer_intervals(&self) -> SolveIntegerIntervals<'_> {
+        SolveIntegerIntervals {
+            flow: &self.fault_flow,
+        }
     }
 
     /// The class of this program entered as a region: the join of its

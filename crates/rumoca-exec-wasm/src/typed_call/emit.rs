@@ -758,7 +758,6 @@ impl<'a> Emitter<'a> {
             return Ok(());
         }
         self.record_cells(op);
-        self.refine_interval(op);
         self.straight_cells = self.program.straight_cells(index);
         match op {
             O::CheckFinite { .. } => Err(TypedCallCompileError::AdmissionInvariant {
