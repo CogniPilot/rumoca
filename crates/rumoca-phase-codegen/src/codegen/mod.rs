@@ -20,9 +20,6 @@ mod checked_function_region_tests;
 mod codegen_test_support;
 mod dae_backend;
 mod dae_diagnostics;
-mod deferred_stores;
-#[cfg(test)]
-mod deferred_stores_tests;
 #[cfg(test)]
 mod discrete_input_render_tests;
 mod discrete_render_view;

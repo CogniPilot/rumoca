@@ -4,6 +4,7 @@
 //! references. It validates and attaches each `StoreOutput` to its checked
 //! output slot, but deliberately contains no target-language text.
 
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
@@ -11,8 +12,10 @@ use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
 
-use super::deferred_stores::{self, DeferredStores};
 use crate::errors::CodegenError;
+
+const ASSIGNMENT_STORE_GROUP: usize = 16;
+const ASSIGNMENT_STORE_MAX_RANGE: usize = 64;
 
 #[derive(Debug)]
 struct ProgramMetadata {
@@ -29,28 +32,26 @@ struct ProgramMetadata {
     /// are (`solve::passed_pure_call_inputs`); the operations that define
     /// them are not emitted.
     passed: Vec<solve::PassedCallInput>,
-    /// The deferred output stores of a device assignment program
-    /// (`deferred_stores::defer_stores`), formed when a template first asks.
-    deferred: OnceLock<DeferredStores>,
+    /// Store groups issued from the checked assignment when first requested.
+    deferred: OnceLock<Option<solve::DeferredStores>>,
 }
 
 impl ProgramMetadata {
-    /// The deferral of `program`, whose stores write the coordinate its
-    /// loads read.
-    fn deferred(&self, program: &[solve::LinearOp], output_indices: &[usize]) -> &DeferredStores {
-        self.deferred.get_or_init(|| {
-            let slots: Vec<Vec<usize>> = self
-                .output_targets
-                .iter()
-                .map(|range| {
-                    // An operation that stores no output has no slot.
-                    range
-                        .as_ref()
-                        .map_or_else(Vec::new, |range| output_indices[range.clone()].to_vec())
-                })
-                .collect();
-            deferred_stores::defer_stores(program, &slots, &self.load_slots, true)
-        })
+    fn deferred(
+        &self,
+        block: &solve::ScalarProgramBlock,
+        index: usize,
+    ) -> Option<&solve::DeferredStores> {
+        self.deferred
+            .get_or_init(|| {
+                block.deferred_assignment_stores(
+                    index,
+                    &self.load_slots,
+                    NonZeroUsize::new(ASSIGNMENT_STORE_GROUP)?,
+                    ASSIGNMENT_STORE_MAX_RANGE,
+                )
+            })
+            .as_ref()
     }
 }
 
@@ -183,14 +184,9 @@ impl Object for PlanProgramValue {
                     .collect::<Vec<_>>(),
             )),
             "temporary_count" => Some(Value::from(metadata.temporary_count)),
-            "flush_end" => Some(Value::from_serialize(
-                &metadata
-                    .deferred(
-                        &self.block.programs()[self.index],
-                        self.block.output_indices(),
-                    )
-                    .end,
-            )),
+            "flush_end" => metadata
+                .deferred(&self.block, self.index)
+                .map(|plan| Value::from_serialize(plan.end())),
             _ => None,
         }
     }
@@ -248,13 +244,8 @@ impl PlanOpValue {
         &self.block.programs()[self.program_index][self.op_index]
     }
 
-    fn deferral(&self) -> &deferred_stores::OpDeferral {
-        &self.metadata[self.program_index]
-            .deferred(
-                &self.block.programs()[self.program_index],
-                self.block.output_indices(),
-            )
-            .ops[self.op_index]
+    fn deferral(&self) -> Option<&solve::DeferredStores> {
+        self.metadata[self.program_index].deferred(&self.block, self.program_index)
     }
 }
 
@@ -298,8 +289,18 @@ impl Object for PlanOpValue {
             "passed_inputs" => {
                 return Some(passed_inputs(&metadata.passed, self.op_index, self.op()));
             }
-            "flush" => return Some(Value::from_serialize(&self.deferral().flush)),
-            "held" => return self.deferral().held.as_ref().map(Value::from_serialize),
+            "flush" => {
+                return self
+                    .deferral()?
+                    .flush_before(self.op_index)
+                    .map(Value::from_serialize);
+            }
+            "held" => {
+                return self
+                    .deferral()?
+                    .held_at(self.op_index)
+                    .map(Value::from_serialize);
+            }
             _ => {}
         }
         if key.as_str()? == "load_arg" {
