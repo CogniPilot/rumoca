@@ -216,6 +216,23 @@ fn unary_and_builtin_cases() -> Vec<Case> {
             let (a, b) = (integer(e, at, 3)?, integer(e, at, 9)?);
             e.at(at).builtin(P::Max, [a, b])
         }),
+        case("literal integer quotient", int, SAFE, |e, at, _| {
+            let (a, b) = (integer(e, at, 7)?, integer(e, at, 2)?);
+            e.at(at).builtin(P::Div, [a, b])
+        }),
+        // The quotient is bounded only for a divisor of at least one; the
+        // fixture's Integer inputs are discrete, which `div` refuses, and DAE
+        // construction refuses a literal zero divisor, so the boundary is
+        // pinned with a negative literal.
+        case(
+            "integer quotient by a negative divisor",
+            int,
+            ARITHMETIC,
+            |e, at, _| {
+                let (a, b) = (integer(e, at, 7)?, integer(e, at, -2)?);
+                e.at(at).builtin(P::Div, [a, b])
+            },
+        ),
         case("real to integer", int, CONVERSION, |e, at, p| {
             e.at(at).builtin(P::Integer, [p[X]])
         }),
@@ -242,6 +259,26 @@ fn structure_cases() -> Vec<Case> {
             |e, at, p| {
                 let sum = e.at(at).binary(B::Add, p[I], p[J])?;
                 e.at(at).conditional([(p[FLAG], sum)], p[I])
+            },
+        ),
+        case(
+            "arithmetic on a bounded conditional",
+            int,
+            SAFE,
+            |e, at, p| {
+                let (two, nine, one) = (integer(e, at, 2)?, integer(e, at, 9)?, integer(e, at, 1)?);
+                let chosen = e.at(at).conditional([(p[FLAG], two)], nine)?;
+                e.at(at).binary(B::Add, chosen, one)
+            },
+        ),
+        case(
+            "arithmetic on a conditional with an unbounded arm",
+            int,
+            ARITHMETIC,
+            |e, at, p| {
+                let (nine, one) = (integer(e, at, 9)?, integer(e, at, 1)?);
+                let chosen = e.at(at).conditional([(p[FLAG], p[I])], nine)?;
+                e.at(at).binary(B::Add, chosen, one)
             },
         ),
         case(

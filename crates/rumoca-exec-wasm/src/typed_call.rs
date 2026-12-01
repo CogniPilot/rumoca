@@ -84,6 +84,10 @@ pub enum TypedCallCompileError {
         provenance: Span,
     },
     SizeLimit,
+    /// A region body was planned without the Integer intervals the Solve IR
+    /// issues for it (`TypedProgram::integer_intervals`); every region the
+    /// IR issues has them, so this names a broken contract.
+    MissingRegionIntervals,
     /// The largest typed helper whose encoded body exceeds the function byte budget.
     FunctionBudgetExceeded {
         owner: solve::SolvePureCallOwnerId,

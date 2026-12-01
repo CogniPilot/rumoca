@@ -722,7 +722,7 @@ impl FramePlan {
         }
         plan.hint_returned_registers(program, hints);
         // Solve proves the intervals of every region body it issues.
-        let entered = entered.ok_or(TypedCallCompileError::SizeLimit)?;
+        let entered = entered.ok_or(TypedCallCompileError::MissingRegionIntervals)?;
         plan.plan_regions(program, callees, entered)?;
         Ok(plan)
     }
