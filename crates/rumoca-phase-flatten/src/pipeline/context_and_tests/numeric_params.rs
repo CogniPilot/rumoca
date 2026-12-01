@@ -383,18 +383,6 @@ impl Context {
             }
             return Some(val);
         }
-        // Fallback: try real parameters that are whole numbers (e.g., Real m = 3)
-        let real_name = if resolved != name { &resolved } else { name };
-        if let Some(val) = self
-            .real_parameter_values
-            .get(real_name)
-            .or_else(|| self.real_parameter_values.get(name))
-            .copied()
-            && val.fract() == 0.0
-            && val.is_finite()
-        {
-            return Some(val as i64);
-        }
         None
     }
 
