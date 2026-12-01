@@ -53,14 +53,45 @@ impl ScalarCallDemand {
             let Some(call) = calls.get_mut(&piece.producer()) else {
                 continue;
             };
-            let registers = piece.registers();
-            for (read, range) in call.reads.iter_mut().zip(&leaves[&piece.producer()]) {
-                // Keeping a leaf touched only by a stride hole is conservative.
-                *read |= range.start < registers.end && registers.start < range.end;
-            }
+            mark_read_leaves(
+                &mut call.reads,
+                &leaves[&piece.producer()],
+                piece.registers(),
+            );
         }
         calls.retain(|_, call| call.reads.contains(&false));
         calls
+    }
+}
+
+impl RegisterVersionProgram {
+    /// Per output of the call at operation `call`, whose results start at
+    /// register `dst_start`: whether some operation reads one of its
+    /// registers. This is the read rule of [`ScalarCallDemand`] for one call,
+    /// with no output assumed read.
+    pub fn call_output_reads(
+        &self,
+        call: usize,
+        dst_start: usize,
+        outputs: &[SolvePureCallOutput],
+    ) -> Vec<bool> {
+        let leaves = output_ranges(dst_start, outputs);
+        let mut reads = vec![false; leaves.len()];
+        let later = self.operations().iter().skip(call + 1);
+        for piece in later.flat_map(|operation| operation.operands()) {
+            if piece.producer() == call {
+                mark_read_leaves(&mut reads, &leaves, piece.registers());
+            }
+        }
+        reads
+    }
+}
+
+/// Mark the leaves a read of `registers` touches. Keeping a leaf touched only
+/// by a stride hole is conservative.
+fn mark_read_leaves(reads: &mut [bool], leaves: &[Range<usize>], registers: Range<usize>) {
+    for (read, range) in reads.iter_mut().zip(leaves) {
+        *read |= range.start < registers.end && registers.start < range.end;
     }
 }
 
