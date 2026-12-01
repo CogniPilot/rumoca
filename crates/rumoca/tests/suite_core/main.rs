@@ -295,6 +295,8 @@ mod msl_glycol_viscosity;
 mod msl_medium_alias_package_constants;
 #[cfg(feature = "msl-sim-tests")]
 mod msl_nested_exp;
+#[cfg(feature = "msl-sim-tests")]
+mod msl_switching_surface_event;
 mod msl_table_regression;
 mod multi_output_record_receivers;
 mod nanosecond_bdf_steps;
