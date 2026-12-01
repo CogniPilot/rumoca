@@ -27,6 +27,35 @@ fn assert_exclusions_balance(link: &MslReferenceBoundaryMigration) {
     );
 }
 
+/// The link of a chain that reaches `version`, found by its target and not by
+/// its depth, so a boundary added on top of the chain does not move it.
+pub(super) fn boundary_to(
+    head: MslReferenceBoundaryMigration,
+    version: u32,
+) -> MslReferenceBoundaryMigration {
+    let mut link = head;
+    while link.metric.to_quality_gate_version != version {
+        link = *link
+            .previous
+            .expect("the reviewed chain reaches the version");
+    }
+    link
+}
+
+fn boundary_to_mut(
+    head: &mut MslReferenceBoundaryMigration,
+    version: u32,
+) -> &mut MslReferenceBoundaryMigration {
+    let mut link = head;
+    while link.metric.to_quality_gate_version != version {
+        link = link
+            .previous
+            .as_deref_mut()
+            .expect("the reviewed chain reaches the version");
+    }
+    link
+}
+
 /// The v15 boundary retires the six near-zero comparator-limitation rows (five
 /// now score strict-high; TwoTanks joins the roster) and adds one typed
 /// exception, RoomCO2WithControls's noisy OMC reference, for a model that was
@@ -57,10 +86,13 @@ fn roster_additions_name_their_defect_and_join_the_roster() {
     let baseline =
         load_msl_quality_baseline(&msl_quality_baseline_path()).expect("load checked baseline");
     assert!(validate_unexcepted_non_high_roster(&baseline).is_ok());
-    let head = baseline
-        .reference_boundary_migration
-        .as_ref()
-        .expect("checked v15 boundary");
+    let head = boundary_to(
+        baseline
+            .reference_boundary_migration
+            .clone()
+            .expect("checked boundary chain"),
+        15,
+    );
     assert_eq!(
         head.roster_additions
             .iter()
@@ -89,32 +121,16 @@ fn roster_additions_name_their_defect_and_join_the_roster() {
     );
 
     let mut unnamed = baseline.clone();
-    unnamed
-        .reference_boundary_migration
-        .as_mut()
-        .and_then(|migration| migration.previous.as_mut())
-        .and_then(|migration| migration.previous.as_mut())
-        .and_then(|migration| migration.previous.as_mut())
-        .and_then(|migration| migration.previous.as_mut())
-        .and_then(|migration| migration.previous.as_mut())
-        .and_then(|migration| migration.previous.as_mut())
-        .and_then(|migration| migration.previous.as_mut())
-        .unwrap()
-        .roster_additions[0]
-        .cause = " ".to_string();
+    boundary_to_mut(unnamed.reference_boundary_migration.as_mut().unwrap(), 8).roster_additions
+        [0]
+    .cause = " ".to_string();
     assert!(validate_unexcepted_non_high_roster(&unnamed).is_err());
 
     // Under the boundary that adds it, LogicalSample must be in the roster.
     let mut outside = baseline;
     outside.reference_boundary_migration = outside
         .reference_boundary_migration
-        .and_then(|migration| migration.previous.map(|previous| *previous))
-        .and_then(|migration| migration.previous.map(|previous| *previous))
-        .and_then(|migration| migration.previous.map(|previous| *previous))
-        .and_then(|migration| migration.previous.map(|previous| *previous))
-        .and_then(|migration| migration.previous.map(|previous| *previous))
-        .and_then(|migration| migration.previous.map(|previous| *previous))
-        .and_then(|migration| migration.previous.map(|previous| *previous));
+        .map(|head| boundary_to(head, 8));
     outside
         .unexcepted_non_high_models
         .shift_remove("Modelica.Clocked.Examples.Elementary.ClockSignals.LogicalSample");

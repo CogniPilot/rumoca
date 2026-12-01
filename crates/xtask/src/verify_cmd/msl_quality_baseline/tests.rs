@@ -1,12 +1,13 @@
 use super::{
     super::VerifyMslParityArgs, BaselineChoice, CompilerContractMigrationHeader,
-    DistributionMedian, InitialConditionStats, MetricSchemaMigration, MslQualityBaselineHeader,
-    OmcContextMigration, PartialClassificationMigration, PromotedBaselineBridge, RuntimeRatioStats,
-    StateSelectionStats, TraceAccuracyStats, choose_baseline, ensure_initialization_not_lost,
-    load_baseline_header, per_model_migration::ensure_trace_error_not_raised,
-    require_promoted_asset, reviewed_affected_partial_models, reviewed_partial_model_names,
-    validate_context_migration, validate_metric_schema_migration,
-    validate_partial_classification_migration, validate_promoted_baseline_bridge,
+    DistributionMedian, InitialConditionStats, MSL_QUALITY_GATE_VERSION, MetricSchemaMigration,
+    MslQualityBaselineHeader, OmcContextMigration, PartialClassificationMigration,
+    PromotedBaselineBridge, RuntimeRatioStats, StateSelectionStats, TraceAccuracyStats,
+    choose_baseline, ensure_initialization_not_lost, load_baseline_header,
+    per_model_migration::ensure_trace_error_not_raised, require_promoted_asset,
+    reviewed_affected_partial_models, reviewed_partial_model_names, validate_context_migration,
+    validate_metric_schema_migration, validate_partial_classification_migration,
+    validate_promoted_baseline_bridge,
 };
 use serde_json::json;
 use std::{fs, path::PathBuf};
@@ -237,12 +238,12 @@ fn same_omc_context_keeps_promoted_baseline() {
 }
 
 #[test]
-fn checked_in_v15_baseline_preserves_historical_migrations_and_reference_boundary() {
+fn the_checked_in_baseline_is_at_the_gate_version_and_keeps_its_recorded_migrations() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json");
-    let baseline = load_baseline_header(&path).expect("checked v15 baseline must validate");
+    let baseline = load_baseline_header(&path).expect("the checked-in baseline must validate");
 
-    assert_eq!(baseline.quality_gate_version, 15);
+    assert_eq!(baseline.quality_gate_version, MSL_QUALITY_GATE_VERSION);
     assert!(baseline.reference_boundary_migration.is_some());
     assert_eq!(baseline.partial_models, 13);
     assert_eq!(baseline.partial_model_names, reviewed_partial_model_names());
@@ -518,7 +519,10 @@ fn actual_header_binds_new_candidates_and_defers_historical_reader_activation() 
         .join("../rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json");
     let original: serde_json::Value = serde_json::from_slice(&fs::read(&source).unwrap()).unwrap();
     let good = load_baseline_header(&source).unwrap();
-    assert_eq!(good.cohort_snapshot().quality_gate_version, Some(15));
+    assert_eq!(
+        good.cohort_snapshot().quality_gate_version,
+        Some(MSL_QUALITY_GATE_VERSION)
+    );
     let root = std::env::temp_dir().join(format!("msl-header-schema-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let path = root.join("baseline.json");
@@ -797,6 +801,90 @@ fn a_second_model_that_worsens_is_refused_beside_the_reviewed_addition() {
             "{error}"
         );
     }
+}
+
+/// A model that stays in its band is worse only when its violation mass rises
+/// out of the ranking band (`rumoca_msl_quality::ranking`). A change in the
+/// last digits of a non-high model is no loss here, as it is none in the
+/// ratchet; the masses are those of one model in two full runs.
+#[test]
+fn a_non_high_model_that_moves_within_the_ranking_band_is_not_worse() {
+    let mass = 7.562470813274366;
+    let side = |version, mass| {
+        trace_side(
+            version,
+            &[("Z", Some("deviation"), mass), ("X", Some("high"), 0.0)],
+        )
+    };
+    let promoted = side(15, mass);
+    ensure_trace_error_not_raised(&promoted, &side(16, 7.562470833403613))
+        .expect("2.7e-9 of its violation mass is no loss");
+
+    let error = ensure_trace_error_not_raised(&promoted, &side(16, mass * 1.03))
+        .expect_err("3% is out of the band")
+        .to_string();
+    assert!(error.contains('Z'), "{error}");
+}
+
+/// The old side's mass is its anchor, not the mass of its last run: a model
+/// promoted 1.9% over its anchor and now 1.9% over that is 3.8% over the
+/// anchor and is refused, though each step alone is inside the band.
+#[test]
+fn the_migration_ranks_a_mass_against_its_anchor() {
+    let side = |version, mass| {
+        trace_side(
+            version,
+            &[("Z", Some("deviation"), mass), ("X", Some("high"), 0.0)],
+        )
+    };
+    let mut promoted = side(15, 1.019);
+    let states = promoted.model_states.as_mut().expect("model states");
+    states.get_mut("Z").expect("Z").ranked_trace_violation_mass = Some(1.0);
+    let error = ensure_trace_error_not_raised(&promoted, &side(16, 1.019 * 1.019))
+        .expect_err("3.8% over the anchor")
+        .to_string();
+    assert!(error.contains('Z'), "{error}");
+
+    // Without the recorded anchor the same run is 1.9% over the old side.
+    ensure_trace_error_not_raised(&side(15, 1.019), &side(16, 1.019 * 1.019))
+        .expect("inside the band of an old side anchored at its own mass");
+}
+
+/// A model whose last run was 1% under its anchor and is now 1% over it is
+/// inside its band, so it is no worse and the crossing passes. The totals are
+/// sums of the runs' own masses, so the model's share of their rise is its
+/// mass less its last run's mass, not less its anchor.
+#[test]
+fn a_model_inside_its_band_on_both_sides_of_its_anchor_crosses() {
+    let side = |version, mass| {
+        trace_side(
+            version,
+            &[("Z", Some("deviation"), mass), ("X", Some("high"), 0.0)],
+        )
+    };
+    let mut promoted = side(15, 0.99);
+    let states = promoted.model_states.as_mut().expect("model states");
+    states.get_mut("Z").expect("Z").ranked_trace_violation_mass = Some(1.0);
+    ensure_trace_error_not_raised(&promoted, &side(16, 1.01))
+        .expect("1% over the anchor is inside the band");
+
+    // The other way round, a last run above the anchor: the deduction for
+    // Z must not cover a rise of another non-high model.
+    let both = |version, z, w| {
+        trace_side(
+            version,
+            &[("Z", Some("deviation"), z), ("W", Some("deviation"), w)],
+        )
+    };
+    let mut promoted = both(15, 1.01, 5.0);
+    let states = promoted.model_states.as_mut().expect("model states");
+    states.get_mut("Z").expect("Z").ranked_trace_violation_mass = Some(1.0);
+    states.get_mut("W").expect("W").ranked_trace_violation_mass = Some(5.2);
+    // W: anchor 5.2, last run 5.0, this run 5.25: inside its band, its own
+    // rise 0.25. Z: 1.01 to 1.015, its own rise 0.005. Both are deducted
+    // exactly, so the totals hold.
+    ensure_trace_error_not_raised(&promoted, &both(16, 1.015, 5.25))
+        .expect("each model's own rise is deducted");
 }
 
 #[test]

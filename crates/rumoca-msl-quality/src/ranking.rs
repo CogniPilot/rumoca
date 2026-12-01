@@ -60,6 +60,12 @@ pub fn ranked(anchor: f64, after: f64) -> Ranked {
     }
 }
 
+/// Whether `after` rose out of the ranking band around `anchor`: the one
+/// test of "worse" for a continuous measure of a model.
+pub fn risen(anchor: f64, after: f64) -> bool {
+    ranked(anchor, after) == Ranked::Risen
+}
+
 /// The anchor a run's state records, given the anchor it was ranked against
 /// (`None` for a model not scored before): the run's own error where there
 /// was no anchor or the change is ranked, the anchor otherwise.

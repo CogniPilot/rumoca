@@ -13,6 +13,7 @@ fn simulated(band: BandLabel, channels: usize) -> ModelState {
         certified: band == BandLabel::High,
         certified_at: None,
         ranked_mean_channel_bounded_l1: None,
+        ranked_trace_violation_mass: None,
         roster: false,
         stage_seconds: StageSeconds::default(),
     }
@@ -29,6 +30,7 @@ fn failed(stage: ModelStage, outcome: &str) -> ModelState {
         certified: false,
         certified_at: None,
         ranked_mean_channel_bounded_l1: None,
+        ranked_trace_violation_mass: None,
         roster: false,
         stage_seconds: StageSeconds::default(),
     }
@@ -518,6 +520,62 @@ fn the_continuous_floors_count_only_models_scored_on_both_sides() {
     let regressions = shared_floors(&before, &worse).regressions();
     assert_eq!(regressions.len(), 1, "{regressions:?}");
     assert!(regressions[0].starts_with("trace violation mass over 1 models"));
+}
+
+/// The violation-mass floor counts a model's rise only when it is out of the
+/// ranking band (`ranking`), as each model's error is ranked. A model whose
+/// last digits moved between two full runs lowers no floor; the same model
+/// 3% up does.
+#[test]
+fn a_model_moving_within_the_ranking_band_lowers_no_floor() {
+    let scored = |mass: f64| ModelState {
+        trace_violation_mass: Some(mass),
+        ..simulated(BandLabel::Deviation, 85)
+    };
+    let side = |mass: f64| {
+        ModelStates::from([
+            ("Tanks".to_string(), scored(mass)),
+            ("Other".to_string(), scored(0.25)),
+        ])
+    };
+    let before = side(7.562470813274366);
+    let regressions = shared_floors(&before, &side(7.562470833403613)).regressions();
+    assert!(regressions.is_empty(), "{regressions:?}");
+
+    let regressions = shared_floors(&before, &side(7.562470813274366 * 1.03)).regressions();
+    assert_eq!(regressions.len(), 1, "{regressions:?}");
+    assert!(regressions[0].starts_with("trace violation mass over 2 models"));
+}
+
+/// A model's violation mass is ranked against the mass it was last ranked
+/// at, as its error is, so rises that each stay inside the band do not add
+/// up: promoted run after run, the first 1.9% is carried and the second,
+/// 3.8% over the anchor, lowers the floor.
+#[test]
+fn rises_inside_the_band_do_not_add_up_in_the_violation_mass() {
+    let states = |mass: f64| {
+        ModelStates::from([(
+            "Tanks".to_string(),
+            ModelState {
+                trace_violation_mass: Some(mass),
+                ..simulated(BandLabel::Deviation, 85)
+            },
+        )])
+    };
+    let mut mass = 7.5;
+    let mut promoted = states(mass);
+    let mut refused_at = None;
+    for step in 1..=10 {
+        mass *= 1.019;
+        let run = states(mass);
+        if !shared_floors(&promoted, &run).regressions().is_empty() {
+            refused_at = Some(step);
+            break;
+        }
+        // What a promotion of this run stores.
+        promoted = carry_decisions(&promoted, &run);
+    }
+    assert_eq!(refused_at, Some(2));
 }
 
 #[test]

@@ -200,25 +200,22 @@ mod tests {
     #[test]
     fn boundary_chain_cannot_skip_or_reverse_a_schema_transition() {
         let mut baseline = checked_baseline();
-        assert!(schema_target_reaches_current(4, &baseline));
-        assert!(schema_target_reaches_current(5, &baseline));
-        assert!(schema_target_reaches_current(6, &baseline));
-        assert!(schema_target_reaches_current(7, &baseline));
-        assert!(schema_target_reaches_current(8, &baseline));
-        assert!(schema_target_reaches_current(9, &baseline));
-        assert!(schema_target_reaches_current(10, &baseline));
-        assert!(schema_target_reaches_current(11, &baseline));
-        assert!(schema_target_reaches_current(12, &baseline));
-        assert!(schema_target_reaches_current(13, &baseline));
-        assert!(schema_target_reaches_current(14, &baseline));
+        for version in 4..MSL_QUALITY_GATE_VERSION {
+            assert!(
+                schema_target_reaches_current(version, &baseline),
+                "{version}"
+            );
+        }
         assert!(!schema_target_reaches_current(3, &baseline));
+        // The link below the head claims the head's own target: a skip.
         let migration = baseline.reference_boundary_migration.as_mut().unwrap();
+        let head = migration.metric.to_quality_gate_version;
         migration
             .previous
             .as_mut()
             .unwrap()
             .metric
-            .to_quality_gate_version = 15;
+            .to_quality_gate_version = head;
         assert!(!schema_target_reaches_current(4, &baseline));
         assert!(validate_reference_boundary_migration(&baseline).is_err());
     }

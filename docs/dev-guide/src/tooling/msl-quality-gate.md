@@ -186,6 +186,14 @@ the anchor unchanged, so changes inside the band do not add up: the second one
 is ranked against where the first started. A baseline from before gate version
 16 records no anchor; each model is anchored at its own error.
 
+A model's violation mass is ranked by the same rule against its own anchor,
+`ranked_trace_violation_mass`, in the two places that compare it: the floor
+over the models scored in both runs, and the crossing from one gate version to
+the next. A model inside its band holds that floor where it was. There is no
+other tolerance on a single model's movement. The ranking floor was chosen for
+the mean channel error; applied to the mass it means a violation mass under
+1e-4 is never ranked.
+
 Both constants are engineering choices, not measurements. A model that
 amplifies a last-bit change by more than the band is still listed, and the
 statement is how such a change is accepted.

@@ -182,6 +182,7 @@ mod tests {
             certified: false,
             certified_at: None,
             ranked_mean_channel_bounded_l1: None,
+            ranked_trace_violation_mass: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         })
@@ -382,6 +383,7 @@ mod tests {
             certified: false,
             certified_at: None,
             ranked_mean_channel_bounded_l1: None,
+            ranked_trace_violation_mass: None,
             roster: false,
             stage_seconds: StageSeconds {
                 timeout_phase: Some("Sim".to_string()),

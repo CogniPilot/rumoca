@@ -1755,7 +1755,7 @@ fn checked_quality_baseline_has_versioned_oracle_policy_migration_and_tensor_kpi
         .reference_boundary_migration
         .expect("reviewed v4-to-v8 boundary chain");
     assert_eq!(reference, reviewed_reference_boundary_migration());
-    let reference = v14_below_the_v15_boundary(reference);
+    let reference = v14_below_the_v15_boundary(reference_boundary::boundary_to(reference, 15));
     // The v14 boundary is a comparator-policy change: angle and power-factor
     // channels compare under the SPEC_0050 phasor rule, which makes the six
     // QuasiStatic angle comparator-limitation rows strict-high and retires
