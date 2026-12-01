@@ -234,6 +234,38 @@ fn a_compact_expression_owner_takes_its_selected_entries_from_one_family() {
     assert_eq!(backend.lowered(), (1, 1, 0), "execution lowers nothing");
 }
 
+/// An expression prepared for whole evaluation lowers its whole object and
+/// nothing else, evaluates as the selecting one does, and refuses a single
+/// program instead of lowering one late.
+#[test]
+fn a_whole_only_expression_lowers_nothing_but_its_whole_object() {
+    let backend = Compact::default();
+    let source = primal();
+    let compute = solve::ComputeBlock::from_scalar_program_block(source.clone());
+    let code = compute_whole_expression(&backend, "whole", &compute, &source).unwrap();
+    assert_eq!(
+        backend.lowered(),
+        (1, 0, 0),
+        "one compact object, no scalar family, no program alone"
+    );
+
+    let mut whole = [f64::NAN; ROWS];
+    code.call(&Y, &[], 0.0, &[], &mut whole).unwrap();
+    assert_eq!(whole, Y);
+
+    let refusal = code
+        .call_program_outputs(0, &Y, &[], 0.0, &[], &mut Vec::new())
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("whole evaluation only"), "{refusal}");
+    let refusal = code
+        .call_program_output((2, 0), &Y, &[], 0.0, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("whole evaluation only"), "{refusal}");
+    assert_eq!(backend.lowered(), (1, 0, 0), "a refusal lowers nothing");
+}
+
 #[test]
 fn a_compact_directional_owner_takes_its_selected_entries_from_one_family() {
     let backend = Compact::default();

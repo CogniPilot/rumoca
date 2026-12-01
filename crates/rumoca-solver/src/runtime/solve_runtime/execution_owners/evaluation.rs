@@ -15,6 +15,10 @@ impl EvaluationAnalysis<'_> {
     }
 }
 
+/// Evaluates its whole object and never a single program, so it prepares
+/// whole-only expressions (`selected_programs::whole_expression`): nothing but
+/// the whole object is lowered, for a fresh block and for the replaced rows of
+/// a chart alternate alike.
 #[derive(Clone)]
 pub(in crate::runtime::solve_runtime) struct EvaluationPrimal {
     source: PreparedEvaluationBlock,
@@ -49,15 +53,19 @@ impl EvaluationPrimal {
                     code,
                     &canonical,
                     &mut || match compute {
-                        Some(compute) => selected_programs::compute_expression(
+                        Some(compute) => selected_programs::compute_whole_expression(
                             backend.as_ref(),
                             label,
                             compute,
                             &canonical,
                         ),
-                        None => selected_programs::expression(backend.as_ref(), label, &canonical),
+                        None => {
+                            selected_programs::whole_expression(backend.as_ref(), label, &canonical)
+                        }
                     },
-                    &mut |source| selected_programs::expression(backend.as_ref(), label, source),
+                    &mut |source| {
+                        selected_programs::whole_expression(backend.as_ref(), label, source)
+                    },
                 )?;
                 PrimalExecution::Compiled {
                     backend: Rc::clone(backend),

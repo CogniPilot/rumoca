@@ -146,10 +146,30 @@ fn source_bulk_plan(
     }
     Ok(plan)
 }
+/// The per-program entries of a native expression: one for every program of
+/// its source, or none, for an owner that only ever evaluates the whole
+/// object. Stated here so that such an owner lowers no second copy of its
+/// rows, and a single program requested from it is refused.
+enum Selection {
+    Programs(Box<[Program<dyn CompiledSolveExpression>]>),
+    WholeOnly,
+}
+
+impl Selection {
+    fn programs(&self) -> Result<&[Program<dyn CompiledSolveExpression>], RuntimeSolveError> {
+        match self {
+            Self::Programs(programs) => Ok(programs),
+            Self::WholeOnly => Err(RuntimeSolveError::solve_ir(
+                "a single program was requested from an expression prepared for whole evaluation only",
+            )),
+        }
+    }
+}
+
 enum ExpressionExecution {
     Native {
         whole: Rc<dyn CompiledSolveExpression>,
-        programs: Box<[Program<dyn CompiledSolveExpression>]>,
+        programs: Selection,
     },
     Shared(Rc<CompleteExpression>),
     Composite(reuse::ReplacedExpression),
@@ -198,16 +218,55 @@ pub(super) fn compute_expression(
     compute: &solve::ComputeBlock,
     source: &solve::ScalarProgramBlock,
 ) -> Result<Rc<CompleteExpression>, EvalSolveError> {
-    let whole = match backend.compile_compute_expression(compute) {
-        Ok(Some(code)) => code,
+    let whole = compute_whole(backend, label, compute, source)?;
+    expression_entries(backend, label, source, whole, Unbound::Family)
+}
+
+/// The whole object of a retained ComputeBlock: its compact lowering, or the
+/// required lowering of its scalar view when the backend declines the compact
+/// one.
+fn compute_whole(
+    backend: &dyn SolveExecutionBackend,
+    label: &str,
+    compute: &solve::ComputeBlock,
+    source: &solve::ScalarProgramBlock,
+) -> Result<Rc<dyn CompiledSolveExpression>, EvalSolveError> {
+    match backend.compile_compute_expression(compute) {
+        Ok(Some(code)) => Ok(code),
         Ok(None) => required_compiled(
             label,
             source.program_spans(),
             backend.compile_expression(source),
-        )?,
-        Err(error) => return required_compiled(label, source.program_spans(), Err(error)),
-    };
-    expression_entries(backend, label, source, whole, Unbound::Family)
+        ),
+        Err(error) => required_compiled(label, source.program_spans(), Err(error)),
+    }
+}
+
+/// [`compute_expression`] for an owner that only ever evaluates the whole
+/// object: no per-program entry is prepared, so nothing but the whole object
+/// is lowered.
+pub(super) fn compute_whole_expression(
+    backend: &dyn SolveExecutionBackend,
+    label: &str,
+    compute: &solve::ComputeBlock,
+    source: &solve::ScalarProgramBlock,
+) -> Result<Rc<CompleteExpression>, EvalSolveError> {
+    let whole = compute_whole(backend, label, compute, source)?;
+    Ok(CompleteExpression::whole_only(source, whole))
+}
+
+/// [`expression`] for an owner that only ever evaluates the whole object.
+pub(super) fn whole_expression(
+    backend: &dyn SolveExecutionBackend,
+    label: &str,
+    source: &solve::ScalarProgramBlock,
+) -> Result<Rc<CompleteExpression>, EvalSolveError> {
+    let whole = required_compiled(
+        label,
+        source.program_spans(),
+        backend.compile_expression(source),
+    )?;
+    Ok(CompleteExpression::whole_only(source, whole))
 }
 
 pub(super) fn compute_jacobian(
@@ -269,7 +328,10 @@ fn expression_entries(
     )?;
     Ok(Rc::new(CompleteExpression {
         source: source.clone(),
-        execution: ExpressionExecution::Native { whole, programs },
+        execution: ExpressionExecution::Native {
+            whole,
+            programs: Selection::Programs(programs),
+        },
         scratch: RefCell::default(),
         bulk_scratch: RefCell::default(),
         whole_scratch: RefCell::default(),
@@ -277,6 +339,22 @@ fn expression_entries(
 }
 
 impl CompleteExpression {
+    fn whole_only(
+        source: &solve::ScalarProgramBlock,
+        whole: Rc<dyn CompiledSolveExpression>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            source: source.clone(),
+            execution: ExpressionExecution::Native {
+                whole,
+                programs: Selection::WholeOnly,
+            },
+            scratch: RefCell::default(),
+            bulk_scratch: RefCell::default(),
+            whole_scratch: RefCell::default(),
+        })
+    }
+
     fn shared(source: &solve::ScalarProgramBlock, original: Rc<Self>) -> Rc<Self> {
         Rc::new(Self {
             source: source.clone(),
@@ -330,7 +408,7 @@ impl CompleteExpression {
             }
         };
 
-        let code = program(programs, index)?;
+        let code = program(programs.programs()?, index)?;
         let mut values = self.scratch.borrow_mut();
         resize_runtime_values(&mut values, code.outputs, 0.0, "selected program outputs")?;
         if !whole
@@ -367,7 +445,7 @@ impl CompleteExpression {
             }
         };
 
-        let code = output(programs, coordinate)?;
+        let code = output(programs.programs()?, coordinate)?;
         if let Some(value) = whole
             .call_program_output(coordinate, y, p, t, tables)
             .map_err(|error| admitted_compiled_error("selected program", &[code.span], error))?
