@@ -121,6 +121,127 @@ fn evaluation_primal_compiles_compact_only_when_fresh_and_reuses_exact_programs(
     assert_eq!(recorded.requests(), (0, 0, 0));
 }
 
+/// The derivative owner only ever evaluates its whole object. Preparing it
+/// lowers that object and no scalar copy of its rows: not the rows as one
+/// selectable module, and not one module per row.
+#[test]
+fn evaluation_primal_lowers_only_its_whole_object() {
+    let native = Rc::new(CompactBackend::default());
+    let backend: Rc<dyn SolveExecutionBackend> = native.clone();
+    let source = constants(&[7.0, 11.0, 13.0]);
+    let compute = solve::ComputeBlock::from_scalar_program_block(source.clone());
+    let owner = EvaluationPrimal::prepare(
+        "factory derivative",
+        source,
+        Some(&compute),
+        Some(&backend),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        (native.compact_expression.get(), native.expression.get()),
+        (1, 0),
+        "(compact objects, scalar lowerings)"
+    );
+    let mut out = [0.0; 3];
+    owner
+        .eval(
+            RowEvalPoint {
+                y: &[],
+                p: &[],
+                t: 0.0,
+            },
+            RowEvalContext::default(),
+            &mut out,
+        )
+        .unwrap();
+    assert_eq!(out, [7.0, 11.0, 13.0]);
+    assert_eq!(native.expression.get(), 0, "evaluation lowers nothing");
+}
+
+fn evaluated<const N: usize>(owner: &EvaluationPrimal) -> [f64; N] {
+    let mut out = [0.0; N];
+    owner
+        .eval(
+            RowEvalPoint {
+                y: &[],
+                p: &[],
+                t: 0.0,
+            },
+            RowEvalContext::default(),
+            &mut out,
+        )
+        .unwrap();
+    out
+}
+
+/// Without a compute block the owner's whole object is the scalar view
+/// lowered once. It is not lowered again as a selectable module, nor row by
+/// row.
+#[test]
+fn evaluation_primal_without_a_compute_block_lowers_one_object() {
+    let native = Rc::new(CompactBackend::default());
+    let backend: Rc<dyn SolveExecutionBackend> = native.clone();
+    let owner = EvaluationPrimal::prepare(
+        "factory derivative",
+        constants(&[7.0, 11.0, 13.0]),
+        None,
+        Some(&backend),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        (native.compact_expression.get(), native.expression.get()),
+        (0, 1),
+        "(compact objects, scalar lowerings)"
+    );
+    assert_eq!(evaluated::<3>(&owner), [7.0, 11.0, 13.0]);
+    assert_eq!(native.expression.get(), 1, "evaluation lowers nothing");
+}
+
+/// A chart alternate that replaces two of five rows lowers those two rows
+/// once, as one whole object, beside the primary's compact object: no
+/// selectable copy of them and no row alone. Its whole evaluation is the
+/// primary's with the replaced rows written over.
+#[test]
+fn evaluation_primal_alternate_lowers_its_replaced_rows_as_one_whole_object() {
+    let native = Rc::new(CompactBackend::default());
+    let backend: Rc<dyn SolveExecutionBackend> = native.clone();
+    let source = constants(&[7.0, 11.0, 13.0, 17.0, 19.0]);
+    let compute = solve::ComputeBlock::from_scalar_program_block(source.clone());
+    let primary = EvaluationPrimal::prepare(
+        "factory derivative",
+        source,
+        Some(&compute),
+        Some(&backend),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        (native.compact_expression.get(), native.expression.get()),
+        (1, 0)
+    );
+
+    let changed = constants(&[7.0, 23.0, 13.0, 29.0, 19.0]);
+    let changed_compute = solve::ComputeBlock::from_scalar_program_block(changed.clone());
+    let alternate = EvaluationPrimal::prepare(
+        "factory derivative",
+        changed,
+        Some(&changed_compute),
+        Some(&backend),
+        Some(&primary),
+    )
+    .unwrap();
+    assert_eq!(
+        (native.compact_expression.get(), native.expression.get()),
+        (1, 1),
+        "the compact source is not lowered again, and the two replaced rows are lowered once"
+    );
+    assert_eq!(evaluated::<5>(&alternate), [7.0, 23.0, 13.0, 29.0, 19.0]);
+    assert_eq!(evaluated::<5>(&primary), [7.0, 11.0, 13.0, 17.0, 19.0]);
+    assert_eq!(native.expression.get(), 1, "evaluation lowers nothing");
+}
+
 #[test]
 fn evaluation_directional_preserves_compact_lowering_and_explicit_reference() {
     let native = Rc::new(CompactBackend::default());
