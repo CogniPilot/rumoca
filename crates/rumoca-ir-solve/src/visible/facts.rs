@@ -64,14 +64,7 @@ impl VisibleProjection {
             ));
         }
         if let Some(phasor) = &meta.phasor
-            && (phasor.re == phasor.im
-                || [&phasor.re, &phasor.im].iter().any(|name| {
-                    **name == meta.name
-                        || self
-                            .index(problem, name)
-                            .and_then(|point| self.metadata(problem, point))
-                            .is_none_or(|source| source.value_type.as_deref() != Some("Real"))
-                }))
+            && !self.phasor_is_valid(problem, meta, phasor)
         {
             return Err(error(
                 "invalid phasor source equation",
@@ -79,5 +72,26 @@ impl VisibleProjection {
             ));
         }
         Ok(())
+    }
+
+    /// Components name two distinct visible Real scalars other than the
+    /// scalar itself; only an angle may be recorded without them.
+    fn phasor_is_valid(
+        &self,
+        problem: &SolveProblem,
+        meta: &SolveVariableMeta,
+        phasor: &crate::SolvePhasor,
+    ) -> bool {
+        let Some(components) = &phasor.components else {
+            return phasor.function == crate::SolvePhasorFunction::Angle;
+        };
+        components.re != components.im
+            && [&components.re, &components.im].iter().all(|name| {
+                **name != meta.name
+                    && self
+                        .index(problem, name)
+                        .and_then(|point| self.metadata(problem, point))
+                        .is_some_and(|source| source.value_type.as_deref() == Some("Real"))
+            })
     }
 }

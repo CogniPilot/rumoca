@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use rumoca::Compiler;
-use rumoca_ir_solve::{SolveModel, SolvePhasor, SolvePhasorFunction};
+use rumoca_ir_solve::{SolveModel, SolvePhasor, SolvePhasorComponents, SolvePhasorFunction};
 
 fn lowered(source: &str, model: &str) -> SolveModel {
     let dae = Compiler::new()
@@ -31,8 +31,18 @@ fn phasors(model: &SolveModel) -> BTreeMap<String, SolvePhasor> {
 fn phasor(function: SolvePhasorFunction, re: &str, im: &str) -> SolvePhasor {
     SolvePhasor {
         function,
-        re: re.to_string(),
-        im: im.to_string(),
+        components: Some(SolvePhasorComponents {
+            re: re.to_string(),
+            im: im.to_string(),
+        }),
+    }
+}
+
+/// An angle whose `atan2` operands are not both visible scalars.
+fn unnamed_angle() -> SolvePhasor {
+    SolvePhasor {
+        function: SolvePhasorFunction::Angle,
+        components: None,
     }
 }
 
@@ -123,6 +133,7 @@ fn angles_and_power_factors_record_the_phasor_their_equation_reads() {
             ),
             ("pf".to_string(), power_factor.clone()),
             ("pfRecord".to_string(), power_factor),
+            ("sum".to_string(), unnamed_angle()),
         ])
     );
 }
@@ -136,21 +147,24 @@ fn replay(wire: &serde_json::Value) -> Result<SolveModel, String> {
 }
 
 #[test]
-fn model_wire_replay_refuses_a_phasor_without_two_distinct_visible_components() {
+fn model_wire_replay_refuses_components_that_are_not_two_distinct_visible_reals() {
     let model = lowered(PHASORS, "Phasors");
     let wire =
         serde_json::to_value(rumoca_eval_solve::model_wire::solve_model_wire(&model).unwrap())
             .unwrap();
     assert_eq!(
         phasors(&replay(&wire).expect("the recorded phasors replay")).len(),
-        7
+        8
     );
-    let index = wire["visible_projection"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|meta| meta["binding"] == "angle")
-        .unwrap();
+    let position = |binding: &str| {
+        wire["visible_projection"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|meta| meta["binding"] == binding)
+            .unwrap()
+    };
+    let index = position("angle");
     for (component, value) in [
         ("re", "absent"),
         ("re", "im"),
@@ -158,10 +172,27 @@ fn model_wire_replay_refuses_a_phasor_without_two_distinct_visible_components() 
         ("re", "conjugate"),
     ] {
         let mut refused = wire.clone();
-        refused["visible_projection"][index]["phasors"][0][1][component] = value.into();
+        refused["visible_projection"][index]["phasors"][0][1]["components"][component] =
+            value.into();
         let error = replay(&refused).expect_err("an invalid phasor is refused");
         assert!(error.contains("phasor"), "{error}");
     }
+    // Only an angle may be recorded without components.
+    let without = |binding: &str| {
+        let mut wire = wire.clone();
+        wire["visible_projection"][position(binding)]["phasors"][0][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("components")
+            .expect("the fixture records components");
+        replay(&wire)
+    };
+    assert_eq!(
+        phasors(&without("angle").expect("an angle replays without components"))["angle"],
+        unnamed_angle()
+    );
+    let error = without("pf").expect_err("a cosine without components is refused");
+    assert!(error.contains("phasor"), "{error}");
 }
 
 #[test]
@@ -652,6 +683,15 @@ model ArrayOutputAngles
     angles[3] := 0;
     angles[2] := y;
   end assignedAgain;
+  function ofExpressions
+    input Real y;
+    input Real x;
+    output Real angles[3];
+  algorithm
+    angles[1] := 0;
+    angles[2] := planar(2*y, x - y);
+    angles[3] := 0;
+  end ofExpressions;
   function runtimeSubscript
     input Real y;
     input Real x;
@@ -663,13 +703,14 @@ model ArrayOutputAngles
   end runtimeSubscript;
   parameter Integer k = 1;
   Real re(start = 1), im(start = 0);
-  Real angles[3], again[3], runtime[3];
+  Real angles[3], again[3], runtime[3], expressions[3];
 equation
   der(re) = -im;
   der(im) = re;
   angles = threeAngles(im, re);
   again = assignedAgain(im, re);
   runtime = runtimeSubscript(im, re, k);
+  expressions = ofExpressions(im, re);
 end ArrayOutputAngles;
 "#;
 
@@ -677,9 +718,12 @@ end ArrayOutputAngles;
 fn an_array_output_element_assigned_from_an_angle_records_it() {
     assert_eq!(
         phasors(&lowered(ARRAY_OUTPUT_ANGLES, "ArrayOutputAngles")),
-        BTreeMap::from([(
-            "angles[2]".to_string(),
-            phasor(SolvePhasorFunction::Angle, "re", "im")
-        )])
+        BTreeMap::from([
+            (
+                "angles[2]".to_string(),
+                phasor(SolvePhasorFunction::Angle, "re", "im")
+            ),
+            ("expressions[2]".to_string(), unnamed_angle()),
+        ])
     );
 }

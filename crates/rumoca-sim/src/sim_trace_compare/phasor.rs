@@ -10,7 +10,10 @@
 //!   by the shortest signed difference on the circle and interpolates along
 //!   the shortest arc; `pi` and `-pi` across the `atan2` branch cut agree, and
 //!   a real phase error at any nonzero magnitude is still its full arc.
-//! - Neither function is defined where the phasor is zero. A grid sample
+//! - Neither function is defined where the phasor is zero. The test needs the
+//!   phasor's component channels, so an angle recorded without components
+//!   (its `atan2` operands are not both visible scalars) never drops a
+//!   sample. A grid sample
 //!   carries no angle evidence when the phasor is zero at the comparator's
 //!   own resolution in both traces: `|(re, im)| <= n_h * min(S_re, S_im)`,
 //!   where `S` is a component channel's normalization scale and `n_h` the
@@ -27,7 +30,7 @@
 
 use std::collections::BTreeMap;
 
-use rumoca_ir_solve::{SolvePhasor, SolvePhasorFunction};
+use rumoca_ir_solve::{SolvePhasor, SolvePhasorComponents, SolvePhasorFunction};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -40,8 +43,9 @@ use super::{
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct PhasorChannelEvidence {
     pub function: SolvePhasorFunction,
-    pub re: String,
-    pub im: String,
+    /// The phasor's component channels, when the trace records them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<SolvePhasorComponents>,
     /// Grid samples dropped because the phasor is zero at the comparator's
     /// resolution in both traces and its components agree.
     pub undefined_samples: usize,
@@ -123,22 +127,22 @@ impl<'a> PhasorRule<'a> {
     pub(super) fn evidence(&self, undefined_samples: usize) -> PhasorChannelEvidence {
         PhasorChannelEvidence {
             function: self.phasor.function,
-            re: self.phasor.re.clone(),
-            im: self.phasor.im.clone(),
+            components: self.phasor.components.clone(),
             undefined_samples,
         }
     }
 }
 
 impl<'a> ZeroPhasor<'a> {
-    /// The zero test of `phasor`, when both its components are compared and
-    /// high.
+    /// The zero test of `phasor`, when it records its components and both
+    /// are compared and high.
     fn of(
         phasor: &SolvePhasor,
         pair: &'a TracePair<'a>,
         pointwise: &BTreeMap<String, ChannelDeviationMetric>,
     ) -> Option<Self> {
-        let components = [phasor.re.as_str(), phasor.im.as_str()];
+        let recorded = phasor.components.as_ref()?;
+        let components = [recorded.re.as_str(), recorded.im.as_str()];
         let metrics = components.map(|component| pointwise.get(component));
         let scale = metrics
             .into_iter()

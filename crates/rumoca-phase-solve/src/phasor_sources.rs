@@ -3,14 +3,16 @@
 //!
 //! A visible scalar `v` is recorded when one continuous residual equation
 //! states `v = E` and `E` reduces, by substitution alone, to `atan2(y, x)`
-//! (an angle) or `cos(atan2(y, x))` (the cosine of one) of two visible Real
-//! scalar coordinates `y` and `x`, each up to sign. The reduction follows a Modelica
+//! (an angle) or `cos(atan2(y, x))` (the cosine of one). The two operands are
+//! recorded as the phasor's components when each is a visible Real scalar
+//! coordinate up to sign; an angle of any other operands is recorded without
+//! components, and a cosine only with them. The reduction follows a Modelica
 //! function call into its result definition with the call's arguments bound to
 //! its parameters, and selects a conditional branch only when the guard
 //! reduces to a literal (`Modelica.Math.atan3(y, x, 0)` is `atan2(y, x)`
 //! because its `y0 == 0` guard does). A conditional whose guard does not
 //! reduce is admitted only when every branch reduces to an angle of the same
-//! coordinates. Nothing else is read: no name, no run-time value, and no
+//! coordinates, or every branch to an angle without components. Nothing else is read: no name, no run-time value, and no
 //! parameter value, which a run may override; only literals fold.
 //!
 //! The fact holds at every point satisfying the equation, whatever the
@@ -44,11 +46,22 @@ struct AngleOperands {
     re: ScalarCoordinate,
 }
 
-/// Visible scalars defined as a function of a phasor's angle.
+/// What an expression that reduces to `atan2` is the angle of, up to the
+/// sign of the angle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Angle {
+    /// Both operands are visible scalar coordinates.
+    Of(AngleOperands),
+    /// An operand is not a visible scalar coordinate.
+    Unnamed,
+}
+
+/// Visible scalars defined as a function of a phasor's angle; `operands` are
+/// the phasor's components when both are visible scalar coordinates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PhasorFact {
     function: solve::SolvePhasorFunction,
-    operands: AngleOperands,
+    operands: Option<AngleOperands>,
 }
 
 pub(crate) struct PhasorSources<'dae> {
@@ -69,12 +82,18 @@ impl<'dae> PhasorSources<'dae> {
             .into_iter()
             .flatten()
             .filter_map(|(ordinal, fact)| {
+                let components = match fact.operands {
+                    Some(operands) => Some(solve::SolvePhasorComponents {
+                        re: scalar_name(self.view, operands.re)?,
+                        im: scalar_name(self.view, operands.im)?,
+                    }),
+                    None => None,
+                };
                 Some((
                     *ordinal,
                     solve::SolvePhasor {
                         function: fact.function,
-                        re: scalar_name(self.view, fact.operands.re)?,
-                        im: scalar_name(self.view, fact.operands.im)?,
+                        components,
                     },
                 ))
             })
@@ -133,8 +152,8 @@ impl<'dae> PhasorSources<'dae> {
 }
 
 /// The phasor `value`, read in `frame`, is a function of, when it reduces to
-/// an angle of two visible scalars other than `target`, or to the cosine of
-/// one.
+/// an angle or to the cosine of an angle of two visible scalars. Components
+/// naming `target` or one scalar twice record nothing.
 fn phasor_of<'dae>(
     view: dae::DaeView<'dae>,
     value: dae::ExprId<'dae>,
@@ -142,22 +161,29 @@ fn phasor_of<'dae>(
     frame: Option<&CallFrame<'_, 'dae>>,
     query: &ProofQuery<'dae>,
 ) -> Option<PhasorFact> {
-    let (function, operands) = match view.expression(value)?.operation() {
+    let (function, angle) = match view.expression(value)?.operation() {
         dae::ExpressionOperation::Builtin {
             builtin: dae::PureBuiltin::Cos,
             arguments,
         } if arguments.len() == 1 => (
             solve::SolvePhasorFunction::CosineOfAngle,
-            angle_operands(view, arguments.get(0)?, frame, query)?,
+            angle_of(view, arguments.get(0)?, frame, query)?,
         ),
         _ => (
             solve::SolvePhasorFunction::Angle,
-            angle_operands(view, value, frame, query)?,
+            angle_of(view, value, frame, query)?,
         ),
     };
-    if operands.im == target || operands.re == target || operands.im == operands.re {
-        return None;
-    }
+    let operands = match angle {
+        Angle::Of(operands)
+            if operands.im == target || operands.re == target || operands.im == operands.re =>
+        {
+            return None;
+        }
+        Angle::Of(operands) => Some(operands),
+        Angle::Unnamed if function == solve::SolvePhasorFunction::Angle => None,
+        Angle::Unnamed => return None,
+    };
     Some(PhasorFact { function, operands })
 }
 
@@ -216,42 +242,46 @@ fn forward<'frame, 'dae>(
     }
 }
 
-/// The coordinates `expression` is the `atan2` angle of, up to the sign of
-/// either coordinate and of the angle.
-fn angle_operands<'dae>(
+/// What `expression` is the `atan2` angle of, up to the sign of either
+/// operand and of the angle; `None` when it does not reduce to an `atan2`.
+fn angle_of<'dae>(
     view: dae::DaeView<'dae>,
     expression: dae::ExprId<'dae>,
     frame: Option<&CallFrame<'_, 'dae>>,
     query: &ProofQuery<'dae>,
-) -> Option<AngleOperands> {
+) -> Option<Angle> {
     query
-        .angle_operands
+        .angles
         .get_or_compute(proof::expression_key(expression, frame), || {
-            angle_operands_uncached(view, expression, frame, query)
+            angle_of_uncached(view, expression, frame, query)
         })
 }
 
-fn angle_operands_uncached<'dae>(
+fn angle_of_uncached<'dae>(
     view: dae::DaeView<'dae>,
     expression: dae::ExprId<'dae>,
     frame: Option<&CallFrame<'_, 'dae>>,
     query: &ProofQuery<'dae>,
-) -> Option<AngleOperands> {
+) -> Option<Angle> {
     if let Forward::Expression(forwarded, frame) = forward(view, expression, frame) {
-        return angle_operands(view, forwarded, frame, query);
+        return angle_of(view, forwarded, frame, query);
     }
     match view.expression(expression)?.operation() {
         dae::ExpressionOperation::Builtin {
             builtin: dae::PureBuiltin::Atan2,
             arguments,
-        } if arguments.len() == 2 => Some(AngleOperands {
-            im: scalar_coordinate(view, arguments.get(0)?, frame, query)?,
-            re: scalar_coordinate(view, arguments.get(1)?, frame, query)?,
-        }),
+        } if arguments.len() == 2 => {
+            let im = scalar_coordinate(view, arguments.get(0)?, frame, query);
+            let re = scalar_coordinate(view, arguments.get(1)?, frame, query);
+            Some(match (im, re) {
+                (Some(im), Some(re)) => Angle::Of(AngleOperands { im, re }),
+                _ => Angle::Unnamed,
+            })
+        }
         dae::ExpressionOperation::Unary {
             operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
             operand,
-        } => angle_operands(view, operand, frame, query),
+        } => angle_of(view, operand, frame, query),
         dae::ExpressionOperation::Call {
             function,
             output,
@@ -272,7 +302,7 @@ fn angle_operands_uncached<'dae>(
                 arguments,
                 parent: frame,
             };
-            angle_operands(view, result, Some(&call), query)
+            angle_of(view, result, Some(&call), query)
         }
         dae::ExpressionOperation::FunctionConditionalOutput {
             conditional, value, ..
@@ -283,12 +313,12 @@ fn angle_operands_uncached<'dae>(
             frame,
             query,
             &query.angle_states,
-            angle_operands,
+            angle_of,
         ),
         dae::ExpressionOperation::Conditional(operands) => {
             let mut angles = selected_branches(view, operands, frame, query)?
                 .into_iter()
-                .map(|branch| angle_operands(view, branch, frame, query));
+                .map(|branch| angle_of(view, branch, frame, query));
             let first = angles.next()??;
             angles.all(|angle| angle == Some(first)).then_some(first)
         }

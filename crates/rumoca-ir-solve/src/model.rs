@@ -1771,19 +1771,29 @@ pub struct SolveVariableMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_coordinate: Option<SolveStateCoordinate>,
     /// For a scalar whose defining equation makes it the angle of a phasor,
-    /// or the cosine of that angle, the phasor's component scalars; `None`
-    /// for every other visible scalar.
+    /// or the cosine of that angle, that fact; `None` for every other
+    /// visible scalar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phasor: Option<SolvePhasor>,
 }
 
 /// The phasor one visible scalar is a function of: its defining equation
-/// reads `atan2(im, re)` of the two visible scalars `im` and `re`, each up to
-/// sign. Its angle is meaningful only modulo `2*pi`, and neither the angle
-/// nor its cosine is defined where the phasor `(re, im)` is zero.
+/// reads `atan2(im, re)`. Its angle is a principal value, meaningful only
+/// modulo `2*pi`, and neither the angle nor its cosine is defined where the
+/// phasor `(re, im)` is zero.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SolvePhasor {
     pub function: SolvePhasorFunction,
+    /// The phasor's two operands when each is a visible scalar up to sign;
+    /// `None` for an angle of operands that are not both visible scalars.
+    /// The cosine of an angle is recorded only with its components.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<SolvePhasorComponents>,
+}
+
+/// The two visible scalars a phasor's angle is `atan2(im, re)` of.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct SolvePhasorComponents {
     pub re: String,
     pub im: String,
 }

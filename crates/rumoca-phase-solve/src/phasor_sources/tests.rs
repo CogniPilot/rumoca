@@ -148,16 +148,19 @@ fn thirty_and_sixty_four_sequential_forwarding_owners_have_linear_completed_work
                 "original issued forwarding chain must remain present"
             );
             let query = ProofQuery::default();
-            let result = angle_operands(view, call, None, &query)
+            let result = angle_of(view, call, None, &query)
                 .expect("every original outgoing arm forwards the same angle");
-            assert_ne!(result.im, result.re);
+            let Angle::Of(operands) = result else {
+                panic!("both operands are visible scalars");
+            };
+            assert_ne!(operands.im, operands.re);
             let reductions = query.completed_count();
             assert!(
                 reductions <= 8 * (view.expression_count() + count),
                 "{count} owners: {reductions} reductions for {} expressions",
                 view.expression_count()
             );
-            assert_eq!(angle_operands(view, call, None, &query), Some(result));
+            assert_eq!(angle_of(view, call, None, &query), Some(result));
             assert_eq!(
                 query.completed_count(),
                 reductions,
@@ -313,11 +316,11 @@ fn arms_that_select_the_same_argument_reduce_to_that_one_coordinate() {
             (id.index(), 0)
         };
         assert_eq!(
-            angle_operands(view, call, None, &ProofQuery::default()),
-            Some(AngleOperands {
+            angle_of(view, call, None, &ProofQuery::default()),
+            Some(Angle::Of(AngleOperands {
                 im: coordinate("x"),
                 re: coordinate("y"),
-            })
+            }))
         );
     });
 }
@@ -441,8 +444,13 @@ fn unit_aliases_keep_the_original_phasor_components() {
                     1,
                     "source equality must carry the root proof to alias {ordinal}"
                 );
-                assert_eq!(issued[0].1.re, "re");
-                assert_eq!(issued[0].1.im, "im");
+                assert_eq!(
+                    issued[0].1.components,
+                    Some(solve::SolvePhasorComponents {
+                        re: "re".to_string(),
+                        im: "im".to_string(),
+                    })
+                );
             }
         });
     }
