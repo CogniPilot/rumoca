@@ -850,6 +850,43 @@ fn the_migration_ranks_a_mass_against_its_anchor() {
         .expect("inside the band of an old side anchored at its own mass");
 }
 
+/// A model whose last run was 1% under its anchor and is now 1% over it is
+/// inside its band, so it is no worse and the crossing passes. The totals are
+/// sums of the runs' own masses, so the model's share of their rise is its
+/// mass less its last run's mass, not less its anchor.
+#[test]
+fn a_model_inside_its_band_on_both_sides_of_its_anchor_crosses() {
+    let side = |version, mass| {
+        trace_side(
+            version,
+            &[("Z", Some("deviation"), mass), ("X", Some("high"), 0.0)],
+        )
+    };
+    let mut promoted = side(15, 0.99);
+    let states = promoted.model_states.as_mut().expect("model states");
+    states.get_mut("Z").expect("Z").ranked_trace_violation_mass = Some(1.0);
+    ensure_trace_error_not_raised(&promoted, &side(16, 1.01))
+        .expect("1% over the anchor is inside the band");
+
+    // The other way round, a last run above the anchor: the deduction for
+    // Z must not cover a rise of another non-high model.
+    let both = |version, z, w| {
+        trace_side(
+            version,
+            &[("Z", Some("deviation"), z), ("W", Some("deviation"), w)],
+        )
+    };
+    let mut promoted = both(15, 1.01, 5.0);
+    let states = promoted.model_states.as_mut().expect("model states");
+    states.get_mut("Z").expect("Z").ranked_trace_violation_mass = Some(1.0);
+    states.get_mut("W").expect("W").ranked_trace_violation_mass = Some(5.2);
+    // W: anchor 5.2, last run 5.0, this run 5.25: inside its band, its own
+    // rise 0.25. Z: 1.01 to 1.015, its own rise 0.005. Both are deducted
+    // exactly, so the totals hold.
+    ensure_trace_error_not_raised(&promoted, &both(16, 1.015, 5.25))
+        .expect("each model's own rise is deducted");
+}
+
 #[test]
 fn a_newly_scored_model_outside_the_reviewed_additions_counts_as_a_rise() {
     let promoted = trace_side(14, &[("W", None, 0.0)]);
