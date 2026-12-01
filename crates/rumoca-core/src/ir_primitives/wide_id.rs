@@ -1,4 +1,5 @@
-//! How a 64-bit id travels in a human-readable format (JSON).
+//! How a 64-bit id travels in a human-readable format (JSON): SPEC_0007,
+//! "Every 64-bit id is a canonical decimal string in JSON".
 //!
 //! A JSON number is exact only up to 2^53 in JavaScript, so a 64-bit id is
 //! written as its decimal string. Only that canonical form is read back: a

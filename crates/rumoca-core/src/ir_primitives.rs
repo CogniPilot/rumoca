@@ -171,7 +171,7 @@ impl Display for ScopeId {
 /// A source file identifier: a 64-bit hash of the file's name.
 ///
 /// In a human-readable format (JSON) it is a decimal string, as every 64-bit
-/// id is. In a binary format it is the newtype `SourceId` over a plain `u64`,
+/// id is (SPEC_0007, the 64-bit id rule). In a binary format it is the newtype `SourceId` over a plain `u64`,
 /// the form the Solve block digest recognizes by name and skips.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct SourceId(pub u64);

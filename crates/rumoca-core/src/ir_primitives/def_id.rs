@@ -11,7 +11,8 @@ use std::fmt::{Display, Formatter};
 /// declaration has the same DefId in every session and on every machine. It is
 /// a 64-bit value with no meaning in its size or order.
 ///
-/// In a human-readable format (JSON) it is written as a decimal string: a JSON
+/// In a human-readable format (JSON) it is written as a decimal string
+/// (SPEC_0007, the 64-bit id rule): a JSON
 /// number is exact only up to 2^53 in JavaScript, and a JSON number is refused
 /// on read, so no writer can emit one unnoticed. In a binary format it is the
 /// plain `u64`.
