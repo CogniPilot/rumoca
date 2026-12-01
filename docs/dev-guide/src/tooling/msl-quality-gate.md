@@ -147,12 +147,15 @@ so promotion needs no separate hold.
 
 A certification lost on a frame-speed run is judged by where it was decided.
 Decided in the frame, the loss is a regression. Decided off the frame, it is a
-correction: not a regression, listed as
+correction: neither a regression nor an improvement, listed under its own
+heading, `certification corrections`, as
 `certification corrected (it was decided off the frame)`, and written by the
-promotion; `promote-quality-baseline` lets only such a model leave the
+promotion, also when nothing else changed; `promote-quality-baseline` lets only such a model leave the
 certified roster. A baseline from before gate version 16 records no
 `certified_at`; each of its certifications is read as decided by its own run,
-at that run's shard speed.
+at that run's shard speed. A certified record with neither a `certified_at`
+nor a shard speed of its own run has no gauge to vouch for it, so a frame-speed
+run that loses it corrects it.
 
 The cost is that a certification change registers only when a frame-speed
 shard measures the model, and that a PR's real loss on an off-frame shard
