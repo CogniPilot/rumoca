@@ -47,6 +47,7 @@ For setup and day-to-day usage, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 | [SPEC_0052](SPEC_0052_RUMOCA_LEAN_CYBER_PHYSICAL_SYSTEMS.md) | Rumoca plus Lean: Roadmap for Formally Verified Cyber-Physical Systems | architecture/verification | ~94 | PROPOSED |
 | [SPEC_0053](SPEC_0053_CONSTRAINED_STATE_SELECTION.md) | Constrained State Selection | compiler/runtime | ~188 | DRAFT |
 | [SPEC_0054](SPEC_0054_PLAYGROUND_ASSISTANT.md) | Playground Assistant | tooling/web | ~101 | PROPOSED |
+| [SPEC_0055](SPEC_0055_NUMERICS_LIBRARY.md) | Numerics, the Run-Time Numerical Library in Modelica | runtime/library | ~96 | PROPOSED |
 
 ### Reference annexes
 
