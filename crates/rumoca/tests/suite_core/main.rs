@@ -301,6 +301,7 @@ mod msl_nested_exp;
 mod msl_switching_surface_event;
 mod msl_table_regression;
 mod multi_output_record_receivers;
+mod names_differing_in_case;
 mod nanosecond_bdf_steps;
 mod native_foreign_bodies;
 mod native_least_squares;

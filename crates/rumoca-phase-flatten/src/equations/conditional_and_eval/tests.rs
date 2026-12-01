@@ -393,19 +393,30 @@ fn test_size_call_uses_unindexed_array_element_scope() {
     assert_eq!(try_eval_integer_with_ctx(&ctx, &expr, &prefix), Some(2_i64));
 }
 
+/// `Medium.nXi` is read under that name: not from a component whose name
+/// differs from the package's only in case, and not with the package segment
+/// dropped.
 #[test]
-fn test_lookup_parameter_in_scope_does_not_drop_type_alias_segment() {
+fn test_lookup_parameter_in_scope_reads_a_package_alias_under_its_own_name() {
     let mut ctx = Context::new();
     ctx.parameter_values.insert("m.nXi".to_string(), 9_i64);
     ctx.parameter_values
         .insert("m.medium.nXi".to_string(), 2_i64);
+    ctx.parameter_values
+        .insert("m.Medium.nXi".to_string(), 3_i64);
 
     let prefix = QualifiedName::from_dotted("m");
     let cref = make_comp_ref("Medium.nXi");
-    assert_eq!(lookup_parameter_in_scope(&ctx, &cref, &prefix), Some(2_i64));
+    assert_eq!(lookup_parameter_in_scope(&ctx, &cref, &prefix), Some(3_i64));
 
-    ctx.parameter_values.remove("m.medium.nXi");
+    ctx.parameter_values.remove("m.Medium.nXi");
     assert_eq!(lookup_parameter_in_scope(&ctx, &cref, &prefix), None);
+
+    let component = make_comp_ref("medium.nXi");
+    assert_eq!(
+        lookup_parameter_in_scope(&ctx, &component, &prefix),
+        Some(2_i64)
+    );
 }
 
 #[test]
