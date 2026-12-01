@@ -618,3 +618,68 @@ end VectorAngles;
     }
     assert_eq!(phasors(&lowered(source, "VectorAngles")), expected);
 }
+
+/// The MSL `Frames.axesRotationsAngles` shape: an algorithm function assigns
+/// the elements of an array output one by one, one of them from a nested
+/// function ending in `atan2`. Beside it, the forms that must not be
+/// recorded: an element assigned again afterwards, and an element a run-time
+/// subscript may or may not name.
+const ARRAY_OUTPUT_ANGLES: &str = r#"
+model ArrayOutputAngles
+  function planar
+    input Real y;
+    input Real x;
+    output Real angle;
+  algorithm
+    angle := atan2(y, x);
+  end planar;
+  function threeAngles
+    input Real y;
+    input Real x;
+    output Real angles[3];
+  algorithm
+    angles[1] := 0;
+    angles[2] := planar(y, x);
+    angles[3] := y + x;
+  end threeAngles;
+  function assignedAgain
+    input Real y;
+    input Real x;
+    output Real angles[3];
+  algorithm
+    angles[1] := 0;
+    angles[2] := planar(y, x);
+    angles[3] := 0;
+    angles[2] := y;
+  end assignedAgain;
+  function runtimeSubscript
+    input Real y;
+    input Real x;
+    input Integer k;
+    output Real angles[3];
+  algorithm
+    angles := {0, planar(y, x), 0};
+    angles[k] := y;
+  end runtimeSubscript;
+  parameter Integer k = 1;
+  Real re(start = 1), im(start = 0);
+  Real angles[3], again[3], runtime[3];
+equation
+  der(re) = -im;
+  der(im) = re;
+  angles = threeAngles(im, re);
+  again = assignedAgain(im, re);
+  runtime = runtimeSubscript(im, re, k);
+end ArrayOutputAngles;
+"#;
+
+#[test]
+fn an_array_output_element_assigned_from_an_angle_records_it() {
+    assert_eq!(
+        phasors(&lowered(ARRAY_OUTPUT_ANGLES, "ArrayOutputAngles")),
+        BTreeMap::from([(
+            "angles[2]".to_string(),
+            phasor(SolvePhasorFunction::Angle, "re", "im")
+        )])
+    );
+}
