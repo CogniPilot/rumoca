@@ -57,7 +57,6 @@ fn defer(program: &[LinearOp], slots: &[&[usize]]) -> DeferredStores {
         program,
         &per_op,
         &[],
-        true,
         NonZeroUsize::new(FLUSH_AT).unwrap(),
         HELD_RANGE_MAX,
     )
@@ -228,26 +227,6 @@ fn a_range_store_holds_its_elements_and_a_wide_one_stores_in_place() {
         flushing(vec![held(10, 0), held(11, 1), held(12, 2)])
     );
     assert!(plan.end.is_empty());
-}
-
-/// An output array no operation reads is not flushed by coordinate loads.
-#[test]
-fn an_output_array_ignores_coordinate_reads() {
-    let program = [
-        constant(0, 1.0),
-        store(0),
-        LinearOp::LoadY { dst: 1, index: 0 },
-    ];
-    let plan = defer_stores(
-        &program,
-        &[&[], &[0], &[]],
-        &[None, None, None],
-        false,
-        NonZeroUsize::new(FLUSH_AT).unwrap(),
-        HELD_RANGE_MAX,
-    );
-    assert_eq!(plan.ops[2], OpDeferral::default());
-    assert_eq!(plan.end, vec![held(0, 0)]);
 }
 
 #[test]

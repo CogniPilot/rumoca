@@ -96,7 +96,7 @@ impl ScalarProgramBlock {
         }
         remaining
             .is_empty()
-            .then(|| defer_stores(ops, &slots, load_slots, true, group_width, max_range))
+            .then(|| defer_stores(ops, &slots, load_slots, group_width, max_range))
     }
 }
 
@@ -177,14 +177,11 @@ fn hold_stores(
 /// The deferral of `program`, whose operation `i` stores to `slots[i]` (one
 /// slot per stored register, empty for an operation that stores nothing)
 /// and whose loads read their index from argument `load_slots[i]` when one
-/// is given. `target_read` says whether the program's coordinate loads read
-/// the array its stores write (the coordinate itself), so that a load of a
-/// held slot stores it first; an output array no operation reads has none.
+/// is given. Coordinate loads and assignment stores use the same array.
 fn defer_stores(
     program: &[LinearOp],
     slots: &[&[usize]],
     load_slots: &[Option<usize>],
-    target_read: bool,
     group_width: NonZeroUsize,
     max_range: usize,
 ) -> DeferredStores {
@@ -208,10 +205,9 @@ fn defer_stores(
                 ));
             }
             Access::Pure(reads) => {
-                let reads_held = target_read
-                    && reads
-                        .iter()
-                        .any(|slot| held.iter().any(|store| store.slot == *slot));
+                let reads_held = reads
+                    .iter()
+                    .any(|slot| held.iter().any(|store| store.slot == *slot));
                 if reads_held {
                     deferral.flush = std::mem::take(&mut held);
                 }
