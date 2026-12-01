@@ -355,7 +355,10 @@ fn tensor_kernel(op: &Op, r: &mut [bool]) -> Option<()> {
             element_width,
             lanes,
         } => {
-            let count = rows * columns * element_width * lanes;
+            let count = rows
+                .checked_mul(*columns)?
+                .checked_mul(*element_width)?
+                .checked_mul(*lanes)?;
             settle_from_ranges(r, &[(*src_start, count)], *dst_start, count)
         }
         _ => None,

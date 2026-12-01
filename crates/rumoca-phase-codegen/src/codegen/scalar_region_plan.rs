@@ -151,6 +151,7 @@ impl PlanRegionValue {
 
     fn with_targets(self, targets: Vec<Option<Box<[usize]>>>) -> PlanRegionWithTargets {
         PlanRegionWithTargets {
+            boolean_calls: solve::ScalarBooleanCall::in_program(self.ops()),
             region: self,
             targets: Arc::new(targets),
         }
@@ -161,6 +162,7 @@ impl PlanRegionValue {
 struct PlanRegionWithTargets {
     region: PlanRegionValue,
     targets: Arc<Vec<Option<Box<[usize]>>>>,
+    boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
 }
 
 impl Object for PlanRegionWithTargets {
@@ -220,6 +222,13 @@ impl Object for PlanRegionOpValue {
     }
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        if key.as_str()? == "boolean_call" {
+            return self
+                .region
+                .boolean_calls
+                .get(&self.index)
+                .map(super::pure_call_families::scalar_boolean_call_value);
+        }
         super::scalar_program_plan::op_field(
             &self.region.region.ops()[self.index],
             self.region.targets[self.index].as_deref(),

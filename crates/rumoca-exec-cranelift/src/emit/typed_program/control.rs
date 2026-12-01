@@ -714,6 +714,7 @@ impl ProgramLowerer<'_, '_> {
             output_placement,
             table: self.table,
             inline_depth: self.inline_depth,
+            bound_bodies: self.bound_bodies,
         };
         nested.lower(region.body())?;
         self.carrier_event(

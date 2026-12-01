@@ -215,6 +215,10 @@ fn compile(source: &str, model: &str) -> rumoca::CompilationResult {
         .unwrap_or_else(|error| panic!("compile {model}: {error:?}"))
 }
 
+fn bundled_headers() -> PathBuf {
+    workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers")
+}
+
 /// What one scenario printed.
 #[derive(Debug, Default)]
 struct Scenario {
@@ -255,6 +259,25 @@ fn parse(stdout: &str) -> Vec<Scenario> {
 /// Builds the harness of `model` as the FMI component or as a lane build,
 /// and runs it.
 fn run(sources: &Path, headers: &Path, work: &Path, model: &str, lane: bool) -> String {
+    let name = format!("{model}_{}", if lane { "lane" } else { "fmi" });
+    run_harness(
+        sources,
+        headers,
+        work,
+        &name,
+        SCENARIOS,
+        if lane { &["-DRMC_LANE_STATUS"] } else { &[] },
+    )
+}
+
+fn run_harness(
+    sources: &Path,
+    headers: &Path,
+    work: &Path,
+    name: &str,
+    scenarios: &str,
+    flags: &[&str],
+) -> String {
     let assign =
         fs::read_to_string(sources.join("rmc_assign.c")).expect("read the assignment unit");
     let has_assign = u8::from(assign.contains("rmc_assign(ModelInstance"));
@@ -268,12 +291,11 @@ fn run(sources: &Path, headers: &Path, work: &Path, model: &str, lane: bool) -> 
     .map(|unit| format!("#include \"{unit}\"\n"))
     .collect();
     let text = format!(
-        "#define HAS_ASSIGN {has_assign}\n{RENAMES}{includes}{UNDEFS}{WRAPPERS}#include \"model.c\"\n{SCENARIOS}"
+        "#define HAS_ASSIGN {has_assign}\n{RENAMES}{includes}{UNDEFS}{WRAPPERS}#include \"model.c\"\n{scenarios}"
     );
-    let name = format!("{model}_{}", if lane { "lane" } else { "fmi" });
     let harness = work.join(format!("{name}.c"));
     fs::write(&harness, text).expect("write the lane status harness");
-    let binary = work.join(&name);
+    let binary = work.join(name);
     let mut command = Command::new("cc");
     command.args([
         "-std=c11",
@@ -282,9 +304,7 @@ fn run(sources: &Path, headers: &Path, work: &Path, model: &str, lane: bool) -> 
         "-Wextra",
         "-Werror",
     ]);
-    if lane {
-        command.arg("-DRMC_LANE_STATUS");
-    }
+    command.args(flags);
     if let Some((unknown, known)) = tangent_references(sources) {
         command
             .arg(format!("-DTANGENT_UNKNOWN={unknown}"))
@@ -488,10 +508,7 @@ fn compare(model: &str, fmi: &str, lane: &str) -> Vec<String> {
 
 #[test]
 fn a_lane_build_reports_what_the_fmi_component_logs() {
-    if !conformance_prerequisites_are_available() {
-        return;
-    }
-    let headers = standard_roots().1.root.join("headers");
+    let headers = bundled_headers();
     let torn = super::torn_tangent_harness::MODEL;
     let models = [
         (
@@ -832,6 +849,7 @@ fn link_units(
     work: &Path,
     model_lane: bool,
     others_lane: bool,
+    layout_flag: &str,
 ) -> Output {
     let mut objects = Vec::new();
     let mut units: Vec<PathBuf> = fs::read_dir(sources)
@@ -852,7 +870,7 @@ fn link_units(
         let mut command = Command::new("cc");
         command.args(["-std=c11", "-ffp-contract=off", "-fPIC", "-c"]);
         if lane {
-            command.arg("-DRMC_LANE_STATUS");
+            command.arg(layout_flag);
         }
         command
             .arg(format!("-I{}", sources.display()))
@@ -878,16 +896,20 @@ fn link_units(
 /// it: their shared names differ, and the two do not link together.
 #[test]
 fn units_built_with_and_without_lane_status_do_not_link() {
-    if !conformance_prerequisites_are_available() {
-        return;
-    }
-    let headers = standard_roots().1.root.join("headers");
+    let headers = bundled_headers();
     let compiled = compile(FOLD_LIMITER, "FoldLimiter");
     let work = tempdir().expect("lane link work directory");
     let fmu = build_named_fmu(work.path(), &compiled, "fmi3", "FoldLimiter");
     let sources = fmu.root.join("sources");
     for lane in [false, true] {
-        let output = link_units(&sources, &headers, work.path(), lane, lane);
+        let output = link_units(
+            &sources,
+            &headers,
+            work.path(),
+            lane,
+            lane,
+            "-DRMC_LANE_STATUS",
+        );
         assert!(
             output.status.success(),
             "units built alike (lane {lane}) link: {}",
@@ -895,11 +917,109 @@ fn units_built_with_and_without_lane_status_do_not_link() {
         );
     }
     for model_lane in [false, true] {
-        let output = link_units(&sources, &headers, work.path(), model_lane, !model_lane);
+        let output = link_units(
+            &sources,
+            &headers,
+            work.path(),
+            model_lane,
+            !model_lane,
+            "-DRMC_LANE_STATUS",
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             !output.status.success(),
             "a model unit built with lane status {model_lane} and the others without it link: {stderr}"
         );
+    }
+}
+
+const FALLBACK_CONTROL: &str = r#"
+#include <assert.h>
+static size_t reports, faults;
+static void capture(fmi3InstanceEnvironment environment, fmi3Status status, fmi3String category, fmi3String message) {
+    (void)environment; (void)status; (void)message;
+    if (strcmp(category, "projection") == 0) ++reports;
+    if (strcmp(category, "error") == 0) ++faults;
+}
+int main(void) {
+    ModelInstance* m = calloc(1, sizeof *m);
+    assert(m);
+    initialize_values(m);
+    m->logger = capture;
+    assert(settle_values(m) == fmi3OK);
+    for (int step = 0; step < 64; ++step) {
+        assign_nonfinite_once = 1;
+        assert(refresh_algebraics(m) == fmi3OK);
+        assert(!assign_nonfinite_once);
+        for (size_t i = 0; i < Y_LEN; ++i) printf("%a ", m->y[i]);
+        putchar('\n');
+    }
+    assert(faults == 0);
+    m->rmc_dtop = RMC_DWORK;
+    assert(refresh_algebraics(m) == fmi3Error);
+    assert(faults > 0);
+    printf("reports %zu bytes %zu\n", reports, sizeof *m);
+    fmi3FreeInstance(m);
+    return 0;
+}
+"#;
+
+#[test]
+fn omitting_fallback_reports_preserves_successful_rescue_and_failure() {
+    let work = tempdir().unwrap();
+    let headers = bundled_headers();
+    let model = super::affine_promotion::MODEL;
+    let compiled = super::affine_promotion::compile();
+    let fmu = build_named_fmu(work.path(), &compiled, "fmi3", model);
+    let sources = fmu.root.join("sources");
+    let flag = "-DRMC_FMI3_NO_FALLBACK_REPORTS";
+    let reporting = run_harness(
+        &sources,
+        &headers,
+        work.path(),
+        "reporting",
+        FALLBACK_CONTROL,
+        &[],
+    );
+    let compact = run_harness(
+        &sources,
+        &headers,
+        work.path(),
+        "no_reports",
+        FALLBACK_CONTROL,
+        &[flag],
+    );
+    let (reporting_values, reporting_layout) = reporting.split_once("reports ").unwrap();
+    let (compact_values, compact_layout) = compact.split_once("reports ").unwrap();
+    assert_eq!(compact_values, reporting_values);
+    assert_eq!(reporting_values.lines().count(), 64);
+    assert!(!reporting_layout.starts_with("0 "));
+    assert!(compact_layout.starts_with("0 "));
+    let bytes = |layout: &str| {
+        layout
+            .split_once("bytes ")
+            .unwrap()
+            .1
+            .trim()
+            .parse::<usize>()
+            .unwrap()
+    };
+    assert!(bytes(compact_layout) < bytes(reporting_layout));
+    let linked = link_units(&sources, &headers, work.path(), true, true, flag);
+    assert!(
+        linked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+    for model_compact in [false, true] {
+        let mixed = link_units(
+            &sources,
+            &headers,
+            work.path(),
+            model_compact,
+            !model_compact,
+            flag,
+        );
+        assert!(!mixed.status.success());
     }
 }

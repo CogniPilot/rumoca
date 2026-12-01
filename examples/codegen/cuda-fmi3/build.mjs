@@ -1,24 +1,34 @@
 // Compile the generated FMI step, including its solver and event iteration, for CUDA.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {lowerBulkCopies} from './bulk-copy.mjs';
 import {lowerLaneWorkspace} from './arena.mjs';
 import {checkNumericInstance} from './layout.mjs';
-import {laneWorkspaceBound} from './workspace-bound.mjs';
+import {planLaneWorkspace} from './workspace-bound.mjs';
+import {groupLaneWorkspace} from './workspace-groups.mjs';
 
 const [fmu, output, ...options] = process.argv.slice(2);
 const blockCopies = options.includes('--block-copies');
 const resident = options.includes('--resident-buffers');
+const packetWorkers = options.includes('--packet-workers');
+const packets = packetWorkers || options.includes('--packet-buffers');
+const retainPacketStatus = options.includes('--retain-packet-status');
 const localScratch = options.includes('--local-scratch');
-const unknown = options.find(option => !['--block-copies', '--resident-buffers', '--local-scratch'].includes(option));
+const groupedWorkspace = options.includes('--grouped-workspace');
+const entries = ['--block-copies', '--resident-buffers', '--packet-buffers', '--packet-workers'];
+const unknown = options.find(option => !['--local-scratch', '--retain-packet-status', '--grouped-workspace'].includes(option) && !entries.includes(option));
 if (unknown) throw Error('Unknown CUDA build option: ' + unknown);
-if (blockCopies && resident) throw Error('Choose either --block-copies or --resident-buffers.');
-const kernel = resident ? 'rmc_fmi3_step_resident_v1' :
+if (entries.filter(option => options.includes(option)).length > 1) throw Error('Choose one CUDA step entry.');
+if (retainPacketStatus && !options.includes('--packet-buffers')) throw Error('--retain-packet-status requires --packet-buffers.');
+if (groupedWorkspace && (blockCopies || localScratch)) {
+  throw Error('Grouped workspace requires a per-thread CUDA entry and global arena.');
+}
+const kernel = packetWorkers ? 'rmc_fmi3_packet_workers_v1' : retainPacketStatus ? 'rmc_fmi3_packet_sequence_v1' : packets ? 'rmc_fmi3_packet_threads_v1' : resident ? 'rmc_fmi3_step_resident_v1' :
   blockCopies ? 'rmc_fmi3_step_block' : 'rmc_fmi3_step';
-if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [--block-copies|--resident-buffers] [--local-scratch]');
+if (!fmu || !output) throw Error('Usage: node build.mjs EXTRACTED_FMU OUTPUT_DIRECTORY [' + entries.join('|') + '] [--retain-packet-status] [--local-scratch|--grouped-workspace]');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(fmu, 'sources');
@@ -45,9 +55,12 @@ const run = (executable, ...args) => execFileSync(executable, args, {stdio: 'inh
 const artifact = name => join(out, name);
 mkdirSync(out, {recursive: true});
 
+const hostDefines = ['RMC_FMI3_INLINE_FACTORS', 'RMC_FMI3_NO_FALLBACK_REPORTS'];
 const deviceFlags = ['--target=nvptx64-nvidia-cuda', '-march=' + arch, '-x', 'c', '-std=c11',
-  '-DNDEBUG', '-DRMC_FMI3_INLINE_FACTORS', '-DRMC_CUDA_NUMERIC_LANE',
-  ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-ffreestanding',
+  '-DNDEBUG', ...hostDefines.map(name => '-D' + name), '-DRMC_CUDA_NUMERIC_LANE',
+  ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []),
+  ...(packetWorkers ? ['-DRMC_CUDA_PACKET_WORKERS'] : []),
+  ...(retainPacketStatus ? ['-DRMC_CUDA_RETAIN_PACKET_STATUS'] : []), '-ffreestanding',
   '-I' + join(here, 'freestanding'), '-I' + here, '-I' + source, '-I' + FMI_INCLUDE];
 const layout = execFileSync(clang, [...deviceFlags, '-Xclang', '-ast-dump=json', '-fsyntax-only',
   join(source, 'model.h')], {encoding: 'utf8', maxBuffer: 128 * 1024 * 1024});
@@ -55,7 +68,8 @@ checkNumericInstance(JSON.parse(layout));
 
 const entryFile = artifact('rmc_cuda_step.c');
 const generatedEntry = readFileSync(join(source, 'rmc_cuda_step.c.inc'), 'utf8');
-writeFileSync(entryFile, resident ? generatedEntry + '\n#include "resident.c"\n' : generatedEntry);
+const bufferEntry = packets ? 'packet.c' : resident ? 'resident.c' : null;
+writeFileSync(entryFile, bufferEntry ? generatedEntry + '\n#include "' + bufferEntry + '"\n' : generatedEntry);
 const units = ['rmc_assign', 'rmc_functions', 'rmc_rows', 'rmc_isolators', 'rmc_jacobian'];
 const sources = [entryFile, ...units.map(unit => join(source, unit + '.c')), join(here, 'support.c')];
 const intermediates = sources.map((path, index) => {
@@ -76,7 +90,8 @@ run(join(LLVM_BIN, 'opt'), '-passes=internalize,globaldce,default<O2>',
     artifact('linked.bc'), '-o', artifact('optimized.bc'));
 run(join(LLVM_BIN, 'llvm-dis'), artifact('optimized.bc'), '-o', artifact('optimized.ll'));
 const optimized = readFileSync(artifact('optimized.ll'), 'utf8');
-const workspace = localScratch ? null : lowerLaneWorkspace(optimized, blockCopies);
+const groupedObjects = groupedWorkspace ? new Map() : undefined;
+const workspace = localScratch ? null : lowerLaneWorkspace(optimized, blockCopies, groupedObjects);
 writeFileSync(artifact('arena.ll'), lowerBulkCopies(workspace?.ir ?? optimized));
 run(clang, '--target=nvptx64-nvidia-cuda', '-march=' + arch, '-O2', '-ffreestanding',
     ...(blockCopies ? ['-DRMC_CUDA_BLOCK_COPIES'] : []), '-emit-llvm', '-c', join(here, 'bulk-copy.c'), '-o', artifact('bulk-copy.bc'));
@@ -91,12 +106,20 @@ let workspaceMetadata = {workspaceStorage: 'cuda-local'};
 if (workspace) {
   const linkedArena = artifact('linked-arena.ll');
   run(join(LLVM_BIN, 'llvm-dis'), artifact('arena.bc'), '-o', linkedArena);
-  const workspaceBytes = laneWorkspaceBound(readFileSync(linkedArena, 'utf8'), kernel);
+  const {workspaceBytes, staticIr} = planLaneWorkspace(readFileSync(linkedArena, 'utf8'), kernel);
+  const emitted = groupedWorkspace ? groupLaneWorkspace(staticIr, groupedObjects, workspaceBytes) : staticIr;
+  if (groupedWorkspace && !emitted) throw Error('Could not prove a grouped CUDA workspace layout.');
+  if (emitted) {
+    writeFileSync(linkedArena, emitted);
+    run(join(LLVM_BIN, 'opt'), '-passes=always-inline,verify', linkedArena, '-o', artifact('arena.bc'));
+  }
   unlinkSync(linkedArena);
   workspaceMetadata = {
     workspaceStorage: 'global-arena',
     workspacePointer: 'rmc_scratch',
     workspaceStride: 'rmc_stride',
+    ...(packetWorkers ? {workspaceSlots: 'cuda-workers'} : {}),
+    ...(groupedWorkspace ? {workspaceLanes: 'rmc_group_lanes'} : {}),
     functionsWithWorkspace: workspace.functions,
     maxFrame: workspace.maxFrame,
     workspaceBytes,
@@ -106,9 +129,10 @@ run(join(LLVM_BIN, 'llc'), '-O2', '-mtriple=nvptx64-nvidia-cuda', '-mcpu=' + arc
     artifact('arena.bc'), '-o', artifact('ensemble.ptx'));
 run(process.env.PTXAS ?? 'ptxas', '-O' + optimization, '-v', '-arch=' + arch,
     artifact('ensemble.ptx'), '-o', artifact('ensemble.cubin'));
+if (packets) copyFileSync(join(here, 'packet.h'), artifact('rmc_cuda_packet.h'));
 const sha256 = createHash('sha256').update(readFileSync(artifact('ensemble.cubin'))).digest('hex');
 writeFileSync(artifact('ensemble.json'), JSON.stringify({
-  hostDefines: ['RMC_FMI3_INLINE_FACTORS'],
+  hostDefines,
   token, arch, sha256, kernel, ...(blockCopies ? {blocksPerInstance: 1, threadsPerBlock: 33} : {}),
   ...workspaceMetadata,
   callRealBits,

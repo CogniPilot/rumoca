@@ -56,7 +56,7 @@ pub use program::{
     SolveAggregateUnaryDirectionalSource, SolveAliasPlan, SolveAssertionForwarding,
     SolveAssertionMessage, SolveAssignedConditional, SolveAssignedStateId,
     SolveAssignedStateOperation, SolveBinaryDirectionalSource, SolveBinaryOperator,
-    SolveBinaryToken, SolveBodyItem, SolveCheckedToken, SolveCompareOperator,
+    SolveBinaryToken, SolveBodyItem, SolveBooleanInput, SolveCheckedToken, SolveCompareOperator,
     SolveConversionOperator, SolveConversionToken, SolveDomainCheck, SolveElementOperand,
     SolveElementToken, SolveFiniteCheck, SolveFrameCells, SolveFrameItem, SolveFusedRegister,
     SolveFusionPlan, SolveIntegerLiteral, SolveKernel, SolveLiteral, SolveName, SolveNameSpace,

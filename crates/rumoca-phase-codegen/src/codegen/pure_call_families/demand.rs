@@ -1,10 +1,12 @@
-//! Emit a partial scalar entry only when a verified scalar program uses it.
-//! All callers keep the complete entry as a fallback, including generated
-//! event, projection and directional rows absent from the source inventory.
+//! Link the FMI typed entries for the output sets read by scalar and typed callers.
 use super::{CodegenError, Json, PureCallFamilies, owner_json, route_calls};
 use rumoca_ir_solve::{self as solve, SolveVisitor};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
+use std::fmt::Write;
+use std::sync::Arc;
+
+mod program;
 
 pub(crate) fn demand_suffix(reads: &[bool]) -> String {
     let mut name = String::from("_reads");
@@ -17,10 +19,54 @@ pub(crate) fn demand_suffix(reads: &[bool]) -> String {
     name
 }
 
-#[derive(Default)]
-struct Demands(BTreeSet<(usize, bool, Vec<bool>)>);
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Demand {
+    family: usize,
+    directional: bool,
+    reads: Vec<bool>,
+    constant_booleans: Vec<solve::SolveBooleanInput>,
+}
 
-impl SolveVisitor for Demands {
+impl Demand {
+    fn symbol(&self) -> String {
+        let mut symbol = format!("{}{}", self.family, demand_suffix(&self.reads));
+        for binding in &self.constant_booleans {
+            let _ = write!(symbol, "_b{}_{}", binding.input, u8::from(binding.value));
+        }
+        symbol
+    }
+
+    fn scalar_symbol(&self, observation: bool) -> String {
+        if observation {
+            return format!("rumoca_scalar_observe_{}", self.symbol());
+        }
+        let kind = if self.directional { "directional_" } else { "" };
+        format!("rumoca_scalar_pure_{kind}{}", self.symbol())
+    }
+
+    fn bound_scalar(
+        call: &solve::ScalarBooleanCall,
+        family: usize,
+        fixed: &BTreeMap<usize, bool>,
+    ) -> Option<Self> {
+        let constant_booleans = call.bindings(|coordinate| fixed.get(&coordinate).copied());
+        (!constant_booleans.is_empty()).then(|| Self {
+            family,
+            directional: call.directional(),
+            reads: call.output_reads(),
+            constant_booleans,
+        })
+    }
+}
+
+struct ScalarDemands<'a> {
+    values: BTreeSet<(usize, bool, Vec<bool>)>,
+    bound: BTreeSet<(Demand, bool)>,
+    symbols: &'a [u32],
+    fixed: &'a BTreeMap<usize, bool>,
+}
+
+impl SolveVisitor for ScalarDemands<'_> {
     type Error = Infallible;
 
     fn enter_linear_op_slice(
@@ -28,12 +74,18 @@ impl SolveVisitor for Demands {
         _: solve::LinearOpSliceKind,
         ops: &[solve::LinearOp],
     ) -> Result<(), Infallible> {
-        for demand in solve::ScalarCallDemand::in_program(ops).into_values() {
-            self.0.insert((
-                demand.owner.index() as usize,
-                demand.directional,
-                demand.reads,
-            ));
+        self.values.extend(
+            solve::ScalarCallDemand::in_program(ops)
+                .into_values()
+                .map(|call| (call.owner.index() as usize, call.directional, call.reads)),
+        );
+        for call in solve::ScalarBooleanCall::in_program(ops).into_values() {
+            let Some(&family) = self.symbols.get(call.owner().index() as usize) else {
+                continue;
+            };
+            if let Some(demand) = Demand::bound_scalar(&call, family as usize, self.fixed) {
+                self.bound.insert((demand, call.observation()));
+            }
         }
         Ok(())
     }
@@ -45,93 +97,120 @@ impl PureCallFamilies {
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
     ) -> Result<Self, CodegenError> {
+        Self::for_model_with_booleans(table, problem, artifacts, &BTreeMap::new())
+    }
+
+    pub(in crate::codegen) fn for_model_with_booleans(
+        table: &solve::SolvePureCallTable,
+        problem: &solve::SolveProblem,
+        artifacts: &solve::SolveArtifacts,
+        fixed: &BTreeMap<usize, bool>,
+    ) -> Result<Self, CodegenError> {
         let mut families = Self::new(table)?;
-        let mut demands = Demands::default();
+        let mut demands = ScalarDemands {
+            values: BTreeSet::new(),
+            bound: BTreeSet::new(),
+            symbols: &families.symbols,
+            fixed,
+        };
         let Ok(()) = demands.visit_solve_problem(problem);
         let Ok(()) = demands.visit_solve_artifacts(artifacts);
-        for (id, tangent, reads) in demands.0 {
-            let id = *families
-                .symbols
-                .get(id)
-                .ok_or_else(|| CodegenError::template("partial call has no family"))?
-                as usize;
-            let leaf = format!("{id}{}", demand_suffix(&reads));
-            let name = format!(
-                "rumoca_scalar_pure_{}{leaf}",
-                if tangent { "directional_" } else { "" }
-            );
-            if families.variants.contains(&name) {
-                continue;
-            }
-            let owner = &table.owners()[id];
-            let view = owner_json(id, owner)?;
-            let candidate = if tangent {
-                owner
-                    .directional()
-                    .zip(view.directional)
-                    .map(|(body, json)| (body.body(), json, &mut families.directional))
-            } else {
-                Some((owner.body(), view.primal, &mut families.owners))
-            };
-            let Some((body, json, target)) = candidate else {
-                continue;
-            };
-            let liveness = solve::SolveLiveness::of(
-                body,
-                &solve::SolveOutputDemand::of(reads.iter().copied()),
-            );
-            // Conditional arm capture pruning needs matching region ABIs. Keep
-            // the complete entry when a discarded capture requires that step.
-            if !liveness.dead().contains(&true)
-                || (0..body.operations().len()).any(|i| !liveness.unused_captures(i).is_empty())
-            {
-                continue;
-            }
-            let mut json = route_calls(json, &families.symbols)?;
-            json["symbol"] = Json::String(leaf);
-            omit_dead(&mut json, &liveness, &reads)?;
-            std::sync::Arc::make_mut(target).push(json);
-            families.variants.insert(name);
-        }
+        let ScalarDemands { values, bound, .. } = demands;
+        families.link_demands(table, values, bound)?;
         Ok(families)
+    }
+
+    pub(super) fn link_demands(
+        &mut self,
+        table: &solve::SolvePureCallTable,
+        scalar: impl IntoIterator<Item = (usize, bool, Vec<bool>)>,
+        bound: BTreeSet<(Demand, bool)>,
+    ) -> Result<(), CodegenError> {
+        let linker = program::Linker {
+            table,
+            symbols: &self.symbols,
+        };
+        let mut scalar = scalar
+            .into_iter()
+            .map(|(owner, directional, reads)| {
+                Ok(Demand {
+                    family: linker.family(owner)?,
+                    directional,
+                    reads,
+                    constant_booleans: Vec::new(),
+                })
+            })
+            .collect::<Result<BTreeSet<_>, CodegenError>>()?;
+        let mut observations = BTreeSet::new();
+        for (demand, observation) in bound {
+            if !linker.admits_bound_inputs(&demand) {
+                continue;
+            }
+            if observation {
+                observations.insert(demand);
+            } else {
+                scalar.insert(demand);
+            }
+        }
+        let mut pending = scalar.clone();
+        pending.extend(observations.iter().cloned());
+        linker.link_complete(
+            Arc::make_mut(&mut self.owners).as_mut_slice(),
+            false,
+            &mut pending,
+        )?;
+        linker.link_complete(
+            Arc::make_mut(&mut self.directional).as_mut_slice(),
+            true,
+            &mut pending,
+        )?;
+        let mut emitted = BTreeSet::new();
+        while let Some(demand) = pending.pop_first() {
+            if !emitted.insert(demand.clone()) {
+                continue;
+            }
+            let scalar_entry = scalar.contains(&demand);
+            let observation = observations.contains(&demand);
+            let json = linker.specialized(&demand, scalar_entry, observation, &mut pending)?;
+            let target = if demand.directional {
+                &mut self.directional
+            } else {
+                &mut self.owners
+            };
+            Arc::make_mut(target).push(json);
+            if scalar_entry {
+                self.variants.insert(demand.scalar_symbol(false));
+            }
+            if observation {
+                self.variants.insert(demand.scalar_symbol(true));
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::codegen) fn bound_scalar_callees(
+        &self,
+        fixed: BTreeMap<usize, bool>,
+    ) -> minijinja::Value {
+        let symbols = self.symbols.clone();
+        let variants = self.variants.clone();
+        minijinja::Value::from_function(move |view: minijinja::Value| {
+            let call = &view.downcast_object_ref::<ScalarBooleanCallView>()?.0;
+            let family = *symbols.get(call.owner().index() as usize)? as usize;
+            let symbol =
+                Demand::bound_scalar(call, family, &fixed)?.scalar_symbol(call.observation());
+            variants.contains(&symbol).then_some(symbol)
+        })
     }
 }
 
-fn omit_dead(
-    owner: &mut Json,
-    live: &solve::SolveLiveness,
-    reads: &[bool],
-) -> Result<(), CodegenError> {
-    let body = &mut owner["body"];
-    for (i, operation) in body["operations"]
-        .as_array_mut()
-        .ok_or_else(|| CodegenError::template("expected typed function array"))?
-        .iter_mut()
-        .enumerate()
-    {
-        if live.is_dead(i) {
-            operation["omitted"] = Json::Bool(true);
-        }
-    }
-    for (i, slot) in body["slots"]
-        .as_array_mut()
-        .ok_or_else(|| CodegenError::template("expected typed function slots"))?
-        .iter_mut()
-        .enumerate()
-    {
-        if live.drops(i) {
-            slot["omitted"] = Json::Bool(true);
-        }
-    }
-    for (result, read) in owner["outputs"]
-        .as_array_mut()
-        .ok_or_else(|| CodegenError::template("expected typed function results"))?
-        .iter_mut()
-        .zip(reads)
-    {
-        if !read {
-            result["omitted"] = Json::Bool(true);
-        }
-    }
-    Ok(())
+#[derive(Debug)]
+struct ScalarBooleanCallView(solve::ScalarBooleanCall);
+
+impl minijinja::value::Object for ScalarBooleanCallView {}
+
+pub(in crate::codegen) fn scalar_boolean_call_value(
+    call: &solve::ScalarBooleanCall,
+) -> minijinja::Value {
+    minijinja::Value::from_object(ScalarBooleanCallView(call.clone()))
 }

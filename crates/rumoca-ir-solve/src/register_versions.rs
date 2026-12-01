@@ -1,6 +1,10 @@
 //! Canonical immutable source-point register range versions.
+mod boolean_calls;
 mod call_demand;
+mod call_inputs;
+pub use boolean_calls::ScalarBooleanCall;
 pub use call_demand::ScalarCallDemand;
+pub use call_inputs::{BorrowedCallInput, BorrowedCallInputs};
 mod parameter_gathers;
 mod program;
 #[cfg(test)]

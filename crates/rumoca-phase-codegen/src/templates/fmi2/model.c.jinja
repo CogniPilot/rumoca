@@ -97,7 +97,7 @@ static fmi2Status evaluate_derivatives(ModelInstance* m) {
 }
 {%- endif %}
 
-{{ cs_integrator_function(fmi, solve, "fmi2") }}
+{{ cs_integrator_function(fmi, solve, me_refresh, "fmi2") }}
 {%- if fmi.scalar_events %}
 {{ cs_events(fmi, cs_integrate, "fmi2") }}
 {%- endif %}

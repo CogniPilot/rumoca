@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "model.h"
+#include "packet.h"
 #include "resident.h"
 
 #ifndef RMC_INLINE_KEEP
@@ -65,12 +66,14 @@ static void verify_values(int lane, double start, double dt, const double *host,
     }
 }
 
+enum ResidentMode { FixedPorts, LanePackets, WorkerPackets };
+
 static void check_resident(CUfunction kernel, CUdeviceptr instances, CUdeviceptr results,
-                           ModelInstance *const *cpu) {
-    CUdeviceptr data, config, refs;
+                           ModelInstance *const *cpu, enum ResidentMode mode, bool retain_packet_status) {
+    const unsigned threads = mode == WorkerPackets ? 1 : 32;
+    CUdeviceptr data, config, refs, device_runs = 0;
     TimedPorts ports = {.rates = {{1}, {2}}, .flags = {{true}, {false}}};
     GPU(cuMemAlloc(&data, sizeof ports));
-    GPU(cuMemAlloc(&config, sizeof(RmcFmi3CudaBuffers)));
     GPU(cuMemAlloc(&refs, sizeof port_refs));
     GPU(cuMemcpyHtoD(data, &ports, sizeof ports));
     GPU(cuMemcpyHtoD(refs, port_refs, sizeof port_refs));
@@ -90,23 +93,65 @@ static void check_resident(CUfunction kernel, CUdeviceptr instances, CUdeviceptr
     };
     double start = 0, dt = .02;
     int count = N, status[N];
-    void *args[] = {&instances, &start, &dt, &results, &count, &config};
-
-    /* An invalid row stride must fail before stepping. Repairing the
-       descriptor alone must not restart the failed lanes. */
+    void *args[] = {&instances, &start, &dt, &results, &count, &config,
+                    &device_runs, &refs, &rates, &flags};
     GPU(cuMemsetD32(results, fmi3OK, N));
-    for (int rejected = 0; rejected < 2; ++rejected) {
-        buffers.real_inputs.lane_stride = rejected ? 2 : 0;
-        GPU(cuMemcpyHtoD(config, &buffers, sizeof buffers));
-        GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
+    if (mode != FixedPorts) {
+        RmcFmi3PacketLane lanes[N];
+        RmcFmi3PacketRun runs[4 * N];
+        for (unsigned lane = 0; lane < N; ++lane) {
+            const unsigned first = 4 * lane;
+            lanes[lane] = (RmcFmi3PacketLane){first, 2, first + 2, 2};
+            runs[first] = (RmcFmi3PacketRun){0, 1, 2 * lane, 0, 0};
+            runs[first + 1] = (RmcFmi3PacketRun){5, 1, 2 * lane, 1, 1};
+            runs[first + 2] = (RmcFmi3PacketRun){1, 4, 2 * N + 16 * lane, 15, 0};
+            runs[first + 3] = (RmcFmi3PacketRun){6, 1, 2 * N + 2 * lane, 1, 1};
+        }
+        GPU(cuMemAlloc(&config, sizeof lanes));
+        GPU(cuMemAlloc(&device_runs, sizeof runs));
+        GPU(cuMemcpyHtoD(config, lanes, sizeof lanes));
+        GPU(cuMemcpyHtoD(device_runs, runs, sizeof runs));
+        // Reject an incorrectly sized input before advancing either lane.
+        GPU(cuLaunchKernel(kernel, 1, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
         GPU(cuMemcpyDtoH(status, results, sizeof status));
         for (int lane = 0; lane < N; ++lane) {
             if (status[lane] != fmi3Error) exit(1);
+            runs[4 * lane].value_count = 1;
+        }
+        GPU(cuMemcpyHtoD(device_runs, runs, sizeof runs));
+        if (mode == WorkerPackets) {
+            /* Valid packets on an invalid grid must fail without advancing. */
+            GPU(cuMemsetD32(results, fmi3OK, N));
+            GPU(cuLaunchKernel(kernel, 1, 2, 1, threads, 1, 1, 0, NULL, args, NULL));
+            GPU(cuMemcpyDtoH(status, results, sizeof status));
+            for (int lane = 0; lane < N; ++lane) {
+                if (status[lane] != fmi3Error) exit(1);
+            }
+        }
+        if (retain_packet_status) {
+            /* A valid packet cannot restart lanes that failed an earlier launch. */
+            GPU(cuLaunchKernel(kernel, 1, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
+            GPU(cuMemcpyDtoH(status, results, sizeof status));
+            for (int lane = 0; lane < N; ++lane)
+                if (status[lane] != fmi3Error) exit(1);
+        }
+    } else {
+        GPU(cuMemAlloc(&config, sizeof buffers));
+        /* Repairing the invalid row stride only must leave failed lanes stopped. */
+        for (int rejected = 0; rejected < 2; ++rejected) {
+            buffers.real_inputs.lane_stride = rejected ? 2 : 0;
+            GPU(cuMemcpyHtoD(config, &buffers, sizeof buffers));
+            GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
+            GPU(cuMemcpyDtoH(status, results, sizeof status));
+            for (int lane = 0; lane < N; ++lane) {
+                if (status[lane] != fmi3Error) exit(1);
+            }
         }
     }
 
     GPU(cuMemsetD32(results, fmi3OK, N));
-    GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
+    if (retain_packet_status) GPU(cuMemsetD32(results, fmi3Warning, 1));
+    GPU(cuLaunchKernel(kernel, 1, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
     /* Feed each lane's position back as its rate. Swap Boolean outputs to
        generate a distinct input for the next launch. No host read intervenes. */
     for (int lane = 0; lane < N; ++lane) {
@@ -118,8 +163,9 @@ static void check_resident(CUfunction kernel, CUdeviceptr instances, CUdeviceptr
                             sizeof(fmi3Boolean), NULL));
     }
     start += dt;
-    GPU(cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, NULL, args, NULL));
+    GPU(cuLaunchKernel(kernel, 1, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
     GPU(cuMemcpyDtoH(status, results, sizeof status));
+    if (retain_packet_status && (status[0] != fmi3Warning || status[1] != fmi3OK)) exit(1);
     GPU(cuMemcpyDtoH(&ports, data, sizeof ports));
     for (int lane = 0; lane < N; ++lane) {
         check_fmi(status[lane]);
@@ -173,7 +219,19 @@ int main(int argc, char **argv) {
     GPU(cuDeviceGet(&device, 0));
     GPU(cuCtxCreate_v2(&context, 0, device));
     GPU(cuModuleLoad(&module, argv[1]));
-    CUresult resident_step = cuModuleGetFunction(&step, module, "rmc_fmi3_step_resident_v1");
+    const CUresult sequence_step = cuModuleGetFunction(&step, module, "rmc_fmi3_packet_sequence_v1");
+    const bool retain_packet_status = sequence_step == CUDA_SUCCESS;
+    if (!retain_packet_status && sequence_step != CUDA_ERROR_NOT_FOUND) GPU(sequence_step);
+    enum ResidentMode mode = retain_packet_status ? LanePackets : WorkerPackets;
+    CUresult resident_step = retain_packet_status ? sequence_step : cuModuleGetFunction(&step, module, "rmc_fmi3_packet_workers_v1");
+    if (resident_step == CUDA_ERROR_NOT_FOUND) {
+        mode = LanePackets;
+        resident_step = cuModuleGetFunction(&step, module, "rmc_fmi3_packet_threads_v1");
+    }
+    if (resident_step == CUDA_ERROR_NOT_FOUND) {
+        mode = FixedPorts;
+        resident_step = cuModuleGetFunction(&step, module, "rmc_fmi3_step_resident_v1");
+    }
     bool block_step = false;
     if (resident_step != CUDA_SUCCESS) {
         if (resident_step != CUDA_ERROR_NOT_FOUND) GPU(resident_step);
@@ -201,8 +259,9 @@ int main(int argc, char **argv) {
     CUdeviceptr workspace_address;
     CUresult workspace = cuModuleGetGlobal(&workspace_address, NULL, module, "rmc_scratch");
     if (workspace == CUDA_SUCCESS) {
-        GPU(cuMemAlloc(&arena, count * stride));
-        GPU(cuMemsetD8(arena, 0, count * stride));
+        const size_t slots = mode == WorkerPackets ? 1 : (size_t)count;
+        GPU(cuMemAlloc(&arena, slots * stride));
+        GPU(cuMemsetD8(arena, 0, slots * stride));
         bind_global(module, "rmc_scratch", &arena, sizeof arena);
         bind_global(module, "rmc_stride", &stride, sizeof stride);
     } else if (workspace == CUDA_ERROR_NOT_FOUND) {
@@ -213,6 +272,13 @@ int main(int argc, char **argv) {
         GPU(cuCtxSetLimit(CU_LIMIT_STACK_SIZE, 64 * 1024));
     } else {
         GPU(workspace);
+    }
+    CUdeviceptr lanes_address;
+    CUresult grouped = cuModuleGetGlobal(&lanes_address, NULL, module, "rmc_group_lanes");
+    if (grouped != CUDA_ERROR_NOT_FOUND) {
+        GPU(grouped);
+        const uint64_t lanes = count;
+        bind_global(module, "rmc_group_lanes", &lanes, sizeof lanes);
     }
     GPU(cuMemAlloc(&instances, sizeof copy));
     GPU(cuMemAlloc(&results, sizeof(int) * count));
@@ -232,7 +298,7 @@ int main(int argc, char **argv) {
     }
     if (resident_step == CUDA_SUCCESS) {
         GPU(cuMemcpyHtoD(instances, copy, sizeof copy));
-        check_resident(step, instances, results, cpu);
+        check_resident(step, instances, results, cpu, mode, retain_packet_status);
         for (int lane = 0; lane < count; ++lane) fmi3FreeInstance(cpu[lane]);
         GPU(cuCtxDestroy(context));
         return 0;
@@ -261,6 +327,16 @@ int main(int argc, char **argv) {
             if (invalid_shape[lane] != fmi3Error) return 2;
     }
     for (int i = 0; i < 2; ++i) {
+        if (i == 1 && workspace == CUDA_SUCCESS) {
+            /* Both bindings must be visible to the next launch. */
+            CUdeviceptr previous = arena;
+            stride += 256;
+            GPU(cuMemAlloc(&arena, count * stride));
+            GPU(cuMemsetD8(arena, 0, count * stride));
+            bind_global(module, "rmc_scratch", &arena, sizeof arena);
+            bind_global(module, "rmc_stride", &stride, sizeof stride);
+            GPU(cuMemFree(previous));
+        }
         start = i * dt;
         GPU(cuLaunchKernel(step, blocks, 1, 1, threads, 1, 1, 0, NULL, args, NULL));
         int status[N];

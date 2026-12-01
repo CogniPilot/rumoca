@@ -4,6 +4,7 @@
 //! references. It validates and attaches each `StoreOutput` to its checked
 //! output slot, but deliberately contains no target-language text.
 
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
@@ -11,13 +12,17 @@ use minijinja::Value;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 use rumoca_ir_solve as solve;
 
-use super::deferred_stores::{self, DeferredStores};
 use crate::errors::CodegenError;
+
+const ASSIGNMENT_STORE_GROUP: usize = 16;
+const ASSIGNMENT_STORE_MAX_RANGE: usize = 64;
 
 #[derive(Debug)]
 struct ProgramMetadata {
     output_targets: Vec<Option<Range<usize>>>,
     call_demands: std::collections::BTreeMap<usize, String>,
+    boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
+    call_inputs: solve::BorrowedCallInputs,
     output_count: usize,
     temporary_count: usize,
     /// Per operation, the argument slot a shared row function's load reads
@@ -27,28 +32,26 @@ struct ProgramMetadata {
     /// are (`solve::passed_pure_call_inputs`); the operations that define
     /// them are not emitted.
     passed: Vec<solve::PassedCallInput>,
-    /// The deferred output stores of a device assignment program
-    /// (`deferred_stores::defer_stores`), formed when a template first asks.
-    deferred: OnceLock<DeferredStores>,
+    /// Store groups issued from the checked assignment when first requested.
+    deferred: OnceLock<Option<solve::DeferredStores>>,
 }
 
 impl ProgramMetadata {
-    /// The deferral of `program`, whose stores write the coordinate its
-    /// loads read.
-    fn deferred(&self, program: &[solve::LinearOp], output_indices: &[usize]) -> &DeferredStores {
-        self.deferred.get_or_init(|| {
-            let slots: Vec<Vec<usize>> = self
-                .output_targets
-                .iter()
-                .map(|range| {
-                    // An operation that stores no output has no slot.
-                    range
-                        .as_ref()
-                        .map_or_else(Vec::new, |range| output_indices[range.clone()].to_vec())
-                })
-                .collect();
-            deferred_stores::defer_stores(program, &slots, &self.load_slots, true)
-        })
+    fn deferred(
+        &self,
+        block: &solve::ScalarProgramBlock,
+        index: usize,
+    ) -> Option<&solve::DeferredStores> {
+        self.deferred
+            .get_or_init(|| {
+                block.deferred_assignment_stores(
+                    index,
+                    &self.load_slots,
+                    NonZeroUsize::new(ASSIGNMENT_STORE_GROUP)?,
+                    ASSIGNMENT_STORE_MAX_RANGE,
+                )
+            })
+            .as_ref()
     }
 }
 
@@ -78,6 +81,9 @@ impl ScalarProgramPlan {
             ));
         }
         for (program, slots) in metadata.iter_mut().zip(slots) {
+            if slots.iter().any(Option::is_some) {
+                program.boolean_calls.clear();
+            }
             program.load_slots = slots;
         }
         Ok(Self {
@@ -178,14 +184,9 @@ impl Object for PlanProgramValue {
                     .collect::<Vec<_>>(),
             )),
             "temporary_count" => Some(Value::from(metadata.temporary_count)),
-            "flush_end" => Some(Value::from_serialize(
-                &metadata
-                    .deferred(
-                        &self.block.programs()[self.index],
-                        self.block.output_indices(),
-                    )
-                    .end,
-            )),
+            "flush_end" => metadata
+                .deferred(&self.block, self.index)
+                .map(|plan| Value::from_serialize(plan.end())),
             _ => None,
         }
     }
@@ -243,13 +244,8 @@ impl PlanOpValue {
         &self.block.programs()[self.program_index][self.op_index]
     }
 
-    fn deferral(&self) -> &deferred_stores::OpDeferral {
-        &self.metadata[self.program_index]
-            .deferred(
-                &self.block.programs()[self.program_index],
-                self.block.output_indices(),
-            )
-            .ops[self.op_index]
+    fn deferral(&self) -> Option<&solve::DeferredStores> {
+        self.metadata[self.program_index].deferred(&self.block, self.program_index)
     }
 }
 
@@ -259,22 +255,52 @@ impl Object for PlanOpValue {
     }
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        if key.as_str()? == "boolean_call" {
+            return self.metadata[self.program_index]
+                .boolean_calls
+                .get(&self.op_index)
+                .map(super::pure_call_families::scalar_boolean_call_value);
+        }
         if key.as_str()? == "call_demand" {
             return self.metadata[self.program_index]
                 .call_demands
                 .get(&self.op_index)
                 .map(|s| Value::from(s.as_str()));
         }
-        let passed = &self.metadata[self.program_index].passed;
+        let metadata = &self.metadata[self.program_index];
         match key.as_str()? {
+            "borrowed_call_inputs" => {
+                return metadata
+                    .call_inputs
+                    .arguments(self.op_index)
+                    .map(Value::from_serialize);
+            }
+            "borrowed_tensor_load" => {
+                return Some(Value::from(metadata.call_inputs.skips(self.op_index)));
+            }
             "passed_away" => {
                 return Some(Value::from(
-                    passed.iter().any(|input| input.defined_by == self.op_index),
+                    metadata
+                        .passed
+                        .iter()
+                        .any(|input| input.defined_by == self.op_index),
                 ));
             }
-            "passed_inputs" => return Some(passed_inputs(passed, self.op_index, self.op())),
-            "flush" => return Some(Value::from_serialize(&self.deferral().flush)),
-            "held" => return self.deferral().held.as_ref().map(Value::from_serialize),
+            "passed_inputs" => {
+                return Some(passed_inputs(&metadata.passed, self.op_index, self.op()));
+            }
+            "flush" => {
+                return self
+                    .deferral()?
+                    .flush_before(self.op_index)
+                    .map(Value::from_serialize);
+            }
+            "held" => {
+                return self
+                    .deferral()?
+                    .held_at(self.op_index)
+                    .map(Value::from_serialize);
+            }
             _ => {}
         }
         if key.as_str()? == "load_arg" {
@@ -385,6 +411,8 @@ fn build_program_metadata(
         output_count,
         temporary_count,
         load_slots: Vec::new(),
+        call_inputs: solve::BorrowedCallInputs::derive(program),
+        boolean_calls: solve::ScalarBooleanCall::in_program(program),
         call_demands: solve::ScalarCallDemand::in_program(program)
             .into_iter()
             .map(|(index, demand)| {

@@ -104,6 +104,7 @@ int main(void) {
             if (calls_after_fault[after] != 0) { printf("  %zu %s calls after the fault\n", calls_after_fault[after], family_name[after]); CHECK(0, "no program runs after the fault"); }
         CHECK(blocks_entered(m) == entered_at_fault, "no block projection starts after the fault");
         CHECK(m->rmc_dtop == 0 && m->rmc_stop == 0, "the refresh releases its arena");
+        CHECK(memcmp(m->y, y, sizeof(y)) == 0, "the refresh restores its incoming coordinate");
         faulted_family = -1;
     }
     CHECK(reached > 0, "some family is reached");
@@ -142,6 +143,7 @@ int main(void) {
     CHECK(status == fmi3Error && m->rmc_fatal, "a fault in the rescue fails the refresh");
     CHECK(!m->rmc_nonfinite, "a fault in the rescue is not a non-finite value");
     CHECK(logged_fault > 0 && logged_other == 0, "the rescue logs only the fault");
+    CHECK(memcmp(m->y, y, sizeof(y)) == 0, "a failed rescue restores the incoming coordinate");
     faulted_family = -1;
 #endif
     if (failures == 0) printf("ok reached=%d\n", reached);

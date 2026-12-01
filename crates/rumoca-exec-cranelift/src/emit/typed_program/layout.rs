@@ -19,6 +19,24 @@ pub(super) struct ProgramLayout {
 }
 
 impl ProgramLayout {
+    pub(super) fn for_call(
+        program: &solve::TypedProgram,
+        slot_counts: (usize, usize),
+        observation: Option<&solve::SolvePureCallOwner>,
+    ) -> Result<Self, CompileError> {
+        match observation {
+            Some(owner) => Self::new(
+                program,
+                slot_counts,
+                IssuedHomes {
+                    aliases: &owner.observation_aliases(),
+                    cells: &owner.observation_cells(),
+                },
+            ),
+            None => Self::new(program, slot_counts, IssuedHomes::of(program)),
+        }
+    }
+
     pub(super) fn region(region: &solve::SolveProgramRegion) -> Result<Self, CompileError> {
         Self::new(
             region.body(),

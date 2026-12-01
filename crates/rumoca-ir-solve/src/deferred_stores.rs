@@ -1,38 +1,33 @@
-//! Deferred output stores of a device scalar program.
+//! Ordered deferred stores for a checked scalar assignment program.
 //!
 //! A device thread waits for every load that follows a store, so a program
 //! that stores each output where it computes it pays one round trip per
-//! output. A program instead holds each output value in a local of its own
-//! (`o<k>`, copied where the store stood, since a later operation may reuse
+//! output. An executor can hold each output value in a local of its own
+//! (captured where the store stood, since a later operation may reuse
 //! the register) and stores the held values together, in their original
 //! order: before an operation that may return early or have a side effect
 //! (a barrier), before a read of the flush target that may read a held slot,
-//! when [`FLUSH_AT`] values are held, and at the end of the program
-//! (SPEC_0044 ME-PROJ-001). The analysis serves any family whose programs
-//! end in output stores; the device assignment programs use it.
+//! when the chosen group is full, and at the end of the program.
 
-use rumoca_ir_solve as solve;
-use solve::{LinearOp, Reg};
+use std::num::NonZeroUsize;
 
-/// Held values a program stores at once at most.
-pub(super) const FLUSH_AT: usize = 16;
+use crate::{LinearOp, Reg, ScalarProgramBlock, TensorInputKind};
 
-/// Range stores wider than this keep their loop: they flush what is held
-/// before them and store in place.
-pub(super) const HELD_RANGE_MAX: usize = 64;
+#[cfg(test)]
+mod tests;
 
 /// One held store: the target slot and the local holding its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub(super) struct HeldStore {
-    pub(super) slot: usize,
-    pub(super) local: usize,
+pub struct HeldStore {
+    pub slot: usize,
+    pub local: usize,
 }
 
 /// One step of a deferred store operation, in order.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum HeldItem {
-    /// `const double o<local> = r[src];`
+pub enum HeldItem {
+    /// Keep the current register value in a separate local.
     Hold { local: usize, src: Reg },
     /// Store the listed held values.
     Flush(Vec<HeldStore>),
@@ -40,20 +35,69 @@ pub(super) enum HeldItem {
 
 /// The deferral of one operation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct OpDeferral {
+struct OpDeferral {
     /// Held values stored before the operation runs.
-    pub(super) flush: Vec<HeldStore>,
+    flush: Vec<HeldStore>,
     /// For a deferred store operation, what replaces it; `None` renders the
     /// operation as it is.
-    pub(super) held: Option<Vec<HeldItem>>,
+    held: Option<Vec<HeldItem>>,
 }
 
 /// The deferral of one program.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct DeferredStores {
-    pub(super) ops: Vec<OpDeferral>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeferredStores {
+    ops: Vec<OpDeferral>,
     /// Held values stored at the end of the program.
-    pub(super) end: Vec<HeldStore>,
+    end: Vec<HeldStore>,
+}
+
+impl DeferredStores {
+    pub fn flush_before(&self, index: usize) -> Option<&[HeldStore]> {
+        self.ops.get(index).map(|op| op.flush.as_slice())
+    }
+
+    pub fn held_at(&self, index: usize) -> Option<&[HeldItem]> {
+        self.ops.get(index)?.held.as_deref()
+    }
+
+    pub fn end(&self) -> &[HeldStore] {
+        &self.end
+    }
+}
+
+impl ScalarProgramBlock {
+    /// Group stores over this program's checked coordinate targets. Flush
+    /// before a read of a pending coordinate or an operation whose effects
+    /// need the original store order. The executor reports a failing store
+    /// in its original position and commits no later store from that group.
+    ///
+    /// A nonempty load map names rebased scalar reads. Flush before those
+    /// reads because their targets are supplied at execution time.
+    pub fn deferred_assignment_stores(
+        &self,
+        index: usize,
+        load_slots: &[Option<usize>],
+        group_width: NonZeroUsize,
+        max_range: usize,
+    ) -> Option<DeferredStores> {
+        let ops = self.program(index)?;
+        if !load_slots.is_empty() && load_slots.len() != ops.len() {
+            return None;
+        }
+        let mut remaining = self
+            .output_indices()
+            .get(self.program_output_ordinals(index)?)?;
+        let mut slots = Vec::with_capacity(ops.len());
+        for op in ops {
+            let count = Self::checked_program_output_count(std::slice::from_ref(op))?;
+            let (targets, rest) = remaining.split_at_checked(count)?;
+            slots.push(targets);
+            remaining = rest;
+        }
+        remaining
+            .is_empty()
+            .then(|| defer_stores(ops, &slots, load_slots, group_width, max_range))
+    }
 }
 
 /// How one operation meets the held stores.
@@ -68,22 +112,22 @@ enum Access {
     Barrier,
 }
 
-fn access(op: &LinearOp, load_slot: Option<usize>) -> Access {
+fn access(op: &LinearOp, rebased: bool, max_range: usize) -> Access {
     match op {
         LinearOp::StoreOutput { src } => Access::Store(vec![*src]),
         LinearOp::StoreOutputRange {
             start,
             count,
             stride,
-        } if *count <= HELD_RANGE_MAX => {
+        } if *count <= max_range => {
             Access::Store((0..*count).map(|k| start + (k * stride) as Reg).collect())
         }
         // A load whose index a shared function reads from its arguments may
         // read any slot.
-        LinearOp::LoadY { .. } if load_slot.is_some() => Access::Barrier,
+        LinearOp::LoadY { .. } if rebased => Access::Barrier,
         LinearOp::LoadY { index, .. } => Access::Pure(vec![*index]),
         LinearOp::TensorLoad {
-            input: solve::TensorInputKind::Y,
+            input: TensorInputKind::Y,
             input_start,
             count,
             ..
@@ -115,6 +159,7 @@ fn hold_stores(
     slots: &[usize],
     held: &mut Vec<HeldStore>,
     next_local: &mut usize,
+    group_width: NonZeroUsize,
 ) -> Vec<HeldItem> {
     let mut items = Vec::with_capacity(sources.len());
     for (&src, &slot) in sources.iter().zip(slots) {
@@ -122,7 +167,7 @@ fn hold_stores(
         *next_local += 1;
         items.push(HeldItem::Hold { local, src });
         held.push(HeldStore { slot, local });
-        if held.len() == FLUSH_AT {
+        if held.len() == group_width.get() {
             items.push(HeldItem::Flush(std::mem::take(held)));
         }
     }
@@ -132,30 +177,37 @@ fn hold_stores(
 /// The deferral of `program`, whose operation `i` stores to `slots[i]` (one
 /// slot per stored register, empty for an operation that stores nothing)
 /// and whose loads read their index from argument `load_slots[i]` when one
-/// is given. `target_read` says whether the program's coordinate loads read
-/// the array its stores write (the coordinate itself), so that a load of a
-/// held slot stores it first; an output array no operation reads has none.
-pub(super) fn defer_stores(
+/// is given. Coordinate loads and assignment stores use the same array.
+fn defer_stores(
     program: &[LinearOp],
-    slots: &[Vec<usize>],
+    slots: &[&[usize]],
     load_slots: &[Option<usize>],
-    target_read: bool,
+    group_width: NonZeroUsize,
+    max_range: usize,
 ) -> DeferredStores {
     let mut held: Vec<HeldStore> = Vec::new();
     let mut next_local = 0usize;
     let mut ops = Vec::with_capacity(program.len());
-    for (index, op) in program.iter().enumerate() {
-        let op_slots = slots.get(index).map(Vec::as_slice).unwrap_or(&[]);
+    for (index, (op, &op_slots)) in program.iter().zip(slots).enumerate() {
         let mut deferral = OpDeferral::default();
-        match access(op, load_slots.get(index).copied().flatten()) {
+        match access(
+            op,
+            load_slots.get(index).is_some_and(Option::is_some),
+            max_range,
+        ) {
             Access::Store(sources) if sources.len() == op_slots.len() => {
-                deferral.held = Some(hold_stores(&sources, op_slots, &mut held, &mut next_local));
+                deferral.held = Some(hold_stores(
+                    &sources,
+                    op_slots,
+                    &mut held,
+                    &mut next_local,
+                    group_width,
+                ));
             }
             Access::Pure(reads) => {
-                let reads_held = target_read
-                    && reads
-                        .iter()
-                        .any(|slot| held.iter().any(|store| store.slot == *slot));
+                let reads_held = reads
+                    .iter()
+                    .any(|slot| held.iter().any(|store| store.slot == *slot));
                 if reads_held {
                     deferral.flush = std::mem::take(&mut held);
                 }

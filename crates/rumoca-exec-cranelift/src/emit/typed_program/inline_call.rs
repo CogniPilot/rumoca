@@ -12,8 +12,10 @@ impl ProgramLowerer<'_, '_> {
         callee: &solve::SolvePureCallOwner,
         arguments: &[solve::SolveRegisterId],
         destinations: &[solve::SolveRegisterId],
+        bindings: &[solve::SolveBooleanInput],
     ) -> Result<(), CompileError> {
-        let program = callee.body();
+        let bound = self.bound_body(callee, bindings);
+        let program = bound.as_deref().unwrap_or_else(|| callee.body());
         let shape = placement::Shape {
             body: program,
             inputs: arguments.len(),
@@ -68,12 +70,32 @@ impl ProgramLowerer<'_, '_> {
             output_placement: if direct { Some(outputs) } else { None },
             table,
             inline_depth: self.inline_depth + 1,
+            bound_bodies: self.bound_bodies,
         };
         nested.lower(program)?;
         if let Some(output_tape) = output_tape {
             self.unpack_registers(output_tape, destinations)?;
         }
         Ok(())
+    }
+
+    fn bound_body(
+        &mut self,
+        callee: &solve::SolvePureCallOwner,
+        bindings: &[solve::SolveBooleanInput],
+    ) -> Option<Arc<solve::TypedProgram>> {
+        if bindings.is_empty() {
+            return None;
+        }
+        let key = (callee.id().index(), bindings.to_vec());
+        match self.bound_bodies.entry(key) {
+            std::collections::btree_map::Entry::Occupied(entry) => Some(Arc::clone(entry.get())),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let body = Arc::new(callee.body().bind_boolean_inputs(bindings)?);
+                entry.insert(Arc::clone(&body));
+                Some(body)
+            }
+        }
     }
 }
 

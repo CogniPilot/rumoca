@@ -153,13 +153,8 @@ struct FunctionCallCollector<'a> {
     values: &'a ValueNames,
 }
 
-impl rumoca_core::ExpressionVisitor for FunctionCallCollector<'_> {
-    fn visit_function_call(
-        &mut self,
-        name: &rumoca_core::Reference,
-        args: &[rumoca_core::Expression],
-        is_constructor: bool,
-    ) {
+impl FunctionCallCollector<'_> {
+    fn record_call(&mut self, name: &rumoca_core::Reference, args: &[rumoca_core::Expression]) {
         self.calls.insert(FunctionRequest::from_reference(name));
         // MLS 3.7 §12.4.2.1: an argument may name a function, which the
         // call evaluates through the callee's functional input.
@@ -176,6 +171,17 @@ impl rumoca_core::ExpressionVisitor for FunctionCallCollector<'_> {
                 self.calls.insert(FunctionRequest::from_reference(argument));
             }
         }
+    }
+}
+
+impl rumoca_core::ExpressionVisitor for FunctionCallCollector<'_> {
+    fn visit_function_call(
+        &mut self,
+        name: &rumoca_core::Reference,
+        args: &[rumoca_core::Expression],
+        is_constructor: bool,
+    ) {
+        self.record_call(name, args);
         self.walk_function_call(name, args, is_constructor);
     }
 }
@@ -187,7 +193,7 @@ impl rumoca_ir_flat::visitor::StatementVisitor for FunctionCallCollector<'_> {
         args: &[rumoca_core::Expression],
         outputs: &[Option<rumoca_core::ComponentReference>],
     ) {
-        self.calls.insert(FunctionRequest::from_reference(comp));
+        self.record_call(comp, args);
         if let Some(component) = comp.component_ref() {
             self.visit_component_reference(component);
         }

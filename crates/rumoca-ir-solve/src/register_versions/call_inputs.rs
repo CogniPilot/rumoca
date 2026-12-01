@@ -1,0 +1,269 @@
+//! Borrow contiguous model inputs staged for a pure call.
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use super::RegisterVersionProgram;
+use crate::{LinearOp, TensorInputKind};
+
+/// One contiguous input used in place of a materialized register range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct BorrowedCallInput {
+    source: TensorInputKind,
+    start: usize,
+    count: usize,
+}
+
+/// The CUDA numeric call has no host callbacks. A source coordinate read
+/// directly at the call must still equal the coordinate read at staging.
+#[derive(Debug, Default)]
+pub struct BorrowedCallInputs {
+    calls: BTreeMap<usize, Vec<Option<BorrowedCallInput>>>,
+    skipped: BTreeSet<usize>,
+}
+
+impl BorrowedCallInputs {
+    pub fn derive(program: &[LinearOp]) -> Self {
+        let mut candidates = candidates(program);
+        if candidates.is_empty() {
+            return Self::default();
+        }
+        let Some(versions) = RegisterVersionProgram::derive(program) else {
+            return Self::default();
+        };
+        for argument in candidates.values_mut().flatten() {
+            *argument = argument.filter(|candidate| candidate.is_current(&versions));
+        }
+        let mut allowed = BTreeSet::new();
+        let mut skipped = BTreeSet::new();
+        for candidate in candidates.values().flatten().flatten() {
+            allowed.insert((candidate.call, candidate.load, candidate.register));
+            skipped.insert(candidate.load);
+        }
+        let reads = versions
+            .operations()
+            .iter()
+            .enumerate()
+            .flat_map(|(reader, op)| op.operands().iter().map(move |piece| (reader, piece)));
+        for (reader, piece) in reads {
+            if !allowed.contains(&(reader, piece.producer(), piece.selection().0)) {
+                skipped.remove(&piece.producer());
+            }
+        }
+        let calls = candidates
+            .into_iter()
+            .filter_map(|(op, args)| {
+                let args: Vec<_> = args
+                    .into_iter()
+                    .map(|arg| {
+                        arg.filter(|arg| skipped.contains(&arg.load))
+                            .map(|arg| arg.input)
+                    })
+                    .collect();
+                args.iter().any(Option::is_some).then_some((op, args))
+            })
+            .collect();
+        Self { calls, skipped }
+    }
+
+    pub fn arguments(&self, operation: usize) -> Option<&[Option<BorrowedCallInput>]> {
+        self.calls.get(&operation).map(Vec::as_slice)
+    }
+
+    pub fn skips(&self, operation: usize) -> bool {
+        self.skipped.contains(&operation)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    call: usize,
+    load: usize,
+    register: usize,
+    input: BorrowedCallInput,
+}
+
+impl Candidate {
+    fn is_current(self, versions: &RegisterVersionProgram) -> bool {
+        let range = self.register..self.register + self.input.count;
+        versions.operations()[self.call]
+            .operands()
+            .iter()
+            .any(|piece| {
+                piece.selection() == (self.register, 1)
+                    && piece.registers() == range
+                    && piece.producer() == self.load
+            })
+    }
+}
+
+fn candidates(program: &[LinearOp]) -> BTreeMap<usize, Vec<Option<Candidate>>> {
+    let mut result = BTreeMap::new();
+    let mut staged = BTreeMap::<u32, (usize, BorrowedCallInput)>::new();
+    for (index, op) in program.iter().enumerate() {
+        match op {
+            LinearOp::PureCall {
+                input_starts, site, ..
+            } if !staged.is_empty() => {
+                let args: Vec<_> = input_starts
+                    .iter()
+                    .zip(site.inputs())
+                    .map(|(&register, ty)| {
+                        let &(load, input) = staged.get(&register)?;
+                        let distinct = input_starts
+                            .iter()
+                            .filter(|&&start| start == register)
+                            .count()
+                            == 1;
+                        (distinct && input.count == ty.scalar_count() as usize).then_some(
+                            Candidate {
+                                call: index,
+                                load,
+                                register: register as usize,
+                                input,
+                            },
+                        )
+                    })
+                    .collect();
+                if args.iter().any(Option::is_some) {
+                    result.insert(index, args);
+                }
+            }
+            LinearOp::TensorLoad {
+                dst_start,
+                input,
+                input_start,
+                count,
+                seed_start: None,
+                lanes: 1,
+            } if *count > 0 => {
+                staged.insert(
+                    *dst_start,
+                    (
+                        index,
+                        BorrowedCallInput {
+                            source: *input,
+                            start: *input_start,
+                            count: *count,
+                        },
+                    ),
+                );
+                continue;
+            }
+            // Additional scalar arguments may be staged after a tensor.
+            // These operations leave model storage unchanged. The register
+            // version proof still rejects any overwrite of the tensor span.
+            LinearOp::Const { .. }
+            | LinearOp::LoadTime { .. }
+            | LinearOp::LoadY { .. }
+            | LinearOp::LoadP { .. }
+            | LinearOp::LoadSeed { .. } => continue,
+            _ => {}
+        }
+        // Other operations end staging. In particular, a call or store
+        // cannot intervene between the owned load and its use.
+        staged.clear();
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+
+    use super::*;
+    use crate::{
+        SolveArithmeticProfile, SolvePureCallIdentity, SolvePureCallOutput, SolvePureCallTable,
+        SolveScalarType, SolveValueType, SourceId, Span,
+    };
+
+    fn load(dst_start: u32, count: usize) -> LinearOp {
+        LinearOp::TensorLoad {
+            dst_start,
+            input: TensorInputKind::P,
+            input_start: 12,
+            count,
+            seed_start: None,
+            lanes: 1,
+        }
+    }
+
+    fn fixture() -> Vec<LinearOp> {
+        let arithmetic = SolveArithmeticProfile::BINARY64;
+        let ty = SolveValueType::tensor(SolveScalarType::real(arithmetic), vec![3]).unwrap();
+        let span = Span::from_offsets(SourceId::from_source_name("borrowed_inputs.mo"), 0, 1);
+        let table = SolvePureCallTable::construct(arithmetic, |table| {
+            table.add_owner(
+                SolvePureCallIdentity::issued(NonZeroU64::MIN),
+                vec![ty.clone()],
+                vec![SolvePureCallOutput::result(ty)],
+                span,
+                |builder, inputs, outputs| {
+                    let value = builder.load(inputs[0], span)?;
+                    builder.store(outputs[0], value, span)
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        vec![
+            load(0, 3),
+            LinearOp::PureCall {
+                dst_start: 3,
+                input_starts: vec![0].into_boxed_slice(),
+                site: table.owners()[0].call_site(),
+            },
+            LinearOp::StoreOutputRange {
+                start: 3,
+                count: 3,
+                stride: 1,
+            },
+        ]
+    }
+
+    #[test]
+    fn borrows_the_exact_tensor_input_and_retains_other_reads() {
+        let mut program = fixture();
+        let plan = BorrowedCallInputs::derive(&program);
+        assert_eq!(
+            plan.arguments(1).unwrap(),
+            [Some(BorrowedCallInput {
+                source: TensorInputKind::P,
+                start: 12,
+                count: 3,
+            })]
+        );
+        assert!(plan.skips(0));
+        program.push(LinearOp::StoreOutput { src: 1 });
+        let plan = BorrowedCallInputs::derive(&program);
+        assert!(!plan.skips(0));
+        assert!(plan.arguments(1).is_none());
+    }
+
+    #[test]
+    fn tensor_staging_crosses_read_only_scalar_staging() {
+        let mut program = fixture();
+        program.insert(1, LinearOp::LoadY { dst: 6, index: 20 });
+        program.insert(2, LinearOp::LoadP { dst: 7, index: 21 });
+        program.insert(3, LinearOp::Const { dst: 8, value: 0.0 });
+        let plan = BorrowedCallInputs::derive(&program);
+        assert!(plan.skips(0));
+        assert!(plan.arguments(4).unwrap()[0].is_some());
+
+        program[2] = LinearOp::LoadP { dst: 1, index: 21 };
+        let plan = BorrowedCallInputs::derive(&program);
+        assert!(!plan.skips(0));
+        assert!(plan.arguments(4).is_none());
+    }
+
+    #[test]
+    fn an_overlap_or_an_intervening_store_keeps_materialization() {
+        for operation in [load(1, 1), LinearOp::StoreOutput { src: 1 }] {
+            let mut program = fixture();
+            program.insert(1, operation);
+            let plan = BorrowedCallInputs::derive(&program);
+            assert!(plan.arguments(2).is_none());
+            assert!(!plan.skips(0));
+        }
+    }
+}

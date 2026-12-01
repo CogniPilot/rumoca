@@ -46,7 +46,7 @@ pub use assignment_shape::{
 };
 use dependency::AssignmentDependencies;
 pub use dependency::{ScalarProgramYDependency, ScalarProgramYDependencyQueries};
-pub use effects::DirectRefreshEffects;
+pub use effects::{DirectRefreshEffects, RefreshRollback};
 pub use exact_source::BoundExactRefreshAssignment;
 pub use execution::RefreshExecutionRefusal;
 pub use leaf_dependencies::LeafDependencies;

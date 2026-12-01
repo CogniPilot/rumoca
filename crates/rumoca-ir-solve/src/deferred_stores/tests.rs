@@ -1,14 +1,14 @@
-//! The deferred output stores of a device scalar program.
+//! Ordered stores for scalar assignments.
 
-use super::deferred_stores::{
-    DeferredStores, FLUSH_AT, HELD_RANGE_MAX, HeldItem, HeldStore, OpDeferral, defer_stores,
+use super::*;
+use crate::{
+    SolveArithmeticProfile, SolveIntegerDomain, SolvePureCallIdentity, SolvePureCallOutput,
+    SolvePureCallSite, SolvePureCallTable, SolveRealFormat, SolveScalarType, SolveValueType,
 };
 use rumoca_core::{SourceId, Span};
-use rumoca_ir_solve::{
-    LinearOp, Reg, SolveArithmeticProfile, SolveIntegerDomain, SolvePureCallIdentity,
-    SolvePureCallOutput, SolvePureCallSite, SolvePureCallTable, SolveRealFormat, SolveScalarType,
-    SolveValueType,
-};
+
+const FLUSH_AT: usize = 16;
+const HELD_RANGE_MAX: usize = 64;
 
 fn constant(dst: Reg, value: f64) -> LinearOp {
     LinearOp::Const { dst, value }
@@ -44,16 +44,22 @@ fn flushing(stores: Vec<HeldStore>) -> OpDeferral {
 /// register.
 fn defer(program: &[LinearOp], slots: &[&[usize]]) -> DeferredStores {
     let mut next = slots.iter();
-    let per_op: Vec<Vec<usize>> = program
+    let per_op: Vec<&[usize]> = program
         .iter()
         .map(|op| match op {
             LinearOp::StoreOutput { .. } | LinearOp::StoreOutputRange { .. } => {
-                next.next().expect("a slot list per store").to_vec()
+                *next.next().expect("a slot list per store")
             }
-            _ => Vec::new(),
+            _ => &[],
         })
         .collect();
-    defer_stores(program, &per_op, &vec![None; program.len()], true)
+    defer_stores(
+        program,
+        &per_op,
+        &[],
+        NonZeroUsize::new(FLUSH_AT).unwrap(),
+        HELD_RANGE_MAX,
+    )
 }
 
 /// Every flush of a program, in order, as the number of values each stores.
@@ -143,7 +149,7 @@ fn a_coordinate_range_over_a_held_slot_stores_it_first() {
         store(0),
         LinearOp::TensorLoad {
             dst_start: 1,
-            input: rumoca_ir_solve::TensorInputKind::Y,
+            input: TensorInputKind::Y,
             input_start: 3,
             count: 4,
             seed_start: None,
@@ -223,20 +229,31 @@ fn a_range_store_holds_its_elements_and_a_wide_one_stores_in_place() {
     assert!(plan.end.is_empty());
 }
 
-/// An output array no operation reads is not flushed by coordinate loads.
 #[test]
-fn an_output_array_ignores_coordinate_reads() {
-    let program = [
-        constant(0, 1.0),
-        store(0),
-        LinearOp::LoadY { dst: 1, index: 0 },
-    ];
-    let plan = defer_stores(
-        &program,
-        &[vec![], vec![0], vec![]],
-        &[None, None, None],
-        false,
+fn assignment_plan_uses_this_programs_checked_output_placements() {
+    let block = ScalarProgramBlock::with_output_indices(
+        vec![
+            vec![constant(0, 1.0), store(0)],
+            vec![
+                constant(0, 2.0),
+                store(0),
+                LinearOp::LoadY { dst: 1, index: 8 },
+                store(1),
+            ],
+        ],
+        vec![span(); 2],
+        vec![2, 8, 11],
+    )
+    .unwrap();
+    let width = NonZeroUsize::new(FLUSH_AT).unwrap();
+    let plan = block
+        .deferred_assignment_stores(1, &[], width, HELD_RANGE_MAX)
+        .unwrap();
+    assert_eq!(plan.flush_before(2).unwrap(), [held(8, 0)]);
+    assert_eq!(plan.end(), [held(11, 1)]);
+    assert!(
+        block
+            .deferred_assignment_stores(1, &[None], width, HELD_RANGE_MAX)
+            .is_none()
     );
-    assert_eq!(plan.ops[2], OpDeferral::default());
-    assert_eq!(plan.end, vec![held(0, 0)]);
 }

@@ -74,6 +74,8 @@ const CELL_BYTES: usize = std::mem::size_of::<u64>();
 
 static NEXT_TABLE_ID: AtomicUsize = AtomicUsize::new(0);
 
+type BoundBodies = BTreeMap<(u32, Vec<solve::SolveBooleanInput>), Arc<solve::TypedProgram>>;
+
 /// One typed pure-call body and the native function it is compiled into.
 ///
 /// `input_count` and `outputs` are the body's declared arities, which fix
@@ -142,6 +144,8 @@ pub(crate) struct CompiledPureCallTable {
     support: Box<[NativeOwnerSupport]>,
     _source: solve::SolvePureCallTable,
     _input_results: Vec<InputResults>,
+    // The JIT embeds pointers to operations for runtime fault provenance.
+    _bound_bodies: BoundBodies,
     _module: OwnedJitModule,
 }
 
@@ -357,6 +361,7 @@ struct TableCompiler {
     /// Depth-carrying form of each SOLVE-C62 group member.
     recursive_functions: Vec<Option<FuncId>>,
     input_results: Vec<InputResults>,
+    bound_bodies: BoundBodies,
 }
 
 impl TableCompiler {
@@ -440,6 +445,7 @@ impl TableCompiler {
             observation_functions,
             recursive_functions,
             input_results: Vec::new(),
+            bound_bodies: BoundBodies::new(),
         })
     }
 
@@ -713,21 +719,8 @@ impl TableCompiler {
                 Some(input_results.enter(&mut builder, config, parameters[0], parameters[1])?)
             };
             let cells = observation_cells(observation.is_some(), outputs)?;
-            let layout = match observation {
-                Some(owner) => ProgramLayout::new(
-                    program,
-                    (input_count, outputs.len()),
-                    IssuedHomes {
-                        aliases: &owner.observation_aliases(),
-                        cells: &owner.observation_cells(),
-                    },
-                )?,
-                None => ProgramLayout::new(
-                    program,
-                    (input_count, outputs.len()),
-                    IssuedHomes::of(program),
-                )?,
-            };
+            let layout =
+                ProgramLayout::for_call(program, (input_count, outputs.len()), observation)?;
             let tape = create_tape(&mut builder, pointer_type, layout.tape_cells)?;
             let mut lowerer = ProgramLowerer {
                 scalar_values: vec![None; layout.registers.len()],
@@ -759,6 +752,7 @@ impl TableCompiler {
                 // forms of admitted owners then only inline admitted callees.
                 table: table.filter(|_| observation.is_none() && self.emission == Emission::Define),
                 inline_depth: 0,
+                bound_bodies: &mut self.bound_bodies,
             };
             lowerer.initialize_observation()?;
             lowerer.lower(program)?;
@@ -848,6 +842,7 @@ impl TableCompiler {
             support: support.into_boxed_slice(),
             _source: table.clone(),
             _input_results: self.input_results,
+            _bound_bodies: self.bound_bodies,
             _module: self.module,
         })
     }
@@ -968,6 +963,7 @@ struct ProgramLowerer<'a, 'b> {
     table: Option<&'a solve::SolvePureCallTable>,
     /// Calls lowered inline around this program.
     inline_depth: u32,
+    bound_bodies: &'a mut BoundBodies,
     /// Input slots placed on enclosing cells instead of `input` (see
     /// [`placement`]).
     input_placement: Option<Vec<placement::PlacedSlot>>,
@@ -978,9 +974,15 @@ struct ProgramLowerer<'a, 'b> {
 impl ProgramLowerer<'_, '_> {
     fn lower(&mut self, program: &solve::TypedProgram) -> Result<(), CompileError> {
         let source = crate::expansion::program(program, self.table);
+        let boolean_calls = if self.table.is_some() && self.inline_depth < 3 {
+            program.literal_boolean_call_inputs()
+        } else {
+            std::collections::BTreeMap::new()
+        };
         for (ordinal, operation) in program.operations().iter().enumerate() {
             self.operation = operation as *const _;
-            self.lower_recorded(operation, (source, ordinal), program)?;
+            let bindings = boolean_calls.get(&ordinal).map_or(&[][..], Vec::as_slice);
+            self.lower_recorded(operation, (source, ordinal), program, bindings)?;
         }
         Ok(())
     }
@@ -988,7 +990,11 @@ impl ProgramLowerer<'_, '_> {
     // SPEC_0021: exhaustive dispatch over the closed typed operation vocabulary.
     // SPEC_0021: Exception - cohesive exhaustive flow stays contiguous so ordering remains auditable.
     #[allow(clippy::too_many_lines)]
-    fn lower_operation(&mut self, operation: &solve::SolveOperation) -> Result<(), CompileError> {
+    fn lower_operation(
+        &mut self,
+        operation: &solve::SolveOperation,
+        bindings: &[solve::SolveBooleanInput],
+    ) -> Result<(), CompileError> {
         let mut destination = None;
         operation.visit_output_registers(|register| destination = Some(register));
         if let Some(destination) = destination
@@ -1225,7 +1231,13 @@ impl ProgramLowerer<'_, '_> {
                 arguments,
                 destinations,
                 assertion_forwarding,
-            } => self.lower_call(*owner, arguments, destinations, assertion_forwarding),
+            } => self.lower_call(
+                *owner,
+                arguments,
+                destinations,
+                assertion_forwarding,
+                bindings,
+            ),
         }
     }
 
@@ -1420,6 +1432,7 @@ impl ProgramLowerer<'_, '_> {
         arguments: &[solve::SolveRegisterId],
         destinations: &[solve::SolveRegisterId],
         forwarding: &[solve::SolveAssertionForwarding],
+        bindings: &[solve::SolveBooleanInput],
     ) -> Result<(), CompileError> {
         if let Some(table) = self.table
             && self.observation.is_none()
@@ -1428,7 +1441,7 @@ impl ProgramLowerer<'_, '_> {
             && self.recursive_calls.is_none()
             && let Some(callee) = inline_call::inline_callee(table, owner, arguments, destinations)
         {
-            return self.lower_inline_call(callee, arguments, destinations);
+            return self.lower_inline_call(callee, arguments, destinations, bindings);
         }
         let output_cells = self.register_cell_count(destinations, "nested typed output")?;
         let output = create_tape(self.builder, self.pointer_type, output_cells)?;

@@ -26,6 +26,7 @@ mod compact_pattern;
 #[cfg(test)]
 mod compute_block_tests;
 mod continuous_wire;
+mod deferred_stores;
 mod event_iteration;
 mod event_writes;
 mod exact_initial_values;
@@ -99,6 +100,7 @@ pub use certificate::{
 };
 pub use chart_delta::{ChartDeltaError, ChartPlanDelta};
 pub use compact_pattern::CompactPatternLayout;
+pub use deferred_stores::{DeferredStores, HeldItem, HeldStore};
 pub use event_writes::{EventWrites, event_writes};
 pub use exact_initial_values::{
     SolveDeclarationStart, SolveExactInitialRun, SolveExactInitialValues,
@@ -911,8 +913,8 @@ mod root_storage;
 pub use root_storage::{RootRegisterLayout, RootRegisterTarget};
 mod structural_pattern;
 pub use register_versions::{
-    BorrowedParameterGathers, RegisterOperandPiece, RegisterOperationVersions,
-    RegisterVersionProgram, ScalarCallDemand,
+    BorrowedCallInput, BorrowedCallInputs, BorrowedParameterGathers, RegisterOperandPiece,
+    RegisterOperationVersions, RegisterVersionProgram, ScalarBooleanCall, ScalarCallDemand,
 };
 pub use structural_pattern::{
     ColoredStructuralPattern, ColumnColoring, ExecutionYReadPrefix, KinematicStates,

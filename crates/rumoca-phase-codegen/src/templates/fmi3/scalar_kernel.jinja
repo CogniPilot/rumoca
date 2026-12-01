@@ -109,18 +109,19 @@
 seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else %}{{ index }}{% endif %}]
 {%- endmacro %}
 
-{#- The address a pure call reads input `index` from: its registers, or, for a
-    range only that call reads and one load of parameters or one fill of zeros
-    defines (`solve::passed_pure_call_inputs`), the parameter slots themselves
-    or the unit's zero table (`rmc_call_zeros`, as wide as the widest input
-    of any owner), so the program copies neither. #}
-{%- macro call_input(op, index, start) -%}
-{%- set passed = op.passed_inputs[index] if op.passed_inputs is defined else none -%}
-{%- if passed and passed.parameters is defined %}&m->p[{{ passed.parameters }}]{% elif passed and passed.zeros is defined %}rmc_call_zeros{% else %}&r[{{ start }}]{% endif -%}
+{%- macro scalar_call_arguments(op, borrowed=[]) -%}
+{% set passed = op.passed_inputs|default([]) -%}
+{% for start in op.input_starts -%}
+{% set input = borrowed[loop.index0]|default(none) -%}
+{% set source = passed[loop.index0]|default(none) -%}
+{% set shared = fmi_constant_parameter_index(input.start, input.count) if input and input.source == "P" and fmi_constant_parameter_index is defined else none -%}
+{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% elif source and source.parameters is defined %}&m->p[{{ source.parameters }}],{% elif source and source.zeros is defined %}rmc_call_zeros,{% else %}&r[{{ start }}],{% endif -%}
+{% else %}NULL{% endfor -%}
 {%- endmacro %}
+
 {%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false, lane_seed_slots=none) %}
 {%- if op.passed_away is defined and op.passed_away %}
-{#- A pure call reads this range where its values already are (`call_input`). #}
+{#- A pure call reads this range where its values already are. #}
 {%- elif op.kind == "Const" %}    r[{{ op.dst }}] = {{ scalar_const(op) }};
 {%- elif op.kind == "LoadTime" %}    r[{{ op.dst }}] = rmc_now(m);
 {%- elif op.kind == "LoadY" %}    r[{{ op.dst }}] = m->y[{% if op.load_arg is defined %}a[{{ op.load_arg }}]{% else %}{{ op.index }}{% endif %}];
@@ -141,12 +142,23 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
     const RmcAssertionObserver observer=RMC_MODEL_OBSERVER(&context);
 {%- set callee = ("rumoca_scalar_observe_" if op.kind == "PureCallObservation" else ("rumoca_scalar_pure_directional_" if op.kind == "PureCallDirectional" else "rumoca_scalar_pure_")) ~ pure_symbol(op.owner) %}
 {%- if op.call_demand is defined and pure_call_variants is defined and pure_call_variants[callee ~ op.call_demand] is defined %}{% set callee = callee ~ op.call_demand %}{% endif -%}
-{%- if device %}
+{%- if op.boolean_call is defined and fmi_bound_scalar_callee is defined %}
+{%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call) %}
+{%- if bound_callee %}{% set callee = bound_callee %}{% endif -%}
+{%- endif -%}
+{%- if op.borrowed_call_inputs is defined %}
+#ifdef RMC_CUDA_NUMERIC_LANE
+    const double* call_in[]={ {{ scalar_call_arguments(op, op.borrowed_call_inputs) }} };
+#else
+    const double* call_in[]={ {{ scalar_call_arguments(op) }} };
+#endif
+    int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
+{%- elif device %}
     {#- C++ takes no address of a compound literal: the inputs are a named array. #}
-    const double* call_in[]={ {% for start in op.input_starts %}{{ call_input(op, loop.index0, start) }},{% else %}NULL{% endfor %} };
+    const double* call_in[]={ {{ scalar_call_arguments(op) }} };
     int status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
 {%- else %}
-    int status={{ callee }}((const double*[]){ {% for start in op.input_starts %}{{ call_input(op, loop.index0, start) }},{% else %}NULL{% endfor %} }, &r[{{ op.dst }}], &observer);
+    int status={{ callee }}((const double*[]){ {{ scalar_call_arguments(op) }} }, &r[{{ op.dst }}], &observer);
 {%- endif %}
 {% if observation_mode == 2 %}
     warnings.notices=context.notices;
@@ -156,7 +168,14 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
     if (status{% if op.kind == "PureCallObservation" and observation_mode == 0 %} && status!=2{% endif %}) return {{ error_status }};
 {% endif %}
     }
-{%- elif op.kind == "TensorLoad" and op.lanes == 1 %}    for (size_t k=0; k<{{ op.count }}; ++k) r[{{ op.dst }}+k] = m->{{ op.input | lower }}[{{ op.input_start }}+k];
+{%- elif op.kind == "TensorLoad" and op.lanes == 1 %}
+{% if op.borrowed_tensor_load|default(false) -%}
+#ifndef RMC_CUDA_NUMERIC_LANE
+{% endif -%}
+    for (size_t k=0; k<{{ op.count }}; ++k) r[{{ op.dst }}+k] = m->{{ op.input | lower }}[{{ op.input_start }}+k];
+{% if op.borrowed_tensor_load|default(false) -%}
+#endif
+{% endif -%}
 {%- elif op.kind == "TensorBinary" and op.lanes == 1 %}    for (size_t k=0; k<{{ op.count }}; ++k) r[{{ op.dst }}+k] = {{ binary(op.operator, op.lhs_start ~ "+k*" ~ op.lhs_stride, op.rhs_start ~ "+k*" ~ op.rhs_stride) }};
 {%- elif op.kind == "TensorIntegerPower" and op.lanes == 1 %}    for (size_t k=0; k<{{ op.count }}; ++k) {
         /* The plan of x^{{ op.exponent }}: the products of the TensorBinary chain, in order. */
@@ -742,7 +761,12 @@ RMC_API void rmc_finish_assertion_observation(RmcModelAssertionContext* context,
 {{ message_support(rows, prefix, observed_actions|length > 0) }}
 {%- endif %}
 {{ observers(observed_actions) }}
+{%- if fmi.accepted_assertions %}
+static {{ prefix }}Status rmc_check_error_assertions(ModelInstance* m, bool event_commit, bool ordinary, bool accepted) {
+    (void)ordinary;
+{%- else %}
 static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
+{%- endif %}
     (void)event_commit;
     (void)m;
 {%- if fmi.assertions and (solve.events.actions | rejectattr("kind", "equalto", "Warning") | list | length > 0) %}
@@ -757,6 +781,9 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
 {%- endfor %}
     }
 {%- endfor %}
+{%- if fmi.accepted_assertions %}
+    if (ordinary) {
+{%- endif %}
 {%- for action in solve.events.actions %}{% if action.kind != "Warning" and action.assertion_projection is none and not fmi.accepted_actions[loop.index0] %}
     if (actions[{{ loop.index0 }}] != 0.0) {
 {{- log_message(messages[loop.index0], rows, prefix) }}
@@ -764,37 +791,40 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
         return {{ prefix }}Error;
     }
 {%- endif %}{%- endfor %}
+{%- if fmi.accepted_assertions %}
+    }
+    if (accepted) {
+        /* A retained pure-call assertion may have latched a failure during
+           the program even when the call itself returned success. */
+        if (ordinary && m->assertion_failed) return {{ prefix }}Error;
+{%- for action in solve.events.actions %}{% if fmi.accepted_actions[loop.index0] and action.assertion_projection is none %}
+        if (actions[{{ loop.index0 }}] != 0.0) {
+{{- log_message(messages[loop.index0], rows, prefix) }}
+            m->assertion_failed = true;
+            return {{ prefix }}Error;
+        }
+{%- endif %}{%- endfor %}
+    }
+{%- endif %}
 {%- endif %}
     return {{ prefix }}OK;
 }
 {%- if fmi.accepted_assertions %}
-/* MLS §8.3.7 error-level assertions whose condition changes between events
-   (through noEvent): an assertion owns no event, so each is checked only at
-   an accepted point (initialization, an accepted step, an event commit) and
-   never at a trial point the integrator may still reject. A failure aborts
-   the run as any error-level assertion does. */
-static {{ prefix }}Status check_accepted_assertions_at(ModelInstance* m, bool event_commit) {
-    (void)event_commit;
-    if (m->assertion_failed) return {{ prefix }}Error;
-    double actions[{{ solve.events.actions|length }}] = {0}; (void)actions;
-{%- for program in solve.events.action_plan.programs %}
-{%- set clock_lane = fmi.scalar_events.action_clock_lanes[loop.index0] if fmi.scalar_events else none %}
-    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif %}{
-    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
-{%- for op in program.ops %}
-{{ scalar_op(op, "actions", prefix ~ "Error") }}
-{%- endfor %}
-    }
-{%- endfor %}
-{%- for action in solve.events.actions %}{% if fmi.accepted_actions[loop.index0] and action.assertion_projection is none %}
-    if (actions[{{ loop.index0 }}] != 0.0) {
-{{- log_message(messages[loop.index0], rows, prefix) }}
-        m->assertion_failed = true;
-        return {{ prefix }}Error;
-    }
-{%- endif %}{%- endfor %}
-    return {{ prefix }}OK;
+static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
+    return rmc_check_error_assertions(m, event_commit, true, false);
 }
+/* Assertions whose condition changes under noEvent are checked at accepted
+   points (MLS §8.3.7). */
+static {{ prefix }}Status check_accepted_assertions_at(ModelInstance* m, bool event_commit) {
+    return rmc_check_error_assertions(m, event_commit, false, true);
+}
+{%- if fmi.scalar_events %}
+/* Both groups read the event-entry coordinate and clock activation. The
+   checked error-action program stages one tuple for the two tests. */
+static {{ prefix }}Status check_event_assertions(ModelInstance* m) {
+    return rmc_check_error_assertions(m, true, true, true);
+}
+{%- endif %}
 {%- endif %}
 /* MLS §8.3.7 warning-level assertions (SPEC_0008 WX001): evaluated only at
    an accepted point, never aborting, each site logged once at the importer's
@@ -1002,14 +1032,145 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
     SPEC_0044 ME-LSW-001): the name of the substep integrator it selects. -#}
 {%- macro cs_integrator(fmi) -%}
 {%- if fmi.co_simulation.method == "DormandPrince54" and fmi.co_simulation.substep == "ErrorControlled" -%}integrate_dopri5
+{%- elif fmi.co_simulation.method == "Heun" and fmi.co_simulation.substep == "FixedMaximum" -%}integrate_heun
 {%- else -%}{{ fail("unsupported-feature:fmi.c.co-simulation-step " ~ fmi.co_simulation.method ~ "/" ~ fmi.co_simulation.substep) }}
 {%- endif -%}
 {%- endmacro %}
 
-{#- The substep integrator the plan selects, shared by the FMI 2 and FMI 3
-    components: the tableau and controller of rumoca-solver-rk45, with the
+{%- macro cs_integrator_function(fmi, solve, me, prefix) %}
+{%- if cs_integrator(fmi) == "integrate_heun" %}
+{{- cs_integrator_heun(fmi, solve, me, prefix) }}
+{%- else %}
+{{- cs_integrator_dopri5(fmi, solve, prefix) }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro cs_integrator_heun(fmi, solve, me, prefix) %}
+{%- set plan = fmi.co_simulation.fixed_step %}
+{%- if fmi.scalar_events and fmi.reuse_interval_history and fmi.event_indicator_roots|length > 0 and (fmi.scalar_events.time_events.clocks|length > 0 or fmi.scalar_events.time_events.instants|length > 0) %}
+/* Replaying a successful prefix also replays any projection diagnostics.
+   Share substeps only in builds without those diagnostics. */
+{%- if me.blocks|length > 0 %}
+#if defined(RMC_NO_FALLBACK_REPORTS)
+#define RMC_HEUN_PROBE_CHECKPOINT 1
+#endif
+{%- else %}
+#define RMC_HEUN_PROBE_CHECKPOINT 1
+{%- endif %}
+{%- endif %}
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+typedef struct {
+    double* coordinate;
+    double time;
+    double extended_end;
+    unsigned long attempts;
+} RmcHeunProbe;
+
+static bool rmc_heun_probe_clean(const ModelInstance* m) {
+    return !m->parameters_dirty && !m->assertion_failed && !RMC_FAULTED(m)
+{%- if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %} && !m->rmc_seeding{% endif %};
+}
+
+static void rmc_heun_save_probe(const ModelInstance* m, RmcHeunProbe* probe, double time, unsigned long attempts) {
+    memcpy(probe->coordinate, m->y, sizeof(m->y));
+    probe->time = time;
+    probe->attempts = attempts;
+}
+
+static {{ prefix }}Status integrate_heun_to(
+    ModelInstance* m, double start, double end, bool update_history, unsigned long attempt, RmcHeunProbe* probe)
+#else
+/* Heun's explicit trapezoidal rule with a target-declared maximum substep. */
+static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double step, bool update_history)
+#endif
+{
+    double y0[STATE_LEN];
+    double k0[STATE_LEN];
+    const size_t n = {{ solve.solve_layout.state_scalar_count }};
+#ifndef RMC_HEUN_PROBE_CHECKPOINT
+    const double end = start + step;
+    unsigned long attempt = 0;
+#endif
+    const double max_step = {{ plan.max_step_seconds }};
+    if (!isfinite(end)) {
+        RMC_LOG(m, "Co-Simulation step end is not finite");
+        return {{ prefix }}Discard;
+    }
+    for (; start < end; ++attempt) {
+        if (attempt >= {{ fmi.co_simulation.controller.max_substeps }}UL) {
+            RMC_LOG(m, "Co-Simulation step exceeded its substep budget");
+            return {{ prefix }}Discard;
+        }
+        const double next = end - start <= max_step ? end : start + max_step;
+        const double h = next - start;
+        if (!(h > 0.0)) {
+            RMC_LOG(m, "Co-Simulation substep underflowed");
+            return {{ prefix }}Discard;
+        }
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+        double full_end = start + max_step;
+        bool last = probe && next == end;
+        /* Check the extended interval's actual step choice, including the
+           bits of its next time if the shorter interval clipped the step. */
+        bool shared_last = last && next < probe->extended_end &&
+                           probe->extended_end - start > max_step &&
+                           memcmp(&next, &full_end, sizeof next) == 0;
+        if (last && !shared_last && attempt != 0) rmc_heun_save_probe(m, probe, start, attempt);
+#endif
+        m->time = start;
+        if (evaluate_derivatives(m) != {{ prefix }}OK) {
+            RMC_LOG(m, "Co-Simulation derivative evaluation failed at an accepted substep start");
+            return {{ prefix }}Error;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            y0[i] = m->y[i];
+            k0[i] = m->derivative[i];
+            m->y[i] = y0[i] + h * ({{ plan.predictor_weight }} * k0[i]);
+            if (!isfinite(m->y[i])) {
+                RMC_LOG(m, "Fixed Co-Simulation predictor is not finite");
+                return {{ prefix }}Discard;
+            }
+        }
+        m->time = next;
+        m->rmc_nonfinite = false;
+        if (evaluate_derivatives(m) != {{ prefix }}OK) {
+            RMC_LOG(m, "Co-Simulation predictor evaluation failed");
+            return m->rmc_nonfinite && !m->assertion_failed ? {{ prefix }}Discard : {{ prefix }}Error;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            m->y[i] = y0[i] + h * ({{ plan.update_weights[0] }} * k0[i] + {{ plan.update_weights[1] }} * m->derivative[i]);
+            if (!isfinite(m->y[i])) {
+                RMC_LOG(m, "Fixed Co-Simulation corrected state is not finite");
+                return {{ prefix }}Discard;
+            }
+        }
+{%- if fmi.accepted_assertions and not fmi.scalar_events %}
+        if (next < end && m->assertions_initialized &&
+            (settle_values(m) != {{ prefix }}OK || check_accepted_assertions_at(m, false) != {{ prefix }}OK)) {
+            RMC_LOG(m, "Co-Simulation step failed an assertion at an accepted substep");
+            return {{ prefix }}Error;
+        }
+{%- endif %}
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+        if (shared_last) rmc_heun_save_probe(m, probe, next, attempt + 1);
+#endif
+        start = next;
+    }
+    m->time = end;
+    const {{ prefix }}Status settled = settle_assertion_event(m, update_history);
+    if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
+    return settled;
+}
+#ifdef RMC_HEUN_PROBE_CHECKPOINT
+static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double step, bool update_history) {
+    return integrate_heun_to(m, start, start + step, update_history, 0, NULL);
+}
+#endif
+{% endmacro %}
+
+{#- Adaptive tableau and controller of rumoca-solver-rk45, with the
     controller constants read from the plan. -#}
-{%- macro cs_integrator_function(fmi, solve, prefix) %}
+{%- macro cs_integrator_dopri5(fmi, solve, prefix) %}
 {%- set plan = fmi.co_simulation.controller %}
 /* Co-Simulation step rule (Solve IR CoSimulationStepPlan): error-controlled
    Dormand-Prince 5(4) over one communication step [start, start + step].

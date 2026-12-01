@@ -113,7 +113,12 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {{ dst }} += {{ b }};
 {% else %}{{ fail("unsupported-feature:fmi.c.pure-call: constant type") }}{% endif -%}
 {% elif op.operation == "convert" -%}
 {% if op.operator == "integer_to_real" -%}
+{% if op.operand in program.print.converted_fills|default([]) -%}
+const {{ ctype(ty) }} widened_fill{{ op.operand }}=({{ ctype(ty) }})fill_value{{ op.operand }};
+for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k]=widened_fill{{ op.operand }};
+{% else -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k] = ({{ ctype(ty) }})r{{ op.operand }}[k];
+{% endif -%}
 {% elif op.operator in ["real_to_integer_toward_zero", "real_to_integer_toward_negative_infinity"] -%}
 {{ to_integer(dst, ("trunc" if op.operator == "real_to_integer_toward_zero" else "floor") ~ "(r" ~ op.operand ~ "[k])", ty) -}}
 {% else %}{{ fail("unsupported-feature:fmi.c.pure-call: conversion") }}{% endif -%}

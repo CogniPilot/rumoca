@@ -44,6 +44,7 @@ mod deployment;
 mod derivative_operation;
 mod event_free;
 mod fixed_step_tableau;
+mod immutable_parameters;
 mod indicator_plan;
 mod input_defaults;
 pub use input_defaults::{
@@ -70,6 +71,7 @@ pub use binding_execution::{FmiBindingProgram, SolveBindingExecution};
 pub use c_codegen::{FmiCCodegenError, FmiCCodegenView, FmiInstantiationBuffer};
 pub use co_simulation::{
     CoSimulationController, CoSimulationMethod, CoSimulationStepPlan, CoSimulationSubstep,
+    FixedCoSimulationStep, FixedCoSimulationStepError,
 };
 pub use deployment::{
     FmiDeploymentCapabilities, FmiDeploymentError, FmiDeploymentView, FmiInterfaceProfile,

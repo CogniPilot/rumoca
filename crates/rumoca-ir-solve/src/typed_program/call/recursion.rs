@@ -368,35 +368,52 @@ pub(in crate::typed_program) fn visit_calls(
     visit: &mut impl FnMut(SolvePureCallOwnerId),
 ) {
     for operation in program.operations() {
-        match operation.operation() {
-            SolveOperation::CheckAssertion {
-                message: crate::SolveAssertionMessage::Captures { program },
-                ..
-            } => visit_calls(program.body(), visit),
-            SolveOperation::Call { owner, .. } => visit(*owner),
-            SolveOperation::AssignedConditional { program } => {
-                visit_calls(program.if_true().body(), visit);
-                visit_calls(program.if_false().body(), visit);
-            }
-            SolveOperation::Conditional {
-                if_true, if_false, ..
-            } => {
-                visit_calls(if_true.body(), visit);
-                visit_calls(if_false.body(), visit);
-            }
-            SolveOperation::Map { body, .. } => visit_calls(body.body(), visit),
-            SolveOperation::Fold {
-                transition,
-                continuation,
-                ..
-            } => {
-                visit_calls(transition.body(), visit);
-                if let Some(predicate) = continuation {
-                    visit_calls(predicate.body(), visit);
-                }
-            }
-            _ => {}
+        if let SolveOperation::Call { owner, .. } = operation.operation() {
+            visit(*owner);
         }
+        visit_regions(operation.operation(), &mut |region| {
+            visit_calls(region, visit)
+        });
+    }
+}
+
+pub(super) fn visit_programs(program: &TypedProgram, visit: &mut impl FnMut(&TypedProgram)) {
+    visit(program);
+    for operation in program.operations() {
+        visit_regions(operation.operation(), &mut |region| {
+            visit_programs(region, visit)
+        });
+    }
+}
+
+fn visit_regions(op: &SolveOperation, visit: &mut impl FnMut(&TypedProgram)) {
+    match op {
+        SolveOperation::CheckAssertion {
+            message: crate::SolveAssertionMessage::Captures { program },
+            ..
+        } => visit(program.body()),
+        SolveOperation::AssignedConditional { program } => {
+            visit(program.if_true().body());
+            visit(program.if_false().body());
+        }
+        SolveOperation::Conditional {
+            if_true, if_false, ..
+        } => {
+            visit(if_true.body());
+            visit(if_false.body());
+        }
+        SolveOperation::Map { body, .. } => visit(body.body()),
+        SolveOperation::Fold {
+            transition,
+            continuation,
+            ..
+        } => {
+            visit(transition.body());
+            if let Some(predicate) = continuation {
+                visit(predicate.body());
+            }
+        }
+        _ => {}
     }
 }
 

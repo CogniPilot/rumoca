@@ -1,7 +1,11 @@
 //! Checked Integer arithmetic at the native emission boundary.
 
 use super::{CompileError, ProgramLowerer, status};
-use cranelift_codegen::ir::{InstBuilder, Value, condcodes::IntCC, types};
+use cranelift_codegen::ir::{
+    InstBuilder, Value,
+    condcodes::{FloatCC, IntCC},
+    types,
+};
 use rumoca_ir_solve as solve;
 
 impl ProgramLowerer<'_, '_> {
@@ -141,6 +145,52 @@ impl ProgramLowerer<'_, '_> {
     }
 
     fn require_integer_domain(&mut self, value: Value, domain: solve::SolveIntegerDomain) {
+        let valid = self.integer_domain_is_valid(value, domain);
+        status::require_integer_arithmetic(self.builder, valid);
+    }
+
+    pub(super) fn checked_real_to_integer(
+        &mut self,
+        value: Value,
+        destination: &solve::SolveValueType,
+    ) -> Result<Value, CompileError> {
+        let solve::SolveScalarType::Integer(domain) = destination.element_type() else {
+            return Err(CompileError::Backend(
+                "invalid Real-to-Integer destination".into(),
+            ));
+        };
+        // These are exact binary64 bounds. Ordered comparisons also reject NaN.
+        let lower = self.builder.ins().f64const(-9_223_372_036_854_775_808.0);
+        let upper = self.builder.ins().f64const(9_223_372_036_854_775_808.0);
+        let above_lower = self
+            .builder
+            .ins()
+            .fcmp(FloatCC::GreaterThanOrEqual, value, lower);
+        let below_upper = self.builder.ins().fcmp(FloatCC::LessThan, value, upper);
+        let representable = self.builder.ins().band(above_lower, below_upper);
+        self.require_integer_conversion(representable)?;
+        let result = self.builder.ins().fcvt_to_sint(types::I64, value);
+        if domain != solve::SolveIntegerDomain::FULL {
+            let valid = self.integer_domain_is_valid(result, domain);
+            self.require_integer_conversion(valid)?;
+        }
+        Ok(result)
+    }
+
+    fn require_integer_conversion(&mut self, valid: Value) -> Result<(), CompileError> {
+        super::super::native_fault::checked_integer_conversion(
+            self.module,
+            self.builder,
+            valid,
+            self.operation,
+        )
+    }
+
+    fn integer_domain_is_valid(
+        &mut self,
+        value: Value,
+        domain: solve::SolveIntegerDomain,
+    ) -> Value {
         let minimum =
             self.builder
                 .ins()
@@ -149,7 +199,6 @@ impl ProgramLowerer<'_, '_> {
             self.builder
                 .ins()
                 .icmp_imm(IntCC::SignedLessThanOrEqual, value, domain.maximum());
-        let valid = self.builder.ins().band(minimum, maximum);
-        status::require_integer_arithmetic(self.builder, valid);
+        self.builder.ins().band(minimum, maximum)
     }
 }

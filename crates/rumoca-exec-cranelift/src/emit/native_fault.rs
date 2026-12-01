@@ -92,11 +92,63 @@ unsafe extern "C" fn attach_span(operation: *const SolveSpannedOperation) {
     });
 }
 
+unsafe extern "C" fn integer_conversion(operation: *const SolveSpannedOperation) {
+    FAULT.with(|fault| {
+        *fault.borrow_mut() = Some(Fault {
+            status: super::status::INTEGER_CONVERSION_FAILURE,
+            kind: NativeSourceFault::IntegerConversion,
+            message: "Real value cannot be converted to the checked Integer domain".into(),
+            span: unsafe { source_span(operation) },
+        });
+    });
+}
+
 pub(super) fn register(builder: &mut cranelift_jit::JITBuilder) {
     builder.symbol("rumoca_finite_fault", finite_fault as *const u8);
     builder.symbol("rumoca_index_real_fault", index_real as *const u8);
     builder.symbol("rumoca_index_integer_fault", index_integer as *const u8);
     builder.symbol("rumoca_fault_span", attach_span as *const u8);
+    builder.symbol(
+        "rumoca_integer_conversion_fault",
+        integer_conversion as *const u8,
+    );
+}
+
+pub(super) fn checked_integer_conversion(
+    module: &mut cranelift_jit::JITModule,
+    builder: &mut cranelift_frontend::FunctionBuilder<'_>,
+    valid: cranelift_codegen::ir::Value,
+    operation: *const SolveSpannedOperation,
+) -> Result<(), CompileError> {
+    use cranelift_codegen::ir::{AbiParam, InstBuilder, types};
+    use cranelift_module::{Linkage, Module};
+    let pointer = module.target_config().pointer_type();
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(pointer));
+    let function = module
+        .declare_function(
+            "rumoca_integer_conversion_fault",
+            Linkage::Import,
+            &signature,
+        )
+        .map_err(super::to_backend_err)?;
+    let local = super::owned_jit_module::declare_far_call_in_func(module, function, builder.func);
+    let failed = builder.create_block();
+    let passed = builder.create_block();
+    builder.ins().brif(valid, passed, &[], failed, &[]);
+    builder.switch_to_block(failed);
+    builder.seal_block(failed);
+    let source = builder.ins().iconst(pointer, operation as usize as i64);
+    builder.ins().call(local, &[source]);
+    let status = builder.ins().iconst(
+        types::I8,
+        i64::from(super::status::INTEGER_CONVERSION_FAILURE),
+    );
+    scratch::leave(builder);
+    builder.ins().return_(&[status]);
+    builder.switch_to_block(passed);
+    builder.seal_block(passed);
+    Ok(())
 }
 
 pub(super) fn checked_index(

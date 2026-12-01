@@ -1,7 +1,9 @@
+import {shareArenaSlots} from './arena-slots.mjs';
+
 // Place fixed-size entry-block aggregates on a bounded stack per active CUDA lane.
 export const laneHeaderBytes = 256;
 
-export function lowerLaneWorkspace(input, blockCopies = false) {
+export function lowerLaneWorkspace(input, blockCopies = false, groupedObjects) {
   let functions = 0;
   let maxFrame = 0;
   const definitions = /^define ([^\n]*) \{\n([\s\S]*?)^\}/gm;
@@ -14,19 +16,37 @@ export function lowerLaneWorkspace(input, blockCopies = false) {
     const prefix = body.match(/^[^ \n][^\n]*:\s*(?:;[^\n]*)?\n/)?.[0] ?? '';
     const statements = body.slice(prefix.length);
     const nextBlock = statements.search(/^[^ ;\n][^\n]*:/m);
+    const entry = nextBlock < 0 ? statements : statements.slice(0, nextBlock);
+    const offsets = new Map();
+    const allocations = [];
     let size = 0;
-    const entry = (nextBlock < 0 ? statements : statements.slice(0, nextBlock)).replace(
-      aggregate, (line, indent, destination, count, type, alignment) => {
-        const length = bytes[type] * Number(count);
-        if (length < 32 || Number(alignment) > laneHeaderBytes) return line;
-        const offset = alignUp(size, Number(alignment));
-        size = offset + length;
-        return indent + destination + ' = getelementptr i8, ptr %rmc.arena, i64 ' + offset;
-      });
+    for (const [, , name, count, type, align] of entry.matchAll(aggregate)) {
+      const alignment = Number(align);
+      const length = bytes[type] * Number(count);
+      if (length < 32 || alignment > laneHeaderBytes) continue;
+      const offset = alignUp(size, alignment);
+      allocations.push({name, size: length, alignment});
+      offsets.set(name, offset);
+      size = offset + length;
+    }
     if (size === 0) return original;
-    const frame = alignUp(size, laneHeaderBytes);
+    const packed = shareArenaSlots(statements, allocations);
+    const usePacked = packed && alignUp(packed.size, laneHeaderBytes) < alignUp(size, laneHeaderBytes);
+    const frame = alignUp(usePacked ? packed.size : size, laneHeaderBytes);
+    const layout = usePacked ? packed.offsets : offsets;
+    if (groupedObjects) {
+      const name = heading.match(/@([-\w.$]+)\(/)?.[1];
+      if (name) groupedObjects.set(name, allocations.map(object => ({
+        offset: layout.get(object.name), length: object.size, alignment: object.alignment,
+      })));
+    }
+    const loweredEntry = entry.replace(aggregate, (line, indent, name) => layout.has(name)
+      ? indent + name + ' = getelementptr i8, ptr %rmc.arena, i64 ' + layout.get(name)
+      : line);
     const tail = nextBlock < 0 ? '' : statements.slice(nextBlock);
-    const lowered = (entry + tail).replace(/^  ret (.+)$/gm,
+    let lowered = loweredEntry + tail;
+    if (usePacked) lowered = lowered.split('\n').filter((_, line) => !packed.markers.has(line)).join('\n');
+    lowered = lowered.replace(/^  ret (.+)$/gm,
       '  call void @rmc_release(i64 ' + frame + ')\n  ret $1');
     maxFrame = Math.max(maxFrame, frame);
     functions++;
@@ -42,14 +62,16 @@ const threadLane = `%nt = call i32 @llvm.nvvm.read.ptx.sreg.ntid.x()
   %ix = add i32 %i,%tx
   %lane = zext i32 %ix to i64`;
 
-const deviceStack = blockCopies => `@rmc_scratch = addrspace(1) externally_initialized global ptr null, align 8
-@rmc_stride = addrspace(1) externally_initialized global i64 0, align 8
+// The host binds both values before launch. Every thread reads the same
+// constant-memory locations, while the arena itself lives in global memory.
+const deviceStack = blockCopies => `@rmc_scratch = addrspace(4) externally_initialized global ptr null, align 8
+@rmc_stride = addrspace(4) externally_initialized global i64 0, align 8
 define internal ptr @rmc_lane_ptr(){
   %bx = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()
   ${blockCopies ? '%lane = zext i32 %bx to i64' : threadLane}
-  %stride = load volatile i64, ptr addrspace(1) @rmc_stride
+  %stride = load i64, ptr addrspace(4) @rmc_stride
   %offset = mul i64 %lane,%stride
-  %base = load volatile ptr, ptr addrspace(1) @rmc_scratch
+  %base = load ptr, ptr addrspace(4) @rmc_scratch
   %p = getelementptr i8,ptr %base,i64 %offset
   ret ptr %p
 }
@@ -58,7 +80,7 @@ define internal ptr @rmc_reserve(i64 %size){
   %sp = load volatile i64, ptr %lane
   %end = add i64 %sp,%size
   %last = add i64 %end,${laneHeaderBytes}
-  %stride = load volatile i64, ptr addrspace(1) @rmc_stride
+  %stride = load i64, ptr addrspace(4) @rmc_stride
   %overflow = icmp ugt i64 %last,%stride
   br i1 %overflow,label %bad,label %ok
 bad:

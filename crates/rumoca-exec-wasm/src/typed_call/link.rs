@@ -32,6 +32,7 @@ pub(super) enum AssertionMode {
 pub(super) struct LinkedOwners {
     pub form: Form,
     pub assertion_mode: AssertionMode,
+    bodies: BTreeMap<u32, solve::TypedProgram>,
     pub plans: Vec<Option<FramePlan>>,
     /// The same bodies with top-level scalar registers in wasm locals, for an
     /// owner emitted as one function. Callers size frames from `plans`, which
@@ -149,41 +150,16 @@ impl LinkedOwners {
         form: Form,
         assertion_mode: AssertionMode,
     ) -> Result<Self, TypedCallCompileError> {
-        let mut reachable = vec![false; table.owners().len()];
-        let mut pending = roots.iter().map(|(root, _)| *root).collect::<Vec<_>>();
-        let mut math_imports = BTreeSet::new();
-        while let Some(id) = pending.pop() {
-            let owner = table.owner(id).ok_or(TypedCallCompileError::SiteMismatch)?;
-            // SOLVE-C62 groups need depth-carrying frames and source-bound
-            // stack failures. The native typed-call ABI does not execute them.
-            if table.recursive_group(id).is_some() {
-                return Err(TypedCallCompileError::UnsupportedRecursiveGroup {
-                    owner: id,
-                    provenance: owner.provenance(),
-                });
-            }
-            if reachable[id.index() as usize] {
-                continue;
-            }
-            reachable[id.index() as usize] = true;
-            if invocation.is_none() {
-                check_outputs(owner, form, assertion_mode)?;
-            } else if owner
-                .outputs()
-                .iter()
-                .any(|output| output.assertion_level().is_some())
-                && owner.assertion_flow().is_none()
-            {
-                return Err(TypedCallCompileError::SiteMismatch);
-            }
-            let body = form.body(owner)?;
-            let admitted = solve::SolveFunctionTarget::Wasm
-                .admit_finite_domain(body)
-                .map_err(|refusal| target_refusal(id, refusal))?;
-            let body = admitted.program();
-            super::math::collect(body, &mut math_imports);
-            collect_calls(body, &mut pending);
-        }
+        let (reachable, math_imports) =
+            admit_reachable(table, roots, invocation, form, assertion_mode)?;
+        let bodies = if invocation.is_none() {
+            let ids = roots.iter().map(|(owner, _)| *owner).collect::<Vec<_>>();
+            table
+                .linked_boolean_bodies(&ids, form == Form::Directional)
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
         let math_imports = math_imports.into_iter().collect::<Vec<_>>();
         let math_indices = math_imports
             .iter()
@@ -206,9 +182,15 @@ impl LinkedOwners {
                 )
             })
             .collect::<Vec<_>>();
-        let units = admitted_units(table, &roots, &reachable, &always, form)?;
-        let mut linked =
-            Self::with_units(table.owners().len(), &units, always, form, assertion_mode);
+        let units = admitted_units(table, &roots, &reachable, &always, (&bodies, form))?;
+        let mut linked = Self::with_units(
+            table.owners().len(),
+            &units,
+            always,
+            form,
+            assertion_mode,
+            bodies,
+        );
         for (owner, demand) in &roots {
             let unit = linked.unit_of(*owner, demand)?;
             linked.root_units.insert(*owner, unit);
@@ -228,20 +210,15 @@ impl LinkedOwners {
                 helpers
             };
             let callees = Callees::new(&linked.plans, &linked.unit_index, &linked.always);
+            let body = linked.body(owner_ref)?;
             let plan = Self::construct_owner_plan(
-                owner_ref,
-                form,
+                (owner_ref, body),
                 invocation.is_some(),
                 (convention, demand),
                 &callees,
             )?;
             let promoted = match invocation {
-                None => Some(promoted_plan(
-                    form.body(owner_ref)?,
-                    &callees,
-                    (convention, demand),
-                    &plan,
-                )?),
+                None => Some(promoted_plan(body, &callees, (convention, demand), &plan)?),
                 Some(_) => None,
             };
             linked.plans[unit] = Some(plan);
@@ -263,6 +240,7 @@ impl LinkedOwners {
         always: Vec<Box<[bool]>>,
         form: Form,
         assertion_mode: AssertionMode,
+        bodies: BTreeMap<u32, solve::TypedProgram>,
     ) -> Self {
         let mut unit_index = BTreeMap::new();
         let mut unit_owner = (0..owners as u32).collect::<Vec<_>>();
@@ -274,6 +252,7 @@ impl LinkedOwners {
         Self {
             form,
             assertion_mode,
+            bodies,
             plans: (0..count).map(|_| None).collect(),
             promoted: (0..count).map(|_| None).collect(),
             functions: vec![None; count],
@@ -298,13 +277,11 @@ impl LinkedOwners {
     }
 
     fn construct_owner_plan(
-        owner: &solve::SolvePureCallOwner,
-        form: Form,
+        (owner, body): (&solve::SolvePureCallOwner, &solve::TypedProgram),
         invocation: bool,
         (convention, demand): (InputConvention, &Demand),
         callees: &Callees<'_>,
     ) -> Result<FramePlan, TypedCallCompileError> {
-        let body = form.body(owner)?;
         let plan = if invocation && owner.assertion_flow().is_some() {
             let observations = super::observations::ObservationPlan::construct(owner, callees)?;
             FramePlan::construct_with_observations(
@@ -318,6 +295,17 @@ impl LinkedOwners {
             FramePlan::construct_with(body, callees, convention, demand)?
         };
         Ok(plan)
+    }
+
+    /// The body used consistently by layout, emission, and frame reporting.
+    pub(super) fn body<'a>(
+        &'a self,
+        owner: &'a solve::SolvePureCallOwner,
+    ) -> Result<&'a solve::TypedProgram, TypedCallCompileError> {
+        match self.bodies.get(&owner.id().index()) {
+            Some(body) => Ok(body),
+            None => self.form.body(owner),
+        }
     }
 
     /// The first function index after every owner's entry; continuations follow it.
@@ -397,6 +385,51 @@ fn always_built(owner: &solve::SolvePureCallOwner, by_demand: bool, form: Form) 
         .collect()
 }
 
+fn admit_reachable(
+    table: &solve::SolvePureCallTable,
+    roots: &[(solve::SolvePureCallOwnerId, Demand)],
+    invocation: Option<&solve::CheckedAssertionInvocation<'_>>,
+    form: Form,
+    assertion_mode: AssertionMode,
+) -> Result<(Vec<bool>, BTreeSet<MathImport>), TypedCallCompileError> {
+    let mut reachable = vec![false; table.owners().len()];
+    let mut pending = roots.iter().map(|(root, _)| *root).collect::<Vec<_>>();
+    let mut math_imports = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        let owner = table.owner(id).ok_or(TypedCallCompileError::SiteMismatch)?;
+        // SOLVE-C62 groups need depth-carrying frames and source-bound
+        // stack failures. The native typed-call ABI does not execute them.
+        if table.recursive_group(id).is_some() {
+            return Err(TypedCallCompileError::UnsupportedRecursiveGroup {
+                owner: id,
+                provenance: owner.provenance(),
+            });
+        }
+        if reachable[id.index() as usize] {
+            continue;
+        }
+        reachable[id.index() as usize] = true;
+        if invocation.is_none() {
+            check_outputs(owner, form, assertion_mode)?;
+        } else if owner
+            .outputs()
+            .iter()
+            .any(|output| output.assertion_level().is_some())
+            && owner.assertion_flow().is_none()
+        {
+            return Err(TypedCallCompileError::SiteMismatch);
+        }
+        let body = form.body(owner)?;
+        let admitted = solve::SolveFunctionTarget::Wasm
+            .admit_finite_domain(body)
+            .map_err(|refusal| target_refusal(id, refusal))?;
+        let body = admitted.program();
+        super::math::collect(body, &mut math_imports);
+        collect_calls(body, &mut pending);
+    }
+    Ok((reachable, math_imports))
+}
+
 /// The owners the program builds, each for the outputs its callers read.
 ///
 /// A root is built for all of its outputs. The callee of a call a built owner
@@ -408,7 +441,7 @@ fn admitted_units(
     roots: &[(u32, Demand)],
     reachable: &[bool],
     always: &[Box<[bool]>],
-    form: Form,
+    (bodies, form): (&BTreeMap<u32, solve::TypedProgram>, Form),
 ) -> Result<BTreeSet<(u32, Demand)>, TypedCallCompileError> {
     if always
         .iter()
@@ -422,7 +455,10 @@ fn admitted_units(
     let mut units = roots.iter().cloned().collect::<BTreeSet<_>>();
     let mut pending = units.iter().cloned().collect::<Vec<_>>();
     while let Some((owner, demand)) = pending.pop() {
-        let body = form.body(&table.owners()[owner as usize])?;
+        let body = match bodies.get(&owner) {
+            Some(body) => body,
+            None => form.body(&table.owners()[owner as usize])?,
+        };
         let liveness = Liveness::of(body, &demand);
         visit_calls(body, &liveness, &mut |callee, wanted| {
             let wanted = Callees::built_for(always, callee, wanted);

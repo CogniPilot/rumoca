@@ -55,6 +55,7 @@ pub enum NativeSourceFault {
     RecursionDepth,
     ScalarPayload,
     IntegerArithmetic,
+    IntegerConversion,
     ExternalTable,
 }
 
