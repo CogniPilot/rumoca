@@ -187,6 +187,8 @@ pub mod phase_structural {
 
 /// Compilation session API and result structures.
 pub mod compile {
+    pub use crate::session::component_provenance;
+    pub use rumoca_ir_ast::{ComponentProvenance, ModifierProvenance, ParameterProvenance};
     pub use rumoca_ir_dae::{
         ClockOperation, ConditionId, ContinuousOwnerView, CoordinateView, Dae, DaeProvenance,
         DaeView, DiscreteBranchActivation, DiscreteRealActivation, DiscreteRealEquationView,

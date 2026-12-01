@@ -85,6 +85,7 @@ as above writes into the current working directory.
 | `m.parameters` | `ParamView` of `ParameterInfo` (`.value`, `.kind`) |
 | `m.structure()` | `StructuralInfo` (counts, balance, BLT blocks, algebraic loops) |
 | `m.to_dict("dae")` / `m.to_json("dae")` | the IR, only when you ask |
+| `m.provenance()` | class provenance of each class-typed component instance (list of dicts), computed when you ask |
 
 Views behave like sequences: `len(m.states)`, `m.states[0]`, `m.states["x"]`,
 `for v in m.states`, `m.states.names`. An unknown name raises a `KeyError` that

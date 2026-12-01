@@ -404,6 +404,19 @@ impl Model {
             .map_err(|e| PyRuntimeStringError(format!("Failed to write {path}: {e}")))
     }
 
+    /// Class provenance of every class-typed component instance, computed on
+    /// request from the compile's resolved tree: a list of dicts with `path`,
+    /// `class_name`, `declared_class`, `class_file`, `extends`, `redeclared`,
+    /// `redeclare_modifiers`, `class_overrides`, `modifiers` and `parameters`.
+    fn provenance(&self, py: Python<'_>) -> std::result::Result<PyObject, PyRuntimeStringError> {
+        let records =
+            rumoca_compile::compile::component_provenance(self.result.resolved.inner(), &self.name)
+                .map_err(PyRuntimeStringError)?;
+        let value = serde_json::to_value(&records)
+            .map_err(|e| PyRuntimeStringError(format!("JSON error: {e}")))?;
+        Ok(crate::json_value_to_py(py, &value))
+    }
+
     /// Render a codegen target and return its single concatenated content string.
     /// Use [`Model::codegen`] for the per-file result.
     fn render(&self, target: &str) -> std::result::Result<String, PyRuntimeStringError> {

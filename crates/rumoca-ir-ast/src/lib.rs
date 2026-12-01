@@ -41,6 +41,7 @@
 //! analyzing, and generating code for the custom language or model representation.
 
 mod component_modifications;
+mod component_provenance;
 pub mod declared_constants;
 mod external_object;
 pub mod instance;
@@ -76,6 +77,7 @@ pub use visitor::{
 
 pub type AstIndexMap<K, V> = IndexMap<K, V, rustc_hash::FxBuildHasher>;
 
+pub use component_provenance::{ComponentProvenance, ModifierProvenance, ParameterProvenance};
 pub use declared_constants::DeclaredConstants;
 pub use external_object::{
     ExternalObjectLifecycle, ExternalObjectLifecycleError, ExternalObjectLifecycleRole,
@@ -298,6 +300,16 @@ impl<'tree> ClassDefIndex<'tree> {
     pub fn declared_constants(&self) -> &DeclaredConstants {
         self.declared_constants
             .get_or_init(|| DeclaredConstants::from_tree(self.tree))
+    }
+
+    /// Every component declaration of the indexed classes, by its `DefId`.
+    /// Builds the map on each call; a caller with repeated lookups keeps it.
+    pub fn component_declarations(&self) -> FxHashMap<DefId, &'tree Component> {
+        self.classes
+            .values()
+            .flat_map(|class| class.components.values())
+            .filter_map(|component| Some((component.def_id?, component)))
+            .collect()
     }
 
     pub fn get(&self, def_id: DefId) -> Option<&'tree ClassDef> {

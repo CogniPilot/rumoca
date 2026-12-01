@@ -95,6 +95,7 @@ fn render_human_targets(
         ("flat-mo / flat-json", "flattened model"),
         ("dae-mo / dae-json", "DAE system"),
         ("solve-json", "solver IR (no Modelica form)"),
+        ("provenance-json", "class provenance of component instances"),
     ] {
         writeln!(output, "  --emit {id:<22} {stage}")?;
     }
