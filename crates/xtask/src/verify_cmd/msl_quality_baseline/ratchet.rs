@@ -147,13 +147,23 @@ pub(crate) fn promote_baseline_if_improved(
         ));
         return Ok(decision);
     }
-    log("MSL quality baseline ratchet improvements:");
-    for line in &decision.improvements {
-        log(&format!("  - {line}"));
-    }
-    if !decision.corrections.is_empty() {
-        log("MSL quality baseline certification corrections:");
-        for line in &decision.corrections {
+    // A heading is printed only over its lines: a correction alone promotes
+    // with no improvement to list.
+    for (heading, lines) in [
+        (
+            "MSL quality baseline ratchet improvements:",
+            &decision.improvements,
+        ),
+        (
+            "MSL quality baseline certification corrections:",
+            &decision.corrections,
+        ),
+    ] {
+        if lines.is_empty() {
+            continue;
+        }
+        log(heading);
+        for line in lines {
             log(&format!("  - {line}"));
         }
     }

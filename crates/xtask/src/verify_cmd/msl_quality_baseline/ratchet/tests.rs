@@ -519,14 +519,21 @@ impl Fixtures {
     }
 
     fn promote(&self) -> RatchetDecision {
-        promote_baseline_if_improved(
+        self.promote_logged().0
+    }
+
+    /// The decision with every line the promotion logged.
+    fn promote_logged(&self) -> (RatchetDecision, Vec<String>) {
+        let mut logged = Vec::new();
+        let decision = promote_baseline_if_improved(
             &self.dir.join("source.json"),
             &self.dir.join("baseline.json"),
             &self.dir.join("checked-in.json"),
             &self.dir.join("msl_accuracy_changes.json"),
-            &mut |_| {},
+            &mut |line| logged.push(line.to_string()),
         )
-        .unwrap()
+        .unwrap();
+        (decision, logged)
     }
 
     fn baseline_text(&self) -> String {
@@ -826,6 +833,32 @@ mod per_model_rule {
         assert_eq!(
             corrected.corrections,
             vec!["A: certification corrected (it was decided off the frame)"]
+        );
+        // The promotion's log has a heading only over its lines: here the
+        // corrections, and no empty list of improvements.
+        let (promoted, logged) = Fixtures::new(
+            "corrected",
+            &decided_off_frame,
+            &lost_at_frame_speed,
+            &decided_off_frame,
+        )
+        .promote_logged();
+        assert!(promoted.promote, "{:?}", promoted.reason);
+        let headings: Vec<&str> = logged
+            .iter()
+            .map(String::as_str)
+            .filter(|line| line.starts_with("MSL quality baseline"))
+            .collect();
+        assert_eq!(
+            headings,
+            ["MSL quality baseline certification corrections:"],
+            "{logged:?}"
+        );
+        assert!(
+            logged.contains(
+                &"  - A: certification corrected (it was decided off the frame)".to_string()
+            ),
+            "{logged:?}"
         );
         let decided_in_frame = with_states(full_snapshot(4), json!({ "A": certified_at(0.98) }));
         let regressed = decide(&lost_at_frame_speed, &decided_in_frame);
