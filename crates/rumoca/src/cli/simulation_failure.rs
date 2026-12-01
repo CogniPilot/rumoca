@@ -36,18 +36,20 @@ pub struct SimulationFailure {
 
 impl SimulationFailure {
     /// The failure in the form [`super::build_compile_failure_report`] renders, with
-    /// the map it resolves in, when both its span and the map are known.
+    /// the map it resolves in, when both its span and the map are known. Its
+    /// anchor is the diagnostic's first label; a diagnostic without one is not
+    /// located, and renders as text.
     pub fn located(&self) -> Option<(rumoca_compile::compile::ModelFailureDiagnostic, &SourceMap)> {
         let source_map = self.source_map.as_ref()?;
         let diagnostic = self.error.source_diagnostic(self.error.to_string())?;
         let mut labels = diagnostic.labels.into_iter();
-        let primary_label = labels.next();
+        let anchor = rumoca_compile::compile::FailureAnchor::At(labels.next()?);
         let failure = rumoca_compile::compile::ModelFailureDiagnostic {
             model_name: String::new(),
             phase: None,
             error_code: diagnostic.code,
             error: diagnostic.message,
-            primary_label,
+            anchor,
             secondary_labels: labels.collect(),
             notes: diagnostic.notes,
         };
