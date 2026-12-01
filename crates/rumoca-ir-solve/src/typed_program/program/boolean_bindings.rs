@@ -15,14 +15,13 @@ pub struct SolveBooleanInput {
 }
 
 impl TypedProgram {
-    /// Ordered literal Boolean arguments for each call in this SSA body.
+    /// Ordered literal Boolean arguments for every call in this SSA body.
+    /// An empty list records a call with no literal Boolean arguments.
     /// Arguments still run, including those the callee binds to constants.
     pub fn literal_boolean_call_inputs(&self) -> BTreeMap<usize, Vec<SolveBooleanInput>> {
         let mut calls = BTreeMap::new();
         self.visit_boolean_call_inputs(|position, _, inputs| {
-            if !inputs.is_empty() {
-                calls.insert(position, inputs);
-            }
+            calls.insert(position, inputs);
         });
         calls
     }

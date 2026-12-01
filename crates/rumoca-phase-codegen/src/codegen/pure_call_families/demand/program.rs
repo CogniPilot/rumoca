@@ -177,7 +177,9 @@ impl<'table> Entry<'_, 'table> {
                 self.operation(op, view, &live, live.unused_captures(index), prune_regions)?;
                 continue;
             };
-            let literals = constant_booleans.remove(&index).unwrap_or_default();
+            let literals = constant_booleans
+                .remove(&index)
+                .ok_or_else(|| CodegenError::template("missing typed Boolean call facts"))?;
             self.call(*owner, destinations, view, &live, literals)?;
         }
         Ok(())
