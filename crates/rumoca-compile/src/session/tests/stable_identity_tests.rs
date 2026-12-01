@@ -243,3 +243,49 @@ fn a_declaration_has_the_same_identity_whatever_order_documents_were_added_in() 
     assert!(!ids.is_empty(), "the DAE names declarations");
     assert_eq!(ids, declaration_ids(&dae_of_b(&mut reversed)));
 }
+
+/// Every number in `value` that JavaScript cannot hold exactly, with its path.
+fn numbers_above_two_to_the_53(value: &serde_json::Value, path: &str, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Number(number) => {
+            let exact = number.as_u64().is_none_or(|unsigned| unsigned <= 1 << 53)
+                && number
+                    .as_i64()
+                    .is_none_or(|signed| signed.unsigned_abs() <= 1 << 53);
+            if !exact && !number.is_f64() {
+                found.push(format!("{path} = {number}"));
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for (name, inner) in fields {
+                numbers_above_two_to_the_53(inner, &format!("{path}/{name}"), found);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, inner) in items.iter().enumerate() {
+                numbers_above_two_to_the_53(inner, &format!("{path}/{index}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A DAE's JSON holds no integer above 2^53: a browser reads such a number
+/// rounded. Every 64-bit id travels as a string, so the next one added as a
+/// number is caught here.
+#[test]
+fn a_dae_in_json_holds_no_integer_a_browser_would_round() {
+    let dae = match session_with(EARLIER_BEFORE)
+        .compile_model_phases("B")
+        .expect("B compiles")
+    {
+        PhaseResult::Success(result) => {
+            serde_json::to_value(&result.dae).expect("the DAE serializes")
+        }
+        other => panic!("expected B to compile, got {other:?}"),
+    };
+    let mut found = Vec::new();
+    numbers_above_two_to_the_53(&dae, "", &mut found);
+    found.truncate(5);
+    assert!(found.is_empty(), "{found:#?}");
+}
