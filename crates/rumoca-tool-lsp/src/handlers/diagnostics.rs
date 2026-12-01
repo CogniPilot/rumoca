@@ -247,7 +247,7 @@ fn resolve_failure_span<'a>(
     failure: &ModelFailureDiagnostic,
     source_map: Option<&'a SourceMap>,
 ) -> Option<FailureSpanLocation<'a>> {
-    let label = failure.primary_label.as_ref()?;
+    let label = failure.primary_label()?;
     let map = source_map?;
     let (name, content) = map.get_source(label.span.source)?;
     Some(FailureSpanLocation {

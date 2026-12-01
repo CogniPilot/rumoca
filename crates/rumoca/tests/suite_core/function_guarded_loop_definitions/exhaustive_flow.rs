@@ -87,8 +87,7 @@ fn assert_undefined_target(source: &str, target: &str) {
         "{error}"
     );
     let label = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("the source read owns its label");
     assert!(label.primary);
     let (_, issued) = source_map

@@ -58,9 +58,7 @@ impl Session {
             .resolved
             .dependency_fingerprints
             .get_or_insert_with(mode, || DependencyFingerprintCache::from_tree(tree));
-        let model_names = collect_model_names(&tree.definitions);
-        let planner = ReachabilityPlanner::new(dep_cache.class_dependencies(), &model_names);
-        planner.model_closure(model_name)
+        ReachabilityPlanner::new(dep_cache.class_dependencies()).model_closure(tree, model_name)
     }
 
     pub(in crate::session) fn reachable_model_closure_query(

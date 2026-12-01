@@ -539,8 +539,7 @@ fn assert_nested_coverage_refused(
         .iter()
         .find(|failure| failure.model_name == "Nested")
         .unwrap()
-        .primary_label
-        .as_ref()
+        .primary_label()
         .unwrap();
     label.span.start.0..label.span.end.0
 }

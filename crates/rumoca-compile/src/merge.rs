@@ -547,16 +547,11 @@ fn collect_models_from_classes<'a>(
             format!("{}.{}", prefix, name)
         };
 
-        // Add if it's a model, block, or class (not package, connector, record, function, type)
-        match class.class_type {
-            rumoca_core::ClassType::Model
-            | rumoca_core::ClassType::Block
-            | rumoca_core::ClassType::Class
-                if !is_builtin_operator(&full_name) =>
-            {
-                names.push((full_name.clone(), class));
-            }
-            _ => {}
+        // Listed as a model: model, block or class (`root_kind`, the one rule).
+        if crate::session::root_kind(&class.class_type) == crate::session::RootKind::Listed
+            && !is_builtin_operator(&full_name)
+        {
+            names.push((full_name.clone(), class));
         }
 
         // Recurse into nested classes

@@ -58,8 +58,7 @@ fn reenabled_valid_cannot_read_a_skipped_whole_record_producer() {
         "{error}"
     );
     let label = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("the reached read has a source owner");
     assert!(label.primary);
     let (_, issued) = source_map

@@ -6,6 +6,7 @@ mod class_body_tests;
 mod class_interface_tests;
 mod class_member_query_tests;
 mod compile_diagnostics_tests;
+mod compile_root_kind_tests;
 mod construction_evidence_tests;
 mod dae_model_query_tests;
 mod declaration_index_tests;

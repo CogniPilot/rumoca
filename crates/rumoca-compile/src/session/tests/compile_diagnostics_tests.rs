@@ -1166,8 +1166,7 @@ fn test_strict_reachable_keeps_collecting_when_requested_fails() {
         .find(|failure| failure.model_name == "P.BadNeedsInner")
         .expect("requested failure should be reported");
     let primary = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("NeedsInner failure should have a primary outer declaration label");
     assert_eq!(primary.span, requested_span);
     assert_eq!(primary.message.as_deref(), Some("missing matching `inner`"));
@@ -1397,14 +1396,10 @@ fn planned_reachability(
         .expect("resolved tree should be available")
         .inner();
     let dep_cache = super::dependency_fingerprint::DependencyFingerprintCache::from_tree(tree);
-    let planner = super::reachability::ReachabilityPlanner::new(
-        dep_cache.class_dependencies(),
-        &session.query_state.resolved.model_names,
-    );
-    (
-        planner.reachable_classes(requested_model),
-        planner.compile_targets(requested_model),
-    )
+    let closure = super::reachability::ReachabilityPlanner::new(dep_cache.class_dependencies())
+        .model_closure(tree, requested_model);
+    let compile_targets = closure.compile_targets().to_vec();
+    (closure.reachable_classes, compile_targets)
 }
 
 #[test]
@@ -1571,8 +1566,7 @@ end Ball;
         .find(|failure| failure.error.contains("unresolved import"))
         .expect("reachable unresolved import must retain its Resolve failure");
     let span = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("reachable Resolve failure must retain exact provenance")
         .span;
     assert_eq!(

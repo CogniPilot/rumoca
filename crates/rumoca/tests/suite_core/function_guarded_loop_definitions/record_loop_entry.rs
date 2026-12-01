@@ -71,8 +71,7 @@ fn source_refused(source: &str, name: &str) {
         "{error}"
     );
     let label = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("the reached undefined source has an owner");
     assert!(label.primary);
     let (_, issued) = source_map

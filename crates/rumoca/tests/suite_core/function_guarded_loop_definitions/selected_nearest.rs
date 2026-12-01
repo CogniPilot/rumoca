@@ -71,8 +71,7 @@ fn refused(source: &str) {
         "{error}"
     );
     let label = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("the undefined read retains its source owner");
     assert!(label.primary);
     let (_, issued) = source_map

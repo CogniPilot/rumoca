@@ -39,8 +39,7 @@ pub(crate) fn assert_refusal(
         format!("unsupported Flat semantic owner `{feature}`: {detail}")
     );
     let label = failure
-        .primary_label
-        .as_ref()
+        .primary_label()
         .expect("the refusal retains its source label");
     assert!(label.primary);
     let (_, issued_source) = source_map

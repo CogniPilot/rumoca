@@ -1,4 +1,6 @@
-use super::{DaePhaseResult, Document, FailedPhase, ModelFailureDiagnostic, PhaseResult};
+use super::{
+    DaePhaseResult, Document, FailedPhase, FailureAnchor, ModelFailureDiagnostic, PhaseResult,
+};
 use indexmap::{IndexMap, IndexSet};
 use rumoca_core::{Diagnostic as CommonDiagnostic, Label, PhaseError, PrimaryLabel, SourceMap};
 use rumoca_core::{SourceId, Span};
@@ -26,7 +28,11 @@ pub(super) fn phase_result_to_failures(
                 "model needs inner declarations: {}",
                 missing_inners.join(", ")
             ),
-            primary_label: missing_inner_primary_label(tree, model_name, missing_spans),
+            anchor: FailureAnchor::from_label(missing_inner_primary_label(
+                tree,
+                model_name,
+                missing_spans,
+            )),
             secondary_labels: missing_inner_secondary_labels(missing_spans),
             notes: Vec::new(),
         }],
@@ -57,7 +63,11 @@ pub(super) fn dae_phase_result_to_failures(
                 "model needs inner declarations: {}",
                 missing_inners.join(", ")
             ),
-            primary_label: missing_inner_primary_label(tree, model_name, missing_spans),
+            anchor: FailureAnchor::from_label(missing_inner_primary_label(
+                tree,
+                model_name,
+                missing_spans,
+            )),
             secondary_labels: missing_inner_secondary_labels(missing_spans),
             notes: Vec::new(),
         }],
@@ -88,11 +98,18 @@ pub struct StrictCompileFailure {
     pub error_code: Option<String>,
     pub balance_detail: Option<Box<rumoca_phase_dae::balance::BalanceDetail>>,
     pub failures: Vec<ModelFailureDiagnostic>,
+    /// The source map the failures' labels point into, so a renderer can show
+    /// their locations.
+    pub source_map: Box<SourceMap>,
 }
 
 impl StrictCompileFailure {
     /// Failure that never reached a model phase (parse/resolve stage).
-    pub(super) fn pre_phase(summary: String, failures: Vec<ModelFailureDiagnostic>) -> Self {
+    pub(super) fn pre_phase(
+        summary: String,
+        failures: Vec<ModelFailureDiagnostic>,
+        source_map: Box<SourceMap>,
+    ) -> Self {
         let error_code = first_error_code(&failures);
         Self {
             summary,
@@ -100,6 +117,7 @@ impl StrictCompileFailure {
             error_code,
             balance_detail: None,
             failures,
+            source_map,
         }
     }
 
@@ -108,6 +126,7 @@ impl StrictCompileFailure {
         summary: String,
         result: &DaePhaseResult,
         failures: Vec<ModelFailureDiagnostic>,
+        source_map: Box<SourceMap>,
     ) -> Self {
         match result {
             DaePhaseResult::Failed {
@@ -121,6 +140,7 @@ impl StrictCompileFailure {
                 error_code: error_code.as_deref().map(short_error_code),
                 balance_detail: balance_detail.clone(),
                 failures,
+                source_map,
             },
             // A missing `inner` is diagnosed by instantiation, so the model did
             // reach a model phase. Reporting `phase: None` here would render as
@@ -131,8 +151,9 @@ impl StrictCompileFailure {
                 error_code: first_error_code(&failures),
                 balance_detail: None,
                 failures,
+                source_map,
             },
-            DaePhaseResult::Success(_) => Self::pre_phase(summary, failures),
+            DaePhaseResult::Success(_) => Self::pre_phase(summary, failures, source_map),
         }
     }
 
@@ -181,7 +202,7 @@ fn failed_phase_failures(
                 phase: Some(phase),
                 error_code: diag.code.clone(),
                 error: diag.message.clone(),
-                primary_label: Some(primary_label),
+                anchor: FailureAnchor::At(primary_label),
                 secondary_labels,
                 notes: diag.notes.clone(),
             })
@@ -195,7 +216,7 @@ fn failed_phase_failures(
         phase: Some(phase),
         error_code: error_code.clone(),
         error: error.to_string(),
-        primary_label: class_primary_label(tree, model_name, "phase failed"),
+        anchor: FailureAnchor::from_label(class_primary_label(tree, model_name, "phase failed")),
         secondary_labels: Vec::new(),
         notes: Vec::new(),
     }]
@@ -203,14 +224,17 @@ fn failed_phase_failures(
 
 pub(super) fn class_primary_span(tree: &ast::ClassTree, model_name: &str) -> Option<Span> {
     let class = tree.get_class_by_qualified_name(model_name)?;
+    Some(class_name_span(tree, class))
+}
+
+/// The span of `class`'s name in `tree`.
+pub(super) fn class_name_span(tree: &ast::ClassTree, class: &ast::ClassDef) -> Span {
     let name_location = &class.name.location;
     let start = name_location.start as usize;
     let end = (name_location.end as usize).max(start.saturating_add(1));
-    let span = tree
-        .source_map
+    tree.source_map
         .try_span(name_location.source, start, end)
-        .unwrap_or_else(|| default_tree_span(&tree.source_map));
-    Some(span)
+        .unwrap_or_else(|| default_tree_span(&tree.source_map))
 }
 
 pub(super) fn collect_parse_failures_for_files(
@@ -379,7 +403,7 @@ fn collect_document_parse_failures(
                     phase: None,
                     error_code: diagnostic.code.clone(),
                     error: diagnostic.message,
-                    primary_label,
+                    anchor: FailureAnchor::from_label(primary_label),
                     secondary_labels: secondary_labels.unwrap_or_default(),
                     notes: diagnostic.notes,
                 }
@@ -395,8 +419,10 @@ fn collect_document_parse_failures(
         phase: None,
         error_code: Some("syntax-error".to_string()),
         error: err.to_string(),
-        primary_label: doc_default_parse_span(doc, source_map)
-            .map(|span| Label::primary(span).with_message("parse error in this document")),
+        anchor: FailureAnchor::from_label(
+            doc_default_parse_span(doc, source_map)
+                .map(|span| Label::primary(span).with_message("parse error in this document")),
+        ),
         secondary_labels: Vec::new(),
         notes: Vec::new(),
     }]
@@ -473,6 +499,92 @@ fn canonicalized_path_key(path: &str) -> PathBuf {
     resolved
 }
 
+/// SPEC_0008: the requested class cannot be the compiled model.
+const ER100_ROOT_NOT_COMPILABLE: &str = "ER100";
+
+/// The failure for a requested class that cannot be the compiled model: its
+/// kind is refused (labelled at its name), or no class of that name exists.
+pub(super) fn root_refusal_failure(
+    model_name: &str,
+    refusal: &super::RootRefusal,
+) -> ModelFailureDiagnostic {
+    let at =
+        |span: Span, message: String| FailureAnchor::At(Label::primary(span).with_message(message));
+    let (error, anchor) = match refusal {
+        super::RootRefusal::Kind { kind, declared_at } => (
+            format!(
+                "{model_name} is a {}, which cannot be compiled as the model; \
+                 only a model, block, class or record can",
+                kind.as_str()
+            ),
+            at(*declared_at, format!("{} declared here", kind.as_str())),
+        ),
+        super::RootRefusal::MissingFrom {
+            package,
+            class,
+            package_at,
+        } => (
+            format!(
+                "{package} has no class {class}, so {model_name} cannot be compiled as the model"
+            ),
+            at(*package_at, format!("no class {class} here")),
+        ),
+        // The one place a failure is stated to have no place in the source.
+        super::RootRefusal::NotFound => (
+            format!("{model_name} is not defined, so it cannot be compiled as the model"),
+            FailureAnchor::NotInSource,
+        ),
+    };
+    ModelFailureDiagnostic {
+        model_name: model_name.to_string(),
+        phase: None,
+        error_code: Some(ER100_ROOT_NOT_COMPILABLE.to_string()),
+        error,
+        anchor,
+        secondary_labels: Vec::new(),
+        notes: Vec::new(),
+    }
+}
+
+/// Admit `model_name` as the compiled model, or fail with the typed refusal.
+/// Every compile entry point admits its root here, by the verdict
+/// `requested_root` gave on a tree that holds every class (it is the one rule);
+/// diagnostics-only resolution does not, so an editor may still check a package
+/// or a function.
+pub(super) fn admit_root(
+    verdict: &Result<String, super::RootRefusal>,
+    model_name: &str,
+    source_map: &SourceMap,
+) -> Result<(), super::StrictTargetResolutionFailure> {
+    match verdict {
+        Ok(_) => Ok(()),
+        Err(refusal) => Err(super::StrictTargetResolutionFailure {
+            failures: vec![root_refusal_failure(model_name, refusal)],
+            diagnostics: Vec::new(),
+            source_map: Box::new(source_map.clone()),
+        }),
+    }
+}
+
+/// Why the requested model has no result: its first failure. Every path that
+/// ends without a result records why (a refused or missing root is refused at
+/// admission, `admit_root`), so no cause is ever guessed.
+pub(super) fn requested_missing_result_message(
+    requested_model: &str,
+    failures: &[ModelFailureDiagnostic],
+) -> String {
+    debug_assert!(
+        !failures.is_empty(),
+        "a compile that ends without a result records why"
+    );
+    match failures.first() {
+        Some(failure) => format!("{requested_model} could not be compiled: {}", failure.error),
+        None => format!(
+            "{requested_model} could not be compiled, and no diagnostic was recorded (internal error)"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +599,7 @@ mod tests {
             "model needs inner declarations: world".to_string(),
             &result,
             Vec::new(),
+            Box::new(SourceMap::new()),
         );
         assert_eq!(failure.phase, Some(FailedPhase::Instantiate));
         assert_eq!(failure.phase_name(), "Instantiate");

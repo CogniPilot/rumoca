@@ -47,12 +47,7 @@ pub(super) fn split_cached_target_results(
 }
 
 pub(super) fn is_simulatable_class_type(class_type: &rumoca_core::ClassType) -> bool {
-    matches!(
-        class_type,
-        rumoca_core::ClassType::Model
-            | rumoca_core::ClassType::Block
-            | rumoca_core::ClassType::Class
-    )
+    root_kind(class_type) == RootKind::Listed
 }
 
 fn summarize_typecheck_error_code(diags: &CommonDiagnostics) -> Option<String> {
@@ -878,7 +873,5 @@ pub(super) fn reachable_closure_for_tree(
     model_name: &str,
 ) -> ReachableModelClosure {
     let dependencies = DependencyFingerprintCache::from_tree(tree);
-    let model_names = collect_model_names(&tree.definitions);
-    ReachabilityPlanner::new(dependencies.class_dependencies(), &model_names)
-        .model_closure(model_name)
+    ReachabilityPlanner::new(dependencies.class_dependencies()).model_closure(tree, model_name)
 }
