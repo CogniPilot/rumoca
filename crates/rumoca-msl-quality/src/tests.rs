@@ -1,5 +1,7 @@
 use super::*;
 
+mod ranking;
+
 fn simulated(band: BandLabel, channels: usize) -> ModelState {
     ModelState {
         stage: ModelStage::Simulated,
