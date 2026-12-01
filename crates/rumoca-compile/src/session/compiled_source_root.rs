@@ -387,7 +387,7 @@ impl CompiledSourceRoot {
             .par_iter()
             .map_with(
                 result_tx,
-                in_current_capture_with(
+                recompute_log::in_current_capture_with(
                     |tx: &mut std::sync::mpsc::SyncSender<(String, PhaseResult)>,
                      name: &String|
                      -> Result<()> {

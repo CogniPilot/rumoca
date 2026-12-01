@@ -112,7 +112,7 @@ pub use compile_phase_timing::{
 mod phase_run;
 use phase_run::{PhaseInstruments, run_model_phase, run_phase};
 pub(crate) mod recompute_log;
-use recompute_log::{RecomputePhase, RecomputeUnit, in_current_capture, in_current_capture_with};
+use recompute_log::{RecomputePhase, RecomputeUnit, in_current_capture};
 mod compile_support;
 use compile_support::{
     CompilePolicies, PolicyWarnings, compile_model_dae_internal,

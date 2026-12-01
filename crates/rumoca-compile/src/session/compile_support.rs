@@ -850,7 +850,7 @@ fn finalize_strict_compile_report_from_uncached_targets_impl(
 
         targets.par_iter().for_each_with(
             result_tx,
-            in_current_capture_with(
+            recompute_log::in_current_capture_with(
                 |tx: &mut std::sync::mpsc::SyncSender<(String, PhaseResult, PolicyWarnings)>,
                  name: &String| {
                     let (result, warnings) = compile_model_internal_with_options_and_policies(

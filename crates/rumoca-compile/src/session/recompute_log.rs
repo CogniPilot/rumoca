@@ -99,7 +99,9 @@ pub(crate) fn in_current_capture<A, R>(
 }
 
 /// [`in_current_capture`] for `map_with` and `for_each_with`, whose per-item
-/// work also takes the iterator's per-thread state.
+/// work also takes the iterator's per-thread state. Its callers are the
+/// channel-fed parallel compiles, which a single-threaded WASM build has not.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn in_current_capture_with<S, A, R>(
     work: impl Fn(&mut S, A) -> R + Sync + Send,
 ) -> impl Fn(&mut S, A) -> R + Sync + Send {
