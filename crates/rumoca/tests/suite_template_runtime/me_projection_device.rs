@@ -62,9 +62,11 @@ fn render_device_unit(
 /// The test models: an affine block with its reduced elimination, an affine
 /// chain on its retained dense factorization, a torn loop
 /// with causal runs, an array equation whose rows are sliced singletons, a
-/// loop through a pure function with a loop, a loop through a function whose
+/// loop through a pure function with a loop, a loop through a function of a
+/// parameter table, a loop through a function whose
 /// assertion fails at some points, an initialization residual that
-/// calls a function, and a switching chart set.
+/// calls a function, a program whose second output is not finite at some
+/// points, and a switching chart set.
 pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
     let compile = |source: &str, model: &str| {
         rumoca::Compiler::new()
@@ -84,6 +86,10 @@ pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
             "DeviceAffineSplit",
         ),
         (
+            compile(TABLE_FUNCTION, "DeviceTableFunction"),
+            "DeviceTableFunction",
+        ),
+        (
             compile(ASSERTING_FUNCTION, "DeviceAssertingFunction"),
             "DeviceAssertingFunction",
         ),
@@ -100,6 +106,10 @@ pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
             "DeviceAffineChain",
         ),
         (
+            compile(NONFINITE_OUTPUT, "DeviceNonfiniteOutput"),
+            "DeviceNonfiniteOutput",
+        ),
+        (
             compile(
                 include_str!("../fixtures/index_reduction/SplitCircleChart.mo"),
                 "SplitCircleChart",
@@ -108,6 +118,20 @@ pub(crate) fn models() -> Vec<(rumoca::CompilationResult, &'static str)> {
         ),
     ]
 }
+
+/// An assignment program of three outputs whose second overflows at the
+/// last points (`x` reaches 1.21 there): the refresh fails at that store,
+/// with the first output stored and the third not. (A loop beside it gives
+/// the unit a projection block.)
+const NONFINITE_OUTPUT: &str = "model DeviceNonfiniteOutput
+  Real x(start=1, fixed=true);
+  Real z(start=0.5);
+  Real v[3];
+equation
+  der(x) = -z;
+  z + 0.1*sin(z) = x;
+  v = {2*x, exp(600*x), x + 3};
+end DeviceNonfiniteOutput;";
 
 const TORN_LOOP: &str = "model DeviceTornLoop
   output Real x(start=1, fixed=true);
@@ -145,6 +169,28 @@ equation
   der(x) = -z;
   z + 0.1*partial_sum(z) = x;
 end DeviceFunctionLoop;";
+
+/// A loop through a function that takes a parameter table, which the
+/// programs pass in place, with a zero tangent in the directional calls.
+/// (The call has an equation of its own: nested in a wider expression, a
+/// call with an array argument is counted as one equation per element.)
+const TABLE_FUNCTION: &str = "model DeviceTableFunction
+  function weighted
+    input Real v;
+    input Real c[3];
+    output Real s;
+  algorithm
+    s := c[1]*sin(v) + c[2]*sin(v/2) + c[3]*sin(v/3);
+  end weighted;
+  parameter Real k[3] = {1, 0.5, 0.25};
+  Real x(start=1, fixed=true);
+  Real z(start=0.5);
+  Real u;
+equation
+  der(x) = -z;
+  u = weighted(z, k);
+  z + 0.1*u = x;
+end DeviceTableFunction;";
 
 const AFFINE_SPLIT: &str = "model DeviceAffineSplit
   parameter Real k = 2;

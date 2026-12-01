@@ -110,15 +110,19 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- endmacro %}
 
 {%- macro scalar_call_arguments(op, borrowed=[]) -%}
+{% set passed = op.passed_inputs|default([]) -%}
 {% for start in op.input_starts -%}
 {% set input = borrowed[loop.index0]|default(none) -%}
+{% set source = passed[loop.index0]|default(none) -%}
 {% set shared = fmi_constant_parameter_index(input.start, input.count) if input and input.source == "P" and fmi_constant_parameter_index is defined else none -%}
-{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% else %}&r[{{ start }}],{% endif -%}
+{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% elif source and source.parameters is defined %}&m->p[{{ source.parameters }}],{% elif source and source.zeros is defined %}rmc_call_zeros,{% else %}&r[{{ start }}],{% endif -%}
 {% else %}NULL{% endfor -%}
 {%- endmacro %}
 
 {%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false, lane_seed_slots=none) %}
-{%- if op.kind == "Const" %}    r[{{ op.dst }}] = {{ scalar_const(op) }};
+{%- if op.passed_away is defined and op.passed_away %}
+{#- A pure call reads this range where its values already are. #}
+{%- elif op.kind == "Const" %}    r[{{ op.dst }}] = {{ scalar_const(op) }};
 {%- elif op.kind == "LoadTime" %}    r[{{ op.dst }}] = rmc_now(m);
 {%- elif op.kind == "LoadY" %}    r[{{ op.dst }}] = m->y[{% if op.load_arg is defined %}a[{{ op.load_arg }}]{% else %}{{ op.index }}{% endif %}];
 {%- elif op.kind == "LoadP" %}    r[{{ op.dst }}] = m->p[{% if op.load_arg is defined %}a[{{ op.load_arg }}]{% else %}{{ op.index }}{% endif %}];

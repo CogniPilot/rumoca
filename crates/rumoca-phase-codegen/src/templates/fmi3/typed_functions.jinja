@@ -478,6 +478,18 @@ typedef struct { void* context; int (*observe)(void*, size_t, const void* const[
 #define RMC_FORWARDED_OBSERVER(context) { (context), rmc_forward_assertion }
 {% endif -%}
 #endif
+{#- The positive zeros a call reads for an input range one fill of `+0.0`
+    defines (`solve::passed_pure_call_inputs`): one table as wide as the
+    widest input of any owner, which every such range fits. #}
+{%- set zeros = namespace(width=0) %}
+{%- for owner in table.owners %}{% for ty in owner.inputs %}{% if ty.scalar_count > zeros.width %}{% set zeros.width = ty.scalar_count %}{% endif %}{% endfor %}{% endfor %}
+{%- for owner in directional %}{% for ty in owner.inputs %}{% if ty.scalar_count > zeros.width %}{% set zeros.width = ty.scalar_count %}{% endif %}{% endfor %}{% endfor %}
+{%- if zeros.width > 0 %}
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+{{ device_qualifier(device) }} const double rmc_call_zeros[{{ zeros.width }}] = { 0.0 };
+{%- endif %}
 typedef struct { size_t child; size_t parent; } RmcAssertionForwarding;
 typedef struct { const RmcAssertionObserver* parent; const RmcAssertionForwarding* bindings; size_t count; } RmcAssertionForwardContext;
 {% if table.forwards_assertions -%}

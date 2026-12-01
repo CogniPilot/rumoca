@@ -339,7 +339,7 @@ const double {{ name }}_time_events[{{ ev.time_events | length }}] = { {% for ti
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-{{ device_instance(solve, me_refresh, "rmc") }}
+{{ device_instance(solve, me_refresh, "rmc", views=true, settled=shared and (delays.settle_times or delays.settle_sources)) }}
 // The lane's parameter bindings, as the linked runtime applies them
 // (`SolveBindingExecution`). No discrete equation settles with them: the
 // initial event iteration settles the discrete rows after initialization.
@@ -416,19 +416,12 @@ extern "C" __global__ void {{ name }}_project_states_batch(
     const double *batch_p = p + ((long long)batch * (long long)p_stride);
     ModelInstance *m = {{ name }}_lane_instances + RUMOCA_LANE_INDEX;
     m->time = time;
-    for (int i = 0; i < {{ y_len }}; ++i) {
-        m->y[i] = batch_y[i];
-    }
-    for (int i = 0; i < {{ p_len }}; ++i) {
-        m->p[i] = batch_p[i];
-    }
+    // The lane's own arrays: the projection moves only the states, and
+    // restores them when it fails.
+    m->y = batch_y;
+    m->p = (double *)batch_p;
     bool changed = false;
     int failed = rmc_project_state_manifold(m, m->rmc_tol, &changed) != 0;
-    if (changed && !failed) {
-        for (int i = 0; i < {{ state_count }}; ++i) {
-            batch_y[i] = m->y[i];
-        }
-    }
     if (status) {
         status[batch] = failed;
     }
@@ -442,6 +435,45 @@ extern "C" __global__ void {{ name }}_project_states_batch(
 // states, parameters and time: the issued exact assignments in checked order,
 // or the staged refresh of the shared projection kernel from the lane's
 // current coordinate. Returns 0, or 1 when the refresh failed.
+{%- set fixed_points = shared and me_refresh.seed_rule != "CommittedAcceptedPoint" %}
+{%- if fixed_points %}
+// A fixed point of the refresh: an input the refresh left unchanged, bit
+// for bit. The refresh reads the time, the coordinate, the parameters, the
+// kernel tolerance and certification mode{% if me_refresh.switching %} and the active chart{% endif %} of the lane (its
+// retained factorizations and linearizations are functions of the bits
+// they are keyed by, and its fallback counts only report), so at an input
+// equal to a recorded fixed point in all of them it computes that point
+// again: it is returned without a refresh. Define
+// {{ NAME }}_NO_FIXED_POINTS to refresh every input.
+// The words are compared and copied as the kernel's word streams
+// (`rmc_same_words`, `rmc_copy_words`: 16-byte global pairs, eight in
+// flight), since a record holds the whole coordinate and parameters.
+__device__ bool {{ name }}_same_bits(const double *a, const double *b, int n)
+{
+    return rmc_same_words(a, b, (size_t)n);
+}
+
+__device__ void {{ name }}_copy_words(double *dst, const double *src, int n)
+{
+    rmc_copy_words(dst, src, (size_t)n);
+}
+
+__device__ bool {{ name }}_at_fixed_point(const ModelInstance *m, double time, const double *batch_y, const double *batch_p)
+{
+#ifdef {{ NAME }}_NO_FIXED_POINTS
+    (void)m; (void)time; (void)batch_y; (void)batch_p;
+    return false;
+#else
+    return m->rmc_fixed_valid && m->rmc_fixed_certify == m->rmc_certify
+        && {{ name }}_same_bits(&m->rmc_fixed_time, &time, 1) && {{ name }}_same_bits(&m->rmc_fixed_tol, &m->rmc_tol, 1)
+{%- if me_refresh.switching %}
+        && m->rmc_fixed_chart == m->rmc_chart
+{%- endif %}
+        && {{ name }}_same_bits(m->rmc_fixed_y, batch_y, {{ y_len }}) && {{ name }}_same_bits(m->rmc_fixed_p, batch_p, {{ p_len }});
+#endif
+}
+{%- endif %}
+
 __device__ __noinline__ int {{ name }}_refresh(double time, double *batch_y, const double *batch_p)
 {
     (void)time;
@@ -449,19 +481,18 @@ __device__ __noinline__ int {{ name }}_refresh(double time, double *batch_y, con
     (void)batch_p;
 {%- if shared %}
     ModelInstance *m = {{ name }}_lane_instances + RUMOCA_LANE_INDEX;
+{%- if fixed_points %}
+    if ({{ name }}_at_fixed_point(m, time, batch_y, batch_p)) {
+        return 0;
+    }
+{%- endif %}
     m->time = time;
-    for (int i = 0; i < {{ y_len }}; ++i) {
-        m->y[i] = batch_y[i];
-    }
-    for (int i = 0; i < {{ p_len }}; ++i) {
-        m->p[i] = batch_p[i];
-    }
+    // The lane's own arrays: the refresh settles the algebraic slots in
+    // place and writes no parameter (a lane's bindings are settled).
+    m->y = batch_y;
+    m->p = (double *)batch_p;
     m->assertion_failed = false;
-    int failed = refresh_algebraics{{ "_plan" if me_refresh.seed_rule == "CommittedAcceptedPoint" else "" }}(m) != rmcOK || m->assertion_failed;
-    for (int i = 0; i < {{ y_len }}; ++i) {
-        batch_y[i] = m->y[i];
-    }
-    return failed;
+    return refresh_algebraics{{ "_plan" if me_refresh.seed_rule == "CommittedAcceptedPoint" else "" }}(m) != rmcOK || m->assertion_failed;
 {%- elif exact_refresh %}
 {{ programs(alg, out="batch_y") }}
     return 0;
@@ -474,6 +505,34 @@ __device__ __noinline__ int {{ name }}_refresh(double time, double *batch_y, con
     return 0;
 {%- endif %}
 }
+
+{%- if fixed_points %}
+// The refresh of an event iteration, which records its input as the lane's
+// fixed point when the refresh leaves it unchanged: the derivative the
+// integrator evaluates at the accepted point after the event update then
+// finds the point settled.
+__device__ int {{ name }}_refresh_recording(double time, double *batch_y, const double *batch_p)
+{
+    ModelInstance *m = {{ name }}_lane_instances + RUMOCA_LANE_INDEX;
+    if ({{ name }}_at_fixed_point(m, time, batch_y, batch_p)) {
+        return 0;
+    }
+    m->rmc_fixed_valid = false;
+    {{ name }}_copy_words(m->rmc_fixed_y, batch_y, {{ y_len }});
+    {{ name }}_copy_words(m->rmc_fixed_p, batch_p, {{ p_len }});
+    int failed = {{ name }}_refresh(time, batch_y, batch_p);
+    if (!failed && {{ name }}_same_bits(m->rmc_fixed_y, batch_y, {{ y_len }})) {
+        m->rmc_fixed_time = time;
+        m->rmc_fixed_tol = m->rmc_tol;
+        m->rmc_fixed_certify = m->rmc_certify;
+{%- if me_refresh.switching %}
+        m->rmc_fixed_chart = m->rmc_chart;
+{%- endif %}
+        m->rmc_fixed_valid = true;
+    }
+    return failed;
+}
+{%- endif %}
 
 // The derivative rows over a settled lane.
 __device__ __noinline__ void {{ name }}_derivative_rows(double time, const double *batch_y, const double *batch_p, double *batch_out)
@@ -731,9 +790,9 @@ __device__ int {{ name }}_event_iterate(double time, double *batch_y, double *ba
 {
     double roots[{{ [ev.root_count, 1] | max }}];
     double values[{{ [ev.discrete_count, 1] | max }}];
-    const int root_index[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="root") | list) }};
-    const int memory[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="memory") | list) }};
-    const int zero[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="zero") | list) }};
+    static const int root_index[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="root") | list) }};
+    static const int memory[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="memory") | list) }};
+    static const int zero[{{ [nroots, 1] | max }}] = {{ int_list(ev.event_roots | map(attribute="zero") | list) }};
     (void)roots;
     (void)values;
     (void)root_index;
@@ -742,7 +801,7 @@ __device__ int {{ name }}_event_iterate(double time, double *batch_y, double *ba
     int passes = 0;
     int settled = 0;
     for (; passes < {{ NAME }}_EVENT_MAX_PASSES && !settled; ++passes) {
-        if ({{ name }}_refresh(time, batch_y, batch_p)) {
+        if ({{ name }}_refresh{{ "_recording" if fixed_points else "" }}(time, batch_y, batch_p)) {
             return -1;
         }
         int changed = 0;
@@ -782,7 +841,7 @@ __device__ int {{ name }}_event_iterate(double time, double *batch_y, double *ba
     }
     // A settled pass changed nothing after its own refresh, so the slots are
     // settled already; refresh again only after the last unsettled pass.
-    if (!settled && {{ name }}_refresh(time, batch_y, batch_p)) {
+    if (!settled && {{ name }}_refresh{{ "_recording" if fixed_points else "" }}(time, batch_y, batch_p)) {
         return -1;
     }
 {%- if ev.discrete_count > 0 %}
@@ -902,20 +961,9 @@ __device__ __noinline__ int {{ name }}_initial_projection(double time, double *b
     m->parameters_dirty = false;
     m->rmc_nonfinite = false;
     m->assertion_failed = false;
-    for (int i = 0; i < {{ y_len }}; ++i) {
-        m->y[i] = batch_y[i];
-    }
-    for (int i = 0; i < {{ p_len }}; ++i) {
-        m->p[i] = batch_p[i];
-    }
-    int failed = rmc_initialize(m, {{ NAME }}_INIT_TOLERANCE) != rmcOK || m->assertion_failed;
-    for (int i = 0; i < {{ y_len }}; ++i) {
-        batch_y[i] = m->y[i];
-    }
-    for (int i = 0; i < {{ p_len }}; ++i) {
-        batch_p[i] = m->p[i];
-    }
-    return failed;
+    m->y = batch_y;
+    m->p = batch_p;
+    return rmc_initialize(m, {{ NAME }}_INIT_TOLERANCE) != rmcOK || m->assertion_failed;
 }
 {%- else %}
 // Parameter and start bindings, the algebraic refresh, and the initial
@@ -979,11 +1027,18 @@ extern "C" __global__ void {{ name }}_initialize_batch(
 // The capacity must cover the longest delay at the smallest step; override it
 // with -D{{ NAME }}_DELAY_CAPACITY=n. `history[0]` holds the number of points,
 // plus one once the ring has dropped its oldest point, and `history[1]` the
-// slot of the oldest one.
+// slot of the oldest one. After the ring, the lane keeps the last values it
+// applied from the history alone: the time, the delay time of each row{% if delays.distinct_maxima %}, the
+// maximum of each channel{% endif %} and the values, which stand until the next point.
 #ifndef {{ NAME }}_DELAY_CAPACITY
 #define {{ NAME }}_DELAY_CAPACITY 1024
 #endif
-#define {{ NAME }}_DELAY_HISTORY_STRIDE (2 + {{ NAME }}_DELAY_CAPACITY * (1 + {{ NAME }}_DELAYS))
+#define {{ NAME }}_DELAY_RING (2 + {{ NAME }}_DELAY_CAPACITY * (1 + {{ NAME }}_DELAYS))
+{%- if delays.count > 0 %}
+#define {{ NAME }}_DELAY_HISTORY_STRIDE ({{ NAME }}_DELAY_RING + {{ 1 + (delays.time_group_ends | length) + delays.count * (2 if delays.distinct_maxima else 1) }})
+{%- else %}
+#define {{ NAME }}_DELAY_HISTORY_STRIDE {{ NAME }}_DELAY_RING
+{%- endif %}
 {%- if delays.count > 0 %}
 
 __device__ __noinline__ void {{ name }}_delay_sources(double time, const double *batch_y, const double *batch_p, double *__sources)
@@ -1002,6 +1057,8 @@ __device__ __noinline__ void {{ name }}_delay_times(double time, const double *b
 {{ programs(delays.delay_time, out="__times") }}
 }
 
+{%- if delays.distinct_maxima %}
+
 __device__ void {{ name }}_delay_maxima(double time, const double *batch_y, const double *batch_p, double *__maxima)
 {
     (void)time;
@@ -1009,17 +1066,42 @@ __device__ void {{ name }}_delay_maxima(double time, const double *batch_y, cons
     (void)batch_p;
 {{ programs(delays.delay_max, out="__maxima") }}
 }
+{%- endif %}
 
-// The delayed value of channel `channel` at `time` (the runtime's
-// `delayed_value`, delay.rs): the current source `current` for a zero delay;
-// before the history, its first point, or NaN once the ring has dropped the
-// points the query needs; the left point for a discrete source
-// or an event's equal-time pair; otherwise, between the bracketing points (the
-// last one and (time, current) past the history), the cubic or quadratic
-// Lagrange stencil over them and one neighbour on each side across strictly
-// increasing times, or linear interpolation when it has fewer than three
-// finite points.
-__device__ double {{ name }}_delay_read(const double *history, int channel, double time, double delay_time, double current, int discrete)
+// The place of a query in the history's times, which the channels asking
+// at that instant share: where it falls and, between two points, the stencil
+// over the times around it. The times alone decide the points and their
+// weights, so a channel reads its own values through them.
+#define {{ NAME }}_DELAY_EMPTY 0
+#define {{ NAME }}_DELAY_FIRST 1
+#define {{ NAME }}_DELAY_LEFT 2
+#define {{ NAME }}_DELAY_NEXT 3
+#define {{ NAME }}_DELAY_BETWEEN 4
+typedef struct {
+    // EMPTY: no point. FIRST: at or before the first point. LEFT: an event's
+    // equal-time pair. NEXT: no span to the next point. BETWEEN: two points.
+    int kind;
+    // The last point is at or before the time of the read.
+    int past;
+    // A read may take the current source: no point, or none after `query`.
+    int open;
+    // FIRST: before a first point the ring dropped points before.
+    int dropped;
+    // The stencil's points, the lower one at `lower` and the next one after
+    // it: history slots, or -1 for the point (time, current source).
+    int points;
+    int lower;
+    int slot[4];
+    // The Lagrange weights of a stencil of three or four points, and the
+    // fraction of the linear form.
+    double weight[4];
+    double fraction;
+} {{ name }}_delay_place;
+
+// Place `query` in the history's times for a read at `time`. The probe wraps
+// by a subtraction: the oldest slot and the probe are both below the
+// capacity.
+__device__ void {{ name }}_delay_locate(const double *history, double time, double query, {{ name }}_delay_place *place)
 {
     const int capacity = {{ NAME }}_DELAY_CAPACITY;
     int count = (int)history[0];
@@ -1027,14 +1109,23 @@ __device__ double {{ name }}_delay_read(const double *history, int channel, doub
     int dropped = count > capacity;
     count = dropped ? capacity : count;
     const double *times = history + 2;
-    const double *values = history + 2 + (long long)capacity * (long long)(1 + channel);
-#define {{ NAME }}_AT(i) ((head + (i)) % capacity)
-    double query = time - delay_time;
-    if (count <= 0 || (delay_time == 0.0 && times[{{ NAME }}_AT(count - 1)] <= time)) {
-        return current;
+#define {{ NAME }}_AT(i) (head + (i) >= capacity ? head + (i) - capacity : head + (i))
+    place->kind = {{ NAME }}_DELAY_EMPTY;
+    place->past = 0;
+    place->open = count <= 0;
+    place->dropped = 0;
+    place->points = 0;
+    place->lower = 0;
+    place->fraction = 0.0;
+    if (count <= 0) {
+        return;
     }
+    place->past = times[{{ NAME }}_AT(count - 1)] <= time;
     if (query <= times[head]) {
-        return dropped && query < times[head] ? NAN : values[head];
+        place->kind = {{ NAME }}_DELAY_FIRST;
+        place->dropped = dropped && query < times[head];
+        place->slot[0] = head;
+        return;
     }
     // The first point after `query` (`partition_point`); at least one is
     // before it.
@@ -1051,56 +1142,104 @@ __device__ double {{ name }}_delay_read(const double *history, int channel, doub
     int upper = low;
     int lower = upper - 1;
     double lower_time = times[{{ NAME }}_AT(lower)];
-    double lower_value = values[{{ NAME }}_AT(lower)];
-    if (discrete || (upper < count && times[{{ NAME }}_AT(upper)] == lower_time)) {
-        return lower_value;
+    int next_slot = upper < count ? {{ NAME }}_AT(upper) : -1;
+    double next_time = upper < count ? times[next_slot] : time;
+    place->slot[0] = {{ NAME }}_AT(lower);
+    place->slot[1] = next_slot;
+    place->open = next_slot < 0;
+    if (upper < count && next_time == lower_time) {
+        place->kind = {{ NAME }}_DELAY_LEFT;
+        return;
     }
-    double next_time = upper < count ? times[{{ NAME }}_AT(upper)] : time;
-    double next_value = upper < count ? values[{{ NAME }}_AT(upper)] : current;
     if (next_time <= lower_time) {
-        return next_value;
+        place->kind = {{ NAME }}_DELAY_NEXT;
+        return;
     }
+    place->kind = {{ NAME }}_DELAY_BETWEEN;
     double stencil_time[4];
-    double stencil_value[4];
     int points = 0;
     if (lower >= 1 && times[{{ NAME }}_AT(lower - 1)] < lower_time) {
-        stencil_time[points] = times[{{ NAME }}_AT(lower - 1)];
-        stencil_value[points++] = values[{{ NAME }}_AT(lower - 1)];
+        place->slot[points] = {{ NAME }}_AT(lower - 1);
+        stencil_time[points++] = times[{{ NAME }}_AT(lower - 1)];
     }
-    stencil_time[points] = lower_time;
-    stencil_value[points++] = lower_value;
-    stencil_time[points] = next_time;
-    stencil_value[points++] = next_value;
+    place->lower = points;
+    place->slot[points] = {{ NAME }}_AT(lower);
+    stencil_time[points++] = lower_time;
+    place->slot[points] = next_slot;
+    stencil_time[points++] = next_time;
     if (upper + 1 < count && times[{{ NAME }}_AT(upper + 1)] > next_time) {
-        stencil_time[points] = times[{{ NAME }}_AT(upper + 1)];
-        stencil_value[points++] = values[{{ NAME }}_AT(upper + 1)];
+        place->slot[points] = {{ NAME }}_AT(upper + 1);
+        stencil_time[points++] = times[{{ NAME }}_AT(upper + 1)];
     }
 #undef {{ NAME }}_AT
-    int finite = points >= 3;
-    for (int i = 0; i < points; ++i) {
-        finite = finite && isfinite(stencil_value[i]);
-    }
-    if (finite) {
-        // Offsets from the lower point, so that a constant run reads back
-        // exactly.
-        double offset = -0.0;
+    place->points = points;
+    if (points >= 3) {
+        double distance[4];
+        for (int j = 0; j < points; ++j) {
+            distance[j] = query - stencil_time[j];
+        }
         for (int i = 0; i < points; ++i) {
             double weight = 1.0;
             for (int j = 0; j < points; ++j) {
                 if (j != i) {
-                    weight *= (query - stencil_time[j]) / (stencil_time[i] - stencil_time[j]);
+                    weight *= distance[j] / (stencil_time[i] - stencil_time[j]);
                 }
             }
-            offset += weight * (stencil_value[i] - lower_value);
-        }
-        double value = lower_value + offset;
-        if (isfinite(value)) {
-            return value;
+            place->weight[i] = weight;
         }
     }
     double fraction = (query - lower_time) / (next_time - lower_time);
-    fraction = fraction < 0.0 ? 0.0 : (fraction > 1.0 ? 1.0 : fraction);
-    return lower_value + fraction * (next_value - lower_value);
+    place->fraction = fraction < 0.0 ? 0.0 : (fraction > 1.0 ? 1.0 : fraction);
+}
+
+// The delayed value of channel `channel` (the runtime's `delayed_value`,
+// delay.rs) at the place of its query: the current source `current` for a
+// zero delay; before the history, its first point, or NaN once the ring has
+// dropped the points the query needs; the left point for a discrete source
+// or an event's equal-time pair; otherwise, between the bracketing points (the
+// last one and (time, current) past the history), the cubic or quadratic
+// Lagrange stencil over them and one neighbour on each side across strictly
+// increasing times, or linear interpolation when it has fewer than three
+// finite points.
+__device__ double {{ name }}_delay_read(const double *history, int channel, double delay_time, double current, int discrete, const {{ name }}_delay_place *place)
+{
+    const int capacity = {{ NAME }}_DELAY_CAPACITY;
+    const double *values = history + 2 + (long long)capacity * (long long)(1 + channel);
+    if (place->kind == {{ NAME }}_DELAY_EMPTY || (delay_time == 0.0 && place->past)) {
+        return current;
+    }
+    if (place->kind == {{ NAME }}_DELAY_FIRST) {
+        return place->dropped ? NAN : values[place->slot[0]];
+    }
+    if (discrete || place->kind == {{ NAME }}_DELAY_LEFT) {
+        return values[place->slot[place->lower]];
+    }
+    if (place->kind == {{ NAME }}_DELAY_NEXT) {
+        return place->slot[1] < 0 ? current : values[place->slot[1]];
+    }
+    // Zeroed so that a compiler that cannot bound `place->points` sees every
+    // read of `point` initialized; the loop sets every point the place uses.
+    double point[4] = {0.0, 0.0, 0.0, 0.0};
+    for (int i = 0; i < place->points; ++i) {
+        point[i] = place->slot[i] < 0 ? current : values[place->slot[i]];
+    }
+    double lower_value = point[place->lower];
+    double next_value = point[place->lower + 1];
+    if (place->points >= 3) {
+        // Offsets from the lower point, so that a constant run reads back
+        // exactly.
+        int finite = 1;
+        double offset = -0.0;
+        for (int i = 0; i < place->points; ++i) {
+            finite = finite && isfinite(point[i]);
+            offset += place->weight[i] * (point[i] - lower_value);
+        }
+        double value = lower_value + offset;
+        if (finite && isfinite(value)) {
+            return value;
+        }
+    }
+    return lower_value + place->fraction * (next_value - lower_value);
 }
 
 // Whether `{{ name }}_delay_read` reads the current source of a channel at
@@ -1115,33 +1254,24 @@ __device__ int {{ name }}_delay_reads_current(const double *history, double time
     return count <= 0 || delay_time == 0.0 || time - delay_time >= history[2 + (head + count - 1) % capacity];
 }
 
+{%- if delays.settle_times or delays.settle_sources %}
+
 // The lane's coordinate with its algebraic slots settled, for the delay rows
-// that read them: {% if shared %}the coordinate of the lane's kernel instance
-// after its refresh (`scratch` is unused){% else %}`scratch` holds a settled
-// copy of `batch_y`{% endif %}.
+// that read them: a settled copy of `batch_y`, {% if shared %}held by the lane's kernel
+// instance (`scratch` is unused){% else %}in `scratch`{% endif %}.
 __device__ const double *{{ name }}_delay_settle(double time, const double *batch_y, const double *batch_p, double *scratch)
 {
 {%- if shared %}
     (void)scratch;
-    ModelInstance *m = {{ name }}_lane_instances + RUMOCA_LANE_INDEX;
-    m->time = time;
-    for (int i = 0; i < {{ y_len }}; ++i) {
-        m->y[i] = batch_y[i];
-    }
-    for (int i = 0; i < {{ p_len }}; ++i) {
-        m->p[i] = batch_p[i];
-    }
-    m->assertion_failed = false;
-    (void)refresh_algebraics{{ "_plan" if me_refresh.seed_rule == "CommittedAcceptedPoint" else "" }}(m);
-    return m->y;
-{%- else %}
+    scratch = ({{ name }}_lane_instances + RUMOCA_LANE_INDEX)->rmc_settled_y;
+{%- endif %}
     for (int i = 0; i < {{ y_len }}; ++i) {
         scratch[i] = batch_y[i];
     }
     (void){{ name }}_refresh(time, scratch, batch_p);
     return scratch;
-{%- endif %}
 }
+{%- endif %}
 
 __device__ void {{ name }}_delay_append(double *history, double time, const double *sources)
 {
@@ -1160,6 +1290,8 @@ __device__ void {{ name }}_delay_append(double *history, double time, const doub
     for (int channel = 0; channel < {{ delays.count }}; ++channel) {
         history[2 + (long long)capacity * (long long)(1 + channel) + slot] = sources[channel];
     }
+    // The values the lane kept were read before this point.
+    history[{{ NAME }}_DELAY_RING] = NAN;
     history[0] = (double)(count + 1 + dropped);
     history[1] = (double)head;
 }
@@ -1191,7 +1323,7 @@ extern "C" __global__ void {{ name }}_delay_init_batch(
 {%- if delays.count > 0 %}
     batch_history[0] = 0.0;
     batch_history[1] = 0.0;
-    const int value_parameter[{{ delays.count }}] = {{ int_list(delays.value_parameters) }};
+    static const int value_parameter[{{ delays.count }}] = {{ int_list(delays.value_parameters) }};
     double sources[{{ delays.count }}];
     // The delayed values feed the rows their sources read: settle the
     // start-time fixed point a few times.
@@ -1214,12 +1346,14 @@ extern "C" __global__ void {{ name }}_delay_init_batch(
 }
 
 // Write every delayed value at `time` into its parameter slot, or NaN for a
-// delay time outside [0, delayMax].
+// delay time outside [0, delayMax]. Values read from the history alone are
+// kept in it: a launch at the same time and delay times before the next
+// point, such as the evaluations of one step, writes them again.
 extern "C" __global__ void {{ name }}_delay_apply_batch(
     double time,
     const double *y,
     double *p,
-    const double *history,
+    double *history,
     int y_stride,
     int p_stride,
     int history_stride,
@@ -1231,16 +1365,22 @@ extern "C" __global__ void {{ name }}_delay_apply_batch(
     }
     const double *batch_y = y + ((long long)batch * (long long)y_stride);
     double *batch_p = p + ((long long)batch * (long long)p_stride);
-    const double *batch_history = history + ((long long)batch * (long long)history_stride);
+    double *batch_history = history + ((long long)batch * (long long)history_stride);
     (void)time;
     (void)batch_y;
     (void)batch_p;
     (void)batch_history;
 {%- if delays.count > 0 %}
-    const int value_parameter[{{ delays.count }}] = {{ int_list(delays.value_parameters) }};
-    const int discrete[{{ delays.count }}] = {{ int_list(delays.discrete) }};
+    static const int value_parameter[{{ delays.count }}] = {{ int_list(delays.value_parameters) }};
+    static const int discrete[{{ delays.count }}] = {{ int_list(delays.discrete) }};
+    // The channels in groups of one delay-time row, which ask at one instant:
+    // group `g` ends before `group_end[g]` in `member`.
+    static const int member[{{ delays.count }}] = {{ int_list(delays.time_members) }};
+    static const int group_end[{{ delays.time_group_ends | length }}] = {{ int_list(delays.time_group_ends) }};
     double delay_time[{{ delays.count }}];
+{%- if delays.distinct_maxima %}
     double delay_max[{{ delays.count }}];
+{%- endif %}
     double sources[{{ delays.count }}];
     // Rows that read algebraic slots read them settled; the sources are read
     // only when a channel needs its current value.
@@ -1254,26 +1394,89 @@ extern "C" __global__ void {{ name }}_delay_apply_batch(
     view = {{ name }}_delay_settle(time, batch_y, batch_p, scratch);
 {%- endif %}
     {{ name }}_delay_times(time, view, batch_p, delay_time);
+{%- if delays.distinct_maxima %}
     {{ name }}_delay_maxima(time, view, batch_p, delay_max);
+{%- endif %}
+    // The kept time, then the delay time of each group{% if delays.distinct_maxima %}, the maximum of each
+    // channel{% endif %} and the value of each channel.
+    double *kept = batch_history + {{ NAME }}_DELAY_RING;
+    double *kept_value = kept + {{ 1 + (delays.time_group_ends | length) }};
+    int same = kept[0] == time;
+    for (int group = 0, first = 0; same && group < {{ delays.time_group_ends | length }}; first = group_end[group++]) {
+        same = kept[1 + group] == delay_time[member[first]];
+    }
+{%- if delays.distinct_maxima %}
+    for (int channel = 0; same && channel < {{ delays.count }}; ++channel) {
+        same = kept_value[{{ delays.count }} + channel] == delay_max[channel];
+    }
+{%- endif %}
+    if (same) {
+        for (int channel = 0; channel < {{ delays.count }}; ++channel) {
+            batch_p[value_parameter[channel]] = kept_value[channel];
+        }
+        return;
+    }
 {%- if delays.settle_sources and not delays.settle_times %}
     int current = 0;
-    for (int channel = 0; channel < {{ delays.count }}; ++channel) {
-        current |= {{ name }}_delay_reads_current(batch_history, time, delay_time[channel]);
+    for (int group = 0, first = 0; group < {{ delays.time_group_ends | length }}; first = group_end[group++]) {
+        current |= {{ name }}_delay_reads_current(batch_history, time, delay_time[member[first]]);
     }
     if (current) {
         view = {{ name }}_delay_settle(time, batch_y, batch_p, scratch);
     }
 {%- endif %}
     {{ name }}_delay_sources(time, view, batch_p, sources);
-    for (int channel = 0; channel < {{ delays.count }}; ++channel) {
+    // A group asking at one of the last four instants placed takes that
+    // place in the history's times: the groups of a few delay times often
+    // alternate.
+    double placed[4] = {NAN, NAN, NAN, NAN};
+    {{ name }}_delay_place places[4];
+    int oldest = 0;
+    // A channel read the current source, which the next launch may change.
+    int open = 0;
+    for (int group = 0, first = 0; group < {{ delays.time_group_ends | length }}; ++group) {
+        const double delay = delay_time[member[first]];
         // A delay time outside [0, delayMax], which the runtime refuses, has
         // no value: the lane reads NaN, which its derivatives carry to the host.
-        double value = NAN;
-        if (isfinite(delay_time[channel]) && delay_time[channel] >= 0.0 && isfinite(delay_max[channel]) && delay_max[channel] >= delay_time[channel]) {
-            value = {{ name }}_delay_read(batch_history, channel, time, delay_time[channel], sources[channel], discrete[channel]);
+{%- if not delays.distinct_maxima %}
+        // Every delayMax row is its delay-time row here, so the maximum is
+        // the delay time itself.
+{%- endif %}
+        const int timed = isfinite(delay) && delay >= 0.0;
+        int place = 0;
+        if (timed) {
+            double query = time - delay;
+            if (query == placed[0]) {
+                place = 0;
+            } else if (query == placed[1]) {
+                place = 1;
+            } else if (query == placed[2]) {
+                place = 2;
+            } else if (query == placed[3]) {
+                place = 3;
+            } else {
+                place = oldest;
+                oldest = (oldest + 1) % 4;
+                {{ name }}_delay_locate(batch_history, time, query, &places[place]);
+                placed[place] = query;
+            }
+            open |= delay == 0.0 || places[place].open;
         }
-        batch_p[value_parameter[channel]] = value;
+        kept[1 + group] = delay;
+        for (; first < group_end[group]; ++first) {
+            const int channel = member[first];
+            double value = NAN;
+            if (timed{% if delays.distinct_maxima %} && isfinite(delay_max[channel]) && delay_max[channel] >= delay{% endif %}) {
+                value = {{ name }}_delay_read(batch_history, channel, delay, sources[channel], discrete[channel], &places[place]);
+            }
+            batch_p[value_parameter[channel]] = value;
+            kept_value[channel] = value;
+{%- if delays.distinct_maxima %}
+            kept_value[{{ delays.count }} + channel] = delay_max[channel];
+{%- endif %}
+        }
     }
+    kept[0] = open ? NAN : time;
 {%- endif %}
 }
 

@@ -185,6 +185,206 @@ fn a_device_build_refreshes_every_lane_as_the_fmi_component() {
     }
 }
 
+/// A device unit unrolls the elimination solve of an eliminating affine
+/// block with no promoted step into straight-line code over its pattern,
+/// with the pooled loops kept for every other call: through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C keeps the pooled loops, bit for bit.
+#[test]
+fn a_device_unit_unrolls_the_elimination_of_an_affine_block() {
+    let mut unrolled = Vec::new();
+    for (compiled, model) in models() {
+        let unit = device_unit(&compiled);
+        if unit.contains(": return rmc_eliminate_solve_") {
+            assert!(
+                unit.contains("if (e->k == RMC_BS(b, nelim_tear))"),
+                "{model}: an unrolled solve serves only a call with no promoted step"
+            );
+            unrolled.push(model);
+        }
+    }
+    assert!(
+        unrolled.contains(&"DeviceAffineSplit"),
+        "the eliminating affine block unrolls its solve: {unrolled:?}"
+    );
+}
+
+/// A device unit unrolls the origin convergence test of a coupled affine
+/// block over its coordinates and pattern: through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C keeps the pooled loops, bit for bit.
+#[test]
+fn a_device_unit_unrolls_the_origin_test_of_an_affine_block() {
+    let mut unrolled = Vec::new();
+    for (compiled, model) in models() {
+        if device_unit(&compiled).contains(": return rmc_origin_converged_") {
+            unrolled.push(model);
+        }
+    }
+    assert!(
+        unrolled.contains(&"DeviceAffineSplit") && unrolled.contains(&"DeviceAffineChain"),
+        "the coupled affine blocks unroll their origin test: {unrolled:?}"
+    );
+}
+
+/// A device unit unrolls the projection stage of a one-unknown block that
+/// the scalar Newton settles (its row cannot isolate its unknown, one lane
+/// call forms its Jacobian): through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as
+/// the FMI component, whose C keeps the descriptor-driven stage, bit for bit.
+/// The stage writes its lane seeds through `rmc_lane_seed_slot`, as the
+/// generic stage does, so that a packed lane seed array keeps their slots.
+#[test]
+fn a_device_unit_unrolls_the_scalar_newton_stage_of_a_one_unknown_block() {
+    let mut unrolled = Vec::new();
+    for (compiled, model) in models() {
+        let unit = device_unit(&compiled);
+        if unit.contains(": return rmc_scalar_stage_") {
+            assert_eq!(
+                unit.matches("m->rmc_lane_seed[").count(),
+                unit.matches("m->rmc_lane_seed[rmc_lane_seed_slot(").count(),
+                "{model} writes a lane seed outside its slot"
+            );
+            unrolled.push(model);
+        }
+    }
+    assert!(
+        unrolled.contains(&"DeviceArrayLoop"),
+        "the one-unknown cubic blocks unroll their stage: {unrolled:?}"
+    );
+}
+
+/// The unrolled stage of a one-unknown block whose Jacobian entry is its
+/// row's derivative along its unknown reads the row's value and that
+/// derivative from one program: through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C runs the row and lane programs, bit for bit.
+#[test]
+fn a_device_unit_evaluates_a_one_unknown_row_with_its_derivative_once() {
+    let mut joined = Vec::new();
+    for (compiled, model) in models() {
+        if device_unit(&compiled).contains(" = rmc_dual_p") {
+            joined.push(model);
+        }
+    }
+    assert!(
+        joined.contains(&"DeviceArrayLoop") && joined.contains(&"DeviceFunctionLoop"),
+        "the cubic blocks and the loop through a function evaluate their row once: {joined:?}"
+    );
+}
+
+/// A device unit unrolls the split residual pass of a coupled affine block
+/// (its invariant parts once per call, then the dependent part of each
+/// residual program) with those programs called directly: through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C keeps the pooled loops, bit for bit.
+#[test]
+fn a_device_unit_unrolls_the_split_residual_pass_of_an_affine_block() {
+    let mut unrolled = Vec::new();
+    for (compiled, model) in models() {
+        let unit = device_unit(&compiled);
+        if unit.contains(": return rmc_rows_split_") {
+            assert!(
+                unit.contains(": return rmc_block_invariants_"),
+                "{model}: a block that unrolls its pass unrolls its invariant parts"
+            );
+            unrolled.push(model);
+        }
+    }
+    assert!(
+        unrolled.contains(&"DeviceAffineSplit"),
+        "the affine block with a residual split unrolls its pass: {unrolled:?}"
+    );
+}
+
+/// A device unit copies the coordinate of its refresh in 16-byte global pairs
+/// (`rmc_copy_words`: inline `ld.global.v2.u64` and `st.global.v2.u64` once
+/// both arrays are global, the word loop otherwise, `memcpy` on a host
+/// build): through it, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, whose C keeps `memcpy`, bit for bit.
+#[test]
+fn a_device_unit_copies_its_coordinate_in_global_pairs() {
+    let mut paired = Vec::new();
+    for (compiled, model) in models() {
+        let unit = device_unit(&compiled);
+        if !unit.contains("inline void rmc_copy_doubles(") {
+            continue;
+        }
+        assert!(
+            unit.contains("size_t count) {\n    rmc_copy_words(dst, src, count);\n}")
+                && unit.contains("asm volatile(\"ld.global.v2.u64 {%0, %1}, [%2];\"")
+                && unit.contains("asm volatile(\"st.global.v2.u64 [%0], {%1, %2};\"")
+                && unit.contains("if (!__isGlobal(dst) || !__isGlobal(src)) {"),
+            "{model}: the refresh copies its coordinate in global pairs"
+        );
+        paired.push(model);
+    }
+    assert!(
+        paired.contains(&"DeviceAffineSplit") && paired.contains(&"SplitCircleChart"),
+        "the refreshing units copy their coordinate in global pairs: {paired:?}"
+    );
+}
+
+/// A program passes a parameter table that only its pure call reads where
+/// the table is (`&m->p[...]`) and a zero tangent of it as the unit's zero
+/// table (`rmc_call_zeros`),
+/// without copying either: through them, the lanes of
+/// `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as the
+/// FMI component, bit for bit.
+#[test]
+fn a_program_passes_a_parameter_table_in_place() {
+    let (compiled, _) = models()
+        .into_iter()
+        .find(|(_, model)| *model == "DeviceTableFunction")
+        .expect("the table function model");
+    let unit = device_unit(&compiled);
+    let passed = unit
+        .lines()
+        .filter(|line| line.contains("const double* call_in[]={ ") && line.contains("&m->p["))
+        .count();
+    assert!(passed > 0, "a call reads its table in place");
+    assert!(
+        unit.contains("const double rmc_call_zeros[")
+            && unit
+                .lines()
+                .any(|line| line.contains("const double* call_in[]={ ")
+                    && line.contains("rmc_call_zeros,")),
+        "a directional call reads the unit's zero table for the table's tangent"
+    );
+}
+
+/// A device assignment program holds its output values in locals and stores
+/// them together, in order, testing each held value: through it, the lanes
+/// of `a_device_build_refreshes_every_lane_as_the_fmi_component` refresh as
+/// the FMI component, bit for bit and by status, the second output of
+/// `DeviceNonfiniteOutput` overflowing at its last points.
+#[test]
+fn a_device_assignment_program_stores_its_outputs_together() {
+    let (compiled, _) = models()
+        .into_iter()
+        .find(|(_, model)| *model == "DeviceNonfiniteOutput")
+        .expect("the non-finite output model");
+    let unit = device_unit(&compiled);
+    let programs: Vec<&str> = unit
+        .split("int rmc_asg_p")
+        .skip(1)
+        .map(|rest| rest.split("\n}\n").next().unwrap_or(rest))
+        .collect();
+    assert!(
+        programs
+            .iter()
+            .any(|program| program.contains("const double o0 = r[")
+                && program.contains("const double o2 = r[")
+                && program.contains(
+                    "{ double* const y = m->y; if (isfinite(o0) && isfinite(o1) && isfinite(o2)) {"
+                )
+                && program.contains("if (!isfinite(o1)) return 1;")
+                && !program.contains("if (!isfinite(m->y[")),
+        "a program holds its three outputs and stores them together: {programs:#?}"
+    );
+}
+
 /// A lowered model reaches the device kernel through the admission of the C
 /// component: one whose initial vector disagrees with its layout is refused
 /// before any unit is rendered, with the component's reason.
@@ -336,4 +536,107 @@ fn the_device_unit_includes_no_header_after_its_shims() {
         // Nor a compound literal, which C++ does not have.
         assert!(!unit.contains("[]){"), "{model}");
     }
+}
+
+/// A device reserves a thread's stack for every resident thread, so the
+/// unit's parameter bindings keep their previous values and outputs in the
+/// lane's instance: `rmc_apply_updates` holds no array sized to its binding
+/// targets.
+#[test]
+fn the_device_bindings_keep_no_array_on_the_thread_stack() {
+    let bound = rumoca::Compiler::new()
+        .model("BoundParameters")
+        .compile_str(
+            "model BoundParameters
+  parameter Real a = 2;
+  parameter Real b = 3*a;
+  parameter Real c = a + b;
+  Real x(start=1, fixed=true);
+  Real u;
+equation
+  u + 0.1*u*u*u = c*x;
+  der(x) = -u;
+end BoundParameters;",
+            "BoundParameters.mo",
+        )
+        .unwrap_or_else(|error| panic!("compile BoundParameters: {error:?}"));
+    let mut checked = 0;
+    for (compiled, model) in models().into_iter().chain([(bound, "BoundParameters")]) {
+        let unit = device_unit(&compiled);
+        let Some(start) = unit.find(" int rmc_apply_updates(") else {
+            continue;
+        };
+        if !unit.contains(" rmc_binding_runs(") {
+            continue;
+        }
+        let body = &unit[start..start + unit[start..].find("\n}\n").expect("the function ends")];
+        assert!(
+            !body.contains("double before[") && !body.contains("double binding_output["),
+            "{model}: {body}"
+        );
+        assert!(
+            body.contains("m->rmc_bind_before") && body.contains("m->rmc_bind_output"),
+            "{model}: {body}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "BoundParameters has parameter bindings");
+}
+
+/// The device unit's `memcmp` (the device library has none) compares aligned
+/// words, in runs of eight, before bytes, which the kernel's bit-for-bit
+/// comparisons of doubles read: it orders every pair of buffers as the C
+/// library does, aligned or not, whichever byte differs.
+#[test]
+fn the_device_memcmp_orders_buffers_as_the_c_library() {
+    let runs = |tool: &str| Command::new(tool).arg("--version").output().is_ok();
+    if !crate::template_runtime_policy::prerequisites_are_available(
+        "host build of the device memcmp",
+        &[("c++", runs("c++"))],
+    ) {
+        return;
+    }
+    let (compiled, model) = models().into_iter().next().expect("a device test model");
+    let work = tempdir().expect("device memcmp work directory");
+    let harness = work.path().join("memcmp.cpp");
+    let driver = r#"
+#include <cstdio>
+int main() {
+    alignas(8) unsigned char a[160], b[160];
+    int bad = 0, cases = 0;
+    for (size_t offset = 0; offset < 9; ++offset)
+        for (size_t n = 0; n + offset <= 152; ++n)
+            for (int at = -1; at < (int)n; ++at)
+                for (int sign = -1; sign <= 1; sign += 2) {
+                    for (size_t i = 0; i < 160; ++i) a[i] = b[i] = (unsigned char)(7 * i + 3);
+                    if (at >= 0) b[offset + at] = (unsigned char)(a[offset + at] + sign);
+                    int got = rmc_device_memcmp(a + offset, b + offset, n), want = (memcmp)(a + offset, b + offset, n);
+                    bad += (got > 0) != (want > 0) || (got < 0) != (want < 0);
+                    ++cases;
+                }
+    printf("%d %d\n", bad, cases);
+    return 0;
+}
+"#;
+    fs::write(&harness, format!("{}\n{driver}", device_unit(&compiled)))
+        .expect("write the memcmp harness");
+    let binary = work.path().join("memcmp");
+    checked_output(
+        Command::new("c++")
+            .args(["-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror"])
+            .args(["-D__device__=", "-D__host__="])
+            .arg(&harness)
+            .arg("-lm")
+            .arg("-o")
+            .arg(&binary),
+        "compile the device memcmp harness",
+    );
+    let output = checked_output(&mut Command::new(&binary), "run the device memcmp harness");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut counts = stdout.split_whitespace();
+    assert_eq!(counts.next(), Some("0"), "{model}: {stdout}");
+    assert!(
+        counts.next().is_some_and(|cases| cases != "0"),
+        "{model}: {stdout}"
+    );
 }
