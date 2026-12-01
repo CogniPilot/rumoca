@@ -121,6 +121,44 @@ fn evaluation_primal_compiles_compact_only_when_fresh_and_reuses_exact_programs(
     assert_eq!(recorded.requests(), (0, 0, 0));
 }
 
+/// The derivative owner only ever evaluates its whole object. Preparing it
+/// lowers that object and no scalar copy of its rows: not the rows as one
+/// selectable module, and not one module per row.
+#[test]
+fn evaluation_primal_lowers_only_its_whole_object() {
+    let native = Rc::new(CompactBackend::default());
+    let backend: Rc<dyn SolveExecutionBackend> = native.clone();
+    let source = constants(&[7.0, 11.0, 13.0]);
+    let compute = solve::ComputeBlock::from_scalar_program_block(source.clone());
+    let owner = EvaluationPrimal::prepare(
+        "factory derivative",
+        source,
+        Some(&compute),
+        Some(&backend),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        (native.compact_expression.get(), native.expression.get()),
+        (1, 0),
+        "(compact objects, scalar lowerings)"
+    );
+    let mut out = [0.0; 3];
+    owner
+        .eval(
+            RowEvalPoint {
+                y: &[],
+                p: &[],
+                t: 0.0,
+            },
+            RowEvalContext::default(),
+            &mut out,
+        )
+        .unwrap();
+    assert_eq!(out, [7.0, 11.0, 13.0]);
+    assert_eq!(native.expression.get(), 0, "evaluation lowers nothing");
+}
+
 #[test]
 fn evaluation_directional_preserves_compact_lowering_and_explicit_reference() {
     let native = Rc::new(CompactBackend::default());
