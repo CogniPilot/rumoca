@@ -137,12 +137,15 @@ end ExactAlgebraic;
             model_c.contains("refresh_algebraics"),
             "the FMI kernel must emit the exact algebraic refresh"
         );
+        // Solve IR issues the program's store group: the output is held from
+        // its register, then committed to its target with the group's
+        // finiteness check.
         assert!(
-            assign_c.contains("m->y[1] = r["),
+            assign_c.contains("const double o0 = r[") && assign_c.contains("y[1] = o0;"),
             "the FMI kernel must commit the checked algebraic target"
         );
         assert!(
-            assign_c.contains("if (!isfinite(m->y[1]))"),
+            assign_c.contains("if (!isfinite(o0)) return 1;"),
             "the FMI kernel must reject a non-finite refreshed algebraic value"
         );
         execute_emitted_algebraic_refresh(&model_c, &model_h, &assign_c, target);
@@ -156,8 +159,8 @@ end ExactAlgebraic;
         let model_c = source_unit(&files, "csrc/model.c");
         let assign_c = source_unit(&files, "csrc/rmc_assign.c");
         assert!(model_c.contains("refresh_algebraics"));
-        assert!(assign_c.contains("m->y[1] = r["));
-        assert!(assign_c.contains("if (!isfinite(m->y[1]))"));
+        assert!(assign_c.contains("const double o0 = r[") && assign_c.contains("y[1] = o0;"));
+        assert!(assign_c.contains("if (!isfinite(o0)) return 1;"));
     }
 
     // The scalar ODE right-hand-side targets consume the same schedule: they
