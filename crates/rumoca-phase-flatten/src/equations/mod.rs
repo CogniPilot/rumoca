@@ -264,40 +264,17 @@ fn lookup_parameter_in_scope(
     cr: &ast::ComponentReference,
     prefix: &ast::QualifiedName,
 ) -> Option<i64> {
-    let first_ident = cr
-        .parts
-        .first()
-        .map(|p| p.ident.text.as_ref())
-        .unwrap_or("");
-    let is_type_ref = first_ident.starts_with(char::is_uppercase);
-    let is_instance_ref = first_ident.starts_with(char::is_lowercase);
-
-    // MLS §7.3: Replaceable type references like `Medium.nXi` map to instance
-    // names like `medium.nXi` in the flat model. Try lowercasing the first part
-    // of the component reference when it looks like a type name (starts uppercase).
-    if is_type_ref && let Some(val) = try_lowercase_type_ref(ctx, cr, prefix) {
-        return Some(val);
-    }
-
-    // Try fully qualified after active package aliases so an instance redeclare
-    // can override stale defaults injected under the package alias spelling.
+    // A reference is looked up under its own name and no other (MLS 3.7
+    // §2.3: names are case-sensitive). A package alias such as `Medium` has
+    // its constants under that spelling in every scope that can name it.
     let qualified = build_qualified_name(prefix, cr);
     if let Some(val) = lookup_integer_param_with_unindexed_scope(ctx, &qualified) {
-        return Some(val);
-    }
-
-    // Flattened component references like `medium.nXi` should also resolve
-    // against injected package constants like `Medium.nXi`.
-    if is_instance_ref && let Some(val) = try_uppercase_instance_ref(ctx, cr, prefix) {
         return Some(val);
     }
 
     // Try parent scopes (with alias resolution)
     let mut current_prefix = prefix.clone();
     while let Some(parent) = get_parent_prefix(&current_prefix) {
-        if is_type_ref && let Some(val) = try_lowercase_type_ref(ctx, cr, &parent) {
-            return Some(val);
-        }
         let parent_qualified = build_qualified_name(&parent, cr);
         if let Some(val) = lookup_integer_param_with_unindexed_scope(ctx, &parent_qualified) {
             #[cfg(feature = "tracing")]
@@ -306,10 +283,6 @@ fn lookup_parameter_in_scope(
                 found = %parent_qualified,
                 "parameter resolved in parent scope"
             );
-            return Some(val);
-        }
-        // Also try uppercase package alias form in parent scope
-        if is_instance_ref && let Some(val) = try_uppercase_instance_ref(ctx, cr, &parent) {
             return Some(val);
         }
         current_prefix = parent;
@@ -327,16 +300,6 @@ fn lookup_parameter_in_scope(
         return Some(val);
     }
 
-    // Try lowercase type ref at root scope
-    if is_type_ref && let Some(val) = try_lowercase_type_ref(ctx, cr, &ast::QualifiedName::new()) {
-        return Some(val);
-    }
-    if is_instance_ref
-        && let Some(val) = try_uppercase_instance_ref(ctx, cr, &ast::QualifiedName::new())
-    {
-        return Some(val);
-    }
-
     // Common medium size constants (nX, nXi, nC, nS):
     // infer from already-known array dimensions in the current scope chain.
     if cr.parts.len() == 1 {
@@ -347,43 +310,6 @@ fn lookup_parameter_in_scope(
     }
 
     None
-}
-
-/// Try looking up a type reference with the first part lowercased.
-///
-/// In Modelica, replaceable types like `Medium` map to instance components
-/// like `medium` in the flat model. `Medium.nXi` should resolve to `medium.nXi`.
-fn try_lowercase_type_ref(
-    ctx: &Context,
-    cr: &ast::ComponentReference,
-    prefix: &ast::QualifiedName,
-) -> Option<i64> {
-    let mut parts: Vec<String> = prefix.parts.iter().map(|(name, _)| name.clone()).collect();
-    // Lowercase the first part of the component reference
-    let first = cr.parts[0].ident.text.to_string();
-    let lowered = first[..1].to_lowercase() + &first[1..];
-    parts.push(lowered);
-    // Add remaining parts as-is
-    parts.extend(cr.parts[1..].iter().map(format_component_ref_part));
-    let lowered_name = parts.join(".");
-    ctx.get_integer_param(&lowered_name)
-}
-
-/// Try looking up an instance-qualified reference with the first part uppercased.
-///
-/// Example: `medium.nXi` -> `Medium.nXi`.
-fn try_uppercase_instance_ref(
-    ctx: &Context,
-    cr: &ast::ComponentReference,
-    prefix: &ast::QualifiedName,
-) -> Option<i64> {
-    let mut parts: Vec<String> = prefix.parts.iter().map(|(name, _)| name.clone()).collect();
-    let first = cr.parts[0].ident.text.to_string();
-    let uppered = first[..1].to_uppercase() + &first[1..];
-    parts.push(uppered);
-    parts.extend(cr.parts[1..].iter().map(format_component_ref_part));
-    let uppered_name = parts.join(".");
-    ctx.get_integer_param(&uppered_name)
 }
 
 /// Infer medium-style size constants from known array dimensions in scope.
