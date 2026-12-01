@@ -45,6 +45,29 @@ retains the original residual's output indices, including derivative-row
 holes. Test `is not none` before rendering it: unsupported scalar programs
 yield `none`. The original `residual` and `implicit_rhs` remain available.
 
+### One file per function (`each`)
+
+An `ir = "dae"` target can render one `[[files]]` entry once per Modelica
+function, with the function bound to `function` in both the output path and
+the template:
+
+```toml
+[[files]]
+path = "fn/{{ function.name | sanitize }}.txt"
+template = "function.jinja"
+each = "function"
+```
+
+The items are `dae.functions`, in their context order. A function shared by
+several models then renders to the same file text for each of them.
+
+An `each` path is a fixed directory (which may use `model_name`), then a part
+naming the item (it may span directories, as in one module per qualified
+name), then a fixed, non-empty suffix such as `.txt`. Before a built-in target
+compiles, the files below that directory whose relative path matches are
+removed, so no file of a function the model no longer has survives. Two items whose paths render alike are refused rather than
+overwritten. `[package]` targets do not accept `each`.
+
 ### Fixed substeps for FMI Co-Simulation
 
 An FMI target using the shared FMI 2 or FMI 3 C kernel can select
