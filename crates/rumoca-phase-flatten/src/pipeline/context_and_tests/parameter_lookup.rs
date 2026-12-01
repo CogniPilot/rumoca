@@ -2,7 +2,7 @@
 //! a flat model: binding collection, record-alias supplementation, and the
 //! multi-pass fixpoint that drives the per-kind evaluation passes.
 
-use super::param_binding::{ParamBinding, is_string_variable};
+use super::param_binding::{DeclaredType, ParamBinding, is_string_variable};
 use super::*;
 
 fn insert_record_alias(
@@ -224,6 +224,7 @@ impl Context {
                     binding_from_modification: var.binding_from_modification,
                     aggregate: !var.dims.is_empty() || is_string_variable(flat, var),
                     enumeration: flat.enumeration_types.contains(&var.type_id),
+                    declared: DeclaredType::of(flat, var),
                 })
             })
             .collect()
@@ -267,6 +268,7 @@ impl Context {
                     binding_from_modification: var.binding_from_modification,
                     aggregate: false,
                     enumeration: false,
+                    declared: DeclaredType::of(flat, var),
                 })
             })
             .collect()

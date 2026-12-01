@@ -22,6 +22,7 @@ impl Context {
                 binding_from_modification: false,
                 aggregate: false,
                 enumeration: true,
+                declared: super::param_binding::DeclaredType::Other,
             })
             .collect::<Vec<_>>();
         self.eval_enum_param_bindings(&params)

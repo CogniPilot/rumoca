@@ -210,3 +210,24 @@ fn scalar_inventory_preserves_aggregate_index_string_and_modifier_dependencies()
     assert_eq!(ctx.array_dimensions.get("singleton"), Some(&vec![1]));
     assert_eq!(ctx.array_dimensions.get("empty"), Some(&vec![0]));
 }
+
+/// A value goes to the one inventory of its declared type, which the passes
+/// read from the variable's effective type (MLS 3.7 §4.9): a Real and an
+/// Integer bound to one literal each get one entry.
+#[test]
+fn a_parameter_is_written_to_the_inventory_of_its_effective_type_only() {
+    let mut model = flat::Model {
+        predefined_types: inventory_model().predefined_types,
+        ..flat::Model::default()
+    };
+    let predefined = model.predefined_types;
+    add_parameter(&mut model, "gain", &[], int_lit(3), predefined.real, false);
+    add_parameter(&mut model, "n", &[], int_lit(3), predefined.integer, false);
+
+    let mut ctx = Context::new();
+    ctx.build_parameter_lookup(&model, &source_backed_tree());
+    assert_eq!(ctx.real_parameter_values.get("gain"), Some(&3.0));
+    assert_eq!(ctx.parameter_values.get("gain"), None);
+    assert_eq!(ctx.parameter_values.get("n"), Some(&3));
+    assert_eq!(ctx.real_parameter_values.get("n"), None);
+}
