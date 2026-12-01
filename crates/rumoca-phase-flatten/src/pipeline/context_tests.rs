@@ -643,6 +643,17 @@ mod tests {
         assert_eq!(ctx.get_integer_param("pipe.flowModel.n"), Some(2));
     }
 
+    /// An Integer lookup answers for an Integer. A Real of that name whose
+    /// value happens to be whole is still a Real.
+    #[test]
+    fn test_get_integer_param_does_not_answer_from_a_real() {
+        let mut ctx = Context::new();
+        ctx.real_parameter_values
+            .insert("load.PRef".to_string(), 100.0);
+
+        assert_eq!(ctx.get_integer_param("load.PRef"), None);
+    }
+
     #[test]
     fn test_get_integer_param_rejects_stale_integer_over_nonintegral_real() {
         // A record field declared `parameter Real p = 0` seeds the integer
