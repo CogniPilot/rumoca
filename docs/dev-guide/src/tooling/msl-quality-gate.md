@@ -161,6 +161,46 @@ The cost is that a certification change registers only when a frame-speed
 shard measures the model, and that a PR's real loss on an off-frame shard
 surfaces on a later frame-speed run.
 
+### A model's error is ranked only outside a band
+
+The accuracy ratchet does not compare a run's mean channel error with the
+baseline's bit for bit. A change that alters arithmetic in the last bit moves
+the error: by parts in 1e13 where the model does not amplify that bit, and by
+up to 22% where it does (a switch whose instant shifts, a tank that empties, a
+six-body orbit). That is neither a gain nor a loss of accuracy.
+
+Each model state records `ranked_mean_channel_bounded_l1`, the error it was
+last ranked at: its anchor. A run's `mean_channel_bounded_l1` is ranked against
+the anchor (`rumoca_msl_quality::ranking`):
+
+- **Risen**: above 2% over the anchor (`RANKING_BAND`) and above the ranking
+  floor (`RANKING_FLOOR`, 1e-4: 1% of the mean channel error a high-agreement
+  model may have). It must be stated in `msl_accuracy_changes.json`, with the
+  anchor as its earlier value.
+- **Improved**: below 2% under an anchor that is above the floor.
+- **Unranked**: anything else. Under the floor a model is at the reference's
+  own resolution.
+
+A ranked change moves the anchor to the run's error. An unranked run carries
+the anchor unchanged, so changes inside the band do not add up: the second one
+is ranked against where the first started. A baseline from before gate version
+16 records no anchor; each model is anchored at its own error.
+
+Both constants are engineering choices, not measurements. A model that
+amplifies a last-bit change by more than the band is still listed, and the
+statement is how such a change is accepted.
+
+### A channel one tool computes as exactly zero
+
+A quantity whose true value is zero comes out of a simulator either as an exact
+`0.0` or as roundoff of the operands that cancel, and Rumoca and OpenModelica
+do not agree on which. The comparator scores such a channel as no error when
+one trace is `0.0` at every compared sample and the other never exceeds 1e-3 of
+the channel's normalization scale, and marks it `exact_zero` in
+`sim_trace_comparison.json`. A real value against the other tool's zero is past
+that bound and stays a full disagreement. A channel that is exactly zero in
+neither tool is scored as before.
+
 ### Reviewed stage drops
 
 A model that the watchdog still kills after its stage is re-measured with a
