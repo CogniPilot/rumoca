@@ -822,6 +822,30 @@ fn a_non_high_model_that_moves_within_the_ranking_band_is_not_worse() {
     assert!(error.contains('Z'), "{error}");
 }
 
+/// The old side's mass is its anchor, not the mass of its last run: a model
+/// promoted 1.9% over its anchor and now 1.9% over that is 3.8% over the
+/// anchor and is refused, though each step alone is inside the band.
+#[test]
+fn the_migration_ranks_a_mass_against_its_anchor() {
+    let side = |version, mass| {
+        trace_side(
+            version,
+            &[("Z", Some("deviation"), mass), ("X", Some("high"), 0.0)],
+        )
+    };
+    let mut promoted = side(15, 1.019);
+    let states = promoted.model_states.as_mut().expect("model states");
+    states.get_mut("Z").expect("Z").ranked_trace_violation_mass = Some(1.0);
+    let error = ensure_trace_error_not_raised(&promoted, &side(16, 1.019 * 1.019))
+        .expect_err("3.8% over the anchor")
+        .to_string();
+    assert!(error.contains('Z'), "{error}");
+
+    // Without the recorded anchor the same run is 1.9% over the old side.
+    ensure_trace_error_not_raised(&side(15, 1.019), &side(16, 1.019 * 1.019))
+        .expect("inside the band of an old side anchored at its own mass");
+}
+
 #[test]
 fn a_newly_scored_model_outside_the_reviewed_additions_counts_as_a_rise() {
     let promoted = trace_side(14, &[("W", None, 0.0)]);

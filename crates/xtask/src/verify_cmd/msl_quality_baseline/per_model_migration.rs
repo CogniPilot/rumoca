@@ -132,8 +132,9 @@ pub(super) fn reviewed_channels(model: &str, entry: &serde_json::Value) -> Resul
 /// The trace-error totals (deviation models, models with bad channels, bad and
 /// severe channels, violation mass) may rise across a crossing only by the
 /// models its reviewed boundaries add to the roster. With each side's model
-/// stages, a model outside those additions whose band or violation mass
-/// worsened is refused by name. Each reviewed addition that was unscored before
+/// stages, a model outside those additions whose band worsened, or whose
+/// violation mass rose out of the ranking band, is refused by name; a model
+/// judged no worse adds no rise to the totals. Each reviewed addition that was unscored before
 /// is recorded and its own contribution deducted exactly: its band and mass
 /// from the candidate, its deviation and severe channel counts from its
 /// reviewed entry (severe within deviation within its compared channels, and
@@ -177,12 +178,19 @@ pub(super) fn judge_trace_errors(
         if band.is_none_or(|band| band == rumoca_msl_quality::BandLabel::High) {
             continue;
         }
-        let (old_band, old_mass) = before.get(model).map_or((None, 0.0), trace_of);
+        // The old side's mass is its anchor: the mass it was last ranked at.
+        let (old_band, old_mass) = before.get(model).map_or((None, 0.0), |old| {
+            (trace_of(old).0, old.mass_anchor().unwrap_or(0.0))
+        });
         let got_worse = match old_band {
             None | Some(rumoca_msl_quality::BandLabel::High) => true,
-            Some(old) => band > Some(old) || mass > old_mass + 1.0e-9,
+            // A model that stays in its band is ranked by the one ranking
+            // rule (`rumoca_msl_quality::ranking`), as the ratchet ranks it.
+            Some(old) => band > Some(old) || rumoca_msl_quality::ranking::risen(old_mass, mass),
         };
         if !got_worse {
+            // A model judged no worse adds no rise to the total.
+            remainder.violation_mass_total -= (mass - old_mass).max(0.0);
             continue;
         }
         let Some(entry) = reviewed.get(model).filter(|_| old_band.is_none()) else {

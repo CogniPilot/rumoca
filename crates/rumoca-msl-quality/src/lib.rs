@@ -332,6 +332,11 @@ pub struct ModelState {
     /// when read ([`ModelState::decided_by_own_run`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranked_mean_channel_bounded_l1: Option<f64>,
+    /// The violation mass this model was last ranked at: the anchor a later
+    /// run's `trace_violation_mass` is ranked against, carried and converted
+    /// as the error's anchor is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranked_trace_violation_mass: Option<f64>,
     pub certified: bool,
     /// The shard speed of the measurement that decided `certified`, or `None`
     /// when no measurement in the frame has decided it yet. A later
@@ -351,6 +356,7 @@ impl ModelState {
     pub fn decided_by_own_run(mut self) -> Self {
         self.certified_at = self.measured_speed();
         self.ranked_mean_channel_bounded_l1 = self.mean_channel_bounded_l1;
+        self.ranked_trace_violation_mass = self.trace_violation_mass;
         self
     }
 
@@ -359,6 +365,13 @@ impl ModelState {
     pub fn ranking_anchor(&self) -> Option<f64> {
         self.ranked_mean_channel_bounded_l1
             .or(self.mean_channel_bounded_l1)
+    }
+
+    /// The violation mass a later run is ranked against: the recorded anchor,
+    /// or this state's own mass where none was recorded.
+    pub fn mass_anchor(&self) -> Option<f64> {
+        self.ranked_trace_violation_mass
+            .or(self.trace_violation_mass)
     }
 
     /// The shard speed this state's own run was certified at: the speed its
@@ -408,6 +421,10 @@ pub fn carry_decisions(before: &ModelStates, after: &ModelStates) -> ModelStates
             state.ranked_mean_channel_bounded_l1 = ranking::carried_anchor(
                 before.get(model).and_then(ModelState::ranking_anchor),
                 current.mean_channel_bounded_l1,
+            );
+            state.ranked_trace_violation_mass = ranking::carried_anchor(
+                before.get(model).and_then(ModelState::mass_anchor),
+                current.trace_violation_mass,
             );
             if current.decides_certification() {
                 state.certified_at = current.measured_speed();
@@ -761,9 +778,6 @@ pub struct SharedFloors {
     pub mean_channel_bounded_l1: (f64, f64),
 }
 
-/// Relative tolerance of the violation-mass floor, the ratchet's float rule.
-const VIOLATION_MASS_EPSILON: f64 = 1.0e-9;
-
 pub fn shared_floors(before: &ModelStates, after: &ModelStates) -> SharedFloors {
     let high_or_near = |state: &ModelState| {
         matches!(
@@ -781,13 +795,19 @@ pub fn shared_floors(before: &ModelStates, after: &ModelStates) -> SharedFloors 
         let Some(current) = after.get(model) else {
             continue;
         };
-        let (Some(was), Some(is)) = (previous.trace_violation_mass, current.trace_violation_mass)
-        else {
+        let (Some(was), Some(is)) = (previous.mass_anchor(), current.trace_violation_mass) else {
             continue;
         };
         floors.models += 1;
+        // A model's mass is ranked against its anchor, as its error is. It
+        // counts as risen only out of the band; inside it the model holds the
+        // floor where it was, or lowers it.
         floors.violation_mass.0 += was;
-        floors.violation_mass.1 += is;
+        floors.violation_mass.1 += if ranking::risen(was, is) {
+            is
+        } else {
+            is.min(was)
+        };
         floors.high_or_near.0 += usize::from(high_or_near(previous));
         floors.high_or_near.1 += usize::from(high_or_near(current));
         floors.mean_channel_bounded_l1.0 += previous.mean_channel_bounded_l1.unwrap_or(0.0);
@@ -815,7 +835,7 @@ impl SharedFloors {
     pub fn regressions(&self) -> Vec<String> {
         let mut out = Vec::new();
         let (was, is) = self.violation_mass;
-        if is > was + VIOLATION_MASS_EPSILON * was.abs().max(1.0) {
+        if is > was {
             out.push(format!(
                 "trace violation mass over {} models scored in both: {was:.6e} -> {is:.6e}",
                 self.models
@@ -867,7 +887,7 @@ pub fn accuracy_change(before: &ModelStates, after: &ModelStates) -> Option<Accu
         .filter_map(|(model, previous)| {
             let current = after.get(model)?;
             let (was, is) = (previous.ranking_anchor()?, current.mean_channel_bounded_l1?);
-            (ranking::ranked(was, is) == ranking::Ranked::Risen).then(|| ModelAccuracy {
+            ranking::risen(was, is).then(|| ModelAccuracy {
                 model: model.clone(),
                 before: was,
                 after: is,

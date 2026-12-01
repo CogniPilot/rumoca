@@ -326,6 +326,7 @@ mod tests {
             certified,
             certified_at: Some(speed),
             ranked_mean_channel_bounded_l1: None,
+            ranked_trace_violation_mass: None,
             roster: false,
             stage_seconds: StageSeconds {
                 speed: Some(speed),
