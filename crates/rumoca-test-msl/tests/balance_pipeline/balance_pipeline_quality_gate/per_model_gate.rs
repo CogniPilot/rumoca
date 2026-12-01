@@ -67,14 +67,20 @@ pub(super) fn per_model_verdict(gate_baseline: &Path) -> io::Result<Option<PerMo
         &msl_quality_current_path(),
         &accuracy_statement_path(),
         &msl_workspace_root(),
+        PhaseBudgets::configured().map_err(io::Error::other)?,
     )
 }
 
+/// The per-model verdict of the snapshot at `current_path` against the
+/// baseline at `baseline_path`. `budgets` are the run's phase budgets: the
+/// caller states them, so the verdict depends on its arguments alone and not
+/// on the parity configuration a run left in the MSL cache.
 pub(super) fn per_model_verdict_at(
     baseline_path: &Path,
     current_path: &Path,
     statement_path: &Path,
     evidence_root: &Path,
+    budgets: PhaseBudgets,
 ) -> io::Result<Option<PerModelVerdict>> {
     let (baseline_bytes, baseline) = read_json(baseline_path, "quality baseline")?;
     let (_, current) = read_json(current_path, "quality snapshot")?;
@@ -104,7 +110,6 @@ pub(super) fn per_model_verdict_at(
         let reviewed = ReviewedChanges::load(&crossed, evidence_root).map_err(io::Error::other)?;
         let states: ModelStates = serde_json::from_value(current["model_states"].clone())
             .map_err(|error| io::Error::other(format!("model_states: {error}")))?;
-        let budgets = PhaseBudgets::configured().map_err(io::Error::other)?;
         verdict.regressions.extend(stale_stage_drops(
             &reviewed,
             &states,
@@ -199,12 +204,18 @@ mod tests {
             path
         }
 
+        /// The verdict under the CI budgets (20 s attempt, 45 s simulation).
         fn verdict(&self) -> io::Result<Option<PerModelVerdict>> {
+            self.verdict_with_sim_budget(45.0)
+        }
+
+        fn verdict_with_sim_budget(&self, seconds: f64) -> io::Result<Option<PerModelVerdict>> {
             per_model_verdict_at(
                 &self.0.join("baseline.json"),
                 &self.0.join("current.json"),
                 &self.0.join("msl_accuracy_changes.json"),
                 &self.0,
+                PhaseBudgets::new(20.0, seconds).expect("valid budgets"),
             )
         }
     }
@@ -402,6 +413,11 @@ mod tests {
         let stale = files.verdict().unwrap().unwrap();
         assert_eq!(stale.regressions.len(), 1, "{:?}", stale.regressions);
         assert!(stale.regressions[0].contains("delete the entry"));
+        // The budget is the caller's, not the parity configuration's: under
+        // the 12 s of a filtered run, 9 s is not well inside it, and the entry
+        // is not stale.
+        let short = files.verdict_with_sim_budget(12.0).unwrap().unwrap();
+        assert!(short.regressions.is_empty(), "{:?}", short.regressions);
     }
 
     #[test]
