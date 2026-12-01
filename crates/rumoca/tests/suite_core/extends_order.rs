@@ -512,3 +512,52 @@ fn redeclare_elements_stand_in_the_order_written() {
         &[("r.w", 1.0), ("r.y", 2.0), ("r.x", 3.0)],
     );
 }
+
+/// `Two2` extends `A1`, which redeclares its base's replaceable `x`, and then
+/// `RB2`, which inherits a different replaceable `x`.
+const A_REDECLARE_FROM_AN_EARLIER_CLAUSE: &str = r#"
+package RX
+  record RA
+    replaceable Real x = 1;
+    Real a;
+  end RA;
+  record A1
+    extends RA;
+    redeclare Real x = 2;
+  end A1;
+  record RB
+    replaceable Real x = 3;
+    Real b;
+  end RB;
+  record RB2
+    extends RB;
+    Real b2;
+  end RB2;
+  record Two2
+    extends A1;
+    extends RB2;
+  end Two2;
+  model MTwo2
+    parameter Two2 r(a = 1, b = 2, b2 = 3);
+  end MTwo2;
+end RX;
+"#;
+
+/// A redeclare element excuses a replaceable element of its name only where
+/// that name stands in the class's own segment. One that came through an
+/// earlier extends clause does not excuse a different inherited element from
+/// a later clause (MLS 3.7 §5.6.1.4).
+#[test]
+fn a_redeclare_from_an_earlier_clause_does_not_excuse_a_later_bases_element() {
+    let refusal = match Compiler::new()
+        .model("RX.MTwo2")
+        .compile_str_flat(A_REDECLARE_FROM_AN_EARLIER_CLAUSE, "extends_order.mo")
+    {
+        Ok(_) => panic!("two different inherited elements named `x` must be refused"),
+        Err(error) => format!("{error:?}"),
+    };
+    assert!(
+        refusal.contains("conflicting definitions of `x`"),
+        "{refusal}"
+    );
+}
