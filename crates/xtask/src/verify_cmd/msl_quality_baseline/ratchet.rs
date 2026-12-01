@@ -111,6 +111,9 @@ pub(crate) struct RatchetDecision {
     pub(crate) promote: bool,
     pub(crate) reason: Option<String>,
     pub(crate) improvements: Vec<String>,
+    /// Certifications decided off the frame and lost on this frame-speed run:
+    /// neither improvement nor regression, written by the promotion.
+    pub(crate) corrections: Vec<String>,
     pub(crate) regressions: Vec<String>,
     /// Printed with the decision, not ruled on.
     pub(crate) report: Vec<String>,
@@ -147,6 +150,12 @@ pub(crate) fn promote_baseline_if_improved(
     log("MSL quality baseline ratchet improvements:");
     for line in &decision.improvements {
         log(&format!("  - {line}"));
+    }
+    if !decision.corrections.is_empty() {
+        log("MSL quality baseline certification corrections:");
+        for line in &decision.corrections {
+            log(&format!("  - {line}"));
+        }
     }
     fs::write(baseline_path, source_text)
         .with_context(|| format!("write {}", baseline_path.display()))?;
@@ -376,33 +385,39 @@ pub(crate) fn ratchet_decision_with(
 
     let mut report = Vec::new();
     let mut inconclusive = Vec::new();
+    let mut corrections = Vec::new();
     if let Some(per_model) = per_model {
         verdict.regressions.extend(per_model.regressions);
         verdict.improvements.extend(per_model.improvements);
         inconclusive = per_model.inconclusive;
+        corrections = per_model.corrections;
         report = per_model.report;
     }
     let Verdict {
         improvements,
         regressions,
     } = verdict;
-    let reason = hold_reason(&regressions, &inconclusive, &improvements);
+    let reason = hold_reason(&regressions, &inconclusive, &improvements, &corrections);
     Ok(RatchetDecision {
         promote: reason.is_none(),
         reason,
         improvements,
+        corrections,
         regressions,
         report,
     })
 }
 
 /// Why the run is not promoted, first match wins: a regression, a model to
-/// re-measure, or nothing improved. A certification gained off the frame needs
+/// re-measure, or nothing improved and nothing corrected. A corrected
+/// certification alone promotes: the baseline must stop recording it. A
+/// certification gained off the frame needs
 /// no hold: the snapshot does not record one (it carries the baseline's).
 fn hold_reason(
     regressions: &[String],
     inconclusive: &[String],
     improvements: &[String],
+    corrections: &[String],
 ) -> Option<String> {
     if !regressions.is_empty() {
         Some(format!(
@@ -414,7 +429,7 @@ fn hold_reason(
             "re-measure first, these models are inconclusive: {}",
             inconclusive.join("; ")
         ))
-    } else if improvements.is_empty() {
+    } else if improvements.is_empty() && corrections.is_empty() {
         Some("source snapshot is equivalent to the committed baseline".to_string())
     } else {
         None

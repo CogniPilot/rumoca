@@ -1019,6 +1019,10 @@ pub struct PerModelVerdict {
     /// Must be re-measured before anything can pass; never a pass.
     pub inconclusive: Vec<String>,
     pub improvements: Vec<String>,
+    /// Certifications a frame-speed run corrects ([`Transition::Corrected`]).
+    /// A lost certification is not an improvement and not a regression; the
+    /// promotion writes it.
+    pub corrections: Vec<String>,
     /// Printed, not ruled on.
     pub report: Vec<String>,
 }
@@ -1053,7 +1057,7 @@ pub fn judge(
             Transition::Reviewed => verdict
                 .report
                 .push(format!("{model}: changed as a crossed boundary reviews")),
-            Transition::Corrected => verdict.improvements.push(format!(
+            Transition::Corrected => verdict.corrections.push(format!(
                 "{model}: certification corrected (it was decided off the frame)"
             )),
             Transition::Unchanged => {}

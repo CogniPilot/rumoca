@@ -273,8 +273,13 @@ fn a_certification_decided_off_the_frame_and_lost_in_it_is_a_correction() {
         false,
     );
     assert!(verdict.regressions.is_empty(), "{:?}", verdict.regressions);
+    assert!(
+        verdict.improvements.is_empty(),
+        "{:?}",
+        verdict.improvements
+    );
     assert_eq!(
-        verdict.improvements,
+        verdict.corrections,
         vec!["M: certification corrected (it was decided off the frame)"]
     );
     assert!(!carried(before, after).certified);

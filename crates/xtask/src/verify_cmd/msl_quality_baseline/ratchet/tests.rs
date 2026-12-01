@@ -818,8 +818,13 @@ mod per_model_rule {
         let decided_off_frame = with_states(full_snapshot(4), json!({ "A": certified_at(2.55) }));
         let corrected = decide(&lost_at_frame_speed, &decided_off_frame);
         assert!(corrected.promote, "{:?}", corrected.reason);
+        assert!(
+            corrected.improvements.is_empty(),
+            "{:?}",
+            corrected.improvements
+        );
         assert_eq!(
-            corrected.improvements,
+            corrected.corrections,
             vec!["A: certification corrected (it was decided off the frame)"]
         );
         let decided_in_frame = with_states(full_snapshot(4), json!({ "A": certified_at(0.98) }));
