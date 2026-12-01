@@ -158,6 +158,8 @@ mod tests {
     enum Reply {
         Status(u16),
         Body(&'static [u8]),
+        /// A status with its own body.
+        Response(u16, &'static [u8]),
         /// Read the request, then never answer while the connection stays open.
         Stall,
     }
@@ -179,6 +181,7 @@ mod tests {
         let (status, body): (u16, &[u8]) = match reply {
             Reply::Status(code) => (code, b"error"),
             Reply::Body(body) => (200, body),
+            Reply::Response(code, body) => (code, body),
             Reply::Stall => return Some(stream),
         };
         let mut writer = &stream;
@@ -302,5 +305,40 @@ mod tests {
         assert!(is_timeout(&std::io::Error::from(
             std::io::ErrorKind::TimedOut
         )));
+    }
+
+    /// What Azure storage answers for a GitHub release asset it does not
+    /// find at that moment.
+    const BLOB_NOT_FOUND: &[u8] = b"\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"utf-8\"?><Error>\
+        <Code>BlobNotFound</Code><Message>The specified blob does not exist.\n\
+        RequestId:0f2e</Message></Error>";
+
+    /// A release asset that storage briefly does not find is there on the
+    /// next try: the 404 it answers with is retried like a server error.
+    #[test]
+    fn a_storage_blob_not_found_is_retried_until_the_download_arrives() {
+        let (url, count) = serve(vec![
+            Reply::Response(404, BLOB_NOT_FOUND),
+            Reply::Body(b"zorblat"),
+        ]);
+        let mut pauses = Vec::new();
+        let data =
+            download_with(&url, &test_policy(), |pause| pauses.push(pause)).expect("second try");
+        assert_eq!(data, b"zorblat");
+        assert_eq!(requests(&count), 2);
+        assert_eq!(pauses, [Duration::from_millis(10)]);
+    }
+
+    /// Retrying it is bounded, and the failure says what storage answered.
+    #[test]
+    fn a_storage_blob_not_found_on_every_try_fails_loudly() {
+        let (url, count) = serve(vec![Reply::Response(404, BLOB_NOT_FOUND); 5]);
+        let error = download_with(&url, &test_policy(), |_| {}).expect_err("all BlobNotFound");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("gave up after 3 attempts") && message.contains("BlobNotFound"),
+            "{message}"
+        );
+        assert_eq!(requests(&count), 3);
     }
 }
