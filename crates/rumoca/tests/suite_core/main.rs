@@ -25,9 +25,11 @@
 //! bare test name still works, and `<file_stem>::` selects one member file.
 
 mod discrete_array_history_ranges;
+mod extends_order;
 mod history_operator_checked;
 mod inactive_when_assertion;
 mod initial_boolean_parameter;
+mod initial_relation_refresh_owner;
 mod initialization_parameter_conditionals;
 mod model_jacobian_product;
 mod nested_function_receiver;
@@ -75,6 +77,8 @@ mod captured_assertion_directional;
 mod cli_diagnostic_rendering;
 mod cli_emit;
 mod cli_fmt_lint;
+mod cli_sim_error_location;
+mod cli_sim_partial_root;
 mod cli_sim_serve_stdio;
 mod cli_sim_stop_time;
 mod cli_target_acceptance;
@@ -291,6 +295,8 @@ mod msl_glycol_viscosity;
 mod msl_medium_alias_package_constants;
 #[cfg(feature = "msl-sim-tests")]
 mod msl_nested_exp;
+#[cfg(feature = "msl-sim-tests")]
+mod msl_switching_surface_event;
 mod msl_table_regression;
 mod multi_output_record_receivers;
 mod nanosecond_bdf_steps;

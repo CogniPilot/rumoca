@@ -11,3 +11,6 @@ pub const EL006_SOLVE_RESOURCE_BUDGET: &str = "EL006";
 /// A checked GALEC Algorithm Code construct is not yet refined into Solve IR,
 /// or a block variable is stored outside the methods its lifecycle allows.
 pub const EL007_UNSUPPORTED_ALGORITHM_CODE: &str = "EL007";
+/// The root class is declared `partial` (MLS §4.6): a partial class compiles but
+/// is not a simulation model, so Solve lowering refuses it.
+pub const EL008_PARTIAL_ROOT_CLASS: &str = "EL008";

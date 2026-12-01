@@ -162,6 +162,10 @@ pub struct Model {
     /// True if the model is declared with the `partial` keyword.
     /// MLS §4.7: Partial models are incomplete and shouldn't be balance-checked.
     pub is_partial: bool,
+    /// Where the root class is declared (its name token), when the source has
+    /// one: the span a refusal of the root class points at.
+    #[serde(default)]
+    pub root_class_span: Option<Span>,
     /// The class type of the root model (model, connector, record, etc.)
     #[serde(default)]
     pub class_type: ClassType,

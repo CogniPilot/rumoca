@@ -97,6 +97,19 @@ impl SimulationDiagnosticError {
             Self::RuntimePreparation { span, .. } => *span,
         }
     }
+
+    /// This failure as a source diagnostic labelled at its span, as the CLI's
+    /// `sim` and `sim --config` render it, or `None` when the failure has no
+    /// source location.
+    #[must_use]
+    pub fn source_diagnostic(&self, message: impl Into<String>) -> Option<rumoca_core::Diagnostic> {
+        let span = self.source_span()?;
+        Some(rumoca_core::Diagnostic::error(
+            self.diagnostic_code(),
+            message.into(),
+            rumoca_core::PrimaryLabel::new(span).with_message(self.diagnostic_label()),
+        ))
+    }
 }
 
 impl std::fmt::Display for SimulationDiagnosticError {

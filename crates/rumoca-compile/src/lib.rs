@@ -225,6 +225,9 @@ pub mod compile {
     pub use crate::instrumentation::{
         SessionCacheStatsSnapshot, reset_session_cache_stats, session_cache_stats,
     };
+    pub use crate::session::recompute_log::{
+        RecomputeEvent, RecomputePhase, RecomputeUnit, capture_recomputes, recompute_set,
+    };
     pub use crate::session::{
         ClassLocalCompletionItem, ClassLocalCompletionKind, CompilationMode, CompilationResult,
         CompilationSummary, CompilePhaseEvent, CompilePhaseObserverGuard,

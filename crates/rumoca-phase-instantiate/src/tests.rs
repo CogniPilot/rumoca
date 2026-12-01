@@ -1543,3 +1543,36 @@ fn input_default_start_does_not_issue_authored_presence() {
         assert!(inherited.attrs.start_is_explicit);
     }
 }
+
+/// The root class span labels the root's facts; it never decides them. A
+/// partial root is recorded as partial whether its name has a resolvable
+/// location, a location in a file the tree does not register, or none.
+#[test]
+fn test_root_overlay_records_partial_with_or_without_a_span() {
+    let partial_root = |name: rumoca_core::Token| ast::ClassDef {
+        name,
+        partial: true,
+        ..Default::default()
+    };
+    let mut tree = ast::ClassTree::new();
+    tree.source_map
+        .add("root.mo", "partial model Root\nend Root;\n");
+
+    let located = partial_root(make_token_at("Root", "root.mo", 14, 18));
+    let overlay = entry::begin_root_overlay(&tree, &mut InstantiateContext::new(), &located);
+    assert!(overlay.is_partial);
+    let span = overlay
+        .root_class_span
+        .expect("a registered name has a span");
+    assert_eq!((span.start.0, span.end.0), (14, 18));
+
+    let unregistered = partial_root(make_token_at("Root", "elsewhere.mo", 14, 18));
+    let overlay = entry::begin_root_overlay(&tree, &mut InstantiateContext::new(), &unregistered);
+    assert!(overlay.is_partial);
+    assert_eq!(overlay.root_class_span, None);
+
+    let sourceless = partial_root(make_token("Root"));
+    let overlay = entry::begin_root_overlay(&tree, &mut InstantiateContext::new(), &sourceless);
+    assert!(overlay.is_partial);
+    assert_eq!(overlay.root_class_span, None);
+}

@@ -63,7 +63,7 @@ valid LOC reductions.
 
 | Trigger | Threshold | Acknowledged ceiling | Reduction owner |
 |---|---|---|---|
-| `dae-core-loc` | 11,000 | 22,000 | Retain checked conditional/tensor/loop-region, selected coordinate ownership and initialization parameter identity; retire downstream recovery during Solve Algorithm Block cutover |
+| `dae-core-loc` | 11,000 | 22,250 | Retain checked conditional/tensor/loop-region, selected coordinate ownership and initialization parameter identity; retire downstream recovery during Solve Algorithm Block cutover |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
 | `dae-total-loc` | 14,250 | 28,750 | Both items above; total follows their sum |
 
@@ -72,6 +72,16 @@ The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-11-30 partial-root acknowledgment:** the §1a measurement is 22,010
+core + 6,602 wire = 28,612 production lines. The §1b rule derives ceilings of
+22,250 / 6,750 / 28,750, so only the core row moves. Relative to `068b4f63`
+(21,980 core + 6,600 wire), the DAE records a root class declared `partial`
+and its name span (MLS §4.6), carried by structural replay and the checked
+wire, so Solve lowering can refuse it as a simulation model (`EL008`). This
+adds 30 core and 2 wire lines; it does not discharge the required module
+review. Review triggers, counting exclusions, reduction owners and
+totality-debt ceilings remain unchanged.
 
 **2026-11-25 release-branch acknowledgment:** at `f516a32e` (#755), the §1a
 measurement is 21,972 core + 6,598 wire = 28,570 production lines. The §1b

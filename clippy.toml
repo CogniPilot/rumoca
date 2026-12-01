@@ -23,3 +23,12 @@ enforced-import-renames = [
   { path = "rumoca_ir_flat", rename = "flat" },
   { path = "rumoca_ir_dae", rename = "dae" },
 ]
+
+# Types whose interior mutability cannot change a map key (mutable_key_type).
+# PrintLayoutCell is a program's lazily built C print layout: a function of the
+# program's immutable content, excluded from its equality and never hashed.
+# bytes::Bytes is clippy's own default, kept.
+ignore-interior-mutability = [
+  "bytes::Bytes",
+  "rumoca_ir_solve::typed_program::program::print_layout::PrintLayoutCell",
+]

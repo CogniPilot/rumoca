@@ -53,13 +53,7 @@ pub struct LoweredSolvePackage {
 
 /// Lower one immutable checked DAE and retain its model-level call owners.
 pub fn lower_solve_package(dae: &dae::Dae) -> Result<LoweredSolvePackage, LowerError> {
-    let selection =
-        state_selection::prepare(dae, &std::collections::HashMap::new()).map_err(|error| {
-            LowerError::Structural {
-                reason: error.to_string(),
-                span: error.source_span(),
-            }
-        })?;
+    let selection = state_selection::prepare(dae, &std::collections::HashMap::new())?;
     lower_selection(
         &selection,
         &std::collections::HashMap::new(),
@@ -73,13 +67,9 @@ pub fn lower_solve_package(dae: &dae::Dae) -> Result<LoweredSolvePackage, LowerE
 /// the basis (a formal derivative order `k` wraps the name in `k` `der`s), and
 /// the prepared system's states otherwise.
 pub fn integrated_state_names(dae: &dae::Dae) -> Result<Vec<String>, LowerError> {
-    let structural = |error: rumoca_phase_structural::StructuralError| LowerError::Structural {
-        reason: error.to_string(),
-        span: error.source_span(),
-    };
-    state_selection::prepare(dae, &std::collections::HashMap::new())
-        .and_then(|selection| selection.integrated_names())
-        .map_err(structural)
+    state_selection::prepare(dae, &std::collections::HashMap::new())?
+        .integrated_names()
+        .map_err(LowerError::structural)
 }
 
 /// The `StateSelect.prefer` requests of `dae` that Solve lowering does not
@@ -90,10 +80,6 @@ pub fn withheld_state_preferences(
 ) -> Result<Vec<rumoca_phase_structural::WithheldPreference>, LowerError> {
     state_selection::prepare(dae, &std::collections::HashMap::new())
         .map(|selection| selection.withheld_preferences)
-        .map_err(|error| LowerError::Structural {
-            reason: error.to_string(),
-            span: error.source_span(),
-        })
 }
 
 /// Whether Solve lowering executes a reduced state selection instead of the

@@ -246,10 +246,10 @@ impl CompiledSourceRoot {
         if !missing.is_empty() {
             let compiled_misses = missing
                 .par_iter()
-                .map(|name| {
+                .map(in_current_capture(|name: &String| {
                     let resolved = self.resolve_target(name)?;
                     Ok((name.clone(), compile_model_internal(resolved.inner(), name)))
-                })
+                }))
                 .collect::<Result<Vec<_>>>()?;
 
             let mut cache = self.compile_cache()?;
@@ -282,7 +282,9 @@ impl CompiledSourceRoot {
         if !missing.is_empty() {
             let compiled_misses = missing
                 .par_iter()
-                .map(|name| (name.clone(), compile_model_internal(resolved.inner(), name)))
+                .map(in_current_capture(|name: &String| {
+                    (name.clone(), compile_model_internal(resolved.inner(), name))
+                }))
                 .collect::<Vec<_>>();
 
             let mut cache = self.compile_cache()?;
@@ -383,16 +385,24 @@ impl CompiledSourceRoot {
     ) -> Result<()> {
         let results = missing
             .par_iter()
-            .map_with(result_tx, |tx, name| -> Result<()> {
-                let resolved = self.resolve_target(name)?;
-                let result = compile_model_internal(resolved.inner(), name);
-                self.compile_cache()?
-                    .entry(name.clone())
-                    .or_insert_with(|| result.clone());
-                tx.send((name.clone(), result))
-                    .map_err(|_| anyhow::anyhow!("bulk compile result consumer disconnected"))?;
-                Ok(())
-            })
+            .map_with(
+                result_tx,
+                recompute_log::in_current_capture_with(
+                    |tx: &mut std::sync::mpsc::SyncSender<(String, PhaseResult)>,
+                     name: &String|
+                     -> Result<()> {
+                        let resolved = self.resolve_target(name)?;
+                        let result = compile_model_internal(resolved.inner(), name);
+                        self.compile_cache()?
+                            .entry(name.clone())
+                            .or_insert_with(|| result.clone());
+                        tx.send((name.clone(), result)).map_err(|_| {
+                            anyhow::anyhow!("bulk compile result consumer disconnected")
+                        })?;
+                        Ok(())
+                    },
+                ),
+            )
             .collect::<Vec<_>>();
         for result in results {
             result?;

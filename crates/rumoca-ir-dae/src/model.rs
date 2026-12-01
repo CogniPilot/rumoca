@@ -195,7 +195,9 @@ pub(crate) use construction_checks::{
 /// arrive absent, an assignedness action states whether it is carried rather
 /// than checked, and `pass_assigned` forwards a state to a call argument.
 /// 55 retains each variable's declared `displayUnit` attribute.
-pub const DAE_SCHEMA_VERSION: u16 = 55;
+/// 56 records a root class declared `partial` (MLS §4.6), with the span of its
+/// name when the source has one; Solve lowering refuses it as a simulation model.
+pub const DAE_SCHEMA_VERSION: u16 = 56;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -756,6 +758,18 @@ pub struct Dae {
     /// operators instead of calling foreign C code.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     external_tables: Vec<ExternalTableData>,
+    /// Set when the root class is declared `partial` (MLS §4.6). The class
+    /// compiles and is classified, but it is not a simulation model, so Solve
+    /// lowering refuses it (`EL008`).
+    partial_root: Option<PartialRoot>,
+}
+
+/// A root class declared `partial` (MLS §4.6), and where its name is declared
+/// when the source records it. Partial-ness never depends on the span: a root
+/// without a recorded location is still partial, and its refusal is unspanned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartialRoot {
+    pub span: Option<rumoca_core::Span>,
 }
 
 impl Dae {
@@ -785,7 +799,22 @@ impl Dae {
             storage,
             active_discrete_scalar_count,
             external_tables: Vec::new(),
+            partial_root: None,
         })
+    }
+
+    /// Record that the root class is declared `partial`. Set once by the DAE
+    /// construction phase, and carried by every replay of this DAE.
+    #[must_use]
+    pub fn with_partial_root(mut self, partial_root: Option<PartialRoot>) -> Self {
+        self.partial_root = partial_root;
+        self
+    }
+
+    /// The root class, when it is declared `partial` and so is not a simulation
+    /// model.
+    pub fn partial_root(&self) -> Option<PartialRoot> {
+        self.partial_root
     }
 
     /// Attach the loaded native table descriptors produced by the constructor

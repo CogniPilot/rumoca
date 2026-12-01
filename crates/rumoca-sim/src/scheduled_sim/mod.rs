@@ -18,7 +18,7 @@ use rumoca_compile::compile::{DaeCompilationResult, Session, SourceRootKind};
 use rumoca_compile::source_roots::{
     parse_source_root_with_cache, resolve_source_root_cache_dir, source_root_source_set_key,
 };
-use rumoca_core::{Diagnostic, PrimaryLabel, SourceMap};
+use rumoca_core::{Diagnostic, SourceMap};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScheduledSimError {
@@ -56,16 +56,8 @@ impl ScheduledSimError {
         else {
             return None;
         };
-        let span = error.source_span()?;
-        let source_map = source_map.as_deref()?.clone();
-        Some((
-            Diagnostic::error(
-                error.diagnostic_code(),
-                format!("{context}: {error}"),
-                PrimaryLabel::new(span).with_message(error.diagnostic_label()),
-            ),
-            source_map,
-        ))
+        let diagnostic = error.source_diagnostic(format!("{context}: {error}"))?;
+        Some((diagnostic, source_map.as_deref()?.clone()))
     }
 }
 

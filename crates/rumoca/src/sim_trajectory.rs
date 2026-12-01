@@ -37,7 +37,7 @@ impl TrajectoryRun<'_> {
     /// default request leaves out and why.
     fn session(&self) -> Result<TrajectorySession> {
         let session = TrajectorySession::new(self.dae, &self.options(), self.wrt)
-            .map_err(|error| self.failure(&error))?;
+            .map_err(|error| self.failure(error))?;
         if self.wrt.is_empty() {
             eprintln!(
                 "differentiating {} parameter(s): {}",
@@ -67,17 +67,9 @@ impl TrajectoryRun<'_> {
         }
     }
 
-    /// The failure with the source text of the relation it names.
-    fn failure(&self, error: &rumoca_sim::SimulationDiagnosticError) -> anyhow::Error {
-        let base = crate::cli::simulation_failure_error(error);
-        let located = error
-            .source_span()
-            .zip(self.source_map)
-            .and_then(|(span, map)| describe_span(map, span));
-        match located {
-            Some(text) => anyhow::anyhow!("{base}\n  at {text}"),
-            None => base,
-        }
+    /// The failure, rendered at the source of the relation it names.
+    fn failure(&self, error: rumoca_sim::SimulationDiagnosticError) -> anyhow::Error {
+        crate::cli::simulation_failure_error(error, self.source_map)
     }
 
     fn options(&self) -> SimOptions {
@@ -233,7 +225,7 @@ pub(crate) fn run_trajectory_sensitivity(
     let result = run
         .session()?
         .sensitivity()
-        .map_err(|error| run.failure(&error))?;
+        .map_err(|error| run.failure(error))?;
     if let Some(path) = output {
         return write_result(run, &result, path);
     }
@@ -333,7 +325,7 @@ pub(crate) fn run_trajectory_objective_gradient(
     let gradient = run
         .session()?
         .gradient(&objective, adjoint)
-        .map_err(|error| run.failure(&error))?;
+        .map_err(|error| run.failure(error))?;
     let mode = if adjoint { "adjoint" } else { "forward" };
     if json {
         let parameters: Vec<_> = gradient
@@ -373,7 +365,7 @@ pub(crate) fn run_linearize(
 ) -> Result<()> {
     let linearization =
         rumoca_sim::linearization_for_dae(dae, &SimOptions::default(), overrides, t)
-            .map_err(|error| crate::cli::simulation_failure_error(&error))?;
+            .map_err(|error| crate::cli::simulation_failure_error(error, Some(dae.source_map())))?;
     if json {
         let value = serde_json::json!({
             "model": model,

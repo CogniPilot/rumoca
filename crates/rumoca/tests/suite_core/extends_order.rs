@@ -1,0 +1,345 @@
+//! MLS 3.7 §7.1: an extends clause is replaced by its base's elements, in
+//! which the base's own extends clauses are already expanded in place. A
+//! class's components therefore come in inheritance order however deep the
+//! chain is, and a record constructor (§12.6) takes them as inputs in that
+//! order. Expected values are OpenModelica's for the same source.
+
+use rumoca::Compiler;
+use rumoca_core::{Expression, Literal};
+
+const SOURCE: &str = r#"
+package EO
+  record Base0
+    Real a;
+    Real c;
+  end Base0;
+  record Ext
+    extends Base0;
+    Real d = 7;
+  end Ext;
+  record E2
+    extends Ext;
+  end E2;
+  record L1
+    extends Base0;
+    Real m = 1;
+  end L1;
+  record L2
+    extends L1;
+    Real m = 1;
+    Real e = 9;
+  end L2;
+  model TwoLevel
+    parameter E2 r = E2(1, 2, 3);
+  end TwoLevel;
+  model Alias
+    replaceable record R = Ext constrainedby Base0;
+    parameter R r = R(1, 2, 3);
+  end Alias;
+  model ThreeLevel
+    parameter L2 r = L2(1, 2, 3, 4);
+  end ThreeLevel;
+  record Bc
+    Real c;
+  end Bc;
+  record Mid
+    Real a;
+    extends Bc;
+    Real b;
+  end Mid;
+  record Top
+    extends Mid;
+  end Top;
+  model MidPos
+    parameter Mid r = Mid(1, 2, 3);
+  end MidPos;
+  model TopPos
+    parameter Top r = Top(1, 2, 3);
+  end TopPos;
+end EO;
+"#;
+
+/// Adversarial cases, each checked against OpenModelica: an own element between
+/// two extends, a diamond, multi-declarations around an extends, an inherited
+/// name declared again, a short class with a modifier, and a model's
+/// component order.
+const ADVERSARIAL: &str = r#"
+package ADV
+  record B1
+    Real p;
+    Real q;
+  end B1;
+  record B2
+    Real s;
+  end B2;
+  record A0
+    Real z;
+  end A0;
+  record DA
+    extends A0;
+    Real u;
+  end DA;
+  record DB
+    extends A0;
+    Real v;
+  end DB;
+  // own element between two extends
+  record Sand
+    extends B1;
+    Real x;
+    extends B2;
+  end Sand;
+  // diamond: A0.z reached twice
+  record Dia
+    extends DA;
+    extends DB;
+  end Dia;
+  // multi-declaration around an extends
+  record Multi
+    Real a, b;
+    extends B2;
+    Real c, d;
+  end Multi;
+  // own element first, then extends, then the inherited name declared again
+  record Again
+    Real w;
+    extends B1;
+    Real p;
+  end Again;
+  // short class with modifier of an interleaved record
+  record Mid
+    Real a;
+    extends B2;
+    Real b;
+  end Mid;
+  record MidS = Mid(b = 5);
+  model MSand  parameter Sand r = Sand(1, 2, 3, 4); end MSand;
+  model MDia   parameter Dia r = Dia(1, 2, 3); end MDia;
+  model MMulti parameter Multi r = Multi(1, 2, 3, 4, 5); end MMulti;
+  model MAgain parameter Again r = Again(1, 2, 3); end MAgain;
+  model MMidS  parameter MidS r = MidS(1, 2); end MMidS;
+  // component instance order (not a constructor): model with interleaved extends
+  model PM
+    Real a = 1;
+  end PM;
+  model QM
+    Real k = 2;
+    extends PM;
+    Real m = 3;
+  end QM;
+  model MComp
+    QM qm;
+  end MComp;
+end ADV;
+"#;
+
+/// Names met again, each checked against OpenModelica: the first place wins.
+const DUPLICATES: &str = r#"
+package DUP
+  record HasM
+    Real a;
+    Real m;
+  end HasM;
+  // own name declared before the extends clause that also brings it
+  record OwnFirst
+    Real m;
+    Real r;
+    extends HasM;
+  end OwnFirst;
+  record L1
+    Real a;
+    Real m;
+    Real c;
+  end L1;
+  // a base inheriting a name and then declaring it again
+  record X
+    extends L1;
+    Real m;
+  end X;
+  record Y
+    extends X;
+  end Y;
+  // a base declaring a name before the clause that brings it, one level down
+  record Z
+    extends OwnFirst;
+  end Z;
+  model MOwnFirst parameter OwnFirst r = OwnFirst(1, 2, 3); end MOwnFirst;
+  model MY parameter Y r = Y(1, 2, 3); end MY;
+  model MZ parameter Z r = Z(1, 2, 3); end MZ;
+end DUP;
+"#;
+
+/// The flat model's `prefix*` fields, in declaration order, with their values.
+fn fields_of(source: &str, model: &str, prefix: &str) -> Vec<(String, f64)> {
+    let flat = Compiler::new()
+        .model(model)
+        .compile_str_flat(source, "extends_order.mo")
+        .unwrap_or_else(|error| panic!("{model}: {error:#}"));
+    flat.variables
+        .iter()
+        .filter(|(name, _)| name.as_str().starts_with(prefix))
+        .map(|(name, variable)| {
+            let value = match variable.binding.as_ref() {
+                Some(Expression::Literal {
+                    value: Literal::Integer(value),
+                    ..
+                }) => *value as f64,
+                Some(Expression::Literal {
+                    value: Literal::Real(value),
+                    ..
+                }) => *value,
+                other => panic!("{model}: `{name}` is bound to {other:?}"),
+            };
+            (name.as_str().to_string(), value)
+        })
+        .collect()
+}
+
+fn expect_in(source: &str, model: &str, prefix: &str, expected: &[(&str, f64)]) {
+    let expected: Vec<(String, f64)> = expected
+        .iter()
+        .map(|(name, value)| (name.to_string(), *value))
+        .collect();
+    assert_eq!(fields_of(source, model, prefix), expected, "{model}");
+}
+
+fn expect(model: &str, expected: &[(&str, f64)]) {
+    expect_in(SOURCE, model, "r.", expected);
+}
+
+/// `E2 extends Ext extends Base0`: Base0's `a`, `c` come before Ext's `d`.
+#[test]
+fn a_two_level_extends_chain_declares_the_grandparent_first() {
+    expect("EO.TwoLevel", &[("r.a", 1.0), ("r.c", 2.0), ("r.d", 3.0)]);
+}
+
+/// A replaceable short-class alias of a two-level record binds the same way.
+#[test]
+fn a_replaceable_alias_of_a_two_level_record_binds_in_inheritance_order() {
+    expect("EO.Alias", &[("r.a", 1.0), ("r.c", 2.0), ("r.d", 3.0)]);
+}
+
+/// `L2` declares `m` again (identically, MLS §5.6): it keeps the place it
+/// inherits from `L1`, ahead of `L2`'s own `e`.
+#[test]
+fn a_component_declared_again_keeps_its_inherited_place() {
+    expect(
+        "EO.ThreeLevel",
+        &[("r.a", 1.0), ("r.c", 2.0), ("r.m", 3.0), ("r.e", 4.0)],
+    );
+}
+
+/// `Mid` declares `a`, then `extends Bc` (giving `c`), then `b`: the extends
+/// clause is expanded where it stands, so `c` sits between `a` and `b`.
+#[test]
+fn an_extends_clause_between_own_elements_is_expanded_where_it_stands() {
+    expect("EO.MidPos", &[("r.a", 1.0), ("r.c", 2.0), ("r.b", 3.0)]);
+}
+
+/// `Top extends Mid` keeps `Mid`'s own order, the extends inside it included.
+#[test]
+fn a_base_keeps_its_own_in_place_order_when_extended() {
+    expect("EO.TopPos", &[("r.a", 1.0), ("r.c", 2.0), ("r.b", 3.0)]);
+}
+
+/// `Sand` writes `extends B1`, then `x`, then `extends B2`.
+#[test]
+fn an_own_element_between_two_extends_clauses_stays_between_them() {
+    let fields = [("r.p", 1.0), ("r.q", 2.0), ("r.x", 3.0), ("r.s", 4.0)];
+    expect_in(ADVERSARIAL, "ADV.MSand", "r.", &fields);
+}
+
+/// `Dia` reaches `A0.z` through both `DA` and `DB`: it keeps its first place.
+#[test]
+fn a_diamond_keeps_the_shared_element_where_it_first_stands() {
+    expect_in(
+        ADVERSARIAL,
+        "ADV.MDia",
+        "r.",
+        &[("r.z", 1.0), ("r.u", 2.0), ("r.v", 3.0)],
+    );
+}
+
+/// `Multi` declares `a, b`, extends `B2`, then declares `c, d`.
+#[test]
+fn multi_declarations_around_an_extends_keep_their_places() {
+    let fields = [
+        ("r.a", 1.0),
+        ("r.b", 2.0),
+        ("r.s", 3.0),
+        ("r.c", 4.0),
+        ("r.d", 5.0),
+    ];
+    expect_in(ADVERSARIAL, "ADV.MMulti", "r.", &fields);
+}
+
+/// `Again` declares `w`, extends `B1`, then declares `p` again: `p` keeps
+/// the place `B1` gives it.
+#[test]
+fn an_inherited_name_declared_again_keeps_its_inherited_place() {
+    expect_in(
+        ADVERSARIAL,
+        "ADV.MAgain",
+        "r.",
+        &[("r.w", 1.0), ("r.p", 2.0), ("r.q", 3.0)],
+    );
+}
+
+/// `MidS = Mid(b = 5)`: a short class keeps its base's in-place order, and the
+/// modified `b` is no constructor input left to the positional arguments.
+#[test]
+fn a_short_class_with_a_modifier_keeps_its_bases_order() {
+    expect_in(
+        ADVERSARIAL,
+        "ADV.MMidS",
+        "r.",
+        &[("r.a", 1.0), ("r.s", 2.0), ("r.b", 5.0)],
+    );
+}
+
+/// `QM` declares `k`, extends `PM` (giving `a`), then declares `m`: a model's
+/// components follow the same order.
+#[test]
+fn a_models_components_follow_where_its_extends_clause_stands() {
+    expect_in(
+        ADVERSARIAL,
+        "ADV.MComp",
+        "qm.",
+        &[("qm.k", 2.0), ("qm.a", 1.0), ("qm.m", 3.0)],
+    );
+}
+
+/// `OwnFirst` declares `m` before `extends HasM`, which brings `m` again:
+/// `m` keeps its own, earlier place (as `DiodeBridge2mPulse` declares `m`).
+#[test]
+fn an_own_element_declared_before_an_extends_bringing_it_keeps_its_place() {
+    expect_in(
+        DUPLICATES,
+        "DUP.MOwnFirst",
+        "r.",
+        &[("r.m", 1.0), ("r.r", 2.0), ("r.a", 3.0)],
+    );
+}
+
+/// `X` extends `L1` (`a, m, c`) and declares `m` again: one level down, `m`
+/// keeps the place `L1` gives it.
+#[test]
+fn a_base_declaring_an_inherited_name_again_keeps_its_inherited_place() {
+    expect_in(
+        DUPLICATES,
+        "DUP.MY",
+        "r.",
+        &[("r.a", 1.0), ("r.m", 2.0), ("r.c", 3.0)],
+    );
+}
+
+/// `Z` extends `OwnFirst`: one level down, `m` keeps its own, earlier place.
+#[test]
+fn a_base_declaring_a_name_before_the_extends_bringing_it_keeps_its_place() {
+    expect_in(
+        DUPLICATES,
+        "DUP.MZ",
+        "r.",
+        &[("r.m", 1.0), ("r.r", 2.0), ("r.a", 3.0)],
+    );
+}

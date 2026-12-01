@@ -472,14 +472,14 @@ impl ScalarExecutionView<'_> {
                     tol,
                     max_iters,
                 },
+                RelationPass::new(row_filter, event_iteration),
                 root_relation_overrides,
                 &mut project_algebraics,
             )?;
-            if resumed {
-                history.clear();
-            } else {
+            if !resumed {
                 return self.converge_event(y, p, &action_pre_p, t, row_filter);
             }
+            history.clear();
         }
         Err(RuntimeSolveError::solve_ir(format!(
             "event update iteration did not converge at t={t}"
@@ -633,6 +633,7 @@ impl ScalarExecutionView<'_> {
             let resumed = self.resolve_relation_cycle(
                 &history,
                 input,
+                RelationPass::new(row_filter, event_iteration.max(relation_iteration)),
                 root_relation_overrides,
                 project_algebraics,
             )?;
@@ -651,13 +652,15 @@ impl ScalarExecutionView<'_> {
     /// Search the modes of the relations a cycle alternates, together with
     /// every relation reading a coordinate one of them reads, for one whose
     /// projected coordinate gives each relation the side it was assigned
-    /// (ME-EVENT-008). The first such mode is pinned through the relation
+    /// (ME-EVENT-008). Each mode is tested as the relation pass `pass` runs
+    /// under it. The first such mode is pinned through the relation
     /// overrides; the coordinate and parameters of a rejected mode are
     /// restored.
     fn search_consistent_mode(
         &self,
         history: &std::collections::VecDeque<(Vec<f64>, Vec<f64>)>,
         input: &mut DiscreteRowsSettleInput<'_>,
+        pass: RelationPass,
         root_relation_overrides: &mut Vec<(usize, f64)>,
         project_algebraics: &mut ProjectAlgebraics<'_>,
     ) -> Result<ModeSearch, RuntimeSolveError> {
@@ -673,9 +676,17 @@ impl ScalarExecutionView<'_> {
         let (base_y, base_p) = (input.y.to_vec(), input.p.to_vec());
         for mode in 0..(1usize << candidates.len()) {
             let sides = mode_sides(mode, candidates.len());
-            if self.mode_is_consistent(&candidates, &sides, input, project_algebraics)? {
-                drop_overrides_of(root_relation_overrides, &roots);
-                root_relation_overrides.extend(roots.iter().copied().zip(sides));
+            // The overrides that hold this mode while it is tested are the
+            // ones that pin it when it is taken.
+            let held = mode_overrides(root_relation_overrides, &roots, &sides);
+            let mode = AssignedMode {
+                candidates: &candidates,
+                sides: &sides,
+                overrides: held.clone(),
+                pass,
+            };
+            if self.mode_is_consistent(mode, input, project_algebraics)? {
+                *root_relation_overrides = held;
                 return Ok(ModeSearch::Found);
             }
             input.y.copy_from_slice(&base_y);
@@ -694,12 +705,14 @@ impl ScalarExecutionView<'_> {
         &self,
         history: &std::collections::VecDeque<(Vec<f64>, Vec<f64>)>,
         input: &mut DiscreteRowsSettleInput<'_>,
+        pass: RelationPass,
         root_relation_overrides: &mut Vec<(usize, f64)>,
         project_algebraics: &mut ProjectAlgebraics<'_>,
     ) -> Result<bool, RuntimeSolveError> {
         let search = self.search_consistent_mode(
             history,
             input,
+            pass,
             root_relation_overrides,
             project_algebraics,
         )?;
@@ -756,22 +769,42 @@ impl ScalarExecutionView<'_> {
             .collect())
     }
 
-    /// Project with `sides` assigned to `candidates` and report whether every
-    /// candidate relation then takes its assigned side. A mode whose
-    /// projection does not converge is not a solution.
+    /// Run what a relation pass runs with `mode` assigned, and report whether
+    /// every candidate relation then takes its assigned side. The discrete
+    /// rows settle under the assigned sides before the projection: a row
+    /// that follows a relation (the state of a switch) is part of the mode,
+    /// and a side tested without it changes nothing, so the relation keeps
+    /// the sign of the mode being left and every side looks consistent. A
+    /// mode whose settle or projection does not converge is not a solution.
     fn mode_is_consistent(
         &self,
-        candidates: &[(usize, usize)],
-        sides: &[f64],
+        mode: AssignedMode<'_>,
         input: &mut DiscreteRowsSettleInput<'_>,
         project_algebraics: &mut ProjectAlgebraics<'_>,
     ) -> Result<bool, RuntimeSolveError> {
+        let AssignedMode {
+            candidates,
+            sides,
+            mut overrides,
+            pass,
+        } = mode;
         for ((_, index), side) in candidates.iter().zip(sides) {
             input.p[*index] = *side;
         }
         // Candidate relation memory feeds runtime aliases used by the projection.
         // Evaluate those aliases in this mode before certifying its coordinates.
         match self.run_runtime_assignments(input) {
+            Err(error @ RuntimeSolveError::CompiledExecution { .. }) => return Err(error),
+            Err(_) => return Ok(false),
+            Ok(_) => {}
+        }
+        match self.settle_discrete_step(
+            input,
+            pass.row_filter,
+            pass.event_iteration,
+            &mut overrides,
+            project_algebraics,
+        ) {
             Err(error @ RuntimeSolveError::CompiledExecution { .. }) => return Err(error),
             Err(_) => return Ok(false),
             Ok(_) => {}
@@ -1662,6 +1695,43 @@ fn on_relation_surface(
     repeats
 }
 
+/// The relation pass a cycle was found in: how it settles its discrete rows.
+#[derive(Clone, Copy)]
+struct RelationPass {
+    row_filter: EventUpdateRowFilter,
+    event_iteration: usize,
+}
+
+impl RelationPass {
+    const fn new(row_filter: EventUpdateRowFilter, event_iteration: usize) -> Self {
+        Self {
+            row_filter,
+            event_iteration,
+        }
+    }
+}
+
+/// One joint assignment of sides under test: `sides` for the `(root, memory
+/// parameter)` pairs of `candidates`, the relation `overrides` that hold it
+/// while the discrete rows settle, and the `pass` it is tested in.
+struct AssignedMode<'a> {
+    candidates: &'a [(usize, usize)],
+    sides: &'a [f64],
+    overrides: Vec<(usize, f64)>,
+    pass: RelationPass,
+}
+
+/// The relation overrides of a mode: the `held` ones of other roots, then
+/// each of `roots` at its side. The discrete settle recomputes a relation's
+/// memory from its root unless an override holds it, so these are what make a
+/// mode under test the mode that is tested.
+fn mode_overrides(held: &[(usize, f64)], roots: &[usize], sides: &[f64]) -> Vec<(usize, f64)> {
+    let mut overrides = held.to_vec();
+    drop_overrides_of(&mut overrides, roots);
+    overrides.extend(roots.iter().copied().zip(sides.iter().copied()));
+    overrides
+}
+
 /// What a mode search over a relation cycle found.
 enum ModeSearch {
     /// A consistent joint mode, now pinned through the relation overrides.
@@ -1703,5 +1773,17 @@ mod override_tests {
         let mut overrides = vec![(3, 1.0), (1, 0.0), (5, 1.0), (1, 1.0)];
         drop_overrides_of(&mut overrides, &[1, 4]);
         assert_eq!(overrides, vec![(3, 1.0), (5, 1.0)]);
+    }
+
+    /// A mode holds each of its roots at the assigned side, replacing a side
+    /// held before, and leaves the other roots' overrides as they were.
+    #[test]
+    fn a_mode_holds_its_roots_at_their_sides_beside_the_other_overrides() {
+        let held = [(3, 1.0), (1, 0.0), (5, 1.0)];
+        assert_eq!(
+            mode_overrides(&held, &[1, 4], &[1.0, 0.0]),
+            vec![(3, 1.0), (5, 1.0), (1, 1.0), (4, 0.0)]
+        );
+        assert_eq!(mode_overrides(&[], &[7], &[1.0]), vec![(7, 1.0)]);
     }
 }

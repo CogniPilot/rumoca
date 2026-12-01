@@ -14,6 +14,7 @@ mod on_demand_derivatives;
 mod precompiled;
 mod rejected_writes;
 mod session_surface;
+mod time_event_boundary;
 
 use indexmap::IndexMap;
 use rumoca_ir_solve as solve;

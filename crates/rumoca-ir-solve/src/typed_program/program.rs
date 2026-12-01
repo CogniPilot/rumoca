@@ -16,6 +16,7 @@ mod native;
 mod operation_visit;
 pub(super) mod parameter_stage;
 mod pass_flow;
+mod print_layout;
 pub(crate) mod print_plan;
 mod read_flow;
 mod storage_class;
@@ -583,26 +584,22 @@ impl SolveSpannedOperation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedProgram {
     arithmetic: SolveArithmeticProfile,
     slots: Box<[SolveSlot]>,
     register_types: Box<[SolveValueType]>,
     operations: Box<[SolveSpannedOperation]>,
     assigned_states: AssignedStateLayout,
-    #[serde(serialize_with = "storage_plan::derived")]
     storage: SolveStoragePlan,
-    #[serde(serialize_with = "storage_plan::derived")]
     print: SolvePrintPlan,
-    #[serde(skip)]
+    /// What a C printer reads beside the program, built on first use; see
+    /// [`print_layout::PrintLayout`].
+    print_layout: print_layout::PrintLayoutCell,
     read_flow: read_flow::ReadFlow,
-    #[serde(skip)]
     fault_flow: fault_flow::FaultFlow,
-    #[serde(skip)]
     loop_flow: loop_flow::LoopFlow,
-    #[serde(skip)]
     pass_flow: pass_flow::PassFlow,
-    #[serde(skip)]
     call_demands: Box<[Option<SolveOutputDemand>]>,
 }
 
@@ -633,6 +630,7 @@ impl TypedProgram {
             assigned_states,
             storage,
             print,
+            print_layout: print_layout::PrintLayoutCell::default(),
             read_flow,
             fault_flow,
             loop_flow,

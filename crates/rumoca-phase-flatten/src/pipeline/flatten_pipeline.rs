@@ -70,6 +70,7 @@ pub(crate) fn initialize_flat_metadata(
     flat.enumeration_type_roots = overlay.enumeration_type_roots.clone();
     restrict_type_identities_to_closure(flat, overlay, closure);
     flat.is_partial = overlay.is_partial;
+    flat.root_class_span = overlay.root_class_span;
     flat.class_type = overlay.class_type.clone();
     flat.model_description = overlay.root_description.clone();
 }

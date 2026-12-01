@@ -21,6 +21,7 @@ mod model_resolution;
 mod point_inspection;
 mod projection_report;
 pub(crate) mod sim_defaults;
+mod simulation_failure;
 mod value;
 #[cfg(test)]
 use debug_tracing::expand_trace_filter;
@@ -1791,21 +1792,6 @@ pub(crate) fn compile_str_dae_with_inferred_model(
     Ok((result, model))
 }
 
-/// Render a typed simulation failure for the CLI, keeping the SPEC_0008 code
-/// (`EL0xx` / `ES0xx` / `EX0xx`) the error already carries in the same
-/// `[CODE] message` form the compile paths print. Flattening the error with
-/// `anyhow::Error::msg` drops the code, leaving a CLI user with no triage
-/// handle for a defect the LSP reports by code.
-///
-/// Shared with the value-returning `sim` entry point (`cli::value`) and with
-/// the `--inspect` dumps in [`crate::sim_inspect`], so every surface renders
-/// one identity for the same failure.
-pub(crate) fn simulation_failure_error(
-    error: &rumoca_sim::SimulationDiagnosticError,
-) -> anyhow::Error {
-    anyhow::anyhow!("[{}] {error}", error.diagnostic_code())
-}
-
 /// Parse one `--input NAME=VALUE` initial input.
 fn parse_initial_input(text: &str) -> std::result::Result<(String, f64), String> {
     let (name, value) = text
@@ -1824,7 +1810,7 @@ fn parse_initial_input(text: &str) -> std::result::Result<(String, f64), String>
 /// how the controller ended the session (`0` after `close`).
 fn serve_stdio_session(dae: &Dae, opts: SimOptions) -> Result<()> {
     let mut session = rumoca_sim::SimulationSession::new(dae, opts)
-        .map_err(|error| simulation_failure_error(&error))?;
+        .map_err(|error| simulation_failure_error(error, Some(dae.source_map())))?;
     let exit = rumoca_sim::serve_session(
         &mut session,
         std::io::stdin().lock(),
@@ -1873,7 +1859,7 @@ fn run_simulation(run: SimulationRun<'_>) -> Result<()> {
     // as "step size too small"), this re-runs once with NaN tracing so the
     // offending variable(s) are named for the user.
     let sim = projection_report::simulate(run.dae, &opts)
-        .map_err(|error| simulation_failure_error(&error))?;
+        .map_err(|error| simulation_failure_error(error, Some(run.dae.source_map())))?;
     eprintln!(
         "Simulation complete: {} time points, {} variables",
         sim.times.len(),
@@ -1953,4 +1939,6 @@ pub(crate) fn validate_solver_label(solver_label: &str) -> Result<()> {
 // `simulate_to_value`) for the Python `cli` binding live in a child module so
 // `cli.rs` stays focused on argument parsing + the binary's print/write
 // dispatch. The child reuses this module's private compute helpers via `super::`.
+pub use simulation_failure::SimulationFailure;
+pub(crate) use simulation_failure::simulation_failure_error;
 pub use value::{compile_to_value, simulate_to_value};

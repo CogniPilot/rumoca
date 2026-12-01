@@ -25,9 +25,12 @@ bincode = { workspace = true }
 # so a test can prove which Solve program the emitted C was printed from.
 blake3 = { workspace = true }
 self_cell = { workspace = true }
+# Transitional (print_layout::storage): the C storage decisions count register
+# uses over each operation's serialized form, byte-identical to the printer that
+# made them, until a reviewed change counts true reads.
+serde_json = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 
 [lints]
 workspace = true

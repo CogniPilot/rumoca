@@ -42,15 +42,19 @@ use super::variables::{
 use super::{DirectStateConstraint, HolonomicConstraint, LiftedManifoldOwner, ManifoldConstraint};
 use crate::StructuralError;
 
-/// Replay checked owners while retaining model-wide external resources.
+/// Replay checked owners while retaining the model-wide facts: external
+/// resources and whether the root class is partial.
 fn construct_replay<F>(model: &dae::Dae, build: F) -> Result<dae::Dae, dae::DaeConstructionError>
 where
     F: for<'target> FnOnce(
         &mut dae::DaeConstruction<'target>,
     ) -> Result<(), dae::DaeConstructionError>,
 {
-    dae::Dae::construct(model.source_map().clone(), build)
-        .map(|rebuilt| rebuilt.with_external_tables(model.external_tables().to_vec()))
+    dae::Dae::construct(model.source_map().clone(), build).map(|rebuilt| {
+        rebuilt
+            .with_external_tables(model.external_tables().to_vec())
+            .with_partial_root(model.partial_root())
+    })
 }
 
 pub(super) fn rebuild_derivative_aliases(

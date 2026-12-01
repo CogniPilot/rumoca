@@ -136,26 +136,16 @@ fn dae_model_outcome_and_warnings_with_options(
     Option<StrictCompileWarnings>,
     PolicyWarnings,
 ) {
-    notify_compile_phase(FailedPhase::Instantiate, CompilePhaseEvent::Started);
-    let instantiate_start = maybe_start_timer();
-    let instantiate_outcome = InstantiatedModelOutcome::from_instantiation_outcome(
-        instantiate_model_with_outcome_options(tree, model_name, instantiation_options),
-    );
-    maybe_record_compile_phase_timing(FailedPhase::Instantiate, instantiate_start);
-    notify_compile_phase(FailedPhase::Instantiate, CompilePhaseEvent::Completed);
-
-    notify_compile_phase(FailedPhase::Typecheck, CompilePhaseEvent::Started);
-    let typecheck_start = maybe_start_timer();
-    let (typed_outcome, typechecked_built, unit_metadata) = typed_model_outcome_from_instantiated(
+    let instruments = PhaseInstruments::UNCACHED_PIPELINE;
+    let instantiate_outcome =
+        instantiate_phase(tree, model_name, instantiation_options, instruments);
+    let (typed_outcome, unit_metadata) = typecheck_phase(
         tree,
         model_name,
         instantiate_outcome,
         policies.unit_metadata,
+        instruments,
     );
-    if typechecked_built {
-        maybe_record_compile_phase_timing(FailedPhase::Typecheck, typecheck_start);
-    }
-    notify_compile_phase(FailedPhase::Typecheck, CompilePhaseEvent::Completed);
     let synthesized = match &typed_outcome {
         TypedModelOutcome::Success(overlay) => Some((
             overlay.synthesized_inners.clone(),
@@ -164,28 +154,15 @@ fn dae_model_outcome_and_warnings_with_options(
         _ => None,
     };
 
-    notify_compile_phase(FailedPhase::Flatten, CompilePhaseEvent::Started);
-    let flatten_start = maybe_start_timer();
-    let closure = reachable_closure_for_tree(tree, model_name);
-    let (flat_outcome, flattened_built, connector_quantity) = flat_model_outcome_from_typed(
+    let (flat_outcome, connector_quantity) = flatten_phase(
         tree,
         model_name,
-        &closure,
+        || reachable_closure_for_tree(tree, model_name),
         typed_outcome,
         policies.connector_quantity,
+        instruments,
     );
-    if flattened_built {
-        maybe_record_compile_phase_timing(FailedPhase::Flatten, flatten_start);
-    }
-    notify_compile_phase(FailedPhase::Flatten, CompilePhaseEvent::Completed);
-
-    notify_compile_phase(FailedPhase::ToDae, CompilePhaseEvent::Started);
-    let todae_start = maybe_start_timer();
-    let (dae_outcome, todae_built) = dae_model_outcome_from_flat(tree, flat_outcome, dae_options);
-    if todae_built {
-        maybe_record_compile_phase_timing(FailedPhase::ToDae, todae_start);
-    }
-    notify_compile_phase(FailedPhase::ToDae, CompilePhaseEvent::Completed);
+    let dae_outcome = todae_phase(tree, model_name, flat_outcome, dae_options, instruments);
 
     let warnings = match (&dae_outcome, synthesized) {
         (
@@ -299,7 +276,83 @@ pub(super) fn compile_model_dae_internal_with_warnings(
     )
 }
 
-pub(super) fn typed_model_outcome_from_instantiated(
+/// Instantiate `model_name`: the one way a compile instantiates a model.
+pub(super) fn instantiate_phase(
+    tree: &ast::ClassTree,
+    model_name: &str,
+    options: InstantiateOptions,
+    instruments: PhaseInstruments,
+) -> InstantiatedModelOutcome {
+    run_model_phase(FailedPhase::Instantiate, model_name, instruments, || {
+        let outcome = InstantiatedModelOutcome::from_instantiation_outcome(
+            instantiate_model_with_outcome_options(tree, model_name, options),
+        );
+        (outcome, true)
+    })
+    .0
+}
+
+/// Typecheck an instantiated model: the one way a compile typechecks. Also
+/// returns the unit-metadata warnings the typecheck produced.
+pub(super) fn typecheck_phase(
+    tree: &ast::ClassTree,
+    model_name: &str,
+    instantiated: InstantiatedModelOutcome,
+    unit_metadata_policy: UnitMetadataPolicy,
+    instruments: PhaseInstruments,
+) -> (TypedModelOutcome, Vec<CommonDiagnostic>) {
+    run_model_phase(FailedPhase::Typecheck, model_name, instruments, || {
+        let (typed, built, warnings) = typed_model_outcome_from_instantiated(
+            tree,
+            model_name,
+            instantiated,
+            unit_metadata_policy,
+        );
+        ((typed, warnings), built)
+    })
+    .0
+}
+
+/// Flatten a typed model: the one way a compile flattens. `closure` computes
+/// the model's reachable closure inside the phase. Also returns the
+/// connector-quantity warnings the flatten produced.
+pub(super) fn flatten_phase(
+    tree: &ast::ClassTree,
+    model_name: &str,
+    closure: impl FnOnce() -> ReachableModelClosure,
+    typed: TypedModelOutcome,
+    connector_quantity_policy: ConnectorQuantityPolicy,
+    instruments: PhaseInstruments,
+) -> (FlatModelOutcome, Vec<CommonDiagnostic>) {
+    run_model_phase(FailedPhase::Flatten, model_name, instruments, || {
+        let closure = closure();
+        let (flat, built, warnings) = flat_model_outcome_from_typed(
+            tree,
+            model_name,
+            &closure,
+            typed,
+            connector_quantity_policy,
+        );
+        ((flat, warnings), built)
+    })
+    .0
+}
+
+/// Lower a flat model to a DAE: the one way a compile builds a DAE.
+pub(super) fn todae_phase(
+    tree: &ast::ClassTree,
+    model_name: &str,
+    flat: FlatModelOutcome,
+    dae_options: rumoca_phase_dae::ToDaeOptions,
+    instruments: PhaseInstruments,
+) -> DaeModelOutcome {
+    run_model_phase(FailedPhase::ToDae, model_name, instruments, || {
+        dae_model_outcome_from_flat(tree, flat, dae_options)
+    })
+    .0
+}
+
+fn typed_model_outcome_from_instantiated(
     tree: &ast::ClassTree,
     model_name: &str,
     instantiate_outcome: InstantiatedModelOutcome,
@@ -358,7 +411,7 @@ pub(super) fn typed_model_outcome_from_instantiated(
     }
 }
 
-pub(super) fn flat_model_outcome_from_typed(
+fn flat_model_outcome_from_typed(
     tree: &ast::ClassTree,
     model_name: &str,
     closure: &ReachableModelClosure,
@@ -418,7 +471,7 @@ pub(super) fn flat_model_outcome_from_typed(
     }
 }
 
-pub(super) fn dae_model_outcome_from_flat(
+fn dae_model_outcome_from_flat(
     tree: &ast::ClassTree,
     flat_outcome: FlatModelOutcome,
     dae_options: rumoca_phase_dae::ToDaeOptions,
@@ -795,16 +848,22 @@ fn finalize_strict_compile_report_from_uncached_targets_impl(
             )
         });
 
-        targets.par_iter().for_each_with(result_tx, |tx, name| {
-            let (result, warnings) = compile_model_internal_with_options_and_policies(
-                tree,
-                name,
-                instantiation_options.clone(),
-                dae_options,
-                policies,
-            );
-            let _ = tx.send((name.clone(), result, warnings));
-        });
+        targets.par_iter().for_each_with(
+            result_tx,
+            recompute_log::in_current_capture_with(
+                |tx: &mut std::sync::mpsc::SyncSender<(String, PhaseResult, PolicyWarnings)>,
+                 name: &String| {
+                    let (result, warnings) = compile_model_internal_with_options_and_policies(
+                        tree,
+                        name,
+                        instantiation_options.clone(),
+                        dae_options,
+                        policies,
+                    );
+                    let _ = tx.send((name.clone(), result, warnings));
+                },
+            ),
+        );
 
         consumer
             .join()

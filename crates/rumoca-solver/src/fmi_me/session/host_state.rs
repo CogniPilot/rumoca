@@ -592,7 +592,11 @@ impl MeHostState {
             self.retained_indicators.clear();
             return Ok(());
         }
-        let refreshed = self.anchor().indicators_at(self.time, &self.states)?;
+        // The retained value is the lower side of the next scan, so it is
+        // judged against the boundary that scan uses.
+        let refreshed =
+            self.anchor()
+                .indicators_at(self.time, self.next_event_time, &self.states)?;
         self.retained_indicators = refreshed;
         Ok(())
     }
@@ -819,15 +823,19 @@ fn admissible_event_left_coordinate(
 /// exactly `(time, states)`: the one place the host evaluates event indicators.
 ///
 /// The root scan and the retained left value both read through here, so the
-/// two sides of every sign comparison describe the same coordinate.
+/// two sides of every sign comparison describe the same coordinate. That
+/// includes the side of a time event: at `time >= event_boundary` the
+/// component evaluates the boundary's left limit, so every caller states the
+/// boundary its scan judges against (`None` when there is none).
 pub(super) fn indicators_at_coordinate(
     kernel: &Rc<MeKernelCell>,
-    time: MeTime,
+    time: f64,
+    event_boundary: Option<f64>,
     states: &[f64],
     indicators: &mut Vec<f64>,
 ) -> Result<(), MeSessionError> {
     let mut kernel = kernel.borrow_mut()?;
-    kernel.set_time(time)?;
+    kernel.set_time(MeTime::new(time, event_boundary))?;
     kernel.set_continuous_states(states)?;
     indicators.clear();
     kernel.get_event_indicators(indicators)?;
@@ -912,11 +920,12 @@ impl AcceptedAnchor<'_> {
     pub(super) fn indicators_at(
         &self,
         time: f64,
+        event_boundary: Option<f64>,
         states: &[f64],
     ) -> Result<Vec<f64>, MeSessionError> {
         let mut indicators = Vec::new();
         let attempted =
-            indicators_at_coordinate(self.kernel, MeTime::at(time), states, &mut indicators)
+            indicators_at_coordinate(self.kernel, time, event_boundary, states, &mut indicators)
                 .map(|()| indicators);
         self.settle(attempted)
     }

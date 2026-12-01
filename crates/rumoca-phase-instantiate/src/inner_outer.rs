@@ -7,10 +7,9 @@ use super::{
     ComponentImports, ComponentInstantiationScope, IndexMap, InnerDeclaration, InstantiateContext,
     InstantiateError, InstantiateEvalCtx, InstantiateOptions, InstantiateResult, MissingInnerInfo,
     OuterValues, TypeOverrideMap, ast, component_declaration_source_scope,
-    description_tokens_to_string, evaluate_component_condition_with_outer_values,
-    extract_bool_params_with_mods, extract_real_params_with_mods, find_class_in_tree,
-    get_or_compute_template, instantiate_class, instantiate_component,
-    is_type_compatible_with_def_id, location_to_span, path_utils,
+    evaluate_component_condition_with_outer_values, extract_bool_params_with_mods,
+    extract_real_params_with_mods, find_class_in_tree, get_or_compute_template, instantiate_class,
+    instantiate_component, is_type_compatible_with_def_id, location_to_span, path_utils,
     resolve_effective_components_for_eval, try_eval_real_expr,
 };
 use rustc_hash::FxHashMap;
@@ -79,11 +78,7 @@ pub(crate) fn retry_with_synthetic_inners(
 
     let mut ctx = InstantiateContext::with_options(options);
     ctx.index_source_scopes(tree);
-    let mut overlay = ast::InstanceOverlay::new();
-    ctx.set_allow_partial_instantiation(model.partial);
-    overlay.is_partial = model.partial;
-    overlay.class_type = model.class_type.clone();
-    overlay.root_description = description_tokens_to_string(&model.description);
+    let mut overlay = super::entry::begin_root_overlay(tree, &mut ctx, model);
     let root_instance_id = overlay.alloc_id();
 
     let mut messages: Vec<String> = Vec::new();

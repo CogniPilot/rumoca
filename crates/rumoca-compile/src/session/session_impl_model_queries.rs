@@ -130,39 +130,42 @@ impl Session {
         &mut self,
         tree: &ast::ClassTree,
         model_name: &str,
+        record_compile_timings: bool,
     ) -> InstantiatedModelOutcome {
-        InstantiatedModelOutcome::from_instantiation_outcome(
-            instantiate_model_with_outcome_options(
-                tree,
-                model_name,
-                self.instantiation_options.clone(),
-            ),
+        instantiate_phase(
+            tree,
+            model_name,
+            self.instantiation_options.clone(),
+            PhaseInstruments::session_stage(record_compile_timings),
         )
     }
 
-    fn instantiated_model_query_with_status(
+    fn instantiated_model_query(
         &mut self,
         tree: &ast::ClassTree,
         mode: ResolveBuildMode,
         model_name: &str,
-    ) -> (InstantiatedModelOutcome, bool) {
+        record_compile_timings: bool,
+    ) -> InstantiatedModelOutcome {
         let Some(model_key) = self.model_key_query(model_name) else {
             record_instantiated_model_cache_miss();
-            record_instantiated_model_build();
-            return (self.build_instantiated_model(tree, model_name), true);
+            return self.build_instantiated_model(tree, model_name, record_compile_timings);
         };
 
         let fingerprint = self.model_dependency_fingerprint(tree, mode, model_name);
         if let Some(cached) = self.cached_instantiated_model(&model_key, mode, fingerprint) {
             record_instantiated_model_cache_hit();
-            return (cached, false);
+            return cached;
         }
 
         record_instantiated_model_cache_miss();
-        let outcome = self.build_instantiated_model(tree, &model_key.qualified_name());
-        record_instantiated_model_build();
+        let outcome = self.build_instantiated_model(
+            tree,
+            &model_key.qualified_name(),
+            record_compile_timings,
+        );
         self.insert_instantiated_model(model_key, mode, fingerprint, outcome.clone());
-        (outcome, true)
+        outcome
     }
 
     fn cached_typed_model(
@@ -226,37 +229,19 @@ impl Session {
         model_name: &str,
         record_compile_timings: bool,
     ) -> TypedModelOutcome {
-        let instantiate_started = if record_compile_timings {
-            maybe_start_timer()
-        } else {
-            None
-        };
-
+        let instruments = PhaseInstruments::session_stage(record_compile_timings);
         let Some(model_key) = self.model_key_query(model_name) else {
             record_typed_model_cache_miss();
             record_instantiated_model_cache_miss();
-            let instantiated = self.build_instantiated_model(tree, model_name);
-            record_instantiated_model_build();
-            if record_compile_timings {
-                maybe_record_compile_phase_timing(FailedPhase::Instantiate, instantiate_started);
-            }
-            let typecheck_started = if record_compile_timings {
-                maybe_start_timer()
-            } else {
-                None
-            };
-            let (typed, typechecked_built, warnings) = typed_model_outcome_from_instantiated(
+            let instantiated =
+                self.build_instantiated_model(tree, model_name, record_compile_timings);
+            let (typed, warnings) = typecheck_phase(
                 tree,
                 model_name,
                 instantiated,
                 self.compile_policies.unit_metadata,
+                instruments,
             );
-            if record_compile_timings && typechecked_built {
-                maybe_record_compile_phase_timing(FailedPhase::Typecheck, typecheck_started);
-            }
-            if typechecked_built {
-                record_typed_model_build();
-            }
             self.unit_metadata_warnings_by_model
                 .insert(model_name.to_string(), warnings);
             return typed;
@@ -271,29 +256,15 @@ impl Session {
         }
 
         record_typed_model_cache_miss();
-        let (instantiated, instantiated_built) =
-            self.instantiated_model_query_with_status(tree, mode, model_name);
-        if record_compile_timings && instantiated_built {
-            maybe_record_compile_phase_timing(FailedPhase::Instantiate, instantiate_started);
-        }
-
-        let typecheck_started = if record_compile_timings {
-            maybe_start_timer()
-        } else {
-            None
-        };
-        let (typed, typechecked_built, warnings) = typed_model_outcome_from_instantiated(
+        let instantiated =
+            self.instantiated_model_query(tree, mode, model_name, record_compile_timings);
+        let (typed, warnings) = typecheck_phase(
             tree,
             model_name,
             instantiated,
             self.compile_policies.unit_metadata,
+            instruments,
         );
-        if record_compile_timings && typechecked_built {
-            maybe_record_compile_phase_timing(FailedPhase::Typecheck, typecheck_started);
-        }
-        if typechecked_built {
-            record_typed_model_build();
-        }
 
         self.insert_typed_model(
             model_key,
@@ -380,26 +351,8 @@ impl Session {
         let Some(model_key) = self.model_key_query(model_name) else {
             record_flat_model_cache_miss();
             let typed = self.typed_model_query_impl(tree, mode, model_name, record_compile_timings);
-            let flatten_started = if record_compile_timings {
-                maybe_start_timer()
-            } else {
-                None
-            };
-            let closure = self.reachable_model_closure_query(tree, mode, model_name);
-            let (flat, flattened_built, connector_quantity_warnings) =
-                flat_model_outcome_from_typed(
-                    tree,
-                    model_name,
-                    &closure,
-                    typed,
-                    self.compile_policies.connector_quantity,
-                );
-            if record_compile_timings && flattened_built {
-                maybe_record_compile_phase_timing(FailedPhase::Flatten, flatten_started);
-            }
-            if flattened_built {
-                record_flat_model_build();
-            }
+            let (flat, connector_quantity_warnings) =
+                self.flatten_typed_model(tree, mode, model_name, typed, record_compile_timings);
             self.connector_quantity_warnings_by_model
                 .insert(model_name.to_string(), connector_quantity_warnings);
             return flat;
@@ -423,25 +376,8 @@ impl Session {
 
         record_flat_model_cache_miss();
         let typed = self.typed_model_query_impl(tree, mode, model_name, record_compile_timings);
-        let flatten_started = if record_compile_timings {
-            maybe_start_timer()
-        } else {
-            None
-        };
-        let closure = self.reachable_model_closure_query(tree, mode, model_name);
-        let (flat, flattened_built, connector_quantity_warnings) = flat_model_outcome_from_typed(
-            tree,
-            model_name,
-            &closure,
-            typed,
-            self.compile_policies.connector_quantity,
-        );
-        if record_compile_timings && flattened_built {
-            maybe_record_compile_phase_timing(FailedPhase::Flatten, flatten_started);
-        }
-        if flattened_built {
-            record_flat_model_build();
-        }
+        let (flat, connector_quantity_warnings) =
+            self.flatten_typed_model(tree, mode, model_name, typed, record_compile_timings);
 
         self.connector_quantity_warnings_by_model
             .insert(model_name.to_string(), connector_quantity_warnings.clone());
@@ -453,6 +389,27 @@ impl Session {
             connector_quantity_warnings,
         );
         flat
+    }
+
+    /// Flatten a typed model on the session path, with its reachable closure
+    /// computed inside the phase.
+    fn flatten_typed_model(
+        &mut self,
+        tree: &ast::ClassTree,
+        mode: ResolveBuildMode,
+        model_name: &str,
+        typed: TypedModelOutcome,
+        record_compile_timings: bool,
+    ) -> (FlatModelOutcome, Vec<CommonDiagnostic>) {
+        let connector_quantity_policy = self.compile_policies.connector_quantity;
+        flatten_phase(
+            tree,
+            model_name,
+            || self.reachable_model_closure_query(tree, mode, model_name),
+            typed,
+            connector_quantity_policy,
+            PhaseInstruments::session_stage(record_compile_timings),
+        )
     }
 
     fn cached_dae_model(
@@ -506,18 +463,13 @@ impl Session {
         let Some(model_key) = self.model_key_query(model_name) else {
             record_dae_model_cache_miss();
             let flat = self.flat_model_query_impl(tree, mode, model_name, record_compile_timings);
-            let todae_started = if record_compile_timings {
-                maybe_start_timer()
-            } else {
-                None
-            };
-            let (dae, todae_built) = dae_model_outcome_from_flat(tree, flat, self.dae_options);
-            if record_compile_timings && todae_built {
-                maybe_record_compile_phase_timing(FailedPhase::ToDae, todae_started);
-            }
-            if todae_built {
-                record_dae_model_build();
-            }
+            let dae = todae_phase(
+                tree,
+                model_name,
+                flat,
+                self.dae_options,
+                PhaseInstruments::session_stage(record_compile_timings),
+            );
             return dae;
         };
 
@@ -543,18 +495,13 @@ impl Session {
             .get(model_name)
             .cloned()
             .unwrap_or_default();
-        let todae_started = if record_compile_timings {
-            maybe_start_timer()
-        } else {
-            None
-        };
-        let (dae, todae_built) = dae_model_outcome_from_flat(tree, flat, self.dae_options);
-        if record_compile_timings && todae_built {
-            maybe_record_compile_phase_timing(FailedPhase::ToDae, todae_started);
-        }
-        if todae_built {
-            record_dae_model_build();
-        }
+        let dae = todae_phase(
+            tree,
+            model_name,
+            flat,
+            self.dae_options,
+            PhaseInstruments::session_stage(record_compile_timings),
+        );
 
         self.insert_dae_model(
             model_key,

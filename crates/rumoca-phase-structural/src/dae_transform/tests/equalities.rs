@@ -1390,6 +1390,21 @@ fn structural_reconstruction_preserves_retained_table_resources() {
     );
 }
 
+/// The partial-root fact is model-wide like the table resources: a rebuilt DAE
+/// keeps it, so Solve lowering still refuses a partial root after reduction.
+#[test]
+fn structural_reconstruction_preserves_the_partial_root_fact() {
+    let span = rumoca_core::Span::from_offsets(rumoca_core::SourceId::DUMMY, 0, 7);
+    let root = dae::PartialRoot { span: Some(span) };
+    let model = alias_chain_model().with_partial_root(Some(root));
+    let prepared = prepare_for_solve(&model).expect("alias chain rebuilds");
+    let transformed = match prepared {
+        PreparedDae::Transformed { dae, .. } => dae,
+        PreparedDae::Borrowed { .. } => panic!("fixture must exercise reconstruction"),
+    };
+    assert_eq!(transformed.partial_root(), Some(root));
+}
+
 #[test]
 fn connector_alias_chain_demotes_the_redundant_state_and_matches() {
     let model = alias_chain_model();
