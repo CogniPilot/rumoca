@@ -175,7 +175,9 @@ pub use initialization::{InitializationSolveSystem, InitializationSystemInput};
 /// 93 carries `LinearOp::TensorIntegerPower`, the elementwise literal power,
 /// which renumbers every later `LinearOp` variant.
 /// 94 carries the accepted-step assertion refresh plan in the refresh owners.
-pub const SOLVE_SCHEMA_VERSION: u16 = 94;
+/// 95 nests a phasor's component scalars, which an angle may be recorded
+/// without.
+pub const SOLVE_SCHEMA_VERSION: u16 = 95;
 
 pub fn source_span_from_offsets(source: u64, start: usize, end: usize) -> Span {
     Span::from_offsets(SourceId(source), start, end)

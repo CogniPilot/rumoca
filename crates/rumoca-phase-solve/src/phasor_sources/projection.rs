@@ -41,6 +41,18 @@ pub(super) fn index<'dae>(
     frame: Option<&CallFrame<'_, 'dae>>,
     query: &ProofQuery<'dae>,
 ) -> Option<ScalarCoordinate> {
+    let scalar = literal_scalar(view, base, subscripts, frame, query)?;
+    coordinate(view, base, scalar, frame, query)
+}
+
+/// The scalar of `base` full literal subscripts select, row-major.
+fn literal_scalar<'dae>(
+    view: dae::DaeView<'dae>,
+    base: dae::ExprId<'dae>,
+    subscripts: dae::SubscriptsView<'dae>,
+    frame: Option<&CallFrame<'_, 'dae>>,
+    query: &ProofQuery<'dae>,
+) -> Option<usize> {
     let dimensions = view.expression(base)?.value_type().dimensions();
     if subscripts.len() != dimensions.len() {
         return None;
@@ -57,8 +69,77 @@ pub(super) fn index<'dae>(
             u32::try_from(value.checked_sub(1)?).ok()
         })
         .collect::<Option<Vec<_>>>()?;
-    let scalar = rumoca_core::flatten_coordinates(dimensions, &coordinates)?;
-    coordinate(view, base, scalar, frame, query)
+    rumoca_core::flatten_coordinates(dimensions, &coordinates)
+}
+
+/// Scalar `scalar` of `expression`, read in `frame`, followed to the scalar
+/// expression that defines it, which `then` reads in its own frame. The walk
+/// passes a forwarded value, an array constructor, a call's array result with
+/// the call's arguments bound, and an array with one element replaced
+/// (`a[i] := v`): full literal subscripts naming this scalar select the
+/// assigned value, any other full literal subscripts leave the earlier array.
+fn defining_scalar<'dae, T>(
+    view: dae::DaeView<'dae>,
+    expression: dae::ExprId<'dae>,
+    scalar: usize,
+    frame: Option<&CallFrame<'_, 'dae>>,
+    query: &ProofQuery<'dae>,
+    then: &mut dyn FnMut(dae::ExprId<'dae>, Option<&CallFrame<'_, 'dae>>) -> Option<T>,
+) -> Option<T> {
+    if let Forward::Expression(next, frame) = forward(view, expression, frame) {
+        return defining_scalar(view, next, scalar, frame, query, then);
+    }
+    let node = view.expression(expression)?;
+    if node.value_type().is_scalar() {
+        return if scalar == 0 {
+            then(expression, frame)
+        } else {
+            None
+        };
+    }
+    if scalar >= node.value_type().scalar_count()? {
+        return None;
+    }
+    match node.operation() {
+        dae::ExpressionOperation::Array(elements) => {
+            let (element, scalar) = array_element(view, elements, scalar)?;
+            defining_scalar(view, element, scalar, frame, query, then)
+        }
+        dae::ExpressionOperation::ArrayUpdate {
+            base,
+            value,
+            subscripts,
+        } => {
+            if literal_scalar(view, base, subscripts, frame, query)? == scalar {
+                defining_scalar(view, value, 0, frame, query, then)
+            } else {
+                defining_scalar(view, base, scalar, frame, query, then)
+            }
+        }
+        dae::ExpressionOperation::Call {
+            function,
+            output,
+            arguments,
+            ..
+        } => {
+            if frame.is_some_and(|frame| frame.calls(function)) {
+                return None;
+            }
+            let callee = view.function(function)?;
+            if callee.is_external() {
+                return None;
+            }
+            let result = callee.result_values().rhs(output as usize)?;
+            let call = CallFrame {
+                call: expression,
+                function,
+                arguments,
+                parent: frame,
+            };
+            defining_scalar(view, result, scalar, Some(&call), query, then)
+        }
+        _ => None,
+    }
 }
 
 fn array_element<'dae>(
@@ -76,15 +157,16 @@ fn array_element<'dae>(
     None
 }
 
-/// Select an original scalar RHS and freeze its lexical points before any
-/// memoized proof runs. Each scalar owns a fresh query: no result can leak
-/// across binder values.
+/// Select an original scalar RHS, or the call whose array result holds it
+/// with the scalar's place in that result, and freeze its lexical points
+/// before any memoized proof runs. Each scalar owns a fresh query: no result
+/// can leak across binder values.
 fn select<'dae>(
     view: dae::DaeView<'dae>,
     expression: dae::ExprId<'dae>,
     scalar: usize,
     query: &mut ProofQuery<'dae>,
-) -> Option<dae::ExprId<'dae>> {
+) -> Option<(dae::ExprId<'dae>, usize)> {
     let node = view.expression(expression)?;
     if scalar >= node.value_type().scalar_count()? {
         return None;
@@ -104,7 +186,8 @@ fn select<'dae>(
             query.binders.insert(domain, point);
             select(view, body, scalar.checked_rem(count)?, query)
         }
-        _ if scalar == 0 && node.value_type().is_scalar() => Some(expression),
+        dae::ExpressionOperation::Call { .. } => Some((expression, scalar)),
+        _ if scalar == 0 && node.value_type().is_scalar() => Some((expression, 0)),
         _ => None,
     }
 }
@@ -143,6 +226,7 @@ pub(super) fn facts<'dae>(
                         node.operation(),
                         dae::ExpressionOperation::Array(_)
                             | dae::ExpressionOperation::Comprehension { .. }
+                            | dae::ExpressionOperation::Call { .. }
                     )
             })
         })
@@ -150,8 +234,12 @@ pub(super) fn facts<'dae>(
             (0..family.scalar_rows() as usize).filter_map(move |scalar| {
                 let mut query = ProofQuery::default();
                 let target = coordinate(view, target, scalar, None, &query)?;
-                let value = select(view, value, scalar, &mut query)?;
-                Some((target, phasor_of(view, value, target, &query)?))
+                let (value, scalar) = select(view, value, scalar, &mut query)?;
+                let phasor =
+                    defining_scalar(view, value, scalar, None, &query, &mut |value, frame| {
+                        phasor_of(view, value, target, frame, &query)
+                    })?;
+                Some((target, phasor))
             })
         })
 }

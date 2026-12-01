@@ -116,22 +116,90 @@ comparison, whose cases are in
 `cargo test -p xtask ratchet` runs the ratchet's tests, including one that
 crosses from every version the tracked baseline's chain reaches.
 
-### Certifications gained off the frame
+### Certification moves only on a frame-speed run
 
-The ratchet holds a promotion while the run newly certifies a model (certified
-now and not in the baseline, or a new certified target) on a shard more than
-1.5x off the frame, either way, or on a shard with no speed recorded. The
-gauge divides rumoca's stage times by OMC's slowdown, but rumoca slows less
-than OMC on a slow runner: the hosted runners come in two classes, at about
-1.0 and 2.6, and rumoca slows about 1.5-1.8x between them. A slow shard
-therefore shows a share about 1.5x smaller than the frame would, and a
-certification only that shard reaches would be locked in by the promotion and
-then lost on every frame-speed PR. The held run prints
-`certification gained on a runner more than 1.5x off the frame` with each
-model and its shard speed; a later run that measures the gain on a frame-speed
-shard promotes it. The PR gate does not apply this rule: a PR's run is still
-judged per model, so a PR on a slow runner can pass. The bound is
-`MAX_CERTIFYING_OFF_FRAME` in `rumoca_msl_quality::speed`.
+A run decides a model's certification only when its shard ran within 1.25x of
+the frame, either way (`CERTIFYING_FRAME_WINDOW` in `rumoca_msl_quality::speed`).
+The gauge divides rumoca's stage times by OMC's slowdown, and rumoca scales
+with runner speed almost as OMC does, but not model by model: a few models
+scale far less, so their share reads too small on a slow runner and too large
+on a fast one. The hosted runners come in classes at about 1.0, 1.44 and 2.6,
+and every certification that flipped between full runs had a measurement off
+the frame.
+
+Each model state records `certified_at`, the shard speed of the run that
+decided its certification. A run off the frame, or with no shard speed,
+decides nothing:
+
+- A model still scored strict-high keeps the certification the baseline holds
+  and the speed that decided it. It is neither gained nor lost.
+- A model the baseline does not certify stays uncertified. It appears in
+  `timing_margin_models` with the shard speed, and its share may be within the
+  margin.
+- A model that left strict-high is not carried, and a run whose speed gauge
+  was not trusted is still inconclusive (re-measure), as before.
+
+The snapshot a run writes already holds these decided states, and its
+`certified_strict_high_models` and `timing_margin_models` are derived from
+them, so the PR gate, the promotion ratchet and the promoted baseline all read
+one decision. A baseline never records a certification decided off the frame,
+so promotion needs no separate hold.
+
+A certification lost on a frame-speed run is judged by where it was decided.
+Decided in the frame, the loss is a regression. Decided off the frame, it is a
+correction: neither a regression nor an improvement, listed under its own
+heading, `certification corrections`, as
+`certification corrected (it was decided off the frame)`, and written by the
+promotion, also when nothing else changed; `promote-quality-baseline` lets only such a model leave the
+certified roster. A baseline from before gate version 16 records no
+`certified_at`; each of its certifications is read as decided by its own run,
+at that run's shard speed. A certified record with neither a `certified_at`
+nor a shard speed of its own run has no gauge to vouch for it, so a frame-speed
+run that loses it corrects it.
+
+The cost is that a certification change registers only when a frame-speed
+shard measures the model, and that a PR's real loss on an off-frame shard
+surfaces on a later frame-speed run.
+
+### A model's error is ranked only outside a band
+
+The accuracy ratchet does not compare a run's mean channel error with the
+baseline's bit for bit. A change that alters arithmetic in the last bit moves
+the error: by parts in 1e13 where the model does not amplify that bit, and by
+up to 22% where it does (a switch whose instant shifts, a tank that empties, a
+six-body orbit). That is neither a gain nor a loss of accuracy.
+
+Each model state records `ranked_mean_channel_bounded_l1`, the error it was
+last ranked at: its anchor. A run's `mean_channel_bounded_l1` is ranked against
+the anchor (`rumoca_msl_quality::ranking`):
+
+- **Risen**: above 2% over the anchor (`RANKING_BAND`) and above the ranking
+  floor (`RANKING_FLOOR`, 1e-4: 1% of the mean channel error a high-agreement
+  model may have). It must be stated in `msl_accuracy_changes.json`, with the
+  anchor as its earlier value.
+- **Improved**: below 2% under an anchor that is above the floor.
+- **Unranked**: anything else. Under the floor a model is at the reference's
+  own resolution.
+
+A ranked change moves the anchor to the run's error. An unranked run carries
+the anchor unchanged, so changes inside the band do not add up: the second one
+is ranked against where the first started. A baseline from before gate version
+16 records no anchor; each model is anchored at its own error.
+
+Both constants are engineering choices, not measurements. A model that
+amplifies a last-bit change by more than the band is still listed, and the
+statement is how such a change is accepted.
+
+### A channel one tool computes as exactly zero
+
+A quantity whose true value is zero comes out of a simulator either as an exact
+`0.0` or as roundoff of the operands that cancel, and Rumoca and OpenModelica
+do not agree on which. The comparator scores such a channel as no error when
+one trace is `0.0` at every compared sample and the other never exceeds 1e-3 of
+the channel's normalization scale, and marks it `exact_zero` in
+`sim_trace_comparison.json`. A real value against the other tool's zero is past
+that bound and stays a full disagreement. A channel that is exactly zero in
+neither tool is scored as before.
 
 ### Reviewed stage drops
 

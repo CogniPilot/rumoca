@@ -99,6 +99,11 @@
 //! trace does not carry. The sibling range is preferred precisely because it
 //! does not need to make that judgement.
 //!
+//! One case is decided before any scale is consulted for a verdict, and not by
+//! a residual threshold: a channel that one of the two tools computes as
+//! exactly zero has no error (see [`super::exact_zero`]). There the evidence
+//! that the quantity is zero is a tool's own output, not the size of a number.
+//!
 //! Discrete channels keep their historical `max(range, 1.0)` behaviour: a
 //! discrete level difference of one is a full disagreement by construction, and
 //! they neither contribute to nor consume an array group floor.

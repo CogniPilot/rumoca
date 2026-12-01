@@ -70,7 +70,9 @@ fn agreed(
     for member in component {
         if let Some(fact) = sources.get(member) {
             let fact = fact.as_ref()?;
-            if members.contains(&fact.operands.im) || members.contains(&fact.operands.re) {
+            if fact.operands.is_some_and(|operands| {
+                members.contains(&operands.im) || members.contains(&operands.re)
+            }) {
                 return None;
             }
             if answer.as_ref().is_some_and(|previous| previous != fact) {

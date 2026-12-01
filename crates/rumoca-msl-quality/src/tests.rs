@@ -1,5 +1,7 @@
 use super::*;
 
+mod ranking;
+
 fn simulated(band: BandLabel, channels: usize) -> ModelState {
     ModelState {
         stage: ModelStage::Simulated,
@@ -9,6 +11,8 @@ fn simulated(band: BandLabel, channels: usize) -> ModelState {
         trace_violation_mass: Some(0.0),
         mean_channel_bounded_l1: Some(0.0),
         certified: band == BandLabel::High,
+        certified_at: None,
+        ranked_mean_channel_bounded_l1: None,
         roster: false,
         stage_seconds: StageSeconds::default(),
     }
@@ -23,6 +27,8 @@ fn failed(stage: ModelStage, outcome: &str) -> ModelState {
         trace_violation_mass: None,
         mean_channel_bounded_l1: None,
         certified: false,
+        certified_at: None,
+        ranked_mean_channel_bounded_l1: None,
         roster: false,
         stage_seconds: StageSeconds::default(),
     }
@@ -162,10 +168,8 @@ fn a_newly_scored_model_is_progress_whatever_its_band() {
 
 #[test]
 fn losing_certification_is_a_regression() {
-    let mut held = simulated(BandLabel::High, 10);
-    held.certified = false;
     assert_eq!(
-        one(simulated(BandLabel::High, 10), held),
+        one(decided_at(Some(1.0), true), measured_at(Some(1.0), false)),
         Transition::Regressed(Regression::Uncertified)
     );
 }
@@ -177,55 +181,185 @@ fn certified_at(speed: Option<f64>) -> ModelState {
     state
 }
 
-fn uncertified() -> ModelState {
-    let mut state = simulated(BandLabel::High, 10);
-    state.certified = false;
+/// A model measured at shard speed `speed`, certified or not by that run, as
+/// a run writes it: no decision recorded yet.
+fn measured_at(speed: Option<f64>, certified: bool) -> ModelState {
+    let mut state = certified_at(speed);
+    state.certified = certified;
     state
 }
 
+/// A baseline record whose own run at `speed` decided its certification.
+fn decided_at(speed: Option<f64>, certified: bool) -> ModelState {
+    measured_at(speed, certified).decided_by_own_run()
+}
+
+fn carried(before: ModelState, after: ModelState) -> ModelState {
+    let before = ModelStates::from([("M".to_string(), before)]);
+    let after = ModelStates::from([("M".to_string(), after)]);
+    carry_decisions(&before, &after).remove("M").unwrap()
+}
+
+// The hosted runner classes sit at about 1.0, 1.44 and 2.6 of the frame
+// (rumoca's 3aeedb55 promotion certified SMEE_Rectifier and RoomCO2 at 2.55).
+
 #[test]
-fn only_a_certification_gained_off_the_frame_is_listed_for_promotion() {
-    // The two hosted runner classes sit at about 1.0 and 2.6 (rumoca's
-    // 3aeedb55 promotion certified SMEE_Rectifier and RoomCO2 at 2.55).
-    let before: ModelStates = [
-        ("Slow".to_string(), uncertified()),
-        ("Fast".to_string(), uncertified()),
-        ("Edge".to_string(), uncertified()),
-        ("Quick".to_string(), uncertified()),
-        ("NoGauge".to_string(), uncertified()),
-        ("Kept".to_string(), certified_at(Some(1.0))),
-    ]
-    .into();
-    let after: ModelStates = [
-        ("Slow".to_string(), certified_at(Some(2.55))),
-        ("Fast".to_string(), certified_at(Some(0.98))),
-        ("Edge".to_string(), certified_at(Some(1.5))),
-        ("Quick".to_string(), certified_at(Some(0.5))),
-        ("NoGauge".to_string(), certified_at(None)),
-        // Already certified: re-measured on a slow shard, it gains nothing.
-        ("Kept".to_string(), certified_at(Some(2.6))),
-        // A new target certified on a slow shard is a gain too.
-        ("New".to_string(), certified_at(Some(2.6))),
-        ("NewFast".to_string(), certified_at(Some(1.0))),
-    ]
-    .into();
+fn a_run_within_the_frame_window_decides_and_one_outside_does_not() {
+    for (speed, decides) in [
+        (Some(1.0), true),
+        (Some(1.25), true),
+        (Some(0.8), true),
+        (Some(1.26), false),
+        (Some(0.79), false),
+        (Some(1.44), false),
+        (Some(2.6), false),
+        (None, false),
+    ] {
+        assert_eq!(speed::in_certifying_frame(speed), decides, "{speed:?}");
+    }
+}
+
+#[test]
+fn a_certification_lost_off_the_frame_is_carried() {
+    let (before, after) = (decided_at(Some(1.0), true), measured_at(Some(2.6), false));
+    assert_eq!(one(before.clone(), after.clone()), Transition::Unchanged);
+    let state = carried(before, after);
+    assert!(state.certified);
+    // The speed that decided it stays; the run's own speed is still recorded.
+    assert_eq!(state.certified_at, Some(1.0));
+    assert_eq!(state.stage_seconds.speed, Some(2.6));
+}
+
+#[test]
+fn a_certification_gained_off_the_frame_is_carried_as_not_gained() {
+    let (before, after) = (decided_at(Some(1.0), false), measured_at(Some(2.6), true));
+    assert_eq!(one(before.clone(), after.clone()), Transition::Unchanged);
+    let state = carried(before, after);
+    assert!(!state.certified);
+    assert_eq!(state.certified_at, Some(1.0));
+}
+
+#[test]
+fn a_run_with_no_shard_speed_decides_no_certification() {
+    let lost = carried(decided_at(Some(1.0), true), measured_at(None, false));
+    assert!(lost.certified);
+    let gained = carried(decided_at(Some(1.0), false), measured_at(None, true));
+    assert!(!gained.certified);
     assert_eq!(
-        off_frame_certifications(&before, &after),
-        vec![
-            "New: certified at shard speed 2.60",
-            "NoGauge: certified with no shard speed",
-            "Quick: certified at shard speed 0.50",
-            "Slow: certified at shard speed 2.55",
-        ]
+        one(decided_at(Some(1.0), true), measured_at(None, false)),
+        Transition::Unchanged
     );
-    // The PR gate's own judgment is unchanged: a gain is not a regression.
-    let verdict = judge(&before, &after, &ReviewedChanges::default(), None, false);
+}
+
+#[test]
+fn a_certification_lost_in_the_frame_regresses_when_it_was_decided_in_the_frame() {
+    let (before, after) = (decided_at(Some(1.0), true), measured_at(Some(0.98), false));
+    assert_eq!(
+        one(before.clone(), after.clone()),
+        Transition::Regressed(Regression::Uncertified)
+    );
+    let state = carried(before, after);
+    assert!(!state.certified);
+    assert_eq!(state.certified_at, Some(0.98));
+}
+
+#[test]
+fn a_certification_decided_off_the_frame_and_lost_in_it_is_a_correction() {
+    // A baseline from before version 16 was decided by its own run.
+    let (before, after) = (decided_at(Some(2.56), true), measured_at(Some(1.0), false));
+    assert_eq!(one(before.clone(), after.clone()), Transition::Corrected);
+    let states = |state: ModelState| ModelStates::from([("M".to_string(), state)]);
+    let verdict = judge(
+        &states(before.clone()),
+        &states(after.clone()),
+        &ReviewedChanges::default(),
+        None,
+        false,
+    );
     assert!(verdict.regressions.is_empty(), "{:?}", verdict.regressions);
     assert!(
-        verdict.inconclusive.is_empty(),
+        verdict.improvements.is_empty(),
         "{:?}",
-        verdict.inconclusive
+        verdict.improvements
     );
+    assert_eq!(
+        verdict.corrections,
+        vec!["M: certification corrected (it was decided off the frame)"]
+    );
+    assert!(!carried(before, after).certified);
+}
+
+#[test]
+fn a_carried_certification_keeps_the_speed_that_decided_it() {
+    // Decided at 1.0, carried through a slow run, then lost at frame speed:
+    // the deciding speed is still 1.0, so the loss is a regression.
+    let decided = decided_at(Some(1.0), true);
+    let through_slow_run = carried(decided, measured_at(Some(2.6), false));
+    assert_eq!(through_slow_run.certified_at, Some(1.0));
+    assert_eq!(
+        one(through_slow_run, measured_at(Some(1.0), false)),
+        Transition::Regressed(Regression::Uncertified)
+    );
+}
+
+#[test]
+fn a_re_measured_run_is_decided_at_the_speed_it_was_certified_at() {
+    // The re-measurement's own speed is the shard-local one that set its
+    // budget; certification used the shard speed in `stage_seconds`.
+    let mut before = measured_at(Some(1.0), true);
+    before.stage_seconds.remeasured = Some(Remeasurement {
+        stage: "Sim".to_string(),
+        factor: 2.5,
+        speed: Some(2.5),
+    });
+    let before = before.decided_by_own_run();
+    assert_eq!(before.certified_at, Some(1.0));
+    assert_eq!(
+        one(before, measured_at(Some(1.0), false)),
+        Transition::Regressed(Regression::Uncertified)
+    );
+}
+
+#[test]
+fn a_model_that_left_strict_high_is_not_carried() {
+    let mut after = simulated(BandLabel::Near, 10);
+    after.stage_seconds.speed = Some(2.6);
+    let state = carried(decided_at(Some(1.0), true), after);
+    assert!(!state.certified);
+}
+
+#[test]
+fn an_untrusted_gauge_is_not_carried_and_stays_inconclusive() {
+    let mut after = measured_at(None, false);
+    after.stage_seconds.timing_inconclusive = Some("spread".to_string());
+    let before = decided_at(Some(1.0), true);
+    let state = carried(before.clone(), after);
+    assert!(!state.certified);
+    assert_eq!(
+        one(before, state),
+        Transition::Inconclusive("certification timing gauge inconclusive")
+    );
+}
+
+#[test]
+fn a_certification_gained_in_the_frame_is_decided_at_that_speed() {
+    let state = carried(decided_at(Some(2.6), false), measured_at(Some(1.1), true));
+    assert!(state.certified);
+    assert_eq!(state.certified_at, Some(1.1));
+}
+
+#[test]
+fn a_new_model_is_certified_only_by_a_run_in_the_frame() {
+    let none = ModelStates::new();
+    let after: ModelStates = [
+        ("Slow".to_string(), measured_at(Some(2.6), true)),
+        ("Frame".to_string(), measured_at(Some(1.0), true)),
+    ]
+    .into();
+    let states = carry_decisions(&none, &after);
+    assert!(!states["Slow"].certified);
+    assert_eq!(states["Slow"].certified_at, None);
+    assert!(states["Frame"].certified);
 }
 
 #[test]
@@ -721,10 +855,15 @@ fn losing_certification_on_an_untrusted_gauge_is_inconclusive_not_a_regression()
         one(certified.clone(), untrusted),
         Transition::Inconclusive("certification timing gauge inconclusive")
     );
-    let measured = ModelState {
+    // Both measured at frame speed: the loss is decided, and decided in the frame.
+    let mut certified = certified;
+    certified.stage_seconds.speed = Some(1.0);
+    let certified = certified.decided_by_own_run();
+    let mut measured = ModelState {
         certified: false,
         ..simulated(BandLabel::High, 2)
     };
+    measured.stage_seconds.speed = Some(1.0);
     assert_eq!(
         one(certified, measured),
         Transition::Regressed(Regression::Uncertified)

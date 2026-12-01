@@ -9,7 +9,7 @@
 
 use crate::{
     AccuracyChange, ModelStates, PerModelVerdict, ReviewedChanges, accuracy_change, judge,
-    off_frame_certifications, stated_accuracy, verify_evidence,
+    stated_accuracy, verify_evidence,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -99,6 +99,24 @@ pub fn previous_states(
     crossed: &[&Value],
     evidence_root: &Path,
 ) -> Result<ModelStates, String> {
+    let states = recorded_previous_states(baseline, crossed, evidence_root)?;
+    let version = baseline.get("quality_gate_version").and_then(Value::as_u64);
+    if version.is_some_and(|version| version >= crate::speed::CARRY_GATE_VERSION) {
+        return Ok(states);
+    }
+    // Before the carry rule, each state's own run decided its certification.
+    Ok(states
+        .into_iter()
+        .map(|(model, state)| (model, state.decided_by_own_run()))
+        .collect())
+}
+
+/// [`previous_states`] as the old side recorded them.
+fn recorded_previous_states(
+    baseline: &Value,
+    crossed: &[&Value],
+    evidence_root: &Path,
+) -> Result<ModelStates, String> {
     if let Some(states) = states_at(baseline, "baseline snapshot")? {
         return Ok(states);
     }
@@ -162,6 +180,51 @@ pub fn judge_snapshot(
     )))
 }
 
+/// `states`, a run's own, with every certification decided as the carry rule
+/// has it against `baseline` ([`crate::carry_decisions`]): the states the
+/// run's snapshot records. `current` is that snapshot so far (its version and
+/// boundary chain). `None` when the baseline side has no states to carry from;
+/// the run is then left as measured and the aggregate rule judges it.
+pub fn carried_states(
+    current: &Value,
+    baseline: &Value,
+    states: &ModelStates,
+    evidence_root: &Path,
+) -> Result<Option<ModelStates>, String> {
+    let crossed = crossed_links(current, baseline)?;
+    if !has_old_side(baseline, &crossed) {
+        return Ok(None);
+    }
+    let before = previous_states(baseline, &crossed, evidence_root)?;
+    Ok(Some(crate::carry_decisions(&before, states)))
+}
+
+/// The models whose certification `current` corrects against `baseline`
+/// ([`crate::Transition::Corrected`]): certified in the baseline by a run off
+/// the frame, and not certified by a run in it. These alone may leave the
+/// certified roster without a regression. Empty when either side records no
+/// model states.
+pub fn corrected_certifications(
+    current: &Value,
+    baseline: &Value,
+    evidence_root: &Path,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    let Some(after) = states_at(current, "current snapshot")? else {
+        return Ok(Default::default());
+    };
+    let crossed = crossed_links(current, baseline)?;
+    if !has_old_side(baseline, &crossed) {
+        return Ok(Default::default());
+    }
+    let before = previous_states(baseline, &crossed, evidence_root)?;
+    let reviewed = ReviewedChanges::load(&crossed, evidence_root)?;
+    Ok(crate::transitions(&before, &after, &reviewed)
+        .into_iter()
+        .filter(|(_, transition)| *transition == crate::Transition::Corrected)
+        .map(|(model, _)| model)
+        .collect())
+}
+
 /// The accuracy change `current` measures against `baseline`, for the
 /// generated statement.
 pub fn measured_accuracy_change(
@@ -176,26 +239,42 @@ pub fn measured_accuracy_change(
     Ok(accuracy_change(&before, &after))
 }
 
-/// The certifications `current` gains over `baseline` on an off-frame shard
-/// ([`off_frame_certifications`]), or `None` when `current` predates
-/// `model_states`. Promotion holds while this is non-empty.
-pub fn off_frame_certifications_in(
-    current: &Value,
-    baseline: &Value,
-    crossed: &[&Value],
-    evidence_root: &Path,
-) -> Result<Option<Vec<String>>, String> {
-    let Some(after) = states_at(current, "current snapshot")? else {
-        return Ok(None);
-    };
-    let before = previous_states(baseline, crossed, evidence_root)?;
-    Ok(Some(off_frame_certifications(&before, &after)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn baseline_certified_at_shard_speed(version: u64, speed: f64) -> Value {
+        let state = crate::ModelState {
+            stage: crate::ModelStage::Simulated,
+            outcome: None,
+            trace: crate::TraceState::Scored(crate::BandLabel::High),
+            compared_channels: 1,
+            trace_violation_mass: Some(0.0),
+            mean_channel_bounded_l1: Some(0.0),
+            certified: true,
+            certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
+            roster: false,
+            stage_seconds: crate::StageSeconds {
+                speed: Some(speed),
+                ..Default::default()
+            },
+        };
+        json!({ "quality_gate_version": version, "model_states": { "M": state } })
+    }
+
+    /// A baseline from before the carry rule records no deciding speed: each
+    /// certification was decided by its own run. From version 16 the record
+    /// is read as written, so "not decided yet" stays that.
+    #[test]
+    fn a_baseline_from_before_the_carry_rule_was_decided_by_its_own_run() {
+        let root = Path::new(".");
+        let old = previous_states(&baseline_certified_at_shard_speed(15, 2.56), &[], root).unwrap();
+        assert_eq!(old["M"].certified_at, Some(2.56));
+        let new = previous_states(&baseline_certified_at_shard_speed(16, 2.56), &[], root).unwrap();
+        assert_eq!(new["M"].certified_at, None);
+    }
 
     fn link(from: u64, to: u64, previous: Option<Value>) -> Value {
         let mut link = json!({ "from_quality_gate_version": from, "to_quality_gate_version": to });

@@ -519,14 +519,21 @@ impl Fixtures {
     }
 
     fn promote(&self) -> RatchetDecision {
-        promote_baseline_if_improved(
+        self.promote_logged().0
+    }
+
+    /// The decision with every line the promotion logged.
+    fn promote_logged(&self) -> (RatchetDecision, Vec<String>) {
+        let mut logged = Vec::new();
+        let decision = promote_baseline_if_improved(
             &self.dir.join("source.json"),
             &self.dir.join("baseline.json"),
             &self.dir.join("checked-in.json"),
             &self.dir.join("msl_accuracy_changes.json"),
-            &mut |_| {},
+            &mut |line| logged.push(line.to_string()),
         )
-        .unwrap()
+        .unwrap();
+        (decision, logged)
     }
 
     fn baseline_text(&self) -> String {
@@ -743,6 +750,8 @@ mod per_model_rule {
             trace_violation_mass: error.map(|_| 0.0),
             mean_channel_bounded_l1: error,
             certified: false,
+            certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         })
@@ -794,41 +803,71 @@ mod per_model_rule {
         assert!(decision.improvements.contains(&"B: progressed".to_string()));
     }
 
+    /// A snapshot records its certifications already decided by the carry
+    /// rule, so promotion needs no hold of its own. A certification lost at
+    /// frame speed is a correction when it was decided off the frame, and a
+    /// regression when it was decided in it.
     #[test]
-    fn a_certification_gained_off_the_frame_holds_promotion() {
-        let not_simulated = || {
-            state(
-                ModelStage::Compiled,
-                TraceState::Unscored(UnscoredCause::NotSimulated),
-                None,
-            )
+    fn a_certification_lost_at_frame_speed_is_judged_by_where_it_was_decided() {
+        let certified_at = |speed: f64| {
+            let mut state = simulated(1.0e-3);
+            state["certified"] = json!(true);
+            state["certified_at"] = json!(speed);
+            state["stage_seconds"]["speed"] = json!(speed);
+            state
         };
-        let baseline = with_states(
-            full_snapshot(4),
-            json!({ "A": simulated(1.0e-3), "B": not_simulated() }),
-        );
-        // B newly simulates (progress), and A gains certification on a shard
-        // of `speed`: the slow hosted runner class sits at about 2.6.
-        let run = |speed: f64| {
-            let mut certified = simulated(1.0e-3);
-            certified["certified"] = json!(true);
-            certified["stage_seconds"]["speed"] = json!(speed);
-            with_states(
-                full_snapshot(4),
-                json!({ "A": certified, "B": simulated(2.0e-3) }),
-            )
+        let lost_at_frame_speed = {
+            let mut state = simulated(1.0e-3);
+            state["certified_at"] = json!(1.0);
+            state["stage_seconds"]["speed"] = json!(1.0);
+            with_states(full_snapshot(4), json!({ "A": state }))
         };
-        let slow = decide(&run(2.55), &baseline);
-        assert!(!slow.promote);
-        let reason = slow.reason.unwrap();
+        // The slow hosted runner class sits at about 2.6.
+        let decided_off_frame = with_states(full_snapshot(4), json!({ "A": certified_at(2.55) }));
+        let corrected = decide(&lost_at_frame_speed, &decided_off_frame);
+        assert!(corrected.promote, "{:?}", corrected.reason);
         assert!(
-            reason.starts_with("certification gained on a runner more than 1.5x off the frame")
-                && reason.contains("A: certified at shard speed 2.55"),
-            "{reason}"
+            corrected.improvements.is_empty(),
+            "{:?}",
+            corrected.improvements
         );
-        // The same gain at frame speed promotes with B's progress.
-        let frame = decide(&run(0.98), &baseline);
-        assert!(frame.promote, "{:?}", frame.reason);
+        assert_eq!(
+            corrected.corrections,
+            vec!["A: certification corrected (it was decided off the frame)"]
+        );
+        // The promotion's log has a heading only over its lines: here the
+        // corrections, and no empty list of improvements.
+        let (promoted, logged) = Fixtures::new(
+            "corrected",
+            &decided_off_frame,
+            &lost_at_frame_speed,
+            &decided_off_frame,
+        )
+        .promote_logged();
+        assert!(promoted.promote, "{:?}", promoted.reason);
+        let headings: Vec<&str> = logged
+            .iter()
+            .map(String::as_str)
+            .filter(|line| line.starts_with("MSL quality baseline"))
+            .collect();
+        assert_eq!(
+            headings,
+            ["MSL quality baseline certification corrections:"],
+            "{logged:?}"
+        );
+        assert!(
+            logged.contains(
+                &"  - A: certification corrected (it was decided off the frame)".to_string()
+            ),
+            "{logged:?}"
+        );
+        let decided_in_frame = with_states(full_snapshot(4), json!({ "A": certified_at(0.98) }));
+        let regressed = decide(&lost_at_frame_speed, &decided_in_frame);
+        assert!(!regressed.promote);
+        assert!(
+            regressed.reason.unwrap().contains("A: no longer certified"),
+            "the loss of a certification decided in the frame is a regression"
+        );
     }
 
     #[test]

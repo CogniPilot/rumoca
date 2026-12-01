@@ -3,7 +3,7 @@
 //! are compared and high.
 
 use super::*;
-use rumoca_ir_solve::{SolvePhasor, SolvePhasorFunction};
+use rumoca_ir_solve::{SolvePhasor, SolvePhasorComponents, SolvePhasorFunction};
 use std::f64::consts::PI;
 
 const SAMPLES: usize = 101;
@@ -43,12 +43,25 @@ fn phasor_trace(
                 state_coordinate: None,
                 phasor: (name == "y").then(|| SolvePhasor {
                     function,
-                    re: "y.re".to_string(),
-                    im: "y.im".to_string(),
+                    components: Some(SolvePhasorComponents {
+                        re: "y.re".to_string(),
+                        im: "y.im".to_string(),
+                    }),
                 }),
             })
             .collect()
     });
+    trace
+}
+
+/// `trace` with the phasor of `y` recorded without its components, as for an
+/// angle whose `atan2` operands are not both visible scalars.
+fn without_components(mut trace: SimTrace) -> SimTrace {
+    for meta in trace.variable_meta.iter_mut().flatten() {
+        if let Some(phasor) = meta.phasor.as_mut() {
+            phasor.components = None;
+        }
+    }
     trace
 }
 
@@ -85,6 +98,70 @@ fn angles_across_the_branch_cut_agree() {
     let metric = compare(&rumoca(Some(SolvePhasorFunction::Angle)), &omc);
     assert_eq!(error_of(&metric, "y"), 0.0);
     assert!(metric.undefined_phasor_channels.is_empty());
+}
+
+/// An angle resting on the branch cut takes `pi` or `-pi` by the sign of a
+/// roundoff-sized operand, sample by sample and differently in each trace
+/// (MSL `Frames.axesRotationsAngles`). Recorded without components it still
+/// compares on the circle.
+#[test]
+fn an_angle_without_components_agrees_across_the_branch_cut() {
+    let flipping = |period: usize| {
+        times()
+            .iter()
+            .enumerate()
+            .map(|(k, _)| {
+                if (k / period).is_multiple_of(2) {
+                    PI
+                } else {
+                    -PI
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let other = column(|t| t);
+    let rumoca = |function| {
+        without_components(phasor_trace(
+            "rumoca",
+            [flipping(2), other.clone(), other.clone()],
+            function,
+        ))
+    };
+    let omc = phasor_trace("omc", [flipping(3), other.clone(), other.clone()], None);
+
+    assert!(!is_high(error_of(&compare(&rumoca(None), &omc), "y")));
+
+    let metric = compare(&rumoca(Some(SolvePhasorFunction::Angle)), &omc);
+    assert_eq!(error_of(&metric, "y"), 0.0);
+    assert!(metric.undefined_phasor_channels.is_empty());
+}
+
+/// The zero test reads the component channels. Without them no sample is
+/// dropped, so a disagreement while some phasor is zero stays an error.
+#[test]
+fn an_angle_without_components_never_drops_a_sample() {
+    let on = |t: f64| if t < 0.5 { 0.0 } else { 1.0 };
+    let re = column(on);
+    let im = column(|t| 0.5 * on(t));
+    let angle =
+        |zero_angle: f64| column(move |t| if t < 0.5 { zero_angle } else { 0.5_f64.atan() });
+    let omc = phasor_trace("omc", [angle(0.0), re.clone(), im.clone()], None);
+    let rumoca = without_components(phasor_trace(
+        "rumoca",
+        [angle(-PI), re, im],
+        Some(SolvePhasorFunction::Angle),
+    ));
+
+    let metric = compare(&rumoca, &omc);
+    let channel = metric
+        .worst_variables
+        .iter()
+        .find(|channel| channel.name == "y")
+        .expect("angle channel is compared");
+    assert!(!is_high(channel.bounded_normalized_l1_error));
+    let evidence = channel.phasor.as_ref().expect("the angle rule applied");
+    assert_eq!(evidence.undefined_samples, 0);
+    assert_eq!(evidence.components, None);
 }
 
 /// A real phase error at a nonzero magnitude keeps its full arc, also when it

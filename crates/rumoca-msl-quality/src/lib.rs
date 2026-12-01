@@ -9,6 +9,7 @@
 //! This crate depends on no workspace crate, so xtask can share the rules
 //! without building the compiler.
 
+pub mod ranking;
 pub mod snapshot;
 pub mod speed;
 pub mod stage_drops;
@@ -324,9 +325,100 @@ pub struct ModelState {
     /// band, where violation mass (deviation channels only) stays zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_channel_bounded_l1: Option<f64>,
+    /// The error this model was last ranked at: the anchor a later run's
+    /// `mean_channel_bounded_l1` is ranked against (see [`ranking`]). A run
+    /// inside the band carries it unchanged ([`carry_decisions`]).
+    /// Records written before gate version 16 have none and are converted
+    /// when read ([`ModelState::decided_by_own_run`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranked_mean_channel_bounded_l1: Option<f64>,
     pub certified: bool,
+    /// The shard speed of the measurement that decided `certified`, or `None`
+    /// when no measurement in the frame has decided it yet. A later
+    /// measurement off the frame carries both forward (see
+    /// [`carry_decisions`]), so this can differ from `stage_seconds`'
+    /// speed. Records written before gate version 16 have none and are
+    /// converted when read ([`ModelState::decided_by_own_run`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certified_at: Option<f64>,
     pub roster: bool,
     pub stage_seconds: StageSeconds,
+}
+
+impl ModelState {
+    /// A record from before gate version 16, whose certification its own run
+    /// decided whatever the runner's speed.
+    pub fn decided_by_own_run(mut self) -> Self {
+        self.certified_at = self.measured_speed();
+        self.ranked_mean_channel_bounded_l1 = self.mean_channel_bounded_l1;
+        self
+    }
+
+    /// The error a later run is ranked against: the recorded anchor, or this
+    /// state's own error where none was recorded.
+    pub fn ranking_anchor(&self) -> Option<f64> {
+        self.ranked_mean_channel_bounded_l1
+            .or(self.mean_channel_bounded_l1)
+    }
+
+    /// The shard speed this state's own run was certified at: the speed its
+    /// stage times were divided by. A re-measured stage is judged at that same
+    /// speed; the re-measurement's own speed is the shard-local one that set
+    /// its budget, and decides nothing.
+    fn measured_speed(&self) -> Option<f64> {
+        self.stage_seconds.speed
+    }
+
+    /// Whether this state's own run decides its certification: it was measured
+    /// on a runner within the certifying frame window.
+    fn decides_certification(&self) -> bool {
+        speed::in_certifying_frame(self.measured_speed())
+    }
+
+    /// Whether an earlier certification can be carried onto this state: it is
+    /// still scored strict-high (certification needs that whatever the
+    /// timing), and its gauge was trusted. An untrusted gauge is not a run off
+    /// the frame: it measured nothing, and the model is re-measured.
+    fn can_carry_certification(&self) -> bool {
+        self.trace == TraceState::Scored(BandLabel::High)
+            && self.stage_seconds.timing_inconclusive.is_none()
+    }
+}
+
+/// `after` with the two decisions a run does not make alone, as gate version
+/// 16 rules them: its certification, and the anchor its error is ranked
+/// against ([`ranking`]; a run inside the band carries `before`'s anchor, a
+/// ranked change moves it to the run's error).
+///
+/// The certification: a run
+/// measured within the certifying frame window decides its model's
+/// certification and records its speed. A run measured off the frame decides
+/// nothing: a model still scored strict-high keeps the certification `before`
+/// holds and the speed that decided it, and a model `before` does not hold is
+/// not certified. A model that left strict-high, or whose gauge was not
+/// trusted, is left as its run measured it. Every other field is `after`'s
+/// own. A run's snapshot holds these states, so its rosters, the gate and the
+/// promotion all read one decision, and a baseline never records a
+/// certification decided off the frame.
+pub fn carry_decisions(before: &ModelStates, after: &ModelStates) -> ModelStates {
+    after
+        .iter()
+        .map(|(model, current)| {
+            let mut state = current.clone();
+            state.ranked_mean_channel_bounded_l1 = ranking::carried_anchor(
+                before.get(model).and_then(ModelState::ranking_anchor),
+                current.mean_channel_bounded_l1,
+            );
+            if current.decides_certification() {
+                state.certified_at = current.measured_speed();
+            } else if current.can_carry_certification() {
+                let previous = before.get(model);
+                state.certified = previous.is_some_and(|previous| previous.certified);
+                state.certified_at = previous.and_then(|previous| previous.certified_at);
+            }
+            (model.clone(), state)
+        })
+        .collect()
 }
 
 /// Every sim target's state, by model name.
@@ -504,6 +596,10 @@ pub enum Transition {
     New,
     /// A change a reviewed boundary allows.
     Reviewed,
+    /// A certification decided off the frame, lost on a frame-speed run: the
+    /// earlier decision was a runner-speed accident, and this run corrects it.
+    /// Not a regression, and promotion records it.
+    Corrected,
     Unchanged,
 }
 
@@ -636,7 +732,14 @@ fn transition(
         if current.stage_seconds.timing_inconclusive.is_some() {
             return Transition::Inconclusive("certification timing gauge inconclusive");
         }
-        return Transition::Regressed(Regression::Uncertified);
+        // A run off the frame decides no certification: the model keeps it.
+        if current.decides_certification() {
+            return if speed::in_certifying_frame(previous.certified_at) {
+                Transition::Regressed(Regression::Uncertified)
+            } else {
+                Transition::Corrected
+            };
+        }
     }
     if current.stage > previous.stage {
         Transition::Progressed
@@ -695,8 +798,9 @@ pub fn shared_floors(before: &ModelStates, after: &ModelStates) -> SharedFloors 
 
 impl SharedFloors {
     /// The rise of the shared models' summed mean channel error, as a sentence,
-    /// when it rose at all. Simulations are deterministic, so on the same
-    /// comparator unchanged accuracy is bit-equal and any rise is real.
+    /// when it rose at all. It is reported, not ruled on: a change in the last
+    /// bit of a run moves it, and each model is ranked on its own
+    /// ([`accuracy_change`]).
     pub fn accuracy_change(&self) -> Option<String> {
         let (was, is) = self.mean_channel_bounded_l1;
         (is > was).then(|| {
@@ -736,34 +840,34 @@ pub struct ModelAccuracy {
     pub after: f64,
 }
 
-/// Every model scored on both sides whose mean channel bounded L1 error rose.
+/// Every model scored on both sides whose mean channel bounded L1 error rose
+/// out of its ranking band ([`ranking`]): above the band around the error it
+/// was last ranked at, and above the ranking floor.
 ///
 /// The unit is the model, not the sum: a sum can fall while one model gets
-/// worse. A rise is never refused on its size, since a legitimate change can
-/// trade some models' accuracy for others'. It must instead be **stated** by the
-/// generated, checked-in [`AccuracyStatement`] keyed to the baseline, and the
-/// statement must equal the measured list exactly: every rising model, with its values. Simulations and
-/// the comparator are deterministic (bit-equal across runners), so a stale,
-/// incomplete or guessed statement cannot match, and an unstated rise is
-/// refused. The summed error is reported, not ruled on.
+/// worse. A ranked rise is never refused on its size, since a legitimate change
+/// can trade some models' accuracy for others'. It must instead be **stated**
+/// by the generated, checked-in [`AccuracyStatement`] keyed to the baseline,
+/// and the statement must equal the measured list exactly: every rising model,
+/// with its anchor and its error. A run is deterministic on one build, so a
+/// stale, incomplete or guessed statement cannot match, and an unstated rise
+/// is refused. The summed error is reported, not ruled on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccuracyChange {
     /// The rising models, by name.
     pub rose: Vec<ModelAccuracy>,
 }
 
-/// The models scored on both sides whose mean channel error rose, or `None`
-/// when none did.
+/// The models scored on both sides whose mean channel error rose out of its
+/// ranking band, each with the anchor it was ranked against, or `None` when
+/// none did.
 pub fn accuracy_change(before: &ModelStates, after: &ModelStates) -> Option<AccuracyChange> {
     let rose = before
         .iter()
         .filter_map(|(model, previous)| {
             let current = after.get(model)?;
-            let (was, is) = (
-                previous.mean_channel_bounded_l1?,
-                current.mean_channel_bounded_l1?,
-            );
-            (is > was).then(|| ModelAccuracy {
+            let (was, is) = (previous.ranking_anchor()?, current.mean_channel_bounded_l1?);
+            (ranking::ranked(was, is) == ranking::Ranked::Risen).then(|| ModelAccuracy {
                 model: model.clone(),
                 before: was,
                 after: is,
@@ -941,6 +1045,10 @@ pub struct PerModelVerdict {
     /// Must be re-measured before anything can pass; never a pass.
     pub inconclusive: Vec<String>,
     pub improvements: Vec<String>,
+    /// Certifications a frame-speed run corrects ([`Transition::Corrected`]).
+    /// A lost certification is not an improvement and not a regression; the
+    /// promotion writes it.
+    pub corrections: Vec<String>,
     /// Printed, not ruled on.
     pub report: Vec<String>,
 }
@@ -975,6 +1083,9 @@ pub fn judge(
             Transition::Reviewed => verdict
                 .report
                 .push(format!("{model}: changed as a crossed boundary reviews")),
+            Transition::Corrected => verdict.corrections.push(format!(
+                "{model}: certification corrected (it was decided off the frame)"
+            )),
             Transition::Unchanged => {}
         }
     }
@@ -1016,31 +1127,6 @@ pub fn judge(
         });
     }
     verdict
-}
-
-/// The certifications `after` gains over `before` (a model certified now and
-/// not before, or new and certified) on a shard more than
-/// [`speed::MAX_CERTIFYING_OFF_FRAME`] off the frame, as lines naming the
-/// model and its shard speed. A gain with no recorded speed has no gauge to
-/// vouch for it and is listed too. Only promotion reads this: a PR's own run
-/// is still judged by [`judge`], so a slow PR runner can pass, but the
-/// baseline never records a certification a frame-speed run cannot reach.
-pub fn off_frame_certifications(before: &ModelStates, after: &ModelStates) -> Vec<String> {
-    let (slowest, fastest) = (
-        speed::MAX_CERTIFYING_OFF_FRAME,
-        1.0 / speed::MAX_CERTIFYING_OFF_FRAME,
-    );
-    after
-        .iter()
-        .filter(|(model, state)| {
-            state.certified && !before.get(*model).is_some_and(|state| state.certified)
-        })
-        .filter_map(|(model, state)| match state.stage_seconds.speed {
-            Some(speed) if (fastest..=slowest).contains(&speed) => None,
-            Some(speed) => Some(format!("{model}: certified at shard speed {speed:.2}")),
-            None => Some(format!("{model}: certified with no shard speed")),
-        })
-        .collect()
 }
 
 /// Fail on any regression; otherwise inconclusive while anything must be

@@ -1,5 +1,6 @@
 //! Unit tests for trace comparison and reference-scale normalization.
 
+mod exact_zero;
 mod excursion_scale;
 mod json_loading;
 mod json_roundtrip;

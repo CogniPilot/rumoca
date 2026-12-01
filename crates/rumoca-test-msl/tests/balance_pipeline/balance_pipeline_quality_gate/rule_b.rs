@@ -15,6 +15,7 @@
 //! references share it.
 
 use super::*;
+use rumoca_msl_quality::snapshot::carried_states;
 use rumoca_msl_quality::speed::{SpeedGauge, calibration_timings, frame_references};
 use rumoca_msl_quality::{BandLabel, ModelStates, Remeasurement, TraceState, stage_at_kill};
 
@@ -161,7 +162,7 @@ pub(super) fn normalize_certification(
 /// The certified roster and the timing-margin roster, derived from the
 /// states: one definition of certified for the snapshot, whichever path reads
 /// it. Every strict-high model is in exactly one.
-pub(super) fn rosters_from_states(
+fn rosters_from_states(
     states: &ModelStates,
     results: &[MslModelResult],
     budgets: PhaseBudgets,
@@ -228,6 +229,30 @@ fn frame_baseline<'a>(
     }
 }
 
+/// The states a run records, and the two rosters they give. A run off the
+/// frame decides no certification, so each state carries what `judged_against`
+/// holds (`carried_states`); `current` is the snapshot so far. The rosters are
+/// derived from the decided states here and nowhere else, so the states, the
+/// certified roster and the held models always agree.
+fn decided_states_and_rosters(
+    states: ModelStates,
+    results: &[MslModelResult],
+    budgets: PhaseBudgets,
+    current: &serde_json::Value,
+    judged_against: &serde_json::Value,
+    evidence_root: &Path,
+) -> io::Result<(
+    ModelStates,
+    IndexSet<String>,
+    IndexMap<String, TimingMarginEntry>,
+)> {
+    let states = carried_states(current, judged_against, &states, evidence_root)
+        .map_err(io::Error::other)?
+        .unwrap_or(states);
+    let (certified, held) = rosters_from_states(&states, results, budgets);
+    Ok((states, certified, held))
+}
+
 /// Apply rule B to the `model_states` just written into `root`.
 pub(super) fn insert_normalized_certification(
     root: &mut serde_json::Map<String, serde_json::Value>,
@@ -277,7 +302,16 @@ pub(super) fn insert_normalized_certification(
         &model_shards(&reference),
         budgets,
     );
-    let (certified, held) = rosters_from_states(&states, &summary.model_results, budgets);
+    // Decided against the baseline the per-model gate and the promotion judge
+    // against.
+    let (states, certified, held) = decided_states_and_rosters(
+        states,
+        &summary.model_results,
+        budgets,
+        &serde_json::Value::Object(root.clone()),
+        promoted.as_ref().unwrap_or(&own),
+        &msl_workspace_root(),
+    )?;
     let to_value = |value: serde_json::Result<serde_json::Value>| {
         value.map_err(|error| {
             io::Error::other(format!("failed to serialize rule B output: {error}"))
@@ -380,6 +414,8 @@ mod tests {
             trace_violation_mass: Some(0.0),
             mean_channel_bounded_l1: Some(0.0),
             certified: true,
+            certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
         }
@@ -582,6 +618,65 @@ mod tests {
         assert_eq!(slow.phase, "Sim");
         assert!((slow.speed.unwrap() - 2.46).abs() < 1e-9);
         assert!((slow.budget_share - 80.0 / slow.speed.unwrap() / 45.0).abs() < 1e-12);
+        assert_eq!(certified.len() + held.len(), 2);
+    }
+
+    /// A run off the frame decides no certification, and the rosters follow
+    /// the decided states: a certification the baseline holds is carried
+    /// onto the certified roster whatever the run's share, and one the run
+    /// would gain is held back.
+    #[test]
+    fn the_rosters_follow_the_certifications_a_run_off_the_frame_carries() {
+        let references = bootstrap_references(&calibrated(1, 1.0)).unwrap();
+        let mut states = ModelStates::from([
+            ("Cauer".to_string(), strict_high()),
+            ("Slow".to_string(), strict_high()),
+        ]);
+        let results = [result("Cauer", 42.9), result("Slow", 80.0)];
+        // Shard 3 ran at 2.46 of the frame: Cauer is within its margin there
+        // and Slow is not.
+        judged(
+            &mut states,
+            &results,
+            &calibrated(3, 2.46),
+            &references,
+            &[("Cauer", 3), ("Slow", 3)],
+        );
+        assert!(states["Cauer"].certified && !states["Slow"].certified);
+        // The baseline decided the opposite, at frame speed.
+        let decided_at_frame_speed = |certified: bool| {
+            let mut state = strict_high();
+            state.certified = certified;
+            state.certified_at = Some(1.0);
+            state.stage_seconds.speed = Some(1.0);
+            state
+        };
+        let snapshot = |states: &ModelStates| {
+            serde_json::json!({
+                "quality_gate_version": MSL_QUALITY_GATE_VERSION,
+                "model_states": states,
+            })
+        };
+        let baseline = snapshot(&ModelStates::from([
+            ("Cauer".to_string(), decided_at_frame_speed(false)),
+            ("Slow".to_string(), decided_at_frame_speed(true)),
+        ]));
+        let (states, certified, held) = decided_states_and_rosters(
+            states.clone(),
+            &results,
+            budgets(),
+            &snapshot(&states),
+            &baseline,
+            Path::new("."),
+        )
+        .unwrap();
+        assert_eq!(certified, IndexSet::from(["Slow".to_string()]));
+        assert_eq!(states["Slow"].certified_at, Some(1.0));
+        // Cauer's share is within the margin; it is held because its run
+        // decided nothing.
+        let cauer = &held["Cauer"];
+        assert!(cauer.budget_share <= CERTIFICATION_TIMING_MARGIN);
+        assert!((cauer.speed.unwrap() - 2.46).abs() < 1e-9);
         assert_eq!(certified.len() + held.len(), 2);
     }
 

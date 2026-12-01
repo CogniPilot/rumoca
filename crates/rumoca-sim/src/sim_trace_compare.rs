@@ -1,3 +1,4 @@
+mod exact_zero;
 mod excursion;
 mod normalization;
 mod phasor;
@@ -289,6 +290,10 @@ pub struct ChannelDeviationMetric {
     pub initial_abs_error: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_bounded_normalized_error: Option<f64>,
+    /// One tool computed this channel as exactly zero and the other holds
+    /// only roundoff, so it has no error (see the `exact_zero` module).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact_zero: bool,
     /// How this channel was compared as a function of a phasor, when the
     /// Rumoca trace records one for it (see the `phasor` module).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1230,26 +1235,32 @@ fn compare_channel(
     // about f64::MAX, and integrating that over the run is infinite. Each
     // derived error saturates at f64::MAX, so the channel scores a full
     // deviation (bounded 1.0) and the metric stays finite.
-    let integral_abs_error = saturate(acc.integral_abs_error);
-    let mean_abs_error = saturate(integral_abs_error / acc.integral_duration);
     let ordered = collapse_repeated_sample_times(&acc.paired_samples);
     let (scale, events) = channel_reference_scale(&acc.ref_samples, &ordered, rule);
     let normalization_scale = scale.normalization_scale;
+    // Roundoff against the other tool's exact zero is no error.
+    let exact_zero = exact_zero::holds(&acc.paired_samples, rule, normalization_scale);
+    let measured = |error: f64| if exact_zero { 0.0 } else { saturate(error) };
+    let (integral_abs_error, max_abs_error) = (
+        measured(acc.integral_abs_error),
+        measured(acc.max_abs_error),
+    );
+    let mean_abs_error = saturate(integral_abs_error / acc.integral_duration);
     // A channel scaled by events is also scored over every event window, either
     // trace's: its information is the events, and a whole-run mean would dilute
     // a missed or spurious event to nothing (see the `excursion` module).
     let whole_run = saturate(mean_abs_error / normalization_scale);
     let normalized_l1_error = excursion_normalized_error(&ordered, &events, &scale)
-        .map_or(whole_run, |windowed| windowed.max(whole_run));
+        .map_or(whole_run, |windowed| measured(windowed).max(whole_run));
     let bounded_normalized_l1_error = bounded_error(normalized_l1_error);
-    let initial_abs_error = initial_abs_error(rumoca, omc, rule.phasor);
+    let initial_abs_error = initial_abs_error(rumoca, omc, rule.phasor).map(measured);
     let initial_bounded_normalized_error =
         initial_abs_error.map(|error| bounded_error(saturate(error / normalization_scale)));
     let shape = classify_channel_deviation_shape(
         &acc.paired_samples,
         ChannelErrorSummary {
             mean_abs_error,
-            max_abs_error: acc.max_abs_error,
+            max_abs_error,
             bounded_normalized_l1_error,
         },
         scale,
@@ -1268,9 +1279,10 @@ fn compare_channel(
         reference_array_group_floor: scale.array_group_floor,
         normalized_l1_error,
         bounded_normalized_l1_error,
-        normalized_max_abs_error: saturate(acc.max_abs_error / normalization_scale),
+        normalized_max_abs_error: saturate(max_abs_error / normalization_scale),
         initial_abs_error,
         initial_bounded_normalized_error,
+        exact_zero,
         phasor: rule.phasor.map(|phasor| phasor.evidence(undefined_samples)),
         reference_excursion: scale.excursion.map(|excursion| ExcursionEvidence {
             class: excursion.class,
@@ -1374,6 +1386,7 @@ fn compare_single_instant(
         normalized_max_abs_error: normalized_l1_error,
         initial_abs_error,
         initial_bounded_normalized_error,
+        exact_zero: false,
         phasor: None,
         reference_excursion: None,
     })

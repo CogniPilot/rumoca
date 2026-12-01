@@ -60,10 +60,10 @@ impl<K: Eq + std::hash::Hash, T: Copy> Memo<K, T> {
 pub(super) struct ProofQuery<'dae> {
     // Fixed before any memoized reduction; one query per original scalar view.
     pub(super) binders: HashMap<dae::DomainId<'dae>, Vec<i64>>,
-    pub(super) angle_operands: Memo<ExpressionKey<'dae>, AngleOperands>,
+    pub(super) angles: Memo<ExpressionKey<'dae>, Angle>,
     pub(super) scalar_coordinate: Memo<ExpressionKey<'dae>, ScalarCoordinate>,
     pub(super) literal: Memo<ExpressionKey<'dae>, NumericSourceScalar>,
-    pub(super) angle_states: Memo<StateKey<'dae>, AngleOperands>,
+    pub(super) angle_states: Memo<StateKey<'dae>, Angle>,
     pub(super) coordinate_states: Memo<StateKey<'dae>, ScalarCoordinate>,
     pub(super) literal_states: Memo<StateKey<'dae>, NumericSourceScalar>,
 }
@@ -71,7 +71,7 @@ pub(super) struct ProofQuery<'dae> {
 impl ProofQuery<'_> {
     #[cfg(test)]
     pub(super) fn completed_count(&self) -> usize {
-        self.angle_operands.reductions()
+        self.angles.reductions()
             + self.scalar_coordinate.reductions()
             + self.literal.reductions()
             + self.angle_states.reductions()
@@ -109,7 +109,7 @@ pub(super) trait SameProof: Copy {
     fn same(self, other: Self) -> bool;
 }
 
-impl SameProof for AngleOperands {
+impl SameProof for Angle {
     fn same(self, other: Self) -> bool {
         self == other
     }
