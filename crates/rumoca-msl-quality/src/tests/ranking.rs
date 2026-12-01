@@ -233,7 +233,7 @@ fn anchored(anchor: f64, error: f64) -> ModelState {
 fn run(before: &ModelState, error: f64) -> (ModelState, bool) {
     let before = ModelStates::from([("M".to_string(), before.clone())]);
     let measured = ModelStates::from([("M".to_string(), scored(error))]);
-    let mut decided = carry_certifications(&before, &measured);
+    let mut decided = carry_decisions(&before, &measured);
     let listed = accuracy_change(&before, &decided).is_some();
     (decided.remove("M").unwrap(), listed)
 }
@@ -304,7 +304,7 @@ fn a_newly_scored_model_is_anchored_at_its_own_error() {
         ("New".to_string(), scored(3.0e-3)),
         ("Failed".to_string(), failed(ModelStage::Compiled, "sim")),
     ]);
-    let decided = carry_certifications(&none, &after);
+    let decided = carry_decisions(&none, &after);
     assert_eq!(decided["New"].ranked_mean_channel_bounded_l1, Some(3.0e-3));
     assert_eq!(decided["Failed"].ranked_mean_channel_bounded_l1, None);
 }

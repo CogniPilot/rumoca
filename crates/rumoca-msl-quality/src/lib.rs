@@ -327,7 +327,7 @@ pub struct ModelState {
     pub mean_channel_bounded_l1: Option<f64>,
     /// The error this model was last ranked at: the anchor a later run's
     /// `mean_channel_bounded_l1` is ranked against (see [`ranking`]). A run
-    /// inside the band carries it unchanged ([`carry_certifications`]).
+    /// inside the band carries it unchanged ([`carry_decisions`]).
     /// Records written before gate version 16 have none and are converted
     /// when read ([`ModelState::decided_by_own_run`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -336,7 +336,7 @@ pub struct ModelState {
     /// The shard speed of the measurement that decided `certified`, or `None`
     /// when no measurement in the frame has decided it yet. A later
     /// measurement off the frame carries both forward (see
-    /// [`carry_certifications`]), so this can differ from `stage_seconds`'
+    /// [`carry_decisions`]), so this can differ from `stage_seconds`'
     /// speed. Records written before gate version 16 have none and are
     /// converted when read ([`ModelState::decided_by_own_run`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -385,7 +385,12 @@ impl ModelState {
     }
 }
 
-/// `after` with every certification decided as gate version 16 rules: a run
+/// `after` with the two decisions a run does not make alone, as gate version
+/// 16 rules them: its certification, and the anchor its error is ranked
+/// against ([`ranking`]; a run inside the band carries `before`'s anchor, a
+/// ranked change moves it to the run's error).
+///
+/// The certification: a run
 /// measured within the certifying frame window decides its model's
 /// certification and records its speed. A run measured off the frame decides
 /// nothing: a model still scored strict-high keeps the certification `before`
@@ -395,7 +400,7 @@ impl ModelState {
 /// own. A run's snapshot holds these states, so its rosters, the gate and the
 /// promotion all read one decision, and a baseline never records a
 /// certification decided off the frame.
-pub fn carry_certifications(before: &ModelStates, after: &ModelStates) -> ModelStates {
+pub fn carry_decisions(before: &ModelStates, after: &ModelStates) -> ModelStates {
     after
         .iter()
         .map(|(model, current)| {

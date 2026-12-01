@@ -197,7 +197,7 @@ fn decided_at(speed: Option<f64>, certified: bool) -> ModelState {
 fn carried(before: ModelState, after: ModelState) -> ModelState {
     let before = ModelStates::from([("M".to_string(), before)]);
     let after = ModelStates::from([("M".to_string(), after)]);
-    carry_certifications(&before, &after).remove("M").unwrap()
+    carry_decisions(&before, &after).remove("M").unwrap()
 }
 
 // The hosted runner classes sit at about 1.0, 1.44 and 2.6 of the frame
@@ -356,7 +356,7 @@ fn a_new_model_is_certified_only_by_a_run_in_the_frame() {
         ("Frame".to_string(), measured_at(Some(1.0), true)),
     ]
     .into();
-    let states = carry_certifications(&none, &after);
+    let states = carry_decisions(&none, &after);
     assert!(!states["Slow"].certified);
     assert_eq!(states["Slow"].certified_at, None);
     assert!(states["Frame"].certified);

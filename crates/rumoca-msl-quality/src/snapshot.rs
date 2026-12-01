@@ -181,7 +181,7 @@ pub fn judge_snapshot(
 }
 
 /// `states`, a run's own, with every certification decided as the carry rule
-/// has it against `baseline` ([`crate::carry_certifications`]): the states the
+/// has it against `baseline` ([`crate::carry_decisions`]): the states the
 /// run's snapshot records. `current` is that snapshot so far (its version and
 /// boundary chain). `None` when the baseline side has no states to carry from;
 /// the run is then left as measured and the aggregate rule judges it.
@@ -196,7 +196,7 @@ pub fn carried_states(
         return Ok(None);
     }
     let before = previous_states(baseline, &crossed, evidence_root)?;
-    Ok(Some(crate::carry_certifications(&before, states)))
+    Ok(Some(crate::carry_decisions(&before, states)))
 }
 
 /// The models whose certification `current` corrects against `baseline`
