@@ -22,6 +22,8 @@ pub use shape_rules::*;
 mod def_id;
 pub use def_id::DefId;
 
+mod wide_id;
+
 mod reference_serde;
 pub use reference_serde::ReferenceContractError;
 
@@ -166,9 +168,33 @@ impl Display for ScopeId {
     }
 }
 
-/// A source file identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+/// A source file identifier: a 64-bit hash of the file's name.
+///
+/// In a human-readable format (JSON) it is a decimal string, as every 64-bit
+/// id is. In a binary format it is the newtype `SourceId` over a plain `u64`,
+/// the form the Solve block digest recognizes by name and skips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct SourceId(pub u64);
+
+impl Serialize for SourceId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            wide_id::write_text(self.0, serializer)
+        } else {
+            serializer.serialize_newtype_struct("SourceId", &self.0)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SourceId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            wide_id::read_text(deserializer, "source id").map(Self)
+        } else {
+            u64::deserialize(deserializer).map(Self)
+        }
+    }
+}
 
 impl SourceId {
     /// Reserved source id for compiler-generated constructs or missing source

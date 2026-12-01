@@ -553,7 +553,7 @@ fn collect_traces(
                     && let Ok(span) = serde_json::from_value::<rumoca_core::Span>(value.clone())
                     && let Some(trace) = resolver.trace(&span)
                 {
-                    traces.insert(trace_key(value), trace);
+                    traces.insert(trace_key(&span), trace);
                 }
                 collect_traces(value, resolver, traces);
             }
@@ -567,13 +567,10 @@ fn collect_traces(
     }
 }
 
-/// `source:start:end`, as a template spells it from the same serialized
-/// provenance.
-fn trace_key(provenance: &serde_json::Value) -> String {
-    format!(
-        "{}:{}:{}",
-        provenance["source"], provenance["start"], provenance["end"]
-    )
+/// `source:start:end`, as a template spells it from the serialized
+/// provenance: the source is its decimal text there, with no quotes.
+fn trace_key(span: &rumoca_core::Span) -> String {
+    format!("{}:{}:{}", span.source.0, span.start.0, span.end.0)
 }
 
 /// The sentinel the Solve C template appends to each standalone

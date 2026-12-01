@@ -1,18 +1,19 @@
 //! Exact source-issued fixture wires; integer bit patterns never pass JS Number.
 use super::*;
 
-/// The Solve schema from which a declaration id travels as a JSON string. A
-/// wire that declares an earlier schema, or none (the historical wires predate
-/// the field), carried it as a number.
+/// The Solve schema from which a 64-bit id (a declaration id, a source id)
+/// travels as a JSON string. A wire that declares an earlier schema, or none
+/// (the historical wires predate the field), carried it as a number.
 const IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA: u64 = 96;
 
 /// The table of an issued wire, in the current carry.
 ///
-/// The reader accepts a declaration id only as a decimal string. A wire that
+/// The reader accepts a 64-bit id only as a decimal string. A wire that
 /// declares a Solve schema before [`IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA`] is
 /// brought to that carry here, in the one place the suite loads one, and
 /// nothing else in it is touched: an iterator's
-/// `{"provenance": {"Source": 113}}` becomes `"113"`. A wire that declares
+/// `{"provenance": {"Source": 113}}` becomes `"113"`, and so does the
+/// `source` of a span (an object of exactly `source`, `start` and `end`). A wire that declares
 /// that schema or a later one is not converted, so a number in it is refused.
 fn issued_table(wire: &mut serde_json::Value) -> serde_json::Value {
     let issued_with_numbers = wire["solveSchemaVersion"]
@@ -20,7 +21,7 @@ fn issued_table(wire: &mut serde_json::Value) -> serde_json::Value {
         .is_none_or(|schema| schema < IDS_ARE_STRINGS_FROM_SOLVE_SCHEMA);
     let mut table = wire["table"].take();
     if issued_with_numbers {
-        declaration_ids_as_strings(&mut table);
+        wide_ids_as_strings(&mut table);
     }
     table
 }
@@ -40,9 +41,17 @@ fn a_wire_declaring_the_string_carry_is_not_converted() {
     assert!(error.to_string().contains("expected a string"), "{error}");
 }
 
-fn declaration_ids_as_strings(value: &mut serde_json::Value) {
+fn wide_ids_as_strings(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(fields) => {
+            let is_span = fields.len() == 3
+                && ["source", "start", "end"]
+                    .iter()
+                    .all(|field| fields.get(*field).is_some_and(serde_json::Value::is_u64));
+            if is_span {
+                let source = fields["source"].to_string();
+                fields["source"] = serde_json::Value::String(source);
+            }
             if let Some(source) = fields
                 .get_mut("provenance")
                 .and_then(|provenance| provenance.get_mut("Source"))
@@ -50,9 +59,9 @@ fn declaration_ids_as_strings(value: &mut serde_json::Value) {
             {
                 *source = serde_json::Value::String(source.to_string());
             }
-            fields.values_mut().for_each(declaration_ids_as_strings);
+            fields.values_mut().for_each(wide_ids_as_strings);
         }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(declaration_ids_as_strings),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(wide_ids_as_strings),
         _ => {}
     }
 }

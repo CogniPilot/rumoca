@@ -1,5 +1,6 @@
 //! [`DefId`]: the identity of a declaration, and how it travels.
 
+use super::wide_id;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt::{Display, Formatter};
 
@@ -20,7 +21,7 @@ pub struct DefId(pub u64);
 impl Serialize for DefId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if serializer.is_human_readable() {
-            serializer.collect_str(&self.0)
+            wide_id::write_text(self.0, serializer)
         } else {
             serializer.serialize_u64(self.0)
         }
@@ -32,17 +33,7 @@ impl<'de> Deserialize<'de> for DefId {
         if !deserializer.is_human_readable() {
             return u64::deserialize(deserializer).map(Self);
         }
-        let text = String::deserialize(deserializer)?;
-        // Only the form the writer emits: no sign, no leading zero.
-        text.parse()
-            .ok()
-            .filter(|value: &u64| value.to_string() == text)
-            .map(Self)
-            .ok_or_else(|| {
-                serde::de::Error::custom(format!(
-                    "declaration id `{text}` is not a decimal 64-bit number"
-                ))
-            })
+        wide_id::read_text(deserializer, "declaration id").map(Self)
     }
 }
 
