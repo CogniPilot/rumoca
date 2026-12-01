@@ -1,12 +1,13 @@
 use super::{
     super::VerifyMslParityArgs, BaselineChoice, CompilerContractMigrationHeader,
-    DistributionMedian, InitialConditionStats, MetricSchemaMigration, MslQualityBaselineHeader,
-    OmcContextMigration, PartialClassificationMigration, PromotedBaselineBridge, RuntimeRatioStats,
-    StateSelectionStats, TraceAccuracyStats, choose_baseline, ensure_initialization_not_lost,
-    load_baseline_header, per_model_migration::ensure_trace_error_not_raised,
-    require_promoted_asset, reviewed_affected_partial_models, reviewed_partial_model_names,
-    validate_context_migration, validate_metric_schema_migration,
-    validate_partial_classification_migration, validate_promoted_baseline_bridge,
+    DistributionMedian, InitialConditionStats, MSL_QUALITY_GATE_VERSION, MetricSchemaMigration,
+    MslQualityBaselineHeader, OmcContextMigration, PartialClassificationMigration,
+    PromotedBaselineBridge, RuntimeRatioStats, StateSelectionStats, TraceAccuracyStats,
+    choose_baseline, ensure_initialization_not_lost, load_baseline_header,
+    per_model_migration::ensure_trace_error_not_raised, require_promoted_asset,
+    reviewed_affected_partial_models, reviewed_partial_model_names, validate_context_migration,
+    validate_metric_schema_migration, validate_partial_classification_migration,
+    validate_promoted_baseline_bridge,
 };
 use serde_json::json;
 use std::{fs, path::PathBuf};
@@ -237,12 +238,12 @@ fn same_omc_context_keeps_promoted_baseline() {
 }
 
 #[test]
-fn checked_in_v15_baseline_preserves_historical_migrations_and_reference_boundary() {
+fn the_checked_in_baseline_is_at_the_gate_version_and_keeps_its_recorded_migrations() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json");
-    let baseline = load_baseline_header(&path).expect("checked v15 baseline must validate");
+    let baseline = load_baseline_header(&path).expect("the checked-in baseline must validate");
 
-    assert_eq!(baseline.quality_gate_version, 15);
+    assert_eq!(baseline.quality_gate_version, MSL_QUALITY_GATE_VERSION);
     assert!(baseline.reference_boundary_migration.is_some());
     assert_eq!(baseline.partial_models, 13);
     assert_eq!(baseline.partial_model_names, reviewed_partial_model_names());
@@ -518,7 +519,10 @@ fn actual_header_binds_new_candidates_and_defers_historical_reader_activation() 
         .join("../rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json");
     let original: serde_json::Value = serde_json::from_slice(&fs::read(&source).unwrap()).unwrap();
     let good = load_baseline_header(&source).unwrap();
-    assert_eq!(good.cohort_snapshot().quality_gate_version, Some(15));
+    assert_eq!(
+        good.cohort_snapshot().quality_gate_version,
+        Some(MSL_QUALITY_GATE_VERSION)
+    );
     let root = std::env::temp_dir().join(format!("msl-header-schema-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let path = root.join("baseline.json");
