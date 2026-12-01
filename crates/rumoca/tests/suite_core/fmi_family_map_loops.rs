@@ -51,12 +51,13 @@ fn rendered_functions(target: &str) -> String {
     functions.content.clone()
 }
 
-/// Count source-family Maps, before the separately emitted directional owners.
-/// Their Fold loops have an early-exit guard, not a literal-only condition.
+/// Count source-family Maps before the first directional function definition.
 fn map_loops(functions: &str) -> Vec<(usize, i64)> {
     let lines = functions
         .lines()
-        .take_while(|line| !line.starts_with("static int rumoca_pure_directional_"))
+        .take_while(|line| {
+            !(line.starts_with("static int rumoca_pure_directional_") && line.ends_with(" {"))
+        })
         .collect::<Vec<_>>();
     let mut loops = Vec::new();
     for (position, line) in lines.iter().enumerate() {
@@ -102,11 +103,12 @@ fn map_loops_count_negative_and_non_divisible_steps_exactly() {
 }
 
 #[test]
-fn directional_folds_are_not_source_map_loops() {
-    let functions = "for (size_t i0=0; i0<3; ++i0) {\n\
+fn directional_prototypes_precede_source_map_loops_and_bodies_follow_them() {
+    let functions = "static int rumoca_pure_directional_0(void);\n\
+                     for (size_t i0=0; i0<3; ++i0) {\n\
                      if (i0) b0[0]+=(-INT64_C(3));\n\
-                     static int rumoca_pure_directional_0(void);\n\
-                     for (size_t i0=0; i0<3 && !fold_done; ++i0) {\n\
+                     static int rumoca_pure_directional_0_region_2_map(void) {\n\
+                     for (size_t i0=0; i0<3; ++i0) {\n\
                      if (i0) b0[0]+=(-INT64_C(3));";
     assert_eq!(map_loops(functions), [(3, -3)]);
 }
