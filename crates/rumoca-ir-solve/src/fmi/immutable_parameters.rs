@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, ops::Range};
 
-use super::{FmiCCodegenView, FmiComponent};
+use super::FmiCCodegenView;
 use crate::fmi::{FmiCausality, FmiStorageColumn, FmiVariability, FmiVariable};
 use crate::{ScalarSlot, SolveProblem, SolveVariableStorageRole, SolveVariableValueKind};
 
@@ -23,13 +23,6 @@ impl FmiCCodegenView {
     pub fn immutable_boolean_parameters(&self) -> impl Iterator<Item = (usize, bool)> {
         let (_, defaults) = self.instantiation_point();
         immutable_boolean_parameters(self.problem(), self.variables(), defaults)
-    }
-}
-
-impl FmiComponent {
-    /// Boolean cells with a proven invariant value in the checked FMI storage.
-    pub fn immutable_boolean_parameters(&self) -> impl Iterator<Item = (usize, bool)> {
-        immutable_boolean_parameters(self.problem(), self.variables(), &self.model.parameters)
     }
 }
 

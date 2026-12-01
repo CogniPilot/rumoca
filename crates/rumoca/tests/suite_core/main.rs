@@ -138,6 +138,7 @@ mod final_parameter_modifiers;
 mod fixed_array_element_initialization;
 mod floating_star_index_reduction;
 mod fluid_function_data;
+mod fmi_boolean_call_binding;
 mod fmi_derivative_admission;
 #[cfg(target_os = "linux")]
 mod fmi_event_c_warnings;
