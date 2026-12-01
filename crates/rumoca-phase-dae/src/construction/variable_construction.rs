@@ -329,6 +329,16 @@ fn lower_variable_attributes<'dae>(
         state_select: variable.flat.state_select,
         description: variable.flat.description.clone(),
         enumeration: enumeration_declaration(context.flat, variable.flat),
+        physical: dae::PhysicalAttributes {
+            flow: variable.flat.flow,
+            stream: variable.flat.stream,
+            quantity: variable.flat.quantity.clone(),
+            type_name: context
+                .flat
+                .variable_declared_type_names
+                .get(&variable.flat.name)
+                .cloned(),
+        },
         causality,
         declared_causality: declared_causality(&variable.flat.causality),
         is_tunable: matches!(variable.role, RuntimeVariableRole::Parameter)

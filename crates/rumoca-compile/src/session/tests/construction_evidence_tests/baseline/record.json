@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 57,
+    "schema_version": 58,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -138,6 +138,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Real"
+            },
             "causality": "input",
             "declared_causality": "input",
             "is_tunable": false,
@@ -201,6 +207,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Integer"
+            },
             "causality": "input",
             "declared_causality": "input",
             "is_tunable": false,
@@ -264,6 +276,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Boolean"
+            },
             "causality": "input",
             "declared_causality": "input",
             "is_tunable": false,
@@ -327,6 +345,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Real"
+            },
             "causality": "output",
             "declared_causality": "output",
             "is_tunable": false,
@@ -390,6 +414,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Integer"
+            },
             "causality": "output",
             "declared_causality": "output",
             "is_tunable": false,
@@ -453,6 +483,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Boolean"
+            },
             "causality": "output",
             "declared_causality": "output",
             "is_tunable": false,

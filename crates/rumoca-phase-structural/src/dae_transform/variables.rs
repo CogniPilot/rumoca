@@ -235,6 +235,7 @@ fn define_variable<'target>(
         state_select: source.state_select(),
         description: source.description().map(str::to_owned),
         enumeration: source.enumeration().cloned(),
+        physical: source.physical().clone(),
         causality: source.causality(),
         declared_causality: source.declared_causality(),
         is_tunable: source.is_tunable(),

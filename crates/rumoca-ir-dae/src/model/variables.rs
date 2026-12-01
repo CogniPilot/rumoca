@@ -303,6 +303,7 @@ fn erase_variable_attributes(attributes: VariableAttributes<'_>) -> VariableAttr
         state_select: attributes.state_select,
         description: attributes.description,
         enumeration: attributes.enumeration,
+        physical: attributes.physical,
         causality: attributes.causality,
         declared_causality: attributes.declared_causality,
         is_tunable: attributes.is_tunable,
