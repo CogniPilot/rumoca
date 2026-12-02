@@ -1,4 +1,4 @@
-within Tests.Assertions;
+within Robotics.Tests.Assertions;
 function boxQPWarmStartIterations "Sweeps boxQP needs when warm-started at x0 with explicit settings"
   input Real H[:, size(H, 1)];
   input Real g[size(H, 1)];
@@ -13,8 +13,8 @@ protected
   Integer iterations;
   Boolean converged;
 algorithm
-  (x, active, residual, iterations, converged) := Optimization.boxQP(
+  (x, active, residual, iterations, converged) := Numerics.Optimization.boxQP(
     H, g, lower, upper, x0,
-    Optimization.SolverSettings(maxIterations = 1000, tolerance = 1.0e-12));
+    Numerics.Optimization.SolverSettings(maxIterations = 1000, tolerance = 1.0e-12));
   sweeps := if converged then iterations else -1.0;
 end boxQPWarmStartIterations;

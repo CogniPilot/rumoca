@@ -1,4 +1,4 @@
-within SLAM.LoopClosure;
+within Robotics.SLAM.LoopClosure;
 // Appearance retrieval only; full descriptor matching and geometric registration
 // must verify each loop proposal.
 function NormalizeVisualWord

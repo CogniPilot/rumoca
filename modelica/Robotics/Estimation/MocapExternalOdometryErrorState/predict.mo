@@ -1,9 +1,9 @@
-within Estimation.MocapExternalOdometryErrorState;
+within Robotics.Estimation.MocapExternalOdometryErrorState;
 function predict "Discrete SE_2(3) geometric error-state EKF prediction"
-  input Estimation.MocapExternalOdometryErrorState.State previous;
+  input Robotics.Estimation.MocapExternalOdometryErrorState.State previous;
   input Real dt "Prediction interval [s]";
-  input Estimation.MocapExternalOdometryErrorState.ProcessNoise processNoise;
-  output Estimation.MocapExternalOdometryErrorState.State predicted;
+  input Robotics.Estimation.MocapExternalOdometryErrorState.ProcessNoise processNoise;
+  output Robotics.Estimation.MocapExternalOdometryErrorState.State predicted;
 protected
   NominalState previousNominal;
   NominalState predictedNominal;
@@ -23,7 +23,7 @@ algorithm
   transition := tangentTransition(dt, previous.angularVelocity);
   discreteProcessNoise := discreteProcessCovariance(dt, processNoise);
 
-  predicted.covariance := LinearAlgebra.symmetrize(
-    LinearAlgebra.transformCovariance(transition, previous.covariance)
+  predicted.covariance := Numerics.LinearAlgebra.symmetrize(
+    Numerics.LinearAlgebra.transformCovariance(transition, previous.covariance)
       + discreteProcessNoise);
 end predict;

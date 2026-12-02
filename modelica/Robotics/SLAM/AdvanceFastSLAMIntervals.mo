@@ -1,15 +1,15 @@
-within SLAM;
+within Robotics.SLAM;
 // All active clocks are preflighted before evaluation. Only the last held
 // interval can consume an image, capture a reference or attempt graph correction.
 // A failed call rolls back the complete State, including graph attempt receipts.
 function AdvanceFastSLAMIntervals
-  import AdvanceFastSLAM = SLAM.AdvanceFastSLAM;
-  import ES15HeldIntervalValid = SLAM.Inertial.ES15HeldIntervalValid;
-  import RGBDGraphProcessing = SLAM.PoseGraph.RGBDGraphProcessing;
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLocalizationCatalog = SLAM.Localization.RGBDLocalizationCatalog;
-  import RGBDNominalCalibration = Vision.Matching.RGBDNominalCalibration;
-  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import AdvanceFastSLAM = Robotics.SLAM.AdvanceFastSLAM;
+  import ES15HeldIntervalValid = Robotics.SLAM.Inertial.ES15HeldIntervalValid;
+  import RGBDGraphProcessing = Robotics.SLAM.PoseGraph.RGBDGraphProcessing;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLocalizationCatalog = Robotics.SLAM.Localization.RGBDLocalizationCatalog;
+  import RGBDNominalCalibration = Robotics.Vision.Matching.RGBDNominalCalibration;
+  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
 
   input RGBDGraphProcessing.State previous;
   input Real rgb[:,:,:];

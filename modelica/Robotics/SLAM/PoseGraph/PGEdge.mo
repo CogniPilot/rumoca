@@ -1,10 +1,10 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 function PGEdge
-  import PGLog = SLAM.PoseGraph.PGLog;
-  import PGMatVec = SLAM.PoseGraph.PGMatVec;
-  import PGMultiply = SLAM.PoseGraph.PGMultiply;
-  import PGSkew = SLAM.PoseGraph.PGSkew;
-  import PGTranspose = SLAM.PoseGraph.PGTranspose;
+  import PGLog = Robotics.SLAM.PoseGraph.PGLog;
+  import PGMatVec = Robotics.SLAM.PoseGraph.PGMatVec;
+  import PGMultiply = Robotics.SLAM.PoseGraph.PGMultiply;
+  import PGSkew = Robotics.SLAM.PoseGraph.PGSkew;
+  import PGTranspose = Robotics.SLAM.PoseGraph.PGTranspose;
 
   input Real pi[3]; input Real Ri[3,3]; input Real pj[3]; input Real Rj[3,3];
   input Real translation[3]; input Real measuredRotation[3,3];

@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function predict "Mixed SE_2(3) nominal and local error covariance prediction"
   input State previous;
@@ -6,7 +6,7 @@ function predict "Mixed SE_2(3) nominal and local error covariance prediction"
   input Real specificForceMeasuredBodyFlu_m_s2[3];
   input Real gravityWorldEnu_m_s2[3];
   input Real dt(unit = "s");
-  input Estimation.StrapdownINS.ProcessNoise processNoise;
+  input Robotics.Estimation.StrapdownINS.ProcessNoise processNoise;
   output State predicted;
 protected
   NominalState previousNominal;

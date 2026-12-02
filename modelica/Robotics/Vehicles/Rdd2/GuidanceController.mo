@@ -1,10 +1,10 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block GuidanceController
   "Pilot, attitude, and position guidance task"
-  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
+  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
 
   parameter Real samplePeriod(unit = "s") = 0.005;
   parameter Real maximumCollectiveThrust_N = 41.3749272
@@ -33,8 +33,8 @@ protected
   Real attitudeReferenceQuaternion[4];
   Real attitudeRateSetpointFlu_rad_s[3];
   Real rateCorrectionFlu_rad_s[3];
-  Planning.Bezier.MultirotorTrajectory flatTrajectory;
-  Planning.Bezier.FlatReference flatReference;
+  Robotics.Planning.Bezier.MultirotorTrajectory flatTrajectory;
+  Robotics.Planning.Bezier.FlatReference flatReference;
   Real angularVelocityFeedforwardRawFlu_rad_s[3];
   Real angularVelocityFeedforwardNorm_rad_s;
   Real angularVelocityFeedforwardFlu_rad_s[3];
@@ -45,14 +45,14 @@ equation
   pilotMapping.pilot.throttle = pilot.throttle;
   connect(pilotMapping.commands, pilotCommands);
 
-  navigationEulerB321_rad = LieGroups.SO3.EulerB321.from_Quat(
+  navigationEulerB321_rad = Robotics.LieGroups.SO3.EulerB321.from_Quat(
     navigation.quaternionWorldBody);
-  attitudeReferenceQuaternion = LieGroups.SO3.EulerB321.to_Quat({
+  attitudeReferenceQuaternion = Robotics.LieGroups.SO3.EulerB321.to_Quat({
     navigationEulerB321_rad[1],
     pilotCommands.attitudeTiltDesired_rad[2],
     pilotCommands.attitudeTiltDesired_rad[1]});
   attitudeRateSetpointFlu_rad_s =
-    Control.Multirotor.LogLinear.attitudeControl(
+    Robotics.Control.Multirotor.LogLinear.attitudeControl(
       positionGuidance.attitudeGain,
       navigation.quaternionWorldBody,
       attitudeReferenceQuaternion);
@@ -65,7 +65,7 @@ equation
   positionGuidance.accelerationReferenceWorld =
     reference.accelerationWorld_m_s2;
   positionGuidance.headingQuaternionReference =
-    LieGroups.SO3.EulerB321.to_Quat({reference.yaw_rad, 0.0, 0.0});
+    Robotics.LieGroups.SO3.EulerB321.to_Quat({reference.yaw_rad, 0.0, 0.0});
   // Mission and pilot position guidance are the same cascade on different
   // reference sources, so both hold the integral and both take the outer-loop
   // thrust and rate command.
@@ -79,7 +79,7 @@ equation
   // No flatness attitude exists at zero specific thrust. Keep the existing
   // outer-loop fallback there; irrelevant mission inputs must not activate
   // the new reconstruction while flying in either manual attitude mode.
-  useRateFeedforward = mode >= 2 and MathUtilities.norm3(
+  useRateFeedforward = mode >= 2 and Numerics.MathUtilities.norm3(
     reference.accelerationWorld_m_s2 + {0.0, 0.0, positionGuidance.gravity})
       > 1.0e-3;
   flatTrajectory.acceleration = if useRateFeedforward then
@@ -91,19 +91,19 @@ equation
   flatTrajectory.yawRate = if useRateFeedforward then
     reference.yawRate_rad_s else 0.0;
   flatTrajectory.yawAcceleration = 0.0;
-  flatReference = Planning.Bezier.flatReference(
+  flatReference = Robotics.Planning.Bezier.flatReference(
     flatTrajectory, positionGuidance.mass, positionGuidance.gravity,
     identity(3));
   // The flatness rate is expressed in the desired body frame. Transport it
   // through world into the measured body frame before adding rate feedback.
   angularVelocityFeedforwardRawFlu_rad_s =
-    transpose(LieGroups.SO3.Quat.to_DCM(navigation.quaternionWorldBody))
+    transpose(Robotics.LieGroups.SO3.Quat.to_DCM(navigation.quaternionWorldBody))
       * flatReference.bodyToWorld * flatReference.angularVelocityBody;
   // Preserve rate direction while bounding jerk/specific-thrust near the
   // flatness singularity. The default matches the slower pilot yaw envelope.
   // Feedback retains its existing authority and is not clipped here.
   angularVelocityFeedforwardNorm_rad_s =
-    MathUtilities.norm3(angularVelocityFeedforwardRawFlu_rad_s);
+    Numerics.MathUtilities.norm3(angularVelocityFeedforwardRawFlu_rad_s);
   angularVelocityFeedforwardFlu_rad_s =
     if angularVelocityFeedforwardNorm_rad_s
         > max(0.0, maximumTrajectoryFeedforwardRate_rad_s) then

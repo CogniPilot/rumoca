@@ -1,6 +1,6 @@
-within SLAM.Localization;
+within Robotics.SLAM.Localization;
 function RGBDLocalizationTracking
-  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
 
   input Real index[:]; input Real currentPixels[:,2]; input Real oldPixels[size(index,1),2];
   input Real oldEnabled[size(index,1)]; input Real currentEnabled[size(currentPixels,1)];

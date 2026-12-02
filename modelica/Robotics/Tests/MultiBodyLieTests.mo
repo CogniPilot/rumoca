@@ -1,11 +1,11 @@
-within Tests;
+within Robotics.Tests;
 package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and ground contact of MultiBodyLie"
   model ShapeAppearance "Instances on one body can have independent visible and thermal appearance"
-    inner MultiBodyLie.World world;
-    MultiBodyLie.Geometry.VisualShapes shared(n=2,uri={"a","b"},bodyTemperature=285+time);
-    MultiBodyLie.Geometry.VisualShapes distinct(n=2,uri={"c","d"},color={{30,40,50},{30,40,50}},
+    inner Robotics.MultiBodyLie.World world;
+    Robotics.MultiBodyLie.Geometry.VisualShapes shared(n=2,uri={"a","b"},bodyTemperature=285+time);
+    Robotics.MultiBodyLie.Geometry.VisualShapes distinct(n=2,uri={"c","d"},color={{30,40,50},{30,40,50}},
       temperature={290,300+time});
-    MultiBodyLie.Geometry.VisualShapes empty(uri=fill("",0));
+    Robotics.MultiBodyLie.Geometry.VisualShapes empty(uri=fill("",0));
   equation
     connect(world.frame_b,shared.frame_a);
     connect(world.frame_b,distinct.frame_a);
@@ -17,22 +17,22 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
   end ShapeAppearance;
 
   model FreeFall "A free body's centre of mass accelerates with the world's gravity field there"
-    parameter MultiBodyLie.Types.GravityTypes gravityType=MultiBodyLie.Types.GravityTypes.UniformGravity
+    parameter Robotics.MultiBodyLie.Types.GravityTypes gravityType=Robotics.MultiBodyLie.Types.GravityTypes.UniformGravity
       annotation(Evaluate=true);
     parameter Real n[3]={0,-1,0};
     parameter Real mu(unit = "m3/s2")=3.986004418e14;
     parameter Real r_start[3](each unit = "m")=zeros(3);
     parameter Real r_CM[3](each unit = "m")={0.1,-0.05,0.02};
-    inner MultiBodyLie.World world(gravityType=gravityType,n=n,mu=mu,enableAnimation=false);
-    MultiBodyLie.Parts.Body body(m=2,r_CM=r_CM,I_11=0.04,I_22=0.05,I_33=0.06,I_21=0.002,
+    inner Robotics.MultiBodyLie.World world(gravityType=gravityType,n=n,mu=mu,enableAnimation=false);
+    Robotics.MultiBodyLie.Parts.Body body(m=2,r_CM=r_CM,I_11=0.04,I_22=0.05,I_33=0.06,I_21=0.002,
       r_0(start=r_start,each fixed=true),v_0(start={0.1,0.2,-0.3},each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start={0.3,-0.2,0.1});
     Real centre[3](each unit="m")=body.r_0+transpose(body.frame_a.R.T)*r_CM "Centre of mass, world";
     Real expected[3](each unit="m/s2") "Field at the centre of mass, world";
     Real centreAcceleration[3](each unit="m/s2") "Acceleration of the centre of mass, world";
   equation
-    expected=if gravityType==MultiBodyLie.Types.GravityTypes.UniformGravity then world.g*n/sqrt(n*n)
-      elseif gravityType==MultiBodyLie.Types.GravityTypes.PointGravity then -mu/(centre*centre)*centre/sqrt(centre*centre)
+    expected=if gravityType==Robotics.MultiBodyLie.Types.GravityTypes.UniformGravity then world.g*n/sqrt(n*n)
+      elseif gravityType==Robotics.MultiBodyLie.Types.GravityTypes.PointGravity then -mu/(centre*centre)*centre/sqrt(centre*centre)
       else zeros(3);
     centreAcceleration=body.a_0+transpose(body.frame_a.R.T)*(cross(body.frame_a.a[1:3],r_CM)
       +cross(body.w_a,cross(body.w_a,r_CM)));
@@ -45,9 +45,9 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
   model HalfTurnResidue "The orientation residue is the relative rotation vector, nonzero for a half turn"
     parameter Real halfTurn[3,3]=diagonal({-1,-1,1}) "Half turn about z";
     parameter Real small[3](each unit = "rad")={0.01,-0.02,0.015};
-    Real halfTurnResidue[3](each unit = "rad")=MultiBodyLie.Frames.orientationResidue(halfTurn,identity(3));
-    Real smallResidue[3](each unit = "rad")=MultiBodyLie.Frames.orientationResidue(
-      transpose(LieGroups.SO3.Dcm.exp_map(small)),identity(3));
+    Real halfTurnResidue[3](each unit = "rad")=Robotics.MultiBodyLie.Frames.orientationResidue(halfTurn,identity(3));
+    Real smallResidue[3](each unit = "rad")=Robotics.MultiBodyLie.Frames.orientationResidue(
+      transpose(Robotics.LieGroups.SO3.Dcm.exp_map(small)),identity(3));
   equation
     assert(abs(sqrt(halfTurnResidue*halfTurnResidue)-Modelica.Constants.pi)<1e-9,
       "A half turn must leave a residue of length pi");
@@ -60,24 +60,24 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
   model FloatingTree "Math.floatingTreeDynamics agrees with the articulated-body components"
     parameter Real g(unit = "m/s2")=9.80665;
     parameter Real n[3]={0.2,-1,0.3};
-    Tests.RevoluteArmatureTests.Chain chain(folded=true,world(g=g,n=n));
+    Robotics.Tests.RevoluteArmatureTests.Chain chain(folded=true,world(g=g,n=n));
     Real massMatrix[8,8];
     Real bias[8];
     Real acceleration[8] "Root body {dw; dv}, then joint accelerations";
     Real rootAcceleration[3](each unit="m/s2") "World acceleration of the root origin from the tree solve";
   equation
-    (massMatrix,bias,acceleration)=MultiBodyLie.Math.floatingTreeDynamics(
+    (massMatrix,bias,acceleration)=Robotics.MultiBodyLie.Math.floatingTreeDynamics(
       {0,1,2},
       {zeros(3),chain.link.r},
       {identity(3),identity(3)},
       {chain.first.n,chain.second.n},
       {chain.first.phi,chain.second.phi},
       cat(1,chain.base.w_a,chain.base.frame_a.v,{chain.first.w,chain.second.w}),
-      {MultiBodyLie.Math.spatialInertia(chain.base.m,chain.base.r_CM,
+      {Robotics.MultiBodyLie.Math.spatialInertia(chain.base.m,chain.base.r_CM,
          {{chain.base.I_11,chain.base.I_21,chain.base.I_31},{chain.base.I_21,chain.base.I_22,chain.base.I_32},{chain.base.I_31,chain.base.I_32,chain.base.I_33}}),
-       MultiBodyLie.Math.spatialInertia(chain.link.m,chain.link.r_CM,
+       Robotics.MultiBodyLie.Math.spatialInertia(chain.link.m,chain.link.r_CM,
          {{chain.link.I_11,chain.link.I_21,chain.link.I_31},{chain.link.I_21,chain.link.I_22,chain.link.I_32},{chain.link.I_31,chain.link.I_32,chain.link.I_33}}),
-       MultiBodyLie.Math.spatialInertia(chain.tip.m,chain.tip.r_CM,
+       Robotics.MultiBodyLie.Math.spatialInertia(chain.tip.m,chain.tip.r_CM,
          {{chain.tip.I_11,chain.tip.I_21,chain.tip.I_31},{chain.tip.I_21,chain.tip.I_22,chain.tip.I_32},{chain.tip.I_31,chain.tip.I_32,chain.tip.I_33}})},
       {chain.first.armature,chain.second.armature},
       chain.base.frame_a.R.T*(g*n/sqrt(n*n)),
@@ -111,11 +111,11 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     Real vt(unit = "m/s") "Expected regularized slip speed";
   equation
     // frame_a level with the world, origin chosen so the sphere bottom is depth below z = 0.
-    (f,tau)=MultiBodyLie.Contact.groundWrench({0,0,radius-depth},identity(3),zeros(3),
+    (f,tau)=Robotics.MultiBodyLie.Contact.groundWrench({0,0,radius-depth},identity(3),zeros(3),
       {slip[1],slip[2],sink},centre,{radius},k,d,mu,eps,v_eps);
-    (fClear,tauClear)=MultiBodyLie.Contact.groundWrench({0,0,1},identity(3),zeros(3),
+    (fClear,tauClear)=Robotics.MultiBodyLie.Contact.groundWrench({0,0,1},identity(3),zeros(3),
       {slip[1],slip[2],sink},centre,{radius},k,d,mu,eps,v_eps);
-    fn=k*MultiBodyLie.Contact.contactSoftplus(depth,eps)*MultiBodyLie.Contact.contactSoftplus(1-d*sink,0.05);
+    fn=k*Robotics.MultiBodyLie.Contact.contactSoftplus(depth,eps)*Robotics.MultiBodyLie.Contact.contactSoftplus(1-d*sink,0.05);
     vt=sqrt(slip*slip+v_eps^2);
     expectedTorque=cross({centre[1,1],centre[1,2],centre[1,3]-radius},f);
     assert(abs(f[3]-fn)<1e-9*fn,"Normal force must follow the smooth Hunt-Crossley law");
@@ -130,8 +130,8 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
   model Suite "Uniform, point and absent gravity; residue; tree dynamics; contact"
     FreeFall uniform;
     FreeFall uniformDown(n={0,0,-1});
-    FreeFall point(gravityType=MultiBodyLie.Types.GravityTypes.PointGravity,r_start={7.0e6,1.0e5,-2.0e5});
-    FreeFall none(gravityType=MultiBodyLie.Types.GravityTypes.NoGravity);
+    FreeFall point(gravityType=Robotics.MultiBodyLie.Types.GravityTypes.PointGravity,r_start={7.0e6,1.0e5,-2.0e5});
+    FreeFall none(gravityType=Robotics.MultiBodyLie.Types.GravityTypes.NoGravity);
     HalfTurnResidue residue;
     FloatingTree tree;
     GroundSphere sphere;

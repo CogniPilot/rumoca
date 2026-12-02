@@ -1,4 +1,4 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function readRow "Select one ring row without a dynamic index"
   input Real ring[:, DeltaLength];

@@ -1,4 +1,4 @@
-within Planning;
+within Robotics.Planning;
 package Interfaces "Typed boundaries for deployable planning components"
 
   connector WaypointPlanInput

@@ -1,6 +1,6 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 model ModelicaPoseGraph
-  import OptimizeModelicaPoseGraph = SLAM.PoseGraph.OptimizeModelicaPoseGraph;
+  import OptimizeModelicaPoseGraph = Robotics.SLAM.PoseGraph.OptimizeModelicaPoseGraph;
 
   parameter Integer nodeCapacity = 128; parameter Integer edgeCapacity = 256;
   parameter Integer maximumIterations = 8; parameter Integer maximumPCG = 48; parameter Integer maximumBacktracks = 8;

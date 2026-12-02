@@ -1,4 +1,4 @@
-within MathUtilities;
+within Numerics.MathUtilities;
 function expo "Blend a linear and a cubic response curve"
   input Real value "Normalized input, nominally in [-1, 1]";
   input Real fraction "Cubic fraction, in [0, 1]; 0 is linear";
@@ -7,8 +7,8 @@ protected
   Real clipped;
   Real blend;
 algorithm
-  clipped := MathUtilities.clip(value, -1.0, 1.0);
-  blend := MathUtilities.clip(fraction, 0.0, 1.0);
+  clipped := Numerics.MathUtilities.clip(value, -1.0, 1.0);
+  blend := Numerics.MathUtilities.clip(fraction, 0.0, 1.0);
   result := (1.0 - blend) * clipped + blend * clipped ^ 3;
   annotation(
     Inline = true,

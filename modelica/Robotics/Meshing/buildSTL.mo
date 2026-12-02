@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 impure function buildSTL "Build or reuse a validated exterior volume mesh"
   input String surfacePath;
   input Real lower[3](each unit="m"),upper[3](each unit="m");

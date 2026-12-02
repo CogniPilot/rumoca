@@ -1,7 +1,7 @@
-within Tests.DynamicsTests;
+within Robotics.Tests.DynamicsTests;
 model PrincipalAxisTorque "Principal-axis angular acceleration has an analytic solution"
   constant Real appliedTorque = 0.6;
-  extends RigidBody.RigidBody6DOF(
+  extends Robotics.RigidBody.RigidBody6DOF(
     mass=1.0,
     g=0.0,
     ixx=0.3,

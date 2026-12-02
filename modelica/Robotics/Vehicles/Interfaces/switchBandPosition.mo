@@ -1,4 +1,4 @@
-within Vehicles.Interfaces;
+within Robotics.Vehicles.Interfaces;
 function switchBandPosition
   "Quantize a switch channel into a band index with edge hysteresis"
   input Real pwm_us "Raw switch channel, microseconds";
@@ -35,7 +35,7 @@ algorithm
     rely on a time debounce instead, which rejects glitch frames but cannot
     stop a channel resting on a band edge from chattering. The two mechanisms
     are orthogonal, so this function supplies the amplitude half and
-    <code>Vehicles.Rdd2.FlightModeSelector</code> supplies the debounce.</p>
+    <code>Robotics.Vehicles.Rdd2.FlightModeSelector</code> supplies the debounce.</p>
     <p>Correctness requires <code>hysteresis_us</code> below half the narrowest
     band, which the selector asserts. The result is monotone in
     <code>pwm_us</code> and idempotent: feeding the result back as

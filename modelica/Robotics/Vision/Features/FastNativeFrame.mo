@@ -1,7 +1,7 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // Row-major RGB/RGBA input; alpha is ignored.
 model FastNativeFrame
-  import FastFrameScores = Vision.Features.FastFrameScores;
+  import FastFrameScores = Robotics.Vision.Features.FastFrameScores;
 
   parameter Integer height = 90;
   parameter Integer width = 160;

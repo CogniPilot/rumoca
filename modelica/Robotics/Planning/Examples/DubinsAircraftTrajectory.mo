@@ -1,7 +1,7 @@
-within Planning.Examples;
+within Robotics.Planning.Examples;
 model DubinsAircraftTrajectory
   "Dubins initial guess and a smoothed trajectory certified against a flight envelope"
-  extends Planning.Examples.DubinsPolynomialSample(
+  extends Robotics.Planning.Examples.DubinsPolynomialSample(
     allowThreeTurnPaths=false);
   parameter Real aircraftMinimumTurnRadius(min=0.0) = 1.0
     "Hard curvature limit of the aircraft, distinct from the conservative planning radius";
@@ -13,9 +13,9 @@ model DubinsAircraftTrajectory
   output Real coordinatedBankRate;
 equation
   coordinatedBankAngle =
-    Planning.DubinsPolynomial.coordinatedRollAngle(curvature, flightSpeed);
+    Robotics.Planning.DubinsPolynomial.coordinatedRollAngle(curvature, flightSpeed);
   coordinatedBankRate =
-    Planning.DubinsPolynomial.coordinatedRollRate(
+    Robotics.Planning.DubinsPolynomial.coordinatedRollRate(
       curvature, curvatureDerivative, flightSpeed);
   assert(aircraftMinimumTurnRadius > 0.0,
     "The aircraft minimum turn radius must be positive");

@@ -1,10 +1,10 @@
-within Vehicles.Cubs2;
+within Robotics.Vehicles.Cubs2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 model ClosedLoopVehicle
   "Closed-loop CUBS2 plant using the onboard-stabilizer surrogate"
-  import Components = Vehicles.Cubs2.OuterLoopComponents;
+  import Components = Robotics.Vehicles.Cubs2.OuterLoopComponents;
 
   parameter Components.RouteParameters route = Components.RouteParameters();
   parameter Real initialPosition_m[3] = {0.0, 0.0, 0.1}
@@ -21,11 +21,11 @@ model ClosedLoopVehicle
   Boolean stickOverrideActive = false;
   Real stickOverride[4] = zeros(4);
 
-  Vehicles.Cubs2.Plant plant(
+  Robotics.Vehicles.Cubs2.Plant plant(
     p_start = initialPosition_m,
     v_b_start = initialVelocityBody_m_s,
     q_start = initialQuaternion);
-  Vehicles.Cubs2.AvionicsSystem avionics(route = route);
+  Robotics.Vehicles.Cubs2.AvionicsSystem avionics(route = route);
 
   output Real time_s;
   output Real position_m[3];
@@ -44,7 +44,7 @@ model ClosedLoopVehicle
   output Real rollCommand_rad;
 
 equation
-  euler_rad = Vehicles.Interfaces.eulerFromQuaternion(plant.quat);
+  euler_rad = Robotics.Vehicles.Interfaces.eulerFromQuaternion(plant.quat);
   avionics.position_m = plant.position;
   avionics.euler_rad = euler_rad;
   avionics.velocity_m_s = plant.velocity;

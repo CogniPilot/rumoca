@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function stateVector
   "Flatten a public UKF state into its nominal numeric representation"

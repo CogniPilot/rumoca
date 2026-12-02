@@ -1,4 +1,4 @@
-within Planning.Bezier;
+within Robotics.Planning.Bezier;
 function activeWaypointSegment
   "Locate the active segment in the populated prefix of a waypoint plan"
   input Real segmentDuration[:](each unit = "s");

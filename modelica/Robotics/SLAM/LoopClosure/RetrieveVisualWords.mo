@@ -1,6 +1,6 @@
-within SLAM.LoopClosure;
+within Robotics.SLAM.LoopClosure;
 function RetrieveVisualWords
-  import NormalizeVisualWord = SLAM.LoopClosure.NormalizeVisualWord;
+  import NormalizeVisualWord = Robotics.SLAM.LoopClosure.NormalizeVisualWord;
 
   input Real descriptor[featureCapacity,descriptorSize];
   input Real descriptorEnabled[featureCapacity];

@@ -1,11 +1,11 @@
-within SLAM.Localization;
+within Robotics.SLAM.Localization;
 // Concrete carried-state localization transaction. Persistence copies these
 // inputs/outputs verbatim; all image, pose, covariance and commit math is Modelica.
 // Image dimensions are structural parameters;350 selected slots remain bounded.
 // Pixel selection is a source-owned
 // upstream stage (see RGBDFastInertialLocalizationStep). No loop closure here.
 partial model RGBDInertialLocalizationInterface
-  import RGBDNominalCalibration = Vision.Matching.RGBDNominalCalibration;
+  import RGBDNominalCalibration = Robotics.Vision.Matching.RGBDNominalCalibration;
 
   parameter Integer imageHeight(min=1) = 90;
   parameter Integer imageWidth(min=1) = 160;

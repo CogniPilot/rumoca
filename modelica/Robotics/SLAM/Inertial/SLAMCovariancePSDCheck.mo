@@ -1,4 +1,4 @@
-within SLAM.Inertial;
+within Robotics.SLAM.Inertial;
 // A correlated, frozen reference pose is a Schmidt state, not pose truth.
 // World-additive p/v; right-local body attitude; current state order p,v,theta,ba,bg.
 // Registration maps reference optical points to current optical coordinates.
@@ -34,21 +34,21 @@ algorithm
       diagonalSum := 0.0;
       // Ordered finite accumulation; no array-valued comprehension temporary.
       for k in 1:size(covariance,1) loop
-        offDiagonalSum := offDiagonalSum+(if k < j and k <= i then lower[LinearAlgebra.LowerTriangular.index(i, k)]*lower[LinearAlgebra.LowerTriangular.index(j, k)] else 0.0);
-        diagonalSum := diagonalSum+(if k < i then lower[LinearAlgebra.LowerTriangular.index(i, k)]^2 else 0.0);
+        offDiagonalSum := offDiagonalSum+(if k < j and k <= i then lower[Numerics.LinearAlgebra.LowerTriangular.index(i, k)]*lower[Numerics.LinearAlgebra.LowerTriangular.index(j, k)] else 0.0);
+        diagonalSum := diagonalSum+(if k < i then lower[Numerics.LinearAlgebra.LowerTriangular.index(i, k)]^2 else 0.0);
       end for;
       if not (abs(covariance[i,j]) <= 1e12 and
           abs(covariance[i,j]-covariance[j,i]) <= relativeTolerance*scale) then
         valid := 0.0;
       end if;
       if j < i then
-        lower[LinearAlgebra.LowerTriangular.index(i, j)] := (covariance[i,j]-offDiagonalSum)
-          /max(lower[LinearAlgebra.LowerTriangular.index(j, j)],1e-150);
+        lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := (covariance[i,j]-offDiagonalSum)
+          /max(lower[Numerics.LinearAlgebra.LowerTriangular.index(j, j)],1e-150);
       elseif j == i then
         pivot := covariance[i,i]+relativeTolerance*scale
           -diagonalSum;
         if not (pivot > 0.0 and pivot <= 1e12) then valid := 0.0; end if;
-        lower[LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(if pivot > 0.0 then pivot else 1.0);
+        lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(if pivot > 0.0 then pivot else 1.0);
       end if;
     end for;
   end for;

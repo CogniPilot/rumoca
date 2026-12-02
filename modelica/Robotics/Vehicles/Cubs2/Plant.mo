@@ -1,6 +1,6 @@
-within Vehicles.Cubs2;
+within Robotics.Vehicles.Cubs2;
 model Plant "CUBS2 Sport Cub parameterization"
-  extends Vehicles.Templates.FixedWingPlant(
+  extends Robotics.Vehicles.Templates.FixedWingPlant(
     vehicle_mass = 0.065,
     gravity = 9.81,
     Jx = 8.0e-4,

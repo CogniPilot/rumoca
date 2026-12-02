@@ -1,8 +1,8 @@
-within SLAM.Inertial;
+within Robotics.SLAM.Inertial;
 model SchmidtReferenceCapture
-  import RGBDProperRotation = SLAM.Localization.RGBDProperRotation;
-  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
-  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import RGBDProperRotation = Robotics.SLAM.Localization.RGBDProperRotation;
+  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
+  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
 
   constant Integer currentDimension = 15;
   constant Integer referenceDimension = 6;
@@ -42,7 +42,7 @@ equation
   // attitude errors share exactly the same body tangent; no guessed heading.
   selection = cat(1,cat(2,identity(3),zeros(3,12)),
     cat(2,zeros(3,6),identity(3),zeros(3,6)));
-  proposedCross = LinearAlgebra.SymmetricMatrix.mulDense(covariance,transpose(selection));
+  proposedCross = Numerics.LinearAlgebra.SymmetricMatrix.mulDense(covariance,transpose(selection));
   proposedReference = selection*proposedCross;
   priorJoint = cat(1,cat(2,covariance,crossCovariance),
     cat(2,transpose(crossCovariance),referenceCovariance));

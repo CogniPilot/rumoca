@@ -1,8 +1,8 @@
-within Tests.HorizonChecks;
+within Robotics.Tests.HorizonChecks;
 
 function incrementalResidual
   "Worst |incremental predictor - re-base from the exact epoch pose|, through
-   Estimation.FusionHorizon.step"
+   Robotics.Estimation.FusionHorizon.step"
   input Integer count(min = 1);
   input Real dt(unit = "s");
   input Integer deltasPerFusion(min = 1);
@@ -36,11 +36,11 @@ algorithm
   // bookkeeping and the incremental branch were all outside it. A window
   // folded over the wrong contiguous run of slots passed it unchanged.
   (incrementalPose, incrementalCount, incrementalReady, incrementalProduct) :=
-    Tests.HorizonChecks.runHorizonArm(
+    Robotics.Tests.HorizonChecks.runHorizonArm(
       count, dt, deltasPerFusion, horizonWindows, gravityWorldEnu_m_s2,
       false);
   (rebasedPose, rebasedCount, rebasedReady, rebasedProduct) :=
-    Tests.HorizonChecks.runHorizonArm(
+    Robotics.Tests.HorizonChecks.runHorizonArm(
       count, dt, deltasPerFusion, horizonWindows, gravityWorldEnu_m_s2,
       true, incrementalPose, incrementalCount, incrementalReady);
   worst := zeros(4);
@@ -54,9 +54,9 @@ algorithm
       max(abs(rebasedPose[k, 1:3] - incrementalPose[k, 1:3])));
     worst[2] := max(worst[2],
       max(abs(rebasedPose[k, 4:6] - incrementalPose[k, 4:6])));
-    attitudeError_rad := LieGroups.SO3.Quat.log_map(
-      LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.inverse(incrementalPose[k, 7:10]),
+    attitudeError_rad := Robotics.LieGroups.SO3.Quat.log_map(
+      Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.inverse(incrementalPose[k, 7:10]),
         rebasedPose[k, 7:10]));
     attitudeMagnitude_rad := sqrt(attitudeError_rad * attitudeError_rad);
     worst[3] := max(worst[3], attitudeMagnitude_rad);

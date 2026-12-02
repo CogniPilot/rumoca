@@ -1,4 +1,4 @@
-within LieGroups.SE23.Generic;
+within Robotics.LieGroups.SE23.Generic;
 function calculateN "Closed-form mixed-exponential translational term"
   input Real tangent[9];
   input Real B[2, 2];
@@ -19,7 +19,7 @@ protected
   constant Real epsilon = 1.0e-2;
 algorithm
   omega := tangent[7:9];
-  Omega := LieGroups.SO3.Quat.wedge(omega);
+  Omega := Robotics.LieGroups.SO3.Quat.wedge(omega);
   OmegaSquared := Omega * Omega;
   A := [tangent[4:6], tangent[1:3]];
   I2 := [1.0, 0.0; 0.0, 1.0];

@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model HorizonInterfaceTests
   "The output predictor tracks a dead-reckoning reference at the inertial rate
@@ -47,7 +47,7 @@ model HorizonInterfaceTests
   // velocity with a steady yaw rate makes composition ORDER matter, and three
   // incommensurate force frequencies make every window differ from every
   // other, so which slots are folded matters too. Same stream as
-  // Tests.HorizonChecks.syntheticImu.
+  // Robotics.Tests.HorizonChecks.syntheticImu.
   Real angularVelocityStream_rad_s[3];
   Real specificForceStream_m_s2[3];
 
@@ -56,13 +56,13 @@ model HorizonInterfaceTests
   // reckons the stream from the seed pose by one composition per tick. It is
   // the truth this harness compares against, and it is truth by construction
   // rather than by a closed form, which is what lets the stream be arbitrary.
-  Estimation.FusionHorizon.OutputPredictor reference(
+  Robotics.Estimation.FusionHorizon.OutputPredictor reference(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
     gravityWorldEnu_m_s2=gravityWorldEnu_m_s2);
   // The predictor under test: one correction, on a release boundary.
-  Estimation.FusionHorizon.OutputPredictor driven(
+  Robotics.Estimation.FusionHorizon.OutputPredictor driven(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -71,7 +71,7 @@ model HorizonInterfaceTests
   // inputs and reads nothing else, so two instances handed the same boundary
   // must agree exactly. This catches a future change that reached for the
   // clock, a global, or a filter-specific signal to decide anything.
-  Estimation.FusionHorizon.OutputPredictor mirror(
+  Robotics.Estimation.FusionHorizon.OutputPredictor mirror(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -85,7 +85,7 @@ model HorizonInterfaceTests
   // exercises the fold, the ring indices, the carried live window and the
   // state machine on every single tick, and it does not depend on the
   // correction being nonzero.
-  Estimation.FusionHorizon.OutputPredictor probe(
+  Robotics.Estimation.FusionHorizon.OutputPredictor probe(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -359,12 +359,12 @@ equation
     <p>The filter itself is a stand-in here, not an ESKF or a UKF. That is a
     limitation of the tool, not of the design: OpenModelica cannot build a
     simulation containing a bare
-    <code>Estimation.StrapdownINS.PartialEstimator</code> at all, and the
-    existing <code>Tests.StrapdownEstimatorInterfaceTests</code> fails
+    <code>Robotics.Estimation.StrapdownINS.PartialEstimator</code> at all, and the
+    existing <code>Robotics.Tests.StrapdownEstimatorInterfaceTests</code> fails
     identically on an untouched tree, which is why it is compiled by Rumoca and
     never simulated. The real filters are carried through
-    <code>Estimation.FusionHorizon.HorizonEstimator</code> in
-    <code>Tests.HorizonEstimatorWiring</code>, on the same gate the corpus
+    <code>Robotics.Estimation.FusionHorizon.HorizonEstimator</code> in
+    <code>Robotics.Tests.HorizonEstimatorWiring</code>, on the same gate the corpus
     already uses for filter interchange.</p>
     <p>Truth here is a second instance of the block under test, dead reckoning
     the same stream. That is deliberately not a closed form: a closed form

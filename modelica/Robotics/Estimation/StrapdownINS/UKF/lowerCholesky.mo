@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function lowerCholesky
   "Dense compatibility view of the precision-aware packed UKF factor"
@@ -9,5 +9,5 @@ protected
   Real packedLower[div(TangentLength * (TangentLength + 1), 2)];
 algorithm
   (packedLower, success) := lowerCholeskyPacked(covariance);
-  lower := LinearAlgebra.LowerTriangular.unpack(TangentLength, packedLower);
+  lower := Numerics.LinearAlgebra.LowerTriangular.unpack(TangentLength, packedLower);
 end lowerCholesky;

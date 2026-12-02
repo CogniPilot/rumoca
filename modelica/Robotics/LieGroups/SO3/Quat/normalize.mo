@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function normalize "Normalize quaternion to unit length"
   input Real q[4];
   output Real q_n[4];

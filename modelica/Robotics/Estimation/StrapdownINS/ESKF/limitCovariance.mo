@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function limitCovariance
   "Bound diagonal covariance growth to mission-envelope variance limits"

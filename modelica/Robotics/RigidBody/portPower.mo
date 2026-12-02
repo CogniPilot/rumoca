@@ -1,7 +1,7 @@
-within RigidBody;
+within Robotics.RigidBody;
 function portPower "Bilinear wrench/twist supply rate"
-  input RigidBody.Wrench wrench;
-  input RigidBody.Twist twist;
+  input Robotics.RigidBody.Wrench wrench;
+  input Robotics.RigidBody.Twist twist;
   output Real power;
 algorithm
   power := wrench.bodyForce * twist.bodyLinearVelocity

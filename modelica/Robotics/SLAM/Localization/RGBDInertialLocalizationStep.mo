@@ -1,7 +1,7 @@
-within SLAM.Localization;
+within Robotics.SLAM.Localization;
 model RGBDInertialLocalizationStep
-  import AdvanceRGBDLocalization = SLAM.Localization.AdvanceRGBDLocalization;
-  import RGBDInertialLocalizationInterface = SLAM.Localization.RGBDInertialLocalizationInterface;
+  import AdvanceRGBDLocalization = Robotics.SLAM.Localization.AdvanceRGBDLocalization;
+  import RGBDInertialLocalizationInterface = Robotics.SLAM.Localization.RGBDInertialLocalizationInterface;
 
   extends RGBDInertialLocalizationInterface;
   input Real pixels[featureCapacity,2];

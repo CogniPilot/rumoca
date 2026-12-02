@@ -1,8 +1,8 @@
-within Planning.Dubins;
+within Robotics.Planning.Dubins;
 function segmentType "Return the type of one of a path family's three segments"
-  input Planning.Dubins.PathType pathType;
+  input Robotics.Planning.Dubins.PathType pathType;
   input Integer segmentIndex(min=1, max=3);
-  output Planning.Dubins.SegmentType kind;
+  output Robotics.Planning.Dubins.SegmentType kind;
 algorithm
   assert(segmentIndex >= 1 and segmentIndex <= 3,
     "Dubins segment index must be in 1:3");

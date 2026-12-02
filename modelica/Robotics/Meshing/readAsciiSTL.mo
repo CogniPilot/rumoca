@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 impure function readAsciiSTL "Read an ASCII STL facet list and convert coordinates to metres"
   input String path;
   input Real metresPerUnit=1;

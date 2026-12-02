@@ -1,6 +1,6 @@
 setCommandLineOptions("--std=3.6");
 
-if not loadModel(Vehicles) then
+if not loadModel(Robotics) then
   print(getErrorString());
   exit(1);
 end if;
@@ -8,7 +8,7 @@ end if;
 buildDirectory := getTempDirectoryPath();
 cd(buildDirectory);
 
-controllerTranslation := translateModel(Vehicles.Rdd2.Controller);
+controllerTranslation := translateModel(Robotics.Vehicles.Rdd2.Controller);
 controllerMessages := getErrorString();
 if not controllerTranslation then
   print(controllerMessages);
@@ -16,7 +16,7 @@ if not controllerTranslation then
 end if;
 print(controllerMessages);
 
-estimatorTranslation := translateModel(Vehicles.Rdd2.NavigationEstimator);
+estimatorTranslation := translateModel(Robotics.Vehicles.Rdd2.NavigationEstimator);
 estimatorMessages := getErrorString();
 if not estimatorTranslation then
   print(estimatorMessages);
@@ -25,7 +25,7 @@ end if;
 print(estimatorMessages);
 
 reducedControllerTranslation :=
-  translateModel(Vehicles.Rdd2.ReducedRateController);
+  translateModel(Robotics.Vehicles.Rdd2.ReducedRateController);
 reducedControllerMessages := getErrorString();
 if not reducedControllerTranslation then
   print(reducedControllerMessages);
@@ -34,7 +34,7 @@ end if;
 print(reducedControllerMessages);
 
 manualGuidanceTranslation :=
-  translateModel(Vehicles.Rdd2.ManualTrajectorySource);
+  translateModel(Robotics.Vehicles.Rdd2.ManualTrajectorySource);
 manualGuidanceMessages := getErrorString();
 if not manualGuidanceTranslation then
   print(manualGuidanceMessages);
@@ -42,7 +42,7 @@ if not manualGuidanceTranslation then
 end if;
 print(manualGuidanceMessages);
 
-modeSelectorTranslation := translateModel(Vehicles.Rdd2.FlightModeSelector);
+modeSelectorTranslation := translateModel(Robotics.Vehicles.Rdd2.FlightModeSelector);
 modeSelectorMessages := getErrorString();
 if not modeSelectorTranslation then
   print(modeSelectorMessages);
@@ -50,7 +50,7 @@ if not modeSelectorTranslation then
 end if;
 print(modeSelectorMessages);
 
-plantTranslation := translateModel(Vehicles.Rdd2.Plant);
+plantTranslation := translateModel(Robotics.Vehicles.Rdd2.Plant);
 plantMessages := getErrorString();
 if not plantTranslation then
   print(plantMessages);
@@ -58,7 +58,7 @@ if not plantTranslation then
 end if;
 print(plantMessages);
 
-plannerTranslation := translateModel(Planning.Bezier.WaypointTrajectoryPlanner);
+plannerTranslation := translateModel(Robotics.Planning.Bezier.WaypointTrajectoryPlanner);
 plannerMessages := getErrorString();
 if not plannerTranslation then
   print(plannerMessages);
@@ -72,7 +72,7 @@ print(plannerMessages);
 // complete closed-loop models.
 clearMessages();
 waypointMissionCheck :=
-  checkModel(Vehicles.Rdd2.Test.WaypointMission);
+  checkModel(Robotics.Vehicles.Rdd2.Test.WaypointMission);
 waypointMissionMessages := getErrorString();
 (_, waypointMissionErrors, _) := countMessages();
 if waypointMissionErrors > 0 then
@@ -84,7 +84,7 @@ print(waypointMissionMessages);
 
 clearMessages();
 globalWaypointMissionCheck :=
-  checkModel(Vehicles.Rdd2.Test.GlobalWaypointMission);
+  checkModel(Robotics.Vehicles.Rdd2.Test.GlobalWaypointMission);
 globalWaypointMissionMessages := getErrorString();
 (_, globalWaypointMissionErrors, _) := countMessages();
 if globalWaypointMissionErrors > 0 then
@@ -96,7 +96,7 @@ print(globalWaypointMissionMessages);
 
 clearMessages();
 reducedControllerMissionCheck :=
-  checkModel(Vehicles.Rdd2.Test.ReducedControllerWaypointMission);
+  checkModel(Robotics.Vehicles.Rdd2.Test.ReducedControllerWaypointMission);
 reducedControllerMissionMessages := getErrorString();
 (_, reducedControllerMissionErrors, _) := countMessages();
 if reducedControllerMissionErrors > 0 then
@@ -108,7 +108,7 @@ print(reducedControllerMissionMessages);
 
 clearMessages();
 opticalFlowGpsDeniedMissionCheck :=
-  checkModel(Vehicles.Rdd2.Test.OpticalFlowGpsDeniedMission);
+  checkModel(Robotics.Vehicles.Rdd2.Test.OpticalFlowGpsDeniedMission);
 opticalFlowGpsDeniedMissionMessages := getErrorString();
 (_, opticalFlowGpsDeniedMissionErrors, _) := countMessages();
 if opticalFlowGpsDeniedMissionErrors > 0 then
@@ -120,7 +120,7 @@ print(opticalFlowGpsDeniedMissionMessages);
 
 clearMessages();
 manualFlightMissionCheck :=
-  checkModel(Vehicles.Rdd2.Test.ManualFlightMission);
+  checkModel(Robotics.Vehicles.Rdd2.Test.ManualFlightMission);
 manualFlightMissionMessages := getErrorString();
 (_, manualFlightMissionErrors, _) := countMessages();
 if manualFlightMissionErrors > 0 then
@@ -132,7 +132,7 @@ print(manualFlightMissionMessages);
 
 clearMessages();
 vibrationMissionCheck :=
-  checkModel(Vehicles.Rdd2.Test.VibrationGlobalWaypointMission);
+  checkModel(Robotics.Vehicles.Rdd2.Test.VibrationGlobalWaypointMission);
 vibrationMissionMessages := getErrorString();
 (_, vibrationMissionErrors, _) := countMessages();
 if vibrationMissionErrors > 0 then
@@ -142,7 +142,7 @@ end if;
 print(vibrationMissionCheck);
 print(vibrationMissionMessages);
 
-cubs2ControlTranslation := translateModel(Vehicles.Cubs2.AvionicsSystem);
+cubs2ControlTranslation := translateModel(Robotics.Vehicles.Cubs2.AvionicsSystem);
 cubs2ControlMessages := getErrorString();
 if not cubs2ControlTranslation then
   print(cubs2ControlMessages);
@@ -150,7 +150,7 @@ if not cubs2ControlTranslation then
 end if;
 print(cubs2ControlMessages);
 
-cubs2VehicleTranslation := translateModel(Vehicles.Cubs2.ClosedLoopVehicle);
+cubs2VehicleTranslation := translateModel(Robotics.Vehicles.Cubs2.ClosedLoopVehicle);
 cubs2VehicleMessages := getErrorString();
 if not cubs2VehicleTranslation then
   print(cubs2VehicleMessages);
@@ -158,7 +158,7 @@ if not cubs2VehicleTranslation then
 end if;
 print(cubs2VehicleMessages);
 
-cubs2MissionTranslation := translateModel(Vehicles.Cubs2.Test.Scenarios.Mission);
+cubs2MissionTranslation := translateModel(Robotics.Vehicles.Cubs2.Test.Scenarios.Mission);
 cubs2MissionMessages := getErrorString();
 if not cubs2MissionTranslation then
   print(cubs2MissionMessages);

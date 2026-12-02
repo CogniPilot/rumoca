@@ -1,9 +1,9 @@
-within Tests;
+within Robotics.Tests;
 package HorizonChecks
   "Residual drivers for the delayed fusion horizon and its output predictor"
   annotation(Documentation(info="<html>
     <p>Each driver runs one identity of
-    <code>Estimation.FusionHorizon</code> two ways and returns the worst
+    <code>Robotics.Estimation.FusionHorizon</code> two ways and returns the worst
     absolute disagreement, so the test model asserts on a scalar whose
     tolerance can be stated and whose scaling with the sample period can be
     checked. The identities are the ones the architecture rests on: that

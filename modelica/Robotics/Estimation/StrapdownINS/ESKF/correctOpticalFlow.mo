@@ -1,9 +1,9 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function correctOpticalFlow
   "Fuse image angular rates with co-timed range uncertainty"
   input State predicted;
-  input Avionics.OpticalFlowSample measurement;
+  input Robotics.Avionics.OpticalFlowSample measurement;
   input Real innovationGate = 0.0
     "Per-degree-of-freedom NIS gate; non-positive disables";
   input Real measurementAge_s(unit = "s") = 0.0;
@@ -17,7 +17,7 @@ function correctOpticalFlow
   output State corrected;
   output Boolean accepted;
   output Integer rejectionReason
-    "Estimation.StrapdownINS.Correction* outcome code";
+    "Robotics.Estimation.StrapdownINS.Correction* outcome code";
   output Real normalizedInnovationSquared;
 protected
   Real rotationWorldBody[3, 3];
@@ -80,7 +80,7 @@ algorithm
     specificForceMeasuredBodyFlu_m_s2
       - predicted.accelerometerBiasBodyFlu_m_s2),
     -max(measurementAge_s, 0.0));
-  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
+  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
     delayedQuaternion);
   predictedVelocityBody := transpose(rotationWorldBody)
     * delayedVelocity;
@@ -93,15 +93,15 @@ algorithm
   predictedFlow_rad_s := flowProjection * predictedVelocityBody
     / safeGroundDistance_m;
   residual := compensatedFlow_rad / safeIntegrationTime_s - predictedFlow_rad_s;
-  velocityCross := LieGroups.SO3.Quat.wedge(predictedVelocityBody);
+  velocityCross := Robotics.LieGroups.SO3.Quat.wedge(predictedVelocityBody);
   flowH := flowProjection * cat(2, zeros(3, 3), identity(3),
     velocityCross, zeros(3, 6)) / safeGroundDistance_m;
   H := flowH * currentToDelayed;
   flowCovariance_rad2 := measurement.integratedLineOfSightCovariance_rad2
     + measurement.integratedGyroscopeCovariance_rad2[1:2, 1:2];
   measurementCovariance := flowCovariance_rad2 / safeIntegrationTime_s^2
-    + LinearAlgebra.SymmetricMatrix.unpack(2,
-      LinearAlgebra.SymmetricMatrix.weightedOuterProduct(predictedFlow_rad_s,
+    + Numerics.LinearAlgebra.SymmetricMatrix.unpack(2,
+      Numerics.LinearAlgebra.SymmetricMatrix.weightedOuterProduct(predictedFlow_rad_s,
         max(measurement.groundDistanceVariance_m2, 0.0) / safeGroundDistance_m^2));
   corrected := copyState(predicted);
   accepted := false;

@@ -1,10 +1,10 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 // Source-owned reusable projection; the unchanged equation model is its oracle.
 // Counts and masks retain the model's exact Real-domain checks. Disabled or
 // unavailable point payloads never enter transforms. World-output overflow is
 // excluded from validCount but is not an optical-input invalidCount event.
 function RGBDProjectLandmarks
-  import RGBDLandmarkRotationValid = SLAM.Mapping.RGBDLandmarkRotationValid;
+  import RGBDLandmarkRotationValid = Robotics.SLAM.Mapping.RGBDLandmarkRotationValid;
 
   input Real opticalPoint[:,3];
   input Real enabled[size(opticalPoint,1)];

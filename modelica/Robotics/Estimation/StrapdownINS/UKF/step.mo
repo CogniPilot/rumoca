@@ -1,16 +1,16 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function step
   "Execute one sampled UKF prediction/correction tick"
   input Boolean initializedPrevious;
   input State previous;
   input Boolean reset;
-  input Avionics.ImuSample imu;
-  input Avionics.MocapSample mocap;
-  input Avionics.GpsSample gps;
-  input Avionics.MagnetometerSample magnetometer;
-  input Avionics.BarometerSample barometer;
-  input Avionics.OpticalFlowSample opticalFlow;
+  input Robotics.Avionics.ImuSample imu;
+  input Robotics.Avionics.MocapSample mocap;
+  input Robotics.Avionics.GpsSample gps;
+  input Robotics.Avionics.MagnetometerSample magnetometer;
+  input Robotics.Avionics.BarometerSample barometer;
+  input Robotics.Avionics.OpticalFlowSample opticalFlow;
   input Real gravityWorldEnu_m_s2[3];
   input Real dt(unit = "s");
   input Real initialPositionWorldEnu_m[3];
@@ -18,8 +18,8 @@ function step
   input Real initialQuaternionWorldBody[4];
   input Real initialGyroscopeBiasBodyFlu_rad_s[3];
   input Real initialAccelerometerBiasBodyFlu_m_s2[3];
-  input Estimation.StrapdownINS.InitialVariances initialVariances;
-  input Estimation.StrapdownINS.ProcessNoise processNoise;
+  input Robotics.Estimation.StrapdownINS.InitialVariances initialVariances;
+  input Robotics.Estimation.StrapdownINS.ProcessNoise processNoise;
   input Real innovationGate;
   input Real localMagneticFieldWorldEnu_T[3];
   input Real barometerBias_m;
@@ -82,8 +82,8 @@ protected
 algorithm
   predictionAccepted := false;
   correctionAccepted := false;
-  correctionOutcome := Estimation.StrapdownINS.CorrectionNotAttempted;
-  correctionSource := Estimation.StrapdownINS.SourceNone;
+  correctionOutcome := Robotics.Estimation.StrapdownINS.CorrectionNotAttempted;
+  correctionSource := Robotics.Estimation.StrapdownINS.SourceNone;
   normalizedInnovationSquared := 0.0;
   magnetometerCorrectionAccepted := false;
   barometerCorrectionAccepted := false;
@@ -97,7 +97,7 @@ algorithm
   // driver; finiteness is a property of the numbers, and only the second one
   // protects the prediction path, which has no innovation gate in front of it.
   // A sample that fails here is treated exactly as a missing one.
-  imuPayloadFinite := Estimation.StrapdownINS.imuSampleFinite(imu);
+  imuPayloadFinite := Robotics.Estimation.StrapdownINS.imuSampleFinite(imu);
   imuNew := imu.valid
     and imuPayloadFinite
     and imu.timestamp_s > imuTimestampConsumedPrevious_s + 1.0e-9;
@@ -157,7 +157,7 @@ algorithm
       alignmentAccepted := true;
     elseif imu.valid and imuPayloadFinite and magnetometerSeedUsable then
       (initializationQuaternion, alignmentAccepted) :=
-        Estimation.StrapdownINS.initialAlignmentQuaternion(
+        Robotics.Estimation.StrapdownINS.initialAlignmentQuaternion(
           imu.specificForceBodyFlu_m_s2,
           magnetometer.magneticFieldBodyFlu_T,
           localMagneticFieldWorldEnu_T,
@@ -208,7 +208,7 @@ algorithm
   end if;
 
   if initialized and mocapNew then
-    correctionSource := Estimation.StrapdownINS.SourceMocap;
+    correctionSource := Robotics.Estimation.StrapdownINS.SourceMocap;
     (corrected, correctionAccepted, correctionOutcome,
       normalizedInnovationSquared) := correctMocap(
         working, mocap, innovationGate);
@@ -223,7 +223,7 @@ algorithm
     mocapTimestampConsumed_s := mocap.timestamp_s;
   elseif initialized and gpsNew
       and gps.positionValid and gps.velocityValid then
-    correctionSource := Estimation.StrapdownINS.SourceGps;
+    correctionSource := Robotics.Estimation.StrapdownINS.SourceGps;
     (corrected, correctionAccepted, correctionOutcome,
       normalizedInnovationSquared) := correctGps(
         working, gps, innovationGate,
@@ -241,7 +241,7 @@ algorithm
       covariance=corrected.covariance);
     gpsTimestampConsumed_s := gps.timestamp_s;
   elseif initialized and barometerNew then
-    correctionSource := Estimation.StrapdownINS.SourceBarometer;
+    correctionSource := Robotics.Estimation.StrapdownINS.SourceBarometer;
     (corrected, correctionAccepted, correctionOutcome,
       normalizedInnovationSquared) := correctBarometer(
         working, barometer, barometerBias_m, barometerBiasVariance_m2,
@@ -260,7 +260,7 @@ algorithm
       covariance=corrected.covariance);
     barometerTimestampConsumed_s := barometer.timestamp_s;
   elseif initialized and opticalFlowNew then
-    correctionSource := Estimation.StrapdownINS.SourceOpticalFlow;
+    correctionSource := Robotics.Estimation.StrapdownINS.SourceOpticalFlow;
     (corrected, correctionAccepted, correctionOutcome,
       normalizedInnovationSquared) := correctOpticalFlow(
         working, opticalFlow, innovationGate,
@@ -279,7 +279,7 @@ algorithm
       covariance=corrected.covariance);
     opticalFlowTimestampConsumed_s := opticalFlow.timestamp_s;
   elseif initialized and magnetometerNew then
-    correctionSource := Estimation.StrapdownINS.SourceMagnetometer;
+    correctionSource := Robotics.Estimation.StrapdownINS.SourceMagnetometer;
     (corrected, correctionAccepted, correctionOutcome,
       normalizedInnovationSquared) := correctMagnetometer(
         working, magnetometer, localMagneticFieldWorldEnu_T,
@@ -300,21 +300,21 @@ algorithm
   end if;
 
   mocapCorrectionAccepted := correctionAccepted and
-    correctionSource == Estimation.StrapdownINS.SourceMocap;
+    correctionSource == Robotics.Estimation.StrapdownINS.SourceMocap;
   gpsCorrectionAccepted := correctionAccepted and
-    correctionSource == Estimation.StrapdownINS.SourceGps;
+    correctionSource == Robotics.Estimation.StrapdownINS.SourceGps;
   opticalFlowCorrectionAccepted := correctionAccepted and
-    correctionSource == Estimation.StrapdownINS.SourceOpticalFlow;
+    correctionSource == Robotics.Estimation.StrapdownINS.SourceOpticalFlow;
   mocapRejections := if correctionSource
-      == Estimation.StrapdownINS.SourceMocap then
+      == Robotics.Estimation.StrapdownINS.SourceMocap then
     (if correctionAccepted then 0 else mocapRejectionsPrevious + 1)
     else mocapRejectionsPrevious;
   gpsRejections := if correctionSource
-      == Estimation.StrapdownINS.SourceGps then
+      == Robotics.Estimation.StrapdownINS.SourceGps then
     (if correctionAccepted then 0 else gpsRejectionsPrevious + 1)
     else gpsRejectionsPrevious;
   opticalFlowRejections := if correctionSource
-      == Estimation.StrapdownINS.SourceOpticalFlow then
+      == Robotics.Estimation.StrapdownINS.SourceOpticalFlow then
     (if correctionAccepted then 0 else opticalFlowRejectionsPrevious + 1)
     else opticalFlowRejectionsPrevious;
 

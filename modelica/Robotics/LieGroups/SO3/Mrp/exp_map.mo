@@ -1,4 +1,4 @@
-within LieGroups.SO3.Mrp;
+within Robotics.LieGroups.SO3.Mrp;
 function exp_map "Exponential map: so(3) vector -> MRP"
   input Real v[3] "Rotation vector (axis * angle)";
   output Real r[3] "MRP parameters";
@@ -22,5 +22,5 @@ algorithm
 
   // Shadow switch if ||r|| > 1.
   n_sq := r[1]^2 + r[2]^2 + r[3]^2;
-  r := if n_sq > 1.0 then LieGroups.SO3.Mrp.shadow(r) else r;
+  r := if n_sq > 1.0 then Robotics.LieGroups.SO3.Mrp.shadow(r) else r;
 end exp_map;

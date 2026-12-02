@@ -1,4 +1,4 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 block AidingBuffer
   "Bounded per-source measurement queues that hand each aiding packet to the
@@ -55,7 +55,7 @@ block AidingBuffer
      not be drained fast enough. Both are refused with a named outcome rather
      than fused against a state that has moved past them.
 
-     It replaces Estimation.StrapdownINS.PartialEstimator.maximumAidingDelay_s
+     It replaces Robotics.Estimation.StrapdownINS.PartialEstimator.maximumAidingDelay_s
      as the quantity the transport error is charged against, and the two are
      not the same size: that one is 0.25 s and admits a cubic-Taylor transport
      error the design record puts at 12 to 27 percent, this one is one release
@@ -143,7 +143,7 @@ block AidingBuffer
      is delivered";
   input Real horizonEpoch_s(unit = "s")
     "Timestamp of the fusion instant the filter is standing on. The same
-     number Estimation.FusionHorizon.OutputPredictor stamps on the inertial
+     number Robotics.Estimation.FusionHorizon.OutputPredictor stamps on the inertial
      packet it releases, and it must be: the two packets the filter consumes
      on one tick have to name one instant, which is the whole content of
      fusing at a horizon";
@@ -152,17 +152,17 @@ block AidingBuffer
      this signal so an aiding packet and the inertial packet reach the filter
      together";
 
-  Avionics.MocapSampleInput mocap;
-  Avionics.GpsSampleInput gps;
-  Avionics.MagnetometerSampleInput magnetometer;
-  Avionics.BarometerSampleInput barometer;
-  Avionics.OpticalFlowSampleInput opticalFlow;
+  Robotics.Avionics.MocapSampleInput mocap;
+  Robotics.Avionics.GpsSampleInput gps;
+  Robotics.Avionics.MagnetometerSampleInput magnetometer;
+  Robotics.Avionics.BarometerSampleInput barometer;
+  Robotics.Avionics.OpticalFlowSampleInput opticalFlow;
 
-  discrete Avionics.MocapSampleOutput mocapAtHorizon;
-  discrete Avionics.GpsSampleOutput gpsAtHorizon;
-  discrete Avionics.MagnetometerSampleOutput magnetometerAtHorizon;
-  discrete Avionics.BarometerSampleOutput barometerAtHorizon;
-  discrete Avionics.OpticalFlowSampleOutput opticalFlowAtHorizon
+  discrete Robotics.Avionics.MocapSampleOutput mocapAtHorizon;
+  discrete Robotics.Avionics.GpsSampleOutput gpsAtHorizon;
+  discrete Robotics.Avionics.MagnetometerSampleOutput magnetometerAtHorizon;
+  discrete Robotics.Avionics.BarometerSampleOutput barometerAtHorizon;
+  discrete Robotics.Avionics.OpticalFlowSampleOutput opticalFlowAtHorizon
     "The aiding streams as the filter sees them: each packet held back until
      the fusion instant reaches its own timestamp, then delivered PULSED on
      the release tick. valid and fresh are the same boolean, as they are on
@@ -408,7 +408,7 @@ algorithm
     // as admitting once.
 
     // ---- motion capture ---------------------------------------------------
-    mocapArrivedRow := Estimation.FusionHorizon.packMocap(mocap);
+    mocapArrivedRow := Robotics.Estimation.FusionHorizon.packMocap(mocap);
     mocapArrived := (not reset) and mocap.valid
       and abs(mocap.timestamp_s) < TimestampMagnitudeLimit
       and mocap.timestamp_s > pre(mocapAdmitted_s) + 1.0e-9;
@@ -421,11 +421,11 @@ algorithm
      mocapAge_s,
      mocapDelivered,
      mocapArrival,
-     mocapDelivery) := Estimation.FusionHorizon.stepQueue(
+     mocapDelivery) := Robotics.Estimation.FusionHorizon.stepQueue(
       reset, pre(mocapQueue), pre(mocapHead), pre(mocapTail), pre(mocapCount),
       mocapArrived, mocapArrivedRow, horizonReleased, horizonValid,
       horizonEpoch_s, maximumResidualAge_s, epochTolerance_s);
-    mocapQueue := Estimation.FusionHorizon.storeMeasurement(
+    mocapQueue := Robotics.Estimation.FusionHorizon.storeMeasurement(
       pre(mocapQueue), mocapStoreSlot, mocapStoredRow);
     // Advanced on ADMISSION rather than on delivery, and on a refusal too. A
     // sample refused for being later than the horizon, or for arriving at a
@@ -446,7 +446,7 @@ algorithm
      mocapOutQuaternion,
      mocapOutPositionCovariance_m2,
      mocapOutAttitudeCovariance_rad2) :=
-      Estimation.FusionHorizon.unpackMocap(mocapHeldRow);
+      Robotics.Estimation.FusionHorizon.unpackMocap(mocapHeldRow);
     mocapAtHorizon.timestamp_s := mocapOutTimestamp_s;
     mocapAtHorizon.positionWorldEnu_m := mocapOutPosition_m;
     mocapAtHorizon.quaternionWorldBody := mocapOutQuaternion;
@@ -457,7 +457,7 @@ algorithm
     mocapAtHorizon.fresh := mocapDelivered;
 
     // ---- GPS --------------------------------------------------------------
-    gpsArrivedRow := Estimation.FusionHorizon.packGps(gps);
+    gpsArrivedRow := Robotics.Estimation.FusionHorizon.packGps(gps);
     gpsArrived := (not reset) and gps.valid
       and abs(gps.timestamp_s) < TimestampMagnitudeLimit
       and gps.timestamp_s > pre(gpsAdmitted_s) + 1.0e-9;
@@ -470,11 +470,11 @@ algorithm
      gpsAge_s,
      gpsDelivered,
      gpsArrival,
-     gpsDelivery) := Estimation.FusionHorizon.stepQueue(
+     gpsDelivery) := Robotics.Estimation.FusionHorizon.stepQueue(
       reset, pre(gpsQueue), pre(gpsHead), pre(gpsTail), pre(gpsCount),
       gpsArrived, gpsArrivedRow, horizonReleased, horizonValid,
       horizonEpoch_s, maximumResidualAge_s, epochTolerance_s);
-    gpsQueue := Estimation.FusionHorizon.storeMeasurement(
+    gpsQueue := Robotics.Estimation.FusionHorizon.storeMeasurement(
       pre(gpsQueue), gpsStoreSlot, gpsStoredRow);
     gpsAdmitted_s := if reset then -TimestampMagnitudeLimit
       elseif gpsArrival <> AidingNoArrival
@@ -491,7 +491,7 @@ algorithm
      gpsOutVelocity_m_s,
      gpsOutPositionCovariance_m2,
      gpsOutVelocityCovariance_m2_s2) :=
-      Estimation.FusionHorizon.unpackGps(gpsHeldRow);
+      Robotics.Estimation.FusionHorizon.unpackGps(gpsHeldRow);
     gpsAtHorizon.timestamp_s := gpsOutTimestamp_s;
     // A fix never delivered offers neither half of its solution. The stored
     // flags say which half the SOLUTION carried; held validity says whether a
@@ -509,7 +509,7 @@ algorithm
 
     // ---- magnetometer -----------------------------------------------------
     magnetometerArrivedRow :=
-      Estimation.FusionHorizon.packMagnetometer(magnetometer);
+      Robotics.Estimation.FusionHorizon.packMagnetometer(magnetometer);
     magnetometerArrived := (not reset) and magnetometer.valid
       and abs(magnetometer.timestamp_s) < TimestampMagnitudeLimit
       and magnetometer.timestamp_s > pre(magnetometerAdmitted_s) + 1.0e-9;
@@ -522,12 +522,12 @@ algorithm
      magnetometerAge_s,
      magnetometerDelivered,
      magnetometerArrival,
-     magnetometerDelivery) := Estimation.FusionHorizon.stepQueue(
+     magnetometerDelivery) := Robotics.Estimation.FusionHorizon.stepQueue(
       reset, pre(magnetometerQueue), pre(magnetometerHead),
       pre(magnetometerTail), pre(magnetometerCount),
       magnetometerArrived, magnetometerArrivedRow, horizonReleased,
       horizonValid, horizonEpoch_s, maximumResidualAge_s, epochTolerance_s);
-    magnetometerQueue := Estimation.FusionHorizon.storeMeasurement(
+    magnetometerQueue := Robotics.Estimation.FusionHorizon.storeMeasurement(
       pre(magnetometerQueue), magnetometerStoreSlot, magnetometerStoredRow);
     magnetometerAdmitted_s := if reset then -TimestampMagnitudeLimit
       elseif magnetometerArrival <> AidingNoArrival
@@ -539,7 +539,7 @@ algorithm
     (magnetometerOutTimestamp_s,
      magnetometerOutField_T,
      magnetometerOutCovariance_T2) :=
-      Estimation.FusionHorizon.unpackMagnetometer(magnetometerHeldRow);
+      Robotics.Estimation.FusionHorizon.unpackMagnetometer(magnetometerHeldRow);
     magnetometerAtHorizon.timestamp_s := magnetometerOutTimestamp_s;
     magnetometerAtHorizon.magneticFieldBodyFlu_T := magnetometerOutField_T;
     magnetometerAtHorizon.covarianceBody_T2 := magnetometerOutCovariance_T2;
@@ -548,7 +548,7 @@ algorithm
 
     // ---- barometer --------------------------------------------------------
     barometerArrivedRow :=
-      Estimation.FusionHorizon.packBarometer(barometer);
+      Robotics.Estimation.FusionHorizon.packBarometer(barometer);
     barometerArrived := (not reset) and barometer.valid
       and abs(barometer.timestamp_s) < TimestampMagnitudeLimit
       and barometer.timestamp_s > pre(barometerAdmitted_s) + 1.0e-9;
@@ -561,12 +561,12 @@ algorithm
      barometerAge_s,
      barometerDelivered,
      barometerArrival,
-     barometerDelivery) := Estimation.FusionHorizon.stepQueue(
+     barometerDelivery) := Robotics.Estimation.FusionHorizon.stepQueue(
       reset, pre(barometerQueue), pre(barometerHead), pre(barometerTail),
       pre(barometerCount), barometerArrived, barometerArrivedRow,
       horizonReleased, horizonValid, horizonEpoch_s, maximumResidualAge_s,
       epochTolerance_s);
-    barometerQueue := Estimation.FusionHorizon.storeMeasurement(
+    barometerQueue := Robotics.Estimation.FusionHorizon.storeMeasurement(
       pre(barometerQueue), barometerStoreSlot, barometerStoredRow);
     barometerAdmitted_s := if reset then -TimestampMagnitudeLimit
       elseif barometerArrival <> AidingNoArrival
@@ -578,7 +578,7 @@ algorithm
     (barometerOutTimestamp_s,
      barometerOutAltitude_m,
      barometerOutVariance_m2) :=
-      Estimation.FusionHorizon.unpackBarometer(barometerHeldRow);
+      Robotics.Estimation.FusionHorizon.unpackBarometer(barometerHeldRow);
     barometerAtHorizon.timestamp_s := barometerOutTimestamp_s;
     barometerAtHorizon.altitudeWorldEnu_m := barometerOutAltitude_m;
     barometerAtHorizon.variance_m2 := barometerOutVariance_m2;
@@ -587,7 +587,7 @@ algorithm
 
     // ---- optical flow -----------------------------------------------------
     opticalFlowArrivedRow :=
-      Estimation.FusionHorizon.packOpticalFlow(opticalFlow);
+      Robotics.Estimation.FusionHorizon.packOpticalFlow(opticalFlow);
     opticalFlowArrived := (not reset) and opticalFlow.valid
       and abs(opticalFlow.timestamp_s) < TimestampMagnitudeLimit
       and opticalFlow.timestamp_s > pre(opticalFlowAdmitted_s) + 1.0e-9;
@@ -600,12 +600,12 @@ algorithm
      opticalFlowAge_s,
      opticalFlowDelivered,
      opticalFlowArrival,
-     opticalFlowDelivery) := Estimation.FusionHorizon.stepQueue(
+     opticalFlowDelivery) := Robotics.Estimation.FusionHorizon.stepQueue(
       reset, pre(opticalFlowQueue), pre(opticalFlowHead),
       pre(opticalFlowTail), pre(opticalFlowCount),
       opticalFlowArrived, opticalFlowArrivedRow, horizonReleased,
       horizonValid, horizonEpoch_s, maximumResidualAge_s, epochTolerance_s);
-    opticalFlowQueue := Estimation.FusionHorizon.storeMeasurement(
+    opticalFlowQueue := Robotics.Estimation.FusionHorizon.storeMeasurement(
       pre(opticalFlowQueue), opticalFlowStoreSlot, opticalFlowStoredRow);
     opticalFlowAdmitted_s := if reset then -TimestampMagnitudeLimit
       elseif opticalFlowArrival <> AidingNoArrival
@@ -623,7 +623,7 @@ algorithm
      opticalFlowOutGroundDistance_m,
      opticalFlowOutGroundDistanceVariance_m2,
      opticalFlowOutQuality) :=
-      Estimation.FusionHorizon.unpackOpticalFlow(opticalFlowHeldRow);
+      Robotics.Estimation.FusionHorizon.unpackOpticalFlow(opticalFlowHeldRow);
     opticalFlowAtHorizon.timestamp_s := opticalFlowOutTimestamp_s;
     opticalFlowAtHorizon.integratedLineOfSight_rad :=
       opticalFlowOutLineOfSight_rad;
@@ -778,7 +778,7 @@ equation
 
   annotation(Documentation(info = "<html>
     <p>The half of a delayed-fusion architecture that the merged horizon did
-    not have. <code>Estimation.FusionHorizon.OutputPredictor</code> moves the
+    not have. <code>Robotics.Estimation.FusionHorizon.OutputPredictor</code> moves the
     filter's own epoch back to <code>t - D</code>; without this block the
     aiding streams still arrive at the live edge, so every measurement is
     stamped AHEAD of the instant the filter is standing on and is rejected on

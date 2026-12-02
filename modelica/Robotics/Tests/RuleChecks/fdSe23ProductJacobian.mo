@@ -1,4 +1,4 @@
-within Tests.RuleChecks;
+within Robotics.Tests.RuleChecks;
 function fdSe23ProductJacobian
   "Central difference of the SE_2(3) product in one of its two slots"
   input Real X1[10] "Left element";
@@ -14,26 +14,26 @@ protected
   Real forwardElement[10];
   Real backwardElement[10];
 algorithm
-  baseInverse := LieGroups.SE23.Quat.inverse(
-    LieGroups.SE23.Quat.product(X1, X2));
+  baseInverse := Robotics.LieGroups.SE23.Quat.inverse(
+    Robotics.LieGroups.SE23.Quat.product(X1, X2));
   basis := identity(9);
   for j in 1:9 loop
-    forwardStep := LieGroups.SE23.Quat.exp_map(step * basis[:, j]);
-    backwardStep := LieGroups.SE23.Quat.exp_map(-step * basis[:, j]);
+    forwardStep := Robotics.LieGroups.SE23.Quat.exp_map(step * basis[:, j]);
+    backwardStep := Robotics.LieGroups.SE23.Quat.exp_map(-step * basis[:, j]);
     if slot == 1 then
-      forwardElement := LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.product(X1, forwardStep), X2);
-      backwardElement := LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.product(X1, backwardStep), X2);
+      forwardElement := Robotics.LieGroups.SE23.Quat.product(
+        Robotics.LieGroups.SE23.Quat.product(X1, forwardStep), X2);
+      backwardElement := Robotics.LieGroups.SE23.Quat.product(
+        Robotics.LieGroups.SE23.Quat.product(X1, backwardStep), X2);
     else
-      forwardElement := LieGroups.SE23.Quat.product(
-        X1, LieGroups.SE23.Quat.product(X2, forwardStep));
-      backwardElement := LieGroups.SE23.Quat.product(
-        X1, LieGroups.SE23.Quat.product(X2, backwardStep));
+      forwardElement := Robotics.LieGroups.SE23.Quat.product(
+        X1, Robotics.LieGroups.SE23.Quat.product(X2, forwardStep));
+      backwardElement := Robotics.LieGroups.SE23.Quat.product(
+        X1, Robotics.LieGroups.SE23.Quat.product(X2, backwardStep));
     end if;
-    J[:, j] := (LieGroups.SE23.Quat.log_map(LieGroups.SE23.Quat.product(
+    J[:, j] := (Robotics.LieGroups.SE23.Quat.log_map(Robotics.LieGroups.SE23.Quat.product(
         baseInverse, forwardElement))
-      - LieGroups.SE23.Quat.log_map(LieGroups.SE23.Quat.product(
+      - Robotics.LieGroups.SE23.Quat.log_map(Robotics.LieGroups.SE23.Quat.product(
         baseInverse, backwardElement))) / (2.0 * step);
   end for;
 end fdSe23ProductJacobian;

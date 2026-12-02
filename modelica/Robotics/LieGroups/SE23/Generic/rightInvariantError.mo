@@ -1,4 +1,4 @@
-within LieGroups.SE23.Generic;
+within Robotics.LieGroups.SE23.Generic;
 function rightInvariantError
   "Log(actual reference^(-1)), a spatial local error coordinate"
   input Element reference;

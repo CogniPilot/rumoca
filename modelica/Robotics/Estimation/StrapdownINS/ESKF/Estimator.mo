@@ -1,8 +1,8 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 block Estimator
   "Sampled aided strapdown inertial-navigation ESKF"
-  extends Estimation.StrapdownINS.PartialEstimator;
+  extends Robotics.Estimation.StrapdownINS.PartialEstimator;
 
   parameter Boolean useSemiDirectBias = false;
   parameter Boolean useStationaryImu = false;
@@ -140,7 +140,7 @@ block Estimator
      covariance-inflation stage has been given the whole divergence window
      to readmit the anchor on its own. A deployment that wants automatic
      recovery from a sustained outage sets this positive on the extends
-     clause, as Vehicles.Rdd2.NavigationEstimator does. An unusable value
+     clause, as Robotics.Vehicles.Rdd2.NavigationEstimator does. An unusable value
      disables only the re-seed and leaves the rest of the ladder in force.";
   parameter Real initialAlignmentWindow_s(unit = "s") = 0.0
     "Unbroken quasi-static time the IMU must report before the filter aligns
@@ -151,7 +151,7 @@ block Estimator
      alignment, which is how a wrong start becomes an unbounded velocity.
      DISABLED BY DEFAULT: non-positive aligns on the first usable sample, the
      value carried here so every pinned test and witness trace keeps its
-     behaviour. Vehicles.Rdd2.NavigationEstimator sets it on the extends
+     behaviour. Robotics.Vehicles.Rdd2.NavigationEstimator sets it on the extends
      clause. When the window is enabled a filter without a magnetometer
      levels on the specific force with the heading left at zero instead of
      taking the configured initial quaternion.";
@@ -242,7 +242,7 @@ protected
   discrete Integer acceptedCorrectionCount(start = 0, fixed = true)
     "Monotonic count of SHIFTED FUSION INSTANTS on the status boundary: ticks
      on which at least one aiding correction was accepted, at most one per
-     tick. See Avionics.EstimatorStatus.acceptedCorrectionCount, which states
+     tick. See Robotics.Avionics.EstimatorStatus.acceptedCorrectionCount, which states
      the contract. Coalesce all real-sensor acceptance flags into one increment
      even when several independent sources correct the state on the same tick.
 
@@ -300,7 +300,7 @@ algorithm
       then opticalFlow.timestamp_s
       elseif reset then -1.0e30
       else pre(terrainTimestampConsumed_s);
-    auxiliaryRotationWorldBody := LieGroups.SO3.Quat.to_DCM(
+    auxiliaryRotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
       pre(stateQuaternion));
     auxiliaryPredictedVariance_m2 := max(
       if not reset and (pre(barometerBiasCalibrationCount) > 0
@@ -394,10 +394,10 @@ algorithm
       - opticalFlow.groundDistance_m * auxiliaryCosTilt;
     auxiliaryObservationVariance_m2 := auxiliaryCosTilt * auxiliaryCosTilt
         * opticalFlow.groundDistanceVariance_m2
-      + pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(1, 1, 15)]) + pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(2, 2, 15)])
-      + pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(3, 3, 15)])
+      + pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(1, 1, 15)]) + pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(2, 2, 15)])
+      + pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(3, 3, 15)])
       + opticalFlow.groundDistance_m * opticalFlow.groundDistance_m
-        * (pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(7, 7, 15)]) + pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(8, 8, 15)]));
+        * (pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(7, 7, 15)]) + pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(8, 8, 15)]));
     auxiliaryInnovationVariance_m2 := auxiliaryPredictedVariance_m2
       + auxiliaryObservationVariance_m2;
     if not reset and opticalFlow.valid
@@ -488,8 +488,8 @@ algorithm
           quaternionWorldBody=pre(stateQuaternion),
           gyroscopeBiasBodyFlu_rad_s=pre(stateGyroscopeBias),
           accelerometerBiasBodyFlu_m_s2=pre(stateAccelerometerBias),
-          covariance=LinearAlgebra.SymmetricMatrix.unpack(15, pre(stateCovariancePacked)),
-          covarianceRoot=LinearAlgebra.LowerTriangular.unpack(15, pre(stateCovarianceRootPacked)),
+          covariance=Numerics.LinearAlgebra.SymmetricMatrix.unpack(15, pre(stateCovariancePacked)),
+          covarianceRoot=Numerics.LinearAlgebra.LowerTriangular.unpack(15, pre(stateCovarianceRootPacked)),
           barometerBiasCrossCovariance=pre(barometerBiasCrossCovariance),
           barometerBias_m=stateBarometerBias_m,
           barometerBiasVariance_m2=stateBarometerBiasVariance_m2,
@@ -500,7 +500,7 @@ algorithm
         mocap,
         gps,
         magnetometer,
-        Avionics.BarometerSample(
+        Robotics.Avionics.BarometerSample(
           valid=barometer.valid and pre(barometerBiasInitialized)
             and not barometerBiasUpdateAccepted
             and barometer.timestamp_s
@@ -576,8 +576,8 @@ algorithm
         pre(alignmentSpecificForce_m_s2),
         pre(quietAngularRate_rad_s),
         vehicleAtRest);
-    stateCovariancePacked := LinearAlgebra.SymmetricMatrix.packSymmetrized(stateCovariance);
-    stateCovarianceRootPacked := LinearAlgebra.LowerTriangular.pack(stateCovarianceRoot);
+    stateCovariancePacked := Numerics.LinearAlgebra.SymmetricMatrix.packSymmetrized(stateCovariance);
+    stateCovarianceRootPacked := Numerics.LinearAlgebra.LowerTriangular.pack(stateCovarianceRoot);
     (estimate.valid,
      estimate.timestamp_s,
      estimate.positionWorldEnu_m,
@@ -606,7 +606,7 @@ algorithm
         // are computed from the IMU rather than from the state, so passing
         // the raw sample here is what let a non-finite reading reach the
         // payload while prediction was correctly refusing it.
-        Avionics.ImuSample(
+        Robotics.Avionics.ImuSample(
           valid=imu.valid,
           fresh=imu.fresh,
           timestamp_s=imuTimestampHeld_s,
@@ -766,18 +766,18 @@ equation
   <h4>Configure a vehicle</h4>
 <p>Set the initial pose and biases, initial variances, continuous process-noise
 covariances, gravity and local magnetic field through
-<a href=\"modelica://Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>.
+<a href=\"modelica://Robotics.Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>.
 The default magnetic reference is site-specific. The block's
 <code>samplePeriod</code> sets its discrete update interval; feed calibrated
 ENU/FLU packets on the inherited sensor connectors.</p>
 <h4>Choose the IMU path</h4>
-<p>Use <a href=\"modelica://Estimation.StrapdownINS.preintegrateImuStep\">preintegrateImuStep</a>
+<p>Use <a href=\"modelica://Robotics.Estimation.StrapdownINS.preintegrateImuStep\">preintegrateImuStep</a>
 to accumulate intervals and bias sensitivities into an
-<a href=\"modelica://Avionics.ImuSample\">ImuSample</a>. A preintegral carries its
+<a href=\"modelica://Robotics.Avionics.ImuSample\">ImuSample</a>. A preintegral carries its
 integration duration and bias anchor; its rotation, velocity, position and five
 Jacobian blocks describe the same interval. The filter transports it to the
 estimated bias with
-<a href=\"modelica://Estimation.StrapdownINS.correctPreintegratedImu\">correctPreintegratedImu</a>.
+<a href=\"modelica://Robotics.Estimation.StrapdownINS.correctPreintegratedImu\">correctPreintegratedImu</a>.
 This first-order bias correction is not reintegration of the raw samples.</p>
 <h4>Inspect health and uncertainty</h4>
 <p>Read per-source acceptance flags, innovation statistics and recovery status
@@ -787,7 +787,7 @@ The full error covariance uses body-local right perturbations, ordered
 {position, velocity, attitude, gyroscope bias, accelerometer bias}. Transform
 truth errors into those coordinates before computing NEES.</p>
 <p>To compare delayed fusion with the direct block, place this same backend in
-<a href=\"modelica://Estimation.FusionHorizon.HorizonEstimator\">HorizonEstimator</a>.
+<a href=\"modelica://Robotics.Estimation.FusionHorizon.HorizonEstimator\">HorizonEstimator</a>.
 Its horizon state and current-time predicted output have different timestamps;
 only pair a covariance with the state epoch it describes.</p>
     </html>"));

@@ -1,4 +1,4 @@
-within Planning.Bezier;
+within Robotics.Planning.Bezier;
 function trackWaypointTrajectory
   "Evaluate the populated prefix of a fixed-capacity waypoint plan"
   input Real localWaypoint[:, 3](each unit = "m");
@@ -24,7 +24,7 @@ protected
   Real endDerivative[3, 4];
   Real positionControlPoint[3, 8];
   Real yawControlPoint[1, 4];
-  Planning.Bezier.MultirotorTrajectory trajectory;
+  Robotics.Planning.Bezier.MultirotorTrajectory trajectory;
 algorithm
   totalDuration := 0.0;
   for segmentIndex in 1:size(segmentDuration, 1) loop
@@ -32,7 +32,7 @@ algorithm
       totalDuration := totalDuration + segmentDuration[segmentIndex];
     end if;
   end for;
-  segment := Planning.Bezier.activeWaypointSegment(
+  segment := Robotics.Planning.Bezier.activeWaypointSegment(
     segmentDuration,
     waypointCount,
     min(max(trajectoryTime, 0.0), totalDuration));
@@ -54,13 +54,13 @@ algorithm
     localWaypoint[segment + 1, 1], velocityEnu[segment + 1, 1], 0.0, 0.0;
     localWaypoint[segment + 1, 2], velocityEnu[segment + 1, 2], 0.0, 0.0;
     localWaypoint[segment + 1, 3], velocityEnu[segment + 1, 3], 0.0, 0.0];
-  positionControlPoint := Planning.Bezier.septicControlPoints(
+  positionControlPoint := Robotics.Planning.Bezier.septicControlPoints(
     startDerivative, endDerivative, segmentDuration[segment]);
-  yawControlPoint := Planning.Bezier.cubicControlPoints(
+  yawControlPoint := Robotics.Planning.Bezier.cubicControlPoints(
     [yaw[segment], 0.0],
     [yaw[segment + 1], 0.0],
     segmentDuration[segment]);
-  trajectory := Planning.Bezier.evaluateMultirotor(
+  trajectory := Robotics.Planning.Bezier.evaluateMultirotor(
     positionControlPoint,
     yawControlPoint,
     segmentDuration[segment],

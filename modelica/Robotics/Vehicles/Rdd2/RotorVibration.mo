@@ -1,4 +1,4 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 model RotorVibration
   "Narrowband rotor unbalance and blade-pass airframe vibration"
@@ -13,8 +13,8 @@ model RotorVibration
      Integer: the plant that instantiates this model is exported through
      FMI 3 and that backend has no Integer scalar type."
     annotation(Evaluate = true);
-  parameter Vehicles.Rdd2.RotorGeometry rotorGeometry =
-    Vehicles.Rdd2.RotorGeometry()
+  parameter Robotics.Vehicles.Rdd2.RotorGeometry rotorGeometry =
+    Robotics.Vehicles.Rdd2.RotorGeometry()
     "Rotor stations used to place each unbalance moment on the airframe";
   parameter Real hoverRotorSpeed_rad_s(unit = "rad/s", min = 1.0e-6)
     "Rotor speed at hover trim, the reference for the omega squared law";

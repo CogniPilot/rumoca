@@ -1,4 +1,4 @@
-within Marine.Wreck;
+within Robotics.Marine.Wreck;
 block PiccardStationController "Sampled current-compensated position hold for two axial and four vertical motors"
   import Modelica.Constants.g_n;
   import Modelica.Constants.pi;
@@ -181,5 +181,5 @@ equation
       pilot,pitchReference,netWeight,restoringMoment,dryMass,displaced,density,addedMass,linearDrag,surgeDrag,swayDrag,
       arm,foreX,aftX,motorLimit,feedforwardGain,dt,minVectorForce,ballastReserve,tankCapacity);
   end when;
-  annotation(Documentation(info="<html><p>Position hold for a vehicle with two horizontal axial motors and two fore/aft vertical pairs. Each pair is ordered port then starboard. The axial pair pushes forward and the vertical pairs push up for positive thrust.</p><p>The controller captures each neutral axis independently, uses measured current for drag feedforward, and varies bank to generate lateral force from vertical thrust. The attitude allocator reserves motor headroom before assigning collective thrust. It also carries an observable heading through near-vertical pitch.</p><p>Supply an independently estimated pose, current, and velocity. A zero bottom-lock input bypasses horizontal velocity feedback and holds horizontal integral bias. Disengaging sets motor targets to zero and leaves tank targets available for the caller to accept or override.</p><p>See <a href=\"modelica://Marine.Wreck.PiccardStationHoldExample\">PiccardStationHoldExample</a> for an isolated controller exercise.</p></html>"));
+  annotation(Documentation(info="<html><p>Position hold for a vehicle with two horizontal axial motors and two fore/aft vertical pairs. Each pair is ordered port then starboard. The axial pair pushes forward and the vertical pairs push up for positive thrust.</p><p>The controller captures each neutral axis independently, uses measured current for drag feedforward, and varies bank to generate lateral force from vertical thrust. The attitude allocator reserves motor headroom before assigning collective thrust. It also carries an observable heading through near-vertical pitch.</p><p>Supply an independently estimated pose, current, and velocity. A zero bottom-lock input bypasses horizontal velocity feedback and holds horizontal integral bias. Disengaging sets motor targets to zero and leaves tank targets available for the caller to accept or override.</p><p>See <a href=\"modelica://Robotics.Marine.Wreck.PiccardStationHoldExample\">PiccardStationHoldExample</a> for an isolated controller exercise.</p></html>"));
 end PiccardStationController;

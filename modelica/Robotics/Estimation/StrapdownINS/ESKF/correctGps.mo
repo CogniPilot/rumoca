@@ -1,8 +1,8 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function correctGps "Jointly correct GPS position and velocity"
   input State predicted;
-  input Avionics.GpsSample measurement;
+  input Robotics.Avionics.GpsSample measurement;
   input Real innovationGate = 0.0
     "Per-degree-of-freedom NIS gate; non-positive disables";
   input Real measurementAge_s(unit = "s") = 0.0;
@@ -18,7 +18,7 @@ function correctGps "Jointly correct GPS position and velocity"
   output State corrected;
   output Boolean accepted;
   output Integer rejectionReason
-    "Estimation.StrapdownINS.Correction* outcome code";
+    "Robotics.Estimation.StrapdownINS.Correction* outcome code";
   output Real normalizedInnovationSquared;
 protected
   Real rotationWorldBody[3, 3];
@@ -50,7 +50,7 @@ algorithm
     specificForceMeasuredBodyFlu_m_s2
       - predicted.accelerometerBiasBodyFlu_m_s2);
   currentToDelayed := discreteTransition(A, -max(measurementAge_s, 0.0));
-  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
+  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
     delayedQuaternion);
   residual := cat(1,
     transpose(rotationWorldBody)
@@ -63,10 +63,10 @@ algorithm
       zeros(3, TangentLength - 6)));
   H := delayedH * currentToDelayed;
   measurementCovariance := cat(1,
-    cat(2, LinearAlgebra.transformCovariance(
+    cat(2, Numerics.LinearAlgebra.transformCovariance(
       transpose(rotationWorldBody), measurement.positionCovarianceWorld_m2),
       zeros(3, 3)),
-    cat(2, zeros(3, 3), LinearAlgebra.transformCovariance(
+    cat(2, zeros(3, 3), Numerics.LinearAlgebra.transformCovariance(
       transpose(rotationWorldBody), measurement.velocityCovarianceWorld_m2_s2)));
   measurementStateCrossCovariance := zeros(TangentLength, 6);
   if predictionInterval_s > 0.0 and measurementAge_s > 0.0 then
@@ -78,7 +78,7 @@ algorithm
     backwardInput := heldInputJacobian(A, -measurementAge_s);
     observationInput := delayedH * backwardInput;
     measurementCovariance := measurementCovariance
-      + LinearAlgebra.transformCovariance(observationInput, heldImuCovariance);
+      + Numerics.LinearAlgebra.transformCovariance(observationInput, heldImuCovariance);
     measurementStateCrossCovariance := forwardInput * heldImuCovariance
       * transpose(observationInput);
   end if;
@@ -110,13 +110,13 @@ F = I - K H
 Pposterior = F P F' + K R K' - F C K' - K C' F'
     </pre>
     <p><code>B</code> is
-    <a href=\"modelica://Estimation.StrapdownINS.ESKF.heldInputJacobian\">heldInputJacobian</a>;
+    <a href=\"modelica://Robotics.Estimation.StrapdownINS.ESKF.heldInputJacobian\">heldInputJacobian</a>;
     <code>Q</code> is the covariance of the packet's mean gyro/accelerometer
     input. The generalized Joseph form also supports a constrained gain.
     Optional packet covariance defaults to zero.</p>
     <p>Retrodiction assumes constant input during the delay. Use a delayed
     fusion wrapper when motion varies substantially within that interval.
-    <a href=\"modelica://Tests.CorrelatedGpsTests\">CorrelatedGpsTests</a>
+    <a href=\"modelica://Robotics.Tests.CorrelatedGpsTests\">CorrelatedGpsTests</a>
     checks the covariance, gain and innovation statistic against independent
     linear-Gaussian values.</p>
     </html>"));

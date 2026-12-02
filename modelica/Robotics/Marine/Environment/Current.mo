@@ -1,4 +1,4 @@
-within Marine.Environment;
+within Robotics.Marine.Environment;
 package Current "Residual, tidal and wind-driven water velocity"
   constant Real profile[3,3]=[0,.26,.07;8,.19,.04;16,.08,.02];
   function shelterAt

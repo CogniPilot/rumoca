@@ -1,7 +1,7 @@
-within Tests;
+within Robotics.Tests;
 model ExposureClockTests "Fixed exposure cadence on a common 60 Hz scheduling grid"
   parameter Integer rates[3]={5,15,30};
-  Vision.Sensors.ExposureClock clocks[3](frameRate=rates);
+  Robotics.Vision.Sensors.ExposureClock clocks[3](frameRate=rates);
 equation
   when sample(1.0/60,1.0/60) then
     for i in 1:3 loop

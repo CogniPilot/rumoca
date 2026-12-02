@@ -1,4 +1,4 @@
-within Marine.Environment;
+within Robotics.Marine.Environment;
 model BowWavePatch "Near-hull Bernoulli elevation from a slender-body source distribution"
   constant Integer n=32;
   constant Integer foamColumns=42,foamRows=57;

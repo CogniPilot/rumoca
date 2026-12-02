@@ -1,4 +1,4 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // Harris response from central gradients and 5x5 structure tensors.
 // score[y,x] corresponds to image pixel (x+scoreBorder,y+scoreBorder).
 model HarrisNativeFrame

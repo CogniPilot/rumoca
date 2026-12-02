@@ -1,11 +1,11 @@
-within Optimization;
+within Numerics.Optimization;
 function boxQP "Box-constrained convex QP: minimize 1/2 x'Hx + g'x with lower <= x <= upper"
   input Real H[:, size(H, 1)] "Symmetric positive definite Hessian";
   input Real g[size(H, 1)] "Linear term";
   input Real lower[size(H, 1)] "Lower bounds (may be very negative for unbounded)";
   input Real upper[size(H, 1)] "Upper bounds (may be very positive for unbounded)";
   input Real x0[size(H, 1)] = zeros(size(H, 1)) "Optional warm start; default is a cold start";
-  input Optimization.SolverSettings settings = Optimization.SolverSettings() "Iteration controls";
+  input Numerics.Optimization.SolverSettings settings = Numerics.Optimization.SolverSettings() "Iteration controls";
   output Real x[size(H, 1)] "Solution";
   output Integer active[size(H, 1)] "-1 at the lower bound, 0 free, +1 at the upper bound";
   output Real residual "Largest independent coordinate projected displacement at x, in the units of x";
@@ -17,7 +17,7 @@ algorithm
     assert(lower[i] <= upper[i], "boxQP requires lower <= upper");
     x[i] := min(max(x0[i], lower[i]), upper[i]);
   end for;
-  residual := Optimization.Internal.boxResidual(H, g, lower, upper, x);
+  residual := Numerics.Optimization.Internal.boxResidual(H, g, lower, upper, x);
   iterations := 0;
   // A bounded for loop with a convergence guard instead of a while loop, so compilers that
   // reject while loops in functions can lower it; sweeps stop changing x once converged.
@@ -25,9 +25,9 @@ algorithm
   // compilers reject loops nested in a conditional branch of a function.
   for sweep in 1:settings.maxIterations loop
     if residual > settings.tolerance then
-      x := Optimization.Internal.boxSweep(H, g, lower, upper, x);
+      x := Numerics.Optimization.Internal.boxSweep(H, g, lower, upper, x);
       iterations := iterations + 1;
-      residual := Optimization.Internal.boxResidual(H, g, lower, upper, x);
+      residual := Numerics.Optimization.Internal.boxResidual(H, g, lower, upper, x);
     end if;
   end for;
   converged := residual <= settings.tolerance;

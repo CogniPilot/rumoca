@@ -1,9 +1,9 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function predictTick
   "Predict or hold one IMU interval and bound its covariance"
   input State previous;
-  input Avionics.ImuSample imu;
+  input Robotics.Avionics.ImuSample imu;
   input Tuning tuning;
   input Real gravityWorldEnu_m_s2[3];
   input Real dt;

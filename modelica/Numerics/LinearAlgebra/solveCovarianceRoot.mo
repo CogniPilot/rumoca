@@ -1,4 +1,4 @@
-within LinearAlgebra;
+within Numerics.LinearAlgebra;
 
 function solveCovarianceRoot "Solve L*L'*X=B without forming L*L'"
   input Real factor[:, size(factor, 1)];

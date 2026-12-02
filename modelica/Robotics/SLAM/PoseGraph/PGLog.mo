@@ -1,4 +1,4 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 function PGLog
   input Real R[3,3]; output Real angle[3]; output Boolean valid;
 protected Real cosine; Real theta; Real square; Real scale;

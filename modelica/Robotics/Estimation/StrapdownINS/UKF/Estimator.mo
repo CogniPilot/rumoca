@@ -1,8 +1,8 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 block Estimator
   "Sampled manifold UKF implementing the common strapdown estimator boundary"
-  extends Estimation.StrapdownINS.PartialEstimator;
+  extends Robotics.Estimation.StrapdownINS.PartialEstimator;
 
   parameter Real innovationGate = 6.0
     "NIS gate per measurement degree of freedom; non-positive disables";
@@ -50,7 +50,7 @@ protected
   discrete Integer acceptedCorrectionCount(start=0, fixed=true)
     "Monotonic count of SHIFTED FUSION INSTANTS on the status boundary: ticks
      on which at least one aiding correction was accepted, at most one per
-     tick. See Avionics.EstimatorStatus.acceptedCorrectionCount, which states
+     tick. See Robotics.Avionics.EstimatorStatus.acceptedCorrectionCount, which states
      the contract; this filter satisfies it by construction because its
      correction dispatch is a priority chain that fuses at most one source per
      tick, so correctionOutcome carries a single value per tick and this
@@ -76,7 +76,7 @@ algorithm
     barometerBiasTimestampConsumed_s := if not reset
         and barometer.valid
         and abs(barometer.timestamp_s)
-          < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+          < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
         and barometer.timestamp_s
           > pre(barometerBiasTimestampConsumed_s) + 1.0e-9
       then barometer.timestamp_s
@@ -85,13 +85,13 @@ algorithm
     terrainTimestampConsumed_s := if not reset
         and opticalFlow.valid
         and abs(opticalFlow.timestamp_s)
-          < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+          < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
         and opticalFlow.timestamp_s
           > pre(terrainTimestampConsumed_s) + 1.0e-9
       then opticalFlow.timestamp_s
       elseif reset then -1.0e30
       else pre(terrainTimestampConsumed_s);
-    auxiliaryRotationWorldBody := LieGroups.SO3.Quat.to_DCM(
+    auxiliaryRotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
       pre(stateQuaternionWorldBody));
     auxiliaryPredictedVariance_m2 := max(
       if not reset and pre(barometerBiasCalibrationCount) > 0 then
@@ -109,7 +109,7 @@ algorithm
     // pressure observation to update both altitude and its datum.
     if not reset and not pre(barometerBiasInitialized) and barometer.valid
         and abs(barometer.timestamp_s)
-          < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+          < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
         and barometer.timestamp_s
           > pre(barometerBiasTimestampConsumed_s) + 1.0e-9
         and barometer.variance_m2 > 0.0
@@ -151,15 +151,15 @@ algorithm
       - opticalFlow.groundDistance_m * auxiliaryCosTilt;
     auxiliaryObservationVariance_m2 := auxiliaryCosTilt * auxiliaryCosTilt
         * opticalFlow.groundDistanceVariance_m2
-      + pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(1, 1, 15)]) + pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(2, 2, 15)])
-      + pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(3, 3, 15)])
+      + pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(1, 1, 15)]) + pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(2, 2, 15)])
+      + pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(3, 3, 15)])
       + opticalFlow.groundDistance_m * opticalFlow.groundDistance_m
-        * (pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(7, 7, 15)]) + pre(stateCovariancePacked[LinearAlgebra.SymmetricMatrix.index(8, 8, 15)]));
+        * (pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(7, 7, 15)]) + pre(stateCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(8, 8, 15)]));
     auxiliaryInnovationVariance_m2 := auxiliaryPredictedVariance_m2
       + auxiliaryObservationVariance_m2;
     if not reset and opticalFlow.valid
         and abs(opticalFlow.timestamp_s)
-          < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+          < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
         and opticalFlow.timestamp_s
           > pre(terrainTimestampConsumed_s) + 1.0e-9
         and opticalFlow.quality >= minimumOpticalFlowQuality
@@ -219,9 +219,9 @@ algorithm
          gyroscopeBiasBodyFlu_rad_s=pre(stateGyroscopeBiasBodyFlu_rad_s),
          accelerometerBiasBodyFlu_m_s2=
            pre(stateAccelerometerBiasBodyFlu_m_s2),
-         covariance=LinearAlgebra.SymmetricMatrix.unpack(15, pre(stateCovariancePacked))),
+         covariance=Numerics.LinearAlgebra.SymmetricMatrix.unpack(15, pre(stateCovariancePacked))),
        reset, imu, mocap, gps, magnetometer,
-       Avionics.BarometerSample(
+       Robotics.Avionics.BarometerSample(
          valid=barometer.valid and pre(barometerBiasInitialized)
            and barometer.timestamp_s
              > pre(barometerBiasTimestampConsumed_s) + 1.0e-9,
@@ -247,7 +247,7 @@ algorithm
        pre(magnetometerTimestampConsumed_s),
        pre(barometerTimestampConsumed_s),
        pre(opticalFlowTimestampConsumed_s));
-    stateCovariancePacked := LinearAlgebra.SymmetricMatrix.packSymmetrized(stateCovariance);
+    stateCovariancePacked := Numerics.LinearAlgebra.SymmetricMatrix.packSymmetrized(stateCovariance);
 
     (estimate.valid,
      estimate.timestamp_s,
@@ -259,8 +259,8 @@ algorithm
      estimate.eulerRpy_rad,
      estimate.angularVelocityBodyFlu_rad_s,
      estimate.angularVelocityWorldEnu_rad_s) :=
-      Estimation.StrapdownINS.ESKF.navigationEstimate(
-        Estimation.StrapdownINS.ESKF.State(
+      Robotics.Estimation.StrapdownINS.ESKF.navigationEstimate(
+        Robotics.Estimation.StrapdownINS.ESKF.State(
           barometerBiasCrossCovariance=zeros(15),
           barometerBias_m=0.0, barometerBiasVariance_m2=0.0, useJointBarometerBias=false,
           positionWorldEnu_m=statePositionWorldEnu_m,
@@ -274,7 +274,7 @@ algorithm
         imu, gravityWorldEnu_m_s2, initialized);
 
     acceptedCorrectionCount := if reset then 0
-      elseif correctionReason == Estimation.StrapdownINS.CorrectionAccepted
+      elseif correctionReason == Robotics.Estimation.StrapdownINS.CorrectionAccepted
         then pre(acceptedCorrectionCount) + 1
       else pre(acceptedCorrectionCount);
     status.initialized := initialized;
@@ -301,14 +301,14 @@ algorithm
     status.acceptedCorrectionCount := acceptedCorrectionCount;
     status.correctionSource := correctionSource;
     status.normalizedInnovationSquared := correctionNis;
-    status.recoveryStage := Estimation.StrapdownINS.RecoveryNominal;
+    status.recoveryStage := Robotics.Estimation.StrapdownINS.RecoveryNominal;
     status.anchorSource := correctionSource;
     status.imuPayloadHeld := not predictionSucceeded;
     // The UKF has no automatic re-seed stage; a commanded reset is its only
     // re-seed, so these report the constant "never" state honestly.
     status.reseeded := false;
     status.reseedCount := 0;
-    status.alignmentSource := Estimation.StrapdownINS.AlignmentNone;
+    status.alignmentSource := Robotics.Estimation.StrapdownINS.AlignmentNone;
     status.alignmentSpecificForceBodyFlu_m_s2 := zeros(3);
     status.quietElapsed_s := 0.0;
     status.pseudoPositionCorrectionAccepted := false;

@@ -1,4 +1,4 @@
-within LieGroups.SO3.Charts;
+within Robotics.LieGroups.SO3.Charts;
 partial package PartialChart
   "Contract implemented by replaceable local coordinate charts on SO(3)"
   constant Boolean symmetric = true
@@ -37,7 +37,7 @@ partial package PartialChart
     input Real delta[3] "Chart coordinates";
     output Real q[4] "Orientation {w,x,y,z}";
   algorithm
-    q := LieGroups.SO3.Quat.product(q0, to_Quat(delta));
+    q := Robotics.LieGroups.SO3.Quat.product(q0, to_Quat(delta));
   end retract;
 
   function local "from_Quat(q0^(-1) * q)"
@@ -45,7 +45,7 @@ partial package PartialChart
     input Real q[4] "Orientation {w,x,y,z}";
     output Real delta[3] "Chart coordinates";
   algorithm
-    delta := from_Quat(LieGroups.SO3.Quat.product(LieGroups.SO3.Quat.inverse(q0), q));
+    delta := from_Quat(Robotics.LieGroups.SO3.Quat.product(Robotics.LieGroups.SO3.Quat.inverse(q0), q));
   end local;
 
   function retract_delta_jacobian

@@ -1,13 +1,13 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 package TickUpdates "Bounded gated state updates for the sampled dispatcher"
   function ReseedStateTick
     input State previous;
     input Boolean requested;
     input Integer anchorSource;
-    input Avionics.MocapSample mocap;
-    input Avionics.GpsSample gps;
-    input Estimation.StrapdownINS.InitialVariances variances;
+    input Robotics.Avionics.MocapSample mocap;
+    input Robotics.Avionics.GpsSample gps;
+    input Robotics.Estimation.StrapdownINS.InitialVariances variances;
     output State next;
     output Boolean reseeded;
     output Integer source;
@@ -33,7 +33,7 @@ package TickUpdates "Bounded gated state updates for the sampled dispatcher"
     input Real angularVelocity[3];
     input Real specificForce[3];
     input Boolean requested;
-    input Avionics.OpticalFlowSample opticalFlow;
+    input Robotics.Avionics.OpticalFlowSample opticalFlow;
     output State next;
     output Boolean accepted;
     output Integer outcome;
@@ -59,7 +59,7 @@ package TickUpdates "Bounded gated state updates for the sampled dispatcher"
     input Real angularVelocity[3];
     input Real specificForce[3];
     input Boolean requested;
-    input Avionics.BarometerSample barometer;
+    input Robotics.Avionics.BarometerSample barometer;
     output State next;
     output Boolean accepted;
     output Integer outcome;
@@ -86,7 +86,7 @@ package TickUpdates "Bounded gated state updates for the sampled dispatcher"
     input Real angularVelocity[3];
     input Real specificForce[3];
     input Boolean requested;
-    input Avionics.MagnetometerSample magnetometer;
+    input Robotics.Avionics.MagnetometerSample magnetometer;
     output State next;
     output Boolean accepted;
     output Integer outcome;

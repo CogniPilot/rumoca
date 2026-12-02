@@ -1,4 +1,4 @@
-within Marine.Environment;
+within Robotics.Marine.Environment;
 model SwimmerWake "Moving free-surface patch driven by displaced swimmer volume"
   constant Integer n=64;
   parameter Real cell(unit="m")=.42;

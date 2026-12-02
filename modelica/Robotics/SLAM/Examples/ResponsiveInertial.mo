@@ -1,6 +1,6 @@
-within SLAM.Examples;
+within Robotics.SLAM.Examples;
 model ResponsiveInertial "Short IMU filters: faster response, less noise rejection"
-  import InertialOnly = SLAM.Examples.InertialOnly;
+  import InertialOnly = Robotics.SLAM.Examples.InertialOnly;
 
   extends InertialOnly(
     accelTimeConstant=0.005,

@@ -1,4 +1,4 @@
-within Marine.Environment;
+within Robotics.Marine.Environment;
 model WaterColumn "Tidal current, wind waves and hydrostatic pressure"
   constant Real pi=Modelica.Constants.pi,g=Modelica.Constants.g_n,rho=1025;
   input Real shelterFactor=Current.shelterAt(pos) "Mean-flow multiplier, one for unsheltered water";

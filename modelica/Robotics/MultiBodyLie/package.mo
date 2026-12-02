@@ -1,4 +1,4 @@
-within;
+within Robotics;
 
 package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (layout and names follow Modelica.Mechanics.MultiBody)"
   // Conventions (see Interfaces.Frame). Spatial motion {w; v} and force {t; f} are resolved in the frame and taken about
@@ -11,7 +11,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
   // elimination (Featherstone, Rigid Body Dynamics Algorithms, 2008, ch. 7), not Lie-group integration: a free-flight
   // root Body still integrates its quaternion Q as a plain ODE. The Lie-algebraic content is only Featherstone's
   // spatial-vector bookkeeping (Math.crm is the se(3) ad operator) and each joint's Rodrigues rotation
-  // (Math.axisRotation, LieGroups.SO3.Dcm.exp_map).
+  // (Math.axisRotation, Robotics.LieGroups.SO3.Dcm.exp_map).
   //
   // How it works. Seen from its parent, every subtree answers an imposed spatial acceleration a with the wrench
   // IA * a + pA, where IA is the subtree's articulated inertia and pA its bias wrench. Frame carries both as flows,
@@ -73,8 +73,8 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real T[3, 3];
       Real w[3];
       encapsulated function equalityConstraint "Residue of two orientations that should be equal (overconstrained connector)"
-        import MultiBodyLie.Frames.Orientation;
-        import MultiBodyLie.Frames.orientationResidue;
+        import Robotics.MultiBodyLie.Frames.Orientation;
+        import Robotics.MultiBodyLie.Frames.orientationResidue;
         input Orientation R1;
         input Orientation R2;
         output Real residue[3];
@@ -90,7 +90,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real T2[3, 3];
       output Real residue[3](each unit = "rad");
     algorithm
-      residue := LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.from_DCM(T1 * transpose(T2)));
+      residue := Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.from_DCM(T1 * transpose(T2)));
     end orientationResidue;
 
     function resolve1 "Vector resolved in the frame of R -> world"
@@ -186,7 +186,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real a[3];
       output Real S[3, 3];
     algorithm
-      S := LieGroups.SO3.Quat.wedge(a);
+      S := Robotics.LieGroups.SO3.Quat.wedge(a);
     end skew;
 
     function axisRotation "Parent <- child rotation by angle about unit axis n (Rodrigues)"
@@ -194,7 +194,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real angle;
       output Real R[3, 3];
     algorithm
-      R := LieGroups.SO3.Dcm.exp_map(n * angle);
+      R := Robotics.LieGroups.SO3.Dcm.exp_map(n * angle);
     end axisRotation;
 
     function crm "Spatial motion cross product matrix: crm(V) * m = V x m"
@@ -202,9 +202,9 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       output Real X[6, 6];
     algorithm
       X := zeros(6, 6);
-      X[1:3, 1:3] := LieGroups.SO3.Quat.wedge(V[1:3]);
-      X[4:6, 1:3] := LieGroups.SO3.Quat.wedge(V[4:6]);
-      X[4:6, 4:6] := LieGroups.SO3.Quat.wedge(V[1:3]);
+      X[1:3, 1:3] := Robotics.LieGroups.SO3.Quat.wedge(V[1:3]);
+      X[4:6, 1:3] := Robotics.LieGroups.SO3.Quat.wedge(V[4:6]);
+      X[4:6, 4:6] := Robotics.LieGroups.SO3.Quat.wedge(V[1:3]);
     end crm;
 
     function motionTransform "Spatial transform parent -> child: child <- parent rotation E, child origin at r (parent coordinates)"
@@ -214,7 +214,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
     algorithm
       X := zeros(6, 6);
       X[1:3, 1:3] := E;
-      X[4:6, 1:3] := -E * LieGroups.SO3.Quat.wedge(r);
+      X[4:6, 1:3] := -E * Robotics.LieGroups.SO3.Quat.wedge(r);
       X[4:6, 4:6] := E;
     end motionTransform;
 
@@ -228,7 +228,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real A[3, 3] = {{p[1], p[2], p[3]}, {p[2], p[7], p[8]}, {p[3], p[8], p[12]}};
       Real B[3, 3] = {{p[4], p[5], p[6]}, {p[9], p[10], p[11]}, {p[13], p[14], p[15]}};
       Real C[3, 3] = {{p[16], p[17], p[18]}, {p[17], p[19], p[20]}, {p[18], p[20], p[21]}};
-      Real rx[3, 3] = LieGroups.SO3.Quat.wedge(r);
+      Real rx[3, 3] = Robotics.LieGroups.SO3.Quat.wedge(r);
       Real rxC[3, 3] = rx * C;
       Real Bn[3, 3] = B + rxC;
       Real An[3, 3] = A + rx * transpose(B) - B * rx - rxC * rx;
@@ -257,7 +257,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real I[3, 3];
       output Real Is[6, 6];
     protected
-      Real cx[3, 3] = LieGroups.SO3.Quat.wedge(c);
+      Real cx[3, 3] = Robotics.LieGroups.SO3.Quat.wedge(c);
     algorithm
       Is := zeros(6, 6);
       Is[1:3, 1:3] := I + m * cx * transpose(cx);
@@ -291,7 +291,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real Q[4];
       output Real T[3, 3];
     algorithm
-      T := transpose(LieGroups.SO3.Quat.to_DCM(LieGroups.SO3.Quat.normalize(Q)));
+      T := transpose(Robotics.LieGroups.SO3.Quat.to_DCM(Robotics.LieGroups.SO3.Quat.normalize(Q)));
     end quaternionToT;
 
     function solveSPD "Solve A x = b for a symmetric positive definite A (Cholesky); explicit for the compiler"
@@ -429,13 +429,13 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         end for;
       end for;
       acceleration := solveSPD(massMatrix, effort - bias);
-      annotation(Documentation(info = "<html><p>Free-root tree dynamics by the composite rigid-body and recursive Newton-Euler algorithms (Featherstone, <i>Rigid Body Dynamics Algorithms</i>, 2008). It reuses this package's spatial transforms and cross products; it does not change the component dynamics or select an integrator.</p><p>Body 1 is free, and each following body has one revolute joint. The generalized ordering is root angular velocity, root linear velocity, then joints in body order. Root velocities and their coordinate derivatives are resolved in the root body. Thus world linear acceleration is <code>transpose(T)*(acceleration[4:6] + cross(w,v))</code>, where T maps world to root coordinates. Fixed rotations map the joint-mount frame to the parent body; offsets are resolved in the parent body. Spatial inertia is about each body's frame origin, as returned by <a href=\"modelica://MultiBodyLie.Math.spatialInertia\">spatialInertia</a>.</p><p>The first six effort entries are a wrench at the root origin. Joint effort is applied shaft torque before reflected armature acceleration, not the component's net <code>tau</code>. Other body loads and contacts are absent. Inputs require a topologically ordered tree, valid rotations and positive-definite physical inertia; no regularization or invented inertia is supplied. The dense mass output is intended for subsequent contact construction, not as a replacement for the existing articulated-body component pass.</p></html>"));
+      annotation(Documentation(info = "<html><p>Free-root tree dynamics by the composite rigid-body and recursive Newton-Euler algorithms (Featherstone, <i>Rigid Body Dynamics Algorithms</i>, 2008). It reuses this package's spatial transforms and cross products; it does not change the component dynamics or select an integrator.</p><p>Body 1 is free, and each following body has one revolute joint. The generalized ordering is root angular velocity, root linear velocity, then joints in body order. Root velocities and their coordinate derivatives are resolved in the root body. Thus world linear acceleration is <code>transpose(T)*(acceleration[4:6] + cross(w,v))</code>, where T maps world to root coordinates. Fixed rotations map the joint-mount frame to the parent body; offsets are resolved in the parent body. Spatial inertia is about each body's frame origin, as returned by <a href=\"modelica://Robotics.MultiBodyLie.Math.spatialInertia\">spatialInertia</a>.</p><p>The first six effort entries are a wrench at the root origin. Joint effort is applied shaft torque before reflected armature acceleration, not the component's net <code>tau</code>. Other body loads and contacts are absent. Inputs require a topologically ordered tree, valid rotations and positive-definite physical inertia; no regularization or invented inertia is supplied. The dense mass output is intended for subsequent contact construction, not as a replacement for the existing articulated-body component pass.</p></html>"));
     end floatingTreeDynamics;
   end Math;
 
   package Parts
     model Body "Rigid body at frame_a; a free-flight root when nothing roots its frame (MSL names)"
-      outer MultiBodyLie.World world;
+      outer Robotics.MultiBodyLie.World world;
       Interfaces.Frame_a frame_a;
       parameter Boolean animation = true "Ignored: no animation";
       parameter Real r_CM[3] = zeros(3);
@@ -490,7 +490,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_a.dI = zeros(21);
         frame_a.a = -Math.solveSPD(Is - Math.unpackSym(frame_a.IA), bias - frame_a.pA) "explicit: the whole tree's articulated inertia at the root";
         der(r_0) = v_0;
-        der(Q) = LieGroups.SO3.Quat.kinematics(Q, w_a);
+        der(Q) = Robotics.LieGroups.SO3.Quat.kinematics(Q, w_a);
         der(w_a) = frame_a.a[1:3];
         der(v_0) = a_0;
       else
@@ -544,7 +544,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       // Articulated form: X = diag(E, E) X_trans(r) with E = R_rel.T (frame_b <- frame_a), so
       // X a = {E a1, E (a2 - r x a1)}, X' p = {E'p1 + r x E'p2, E'p2}, X' S X = translateInertia(rotateInertia(S, E), r).
       // R_rel is built with MSL's own formulas (Frames.planarRotationT, from_nxyT, axesRotationsT below).
-      outer MultiBodyLie.World world;
+      outer Robotics.MultiBodyLie.World world;
       Interfaces.Frame_a frame_a;
       Interfaces.Frame_b frame_b;
       parameter Boolean animation = true "Ignored: no animation";
@@ -629,7 +629,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       // MSL Parts.BodyBox: a FixedTranslation r from frame_a to frame_b plus a Body at frame_a, with
       // m = density length (width height - innerWidth innerHeight), r_CM = r_shape + normalize(lengthDirection) length/2 and
       // I = resolveDyade1(from_nxy(r, widthDirection), diag(...)/12), all with MSL's formulas.
-      outer MultiBodyLie.World world;
+      outer Robotics.MultiBodyLie.World world;
       Interfaces.Frame_a frame_a;
       Interfaces.Frame_b frame_b;
       parameter Boolean animation = true "Ignored: no animation";
@@ -683,7 +683,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       // MSL Parts.BodyCylinder: a FixedTranslation r from frame_a to frame_b plus a Body at frame_a, with
       // m = density pi length (radius^2 - innerRadius^2), r_CM = r_shape + normalize(lengthDirection) length/2 and
       // I = resolveDyade1(from_nxy(r, {0,1,0}), diag({(mo radius^2 - mi innerRadius^2)/2, I22, I22})), all with MSL's formulas.
-      outer MultiBodyLie.World world;
+      outer Robotics.MultiBodyLie.World world;
       Interfaces.Frame_a frame_a;
       Interfaces.Frame_b frame_b;
       parameter Boolean animation = true "Ignored: no animation";
@@ -839,7 +839,7 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
       // MSL Joints.Prismatic: frame_b.r_0 = frame_a.r_0 + resolve1(frame_a.R, e s), frame_b.R = frame_a.R, f = -e frame_b.f.
       // Articulated form as Revolute, with the motion subspace S = {0; e} and the pure translation X = motionTransform(I, e s)
       // (X a = {a1, a2 - r x a1}, X' p = {p1 + r x p2, p2}, X' S X by Math.translateInertia, as FixedTranslation).
-      outer MultiBodyLie.World world;
+      outer Robotics.MultiBodyLie.World world;
       Modelica.Mechanics.Translational.Interfaces.Flange_a axis "Always present; unconnected means f = 0 (useAxisFlange kept for MSL compatibility)";
       Modelica.Mechanics.Translational.Interfaces.Flange_b support "Drive support, assumed fixed in the world frame (NOT in the joint), as MSL: s = 0; its reaction does not enter frame_a or frame_b";
       Interfaces.Frame_a frame_a;
@@ -973,7 +973,7 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
       // ag_CM = (1-h) a_a + h a_b - g(r_CM) (h = lengthFraction). For m = 0 MSL's massless branch applies: no CM kinematics
       // and no gravity evaluation. Written in this library's form: each frame's cut wrench is IA a + pA, with the frame's
       // own acceleration term as a point mass at its origin (IA) and the rest in pA.
-      outer MultiBodyLie.World world;
+      outer Robotics.MultiBodyLie.World world;
       Interfaces.Frame_a frame_a;
       Interfaces.Frame_b frame_b;
       parameter Boolean animation = true "Ignored: no animation";

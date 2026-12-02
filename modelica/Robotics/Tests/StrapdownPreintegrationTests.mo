@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model StrapdownPreintegrationTests
   "Closed-form IMU composition, bias Jacobian, and filter packet regressions"
@@ -57,14 +57,14 @@ model StrapdownPreintegrationTests
     Real fohScratchVelocityAccelerometerJacobian_s[3, 3];
     Real fohScratchPositionGyroscopeJacobian_m_s[3, 3];
     Real fohScratchPositionAccelerometerJacobian_s2[3, 3];
-    Avionics.ImuSample imu;
-    Estimation.StrapdownINS.InitialVariances initialVariances;
-    Estimation.StrapdownINS.ProcessNoise processNoise;
-    Estimation.StrapdownINS.ESKF.State eskfInitial;
-    Estimation.StrapdownINS.ESKF.State eskfPredicted;
-    Estimation.StrapdownINS.ESKF.State eskfSequential;
-    Estimation.StrapdownINS.UKF.State ukfInitial;
-    Estimation.StrapdownINS.UKF.State ukfPredicted;
+    Robotics.Avionics.ImuSample imu;
+    Robotics.Estimation.StrapdownINS.InitialVariances initialVariances;
+    Robotics.Estimation.StrapdownINS.ProcessNoise processNoise;
+    Robotics.Estimation.StrapdownINS.ESKF.State eskfInitial;
+    Robotics.Estimation.StrapdownINS.ESKF.State eskfPredicted;
+    Robotics.Estimation.StrapdownINS.ESKF.State eskfSequential;
+    Robotics.Estimation.StrapdownINS.UKF.State ukfInitial;
+    Robotics.Estimation.StrapdownINS.UKF.State ukfPredicted;
     Boolean ukfSuccess;
   algorithm
     measuredAngularVelocity_rad_s := {0.35, -0.22, 0.18};
@@ -86,7 +86,7 @@ model StrapdownPreintegrationTests
        velocityAccelerometerBiasJacobian_s,
        positionGyroscopeBiasJacobian_m_s,
        positionAccelerometerBiasJacobian_s2) :=
-        Estimation.StrapdownINS.preintegrateImuStep(
+        Robotics.Estimation.StrapdownINS.preintegrateImuStep(
           deltaPosition_m,
           deltaVelocity_m_s,
           deltaQuaternion,
@@ -99,16 +99,16 @@ model StrapdownPreintegrationTests
           measuredSpecificForce_m_s2,
           zeros(3), zeros(3), rawDt);
     end for;
-    expectedExtendedPose := LieGroups.SE23.Quat.exp_mixed(
+    expectedExtendedPose := Robotics.LieGroups.SE23.Quat.exp_mixed(
       cat(1, zeros(3), zeros(3), {1.0, 0.0, 0.0, 0.0}),
       cat(1, zeros(3), measuredSpecificForce_m_s2 * packetDt,
         measuredAngularVelocity_rad_s * packetDt),
       zeros(9), [0.0, packetDt; 0.0, 0.0]);
-    assert(Tests.Assertions.maxAbsVector(
+    assert(Robotics.Tests.Assertions.maxAbsVector(
         deltaPosition_m - expectedExtendedPose[1:3]) < 2.0e-10 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         deltaVelocity_m_s - expectedExtendedPose[4:6]) < 2.0e-10 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         deltaQuaternion - expectedExtendedPose[7:10]) < 2.0e-10,
       "Composed raw IMU intervals differ from one closed-form held-input packet");
 
@@ -138,7 +138,7 @@ model StrapdownPreintegrationTests
          perturbedVelocityAccelerometerBiasJacobian_s,
          perturbedPositionGyroscopeBiasJacobian_m_s,
          perturbedPositionAccelerometerBiasJacobian_s2) :=
-          Estimation.StrapdownINS.preintegrateImuStep(
+          Robotics.Estimation.StrapdownINS.preintegrateImuStep(
             perturbedDeltaPosition_m,
             perturbedDeltaVelocity_m_s,
             perturbedDeltaQuaternion,
@@ -151,11 +151,11 @@ model StrapdownPreintegrationTests
             measuredSpecificForce_m_s2,
             gyroBiasAnchor_rad_s, zeros(3), rawDt);
       end for;
-      relativeQuaternion := LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.inverse(deltaQuaternion),
+      relativeQuaternion := Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.inverse(deltaQuaternion),
         perturbedDeltaQuaternion);
       numericalRotationGyroscopeBiasJacobian_s[:, column] :=
-        LieGroups.SO3.Quat.log_map(relativeQuaternion)
+        Robotics.LieGroups.SO3.Quat.log_map(relativeQuaternion)
           / finiteDifferenceStep;
       numericalVelocityGyroscopeBiasJacobian_m[:, column] :=
         (perturbedDeltaVelocity_m_s - deltaVelocity_m_s)
@@ -184,7 +184,7 @@ model StrapdownPreintegrationTests
          perturbedVelocityAccelerometerBiasJacobian_s,
          perturbedPositionGyroscopeBiasJacobian_m_s,
          perturbedPositionAccelerometerBiasJacobian_s2) :=
-          Estimation.StrapdownINS.preintegrateImuStep(
+          Robotics.Estimation.StrapdownINS.preintegrateImuStep(
             perturbedDeltaPosition_m,
             perturbedDeltaVelocity_m_s,
             perturbedDeltaQuaternion,
@@ -204,19 +204,19 @@ model StrapdownPreintegrationTests
         (perturbedDeltaPosition_m - deltaPosition_m)
           / finiteDifferenceStep;
     end for;
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         rotationGyroscopeBiasJacobian_s
           - numericalRotationGyroscopeBiasJacobian_s) < 2.0e-8 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         velocityGyroscopeBiasJacobian_m
           - numericalVelocityGyroscopeBiasJacobian_m) < 5.0e-5 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         velocityAccelerometerBiasJacobian_s
           - numericalVelocityAccelerometerBiasJacobian_s) < 5.0e-7 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         positionGyroscopeBiasJacobian_m_s
           - numericalPositionGyroscopeBiasJacobian_m_s) < 5.0e-7 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         positionAccelerometerBiasJacobian_s2
           - numericalPositionAccelerometerBiasJacobian_s2) < 5.0e-9,
       "Stored packet bias Jacobians disagree with finite differences");
@@ -231,7 +231,7 @@ model StrapdownPreintegrationTests
      perturbedVelocityAccelerometerBiasJacobian_s,
      perturbedPositionGyroscopeBiasJacobian_m_s,
      perturbedPositionAccelerometerBiasJacobian_s2) :=
-      Estimation.StrapdownINS.preintegrateImuStep(
+      Robotics.Estimation.StrapdownINS.preintegrateImuStep(
         deltaPosition_m,
         deltaVelocity_m_s,
         deltaQuaternion,
@@ -252,7 +252,7 @@ model StrapdownPreintegrationTests
      numericalVelocityAccelerometerBiasJacobian_s,
      numericalPositionGyroscopeBiasJacobian_m_s,
      numericalPositionAccelerometerBiasJacobian_s2) :=
-      Estimation.StrapdownINS.preintegrateImuStep(
+      Robotics.Estimation.StrapdownINS.preintegrateImuStep(
         deltaPosition_m,
         deltaVelocity_m_s,
         deltaQuaternion,
@@ -264,19 +264,19 @@ model StrapdownPreintegrationTests
         measuredAngularVelocity_rad_s,
         measuredSpecificForce_m_s2,
         zeros(3), zeros(3), rawDt);
-    assert(Tests.Assertions.maxAbsVector(
+    assert(Robotics.Tests.Assertions.maxAbsVector(
         fohDeltaPosition_m - fineDeltaPosition_m) < 1.0e-30 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         fohDeltaVelocity_m_s - fineDeltaVelocity_m_s) < 1.0e-30 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         fohDeltaQuaternion - fineDeltaQuaternion) < 1.0e-30 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         perturbedRotationGyroscopeBiasJacobian_s
           - numericalRotationGyroscopeBiasJacobian_s) < 1.0e-30 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         perturbedVelocityGyroscopeBiasJacobian_m
           - numericalVelocityGyroscopeBiasJacobian_m) < 1.0e-30 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         perturbedPositionAccelerometerBiasJacobian_s2
           - numericalPositionAccelerometerBiasJacobian_s2) < 1.0e-30,
       "Disabled first-order hold does not reproduce the zero-order hold");
@@ -311,7 +311,7 @@ model StrapdownPreintegrationTests
        numericalVelocityAccelerometerBiasJacobian_s,
        numericalPositionGyroscopeBiasJacobian_m_s,
        numericalPositionAccelerometerBiasJacobian_s2) :=
-        Estimation.StrapdownINS.preintegrateImuStep(
+        Robotics.Estimation.StrapdownINS.preintegrateImuStep(
           fineDeltaPosition_m,
           fineDeltaVelocity_m_s,
           fineDeltaQuaternion,
@@ -335,7 +335,7 @@ model StrapdownPreintegrationTests
      numericalVelocityAccelerometerBiasJacobian_s,
      numericalPositionGyroscopeBiasJacobian_m_s,
      numericalPositionAccelerometerBiasJacobian_s2) :=
-      Estimation.StrapdownINS.preintegrateImuStep(
+      Robotics.Estimation.StrapdownINS.preintegrateImuStep(
         zeros(3), zeros(3), {1.0, 0.0, 0.0, 0.0},
         zeros(3, 3), zeros(3, 3), zeros(3, 3), zeros(3, 3), zeros(3, 3),
         fohEndAngularVelocity_rad_s,
@@ -352,28 +352,28 @@ model StrapdownPreintegrationTests
      numericalVelocityAccelerometerBiasJacobian_s,
      numericalPositionGyroscopeBiasJacobian_m_s,
      numericalPositionAccelerometerBiasJacobian_s2) :=
-      Estimation.StrapdownINS.preintegrateImuStep(
+      Robotics.Estimation.StrapdownINS.preintegrateImuStep(
         zeros(3), zeros(3), {1.0, 0.0, 0.0, 0.0},
         zeros(3, 3), zeros(3, 3), zeros(3, 3), zeros(3, 3), zeros(3, 3),
         fohEndAngularVelocity_rad_s,
         fohEndSpecificForce_m_s2,
         zeros(3), zeros(3), packetDt);
-    fohAttitudeError_rad := Tests.Assertions.maxAbsVector(
-      LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.inverse(fineDeltaQuaternion),
+    fohAttitudeError_rad := Robotics.Tests.Assertions.maxAbsVector(
+      Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.inverse(fineDeltaQuaternion),
         fohDeltaQuaternion)));
-    zohAttitudeError_rad := Tests.Assertions.maxAbsVector(
-      LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.inverse(fineDeltaQuaternion),
+    zohAttitudeError_rad := Robotics.Tests.Assertions.maxAbsVector(
+      Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.inverse(fineDeltaQuaternion),
         perturbedDeltaQuaternion)));
     assert(fohAttitudeError_rad < 1.0e-8 and
       zohAttitudeError_rad > 1.0e-4 and
       fohAttitudeError_rad < 1.0e-3 * zohAttitudeError_rad and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         fohDeltaVelocity_m_s - fineDeltaVelocity_m_s) < 1.0e-8 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         perturbedDeltaVelocity_m_s - fineDeltaVelocity_m_s) > 1.0e-4 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         fohDeltaPosition_m - fineDeltaPosition_m) < 1.0e-9,
       "First-order-hold interval disagrees with the fine linear-input flow");
 
@@ -409,7 +409,7 @@ model StrapdownPreintegrationTests
        perturbedVelocityAccelerometerBiasJacobian_s,
        perturbedPositionGyroscopeBiasJacobian_m_s,
        perturbedPositionAccelerometerBiasJacobian_s2) :=
-        Estimation.StrapdownINS.preintegrateImuStep(
+        Robotics.Estimation.StrapdownINS.preintegrateImuStep(
           fohDeltaPosition_m,
           fohDeltaVelocity_m_s,
           fohDeltaQuaternion,
@@ -459,7 +459,7 @@ model StrapdownPreintegrationTests
          fohScratchVelocityAccelerometerJacobian_s,
          fohScratchPositionGyroscopeJacobian_m_s,
          fohScratchPositionAccelerometerJacobian_s2) :=
-          Estimation.StrapdownINS.preintegrateImuStep(
+          Robotics.Estimation.StrapdownINS.preintegrateImuStep(
             fineDeltaPosition_m,
             fineDeltaVelocity_m_s,
             fineDeltaQuaternion,
@@ -479,11 +479,11 @@ model StrapdownPreintegrationTests
         fohPreviousSampleSpecificForce_m_s2 :=
           fohSampleSpecificForce_m_s2;
       end for;
-      relativeQuaternion := LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.inverse(fohDeltaQuaternion),
+      relativeQuaternion := Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.inverse(fohDeltaQuaternion),
         fineDeltaQuaternion);
       numericalRotationGyroscopeBiasJacobian_s[:, column] :=
-        LieGroups.SO3.Quat.log_map(relativeQuaternion)
+        Robotics.LieGroups.SO3.Quat.log_map(relativeQuaternion)
           / finiteDifferenceStep;
       numericalVelocityGyroscopeBiasJacobian_m[:, column] :=
         (fineDeltaVelocity_m_s - fohDeltaVelocity_m_s)
@@ -522,7 +522,7 @@ model StrapdownPreintegrationTests
          fohScratchVelocityAccelerometerJacobian_s,
          fohScratchPositionGyroscopeJacobian_m_s,
          fohScratchPositionAccelerometerJacobian_s2) :=
-          Estimation.StrapdownINS.preintegrateImuStep(
+          Robotics.Estimation.StrapdownINS.preintegrateImuStep(
             fineDeltaPosition_m,
             fineDeltaVelocity_m_s,
             fineDeltaQuaternion,
@@ -549,28 +549,28 @@ model StrapdownPreintegrationTests
         (fineDeltaPosition_m - fohDeltaPosition_m)
           / finiteDifferenceStep;
     end for;
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         perturbedRotationGyroscopeBiasJacobian_s
           - numericalRotationGyroscopeBiasJacobian_s) < 5.0e-8 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         perturbedVelocityGyroscopeBiasJacobian_m
           - numericalVelocityGyroscopeBiasJacobian_m) < 1.0e-4 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         perturbedVelocityAccelerometerBiasJacobian_s
           - numericalVelocityAccelerometerBiasJacobian_s) < 1.0e-6 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         perturbedPositionGyroscopeBiasJacobian_m_s
           - numericalPositionGyroscopeBiasJacobian_m_s) < 1.0e-6 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         perturbedPositionAccelerometerBiasJacobian_s2
           - numericalPositionAccelerometerBiasJacobian_s2) < 1.0e-8,
       "First-order-hold bias Jacobians disagree with finite differences");
 
-    imu := Avionics.ImuSample(
+    imu := Robotics.Avionics.ImuSample(
       valid=true, fresh=true, timestamp_s=packetDt,
       angularVelocityBodyFlu_rad_s=measuredAngularVelocity_rad_s,
       specificForceBodyFlu_m_s2=measuredSpecificForce_m_s2,
-      deltaAngleBodyFlu_rad=LieGroups.SO3.Quat.log_map(deltaQuaternion),
+      deltaAngleBodyFlu_rad=Robotics.LieGroups.SO3.Quat.log_map(deltaQuaternion),
       deltaVelocityBodyFlu_m_s=deltaVelocity_m_s,
       deltaPositionBodyFlu_m=deltaPosition_m,
       deltaQuaternionBodyFlu=deltaQuaternion,
@@ -587,53 +587,53 @@ model StrapdownPreintegrationTests
         positionGyroscopeBiasJacobian_m_s,
       deltaPositionAccelerometerBiasJacobian_s2=
         positionAccelerometerBiasJacobian_s2);
-    initialVariances := Estimation.StrapdownINS.InitialVariances(
+    initialVariances := Robotics.Estimation.StrapdownINS.InitialVariances(
       position_m2=fill(0.04, 3), velocity_m2_s2=fill(0.01, 3),
       attitude_rad2=fill(0.01, 3),
       gyroscopeBias_rad2_s2=fill(1.0e-5, 3),
       accelerometerBias_m2_s4=fill(1.0e-3, 3));
-    processNoise := Estimation.StrapdownINS.ProcessNoise(
+    processNoise := Robotics.Estimation.StrapdownINS.ProcessNoise(
       gyroscope_rad2_s=identity(3) * 1.0e-5,
       accelerometer_m2_s3=identity(3) * 1.0e-3,
       gyroscopeBias_rad2_s3=identity(3) * 1.0e-8,
       accelerometerBias_m2_s5=identity(3) * 1.0e-6);
-    eskfInitial := Estimation.StrapdownINS.ESKF.initialize(
+    eskfInitial := Robotics.Estimation.StrapdownINS.ESKF.initialize(
       zeros(3), {1.0, 0.0, 0.0, 0.0}, initialVariances);
-    eskfPredicted := Estimation.StrapdownINS.ESKF.predictPreintegrated(
+    eskfPredicted := Robotics.Estimation.StrapdownINS.ESKF.predictPreintegrated(
       eskfInitial, imu, {0.0, 0.0, -9.81}, processNoise);
     eskfSequential := eskfInitial;
     for sampleIndex in 1:10 loop
-      eskfSequential := Estimation.StrapdownINS.ESKF.predict(
+      eskfSequential := Robotics.Estimation.StrapdownINS.ESKF.predict(
         eskfSequential, measuredAngularVelocity_rad_s,
         measuredSpecificForce_m_s2, {0.0, 0.0, -9.81}, rawDt,
         processNoise);
     end for;
-    assert(Tests.Assertions.maxAbsVector(
+    assert(Robotics.Tests.Assertions.maxAbsVector(
         eskfPredicted.positionWorldEnu_m
           - eskfSequential.positionWorldEnu_m) < 2.0e-10 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         eskfPredicted.velocityWorldEnu_m_s
           - eskfSequential.velocityWorldEnu_m_s) < 2.0e-10 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         eskfPredicted.quaternionWorldBody
           - eskfSequential.quaternionWorldBody) < 2.0e-10 and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         eskfPredicted.covariance - eskfSequential.covariance) < 2.0e-5,
       "Packet prediction disagrees with ten sequential held-IMU covariance steps");
-    ukfInitial := Estimation.StrapdownINS.UKF.initialize(
+    ukfInitial := Robotics.Estimation.StrapdownINS.UKF.initialize(
       zeros(3), zeros(3), {1.0, 0.0, 0.0, 0.0},
       zeros(3), zeros(3), initialVariances);
     (ukfPredicted, ukfSuccess) :=
-      Estimation.StrapdownINS.UKF.predictPreintegrated(
+      Robotics.Estimation.StrapdownINS.UKF.predictPreintegrated(
         ukfInitial, imu, {0.0, 0.0, -9.81}, processNoise);
     assert(ukfSuccess and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         eskfPredicted.positionWorldEnu_m
           - ukfPredicted.positionWorldEnu_m) < 2.0e-7 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         eskfPredicted.velocityWorldEnu_m_s
           - ukfPredicted.velocityWorldEnu_m_s) < 2.0e-7 and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         eskfPredicted.quaternionWorldBody
           - ukfPredicted.quaternionWorldBody) < 2.0e-7,
       "ESKF and UKF do not apply the same preintegrated nominal motion");

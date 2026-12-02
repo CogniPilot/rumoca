@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model StationaryAidingTests
   "Declared rest fuses alongside live aiding and ends when released"

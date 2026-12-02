@@ -1,9 +1,9 @@
-within SLAM.LoopClosure;
+within Robotics.SLAM.LoopClosure;
 // Appearance queries share the retained geometry catalog. Only its capture
 // owner publishes history; retrieval never advances a second FIFO or clock.
 package RGBDKeyframeRetrieval
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
-  import RetrieveVisualWords = SLAM.LoopClosure.RetrieveVisualWords;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RetrieveVisualWords = Robotics.SLAM.LoopClosure.RetrieveVisualWords;
 
   constant Integer proposalCapacity = 4;
 

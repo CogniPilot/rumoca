@@ -1,8 +1,8 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 // A catalog proposal changes map geometry before the spatial index is built.
 // Stable identities prevent an evicted anchor from merging into its successor.
 package RGBDLandmarkCatalog
-  import RGBDMapAnchors = SLAM.Mapping.RGBDMapAnchors;
+  import RGBDMapAnchors = Robotics.SLAM.Mapping.RGBDMapAnchors;
 
   function Synchronize
     input Real previousPoint[:,3]; input Real previousOccupied[size(previousPoint,1)];

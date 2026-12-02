@@ -1,4 +1,4 @@
-within Vehicles.Microduck;
+within Robotics.Vehicles.Microduck;
 package Mechanics "Drive, mass-property and rest-pose helpers for the Microduck assembly"
   record MassProperties "Mass, centre of mass and inertia tensor of a body"
     Real m(unit = "kg");
@@ -95,8 +95,8 @@ package Mechanics "Drive, mass-property and rest-pose helpers for the Microduck 
       p := parent[i];
       assert(p > 0 and p < i,"Body data must be a parent-first tree");
       position[i,:] := position[p,:]+toWorld[p,:,:]*offset[i,:];
-      toWorld[i,:,:] := toWorld[p,:,:]*transpose(transpose(LieGroups.SO3.Quat.to_DCM(quaternion[i,:])))
-        *LieGroups.SO3.Dcm.exp_map(axis[i-1,:]*angle[i-1]);
+      toWorld[i,:,:] := toWorld[p,:,:]*transpose(transpose(Robotics.LieGroups.SO3.Quat.to_DCM(quaternion[i,:])))
+        *Robotics.LieGroups.SO3.Dcm.exp_map(axis[i-1,:]*angle[i-1]);
     end for;
   end restTree;
 
@@ -129,7 +129,7 @@ package Mechanics "Drive, mass-property and rest-pose helpers for the Microduck 
         for y in 1:2 loop
           corner := {(if x==1 then -1 else 1)*halfLength,(if y==1 then -1 else 1)*halfWidth,0};
           point := p[body,:]+R[body,:,:]*(footOffsets[foot,:]
-            +transpose(transpose(LieGroups.SO3.Quat.to_DCM(footQuaternions[foot,:])))*corner);
+            +transpose(transpose(Robotics.LieGroups.SO3.Quat.to_DCM(footQuaternions[foot,:])))*corner);
           minimum := min(minimum,point[3]-radius);
         end for;
       end for;

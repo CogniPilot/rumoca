@@ -1,9 +1,9 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // Deprecated: FastFrameScores scores with FastIntegerCircleScore; kept for one release.
 // Ordered FAST-9 score from the sixteen circle-minus-center differences.
 // Strict comparisons retain the second operand on ties, including signed zero.
 function FastCircleScore
-  import FastCircleStencil = Vision.Features.FastCircleStencil;
+  import FastCircleStencil = Robotics.Vision.Features.FastCircleStencil;
 
   input Real differences[FastCircleStencil.sampleCount];
   output Real score;

@@ -1,4 +1,4 @@
-within Estimation.MocapExternalOdometryErrorState;
+within Robotics.Estimation.MocapExternalOdometryErrorState;
 function poseMeasurementCovariance "Pose measurement covariance in residual ordering"
   input PoseMeasurementNoise measurementNoise;
   output MeasurementCovariance covariance;

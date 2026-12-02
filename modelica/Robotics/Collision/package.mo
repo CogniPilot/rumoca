@@ -1,4 +1,4 @@
-within;
+within Robotics;
 package Collision "Rigid-shape queries and balanced contact wrenches"
   type ShapeKind = enumeration(
     Plane "Half-space below the plane through the shape origin with normal along the shape z axis",
@@ -434,7 +434,7 @@ package Collision "Rigid-shape queries and balanced contact wrenches"
       point := flipped(capsuleBox(originB, centreB, TB[1, :], sizeB[2], sizeB[1], originA, centreA, TA, sizeA));
     else
       assert(false,
-        "Collision.shapePair supports sphere-sphere, sphere-capsule, sphere-box, capsule-capsule and capsule-box");
+        "Robotics.Collision.shapePair supports sphere-sphere, sphere-capsule, sphere-box, capsule-capsule and capsule-box");
       // Not reached: the assertion above stops the evaluation. A function assigns its output on every path.
       point := ContactPoint(gap = 0, n = zeros(3), armA = zeros(3), armB = zeros(3));
     end if;
@@ -884,7 +884,7 @@ package Collision "Rigid-shape queries and balanced contact wrenches"
       end if;
     end for;
     result:=cat(1,{sgn*sqrt(best)},normal);
-    annotation(Documentation(info="<html><p>Projects the point onto each candidate triangle plane and tests its three segments if the projection lies outside the face. Ericson describes the primitive closest-point problems in <a href=\"https://realtimecollisiondetection.net/books/rtcd/toc/index.html\">Real-Time Collision Detection</a>, sections 5.1.2 and 5.1.5. The signed result uses the nearest face side. Use <a href=\"modelica://Collision.insideTriangleMesh\">insideTriangleMesh</a> for closed-shell membership.</p></html>"));
+    annotation(Documentation(info="<html><p>Projects the point onto each candidate triangle plane and tests its three segments if the projection lies outside the face. Ericson describes the primitive closest-point problems in <a href=\"https://realtimecollisiondetection.net/books/rtcd/toc/index.html\">Real-Time Collision Detection</a>, sections 5.1.2 and 5.1.5. The signed result uses the nearest face side. Use <a href=\"modelica://Robotics.Collision.insideTriangleMesh\">insideTriangleMesh</a> for closed-shell membership.</p></html>"));
   end triangleMeshGap;
 
 protected
@@ -1225,7 +1225,7 @@ public
       for j in 1:size(staticKind, 1) loop
         if collides[group[i], staticGroup[j]] then
           assert(count > 0 and staticKind[j] == ShapeKind.Plane,
-            "Collision.sceneWrench supports a sphere, capsule or box of a body against a plane of the world; other pairs are not implemented yet");
+            "Robotics.Collision.sceneWrench supports a sphere, capsule or box of a body against a plane of the world; other pairs are not implemented yet");
           // Every shape has at most eight spheres; the rows after count are not contacts.
           for p in 1:8 loop
             if p <= count then
@@ -1270,7 +1270,7 @@ public
     forceA:=zeros(3);torqueA:=zeros(3);forceB:=zeros(3);torqueB:=zeros(3);
     evaluated:=false;
     assert(kindA<>ShapeKind.Plane and maxPoints[kindA,kindB]>0,
-      "Collision.WorldContacts requires a supported finite pair or a finite shape against a static plane");
+      "Robotics.Collision.WorldContacts requires a supported finite pair or a finite shape against a static plane");
     delta:=(originA-originB)+(centreA-centreB);
     margin:=clearMargin*material.eps;
     if kindB==ShapeKind.Plane then
@@ -1361,5 +1361,5 @@ public
     end for;
   end worldWrenches;
 
-  annotation(Documentation(info="<html><p>Computes signed gaps, normals and witness points from shape geometry in a common Cartesian frame. The package can be loaded independently of any dynamics library.</p><h4>Algorithm references</h4><ul><li>Candidate selection uses <a href=\"modelica://Collision.sphereBoundsOverlap\">bounding spheres</a> and <a href=\"modelica://Collision.aabbOverlap\">axis-aligned boxes</a>.</li><li>Convex witnesses use <a href=\"modelica://Collision.orientedBoxSupport\">oriented-box separating axes</a>, <a href=\"modelica://Collision.hexahedronGap\">hexahedron separating axes</a>, and <a href=\"modelica://Collision.triangleConvex\">Sutherland-Hodgman clipping</a>.</li><li>Mesh queries use <a href=\"modelica://Collision.triangleMeshGap\">nearest-triangle projection</a> and <a href=\"modelica://Collision.insideTriangleMesh\">ray parity</a>.</li><li>For the cited Hunt-Crossley contact law and regularized sliding friction, see <a href=\"modelica://Collision.contactForce\">Collision.contactForce</a>.</li></ul></html>"));
+  annotation(Documentation(info="<html><p>Computes signed gaps, normals and witness points from shape geometry in a common Cartesian frame. The package can be loaded independently of any dynamics library.</p><h4>Algorithm references</h4><ul><li>Candidate selection uses <a href=\"modelica://Robotics.Collision.sphereBoundsOverlap\">bounding spheres</a> and <a href=\"modelica://Robotics.Collision.aabbOverlap\">axis-aligned boxes</a>.</li><li>Convex witnesses use <a href=\"modelica://Robotics.Collision.orientedBoxSupport\">oriented-box separating axes</a>, <a href=\"modelica://Robotics.Collision.hexahedronGap\">hexahedron separating axes</a>, and <a href=\"modelica://Robotics.Collision.triangleConvex\">Sutherland-Hodgman clipping</a>.</li><li>Mesh queries use <a href=\"modelica://Robotics.Collision.triangleMeshGap\">nearest-triangle projection</a> and <a href=\"modelica://Robotics.Collision.insideTriangleMesh\">ray parity</a>.</li><li>For the cited Hunt-Crossley contact law and regularized sliding friction, see <a href=\"modelica://Robotics.Collision.contactForce\">Robotics.Collision.contactForce</a>.</li></ul></html>"));
 end Collision;

@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 function limitHexSnap "Backtrack shared wall vertices when a snapped hexahedron loses face-plane clearance"
   input PolyMesh core "Unsnapped Cartesian mesh";
   input Real candidate[core.nPoints,3](each unit="m");

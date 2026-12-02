@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS;
+within Robotics.Estimation.StrapdownINS;
 
 function magnetometerYawObservation
   "Tilt-compensate a raw magnetometer into a yaw-only observation"
@@ -30,12 +30,12 @@ protected
   Real declination;
   Real levelledHorizontalGradient[3];
 algorithm
-  eulerYpr := LieGroups.SO3.EulerB321.from_Quat(quaternionWorldBody);
-  levelingQuaternion := LieGroups.SO3.EulerB321.to_Quat(
+  eulerYpr := Robotics.LieGroups.SO3.EulerB321.from_Quat(quaternionWorldBody);
+  levelingQuaternion := Robotics.LieGroups.SO3.EulerB321.to_Quat(
     {0.0, eulerYpr[2], eulerYpr[3]});
-  levelingRotation := LieGroups.SO3.Quat.to_DCM(levelingQuaternion);
+  levelingRotation := Robotics.LieGroups.SO3.Quat.to_DCM(levelingQuaternion);
   fieldLeveled := levelingRotation * magneticFieldBodyFlu_T;
-  covarianceLeveled := LinearAlgebra.transformCovariance(levelingRotation, covarianceBody_T2);
+  covarianceLeveled := Numerics.LinearAlgebra.transformCovariance(levelingRotation, covarianceBody_T2);
   horizontalMagnitudeSquared := fieldLeveled[1] * fieldLeveled[1]
     + fieldLeveled[2] * fieldLeveled[2];
   referenceHorizontalMagnitudeSquared :=
@@ -43,13 +43,13 @@ algorithm
       + magneticFieldWorldEnu_T[2] * magneticFieldWorldEnu_T[2];
   declination := atan2(magneticFieldWorldEnu_T[2],
     magneticFieldWorldEnu_T[1]);
-  heading_rad := MathUtilities.wrapAngle(declination
+  heading_rad := Numerics.MathUtilities.wrapAngle(declination
     - atan2(fieldLeveled[2], fieldLeveled[1]));
   headingGradient := if horizontalMagnitudeSquared > 1.0e-20 then
     {fieldLeveled[2] / horizontalMagnitudeSquared,
      -fieldLeveled[1] / horizontalMagnitudeSquared, 0.0}
     else zeros(3);
-  variance_rad2 := headingGradient * LinearAlgebra.SymmetricMatrix.mulDenseVector(
+  variance_rad2 := headingGradient * Numerics.LinearAlgebra.SymmetricMatrix.mulDenseVector(
     covarianceLeveled, headingGradient);
   // EXACT SENSITIVITY OF THE REPORTED HEADING TO THE ATTITUDE ERROR.
   //
@@ -78,12 +78,12 @@ algorithm
   accepted := horizontalMagnitudeSquared > 1.0e-20
     and referenceHorizontalMagnitudeSquared > 1.0e-20
     and variance_rad2 > 0.0
-    and variance_rad2 < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+    and variance_rad2 < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
   for index in 1:3 loop
     accepted := accepted
       and abs(magneticFieldBodyFlu_T[index])
-        < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+        < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
       and abs(magneticFieldWorldEnu_T[index])
-        < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+        < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
   end for;
 end magnetometerYawObservation;

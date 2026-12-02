@@ -1,6 +1,6 @@
-within Vehicles.Microduck;
+within Robotics.Vehicles.Microduck;
 model Stand "Author stance control using the physical servo model"
-  extends Vehicles.Microduck.Robot(
+  extends Robotics.Vehicles.Microduck.Robot(
     leftHipYaw(kp=5,damping=0.18),
     leftHipRoll(kp=5,damping=0.18),
     leftHipPitch(kp=5,damping=0.18),

@@ -1,4 +1,4 @@
-within LieGroups.SO3.Charts;
+within Robotics.LieGroups.SO3.Charts;
 package Examples "Models written against a replaceable chart"
   function bodyAngularAcceleration "Euler's equations about principal axes: I*der(omega) = torque - omega x (I*omega)"
     input Real inertia[3](each unit = "kg.m2") "Principal moments of inertia, body frame";
@@ -15,8 +15,8 @@ package Examples "Models written against a replaceable chart"
 
   model RigidBodyInChart
     "Rigid body with orientation in a replaceable chart about a fixed base; linearize it to get A, B in that chart"
-    replaceable package Chart = LieGroups.SO3.Charts.Exp
-      constrainedby LieGroups.SO3.Charts.PartialChart "Orientation chart";
+    replaceable package Chart = Robotics.LieGroups.SO3.Charts.Exp
+      constrainedby Robotics.LieGroups.SO3.Charts.PartialChart "Orientation chart";
     parameter Real q0[4] = {1, 0, 0, 0} "Base orientation {w,x,y,z}, body to world";
     parameter Real inertia[3](each unit = "kg.m2") = {1.0, 1.5, 2.0} "Principal moments of inertia, body frame";
     input Real torque[3](each unit = "N.m") = zeros(3) "Applied torque, body frame";
@@ -31,7 +31,7 @@ package Examples "Models written against a replaceable chart"
       <p>Euler's equations in the body frame, with orientation carried in chart coordinates:
       <code>der(delta) = Chart.rate(delta, omega)</code> and <code>q = Chart.retract(q0, delta)</code>.
       Swap the chart with, for example,
-      <code>RigidBodyInChart body(redeclare package Chart = LieGroups.SO3.Charts.Cayley)</code>.</p>
+      <code>RigidBodyInChart body(redeclare package Chart = Robotics.LieGroups.SO3.Charts.Cayley)</code>.</p>
       <p>Linearized at <code>delta = 0</code>, the orientation block of A is <code>-[omega]x/2</code> and its coupling
       to <code>omega</code> is the identity for every symmetric chart. EulerB321 differs when <code>omega</code> is
       not zero. The chart stays valid while <code>Chart.inDomain(delta)</code> holds; this example does not recenter.</p>
@@ -40,8 +40,8 @@ package Examples "Models written against a replaceable chart"
 
   model RigidBodyRecentered
     "Rigid body in a replaceable chart whose base is recentered by an event, so the chart stays small for all time"
-    replaceable package Chart = LieGroups.SO3.Charts.Exp
-      constrainedby LieGroups.SO3.Charts.PartialChart "Orientation chart";
+    replaceable package Chart = Robotics.LieGroups.SO3.Charts.Exp
+      constrainedby Robotics.LieGroups.SO3.Charts.PartialChart "Orientation chart";
     parameter Real q_start[4] = {1, 0, 0, 0} "Initial orientation {w,x,y,z}, body to world";
     parameter Real inertia[3](each unit = "kg.m2") = {1.0, 1.5, 2.0} "Principal moments of inertia, body frame";
     parameter Real recenterRadius(unit = "rad") = 0.5 "Recenter when |delta| exceeds this; keep it well inside Chart's domain";
@@ -56,7 +56,7 @@ package Examples "Models written against a replaceable chart"
     der(omega) = bodyAngularAcceleration(inertia, omega, torque);
     q = Chart.retract(qBase, delta);
     when delta * delta > recenterRadius^2 then
-      qBase = LieGroups.SO3.Quat.normalize(Chart.retract(pre(qBase), pre(delta)));
+      qBase = Robotics.LieGroups.SO3.Quat.normalize(Chart.retract(pre(qBase), pre(delta)));
       reinit(delta, zeros(3));
       recenterCount = pre(recenterCount) + 1;
     end when;
@@ -83,7 +83,7 @@ package Examples "Models written against a replaceable chart"
     // The first step fires at t = h, so the state at t = k*h has taken exactly k steps.
     when sample(h, h) then
       omega = pre(omega) + h * bodyAngularAcceleration(inertia, pre(omega), torque);
-      q = LieGroups.SO3.Quat.normalize(LieGroups.SO3.Quat.product(pre(q), LieGroups.SO3.Quat.exp_map(h * omega)));
+      q = Robotics.LieGroups.SO3.Quat.normalize(Robotics.LieGroups.SO3.Quat.product(pre(q), Robotics.LieGroups.SO3.Quat.exp_map(h * omega)));
     end when;
     annotation(Documentation(info="<html>
       <p>Each step updates the angular velocity first and then the orientation on the group,

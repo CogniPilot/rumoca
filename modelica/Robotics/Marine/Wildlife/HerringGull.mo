@@ -1,4 +1,4 @@
-within Marine.Wildlife;
+within Robotics.Marine.Wildlife;
 model HerringGull "Flap-gliding herring gull with paired wing strips and a trimming tail"
   parameter Real mass=.705,span=1.35,area=.200,rho=1.225;
   parameter Real startState[8]={4,-12,8,0,13.4,0,0,0};

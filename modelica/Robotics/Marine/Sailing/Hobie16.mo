@@ -1,4 +1,4 @@
-within Marine.Sailing;
+within Robotics.Marine.Sailing;
 model Hobie16 "Automated full-size Hobie 16 with a 60 kg two-axis ballast carriage"
   parameter Real jibHeadRise(unit="m")=4.56 "Estimated cloth rise below the exposed upper forestay";
   extends Sailboat(catamaran=true,mass=205,ballastMass=60,

@@ -1,4 +1,4 @@
-within LieGroups.SO3.Interfaces;
+within Robotics.LieGroups.SO3.Interfaces;
 partial package PartialRotation
   "Contract implemented by replaceable SO(3) coordinate representations"
   replaceable record Orientation

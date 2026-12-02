@@ -1,4 +1,4 @@
-within Vision.Matching;
+within Robotics.Vision.Matching;
 // Interpolate inverse depth between separate RGB and depth optical grids.
 // Zero-weight neighbors are ignored, including invalid samples.
 function RGBDCalibratedPoint

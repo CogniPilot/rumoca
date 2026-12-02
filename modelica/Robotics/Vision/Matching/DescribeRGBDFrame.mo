@@ -1,10 +1,10 @@
-within Vision.Matching;
+within Robotics.Vision.Matching;
 // Held-IMU intervals return empty descriptors without reading either image.
 function DescribeRGBDFrame
-  import RGBDCalibratedPoint = Vision.Matching.RGBDCalibratedPoint;
-  import RGBDDescriptorConfiguration = Vision.Matching.RGBDDescriptorConfiguration;
-  import RGBDDescriptorPosition = Vision.Matching.RGBDDescriptorPosition;
-  import RGBDNormalizeDescriptor = Vision.Matching.RGBDNormalizeDescriptor;
+  import RGBDCalibratedPoint = Robotics.Vision.Matching.RGBDCalibratedPoint;
+  import RGBDDescriptorConfiguration = Robotics.Vision.Matching.RGBDDescriptorConfiguration;
+  import RGBDDescriptorPosition = Robotics.Vision.Matching.RGBDDescriptorPosition;
+  import RGBDNormalizeDescriptor = Robotics.Vision.Matching.RGBDNormalizeDescriptor;
 
   input Real rgb[:,:,:];
   input Real depth[size(rgb,1),size(rgb,2)];

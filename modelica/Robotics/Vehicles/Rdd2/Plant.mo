@@ -1,4 +1,4 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 model Plant "RDD2 quadrotor with native avionics-facing connectors"
   constant Real pi = 2.0 * asin(1.0);
@@ -10,10 +10,10 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
   parameter Real initialGroundClearance_m(unit = "m") = 0.02
     "Landing-leg clearance above the ground plane at initialisation; raising
      it starts a study in the air instead of on its legs";
-  parameter Vehicles.Rdd2.RotorGeometry rotorGeometry =
-    Vehicles.Rdd2.RotorGeometry();
+  parameter Robotics.Vehicles.Rdd2.RotorGeometry rotorGeometry =
+    Robotics.Vehicles.Rdd2.RotorGeometry();
   parameter Real rotorEffectiveness[4, 4] =
-    Control.Multirotor.Allocation.rotorEffectiveness(
+    Robotics.Control.Multirotor.Allocation.rotorEffectiveness(
       rotorGeometry.positionBodyFlu_m,
       rotorGeometry.yawMomentPerThrust_m);
 
@@ -60,9 +60,9 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
   Real fluidForceWorld[3]=zeros(3);
   Real windWorld[3] = zeros(3) "Wind velocity ENU [m/s]";
   output Real aerodynamicDrag[3] = exposedFraction*dynamics.drag_b "Body FLU force [N]";
-  Vehicles.Rdd2.ControllerInterfaces.MotorCommandInput commands;
-  Avionics.ImuSampleOutput imu;
-  Avionics.NavigationEstimateOutput truth;
+  Robotics.Vehicles.Rdd2.ControllerInterfaces.MotorCommandInput commands;
+  Robotics.Avionics.ImuSampleOutput imu;
+  Robotics.Avionics.NavigationEstimateOutput truth;
   output Real motorOmega_rad_s[4];
   output Real rotorVibrationAngularVelocityBodyFlu_rad_s[3](
     each unit = "rad/s") "Angular-rate vibration added to the sensed rate";
@@ -71,7 +71,7 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
     "Specific-force vibration added to the sensed specific force";
 
 protected
-  Vehicles.Templates.QuadrotorPlant dynamics(
+  Robotics.Vehicles.Templates.QuadrotorPlant dynamics(
     contactMomentWorld=contactMomentWorld,ground_z=groundAltitude,exposedFraction=exposedFraction,fluidForceWorld=fluidForceWorld,
     windWorld = windWorld,
     vehicle_mass = vehicleMass_kg,
@@ -85,7 +85,7 @@ protected
     Cm = rotorGeometry.rotorTorqueRatio_m,
     motor_moment_map = rotorEffectiveness[2:4, :]
   );
-  Vehicles.Rdd2.RotorVibration vibration(
+  Robotics.Vehicles.Rdd2.RotorVibration vibration(
     enable = enableRotorVibration,
     bladeCount = bladeCount,
     rotorGeometry = rotorGeometry,
@@ -112,7 +112,7 @@ protected
 
 equation
   dynamics.omega_cmd = omegaMax * {
-    MathUtilities.clip(commands.motor[motorIndex], 0.0, 1.0)
+    Numerics.MathUtilities.clip(commands.motor[motorIndex], 0.0, 1.0)
       for motorIndex in 1:4};
 
   vibration.rotorSpeed_rad_s = dynamics.omega_m;
@@ -180,7 +180,7 @@ equation
   imu.deltaPositionAccelerometerBiasJacobian_s2 =
     {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
 
-  eulerB321_rad = LieGroups.SO3.EulerB321.from_Quat(dynamics.quat);
+  eulerB321_rad = Robotics.LieGroups.SO3.EulerB321.from_Quat(dynamics.quat);
   truth.valid = true;
   truth.timestamp_s = time;
   truth.positionWorldEnu_m = dynamics.position;
@@ -201,7 +201,7 @@ equation
 
     <h4>Rotor vibration</h4>
     <p><code>enableRotorVibration</code> adds
-    <code>Vehicles.Rdd2.RotorVibration</code> to the sensed IMU signals. The
+    <code>Robotics.Vehicles.Rdd2.RotorVibration</code> to the sensed IMU signals. The
     hover reference frequency is derived here rather than assumed: trimming
     four rotors against weight gives
     <code>hoverRotorSpeed_rad_s = sqrt(mass * gravity / (4 * Ct))</code>,

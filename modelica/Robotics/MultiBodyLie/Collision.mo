@@ -1,7 +1,7 @@
-within MultiBodyLie;
+within Robotics.MultiBodyLie;
 package Collision "Collision shapes, the scene tables and contact points between shapes"
-  extends .Collision;
-  import Geometry = .Collision;
+  extends .Robotics.Collision;
+  import Geometry = .Robotics.Collision;
   function boxBoxSupport "Compatibility entry point for the oriented-box support query"
     input Real center[3],half[3],axes[3,3],plate[3],extent[3],plateAxes[3,3];
     input Real contactMargin(unit="m")=.003 "Return early above this separation";
@@ -39,7 +39,7 @@ package Collision "Collision shapes, the scene tables and contact points between
   // the force law, not through a discrete decision.
   //
   // One function, contactForce, owns the force law for every pair of kinds. It is the law of
-  // MultiBodyLie.Contact.groundWrench written for an arbitrary unit normal. A contact point keeps its
+  // Robotics.MultiBodyLie.Contact.groundWrench written for an arbitrary unit normal. A contact point keeps its
   // witness points relative to the origins of the frames that own the two shapes, as groundWrench
   // does: that is what a wrench about the frame origin needs, and small offsets are then not added to
   // large positions (digits a caller's inputs have already lost are not recovered). With the ground plane (point {0, 0, 0}, normal {0, 0, 1}) the tests compare
@@ -217,6 +217,6 @@ package Collision "Collision shapes, the scene tables and contact points between
     (force,torque,evaluatedPairs)=worldWrenches(origin,worldToBody,velocity,angularVelocity,kind,owner,r,T,size,material,group,
       scene.staticKind,scene.staticR,scene.staticT,scene.staticSize,scene.staticMaterial,scene.staticGroup,
       scene.k,scene.d,scene.mu,scene.eps,scene.v_eps,scene.collides,bodyPairs);
-    annotation(Documentation(info="<html><p>Use one assembly with an <code>inner MultiBodyLie.Collision.Scene</code> in the model containing the bodies. Connect each <code>frames[i]</code> to the frame that owns the corresponding body or articulated link. Each row of the shape table names its owner and its local placement. Shapes sharing a frame never collide. Use <code>bodyPairs</code> to exclude adjacent links and <code>scene.collides</code> to exclude group combinations.</p><p>Sphere bounds prune finite pairs. A plane projection prunes distant plane contacts. The scan uses fixed tables and is quadratic in the number of moving shapes. It evaluates the current pose and does not provide collision detection between integration steps. The existing primitive queries determine the supported pairs. An enabled unsupported pair is an error.</p></html>"));
+    annotation(Documentation(info="<html><p>Use one assembly with an <code>inner Robotics.MultiBodyLie.Collision.Scene</code> in the model containing the bodies. Connect each <code>frames[i]</code> to the frame that owns the corresponding body or articulated link. Each row of the shape table names its owner and its local placement. Shapes sharing a frame never collide. Use <code>bodyPairs</code> to exclude adjacent links and <code>scene.collides</code> to exclude group combinations.</p><p>Sphere bounds prune finite pairs. A plane projection prunes distant plane contacts. The scan uses fixed tables and is quadratic in the number of moving shapes. It evaluates the current pose and does not provide collision detection between integration steps. The existing primitive queries determine the supported pairs. An enabled unsupported pair is an error.</p></html>"));
   end WorldContacts;
 end Collision;

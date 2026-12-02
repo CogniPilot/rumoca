@@ -1,4 +1,4 @@
-within Tests.JacobianRuleTests;
+within Robotics.Tests.JacobianRuleTests;
 model ExpMixed "exp_mixed rules against central differences over a dense magnitude sweep"
   constant Real step = 1.0e-6 "Central-difference step";
   constant Integer trials = 4 "Randomized points per magnitude";
@@ -37,13 +37,13 @@ model ExpMixed "exp_mixed rules against central differences over a dense magnitu
   Real branchShort[4] "0.099 rad at 50 m";
   Real branchLong[4] "0.099 rad at 200 m";
 equation
-  shortArm = Tests.RuleChecks.expMixedRuleResidualsSweep(
+  shortArm = Robotics.Tests.RuleChecks.expMixedRuleResidualsSweep(
     magnitudes, shortLeverArm, coupling, step, trials);
-  longArm = Tests.RuleChecks.expMixedRuleResidualsSweep(
+  longArm = Robotics.Tests.RuleChecks.expMixedRuleResidualsSweep(
     magnitudes, longLeverArm, coupling, step, trials);
-  branchShort = Tests.RuleChecks.expMixedRuleResiduals(
+  branchShort = Robotics.Tests.RuleChecks.expMixedRuleResiduals(
     0.099, shortLeverArm, coupling, step, trials);
-  branchLong = Tests.RuleChecks.expMixedRuleResiduals(
+  branchLong = Robotics.Tests.RuleChecks.expMixedRuleResiduals(
     0.099, longLeverArm, coupling, step, trials);
 
   assert(shortArm[1] < shortTolerance,

@@ -1,4 +1,4 @@
-within Marine.Wreck;
+within Robotics.Marine.Wreck;
 function steepTiltMoment "Body-axis attitude moment using gravity as the tilt reference"
   input Real up[3] "Estimated world up, unit vector in body coordinates";
   input Real bank(unit="rad") "Commanded FLU roll";

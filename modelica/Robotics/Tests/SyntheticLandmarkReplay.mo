@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 block SyntheticLandmarkReplay "Synthetic landmark camera qualification entrypoint"
   input Real positionWorld_m[3];
@@ -19,9 +19,9 @@ block SyntheticLandmarkReplay "Synthetic landmark camera qualification entrypoin
   output Boolean defaultVisible[12];
   output Integer defaultLandmarkIds[12];
 protected
-  SLAM.Simulation.LandmarkCamera defaultCamera(
+  Robotics.SLAM.Simulation.LandmarkCamera defaultCamera(
     positionWorld_m={0.0, 0.0, 4.0}, quaternionWorldBody={1.0, 0.0, 0.0, 0.0});
-  SLAM.Simulation.LandmarkCamera camera(landmarkCount=4,
+  Robotics.SLAM.Simulation.LandmarkCamera camera(landmarkCount=4,
     landmarksWorld_m=landmarksWorld_m, positionWorld_m=positionWorld_m,
     quaternionWorldBody=quaternionWorldBody, rotationBodyCamera=rotationBodyCamera,
     cameraPositionBody_m=cameraPositionBody_m, intrinsics=intrinsics,
@@ -35,6 +35,6 @@ equation
   defaultLandmarkIds = defaultCamera.landmarkIds;
 algorithm
   when sample(0.0, 0.1) then
-    grid := SLAM.Simulation.landmarkGrid(2, 2, 2.0);
+    grid := Robotics.SLAM.Simulation.landmarkGrid(2, 2, 2.0);
   end when;
 end SyntheticLandmarkReplay;

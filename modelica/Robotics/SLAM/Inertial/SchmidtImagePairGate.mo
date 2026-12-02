@@ -1,6 +1,6 @@
-within SLAM.Inertial;
+within Robotics.SLAM.Inertial;
 model SchmidtImagePairGate
-  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
 
   input Real referenceAvailable = 0.0;
   input Real referenceUsed = 0.0;

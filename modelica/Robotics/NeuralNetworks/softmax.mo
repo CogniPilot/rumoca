@@ -1,4 +1,4 @@
-within NeuralNetworks;
+within Robotics.NeuralNetworks;
 
 function softmax "Numerically stable normalized exponential"
   input Real logits[:];

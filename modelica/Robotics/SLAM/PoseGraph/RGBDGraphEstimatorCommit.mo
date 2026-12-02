@@ -1,15 +1,15 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 // Staged graph/map/filter publication. Raw captures and measured edges never
 // change during correction. Graph pose means have a separate versioned owner.
 // Geometry-only map outputs are not independent filter measurements.
 package RGBDGraphEstimatorCommit
-  import GraphGaugeUncertainty = SLAM.PoseGraph.GraphGaugeUncertainty;
-  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLandmarkCatalog = SLAM.Mapping.RGBDLandmarkCatalog;
-  import RGBDLocalizationCatalog = SLAM.Localization.RGBDLocalizationCatalog;
-  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
-  import SchmidtGraphPoseCorrection = SLAM.Inertial.SchmidtGraphPoseCorrection;
+  import GraphGaugeUncertainty = Robotics.SLAM.PoseGraph.GraphGaugeUncertainty;
+  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLandmarkCatalog = Robotics.SLAM.Mapping.RGBDLandmarkCatalog;
+  import RGBDLocalizationCatalog = Robotics.SLAM.Localization.RGBDLocalizationCatalog;
+  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
+  import SchmidtGraphPoseCorrection = Robotics.SLAM.Inertial.SchmidtGraphPoseCorrection;
 
   constant Integer nodeCapacity = RGBDKeyframes.keyframeCapacity;
   constant Integer dimension = RGBDKeyframes.dimension;

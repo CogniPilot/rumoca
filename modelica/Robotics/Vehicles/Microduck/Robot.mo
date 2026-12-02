@@ -1,7 +1,7 @@
-within Vehicles.Microduck;
+within Robotics.Vehicles.Microduck;
 model Robot "Named MultiBody assembly with editable component defaults"
-  import C=Vehicles.Microduck.Components;
-  import MB=MultiBodyLie;
+  import C=Robotics.Vehicles.Microduck.Components;
+  import MB=Robotics.MultiBodyLie;
   parameter Real upperLegLength(unit = "m")=0.042190056700720374;
   parameter Real lowerLegLength(unit = "m")=0.04939635614091388;
   parameter Real hipWidth(unit = "m")=0.035;
@@ -121,15 +121,15 @@ model Robot "Named MultiBody assembly with editable component defaults"
   C.BodyContact rightLowerLegContact(point=rightLowerLeg.r_CM,radiusValue=0.012*rightLowerLeg.lengthScale);
   C.BodyContact rightFootContact(point=rightFoot.r_CM,radiusValue=0.012);
 protected
-  final parameter Real startHeight=Vehicles.Microduck.Mechanics.initialHeight(
+  final parameter Real startHeight=Robotics.Vehicles.Microduck.Mechanics.initialHeight(
     {0,1,2,3,4,5,1,7,8,9,1,11,12,13,14},
     {zeros(3),leftHipYawMount.r,leftHipRollMount.r,leftHipPitchMount.r,leftKneeMount.r,leftAnkleMount.r,neckPitchMount.r,headPitchMount.r,headYawMount.r,headRollMount.r,rightHipYawMount.r,rightHipRollMount.r,rightHipPitchMount.r,rightKneeMount.r,rightAnkleMount.r},
-    {{1,0,0,0},LieGroups.SO3.Dcm.to_Quat(transpose(leftHipYawMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(leftHipRollMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(leftHipPitchMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(leftKneeMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(leftAnkleMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(neckPitchMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(headPitchMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(headYawMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(headRollMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(rightHipYawMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(rightHipRollMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(rightHipPitchMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(rightKneeMount.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(rightAnkleMount.R_rel.T))},
+    {{1,0,0,0},Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(leftHipYawMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(leftHipRollMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(leftHipPitchMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(leftKneeMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(leftAnkleMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(neckPitchMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(headPitchMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(headYawMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(headRollMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(rightHipYawMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(rightHipRollMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(rightHipPitchMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(rightKneeMount.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(rightAnkleMount.R_rel.T))},
     {leftHipYaw.n,leftHipRoll.n,leftHipPitch.n,leftKnee.n,leftAnkle.n,neckPitch.n,headPitch.n,headYaw.n,headRoll.n,rightHipYaw.n,rightHipRoll.n,rightHipPitch.n,rightKnee.n,rightAnkle.n},
     {leftHipYaw.home,leftHipRoll.home,leftHipPitch.home,leftKnee.home,leftAnkle.home,neckPitch.home,headPitch.home,headYaw.home,headRoll.home,rightHipYaw.home,rightHipRoll.home,rightHipPitch.home,rightKnee.home,rightAnkle.home},
     {6,15},
     {leftSole.r,rightSole.r},
-    {LieGroups.SO3.Dcm.to_Quat(transpose(leftSole.R_rel.T)),LieGroups.SO3.Dcm.to_Quat(transpose(rightSole.R_rel.T))},
+    {Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(leftSole.R_rel.T)),Robotics.LieGroups.SO3.Dcm.to_Quat(transpose(rightSole.R_rel.T))},
     footLength/2,
     footWidth/2,
     0.003
@@ -295,14 +295,14 @@ equation
   connect(head.frame_a,tofMount.frame_a);
   trunkGyro=trunkImu.frame_b.R.w;
   headGyro=headImu.frame_b.R.w;
-  trunkAcceleration=trunkImu.R_rel.T*Vehicles.Microduck.Sensors.specificForce(trunk.frame_a.R.T,trunk.a_0,trunk.w_a,trunk.frame_a.a[1:3],trunkImu.r);
-  headAcceleration=headImu.R_rel.T*Vehicles.Microduck.Sensors.specificForce(head.frame_a.R.T,head.a_0,head.w_a,head.frame_a.a[1:3],headImu.r);
+  trunkAcceleration=trunkImu.R_rel.T*Robotics.Vehicles.Microduck.Sensors.specificForce(trunk.frame_a.R.T,trunk.a_0,trunk.w_a,trunk.frame_a.a[1:3],trunkImu.r);
+  headAcceleration=headImu.R_rel.T*Robotics.Vehicles.Microduck.Sensors.specificForce(head.frame_a.R.T,head.a_0,head.w_a,head.frame_a.a[1:3],headImu.r);
   cameraOrigin=cameraMount.frame_b.r_0;
   cameraToWorld=transpose(cameraMount.frame_b.R.T);
   lidarOrigin=tofMount.frame_b.r_0;
   lidarToWorld=transpose(tofMount.frame_b.R.T);
   when sample(0,cameraPeriod) then
-    (imageCentroid,imageTargetVisible)=Vehicles.Microduck.Vision.redCentroid(cameraRGB);
+    (imageCentroid,imageTargetVisible)=Robotics.Vehicles.Microduck.Vision.redCentroid(cameraRGB);
   end when;
   nearestObstacle=min({if lidarValid[i,j] then lidarRange[i,j] else 4 for i in 1:8,j in 1:8});
   goalDistance=sqrt((trunk.r_0[1]-goal[1])^2+(trunk.r_0[2]-goal[2])^2+1e-8);

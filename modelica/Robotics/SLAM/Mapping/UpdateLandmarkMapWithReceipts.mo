@@ -1,7 +1,7 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 function UpdateLandmarkMapWithReceipts
-  import RGBDLandmarkMapInterface = SLAM.Mapping.RGBDLandmarkMapInterface;
-  import RGBDSpatialIndex = SLAM.Mapping.RGBDSpatialIndex;
+  import RGBDLandmarkMapInterface = Robotics.SLAM.Mapping.RGBDLandmarkMapInterface;
+  import RGBDSpatialIndex = Robotics.SLAM.Mapping.RGBDSpatialIndex;
 
   extends RGBDLandmarkMapInterface;
   output Integer insertedFeature[size(previousOccupied,1)] "Original candidate slot, zero for retained/empty slots";

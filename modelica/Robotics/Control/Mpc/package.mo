@@ -1,4 +1,4 @@
-within Control;
+within Robotics.Control;
 
 // SPDX-License-Identifier: Apache-2.0
 
@@ -14,9 +14,9 @@ package Mpc "Online receding-horizon optimal control as a plain Modelica library
     is a replaceable function (<code>PartialNlpSolver</code>, implemented
     first by <code>gaussNewtonSqpStep</code>, which needs only first-order
     information and a dense Cholesky solve via
-    <code>LinearAlgebra.solveSPD</code>). Selecting a transcription is one
+    <code>Numerics.LinearAlgebra.solveSPD</code>). Selecting a transcription is one
     <code>redeclare</code> line in the consuming model, the same pattern as
-    <code>Estimation.StrapdownINS.PartialEstimator</code>.</p>
+    <code>Robotics.Estimation.StrapdownINS.PartialEstimator</code>.</p>
     <p>Execution is online and clocked: the transcription re-solves inside
     a <code>when sample(0.0, ocp.samplePeriod)</code> clause each control
     tick as a real-time iteration, warm-started by shifting the previous

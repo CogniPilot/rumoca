@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function right_jacobian_inv "Inverse right Jacobian J_r^{-1}(v) of SO(3)"
   input Real v[3] "Rotation vector";
   output Real J_inv[3,3] "3x3 inverse right Jacobian matrix";
@@ -14,7 +14,7 @@ protected
 algorithm
   theta_sq := v[1]^2 + v[2]^2 + v[3]^2;
 
-  S := LieGroups.SO3.Quat.wedge(v);
+  S := Robotics.LieGroups.SO3.Quat.wedge(v);
   S2 := S * S;
 
   if theta_sq < eps then

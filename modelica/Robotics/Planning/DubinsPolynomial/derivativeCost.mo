@@ -1,7 +1,7 @@
-within Planning.DubinsPolynomial;
+within Robotics.Planning.DubinsPolynomial;
 function derivativeCost
   "Integrated squared offset-derivative cost for arbitrary polynomial order"
-  input Planning.Dubins.Path path;
+  input Robotics.Planning.Dubins.Path path;
   input Real offsetCoefficient[3, :];
   input Integer derivativeOrder(min=0);
   output Real cost;
@@ -14,7 +14,7 @@ algorithm
   for segmentIndex in 1:3 loop
     segmentLength := path.turnRadius
       * path.normalizedSegmentLength[segmentIndex];
-    costMatrix := Polynomials.derivativeCostMatrix(
+    costMatrix := Numerics.Polynomials.derivativeCostMatrix(
       coefficientCount, derivativeOrder, segmentLength);
     cost := cost + offsetCoefficient[segmentIndex, :]
       * (costMatrix * offsetCoefficient[segmentIndex, :]);

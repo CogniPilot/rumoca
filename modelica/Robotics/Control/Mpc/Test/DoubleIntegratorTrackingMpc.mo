@@ -1,4 +1,4 @@
-within Control.Mpc.Test;
+within Robotics.Control.Mpc.Test;
 
 // SPDX-License-Identifier: Apache-2.0
 
@@ -8,11 +8,11 @@ model DoubleIntegratorTrackingMpc
   parameter Real positionReference_m = 1.0
     "Position step target in meters";
   parameter Real jacobianStep = 1.0e-6;
-  replaceable block Transcription = Control.Mpc.MultipleShooting
-    constrainedby Control.Mpc.PartialTranscription
+  replaceable block Transcription = Robotics.Control.Mpc.MultipleShooting
+    constrainedby Robotics.Control.Mpc.PartialTranscription
     "Selected OCP transcription";
   Transcription mpc(
-    ocp=Control.Mpc.OcpSpec(
+    ocp=Robotics.Control.Mpc.OcpSpec(
       stateCount=2,
       inputCount=1,
       horizonLength=10,
@@ -21,7 +21,7 @@ model DoubleIntegratorTrackingMpc
     stateWeight={100.0, 10.0},
     inputWeight={1.0},
     terminalWeight={500.0, 50.0},
-    redeclare function NlpSolver = Control.Mpc.gaussNewtonSqpStep);
+    redeclare function NlpSolver = Robotics.Control.Mpc.gaussNewtonSqpStep);
   discrete Real plantState[2](each start=0.0)
     "Plant position and velocity, advanced by the same ZOH step";
   Real position_m "Plant position in meters";
@@ -31,7 +31,7 @@ equation
   mpc.currentState = {pre(plantState[1]), pre(plantState[2])};
   mpc.reference = {positionReference_m, 0.0};
   (mpc.stateJacobians, mpc.inputJacobians, mpc.nominalNodes) =
-    Control.Mpc.Test.doubleIntegratorLinearization(
+    Robotics.Control.Mpc.Test.doubleIntegratorLinearization(
       mpc.linearizationStates,
       mpc.linearizationControls,
       samplePeriod,
@@ -41,7 +41,7 @@ equation
   command_m_s2 = mpc.command[1];
 algorithm
   when sample(0.0, samplePeriod) then
-    plantState := Control.Mpc.Test.doubleIntegratorStep(
+    plantState := Robotics.Control.Mpc.Test.doubleIntegratorStep(
       pre(plantState), mpc.command, samplePeriod);
   end when;
   annotation(experiment(StartTime=0.0, StopTime=5.0,

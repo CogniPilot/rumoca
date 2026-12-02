@@ -1,4 +1,4 @@
-within Estimation.MocapExternalOdometryErrorState;
+within Robotics.Estimation.MocapExternalOdometryErrorState;
 function discreteProcessCovariance
   "Discrete tangent-space process covariance"
   input Real dt "Prediction interval [s]";

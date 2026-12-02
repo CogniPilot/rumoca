@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function outerProduct "Fixed-size tangent outer product"
   input Real left[TangentLength];

@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function to_DCM "Convert unit quaternion to 3x3 rotation matrix (DCM)"
   input Real q[4] "{w,x,y,z}";
   output Real R[3,3] "Rotation matrix (body to world)";

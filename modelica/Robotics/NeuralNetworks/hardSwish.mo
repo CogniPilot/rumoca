@@ -1,4 +1,4 @@
-within NeuralNetworks;
+within Robotics.NeuralNetworks;
 
 function hardSwish "Piecewise-linear MobileNetV3 activation"
   input Real x[:,:,:];

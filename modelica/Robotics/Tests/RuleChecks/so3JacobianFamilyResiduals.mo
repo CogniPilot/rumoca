@@ -1,4 +1,4 @@
-within Tests.RuleChecks;
+within Robotics.Tests.RuleChecks;
 function so3JacobianFamilyResiduals
   "How far the rule-local SO(3) Jacobian family is from its own identities"
   input Real angleScales[:] "Rotation magnitudes to sweep";
@@ -24,19 +24,19 @@ algorithm
     for trial in 1:trials loop
       // Same seeds as so3RuleResiduals, so the two checks look at the same
       // rotation vectors and a failure of one can be read against the other.
-      draw := Tests.RuleChecks.pseudoRandom(7919 * trial + 13, 3);
+      draw := Robotics.Tests.RuleChecks.pseudoRandom(7919 * trial + 13, 3);
       axis := draw;
       axisNorm := sqrt(axis[1]^2 + axis[2]^2 + axis[3]^2);
       v := (angleScales[i] / max(axisNorm, 1.0e-12)) * axis;
 
-      forward := LieGroups.SO3.Quat.right_jacobian_exact(v);
-      inverted := LieGroups.SO3.Quat.right_jacobian_inv_exact(v);
-      worstInverse := max(worstInverse, Tests.Assertions.maxAbsMatrix(
+      forward := Robotics.LieGroups.SO3.Quat.right_jacobian_exact(v);
+      inverted := Robotics.LieGroups.SO3.Quat.right_jacobian_inv_exact(v);
+      worstInverse := max(worstInverse, Robotics.Tests.Assertions.maxAbsMatrix(
         forward * inverted - identity(3)));
-      worstLeft := max(worstLeft, Tests.Assertions.maxAbsMatrix(
-        LieGroups.SO3.Quat.left_jacobian_exact(v) - transpose(forward)));
-      worstLeftInverse := max(worstLeftInverse, Tests.Assertions.maxAbsMatrix(
-        LieGroups.SO3.Quat.left_jacobian_inv_exact(v) - transpose(inverted)));
+      worstLeft := max(worstLeft, Robotics.Tests.Assertions.maxAbsMatrix(
+        Robotics.LieGroups.SO3.Quat.left_jacobian_exact(v) - transpose(forward)));
+      worstLeftInverse := max(worstLeftInverse, Robotics.Tests.Assertions.maxAbsMatrix(
+        Robotics.LieGroups.SO3.Quat.left_jacobian_inv_exact(v) - transpose(inverted)));
     end for;
   end for;
   worst := {worstInverse, worstLeft, worstLeftInverse};

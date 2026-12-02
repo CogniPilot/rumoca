@@ -1,4 +1,4 @@
-within LieGroups.SO3.Mrp;
+within Robotics.LieGroups.SO3.Mrp;
 function to_DCM "Convert MRP to rotation matrix"
   input Real r[3] "MRP parameters";
   output Real R[3,3] "Rotation matrix";

@@ -1,6 +1,6 @@
-within Marine.Mooring;
+within Robotics.Marine.Mooring;
 partial model PartialCruiserAnchor "Rigid anchor and tension-only windlass rode"
-  inner MultiBodyLie.World world(n={0,0,-1});
+  inner Robotics.MultiBodyLie.World world(n={0,0,-1});
   parameter Real stowed[3]={0,0,1};
   parameter Real mass=11,flukeDepth=.12;
   parameter Real holdingForce(unit="N")=2800 "Assumed fully buried horizontal capacity in sand";
@@ -10,11 +10,11 @@ partial model PartialCruiserAnchor "Rigid anchor and tension-only windlass rode"
   parameter Real setDistance(unit="m")=.45 "Drag distance for one e-fold of fluke embedment";
   parameter Real bedStiffness(unit="N/m")=9500 "Recoverable horizontal soil stiffness";
   output Real embedment(start=0,fixed=true) "Mobilised fraction of fluke holding capacity";
-  MultiBodyLie.Parts.Body body(m=mass,I_11=.11,I_22=.16,I_33=.11,
+  Robotics.MultiBodyLie.Parts.Body body(m=mass,I_11=.11,I_22=.16,I_33=.11,
     angles_fixed=true,w_0_fixed=true,r_0(start=stowed,each fixed=true,each stateSelect=StateSelect.always),
     v_0(each fixed=true,each stateSelect=StateSelect.always),Q(each stateSelect=StateSelect.always),
     w_a(each stateSelect=StateSelect.always));
-  MultiBodyLie.Forces.WorldForceAndTorque loads;
+  Robotics.MultiBodyLie.Forces.WorldForceAndTorque loads;
   input Real lower,sea,mount[3],mountVelocity[3],current[2];
   input Real guidedLength(unit="m")=0 "Rode length supported by guides fixed to the vessel";
   output Real horizontalSpeed "Speed over seabed of the anchor [m/s]";

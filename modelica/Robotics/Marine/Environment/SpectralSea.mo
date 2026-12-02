@@ -1,4 +1,4 @@
-within Marine.Environment;
+within Robotics.Marine.Environment;
 package SpectralSea "Directional, finite-depth Fourier sea on a periodic patch"
   constant Real g=Modelica.Constants.g_n, pi=Modelica.Constants.pi;
   constant Integer N=32;

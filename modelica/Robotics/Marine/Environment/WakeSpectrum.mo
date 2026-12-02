@@ -1,4 +1,4 @@
-within Marine.Environment;
+within Robotics.Marine.Environment;
 model WakeSpectrum "World-referenced periodic gravity-wave field with a moving displacement source"
   constant Integer n=64;
   constant Real pi=3.141592653589793;

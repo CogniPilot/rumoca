@@ -1,4 +1,4 @@
-within Planning.DubinsPolynomial;
+within Robotics.Planning.DubinsPolynomial;
 record State "Geometry and metric derivatives of a transverse-offset path"
   Real position[2];
   Real heading;

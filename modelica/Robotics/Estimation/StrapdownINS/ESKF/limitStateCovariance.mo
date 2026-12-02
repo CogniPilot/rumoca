@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function limitStateCovariance "Bound covariance without changing its representation"
   input State previous;

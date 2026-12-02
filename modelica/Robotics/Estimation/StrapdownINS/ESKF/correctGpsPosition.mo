@@ -1,8 +1,8 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function correctGpsPosition "Correct world position from GPS"
   input State predicted;
-  input Avionics.GpsSample measurement;
+  input Robotics.Avionics.GpsSample measurement;
   input Real innovationGate = 0.0
     "Per-degree-of-freedom NIS gate; non-positive disables";
   input Real measurementAge_s(unit = "s") = 0.0;
@@ -14,7 +14,7 @@ function correctGpsPosition "Correct world position from GPS"
   output State corrected;
   output Boolean accepted;
   output Integer rejectionReason
-    "Estimation.StrapdownINS.Correction* outcome code";
+    "Robotics.Estimation.StrapdownINS.Correction* outcome code";
   output Real normalizedInnovationSquared;
 protected
   Real rotationWorldBody[3, 3];
@@ -38,13 +38,13 @@ algorithm
     specificForceMeasuredBodyFlu_m_s2
       - predicted.accelerometerBiasBodyFlu_m_s2),
     -max(measurementAge_s, 0.0));
-  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
+  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
     delayedQuaternion);
   residual := transpose(rotationWorldBody)
     * (measurement.positionWorldEnu_m - delayedPosition);
   H := cat(2, identity(3), zeros(3, TangentLength - 3))
     * currentToDelayed;
-  measurementCovariance := LinearAlgebra.transformCovariance(
+  measurementCovariance := Numerics.LinearAlgebra.transformCovariance(
     transpose(rotationWorldBody), measurement.positionCovarianceWorld_m2);
   corrected := copyState(predicted);
   accepted := false;

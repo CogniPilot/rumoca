@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS;
+within Robotics.Estimation.StrapdownINS;
 
 record InitialVariances "Diagonal initial tangent variances"
   Real position_m2[3];

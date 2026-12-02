@@ -1,4 +1,4 @@
-within LinearAlgebra;
+within Numerics.LinearAlgebra;
 
 function solveLower "Forward substitution through a lower triangular factor"
   input Real factor[:, size(factor, 1)];

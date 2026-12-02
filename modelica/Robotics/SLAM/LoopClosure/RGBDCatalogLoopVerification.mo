@@ -1,9 +1,9 @@
-within SLAM.LoopClosure;
+within Robotics.SLAM.LoopClosure;
 // Geometric proposals use the same immutable catalog snapshot as retrieval.
 // Graph admission and shared-image correlation remain separate owners.
 package RGBDCatalogLoopVerification
-  import RegistrationWhitenedResidual3 = Vision.Registration.RegistrationWhitenedResidual3;
-  import RGBDUncertaintySkew = SLAM.Localization.RGBDUncertaintySkew;
+  import RegistrationWhitenedResidual3 = Robotics.Vision.Registration.RegistrationWhitenedResidual3;
+  import RGBDUncertaintySkew = Robotics.SLAM.Localization.RGBDUncertaintySkew;
 
   function PoseConsistent
     input Real referencePosition[3]; input Real currentPosition[3];
@@ -22,16 +22,16 @@ package RGBDCatalogLoopVerification
     // Four times the marginal sum bounds arbitrary correlations among the
     // two positions, retained-reference angle and measured translation.
     covariance := 4.0*(referenceCovariance[1:3,1:3]+currentCovariance[1:3,1:3]
-      +LinearAlgebra.transformCovariance(referenceRotation,measuredCovariance)
-      +LinearAlgebra.transformCovariance(arm,referenceCovariance[4:6,4:6]));
+      +Numerics.LinearAlgebra.transformCovariance(referenceRotation,measuredCovariance)
+      +Numerics.LinearAlgebra.transformCovariance(arm,referenceCovariance[4:6,4:6]));
     (valid,squared) := RegistrationWhitenedResidual3(residual,covariance,minimumPivot);
     accepted := valid and maximumSquared > 0.0 and squared <= maximumSquared
       and maximumTranslationInnovation > 0.0
       and residual*residual <= maximumTranslationInnovation*maximumTranslationInnovation;
   end PoseConsistent;
-  import RGBDKeyframeRetrieval = SLAM.LoopClosure.RGBDKeyframeRetrieval;
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLoopVerification = SLAM.LoopClosure.RGBDLoopVerification;
+  import RGBDKeyframeRetrieval = Robotics.SLAM.LoopClosure.RGBDKeyframeRetrieval;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLoopVerification = Robotics.SLAM.LoopClosure.RGBDLoopVerification;
 
   function VerifyCandidate
     input RGBDKeyframes.Catalog catalog;

@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function localErrorVector
   "Body-local tangent carrying one flattened nominal state to another"
@@ -8,9 +8,9 @@ function localErrorVector
 protected
   Real groupError[10];
 algorithm
-  groupError := LieGroups.SE23.Quat.product(
-    LieGroups.SE23.Quat.inverse(reference[1:10]), target[1:10]);
-  error := cat(1, LieGroups.SE23.Quat.log_map(groupError),
+  groupError := Robotics.LieGroups.SE23.Quat.product(
+    Robotics.LieGroups.SE23.Quat.inverse(reference[1:10]), target[1:10]);
+  error := cat(1, Robotics.LieGroups.SE23.Quat.log_map(groupError),
     target[11:13] - reference[11:13],
     target[14:16] - reference[14:16]);
 end localErrorVector;

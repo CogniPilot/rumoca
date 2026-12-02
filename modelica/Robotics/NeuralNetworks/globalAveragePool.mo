@@ -1,4 +1,4 @@
-within NeuralNetworks;
+within Robotics.NeuralNetworks;
 
 function globalAveragePool "Average each channel over all image coordinates"
   input Real x[:,:,:];

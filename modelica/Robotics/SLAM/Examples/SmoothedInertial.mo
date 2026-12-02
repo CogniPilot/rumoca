@@ -1,6 +1,6 @@
-within SLAM.Examples;
+within Robotics.SLAM.Examples;
 model SmoothedInertial "Long IMU filters: more noise rejection, more delay"
-  import InertialOnly = SLAM.Examples.InertialOnly;
+  import InertialOnly = Robotics.SLAM.Examples.InertialOnly;
 
   extends InertialOnly(
     accelTimeConstant=0.12,

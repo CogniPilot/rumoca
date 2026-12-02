@@ -1,4 +1,4 @@
-within;
+within Robotics;
 
 package Avionics
   "Pure-Modelica sensor and navigation contracts"
@@ -250,7 +250,7 @@ package Avionics
        acceptedCorrectionCount it gives a consumer a well-defined edge
        across a rate change, since reseeded is a per-tick level";
     Integer alignmentSource
-      "Estimation.StrapdownINS.Alignment* code of the initial attitude
+      "Robotics.Estimation.StrapdownINS.Alignment* code of the initial attitude
        alignment in force: which sample leveled the filter and whether a
        heading was available. Recorded so a flight log shows what the
        attitude started from";
@@ -270,33 +270,33 @@ package Avionics
        state";
   end EstimatorStatus;
 
-  connector ImuSampleInput = input Avionics.ImuSample;
-  connector ImuSampleOutput = output Avionics.ImuSample;
-  connector MocapSampleInput = input Avionics.MocapSample;
-  connector MocapSampleOutput = output Avionics.MocapSample;
-  connector GpsSampleInput = input Avionics.GpsSample;
-  connector GpsSampleOutput = output Avionics.GpsSample;
-  connector MagnetometerSampleInput = input Avionics.MagnetometerSample;
-  connector MagnetometerSampleOutput = output Avionics.MagnetometerSample;
-  connector BarometerSampleInput = input Avionics.BarometerSample;
-  connector BarometerSampleOutput = output Avionics.BarometerSample;
-  connector OpticalFlowSampleInput = input Avionics.OpticalFlowSample;
-  connector OpticalFlowSampleOutput = output Avionics.OpticalFlowSample;
-  connector NavigationEstimateInput = input Avionics.NavigationEstimate;
-  connector NavigationEstimateOutput = output Avionics.NavigationEstimate;
-  connector EstimatorStatusOutput = output Avionics.EstimatorStatus;
+  connector ImuSampleInput = input Robotics.Avionics.ImuSample;
+  connector ImuSampleOutput = output Robotics.Avionics.ImuSample;
+  connector MocapSampleInput = input Robotics.Avionics.MocapSample;
+  connector MocapSampleOutput = output Robotics.Avionics.MocapSample;
+  connector GpsSampleInput = input Robotics.Avionics.GpsSample;
+  connector GpsSampleOutput = output Robotics.Avionics.GpsSample;
+  connector MagnetometerSampleInput = input Robotics.Avionics.MagnetometerSample;
+  connector MagnetometerSampleOutput = output Robotics.Avionics.MagnetometerSample;
+  connector BarometerSampleInput = input Robotics.Avionics.BarometerSample;
+  connector BarometerSampleOutput = output Robotics.Avionics.BarometerSample;
+  connector OpticalFlowSampleInput = input Robotics.Avionics.OpticalFlowSample;
+  connector OpticalFlowSampleOutput = output Robotics.Avionics.OpticalFlowSample;
+  connector NavigationEstimateInput = input Robotics.Avionics.NavigationEstimate;
+  connector NavigationEstimateOutput = output Robotics.Avionics.NavigationEstimate;
+  connector EstimatorStatusOutput = output Robotics.Avionics.EstimatorStatus;
 
   partial block PartialNavigationEstimator
     "Stable boundary implemented by interchangeable navigation algorithms"
     parameter Real samplePeriod(unit = "s", min = 1.0e-9) = 0.001;
     input Boolean reset;
-    Avionics.ImuSampleInput imu;
-    Avionics.MocapSampleInput mocap;
-    Avionics.GpsSampleInput gps;
-    Avionics.MagnetometerSampleInput magnetometer;
-    Avionics.BarometerSampleInput barometer;
-    Avionics.OpticalFlowSampleInput opticalFlow;
-    discrete Avionics.NavigationEstimateOutput estimate(
+    Robotics.Avionics.ImuSampleInput imu;
+    Robotics.Avionics.MocapSampleInput mocap;
+    Robotics.Avionics.GpsSampleInput gps;
+    Robotics.Avionics.MagnetometerSampleInput magnetometer;
+    Robotics.Avionics.BarometerSampleInput barometer;
+    Robotics.Avionics.OpticalFlowSampleInput opticalFlow;
+    discrete Robotics.Avionics.NavigationEstimateOutput estimate(
       valid(start = false, fixed = true),
       timestamp_s(start = 0.0, fixed = true),
       positionWorldEnu_m(each start = 0.0, each fixed = true),
@@ -311,7 +311,7 @@ package Avionics
       eulerRpy_rad(each start = 0.0, each fixed = true),
       angularVelocityBodyFlu_rad_s(each start = 0.0, each fixed = true),
       angularVelocityWorldEnu_rad_s(each start = 0.0, each fixed = true));
-    discrete Avionics.EstimatorStatusOutput status(
+    discrete Robotics.Avionics.EstimatorStatusOutput status(
       initialized(start = false, fixed = true),
       predictionAccepted(start = false, fixed = true),
       mocapCorrectionAccepted(start = false, fixed = true),

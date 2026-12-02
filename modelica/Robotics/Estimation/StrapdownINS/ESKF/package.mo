@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS;
+within Robotics.Estimation.StrapdownINS;
 
 package ESKF
   "15-state aided strapdown inertial-navigation error-state Kalman filter"
@@ -24,7 +24,7 @@ package ESKF
     "{position,velocity,attitude,gyro bias,accelerometer bias} error";
   type Covariance = Real[15, 15];
   annotation(Documentation(info = "<html>
-    <p>Use <a href=\"modelica://Estimation.StrapdownINS.ESKF.Estimator\">Estimator</a>
+    <p>Use <a href=\"modelica://Robotics.Estimation.StrapdownINS.ESKF.Estimator\">Estimator</a>
     for sampled sensor fusion, or the prediction and correction functions for
     an explicit replay. The optional stationary-IMU mode requires a trustworthy
     <code>vehicleAtRest</code> signal; it does not detect rest. Optional
@@ -37,7 +37,7 @@ package ESKF
     much slower interpreter. Re-seeding remains opt-in and retains the same
     state, covariance and recovery-reporting contract.</p>
     <p>The nominal extended pose is propagated by
-    <code>LieGroups.SE23.Quat.exp_mixed</code>. Covariance lives in a
+    <code>Robotics.LieGroups.SE23.Quat.exp_mixed</code>. Covariance lives in a
     body-local right-perturbation error ordered as position, velocity,
     attitude, gyroscope bias, and accelerometer bias.</p>
     <p>Over one IMU interval the corrected IMU input is held constant. The

@@ -1,4 +1,4 @@
-within SLAM.Localization;
+within Robotics.SLAM.Localization;
 // Ordered full raw-camera composition. The equation models above retain the
 // unweighted baseline; robustRegistration=false selects that same fit here.
 // The bounded consensus fallback uses calibrated per-pair residuals by default.
@@ -6,13 +6,13 @@ within SLAM.Localization;
 // imageEnabled retains its existing meaning
 // (only description is bypassed, matching/registration still report refusals).
 function ObserveRGBDRelativeFrame
-  import DescribeRGBDFrame = Vision.Matching.DescribeRGBDFrame;
-  import FitRigidPointPairs = Vision.Registration.FitRigidPointPairs;
-  import FitRigidPointPairsRobust = Vision.Registration.FitRigidPointPairsRobust;
-  import MatchRGBDDescriptors = Vision.Matching.MatchRGBDDescriptors;
-  import RGBDOpticalPointCovariance = SLAM.Localization.RGBDOpticalPointCovariance;
-  import RGBDRegistrationSandwich = SLAM.Localization.RGBDRegistrationSandwich;
-  import RGBDRelativeBodyPose = SLAM.Localization.RGBDRelativeBodyPose;
+  import DescribeRGBDFrame = Robotics.Vision.Matching.DescribeRGBDFrame;
+  import FitRigidPointPairs = Robotics.Vision.Registration.FitRigidPointPairs;
+  import FitRigidPointPairsRobust = Robotics.Vision.Registration.FitRigidPointPairsRobust;
+  import MatchRGBDDescriptors = Robotics.Vision.Matching.MatchRGBDDescriptors;
+  import RGBDOpticalPointCovariance = Robotics.SLAM.Localization.RGBDOpticalPointCovariance;
+  import RGBDRegistrationSandwich = Robotics.SLAM.Localization.RGBDRegistrationSandwich;
+  import RGBDRelativeBodyPose = Robotics.SLAM.Localization.RGBDRelativeBodyPose;
 
   input Real rgb[:,:,:]; input Real depth[size(rgb,1),size(rgb,2)];
   input Real pixels[featureCapacity,2]; input Real activeCount;

@@ -1,4 +1,4 @@
-within NeuralNetworks;
+within Robotics.NeuralNetworks;
 
 function scaleChannels "Apply one squeeze/excitation gate per image channel"
   input Real x[:,:,:];

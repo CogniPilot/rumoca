@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model MagneticVectorTests
   "Symmetric magnetic output has cubic error and respects the field's nullspace"
@@ -15,10 +15,10 @@ model MagneticVectorTests
     Boolean usable;
   algorithm
     rotation := angle * {0.3, -0.4, 0.5} / sqrt(0.5);
-    measured := transpose(LieGroups.SO3.Quat.to_DCM(
-      LieGroups.SO3.Quat.exp_map(rotation))) * field;
+    measured := transpose(Robotics.LieGroups.SO3.Quat.to_DCM(
+      Robotics.LieGroups.SO3.Quat.exp_map(rotation))) * field;
     (residual, H, R, usable) :=
-      Estimation.StrapdownINS.magnetometerVectorObservation(
+      Robotics.Estimation.StrapdownINS.magnetometerVectorObservation(
         {1, 0, 0, 0}, measured, 9.0e-14 * identity(3), field);
     assert(usable, "Finite magnetic vector observation was rejected");
     error := sqrt((residual - H * rotation) * (residual - H * rotation));
@@ -37,26 +37,26 @@ model MagneticVectorTests
     Boolean accepted;
     Integer outcome;
     Real nis;
-    Estimation.StrapdownINS.ESKF.State prior;
-    Estimation.StrapdownINS.ESKF.State posterior;
-    Avionics.MagnetometerSample measurement;
+    Robotics.Estimation.StrapdownINS.ESKF.State prior;
+    Robotics.Estimation.StrapdownINS.ESKF.State posterior;
+    Robotics.Avionics.MagnetometerSample measurement;
   algorithm
     field := {-1.59e-6, 20.04e-6, -47.91e-6};
     errors := {linearizationError(0.4, field), linearizationError(0.2, field)};
     assert(errors[1] / errors[2] > 7.5 and errors[1] / errors[2] < 8.5,
       "Symmetric SO(3) output approximation lost cubic error scaling");
 
-    prior := Estimation.StrapdownINS.ESKF.initialize(
-      zeros(3), {1, 0, 0, 0}, Estimation.StrapdownINS.InitialVariances(
+    prior := Robotics.Estimation.StrapdownINS.ESKF.initialize(
+      zeros(3), {1, 0, 0, 0}, Robotics.Estimation.StrapdownINS.InitialVariances(
         position_m2=fill(1.0, 3), velocity_m2_s2=fill(1.0, 3),
         attitude_rad2=fill(0.25, 3), gyroscopeBias_rad2_s2=fill(1.0e-6, 3),
         accelerometerBias_m2_s4=fill(0.01, 3)));
-    measurement := Avionics.MagnetometerSample(
+    measurement := Robotics.Avionics.MagnetometerSample(
       valid=true, fresh=true, timestamp_s=0,
       magneticFieldBodyFlu_T=field,
       covarianceBody_T2=9.0e-14 * identity(3));
     (posterior, accepted, outcome, nis) :=
-      Estimation.StrapdownINS.ESKF.correctMagnetometer(
+      Robotics.Estimation.StrapdownINS.ESKF.correctMagnetometer(
         prior, measurement, field, 6.0, 0.0, zeros(3), zeros(3),
         {0, 0, -9.81}, 0.25, true);
     axis := field / sqrt(field * field);
@@ -67,35 +67,35 @@ model MagneticVectorTests
       < sum({prior.covariance[axis, axis] for axis in 7:9}),
       "Magnetic vector failed to reduce observable attitude uncertainty");
 
-    prior := Estimation.StrapdownINS.ESKF.initialize(
-      zeros(3), LieGroups.SO3.EulerB321.to_Quat({0, acos(-1.0) / 2, 0}),
-      Estimation.StrapdownINS.InitialVariances(
+    prior := Robotics.Estimation.StrapdownINS.ESKF.initialize(
+      zeros(3), Robotics.LieGroups.SO3.EulerB321.to_Quat({0, acos(-1.0) / 2, 0}),
+      Robotics.Estimation.StrapdownINS.InitialVariances(
         position_m2=fill(1.0, 3), velocity_m2_s2=fill(1.0, 3),
         attitude_rad2=fill(0.25, 3), gyroscopeBias_rad2_s2=fill(1.0e-6, 3),
         accelerometerBias_m2_s4=fill(0.01, 3)));
-    measurement := Avionics.MagnetometerSample(
+    measurement := Robotics.Avionics.MagnetometerSample(
       valid=true, fresh=true, timestamp_s=0,
       magneticFieldBodyFlu_T=transpose(
-        LieGroups.SO3.Quat.to_DCM(prior.quaternionWorldBody)) * field,
+        Robotics.LieGroups.SO3.Quat.to_DCM(prior.quaternionWorldBody)) * field,
       covarianceBody_T2=9.0e-14 * identity(3));
     (posterior, accepted, outcome, nis) :=
-      Estimation.StrapdownINS.ESKF.correctMagnetometer(
+      Robotics.Estimation.StrapdownINS.ESKF.correctMagnetometer(
         prior, measurement, field, 6.0, 0.0, zeros(3), zeros(3),
         {0, 0, -9.81}, 0.25, true);
     assert(accepted, "Vector fusion inherited an Euler pitch singularity");
 
-    measurement := Avionics.MagnetometerSample(
+    measurement := Robotics.Avionics.MagnetometerSample(
       valid=true, fresh=true, timestamp_s=0,
       magneticFieldBodyFlu_T=10 * field,
       covarianceBody_T2=9.0e-14 * identity(3));
     (posterior, accepted, outcome, nis) :=
-      Estimation.StrapdownINS.ESKF.correctMagnetometer(
+      Robotics.Estimation.StrapdownINS.ESKF.correctMagnetometer(
         prior, measurement, field, 6.0, 0.0, zeros(3), zeros(3),
         {0, 0, -9.81}, 0.25, true);
-    assert(not accepted and outcome == Estimation.StrapdownINS.CorrectionRejectedGate,
+    assert(not accepted and outcome == Robotics.Estimation.StrapdownINS.CorrectionRejectedGate,
       "Magnetic field disturbance bypassed the innovation gate");
     (residual, H, R, usable) :=
-      Estimation.StrapdownINS.magnetometerVectorObservation(
+      Robotics.Estimation.StrapdownINS.magnetometerVectorObservation(
         {1, 0, 0, 0}, field, 9.0e-14 * identity(3), zeros(3));
     assert(not usable, "A zero reference field was accepted");
     result := true;

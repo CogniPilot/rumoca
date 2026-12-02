@@ -1,4 +1,4 @@
-within Vehicles.Microduck;
+within Robotics.Vehicles.Microduck;
 package Vision "Image processing of Three.js sensor pixels"
   function redCentroid "Centroid of the red-dominant pixels in normalised image coordinates, and whether any is visible"
     input Real rgb[:,:,3];

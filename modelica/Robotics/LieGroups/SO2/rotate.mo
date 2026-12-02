@@ -1,4 +1,4 @@
-within LieGroups.SO2;
+within Robotics.LieGroups.SO2;
 function rotate "Rotate a 2D vector by angle theta"
   input Real theta "Rotation angle [rad]";
   input Real v[2] "Input vector";

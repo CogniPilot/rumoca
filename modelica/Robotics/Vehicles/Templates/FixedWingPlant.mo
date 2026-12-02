@@ -1,4 +1,4 @@
-within Vehicles.Templates;
+within Robotics.Vehicles.Templates;
 
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -21,7 +21,7 @@ model FixedWingPlant "Parameterized fixed-wing dynamics on RigidBody6DOF"
   parameter Real Jz(unit = "kg.m2") = 1.8e-3;
   parameter Real Jxz(unit = "kg.m2") = 1.0e-4;
 
-  extends RigidBody.RigidBody6DOF(
+  extends Robotics.RigidBody.RigidBody6DOF(
     mass = vehicle_mass,
     g = gravity,
     ixx = Jx,
@@ -156,10 +156,10 @@ equation
   wy2 = wz3 * wx1 - wz1 * wx3;
   wy3 = wz1 * wx2 - wz2 * wx1;
 
-  ail_rad = MathUtilities.clip(max_defl_ail * ail, -max_defl_ail, max_defl_ail);
-  elev_rad = MathUtilities.clip(max_defl_elev * elev, -max_defl_elev, max_defl_elev);
-  rud_rad = MathUtilities.clip(-max_defl_rud * rud, -max_defl_rud, max_defl_rud);
-  thr_out = MathUtilities.clip(thr, 0.0, 1.0);
+  ail_rad = Numerics.MathUtilities.clip(max_defl_ail * ail, -max_defl_ail, max_defl_ail);
+  elev_rad = Numerics.MathUtilities.clip(max_defl_elev * elev, -max_defl_elev, max_defl_elev);
+  rud_rad = Numerics.MathUtilities.clip(-max_defl_rud * rud, -max_defl_rud, max_defl_rud);
+  thr_out = Numerics.MathUtilities.clip(thr, 0.0, 1.0);
 
   sigma = (1.0 + tanh((alpha - alpha_stall) / blend_width)) / 2.0;
   CL_lin = CL0 + CLa * alpha;
@@ -201,7 +201,7 @@ equation
 
   ground_k = vehicle_mass * ground_wn * ground_wn;
   ground_c_vert = 2.0 * ground_zeta * vehicle_mass * ground_wn;
-  tailwheel_rud_rad = max_defl_rud * MathUtilities.clip(rud, -1.0, 1.0);
+  tailwheel_rud_rad = max_defl_rud * Numerics.MathUtilities.clip(rud, -1.0, 1.0);
 
   for i in 1:3 loop
     wh_x_w[i] = R[1, 1] * wheel_x[i] + R[1, 2] * wheel_y[i] + R[1, 3] * wheel_z[i];
@@ -220,7 +220,7 @@ equation
     wh_normal_unclamped[i] =
       wh_penetration[i] * ground_k - wh_vwz[i] * ground_c_vert;
     wh_normal[i] =
-      MathUtilities.clip(wh_normal_unclamped[i], 0.0, ground_max_force_per_wheel);
+      Numerics.MathUtilities.clip(wh_normal_unclamped[i], 0.0, ground_max_force_per_wheel);
 
     wh_lateral_x[i] = -wh_vwx[i] * ground_c_xy;
     wh_lateral_y[i] = -wh_vwy[i] * ground_c_xy;

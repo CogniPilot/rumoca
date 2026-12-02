@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model StrapdownPreintegrationJacobianTests
   "Derivatives of composed held and FOH increments, including the position channel"
@@ -30,7 +30,7 @@ model StrapdownPreintegrationJacobianTests
       elseif caseIndex == 3 then {2.525, 0.0, 0.0}
       else {8.0, -4.0, 2.0};
     pose := cat(1, {0.4, -0.2, 0.3}, {-0.3, 0.7, 0.1},
-      LieGroups.SO3.Quat.exp_map({0.3, -0.2, 0.4}));
+      Robotics.LieGroups.SO3.Quat.exp_map({0.3, -0.2, 0.4}));
     J := zeros(9, 6);
     for sampleIndex in 1:3 loop
       rateStart := anchor[1:3] + baseRate
@@ -45,7 +45,7 @@ model StrapdownPreintegrationJacobianTests
         + sampleIndex * {0.8, -0.5, 0.3};
       (position, velocity, quaternion, rotationGyro,
        velocityGyro, velocityAccel, positionGyro, positionAccel) :=
-        Estimation.StrapdownINS.preintegrateImuStep(
+        Robotics.Estimation.StrapdownINS.preintegrateImuStep(
           pose[1:3], pose[4:6], pose[7:10],
           J[7:9, 1:3], J[4:6, 1:3], J[4:6, 4:6],
           J[1:3, 1:3], J[1:3, 4:6], rateEnd, forceEnd,
@@ -76,7 +76,7 @@ model StrapdownPreintegrationJacobianTests
     for holdIndex in 1:2 loop
       for caseIndex in 1:4 loop
         (nominal, J) := compose(caseIndex, holdIndex == 2, anchor);
-        inverseQuaternion := LieGroups.SO3.Quat.inverse(nominal[7:10]);
+        inverseQuaternion := Robotics.LieGroups.SO3.Quat.inverse(nominal[7:10]);
         for column in 1:6 loop
           perturbation := {if row == column then epsilon else 0.0 for row in 1:6};
           (plus, scratch) := compose(caseIndex, holdIndex == 2,
@@ -85,12 +85,12 @@ model StrapdownPreintegrationJacobianTests
             anchor - perturbation);
           numerical[1:6, column] := (plus[1:6] - minus[1:6]) / (2.0 * epsilon);
           numerical[7:9, column] := (
-            LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+            Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
               inverseQuaternion, plus[7:10]))
-            - LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+            - Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
               inverseQuaternion, minus[7:10]))) / (2.0 * epsilon);
         end for;
-        assert(Tests.Assertions.maxAbsMatrix(J - numerical) < 2.0e-8,
+        assert(Robotics.Tests.Assertions.maxAbsMatrix(J - numerical) < 2.0e-8,
           "Composed IMU bias Jacobian disagrees with central differences");
       end for;
     end for;

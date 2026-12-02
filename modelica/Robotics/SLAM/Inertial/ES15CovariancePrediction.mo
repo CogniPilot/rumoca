@@ -1,7 +1,7 @@
-within SLAM.Inertial;
+within Robotics.SLAM.Inertial;
 // Equation adapter preserving the existing model interface and input defaults.
 model ES15CovariancePrediction
-  import ES15CovarianceStep = SLAM.Inertial.ES15CovarianceStep;
+  import ES15CovarianceStep = Robotics.SLAM.Inertial.ES15CovarianceStep;
 
   input Real F[15,15] = fill(0.0,15,15);
   input Real G[15,12] = fill(0.0,15,12);

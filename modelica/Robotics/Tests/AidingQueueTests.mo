@@ -1,9 +1,9 @@
-within Tests;
+within Robotics.Tests;
 
 model AidingQueueTests
   "A ripe arrival at an empty release is delivered once without a queue write"
   function checkQueue
-    import Estimation.FusionHorizon.*;
+    import Robotics.Estimation.FusionHorizon.*;
     output Boolean passed;
   protected
     Real queue[2, 2];

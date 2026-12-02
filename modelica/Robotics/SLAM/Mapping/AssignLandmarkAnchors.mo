@@ -1,8 +1,8 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 // Consume private map insertion receipts. Anchor outputs are a proposal until
 // the surrounding owner commits map geometry, metadata and anchors together.
 function AssignLandmarkAnchors
-  import RGBDMapAnchors = SLAM.Mapping.RGBDMapAnchors;
+  import RGBDMapAnchors = Robotics.SLAM.Mapping.RGBDMapAnchors;
 
   input Real previousPoint[:,3];
   input Real previousOccupied[size(previousPoint,1)];

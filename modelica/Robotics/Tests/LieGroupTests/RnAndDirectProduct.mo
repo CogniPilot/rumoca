@@ -1,4 +1,4 @@
-within Tests.LieGroupTests;
+within Robotics.Tests.LieGroupTests;
 model RnAndDirectProduct "Reproduces test_group_rn and test_direct_product"
   constant Real tolerance = 1.0e-10;
   constant Real x[3] = {1.0, 2.0, 3.0};
@@ -19,46 +19,46 @@ model RnAndDirectProduct "Reproduces test_group_rn and test_direct_product"
   Real directExpLog[9];
   Real directAdjoint[9, 9];
 equation
-  product = LieGroups.Rn.product(x, y);
-  identityProduct = LieGroups.Rn.product(x, zeros(3));
-  inverseProduct = LieGroups.Rn.product(x, LieGroups.Rn.inverse(x));
-  homogeneous = LieGroups.Rn.to_Matrix(x);
-  algebraMatrix = LieGroups.Rn.wedge(x);
-  vee = LieGroups.Rn.vee(algebraMatrix);
-  Ad = LieGroups.Rn.adjoint(x);
-  ad = LieGroups.Rn.small_adjoint(x);
-  expLog = LieGroups.Rn.exp_map(LieGroups.Rn.log_map(x));
+  product = Robotics.LieGroups.Rn.product(x, y);
+  identityProduct = Robotics.LieGroups.Rn.product(x, zeros(3));
+  inverseProduct = Robotics.LieGroups.Rn.product(x, Robotics.LieGroups.Rn.inverse(x));
+  homogeneous = Robotics.LieGroups.Rn.to_Matrix(x);
+  algebraMatrix = Robotics.LieGroups.Rn.wedge(x);
+  vee = Robotics.LieGroups.Rn.vee(algebraMatrix);
+  Ad = Robotics.LieGroups.Rn.adjoint(x);
+  ad = Robotics.LieGroups.Rn.small_adjoint(x);
+  expLog = Robotics.LieGroups.Rn.exp_map(Robotics.LieGroups.Rn.log_map(x));
 
-  directProduct = LieGroups.DirectProduct.SE2R3R3.product(
+  directProduct = Robotics.LieGroups.DirectProduct.SE2R3R3.product(
     directElement, zeros(9));
-  directIdentity = LieGroups.DirectProduct.SE2R3R3.product(
+  directIdentity = Robotics.LieGroups.DirectProduct.SE2R3R3.product(
     directElement,
-    LieGroups.DirectProduct.SE2R3R3.inverse(directElement));
-  directInverse = LieGroups.DirectProduct.SE2R3R3.inverse(directElement);
-  directExpLog = LieGroups.DirectProduct.SE2R3R3.exp_map(
-    LieGroups.DirectProduct.SE2R3R3.log_map(directElement));
-  directAdjoint = LieGroups.DirectProduct.SE2R3R3.adjoint(directElement);
+    Robotics.LieGroups.DirectProduct.SE2R3R3.inverse(directElement));
+  directInverse = Robotics.LieGroups.DirectProduct.SE2R3R3.inverse(directElement);
+  directExpLog = Robotics.LieGroups.DirectProduct.SE2R3R3.exp_map(
+    Robotics.LieGroups.DirectProduct.SE2R3R3.log_map(directElement));
+  directAdjoint = Robotics.LieGroups.DirectProduct.SE2R3R3.adjoint(directElement);
 
-  assert(Tests.Assertions.maxAbsVector(product - (x + y)) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(product - (x + y)) < tolerance,
     "R3 product test failed");
-  assert(Tests.Assertions.maxAbsVector(identityProduct - x) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(identityProduct - x) < tolerance,
     "R3 identity test failed");
-  assert(Tests.Assertions.maxAbsVector(inverseProduct) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(inverseProduct) < tolerance,
     "R3 inverse test failed");
-  assert(Tests.Assertions.maxAbsVector(vee - x) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(vee - x) < tolerance,
     "r3 wedge/vee test failed");
-  assert(Tests.Assertions.maxAbsMatrix(Ad - identity(3)) < tolerance and
-         Tests.Assertions.maxAbsMatrix(ad) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsMatrix(Ad - identity(3)) < tolerance and
+         Robotics.Tests.Assertions.maxAbsMatrix(ad) < tolerance,
     "R3 adjoint tests failed");
-  assert(Tests.Assertions.maxAbsVector(expLog - x) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(expLog - x) < tolerance,
     "R3 exp/log test failed");
-  assert(Tests.Assertions.maxAbsVector(directProduct - directElement) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(directProduct - directElement) < tolerance,
     "direct-product product test failed");
-  assert(Tests.Assertions.maxAbsVector(directIdentity) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(directIdentity) < tolerance,
     "direct-product inverse test failed");
-  assert(Tests.Assertions.maxAbsVector(directExpLog - directElement) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(directExpLog - directElement) < tolerance,
     "direct-product exp/log test failed");
-  assert(Tests.Assertions.isFiniteMatrix(homogeneous) and
-         Tests.Assertions.isFiniteMatrix(directAdjoint),
+  assert(Robotics.Tests.Assertions.isFiniteMatrix(homogeneous) and
+         Robotics.Tests.Assertions.isFiniteMatrix(directAdjoint),
     "R3/direct-product matrix construction failed");
 end RnAndDirectProduct;

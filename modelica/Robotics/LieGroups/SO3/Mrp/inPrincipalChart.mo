@@ -1,4 +1,4 @@
-within LieGroups.SO3.Mrp;
+within Robotics.LieGroups.SO3.Mrp;
 function inPrincipalChart
   "True away from the norm-one MRP shadow-switch boundary"
   input Real r[3];

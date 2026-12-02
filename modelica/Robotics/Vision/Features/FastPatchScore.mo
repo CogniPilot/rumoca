@@ -1,9 +1,9 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // Deprecated: unused since FastFrameScores moved to integer channel sums; kept for one release.
 // Standalone patch scoring reads only the FAST circle.
 function FastPatchScore
-  import FastCircleScore = Vision.Features.FastCircleScore;
-  import FastCircleStencil = Vision.Features.FastCircleStencil;
+  import FastCircleScore = Robotics.Vision.Features.FastCircleScore;
+  import FastCircleStencil = Robotics.Vision.Features.FastCircleStencil;
 
   input Real gray[2*FastCircleStencil.radius+1,2*FastCircleStencil.radius+1];
   output Real score;

@@ -1,4 +1,4 @@
-within Optimization.Internal;
+within Numerics.Optimization.Internal;
 function projectCone "Euclidean projection onto the cone ||t|| <= mu n"
   input Real normal;
   input Real tangent1;

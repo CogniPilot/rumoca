@@ -1,11 +1,11 @@
-within Vehicles.Cubs2.Test;
+within Robotics.Vehicles.Cubs2.Test;
 
 package Scenarios "Executable CUBS2 test missions"
-  import Components = Vehicles.Cubs2.OuterLoopComponents;
+  import Components = Robotics.Vehicles.Cubs2.OuterLoopComponents;
 
 model TakeoffOpenLoop
-  Vehicles.Cubs2.Plant plant;
-  Vehicles.Cubs2.OnboardStabilizerSurrogate onboardStabilizer;
+  Robotics.Vehicles.Cubs2.Plant plant;
+  Robotics.Vehicles.Cubs2.OnboardStabilizerSurrogate onboardStabilizer;
 
   output Real time_s;
   output Real position_m[3];
@@ -29,7 +29,7 @@ equation
   {plant.ail, plant.elev, plant.rud, plant.thr} = actuatorCommand;
   time_s = time;
   position_m = plant.position;
-  euler_rad = Vehicles.Interfaces.eulerFromQuaternion(plant.quat);
+  euler_rad = Robotics.Vehicles.Interfaces.eulerFromQuaternion(plant.quat);
   airspeed_m_s = plant.airspeed;
 end TakeoffOpenLoop;
 
@@ -44,7 +44,7 @@ model Takeoff
       120.0, 0.0, 3.0;
       150.0, 0.0, 3.0;
       180.0, 0.0, 3.0]);
-  extends Vehicles.Cubs2.ClosedLoopVehicle(
+  extends Robotics.Vehicles.Cubs2.ClosedLoopVehicle(
     route = takeoffRoute,
     engaged = true,
     armed = true,
@@ -65,7 +65,7 @@ model AltitudeHold
       120.0, 0.0, 3.0;
       150.0, 0.0, 3.0;
       180.0, 0.0, 3.0]);
-  extends Vehicles.Cubs2.ClosedLoopVehicle(
+  extends Robotics.Vehicles.Cubs2.ClosedLoopVehicle(
     route = straightRoute,
     initialPosition_m = {0.0, 0.0, targetAltitude_m},
     initialVelocityBody_m_s = {4.0, 0.0, 0.0},
@@ -91,7 +91,7 @@ model HeadingHold
       120.0, 0.0, targetAltitude_m;
       150.0, 0.0, targetAltitude_m;
       180.0, 0.0, targetAltitude_m]);
-  extends Vehicles.Cubs2.ClosedLoopVehicle(
+  extends Robotics.Vehicles.Cubs2.ClosedLoopVehicle(
     route = straightRoute,
     initialPosition_m = {0.0, 0.0, targetAltitude_m},
     initialVelocityBody_m_s = {4.0, 0.0, 0.0},
@@ -102,7 +102,7 @@ model HeadingHold
     stickOverride = zeros(4));
   output Real headingError_rad;
 equation
-  headingError_rad = MathUtilities.wrapAngle(setpoints.heading - euler_rad[3]);
+  headingError_rad = Numerics.MathUtilities.wrapAngle(setpoints.heading - euler_rad[3]);
 end HeadingHold;
 
 model PatternMission
@@ -117,7 +117,7 @@ model PatternMission
       0.0, 20.0, 3.0;
       0.0, 0.0, 3.0;
       12.0, 0.0, 3.0]);
-  extends Vehicles.Cubs2.ClosedLoopVehicle(
+  extends Robotics.Vehicles.Cubs2.ClosedLoopVehicle(
     route = patternRoute,
     initialPosition_m = {0.0, 0.0, 3.0},
     initialVelocityBody_m_s = {4.0, 0.0, 0.0},
@@ -152,7 +152,7 @@ equation
 end PatternMission;
 
 model Mission
-  extends Vehicles.Cubs2.ClosedLoopVehicle(
+  extends Robotics.Vehicles.Cubs2.ClosedLoopVehicle(
     initialQuaternion =
       {0.38268343236508984, 0.0, 0.0, -0.9238795325112867},
     engaged = true,

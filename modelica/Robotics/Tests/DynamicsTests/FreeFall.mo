@@ -1,6 +1,6 @@
-within Tests.DynamicsTests;
+within Robotics.Tests.DynamicsTests;
 model FreeFall "Unforced translation follows the analytic free-fall solution"
-  extends RigidBody.RigidBody6DOF(
+  extends Robotics.RigidBody.RigidBody6DOF(
     mass=2.0,
     g=9.81,
     p_start={1.0, -2.0, 10.0},

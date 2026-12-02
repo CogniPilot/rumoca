@@ -1,4 +1,4 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 function PGNormalProduct
   input Real x[:,6]; input Real nodeMask[size(x,1)];
   input Real edgeMask[:]; input Integer source[size(edgeMask,1)]; input Integer target[size(edgeMask,1)];

@@ -1,13 +1,13 @@
-within SLAM.Localization;
+within Robotics.SLAM.Localization;
 // Complete raw FAST -> selection -> time-zero RGB-D initialization transaction.
 // All image/ranking/pose/covariance math is Modelica; no host intermediate stage.
 function InitializeFastRGBDLocalization
-  import FastFrameScores = Vision.Features.FastFrameScores;
-  import FastSelectionScoreFloor = Vision.Features.FastSelectionScoreFloor;
-  import InitializeRGBDLocalization = SLAM.Localization.InitializeRGBDLocalization;
-  import RGBDDepthQualifiedScores = Vision.Matching.RGBDDepthQualifiedScores;
-  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
-  import SelectRasterFeatures = Vision.Features.SelectRasterFeatures;
+  import FastFrameScores = Robotics.Vision.Features.FastFrameScores;
+  import FastSelectionScoreFloor = Robotics.Vision.Features.FastSelectionScoreFloor;
+  import InitializeRGBDLocalization = Robotics.SLAM.Localization.InitializeRGBDLocalization;
+  import RGBDDepthQualifiedScores = Robotics.Vision.Matching.RGBDDepthQualifiedScores;
+  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
+  import SelectRasterFeatures = Robotics.Vision.Features.SelectRasterFeatures;
 
   input Real rgb[:,:,:];
   input Real depth[size(rgb,1),size(rgb,2)];

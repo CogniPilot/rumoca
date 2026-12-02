@@ -1,4 +1,4 @@
-within Tests.RuleChecks;
+within Robotics.Tests.RuleChecks;
 function fdExpMixedJacobian
   "Central difference of exp_mixed in one of its three differentiated slots"
   input Real X0[10] "Initial state";
@@ -14,31 +14,31 @@ protected
   Real forwardElement[10];
   Real backwardElement[10];
 algorithm
-  baseInverse := LieGroups.SE23.Quat.inverse(
-    LieGroups.SE23.Quat.exp_mixed(X0, l, r, B));
+  baseInverse := Robotics.LieGroups.SE23.Quat.inverse(
+    Robotics.LieGroups.SE23.Quat.exp_mixed(X0, l, r, B));
   basis := identity(9);
   for j in 1:9 loop
     if slot == 1 then
-      forwardElement := LieGroups.SE23.Quat.exp_mixed(
-        LieGroups.SE23.Quat.product(X0,
-          LieGroups.SE23.Quat.exp_map(step * basis[:, j])), l, r, B);
-      backwardElement := LieGroups.SE23.Quat.exp_mixed(
-        LieGroups.SE23.Quat.product(X0,
-          LieGroups.SE23.Quat.exp_map(-step * basis[:, j])), l, r, B);
+      forwardElement := Robotics.LieGroups.SE23.Quat.exp_mixed(
+        Robotics.LieGroups.SE23.Quat.product(X0,
+          Robotics.LieGroups.SE23.Quat.exp_map(step * basis[:, j])), l, r, B);
+      backwardElement := Robotics.LieGroups.SE23.Quat.exp_mixed(
+        Robotics.LieGroups.SE23.Quat.product(X0,
+          Robotics.LieGroups.SE23.Quat.exp_map(-step * basis[:, j])), l, r, B);
     elseif slot == 2 then
-      forwardElement := LieGroups.SE23.Quat.exp_mixed(
+      forwardElement := Robotics.LieGroups.SE23.Quat.exp_mixed(
         X0, l + step * basis[:, j], r, B);
-      backwardElement := LieGroups.SE23.Quat.exp_mixed(
+      backwardElement := Robotics.LieGroups.SE23.Quat.exp_mixed(
         X0, l - step * basis[:, j], r, B);
     else
-      forwardElement := LieGroups.SE23.Quat.exp_mixed(
+      forwardElement := Robotics.LieGroups.SE23.Quat.exp_mixed(
         X0, l, r + step * basis[:, j], B);
-      backwardElement := LieGroups.SE23.Quat.exp_mixed(
+      backwardElement := Robotics.LieGroups.SE23.Quat.exp_mixed(
         X0, l, r - step * basis[:, j], B);
     end if;
-    J[:, j] := (LieGroups.SE23.Quat.log_map(LieGroups.SE23.Quat.product(
+    J[:, j] := (Robotics.LieGroups.SE23.Quat.log_map(Robotics.LieGroups.SE23.Quat.product(
         baseInverse, forwardElement))
-      - LieGroups.SE23.Quat.log_map(LieGroups.SE23.Quat.product(
+      - Robotics.LieGroups.SE23.Quat.log_map(Robotics.LieGroups.SE23.Quat.product(
         baseInverse, backwardElement))) / (2.0 * step);
   end for;
 end fdExpMixedJacobian;

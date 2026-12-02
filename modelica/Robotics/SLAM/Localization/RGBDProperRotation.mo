@@ -1,6 +1,6 @@
-within SLAM.Localization;
+within Robotics.SLAM.Localization;
 model RGBDProperRotation
-  import RGBDProperRotationValue = SLAM.Localization.RGBDProperRotationValue;
+  import RGBDProperRotationValue = Robotics.SLAM.Localization.RGBDProperRotationValue;
 
   constant Integer dimension = 3;
   input Real rotation[dimension,dimension] = identity(dimension);

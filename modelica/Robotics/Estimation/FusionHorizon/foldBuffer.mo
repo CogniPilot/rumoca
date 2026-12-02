@@ -1,4 +1,4 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function foldBuffer
   "Compose a contiguous run of ring entries, then one trailing row, into one
@@ -14,7 +14,7 @@ function foldBuffer
      the ring either: the ring the caller passes is the one from before this
      tick's store. It defaults to the identity row, which is what makes the
      extra factor invisible to a caller that has no trailing window.";
-  output Estimation.FusionHorizon.Delta accumulated;
+  output Robotics.Estimation.FusionHorizon.Delta accumulated;
 protected
   Integer bufferLength;
   Integer index;
@@ -22,9 +22,9 @@ protected
   Real selected[DeltaLength];
   Real inWindow;
   Real isTrailing;
-  Estimation.FusionHorizon.Delta identity;
-  Estimation.FusionHorizon.Delta entry;
-  Estimation.FusionHorizon.Delta composed;
+  Robotics.Estimation.FusionHorizon.Delta identity;
+  Robotics.Estimation.FusionHorizon.Delta entry;
+  Robotics.Estimation.FusionHorizon.Delta composed;
 algorithm
   // The re-base kernel, and the worst case of the whole architecture: a fold
   // walks the entire buffer. It is deliberately the fold and not the cheaper
@@ -56,8 +56,8 @@ algorithm
   // per component of the record it returns: measured, that turned a
   // twenty-two entry fold into thirty-five folds and cost 117 million
   // instructions per re-base. Naming the intermediate is the whole fix.
-  identity := Estimation.FusionHorizon.identityDelta();
-  identityRow := Estimation.FusionHorizon.packDelta(identity);
+  identity := Robotics.Estimation.FusionHorizon.identityDelta();
+  identityRow := Robotics.Estimation.FusionHorizon.packDelta(identity);
   accumulated := identity;
   for k in 1:size(ring, 1) + 1 loop
     index := tail + k - 1;
@@ -71,8 +71,8 @@ algorithm
     // whose own value is an argument is re-evaluated once per component of
     // that record: measured, thirty-five evaluations of the composition per
     // loop iteration instead of one.
-    entry := Estimation.FusionHorizon.unpackDelta(selected);
-    composed := Estimation.FusionHorizon.composeDelta(accumulated, entry);
+    entry := Robotics.Estimation.FusionHorizon.unpackDelta(selected);
+    composed := Robotics.Estimation.FusionHorizon.composeDelta(accumulated, entry);
     accumulated := composed;
   end for;
 end foldBuffer;

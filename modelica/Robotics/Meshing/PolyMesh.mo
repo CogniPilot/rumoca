@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 record PolyMesh "Indexed polyhedral cells with oriented faces and named boundary groups"
   Integer nPoints;
   Integer nFaces;

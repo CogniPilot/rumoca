@@ -1,7 +1,7 @@
-within Tests.LieGroupTests;
+within Robotics.Tests.LieGroupTests;
 model ChartContract "Contract checks every SO(3) chart must pass; instantiate with a redeclared Chart"
-  replaceable package Chart = LieGroups.SO3.Charts.Exp
-    constrainedby LieGroups.SO3.Charts.PartialChart;
+  replaceable package Chart = Robotics.LieGroups.SO3.Charts.Exp
+    constrainedby Robotics.LieGroups.SO3.Charts.PartialChart;
   constant Real tolerance = 1.0e-12;
   constant Real fdTolerance = 1.0e-7 "Central difference with step 1e-5";
   constant Real fdStep = 1.0e-5;
@@ -29,10 +29,10 @@ equation
   J = Chart.to_Quat_jacobian(delta);
   JInv = Chart.to_Quat_jacobian_inv(delta);
   for k in 1:3 loop
-    JFd[:, k] = (LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
-                   LieGroups.SO3.Quat.inverse(q), Chart.to_Quat(delta + fdStep * basis[:, k])))
-               - LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
-                   LieGroups.SO3.Quat.inverse(q), Chart.to_Quat(delta - fdStep * basis[:, k]))))
+    JFd[:, k] = (Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
+                   Robotics.LieGroups.SO3.Quat.inverse(q), Chart.to_Quat(delta + fdStep * basis[:, k])))
+               - Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
+                   Robotics.LieGroups.SO3.Quat.inverse(q), Chart.to_Quat(delta - fdStep * basis[:, k]))))
                / (2.0 * fdStep);
   end for;
   deltaDot = Chart.rate(delta, omega);
@@ -42,26 +42,26 @@ equation
                   - Chart.rate(-fdStep * basis[:, k], omega)) / (2.0 * fdStep);
   end for;
 
-  assert(abs(abs(qZero[1]) - 1.0) < tolerance and Tests.Assertions.maxAbsVector(qZero[2:4]) < tolerance,
+  assert(abs(abs(qZero[1]) - 1.0) < tolerance and Robotics.Tests.Assertions.maxAbsVector(qZero[2:4]) < tolerance,
     "Chart to_Quat(0) must be the identity");
-  assert(Tests.Assertions.maxAbsMatrix(JZero - identity(3)) < tolerance,
+  assert(Robotics.Tests.Assertions.maxAbsMatrix(JZero - identity(3)) < tolerance,
     "Chart Jacobian at zero must be the identity (normalized chart)");
   assert(abs(q * q - 1.0) < tolerance, "Chart to_Quat must return a unit quaternion");
-  assert(Tests.Assertions.maxAbsVector(deltaRoundTrip - delta) < 1.0e-10, "Chart from_Quat(to_Quat(delta)) round trip failed");
-  assert(Tests.Assertions.maxAbsVector(deltaLocal - delta) < 1.0e-10, "Chart local(q0, retract(q0, delta)) round trip failed");
-  assert(Tests.Assertions.maxAbsMatrix(J - JFd) < fdTolerance,
+  assert(Robotics.Tests.Assertions.maxAbsVector(deltaRoundTrip - delta) < 1.0e-10, "Chart from_Quat(to_Quat(delta)) round trip failed");
+  assert(Robotics.Tests.Assertions.maxAbsVector(deltaLocal - delta) < 1.0e-10, "Chart local(q0, retract(q0, delta)) round trip failed");
+  assert(Robotics.Tests.Assertions.maxAbsMatrix(J - JFd) < fdTolerance,
     "Chart to_Quat_jacobian disagrees with the central difference of to_Quat");
-  assert(Tests.Assertions.maxAbsMatrix(J * JInv - identity(3)) < tolerance, "Chart Jacobian inverse failed");
-  assert(Tests.Assertions.maxAbsVector(J * deltaDot - omega) < tolerance, "Chart rate must reproduce body angular velocity");
+  assert(Robotics.Tests.Assertions.maxAbsMatrix(J * JInv - identity(3)) < tolerance, "Chart Jacobian inverse failed");
+  assert(Robotics.Tests.Assertions.maxAbsVector(J * deltaDot - omega) < tolerance, "Chart rate must reproduce body angular velocity");
   assert(Chart.inDomain(delta), "Test point must lie in the chart domain");
-  assert(not Chart.symmetric or abs(abs(qMinus * LieGroups.SO3.Quat.inverse(q)) - 1.0) < tolerance,
+  assert(not Chart.symmetric or abs(abs(qMinus * Robotics.LieGroups.SO3.Quat.inverse(q)) - 1.0) < tolerance,
     "Symmetric chart must satisfy to_Quat(-delta) = to_Quat(delta)^(-1)");
-  assert(Chart.symmetric or abs(abs(qMinus * LieGroups.SO3.Quat.inverse(q)) - 1.0) > 1.0e-6,
+  assert(Chart.symmetric or abs(abs(qMinus * Robotics.LieGroups.SO3.Quat.inverse(q)) - 1.0) > 1.0e-6,
     "Non-symmetric chart unexpectedly satisfies the symmetry identity");
   assert(not Chart.symmetric or
-         Tests.Assertions.maxAbsMatrix(ADelta + 0.5 * LieGroups.SO3.Quat.wedge(omega)) < fdTolerance,
+         Robotics.Tests.Assertions.maxAbsMatrix(ADelta + 0.5 * Robotics.LieGroups.SO3.Quat.wedge(omega)) < fdTolerance,
     "Symmetric chart linearization must give the orientation block -[omega]x/2");
   assert(Chart.symmetric or
-         Tests.Assertions.maxAbsMatrix(ADelta + 0.5 * LieGroups.SO3.Quat.wedge(omega)) > 1.0e-3,
+         Robotics.Tests.Assertions.maxAbsMatrix(ADelta + 0.5 * Robotics.LieGroups.SO3.Quat.wedge(omega)) > 1.0e-3,
     "Non-symmetric chart unexpectedly reproduced the symmetric-chart linearization");
 end ChartContract;

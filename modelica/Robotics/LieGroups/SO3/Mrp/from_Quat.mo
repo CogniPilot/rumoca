@@ -1,4 +1,4 @@
-within LieGroups.SO3.Mrp;
+within Robotics.LieGroups.SO3.Mrp;
 function from_Quat "Convert quaternion to MRP"
   input Real q[4] "Quaternion {w,x,y,z}";
   output Real r[3] "MRP parameters";

@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function vee "Vee map: 3x3 skew-symmetric matrix -> so(3) vector (S^vee)"
   input Real S[3,3] "Skew-symmetric matrix";
   output Real v[3] "Rotation vector";

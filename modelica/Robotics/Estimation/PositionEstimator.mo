@@ -1,4 +1,4 @@
-within Estimation;
+within Robotics.Estimation;
 model PositionEstimator
   "Fixed-gain GPS/mocap position estimator with inertial propagation"
   parameter Real samplePeriod(unit="s") = 0.005;

@@ -1,4 +1,4 @@
-within MathUtilities;
+within Numerics.MathUtilities;
 function lowPass3 "Apply a first-order sample blend to a 3-vector"
   input Real sample[3];
   input Real previous[3];

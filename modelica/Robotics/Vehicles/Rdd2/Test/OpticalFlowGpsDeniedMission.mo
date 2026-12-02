@@ -1,11 +1,11 @@
-within Vehicles.Rdd2.Test;
+within Robotics.Vehicles.Rdd2.Test;
 
 model OpticalFlowGpsDeniedMission
   "GPS-aided box mission with a mid-flight GPS outage carried by optical flow"
   parameter Real cruiseAltitude_m = 2.0;
   parameter Real boxSide_m = 4.0;
 
-  extends Vehicles.Rdd2.WaypointVehicleSystem(
+  extends Robotics.Vehicles.Rdd2.WaypointVehicleSystem(
     useGlobalWaypoints = false,
     navigationSource = 1,
     fuseOpticalFlowWithGps = true,

@@ -1,4 +1,4 @@
-within LieGroups.Rn;
+within Robotics.LieGroups.Rn;
 function to_Matrix "Homogeneous matrix representation of an R^n translation"
   input Real element[:];
   output Real matrixRepresentation[size(element, 1) + 1,

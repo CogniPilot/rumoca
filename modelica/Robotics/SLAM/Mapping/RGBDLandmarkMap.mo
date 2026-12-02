@@ -1,6 +1,6 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 model RGBDLandmarkMap
-  import UpdateLandmarkMap = SLAM.Mapping.UpdateLandmarkMap;
+  import UpdateLandmarkMap = Robotics.SLAM.Mapping.UpdateLandmarkMap;
 
   constant Integer imageHeight = 90;
   constant Integer imageWidth = 160;

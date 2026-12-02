@@ -1,8 +1,8 @@
-within Vehicles.Cubs2;
+within Robotics.Vehicles.Cubs2;
 
 block OnboardStabilizerSurrogate
   "Behavioral surrogate for the proprietary onboard stabilizer"
-  import Components = Vehicles.Cubs2.OuterLoopComponents;
+  import Components = Robotics.Vehicles.Cubs2.OuterLoopComponents;
 
   parameter Real phi_sp_max = 0.90 "Bank setpoint limit [rad]";
   parameter Real theta_sp_max = 0.45 "Pitch setpoint limit [rad]";
@@ -48,25 +48,25 @@ equation
     "The high airspeed-protection threshold must exceed the low threshold");
   assert(protectionBlendSpeed > 0.0,
     "The airspeed-protection blend interval must be positive");
-  armFactor = MathUtilities.clip(armed, 0.0, 1.0);
+  armFactor = Numerics.MathUtilities.clip(armed, 0.0, 1.0);
 
-  climb_auth = MathUtilities.clip(
+  climb_auth = Numerics.MathUtilities.clip(
     (airspeed - v_prot_lo) / (v_prot_hi - v_prot_lo), 0.0, 1.0);
-  phi_sp = armFactor * MathUtilities.clip(
+  phi_sp = armFactor * Numerics.MathUtilities.clip(
     pilotCommand[1] * phi_sp_max, -phi_sp_max, phi_sp_max);
-  theta_sp = armFactor * MathUtilities.clip(
+  theta_sp = armFactor * Numerics.MathUtilities.clip(
     theta_sp_max
       * (min(pilotCommand[2], 0.0)
         + max(pilotCommand[2], 0.0) * climb_auth),
     -theta_sp_max,
     theta_sp_max);
-  lowSpeedProtectionWeight = MathUtilities.clip(
+  lowSpeedProtectionWeight = Numerics.MathUtilities.clip(
     (v_prot_lo - airspeed) / protectionBlendSpeed, 0.0, 1.0);
   protectiveDiveCommand = -dive_slope * max(v_prot_lo - airspeed, 0.0);
   theta_eff = theta_sp + lowSpeedProtectionWeight
     * (min(theta_sp, protectiveDiveCommand) - theta_sp);
 
-  tiltRateSetpoint_rad_s = Control.tiltRateSetpoint(
+  tiltRateSetpoint_rad_s = Robotics.Control.tiltRateSetpoint(
     {phi_sp, theta_eff},
     up_body,
     {Kp_phi, Kp_theta},
@@ -79,17 +79,17 @@ equation
   rateError_rad_s = rateSetpoint_rad_s - rateMeasurement_rad_s;
 
   surfaceCommand = armFactor * {
-    MathUtilities.clip(rateGain[1] * rateError_rad_s[1], -1.0, 1.0),
-    MathUtilities.clip(rateGain[2] * rateError_rad_s[2], -1.0, 1.0),
-    MathUtilities.clip(rateGain[3] * rateError_rad_s[3], -1.0, 1.0),
-    MathUtilities.clip(pilotCommand[4], 0.0, 1.0)};
+    Numerics.MathUtilities.clip(rateGain[1] * rateError_rad_s[1], -1.0, 1.0),
+    Numerics.MathUtilities.clip(rateGain[2] * rateError_rad_s[2], -1.0, 1.0),
+    Numerics.MathUtilities.clip(rateGain[3] * rateError_rad_s[3], -1.0, 1.0),
+    Numerics.MathUtilities.clip(pilotCommand[4], 0.0, 1.0)};
   attitudeCommand_rad = {phi_sp, theta_sp};
   annotation(Documentation(info = "<html>
     <p>This block is an intentionally approximate simulation model. The real
     CUBS2 aircraft uses a proprietary onboard stabilization controller whose
     equations are unavailable to this project.</p>
     <p>The block exists only to close the plant loop when testing the deployable
-    <code>Vehicles.Cubs2.OuterLoop</code>. Its continuous proportional response
+    <code>Robotics.Vehicles.Cubs2.OuterLoop</code>. Its continuous proportional response
     deliberately avoids inventing unobservable modes, integrators, or sample
     timing for the proprietary implementation. It is not generated as flight
     code, and test results using it do not establish equivalence to the

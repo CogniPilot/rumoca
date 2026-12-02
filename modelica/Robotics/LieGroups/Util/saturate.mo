@@ -1,4 +1,4 @@
-within LieGroups.Util;
+within Robotics.LieGroups.Util;
 function saturate "Clamp scalar to [x_min, x_max]"
   input Real x;
   input Real x_min;

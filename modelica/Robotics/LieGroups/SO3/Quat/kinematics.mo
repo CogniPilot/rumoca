@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function kinematics "Quaternion kinematics: q_dot = 0.5 * q * [0, omega]"
   input Real q[4] "Unit quaternion {w,x,y,z}";
   input Real omega[3] "Body-frame angular velocity {p,q,r}";

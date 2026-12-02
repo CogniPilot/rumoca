@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 function markSurfaceCells "Capture under-resolved solid walls using triangle–cell intersections"
   input Integer labels[:,:,:];
   input Real triangles[:,3,3](each unit="m"),lower[3](each unit="m"),h[3](each unit="m");

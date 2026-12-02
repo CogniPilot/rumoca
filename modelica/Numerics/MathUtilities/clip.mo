@@ -1,4 +1,4 @@
-within MathUtilities;
+within Numerics.MathUtilities;
 function clip "Clamp a scalar to a closed interval"
   input Real value "Value to clamp";
   input Real lower "Lower interval bound";

@@ -1,4 +1,4 @@
-within LinearAlgebra;
+within Numerics.LinearAlgebra;
 
 function factorPSD "Lower factor of a positive semidefinite covariance"
   input Real covariance[:, size(covariance, 1)];

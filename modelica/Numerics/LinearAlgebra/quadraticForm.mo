@@ -1,4 +1,4 @@
-within LinearAlgebra;
+within Numerics.LinearAlgebra;
 function quadraticForm "Dimension-generic quadratic form x' P x"
   input Real x[:];
   input Real P[size(x, 1), size(x, 1)];

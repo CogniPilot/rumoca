@@ -1,8 +1,8 @@
-within Vision.Registration;
+within Robotics.Vision.Registration;
 // Three ordered full-domain passes retain compact runtime loop ownership.
 // Disabled or invalid pairs never enter multiplication, even with NaN inputs.
 function FitRigidPointPairs
-  import RegistrationEigen4 = Vision.Registration.RegistrationEigen4;
+  import RegistrationEigen4 = Robotics.Vision.Registration.RegistrationEigen4;
 
   input Real sourcePoint[:,:];
   input Real targetPoint[:,:];
@@ -68,8 +68,8 @@ algorithm
         for b in 1:3 loop
           crossCovariance[a,b] := crossCovariance[a,b]+(sourcePoint[i,a]-sourceCentroid[a])*(targetPoint[i,b]-targetCentroid[b]);
           if a <= b then
-            sourceCovariancePacked[LinearAlgebra.SymmetricMatrix.index(a,b,3)] :=
-              sourceCovariancePacked[LinearAlgebra.SymmetricMatrix.index(a,b,3)]
+            sourceCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(a,b,3)] :=
+              sourceCovariancePacked[Numerics.LinearAlgebra.SymmetricMatrix.index(a,b,3)]
                 +(sourcePoint[i,a]-sourceCentroid[a])*(sourcePoint[i,b]-sourceCentroid[b]);
           end if;
         end for;
@@ -78,7 +78,7 @@ algorithm
   end for;
   crossCovariance := crossCovariance/max(validCount,1.0);
   sourceCovariance := zeros(4,4);
-  sourceCovariance[1:3,1:3] := LinearAlgebra.SymmetricMatrix.unpack(3,
+  sourceCovariance[1:3,1:3] := Numerics.LinearAlgebra.SymmetricMatrix.unpack(3,
     sourceCovariancePacked/max(validCount,1.0));
   horn := {{crossCovariance[1,1]+crossCovariance[2,2]+crossCovariance[3,3],crossCovariance[2,3]-crossCovariance[3,2],crossCovariance[3,1]-crossCovariance[1,3],crossCovariance[1,2]-crossCovariance[2,1]},
     {crossCovariance[2,3]-crossCovariance[3,2],crossCovariance[1,1]-crossCovariance[2,2]-crossCovariance[3,3],crossCovariance[1,2]+crossCovariance[2,1],crossCovariance[1,3]+crossCovariance[3,1]},

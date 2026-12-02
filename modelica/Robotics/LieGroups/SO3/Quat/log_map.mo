@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function log_map "Logarithmic map: unit quaternion -> so(3) rotation vector"
   input Real q[4] "Unit quaternion {w,x,y,z}";
   output Real v[3] "Rotation vector (axis * angle)";
@@ -11,7 +11,7 @@ protected
   constant Real eps = 1e-10;
 algorithm
   // Normalize input
-  q_n := LieGroups.SO3.Quat.normalize(q);
+  q_n := Robotics.LieGroups.SO3.Quat.normalize(q);
 
   // Ensure positive scalar part (shortest path).
   q_n := if q_n[1] < 0 then -q_n else q_n;

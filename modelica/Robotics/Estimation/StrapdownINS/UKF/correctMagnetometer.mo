@@ -1,9 +1,9 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function correctMagnetometer
   "Unscented yaw-only correction from raw magnetic field"
   input State predicted;
-  input Avionics.MagnetometerSample measurement;
+  input Robotics.Avionics.MagnetometerSample measurement;
   input Real magneticFieldWorldEnu_T[3];
   input Real innovationGate = 0.0;
   input Real measurementAge_s(unit = "s") = 0.0;
@@ -37,11 +37,11 @@ algorithm
     angularVelocityMeasuredBodyFlu_rad_s,
     specificForceMeasuredBodyFlu_m_s2, gravityWorldEnu_m_s2,
     -max(measurementAge_s, 0.0));
-  delayedEuler := LieGroups.SO3.EulerB321.from_Quat(
+  delayedEuler := Robotics.LieGroups.SO3.EulerB321.from_Quat(
     delayedSigmaState[7:10]);
   referenceHeading := delayedEuler[1];
   (measuredHeading, measuredHeadingVariance, measurementUsable) :=
-    Estimation.StrapdownINS.magnetometerYawObservation(
+    Robotics.Estimation.StrapdownINS.magnetometerYawObservation(
       delayedSigmaState[7:10], measurement.magneticFieldBodyFlu_T,
       measurement.covarianceBody_T2, magneticFieldWorldEnu_T);
   for sigmaIndex in 1:SigmaCount loop
@@ -50,14 +50,14 @@ algorithm
       angularVelocityMeasuredBodyFlu_rad_s,
       specificForceMeasuredBodyFlu_m_s2, gravityWorldEnu_m_s2,
       -max(measurementAge_s, 0.0));
-    delayedEuler := LieGroups.SO3.EulerB321.from_Quat(
+    delayedEuler := Robotics.LieGroups.SO3.EulerB321.from_Quat(
       delayedSigmaState[7:10]);
     sigmaHeading := delayedEuler[1];
     sigmaMeasurement[1, sigmaIndex] := referenceHeading
-      + MathUtilities.wrapAngle(sigmaHeading - referenceHeading);
+      + Numerics.MathUtilities.wrapAngle(sigmaHeading - referenceHeading);
   end for;
   measured[1] := referenceHeading
-    + MathUtilities.wrapAngle(measuredHeading - referenceHeading);
+    + Numerics.MathUtilities.wrapAngle(measuredHeading - referenceHeading);
   measurementCovariance[1, 1] := measuredHeadingVariance;
   corrected := State(
     positionWorldEnu_m=predicted.positionWorldEnu_m,
@@ -70,10 +70,10 @@ algorithm
   normalizedInnovationSquared := 0.0;
   if measurementAge_s < -1.0e-6
       or measurementAge_s > maximumAidingDelay_s then
-    rejectionReason := Estimation.StrapdownINS.CorrectionRejectedTimestamp;
+    rejectionReason := Robotics.Estimation.StrapdownINS.CorrectionRejectedTimestamp;
   elseif not sigmaUsable or not measurementUsable then
     rejectionReason :=
-      Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable;
+      Robotics.Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable;
   else
     (corrected, accepted, rejectionReason, normalizedInnovationSquared) :=
       correctUnscented(predicted, sigmaMeasurement,

@@ -1,4 +1,4 @@
-within Vehicles.Rdd2.Test;
+within Robotics.Vehicles.Rdd2.Test;
 model FohGlobalWaypointMission
   "GPS-navigated waypoint mission with first-order-hold IMU composition"
   extends GlobalWaypointMission(useFirstOrderHoldImu = true);

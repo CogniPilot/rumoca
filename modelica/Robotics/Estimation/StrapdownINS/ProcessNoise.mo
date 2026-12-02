@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS;
+within Robotics.Estimation.StrapdownINS;
 
 record ProcessNoise "Continuous-time process-noise spectral-density matrices"
   Real gyroscope_rad2_s[3, 3];
@@ -15,6 +15,6 @@ corresponding diagonal. Prediction performs the time integration; do not
 multiply by the filter interval again when constructing this record. Off-diagonal
 entries represent declared cross-axis correlations and must form a valid
 covariance. Initial state uncertainty is configured separately through
-<a href=\"modelica://Estimation.StrapdownINS.InitialVariances\">InitialVariances</a>.</p>
+<a href=\"modelica://Robotics.Estimation.StrapdownINS.InitialVariances\">InitialVariances</a>.</p>
     </html>"));
 end ProcessNoise;

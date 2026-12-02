@@ -1,4 +1,4 @@
-within SLAM.Simulation;
+within Robotics.SLAM.Simulation;
 
 function observeLandmarks "Synthetic calibrated RGB-D measurements of a fixed scene"
   input Real positionWorld_m[3];
@@ -25,7 +25,7 @@ protected
   Boolean calibrationValid;
   Boolean pointValid;
 algorithm
-  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
+  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
   rotationCameraWorld := transpose(rotationWorldBody * rotationBodyCamera);
   cameraPositionWorld_m := positionWorld_m + rotationWorldBody * cameraPositionBody_m;
   calibrationValid := available and imageSize_pixels[1] > 0 and imageSize_pixels[2] > 0

@@ -1,8 +1,8 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function correctMocap "Unscented motion-capture pose correction"
   input State predicted;
-  input Avionics.MocapSample measurement;
+  input Robotics.Avionics.MocapSample measurement;
   input Real innovationGate = 0.0;
   output State corrected;
   output Boolean accepted;
@@ -22,18 +22,18 @@ algorithm
   (sigma, sigmaUsable) := sigmaTangents(predicted.covariance);
   for sigmaIndex in 1:SigmaCount loop
     sigmaState := injectVector(nominal, sigma[:, sigmaIndex]);
-    attitudeError := LieGroups.SO3.Quat.product(
-      LieGroups.SO3.Quat.inverse(predicted.quaternionWorldBody),
+    attitudeError := Robotics.LieGroups.SO3.Quat.product(
+      Robotics.LieGroups.SO3.Quat.inverse(predicted.quaternionWorldBody),
       sigmaState[7:10]);
     sigmaMeasurement[:, sigmaIndex] := cat(1,
       sigmaState[1:3],
-      LieGroups.SO3.Quat.log_map(attitudeError));
+      Robotics.LieGroups.SO3.Quat.log_map(attitudeError));
   end for;
-  attitudeError := LieGroups.SO3.Quat.product(
-    LieGroups.SO3.Quat.inverse(predicted.quaternionWorldBody),
-    LieGroups.SO3.Quat.normalize(measurement.quaternionWorldBody));
+  attitudeError := Robotics.LieGroups.SO3.Quat.product(
+    Robotics.LieGroups.SO3.Quat.inverse(predicted.quaternionWorldBody),
+    Robotics.LieGroups.SO3.Quat.normalize(measurement.quaternionWorldBody));
   measured := cat(1, measurement.positionWorldEnu_m,
-    LieGroups.SO3.Quat.log_map(attitudeError));
+    Robotics.LieGroups.SO3.Quat.log_map(attitudeError));
   covariance := cat(1,
     cat(2, measurement.positionCovarianceWorld_m2, zeros(3, 3)),
     cat(2, zeros(3, 3), measurement.attitudeCovarianceBody_rad2));

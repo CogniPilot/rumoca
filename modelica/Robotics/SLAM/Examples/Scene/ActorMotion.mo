@@ -1,4 +1,4 @@
-within SLAM.Examples.Scene;
+within Robotics.SLAM.Examples.Scene;
 // Six authored actors, ordered as three pedestrians then three traffic cars.
 // The rendering scene maps ENU (east,north) to (east,0,-north).
 model ActorMotion

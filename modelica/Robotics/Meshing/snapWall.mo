@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 function snapWall "Project castellated wall vertices toward the closest point on the triangle surface"
   input PolyMesh mesh;
   input Real triangles[:,3,3](each unit="m"), lower[3](each unit="m"), spacing[3](each unit="m");
