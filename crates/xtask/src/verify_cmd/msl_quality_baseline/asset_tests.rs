@@ -198,7 +198,7 @@ fn a_pinned_promoted_asset_is_read_instead_of_downloaded() {
     let source = AssetSource {
         in_ci: true,
         get: unreachable,
-        pinned: Some(pinned.clone()),
+        ..AssetSource::for_run(Some(&pinned))
     };
     assert_eq!(
         download_promoted_asset(root.path(), &source).unwrap(),
@@ -206,6 +206,8 @@ fn a_pinned_promoted_asset_is_read_instead_of_downloaded() {
     );
     fs::write(&pinned, b"not json").unwrap();
     assert!(download_promoted_asset(root.path(), &source).is_err());
+    // A run given no copy has none to read.
+    assert_eq!(AssetSource::for_run(None).pinned, None);
 }
 
 /// CI fetches the run's one promoted asset in the workflow, before xtask is
