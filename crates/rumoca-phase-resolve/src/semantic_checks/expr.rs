@@ -535,6 +535,30 @@ struct ExprTypeIssuesVisitor<'a> {
     diags: &'a mut Vec<Diagnostic>,
 }
 
+impl ExprTypeIssuesVisitor<'_> {
+    /// MLS 12.4.2: a function name is a function argument, not a value.
+    fn visit_call_argument(&mut self, argument: &Expression) -> std::ops::ControlFlow<()> {
+        if self.names_a_function(argument) {
+            return Continue(());
+        }
+        self.visit_expression(argument)
+    }
+
+    /// Whether a call argument, by position or by name, is a function's name.
+    fn names_a_function(&self, argument: &Expression) -> bool {
+        let value = match argument {
+            Expression::NamedArgument { value, .. } => value,
+            value => value,
+        };
+        let Expression::ComponentReference(cref) = value else {
+            return false;
+        };
+        cref.root_def_id()
+            .and_then(|def_id| find_class_by_def_id(self.def, def_id))
+            .is_some_and(|class| class.class_type == ClassType::Function)
+    }
+}
+
 impl ast::Visitor for ExprTypeIssuesVisitor<'_> {
     fn visit_equation(&mut self, eq: &Equation) -> std::ops::ControlFlow<()> {
         match eq {
@@ -592,6 +616,9 @@ impl ast::Visitor for ExprTypeIssuesVisitor<'_> {
                 for (cond, _) in branches {
                     emit_non_boolean_if_condition(cond, self.diags);
                 }
+            }
+            Expression::FunctionCall { args, .. } => {
+                return self.visit_each(args, Self::visit_call_argument);
             }
             // TYPE-005: Class name used as value in equation
             Expression::ComponentReference(cref) if cref.parts.len() == 1 => {

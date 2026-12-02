@@ -776,6 +776,70 @@ end SampledOutput;
     }
 }
 
+/// A generic step that takes its right-hand side runs in
+/// the component as it does natively.
+#[test]
+fn fmi_ls_wasm_generic_step_calls_the_function_it_is_given() {
+    if !wasm_prerequisites("FMI-LS-Wasm generic step check") {
+        return;
+    }
+    let model = "GenericStep";
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+package Generic
+  partial function Rhs
+    input Real x;
+    output Real dx;
+  end Rhs;
+  function negate
+    extends Rhs;
+  algorithm
+    dx := -x;
+  end negate;
+  function step
+    input Rhs f;
+    input Real x;
+    input Real h;
+    output Real y;
+  algorithm
+    y := x + h * f(x);
+  end step;
+end Generic;
+model GenericStep
+  import Generic.*;
+  Real x(start = 0, fixed = true);
+  output Real held(start = -1, fixed = true);
+equation
+  der(x) = 1;
+  when sample(0.05, 0.1) then
+    held = step(negate, x, 0.25);
+  end when;
+end GenericStep;
+"#,
+            "GenericStep.mo",
+        )
+        .expect("compile generic step fixture");
+    let (_work, rows) = assert_tracks_native(
+        &result,
+        Track {
+            model,
+            channels: &[("x", "x"), ("held", "held")],
+            inputs: &[],
+            t_start: 0.0,
+            t_end: 1.0,
+            dt: 0.2,
+            solver_mode: SimSolverMode::RkLike,
+            scale: 1.0,
+            rate: 1.0,
+        },
+    );
+    for row in &rows[1..] {
+        assert!((row[2] - 0.75 * (row[0] - 0.05)).abs() < 1.0e-8);
+    }
+}
+
 #[test]
 fn fmi_ls_wasm_bouncing_ball_matches_native_state_event_trace() {
     if !wasm_prerequisites("FMI-LS-Wasm bouncing-ball check") {
