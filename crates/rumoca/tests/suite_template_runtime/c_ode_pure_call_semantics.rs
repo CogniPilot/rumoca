@@ -366,3 +366,52 @@ fn assert_cuda_keeps_checked_call(compiled: &rumoca::CompilationResult) {
         "cuda-ode must call the checked device function and report its failure"
     );
 }
+
+/// A generic step that takes its right-hand side, by
+/// position and by name, gives one answer natively and in compiled C.
+#[test]
+fn a_generic_step_calls_the_function_it_is_given() {
+    let source = r#"
+package Generic
+  partial function Rhs
+    input Real x;
+    output Real dx;
+  end Rhs;
+  function square
+    extends Rhs;
+  algorithm
+    dx := x * x;
+  end square;
+  function negate
+    extends Rhs;
+  algorithm
+    dx := -x;
+  end negate;
+  function step
+    input Rhs f;
+    input Real x;
+    input Real h;
+    output Real y;
+  algorithm
+    y := x + h * f(x);
+  end step;
+end Generic;
+model Probe
+  import Generic.*;
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = step(square, x, 0.5) + step(f = negate, x = x, h = 0.25);
+end Probe;
+"#;
+    // x + x^2/2 + x - x/4
+    assert_eq!(native_rhs(source, 2.0).unwrap(), 5.5);
+    run_rhs(
+        source,
+        r#"
+double y[RUMOCA_PROBE_Y_LEN] = {2.0};
+double out[RUMOCA_PROBE_DERIVATIVE_LEN] = {0};
+if (Probe_derivative_rhs(0.0, y, NULL, out) != 0) return 1;
+return out[0] == 5.5 ? 0 : 2;
+"#,
+    );
+}
