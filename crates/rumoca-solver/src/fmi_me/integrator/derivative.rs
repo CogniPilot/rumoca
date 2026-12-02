@@ -109,6 +109,13 @@ pub(in crate::fmi_me) trait MeDerivativeComponent {
     /// (SPEC_0040 STRUCT-T07 constraint-fold chart rows).
     fn discards_failed_trials(&self) -> bool;
 
+    /// Whether `(time, states)`, where derivatives were just evaluated, lies on
+    /// the other side of a root surface than the last completed point;
+    /// `false` when the component cannot tell.
+    fn departs_domains(&self, _time: f64, _states: &[f64], _event_boundary: Option<f64>) -> bool {
+        false
+    }
+
     /// Rows per state column of the state Jacobian's structural pattern: a
     /// superset of the nonzeros of every directional derivative, or `None`
     /// when the component proves none.
@@ -185,6 +192,15 @@ impl MeDerivativeComponent for KernelDerivatives {
         kernel.set_time(MeTime::new(time, event_boundary))?;
         kernel.set_continuous_states(states)?;
         kernel.continuous_state_derivatives_into(out)
+    }
+
+    fn departs_domains(&self, time: f64, states: &[f64], event_boundary: Option<f64>) -> bool {
+        let Ok(mut kernel) = self.kernel.borrow_mut() else {
+            return false;
+        };
+        kernel.set_time(MeTime::new(time, event_boundary)).is_ok()
+            && kernel.set_continuous_states(states).is_ok()
+            && kernel.departs_frozen_domains()
     }
 
     fn directional_derivative_into(
@@ -532,6 +548,24 @@ impl MeDerivativeHandle {
             Ok(()) => Ok(values),
             Err(error) => Err(self.shared.fail(error)),
         }
+    }
+
+    /// Whether `(time, states)`, a trial point whose derivatives this handle
+    /// just evaluated, lies on the other side of a root surface than the
+    /// step's start (the component's last completed point).
+    ///
+    /// An explicit method evaluates its stages inside the step, where a
+    /// relation is held. A stage past a surface can bend the step back before
+    /// its end, so that neither end shows the crossing the root scan looks
+    /// for; the method then retakes the step shorter. `false` when the
+    /// component cannot tell, and outside an active host call.
+    #[must_use]
+    pub fn departs_start_domains(&self, time: f64, states: &[f64]) -> bool {
+        self.shared.active.get()
+            && self
+                .shared
+                .component
+                .departs_domains(time, states, self.shared.event_boundary.get())
     }
 
     /// The infallible-signature form a numerical library's callback needs.
