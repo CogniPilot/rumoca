@@ -376,7 +376,7 @@ jobs:
     if: github.event.action != 'closed'
     name: Modelica library checks (non-blocking)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     # SPEC_0055 NUM-007: these checks never block a compiler
     # pull request; the layering checks run in the gate suite.
     continue-on-error: true
