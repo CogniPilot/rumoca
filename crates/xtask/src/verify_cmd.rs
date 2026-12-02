@@ -243,6 +243,12 @@ pub(crate) struct VerifyMslParityArgs {
     /// Use the checked-in MSL quality baseline instead of downloading the latest promoted asset
     #[arg(long)]
     no_remote_quality_baseline: bool,
+    /// The promoted baseline asset this run fetched once (`verify
+    /// msl-promoted-asset`), read instead of downloading it again, so every
+    /// shard and the merge judge against the same baseline. Required in CI
+    /// with `--shard` or `--merge-shards`.
+    #[arg(long, value_name = "FILE")]
+    promoted_asset: Option<PathBuf>,
     /// Run only shard `m` of `n` (`--shard m/n`, 1-based). The slowest-first
     /// model set is striped round-robin across shards so the slow/timeout tail
     /// spreads evenly. A shard skips the aggregate baseline ratchet; the fan-in
@@ -500,6 +506,13 @@ fn shard_promoted_baseline(
 /// Write the parity config to the fixed path before the libtest gate runs. The
 /// file is rewritten every invocation so a previous run's config never leaks.
 fn write_parity_config(root: &Path, args: &VerifyMslParityArgs) -> Result<()> {
+    msl_quality_baseline::require_pinned_asset_in_ci(
+        args,
+        msl_quality_baseline::AssetSource::live().in_ci,
+    )?;
+    if let (Some(dir), Some(pinned)) = (&args.merge_shards, &args.promoted_asset) {
+        msl_remeasure::check_shards_used_pinned_asset(dir, pinned)?;
+    }
     let path = parity_config_path(root);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -515,7 +528,7 @@ fn write_parity_config(root: &Path, args: &VerifyMslParityArgs) -> Result<()> {
         shard_promoted_baseline(args, || {
             msl_quality_baseline::download_promoted_asset(
                 root,
-                &msl_quality_baseline::AssetSource::live(),
+                &msl_quality_baseline::AssetSource::for_run(args.promoted_asset.as_deref()),
             )
         })?
     };
