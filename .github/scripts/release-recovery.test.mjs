@@ -53,7 +53,7 @@ test('all own-source checkouts bind and verify the content SHA; external corpus 
     else if (step.includes('path: .release-workflow')) { assert.match(step, /ref: \$\{\{ env.CI_WORKFLOW_SHA \}\}/); helpers++; }
     else { assert.match(step, /ref: \$\{\{ env.CI_SOURCE_SHA \}\}/); own++; }
   }
-  // 25 own-source checkouts: the 24 before, plus the Robotics library checks.
+  // 25 own-source checkouts: the 24 before, plus the Modelica library checks.
   assert.equal(own, 25); assert.equal(helpers, 2); assert.equal(external, 1);
   assert.equal((workflow.match(/name: Verify source checkout identity/g) || []).length, own);
   assert.equal((workflow.match(/test "\$\(git rev-parse HEAD\)" = "\$CI_SOURCE_SHA"/g) || []).length, own);

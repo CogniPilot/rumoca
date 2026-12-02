@@ -68,17 +68,19 @@ This library follows the conventions used by the Modelica Standard Library
 
 ## What belongs in `modelica/`
 
-`modelica/` is a `MODELICAPATH` root that holds two libraries and nothing else; the
+`modelica/` is a `MODELICAPATH` root that holds packages and nothing else; the
 rules are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`.
 
-- Run-time numerical methods live in `Numerics` and nowhere else; no numerical method
-  that lives there has a Rust copy. Everything else goes in `Robotics`.
-- `Numerics` imports nothing outside itself. Inside `Robotics`, `Geodesy` and
-  `LieGroups` import only `Numerics`, library code never imports `Tests`, and the
-  imports between packages form no cycle.
+- Run-time numerical methods live in the numerics packages (`LinearAlgebra`,
+  `MathUtilities`, `Optimization`, `Polynomials`) and nowhere else; no numerical method
+  that lives there has a Rust copy.
+- A numerics package imports only numerics packages, and so do `Geodesy` and
+  `LieGroups`; library code never imports `Tests`; the imports between packages form
+  no cycle. `modelica/README.md` has one row per package, in the words of its
+  `package.mo`.
   `crates/rumoca/tests/suite_gates/modelica_layering_test.rs` checks this on code.
 - Plain standard Modelica (MLS 3.7): no rumoca-only annotations or extensions.
-- A package comes with `package.mo`, `package.order` and tests (`Robotics.Tests`).
+- A package comes with `package.mo`, `package.order` and tests (in `Tests`).
 
 | Not here | Goes to |
 |---|---|

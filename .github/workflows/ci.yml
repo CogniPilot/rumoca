@@ -372,13 +372,13 @@ jobs:
           printf 'Publishing %s\n' "$rumoca" "$deps"
           cachix push cognipilot "$rumoca" "$deps"
 
-  robotics-library:
+  modelica-library:
     if: github.event.action != 'closed'
-    name: Robotics library checks (non-blocking)
+    name: Modelica library checks (non-blocking)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    # SPEC_0055 NUM-007: the Robotics library's checks never block a compiler
-    # pull request; the Numerics layering checks run in the gate suite.
+    timeout-minutes: 120
+    # SPEC_0055 NUM-007: these checks never block a compiler
+    # pull request; the layering checks run in the gate suite.
     continue-on-error: true
     env:
       CARGO_BUILD_JOBS: 4
@@ -431,7 +431,7 @@ jobs:
       - name: Build the rumoca CLI
         run: nix develop .#full --command cargo build --release -p rumoca --bin rumoca
 
-      - name: Check the Robotics library with rumoca
+      - name: Check the Modelica library with rumoca
         run: |
           nix develop .#full --command infra/modelica_models/check_with_rumoca.sh \
             target/release/rumoca target/msl/ModelicaStandardLibrary-4.1.0
