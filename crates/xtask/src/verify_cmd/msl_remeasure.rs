@@ -3,8 +3,9 @@
 //! A watchdog kill has no completion time for its stage, so a model the
 //! watchdog killed in a stage it completed on the old side is inconclusive,
 //! not a regression. This pass re-runs each such model on the same runner,
-//! with only the killed stage's budget raised by the runner's speed (at least
-//! 1x and at most 3x) and every other stage at its own budget, then replaces
+//! with only the killed stage's budget raised (a Sim stage by 3x; any other
+//! by the runner's speed, at least 1x and at most 3x) and every other stage
+//! at its own budget, then replaces
 //! the killed row with the re-measured one and records the re-measurement in
 //! `msl_remeasured.json`. A stage killed again is then final. A shard whose
 //! speed gauge cannot be trusted re-runs nothing: its kills stay inconclusive,
@@ -154,9 +155,12 @@ pub(crate) fn old_side_stages(
 }
 
 /// The models to re-measure, and the kills that cannot be (with why). A
-/// candidate is killed in a stage an old side completed. Its factor is
-/// the shard's speed clamped to 1..=3; with no stored frame (the first
-/// crossing, whose frame is set only at the merge) it is the cap.
+/// candidate is killed in a stage an old side completed. A Sim kill is
+/// raised by the cap (3x) whatever the runner's speed, so a second kill
+/// means the model does not complete in three times its budget; any other
+/// stage's factor is the shard's speed clamped to 1..=3. With no stored
+/// frame (the first crossing, whose frame is set only at the merge) every
+/// factor is the cap.
 pub(crate) fn candidates(
     results: &Value,
     old: &BTreeMap<String, ModelStage>,
@@ -181,6 +185,10 @@ pub(crate) fn candidates(
         let (factor, speed) = match gauge {
             None => (MAX_FACTOR, None),
             Some(Ok(gauge)) => match gauge.speed_for(model, 0) {
+                // Whether a Sim stage completes at all is asked at the cap on
+                // every runner: a model's run-to-run spread can exceed what
+                // the gauge corrects, and its speed is judged elsewhere.
+                Ok(speed) if reached == ModelStage::Initialized => (MAX_FACTOR, Some(speed)),
                 Ok(speed) => (speed.clamp(1.0, MAX_FACTOR), Some(speed)),
                 Err(why) => {
                     skipped.push(format!("{model}: {why}; re-run the shard job"));
@@ -536,15 +544,35 @@ mod tests {
         assert!(skipped.is_empty(), "{skipped:?}");
         let names = chosen.iter().map(|c| c.model.as_str()).collect::<Vec<_>>();
         assert_eq!(names, ["Killed", "KilledCompiling"]);
-        let killed = &chosen[0].remeasurement;
-        assert_eq!(killed.stage, "Sim");
-        assert!((killed.factor - 2.46).abs() < 1e-9);
-        assert_eq!(chosen[1].remeasurement.stage, "Flatten");
+        let compiling = &chosen[1].remeasurement;
+        assert_eq!(compiling.stage, "Flatten");
+        assert!((compiling.factor - 2.46).abs() < 1e-9);
         // A fast runner never lowers a budget; a very slow one is capped.
         let (fast, _) = candidates(&results(), &old(), Some(&Ok(gauge(0.4))));
-        assert_eq!(fast[0].remeasurement.factor, 1.0);
+        assert_eq!(fast[1].remeasurement.factor, 1.0);
         let (capped, _) = candidates(&results(), &old(), Some(&Ok(gauge(2.99))));
-        assert!(capped[0].remeasurement.factor <= MAX_FACTOR);
+        assert!(capped[1].remeasurement.factor <= MAX_FACTOR);
+    }
+
+    /// Main's run 46778762398, attempt 2: RoomCO2WithControls was killed in
+    /// Sim at 45 s on a runner gauged at 0.995, re-measured at 1x (the same
+    /// 45 s) and killed again, so its stage dropped; on the run its promoted
+    /// state came from, the same code completed Sim in 31.8 s. Whether a Sim
+    /// stage completes is asked at a fixed 3x however fast the runner is;
+    /// the measured speed is still recorded.
+    #[test]
+    fn a_sim_kill_is_re_measured_at_three_times_its_budget_on_any_runner() {
+        for speed in [0.4, 0.995, 2.46] {
+            let (chosen, skipped) = candidates(&results(), &old(), Some(&Ok(gauge(speed))));
+            assert!(skipped.is_empty(), "{skipped:?}");
+            let sim = &chosen[0].remeasurement;
+            assert_eq!(
+                (chosen[0].model.as_str(), sim.stage.as_str()),
+                ("Killed", "Sim")
+            );
+            assert_eq!(sim.factor, MAX_FACTOR, "speed {speed}");
+            assert!((sim.speed.unwrap() - speed).abs() < 1e-9);
+        }
     }
 
     #[test]

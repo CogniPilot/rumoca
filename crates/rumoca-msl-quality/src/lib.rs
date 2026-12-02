@@ -263,8 +263,8 @@ pub fn stage_at_kill(phase: &str) -> Option<ModelStage> {
 }
 
 /// A watchdog-killed stage re-run on the same runner with its budget
-/// multiplied by `factor` (the shard's speed, at least 1x and at most 3x);
-/// every other stage kept its own.
+/// multiplied by `factor` (3x for a Sim stage; for any other, the shard's
+/// speed, at least 1x and at most 3x); every other stage kept its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Remeasurement {

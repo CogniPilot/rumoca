@@ -1584,7 +1584,8 @@ jobs:
 
       # Rule B, step 5: a stage the watchdog killed, which the promoted
       # baseline completed, is re-run here on this same runner with only that
-      # stage's budget raised by the runner's measured speed (1x to 3x). A
+      # stage's budget raised (a Sim stage by 3x; any other by the runner's
+      # measured speed, 1x to 3x). A
       # stage killed again is final; a runner whose speed cannot be trusted
       # re-runs nothing, and its kills stay inconclusive. When rows changed,
       # the shard's comparator tail runs again over them.
