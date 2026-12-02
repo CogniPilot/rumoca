@@ -69,18 +69,9 @@ fn value_shape(value: &Value) -> Option<Vec<i64>> {
         Value::Array(elements) => {
             let shapes = elements
                 .iter()
-                .map(|element| {
-                    value_shape(element)?
-                        .into_iter()
-                        .map(|extent| usize::try_from(extent).ok())
-                        .collect::<Option<Vec<_>>>()
-                })
+                .map(value_shape)
                 .collect::<Option<Vec<_>>>()?;
-            rumoca_core::ArrayConstructor::Array
-                .checked_dimensions(&shapes)?
-                .into_iter()
-                .map(|extent| i64::try_from(extent).ok())
-                .collect()
+            rumoca_core::ArrayConstructor::Array.checked_signed_dimensions(&shapes)
         }
         Value::Record(_) => None,
         _ => Some(Vec::new()),

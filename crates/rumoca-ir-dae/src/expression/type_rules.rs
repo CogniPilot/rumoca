@@ -310,19 +310,8 @@ fn multiplication_result(
 ) -> Result<ValueType, DaeConstructionError> {
     expect_numeric(lhs.scalar_type(), at)?;
     expect_numeric(rhs.scalar_type(), at)?;
-    let dimensions = match (lhs.dimensions(), rhs.dimensions()) {
-        ([], rhs) => rhs.to_vec(),
-        (lhs, []) => lhs.to_vec(),
-        ([lhs_n], [rhs_n]) if lhs_n == rhs_n => Vec::new(),
-        ([rows, inner], [rhs_inner]) if inner == rhs_inner => vec![*rows],
-        ([lhs_inner], [rhs_inner, columns]) if lhs_inner == rhs_inner => vec![*columns],
-        ([rows, inner], [rhs_inner, columns]) if inner == rhs_inner => {
-            vec![*rows, *columns]
-        }
-        _ => {
-            return Err(DaeConstructionError::ShapeMismatch { span: at.span() });
-        }
-    };
+    let dimensions = rumoca_core::multiplication_dimensions(lhs.dimensions(), rhs.dimensions())
+        .ok_or(DaeConstructionError::ShapeMismatch { span: at.span() })?;
     Ok(ValueType::array(
         promoted_numeric_scalar(lhs.scalar_type(), rhs.scalar_type(), false),
         dimensions,

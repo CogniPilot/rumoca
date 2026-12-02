@@ -425,7 +425,7 @@ fn broadcast_function_arg_dims(
                 (formal, arg)
             };
             let formal_rank = formal.shape_expr.len().max(formal.dimensions().len());
-            let dims = infer_function_arg_dims(value, ctx)?;
+            let dims = infer_dimensions_scoped(value, ctx)?;
             let extra = dims.len().checked_sub(formal_rank)?;
             Some(dims[..extra].to_vec())
         })
@@ -457,13 +457,6 @@ fn named_call_arg(expr: &rumoca_core::Expression) -> Option<(&str, &rumoca_core:
     (args.len() == 1).then(|| (arg_name, &args[0]))
 }
 
-fn infer_function_arg_dims(
-    arg: &rumoca_core::Expression,
-    ctx: &DimensionScope<'_, '_>,
-) -> Option<Vec<i64>> {
-    infer_dimensions_scoped(arg, ctx)
-}
-
 fn infer_array_literal_dimensions_with_context(
     elements: &[rumoca_core::Expression],
     kind: rumoca_core::ArrayConstructor,
@@ -471,20 +464,9 @@ fn infer_array_literal_dimensions_with_context(
 ) -> Option<Vec<i64>> {
     let shapes = elements
         .iter()
-        .map(|element| {
-            infer_dimensions_scoped(element, ctx)
-                .or_else(|| {
-                    matches!(element, rumoca_core::Expression::Literal { .. }).then(Vec::new)
-                })?
-                .into_iter()
-                .map(|n| usize::try_from(n).ok())
-                .collect()
-        })
-        .collect::<Option<Vec<Vec<usize>>>>()?;
-    kind.checked_dimensions(&shapes)?
-        .into_iter()
-        .map(|n| i64::try_from(n).ok())
-        .collect()
+        .map(|element| infer_dimensions_scoped(element, ctx))
+        .collect::<Option<Vec<_>>>()?;
+    kind.checked_signed_dimensions(&shapes)
 }
 
 fn infer_array_comprehension_dimensions_with_context(
@@ -506,9 +488,7 @@ fn infer_array_comprehension_dimensions_with_context(
         dims.push(*extent);
         local.bind_index(index);
     }
-    let inner = infer_dimensions_scoped(expr, &local)
-        .or_else(|| matches!(expr, rumoca_core::Expression::Literal { .. }).then(Vec::new))?;
-    dims.extend(inner);
+    dims.extend(infer_dimensions_scoped(expr, &local)?);
     Some(dims)
 }
 

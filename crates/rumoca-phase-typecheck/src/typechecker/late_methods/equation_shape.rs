@@ -110,22 +110,7 @@ impl TypeChecker {
         lhs: Option<Vec<usize>>,
         rhs: Option<Vec<usize>>,
     ) -> Option<Vec<usize>> {
-        let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
-            return None;
-        };
-        if lhs.is_empty() {
-            return Some(rhs);
-        }
-        if rhs.is_empty() {
-            return Some(lhs);
-        }
-        match (lhs.as_slice(), rhs.as_slice()) {
-            ([left], [right]) if left == right => Some(Vec::new()),
-            ([rows, inner], [right]) if inner == right => Some(vec![*rows]),
-            ([left], [inner, columns]) if left == inner => Some(vec![*columns]),
-            ([rows, inner], [right, columns]) if inner == right => Some(vec![*rows, *columns]),
-            _ => None,
-        }
+        rumoca_core::multiplication_dimensions(&lhs?, &rhs?)
     }
 
     fn infer_function_call_shape(

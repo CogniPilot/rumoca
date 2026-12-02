@@ -1057,6 +1057,37 @@ fn array_constructor_checks_axis_promotion_and_shape_compatibility() {
 }
 
 #[test]
+fn array_constructor_checks_signed_extents() {
+    use crate::ArrayConstructor::{Array, Vertical};
+    assert_eq!(
+        Array.checked_signed_dimensions(&[vec![3], vec![3]]),
+        Some(vec![2, 3])
+    );
+    assert_eq!(
+        Vertical.checked_signed_dimensions(&[vec![3], vec![2]]),
+        Some(vec![5, 1])
+    );
+    assert_eq!(Array.checked_signed_dimensions(&[vec![3], vec![2]]), None);
+    assert_eq!(Array.checked_signed_dimensions(&[vec![-1]]), None);
+}
+
+#[test]
+fn multiplication_dimensions_follow_the_scalar_vector_and_matrix_cases() {
+    use crate::multiplication_dimensions as product;
+    assert_eq!(product::<usize>(&[], &[]), Some(vec![]));
+    assert_eq!(product(&[], &[2, 3]), Some(vec![2, 3]));
+    assert_eq!(product(&[4], &[]), Some(vec![4]));
+    assert_eq!(product(&[3], &[3]), Some(vec![]));
+    assert_eq!(product(&[2, 3], &[3]), Some(vec![2]));
+    assert_eq!(product(&[2], &[2, 5]), Some(vec![5]));
+    assert_eq!(product(&[2, 3], &[3, 4]), Some(vec![2, 4]));
+    assert_eq!(product(&[3], &[4]), None);
+    assert_eq!(product(&[2, 3], &[2]), None);
+    assert_eq!(product(&[2, 3], &[4, 3]), None);
+    assert_eq!(product(&[2, 3, 4], &[4]), None);
+}
+
+#[test]
 fn array_constructor_preserves_higher_rank_and_checks_extent_overflow() {
     use crate::ArrayConstructor::{Array, Horizontal, Vertical};
     assert_eq!(
