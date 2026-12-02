@@ -133,7 +133,11 @@ pub(super) fn normalize_certification(
         .map(|result| (result.model_name.as_str(), result))
         .collect::<HashMap<_, _>>();
     for (model, state) in states.iter_mut() {
-        if state.trace != TraceState::Scored(BandLabel::High) {
+        // Every Simulated model carries its shard's speed, so its Sim time can
+        // be read in the frame whatever its band; only a strict-high one is
+        // judged for certification.
+        let strict_high = state.trace == TraceState::Scored(BandLabel::High);
+        if !strict_high && state.stage != rumoca_msl_quality::ModelStage::Simulated {
             continue;
         }
         let speed = match (gauge, shards.get(model)) {
@@ -146,10 +150,11 @@ pub(super) fn normalize_certification(
         match speed {
             Ok(speed) => {
                 state.stage_seconds.speed = Some(speed);
-                state.certified = results
-                    .get(model.as_str())
-                    .and_then(|result| budgets.worst_share_at(result, speed))
-                    .is_some_and(|worst| worst.budget_share <= CERTIFICATION_TIMING_MARGIN);
+                state.certified = strict_high
+                    && results
+                        .get(model.as_str())
+                        .and_then(|result| budgets.worst_share_at(result, speed))
+                        .is_some_and(|worst| worst.budget_share <= CERTIFICATION_TIMING_MARGIN);
             }
             Err(why) => {
                 state.certified = false;
@@ -473,6 +478,44 @@ mod tests {
         );
         let speed = states["Cauer"].stage_seconds.speed.unwrap();
         assert!((speed - 2.46).abs() < 1e-9, "{speed}");
+    }
+
+    /// The promoted asset of fdbc7c1f8: 48 of its 382 Simulated rows carried
+    /// no speed, all of them not scored high (47 policy-excluded, one
+    /// deviation), RoomCO2WithControls among them, so no gate could read
+    /// their Sim time in the frame. Every Simulated model gets its shard's
+    /// speed; only a strict-high one is judged for certification.
+    #[test]
+    fn every_simulated_model_carries_its_shard_speed_whatever_its_band() {
+        let references = bootstrap_references(&calibrated(1, 1.0)).unwrap();
+        let mut excluded = strict_high();
+        excluded.trace = TraceState::Unscored(rumoca_msl_quality::UnscoredCause::PolicyExcluded(
+            rumoca_msl_quality::TraceExceptionKind::ReferenceFailure,
+        ));
+        excluded.certified = false;
+        let mut deviation = strict_high();
+        deviation.trace = TraceState::Scored(BandLabel::Deviation);
+        deviation.certified = false;
+        let mut states = ModelStates::from([
+            ("Excluded".to_string(), excluded),
+            ("Deviation".to_string(), deviation),
+        ]);
+        judged(
+            &mut states,
+            &[result("Excluded", 31.8), result("Deviation", 10.0)],
+            &calibrated(2, 1.32),
+            &references,
+            &[("Excluded", 2), ("Deviation", 2)],
+        );
+        for model in ["Excluded", "Deviation"] {
+            let state = &states[model];
+            let speed = state.stage_seconds.speed;
+            assert!(
+                speed.is_some_and(|speed| (speed - 1.32).abs() < 1e-9),
+                "{model}: {speed:?}"
+            );
+            assert!(!state.certified, "{model} is not strict-high");
+        }
     }
 
     #[test]
