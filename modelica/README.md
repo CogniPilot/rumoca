@@ -4,6 +4,9 @@ This directory is a Modelica library root: point `MODELICAPATH` at it. It holds
 **libraries only**, two of them, each one root package with one version. The rules
 are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`; the architecture gate checks this file.
 
+Imported from CogniPilot/modelica_models at 08c3628 (206 commits) as one commit; the
+full history stays in that repository, which is archived read-only, not deleted.
+
 ## The libraries
 
 | Library | Holds | May import |
@@ -14,11 +17,11 @@ are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`; the architecture gate checks this f
 `Robotics` is a working name and may change at review.
 
 Inside `Robotics`, `Geodesy` and `LieGroups` import only `Numerics`, and library code
-never imports a `Tests` package. Cleanup still owed when the libraries moved in (this
-list may only shrink):
+never imports a `Tests` package, and the imports between Robotics packages form no
+cycle.
 
-- the import cycles Avionics ↔ Estimation, Estimation ↔ Vehicles, SLAM ↔ Vision;
-- library code importing tests in Estimation, LieGroups and SLAM.
+`crates/rumoca/tests/suite_gates/modelica_layering_test.rs` checks these rules on code
+(comments and documentation strings are not references).
 
 CI runs both libraries' tests in their own jobs, with rumoca and OpenModelica. The
 `Numerics` job blocks a compiler pull request; the `Robotics` job does not.

@@ -372,6 +372,70 @@ jobs:
           printf 'Publishing %s\n' "$rumoca" "$deps"
           cachix push cognipilot "$rumoca" "$deps"
 
+  robotics-library:
+    if: github.event.action != 'closed'
+    name: Robotics library checks (non-blocking)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # SPEC_0055 NUM-007: the Robotics library's checks never block a compiler
+    # pull request; the Numerics layering checks run in the gate suite.
+    continue-on-error: true
+    env:
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: true
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: GitHub Actions Nix cache
+        uses: DeterminateSystems/magic-nix-cache-action@v14
+        with:
+          use-flakehub: false
+          diagnostic-endpoint: ''
+
+      - name: Cache MSL
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: target/msl/ModelicaStandardLibrary-4.1.0
+          key: msl-v4.1.0-release-zip-layout-v3
+
+      - name: Ensure MSL
+        shell: bash
+        run: |
+          set -euo pipefail
+          msl_dir=target/msl/ModelicaStandardLibrary-4.1.0
+          if [[ -f "$msl_dir/Complex.mo" && -f "$msl_dir/Modelica 4.1.0/package.mo" ]]; then
+            exit 0
+          fi
+          rm -rf "$msl_dir"
+          mkdir -p "$msl_dir"
+          curl -L -o target/msl/msl-v4.1.0.zip \
+            https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip
+          unzip -q target/msl/msl-v4.1.0.zip -d "$msl_dir"
+          rm target/msl/msl-v4.1.0.zip
+
+      - name: Build the rumoca CLI
+        run: nix develop .#full --command cargo build --release -p rumoca --bin rumoca
+
+      - name: Check the Robotics library with rumoca
+        run: |
+          nix develop .#full --command infra/modelica_models/check_with_rumoca.sh \
+            target/release/rumoca target/msl/ModelicaStandardLibrary-4.1.0
+
   kani:
     if: github.event.action != 'closed'
     name: Kani symbolic event-history contract

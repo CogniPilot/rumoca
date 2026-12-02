@@ -1,0 +1,23 @@
+# The models the modelica_models CI checked with rumoca, with old names.
+# kind model argument: dae = lower to DAE JSON, sim = simulate to the given end time, galec = GALEC production code.
+dae Tests.All -
+sim Tests.MicroduckTests.InitialPose 0.0
+sim Tests.LieGroupTests.SO2 0.0
+sim Tests.LieGroupTests.SE2 0.0
+sim Tests.CovarianceRootTests 0.0
+sim Vehicles.Rdd2.Test.UkfWaypointMission 0.0
+sim Vehicles.Rdd2.Test.UkfGlobalWaypointMission 0.0
+sim Tests.StrapdownEstimatorInterfaceTests 0.02
+sim Tests.StrapdownGpsSeedTests 0.02
+sim Tests.StrapdownGpsSeedTimestampTests 0.02
+galec Vehicles.Cubs2.OuterLoop -
+dae Vehicles.Cubs2.AvionicsPlant -
+dae Vehicles.Cubs2.AvionicsSystem -
+dae Vehicles.Cubs2.Test.Scenarios.Mission -
+galec Vehicles.Rdd2.Controller -
+galec Vehicles.Rdd2.NavigationEstimator -
+galec Estimation.StrapdownINS.UKF.Estimator -
+dae Vehicles.Rdd2.Plant -
+dae Vehicles.Rdd2.AvionicsSystem -
+dae Vehicles.Rdd2.Test.WaypointMission -
+dae Vehicles.Rdd2.Test.ManualFlightMission -

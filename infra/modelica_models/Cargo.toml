@@ -1,0 +1,7 @@
+[workspace]
+resolver = "3"
+members = [
+    "tools/xtask",
+    "tools/collision_bench/parry",
+    "tools/collision_bench/recovery/rapier",
+]
