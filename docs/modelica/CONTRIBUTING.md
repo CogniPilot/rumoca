@@ -65,3 +65,25 @@ This library follows the conventions used by the Modelica Standard Library
   boundaries. A Rumoca-only rejection of valid Modelica that OpenModelica
   accepts should be minimized and fixed in Rumoca, not hidden by scalarizing a
   vector or matrix algorithm.
+
+## What belongs in `modelica/`
+
+`modelica/` is a `MODELICAPATH` root that holds two libraries and nothing else; the
+rules are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`.
+
+- Run-time numerical methods live in `Numerics` and nowhere else; no numerical method
+  that lives there has a Rust copy. Everything else goes in `Robotics`.
+- `Numerics` imports nothing outside itself. Inside `Robotics`, `Geodesy` and
+  `LieGroups` import only `Numerics`, library code never imports `Tests`, and the
+  imports between packages form no cycle.
+  `crates/rumoca/tests/suite_gates/modelica_layering_test.rs` checks this on code.
+- Plain standard Modelica (MLS 3.7): no rumoca-only annotations or extensions.
+- A package comes with `package.mo`, `package.order` and tests (`Robotics.Tests`).
+
+| Not here | Goes to |
+|---|---|
+| Test fixtures read by a crate's tests | next to that crate (`crates/<crate>/tests/...`) |
+| Demos with scenarios, notebooks or guide pages | `examples/` |
+| Anything that transforms a model (differentiation, index reduction, BLT, sparsity analysis) | Rust, in `crates/` |
+| Rust code and build tools | `crates/`, `infra/`, `xtask` |
+| Library documentation | `docs/modelica/` |

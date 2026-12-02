@@ -21,7 +21,26 @@
   "if_style": "modelica",
   "sanitize_dots": false,
   "quote_dotted": true,
+  "quote_function_names": true,
   "quote_names": flat.variables,
+  "one_based_index": true,
+  "modelica_builtins": true
+} %}
+
+{#- Inside a function the names are those of its own components, not of model variables -#}
+{%- set function_cfg = {
+  "power": "^",
+  "and_op": "and",
+  "or_op": "or",
+  "not_op": "not ",
+  "true_val": "true",
+  "false_val": "false",
+  "array_start": "{",
+  "array_end": "}",
+  "if_style": "modelica",
+  "sanitize_dots": false,
+  "quote_dotted": true,
+  "quote_function_names": true,
   "one_based_index": true,
   "modelica_builtins": true
 } %}
@@ -104,6 +123,20 @@
 {{ flat_type_names[name] | default(flat.variable_type_names[name] | default("Real")) }}
 {%- endmacro %}
 
+{#- Macro: one component of a function, with its sizes and its default or start value -#}
+{%- macro function_param(param) -%}
+{{ param.type_name }} {{ param.name }}
+{%- if param.shape_expr | length > 0 -%}
+[{%- for sub in param.shape_expr -%}
+{%- if sub is mapping and "Index" in sub -%}{{ sub.Index.value }}
+{%- elif sub is mapping and "Expr" in sub -%}{{ render_expr(sub.Expr.expr, function_cfg) }}
+{%- else -%}:
+{%- endif -%}{{ ", " if not loop.last }}
+{%- endfor -%}]
+{%- endif -%}
+{%- if param.default is not none %} = {{ render_expr(param.default, function_cfg) }}{% endif -%}
+{%- endmacro %}
+
 {%- macro render_assert_eq(a) -%}
 assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% if a.level is not none %}, {{ render_expr(a.level, cfg) }}{% endif %})
 {%- endmacro %}
@@ -118,6 +151,22 @@ assert({{ render_expr(a.condition, cfg) }}, {{ render_expr(a.message, cfg) }}{% 
     (MCP-0031, grammar.md, B2 and B3) -#}
 //! base 0.1.0
 package '{{ model_name }}'
+{#- The functions the model calls come first: the model is the last class of the package -#}
+{%- for fname, func in flat.functions | items %}
+function {{ qname(fname) }}
+{%- for param in func.inputs %}
+  input {{ function_param(param) }};
+{%- endfor %}
+{%- for param in func.outputs %}
+  output {{ function_param(param) }};
+{%- endfor %}
+{%- for param in func.locals %}
+  {{ function_param(param) }};
+{%- endfor %}
+algorithm
+{{ render_statements(func.body, function_cfg, "  ") }}
+end {{ qname(fname) }};
+{% endfor %}
 {{ class_kw }} '{{ model_name }}'{% if flat.model_description %} "{{ flat.model_description }}"{% endif %}
 
   // --- variable declarations ---

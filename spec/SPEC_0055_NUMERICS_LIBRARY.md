@@ -32,7 +32,7 @@ and magnetic circuits); 2 complete on neither. Completion only, not accuracy.
 
 | ID | Rule |
 |---|---|
-| NUM-001 | `modelica/` at the repository root is a MODELICAPATH root that holds libraries only. Its contents rule is `modelica/README.md`, enforced by the architecture gate. |
+| NUM-001 | `modelica/` at the repository root is a MODELICAPATH root that holds libraries only. Its contents rule is in `docs/modelica/CONTRIBUTING.md`, enforced by the architecture gate. |
 | NUM-002 | All of CogniPilot/modelica_models moves into `modelica/` by one subtree merge that keeps its history, then is regrouped into two roots, each with one version: `Numerics` and `Robotics`. `Robotics` is a working name the owner may change at review; a rename before the move is one find-and-replace. |
 | NUM-003 | `Numerics` holds the run-time numerics: `LinearAlgebra`, `Optimization`, `Polynomials`, `MathUtilities`, and the new `NonlinearEquations` and `DifferentialEquations`. `Numerics.Examples` holds its examples, which are also its tests. |
 | NUM-004 | `Robotics` holds every other library as a subpackage: the geometry layer `Geodesy` and `LieGroups`, and `Avionics`, `Collision`, `Control`, `Estimation`, `Marine`, `Meshing`, `MultiBodyLie`, `NeuralNetworks`, `Planning`, `RigidBody`, `SLAM`, `Vehicles`, `Vision`. They are not versioned apart: measured in code on modelica_models 08c3628 (comments and documentation strings excluded), the libraries other than Tests have 26 import edges between them, and the import graph has no cycle. |
@@ -81,7 +81,7 @@ and magnetic circuits); 2 complete on neither. Completion only, not accuracy.
 
 | Stage | Done when |
 |---|---|
-| 0. The move | modelica_models is merged with its history and regrouped into `Numerics` and `Robotics`, imports switched, tests per root, and the layering check (NUM-006) and the README check (NUM-001) pass; every test that passes on modelica_models at the merged revision passes in rumoca. |
+| 0. The move | modelica_models is merged with its history and regrouped into `Numerics` and `Robotics`, imports switched, tests per root, and the layering check (NUM-006) and the contents check (NUM-001) pass; every test that passes on modelica_models at the merged revision passes in rumoca. |
 | 1. Function arguments | NUM-022 rows pass: a generic step function taking the right-hand side compiles and runs on native, C and WASM. |
 | 2. Explicit methods | Fixed-step RK4 and adaptive Dormand-Prince with step rejection in `Numerics.DifferentialEquations` replace `rumoca-solver-rk45`; every MSL example that completes on the Rust RK45 today completes on them, with no ranked rise and no band or certification loss in the MSL gate (SPEC_0050), and the Rust crate is deleted (NUM-012). |
 | 3. Implicit method | One implicit method (SDIRK or BDF) with Newton in `Numerics.NonlinearEquations` and a linear solve in `Numerics.LinearAlgebra` completes the 26 stiff examples, with no ranked rise and no band or certification loss in the MSL gate (SPEC_0050). |

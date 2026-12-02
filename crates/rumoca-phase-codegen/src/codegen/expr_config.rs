@@ -25,6 +25,10 @@ pub(crate) struct ExprConfig {
     /// names found here are quoted, so enumeration literals and other dotted
     /// type paths (`Modelica.Blocks.Types.Init.InitialState`) stay unquoted.
     pub(crate) quote_names: Option<Value>,
+    /// Quote the dotted name of a called function as one Modelica identifier
+    /// (`Lib.f(x)` -> `'Lib.f'(x)`): Base Modelica declares each function under
+    /// its full name in the package of the model.
+    pub(crate) quote_function_names: bool,
     /// When true, use 1-based indexing (Modelica) instead of 0-based (Python).
     pub(crate) one_based_index: bool,
     /// When true, use Modelica builtin names (abs, min, max) instead of Python (fabs, fmin, fmax).
@@ -85,6 +89,7 @@ impl Default for ExprConfig {
             sanitize_dots: true,
             quote_dotted: false,
             quote_names: None,
+            quote_function_names: false,
             one_based_index: false,
             modelica_builtins: false,
             mul_elem_fn: None,
@@ -167,6 +172,9 @@ impl ExprConfig {
         }
         if let Some(names) = get_present_attr(v, "quote_names") {
             cfg.quote_names = Some(names);
+        }
+        if let Some(enabled) = get_bool_attr(v, "quote_function_names") {
+            cfg.quote_function_names = enabled;
         }
         if let Some(enabled) = get_bool_attr(v, "one_based_index") {
             cfg.one_based_index = enabled;
