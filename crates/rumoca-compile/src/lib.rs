@@ -150,6 +150,7 @@ pub mod codegen {
         render_flat_template_with_name, render_solve_template_with_name,
         render_wgsl_value_function,
     };
+    pub use rumoca_phase_codegen::render_flat_template_with_dae;
     pub mod targets {
         pub use crate::codegen_target::{
             AssetBundle, BuiltinTargetDescriptor, ChecksumAlgorithm, ChecksumNeed,

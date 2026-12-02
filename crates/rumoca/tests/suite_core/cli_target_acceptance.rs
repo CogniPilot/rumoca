@@ -309,3 +309,30 @@ fn rendered_any_file(dir: &Path) -> bool {
         .map(|entries| entries.flatten().any(|entry| entry.path().is_file()))
         .unwrap_or(false)
 }
+
+/// Base Modelica has no `each`: a scalar attribute value of an array takes
+/// `fill`, with or without `each` (MLS §7.2.5), and an array value is written
+/// as it is. The checked type the DAE holds for the attribute tells them apart.
+#[test]
+fn base_modelica_keeps_an_array_value_of_an_attribute() {
+    let source = "model M
+  parameter Real b[3] = {1, 2, 3};
+  Real h[3](min = cat(1, {b[1]}, b[2:3]), start = b + fill(1, 3), each nominal = 2 * b[1]);
+  Real k[3](start = 2 * b[1], max = max(b));
+equation
+  der(h) = -k;
+  der(k) = h;
+end M;
+";
+    let compiled = rumoca::Compiler::new()
+        .model("M")
+        .compile_str(source, "M.mo")
+        .expect("compile");
+    let files = rumoca::render_target_files(&compiled, "M", "base-modelica", None).expect("render");
+    for expected in [
+        "min = cat(1, {b[1]}, b[2:3]), start = (b + fill(1, 3)), nominal = fill((2 * b[1]), 3)",
+        "Real k[3](max = fill(max(b), 3), start = fill((2 * b[1]), 3))",
+    ] {
+        assert!(files[0].content.contains(expected), "{}", files[0].content);
+    }
+}

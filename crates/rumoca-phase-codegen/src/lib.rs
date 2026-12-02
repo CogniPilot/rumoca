@@ -75,9 +75,10 @@ pub use codegen::{
     me_refresh_admissible_with_state_manifold, render_algorithm_code_template_with_artifact,
     render_ast_template_with_name, render_checked_algorithm_block_template_with_artifact,
     render_checked_algorithm_block_template_with_solve,
-    render_checked_algorithm_block_template_with_sources, render_flat_template_with_name,
-    render_solve_template_with_name, render_template, render_template_for_input,
-    render_template_with_name, render_template_with_name_for_input, render_wgsl_value_function,
+    render_checked_algorithm_block_template_with_sources, render_flat_template_with_dae,
+    render_flat_template_with_name, render_solve_template_with_name, render_template,
+    render_template_for_input, render_template_with_name, render_template_with_name_for_input,
+    render_wgsl_value_function,
 };
 pub use errors::CodegenError;
 

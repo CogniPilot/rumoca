@@ -42,7 +42,7 @@ use std::sync::Arc;
 use rumoca_compile::analysis as dae_analysis;
 use rumoca_compile::codegen::{
     CodegenError, SolveTemplateRenderer, render_ast_template_with_name, render_dae_template,
-    render_dae_template_with_name, render_flat_template_with_name,
+    render_dae_template_with_name, render_flat_template_with_dae,
 };
 use rumoca_compile::compile::{
     Dae, DaeCompilationResult as CompileDaeCompilationResult, FlatModel, ParsedSourceRootLoad,
@@ -238,8 +238,10 @@ impl CompilationResult {
                     .render_with_name(template, model_name)
                     .map_err(CompilerError::TemplateError)
             }
-            TemplateIr::Flat => render_flat_template_with_name(&self.flat, template, model_name)
-                .map_err(CompilerError::TemplateError),
+            TemplateIr::Flat => {
+                render_flat_template_with_dae(&self.flat, &self.dae, template, model_name)
+                    .map_err(CompilerError::TemplateError)
+            }
             TemplateIr::Ast => {
                 render_ast_template_with_name(self.resolved.inner(), template, model_name)
                     .map_err(CompilerError::TemplateError)
