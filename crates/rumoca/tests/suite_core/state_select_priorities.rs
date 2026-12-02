@@ -15,7 +15,7 @@ fn dae(source: &str, model: &str) -> std::sync::Arc<rumoca_ir_dae::Dae> {
         .dae
 }
 
-fn integrated(source: &str, model: &str) -> Vec<String> {
+pub(super) fn integrated(source: &str, model: &str) -> Vec<String> {
     let mut names = rumoca_phase_solve::integrated_state_names(&dae(source, model)).unwrap();
     names.sort();
     names

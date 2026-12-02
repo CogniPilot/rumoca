@@ -403,6 +403,98 @@ fn a_constraint_through_a_carried_field_state_is_not_differentiated() {
     assert!(error.contains("structurally singular"), "{error}");
 }
 
+/// `hl` reads one field of the record `make` returns, as MSL's `hl_p(p) =
+/// hvl_p(p, boilingcurve_p(p))` does, and its supplied derivative reads the
+/// field its own arm wrote (`noDerivative = r`, MLS 3.7 §12.7.1): the fields
+/// are handed on, not differentiated. `x` is preferred over `U = x^2`, so the
+/// derivative is needed to reduce the index.
+const PREFERRED: &str = r#"
+model Preferred
+  record R
+    Real h;
+    Real a;
+    Real b;
+  end R;
+  function make
+    input Real x;
+    output R r;
+  algorithm
+    r.h := x*x;
+    if x > 1.2 then
+      r.a := 2*x;
+    else
+      r.b := -2*x;
+    end if;
+  end make;
+  function hl
+    input Real x;
+    output Real h;
+  algorithm
+    h := hvl(x, make(x));
+    annotation(Inline = true);
+  end hl;
+  function hvl
+    input Real x;
+    input R r;
+    output Real h;
+  algorithm
+    h := r.h;
+    annotation(derivative(noDerivative = r) = hvl_der, Inline = false, LateInline = true);
+  end hvl;
+  function hvl_der
+    input Real x;
+    input R r;
+    input Real x_der;
+    output Real h_der;
+  algorithm
+    if x > 1.2 then
+      h_der := READ*x_der;
+    else
+      h_der := -r.b*x_der;
+    end if;
+    annotation(Inline = true);
+  end hvl_der;
+  Real x(start = 1, stateSelect = StateSelect.prefer);
+  Real U;
+equation
+  der(U) = 1;
+  U = hl(x);
+initial equation
+  x = 1;
+end Preferred;
+"#;
+
+/// The preferred state is selected by differentiating through the supplied
+/// derivative, and the solution is exact on both arms: `U = x^2`, `der(U) = 1`
+/// and `x(0) = 1` give `x = sqrt(1 + t)`, which passes 1.2 at t = 0.44.
+#[test]
+fn a_supplied_derivative_receives_the_field_states_of_its_function() {
+    let source = PREFERRED.replace("READ", "r.a");
+    assert_eq!(
+        super::state_select_priorities::integrated(&source, "Preferred"),
+        ["x"]
+    );
+    let result = simulate("Preferred", &source).expect("the preferred state integrates");
+    let x = column(&result, "x");
+    for (sample, time) in result.times.iter().enumerate() {
+        let expected = (1.0 + time).sqrt();
+        assert!(
+            (x[sample] - expected).abs() < 1e-5,
+            "x({time}) = {}, expected {expected}",
+            x[sample]
+        );
+    }
+}
+
+/// The derivative's reads are checked like any other: one that reads the
+/// field the other arm wrote fails at that read, when its path executes.
+#[test]
+fn a_supplied_derivative_that_reads_an_unwritten_field_fails_at_that_read() {
+    let error = simulate("Preferred", &PREFERRED.replace("READ", "(-r.b)"))
+        .expect_err("above 1.2 `make` wrote `a` and the derivative reads `b`");
+    assert!(error.contains("used without a value"), "{error}");
+}
+
 /// The C FMI targets have no calling convention for a carried field state, so
 /// a model whose call hands one across is refused by name at code generation
 /// rather than generated without the check at the read (#686).
