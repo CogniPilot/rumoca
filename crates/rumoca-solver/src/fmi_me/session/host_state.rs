@@ -129,7 +129,10 @@ pub(super) fn update_discrete_states_to_completion(
     kernel: &mut SolveMeKernel,
     time: f64,
 ) -> Result<MeDiscreteStates, MeSessionError> {
-    let mut discrete = kernel.update_discrete_states()?;
+    let mut discrete = {
+        let _span = tracing::debug_span!("me_update_discrete_states").entered();
+        kernel.update_discrete_states()?
+    };
     let mut iterations = 1usize;
     let mut values_changed = discrete.values_of_continuous_states_changed;
     let mut nominals_changed = discrete.nominals_of_continuous_states_changed;
@@ -141,7 +144,10 @@ pub(super) fn update_discrete_states_to_completion(
                 limit: EVENT_ITERATION_LIMIT,
             });
         }
-        discrete = kernel.update_discrete_states()?;
+        discrete = {
+            let _span = tracing::debug_span!("me_update_discrete_states").entered();
+            kernel.update_discrete_states()?
+        };
         values_changed |= discrete.values_of_continuous_states_changed;
         nominals_changed |= discrete.nominals_of_continuous_states_changed;
     }
