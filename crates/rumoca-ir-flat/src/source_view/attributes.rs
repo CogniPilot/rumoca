@@ -140,17 +140,9 @@ impl<'model> SourceAttributeCatalog<'model> {
             Expression::Array { elements, kind, .. } => {
                 let operands = elements
                     .iter()
-                    .map(|element| {
-                        self.dimensions(element)?
-                            .into_iter()
-                            .map(|dimension| usize::try_from(dimension).ok())
-                            .collect::<Option<Vec<_>>>()
-                    })
+                    .map(|element| self.dimensions(element))
                     .collect::<Option<Vec<_>>>()?;
-                kind.checked_dimensions(&operands)?
-                    .into_iter()
-                    .map(|dimension| i64::try_from(dimension).ok())
-                    .collect()
+                kind.checked_signed_dimensions(&operands)
             }
             // Calls, selections and compound expressions need their own retained
             // canonical shape facts. Unknown is never treated as scalar here.

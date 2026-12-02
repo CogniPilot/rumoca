@@ -16,7 +16,7 @@ pub(crate) enum ExpressionShape {
     Other,
 }
 
-pub(crate) fn expression_shape_from_dims(dims: &[i64]) -> ExpressionShape {
+fn expression_shape_from_dims(dims: &[i64]) -> ExpressionShape {
     match dims {
         [] => ExpressionShape::Scalar,
         [n] => ExpressionShape::Vector((*n).max(0)),
@@ -69,9 +69,7 @@ fn infer_component_ref_dims(
     project_component_dims_by_subscripts(dims, cr, prefix, ctx)
 }
 
-pub(crate) fn strip_subscripts_from_component_ref(
-    cr: &ast::ComponentReference,
-) -> ast::ComponentReference {
+fn strip_subscripts_from_component_ref(cr: &ast::ComponentReference) -> ast::ComponentReference {
     let mut stripped = cr.clone();
     for part in &mut stripped.parts {
         part.subs = None;
@@ -79,7 +77,7 @@ pub(crate) fn strip_subscripts_from_component_ref(
     stripped
 }
 
-pub(crate) fn project_component_dims_by_subscripts(
+fn project_component_dims_by_subscripts(
     dims: &[i64],
     cr: &ast::ComponentReference,
     prefix: &ast::QualifiedName,
@@ -162,10 +160,29 @@ fn range_subscript_cardinality(
     i64::try_from(count).ok()
 }
 
-pub(crate) fn combine_additive_shapes(
-    lhs: ExpressionShape,
-    rhs: ExpressionShape,
-) -> ExpressionShape {
+fn combine_mul_shapes(lhs: ExpressionShape, rhs: ExpressionShape) -> ExpressionShape {
+    let (Some(lhs), Some(rhs)) = (shape_dims(lhs), shape_dims(rhs)) else {
+        return ExpressionShape::Other;
+    };
+    match rumoca_core::multiplication_dimensions(&lhs, &rhs).as_deref() {
+        Some([]) => ExpressionShape::Scalar,
+        Some([count]) => ExpressionShape::Vector(*count),
+        Some([rows, columns]) => ExpressionShape::Matrix(*rows, *columns),
+        _ => ExpressionShape::Other,
+    }
+}
+
+/// The dimensions of a known shape.
+fn shape_dims(shape: ExpressionShape) -> Option<Vec<i64>> {
+    match shape {
+        ExpressionShape::Scalar => Some(Vec::new()),
+        ExpressionShape::Vector(count) => Some(vec![count]),
+        ExpressionShape::Matrix(rows, columns) => Some(vec![rows, columns]),
+        ExpressionShape::Other => None,
+    }
+}
+
+fn combine_elementwise_shapes(lhs: ExpressionShape, rhs: ExpressionShape) -> ExpressionShape {
     match (lhs, rhs) {
         (ExpressionShape::Scalar, ExpressionShape::Scalar) => ExpressionShape::Scalar,
         (ExpressionShape::Vector(n), ExpressionShape::Scalar)
@@ -184,53 +201,7 @@ pub(crate) fn combine_additive_shapes(
     }
 }
 
-pub(crate) fn combine_mul_shapes(lhs: ExpressionShape, rhs: ExpressionShape) -> ExpressionShape {
-    match (lhs, rhs) {
-        (ExpressionShape::Scalar, ExpressionShape::Scalar) => ExpressionShape::Scalar,
-        (ExpressionShape::Vector(n), ExpressionShape::Scalar)
-        | (ExpressionShape::Scalar, ExpressionShape::Vector(n)) => ExpressionShape::Vector(n),
-        (ExpressionShape::Matrix(r, c), ExpressionShape::Scalar)
-        | (ExpressionShape::Scalar, ExpressionShape::Matrix(r, c)) => ExpressionShape::Matrix(r, c),
-        // Modelica vector * vector is dot-product.
-        (ExpressionShape::Vector(a), ExpressionShape::Vector(b)) if a == b => {
-            ExpressionShape::Scalar
-        }
-        (ExpressionShape::Vector(v), ExpressionShape::Matrix(r, c)) if v == r => {
-            ExpressionShape::Vector(c)
-        }
-        (ExpressionShape::Matrix(r, c), ExpressionShape::Vector(v)) if c == v => {
-            ExpressionShape::Vector(r)
-        }
-        (ExpressionShape::Matrix(r1, c1), ExpressionShape::Matrix(r2, c2)) if c1 == r2 => {
-            ExpressionShape::Matrix(r1, c2)
-        }
-        _ => ExpressionShape::Other,
-    }
-}
-
-pub(crate) fn combine_elementwise_shapes(
-    lhs: ExpressionShape,
-    rhs: ExpressionShape,
-) -> ExpressionShape {
-    match (lhs, rhs) {
-        (ExpressionShape::Scalar, ExpressionShape::Scalar) => ExpressionShape::Scalar,
-        (ExpressionShape::Vector(n), ExpressionShape::Scalar)
-        | (ExpressionShape::Scalar, ExpressionShape::Vector(n)) => ExpressionShape::Vector(n),
-        (ExpressionShape::Matrix(r, c), ExpressionShape::Scalar)
-        | (ExpressionShape::Scalar, ExpressionShape::Matrix(r, c)) => ExpressionShape::Matrix(r, c),
-        (ExpressionShape::Vector(a), ExpressionShape::Vector(b)) if a == b => {
-            ExpressionShape::Vector(a)
-        }
-        (ExpressionShape::Matrix(r1, c1), ExpressionShape::Matrix(r2, c2))
-            if r1 == r2 && c1 == c2 =>
-        {
-            ExpressionShape::Matrix(r1, c1)
-        }
-        _ => ExpressionShape::Other,
-    }
-}
-
-pub(crate) fn infer_scalar_rhs_shape(
+fn infer_scalar_rhs_shape(
     lhs_shape: ExpressionShape,
     rhs_shape: ExpressionShape,
 ) -> ExpressionShape {
@@ -242,7 +213,7 @@ pub(crate) fn infer_scalar_rhs_shape(
     }
 }
 
-pub(crate) fn infer_binary_shape(
+fn infer_binary_shape(
     op: &rumoca_core::OpBinary,
     lhs_shape: ExpressionShape,
     rhs_shape: ExpressionShape,
@@ -251,11 +222,11 @@ pub(crate) fn infer_binary_shape(
         rumoca_core::OpBinary::Add
         | rumoca_core::OpBinary::Sub
         | rumoca_core::OpBinary::AddElem
-        | rumoca_core::OpBinary::SubElem => combine_additive_shapes(lhs_shape, rhs_shape),
-        rumoca_core::OpBinary::Mul => combine_mul_shapes(lhs_shape, rhs_shape),
-        rumoca_core::OpBinary::MulElem
+        | rumoca_core::OpBinary::SubElem
+        | rumoca_core::OpBinary::MulElem
         | rumoca_core::OpBinary::DivElem
         | rumoca_core::OpBinary::ExpElem => combine_elementwise_shapes(lhs_shape, rhs_shape),
+        rumoca_core::OpBinary::Mul => combine_mul_shapes(lhs_shape, rhs_shape),
         rumoca_core::OpBinary::Div | rumoca_core::OpBinary::Exp => {
             infer_scalar_rhs_shape(lhs_shape, rhs_shape)
         }
@@ -440,7 +411,7 @@ fn infer_expression_ndims(
     }
 }
 
-pub(crate) fn shape_scalar_size(shape: ExpressionShape) -> Option<usize> {
+fn shape_scalar_size(shape: ExpressionShape) -> Option<usize> {
     match shape {
         ExpressionShape::Scalar => Some(1),
         ExpressionShape::Vector(n) => Some(n.max(0) as usize),
@@ -451,7 +422,7 @@ pub(crate) fn shape_scalar_size(shape: ExpressionShape) -> Option<usize> {
     }
 }
 
-pub(crate) fn dims_scalar_size(dims: &[i64]) -> usize {
+fn dims_scalar_size(dims: &[i64]) -> usize {
     if dims.is_empty() {
         1
     } else {
@@ -486,23 +457,8 @@ pub(crate) fn infer_simple_equation_scalar_count(
     let lhs_shape = infer_expression_shape(lhs, prefix, ctx);
     let rhs_shape = infer_expression_shape(rhs, prefix, ctx);
 
-    match (lhs_shape, rhs_shape) {
-        (ExpressionShape::Scalar, ExpressionShape::Scalar) => return 1,
-        (ExpressionShape::Vector(n), ExpressionShape::Scalar)
-        | (ExpressionShape::Scalar, ExpressionShape::Vector(n)) => return n.max(0) as usize,
-        (ExpressionShape::Matrix(r, c), ExpressionShape::Scalar)
-        | (ExpressionShape::Scalar, ExpressionShape::Matrix(r, c)) => {
-            return (r.max(0) as usize).saturating_mul(c.max(0) as usize);
-        }
-        (ExpressionShape::Vector(a), ExpressionShape::Vector(b)) if a == b => {
-            return a.max(0) as usize;
-        }
-        (ExpressionShape::Matrix(r1, c1), ExpressionShape::Matrix(r2, c2))
-            if r1 == r2 && c1 == c2 =>
-        {
-            return (r1.max(0) as usize).saturating_mul(c1.max(0) as usize);
-        }
-        _ => {}
+    if let Some(size) = shape_scalar_size(combine_elementwise_shapes(lhs_shape, rhs_shape)) {
+        return size;
     }
 
     // Prefer LHS shape when available (equation result shape is usually driven by LHS).

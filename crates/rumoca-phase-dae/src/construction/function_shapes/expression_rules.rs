@@ -993,17 +993,8 @@ fn binary_shape(
     span: Span,
 ) -> Result<ValueShape, ToDaeError> {
     match operator {
-        OpBinary::Mul => match (lhs.as_slice(), rhs.as_slice()) {
-            ([], _) => Ok(rhs),
-            (_, []) => Ok(lhs),
-            ([lhs_n], [rhs_n]) if lhs_n == rhs_n => Ok(Vec::new()),
-            ([rows, inner], [rhs_inner]) if inner == rhs_inner => Ok(vec![*rows]),
-            ([lhs_inner], [rhs_inner, columns]) if lhs_inner == rhs_inner => Ok(vec![*columns]),
-            ([rows, inner], [rhs_inner, columns]) if inner == rhs_inner => {
-                Ok(vec![*rows, *columns])
-            }
-            _ => shape_mismatch(span),
-        },
+        OpBinary::Mul => rumoca_core::multiplication_dimensions(&lhs, &rhs)
+            .map_or_else(|| shape_mismatch(span), Ok),
         OpBinary::Div => {
             if rhs.is_empty() {
                 Ok(lhs)

@@ -16,6 +16,9 @@ pub use component_refs_and_functions::*;
 mod generated_names;
 pub use generated_names::*;
 
+mod shape_rules;
+pub use shape_rules::*;
+
 mod reference_serde;
 pub use reference_serde::ReferenceContractError;
 
@@ -1563,6 +1566,19 @@ impl ArrayConstructor {
                 dimensions[axis].checked_add(operand.get(axis).copied().unwrap_or(1))?;
         }
         Some(dimensions)
+    }
+
+    /// [`Self::checked_dimensions`] over signed extents, which the Flat model
+    /// and constant evaluation use. A negative extent is no dimension.
+    pub fn checked_signed_dimensions(self, operands: &[Vec<i64>]) -> Option<Vec<i64>> {
+        let operands = operands
+            .iter()
+            .map(|shape| shape.iter().map(|&n| usize::try_from(n).ok()).collect())
+            .collect::<Option<Vec<Vec<usize>>>>()?;
+        self.checked_dimensions(&operands)?
+            .into_iter()
+            .map(|n| i64::try_from(n).ok())
+            .collect()
     }
 }
 

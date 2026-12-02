@@ -61,17 +61,9 @@ pub(crate) fn infer_array_dims_from_expression(
 ) -> Option<Vec<i64>> {
     let shapes = elements
         .iter()
-        .map(|element| {
-            infer_expr_dims(element, var_dims, function_output_dims)?
-                .into_iter()
-                .map(|n| usize::try_from(n).ok())
-                .collect()
-        })
-        .collect::<Option<Vec<Vec<usize>>>>()?;
-    kind.checked_dimensions(&shapes)?
-        .into_iter()
-        .map(|n| i64::try_from(n).ok())
-        .collect()
+        .map(|element| infer_expr_dims(element, var_dims, function_output_dims))
+        .collect::<Option<Vec<_>>>()?;
+    kind.checked_signed_dimensions(&shapes)
 }
 
 pub(crate) fn infer_array_comprehension_dims(
