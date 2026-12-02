@@ -1,66 +1,56 @@
 # RML, the rumoca Modelica library
 
-Vendor independent: plain standard Modelica, usable from any tool. It holds two
-libraries:
+Vendor independent: plain standard Modelica, usable from any tool.
 
-- **Numerics**: numerical methods, such as linear solves, polynomials and
-  optimization.
-- **Robotics**: models and algorithms for vehicles and robots, built on
-  Numerics.
-
-## Use them
+## Use it
 
 With rumoca, put this directory on `MODELICAPATH`, next to the Modelica Standard
-Library, which some Robotics packages use:
+Library, which some packages use:
 
 ```sh
 export MODELICAPATH=/path/to/rumoca/modelica:/path/to/ModelicaStandardLibrary
 rumoca sim Example.mo --model Example --t-end 1 --output example.html
 ```
 
-Neither library is built into rumoca; use them from `MODELICAPATH`.
+The packages are not built into rumoca; use them from `MODELICAPATH`.
 
-With OpenModelica, load the library from a script:
+With OpenModelica, load the packages you use from a script:
 
 ```modelica
-loadFile("/path/to/rumoca/modelica/Numerics/package.mo");
-loadFile("/path/to/rumoca/modelica/Robotics/package.mo");
+loadFile("/path/to/rumoca/modelica/LinearAlgebra/package.mo");
 ```
 
 `Example.mo`:
 
 ```modelica
 model Example
-  import Numerics.LinearAlgebra.solve;
+  import LinearAlgebra.solve;
   Real x[2, 1] = solve([2, 0; 0, 4], [1 + time; 1]);
 end Example;
 ```
 
 ## Packages
 
-| Numerics | |
+| Package | |
 |---|---|
-| `LinearAlgebra` | Dimension-generic numerical linear algebra for estimation and control |
-| `MathUtilities` | General scalar and array math utilities |
-| `Optimization` | Convex optimization primitives for contact and control |
-| `Polynomials` | Dimension-generic polynomial construction and analysis |
-
-| Robotics | |
-|---|---|
-| `Avionics` | Sensor and navigation contracts |
+| `Avionics` | Pure-Modelica sensor and navigation contracts |
 | `Collision` | Rigid-shape queries and balanced contact wrenches |
 | `Control` | Reusable control algorithms |
 | `Estimation` | Aided inertial filters and delayed fusion |
 | `Geodesy` | Local-frame and geodetic conversion helpers |
 | `LieGroups` | Lie group library for rigid body mechanics |
+| `LinearAlgebra` | Dimension-generic numerical linear algebra for estimation and control |
 | `Marine` | Surface and submerged marine vehicle simulation |
+| `MathUtilities` | General scalar and array math utilities |
 | `Meshing` | Three-dimensional finite-volume meshes for closed triangulated solids |
-| `MultiBodyLie` | Multibody mechanics on articulated-body connectors |
+| `MultiBodyLie` | MSL MultiBody rewritten on articulated-body connectors (layout and names follow Modelica.Mechanics.MultiBody) |
 | `NeuralNetworks` | Shape-static neural-network inference primitives |
+| `Optimization` | Convex optimization primitives for contact and control |
 | `Planning` | Path and trajectory planning algorithms |
+| `Polynomials` | Dimension-generic polynomial construction and analysis |
 | `RigidBody` | Reusable rigid-body dynamics |
 | `SLAM` | Visual inertial localization, mapping and loop closure |
-| `Tests` | Assertion-based tests for the Robotics packages |
+| `Tests` | Assertion-based tests for the reusable Modelica libraries |
 | `Vehicles` | Reusable vehicle models and named vehicle configurations |
 | `Vision` | Calibrated visual acquisition, matching and registration |
 

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Run the rumoca checks of the libraries in modelica/ (rumoca-checks.txt):
 # each model is lowered, simulated or generated with the given CLI, and the
-# script fails if any of them fails. Models are named as before the move; the
-# root package (Numerics or Robotics) is added here.
+# script fails if any of them fails.
 #
 #   infra/modelica_models/check_with_rumoca.sh <rumoca-cli> <msl-dir>
 set -euo pipefail
@@ -16,12 +15,8 @@ export MODELICAPATH=$msl
 failed=0
 while read -r kind model argument; do
   case $kind in ''|'#'*) continue ;; esac
-  case ${model%%.*} in
-    LinearAlgebra|Polynomials|Optimization|MathUtilities) library=Numerics ;;
-    *) library=Robotics ;;
-  esac
-  name=$library.$model
-  file=$root/$library/package.mo
+  name=$model
+  file=$root/${model%%.*}/package.mo
   case $kind in
     dae) command=("$cli" compile "$file" --model "$name" --source-root "$root" --emit dae-json --output "$out/$name.dae.json") ;;
     galec) command=("$cli" compile "$file" --model "$name" --source-root "$root" --target galec-production --output "$out/$name") ;;

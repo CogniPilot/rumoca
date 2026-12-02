@@ -1,4 +1,4 @@
-# The models the modelica_models CI checked with rumoca, with old names.
+# The models the modelica_models CI checked with rumoca.
 # kind model argument: dae = lower to DAE JSON, sim = simulate to the given end time, galec = GALEC production code.
 dae Tests.All -
 sim Tests.MicroduckTests.InitialPose 0.0
