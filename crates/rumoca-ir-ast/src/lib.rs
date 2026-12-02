@@ -47,6 +47,7 @@ mod modelica;
 mod modification_merge;
 pub use modification_merge::{ClassifyNested, MergeRefusal, NestedArguments};
 mod nodes;
+mod operator_record;
 pub mod scope;
 mod semantic_identity;
 pub mod state_machines;
@@ -78,6 +79,9 @@ pub use external_object::{
     ExternalObjectLifecycle, ExternalObjectLifecycleError, ExternalObjectLifecycleRole,
 };
 pub use nodes::*;
+pub use operator_record::{
+    CONSTRUCTOR_OPERATOR, declared_record_constructors, is_field_identity_constructor,
+};
 pub use semantic_identity::{
     classes_are_semantically_compatible, components_are_semantically_compatible,
 };

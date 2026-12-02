@@ -752,7 +752,9 @@ pub(crate) fn try_extract_named_record_constructor_constant(
     scope: &str,
     full_name: &str,
 ) -> Option<rumoca_core::Expression> {
-    if refuse_record_call_binding_a_final_field(ctx, full_name, expr) {
+    if calls_declared_constructor(expr, ctx)
+        || refuse_record_call_binding_a_final_field(ctx, full_name, expr)
+    {
         return None;
     }
     let (constructor, named_fields) = extract_named_record_constructor_fields(expr)?;
@@ -827,6 +829,15 @@ pub(crate) fn try_extract_named_record_constructor_constant(
         is_constructor: true,
         span: expr.span(),
     })
+}
+
+/// Whether `expr` calls a record that declares its own constructors, so its
+/// arguments are a constructor function's inputs (MLS 3.7 §14.3).
+fn calls_declared_constructor(expr: &ast::Expression, ctx: &Context) -> bool {
+    matches!(expr, ast::Expression::FunctionCall { comp, .. }
+        if comp
+            .target_def_id()
+            .is_some_and(|class| ctx.declared_constructor_records.contains(&class)))
 }
 
 /// A record constructor call with any mix of positional and named arguments

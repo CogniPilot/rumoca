@@ -73,14 +73,18 @@ fn collect_identity_operator_constructors<'a>(
     if !visited.insert(record_ptr) {
         return;
     }
-    if let Some(operator) = record.classes.get("'constructor'") {
+    if let Some(operator) = record.classes.get(ast::CONSTRUCTOR_OPERATOR) {
         candidates.extend(
             operator
                 .classes
                 .values()
                 .filter(|candidate| candidate.class_type == rumoca_core::ClassType::Function)
                 .filter(|candidate| {
-                    operator_constructor_is_field_identity(record, candidate, constructor)
+                    ast::is_field_identity_constructor(
+                        record,
+                        candidate,
+                        constructor.inputs.iter().map(|field| &field.name),
+                    )
                 }),
         );
     }
@@ -99,59 +103,6 @@ fn collect_identity_operator_constructors<'a>(
             );
         }
     }
-}
-
-fn operator_constructor_is_field_identity(
-    record: &ast::ClassDef,
-    candidate: &ast::ClassDef,
-    constructor: &rumoca_core::Function,
-) -> bool {
-    let inputs = candidate
-        .components
-        .values()
-        .filter(|component| matches!(component.causality, rumoca_core::Causality::Input(_)))
-        .collect::<Vec<_>>();
-    let outputs = candidate
-        .components
-        .values()
-        .filter(|component| matches!(component.causality, rumoca_core::Causality::Output(_)))
-        .collect::<Vec<_>>();
-    inputs.len() == constructor.inputs.len()
-        && inputs
-            .iter()
-            .zip(&constructor.inputs)
-            .all(|(input, field)| input.name == field.name)
-        && matches!(outputs.as_slice(), [output] if identity_output(record, output, &inputs))
-}
-
-fn identity_output(
-    record: &ast::ClassDef,
-    output: &ast::Component,
-    inputs: &[&ast::Component],
-) -> bool {
-    if output.type_def_id.or(output.type_name.def_id) != record.def_id
-        || output.modifications.len() != inputs.len()
-    {
-        return false;
-    }
-    inputs.iter().all(|input| {
-        output
-            .modifications
-            .get(&input.name)
-            .is_some_and(|value| identity_input_reference(value, input))
-    })
-}
-
-fn identity_input_reference(value: &ast::Expression, input: &ast::Component) -> bool {
-    let ast::Expression::ComponentReference(reference) = value else {
-        return false;
-    };
-    let [part] = reference.parts.as_slice() else {
-        return false;
-    };
-    part.ident.text.as_ref() == input.name
-        && part.subs.as_ref().is_none_or(Vec::is_empty)
-        && reference.root_def_id() == input.def_id
 }
 
 fn constructor_inputs_match(

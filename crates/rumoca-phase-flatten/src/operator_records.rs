@@ -228,6 +228,8 @@ impl Scope for ModelScope {
         }
         match self.variables.get(name) {
             Some((Some(scalar), 0)) => *scalar,
+            // The predefined independent variable is a Real (MLS §3.6.7).
+            None if name == "time" => OperandType::Numeric { integer: false },
             _ => OperandType::Other,
         }
     }
@@ -722,14 +724,14 @@ impl ExpressionRewriter for Resolver<'_, '_, '_> {
             Expression::FunctionCall {
                 name,
                 args,
-                is_constructor: true,
+                is_constructor: false,
                 span,
             } => self
                 .resolve_constructor(&name, &args, span)
                 .unwrap_or(Expression::FunctionCall {
                     name,
                     args,
-                    is_constructor: true,
+                    is_constructor: false,
                     span,
                 }),
             other => other,
@@ -738,49 +740,98 @@ impl ExpressionRewriter for Resolver<'_, '_, '_> {
 }
 
 impl Resolver<'_, '_, '_> {
-    /// MLS §14.3: `C(0)` of an operator record whose implicit record
-    /// constructor cannot take the arguments calls the `'constructor'`
-    /// function that accepts them (`Complex.'constructor'.fromReal`).
+    /// MLS §14.3: a call of an operator record that declares `'constructor'`
+    /// is a call of the unique constructor function that takes its arguments.
+    /// Exactly one function must match: no match is an error, since such a
+    /// record has no automatic constructor, and so are several (MLS §14.2).
+    ///
+    /// A call flatten has built itself (`is_constructor`) is the record's
+    /// value field by field and is not a written constructor call.
     fn resolve_constructor(
         &mut self,
         name: &rumoca_core::Reference,
         args: &[Expression],
         span: Span,
     ) -> Option<Expression> {
-        if args.iter().any(is_named_argument) {
-            return None;
-        }
         let record = name.component_ref()?.target_def_id();
+        let classes = self.catalog.classes;
+        ast::declared_record_constructors(classes.get(record)?, |id| classes.get(id))?;
         let owner = self.catalog.owner(record)?;
-        let required_fields = self
-            .catalog
-            .classes
-            .get(record)?
-            .components
-            .values()
-            .filter(|field| field.binding.is_none() && !field.has_explicit_binding)
-            .count();
-        if args.len() >= required_fields {
-            return None;
-        }
-        let operands: Vec<OperandType> = args.iter().map(|arg| self.operand_type(arg)).collect();
-        match self.unique_match(&[owner], "'constructor'", &operands, span) {
-            Ok(Some(function)) => Some(self.call(function.def_id, args.to_vec(), span)),
-            Ok(None) => None,
-            Err(error) => {
-                self.error.get_or_insert(error);
-                None
+        let arguments: Vec<(Option<String>, OperandType)> = args
+            .iter()
+            .map(|arg| match named_argument(arg) {
+                Some((input, value)) => (Some(input.to_string()), self.operand_type(value)),
+                None => (None, self.operand_type(arg)),
+            })
+            .collect();
+        let mut matches = self.catalog.functions(owner, ast::CONSTRUCTOR_OPERATOR);
+        matches.retain(|function| takes_arguments(function, &arguments));
+        let reason = match matches.as_slice() {
+            [function] => return Some(self.call(function.def_id, args.to_vec(), span)),
+            [] if arguments
+                .iter()
+                .any(|(_, operand)| *operand == OperandType::Other) =>
+            {
+                "the type of an argument is not known here, so no `'constructor'` function is selected"
             }
-        }
+            [] => "no `'constructor'` function of the operator record takes these arguments",
+            _ => "more than one `'constructor'` function takes these arguments",
+        };
+        self.error
+            .get_or_insert(FlattenError::invalid_function_call_args(
+                name.as_str(),
+                format!("{reason} (MLS §14.3)"),
+                span,
+            ));
+        None
     }
 }
 
-fn is_named_argument(arg: &Expression) -> bool {
-    matches!(
-        arg,
-        Expression::FunctionCall { name, is_constructor: true, .. }
-            if name.as_str().starts_with(rumoca_core::NAMED_FUNCTION_ARG_PREFIX)
-    )
+/// The input a named argument names, and its value.
+fn named_argument(arg: &Expression) -> Option<(&str, &Expression)> {
+    let Expression::FunctionCall {
+        name,
+        args,
+        is_constructor: true,
+        ..
+    } = arg
+    else {
+        return None;
+    };
+    let input = name
+        .as_str()
+        .strip_prefix(rumoca_core::NAMED_FUNCTION_ARG_PREFIX)?;
+    match args.as_slice() {
+        [value] => Some((input, value)),
+        _ => None,
+    }
+}
+
+/// Whether a call with `arguments` (each positional, or naming its input) is
+/// a valid match for `function` (MLS §14.2): every argument fills an input of
+/// its own that accepts it, and every input left has a default.
+fn takes_arguments(
+    function: &OperatorFunction,
+    arguments: &[(Option<String>, OperandType)],
+) -> bool {
+    let mut filled = vec![false; function.inputs.len()];
+    for (index, (named, operand)) in arguments.iter().enumerate() {
+        let input = match named {
+            Some(named) => function.names.iter().position(|(name, _)| name == named),
+            None => Some(index),
+        };
+        let Some(input) = input.filter(|input| *input < filled.len()) else {
+            return false;
+        };
+        if filled[input] || !input_accepts(function.inputs[input], *operand) {
+            return false;
+        }
+        filled[input] = true;
+    }
+    filled
+        .iter()
+        .zip(&function.names)
+        .all(|(filled, (_, defaulted))| *filled || *defaulted)
 }
 
 impl StatementRewriter for Resolver<'_, '_, '_> {}

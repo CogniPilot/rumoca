@@ -32,7 +32,12 @@ fn constructor_integer_field(
     depth: usize,
 ) -> Option<i64> {
     let record = env.tree.get_class_by_def_id(constructor.target_def_id()?)?;
-    if record.class_type != rumoca_core::ClassType::Record {
+    // A record that declares its own constructors is built by calling one of
+    // them (MLS 3.7 §14.3), not field by field.
+    if record.class_type != rumoca_core::ClassType::Record
+        || ast::declared_record_constructors(record, |id| env.tree.get_class_by_def_id(id))
+            .is_some()
+    {
         return None;
     }
     let mut fields = (env.resolve_class_components)(env.tree, record);

@@ -1,9 +1,19 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
 
+use crate::errors::FlattenError;
 use crate::{ast, flat};
 use rumoca_core::{ExpressionRewriter, StatementRewriter};
 
-pub(crate) fn mark_record_constructor_calls(flat: &mut flat::Model, tree: &ast::ClassTree) {
+/// Mark every call of a record class as a call of its automatic constructor.
+///
+/// A record that declares its own constructors has none (MLS 3.7 §14.3): a
+/// call of one that operator resolution did not replace by a constructor
+/// function call is refused (EF016).
+pub(crate) fn mark_record_constructor_calls(
+    flat: &mut flat::Model,
+    tree: &ast::ClassTree,
+) -> Result<(), FlattenError> {
     let constructor_def_ids = tree
         .def_map
         .keys()
@@ -13,8 +23,21 @@ pub(crate) fn mark_record_constructor_calls(flat: &mut flat::Model, tree: &ast::
                 .is_some_and(|class_def| class_def.class_type == rumoca_core::ClassType::Record)
         })
         .collect::<HashSet<_>>();
+    let declared_constructor_records = constructor_def_ids
+        .iter()
+        .copied()
+        .filter(|def_id| {
+            tree.get_class_by_def_id(*def_id).is_some_and(|record| {
+                ast::declared_record_constructors(record, |id| tree.get_class_by_def_id(id))
+                    .is_some()
+            })
+        })
+        .collect::<HashSet<_>>();
+    let refusal = RefCell::new(None);
     let marker = ConstructorMarker {
         constructor_def_ids: &constructor_def_ids,
+        declared_constructor_records: &declared_constructor_records,
+        refusal: &refusal,
     };
     for var in flat.variables.values_mut() {
         marker.mark_opt_expr(&mut var.binding);
@@ -76,11 +99,17 @@ pub(crate) fn mark_record_constructor_calls(flat: &mut flat::Model, tree: &ast::
         }
         marker.mark_statements(&mut function.body);
     }
+    match refusal.into_inner() {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
 }
 
 #[derive(Clone, Copy)]
 struct ConstructorMarker<'a> {
     constructor_def_ids: &'a HashSet<rumoca_core::DefId>,
+    declared_constructor_records: &'a HashSet<rumoca_core::DefId>,
+    refusal: &'a RefCell<Option<FlattenError>>,
 }
 
 impl ConstructorMarker<'_> {
@@ -168,6 +197,29 @@ impl ConstructorMarker<'_> {
         }
     }
 
+    /// A call of a record that declares its own constructors must have been
+    /// replaced by a constructor function call (MLS 3.7 §14.3).
+    fn refuse_declared_constructor_call(
+        self,
+        name: &rumoca_core::Reference,
+        span: rumoca_core::Span,
+    ) {
+        let declared = name
+            .target_def_id()
+            .is_some_and(|id| self.declared_constructor_records.contains(&id));
+        if declared {
+            let reason =
+                "a call of an operator record's `'constructor'` is not resolved here (MLS §14.3)";
+            self.refusal
+                .borrow_mut()
+                .get_or_insert(FlattenError::invalid_function_call_args(
+                    name.as_str(),
+                    reason,
+                    span,
+                ));
+        }
+    }
+
     fn is_constructor_call(
         self,
         name: &rumoca_core::Reference,
@@ -189,6 +241,9 @@ impl ExpressionRewriter for ConstructorMarker<'_> {
             span,
         } = expr
         {
+            if !is_constructor {
+                self.refuse_declared_constructor_call(name, *span);
+            }
             return rumoca_core::Expression::FunctionCall {
                 name: name.clone(),
                 args: self.rewrite_expressions(args),
@@ -329,7 +384,7 @@ mod tests {
         model.add_structured_equation(family());
         model.add_initial_structured_equation(family());
 
-        mark_record_constructor_calls(&mut model, &tree);
+        mark_record_constructor_calls(&mut model, &tree).expect("no declared constructors");
         let class_index = ast::ClassDefIndex::from_tree(&tree);
         crate::functions::canonicalize_collected_function_calls(&mut model, &class_index)
             .expect("certified template calls canonicalize exactly");
@@ -364,7 +419,7 @@ mod tests {
         function.add_input(shaped);
         model.add_function(function);
 
-        mark_record_constructor_calls(&mut model, &tree);
+        mark_record_constructor_calls(&mut model, &tree).expect("no declared constructors");
         let class_index = ast::ClassDefIndex::from_tree(&tree);
         crate::functions::canonicalize_collected_function_calls(&mut model, &class_index)
             .expect("certified parameter calls canonicalize exactly");
