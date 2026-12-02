@@ -5,6 +5,7 @@ mod tests {
     use super::*;
     use rumoca_core::InstanceId;
     use rumoca_core::{ClassType, DefId};
+    use rumoca_eval_flat::constant::DeclaredScalar;
     use rumoca_ir_ast as ast;
     use rumoca_ir_ast::{ClassDef, ClassTree, InstanceData};
     use rumoca_ir_flat as flat;
@@ -641,6 +642,63 @@ mod tests {
             .insert("pipe.flowModel.n".to_string(), 2.0);
 
         assert_eq!(ctx.get_integer_param("pipe.flowModel.n"), Some(2));
+    }
+
+    /// An Integer lookup answers for an Integer. A Real of that name whose
+    /// value happens to be whole is still a Real.
+    #[test]
+    fn test_get_integer_param_does_not_answer_from_a_real() {
+        let mut ctx = Context::new();
+        ctx.real_parameter_values
+            .insert("load.PRef".to_string(), 100.0);
+
+        assert_eq!(ctx.get_integer_param("load.PRef"), None);
+    }
+
+    /// A value is written to the one inventory of its declared type (MLS 3.7
+    /// §4.9). A Real bound to the literal `3` is a Real: it gets no entry in
+    /// the Integer inventory, where a later lookup would take it for one.
+    #[test]
+    fn test_a_real_parameter_is_written_to_the_real_inventory_only() {
+        let mut ctx = Context::new();
+        ctx.eval_scalar_passes_declared(DeclaredScalar::Real, &[("gain".to_string(), int_lit(3))]);
+        assert_eq!(ctx.real_parameter_values.get("gain"), Some(&3.0));
+        assert_eq!(ctx.parameter_values.get("gain"), None);
+        assert_eq!(ctx.boolean_parameter_values.get("gain"), None);
+    }
+
+    /// An Integer is written to the Integer inventory only; a Real read of it
+    /// converts on the way out (`lookup_real`), so it needs no Real copy.
+    #[test]
+    fn test_an_integer_parameter_is_written_to_the_integer_inventory_only() {
+        let mut ctx = Context::new();
+        ctx.eval_scalar_passes_declared(DeclaredScalar::Integer, &[("n".to_string(), int_lit(3))]);
+        assert_eq!(ctx.parameter_values.get("n"), Some(&3));
+        assert_eq!(ctx.real_parameter_values.get("n"), None);
+        assert_eq!(
+            rumoca_core::EvalLookup::lookup_real(&ctx, "n", ""),
+            Some(3.0)
+        );
+    }
+
+    /// A Boolean is written to the Boolean inventory, and only a declaration
+    /// of that type is: a Real whose binding spells a Boolean gets no entry.
+    #[test]
+    fn test_only_a_boolean_parameter_is_written_to_the_boolean_inventory() {
+        let flag = Expression::Literal {
+            value: rumoca_core::Literal::Boolean(true),
+            span: test_span(),
+        };
+        let mut ctx = Context::new();
+        ctx.eval_scalar_passes_declared(
+            DeclaredScalar::Boolean,
+            &[("on".to_string(), flag.clone())],
+        );
+        assert_eq!(ctx.boolean_parameter_values.get("on"), Some(&true));
+
+        let mut ctx = Context::new();
+        ctx.eval_scalar_passes_declared(DeclaredScalar::Real, &[("gain".to_string(), flag)]);
+        assert_eq!(ctx.boolean_parameter_values.get("gain"), None);
     }
 
     #[test]
