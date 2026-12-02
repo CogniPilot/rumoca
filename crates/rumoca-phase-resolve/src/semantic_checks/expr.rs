@@ -536,12 +536,58 @@ struct ExprTypeIssuesVisitor<'a> {
 }
 
 impl ExprTypeIssuesVisitor<'_> {
-    /// MLS 12.4.2: a function name is a function argument, not a value.
-    fn visit_call_argument(&mut self, argument: &Expression) -> std::ops::ControlFlow<()> {
-        if self.names_a_function(argument) {
+    /// MLS 12.4.2: a function name is a function argument, not a value, where
+    /// the callee's parameter takes a function.
+    fn visit_call_argument(
+        &mut self,
+        callee: &ComponentReference,
+        position: usize,
+        argument: &Expression,
+    ) -> std::ops::ControlFlow<()> {
+        if self.names_a_function(argument) && self.takes_a_function(callee, position, argument) {
             return Continue(());
         }
         self.visit_expression(argument)
+    }
+
+    /// Whether the parameter an argument fills takes a function. An unresolved
+    /// callee and one that inherits inputs may: their parameters are not read
+    /// here.
+    fn takes_a_function(
+        &self,
+        callee: &ComponentReference,
+        position: usize,
+        argument: &Expression,
+    ) -> bool {
+        let class = callee
+            .target_def_id()
+            .and_then(|def_id| find_class_by_def_id(self.def, def_id));
+        let Some(class) = class else {
+            let [part] = &callee.parts[..] else {
+                return true;
+            };
+            return !rumoca_core::is_builtin_function(&part.ident.text);
+        };
+        if !class.extends.is_empty() {
+            return true;
+        }
+        let mut inputs = class
+            .components
+            .values()
+            .filter(|component| matches!(component.causality, Causality::Input(_)));
+        let parameter = match argument {
+            Expression::NamedArgument { name, .. } => inputs.find(|input| input.name == *name.text),
+            _ => inputs.nth(position),
+        };
+        parameter.is_some_and(|parameter| {
+            let class = parameter
+                .type_def_id
+                .and_then(|def_id| find_class_by_def_id(self.def, def_id));
+            match class {
+                Some(class) => class.class_type == ClassType::Function,
+                None => !rumoca_core::is_builtin_type(&parameter.type_name.to_string()),
+            }
+        })
     }
 
     /// Whether a call argument, by position or by name, is a function's name.
@@ -617,8 +663,11 @@ impl ast::Visitor for ExprTypeIssuesVisitor<'_> {
                     emit_non_boolean_if_condition(cond, self.diags);
                 }
             }
-            Expression::FunctionCall { args, .. } => {
-                return self.visit_each(args, Self::visit_call_argument);
+            Expression::FunctionCall { comp, args, .. } => {
+                for (position, argument) in args.iter().enumerate() {
+                    self.visit_call_argument(comp, position, argument)?;
+                }
+                return Continue(());
             }
             // TYPE-005: Class name used as value in equation
             Expression::ComponentReference(cref) if cref.parts.len() == 1 => {
