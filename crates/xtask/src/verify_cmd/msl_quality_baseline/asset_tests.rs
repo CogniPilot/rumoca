@@ -83,8 +83,16 @@ fn an_asset_that_is_not_json_is_refused() {
 #[test]
 fn a_promoted_asset_is_required_in_ci_and_optional_offline() {
     let root = tempfile::tempdir().unwrap();
-    let ci = |get| AssetSource { in_ci: true, get };
-    let offline = |get| AssetSource { in_ci: false, get };
+    let ci = |get| AssetSource {
+        in_ci: true,
+        get,
+        pinned: None,
+    };
+    let offline = |get| AssetSource {
+        in_ci: false,
+        get,
+        pinned: None,
+    };
     let error = download_promoted_asset(root.path(), &ci(unreachable))
         .unwrap_err()
         .to_string();
@@ -107,6 +115,7 @@ fn a_re_measurement_falls_back_to_the_checked_in_baseline_only_offline() {
     let offline = AssetSource {
         in_ci: false,
         get: unreachable,
+        pinned: None,
     };
     assert_eq!(
         promoted_baseline_or_offline_fallback(root.path(), &offline).unwrap(),
@@ -115,11 +124,13 @@ fn a_re_measurement_falls_back_to_the_checked_in_baseline_only_offline() {
     let ci = AssetSource {
         in_ci: true,
         get: unreachable,
+        pinned: None,
     };
     assert!(promoted_baseline_or_offline_fallback(root.path(), &ci).is_err());
     let promoted = AssetSource {
         in_ci: true,
         get: served,
+        pinned: None,
     };
     assert_eq!(
         promoted_baseline_or_offline_fallback(root.path(), &promoted).unwrap(),
@@ -174,4 +185,34 @@ fn the_promoted_asset_command_fails_without_the_asset_and_never_falls_back() {
     assert!(error.contains("offline"), "{error}");
     assert!(error.contains("never falls back"), "{error}");
     assert!(!out.exists());
+}
+
+/// A run that fetched the asset once reads that copy and never downloads:
+/// `unreachable` would fail if it were called. A pinned copy that is not
+/// JSON is refused.
+#[test]
+fn a_pinned_promoted_asset_is_read_instead_of_downloaded() {
+    let root = tempfile::tempdir().unwrap();
+    let pinned = root.path().join("pinned.json");
+    fs::write(&pinned, ASSET).unwrap();
+    let source = AssetSource {
+        in_ci: true,
+        get: unreachable,
+        pinned: Some(pinned.clone()),
+    };
+    assert_eq!(
+        download_promoted_asset(root.path(), &source).unwrap(),
+        Some(pinned.clone())
+    );
+    fs::write(&pinned, b"not json").unwrap();
+    assert!(download_promoted_asset(root.path(), &source).is_err());
+}
+
+/// CI fetches the run's one promoted asset in the workflow, before xtask is
+/// built; it must fetch the asset xtask reads.
+#[test]
+fn the_workflow_fetches_the_promoted_asset_xtask_reads() {
+    let workflow = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
+    let workflow = fs::read_to_string(workflow).unwrap();
+    assert!(workflow.contains(&format!("            {MSL_QUALITY_BASELINE_ASSET_URL}\n")));
 }

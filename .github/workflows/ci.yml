@@ -1432,6 +1432,32 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+      # One promoted MSL baseline per run: fetched here once, and every shard
+      # and the merge judge against this copy (xtask refuses a shard or merge in
+      # CI without it, and the merge refuses a shard that recorded another).
+      # A promotion landing mid-run then cannot split the run across two
+      # baselines. The URL is xtask's MSL_QUALITY_BASELINE_ASSET_URL, checked
+      # by a test.
+      - name: Fetch the promoted MSL baseline once for this run
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/msl/promoted
+          curl --fail --location --silent --show-error \
+            --retry 5 --retry-all-errors --retry-delay 10 \
+            --output target/msl/promoted/msl_quality_baseline.json \
+            https://github.com/CogniPilot/rumoca/releases/download/msl-quality-baseline/msl_quality_baseline.json
+          jq -e . target/msl/promoted/msl_quality_baseline.json > /dev/null
+          sha256sum target/msl/promoted/msl_quality_baseline.json
+
+      - name: Upload the run's promoted MSL baseline
+        uses: actions/upload-artifact@v6
+        with:
+          name: msl-promoted-baseline
+          path: target/msl/promoted/msl_quality_baseline.json
+          if-no-files-found: error
+          retention-days: 1
+
   # ============================================================================
   # MSL parity gate, sharded. The ~54min root-example parity run (575 models +
   # OMC diff) is split into N round-robin shards over the slowest-first order
@@ -1547,6 +1573,12 @@ jobs:
           path: target/nix-cache
           merge-multiple: true
 
+      - name: Download the run's promoted MSL baseline
+        uses: actions/download-artifact@v8
+        with:
+          name: msl-promoted-baseline
+          path: target/msl/promoted
+
       - name: Import shared Nix closures
         shell: bash
         run: |
@@ -1572,6 +1604,7 @@ jobs:
           # report compares the two tools under equal contention.
           cargo xtask verify msl-parity \
             --shard ${{ matrix.shard }}/4 \
+            --promoted-asset target/msl/promoted/msl_quality_baseline.json \
             --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
             --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
             --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
@@ -1584,7 +1617,8 @@ jobs:
 
       # Rule B, step 5: a stage the watchdog killed, which the promoted
       # baseline completed, is re-run here on this same runner with only that
-      # stage's budget raised by the runner's measured speed (1x to 3x). A
+      # stage's budget raised (a Sim stage by 3x; any other by the runner's
+      # measured speed, 1x to 3x). A
       # stage killed again is final; a runner whose speed cannot be trusted
       # re-runs nothing, and its kills stay inconclusive. When rows changed,
       # the shard's comparator tail runs again over them.
@@ -1646,7 +1680,7 @@ jobs:
               tested_main=(--tested-main-unavailable "$TESTED_MAIN_UNAVAILABLE_REASON")
             fi
           fi
-          cargo xtask verify msl-remeasure --results-dir target/msl/results "${tested_main[@]}" -- \
+          cargo xtask verify msl-remeasure --results-dir target/msl/results --baseline target/msl/promoted/msl_quality_baseline.json "${tested_main[@]}" -- \
             --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
             --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
             --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
@@ -1659,6 +1693,7 @@ jobs:
             cargo xtask verify msl-parity \
               --shard ${{ matrix.shard }}/4 \
               --refresh-parity \
+              --promoted-asset target/msl/promoted/msl_quality_baseline.json \
               --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
               --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
               --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
@@ -1741,6 +1776,12 @@ jobs:
           name: msl-artifacts-nix-closure
           path: target/nix-cache
 
+      - name: Download the run's promoted MSL baseline
+        uses: actions/download-artifact@v8
+        with:
+          name: msl-promoted-baseline
+          path: target/msl/promoted
+
       - name: Import shared Nix closure
         shell: bash
         run: |
@@ -1754,6 +1795,7 @@ jobs:
         run: |
           cargo xtask verify msl-parity \
             --merge-shards target/msl/shards \
+            --promoted-asset target/msl/promoted/msl_quality_baseline.json \
             --budget-profile ci \
             --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests"
 

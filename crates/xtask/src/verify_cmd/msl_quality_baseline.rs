@@ -319,7 +319,8 @@ pub(super) fn resolve_msl_quality_baseline(
     );
     let checked_in_header = load_baseline_header(&checked_in)?;
     if !args.no_remote_quality_baseline
-        && let Some(promoted) = download_msl_quality_baseline_asset(root)?
+        && let Some(promoted) =
+            download_promoted_asset(root, &AssetSource::for_run(args.promoted_asset.as_deref()))?
     {
         let promoted_header = with_old_side_states(
             root,
@@ -976,10 +977,12 @@ fn resolve_workspace_path(root: &Path, path: &Path) -> PathBuf {
 pub(super) type AssetGet = fn(&str) -> std::result::Result<Vec<u8>, String>;
 
 /// Where this run reads the promoted asset from: whether it runs in CI, where
-/// a missing asset fails the run, and the read of the asset's bytes.
+/// a missing asset fails the run, the read of the asset's bytes, and the
+/// copy this run already fetched once, when it has one.
 pub(super) struct AssetSource {
     pub(super) in_ci: bool,
     pub(super) get: AssetGet,
+    pub(super) pinned: Option<PathBuf>,
 }
 
 impl AssetSource {
@@ -989,6 +992,16 @@ impl AssetSource {
         Self {
             in_ci: std::env::var_os("GITHUB_ACTIONS").is_some(),
             get: fetch_over_http,
+            pinned: None,
+        }
+    }
+
+    /// This run's source, reading `pinned` (the asset the run fetched once)
+    /// instead of downloading when it is given.
+    pub(super) fn for_run(pinned: Option<&Path>) -> Self {
+        Self {
+            pinned: pinned.map(Path::to_path_buf),
+            ..Self::live()
         }
     }
 }
@@ -1064,6 +1077,9 @@ pub(super) fn download_promoted_asset(
     root: &Path,
     source: &AssetSource,
 ) -> Result<Option<PathBuf>> {
+    if let Some(pinned) = &source.pinned {
+        return pinned_promoted_asset(pinned).map(Some);
+    }
     require_promoted_asset(
         source.in_ci,
         fetch_msl_quality_baseline_asset(root, source.get)?,
@@ -1081,11 +1097,23 @@ pub(super) fn promoted_baseline_or_offline_fallback(
         .unwrap_or_else(|| checked_in_msl_quality_baseline_path(root)))
 }
 
-/// Under GitHub Actions a promoted asset that cannot be read fails the run:
-/// falling back would judge the PR against another baseline than promotion
-/// does. Elsewhere the checked-in baseline is the local/offline fallback.
-fn download_msl_quality_baseline_asset(root: &Path) -> Result<Option<PathBuf>> {
-    download_promoted_asset(root, &AssetSource::live())
+/// The promoted asset this run fetched once, refused unless it is a readable
+/// JSON document: a pinned run never downloads a second copy.
+fn pinned_promoted_asset(path: &Path) -> Result<PathBuf> {
+    let data = fs::read(path)
+        .with_context(|| format!("read this run's pinned promoted asset {}", path.display()))?;
+    serde_json::from_slice::<serde_json::Value>(&data).with_context(|| {
+        format!(
+            "this run's pinned promoted asset {} is not valid JSON",
+            path.display()
+        )
+    })?;
+    println!(
+        "MSL quality baseline: using this run's pinned promoted asset {} (sha256 {:x})",
+        path.display(),
+        Sha256::digest(&data)
+    );
+    Ok(path.to_path_buf())
 }
 
 /// The download result: the asset, or in CI a failure that names the asset
@@ -1155,4 +1183,21 @@ fn fetch_msl_quality_baseline_asset(root: &Path, get: AssetGet) -> Result<Fetche
         output_path.display()
     );
     Ok(Ok(output_path))
+}
+
+/// In CI a shard and the merge judge against the promoted asset their run
+/// fetched once (`--promoted-asset`), never one each of them downloads: a
+/// promotion landing mid-run would otherwise split the run across two
+/// baselines.
+pub(super) fn require_pinned_asset_in_ci(
+    args: &super::VerifyMslParityArgs,
+    in_ci: bool,
+) -> Result<()> {
+    let judged = args.shard.is_some() || args.merge_shards.is_some();
+    ensure!(
+        !(in_ci && judged && args.promoted_asset.is_none()),
+        "in CI a shard and the merge judge against the promoted asset their run fetched \
+         once: pass it with --promoted-asset"
+    );
+    Ok(())
 }

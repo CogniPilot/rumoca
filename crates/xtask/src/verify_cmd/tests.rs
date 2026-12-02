@@ -655,3 +655,31 @@ fn the_accuracy_changes_command_deletes_the_statement_when_nothing_rose() {
     msl_quality_baseline::run_accuracy_changes(&root, &args).expect("and stays absent");
     assert!(!out.exists());
 }
+
+/// In CI a shard and the merge must be given the promoted asset their run
+/// fetched once; a focused run, or any run off CI, may download its own.
+#[test]
+fn shards_and_the_merge_in_ci_require_the_run_s_pinned_asset() {
+    let shard = VerifyMslParityArgs {
+        shard: Some("1/4".into()),
+        ..VerifyMslParityArgs::default()
+    };
+    let merge = VerifyMslParityArgs {
+        merge_shards: Some(PathBuf::from("target/msl/shards")),
+        ..VerifyMslParityArgs::default()
+    };
+    for judged in [&shard, &merge] {
+        let error = super::msl_quality_baseline::require_pinned_asset_in_ci(judged, true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--promoted-asset"), "{error}");
+        super::msl_quality_baseline::require_pinned_asset_in_ci(judged, false).unwrap();
+        let pinned = VerifyMslParityArgs {
+            promoted_asset: Some(PathBuf::from("promoted.json")),
+            ..judged.clone()
+        };
+        super::msl_quality_baseline::require_pinned_asset_in_ci(&pinned, true).unwrap();
+    }
+    super::msl_quality_baseline::require_pinned_asset_in_ci(&VerifyMslParityArgs::default(), true)
+        .unwrap();
+}

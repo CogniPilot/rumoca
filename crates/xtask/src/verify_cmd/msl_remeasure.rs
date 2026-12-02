@@ -3,8 +3,9 @@
 //! A watchdog kill has no completion time for its stage, so a model the
 //! watchdog killed in a stage it completed on the old side is inconclusive,
 //! not a regression. This pass re-runs each such model on the same runner,
-//! with only the killed stage's budget raised by the runner's speed (at least
-//! 1x and at most 3x) and every other stage at its own budget, then replaces
+//! with only the killed stage's budget raised (a Sim stage by 3x; any other
+//! by the runner's speed, at least 1x and at most 3x) and every other stage
+//! at its own budget, then replaces
 //! the killed row with the re-measured one and records the re-measurement in
 //! `msl_remeasured.json`. A stage killed again is then final. A shard whose
 //! speed gauge cannot be trusted re-runs nothing: its kills stay inconclusive,
@@ -34,8 +35,9 @@ pub(crate) struct VerifyMslRemeasureArgs {
     /// The shard's results directory (msl_results.json and its OMC reference)
     #[arg(long)]
     results_dir: PathBuf,
-    /// The baseline the run is judged against (default: the raw promoted
-    /// asset, downloaded; in CI a failed download fails the pass)
+    /// The baseline the run is judged against: in CI the promoted asset the
+    /// run fetched once, which every shard and the merge use (required there);
+    /// elsewhere the default is the raw promoted asset, downloaded
     #[arg(long)]
     baseline: Option<PathBuf>,
     /// The tested-main run's msl_results.json the PR-vs-main check compares
@@ -87,6 +89,55 @@ pub(crate) fn raised_stage_parts(raw: &str) -> std::result::Result<(String, f64)
         ));
     }
     Ok((phase.to_string(), factor))
+}
+
+/// The key of a shard's `msl_remeasured.json` naming, by its SHA-256, the
+/// promoted asset the shard was judged against.
+pub(crate) const PROMOTED_ASSET_DIGEST_KEY: &str = "promoted_baseline_sha256";
+
+/// The SHA-256 of the file at `path`, as lowercase hex.
+pub(crate) fn file_sha256(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let data = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    Ok(format!("{:x}", Sha256::digest(&data)))
+}
+
+/// Refuse a merge unless every `shard-*` directory under `merge_dir` records
+/// that its shard was judged against `pinned`, the promoted asset this run
+/// fetched once: one run never judges against two baselines.
+pub(crate) fn check_shards_used_pinned_asset(merge_dir: &Path, pinned: &Path) -> Result<()> {
+    let expected = file_sha256(pinned)?;
+    let mut shards = fs::read_dir(merge_dir)
+        .with_context(|| format!("read {}", merge_dir.display()))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    shards.retain(|path| {
+        path.is_dir()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("shard-"))
+    });
+    shards.sort();
+    if shards.is_empty() {
+        bail!("{}: no shard-* directories to merge", merge_dir.display());
+    }
+    for shard in &shards {
+        let record = read_json(&shard.join(REMEASURED_FILE))?;
+        let used = record
+            .get(PROMOTED_ASSET_DIGEST_KEY)
+            .and_then(Value::as_str);
+        if used != Some(expected.as_str()) {
+            bail!(
+                "{} was judged against promoted asset {}, but this run pinned {}; a run judges \
+                 against one baseline, so re-run the whole workflow, not one job",
+                shard.display(),
+                used.unwrap_or("(not recorded)"),
+                expected
+            );
+        }
+    }
+    Ok(())
 }
 
 fn read_json(path: &Path) -> Result<Value> {
@@ -154,9 +205,12 @@ pub(crate) fn old_side_stages(
 }
 
 /// The models to re-measure, and the kills that cannot be (with why). A
-/// candidate is killed in a stage an old side completed. Its factor is
-/// the shard's speed clamped to 1..=3; with no stored frame (the first
-/// crossing, whose frame is set only at the merge) it is the cap.
+/// candidate is killed in a stage an old side completed. A Sim kill is
+/// raised by the cap (3x) whatever the runner's speed, so a second kill
+/// means the model does not complete in three times its budget; any other
+/// stage's factor is the shard's speed clamped to 1..=3. With no stored
+/// frame (the first crossing, whose frame is set only at the merge) every
+/// factor is the cap.
 pub(crate) fn candidates(
     results: &Value,
     old: &BTreeMap<String, ModelStage>,
@@ -181,6 +235,10 @@ pub(crate) fn candidates(
         let (factor, speed) = match gauge {
             None => (MAX_FACTOR, None),
             Some(Ok(gauge)) => match gauge.speed_for(model, 0) {
+                // Whether a Sim stage completes at all is asked at the cap on
+                // every runner: a model's run-to-run spread can exceed what
+                // the gauge corrects, and its speed is judged elsewhere.
+                Ok(speed) if reached == ModelStage::Initialized => (MAX_FACTOR, Some(speed)),
                 Ok(speed) => (speed.clamp(1.0, MAX_FACTOR), Some(speed)),
                 Err(why) => {
                     skipped.push(format!("{model}: {why}; re-run the shard job"));
@@ -328,22 +386,26 @@ fn remeasured_record(
     remeasured: &Map<String, Value>,
     skipped: &[String],
     args: &VerifyMslRemeasureArgs,
+    promoted_digest: &str,
 ) -> Value {
     json!({
         "schema_version": 1,
         "models": remeasured,
         "not_remeasured": skipped,
         "tested_main": tested_main_source(args),
+        PROMOTED_ASSET_DIGEST_KEY: promoted_digest,
     })
 }
 
 pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
+    let source = super::msl_quality_baseline::AssetSource::live();
     let baseline_path = match &args.baseline {
         Some(path) => path.clone(),
-        None => super::msl_quality_baseline::promoted_baseline_or_offline_fallback(
-            root,
-            &super::msl_quality_baseline::AssetSource::live(),
-        )?,
+        None if source.in_ci => bail!(
+            "in CI a shard is judged against the promoted asset its run fetched once: pass it \
+             with --baseline"
+        ),
+        None => super::msl_quality_baseline::promoted_baseline_or_offline_fallback(root, &source)?,
     };
     let baseline = read_json(&baseline_path)?;
     // The reviewed chain of this commit, from the version it reaches down to
@@ -427,7 +489,7 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
         fs::write(&results_path, serde_json::to_vec_pretty(&results)?)
             .with_context(|| format!("write {}", results_path.display()))?;
     }
-    let record = remeasured_record(&remeasured, &skipped, args);
+    let record = remeasured_record(&remeasured, &skipped, args, &file_sha256(&baseline_path)?);
     fs::write(
         args.results_dir.join(REMEASURED_FILE),
         serde_json::to_vec_pretty(&record)?,
@@ -536,15 +598,79 @@ mod tests {
         assert!(skipped.is_empty(), "{skipped:?}");
         let names = chosen.iter().map(|c| c.model.as_str()).collect::<Vec<_>>();
         assert_eq!(names, ["Killed", "KilledCompiling"]);
-        let killed = &chosen[0].remeasurement;
-        assert_eq!(killed.stage, "Sim");
-        assert!((killed.factor - 2.46).abs() < 1e-9);
-        assert_eq!(chosen[1].remeasurement.stage, "Flatten");
+        let compiling = &chosen[1].remeasurement;
+        assert_eq!(compiling.stage, "Flatten");
+        assert!((compiling.factor - 2.46).abs() < 1e-9);
         // A fast runner never lowers a budget; a very slow one is capped.
         let (fast, _) = candidates(&results(), &old(), Some(&Ok(gauge(0.4))));
-        assert_eq!(fast[0].remeasurement.factor, 1.0);
+        assert_eq!(fast[1].remeasurement.factor, 1.0);
         let (capped, _) = candidates(&results(), &old(), Some(&Ok(gauge(2.99))));
-        assert!(capped[0].remeasurement.factor <= MAX_FACTOR);
+        assert!(capped[1].remeasurement.factor <= MAX_FACTOR);
+    }
+
+    /// Main's run 46778762398, attempt 2: RoomCO2WithControls was killed in
+    /// Sim at 45 s on a runner gauged at 0.995, re-measured at 1x (the same
+    /// 45 s) and killed again, so its stage dropped; on the run its promoted
+    /// state came from, the same code completed Sim in 31.8 s. Whether a Sim
+    /// stage completes is asked at a fixed 3x however fast the runner is;
+    /// the measured speed is still recorded.
+    #[test]
+    fn a_sim_kill_is_re_measured_at_three_times_its_budget_on_any_runner() {
+        for speed in [0.4, 0.995, 2.46] {
+            let (chosen, skipped) = candidates(&results(), &old(), Some(&Ok(gauge(speed))));
+            assert!(skipped.is_empty(), "{skipped:?}");
+            let sim = &chosen[0].remeasurement;
+            assert_eq!(
+                (chosen[0].model.as_str(), sim.stage.as_str()),
+                ("Killed", "Sim")
+            );
+            assert_eq!(sim.factor, MAX_FACTOR, "speed {speed}");
+            assert!((sim.speed.unwrap() - speed).abs() < 1e-9);
+        }
+    }
+
+    /// Shards under `shard-1` and `shard-2` whose records name `digests`
+    /// (`None`: no digest recorded), and the pinned asset.
+    fn merge_dir(digests: [Option<&str>; 2]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let pinned = dir.path().join("promoted.json");
+        fs::write(&pinned, b"{\"quality_gate_version\": 16}").unwrap();
+        for (index, digest) in digests.into_iter().enumerate() {
+            let shard = dir.path().join(format!("shard-{}", index + 1));
+            fs::create_dir_all(&shard).unwrap();
+            let mut record = json!({ "schema_version": 1, "models": {} });
+            if let Some(digest) = digest {
+                record[PROMOTED_ASSET_DIGEST_KEY] = json!(digest);
+            }
+            fs::write(shard.join(REMEASURED_FILE), record.to_string()).unwrap();
+        }
+        (dir, pinned)
+    }
+
+    /// Main's run 46778762398, attempt 1: shard 1 finished at 8:11 PM EST
+    /// against the promoted asset of that moment; fdbc7c1f8's run promoted a
+    /// new one at 8:18 PM EST, and the merge judged against that one. A merge
+    /// whose shards did not all use the run's pinned asset is refused.
+    #[test]
+    fn a_merge_refuses_a_shard_judged_against_another_promoted_asset() {
+        let (dir, pinned) = merge_dir([None, None]);
+        let digest = file_sha256(&pinned).unwrap();
+        let (same, same_pinned) = merge_dir([Some(&digest), Some(&digest)]);
+        check_shards_used_pinned_asset(same.path(), &same_pinned).unwrap();
+        let (other, other_pinned) = merge_dir([Some(&digest), Some(&"0".repeat(64))]);
+        let error = check_shards_used_pinned_asset(other.path(), &other_pinned)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("shard-2"), "{error}");
+        assert!(error.contains("re-run the whole workflow"), "{error}");
+        // A shard that recorded no digest is refused the same way.
+        let error = check_shards_used_pinned_asset(dir.path(), &pinned)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("shard-1") && error.contains("not recorded"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -604,14 +730,14 @@ mod tests {
     fn a_tested_main_without_a_snapshot_is_recorded_with_its_reason() {
         let reason = "main baseline unavailable for abc: main CI produced no MSL snapshot";
         let args = parse(&["--tested-main-unavailable", reason]).unwrap();
-        let record = remeasured_record(&Map::new(), &[], &args);
+        let record = remeasured_record(&Map::new(), &[], &args, "");
         assert_eq!(
             record["tested_main"],
             json!({ "state": "unavailable", "reason": reason })
         );
         let args = parse(&[]).unwrap();
         assert_eq!(
-            remeasured_record(&Map::new(), &[], &args)["tested_main"],
+            remeasured_record(&Map::new(), &[], &args, "")["tested_main"],
             json!({ "state": "not_given" })
         );
     }
@@ -647,7 +773,7 @@ mod tests {
     fn tested_main_results_are_recorded_with_their_commit_and_run() {
         let args = parse_owned(&with_main("main.json", MAIN_SHA, "123456789")).unwrap();
         assert_eq!(
-            remeasured_record(&Map::new(), &[], &args)["tested_main"],
+            remeasured_record(&Map::new(), &[], &args, "")["tested_main"],
             json!({ "state": "results", "sha": MAIN_SHA, "run_id": 123_456_789_u64 })
         );
     }
