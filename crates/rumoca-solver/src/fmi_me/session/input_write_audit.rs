@@ -64,6 +64,11 @@ impl MeSimulationSession<'_, '_> {
         Ok(self.host.kernel.borrow()?.audit_input_event_reach())
     }
 
+    /// Whether this session skips root scans because every indicator is held.
+    pub fn skips_root_scans(&self) -> Result<bool, MeSessionError> {
+        self.indicators_held_between_input_writes()
+    }
+
     /// Read the audit at the session's accepted point.
     pub fn input_write_audit(&self) -> Result<InputWriteAudit, MeSessionError> {
         let visible = self

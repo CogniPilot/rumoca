@@ -22,6 +22,7 @@ enum Step {
 #[derive(Debug, PartialEq)]
 struct Run {
     reach: Vec<bool>,
+    skips_root_scans: bool,
     audits: Vec<InputWriteAudit>,
     trace: String,
     /// Changed batches as `[continuous, input event]`.
@@ -119,6 +120,7 @@ fn run(
     force_input_event(forced);
     let before = input_write_counts();
     let reach = session.input_event_reach().unwrap();
+    let skips_root_scans = session.skips_root_scans().unwrap();
     let mut audits = vec![session.input_write_audit().unwrap()];
     for step in script {
         match *step {
@@ -157,6 +159,7 @@ fn run(
     force_input_event(false);
     Run {
         reach,
+        skips_root_scans,
         audits,
         trace: format!("{:?}", session.finish()),
         writes: [after[0] - before[0], after[1] - before[1]],
@@ -568,5 +571,60 @@ fn an_input_static_value_is_cached_by_input_and_its_roots_stay_searched() {
             expected.to_bits(),
             "after step {after}: `a` follows the written input"
         );
+    }
+}
+
+/// A root scan is skipped only when every indicator is fixed between input
+/// writes; an event located inside an interval must still be found.
+#[test]
+fn root_scans_are_skipped_only_when_held_inputs_fix_every_indicator() {
+    let script = [
+        Step::Advance(0.1),
+        Step::Set(&[("u", 0.35)]),
+        Step::Advance(0.3),
+        Step::Set(&[("u", 0.45)]),
+        Step::Advance(0.7),
+        Step::Set(&[("u", 0.2)]),
+        Step::Advance(0.9),
+    ];
+    for (body, held, expected_hits) in [
+        // Input only: crossings happen at writes, as input events.
+        (
+            "a = 2*u; when a > 0.8 then hits = pre(hits) + 1; end when;",
+            true,
+            1.0,
+        ),
+        // State: crosses inside an interval.
+        (
+            "a = 2*u; when x > 0.5 then hits = pre(hits) + 1; end when;",
+            false,
+            1.0,
+        ),
+        // Time against an input: no schedule announces it.
+        (
+            "a = 2*u; when time > u then hits = pre(hits) + 1; end when;",
+            false,
+            1.0,
+        ),
+        // One moving indicator keeps the whole scan.
+        (
+            "a = 2*u; when {a > 0.8, x > 0.5} then hits = pre(hits) + 1; end when;",
+            false,
+            2.0,
+        ),
+    ] {
+        let source = format!(
+            "model Held input Real u = 0.25; Real a; Real x(start=0, fixed=true); \
+             discrete Real hits(start=0, fixed=true); output Real y; \
+             equation der(x) = 1; y = x + a; {body} end Held;"
+        );
+        assert_paths_agree(&source, "Held", false, &script);
+        for mode in [SimSolverMode::RkLike, SimSolverMode::Bdf] {
+            let run = run(&source, "Held", mode, false, false, &script);
+            assert_eq!(run.skips_root_scans, held, "{mode:?}: {body}");
+            let hits = run.audits.last().unwrap().visible.iter();
+            let hits = hits.clone().find(|(name, _)| name == "hits").unwrap().1;
+            assert_eq!(f64::from_bits(hits), expected_hits, "{mode:?}: {body}");
+        }
     }
 }
