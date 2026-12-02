@@ -387,6 +387,14 @@ impl SimulationSession {
         })
     }
 
+    pub(crate) fn visible_value_names(&self) -> Result<Vec<String>, SimError> {
+        self.inner.visible_value_names()
+    }
+
+    pub(crate) fn visible_value_vector(&self, values: &mut Vec<f64>) -> Result<u64, SimError> {
+        self.inner.visible_value_vector(values)
+    }
+
     pub(crate) fn selected_values(&self, names: &[String]) -> Result<Vec<Option<f64>>, SimError> {
         self.inner.selected_values(names)
     }

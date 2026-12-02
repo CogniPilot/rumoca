@@ -57,17 +57,16 @@ impl RootSearchPlan {
     /// whole: no row can be attributed to an output without that layout.
     pub fn derive(problem: &SolveProblem) -> Self {
         let roots = &problem.events.root_conditions;
+        let layout = &problem.solve_layout;
+        let inputs =
+            layout.parameter_count..layout.parameter_count + layout.input_scalar_names.len();
+        // A static value read from an external input is cached by value, not
+        // fixed within an accepted interval: its roots are still searched.
         let static_y = problem
             .continuous
             .refresh_owners
             .root()
-            .static_causal_rows()
-            .iter()
-            .map(|row| row.target_index());
-        let static_y = IndexIntervals::of(static_y);
-        let layout = &problem.solve_layout;
-        let inputs =
-            layout.parameter_count..layout.parameter_count + layout.input_scalar_names.len();
+            .input_free_static_targets(&problem.continuous.implicit_rhs, &inputs);
         let roles = classify_block(roots, &static_y, &inputs)
             .unwrap_or_else(|| vec![RootSearchRole::Search; roots.output_count()]);
         Self {
@@ -77,6 +76,27 @@ impl RootSearchPlan {
 
     pub fn roles(&self) -> &[RootSearchRole] {
         &self.roles
+    }
+
+    /// The classification for a host that writes inputs only between accepted
+    /// intervals: inputs, and every static value read from them, are fixed
+    /// within an interval like declared parameters.
+    pub fn derive_with_interval_fixed_inputs(problem: &SolveProblem) -> Self {
+        let roots = &problem.events.root_conditions;
+        let static_y = IndexIntervals::of(
+            problem
+                .continuous
+                .refresh_owners
+                .root()
+                .static_causal_rows()
+                .iter()
+                .map(|row| row.target_index()),
+        );
+        let roles = classify_block(roots, &static_y, &(0..0))
+            .unwrap_or_else(|| vec![RootSearchRole::Search; roots.output_count()]);
+        Self {
+            roles: roles.into_boxed_slice(),
+        }
     }
 
     pub fn len(&self) -> usize {

@@ -1837,6 +1837,66 @@ impl RefreshPlan {
         self.selected_rows(&self.static_causal_seed_rows)
     }
 
+    /// Targets of the static causal rows whose dependency closure reads no
+    /// slot in `inputs`.
+    ///
+    /// A static row may read external inputs: the runtime keys its cache by
+    /// the values of every slot static rows read, so a written input
+    /// recomputes it. Within an accepted interval, though, only an input-free
+    /// static value is fixed, because an importer may move an input there.
+    /// A row whose source program cannot be analysed counts as input-reading.
+    #[must_use]
+    pub fn input_free_static_targets(
+        &self,
+        source: &ComputeBlock,
+        inputs: &std::ops::Range<usize>,
+    ) -> crate::IndexIntervals {
+        let rows = self.static_causal_rows();
+        let mut reading = std::collections::BTreeSet::new();
+        let mut dependencies = Vec::new();
+        for row in rows.iter() {
+            let target = row.target_index();
+            let analysed = scalar_source_program(source, row.source())
+                .ok()
+                .flatten()
+                .and_then(|(operations, _)| {
+                    let reads_input = crate::program_parameter_indices(operations)
+                        .iter()
+                        .any(|index| inputs.contains(index));
+                    crate::StructuralPattern::derive_execution_y_dependency_union(operations, None)
+                        .ok()
+                        .map(|solver_reads| (reads_input, solver_reads))
+                });
+            let Some((reads_input, solver_reads)) = analysed else {
+                reading.insert(target);
+                continue;
+            };
+            if reads_input {
+                reading.insert(target);
+            }
+            dependencies.push((target, solver_reads));
+        }
+        loop {
+            let newly = dependencies
+                .iter()
+                .filter(|(target, solver_reads)| {
+                    !reading.contains(target)
+                        && solver_reads.iter().any(|read| reading.contains(read))
+                })
+                .map(|(target, _)| *target)
+                .collect::<Vec<_>>();
+            if newly.is_empty() {
+                break;
+            }
+            reading.extend(newly);
+        }
+        crate::IndexIntervals::of(
+            rows.iter()
+                .map(|row| row.target_index())
+                .filter(|target| !reading.contains(target)),
+        )
+    }
+
     #[must_use]
     pub fn dynamic_causal_rows(&self) -> RefreshRows<'_> {
         self.selected_rows(&self.dynamic_causal_seed_rows)

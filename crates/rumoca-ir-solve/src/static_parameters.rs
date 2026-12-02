@@ -3,20 +3,22 @@
 
 use crate::SolveLayout;
 
-/// Parameter coordinates that cannot change while the importer remains in
-/// continuous-time mode.
+/// Parameter coordinates whose values a continuous refresh may cache.
 ///
-/// Declared parameters occupy the immutable prefix; external inputs follow it
-/// and change between the importer's calls, so a value that reads one is not
-/// static. The hidden homotopy slot is outside that prefix because
-/// initialization sweeps it, but every exit from initialization pins it to the
-/// actual-system endpoint (`lambda = 1`). It is therefore equally static for
-/// continuous refresh and root-search purposes.
+/// Declared parameters occupy the immutable prefix and external inputs follow
+/// it. A value that reads only these slots (and no time, state or seed) is a
+/// pure function of them: the runtime caches it keyed by the exact bits of
+/// every slot static rows read, so an input write recomputes it and an
+/// unchanged input reuses it. The hidden homotopy slot is outside that prefix
+/// because initialization sweeps it, but every exit from initialization pins it
+/// to the actual-system endpoint (`lambda = 1`). It is therefore equally
+/// static.
 ///
-/// The algebraic refresh plan reads this domain. The root search classification
-/// is narrower on the other side: every slot but an external input is fixed
-/// within an accepted interval (`root_search.rs` `static_root`), because a
-/// discrete value changes only at an event.
+/// Static is about caching, not about time. An importer may move an input
+/// inside an accepted interval, so root search fixes only the static values
+/// that read no input (`RefreshPlan::input_free_static_targets`), and every
+/// slot but an external input is fixed within an accepted interval there
+/// (`root_search.rs` `static_root`).
 #[derive(Clone, Copy, Debug)]
 pub struct ContinuousStaticParameters {
     pub immutable_prefix: usize,
@@ -24,9 +26,9 @@ pub struct ContinuousStaticParameters {
 }
 
 impl ContinuousStaticParameters {
-    pub const fn from_layout(layout: &SolveLayout) -> Self {
+    pub fn from_layout(layout: &SolveLayout) -> Self {
         Self {
-            immutable_prefix: layout.parameter_count,
+            immutable_prefix: layout.parameter_count + layout.input_scalar_names().len(),
             homotopy_endpoint: layout.initial_homotopy_parameter_index,
         }
     }
