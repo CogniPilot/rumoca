@@ -225,7 +225,13 @@ fn render_assignment(assign: &Value, cfg: &ExprConfig, indent: &str) -> RenderRe
     } else {
         ""
     };
-    Ok(format!("{indent}{comp} = {value}{semi}"))
+    // A Modelica statement assigns with `:=` (MLS §11.2.1); `=` is an equation.
+    let assign = if matches!(cfg.if_style, IfStyle::Modelica) {
+        ":="
+    } else {
+        "="
+    };
+    Ok(format!("{indent}{comp} {assign} {value}{semi}"))
 }
 
 /// Try to extract array elements from a value node.
@@ -505,6 +511,12 @@ fn render_if_statement(if_stmt: &Value, cfg: &ExprConfig, indent: &str) -> Rende
         result.push_str(&render_if_else_block(else_val, cfg, indent, &next_indent)?);
     }
 
+    // A Modelica if statement ends with `end if`, with or without an else
+    // branch (MLS §11.2.6).
+    if matches!(cfg.if_style, IfStyle::Modelica) {
+        result.push_str(&format!("{indent}end if;"));
+    }
+
     Ok(result)
 }
 
@@ -579,8 +591,11 @@ fn render_if_branch(
         result.push_str(&body);
     }
 
-    if matches!(cfg.if_style, IfStyle::Ternary) {
-        result.push_str(&format!("\n{indent}}}"));
+    match cfg.if_style {
+        IfStyle::Ternary => result.push_str(&format!("\n{indent}}}")),
+        // The next branch, or `end if`, starts on a line of its own.
+        IfStyle::Modelica => result.push('\n'),
+        IfStyle::Function => {}
     }
 
     Ok(result)
@@ -612,7 +627,7 @@ fn render_if_else_block(
 
     match cfg.if_style {
         IfStyle::Ternary => result.push_str(&format!("\n{indent}}}")),
-        IfStyle::Modelica => result.push_str(&format!("\n{indent}end if;")),
+        IfStyle::Modelica => result.push('\n'),
         IfStyle::Function => {}
     }
 
@@ -648,6 +663,7 @@ fn render_function_call_statement(
             "FunctionCall statement target resolved to empty component reference: {func_call}"
         )));
     }
+    let comp = super::render_expr::quoted_function_name(comp, cfg);
 
     let args = render_args(func_call, cfg).map_err(|err| {
         render_err(format!(
