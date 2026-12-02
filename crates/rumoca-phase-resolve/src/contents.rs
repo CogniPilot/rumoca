@@ -33,7 +33,7 @@ impl ResolveTraversalCallbacks for Resolver {
     }
 
     fn bind_loop_index_name(&mut self, loop_scope: ScopeId, index_name: &str) -> DefId {
-        let def_id = self.alloc_local_def_id(loop_scope, index_name);
+        let def_id = self.alloc_local_def_id(index_name);
         self.scope_tree.add_member(
             loop_scope,
             ComponentPath::from_flat_path(index_name),
@@ -110,6 +110,21 @@ impl Resolver {
 
     /// Resolve equations, statements, expressions in a ClassDef (Phase 2c).
     pub(crate) fn resolve_contents_class(
+        &mut self,
+        class: &mut ClassDef,
+        enclosing_scope: ScopeId,
+        qualified_name: &str,
+    ) {
+        let owner = class
+            .def_id
+            .expect("class identity should be set in registration phase");
+        let outer_owner = self.contents_owner.replace(owner);
+        self.resolve_owned_contents(class, enclosing_scope, qualified_name);
+        self.contents_owner = outer_owner;
+    }
+
+    /// The contents of `class`, whose identity is the current contents owner.
+    fn resolve_owned_contents(
         &mut self,
         class: &mut ClassDef,
         enclosing_scope: ScopeId,

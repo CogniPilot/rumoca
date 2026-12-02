@@ -271,6 +271,10 @@ pub struct Resolver {
     /// Index from class DefId to its base class DefIds for O(1) lookup.
     /// Built incrementally as extends are resolved.
     pub(crate) class_to_bases: IndexMap<DefId, Vec<DefId>>,
+    /// The class whose contents are being resolved: the owner of every iterator
+    /// minted there. A short class's modifiers are read in the scope outside it
+    /// (MLS §4.6.1), so the owner is not the class that encloses a scope.
+    pub(crate) contents_owner: Option<DefId>,
     /// Map class scope id -> class DefId for inherited lookups from nested scopes.
     pub(crate) scope_to_class_def: std::collections::HashMap<ScopeId, DefId>,
     /// Inverse of `scope_to_class_def`: each class declaration's own scope,
@@ -394,6 +398,7 @@ impl Resolver {
             resolving_extends: std::collections::HashSet::new(),
             inheritance_edges: Vec::new(),
             class_to_bases: IndexMap::default(),
+            contents_owner: None,
             scope_to_class_def: std::collections::HashMap::new(),
             class_def_scopes: std::collections::HashMap::new(),
             component_type_def_ids: std::collections::HashMap::new(),
@@ -511,28 +516,18 @@ impl Resolver {
         id
     }
 
-    /// The identity of the iterator `name` declared in `loop_scope`: visible
-    /// only through that scope. Loop iterators have no global or qualified
-    /// class name and therefore must never enter the class entry-point
-    /// indexes. It is identified by its enclosing class and its order there,
-    /// so an edit elsewhere in the file does not change it.
-    pub(crate) fn alloc_local_def_id(&mut self, loop_scope: ScopeId, name: &str) -> DefId {
-        let class = self.enclosing_class_def(loop_scope).unwrap_or_default();
+    /// The identity of the iterator `name`, visible only through its loop scope.
+    /// Loop iterators have no global or qualified class name and therefore must
+    /// never enter the class entry-point indexes. It is identified by the class
+    /// whose contents hold it and its order there, so an edit elsewhere in the
+    /// file does not change it.
+    pub(crate) fn alloc_local_def_id(&mut self, name: &str) -> DefId {
+        let class = self
+            .contents_owner
+            .expect("iterators are bound only while a class's contents are resolved");
         let id = self.identities.iterator(class, name);
         self.refuse_identity_collisions();
         id
-    }
-
-    /// The class whose scope encloses `scope`, if any.
-    fn enclosing_class_def(&self, scope: ScopeId) -> Option<DefId> {
-        let mut scope = Some(scope);
-        while let Some(current) = scope {
-            if let Some(class) = self.scope_to_class_def.get(&current) {
-                return Some(*class);
-            }
-            scope = self.scope_tree.get(current)?.parent;
-        }
-        None
     }
 
     /// Add an inheritance edge and update the class-to-bases index.
