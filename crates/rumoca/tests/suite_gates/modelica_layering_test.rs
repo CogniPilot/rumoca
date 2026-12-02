@@ -1,4 +1,4 @@
-//! The layering rules of `modelica/README.md`: what `modelica/` holds, and
+//! The layering rules of `docs/modelica/CONTRIBUTING.md`: what `modelica/` holds, and
 //! which library may name which. Class references are read from code only:
 //! comments and string literals (documentation, `modelica://` links) are
 //! blanked first.
@@ -155,7 +155,7 @@ fn modelica_holds_only_its_two_libraries() {
     assert_eq!(
         entries,
         ["LICENSE", "NOTICE", "Numerics", "README.md", "Robotics"],
-        "modelica/ holds libraries only (modelica/README.md)"
+        "modelica/ holds libraries only (docs/modelica/CONTRIBUTING.md)"
     );
 }
 
