@@ -2,7 +2,7 @@
 //! a flat model: binding collection, record-alias supplementation, and the
 //! multi-pass fixpoint that drives the per-kind evaluation passes.
 
-use super::param_binding::{DeclaredType, ParamBinding, is_string_variable};
+use super::param_binding::{ParamBinding, is_string_variable};
 use super::*;
 
 fn insert_record_alias(
@@ -49,6 +49,7 @@ impl Context {
             record_modification_refusal: None,
             record_constructor_inputs: rustc_hash::FxHashMap::default(),
             declared_constructor_records: rustc_hash::FxHashSet::default(),
+            declared_types: rustc_hash::FxHashMap::default(),
             flat_parameter_constant_keys: rustc_hash::FxHashSet::default(),
             expanded_component_keys: rustc_hash::FxHashSet::default(),
             array_dimensions: rustc_hash::FxHashMap::default(),
@@ -225,7 +226,7 @@ impl Context {
                     binding_from_modification: var.binding_from_modification,
                     aggregate: !var.dims.is_empty() || is_string_variable(flat, var),
                     enumeration: flat.enumeration_types.contains(&var.type_id),
-                    declared: DeclaredType::of(flat, var),
+                    declared: DeclaredType::of_variable(flat, var),
                 })
             })
             .collect()
@@ -269,7 +270,7 @@ impl Context {
                     binding_from_modification: var.binding_from_modification,
                     aggregate: false,
                     enumeration: false,
-                    declared: DeclaredType::of(flat, var),
+                    declared: DeclaredType::of_variable(flat, var),
                 })
             })
             .collect()

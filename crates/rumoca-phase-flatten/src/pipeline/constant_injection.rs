@@ -1,6 +1,7 @@
 use super::*;
 use crate::record_constant_arrays::try_extract_record_array_constructor_constant;
 use crate::source_spans::required_location_span;
+use rumoca_eval_flat::constant::DeclaredScalar;
 
 mod assertion_levels;
 mod component_binding_values;
@@ -432,7 +433,7 @@ pub(crate) fn extract_constants_from_class(class_def: &ClassDef, ctx: &mut Conte
         let Some(expr) = comp.binding.as_ref() else {
             continue;
         };
-        let type_name = comp.type_name.to_string();
+        let declared = ctx.declared_type(comp.def_id);
         if !ctx.constant_values.contains_key(name)
             && let Some(val) = try_extract_record_array_constructor_constant(expr, ctx, "", name)
         {
@@ -449,14 +450,14 @@ pub(crate) fn extract_constants_from_class(class_def: &ClassDef, ctx: &mut Conte
             ctx.constant_values.insert(name.clone(), val);
         }
         // Integer constants
-        if type_name == "Integer"
+        if declared == DeclaredType::Scalar(DeclaredScalar::Integer)
             && !ctx.parameter_values.contains_key(name)
             && let Some(val) = try_eval_const_integer_with_scope(expr, ctx, "")
         {
             ctx.parameter_values.insert(name.clone(), val);
         }
         // Boolean constants
-        if type_name == "Boolean"
+        if declared == DeclaredType::Scalar(DeclaredScalar::Boolean)
             && !ctx.boolean_parameter_values.contains_key(name)
             && let Some(val) = try_eval_const_boolean_with_scope(expr, ctx, "")
         {
@@ -794,11 +795,11 @@ pub(crate) fn try_extract_named_record_constructor_constant(
                         )
                     });
             if let Some(value) = value {
+                let declared = record_field_type(ctx, &constructor, &field_name);
                 register_named_record_field_constant(
                     ctx,
-                    full_name,
-                    &field_name,
-                    &field_full_name,
+                    (full_name, &field_name, &field_full_name),
+                    declared,
                     &value,
                 );
                 resolved.push((field_name, value));
@@ -957,6 +958,19 @@ pub(crate) fn is_record_constructor_call(expr: &ast::Expression, ctx: &Context) 
         if comp.target_def_id().is_some_and(|class| ctx.record_constructor_inputs.contains_key(&class)))
 }
 
+/// The declared type of `field` of the record `constructor` builds.
+fn record_field_type(
+    ctx: &Context,
+    constructor: &rumoca_core::Reference,
+    field: &str,
+) -> DeclaredType {
+    constructor
+        .target_def_id()
+        .and_then(|class| ctx.record_constructor_inputs.get(&class))
+        .and_then(|inputs| inputs.iter().find(|input| input.name == field))
+        .map_or(DeclaredType::Unknown, |input| input.declared)
+}
+
 /// Record each field of the named record constructor `record` under
 /// `full_name`, nested records included (`W0.i.x`).
 fn register_record_value_fields(
@@ -964,7 +978,12 @@ fn register_record_value_fields(
     full_name: &str,
     record: &rumoca_core::Expression,
 ) {
-    let rumoca_core::Expression::FunctionCall { args, .. } = record else {
+    let rumoca_core::Expression::FunctionCall {
+        name: constructor,
+        args,
+        ..
+    } = record
+    else {
         return;
     };
     for arg in args {
@@ -973,7 +992,13 @@ fn register_record_value_fields(
             && let [value] = args.as_slice()
         {
             let field_full_name = format!("{full_name}.{field}");
-            register_named_record_field_constant(ctx, full_name, field, &field_full_name, value);
+            let declared = record_field_type(ctx, constructor, field);
+            register_named_record_field_constant(
+                ctx,
+                (full_name, field, &field_full_name),
+                declared,
+                value,
+            );
             register_record_value_fields(ctx, &field_full_name, value);
         }
     }
@@ -1059,9 +1084,8 @@ fn single_target_field_name(target: &ast::ComponentReference) -> Option<String> 
 
 fn register_named_record_field_constant(
     ctx: &mut Context,
-    record_prefix: &str,
-    field_name: &str,
-    field_full_name: &str,
+    (record_prefix, field_name, field_full_name): (&str, &str, &str),
+    declared: DeclaredType,
     value: &rumoca_core::Expression,
 ) {
     insert_with_prefix(
@@ -1071,7 +1095,30 @@ fn register_named_record_field_constant(
         field_full_name,
         value.clone(),
     );
+    // MLS 3.7 §7.2.4: a field the instantiated model already gave a value keeps
+    // it; the constructor here may carry only the declaration's default.
+    if ctx.flat_parameter_constant_keys.contains(field_full_name)
+        && (ctx.parameter_values.contains_key(field_full_name)
+            || ctx.real_parameter_values.contains_key(field_full_name)
+            || ctx.boolean_parameter_values.contains_key(field_full_name)
+            || ctx.enum_parameter_values.contains_key(field_full_name))
+    {
+        return;
+    }
     match value {
+        // A Real field given an Integer literal holds that Real (MLS §10.6.13).
+        rumoca_core::Expression::Literal {
+            value: Literal::Integer(v),
+            ..
+        } if declared == DeclaredType::Scalar(DeclaredScalar::Real) => {
+            insert_with_prefix(
+                &mut ctx.real_parameter_values,
+                record_prefix,
+                field_name,
+                field_full_name,
+                *v as f64,
+            );
+        }
         rumoca_core::Expression::Literal {
             value: Literal::Integer(v),
             ..

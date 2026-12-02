@@ -536,6 +536,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
         .iter()
         .map(|(id, name)| (*id, name.clone()))
         .collect();
+    ctx.seed_declared_types(tree, &class_index);
     ctx.seed_record_constructor_inputs(&class_index);
     ctx.seed_component_member_scopes(overlay);
     ctx.component_type_alias_packages =
@@ -1155,6 +1156,11 @@ mod nested_class_constant_scope_tests {
         let tree = ast::ClassTree::new();
         let class_index = ast::ClassDefIndex::from_tree(&tree);
         let mut ctx = Context::new();
+        let n_x = rumoca_core::DefId::new(1);
+        ctx.declared_types.insert(
+            n_x,
+            pipeline::DeclaredType::Scalar(rumoca_eval_flat::constant::DeclaredScalar::Integer),
+        );
 
         let mut outer = ast::ClassDef {
             name: token("Outer"),
@@ -1171,6 +1177,7 @@ mod nested_class_constant_scope_tests {
             "nX".to_string(),
             ast::Component {
                 name: "nX".to_string(),
+                def_id: Some(n_x),
                 type_name: ast::Name::from_string("Integer"),
                 variability: rumoca_core::Variability::Parameter(rumoca_core::Token::default()),
                 binding: Some(unsigned_integer("2")),

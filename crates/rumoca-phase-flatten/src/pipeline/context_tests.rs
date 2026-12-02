@@ -617,33 +617,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_eval_integer_params_reconciles_conflicting_integral_real_value() {
-        let mut ctx = Context::new();
-        ctx.parameter_values
-            .insert("pipe.flowModel.n".to_string(), 5);
-        ctx.real_parameter_values
-            .insert("pipe.flowModel.n".to_string(), 2.0);
-
-        let progress = ctx.eval_integer_params(&[]);
-        assert!(
-            progress,
-            "expected conflicting seeded integer to be corrected"
-        );
-        assert_eq!(ctx.get_integer_param("pipe.flowModel.n"), Some(2));
-    }
-
-    #[test]
-    fn test_get_integer_param_prefers_conflicting_integral_real_value() {
-        let mut ctx = Context::new();
-        ctx.parameter_values
-            .insert("pipe.flowModel.n".to_string(), 5);
-        ctx.real_parameter_values
-            .insert("pipe.flowModel.n".to_string(), 2.0);
-
-        assert_eq!(ctx.get_integer_param("pipe.flowModel.n"), Some(2));
-    }
-
     /// An Integer lookup answers for an Integer. A Real of that name whose
     /// value happens to be whole is still a Real.
     #[test]
@@ -699,28 +672,6 @@ mod tests {
         let mut ctx = Context::new();
         ctx.eval_scalar_passes_declared(DeclaredScalar::Real, &[("gain".to_string(), flag)]);
         assert_eq!(ctx.boolean_parameter_values.get("gain"), None);
-    }
-
-    #[test]
-    fn test_get_integer_param_rejects_stale_integer_over_nonintegral_real() {
-        // A record field declared `parameter Real p = 0` seeds the integer
-        // table with the literal-0 declaration default, while the applied
-        // modifier resolves the authoritative real value (here non-integral).
-        // Reading such a parameter as an integer must report no integer value
-        // rather than the stale 0, so a relational fold such as `p <= 0` is not
-        // decided against the modifier (MLS 7.2.4).
-        let mut ctx = Context::new();
-        ctx.parameter_values
-            .insert("aimc.strayLoad.strayLoadParameters.PRef".to_string(), 0);
-        ctx.real_parameter_values.insert(
-            "aimc.strayLoad.strayLoadParameters.PRef".to_string(),
-            102.18857277543316,
-        );
-
-        assert_eq!(
-            ctx.get_integer_param("aimc.strayLoad.strayLoadParameters.PRef"),
-            None
-        );
     }
 
     #[test]

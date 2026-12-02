@@ -839,7 +839,7 @@ fn apply_class_override_constant_modifiers(
         if let Some((declaration, value)) = extract_extends_modification_expr(
             tree,
             class_index,
-            scope,
+            (scope, None),
             modifier,
             modifier_context,
             ctx,

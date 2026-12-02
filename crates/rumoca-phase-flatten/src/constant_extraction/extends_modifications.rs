@@ -121,7 +121,14 @@ pub(crate) fn extract_extends_modification_constants(
             ctx.refuse_record_modification(refusal);
         }
         for expr in values {
-            record_extends_modification(tree, class_index, prefix, &expr, resolve_context, ctx);
+            record_extends_modification(
+                tree,
+                class_index,
+                (prefix, ext.base_def_id),
+                &expr,
+                resolve_context,
+                ctx,
+            );
         }
     }
 }
@@ -161,7 +168,14 @@ fn extract_inner_extends_modification_constants(
                     )
             );
             if !outer_modified {
-                record_extends_modification(tree, class_index, prefix, &expr, resolve_context, ctx);
+                record_extends_modification(
+                    tree,
+                    class_index,
+                    (prefix, ext.base_def_id),
+                    &expr,
+                    resolve_context,
+                    ctx,
+                );
             }
         }
     }
@@ -318,20 +332,25 @@ fn field_of(
     joined
 }
 
-/// Record one value modification of an extends clause in `prefix`.
+/// Record one value modification of an extends clause of `base` in `prefix`.
 fn record_extends_modification(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
+    (prefix, base): (&str, Option<rumoca_core::DefId>),
     expr: &ast::Expression,
     resolve_context: &str,
     ctx: &mut Context,
 ) {
     // MLS 3.7 §7.2: the modification gives the inherited declaration its
     // value in `prefix`, the package that extends with it (FLAT-C02).
-    if let Some((def_id, value)) =
-        extract_extends_modification_value(tree, class_index, prefix, expr, resolve_context, ctx)
-        && let ast::Expression::Modification { target, .. } = expr
+    if let Some((def_id, value)) = extract_extends_modification_value(
+        tree,
+        class_index,
+        (prefix, base),
+        expr,
+        resolve_context,
+        ctx,
+    ) && let ast::Expression::Modification { target, .. } = expr
     {
         let full_name = make_prefixed_name(prefix, &target.to_string());
         if target.parts.len() > 1 {
@@ -733,17 +752,24 @@ pub(crate) fn extract_extends_redeclare_package_constants(
     }
 }
 
-/// Walk an extends-modification expression and record scalar/dimension overrides.
+/// Walk an extends-modification expression and record scalar/dimension overrides
+/// in `prefix`. `base` is the type the clause extends.
 pub(crate) fn extract_extends_modification_expr(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
+    (prefix, base): (&str, Option<rumoca_core::DefId>),
     expr: &ast::Expression,
     resolve_context: &str,
     ctx: &mut Context,
 ) -> Option<(rumoca_core::DefId, rumoca_core::Expression)> {
-    let (def_id, value) =
-        extract_extends_modification_value(tree, class_index, prefix, expr, resolve_context, ctx)?;
+    let (def_id, value) = extract_extends_modification_value(
+        tree,
+        class_index,
+        (prefix, base),
+        expr,
+        resolve_context,
+        ctx,
+    )?;
     Some((def_id?, value))
 }
 
@@ -753,7 +779,7 @@ pub(crate) fn extract_extends_modification_expr(
 fn extract_extends_modification_value(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
+    (prefix, base): (&str, Option<rumoca_core::DefId>),
     expr: &ast::Expression,
     resolve_context: &str,
     ctx: &mut Context,
@@ -778,11 +804,11 @@ fn extract_extends_modification_value(
         // MLS §7.2: extends modifiers override inherited declarations.
         // Preserve explicitly modified keys from later default-constant extraction.
         ctx.modified_constant_keys.insert(full_name.clone());
+        let declared = extends_target_type(ctx, tree, class_index, target, base);
         extract_extends_numeric_modification(
             ctx,
-            prefix,
-            &target_name,
-            &full_name,
+            (prefix, &target_name, &full_name),
+            declared,
             &qualified_value,
         );
         extract_extends_constant_modification(
@@ -849,16 +875,16 @@ pub(crate) fn extract_class_occurrence_modifiers(
             .def_id
             .and_then(|def_id| tree.def_map.get(&def_id))
             .map_or(class_name, String::as_str);
-        for modification in class
+        for (base, modification) in class
             .extends
             .iter()
-            .flat_map(|extend| &extend.modifications)
-            .filter(|modification| !modification.redeclare)
+            .flat_map(|extend| extend.modifications.iter().map(|m| (extend.base_def_id, m)))
+            .filter(|(_, modification)| !modification.redeclare)
         {
             if let Some((declaration, value)) = extract_extends_modification_expr(
                 tree,
                 class_index,
-                prefix,
+                (prefix, base),
                 &modification.expr,
                 resolve_context,
                 ctx,
@@ -870,14 +896,54 @@ pub(crate) fn extract_class_occurrence_modifiers(
     }
 }
 
+/// The declared type of what an extends modification sets. A part with no
+/// declaration of its own is a member of the part before it or, for the first
+/// part, of the extended type `base`: a component of a class (`data.MM`), or
+/// an attribute of a predefined type (`type T = Real(min = 0)`, MLS 3.7 §4.9),
+/// which has that type (`min` and `max` name built-in functions too, so an
+/// attribute is told by its owner and not by its declaration).
+fn extends_target_type(
+    ctx: &Context,
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    target: &ast::ComponentReference,
+    base: Option<rumoca_core::DefId>,
+) -> DeclaredType {
+    let mut owner = base;
+    for part in &target.parts {
+        let name = part.ident.text.as_ref();
+        if let DeclaredType::Scalar(scalar) = ctx.declared_type(owner) {
+            return match name {
+                "min" | "max" | "start" | "nominal" => DeclaredType::Scalar(scalar),
+                "fixed" => DeclaredType::Scalar(DeclaredScalar::Boolean),
+                _ => DeclaredType::Other,
+            };
+        }
+        if let Some(declaration) = part.def_id {
+            owner = Some(declaration);
+            continue;
+        }
+        owner = owner
+            .and_then(|owner| declaration_component(ctx, class_index, owner))
+            .and_then(|component| component.type_def_id)
+            .and_then(|class| class_index.get(class)?.scope_id)
+            .and_then(|scope| {
+                let name = rumoca_core::ComponentPath::from_flat_path(name);
+                tree.scope_tree.lookup_member(scope, &name)
+            });
+    }
+    ctx.declared_type(owner)
+}
+
 fn extract_extends_numeric_modification(
     ctx: &mut Context,
-    prefix: &str,
-    target_name: &str,
-    full_name: &str,
+    (prefix, target_name, full_name): (&str, &str, &str),
+    declared: DeclaredType,
     qualified_value: &ast::Expression,
 ) {
-    if let Some(val) = try_eval_const_integer_with_scope(qualified_value, ctx, prefix) {
+    if declared.is(DeclaredScalar::Integer)
+        && let Some(val) = try_eval_const_integer_with_scope(qualified_value, ctx, prefix)
+    {
         insert_with_prefix(
             &mut ctx.parameter_values,
             prefix,
@@ -886,7 +952,9 @@ fn extract_extends_numeric_modification(
             val,
         );
     }
-    if let Some(val) = try_eval_const_boolean_with_scope(qualified_value, ctx, prefix) {
+    if declared.is(DeclaredScalar::Boolean)
+        && let Some(val) = try_eval_const_boolean_with_scope(qualified_value, ctx, prefix)
+    {
         insert_with_prefix(
             &mut ctx.boolean_parameter_values,
             prefix,
@@ -895,7 +963,8 @@ fn extract_extends_numeric_modification(
             val,
         );
     }
-    if let Some(val) = try_eval_const_real_with_scope(qualified_value, ctx, prefix)
+    if declared.is(DeclaredScalar::Real)
+        && let Some(val) = try_eval_const_real_with_scope(qualified_value, ctx, prefix)
         && val.is_finite()
     {
         insert_with_prefix(
