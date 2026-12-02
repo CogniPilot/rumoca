@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.EulerB321;
+within LieGroups.SO3.EulerB321;
 function right_jacobian "Map body angular velocity to B321 Euler rates"
   input Real element[3] "{yaw, pitch, roll}";
   output Real J[3, 3];

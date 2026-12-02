@@ -1,13 +1,13 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 model Rdd2RateFeedforwardChecks
   "Independent axis/frame and zero-thrust consumer controls"
-  Robotics.Vehicles.Rdd2.GuidanceController eastJerk;
-  Robotics.Vehicles.Rdd2.GuidanceController yawed;
-  Robotics.Vehicles.Rdd2.GuidanceController manual;
-  Robotics.Vehicles.Rdd2.GuidanceController freefall;
-  Robotics.Vehicles.Rdd2.GuidanceController lowThrust;
-  Robotics.Vehicles.Rdd2.GuidanceController tilted;
-  Robotics.Vehicles.Rdd2.GuidanceController disabled(maximumTrajectoryFeedforwardRate_rad_s=0.0);
+  Vehicles.Rdd2.GuidanceController eastJerk;
+  Vehicles.Rdd2.GuidanceController yawed;
+  Vehicles.Rdd2.GuidanceController manual;
+  Vehicles.Rdd2.GuidanceController freefall;
+  Vehicles.Rdd2.GuidanceController lowThrust;
+  Vehicles.Rdd2.GuidanceController tilted;
+  Vehicles.Rdd2.GuidanceController disabled(maximumTrajectoryFeedforwardRate_rad_s=0.0);
 equation
   eastJerk.mode = 2;
   eastJerk.armed = true;

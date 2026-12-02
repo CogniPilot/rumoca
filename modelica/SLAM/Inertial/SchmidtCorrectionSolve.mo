@@ -1,4 +1,4 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // Compatibility boundary for the packed absolute-pivot covariance solve.
 // Public dimensions and pivot/symmetry thresholds are unchanged.
 function SchmidtCorrectionSolve
@@ -14,7 +14,7 @@ protected
   constant Integer rhsDimension = 16;
   Boolean accepted;
 algorithm
-  (X, accepted) := Numerics.LinearAlgebra.SymmetricMatrix.solveAbsolute(A, B,
+  (X, accepted) := LinearAlgebra.SymmetricMatrix.solveAbsolute(A, B,
     pivot_floor, symmetry_absolute, symmetry_relative);
   valid := if accepted then 1.0 else 0.0;
 end SchmidtCorrectionSolve;

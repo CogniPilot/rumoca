@@ -1,8 +1,8 @@
-within Robotics.LieGroups.SO3.Euler;
+within LieGroups.SO3.Euler;
 function from_Matrix
   "DCM to Euler angles for any valid sequence using Shoemake's algorithm"
   input Real R[3, 3];
-  input Robotics.LieGroups.SO3.Euler.Axis sequence[3];
+  input LieGroups.SO3.Euler.Axis sequence[3];
   input Boolean bodyFixed = true
     "True for intrinsic/body-fixed; false for extrinsic/space-fixed";
   output Real angles[3];
@@ -20,15 +20,15 @@ protected
   Real nonsingularMeasure;
   constant Real singularTolerance = 1.0e-12;
 algorithm
-  assert(Robotics.LieGroups.SO3.Euler.validSequence(sequence),
+  assert(LieGroups.SO3.Euler.validSequence(sequence),
     "Euler sequence cannot repeat adjacent axes");
 
   // Intrinsic a-b-c equals extrinsic c-b-a. Work with that effective
   // extrinsic sequence, then exchange the outer angles at the end.
-  i := Robotics.LieGroups.SO3.Euler.axisIndex(
+  i := LieGroups.SO3.Euler.axisIndex(
     if bodyFixed then sequence[3] else sequence[1]);
-  secondAxis := Robotics.LieGroups.SO3.Euler.axisIndex(sequence[2]);
-  thirdSequenceAxis := Robotics.LieGroups.SO3.Euler.axisIndex(
+  secondAxis := LieGroups.SO3.Euler.axisIndex(sequence[2]);
+  thirdSequenceAxis := LieGroups.SO3.Euler.axisIndex(
     if bodyFixed then sequence[1] else sequence[3]);
   repetition := i == thirdSequenceAxis;
 

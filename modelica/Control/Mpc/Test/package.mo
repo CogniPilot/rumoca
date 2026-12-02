@@ -1,3 +1,3 @@
-within Robotics.Control.Mpc;
+within Control.Mpc;
 package Test "Mpc library test models"
 end Test;

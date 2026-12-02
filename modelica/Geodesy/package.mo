@@ -1,4 +1,4 @@
-within Robotics;
+within;
 package Geodesy "Local-frame and geodetic conversion helpers"
 
   record GeodeticOrigin
@@ -198,7 +198,7 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     subtracts the origin altitude and does not convert between ellipsoid,
     mean-sea-level and pressure altitudes.</p>
     <p>For the local magnetic reference, use
-    <a href=\"modelica://Robotics.Geodesy.WMM2025.magneticFieldEnu\">WMM2025.magneticFieldEnu</a>
+    <a href=\"modelica://Geodesy.WMM2025.magneticFieldEnu\">WMM2025.magneticFieldEnu</a>
     with the mission location and date, rather than a field vector copied
     from a different site.</p>
   </html>"));

@@ -1,28 +1,28 @@
-within Robotics.Tests;
+within Tests;
 
 model EstimatorHardeningTests
   "Affirmative acceptance, per-channel NaN rejection, and window semantics"
 
   function nanState
     "A well-formed prior state to offer bad measurements against"
-    output Robotics.Estimation.StrapdownINS.ESKF.State prior;
+    output Estimation.StrapdownINS.ESKF.State prior;
   protected
-    Robotics.Estimation.StrapdownINS.InitialVariances variances;
+    Estimation.StrapdownINS.InitialVariances variances;
   algorithm
-    variances := Robotics.Estimation.StrapdownINS.InitialVariances(
+    variances := Estimation.StrapdownINS.InitialVariances(
       position_m2=fill(1.0, 3),
       velocity_m2_s2=fill(1.0, 3),
       attitude_rad2=fill(0.25, 3),
       gyroscopeBias_rad2_s2=fill(1.0e-4, 3),
       accelerometerBias_m2_s4=fill(1.0e-2, 3));
-    prior := Robotics.Estimation.StrapdownINS.ESKF.initialize(
+    prior := Estimation.StrapdownINS.ESKF.initialize(
       zeros(3), {1.0, 0.0, 0.0, 0.0}, variances);
   end nanState;
 
   function processNoiseFixture
-    output Robotics.Estimation.StrapdownINS.ProcessNoise noise;
+    output Estimation.StrapdownINS.ProcessNoise noise;
   algorithm
-    noise := Robotics.Estimation.StrapdownINS.ProcessNoise(
+    noise := Estimation.StrapdownINS.ProcessNoise(
       gyroscope_rad2_s=identity(3) * 1.0e-5,
       accelerometer_m2_s3=identity(3) * 1.0e-3,
       gyroscopeBias_rad2_s3=identity(3) * 1.0e-8,
@@ -37,7 +37,7 @@ model EstimatorHardeningTests
     // NON-FINITE STAND-INS.
     //
     // These tests drive the affirmative guards with magnitudes past
-    // Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit rather than
+    // Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit rather than
     // with a true NaN, because a genuine NaN here would have to be built
     // as 0.0/0.0 and this suite is evaluated as a folded parameter
     // binding, which rumoca rejects outright (ED019, "cannot be
@@ -54,17 +54,17 @@ model EstimatorHardeningTests
     // Negative definite, so the Cholesky pivot guard rejects it the same
     // way a NaN pivot now does.
     constant Real badVariance = -1.0e3;
-    Robotics.Estimation.StrapdownINS.ESKF.State prior;
-    Robotics.Estimation.StrapdownINS.ESKF.State corrected;
-    Robotics.Avionics.GpsSample gpsSample;
-    Robotics.Avionics.MocapSample mocapSample;
-    Robotics.Avionics.OpticalFlowSample flowSample;
+    Estimation.StrapdownINS.ESKF.State prior;
+    Estimation.StrapdownINS.ESKF.State corrected;
+    Avionics.GpsSample gpsSample;
+    Avionics.MocapSample mocapSample;
+    Avionics.OpticalFlowSample flowSample;
     Boolean accepted;
     Integer reason;
-    Robotics.Estimation.StrapdownINS.ESKF.VarianceLimits limits;
-    Robotics.Estimation.StrapdownINS.ESKF.Covariance inflated;
+    Estimation.StrapdownINS.ESKF.VarianceLimits limits;
+    Estimation.StrapdownINS.ESKF.Covariance inflated;
     Real nis;
-    Robotics.Estimation.StrapdownINS.ESKF.Covariance held;
+    Estimation.StrapdownINS.ESKF.Covariance held;
     Real degenerate[2, 2];
     Real solution[2, 1];
     Boolean factorized;
@@ -90,7 +90,7 @@ model EstimatorHardeningTests
     // prior exactly alone, not merely fail to set a flag.
 
     // GPS position channel.
-    gpsSample := Robotics.Avionics.GpsSample(
+    gpsSample := Avionics.GpsSample(
       valid=true, fresh=true, positionValid=true, velocityValid=false,
       timestamp_s=0.0, geodetic_deg_m=zeros(3),
       positionWorldEnu_m={notFinite, 0.0, 0.0},
@@ -98,17 +98,17 @@ model EstimatorHardeningTests
       positionCovarianceWorld_m2=identity(3) * 0.25,
       velocityCovarianceWorld_m2_s2=identity(3) * 0.01);
     (corrected, accepted, reason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctGpsPosition(
+      Estimation.StrapdownINS.ESKF.correctGpsPosition(
         prior, gpsSample, gate);
     gpsPositionOk := not accepted
       and reason
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedNotFinite
-      and Robotics.Tests.Assertions.isFiniteVector(corrected.positionWorldEnu_m)
-      and Robotics.Tests.Assertions.maxAbsVector(
+        == Estimation.StrapdownINS.CorrectionRejectedNotFinite
+      and Tests.Assertions.isFiniteVector(corrected.positionWorldEnu_m)
+      and Tests.Assertions.maxAbsVector(
         corrected.positionWorldEnu_m - prior.positionWorldEnu_m) < tolerance;
 
     // GPS velocity channel.
-    gpsSample := Robotics.Avionics.GpsSample(
+    gpsSample := Avionics.GpsSample(
       valid=true, fresh=true, positionValid=false, velocityValid=true,
       timestamp_s=0.0, geodetic_deg_m=zeros(3),
       positionWorldEnu_m=zeros(3),
@@ -116,18 +116,18 @@ model EstimatorHardeningTests
       positionCovarianceWorld_m2=identity(3) * 0.25,
       velocityCovarianceWorld_m2_s2=identity(3) * 0.01);
     (corrected, accepted, reason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctGpsVelocity(
+      Estimation.StrapdownINS.ESKF.correctGpsVelocity(
         prior, gpsSample, gate);
     gpsVelocityOk := not accepted
       and reason
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedNotFinite
-      and Robotics.Tests.Assertions.isFiniteVector(corrected.velocityWorldEnu_m_s);
+        == Estimation.StrapdownINS.CorrectionRejectedNotFinite
+      and Tests.Assertions.isFiniteVector(corrected.velocityWorldEnu_m_s);
 
     // GPS covariance channel: the bad value reaches the Cholesky rather
     // than the residual, so it must be caught by the pivot guard in
     // solveSPD and reported as a factorization failure -- the same
     // branch a NaN pivot now takes.
-    gpsSample := Robotics.Avionics.GpsSample(
+    gpsSample := Avionics.GpsSample(
       valid=true, fresh=true, positionValid=true, velocityValid=false,
       timestamp_s=0.0, geodetic_deg_m=zeros(3),
       positionWorldEnu_m={1.0, 0.0, 0.0},
@@ -135,32 +135,32 @@ model EstimatorHardeningTests
       positionCovarianceWorld_m2=identity(3) * badVariance,
       velocityCovarianceWorld_m2_s2=identity(3) * 0.01);
     (corrected, accepted, reason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctGpsPosition(
+      Estimation.StrapdownINS.ESKF.correctGpsPosition(
         prior, gpsSample, gate);
     // Caught by the affirmative check on the sensor-reported R, which runs
     // before the Cholesky, so the named cause is CovarianceUnusable rather
     // than a factorization failure.
     gpsCovarianceOk := not accepted
       and reason
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable
-      and Robotics.Tests.Assertions.isFiniteMatrix(corrected.covariance);
+        == Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable
+      and Tests.Assertions.isFiniteMatrix(corrected.covariance);
 
     // Mocap channel.
-    mocapSample := Robotics.Avionics.MocapSample(
+    mocapSample := Avionics.MocapSample(
       valid=true, fresh=true, timestamp_s=0.0,
       positionWorldEnu_m={notFinite, 0.0, 0.0},
       quaternionWorldBody={1.0, 0.0, 0.0, 0.0},
       positionCovarianceWorld_m2=identity(3) * 1.0e-4,
       attitudeCovarianceBody_rad2=identity(3) * 1.0e-4);
     (corrected, accepted, reason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctMocap(prior, mocapSample, gate);
+      Estimation.StrapdownINS.ESKF.correctMocap(prior, mocapSample, gate);
     mocapOk := not accepted
       and reason
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedNotFinite
-      and Robotics.Tests.Assertions.isFiniteVector(corrected.quaternionWorldBody);
+        == Estimation.StrapdownINS.CorrectionRejectedNotFinite
+      and Tests.Assertions.isFiniteVector(corrected.quaternionWorldBody);
 
     // Optical-flow channel, measurement and covariance.
-    flowSample := Robotics.Avionics.OpticalFlowSample(
+    flowSample := Avionics.OpticalFlowSample(
       valid=true, fresh=true, timestamp_s=0.0,
       integratedLineOfSight_rad={notFinite, 0.0},
       integratedLineOfSightCovariance_rad2=identity(2) * 0.01,
@@ -169,14 +169,14 @@ model EstimatorHardeningTests
       integrationTime_s=0.01,
       groundDistance_m=1.0, groundDistanceVariance_m2=0.01, quality=1.0);
     (corrected, accepted, reason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctOpticalFlow(
+      Estimation.StrapdownINS.ESKF.correctOpticalFlow(
         prior, flowSample, gate);
     flowOk := not accepted
       and reason
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedNotFinite
-      and Robotics.Tests.Assertions.isFiniteVector(corrected.velocityWorldEnu_m_s);
+        == Estimation.StrapdownINS.CorrectionRejectedNotFinite
+      and Tests.Assertions.isFiniteVector(corrected.velocityWorldEnu_m_s);
 
-    flowSample := Robotics.Avionics.OpticalFlowSample(
+    flowSample := Avionics.OpticalFlowSample(
       valid=true, fresh=true, timestamp_s=0.0,
       integratedLineOfSight_rad={0.0, 0.01},
       integratedLineOfSightCovariance_rad2=identity(2) * badVariance,
@@ -185,18 +185,18 @@ model EstimatorHardeningTests
       integrationTime_s=0.01,
       groundDistance_m=1.0, groundDistanceVariance_m2=0.01, quality=1.0);
     (corrected, accepted, reason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctOpticalFlow(
+      Estimation.StrapdownINS.ESKF.correctOpticalFlow(
         prior, flowSample, gate);
     flowCovarianceOk := not accepted
       and reason
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable
-      and Robotics.Tests.Assertions.isFiniteMatrix(corrected.covariance);
+        == Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable
+      and Tests.Assertions.isFiniteMatrix(corrected.covariance);
 
     // Disabling the gate must not re-open a NaN entry path. This is the
     // case the "NIS >= 0" term exists for: with innovationGate <= 0 the
     // chi-square comparison is skipped entirely, so finiteness has to be
     // established independently of it.
-    gpsSample := Robotics.Avionics.GpsSample(
+    gpsSample := Avionics.GpsSample(
       valid=true, fresh=true, positionValid=true, velocityValid=false,
       timestamp_s=0.0, geodetic_deg_m=zeros(3),
       positionWorldEnu_m={notFinite, 0.0, 0.0},
@@ -204,19 +204,19 @@ model EstimatorHardeningTests
       positionCovarianceWorld_m2=identity(3) * 0.25,
       velocityCovarianceWorld_m2_s2=identity(3) * 0.01);
     (corrected, accepted, reason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctGpsPosition(
+      Estimation.StrapdownINS.ESKF.correctGpsPosition(
         prior, gpsSample, 0.0);
     ungatedOk := not accepted
-      and Robotics.Tests.Assertions.isFiniteVector(corrected.positionWorldEnu_m);
+      and Tests.Assertions.isFiniteVector(corrected.positionWorldEnu_m);
 
     // ---- solveSPD rejects a non-finite pivot affirmatively ----
     degenerate := [badVariance, 0.0; 0.0, 1.0];
     (solution, factorized) :=
-      Numerics.LinearAlgebra.solveSPD(degenerate, [1.0; 0.0]);
+      LinearAlgebra.solveSPD(degenerate, [1.0; 0.0]);
     solveOk := not factorized;
 
     // ---- Envelope inflation moves no state and spares attitude ----
-    limits := Robotics.Estimation.StrapdownINS.ESKF.VarianceLimits(
+    limits := Estimation.StrapdownINS.ESKF.VarianceLimits(
       position_m2=fill(1.0e4, 3),
       velocity_m2_s2=fill(4.0e2, 3),
       attitude_rad2=fill(10.0, 3),
@@ -227,7 +227,7 @@ model EstimatorHardeningTests
     // This pins the RAMP: the jump-to-envelope form this replaced would put
     // 1e4 here, and that is exactly the behaviour that made stage 1 worse
     // than taking no action at all.
-    inflated := Robotics.Estimation.StrapdownINS.ESKF.inflateCovariance(
+    inflated := Estimation.StrapdownINS.ESKF.inflateCovariance(
       prior.covariance, limits, 0.1, 0.1);
     inflateOk := abs(inflated[1, 1] - exp(2.0)) < 1.0e-4
       and abs(inflated[4, 4] - exp(2.0)) < 1.0e-4
@@ -237,13 +237,13 @@ model EstimatorHardeningTests
       and abs(inflated[10, 10] - prior.covariance[10, 10]) < tolerance
       and abs(inflated[13, 13] - prior.covariance[13, 13]) < tolerance
       // Symmetry survives the congruence.
-      and Robotics.Tests.Assertions.maxAbsMatrix(
+      and Tests.Assertions.maxAbsMatrix(
         inflated - transpose(inflated)) < tolerance;
 
     // A grossly inconsistent but FINITE residual must still be rejected
     // by the gate rather than by the finiteness guard, so the two
     // mechanisms stay distinguishable in the health record.
-    gpsSample := Robotics.Avionics.GpsSample(
+    gpsSample := Avionics.GpsSample(
       valid=true, fresh=true, positionValid=true, velocityValid=false,
       timestamp_s=0.0, geodetic_deg_m=zeros(3),
       positionWorldEnu_m={1.0e3, 0.0, 0.0},
@@ -251,9 +251,9 @@ model EstimatorHardeningTests
       positionCovarianceWorld_m2=identity(3) * 0.25,
       velocityCovarianceWorld_m2_s2=identity(3) * 0.01);
     (corrected, accepted, reason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctGpsPosition(
+      Estimation.StrapdownINS.ESKF.correctGpsPosition(
         prior, gpsSample, gate);
-    nis := if reason == Robotics.Estimation.StrapdownINS.CorrectionRejectedGate
+    nis := if reason == Estimation.StrapdownINS.CorrectionRejectedGate
       and nis > gate * 3.0 then 1.0 else 0.0;
 
     // ---- holdCovariance grows the POSITION block over a blind tick ----
@@ -263,7 +263,7 @@ model EstimatorHardeningTests
     // all in flight code, while the docstring said it did. The growth that
     // matters is P_vv * dt^2, carried by the dp/dv = I block of the
     // transition, which is kinematics and holds whatever the IMU is doing.
-    held := Robotics.Estimation.StrapdownINS.ESKF.holdCovariance(
+    held := Estimation.StrapdownINS.ESKF.holdCovariance(
       prior.covariance, 0.01, processNoiseFixture());
     holdOk := held[1, 1] > prior.covariance[1, 1]
       and held[4, 4] > prior.covariance[4, 4]
@@ -272,19 +272,19 @@ model EstimatorHardeningTests
       // regression cannot pass.
       and held[1, 1] - prior.covariance[1, 1]
         > 0.5 * prior.covariance[4, 4] * 0.01 * 0.01
-      and Robotics.Tests.Assertions.isFiniteMatrix(held);
+      and Tests.Assertions.isFiniteMatrix(held);
 
     // ---- the publication guard ----
     // estimate.valid must be false for a non-finite published state and
     // true for a finite one. This is the only guard covering the prediction
     // side, where no innovation gate exists.
-    guardOk := Robotics.Estimation.StrapdownINS.ESKF.nominalStateFinite(
+    guardOk := Estimation.StrapdownINS.ESKF.nominalStateFinite(
         zeros(3), zeros(3), {1.0, 0.0, 0.0, 0.0})
-      and not Robotics.Estimation.StrapdownINS.ESKF.nominalStateFinite(
+      and not Estimation.StrapdownINS.ESKF.nominalStateFinite(
         {notFinite, 0.0, 0.0}, zeros(3), {1.0, 0.0, 0.0, 0.0})
-      and not Robotics.Estimation.StrapdownINS.ESKF.nominalStateFinite(
+      and not Estimation.StrapdownINS.ESKF.nominalStateFinite(
         zeros(3), {0.0, notFinite, 0.0}, {1.0, 0.0, 0.0, 0.0})
-      and not Robotics.Estimation.StrapdownINS.ESKF.nominalStateFinite(
+      and not Estimation.StrapdownINS.ESKF.nominalStateFinite(
         zeros(3), zeros(3), {1.0, 0.0, notFinite, 0.0});
 
     assert(gpsPositionOk,

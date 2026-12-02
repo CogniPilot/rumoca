@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 model UnfilteredVibrationGlobalWaypointMission
   "Vibration mission flown without the sensor anti-alias low-pass"
   extends VibrationGlobalWaypointMission(imuAntiAliasFilter = false);

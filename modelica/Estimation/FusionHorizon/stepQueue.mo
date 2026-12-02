@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function stepQueue
   "One inertial tick of one aiding source's delayed-measurement FIFO"
@@ -54,9 +54,9 @@ function stepQueue
      bounded by maximumResidualAge_s by construction";
   output Boolean delivered;
   output Integer arrivalOutcome
-    "Robotics.Estimation.FusionHorizon.Aiding* code for what became of an arrival";
+    "Estimation.FusionHorizon.Aiding* code for what became of an arrival";
   output Integer deliveryOutcome
-    "Robotics.Estimation.FusionHorizon.Aiding* code for what became of the oldest entry";
+    "Estimation.FusionHorizon.Aiding* code for what became of the oldest entry";
 protected
   Integer depth;
   Real oldestRow[size(queue, 2)];
@@ -72,7 +72,7 @@ protected
   Boolean overflow;
 algorithm
   // The whole tick is one pure function for the same reason
-  // Robotics.Estimation.FusionHorizon.step is: it keeps every queue walk inside a
+  // Estimation.FusionHorizon.step is: it keeps every queue walk inside a
   // function rather than a when-body loop, which is where the code
   // generator's limits on conditional accumulation and data-dependent trip
   // counts live. It also keeps the block a thin clocked shell that does
@@ -91,7 +91,7 @@ algorithm
   // Read first and decide second. The read is a fixed-length masked walk
   // whether or not anything is delivered, which is what makes the worst case
   // the measured case.
-  oldestRow := Robotics.Estimation.FusionHorizon.readMeasurement(
+  oldestRow := Estimation.FusionHorizon.readMeasurement(
     queue, if count > 0 then tail else 0);
   oldestAge_s := horizonEpoch_s - oldestRow[1];
   // RIPE means the fusion instant has REACHED the measurement's own

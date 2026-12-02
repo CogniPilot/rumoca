@@ -1,8 +1,8 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 function MatchRGBDDescriptors
-  import RGBDDescriptorValid = Robotics.Vision.Matching.RGBDDescriptorValid;
-  import RGBDGeometricDistance = Robotics.Vision.Matching.RGBDGeometricDistance;
-  import RGBDPredictedPoint = Robotics.Vision.Matching.RGBDPredictedPoint;
+  import RGBDDescriptorValid = Vision.Matching.RGBDDescriptorValid;
+  import RGBDGeometricDistance = Vision.Matching.RGBDGeometricDistance;
+  import RGBDPredictedPoint = Vision.Matching.RGBDPredictedPoint;
 
   input Real referenceDescriptor[:,49];
   input Real currentDescriptor[:,49];

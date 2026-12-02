@@ -1,9 +1,9 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 function PGStep
-  import PGGraphCost = Robotics.SLAM.PoseGraph.PGGraphCost;
-  import PGLinearize = Robotics.SLAM.PoseGraph.PGLinearize;
-  import PGPCG = Robotics.SLAM.PoseGraph.PGPCG;
-  import PGRetract = Robotics.SLAM.PoseGraph.PGRetract;
+  import PGGraphCost = SLAM.PoseGraph.PGGraphCost;
+  import PGLinearize = SLAM.PoseGraph.PGLinearize;
+  import PGPCG = SLAM.PoseGraph.PGPCG;
+  import PGRetract = SLAM.PoseGraph.PGRetract;
 
   input Real p[:,3]; input Real R[size(p,1),3,3]; input Real nodeMask[size(p,1)]; input Real edgeMask[:];
   input Integer source[size(edgeMask,1)]; input Integer target[size(edgeMask,1)];

@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS;
+within Estimation.StrapdownINS;
 
 package UKF
   "Manifold unscented Kalman filter for aided strapdown navigation"
@@ -18,7 +18,7 @@ package UKF
     "{position(3),velocity(3),quaternion(4),gyro bias(3),accel bias(3)}";
   annotation(Documentation(info = "<html>
     <h4>Use</h4>
-<p><a href=\"modelica://Robotics.Estimation.StrapdownINS.UKF.Estimator\">Estimator</a>
+<p><a href=\"modelica://Estimation.StrapdownINS.UKF.Estimator\">Estimator</a>
 implements the shared sampled strapdown interface. It carries the same nominal
 position, velocity, quaternion and IMU biases as the ESKF, with 31 sigma points
 in a 15-dimensional tangent. The quaternion is not treated as four independent
@@ -29,6 +29,6 @@ establish better consistency or robustness. Inspect prediction/correction
 acceptance and runtime cost along with RMS error.</p>
 <p>The nominal vector has 16 entries; its local covariance has 15 by 15 entries.
 Do not interchange those layouts. Shared frames and timing are documented in
-<a href=\"modelica://Robotics.Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>.</p>
+<a href=\"modelica://Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>.</p>
     </html>"));
 end UKF;

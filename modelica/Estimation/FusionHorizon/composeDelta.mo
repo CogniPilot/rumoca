@@ -1,10 +1,10 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function composeDelta
   "Compose two adjacent SE_2(3) preintegral right factors and their Jacobians"
-  input Robotics.Estimation.FusionHorizon.Delta first "Right factor over the earlier span";
-  input Robotics.Estimation.FusionHorizon.Delta second "Right factor over the later span";
-  output Robotics.Estimation.FusionHorizon.Delta composed;
+  input Estimation.FusionHorizon.Delta first "Right factor over the earlier span";
+  input Estimation.FusionHorizon.Delta second "Right factor over the later span";
+  output Estimation.FusionHorizon.Delta composed;
 protected
   Real firstRotation[3, 3] "R1, the rotation of the earlier factor";
   Real secondRotation[3, 3] "R2, the rotation of the later factor";
@@ -26,10 +26,10 @@ algorithm
   //
   // The velocity-to-position coupling dv1 * dt2 is the nilpotent B block of the
   // extended algebra. It is what distinguishes this from the plain SE_2(3)
-  // product in Robotics.LieGroups.SE23.Quat.product, and dropping it is the classical
+  // product in LieGroups.SE23.Quat.product, and dropping it is the classical
   // way to get an integrator that is right in attitude and wrong in position.
-  firstRotation := Robotics.LieGroups.SO3.Quat.to_DCM(first.deltaQuaternionBodyFlu);
-  secondRotation := Robotics.LieGroups.SO3.Quat.to_DCM(second.deltaQuaternionBodyFlu);
+  firstRotation := LieGroups.SO3.Quat.to_DCM(first.deltaQuaternionBodyFlu);
+  secondRotation := LieGroups.SO3.Quat.to_DCM(second.deltaQuaternionBodyFlu);
   secondSpan_s := second.integrationTime_s;
   rotatedPosition_m := firstRotation * second.deltaPositionBodyFlu_m;
   rotatedVelocity_m_s := firstRotation * second.deltaVelocityBodyFlu_m_s;
@@ -38,8 +38,8 @@ algorithm
     + first.deltaVelocityBodyFlu_m_s * secondSpan_s
     + rotatedPosition_m;
   composedVelocity_m_s := first.deltaVelocityBodyFlu_m_s + rotatedVelocity_m_s;
-  composedQuaternion := Robotics.LieGroups.SO3.Quat.normalize(
-    Robotics.LieGroups.SO3.Quat.product(
+  composedQuaternion := LieGroups.SO3.Quat.normalize(
+    LieGroups.SO3.Quat.product(
       first.deltaQuaternionBodyFlu, second.deltaQuaternionBodyFlu));
 
   // Bias sensitivities are the first variation of the same composition, in the
@@ -51,11 +51,11 @@ algorithm
   // rotated increments, and are formed once and reused so the composed
   // position and velocity Jacobians share them.
   velocityCoupling := -firstRotation
-    * Robotics.LieGroups.SO3.Quat.wedge(second.deltaVelocityBodyFlu_m_s);
+    * LieGroups.SO3.Quat.wedge(second.deltaVelocityBodyFlu_m_s);
   positionCoupling := -firstRotation
-    * Robotics.LieGroups.SO3.Quat.wedge(second.deltaPositionBodyFlu_m);
+    * LieGroups.SO3.Quat.wedge(second.deltaPositionBodyFlu_m);
 
-  composed := Robotics.Estimation.FusionHorizon.Delta(
+  composed := Estimation.FusionHorizon.Delta(
     deltaPositionBodyFlu_m=composedPosition_m,
     deltaVelocityBodyFlu_m_s=composedVelocity_m_s,
     deltaQuaternionBodyFlu=composedQuaternion,

@@ -1,4 +1,4 @@
-within Robotics.Control;
+within Control;
 
 // SPDX-License-Identifier: Apache-2.0
 
@@ -23,21 +23,21 @@ algorithm
   next.derivative := previous.derivative
     + coefficients.derivativeWeight * (rawDerivative - previous.derivative);
 
-  result.preview := Numerics.MathUtilities.clip(
+  result.preview := MathUtilities.clip(
     params.kp * next.error + params.kd * next.derivative,
     params.commandMin,
     params.commandMax);
   result.unconstrainedCommand := params.kp * next.error
     + previous.integralContribution
     + params.kd * next.derivative;
-  result.command := Numerics.MathUtilities.clip(
+  result.command := MathUtilities.clip(
     result.unconstrainedCommand,
     params.commandMin,
     params.commandMax);
 
   saturationCorrection := coefficients.trackingCoefficient
     * (previousAppliedCommand - result.unconstrainedCommand);
-  next.integralContribution := Numerics.MathUtilities.clip(
+  next.integralContribution := MathUtilities.clip(
     previous.integralContribution
       + params.ki * next.error * params.samplePeriod
       + saturationCorrection,

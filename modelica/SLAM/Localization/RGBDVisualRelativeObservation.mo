@@ -1,11 +1,11 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Review composition: full calibrated visual frontend plus its registration
 // noise model. Compile together with RGBDVisualObservation, RGBDFeatureMatching,
 // RigidPointRegistration, RGBDRelativePose and RGBDRegistrationUncertainty.
 // This source has not yet passed a connected source-issued numerical gate.
 model RGBDVisualRelativeObservation
-  import RGBDRegistrationSandwich = Robotics.SLAM.Localization.RGBDRegistrationSandwich;
-  import RGBDVisualObservation = Robotics.SLAM.Localization.RGBDVisualObservation;
+  import RGBDRegistrationSandwich = SLAM.Localization.RGBDRegistrationSandwich;
+  import RGBDVisualObservation = SLAM.Localization.RGBDVisualObservation;
 
   extends RGBDVisualObservation;
   // Retain these with the reference image rather than substituting the current

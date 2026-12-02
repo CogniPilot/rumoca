@@ -1,4 +1,4 @@
-within Robotics.Marine.Sailing;
+within Marine.Sailing;
 package SailingTactics "Fleet course decisions for the Hobie 16"
   function wrap
     input Real angle;

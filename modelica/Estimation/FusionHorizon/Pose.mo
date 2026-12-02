@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 record Pose "Navigation pose carried by the horizon, with no filter content"
   Real positionWorldEnu_m[3](each unit = "m");

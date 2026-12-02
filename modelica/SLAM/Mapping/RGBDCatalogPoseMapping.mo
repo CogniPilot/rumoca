@@ -1,14 +1,14 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Corrected pose metadata is explicit; immutable raw catalog poses stay raw.
 // This package does not import RGBDGraphEstimatorCommit (no cyclic dependency).
 package RGBDCatalogPoseMapping
-  import RGBDCatalogFrame = Robotics.SLAM.Mapping.RGBDCatalogFrame;
-  import RGBDCatalogMapping = Robotics.SLAM.Mapping.RGBDCatalogMapping;
-  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDKeyframePolicy = Robotics.SLAM.LoopClosure.RGBDKeyframePolicy;
-  import RGBDKeyframeRetrieval = Robotics.SLAM.LoopClosure.RGBDKeyframeRetrieval;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
+  import RGBDCatalogFrame = SLAM.Mapping.RGBDCatalogFrame;
+  import RGBDCatalogMapping = SLAM.Mapping.RGBDCatalogMapping;
+  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDKeyframePolicy = SLAM.LoopClosure.RGBDKeyframePolicy;
+  import RGBDKeyframeRetrieval = SLAM.LoopClosure.RGBDKeyframeRetrieval;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
 
   constant Integer nodeCapacity = RGBDKeyframes.keyframeCapacity;
   constant Integer dimension = RGBDKeyframes.dimension;

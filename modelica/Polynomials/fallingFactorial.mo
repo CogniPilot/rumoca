@@ -1,4 +1,4 @@
-within Numerics.Polynomials;
+within Polynomials;
 function fallingFactorial "n*(n-1)*...*(n-order+1)"
   input Integer n(min=0);
   input Integer order(min=0);

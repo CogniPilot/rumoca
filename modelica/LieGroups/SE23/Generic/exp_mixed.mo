@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE23.Generic;
+within LieGroups.SE23.Generic;
 function exp_mixed "Mixed left/right SE_2(3) exponential update"
   input Element initialElement;
   input Real leftTangent[9];

@@ -1,13 +1,13 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 // Local first-order ERROR SECOND-MOMENT bound about a graph anchor mean.
 // Raw capture means/bounds stay immutable; changing gauge never creates a zero
 // absolute bound. Input capture covariance is assumed a valid local error bound.
 package RGBDGraphAnchorBound
-  import RGBDGraphCaptureLedger = Robotics.SLAM.PoseGraph.RGBDGraphCaptureLedger;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
-  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
-  import SchmidtGraphPoseCorrection = Robotics.SLAM.Inertial.SchmidtGraphPoseCorrection;
+  import RGBDGraphCaptureLedger = SLAM.PoseGraph.RGBDGraphCaptureLedger;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
+  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
+  import SchmidtGraphPoseCorrection = SLAM.Inertial.SchmidtGraphPoseCorrection;
 
   constant Integer dimension = RGBDKeyframes.dimension;
   constant Integer poseDimension = RGBDKeyframes.poseDimension;
@@ -106,7 +106,7 @@ package RGBDGraphAnchorBound
             J[dimension+1:poseDimension,dimension+1:poseDimension] := angleJacobian;
             // If e_new = offset+J*e_capture to first order and E[e e']<=P,
             // weighted Young bounds its SECOND MOMENT even for unknown mean.
-            candidate := Numerics.LinearAlgebra.transformCovariance(J,captureBound)/weight
+            candidate := LinearAlgebra.transformCovariance(J,captureBound)/weight
               +outerProduct(offset,offset)/(1-weight);
           end if;
         end if;

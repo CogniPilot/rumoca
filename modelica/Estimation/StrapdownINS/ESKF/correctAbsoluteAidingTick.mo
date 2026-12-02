@@ -1,11 +1,11 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function correctAbsoluteAidingTick
   "Select and fuse one absolute aiding sample without expanding the dispatcher"
   input State previous;
-  input Robotics.Avionics.ImuSample imu;
-  input Robotics.Avionics.MocapSample mocap;
-  input Robotics.Avionics.GpsSample gps;
+  input Avionics.ImuSample imu;
+  input Avionics.MocapSample mocap;
+  input Avionics.GpsSample gps;
   input Tuning tuning;
   input Real gravityWorldEnu_m_s2[3];
   input Boolean predictionAccepted;

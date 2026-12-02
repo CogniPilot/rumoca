@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.UKF;
+within Estimation.StrapdownINS.UKF;
 
 function correctUnscented
   "Unscented measurement correction in local navigation coordinates"
@@ -51,8 +51,8 @@ algorithm
   end for;
   residual := measurement - measurementMean;
   measurementDeviation := sigmaMeasurement[:, 1] - measurementMean;
-  innovationPacked := Numerics.LinearAlgebra.SymmetricMatrix.packSymmetrized(measurementCovariance)
-    + Numerics.LinearAlgebra.SymmetricMatrix.weightedOuterProduct(measurementDeviation, CentralCovarianceWeight);
+  innovationPacked := LinearAlgebra.SymmetricMatrix.packSymmetrized(measurementCovariance)
+    + LinearAlgebra.SymmetricMatrix.weightedOuterProduct(measurementDeviation, CentralCovarianceWeight);
   crossCovariance := zeros(TangentLength, measurementLength);
   for sigmaIndex in 2:SigmaCount loop
     stateDeviation := localErrorVector(nominal, sigmaState[:, sigmaIndex]);
@@ -60,12 +60,12 @@ algorithm
     crossCovariance := crossCovariance
       + transpose({SigmaWeight * stateDeviation}) * {measurementDeviation};
     innovationPacked := innovationPacked
-      + Numerics.LinearAlgebra.SymmetricMatrix.weightedOuterProduct(measurementDeviation, SigmaWeight);
+      + LinearAlgebra.SymmetricMatrix.weightedOuterProduct(measurementDeviation, SigmaWeight);
   end for;
   augmentedRhs := zeros(measurementLength, TangentLength + 1);
   augmentedRhs[:, 1:TangentLength] := transpose(crossCovariance);
   augmentedRhs[:, TangentLength + 1] := residual;
-  (augmentedSolution, innovationFactorized) := Numerics.LinearAlgebra.SymmetricMatrix.solveMatrix(
+  (augmentedSolution, innovationFactorized) := LinearAlgebra.SymmetricMatrix.solveMatrix(
     innovationPacked, augmentedRhs);
   normalizedInnovationSquared := residual
     * augmentedSolution[:, TangentLength + 1];
@@ -73,35 +73,35 @@ algorithm
   inputsUsable := true;
   for row in 1:measurementLength loop
     inputsUsable := inputsUsable
-      and abs(residual[row]) < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+      and abs(residual[row]) < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
       and measurementCovariance[row, row] > 0.0;
     for column in 1:measurementLength loop
       inputsUsable := inputsUsable
         and abs(measurementCovariance[row, column])
-          < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+          < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
     end for;
   end for;
   accepted := sigmaFactorized and innovationFactorized and inputsUsable
     and normalizedInnovationSquared >= 0.0
     and normalizedInnovationSquared
-      < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+      < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
     and (innovationGate <= 0.0 or normalizedInnovationSquared
       <= innovationGate * measurementLength);
   rejectionReason := if accepted then
-      Robotics.Estimation.StrapdownINS.CorrectionAccepted
+      Estimation.StrapdownINS.CorrectionAccepted
     elseif not inputsUsable then
-      Robotics.Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable
+      Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable
     elseif not sigmaFactorized or not innovationFactorized then
-      Robotics.Estimation.StrapdownINS.CorrectionRejectedFactorization
-    else Robotics.Estimation.StrapdownINS.CorrectionRejectedGate;
+      Estimation.StrapdownINS.CorrectionRejectedFactorization
+    else Estimation.StrapdownINS.CorrectionRejectedGate;
 
   if accepted then
     gain := transpose(augmentedSolution[:, 1:TangentLength]);
     correction := gain * residual;
     attitudeCorrection := sqrt(correction[7:9] * correction[7:9]);
     trustScale := if attitudeCorrection
-        > Robotics.Estimation.StrapdownINS.ESKF.MaxAttitudeCorrection_rad then
-      Robotics.Estimation.StrapdownINS.ESKF.MaxAttitudeCorrection_rad
+        > Estimation.StrapdownINS.ESKF.MaxAttitudeCorrection_rad then
+      Estimation.StrapdownINS.ESKF.MaxAttitudeCorrection_rad
         / attitudeCorrection else 1.0;
     gain := cat(1, gain[1:6, :], trustScale * gain[7:9, :],
       gain[10:TangentLength, :]);
@@ -112,13 +112,13 @@ algorithm
     // modified it is an arbitrary gain, so P-K*S*K' is no longer the valid
     // covariance update. Use the general form driven by the same gain that
     // generated the applied state correction.
-    posteriorPacked := Numerics.LinearAlgebra.SymmetricMatrix.packSymmetrized(predicted.covariance)
-      - Numerics.LinearAlgebra.SymmetricMatrix.crossSum(gain, crossCovariance)
-      + Numerics.LinearAlgebra.SymmetricMatrix.transform(gain, innovationPacked);
-    correctedCovariance := Numerics.LinearAlgebra.symmetrize(
-      Robotics.Estimation.StrapdownINS.ESKF.conjugateReset(
-        Robotics.LieGroups.SE23.Quat.right_jacobian(correction[1:9]),
-        Numerics.LinearAlgebra.SymmetricMatrix.unpack(TangentLength, posteriorPacked)));
+    posteriorPacked := LinearAlgebra.SymmetricMatrix.packSymmetrized(predicted.covariance)
+      - LinearAlgebra.SymmetricMatrix.crossSum(gain, crossCovariance)
+      + LinearAlgebra.SymmetricMatrix.transform(gain, innovationPacked);
+    correctedCovariance := LinearAlgebra.symmetrize(
+      Estimation.StrapdownINS.ESKF.conjugateReset(
+        LieGroups.SE23.Quat.right_jacobian(correction[1:9]),
+        LinearAlgebra.SymmetricMatrix.unpack(TangentLength, posteriorPacked)));
   else
     correctedNominal := nominal;
     correctedCovariance := predicted.covariance;

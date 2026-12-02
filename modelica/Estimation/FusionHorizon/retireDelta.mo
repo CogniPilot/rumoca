@@ -1,12 +1,12 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function retireDelta
   "Divide the earliest right factor out of a composed window, exactly"
-  input Robotics.Estimation.FusionHorizon.Delta first
+  input Estimation.FusionHorizon.Delta first
     "The factor being retired: the OLDEST window, still held in the ring";
-  input Robotics.Estimation.FusionHorizon.Delta composed
+  input Estimation.FusionHorizon.Delta composed
     "The maintained product first (x) second";
-  output Robotics.Estimation.FusionHorizon.Delta second
+  output Estimation.FusionHorizon.Delta second
     "The product with `first` divided out of the left";
 protected
   Real firstRotation[3, 3];
@@ -20,7 +20,7 @@ protected
 algorithm
   // THE LEFT FACTOR DIVIDES OUT IN CLOSED FORM, and every block of it is
   // exact rather than first order. The derivation is below and
-  // Robotics.Tests.HorizonPredictorTests measures the residual at floating point.
+  // Tests.HorizonPredictorTests measures the residual at floating point.
   //
   // The reason is structural. Read composeDelta as a map from `second` to
   // `composed` with `first` held fixed: every line is `something known` plus
@@ -35,15 +35,15 @@ algorithm
   // product and the pose it is composed onto must still name the same fusion
   // instant, so a retirement belongs on exactly the tick the ring drops that
   // window and not on the tick after it.
-  firstRotation := Robotics.LieGroups.SO3.Quat.to_DCM(first.deltaQuaternionBodyFlu);
+  firstRotation := LieGroups.SO3.Quat.to_DCM(first.deltaQuaternionBodyFlu);
 
   // ---- the group part -----------------------------------------------------
   // R1 R2 = R_W, so R2 = R1' R_W, and the same relation on the quaternion.
-  secondQuaternion := Robotics.LieGroups.SO3.Quat.normalize(
-    Robotics.LieGroups.SO3.Quat.product(
-      Robotics.LieGroups.SO3.Quat.inverse(first.deltaQuaternionBodyFlu),
+  secondQuaternion := LieGroups.SO3.Quat.normalize(
+    LieGroups.SO3.Quat.product(
+      LieGroups.SO3.Quat.inverse(first.deltaQuaternionBodyFlu),
       composed.deltaQuaternionBodyFlu));
-  secondRotation := Robotics.LieGroups.SO3.Quat.to_DCM(secondQuaternion);
+  secondRotation := LieGroups.SO3.Quat.to_DCM(secondQuaternion);
   // The time block is additive, so it inverts by subtraction, and it has to be
   // recovered first because the position blocks below are affine in it.
   secondSpan_s := composed.integrationTime_s - first.integrationTime_s;
@@ -60,11 +60,11 @@ algorithm
   // the second factor recovered above, which is why the two blocks have to be
   // recovered first.
   velocityCoupling := -firstRotation
-    * Robotics.LieGroups.SO3.Quat.wedge(secondVelocity_m_s);
+    * LieGroups.SO3.Quat.wedge(secondVelocity_m_s);
   positionCoupling := -firstRotation
-    * Robotics.LieGroups.SO3.Quat.wedge(secondPosition_m);
+    * LieGroups.SO3.Quat.wedge(secondPosition_m);
 
-  second := Robotics.Estimation.FusionHorizon.Delta(
+  second := Estimation.FusionHorizon.Delta(
     deltaPositionBodyFlu_m=secondPosition_m,
     deltaVelocityBodyFlu_m_s=secondVelocity_m_s,
     deltaQuaternionBodyFlu=secondQuaternion,

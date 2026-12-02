@@ -1,14 +1,14 @@
-within Robotics.SLAM.Fusion;
+within SLAM.Fusion;
 
 function correctMappedLandmarksLoose "Fuse a compressed pose from independent fixed-map RGB-D observations"
-  input Robotics.Estimation.StrapdownINS.ESKF.State predicted;
+  input Estimation.StrapdownINS.ESKF.State predicted;
   input Real landmarksWorld_m[:, 3];
   input Real observations[size(landmarksWorld_m, 1), 3];
   input Real measurementCovariance[3 * size(landmarksWorld_m, 1), 3 * size(landmarksWorld_m, 1)];
   input Real rotationBodyCamera[3, 3];
   input Real cameraPositionBody_m[3];
   input Real intrinsics[4];
-  output Robotics.Estimation.StrapdownINS.ESKF.State corrected;
+  output Estimation.StrapdownINS.ESKF.State corrected;
   output Boolean accepted;
   output Real normalizedInnovationSquared;
 protected
@@ -28,12 +28,12 @@ algorithm
   poseSelector := zeros(6, 15);
   poseSelector[1:3, 1:3] := 1.0 * identity(3);
   poseSelector[4:6, 7:9] := 1.0 * identity(3);
-  corrected := Robotics.Estimation.StrapdownINS.ESKF.copyState(predicted);
+  corrected := Estimation.StrapdownINS.ESKF.copyState(predicted);
   accepted := false;
   normalizedInnovationSquared := 0.0;
   if geometryValid and compressionValid then
     (corrected, accepted, rejectionReason, normalizedInnovationSquared) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctLinear(predicted, poseResidual,
+      Estimation.StrapdownINS.ESKF.correctLinear(predicted, poseResidual,
         poseSelector, poseCovariance);
   end if;
 end correctMappedLandmarksLoose;

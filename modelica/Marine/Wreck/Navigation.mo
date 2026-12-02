@@ -1,4 +1,4 @@
-within Robotics.Marine.Wreck;
+within Marine.Wreck;
 model Navigation "Perception and navigation FMU sampled by the co-simulation master"
   input Real stamp, truth[18], priorImage[864],prior[21],keyHistory[48,180];
   input Real idleCamera(start=0),useSonar(start=1);

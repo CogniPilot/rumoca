@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO2;
+within LieGroups.SO2;
 function vee "Skew-symmetric matrix to so(2) scalar"
   input Real matrixRepresentation[2, 2];
   output Real omega;

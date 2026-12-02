@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model AidingHorizonTests
   "Aiding measurements reach the filter at the fusion instant their own
@@ -9,7 +9,7 @@ model AidingHorizonTests
 
   // ---- the flight lattice, with the delays the plant actually applies ------
   // Not a scaled-down stand-in. The horizon, the source rates and the source
-  // latencies are the ones Robotics.Vehicles.Rdd2.WaypointVehicleSystem carries, and
+  // latencies are the ones Vehicles.Rdd2.WaypointVehicleSystem carries, and
   // those latencies are PX4's shipped EKF2 delay defaults, so a residual
   // measured here is the residual the deployed configuration produces rather
   // than one produced by a lattice chosen to make the run short.
@@ -74,7 +74,7 @@ model AidingHorizonTests
   // queues and the delta ring have to agree about which instant the filter is
   // standing on, and a test that manufactured its own epoch would agree with
   // itself and prove nothing about the pair.
-  Robotics.Estimation.FusionHorizon.OutputPredictor predictor(
+  Estimation.FusionHorizon.OutputPredictor predictor(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s);
@@ -82,7 +82,7 @@ model AidingHorizonTests
   // Every arm below shrinks the mocap queue to its minimum by declaring a
   // slow mocap rate, which is the documented way to stop carrying a horizon of
   // slots for a stream a vehicle does not have. RDD2 has none.
-  Robotics.Estimation.FusionHorizon.AidingBuffer flight(
+  Estimation.FusionHorizon.AidingBuffer flight(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -98,7 +98,7 @@ model AidingHorizonTests
   // near the boundary is the packet, not the configuration, which is the right
   // way round -- the assertion on the horizon governs what a deployment says
   // its sensors do, and the refusal path governs what a packet actually did.
-  Robotics.Estimation.FusionHorizon.AidingBuffer marginal(
+  Estimation.FusionHorizon.AidingBuffer marginal(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -111,7 +111,7 @@ model AidingHorizonTests
     horizonJitterMargin_s=jitterMargin_s);
 
   // Just OUTSIDE it.
-  Robotics.Estimation.FusionHorizon.AidingBuffer late(
+  Estimation.FusionHorizon.AidingBuffer late(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -127,11 +127,11 @@ model AidingHorizonTests
   // has to refuse. Kept on a SHORT horizon because the property is a mechanism
   // and not a rate, and a short horizon reaches it in a fraction of the run.
   constant Real crowdedHorizon_s = 0.05;
-  Robotics.Estimation.FusionHorizon.OutputPredictor crowdedPredictor(
+  Estimation.FusionHorizon.OutputPredictor crowdedPredictor(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=crowdedHorizon_s);
-  Robotics.Estimation.FusionHorizon.AidingBuffer crowded(
+  Estimation.FusionHorizon.AidingBuffer crowded(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=crowdedHorizon_s,
@@ -150,11 +150,11 @@ model AidingHorizonTests
   // minimum horizon is indistinguishable from handing the measurement to the
   // filter on its next tick. If the queue machinery has a cost that does not
   // vanish as the horizon shrinks, this is the arm that shows it.
-  Robotics.Estimation.FusionHorizon.OutputPredictor degeneratePredictor(
+  Estimation.FusionHorizon.OutputPredictor degeneratePredictor(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionPeriod_s);
-  Robotics.Estimation.FusionHorizon.AidingBuffer degenerate(
+  Estimation.FusionHorizon.AidingBuffer degenerate(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionPeriod_s,
@@ -642,13 +642,13 @@ equation
     Documentation(info="<html>
     <p>Simulated as a top-level model through
     <code>Tests/run-horizon.mos</code>. The epoch and the release pulse come
-    from a real <code>Robotics.Estimation.FusionHorizon.OutputPredictor</code> rather
+    from a real <code>Estimation.FusionHorizon.OutputPredictor</code> rather
     than a synthetic clock, because the property under test is that the
     queues and the delta ring agree about which instant the filter stands on,
     and a test that manufactured its own epoch would agree with itself.</p>
     <p><b>The flight arm runs the real lattice and the real latencies.</b> The
     horizon, the source rates and the source transport delays are the ones
-    <code>Robotics.Vehicles.Rdd2.WaypointVehicleSystem</code> carries, and those delays
+    <code>Vehicles.Rdd2.WaypointVehicleSystem</code> carries, and those delays
     are PX4's shipped EKF2 defaults, so the residual measured here is the one
     the deployed configuration produces rather than one produced by a lattice
     chosen to make the run short. Two further arms bracket the refusal
@@ -659,7 +659,7 @@ equation
     <p>The filter itself is absent, and that is a tool limitation rather than
     a choice: OpenModelica cannot build a simulation containing a navigation
     estimator sub-component, which is recorded in
-    <code>Robotics.Tests.HorizonEstimatorWiring</code> and was re-measured for the
+    <code>Tests.HorizonEstimatorWiring</code> and was re-measured for the
     composed horizon while this model was written -- a build of one
     <code>HorizonEstimator</code> was still running after ten minutes with no
     result. Every property here is a property of the aiding path up to the
@@ -677,7 +677,7 @@ equation
     pass rather than fail -- a queue whose delivered payload reads as zeros
     satisfies every check written about its contents.</p>
     <p>So the invariants are checked where the data is, inside
-    <code>Robotics.Estimation.FusionHorizon.AidingBuffer</code>, against the rows
+    <code>Estimation.FusionHorizon.AidingBuffer</code>, against the rows
     themselves, and published as <code>deliveryOutOfOrder</code> and
     <code>deliveryAfterHorizon</code>. That is weaker evidence than an external
     check and it is worth saying so: a block that computes its own invariant
@@ -685,7 +685,7 @@ equation
     the external form would have been, because these are properties of a
     SEQUENCE and a consumer that sees one packet at a time cannot reconstruct
     them. The production path is not affected by any of this --
-    <code>Robotics.Estimation.FusionHorizon.HorizonEstimator</code> consumes every
+    <code>Estimation.FusionHorizon.HorizonEstimator</code> consumes every
     aiding connector with a whole-record equation into the filter, which is the
     case that works.</p>
     </html>"));

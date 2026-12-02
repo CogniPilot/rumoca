@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function generate "Generate a locally refined external-flow mesh for a closed triangle surface"
   input Real lower[3](each unit="m"),upper[3](each unit="m");
   input Integer baseCells[3];

@@ -1,4 +1,4 @@
-within Robotics.Vehicles;
+within Vehicles;
 
 package Ground "Sampled low-speed ground vehicle dynamics and rigid offsets"
   annotation(Documentation(info="<html>

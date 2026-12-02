@@ -1,4 +1,4 @@
-within Robotics.Marine.Propulsion;
+within Marine.Propulsion;
 model PropellerFlow "Isothermal incompressible-limit D3Q19 fluid, local lattice kernel for domain decomposition"
   function equilibrium
     input Real density, ux, uy, uz;

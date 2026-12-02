@@ -1,4 +1,4 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 function RGBDGeometricDistance
   input Real first[3];
   input Real second[3];

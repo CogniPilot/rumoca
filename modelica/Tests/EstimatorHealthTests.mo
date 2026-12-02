@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model EstimatorHealthTests
   "Precision-scaled pivoting, variance limiting, gating, and auto-reinit"
@@ -11,7 +11,7 @@ model EstimatorHealthTests
     input Real quaternion[4];
     input Real gyroscopeBias[3];
     input Real accelerometerBias[3];
-    input Robotics.Estimation.StrapdownINS.ESKF.Covariance covariance;
+    input Estimation.StrapdownINS.ESKF.Covariance covariance;
     input Integer rejections;
     input Real rejectionElapsed_s;
     input Real mocapPosition[3];
@@ -28,7 +28,7 @@ model EstimatorHealthTests
     output Real quaternionNext[4];
     output Real gyroscopeBiasNext[3];
     output Real accelerometerBiasNext[3];
-    output Robotics.Estimation.StrapdownINS.ESKF.Covariance covarianceNext;
+    output Estimation.StrapdownINS.ESKF.Covariance covarianceNext;
     output Boolean initializedNext;
     output Integer rejectionsNext;
     output Real rejectionElapsedNext_s;
@@ -104,9 +104,9 @@ model EstimatorHealthTests
      magnetometerTimestampConsumedNext_s,
      barometerTimestampConsumedNext_s,
      opticalFlowTimestampConsumedNext_s) :=
-      Robotics.Estimation.StrapdownINS.ESKF.step(
+      Estimation.StrapdownINS.ESKF.step(
       initialized,
-      Robotics.Estimation.StrapdownINS.ESKF.State(
+      Estimation.StrapdownINS.ESKF.State(
         barometerBiasCrossCovariance=zeros(15),
         barometerBias_m=0.0, barometerBiasVariance_m2=0.0, useJointBarometerBias=false,
         positionWorldEnu_m=position,
@@ -117,7 +117,7 @@ model EstimatorHealthTests
         covariance=covariance,
         useSquareRootCovariance=false, covarianceRoot=zeros(15, 15)),
       false,
-      Robotics.Avionics.ImuSample(
+      Avionics.ImuSample(
         valid=true,
         fresh=true,
         timestamp_s=timestamp_s,
@@ -136,7 +136,7 @@ model EstimatorHealthTests
         deltaPositionAccelerometerBiasJacobian_s2=
           -0.5 * identity(3) * 1.0e-6,
         integrationTime_s=0.001),
-      Robotics.Avionics.MocapSample(
+      Avionics.MocapSample(
         valid=true,
         fresh=true,
         timestamp_s=timestamp_s,
@@ -144,7 +144,7 @@ model EstimatorHealthTests
         quaternionWorldBody={1.0, 0.0, 0.0, 0.0},
         positionCovarianceWorld_m2=identity(3) * 1.0e-4,
         attitudeCovarianceBody_rad2=identity(3) * 1.0e-4),
-      Robotics.Avionics.GpsSample(
+      Avionics.GpsSample(
         valid=false,
         fresh=false,
         positionValid=false,
@@ -155,19 +155,19 @@ model EstimatorHealthTests
         velocityWorldEnu_m_s=zeros(3),
         positionCovarianceWorld_m2=identity(3),
         velocityCovarianceWorld_m2_s2=identity(3)),
-      Robotics.Avionics.MagnetometerSample(
+      Avionics.MagnetometerSample(
         valid=false,
         fresh=false,
         timestamp_s=0.0,
         magneticFieldBodyFlu_T={18.0e-6, 4.0e-6, -47.0e-6},
         covarianceBody_T2=identity(3) * 1.0e-12),
-      Robotics.Avionics.BarometerSample(
+      Avionics.BarometerSample(
         valid=false,
         fresh=false,
         timestamp_s=0.0,
         altitudeWorldEnu_m=0.0,
         variance_m2=1.0),
-      Robotics.Avionics.OpticalFlowSample(
+      Avionics.OpticalFlowSample(
         valid=false,
         fresh=false,
         timestamp_s=0.0,
@@ -181,25 +181,25 @@ model EstimatorHealthTests
         quality=0.0),
       {0.0, 0.0, -9.81},
       dt,
-      Robotics.Estimation.StrapdownINS.ESKF.Tuning(
-        initialState=Robotics.Estimation.StrapdownINS.ESKF.NominalState(
+      Estimation.StrapdownINS.ESKF.Tuning(
+        initialState=Estimation.StrapdownINS.ESKF.NominalState(
           positionWorldEnu_m=zeros(3),
           velocityWorldEnu_m_s=zeros(3),
           quaternionWorldBody={1.0, 0.0, 0.0, 0.0},
           gyroscopeBiasBodyFlu_rad_s=zeros(3),
           accelerometerBiasBodyFlu_m_s2=zeros(3)),
-        initialVariances=Robotics.Estimation.StrapdownINS.InitialVariances(
+        initialVariances=Estimation.StrapdownINS.InitialVariances(
           position_m2=fill(1.0, 3),
           velocity_m2_s2=fill(1.0, 3),
           attitude_rad2=fill(0.25, 3),
           gyroscopeBias_rad2_s2=fill(1.0e-4, 3),
           accelerometerBias_m2_s4=fill(1.0e-2, 3)),
-        processNoise=Robotics.Estimation.StrapdownINS.ProcessNoise(
+        processNoise=Estimation.StrapdownINS.ProcessNoise(
           gyroscope_rad2_s=identity(3) * 1.0e-5,
           accelerometer_m2_s3=identity(3) * 1.0e-3,
           gyroscopeBias_rad2_s3=identity(3) * 1.0e-8,
           accelerometerBias_m2_s5=identity(3) * 1.0e-6),
-        varianceLimits=Robotics.Estimation.StrapdownINS.ESKF.VarianceLimits(
+        varianceLimits=Estimation.StrapdownINS.ESKF.VarianceLimits(
           position_m2=fill(1.0e4, 3),
           velocity_m2_s2=fill(4.0e2, 3),
           attitude_rad2=fill(10.0, 3),
@@ -259,7 +259,7 @@ model EstimatorHealthTests
     input Real quaternion[4];
     input Real gyroscopeBias[3];
     input Real accelerometerBias[3];
-    input Robotics.Estimation.StrapdownINS.ESKF.Covariance covariance;
+    input Estimation.StrapdownINS.ESKF.Covariance covariance;
     input Integer rejections;
     input Real rejectionElapsed_s;
     input Real gpsPosition[3];
@@ -278,7 +278,7 @@ model EstimatorHealthTests
     output Real quaternionNext[4];
     output Real gyroscopeBiasNext[3];
     output Real accelerometerBiasNext[3];
-    output Robotics.Estimation.StrapdownINS.ESKF.Covariance covarianceNext;
+    output Estimation.StrapdownINS.ESKF.Covariance covarianceNext;
     output Boolean initializedNext;
     output Integer rejectionsNext;
     output Real rejectionElapsedNext_s;
@@ -351,9 +351,9 @@ model EstimatorHealthTests
      magnetometerTimestampConsumedNext_s,
      barometerTimestampConsumedNext_s,
      opticalFlowTimestampConsumedNext_s) :=
-      Robotics.Estimation.StrapdownINS.ESKF.step(
+      Estimation.StrapdownINS.ESKF.step(
       initialized,
-      Robotics.Estimation.StrapdownINS.ESKF.State(
+      Estimation.StrapdownINS.ESKF.State(
         barometerBiasCrossCovariance=zeros(15),
         barometerBias_m=0.0, barometerBiasVariance_m2=0.0, useJointBarometerBias=false,
         positionWorldEnu_m=position,
@@ -364,7 +364,7 @@ model EstimatorHealthTests
         covariance=covariance,
         useSquareRootCovariance=false, covarianceRoot=zeros(15, 15)),
       false,
-      Robotics.Avionics.ImuSample(
+      Avionics.ImuSample(
         valid=true,
         fresh=true,
         timestamp_s=timestamp_s,
@@ -383,7 +383,7 @@ model EstimatorHealthTests
         deltaPositionAccelerometerBiasJacobian_s2=
           -0.5 * identity(3) * 1.0e-6,
         integrationTime_s=0.001),
-      Robotics.Avionics.MocapSample(
+      Avionics.MocapSample(
         valid=false,
         fresh=false,
         timestamp_s=0.0,
@@ -391,7 +391,7 @@ model EstimatorHealthTests
         quaternionWorldBody={1.0, 0.0, 0.0, 0.0},
         positionCovarianceWorld_m2=identity(3),
         attitudeCovarianceBody_rad2=identity(3)),
-      Robotics.Avionics.GpsSample(
+      Avionics.GpsSample(
         valid=true,
         fresh=true,
         positionValid=positionValid,
@@ -402,19 +402,19 @@ model EstimatorHealthTests
         velocityWorldEnu_m_s=gpsVelocity,
         positionCovarianceWorld_m2=identity(3) * 0.01,
         velocityCovarianceWorld_m2_s2=identity(3) * 0.01),
-      Robotics.Avionics.MagnetometerSample(
+      Avionics.MagnetometerSample(
         valid=false,
         fresh=false,
         timestamp_s=0.0,
         magneticFieldBodyFlu_T={18.0e-6, 4.0e-6, -47.0e-6},
         covarianceBody_T2=identity(3) * 1.0e-12),
-      Robotics.Avionics.BarometerSample(
+      Avionics.BarometerSample(
         valid=false,
         fresh=false,
         timestamp_s=0.0,
         altitudeWorldEnu_m=0.0,
         variance_m2=1.0),
-      Robotics.Avionics.OpticalFlowSample(
+      Avionics.OpticalFlowSample(
         valid=false,
         fresh=false,
         timestamp_s=0.0,
@@ -428,25 +428,25 @@ model EstimatorHealthTests
         quality=0.0),
       {0.0, 0.0, -9.81},
       dt,
-      Robotics.Estimation.StrapdownINS.ESKF.Tuning(
-        initialState=Robotics.Estimation.StrapdownINS.ESKF.NominalState(
+      Estimation.StrapdownINS.ESKF.Tuning(
+        initialState=Estimation.StrapdownINS.ESKF.NominalState(
           positionWorldEnu_m=zeros(3),
           velocityWorldEnu_m_s=zeros(3),
           quaternionWorldBody={1.0, 0.0, 0.0, 0.0},
           gyroscopeBiasBodyFlu_rad_s=zeros(3),
           accelerometerBiasBodyFlu_m_s2=zeros(3)),
-        initialVariances=Robotics.Estimation.StrapdownINS.InitialVariances(
+        initialVariances=Estimation.StrapdownINS.InitialVariances(
           position_m2=fill(1.0, 3),
           velocity_m2_s2=fill(1.0, 3),
           attitude_rad2=fill(0.25, 3),
           gyroscopeBias_rad2_s2=fill(1.0e-4, 3),
           accelerometerBias_m2_s4=fill(1.0e-2, 3)),
-        processNoise=Robotics.Estimation.StrapdownINS.ProcessNoise(
+        processNoise=Estimation.StrapdownINS.ProcessNoise(
           gyroscope_rad2_s=identity(3) * 1.0e-5,
           accelerometer_m2_s3=identity(3) * 1.0e-3,
           gyroscopeBias_rad2_s3=identity(3) * 1.0e-8,
           accelerometerBias_m2_s5=identity(3) * 1.0e-6),
-        varianceLimits=Robotics.Estimation.StrapdownINS.ESKF.VarianceLimits(
+        varianceLimits=Estimation.StrapdownINS.ESKF.VarianceLimits(
           position_m2=fill(1.0e4, 3),
           velocity_m2_s2=fill(4.0e2, 3),
           attitude_rad2=fill(10.0, 3),
@@ -516,14 +516,14 @@ model EstimatorHealthTests
     Real solution[2, 1];
     Boolean okDefault;
     Boolean okTightened;
-    Robotics.Estimation.StrapdownINS.ESKF.VarianceLimits limits;
-    Robotics.Estimation.StrapdownINS.ESKF.Covariance inflated;
-    Robotics.Estimation.StrapdownINS.ESKF.Covariance limited;
-    Robotics.Estimation.StrapdownINS.InitialVariances initialVariances;
-    Robotics.Estimation.StrapdownINS.ESKF.State prior;
-    Robotics.Estimation.StrapdownINS.ESKF.State gatedState;
-    Robotics.Estimation.StrapdownINS.ESKF.State ungatedState;
-    Robotics.Avionics.GpsSample gpsFar;
+    Estimation.StrapdownINS.ESKF.VarianceLimits limits;
+    Estimation.StrapdownINS.ESKF.Covariance inflated;
+    Estimation.StrapdownINS.ESKF.Covariance limited;
+    Estimation.StrapdownINS.InitialVariances initialVariances;
+    Estimation.StrapdownINS.ESKF.State prior;
+    Estimation.StrapdownINS.ESKF.State gatedState;
+    Estimation.StrapdownINS.ESKF.State ungatedState;
+    Avionics.GpsSample gpsFar;
     Boolean gatedAccepted;
     Boolean ungatedAccepted;
     Real position[3];
@@ -531,14 +531,14 @@ model EstimatorHealthTests
     Real quaternion[4];
     Real gyroscopeBias[3];
     Real accelerometerBias[3];
-    Robotics.Estimation.StrapdownINS.ESKF.Covariance covariance;
+    Estimation.StrapdownINS.ESKF.Covariance covariance;
     Boolean initialized;
     Real positionNext[3];
     Real velocityNext[3];
     Real quaternionNext[4];
     Real gyroscopeBiasNext[3];
     Real accelerometerBiasNext[3];
-    Robotics.Estimation.StrapdownINS.ESKF.Covariance covarianceNext;
+    Estimation.StrapdownINS.ESKF.Covariance covarianceNext;
     Boolean initializedNext;
     Integer rejectionsNext;
     Integer rejections;
@@ -580,8 +580,8 @@ model EstimatorHealthTests
     // (n * eps * scale ~ 4.4e-16), so the default accepts it; an
     // explicit relativeTolerance of 1e-6 must reject the same matrix.
     marginal := [1.0, 1.0; 1.0, 1.0 + 1.0e-8];
-    (solution, okDefault) := Numerics.LinearAlgebra.solveSPD(marginal, [1.0; 0.0]);
-    (solution, okTightened) := Numerics.LinearAlgebra.solveSPD(
+    (solution, okDefault) := LinearAlgebra.solveSPD(marginal, [1.0; 0.0]);
+    (solution, okTightened) := LinearAlgebra.solveSPD(
       marginal, [1.0; 0.0], 1.0e-6);
     assert(okDefault,
       "Precision-scaled default rejected a representable trailing pivot");
@@ -590,7 +590,7 @@ model EstimatorHealthTests
 
     // Fix 2: diagonal variance limiting preserves symmetry and
     // correlation coefficients while capping out-of-envelope growth.
-    limits := Robotics.Estimation.StrapdownINS.ESKF.VarianceLimits(
+    limits := Estimation.StrapdownINS.ESKF.VarianceLimits(
       position_m2=fill(1.0e4, 3),
       velocity_m2_s2=fill(4.0e2, 3),
       attitude_rad2=fill(10.0, 3),
@@ -601,7 +601,7 @@ model EstimatorHealthTests
     inflated[4, 4] := 1.6e3;
     inflated[1, 4] := 2.0e3;
     inflated[4, 1] := 2.0e3;
-    limited := Robotics.Estimation.StrapdownINS.ESKF.limitCovariance(
+    limited := Estimation.StrapdownINS.ESKF.limitCovariance(
       inflated, limits);
     assert(abs(limited[1, 1] - 1.0e4) < tolerance and
       abs(limited[4, 4] - 4.0e2) < tolerance,
@@ -625,7 +625,7 @@ model EstimatorHealthTests
     inflated[1, 4] := 1.0e150;
     inflated[4, 1] := 1.0e150;
     inflated[4, 4] := 1.0e2;
-    limited := Robotics.Estimation.StrapdownINS.ESKF.limitCovariance(
+    limited := Estimation.StrapdownINS.ESKF.limitCovariance(
       inflated, limits);
     assert(abs(limited[1, 1] - 1.0e4) < tolerance,
       "A non-finite variance was not rebuilt at its envelope bound");
@@ -640,15 +640,15 @@ model EstimatorHealthTests
     // ~1 m2 innovation variance has NIS ~ 1e4, far beyond 6 per degree
     // of freedom, so the gated call must reject without touching the
     // state while the ungated call still accepts.
-    initialVariances := Robotics.Estimation.StrapdownINS.InitialVariances(
+    initialVariances := Estimation.StrapdownINS.InitialVariances(
       position_m2=fill(1.0, 3),
       velocity_m2_s2=fill(1.0, 3),
       attitude_rad2=fill(0.25, 3),
       gyroscopeBias_rad2_s2=fill(1.0e-4, 3),
       accelerometerBias_m2_s4=fill(1.0e-2, 3));
-    prior := Robotics.Estimation.StrapdownINS.ESKF.initialize(
+    prior := Estimation.StrapdownINS.ESKF.initialize(
       zeros(3), {1.0, 0.0, 0.0, 0.0}, initialVariances);
-    gpsFar := Robotics.Avionics.GpsSample(
+    gpsFar := Avionics.GpsSample(
       valid=true,
       fresh=true,
       positionValid=true,
@@ -660,22 +660,22 @@ model EstimatorHealthTests
       positionCovarianceWorld_m2=identity(3) * 0.01,
       velocityCovarianceWorld_m2_s2=identity(3) * 0.01);
     (gatedState, gatedAccepted, gatedReason, gatedNis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctGpsPosition(
+      Estimation.StrapdownINS.ESKF.correctGpsPosition(
         prior, gpsFar, gate);
     (ungatedState, ungatedAccepted, ungatedReason, ungatedNis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctGpsPosition(prior, gpsFar);
+      Estimation.StrapdownINS.ESKF.correctGpsPosition(prior, gpsFar);
     assert(not gatedAccepted and
-      gatedReason == Robotics.Estimation.StrapdownINS.CorrectionRejectedGate
+      gatedReason == Estimation.StrapdownINS.CorrectionRejectedGate
       and gatedNis > gate * 3.0,
       "The innovation gate did not reject a grossly inconsistent residual");
-    assert(Robotics.Tests.Assertions.maxAbsVector(
+    assert(Tests.Assertions.maxAbsVector(
         gatedState.positionWorldEnu_m - prior.positionWorldEnu_m)
         < tolerance and
-      Robotics.Tests.Assertions.maxAbsMatrix(
+      Tests.Assertions.maxAbsMatrix(
         gatedState.covariance - prior.covariance) < tolerance,
       "A gate-rejected correction modified the state");
     assert(ungatedAccepted and
-      ungatedReason == Robotics.Estimation.StrapdownINS.CorrectionAccepted,
+      ungatedReason == Estimation.StrapdownINS.CorrectionAccepted,
       "Disabling the innovation gate did not restore acceptance");
 
     // Fix 3: persistent rejection drives the two-stage recovery ladder,
@@ -734,10 +734,10 @@ model EstimatorHealthTests
     initialized := initializedNext;
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
-    anchorPrev := Robotics.Estimation.StrapdownINS.SourceMocap;
+    anchorPrev := Estimation.StrapdownINS.SourceMocap;
     boundsOk := boundsOk and covariance[1, 1] <= 1.0e4 + tolerance;
     startupOk := initialized and rejections == 0 and estimateValid
-      and recoveryStage == Robotics.Estimation.StrapdownINS.RecoveryNominal;
+      and recoveryStage == Estimation.StrapdownINS.RecoveryNominal;
 
     // Tick 2: the first 1 km mocap sample is gate-rejected; the clock
     // advances by one interval and the estimate must not move.
@@ -757,14 +757,14 @@ model EstimatorHealthTests
     initialized := initializedNext;
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
-    anchorPrev := Robotics.Estimation.StrapdownINS.SourceMocap;
+    anchorPrev := Estimation.StrapdownINS.SourceMocap;
     boundsOk := boundsOk and covariance[1, 1] <= 1.0e4 + tolerance;
     rejectionOk := not mocapOk and rejections == 1
       and correctionOutcome
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedGate
+        == Estimation.StrapdownINS.CorrectionRejectedGate
       and abs(rejectionElapsed - dt) < tolerance
       and abs(position[1]) < 1.0
-      and recoveryStage == Robotics.Estimation.StrapdownINS.RecoveryNominal;
+      and recoveryStage == Estimation.StrapdownINS.RecoveryNominal;
 
     // Tick 3: clock reaches two intervals, still below the window.
     (positionNext, velocityNext, quaternionNext, gyroscopeBiasNext,
@@ -783,14 +783,14 @@ model EstimatorHealthTests
     initialized := initializedNext;
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
-    anchorPrev := Robotics.Estimation.StrapdownINS.SourceMocap;
+    anchorPrev := Estimation.StrapdownINS.SourceMocap;
     boundsOk := boundsOk and covariance[1, 1] <= 1.0e4 + tolerance;
     rejectionOk := rejectionOk and not mocapOk and rejections == 2
       and correctionOutcome
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedGate
+        == Estimation.StrapdownINS.CorrectionRejectedGate
       and abs(rejectionElapsed - 2.0 * dt) < tolerance
       and abs(position[1]) < 1.0
-      and recoveryStage == Robotics.Estimation.StrapdownINS.RecoveryNominal;
+      and recoveryStage == Estimation.StrapdownINS.RecoveryNominal;
 
     // Tick 4: the clock reaches the inflate window on this tick's OUTPUT,
     // so stage 1 is armed for the next tick but has not fired yet.
@@ -810,15 +810,15 @@ model EstimatorHealthTests
     initialized := initializedNext;
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
-    anchorPrev := Robotics.Estimation.StrapdownINS.SourceMocap;
+    anchorPrev := Estimation.StrapdownINS.SourceMocap;
     boundsOk := boundsOk and covariance[1, 1] <= 1.0e4 + tolerance;
     varianceBeforeInflate := covariance[1, 1];
     rejectionOk := rejectionOk and not mocapOk and rejections == 3
       and correctionOutcome
-        == Robotics.Estimation.StrapdownINS.CorrectionRejectedGate
+        == Estimation.StrapdownINS.CorrectionRejectedGate
       and abs(rejectionElapsed - inflateWindow) < tolerance
       and abs(position[1]) < 1.0
-      and recoveryStage == Robotics.Estimation.StrapdownINS.RecoveryNominal;
+      and recoveryStage == Estimation.StrapdownINS.RecoveryNominal;
 
     // Tick 5: stage 1 fires. The position covariance RAMPS by one bounded
     // step and the state is UNTOUCHED. The 1 km sample is still rejected,
@@ -846,10 +846,10 @@ model EstimatorHealthTests
     initialized := initializedNext;
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
-    anchorPrev := Robotics.Estimation.StrapdownINS.SourceMocap;
+    anchorPrev := Estimation.StrapdownINS.SourceMocap;
     boundsOk := boundsOk and covariance[1, 1] <= 1.0e4 + tolerance;
     inflateOk := recoveryStage
-        == Robotics.Estimation.StrapdownINS.RecoveryCovarianceInflated
+        == Estimation.StrapdownINS.RecoveryCovarianceInflated
       and not mocapOk
       and abs(position[1]) < 1.0
       and abs(velocity[1]) < tolerance
@@ -884,11 +884,11 @@ model EstimatorHealthTests
     initialized := initializedNext;
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
-    anchorPrev := Robotics.Estimation.StrapdownINS.SourceMocap;
+    anchorPrev := Estimation.StrapdownINS.SourceMocap;
     boundsOk := boundsOk and covariance[1, 1] <= 1.0e4 + tolerance;
     recoveryOk := mocapOk and rejections == 0
       and correctionOutcome
-        == Robotics.Estimation.StrapdownINS.CorrectionAccepted
+        == Estimation.StrapdownINS.CorrectionAccepted
       and abs(rejectionElapsed) < tolerance
       // Moved toward the fix without teleporting onto it. The bound is
       // deliberately loose at the low end: if the attitude trust region
@@ -934,7 +934,7 @@ model EstimatorHealthTests
     initialized := initializedNext;
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
-    anchorPrev := Robotics.Estimation.StrapdownINS.SourceGps;
+    anchorPrev := Estimation.StrapdownINS.SourceGps;
 
     // Ticks 2-4: the 2 km fix is gate-rejected while the clock runs through
     // stages 1 and 2. The estimate must stay at the origin the whole way.
@@ -1015,7 +1015,7 @@ model EstimatorHealthTests
     rejectionElapsed := rejectionElapsedNext_s;
     reseedFireOk := reseedFireOk
       and reseededOut
-      and correctionOutcome == Robotics.Estimation.StrapdownINS.CorrectionReseeded
+      and correctionOutcome == Estimation.StrapdownINS.CorrectionReseeded
       // Landed exactly on the fix: position from the sample, velocity from
       // the GPS velocity the sample reported.
       and abs(position[1] - farGps[1]) < tolerance
@@ -1065,7 +1065,7 @@ model EstimatorHealthTests
     initialized := initializedNext;
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
-    anchorPrev := Robotics.Estimation.StrapdownINS.SourceGps;
+    anchorPrev := Estimation.StrapdownINS.SourceGps;
 
     // Ticks 2-6, unrolled: past the tick where the enabled window re-seeded,
     // the disabled default must still be rejecting the 2 km fix and holding
@@ -1085,7 +1085,7 @@ model EstimatorHealthTests
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
     reseedDisabledOk := reseedDisabledOk and not reseededOut
-      and correctionOutcome <> Robotics.Estimation.StrapdownINS.CorrectionReseeded
+      and correctionOutcome <> Estimation.StrapdownINS.CorrectionReseeded
       and abs(position[1]) < 1.0;
 
     (positionNext, velocityNext, quaternionNext, gyroscopeBiasNext,
@@ -1103,7 +1103,7 @@ model EstimatorHealthTests
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
     reseedDisabledOk := reseedDisabledOk and not reseededOut
-      and correctionOutcome <> Robotics.Estimation.StrapdownINS.CorrectionReseeded
+      and correctionOutcome <> Estimation.StrapdownINS.CorrectionReseeded
       and abs(position[1]) < 1.0;
 
     (positionNext, velocityNext, quaternionNext, gyroscopeBiasNext,
@@ -1121,7 +1121,7 @@ model EstimatorHealthTests
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
     reseedDisabledOk := reseedDisabledOk and not reseededOut
-      and correctionOutcome <> Robotics.Estimation.StrapdownINS.CorrectionReseeded
+      and correctionOutcome <> Estimation.StrapdownINS.CorrectionReseeded
       and abs(position[1]) < 1.0;
 
     (positionNext, velocityNext, quaternionNext, gyroscopeBiasNext,
@@ -1139,7 +1139,7 @@ model EstimatorHealthTests
     rejections := rejectionsNext;
     rejectionElapsed := rejectionElapsedNext_s;
     reseedDisabledOk := reseedDisabledOk and not reseededOut
-      and correctionOutcome <> Robotics.Estimation.StrapdownINS.CorrectionReseeded
+      and correctionOutcome <> Estimation.StrapdownINS.CorrectionReseeded
       and abs(position[1]) < 1.0;
 
     (positionNext, velocityNext, quaternionNext, gyroscopeBiasNext,
@@ -1153,7 +1153,7 @@ model EstimatorHealthTests
     position := positionNext;
     covariance := covarianceNext;
     reseedDisabledOk := reseedDisabledOk and not reseededOut
-      and correctionOutcome <> Robotics.Estimation.StrapdownINS.CorrectionReseeded
+      and correctionOutcome <> Estimation.StrapdownINS.CorrectionReseeded
       and abs(position[1]) < 1.0;
 
     assert(reseedFireOk,

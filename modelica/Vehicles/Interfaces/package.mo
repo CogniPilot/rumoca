@@ -1,3 +1,3 @@
-within Robotics.Vehicles;
+within Vehicles;
 package Interfaces "Reusable avionics boundary conversions"
 end Interfaces;

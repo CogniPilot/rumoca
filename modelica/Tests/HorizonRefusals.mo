@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 package HorizonRefusals
   "Configurations the fusion horizon must REFUSE, one model each"
@@ -9,7 +9,7 @@ package HorizonRefusals
     // span and a zero quaternion. The consumer divides the rotation increment
     // by that span, so the packet reaches the filter as a not-a-number. This
     // model exists to prove the block refuses rather than publishes it.
-    extends Robotics.Tests.HorizonRefusals.Driver(fusionHorizon_s=0.0);
+    extends Tests.HorizonRefusals.Driver(fusionHorizon_s=0.0);
   end ZeroHorizon;
 
   model FractionalRelease
@@ -20,7 +20,7 @@ package HorizonRefusals
     // release with nothing reporting it. The horizon is kept an exact multiple
     // of this release period so that this model trips the RELEASE assertion
     // and only that one.
-    extends Robotics.Tests.HorizonRefusals.Driver(
+    extends Tests.HorizonRefusals.Driver(
       fusionPeriod_s=0.009,
       fusionHorizon_s=0.045);
   end FractionalRelease;
@@ -30,7 +30,7 @@ package HorizonRefusals
     // horizonWindows is formed by the same rounding, so 0.055 would have
     // become five windows and the fusion instant would have stood half a
     // window from where the parameter says it stands.
-    extends Robotics.Tests.HorizonRefusals.Driver(fusionHorizon_s=0.055);
+    extends Tests.HorizonRefusals.Driver(fusionHorizon_s=0.055);
   end FractionalHorizon;
 
   model FusionRateOverBudget
@@ -46,7 +46,7 @@ package HorizonRefusals
     // rate, 100 Hz at the flight lattice.
     //
     // Against a measured fold budget of 7.3 Hz that is a fourteenfold overrun,
-    // and the block refuses it. Composed into Robotics.Estimation.FusionHorizon
+    // and the block refuses it. Composed into Estimation.FusionHorizon
     // HorizonEstimator the same refusal fires from the forwarded
     // correctionRateBudget_hz, but no model holding that block can be built by
     // any tool in this tree, so the refusal is demonstrated here on the
@@ -57,8 +57,8 @@ package HorizonRefusals
     // because a record-valued call is materialized once per component. When
     // that lands the budget rises by about the same factor and this
     // configuration stops being refused; see
-    // Robotics.Estimation.FusionHorizon.HorizonEstimator documentation.
-    extends Robotics.Tests.HorizonRefusals.Driver(
+    // Estimation.FusionHorizon.HorizonEstimator documentation.
+    extends Tests.HorizonRefusals.Driver(
       fusionHorizon_s=0.05,
       correctionRateBudget_hz=100.0);
   end FusionRateOverBudget;
@@ -69,7 +69,7 @@ package HorizonRefusals
     // the bias move the block declares it will tolerate, is fifty folds a
     // second against a measured budget of 7.3. Nothing refused this before,
     // and a bound that cannot be honoured is not a bound.
-    extends Robotics.Tests.HorizonRefusals.Driver(
+    extends Tests.HorizonRefusals.Driver(
       horizon(maximumPredictorDivergence_rad = 1.0e-3));
   end OverBudgetSupervision;
 
@@ -80,7 +80,7 @@ package HorizonRefusals
     parameter Real correctionRateBudget_hz = 5.0;
     Real elapsed_s(start = 0.0, fixed = true)
       "Continuous anchor; not under test";
-    Robotics.Estimation.FusionHorizon.OutputPredictor horizon(
+    Estimation.FusionHorizon.OutputPredictor horizon(
       samplePeriod=samplePeriod,
       fusionPeriod_s=fusionPeriod_s,
       fusionHorizon_s=fusionHorizon_s,
@@ -108,7 +108,7 @@ package HorizonRefusals
     to be rounded silently and the fourth was not checked at all, and a
     precondition that is only written in a comment is not one.</p>
     <p>They are a package of top-level models rather than components of
-    <code>Robotics.Tests.All</code> for the obvious reason: a model that must not build
+    <code>Tests.All</code> for the obvious reason: a model that must not build
     cannot live inside a model that must.</p>
   </html>"));
 end HorizonRefusals;

@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Quat;
+within LieGroups.SO3.Quat;
 function wedge "Wedge map: so(3) vector -> 3x3 skew-symmetric matrix (xi^wedge)"
   input Real v[3] "Rotation vector";
   output Real S[3,3] "Skew-symmetric matrix [v]x";

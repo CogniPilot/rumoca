@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function faceSweptVolumes "Volume swept by each oriented face during a linear vertex motion"
   input PolyMesh mesh "Geometry at the beginning of the interval";
   input Real endPoints[mesh.nPoints,3](each unit="m") "Same vertices and connectivity at the end";

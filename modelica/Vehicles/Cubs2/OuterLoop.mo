@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Cubs2;
+within Vehicles.Cubs2;
 
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -6,7 +6,7 @@ within Robotics.Vehicles.Cubs2;
 // This fixed-period sampled model is the source for Rumoca eFMI Production Code.
 
 block OuterLoop
-  import Components = Robotics.Vehicles.Cubs2.OuterLoopComponents;
+  import Components = Vehicles.Cubs2.OuterLoopComponents;
 
   parameter Real dt(unit="s") = 0.02
     "50 Hz outer loop (lockstep: 2 plant steps of 0.01 per packet)";

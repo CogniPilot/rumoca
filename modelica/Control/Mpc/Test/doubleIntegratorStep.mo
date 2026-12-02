@@ -1,10 +1,10 @@
-within Robotics.Control.Mpc.Test;
+within Control.Mpc.Test;
 
 // SPDX-License-Identifier: Apache-2.0
 
 function doubleIntegratorStep
   "Exact zero-order-hold discretization of a double integrator"
-  extends Robotics.Control.Mpc.PartialDynamics;
+  extends Control.Mpc.PartialDynamics;
 algorithm
   nextState := {
     state[1] + samplePeriod * state[2]

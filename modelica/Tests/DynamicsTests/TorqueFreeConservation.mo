@@ -1,4 +1,4 @@
-within Robotics.Tests.DynamicsTests;
+within Tests.DynamicsTests;
 model TorqueFreeConservation "Torque-free motion conserves energy and momentum norm"
   constant Real initialOmega[3] = {0.4, -0.3, 0.2};
   constant Real initialEnergy = 0.5 * (
@@ -9,7 +9,7 @@ model TorqueFreeConservation "Torque-free motion conserves energy and momentum n
     (0.2 * initialOmega[1])^2
     + (0.3 * initialOmega[2])^2
     + (0.5 * initialOmega[3])^2;
-  extends Robotics.RigidBody.RigidBody6DOF(
+  extends RigidBody.RigidBody6DOF(
     mass=1.0,
     g=0.0,
     ixx=0.2,

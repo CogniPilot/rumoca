@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS;
+within Estimation.StrapdownINS;
 
 function updateBarometerBias
   "Update a scalar pressure-altitude bias estimate against navigation altitude"
@@ -8,7 +8,7 @@ function updateBarometerBias
   input Real positionWorldEnu_m[3];
   input Real quaternionWorldBody[4];
   input Real navigationCovarianceLocal[15, 15];
-  input Robotics.Avionics.BarometerSample measurement;
+  input Avionics.BarometerSample measurement;
   input Real dt(unit = "s");
   input Real initialBias_m = 0.0;
   input Real initialVariance_m2 = 4.0;
@@ -27,14 +27,14 @@ protected
   Real innovation_m;
   Boolean usable;
 algorithm
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
   altitudeH := zeros(15);
   altitudeH[1:3] := rotationWorldBody[3, :];
   predictedVariance_m2 := max(
     if initializedPrevious then variancePrevious_m2 else initialVariance_m2,
     1.0e-12) + max(processNoise_m2_s, 0.0) * max(dt, 0.0);
   observationVariance_m2 := measurement.variance_m2
-    + altitudeH * Numerics.LinearAlgebra.SymmetricMatrix.mulDenseVector(
+    + altitudeH * LinearAlgebra.SymmetricMatrix.mulDenseVector(
       navigationCovarianceLocal, altitudeH);
   innovationVariance_m2 := predictedVariance_m2 + observationVariance_m2;
   innovation_m := measurement.altitudeWorldEnu_m - positionWorldEnu_m[3]

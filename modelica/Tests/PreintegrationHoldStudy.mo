@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model PreintegrationHoldStudy
   "Zero-order versus first-order-hold IMU composition against fine-grid truth"
@@ -95,11 +95,11 @@ model PreintegrationHoldStudy
       vibrationSpecificForce_m_s2 * sin(vibrationPhase_rad + 0.5)
         + maneuverSpecificForce_m_s2 * sin(2.0 * pi * 0.19 * time + 0.9),
       9.81};
-    der(quaternionTruth) = Robotics.LieGroups.SO3.Quat.kinematics(
+    der(quaternionTruth) = LieGroups.SO3.Quat.kinematics(
       quaternionTruth, angularVelocityTruth_rad_s)
       - quaternionNormGain * (quaternionTruth * quaternionTruth - 1.0)
         * quaternionTruth;
-    der(velocityTruth_m_s) = Robotics.LieGroups.SO3.Quat.to_DCM(quaternionTruth)
+    der(velocityTruth_m_s) = LieGroups.SO3.Quat.to_DCM(quaternionTruth)
       * specificForceTruth_m_s2;
     der(positionTruth_m) = velocityTruth_m_s;
 
@@ -124,7 +124,7 @@ model PreintegrationHoldStudy
          scratchVelocityAccelerometerJacobian,
          scratchPositionGyroscopeJacobian,
          scratchPositionAccelerometerJacobian) :=
-          Robotics.Estimation.StrapdownINS.preintegrateImuStep(
+          Estimation.StrapdownINS.preintegrateImuStep(
             pre(zohDeltaPosition_m),
             pre(zohDeltaVelocity_m_s),
             pre(zohDeltaQuaternion),
@@ -141,7 +141,7 @@ model PreintegrationHoldStudy
          scratchVelocityAccelerometerJacobian,
          scratchPositionGyroscopeJacobian,
          scratchPositionAccelerometerJacobian) :=
-          Robotics.Estimation.StrapdownINS.preintegrateImuStep(
+          Estimation.StrapdownINS.preintegrateImuStep(
             pre(fohDeltaPosition_m),
             pre(fohDeltaVelocity_m_s),
             pre(fohDeltaQuaternion),
@@ -156,21 +156,21 @@ model PreintegrationHoldStudy
       end if;
       previousAngularVelocitySample_rad_s := angularVelocityTruth_rad_s;
       previousSpecificForceSample_m_s2 := specificForceTruth_m_s2;
-      zohAttitudeError_rad := Numerics.MathUtilities.norm3(
-        Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
-          Robotics.LieGroups.SO3.Quat.inverse(quaternionTruth),
+      zohAttitudeError_rad := MathUtilities.norm3(
+        LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+          LieGroups.SO3.Quat.inverse(quaternionTruth),
           zohDeltaQuaternion)));
-      fohAttitudeError_rad := Numerics.MathUtilities.norm3(
-        Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
-          Robotics.LieGroups.SO3.Quat.inverse(quaternionTruth),
+      fohAttitudeError_rad := MathUtilities.norm3(
+        LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+          LieGroups.SO3.Quat.inverse(quaternionTruth),
           fohDeltaQuaternion)));
-      zohVelocityError_m_s := Numerics.MathUtilities.norm3(
+      zohVelocityError_m_s := MathUtilities.norm3(
         zohDeltaVelocity_m_s - velocityTruth_m_s);
-      fohVelocityError_m_s := Numerics.MathUtilities.norm3(
+      fohVelocityError_m_s := MathUtilities.norm3(
         fohDeltaVelocity_m_s - velocityTruth_m_s);
-      zohPositionError_m := Numerics.MathUtilities.norm3(
+      zohPositionError_m := MathUtilities.norm3(
         zohDeltaPosition_m - positionTruth_m);
-      fohPositionError_m := Numerics.MathUtilities.norm3(
+      fohPositionError_m := MathUtilities.norm3(
         fohDeltaPosition_m - positionTruth_m);
     end when;
   end HoldCase;

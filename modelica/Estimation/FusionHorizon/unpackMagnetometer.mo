@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function unpackMagnetometer
   "Expand one magnetometer queue row into connector fields"

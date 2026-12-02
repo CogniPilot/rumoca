@@ -1,4 +1,4 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 function RGBDDescriptorPosition
   input Real pixel[2];
   input Integer imageSize[2];

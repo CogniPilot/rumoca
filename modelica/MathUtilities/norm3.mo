@@ -1,4 +1,4 @@
-within Numerics.MathUtilities;
+within MathUtilities;
 function norm3 "Euclidean norm of a 3-vector"
   input Real value[3];
   output Real result;

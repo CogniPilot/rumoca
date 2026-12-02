@@ -1,18 +1,18 @@
-// Robotics.Tests.HorizonPredictorTests, Robotics.Tests.HorizonInterfaceTests,
-// Robotics.Tests.HorizonResetTests and Robotics.Tests.HorizonBiasSupervisionTests are simulated
+// Tests.HorizonPredictorTests, Tests.HorizonInterfaceTests,
+// Tests.HorizonResetTests and Tests.HorizonBiasSupervisionTests are simulated
 // AS TOP-LEVEL MODELS, not through
-// Robotics.Tests.All. The first is entirely constant-foldable, so instantiating it as a
-// component of Robotics.Tests.All lets OpenModelica evaluate it away at translation and
+// Tests.All. The first is entirely constant-foldable, so instantiating it as a
+// component of Tests.All lets OpenModelica evaluate it away at translation and
 // none of its assertion messages reach the generated code; the same argument is
 // recorded in Tests/run-position-loop.mos. The other two carry several full
 // output predictors each and are too expensive to run inside the smoke suite.
 //
-// Robotics.Tests.HorizonRefusals holds the NEGATIVE tests: configurations the block must
+// Tests.HorizonRefusals holds the NEGATIVE tests: configurations the block must
 // refuse. They are simulated here too, and the requirement on each is that the
 // simulation FAILS.
 setCommandLineOptions("--std=3.6");
 
-if not loadModel(Robotics) then
+if not loadModel(Tests) then
   print(getErrorString());
   exit(1);
 end if;
@@ -20,24 +20,24 @@ end if;
 // Every model is checked once and the report is kept, because the report is
 // itself evidence: see the balance gate below.
 //
-// Robotics.Tests.HorizonEstimatorWiring is TRANSLATION ONLY. OpenModelica cannot BUILD a
-// simulation containing a bare Robotics.Estimation.StrapdownINS.PartialEstimator: it
+// Tests.HorizonEstimatorWiring is TRANSLATION ONLY. OpenModelica cannot BUILD a
+// simulation containing a bare Estimation.StrapdownINS.PartialEstimator: it
 // reports an independent subset of the flattened estimator over-determined by
-// nineteen equations, and the existing Robotics.Tests.StrapdownEstimatorInterfaceTests
+// nineteen equations, and the existing Tests.StrapdownEstimatorInterfaceTests
 // fails identically on an untouched tree.
 //
 // Rumoca does NOT lower that model either, and an earlier version of this
 // comment claimed it did. What tools/ci.py lowers is
-// Robotics.Estimation.FusionHorizon.OutputPredictor, the horizon block on its own. The
+// Estimation.FusionHorizon.OutputPredictor, the horizon block on its own. The
 // composed model is unbalanced by fourteen equations per harness, for a reason
 // that concerns Boolean inputs of a wrapped estimator.
 reports := {
-  checkModel(Robotics.Tests.HorizonPredictorTests),
-  checkModel(Robotics.Tests.HorizonInterfaceTests),
-  checkModel(Robotics.Tests.HorizonResetTests),
-  checkModel(Robotics.Tests.HorizonBiasSupervisionTests),
-  checkModel(Robotics.Tests.AidingHorizonTests),
-  checkModel(Robotics.Tests.HorizonEstimatorWiring)};
+  checkModel(Tests.HorizonPredictorTests),
+  checkModel(Tests.HorizonInterfaceTests),
+  checkModel(Tests.HorizonResetTests),
+  checkModel(Tests.HorizonBiasSupervisionTests),
+  checkModel(Tests.AidingHorizonTests),
+  checkModel(Tests.HorizonEstimatorWiring)};
 print(getErrorString());
 
 // ---- checkModel says "successfully" about an unbalanced model -------------
@@ -56,8 +56,8 @@ print(getErrorString());
 // the equation count falls by one. Any unassigned discrete in any of these
 // six models fails the suite, whatever put it there.
 //
-// The gate covers Robotics.Tests.AidingHorizonTests, which holds four delayed
-// measurement queues, and it covers Robotics.Tests.HorizonEstimatorWiring, which now
+// The gate covers Tests.AidingHorizonTests, which holds four delayed
+// measurement queues, and it covers Tests.HorizonEstimatorWiring, which now
 // holds one queue set per harness on top of each filter. It does NOT cover
 // the vehicle-level composition, and that is not an omission this script can
 // repair: see the note on the composed model above.
@@ -85,7 +85,7 @@ testOutputDirectory := getTempDirectoryPath();
 cd(testOutputDirectory);
 
 queue := simulate(
-  Robotics.Tests.AidingQueueTests,
+  Tests.AidingQueueTests,
   startTime=0.0,
   stopTime=0.0,
   numberOfIntervals=1,
@@ -99,7 +99,7 @@ if queueResultFile == "" then
 end if;
 
 identities := simulate(
-  Robotics.Tests.HorizonPredictorTests,
+  Tests.HorizonPredictorTests,
   startTime=0.0,
   stopTime=0.0,
   numberOfIntervals=1,
@@ -114,7 +114,7 @@ if identityResultFile == "" then
 end if;
 
 wiring := simulate(
-  Robotics.Tests.HorizonInterfaceTests,
+  Tests.HorizonInterfaceTests,
   startTime=0.0,
   stopTime=0.4,
   numberOfIntervals=400,
@@ -129,7 +129,7 @@ if wiringResultFile == "" then
 end if;
 
 resets := simulate(
-  Robotics.Tests.HorizonResetTests,
+  Tests.HorizonResetTests,
   startTime=0.0,
   stopTime=0.32,
   numberOfIntervals=320,
@@ -144,7 +144,7 @@ if resetResultFile == "" then
 end if;
 
 supervision := simulate(
-  Robotics.Tests.HorizonBiasSupervisionTests,
+  Tests.HorizonBiasSupervisionTests,
   startTime=0.0,
   stopTime=0.3,
   numberOfIntervals=300,
@@ -159,7 +159,7 @@ if supervisionResultFile == "" then
 end if;
 
 aiding := simulate(
-  Robotics.Tests.AidingHorizonTests,
+  Tests.AidingHorizonTests,
   startTime=0.0,
   stopTime=1.2,
   numberOfIntervals=1200,
@@ -176,7 +176,7 @@ end if;
 // ---- the negative tests -------------------------------------------------
 // Each of these must FAIL. The rate lattice, the horizon length and the
 // supervision budget are preconditions of
-// Robotics.Estimation.FusionHorizon.OutputPredictor; the first three were rounded
+// Estimation.FusionHorizon.OutputPredictor; the first three were rounded
 // silently before and the fourth was simply not checked, and a precondition
 // only written in a comment is not one.
 //
@@ -187,7 +187,7 @@ end if;
 // .resultFile off it would be an error in its own right. buildModel always
 // returns a pair, empty when it refused, and running what it built reports the
 // rest as an exit status.
-zeroHorizonBuild := buildModel(Robotics.Tests.HorizonRefusals.ZeroHorizon);
+zeroHorizonBuild := buildModel(Tests.HorizonRefusals.ZeroHorizon);
 getErrorString();
 if zeroHorizonBuild[1] <> "" then
   zeroHorizonStatus := system("\"" + zeroHorizonBuild[1] + "\"");
@@ -198,7 +198,7 @@ if zeroHorizonBuild[1] <> "" then
   end if;
 end if;
 
-fractionalReleaseBuild := buildModel(Robotics.Tests.HorizonRefusals.FractionalRelease);
+fractionalReleaseBuild := buildModel(Tests.HorizonRefusals.FractionalRelease);
 getErrorString();
 if fractionalReleaseBuild[1] <> "" then
   fractionalReleaseStatus :=
@@ -210,7 +210,7 @@ if fractionalReleaseBuild[1] <> "" then
   end if;
 end if;
 
-fractionalHorizonBuild := buildModel(Robotics.Tests.HorizonRefusals.FractionalHorizon);
+fractionalHorizonBuild := buildModel(Tests.HorizonRefusals.FractionalHorizon);
 getErrorString();
 if fractionalHorizonBuild[1] <> "" then
   fractionalHorizonStatus :=
@@ -222,7 +222,7 @@ if fractionalHorizonBuild[1] <> "" then
   end if;
 end if;
 
-overBudgetBuild := buildModel(Robotics.Tests.HorizonRefusals.OverBudgetSupervision);
+overBudgetBuild := buildModel(Tests.HorizonRefusals.OverBudgetSupervision);
 getErrorString();
 if overBudgetBuild[1] <> "" then
   overBudgetStatus := system("\"" + overBudgetBuild[1] + "\"");
@@ -233,7 +233,7 @@ if overBudgetBuild[1] <> "" then
   end if;
 end if;
 
-tightResidualBuild := buildModel(Robotics.Tests.AidingHorizonRefusals.TightResidual);
+tightResidualBuild := buildModel(Tests.AidingHorizonRefusals.TightResidual);
 getErrorString();
 if tightResidualBuild[1] <> "" then
   tightResidualStatus := system("\"" + tightResidualBuild[1] + "\"");
@@ -245,7 +245,7 @@ if tightResidualBuild[1] <> "" then
   end if;
 end if;
 
-fusionRateBuild := buildModel(Robotics.Tests.HorizonRefusals.FusionRateOverBudget);
+fusionRateBuild := buildModel(Tests.HorizonRefusals.FusionRateOverBudget);
 getErrorString();
 if fusionRateBuild[1] <> "" then
   fusionRateStatus := system("\"" + fusionRateBuild[1] + "\"");
@@ -258,7 +258,7 @@ if fusionRateBuild[1] <> "" then
   end if;
 end if;
 
-shortHorizonBuild := buildModel(Robotics.Tests.AidingHorizonRefusals.ShortHorizon);
+shortHorizonBuild := buildModel(Tests.AidingHorizonRefusals.ShortHorizon);
 getErrorString();
 if shortHorizonBuild[1] <> "" then
   shortHorizonStatus := system("\"" + shortHorizonBuild[1] + "\"");

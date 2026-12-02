@@ -1,10 +1,10 @@
-within Robotics.SLAM;
+within SLAM;
 // Raw sensor data and the complete persistent Modelica session owner.
 partial model RGBDFastSLAMInterface
-  import RGBDGraphProcessing = Robotics.SLAM.PoseGraph.RGBDGraphProcessing;
-  import RGBDKeyframeRetrieval = Robotics.SLAM.LoopClosure.RGBDKeyframeRetrieval;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDNominalCalibration = Robotics.Vision.Matching.RGBDNominalCalibration;
+  import RGBDGraphProcessing = SLAM.PoseGraph.RGBDGraphProcessing;
+  import RGBDKeyframeRetrieval = SLAM.LoopClosure.RGBDKeyframeRetrieval;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDNominalCalibration = Vision.Matching.RGBDNominalCalibration;
 
   parameter Integer imageHeight(min=1) = RGBDKeyframes.imageHeight;
   parameter Integer imageWidth(min=1) = RGBDKeyframes.imageWidth;
@@ -127,9 +127,9 @@ partial model RGBDFastSLAMInterface
 session as <code>previous</code>; initialization and step adapters produce
 <code>next</code>. Keep frame epochs, interval time, calibration and requested
 operations consistent with the supplied image and IMU data.</p>
-<p>Use <a href=\"modelica://Robotics.SLAM.RGBDFastSLAMInitialize\">RGBDFastSLAMInitialize</a>
-for initialization, <a href=\"modelica://Robotics.SLAM.RGBDFastSLAMStep\">RGBDFastSLAMStep</a>
-for advancement, and <a href=\"modelica://Robotics.SLAM.RGBDFastSLAMReset\">RGBDFastSLAMReset</a>
+<p>Use <a href=\"modelica://SLAM.RGBDFastSLAMInitialize\">RGBDFastSLAMInitialize</a>
+for initialization, <a href=\"modelica://SLAM.RGBDFastSLAMStep\">RGBDFastSLAMStep</a>
+for advancement, and <a href=\"modelica://SLAM.RGBDFastSLAMReset\">RGBDFastSLAMReset</a>
 for an explicit reset. Inspect operation-specific acceptance and reason outputs;
 a produced array alone does not mean its update was accepted.</p>
 <p>The browser application handles transport and rendering. Modelica owns image

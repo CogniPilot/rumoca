@@ -1,4 +1,4 @@
-within Robotics.Planning;
+within Planning;
 package Dubins
   "Forward-only planar paths with bounded curvature and constant turn radius"
   annotation(Documentation(info="<html>

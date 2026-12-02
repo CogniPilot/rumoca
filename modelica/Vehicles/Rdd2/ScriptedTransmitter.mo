@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
@@ -26,15 +26,15 @@ equation
       "ScriptedTransmitter event times must be strictly ascending");
   end for;
 
-  channelPwm_us_out = Robotics.Vehicles.Interfaces.scheduledChannels(
+  channelPwm_us_out = Vehicles.Interfaces.scheduledChannels(
     time, eventTime_s, channelPwm_us);
 
   annotation(Documentation(info = "<html>
     <p>Models the pilot's radio as what a receiver actually delivers: raw
     pulse widths per channel, held between frames. Normalization is left to
-    <code>Robotics.Vehicles.Interfaces.centeredPwmToUnit</code> and
-    <code>Robotics.Vehicles.Interfaces.throttlePwmToUnit</code> and mode decoding to
-    <code>Robotics.Vehicles.Rdd2.FlightModeSelector</code>, so a closed-loop test
+    <code>Vehicles.Interfaces.centeredPwmToUnit</code> and
+    <code>Vehicles.Interfaces.throttlePwmToUnit</code> and mode decoding to
+    <code>Vehicles.Rdd2.FlightModeSelector</code>, so a closed-loop test
     exercises the same conversion chain a flight would.</p>
     <p>Channel order is {roll, pitch, yaw, throttle, mode switch}. Roll
     positive commands motion to the right and pitch positive commands motion

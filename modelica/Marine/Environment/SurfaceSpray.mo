@@ -1,4 +1,4 @@
-within Robotics.Marine.Environment;
+within Marine.Environment;
 model SurfaceSpray "Water diverted at a moving waterline and film draining off an emergent edge"
   parameter Real gravity=9.81, density=1025, surfaceTension=.074;
   // Slots may represent either wetted bow sections or elements of a fluke edge.

@@ -1,4 +1,4 @@
-within Robotics.Control.Mpc.Test;
+within Control.Mpc.Test;
 
 // SPDX-License-Identifier: Apache-2.0
 

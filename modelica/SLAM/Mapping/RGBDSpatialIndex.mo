@@ -1,4 +1,4 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Collision-safe bounded spatial lookup. Storage and all search mathematics are
 // Modelica-owned. Rebuild after pruning; inserted points keep their anchor.
 package RGBDSpatialIndex

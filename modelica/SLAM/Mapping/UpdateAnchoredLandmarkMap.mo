@@ -1,11 +1,11 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Geometry, observation metadata and keyframe-local anchors share one commit.
 // This owner consumes a coherent catalog proposal; catalog/filter/graph commits
 // must still be coordinated by the enclosing SLAM transaction.
 function UpdateAnchoredLandmarkMap
-  import AssignLandmarkAnchors = Robotics.SLAM.Mapping.AssignLandmarkAnchors;
-  import RGBDLandmarkMapInterface = Robotics.SLAM.Mapping.RGBDLandmarkMapInterface;
-  import UpdateLandmarkMapWithReceipts = Robotics.SLAM.Mapping.UpdateLandmarkMapWithReceipts;
+  import AssignLandmarkAnchors = SLAM.Mapping.AssignLandmarkAnchors;
+  import RGBDLandmarkMapInterface = SLAM.Mapping.RGBDLandmarkMapInterface;
+  import UpdateLandmarkMapWithReceipts = SLAM.Mapping.UpdateLandmarkMapWithReceipts;
 
   extends RGBDLandmarkMapInterface;
   input Real previousLocalPoint[size(previousOccupied,1),3];

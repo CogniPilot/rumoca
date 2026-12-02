@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.UKF;
+within Estimation.StrapdownINS.UKF;
 
 function lowerCholeskyPacked
   "Fixed-size lower Cholesky factor with an affirmative success result"
@@ -24,7 +24,7 @@ algorithm
   scale := max(scale, 1.0e-30);
 
   // Measure the machine epsilon of the precision actually executing this
-  // function, exactly as Numerics.LinearAlgebra.solveSPD does and for the same reason:
+  // function, exactly as LinearAlgebra.solveSPD does and for the same reason:
   // the same source runs as binary64 in simulation and as binary32 in
   // generated flight code, so no fixed literal serves both. The former
   // absolute 1.0e-14 floor is roughly 1.0e-8 relative for the covariance
@@ -52,18 +52,18 @@ algorithm
     for column in 1:row loop
       pivot := covariance[row, column];
       for term in 1:(column - 1) loop
-        pivot := pivot - packedLower[Numerics.LinearAlgebra.LowerTriangular.index(row, term)] * packedLower[Numerics.LinearAlgebra.LowerTriangular.index(column, term)];
+        pivot := pivot - packedLower[LinearAlgebra.LowerTriangular.index(row, term)] * packedLower[LinearAlgebra.LowerTriangular.index(column, term)];
       end for;
       if row == column then
         success := success and pivot > pivotThreshold
-          and pivot < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+          and pivot < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
         // The floor keeps the remaining divisions finite on a rejected
         // factorization. It is the same quantity the acceptance test uses, so
         // a factor that was floored is exactly the one the caller is told not
         // to trust, rather than a silently plausible one.
-        packedLower[Numerics.LinearAlgebra.LowerTriangular.index(row, column)] := sqrt(max(pivot, pivotThreshold));
+        packedLower[LinearAlgebra.LowerTriangular.index(row, column)] := sqrt(max(pivot, pivotThreshold));
       else
-        packedLower[Numerics.LinearAlgebra.LowerTriangular.index(row, column)] := pivot / packedLower[Numerics.LinearAlgebra.LowerTriangular.index(column, column)];
+        packedLower[LinearAlgebra.LowerTriangular.index(row, column)] := pivot / packedLower[LinearAlgebra.LowerTriangular.index(column, column)];
       end if;
     end for;
   end for;

@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS;
+within Estimation.StrapdownINS;
 
 function preintegrateImuStep
   "Compose one IMU interval into a closed-form SE_2(3) preintegral"
@@ -71,7 +71,7 @@ algorithm
     // Proposition 3 gives the coning/sculling/scrolling split. The coning term
     // coincides with the classical two-sample correction of Bortz (1971) and
     // Savage (1998, parts 1 and 2).  See the References block on
-    // Robotics.Estimation.StrapdownINS for the full entries.  The deltas are formed as sample differences
+    // Estimation.StrapdownINS for the full entries.  The deltas are formed as sample differences
     // (the constant bias anchor cancels) and the cross terms use those
     // differences directly, never two nearly parallel consecutive samples,
     // to avoid cancellation in single-precision generated code.
@@ -87,14 +87,14 @@ algorithm
     rotationIncrement_rad := (startAngularVelocity_rad_s
         + 0.5 * angularVelocityDelta_rad_s) * dt
       + (dt * dt / 12.0)
-        * Robotics.LieGroups.SO3.Quat.wedge(startAngularVelocity_rad_s)
+        * LieGroups.SO3.Quat.wedge(startAngularVelocity_rad_s)
         * angularVelocityDelta_rad_s;
     velocityIncrement_m_s := (startSpecificForce_m_s2
         + 0.5 * specificForceDelta_m_s2) * dt
       + (dt * dt / 12.0)
-        * (Robotics.LieGroups.SO3.Quat.wedge(startAngularVelocity_rad_s)
+        * (LieGroups.SO3.Quat.wedge(startAngularVelocity_rad_s)
              * specificForceDelta_m_s2
-           - Robotics.LieGroups.SO3.Quat.wedge(angularVelocityDelta_rad_s)
+           - LieGroups.SO3.Quat.wedge(angularVelocityDelta_rad_s)
              * startSpecificForce_m_s2);
     positionIncrement_m := -(dt * dt / 12.0) * specificForceDelta_m_s2;
   else
@@ -121,12 +121,12 @@ algorithm
   // body tangent, which is identically zero under the zero-order hold; the
   // bracket has no time-block component, so the closed-form machinery
   // applies verbatim.
-  updatedExtendedPose := Robotics.LieGroups.SE23.Quat.exp_mixed(
+  updatedExtendedPose := LieGroups.SE23.Quat.exp_mixed(
     previousExtendedPose,
     bodyIncrement, zeros(9), coupling);
   deltaPosition_m := updatedExtendedPose[1:3];
   deltaVelocity_m_s := updatedExtendedPose[4:6];
-  deltaQuaternion := Robotics.LieGroups.SO3.Quat.normalize(
+  deltaQuaternion := LieGroups.SO3.Quat.normalize(
     updatedExtendedPose[7:10]);
 
   // Equation (11) differentiates the retained exponent, not its physical
@@ -137,28 +137,28 @@ algorithm
   // Columns are {gyro bias, accelerometer bias}; rows are {position, velocity,
   // rotation}. Sample differences and the time block are bias-invariant.
   rotationBiasJacobian := -dt * identity(3)
-    + (dt * dt / 12.0) * Robotics.LieGroups.SO3.Quat.wedge(angularVelocityDelta_rad_s);
+    + (dt * dt / 12.0) * LieGroups.SO3.Quat.wedge(angularVelocityDelta_rad_s);
   velocityGyroBiasJacobian := (dt * dt / 12.0)
-    * Robotics.LieGroups.SO3.Quat.wedge(specificForceDelta_m_s2);
-  translationIncrement := Robotics.LieGroups.SE23.Quat.mixed_increment_matrix(
+    * LieGroups.SO3.Quat.wedge(specificForceDelta_m_s2);
+  translationIncrement := LieGroups.SE23.Quat.mixed_increment_matrix(
     bodyIncrement, coupling);
   incrementTranslationJacobian :=
-    Robotics.LieGroups.SE23.Quat.mixed_increment_matrix_jacobian(
+    LieGroups.SE23.Quat.mixed_increment_matrix_jacobian(
       bodyIncrement, coupling);
   translationBiasJacobian := cat(2,
     incrementTranslationJacobian[:, 4:6] * velocityGyroBiasJacobian
       + incrementTranslationJacobian[:, 7:9] * rotationBiasJacobian,
     incrementTranslationJacobian[:, 4:6] * rotationBiasJacobian);
-  previousRotation := Robotics.LieGroups.SO3.Quat.to_DCM(previousDeltaQuaternion);
-  rotationIncrement := Robotics.LieGroups.SO3.Quat.to_DCM(
-    Robotics.LieGroups.SO3.Quat.exp_map(rotationIncrement_rad));
+  previousRotation := LieGroups.SO3.Quat.to_DCM(previousDeltaQuaternion);
+  rotationIncrement := LieGroups.SO3.Quat.to_DCM(
+    LieGroups.SO3.Quat.exp_map(rotationIncrement_rad));
   rotationGyroscopeBiasJacobian_s := transpose(rotationIncrement)
       * previousRotationGyroscopeBiasJacobian_s
-    + Robotics.LieGroups.SO3.Quat.right_jacobian_exact(rotationIncrement_rad)
+    + LieGroups.SO3.Quat.right_jacobian_exact(rotationIncrement_rad)
       * rotationBiasJacobian;
   velocityGyroscopeBiasJacobian_m := previousVelocityGyroscopeBiasJacobian_m
     + previousRotation * (translationBiasJacobian[1:3, 1:3]
-      - Robotics.LieGroups.SO3.Quat.wedge(translationIncrement[:, 1])
+      - LieGroups.SO3.Quat.wedge(translationIncrement[:, 1])
         * previousRotationGyroscopeBiasJacobian_s);
   velocityAccelerometerBiasJacobian_s :=
     previousVelocityAccelerometerBiasJacobian_s
@@ -167,7 +167,7 @@ algorithm
     previousPositionGyroscopeBiasJacobian_m_s
       + previousVelocityGyroscopeBiasJacobian_m * dt
       + previousRotation * (translationBiasJacobian[4:6, 1:3]
-        - Robotics.LieGroups.SO3.Quat.wedge(translationIncrement[:, 2])
+        - LieGroups.SO3.Quat.wedge(translationIncrement[:, 2])
           * previousRotationGyroscopeBiasJacobian_s);
   positionAccelerometerBiasJacobian_s2 :=
     previousPositionAccelerometerBiasJacobian_s2
@@ -190,12 +190,12 @@ mixed exponential and composition; it does not evaluate the continuous-flow
 error certificate or an exact stochastic covariance.</p>
 <h4>Publish the accumulated sample</h4>
 <p>Copy the deltas and all five Jacobians to
-<a href=\"modelica://Robotics.Avionics.ImuSample\">ImuSample</a>, together with the unchanged
+<a href=\"modelica://Avionics.ImuSample\">ImuSample</a>, together with the unchanged
 bias anchors, total integration duration and interval-end timestamp. Consume the
 packet once. Use
-<a href=\"modelica://Robotics.Estimation.StrapdownINS.correctPreintegratedImu\">correctPreintegratedImu</a>
+<a href=\"modelica://Estimation.StrapdownINS.correctPreintegratedImu\">correctPreintegratedImu</a>
 when the estimated bias changes. See the references in
-<a href=\"modelica://Robotics.Estimation.StrapdownINS\">StrapdownINS</a> for the underlying
+<a href=\"modelica://Estimation.StrapdownINS\">StrapdownINS</a> for the underlying
 ZOH, FOH and bias-anchor results.</p>
     </html>"));
 end preintegrateImuStep;

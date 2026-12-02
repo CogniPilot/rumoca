@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Microduck;
+within Vehicles.Microduck;
 model PolicyInterface "Modelica signal interface for the external Pollen model_api=1 network"
   input Real forwardVelocity(unit = "m/s")=0 "m/s, robot forward";
   input Real lateralVelocity(unit = "m/s")=0 "m/s, robot left";

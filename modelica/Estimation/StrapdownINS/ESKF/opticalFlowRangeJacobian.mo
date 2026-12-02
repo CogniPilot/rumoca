@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function opticalFlowRangeJacobian
   "Nadir ray-to-plane range and Jacobian in the ESKF right-error tangent"
@@ -13,7 +13,7 @@ protected
   Real denominator;
 algorithm
   boresightBody := {0.0, 0.0, -1.0};
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
     predicted.quaternionWorldBody);
   denominator := planeNormalWorldEnu
     * (rotationWorldBody * boresightBody);
@@ -23,5 +23,5 @@ algorithm
   H[1:3] := -(planeNormalWorldEnu * rotationWorldBody) / denominator;
   H[7:9] := predictedRange_m / denominator
     * planeNormalWorldEnu * rotationWorldBody
-    * Robotics.LieGroups.SO3.Quat.wedge(boresightBody);
+    * LieGroups.SO3.Quat.wedge(boresightBody);
 end opticalFlowRangeJacobian;

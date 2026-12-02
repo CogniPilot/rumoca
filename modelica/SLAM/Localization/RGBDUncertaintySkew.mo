@@ -1,4 +1,4 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Conditional first-order uncertainty of the UNWEIGHTED point-to-point fit.
 // Optical RDF perturbation: delta y = delta t - skew(R*p_ref)*delta theta.
 // No correspondence changes, reference-pose uncertainty or cross-pair covariance

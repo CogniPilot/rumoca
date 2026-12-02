@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function constrainGain
   "Project considered states and limit the finite attitude correction"

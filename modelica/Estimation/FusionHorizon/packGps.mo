@@ -1,7 +1,7 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function packGps "Flatten one GPS sample into a queue row"
-  input Robotics.Avionics.GpsSample measurement;
+  input Avionics.GpsSample measurement;
   output Real row[GpsMeasurementLength];
 algorithm
   // positionValid and velocityValid ARE carried, as one and zero. Unlike

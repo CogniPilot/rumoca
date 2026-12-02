@@ -1,9 +1,9 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block Mixer "Desaturating X-quadrotor mixer"
-  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
+  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
 
   parameter Real samplePeriod(unit="s") = 0.001;
 
@@ -48,13 +48,13 @@ algorithm
       correctionScale := increaseScale;
     end if;
     commands.motor := {
-      Numerics.MathUtilities.clip(
+      MathUtilities.clip(
         inputSignal.throttle + correction[1] * correctionScale, 0.0, 1.0),
-      Numerics.MathUtilities.clip(
+      MathUtilities.clip(
         inputSignal.throttle + correction[2] * correctionScale, 0.0, 1.0),
-      Numerics.MathUtilities.clip(
+      MathUtilities.clip(
         inputSignal.throttle + correction[3] * correctionScale, 0.0, 1.0),
-      Numerics.MathUtilities.clip(
+      MathUtilities.clip(
         inputSignal.throttle + correction[4] * correctionScale, 0.0, 1.0)
     };
   end when;

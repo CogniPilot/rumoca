@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model RotorVibrationHoverStudy
   "Inertial mechanization error of the RDD2 plant hovering under rotor vibration"
@@ -38,8 +38,8 @@ model RotorVibrationHoverStudy
     parameter Real climbRateGain_1_s(unit = "1/s") = 3.0;
     parameter Real attitudeMomentGain_N_m(unit = "N.m") = 0.65;
     parameter Real rateMomentGain_N_m_s(unit = "N.m.s") = 0.17;
-    parameter Robotics.Vehicles.Rdd2.RotorGeometry rotorGeometry =
-      Robotics.Vehicles.Rdd2.RotorGeometry();
+    parameter Vehicles.Rdd2.RotorGeometry rotorGeometry =
+      Vehicles.Rdd2.RotorGeometry();
 
     final parameter Real thrustCoefficient_N_s2(unit = "N.s2") =
       if hoverFundamentalTarget_Hz > 0.0 then
@@ -54,7 +54,7 @@ model RotorVibrationHoverStudy
       trimRotorSpeed_rad_s * sqrt(thrustToWeightRatio)
       "Full-command rotor speed that realises the commanded thrust margin";
 
-    Robotics.Vehicles.Rdd2.Plant plant(
+    Vehicles.Rdd2.Plant plant(
       rotorGeometry = rotorGeometry,
       vehicleMass_kg = vehicleMass_kg,
       gravity_m_s2 = gravity_m_s2,
@@ -67,7 +67,7 @@ model RotorVibrationHoverStudy
       enableImuAntiAliasFilter = antiAliasFilter);
 
     final parameter Real wrenchToRotorThrust[4, 4] =
-      Robotics.Control.Multirotor.Allocation.quadrotorWrenchToThrust(
+      Control.Multirotor.Allocation.quadrotorWrenchToThrust(
         rotorGeometry.positionBodyFlu_m,
         rotorGeometry.yawMomentPerThrust_m);
     final parameter Real hoverFundamental_Hz(unit = "Hz") =
@@ -136,7 +136,7 @@ model RotorVibrationHoverStudy
       - climbRateGain_1_s * plant.truth.velocityWorldEnu_m_s[3]));
     momentCommand_N_m = -attitudeMomentGain_N_m * plant.truth.eulerRpy_rad
       - rateMomentGain_N_m_s * plant.truth.angularVelocityBodyFlu_rad_s;
-    plant.commands.motor = Robotics.Control.Multirotor.Allocation.rotorCommands(
+    plant.commands.motor = Control.Multirotor.Allocation.rotorCommands(
       4,
       thrustCommand_N,
       momentCommand_N_m,
@@ -147,9 +147,9 @@ model RotorVibrationHoverStudy
     der(referenceVelocity_m_s) = plant.truth.accelerationWorldEnu_m_s2
       + {0.0, 0.0, plant.gravity_m_s2};
     altitudeError_m = plant.truth.positionWorldEnu_m[3] - hoverAltitude_m;
-    sensedAngularVibration_rad_s = Numerics.MathUtilities.norm3(
+    sensedAngularVibration_rad_s = MathUtilities.norm3(
       plant.rotorVibrationAngularVelocityBodyFlu_rad_s);
-    sensedSpecificForceVibration_m_s2 = Numerics.MathUtilities.norm3(
+    sensedSpecificForceVibration_m_s2 = MathUtilities.norm3(
       plant.rotorVibrationSpecificForceBodyFlu_m_s2);
 
   algorithm
@@ -166,7 +166,7 @@ model RotorVibrationHoverStudy
          scratchVelocityAccelerometerJacobian,
          scratchPositionGyroscopeJacobian,
          scratchPositionAccelerometerJacobian) :=
-          Robotics.Estimation.StrapdownINS.preintegrateImuStep(
+          Estimation.StrapdownINS.preintegrateImuStep(
             pre(zohDeltaPosition_m),
             pre(zohDeltaVelocity_m_s),
             pre(zohDeltaQuaternion),
@@ -182,7 +182,7 @@ model RotorVibrationHoverStudy
          scratchVelocityAccelerometerJacobian,
          scratchPositionGyroscopeJacobian,
          scratchPositionAccelerometerJacobian) :=
-          Robotics.Estimation.StrapdownINS.preintegrateImuStep(
+          Estimation.StrapdownINS.preintegrateImuStep(
             pre(fohDeltaPosition_m),
             pre(fohDeltaVelocity_m_s),
             pre(fohDeltaQuaternion),
@@ -198,17 +198,17 @@ model RotorVibrationHoverStudy
         plant.imu.angularVelocityBodyFlu_rad_s;
       previousSpecificForceSample_m_s2 :=
         plant.imu.specificForceBodyFlu_m_s2;
-      zohAttitudeError_rad := Numerics.MathUtilities.norm3(
-        Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
-          Robotics.LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
+      zohAttitudeError_rad := MathUtilities.norm3(
+        LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+          LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
           zohDeltaQuaternion)));
-      fohAttitudeError_rad := Numerics.MathUtilities.norm3(
-        Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
-          Robotics.LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
+      fohAttitudeError_rad := MathUtilities.norm3(
+        LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+          LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
           fohDeltaQuaternion)));
-      zohVelocityError_m_s := Numerics.MathUtilities.norm3(
+      zohVelocityError_m_s := MathUtilities.norm3(
         zohDeltaVelocity_m_s - referenceVelocity_m_s);
-      fohVelocityError_m_s := Numerics.MathUtilities.norm3(
+      fohVelocityError_m_s := MathUtilities.norm3(
         fohDeltaVelocity_m_s - referenceVelocity_m_s);
     end when;
   end HoverCase;
@@ -322,7 +322,7 @@ equation
       Interval = 0.005),
     Documentation(info = "<html>
     <p>Flies the RDD2 plant in a truth-feedback hover under
-    <code>Robotics.Vehicles.Rdd2.RotorVibration</code> and composes its 1 kHz IMU
+    <code>Vehicles.Rdd2.RotorVibration</code> and composes its 1 kHz IMU
     stream the way the vehicle does, so the reported attitude and velocity
     errors are the inertial mechanization cost of vibration alone.</p>
     <p>The first case carries no rotor content and is the mechanization

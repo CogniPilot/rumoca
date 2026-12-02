@@ -1,6 +1,6 @@
-within Robotics.SLAM.LoopClosure;
+within SLAM.LoopClosure;
 model RGBDBagOfWords
-  import RetrieveVisualWords = Robotics.SLAM.LoopClosure.RetrieveVisualWords;
+  import RetrieveVisualWords = SLAM.LoopClosure.RetrieveVisualWords;
 
   constant Integer featureCapacity = 350;
   constant Integer descriptorSize = 49;

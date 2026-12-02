@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 model OptimizationTests "Box and friction-cone QPs against known optima"
   constant Real tolerance = 1.0e-9;
   constant Real big = 1.0e30 "Stands in for an absent bound";
@@ -50,24 +50,24 @@ model OptimizationTests "Box and friction-cone QPs against known optima"
   Real frictionlessTensile;
   Real frictionlessSliding;
 equation
-  boxDiagonal = Robotics.Tests.Assertions.boxQPCheck(Hdiag, gdiag, {-1.0, -1.0, -1.0}, {3.0, 3.0, 3.0},
+  boxDiagonal = Tests.Assertions.boxQPCheck(Hdiag, gdiag, {-1.0, -1.0, -1.0}, {3.0, 3.0, 3.0},
     {1.0, -1.0, 3.0}, {0, -1, 1});
-  boxPair = Robotics.Tests.Assertions.boxQPCheck(Hpair, gpair, {0.0, 0.0}, {big, 1.0}, {2.0, 0.0}, {0, -1});
-  boxFree = Robotics.Tests.Assertions.boxQPCheck(Hfree, gfree, {-big, -big, -big}, {big, big, big},
+  boxPair = Tests.Assertions.boxQPCheck(Hpair, gpair, {0.0, 0.0}, {big, 1.0}, {2.0, 0.0}, {0, -1});
+  boxFree = Tests.Assertions.boxQPCheck(Hfree, gfree, {-big, -big, -big}, {big, big, big},
     {-4.0 / 18.0, -2.0 / 18.0, -26.0 / 18.0}, {0, 0, 0});
-  boxMixed = Robotics.Tests.Assertions.boxQPCheck(Hmix, gmix, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0},
+  boxMixed = Tests.Assertions.boxQPCheck(Hmix, gmix, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0},
     {1.0, 0.0, 0.25}, {1, -1, 0});
-  warmStartSweeps = Robotics.Tests.Assertions.boxQPWarmStartIterations(Hmix, gmix, {0.0, 0.0, 0.0},
+  warmStartSweeps = Tests.Assertions.boxQPWarmStartIterations(Hmix, gmix, {0.0, 0.0, 0.0},
     {1.0, 1.0, 1.0}, {1.0, 0.0, 0.25});
-  coneInside = Robotics.Tests.Assertions.frictionConeQPCheck({0.5}, I3, {-2.0, 0.3, -0.4}, {2.0, -0.3, 0.4}, {1});
-  conePolar = Robotics.Tests.Assertions.frictionConeQPCheck({0.5}, I3, {2.0, 0.1, 0.0}, {0.0, 0.0, 0.0}, {0});
-  coneBoundary = Robotics.Tests.Assertions.frictionConeQPCheck({0.5}, I3, {-1.0, -3.0, -4.0}, {2.8, 0.84, 1.12}, {2});
-  coneTwo = Robotics.Tests.Assertions.frictionConeQPCheck({0.6, 0.6}, Atwo, {-4.0, -6.0, 0.0, -1.0, 0.2, 0.1},
+  coneInside = Tests.Assertions.frictionConeQPCheck({0.5}, I3, {-2.0, 0.3, -0.4}, {2.0, -0.3, 0.4}, {1});
+  conePolar = Tests.Assertions.frictionConeQPCheck({0.5}, I3, {2.0, 0.1, 0.0}, {0.0, 0.0, 0.0}, {0});
+  coneBoundary = Tests.Assertions.frictionConeQPCheck({0.5}, I3, {-1.0, -3.0, -4.0}, {2.8, 0.84, 1.12}, {2});
+  coneTwo = Tests.Assertions.frictionConeQPCheck({0.6, 0.6}, Atwo, {-4.0, -6.0, 0.0, -1.0, 0.2, 0.1},
     {9.5 / 3.4, 5.7 / 3.4, 0.0, 1.0, -0.2, -0.1}, {2, 1});
-  coneCoupled = Robotics.Tests.Assertions.frictionConeQPCheck({0.4, 0.7}, Acoupled, bcoupled, fcoupled, {2, 2});
+  coneCoupled = Tests.Assertions.frictionConeQPCheck({0.4, 0.7}, Acoupled, bcoupled, fcoupled, {2, 2});
   // mu = 0: a pulling (negative) normal must give zero force; a pushing one keeps its normal and drops the tangents.
-  frictionlessTensile = Robotics.Tests.Assertions.frictionConeQPCheck({0.0}, I3, {1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0});
-  frictionlessSliding = Robotics.Tests.Assertions.frictionConeQPCheck({0.0}, I3, {-2.0, 0.5, -0.3}, {2.0, 0.0, 0.0}, {2});
+  frictionlessTensile = Tests.Assertions.frictionConeQPCheck({0.0}, I3, {1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0});
+  frictionlessSliding = Tests.Assertions.frictionConeQPCheck({0.0}, I3, {-2.0, 0.5, -0.3}, {2.0, 0.0, 0.0}, {2});
 
   assert(boxDiagonal < tolerance, "boxQP diagonal case does not match its closed-form optimum");
   assert(boxPair < tolerance, "boxQP coupled 2x2 case does not match its KKT solution");

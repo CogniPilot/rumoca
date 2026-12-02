@@ -1,11 +1,11 @@
-within Robotics.SLAM;
+within SLAM;
 // Fresh state construction runs in the compiled Modelica program. Reload must
 // restore the complete source-bound State, rather than invoking this reset.
 model RGBDFastSLAMReset
-  import RGBDGraphProcessing = Robotics.SLAM.PoseGraph.RGBDGraphProcessing;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLocalizationCatalog = Robotics.SLAM.Localization.RGBDLocalizationCatalog;
-  import RGBDLocalizationFrame = Robotics.SLAM.Localization.RGBDLocalizationFrame;
+  import RGBDGraphProcessing = SLAM.PoseGraph.RGBDGraphProcessing;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLocalizationCatalog = SLAM.Localization.RGBDLocalizationCatalog;
+  import RGBDLocalizationFrame = SLAM.Localization.RGBDLocalizationFrame;
 
   constant Integer dimension = RGBDKeyframes.dimension;
   constant Integer currentDimension = RGBDLocalizationFrame.currentDimension;

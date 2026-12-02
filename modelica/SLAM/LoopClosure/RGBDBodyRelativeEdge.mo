@@ -1,6 +1,6 @@
-within Robotics.SLAM.LoopClosure;
+within SLAM.LoopClosure;
 model RGBDBodyRelativeEdge
-  import RGBDOpticalToBodyEdge = Robotics.SLAM.LoopClosure.RGBDOpticalToBodyEdge;
+  import RGBDOpticalToBodyEdge = SLAM.LoopClosure.RGBDOpticalToBodyEdge;
 
   parameter Real coordinateLimit = 100.0;
   parameter Real minimumPivot = 1e-10;

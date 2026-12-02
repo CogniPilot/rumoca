@@ -1,14 +1,14 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // One frame proposal. Expensive retrieval/registration runs only on capture.
 // Both branches remain proposals for the enclosing estimator's atomic commit.
 package RGBDCatalogFrame
-  import RGBDCatalogGraphCapture = Robotics.SLAM.PoseGraph.RGBDCatalogGraphCapture;
-  import RGBDCatalogMapping = Robotics.SLAM.Mapping.RGBDCatalogMapping;
-  import RGBDCatalogObservation = Robotics.SLAM.Mapping.RGBDCatalogObservation;
-  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDKeyframePolicy = Robotics.SLAM.LoopClosure.RGBDKeyframePolicy;
-  import RGBDKeyframeRetrieval = Robotics.SLAM.LoopClosure.RGBDKeyframeRetrieval;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDCatalogGraphCapture = SLAM.PoseGraph.RGBDCatalogGraphCapture;
+  import RGBDCatalogMapping = SLAM.Mapping.RGBDCatalogMapping;
+  import RGBDCatalogObservation = SLAM.Mapping.RGBDCatalogObservation;
+  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDKeyframePolicy = SLAM.LoopClosure.RGBDKeyframePolicy;
+  import RGBDKeyframeRetrieval = SLAM.LoopClosure.RGBDKeyframeRetrieval;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
 
   function Advance
     input RGBDKeyframes.Catalog catalog;

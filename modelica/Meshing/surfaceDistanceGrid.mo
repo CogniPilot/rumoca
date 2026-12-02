@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function surfaceDistanceGrid "Sample signed distance to a closed triangle surface in a narrow band on a regular grid"
   input Real triangles[:,3,3](each unit="m");
   input Real lower[3](each unit="m"),upper[3](each unit="m");

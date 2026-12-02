@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE23.Quat;
+within LieGroups.SE23.Quat;
 function mixed_increment_matrix
   "Increment block N of the closed-form mixed exponential"
   input Real a[9] "Algebra element {vb, ab, omega}";
@@ -15,8 +15,8 @@ protected
 algorithm
   omega := a[7:9];
   theta_sq := omega * omega;
-  C := Robotics.LieGroups.SE23.Quat.mixed_increment_coefficients(theta_sq);
-  Om := Robotics.LieGroups.SO3.Quat.wedge(omega);
+  C := LieGroups.SE23.Quat.mixed_increment_coefficients(theta_sq);
+  Om := LieGroups.SO3.Quat.wedge(omega);
   Om2 := Om * Om;
   A := transpose({a[4:6], a[1:3]});
   I2 := identity(2);

@@ -1,14 +1,14 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 // Numerical first-order adapter. ContextFromLedger binds capture identities to
 // their durable owner; anchor-bound provenance remains an explicit input.
 package RGBDGraphSelectedGauge
-  import GraphGaugeUncertainty = Robotics.SLAM.PoseGraph.GraphGaugeUncertainty;
-  import ModelicaPoseGraphCovariance = Robotics.SLAM.PoseGraph.ModelicaPoseGraphCovariance;
-  import RGBDGraphAnchorBound = Robotics.SLAM.PoseGraph.RGBDGraphAnchorBound;
-  import RGBDGraphCaptureLedger = Robotics.SLAM.PoseGraph.RGBDGraphCaptureLedger;
-  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
+  import GraphGaugeUncertainty = SLAM.PoseGraph.GraphGaugeUncertainty;
+  import ModelicaPoseGraphCovariance = SLAM.PoseGraph.ModelicaPoseGraphCovariance;
+  import RGBDGraphAnchorBound = SLAM.PoseGraph.RGBDGraphAnchorBound;
+  import RGBDGraphCaptureLedger = SLAM.PoseGraph.RGBDGraphCaptureLedger;
+  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
 
   constant Integer nodeCapacity = RGBDKeyframes.keyframeCapacity;
   constant Integer edgeCapacity = RGBDGraphMeasurements.edgeCapacity;
@@ -224,7 +224,7 @@ package RGBDGraphSelectedGauge
           end for; end for;
         end for;
         // Rotate every position-position, position-angle and cross-pose cell.
-        relativeBound := Numerics.LinearAlgebra.transformCovariance(D,selected.upper);
+        relativeBound := LinearAlgebra.transformCovariance(D,selected.upper);
         result.rejectionReason := 6;
         (transported,transportAccepted,result.transportReason) := GraphGaugeUncertainty.Transport(
           previous,binding,expected,anchorPosition,anchorRotation,anchorBound,

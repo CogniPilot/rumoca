@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function readMeasurement
   "Select one queued measurement without a dynamic index"
@@ -11,7 +11,7 @@ function readMeasurement
 protected
   Real hit;
 algorithm
-  // The same masked fixed-length walk Robotics.Estimation.FusionHorizon.readRow uses on
+  // The same masked fixed-length walk Estimation.FusionHorizon.readRow uses on
   // the delta ring, and for the same two reasons. The code generator refuses a
   // dynamic array index it cannot prove in range, which for a ring buffer is
   // the right refusal; and a constant-time read makes the worst case the

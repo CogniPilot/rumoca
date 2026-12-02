@@ -1,4 +1,4 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Pure ordered equivalent of the equation rotation gate above. Invalid entries
 // are replaced before Gram/determinant arithmetic; its tolerance is unchanged.
 function RGBDLandmarkRotationValid

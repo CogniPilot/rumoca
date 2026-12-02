@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE23.Quat;
+within LieGroups.SE23.Quat;
 function adjoint "Adjoint Ad_X for SE_2(3)"
   input Real X[10] "{p, v, q}";
   output Real Ad[9,9] "9x9 adjoint matrix";
@@ -9,9 +9,9 @@ protected
   Real pR[3,3] "[p]x * R";
   Real vR[3,3] "[v]x * R";
 algorithm
-  R := Robotics.LieGroups.SO3.Quat.to_DCM(X[7:10]);
-  px := Robotics.LieGroups.SO3.Quat.wedge(X[1:3]);
-  vx := Robotics.LieGroups.SO3.Quat.wedge(X[4:6]);
+  R := LieGroups.SO3.Quat.to_DCM(X[7:10]);
+  px := LieGroups.SO3.Quat.wedge(X[1:3]);
+  vx := LieGroups.SO3.Quat.wedge(X[4:6]);
 
   pR := px * R;
   vR := vx * R;

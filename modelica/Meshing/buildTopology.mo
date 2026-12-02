@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function buildTopology "Join adjacent leaves with shared, outward-wound polyhedral faces"
   input Integer cellId[:,:,:];
   input Integer stride[size(cellId,1),size(cellId,2),size(cellId,3)];

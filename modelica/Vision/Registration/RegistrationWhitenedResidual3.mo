@@ -1,4 +1,4 @@
-within Robotics.Vision.Registration;
+within Vision.Registration;
 // Squared whitened residual from a diagonally equilibrated Cholesky solve.
 // Invalid/singular covariance refuses: no invented noise floor or inverse.
 function RegistrationWhitenedResidual3
@@ -28,20 +28,20 @@ algorithm
       if valid then
         pivot := normalized[row,column];
         for previous in 1:column-1 loop
-          pivot := pivot-lower[Numerics.LinearAlgebra.LowerTriangular.index(row, previous)]*lower[Numerics.LinearAlgebra.LowerTriangular.index(column, previous)];
+          pivot := pivot-lower[LinearAlgebra.LowerTriangular.index(row, previous)]*lower[LinearAlgebra.LowerTriangular.index(column, previous)];
         end for;
         if row == column then
           valid := pivot >= minimumPivot and pivot < 1e100;
-          if valid then lower[Numerics.LinearAlgebra.LowerTriangular.index(row, column)] := sqrt(pivot); end if;
+          if valid then lower[LinearAlgebra.LowerTriangular.index(row, column)] := sqrt(pivot); end if;
         else
-          lower[Numerics.LinearAlgebra.LowerTriangular.index(row, column)] := pivot/lower[Numerics.LinearAlgebra.LowerTriangular.index(column, column)];
+          lower[LinearAlgebra.LowerTriangular.index(row, column)] := pivot/lower[LinearAlgebra.LowerTriangular.index(column, column)];
         end if;
       end if;
     end for;
     if valid then
       pivot := residual[row]/scale[row];
-      for previous in 1:row-1 loop pivot := pivot-lower[Numerics.LinearAlgebra.LowerTriangular.index(row, previous)]*whitened[previous]; end for;
-      whitened[row] := pivot/lower[Numerics.LinearAlgebra.LowerTriangular.index(row, row)];
+      for previous in 1:row-1 loop pivot := pivot-lower[LinearAlgebra.LowerTriangular.index(row, previous)]*whitened[previous]; end for;
+      whitened[row] := pivot/lower[LinearAlgebra.LowerTriangular.index(row, row)];
     end if;
   end for;
   squaredResidual := whitened*whitened;

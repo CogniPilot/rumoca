@@ -1,4 +1,4 @@
-within Robotics;
+within;
 
 package NeuralNetworks "Shape-static neural-network inference primitives"
   annotation(Documentation(info = "<html>

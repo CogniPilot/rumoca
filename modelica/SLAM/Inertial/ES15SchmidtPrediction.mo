@@ -1,7 +1,7 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // Predict a complete current/reference state using the actual ES15 transition.
 model ES15SchmidtPrediction
-  import ES15PredictHeldInterval = Robotics.SLAM.Inertial.ES15PredictHeldInterval;
+  import ES15PredictHeldInterval = SLAM.Inertial.ES15PredictHeldInterval;
 
   input Real position[3] = zeros(3);
   input Real velocity[3] = zeros(3);

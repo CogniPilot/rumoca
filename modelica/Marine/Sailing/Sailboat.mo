@@ -1,4 +1,4 @@
-within Robotics.Marine.Sailing;
+within Marine.Sailing;
 model Sailboat "Autonomous fin-keel sloop on a three-leg closed course"
   function wetTriangle "Fraction below a planar water surface, linear depth across a triangle"
     input Real depths[3] "Positive below water [m]";

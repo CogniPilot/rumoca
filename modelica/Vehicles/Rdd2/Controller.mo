@@ -1,10 +1,10 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block Controller
   "Composed RDD2 controller used by simulation and qualification"
-  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
+  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
 
   parameter Real samplePeriod(unit = "s") = 0.000625;
   parameter Real guidancePeriod(unit = "s") = 0.005;
@@ -12,7 +12,7 @@ block Controller
   input Integer mode(min = 0, max = 3);
   input Boolean armed;
   Interfaces.PilotInput pilot;
-  Robotics.Avionics.NavigationEstimateInput navigation;
+  Avionics.NavigationEstimateInput navigation;
   Interfaces.TrajectoryReferenceInput reference;
 
   Interfaces.PilotCommands pilotCommands;

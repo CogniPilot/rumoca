@@ -1,20 +1,20 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 // Source-owned graph correction and persistent session state. These functions
 // compose the actual optimizer, selected bound, gauge transport and atomic
 // filter/map commit; the host supplies neither a solved graph nor a proposal.
 package RGBDGraphProcessing
-  import GraphGaugeUncertainty = Robotics.SLAM.PoseGraph.GraphGaugeUncertainty;
-  import OptimizeModelicaPoseGraph = Robotics.SLAM.PoseGraph.OptimizeModelicaPoseGraph;
-  import RGBDGraphAnchorBound = Robotics.SLAM.PoseGraph.RGBDGraphAnchorBound;
-  import RGBDGraphCaptureLedger = Robotics.SLAM.PoseGraph.RGBDGraphCaptureLedger;
-  import RGBDGraphEstimatorCommit = Robotics.SLAM.PoseGraph.RGBDGraphEstimatorCommit;
-  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDGraphSelectedGauge = Robotics.SLAM.PoseGraph.RGBDGraphSelectedGauge;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLocalizationCatalog = Robotics.SLAM.Localization.RGBDLocalizationCatalog;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
-  import RGBDVisualVocabulary = Robotics.SLAM.LoopClosure.RGBDVisualVocabulary;
-  import SchmidtGraphPoseCorrection = Robotics.SLAM.Inertial.SchmidtGraphPoseCorrection;
+  import GraphGaugeUncertainty = SLAM.PoseGraph.GraphGaugeUncertainty;
+  import OptimizeModelicaPoseGraph = SLAM.PoseGraph.OptimizeModelicaPoseGraph;
+  import RGBDGraphAnchorBound = SLAM.PoseGraph.RGBDGraphAnchorBound;
+  import RGBDGraphCaptureLedger = SLAM.PoseGraph.RGBDGraphCaptureLedger;
+  import RGBDGraphEstimatorCommit = SLAM.PoseGraph.RGBDGraphEstimatorCommit;
+  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDGraphSelectedGauge = SLAM.PoseGraph.RGBDGraphSelectedGauge;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLocalizationCatalog = SLAM.Localization.RGBDLocalizationCatalog;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
+  import RGBDVisualVocabulary = SLAM.LoopClosure.RGBDVisualVocabulary;
+  import SchmidtGraphPoseCorrection = SLAM.Inertial.SchmidtGraphPoseCorrection;
 
   constant Integer nodeCapacity = RGBDKeyframes.keyframeCapacity;
   constant Integer dimension = RGBDKeyframes.dimension;

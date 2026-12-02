@@ -1,11 +1,11 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 package Test "RDD2 model-level test missions"
   annotation(Documentation(info = "<html>
-    <p><a href=\"modelica://Robotics.Vehicles.Rdd2.Test.TruthWaypointMission\">TruthWaypointMission</a>
+    <p><a href=\"modelica://Vehicles.Rdd2.Test.TruthWaypointMission\">TruthWaypointMission</a>
     is the truth-feedback baseline. Compare it with
-    <a href=\"modelica://Robotics.Vehicles.Rdd2.Test.WaypointMission\">WaypointMission</a>
+    <a href=\"modelica://Vehicles.Rdd2.Test.WaypointMission\">WaypointMission</a>
     for optical-flow-aided ESKF navigation and
-    <a href=\"modelica://Robotics.Vehicles.Rdd2.Test.GlobalWaypointMission\">GlobalWaypointMission</a>
+    <a href=\"modelica://Vehicles.Rdd2.Test.GlobalWaypointMission\">GlobalWaypointMission</a>
     for GPS-aided geodetic waypoints. The corresponding UKF missions use the
     same controller and plant assumptions.</p>
     <h4>GPS-to-Mocap handoff</h4>

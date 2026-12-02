@@ -1,4 +1,4 @@
-within Numerics.LinearAlgebra;
+within LinearAlgebra;
 package LowerTriangular "Size-generic lower triangular matrices in packed row-major storage"
   function packedSize "Number of stored entries of an n by n triangular matrix"
     input Integer n;
@@ -48,7 +48,7 @@ package LowerTriangular "Size-generic lower triangular matrices in packed row-ma
     q := zeros(div(n * (n + 1), 2));
     for i in 1:n loop
       for j in i:n loop
-        q[Numerics.LinearAlgebra.UpperTriangular.index(i, j, n)] := p[index(j, i)];
+        q[LinearAlgebra.UpperTriangular.index(i, j, n)] := p[index(j, i)];
       end for;
     end for;
   end transposePacked;
@@ -113,7 +113,7 @@ package LowerTriangular "Size-generic lower triangular matrices in packed row-ma
         for k in 1:i loop
           value := value + p[index(i, k)] * p[index(j, k)];
         end for;
-        q[Numerics.LinearAlgebra.SymmetricMatrix.index(i, j, n)] := value;
+        q[LinearAlgebra.SymmetricMatrix.index(i, j, n)] := value;
       end for;
     end for;
   end covariance;

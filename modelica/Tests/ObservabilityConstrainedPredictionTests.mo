@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 model ObservabilityConstrainedPredictionTests "Held-interval prediction keeps the carried global-yaw direction unobservable across corrections"
   function nullspaceDirection "Global-yaw nullspace direction (e_z x p, e_z x v, R' e_z, 0, 0) of the 15-state error"
     input Real position[3]; input Real velocity[3]; input Real rotation[3,3];
@@ -10,8 +10,8 @@ model ObservabilityConstrainedPredictionTests "Held-interval prediction keeps th
   function run
     output Boolean passed;
   protected
-    import ES15PredictHeldInterval = Robotics.SLAM.Inertial.ES15PredictHeldInterval;
-    import SchmidtCorrectRelativePose = Robotics.SLAM.Inertial.SchmidtCorrectRelativePose;
+    import ES15PredictHeldInterval = SLAM.Inertial.ES15PredictHeldInterval;
+    import SchmidtCorrectRelativePose = SLAM.Inertial.SchmidtCorrectRelativePose;
     constant Integer triples = 3;
     constant Real substepInterval = 0.02 "One substep of the held interval";
     constant Real gravity[3] = {0.0,0.0,-9.81};

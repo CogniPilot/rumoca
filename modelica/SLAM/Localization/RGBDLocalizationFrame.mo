@@ -1,12 +1,12 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Source-owned transport from one accepted localization image to the catalog
 // measurement API. This is not another visual update or an independence claim.
 // Dependencies: RGBDKeyframes, RGBDRegistrationUncertainty, SLAMExactRealEqual.
 package RGBDLocalizationFrame
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDUncertaintyInverse6 = Robotics.SLAM.Localization.RGBDUncertaintyInverse6;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
-  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDUncertaintyInverse6 = SLAM.Localization.RGBDUncertaintyInverse6;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
+  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
 
   // Current errors are five3-vectors: world dp,dv, right-local dtheta,dba,dbg.
   constant Integer currentDimension = 5*RGBDKeyframes.dimension;

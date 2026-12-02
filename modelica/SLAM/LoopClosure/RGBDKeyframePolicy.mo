@@ -1,9 +1,9 @@
-within Robotics.SLAM.LoopClosure;
+within SLAM.LoopClosure;
 // Selection only: every camera observation still passes the processing barrier.
 // The estimated pose determines motion; sensor identity never comes from time.
 package RGBDKeyframePolicy
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDMapAnchors = Robotics.SLAM.Mapping.RGBDMapAnchors;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDMapAnchors = SLAM.Mapping.RGBDMapAnchors;
 
   constant Real pi = 3.141592653589793;
   record Decision

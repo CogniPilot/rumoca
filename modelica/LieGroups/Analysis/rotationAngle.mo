@@ -1,4 +1,4 @@
-within Robotics.LieGroups.Analysis;
+within LieGroups.Analysis;
 function rotationAngle "Principal SO(3) angle represented by a rotation matrix"
   input Real R[3, 3];
   output Real angle "Angle in [0, pi]";

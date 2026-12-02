@@ -1,8 +1,8 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function processNoiseMatrix "Assemble the full continuous process covariance"
-  input Robotics.Estimation.StrapdownINS.ProcessNoise noise;
-  output Robotics.Estimation.StrapdownINS.ProcessNoiseCovariance covariance;
+  input Estimation.StrapdownINS.ProcessNoise noise;
+  output Estimation.StrapdownINS.ProcessNoiseCovariance covariance;
 algorithm
   covariance := cat(1,
     cat(2, noise.gyroscope_rad2_s, zeros(3, 9)),

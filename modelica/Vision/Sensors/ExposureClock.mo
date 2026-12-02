@@ -1,4 +1,4 @@
-within Robotics.Vision.Sensors;
+within Vision.Sensors;
 block ExposureClock "Periodic exposure sequence on a fixed scheduling grid"
   parameter Integer schedulingRate(min=1)=60 "Frequency of the event grid in Hz";
   input Real frameRate(unit="Hz", min=0)=30 "Exposure frequency, held constant during a run";

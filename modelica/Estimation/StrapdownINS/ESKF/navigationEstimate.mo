@@ -1,9 +1,9 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function navigationEstimate
   "Publish a canonical estimate with consistent attitude representations"
   input State state;
-  input Robotics.Avionics.ImuSample imu;
+  input Avionics.ImuSample imu;
   input Real gravityWorldEnu_m_s2[3];
   input Boolean validInput;
   output Boolean valid;
@@ -21,9 +21,9 @@ protected
   Real correctedAngularVelocityBody[3];
   Real correctedSpecificForceBody[3];
 algorithm
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
     state.quaternionWorldBody);
-  eulerB321_rad := Robotics.LieGroups.SO3.EulerB321.from_Quat(
+  eulerB321_rad := LieGroups.SO3.EulerB321.from_Quat(
     state.quaternionWorldBody);
   correctedAngularVelocityBody := imu.angularVelocityBodyFlu_rad_s
     - state.gyroscopeBiasBodyFlu_rad_s;

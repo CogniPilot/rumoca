@@ -1,8 +1,8 @@
-within Robotics.Tests;
+within Tests;
 
 model Cubs2EstimatorTests
   "Mocap dropout propagation and bounded recovery without estimator modes"
-  Robotics.Vehicles.Cubs2.OuterLoopComponents.StateEstimator estimator(
+  Vehicles.Cubs2.OuterLoopComponents.StateEstimator estimator(
     dt = 0.02,
     filterCutoffHz = 25.0,
     velocityFilterCutoffHz = 25.0,

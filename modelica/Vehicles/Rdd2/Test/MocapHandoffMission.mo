@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model MocapHandoffMission
   "Fly GPS, cross into rig coverage, manoeuvre, and cross back out"
@@ -29,7 +29,7 @@ model MocapHandoffMission
     directions.</p>
     <p><b>Nothing re-anchors.</b> Both sources correct the same world state,
     each through its own transform into it: GPS through the
-    <code>Robotics.Geodesy.GeodeticOrigin</code> datum the global routes already use,
+    <code>Geodesy.GeodeticOrigin</code> datum the global routes already use,
     motion capture through the surveyed rig placement. The 5 cm survey error
     therefore arrives as an innovation on the first mocap correction after the
     crossing and is corrected through the gate like any other disagreement. It

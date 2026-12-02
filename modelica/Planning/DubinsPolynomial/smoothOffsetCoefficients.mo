@@ -1,7 +1,7 @@
-within Robotics.Planning.DubinsPolynomial;
+within Planning.DubinsPolynomial;
 function smoothOffsetCoefficients
   "Convenience wrapper returning the exact C3 septic seed"
-  input Robotics.Planning.Dubins.Path path;
+  input Planning.Dubins.Path path;
   input Real startCurvature;
   input Real goalCurvature;
   input Real startCurvatureDerivative = 0.0;
@@ -10,8 +10,8 @@ function smoothOffsetCoefficients
 protected
   Boolean accepted;
 algorithm
-  (offsetCoefficient, accepted) := Robotics.Planning.DubinsPolynomial.jointOptimizeOffsets(
-    Robotics.Planning.Dubins.Path(
+  (offsetCoefficient, accepted) := Planning.DubinsPolynomial.jointOptimizeOffsets(
+    Planning.Dubins.Path(
       startPosition=path.startPosition,
       startHeading=path.startHeading,
       goalPosition=path.goalPosition,

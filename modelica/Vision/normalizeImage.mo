@@ -1,4 +1,4 @@
-within Robotics.Vision;
+within Vision;
 
 function normalizeImage "Per-channel affine image normalization"
   input Real image[:,:,:] "Rows, columns, channels";

@@ -1,4 +1,4 @@
-within Robotics.Marine;
+within Marine;
 model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   input Real windENU[3] "Wind velocity at the aircraft [m/s]";
   parameter Real bedHeight=-13.71, displacedVolume=.0012 "Flooded vehicle displacement [m3]";
@@ -6,7 +6,7 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   input Real motorCut,waterLevel,currentENU[3];
   output Real immersed;
   Real waterSlip[3],waterLoad[3];
-  Robotics.Vehicles.Rdd2.Plant aircraft(initialGroundClearance_m=4.9-bedHeight,groundAltitude=bedHeight,
+  Vehicles.Rdd2.Plant aircraft(initialGroundClearance_m=4.9-bedHeight,groundAltitude=bedHeight,
     windWorld=windENU,exposedFraction=1-immersed,fluidForceWorld=waterLoad+deckWrench[1:3],contactMomentWorld=deckWrench[4:6]);
 
   input Real deckEnabled,deckState[12];
@@ -17,12 +17,12 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   protected
     Real A[3,3],B[3,3],r[3],delta[3],w[3],f[3],m[3],fb[3],mb[3],y,a,b;
     constant Real centers[3]={-1.98,1.54,2.42},lengths[3]={.98,.55,.34},widths[3]={.86,.67,.32};
-    Robotics.MultiBodyLie.Collision.Material rubber(k=2600,d=5,mu=.9,eps=.0003,v_eps=.08);
-    Robotics.MultiBodyLie.Collision.ContactPoint pt;
+    MultiBodyLie.Collision.Material rubber(k=2600,d=5,mu=.9,eps=.0003,v_eps=.08);
+    MultiBodyLie.Collision.ContactPoint pt;
   algorithm
     result:=zeros(12);delta:=p-deck[1:3];
     if enabled>.5 and delta*delta<16 then
-      A:=Robotics.MultiBodyLie.Math.quaternionToT(quat);
+      A:=MultiBodyLie.Math.quaternionToT(quat);
       w:=transpose(A)*bodyRate;
       y:=deck[4];a:=deck[5];b:=-deck[6];
       B[1,:]:={cos(y)*cos(b),sin(y)*cos(b),-sin(b)};
@@ -31,9 +31,9 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
       for foot in 1:4 loop
         r:=transpose(A)*{if foot<=2 then .17 else -.17,if mod(foot,2)==0 then .17 else -.17,-.085};
         for section in 1:3 loop
-          pt:=Robotics.MultiBodyLie.Collision.sphereBox(p,r,.015,deck[1:3],transpose(B)*{centers[section],0,.66},B,{lengths[section],widths[section],.12});
+          pt:=MultiBodyLie.Collision.sphereBox(p,r,.015,deck[1:3],transpose(B)*{centers[section],0,.66},B,{lengths[section],widths[section],.12});
           if pt.gap<.004 then
-            (f,m,fb,mb):=Robotics.MultiBodyLie.Collision.pairWrenches(pt,v,w,deck[7:9],deck[10:12],rubber);
+            (f,m,fb,mb):=MultiBodyLie.Collision.pairWrenches(pt,v,w,deck[7:9],deck[10:12],rubber);
             result:=result+cat(1,f,m,fb,mb);
           end if;
         end for;

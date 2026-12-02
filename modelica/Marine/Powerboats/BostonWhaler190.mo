@@ -1,4 +1,4 @@
-within Robotics.Marine.Powerboats;
+within Marine.Powerboats;
 model BostonWhaler190 "Planing center-console boat with a steerable outboard"
   import Modelica.Units.SI;
   constant SI.Acceleration gravity=Modelica.Constants.g_n;
@@ -91,7 +91,7 @@ equation
   der(roll)=rollRate;
   der(pitch)=pitchRate;
   der(yaw)=yawRate;
-  rotationBodyToENU=Robotics.LieGroups.SO3.EulerB321.to_DCM({yaw,pitch,roll});
+  rotationBodyToENU=LieGroups.SO3.EulerB321.to_DCM({yaw,pitch,roll});
   angularVelocityENU=rollRate*rotationBodyToENU[:,1]+cat(1,pitchRate*port,{yawRate});
   bowRollerPositionENU={east,north,z}+rotationBodyToENU*bowRollerBody;
   externalForceENU=forceUnit*externalWrench[1:3];

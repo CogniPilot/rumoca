@@ -1,4 +1,4 @@
-within Robotics.Tests.RuleChecks;
+within Tests.RuleChecks;
 function fdSo3LogMapJacobian
   "Central difference of SO(3) log_map, right-trivialized input"
   input Real q[4] "Unit quaternion";
@@ -11,10 +11,10 @@ protected
 algorithm
   basis := identity(3);
   for j in 1:3 loop
-    forward := Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
-      q, Robotics.LieGroups.SO3.Quat.exp_map(step * basis[:, j])));
-    backward := Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
-      q, Robotics.LieGroups.SO3.Quat.exp_map(-step * basis[:, j])));
+    forward := LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+      q, LieGroups.SO3.Quat.exp_map(step * basis[:, j])));
+    backward := LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+      q, LieGroups.SO3.Quat.exp_map(-step * basis[:, j])));
     J[:, j] := (forward - backward) / (2.0 * step);
   end for;
 end fdSo3LogMapJacobian;

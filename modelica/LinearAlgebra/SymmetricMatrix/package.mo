@@ -1,4 +1,4 @@
-within Numerics.LinearAlgebra;
+within LinearAlgebra;
 package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper triangle (row-major); symmetry holds by construction"
   // Storage for size n: Real[SymmetricMatrix.packedSize(n)] = Real[div(n * (n + 1), 2)], entries
   // {a11, a12, ..., a1n, a22, ..., a2n, ..., ann}. Plain arrays and plain size-generic functions (no operator records,
@@ -178,32 +178,32 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
     for j in 1:n loop
       s := p[index(j, j, n)];
       for k in 1:j - 1 loop
-        s := s - L[Numerics.LinearAlgebra.LowerTriangular.index(j, k)] ^ 2;
+        s := s - L[LinearAlgebra.LowerTriangular.index(j, k)] ^ 2;
       end for;
       assert(s > 0, "SymmetricMatrix.solve: matrix is not positive definite");
-      L[Numerics.LinearAlgebra.LowerTriangular.index(j, j)] := sqrt(s);
+      L[LinearAlgebra.LowerTriangular.index(j, j)] := sqrt(s);
       for i in j + 1:n loop
         s := p[index(i, j, n)];
         for k in 1:j - 1 loop
-          s := s - L[Numerics.LinearAlgebra.LowerTriangular.index(i, k)]
-            * L[Numerics.LinearAlgebra.LowerTriangular.index(j, k)];
+          s := s - L[LinearAlgebra.LowerTriangular.index(i, k)]
+            * L[LinearAlgebra.LowerTriangular.index(j, k)];
         end for;
-        L[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := s
-          / L[Numerics.LinearAlgebra.LowerTriangular.index(j, j)];
+        L[LinearAlgebra.LowerTriangular.index(i, j)] := s
+          / L[LinearAlgebra.LowerTriangular.index(j, j)];
       end for;
     end for;
     x := b;
     for i in 1:n loop
       for k in 1:i - 1 loop
-        x[i] := x[i] - L[Numerics.LinearAlgebra.LowerTriangular.index(i, k)] * x[k];
+        x[i] := x[i] - L[LinearAlgebra.LowerTriangular.index(i, k)] * x[k];
       end for;
-      x[i] := x[i] / L[Numerics.LinearAlgebra.LowerTriangular.index(i, i)];
+      x[i] := x[i] / L[LinearAlgebra.LowerTriangular.index(i, i)];
     end for;
     for i in n:-1:1 loop
       for k in i + 1:n loop
-        x[i] := x[i] - L[Numerics.LinearAlgebra.LowerTriangular.index(k, i)] * x[k];
+        x[i] := x[i] - L[LinearAlgebra.LowerTriangular.index(k, i)] * x[k];
       end for;
-      x[i] := x[i] / L[Numerics.LinearAlgebra.LowerTriangular.index(i, i)];
+      x[i] := x[i] / L[LinearAlgebra.LowerTriangular.index(i, i)];
     end for;
   end solve;
 
@@ -251,19 +251,19 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
       for j in 1:i loop
         value := p[index(i, j, n)];
         for k in 1:j - 1 loop
-          value := value - lower[Numerics.LinearAlgebra.LowerTriangular.index(i, k)]
-            * lower[Numerics.LinearAlgebra.LowerTriangular.index(j, k)];
+          value := value - lower[LinearAlgebra.LowerTriangular.index(i, k)]
+            * lower[LinearAlgebra.LowerTriangular.index(j, k)];
         end for;
         if i == j then
           if value > threshold then
-            lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(value);
+            lower[LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(value);
           else
             ok := false;
-            lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := 1.0;
+            lower[LinearAlgebra.LowerTriangular.index(i, j)] := 1.0;
           end if;
         else
-          lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := value
-            / lower[Numerics.LinearAlgebra.LowerTriangular.index(j, j)];
+          lower[LinearAlgebra.LowerTriangular.index(i, j)] := value
+            / lower[LinearAlgebra.LowerTriangular.index(j, j)];
         end if;
       end for;
     end for;
@@ -285,9 +285,9 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
     (lower, ok) := cholesky(size(B, 1), p, relativeTolerance);
     X := zeros(size(B, 1), size(B, 2));
     if ok then
-      (Y, forwardOk) := Numerics.LinearAlgebra.LowerTriangular.solve(lower, B, true, 1.0e300);
-      (X, backwardOk) := Numerics.LinearAlgebra.UpperTriangular.solve(
-        Numerics.LinearAlgebra.LowerTriangular.transposePacked(size(B, 1), lower), Y, true, 1.0e300);
+      (Y, forwardOk) := LinearAlgebra.LowerTriangular.solve(lower, B, true, 1.0e300);
+      (X, backwardOk) := LinearAlgebra.UpperTriangular.solve(
+        LinearAlgebra.LowerTriangular.transposePacked(size(B, 1), lower), Y, true, 1.0e300);
       ok := forwardOk and backwardOk;
     end if;
   end solveMatrix;
@@ -307,15 +307,15 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
       for j in 1:i loop
         value := p[index(i, j, n)];
         for k in 1:j - 1 loop
-          value := value - lower[Numerics.LinearAlgebra.LowerTriangular.index(i, k)]
-            * lower[Numerics.LinearAlgebra.LowerTriangular.index(j, k)];
+          value := value - lower[LinearAlgebra.LowerTriangular.index(i, k)]
+            * lower[LinearAlgebra.LowerTriangular.index(j, k)];
         end for;
         if i == j then
           ok := ok and value > pivotFloor;
-          lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(if value > pivotFloor then value else 1.0);
+          lower[LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(if value > pivotFloor then value else 1.0);
         else
-          lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := value
-            / lower[Numerics.LinearAlgebra.LowerTriangular.index(j, j)];
+          lower[LinearAlgebra.LowerTriangular.index(i, j)] := value
+            / lower[LinearAlgebra.LowerTriangular.index(j, j)];
         end if;
       end for;
     end for;
@@ -346,9 +346,9 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
     end for;
     X := zeros(size(B, 1), size(B, 2));
     if ok then
-      (Y, forwardOk) := Numerics.LinearAlgebra.LowerTriangular.solve(lower, B, true, 1.0e300);
-      (X, backwardOk) := Numerics.LinearAlgebra.UpperTriangular.solve(
-        Numerics.LinearAlgebra.LowerTriangular.transposePacked(size(A, 1), lower), Y, true, 1.0e300);
+      (Y, forwardOk) := LinearAlgebra.LowerTriangular.solve(lower, B, true, 1.0e300);
+      (X, backwardOk) := LinearAlgebra.UpperTriangular.solve(
+        LinearAlgebra.LowerTriangular.transposePacked(size(A, 1), lower), Y, true, 1.0e300);
       ok := forwardOk and backwardOk;
     end if;
   end solveAbsolute;
@@ -367,18 +367,18 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
       for j in 1:i loop
         value := p[index(i, j, n)];
         for k in 1:j - 1 loop
-          value := value - lower[Numerics.LinearAlgebra.LowerTriangular.index(i, k)]
-            * lower[Numerics.LinearAlgebra.LowerTriangular.index(j, k)];
+          value := value - lower[LinearAlgebra.LowerTriangular.index(i, k)]
+            * lower[LinearAlgebra.LowerTriangular.index(j, k)];
         end for;
         if i == j then
           if value >= 0.0 and abs(value) < 1.0e30 then
-            lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(value);
+            lower[LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(value);
           else
             ok := false;
           end if;
-        elseif lower[Numerics.LinearAlgebra.LowerTriangular.index(j, j)] > 0.0 then
-          lower[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := value
-            / lower[Numerics.LinearAlgebra.LowerTriangular.index(j, j)];
+        elseif lower[LinearAlgebra.LowerTriangular.index(j, j)] > 0.0 then
+          lower[LinearAlgebra.LowerTriangular.index(i, j)] := value
+            / lower[LinearAlgebra.LowerTriangular.index(j, j)];
         elseif not abs(value) <= 0.0 then
           ok := false;
         end if;
@@ -527,7 +527,7 @@ that Boolean is false. <code>solve</code> is the assert-only SPD vector API.
 <code>factorPSD</code> additionally permits a consistent zero pivot.
 <code>solveAbsolute</code> preserves raw symmetry checks and an explicit pivot
 floor for legacy fixed-size callers; it does not average away asymmetry.</p>
-<p>Lower factors use <a href=\"modelica://Numerics.LinearAlgebra.LowerTriangular\">LowerTriangular</a>
+<p>Lower factors use <a href=\"modelica://LinearAlgebra.LowerTriangular\">LowerTriangular</a>
 row-major storage. <code>transform</code>, <code>gram</code>, rank-one and Joseph
 updates produce packed symmetric outputs. Rectangular cross covariance and
 state-transition matrices remain dense. Existing public covariance records and

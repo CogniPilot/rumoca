@@ -1,6 +1,6 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 model RGBDAnchoredLandmarkMap
-  import UpdateAnchoredLandmarkMap = Robotics.SLAM.Mapping.UpdateAnchoredLandmarkMap;
+  import UpdateAnchoredLandmarkMap = SLAM.Mapping.UpdateAnchoredLandmarkMap;
 
   constant Integer imageHeight = 90; constant Integer imageWidth = 160;
   constant Integer mapCapacity = imageHeight*imageWidth;

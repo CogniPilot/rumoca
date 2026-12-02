@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function levelSetMesh "Conform a rectilinear tetrahedral background to the zero surface of a nodal field"
   input Real x[:](each unit="m"),y[:](each unit="m"),z[:](each unit="m");
   input Real phi[size(x,1),size(y,1),size(z,1)] "Positive outside the solid";

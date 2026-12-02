@@ -1,4 +1,4 @@
-within Robotics.Planning.DubinsPolynomial;
+within Planning.DubinsPolynomial;
 function coordinatedRollRate
   "Coordinated-flight roll rate at constant speed"
   input Real curvature;

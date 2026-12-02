@@ -1,4 +1,4 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 function RGBDNormalizeDescriptor
   input Real samples[patchSize];
   input Boolean eligible;

@@ -1,4 +1,4 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 // Staged photometric primitive: no production caller or source-manifest entry.
 // Forward-additive translation only; no depth, correspondence independence,
 // full-image forward/backward check, or uncertainty certificate is implied.

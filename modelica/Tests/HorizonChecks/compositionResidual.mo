@@ -1,4 +1,4 @@
-within Robotics.Tests.HorizonChecks;
+within Tests.HorizonChecks;
 
 function compositionResidual
   "Worst |fold of per-tick deltas - one accumulating integration pass|"
@@ -12,8 +12,8 @@ protected
   Real specificForce_m_s2[3];
   Real previousAngularVelocity_rad_s[3];
   Real previousSpecificForce_m_s2[3];
-  Robotics.Estimation.FusionHorizon.Delta folded;
-  Robotics.Estimation.FusionHorizon.Delta tick;
+  Estimation.FusionHorizon.Delta folded;
+  Estimation.FusionHorizon.Delta tick;
   Real accumulatedPosition_m[3];
   Real accumulatedVelocity_m_s[3];
   Real accumulatedQuaternion[4];
@@ -28,7 +28,7 @@ algorithm
   // The composition property: adjacent right factors multiply, so N buffered
   // deltas composed and the same N samples integrated in one pass are the same
   // group element. FOH paper Lemma 5, Sec. IV-C.
-  folded := Robotics.Estimation.FusionHorizon.identityDelta();
+  folded := Estimation.FusionHorizon.identityDelta();
   accumulatedPosition_m := zeros(3);
   accumulatedVelocity_m_s := zeros(3);
   accumulatedQuaternion := {1.0, 0.0, 0.0, 0.0};
@@ -41,16 +41,16 @@ algorithm
   previousSpecificForce_m_s2 := zeros(3);
   for k in 1:count loop
     (angularVelocity_rad_s, specificForce_m_s2) :=
-      Robotics.Tests.HorizonChecks.syntheticImu(k, dt);
+      Tests.HorizonChecks.syntheticImu(k, dt);
     if k == 1 then
       previousAngularVelocity_rad_s := angularVelocity_rad_s;
       previousSpecificForce_m_s2 := specificForce_m_s2;
     end if;
-    tick := Robotics.Estimation.FusionHorizon.integrateSample(
+    tick := Estimation.FusionHorizon.integrateSample(
       angularVelocity_rad_s, specificForce_m_s2,
       previousAngularVelocity_rad_s, previousSpecificForce_m_s2,
       zeros(3), zeros(3), dt, useFirstOrderHold);
-    folded := Robotics.Estimation.FusionHorizon.composeDelta(folded, tick);
+    folded := Estimation.FusionHorizon.composeDelta(folded, tick);
     (accumulatedPosition_m,
      accumulatedVelocity_m_s,
      accumulatedQuaternion,
@@ -59,7 +59,7 @@ algorithm
      accumulatedVelocityAccelJacobian_s,
      accumulatedPositionGyroJacobian_m_s,
      accumulatedPositionAccelJacobian_s2) :=
-      Robotics.Estimation.StrapdownINS.preintegrateImuStep(
+      Estimation.StrapdownINS.preintegrateImuStep(
         accumulatedPosition_m,
         accumulatedVelocity_m_s,
         accumulatedQuaternion,
@@ -74,9 +74,9 @@ algorithm
     previousAngularVelocity_rad_s := angularVelocity_rad_s;
     previousSpecificForce_m_s2 := specificForce_m_s2;
   end for;
-  attitudeError_rad := Robotics.LieGroups.SO3.Quat.log_map(
-    Robotics.LieGroups.SO3.Quat.product(
-      Robotics.LieGroups.SO3.Quat.inverse(accumulatedQuaternion),
+  attitudeError_rad := LieGroups.SO3.Quat.log_map(
+    LieGroups.SO3.Quat.product(
+      LieGroups.SO3.Quat.inverse(accumulatedQuaternion),
       folded.deltaQuaternionBodyFlu));
   // Each interval uses the derivative of its actual closed-form increment,
   // so folding and accumulating must also agree in all five bias blocks.

@@ -1,11 +1,11 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // Pure full15+6 Schmidt correction. Rejection preserves the complete input state;
 // diagnostic arithmetic and all original gates remain observable on rejection.
 function SchmidtCorrectRelativePose
-  import RGBDProperRotationValue = Robotics.SLAM.Localization.RGBDProperRotationValue;
-  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
-  import SLAMRotationCoordinates = Robotics.SLAM.Inertial.SLAMRotationCoordinates;
-  import SchmidtCorrectionSolve = Robotics.SLAM.Inertial.SchmidtCorrectionSolve;
+  import RGBDProperRotationValue = SLAM.Localization.RGBDProperRotationValue;
+  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
+  import SLAMRotationCoordinates = SLAM.Inertial.SLAMRotationCoordinates;
+  import SchmidtCorrectionSolve = SLAM.Inertial.SchmidtCorrectionSolve;
 
   input Real position[spaceDimension] = zeros(spaceDimension);
   input Real velocity[spaceDimension] = zeros(spaceDimension);
@@ -121,8 +121,8 @@ algorithm
     cat(2,zeros(3,3),noiseRotation));
   prior := cat(1,cat(2,covariance,crossCovariance),cat(2,transpose(crossCovariance),referenceCovariance));
   priorCheckValid := SLAMCovariancePSDCheck(prior,1e-12);
-  cross := Numerics.LinearAlgebra.SymmetricMatrix.mulDense(prior,transpose(measurementJacobian));
-  noise := Numerics.LinearAlgebra.transformCovariance(noiseMap,relativeCovariance);
+  cross := LinearAlgebra.SymmetricMatrix.mulDense(prior,transpose(measurementJacobian));
+  noise := LinearAlgebra.transformCovariance(noiseMap,relativeCovariance);
   innovationCovariance := measurementJacobian*cross+noise;
   for i in 1:poseDimension loop
     for j in 1:errorDimension loop
@@ -136,7 +136,7 @@ algorithm
   correction := gain[1:errorDimension,:]*innovation;
   nis := sum(innovation[i]*solved[i,errorDimension+1] for i in 1:poseDimension);
   residualMap := identity(augmentedDimension)-gain*measurementJacobian;
-  joseph := Numerics.LinearAlgebra.josephUpdate(residualMap,prior,gain,noise);
+  joseph := LinearAlgebra.josephUpdate(residualMap,prior,gain,noise);
   skewCorrection := [0.0,-correction[9],correction[8];correction[9],0.0,-correction[7];-correction[8],correction[7],0.0];
   correctionAngle := sqrt(sum(correction[i]^2 for i in 7:9));
   sineCoefficient := if noEvent(correctionAngle < 1e-7) then 1.0 else sin(correctionAngle)/max(correctionAngle,1e-12);
@@ -151,7 +151,7 @@ algorithm
     cat(2,zeros(3,6),identity(3)-cosineCoefficient*skewCorrection
       +resetCoefficient*skewCorrectionSquared,zeros(3,12)),
     cat(2,zeros(12,9),identity(12)));
-  resetCovariance := Numerics.LinearAlgebra.transformCovariance(reset,joseph);
+  resetCovariance := LinearAlgebra.transformCovariance(reset,joseph);
   for i in 1:augmentedDimension loop
     for j in 1:augmentedDimension loop
       finiteChecks[i,j] := if noEvent(abs(resetCovariance[i,j]) <= 1e12) then 0.0 else 1.0;

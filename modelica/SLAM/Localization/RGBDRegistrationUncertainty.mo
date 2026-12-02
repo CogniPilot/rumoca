@@ -1,6 +1,6 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 model RGBDRegistrationUncertainty
-  import RGBDRegistrationSandwich = Robotics.SLAM.Localization.RGBDRegistrationSandwich;
+  import RGBDRegistrationSandwich = SLAM.Localization.RGBDRegistrationSandwich;
 
   parameter Integer capacity = 350;
   parameter Real coordinateLimit = 100.0;

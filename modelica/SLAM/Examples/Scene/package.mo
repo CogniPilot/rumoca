@@ -1,4 +1,4 @@
-within Robotics.SLAM.Examples;
+within SLAM.Examples;
 
 package Scene
 end Scene;

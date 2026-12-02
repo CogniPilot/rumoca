@@ -1,10 +1,10 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 partial block PartialController
   "Swappable whole-controller boundary for the RDD2 vehicle"
-  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
+  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
 
   parameter Integer maxWaypoints(min = 2) = 16;
   parameter Real planningPeriod(unit = "s") = 0.02;
@@ -27,20 +27,20 @@ partial block PartialController
   parameter Real manualVerticalSpeedLeash_m_s(unit = "m/s", min = 0.0) = 1.0
     "Largest vertical speed the pilot reference may lead the vehicle by";
 
-  Robotics.Planning.Interfaces.WaypointPlanInput plan(capacity = maxWaypoints);
-  Robotics.Avionics.NavigationEstimateInput navigation;
+  Planning.Interfaces.WaypointPlanInput plan(capacity = maxWaypoints);
+  Avionics.NavigationEstimateInput navigation;
   Interfaces.PilotInput pilot;
   input Integer mode(min = 0, max = 3)
     "0=acro, 1=attitude, 2=mission, 3=pilot position";
   input Boolean armed;
 
-  Robotics.Planning.Interfaces.TrajectoryReferenceOutput reference;
+  Planning.Interfaces.TrajectoryReferenceOutput reference;
   Interfaces.MotorCommands motorCommands;
   output Real thrust_N(unit = "N");
 
   annotation(Documentation(info = "<html>
     <p>This is the controller-side twin of
-    <code>Robotics.Estimation.StrapdownINS.PartialEstimator</code>. Every RDD2 flight
+    <code>Estimation.StrapdownINS.PartialEstimator</code>. Every RDD2 flight
     controller implements this one boundary, so the vehicle system can swap the
     controller the same way it swaps the estimator: one
     <code>redeclare block ControllerModel</code> line changes the controller

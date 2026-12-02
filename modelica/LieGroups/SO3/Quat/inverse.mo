@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Quat;
+within LieGroups.SO3.Quat;
 function inverse "Quaternion inverse (conjugate for unit quaternions)"
   input Real q[4] "{w,x,y,z}";
   output Real q_inv[4] "{w,-x,-y,-z}";

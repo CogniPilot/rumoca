@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS;
+within Estimation.StrapdownINS;
 
 function correctPreintegratedImu
   "Move a stored IMU preintegral from its bias anchor to an estimated bias"
@@ -9,12 +9,12 @@ function correctPreintegratedImu
   // Preintegration for Real-Time Visual-Inertial Odometry," IEEE T-RO
   // 33(1):1-21, 2017, doi:10.1109/TRO.2016.2597321, Section VII-B;
   // predecessor Lupton and Sukkarieh, IEEE T-RO 28(1):61-76, 2012.  The
-  // Jacobians themselves come from Robotics.Estimation.StrapdownINS.preintegrateImuStep
+  // Jacobians themselves come from Estimation.StrapdownINS.preintegrateImuStep
   // and differentiate the retained held or FOH exponent through the mixed
   // exponential and composition. They are exact derivatives of that nominal
   // approximation, not of the continuous physical trajectory. References:
-  // Robotics.Estimation.StrapdownINS.
-  input Robotics.Avionics.ImuSample imu;
+  // Estimation.StrapdownINS.
+  input Avionics.ImuSample imu;
   input Real gyroscopeBiasBodyFlu_rad_s[3];
   input Real accelerometerBiasBodyFlu_m_s2[3];
   output Real deltaPositionBodyFlu_m[3];
@@ -32,10 +32,10 @@ algorithm
   deltaRotationCorrection_rad :=
     imu.deltaRotationGyroscopeBiasJacobian_s
       * gyroscopeBiasDelta_rad_s;
-  deltaQuaternionBodyFlu := Robotics.LieGroups.SO3.Quat.normalize(
-    Robotics.LieGroups.SO3.Quat.product(
+  deltaQuaternionBodyFlu := LieGroups.SO3.Quat.normalize(
+    LieGroups.SO3.Quat.product(
       imu.deltaQuaternionBodyFlu,
-      Robotics.LieGroups.SO3.Quat.exp_map(deltaRotationCorrection_rad)));
+      LieGroups.SO3.Quat.exp_map(deltaRotationCorrection_rad)));
   deltaVelocityBodyFlu_m_s := imu.deltaVelocityBodyFlu_m_s
     + imu.deltaVelocityGyroscopeBiasJacobian_m
       * gyroscopeBiasDelta_rad_s
@@ -54,7 +54,7 @@ the rotation correction, and adds the velocity and position corrections. It
 leaves the input packet unchanged.</p>
 <p>Supply deltas, anchors and Jacobians from the same accumulation window, such
 as the outputs of
-<a href=\"modelica://Robotics.Estimation.StrapdownINS.preintegrateImuStep\">preintegrateImuStep</a>.
+<a href=\"modelica://Estimation.StrapdownINS.preintegrateImuStep\">preintegrateImuStep</a>.
 The transport is first order in bias change. It is exact neither for arbitrary
 bias changes nor for the underlying continuous IMU trajectory; large changes
 require reassessing the anchor or reintegrating available raw samples.</p>

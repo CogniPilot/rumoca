@@ -1,8 +1,8 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // Signed wxyz coordinates of the existing rotation logarithm. The raw-normalized
 // quaternion remains observable even when valid is zero; callers own its fallback.
 function SLAMRotationCoordinates
-  import RGBDProperRotationValue = Robotics.SLAM.Localization.RGBDProperRotationValue;
+  import RGBDProperRotationValue = SLAM.Localization.RGBDProperRotationValue;
 
   input Real rotation[3,3];
   output Real vector[3];

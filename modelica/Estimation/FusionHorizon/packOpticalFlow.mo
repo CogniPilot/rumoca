@@ -1,7 +1,7 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function packOpticalFlow "Flatten one optical-flow sample into a queue row"
-  input Robotics.Avionics.OpticalFlowSample measurement;
+  input Avionics.OpticalFlowSample measurement;
   output Real row[OpticalFlowMeasurementLength];
 algorithm
   // integrationTime_s is carried like any other payload field and is NOT the

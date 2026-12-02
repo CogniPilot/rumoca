@@ -1,6 +1,6 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 model SLAMRotationLog
-  import RGBDProperRotation = Robotics.SLAM.Localization.RGBDProperRotation;
+  import RGBDProperRotation = SLAM.Localization.RGBDProperRotation;
 
   constant Integer spaceDimension = 3;
   constant Integer quaternionDimension = 4;

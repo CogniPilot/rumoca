@@ -1,6 +1,6 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 model SLAMCovariancePSD
-  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
+  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
 
   parameter Integer dimension = 21;
   parameter Real relativeTolerance = 1e-12;

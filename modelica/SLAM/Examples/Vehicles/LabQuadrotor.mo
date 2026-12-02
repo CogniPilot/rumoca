@@ -1,7 +1,7 @@
-within Robotics.SLAM.Examples.Vehicles;
+within SLAM.Examples.Vehicles;
 // Application references and ENU/FLU interface around the upstream controllers.
 model LabQuadrotor
-  import QuadrotorSIL = Robotics.SLAM.Examples.Vehicles.QuadrotorSIL;
+  import QuadrotorSIL = SLAM.Examples.Vehicles.QuadrotorSIL;
 
   constant Integer motorCount = 4;
   constant Real frameHalf = 0.7071067811865476;
@@ -58,7 +58,7 @@ protected
     q_start={frameHalf,0,0,-frameHalf});
   Real command[4];
   Real position[3]; Real velocity[3]; Real quaternion[4]; Real orientation[3,3];
-  Robotics.Control.Multirotor.LogLinear.Controller controller(
+  Control.Multirotor.LogLinear.Controller controller(
     samplePeriod=controlPeriod,mass=mass,gravity=gravity,thrustTrim=mass*gravity);
   Real pathPosition[3](start={0,0,initialHeight},each fixed=true);
   Real pathHeading(start=0, fixed=true);
@@ -122,10 +122,10 @@ equation
   controller.headingQuaternionReference = {cos(headingSetpoint/2),0,0,sin(headingSetpoint/2)};
   controller.resetIntegral = false;
   angularVelocitySetpoint = controller.angularVelocitySetpoint;
-  unboundedMoment = Robotics.Control.Multirotor.RateLoop.bodyMoment(
+  unboundedMoment = Control.Multirotor.RateLoop.bodyMoment(
     angularVelocitySetpoint,vehicle.omega,{Ix,Iy,Iz},rateGain);
   desiredMoment = {min(maximumMoment[axis],max(-maximumMoment[axis],unboundedMoment[axis])) for axis in 1:3};
-  motorCommand = Robotics.Control.Multirotor.Allocation.rotorCommands(
+  motorCommand = Control.Multirotor.Allocation.rotorCommands(
     motorCount,controller.thrust,desiredMoment,wrenchToRotorThrust,
     fill(k_thrust,motorCount),fill(maximumMotorSpeed,motorCount));
   vehicle.omega_cmd = maximumMotorSpeed*motorCommand;

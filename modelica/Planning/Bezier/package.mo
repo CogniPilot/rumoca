@@ -1,4 +1,4 @@
-within Robotics.Planning;
+within Planning;
 package Bezier
   "Bezier curves and differentially flat multirotor references"
 
@@ -99,9 +99,9 @@ package Bezier
     Real derivativePoint[
       size(controlPoint, 1), size(controlPoint, 2) - derivativeOrder];
   algorithm
-    derivativePoint := Robotics.Planning.Bezier.derivativeControlPoints(
+    derivativePoint := Planning.Bezier.derivativeControlPoints(
       controlPoint, duration, derivativeOrder);
-    value := Robotics.Planning.Bezier.evaluate(derivativePoint, duration, t);
+    value := Planning.Bezier.evaluate(derivativePoint, duration, t);
     annotation(Documentation(info="<html>
       <p>Forms the derivative control polygon and evaluates it with the same
       De Casteljau implementation used for the original curve.</p>
@@ -172,26 +172,26 @@ package Bezier
     input Real yawControlPoint[1, 4] "Cubic control points for yaw";
     input Real duration(unit = "s") "Segment duration";
     input Real t(unit = "s") "Time relative to the segment start";
-    output Robotics.Planning.Bezier.MultirotorTrajectory trajectory;
+    output Planning.Bezier.MultirotorTrajectory trajectory;
   protected
     Real yawValue[1];
     Real yawRateValue[1];
     Real yawAccelerationValue[1];
   algorithm
-    trajectory.position := Robotics.Planning.Bezier.evaluate(
+    trajectory.position := Planning.Bezier.evaluate(
       positionControlPoint, duration, t);
-    trajectory.velocity := Robotics.Planning.Bezier.evaluateDerivative(
+    trajectory.velocity := Planning.Bezier.evaluateDerivative(
       positionControlPoint, duration, t, 1);
-    trajectory.acceleration := Robotics.Planning.Bezier.evaluateDerivative(
+    trajectory.acceleration := Planning.Bezier.evaluateDerivative(
       positionControlPoint, duration, t, 2);
-    trajectory.jerk := Robotics.Planning.Bezier.evaluateDerivative(
+    trajectory.jerk := Planning.Bezier.evaluateDerivative(
       positionControlPoint, duration, t, 3);
-    trajectory.snap := Robotics.Planning.Bezier.evaluateDerivative(
+    trajectory.snap := Planning.Bezier.evaluateDerivative(
       positionControlPoint, duration, t, 4);
-    yawValue := Robotics.Planning.Bezier.evaluate(yawControlPoint, duration, t);
-    yawRateValue := Robotics.Planning.Bezier.evaluateDerivative(
+    yawValue := Planning.Bezier.evaluate(yawControlPoint, duration, t);
+    yawRateValue := Planning.Bezier.evaluateDerivative(
       yawControlPoint, duration, t, 1);
-    yawAccelerationValue := Robotics.Planning.Bezier.evaluateDerivative(
+    yawAccelerationValue := Planning.Bezier.evaluateDerivative(
       yawControlPoint, duration, t, 2);
     trajectory.yaw := yawValue[1];
     trajectory.yawRate := yawRateValue[1];
@@ -204,12 +204,12 @@ package Bezier
 
   function flatReference
     "Recover multirotor attitude, rates, moment, and thrust from flat outputs"
-    input Robotics.Planning.Bezier.MultirotorTrajectory trajectory;
+    input Planning.Bezier.MultirotorTrajectory trajectory;
     input Real mass(unit = "kg") "Vehicle mass";
     input Real gravity(unit = "m/s2") "Positive gravitational acceleration";
     input Real inertia[3, 3](each unit = "kg.m2") "Body inertia matrix";
     input Real tolerance(min = 0.0) = 1.0e-6 "Singularity tolerance";
-    output Robotics.Planning.Bezier.FlatReference reference;
+    output Planning.Bezier.FlatReference reference;
   protected
     constant Real worldX[3] = {1.0, 0.0, 0.0};
     constant Real worldY[3] = {0.0, 1.0, 0.0};
@@ -331,7 +331,7 @@ package Bezier
       angularAccelerationSkew[2, 1]};
     reference.velocityBody := transpose(reference.bodyToWorld)
       * trajectory.velocity;
-    reference.quaternion := Robotics.LieGroups.SO3.Quat.from_DCM(
+    reference.quaternion := LieGroups.SO3.Quat.from_DCM(
       reference.bodyToWorld);
     reference.momentBody := inertia * reference.angularAccelerationBody
       + cross(reference.angularVelocityBody,
@@ -385,7 +385,7 @@ package Bezier
     input Real durations[size(waypoints, 1) - 1](each unit = "s")
       "Segment durations";
     input Real t(unit = "s") "Time since the trajectory start";
-    output Robotics.Planning.Bezier.MultirotorTrajectory trajectory;
+    output Planning.Bezier.MultirotorTrajectory trajectory;
   protected
     Integer n;
     Integer segment;
@@ -434,13 +434,13 @@ package Bezier
       waypoints[segment + 1, 1], velocities[segment + 1, 1], 0.0, 0.0;
       waypoints[segment + 1, 2], velocities[segment + 1, 2], 0.0, 0.0;
       waypoints[segment + 1, 3], velocities[segment + 1, 3], 0.0, 0.0];
-    positionControlPoint := Robotics.Planning.Bezier.septicControlPoints(
+    positionControlPoint := Planning.Bezier.septicControlPoints(
       startDerivative, endDerivative, durations[segment]);
-    yawControlPoint := Robotics.Planning.Bezier.cubicControlPoints(
+    yawControlPoint := Planning.Bezier.cubicControlPoints(
       [yawWaypoints[segment], 0.0],
       [yawWaypoints[segment + 1], 0.0],
       durations[segment]);
-    trajectory := Robotics.Planning.Bezier.evaluateMultirotor(
+    trajectory := Planning.Bezier.evaluateMultirotor(
       positionControlPoint, yawControlPoint, durations[segment], localTime);
     annotation(Documentation(info="<html>
       <p>Builds a piecewise-septic differentially flat trajectory that passes
@@ -472,11 +472,11 @@ package Bezier
     </ul>
     <h4>Example</h4>
     <pre>
-positionControlPoint := Robotics.Planning.Bezier.septicControlPoints(
+positionControlPoint := Planning.Bezier.septicControlPoints(
   startDerivative, endDerivative, 7.0);
-trajectory := Robotics.Planning.Bezier.evaluateMultirotor(
+trajectory := Planning.Bezier.evaluateMultirotor(
   positionControlPoint, yawControlPoint, 7.0, segmentTime);
-reference := Robotics.Planning.Bezier.flatReference(
+reference := Planning.Bezier.flatReference(
   trajectory, mass, gravity, inertia);
     </pre>
     <p>The implementation follows the algorithms in

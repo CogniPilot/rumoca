@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model LongRangeFlowMission
   "Two hundred metres of optical-flow-aided flight, to characterize drift"

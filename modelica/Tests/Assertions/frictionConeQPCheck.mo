@@ -1,4 +1,4 @@
-within Robotics.Tests.Assertions;
+within Tests.Assertions;
 function frictionConeQPCheck "Error of a cold-start frictionConeQP solve against a known optimum and contact states"
   input Real mu[:];
   input Real A[3 * size(mu, 1), 3 * size(mu, 1)];
@@ -13,7 +13,7 @@ protected
   Integer iterations;
   Boolean converged;
 algorithm
-  (f, contactState, residual, iterations, converged) := Numerics.Optimization.frictionConeQP(mu, A, b);
+  (f, contactState, residual, iterations, converged) := Optimization.frictionConeQP(mu, A, b);
   error := 0.0;
   for i in 1:3 * size(mu, 1) loop
     error := max(error, abs(f[i] - expected[i]));

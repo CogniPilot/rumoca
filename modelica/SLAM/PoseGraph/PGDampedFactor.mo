@@ -1,6 +1,6 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 function PGDampedFactor
-  import PGCholesky = Robotics.SLAM.PoseGraph.PGCholesky;
+  import PGCholesky = SLAM.PoseGraph.PGCholesky;
 
   input Real localBlock[6,6]; input Real damping;
   output Real L[6,6]; output Real diagonal[6]; output Boolean valid;

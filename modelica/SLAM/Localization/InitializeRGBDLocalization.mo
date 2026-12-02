@@ -1,15 +1,15 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Complete time-zero raw RGB-D transaction; no positive-duration prediction.
 // Ordered array math stays in this reusable function, with unchanged model I/O.
 function InitializeRGBDLocalization
-  import DescribeRGBDFrame = Robotics.Vision.Matching.DescribeRGBDFrame;
-  import RGBDProjectLandmarks = Robotics.SLAM.Mapping.RGBDProjectLandmarks;
-  import RGBDProperRotationValue = Robotics.SLAM.Localization.RGBDProperRotationValue;
-  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
-  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
-  import SLAMRotationCoordinates = Robotics.SLAM.Inertial.SLAMRotationCoordinates;
-  import SchmidtCaptureReference = Robotics.SLAM.Inertial.SchmidtCaptureReference;
-  import SchmidtImagePairEligibility = Robotics.SLAM.Inertial.SchmidtImagePairEligibility;
+  import DescribeRGBDFrame = Vision.Matching.DescribeRGBDFrame;
+  import RGBDProjectLandmarks = SLAM.Mapping.RGBDProjectLandmarks;
+  import RGBDProperRotationValue = SLAM.Localization.RGBDProperRotationValue;
+  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
+  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import SLAMRotationCoordinates = SLAM.Inertial.SLAMRotationCoordinates;
+  import SchmidtCaptureReference = SLAM.Inertial.SchmidtCaptureReference;
+  import SchmidtImagePairEligibility = SLAM.Inertial.SchmidtImagePairEligibility;
 
   input Real rgb[:,:,:];
   input Real depth[size(rgb,1),size(rgb,2)];

@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model ManualFlightMission
   "GPS-navigated flight handed from the mission to the pilot and back"
@@ -14,7 +14,7 @@ model ManualFlightMission
   final parameter Real modeAcceptance_s(unit = "s") = 0.3
     "Debounce of the mode switch plus a margin";
 
-  extends Robotics.Vehicles.Rdd2.WaypointVehicleSystem(
+  extends Vehicles.Rdd2.WaypointVehicleSystem(
     maxWaypoints = 4,
     waypointCount = 4,
     useGlobalWaypoints = false,
@@ -54,15 +54,15 @@ protected
   Real bodyUpWorld[3];
 
 equation
-  referenceOffset_m = Numerics.MathUtilities.norm3(
+  referenceOffset_m = MathUtilities.norm3(
     avionics.reference.position - avionics.navigation.positionWorldEnu_m);
-  referenceSpeed_m_s = Numerics.MathUtilities.norm3(avionics.reference.velocity);
-  groundSpeed_m_s = Numerics.MathUtilities.norm3(plant.truth.velocityWorldEnu_m_s);
-  holdDrift_m = Numerics.MathUtilities.norm3(
+  referenceSpeed_m_s = MathUtilities.norm3(avionics.reference.velocity);
+  groundSpeed_m_s = MathUtilities.norm3(plant.truth.velocityWorldEnu_m_s);
+  holdDrift_m = MathUtilities.norm3(
     plant.truth.positionWorldEnu_m - avionics.reference.position);
-  bodyUpWorld = Robotics.LieGroups.SO3.Quat.rotate(
+  bodyUpWorld = LieGroups.SO3.Quat.rotate(
     plant.truth.quaternionWorldBody, {0.0, 0.0, 1.0});
-  tiltAngle_rad = acos(Numerics.MathUtilities.clip(bodyUpWorld[3], -1.0, 1.0));
+  tiltAngle_rad = acos(MathUtilities.clip(bodyUpWorld[3], -1.0, 1.0));
 
   // MODE SEQUENCE. Mission, then pilot position, then mission again, each
   // accepted only after the switch debounce.

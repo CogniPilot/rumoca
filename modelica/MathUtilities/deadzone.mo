@@ -1,4 +1,4 @@
-within Numerics.MathUtilities;
+within MathUtilities;
 function deadzone
   "Remove a centered dead band and rescale the remaining travel to full range"
   input Real value "Normalized input, nominally in [-1, 1]";
@@ -8,8 +8,8 @@ protected
   Real clipped;
   Real band;
 algorithm
-  clipped := Numerics.MathUtilities.clip(value, -1.0, 1.0);
-  band := Numerics.MathUtilities.clip(width, 0.0, 0.99);
+  clipped := MathUtilities.clip(value, -1.0, 1.0);
+  band := MathUtilities.clip(width, 0.0, 0.99);
   result := if abs(clipped) <= band then
       0.0
     else

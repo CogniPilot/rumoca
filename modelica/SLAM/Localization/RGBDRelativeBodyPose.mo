@@ -1,8 +1,8 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Ordered callable equivalent of the unchanged equation model above.
 // This preserves its optical reference->current transform and covariance chart.
 function RGBDRelativeBodyPose
-  import RGBDProperRotationValue = Robotics.SLAM.Localization.RGBDProperRotationValue;
+  import RGBDProperRotationValue = SLAM.Localization.RGBDProperRotationValue;
 
   input Real referenceBodyRotation[3,3] = identity(3);
   input Real referenceBodyPosition[3] = zeros(3);

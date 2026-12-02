@@ -1,9 +1,9 @@
-within Robotics.SLAM.LoopClosure;
+within SLAM.LoopClosure;
 // Measured appearance bootstrap. Word identities freeze before histogram storage.
 // This is not a loop constraint, geometric observation or scene/truth signature.
 package RGBDVisualVocabulary
-  import NormalizeVisualWord = Robotics.SLAM.LoopClosure.NormalizeVisualWord;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import NormalizeVisualWord = SLAM.LoopClosure.NormalizeVisualWord;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
 
   constant Integer vocabularyCapacity = RGBDKeyframes.wordCapacity;
   constant Integer descriptorSize = RGBDKeyframes.descriptorSize;

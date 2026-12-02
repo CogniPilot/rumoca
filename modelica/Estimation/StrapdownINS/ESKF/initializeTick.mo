@@ -1,10 +1,10 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function initializeTick
   "Initialize and condition a navigation state without expanding the step dispatcher"
-  input Robotics.Avionics.MocapSample mocap;
-  input Robotics.Avionics.GpsSample gps;
-  input Robotics.Avionics.MagnetometerSample magnetometer;
+  input Avionics.MocapSample mocap;
+  input Avionics.GpsSample gps;
+  input Avionics.MagnetometerSample magnetometer;
   input Tuning tuning;
   input Boolean mocapSeedUsable;
   input Boolean gpsSeedUsable;
@@ -49,7 +49,7 @@ algorithm
     alignmentSource := AlignmentMocap;
   elseif imuUsable and magnetometerSeedUsable then
     (initializationQuaternion, alignmentAccepted) :=
-      Robotics.Estimation.StrapdownINS.initialAlignmentQuaternion(
+      Estimation.StrapdownINS.initialAlignmentQuaternion(
         alignmentSpecificForce_m_s2,
         magnetometer.magneticFieldBodyFlu_T,
         tuning.localMagneticFieldWorldEnu_T,
@@ -61,7 +61,7 @@ algorithm
     // heading at zero. Only offered behind the quiet gate, so the vector
     // is one taken at rest.
     (initializationQuaternion, alignmentAccepted) :=
-      Robotics.Estimation.StrapdownINS.initialAlignmentQuaternion(
+      Estimation.StrapdownINS.initialAlignmentQuaternion(
         alignmentSpecificForce_m_s2,
         zeros(3),
         tuning.localMagneticFieldWorldEnu_T,

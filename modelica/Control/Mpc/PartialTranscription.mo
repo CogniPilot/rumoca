@@ -1,4 +1,4 @@
-within Robotics.Control.Mpc;
+within Control.Mpc;
 
 // SPDX-License-Identifier: Apache-2.0
 
@@ -11,8 +11,8 @@ partial block PartialTranscription
     "Diagonal of the running control effort weight R";
   parameter Real terminalWeight[ocp.stateCount] = fill(1.0, ocp.stateCount)
     "Diagonal of the terminal state tracking weight";
-  replaceable function NlpSolver = Robotics.Control.Mpc.gaussNewtonSqpStep
-    constrainedby Robotics.Control.Mpc.PartialNlpSolver
+  replaceable function NlpSolver = Control.Mpc.gaussNewtonSqpStep
+    constrainedby Control.Mpc.PartialNlpSolver
     "Per-iteration step solver for the transcribed problem";
 
   input Real currentState[ocp.stateCount] "Measured or estimated plant state";
@@ -47,7 +47,7 @@ partial block PartialTranscription
     back the model evaluations and Jacobians there, normally with one
     equation calling a finite-difference linearization function built on
     its <code>PartialDynamics</code> implementation (see
-    <code>Robotics.Control.Mpc.Test.doubleIntegratorLinearization</code> for the
+    <code>Control.Mpc.Test.doubleIntegratorLinearization</code> for the
     reference pattern). This port indirection
     exists because the compiler currently ignores <code>redeclare</code> of
     functions and packages (it validates the constraint, then silently

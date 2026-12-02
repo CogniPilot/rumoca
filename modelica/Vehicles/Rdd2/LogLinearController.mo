@@ -1,6 +1,6 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 block LogLinearController "RDD2 parameterization of the log-linear controller"
-  extends Robotics.Control.Multirotor.LogLinear.Controller(
+  extends Control.Multirotor.LogLinear.Controller(
     mass = 2.0,
     gravity = 9.8,
     thrustTrim = 19.6,
@@ -9,7 +9,7 @@ block LogLinearController "RDD2 parameterization of the log-linear controller"
     velocityGain_s = {3.5, 3.5, 4.0});
   annotation(Documentation(info="<html>
     <p>Applies the RDD2 mass, design gravity, trim thrust, and attitude gains
-    to <code>Robotics.Control.Multirotor.LogLinear.Controller</code>. The reusable
+    to <code>Control.Multirotor.LogLinear.Controller</code>. The reusable
     geometric control algorithms remain in the <code>Control</code> library.</p>
   </html>"));
 end LogLinearController;

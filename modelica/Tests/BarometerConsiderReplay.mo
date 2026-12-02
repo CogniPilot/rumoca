@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 block BarometerConsiderReplay
   "Deployment probe for a pressure datum retained as a consider state"
@@ -35,7 +35,7 @@ block BarometerConsiderReplay
   output Integer reason;
   output Real nis;
 protected
-  Robotics.Estimation.StrapdownINS.ESKF.State prior(
+  Estimation.StrapdownINS.ESKF.State prior(
     positionWorldEnu_m=priorState[1:3], velocityWorldEnu_m_s=priorState[4:6],
     quaternionWorldBody=priorState[7:10], gyroscopeBiasBodyFlu_rad_s=priorState[11:13],
     accelerometerBiasBodyFlu_m_s2=priorState[14:16], covariance=priorCovariance,
@@ -43,8 +43,8 @@ protected
     barometerBiasCrossCovariance=priorCrossCovariance,
     barometerBias_m=biasMean, barometerBiasVariance_m2=biasVariance,
     useJointBarometerBias=useJointBarometerBias);
-  Robotics.Estimation.StrapdownINS.ESKF.State posterior;
-  Robotics.Estimation.StrapdownINS.ProcessNoise processNoise(
+  Estimation.StrapdownINS.ESKF.State posterior;
+  Estimation.StrapdownINS.ProcessNoise processNoise(
     gyroscope_rad2_s=0.01 * identity(3),
     accelerometer_m2_s3=0.02 * identity(3),
     gyroscopeBias_rad2_s3=0.03 * identity(3),
@@ -55,30 +55,30 @@ algorithm
     reason := 0;
     nis := 0.0;
     if operation == 0 then
-      (posterior, accepted, reason, nis) := Robotics.Estimation.StrapdownINS.ESKF.correctLinear(
+      (posterior, accepted, reason, nis) := Estimation.StrapdownINS.ESKF.correctLinear(
         prior, measurementResidual, observationMatrix, measurementCovariance,
         innovationGate, attitudeAxis, measurementStateCrossCovariance,
         headingOnly, useSemiDirectBias, measurementBarometerCrossCovariance);
     elseif operation == 1 then
-      (posterior, accepted, reason, nis) := Robotics.Estimation.StrapdownINS.ESKF.correctBarometer(
-        prior, Robotics.Avionics.BarometerSample(valid=true, fresh=true, timestamp_s=0.0,
+      (posterior, accepted, reason, nis) := Estimation.StrapdownINS.ESKF.correctBarometer(
+        prior, Avionics.BarometerSample(valid=true, fresh=true, timestamp_s=0.0,
           altitudeWorldEnu_m=pressureAltitude, variance_m2=pressureVariance),
         0.0, biasVariance, innovationGate, measurementAge, zeros(3), zeros(3),
         zeros(3), 0.25, useSemiDirectBias, true, biasProcessNoise);
     elseif operation == 2 then
-      posterior := Robotics.Estimation.StrapdownINS.ESKF.predictCovariance(
+      posterior := Estimation.StrapdownINS.ESKF.predictCovariance(
         prior, transition, zeros(15, 15), processNoise, 0.02);
     elseif operation == 3 then
-      posterior := Robotics.Estimation.StrapdownINS.ESKF.predictStationary(prior, 0.02, processNoise);
+      posterior := Estimation.StrapdownINS.ESKF.predictStationary(prior, 0.02, processNoise);
     elseif operation == 4 then
-      posterior := Robotics.Estimation.StrapdownINS.ESKF.limitStateCovariance(prior,
-        Robotics.Estimation.StrapdownINS.ESKF.VarianceLimits(
+      posterior := Estimation.StrapdownINS.ESKF.limitStateCovariance(prior,
+        Estimation.StrapdownINS.ESKF.VarianceLimits(
           position_m2=varianceBounds[1:3], velocity_m2_s2=varianceBounds[4:6],
           attitude_rad2=varianceBounds[7:9], gyroscopeBias_rad2_s2=varianceBounds[10:12],
           accelerometerBias_m2_s4=varianceBounds[13:15]));
     else
-      posterior := Robotics.Estimation.StrapdownINS.ESKF.reseed(prior, zeros(3), zeros(3),
-        Robotics.Estimation.StrapdownINS.InitialVariances(
+      posterior := Estimation.StrapdownINS.ESKF.reseed(prior, zeros(3), zeros(3),
+        Estimation.StrapdownINS.InitialVariances(
           position_m2=varianceBounds[1:3], velocity_m2_s2=varianceBounds[4:6],
           attitude_rad2=varianceBounds[7:9], gyroscopeBias_rad2_s2=varianceBounds[10:12],
           accelerometerBias_m2_s4=varianceBounds[13:15]));

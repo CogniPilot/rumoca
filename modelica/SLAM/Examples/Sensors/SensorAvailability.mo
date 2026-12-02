@@ -1,4 +1,4 @@
-within Robotics.SLAM.Examples.Sensors;
+within SLAM.Examples.Sensors;
 // Evaluate this pure gate before consuming any independent GPS uniform draws.
 // An inclusive demonstration roof volume, not an RF/satellite visibility model.
 model SensorAvailability

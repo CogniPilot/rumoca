@@ -1,4 +1,4 @@
-within Robotics.Estimation;
+within Estimation;
 
 package StrapdownINS
   "Estimators for strapdown inertial navigation with external aiding"
@@ -6,7 +6,7 @@ package StrapdownINS
     "Continuous {gyro,accelerometer,gyro-bias walk,accelerometer-bias walk} noise covariance";
 
   // Algorithm-independent correction outcome and source codes exposed by
-  // Robotics.Avionics.EstimatorStatus. Keeping them at the common problem level lets
+  // Avionics.EstimatorStatus. Keeping them at the common problem level lets
   // every PartialEstimator implementation report identical lifecycle data.
   constant Integer CorrectionNotAttempted = 0;
   constant Integer CorrectionAccepted = 1;
@@ -54,12 +54,12 @@ package StrapdownINS
 
   annotation(Documentation(info = "<html>
     <h4>Choose a filter</h4>
-    <p><a href=\"modelica://Robotics.Estimation.StrapdownINS.ESKF.Estimator\">ESKF.Estimator</a>
+    <p><a href=\"modelica://Estimation.StrapdownINS.ESKF.Estimator\">ESKF.Estimator</a>
     implements the 15-state right-error filter;
-    <a href=\"modelica://Robotics.Estimation.StrapdownINS.UKF.Estimator\">UKF.Estimator</a>
+    <a href=\"modelica://Estimation.StrapdownINS.UKF.Estimator\">UKF.Estimator</a>
     implements a manifold UKF. Both use
-    <a href=\"modelica://Robotics.Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>
-    and publish <a href=\"modelica://Robotics.Avionics.NavigationEstimate\">NavigationEstimate</a>.</p>
+    <a href=\"modelica://Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>
+    and publish <a href=\"modelica://Avionics.NavigationEstimate\">NavigationEstimate</a>.</p>
     <h4>Deliver sensor samples</h4>
     <p>Use world ENU and body FLU coordinates. Set sensor timestamps to capture
     time in the estimator clock; hold <code>valid</code> while a sample is usable
@@ -68,8 +68,8 @@ package StrapdownINS
     fused repeatedly as independent data.</p>
     <h4>Delayed aiding</h4>
     <p>The direct ESKF retrodicts with a held IMU input; see
-    <a href=\"modelica://Robotics.Estimation.StrapdownINS.ESKF.correctGps\">correctGps</a>.
-    <a href=\"modelica://Robotics.Estimation.FusionHorizon.HorizonEstimator\">HorizonEstimator</a>
+    <a href=\"modelica://Estimation.StrapdownINS.ESKF.correctGps\">correctGps</a>.
+    <a href=\"modelica://Estimation.FusionHorizon.HorizonEstimator\">HorizonEstimator</a>
     instead buffers measurements, filters in the past and predicts a separate
     current-time output. Pair covariance diagnostics with state and truth at
     the same epoch and in the same tangent convention.</p>
@@ -89,7 +89,7 @@ package StrapdownINS
     Aeronautics and Astronautics Faculty Publications, Paper 61,
     <a href=\"https://docs.lib.purdue.edu/aaepubs/61\">
     https://docs.lib.purdue.edu/aaepubs/61</a>). The zero-order-hold closed
-    form that <code>Robotics.LieGroups.SE23.Quat.exp_mixed</code> evaluates and that
+    form that <code>LieGroups.SE23.Quat.exp_mixed</code> evaluates and that
     <code>preintegrateImuStep</code> composes.</li>
     <li>H. Reynolds, M. K. Condie, B. Perseghetti, and J. Goppert,
     \"First-Order-Hold Magnus Preintegration on SE_n(3) with Computable

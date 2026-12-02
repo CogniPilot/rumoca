@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS;
+within Estimation.StrapdownINS;
 
 function updateTerrainAltitude
   "Estimate locally horizontal terrain altitude from a downward slant range"
@@ -8,7 +8,7 @@ function updateTerrainAltitude
   input Real positionWorldEnu_m[3];
   input Real quaternionWorldBody[4];
   input Real navigationCovarianceLocal[15, 15];
-  input Robotics.Avionics.OpticalFlowSample measurement;
+  input Avionics.OpticalFlowSample measurement;
   input Real dt(unit = "s");
   input Real initialAltitude_m = 0.0;
   input Real initialVariance_m2 = 4.0;
@@ -30,7 +30,7 @@ protected
   Real gain;
   Boolean usable;
 algorithm
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
   cosTilt := rotationWorldBody[3, 3];
   terrainH := zeros(15);
   terrainH[1:3] := rotationWorldBody[3, :];
@@ -44,7 +44,7 @@ algorithm
     1.0e-12) + max(processNoise_m2_s, 0.0) * max(dt, 0.0);
   observationVariance_m2 := cosTilt * cosTilt
       * measurement.groundDistanceVariance_m2
-    + terrainH * Numerics.LinearAlgebra.SymmetricMatrix.mulDenseVector(
+    + terrainH * LinearAlgebra.SymmetricMatrix.mulDenseVector(
       navigationCovarianceLocal, terrainH);
   innovationVariance_m2 := predictedVariance_m2 + observationVariance_m2;
   usable := measurement.valid and measurement.fresh

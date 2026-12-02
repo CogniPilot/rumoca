@@ -1,4 +1,4 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 function PGMatVec
   input Real A[3,3]; input Real x[3]; output Real y[3];
 algorithm

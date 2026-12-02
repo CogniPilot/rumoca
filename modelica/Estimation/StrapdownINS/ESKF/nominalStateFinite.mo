@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function nominalStateFinite
   "True when every published nominal state component is finite"

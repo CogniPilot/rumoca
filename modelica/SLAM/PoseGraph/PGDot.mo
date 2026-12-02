@@ -1,4 +1,4 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 function PGDot
   input Real x[:,:]; input Real y[size(x,1),size(x,2)]; output Real value;
 algorithm

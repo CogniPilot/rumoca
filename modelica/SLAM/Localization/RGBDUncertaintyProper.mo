@@ -1,4 +1,4 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 function RGBDUncertaintyProper
   input Real R[3,3];
   output Boolean valid;

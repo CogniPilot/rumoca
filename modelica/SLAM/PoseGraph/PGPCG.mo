@@ -1,9 +1,9 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 function PGPCG
-  import PGDampedFactor = Robotics.SLAM.PoseGraph.PGDampedFactor;
-  import PGDot = Robotics.SLAM.PoseGraph.PGDot;
-  import PGNormalProduct = Robotics.SLAM.PoseGraph.PGNormalProduct;
-  import PGPrecondition = Robotics.SLAM.PoseGraph.PGPrecondition;
+  import PGDampedFactor = SLAM.PoseGraph.PGDampedFactor;
+  import PGDot = SLAM.PoseGraph.PGDot;
+  import PGNormalProduct = SLAM.PoseGraph.PGNormalProduct;
+  import PGPrecondition = SLAM.PoseGraph.PGPrecondition;
 
   input Real gradient[:,6]; input Real blocks[size(gradient,1),6,6]; input Real nodeMask[size(gradient,1)];
   input Real edgeMask[:]; input Integer source[size(edgeMask,1)]; input Integer target[size(edgeMask,1)];

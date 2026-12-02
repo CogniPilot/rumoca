@@ -11,7 +11,7 @@ if mslVersion <> "4.1.0" then
 end if;
 print("MSL_VERSION=" + mslVersion + "\n");
 
-if not loadModel(Robotics) then
+if not loadModel(Tests) then
   print(getErrorString());
   exit(1);
 end if;
@@ -20,7 +20,7 @@ testOutputDirectory := getTempDirectoryPath();
 cd(testOutputDirectory);
 
 smoke := simulate(
-  Robotics.Tests.MslRotationalSmoke,
+  Tests.MslRotationalSmoke,
   startTime=0.0,
   stopTime=0.1,
   numberOfIntervals=10,
@@ -38,7 +38,7 @@ print("MSL_ROTATIONAL_SMOKE_OK\n");
 // The Microduck assembly is checked at its start pose only: the rest-tree start
 // height must put the lowest sole sphere 1 mm above the ground.
 microduck := simulate(
-  Robotics.Tests.MicroduckTests.InitialPose,
+  Tests.MicroduckTests.InitialPose,
   startTime=0.0,
   stopTime=0.0,
   tolerance=1.0e-8,
@@ -53,7 +53,7 @@ end if;
 print("MICRODUCK_INITIAL_POSE_OK\n");
 
 // The volume mesher is a host-side preprocessor tested on its native entry point.
-meshing := simulate(Robotics.Tests.MeshingTests, stopTime=0, fileNamePrefix="modelica_models_Meshing");
+meshing := simulate(Tests.MeshingTests, stopTime=0, fileNamePrefix="modelica_models_Meshing");
 getErrorString();
 meshingResultFile := meshing.resultFile;
 if meshingResultFile == "" then
@@ -61,12 +61,12 @@ if meshingResultFile == "" then
   exit(1);
 end if;
 
-check := checkModel(Robotics.Tests.All);
+check := checkModel(Tests.All);
 print(check);
 print(getErrorString());
 
 res := simulate(
-  Robotics.Tests.All,
+  Tests.All,
   startTime=0.0,
   stopTime=1.0,
   numberOfIntervals=1000,

@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function bodyComponentCount "Count vertex-connected shells on the generated solid wall patch"
   input PolyMesh mesh;
   output Integer count;

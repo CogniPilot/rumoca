@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Mrp;
+within LieGroups.SO3.Mrp;
 function shadow "MRP shadow transformation: r_s = -r / ||r||^2"
   input Real r[3] "MRP parameters";
   output Real r_s[3] "Shadow MRP parameters";

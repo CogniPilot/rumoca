@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Dcm;
+within LieGroups.SO3.Dcm;
 function exp_map "Exponential map: so(3) vector -> DCM via Rodriguez formula"
   input Real v[3] "Rotation vector (axis * angle)";
   output Real R[3,3] "Rotation matrix";

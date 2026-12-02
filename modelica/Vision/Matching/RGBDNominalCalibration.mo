@@ -1,4 +1,4 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 // Pinhole intrinsics from image size and horizontal/vertical field of view.
 function RGBDNominalCalibration
   input Integer imageSize[2] "Height, width";

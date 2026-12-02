@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 package JacobianRuleTests
   "LieGroups closed-form derivative rules against central differences"
   annotation(Documentation(info="<html>

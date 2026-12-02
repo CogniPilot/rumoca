@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function withDenseCovariance "Replace a dense covariance and preserve the state"
   input State previous;

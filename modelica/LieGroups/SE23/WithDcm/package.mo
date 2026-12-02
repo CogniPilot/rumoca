@@ -1,5 +1,5 @@
-within Robotics.LieGroups.SE23;
+within LieGroups.SE23;
 package WithDcm
-  extends Robotics.LieGroups.SE23.Generic(
-    redeclare package Rotation = Robotics.LieGroups.SO3.Representations.Dcm);
+  extends LieGroups.SE23.Generic(
+    redeclare package Rotation = LieGroups.SO3.Representations.Dcm);
 end WithDcm;

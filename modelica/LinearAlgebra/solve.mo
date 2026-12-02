@@ -1,4 +1,4 @@
-within Numerics.LinearAlgebra;
+within LinearAlgebra;
 function solve "Dimension-generic dense linear solve with partial pivoting"
   input Real A[:, size(A, 1)];
   input Real B[size(A, 1), :];

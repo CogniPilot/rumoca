@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE23.Quat;
+within LieGroups.SE23.Quat;
 function product_left_factor_jacobian
   "Right-trivialized derivative of product with respect to its left factor"
   input Real X1[10] "Left element {p1, v1, q1}";
@@ -6,7 +6,7 @@ function product_left_factor_jacobian
   output Real J[9, 9]
     "d/d(dX) of log_map(product(X1,X2)^-1 * product(X1*exp_map(dX), X2))";
 algorithm
-  J := Robotics.LieGroups.SE23.Quat.adjoint(Robotics.LieGroups.SE23.Quat.inverse(X2));
+  J := LieGroups.SE23.Quat.adjoint(LieGroups.SE23.Quat.inverse(X2));
   annotation(Documentation(info="<html>
     <p>Rule for <code>product</code>, left slot, in the right trivialization on
     both sides:</p>

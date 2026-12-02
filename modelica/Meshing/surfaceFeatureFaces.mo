@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function surfaceFeatureFaces "Validate edge incidence and identify triangles bordering a crease"
   input Real triangles[:,3,3](each unit="m") "Closed surface with shared vertex coordinates";
   input Real featureAngle(unit="rad")=Modelica.Constants.pi/4;

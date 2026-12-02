@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE2;
+within LieGroups.SE2;
 function to_Matrix "Convert SE(2) element to 3x3 homogeneous matrix"
   input Real X[3] "{px, py, theta}";
   output Real M[3,3] "3x3 matrix {{R, p}, {0, 1}}";

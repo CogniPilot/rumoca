@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function unpackBarometer
   "Expand one barometer queue row into connector fields"

@@ -1,8 +1,8 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // Convenience propagation for callers that need only the current-state block.
 // Joint-state callers use ES15TransitionNoise and propagate covariance once.
 function ES15CovarianceStep
-  import ES15TransitionNoise = Robotics.SLAM.Inertial.ES15TransitionNoise;
+  import ES15TransitionNoise = SLAM.Inertial.ES15TransitionNoise;
 
   input Real F[15,15];
   input Real G[15,12];
@@ -16,7 +16,7 @@ protected
   Real propagated[15,15]; Real raw[15,15];
 algorithm
   (Phi,Q) := ES15TransitionNoise(F,G,dt,density);
-  propagated := Numerics.LinearAlgebra.transformCovariance(Phi,P);
+  propagated := LinearAlgebra.transformCovariance(Phi,P);
   raw := propagated+Q;
-  predicted := Numerics.LinearAlgebra.symmetrize(raw);
+  predicted := LinearAlgebra.symmetrize(raw);
 end ES15CovarianceStep;

@@ -1,10 +1,10 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 function RGBDRegistrationSandwich
-  import RegistrationWeighted = Robotics.Vision.Registration.RegistrationWeighted;
-  import RGBDOpticalPointCovariance = Robotics.SLAM.Localization.RGBDOpticalPointCovariance;
-  import RGBDUncertaintyInverse6 = Robotics.SLAM.Localization.RGBDUncertaintyInverse6;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
-  import RGBDUncertaintySkew = Robotics.SLAM.Localization.RGBDUncertaintySkew;
+  import RegistrationWeighted = Vision.Registration.RegistrationWeighted;
+  import RGBDOpticalPointCovariance = SLAM.Localization.RGBDOpticalPointCovariance;
+  import RGBDUncertaintyInverse6 = SLAM.Localization.RGBDUncertaintyInverse6;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
+  import RGBDUncertaintySkew = SLAM.Localization.RGBDUncertaintySkew;
 
   input Real referencePoint[:,:]; input Real currentPoint[:,:];
   input Real pairEnabled[:]; input Real activeCount; input Real registrationAccepted;
@@ -66,24 +66,24 @@ algorithm
         localizationSigma,disparitySigma,referenceNoiseFx,baseline,depthInflation);
       Ccur := RGBDOpticalPointCovariance(currentPoint[i,:],currentRgbFocal[1],currentRgbFocal[2],
         localizationSigma,disparitySigma,currentNoiseFx,baseline,depthInflation);
-      Sigma := Ccur+Numerics.LinearAlgebra.transformCovariance(currentFromReference,Cref);
+      Sigma := Ccur+LinearAlgebra.transformCovariance(currentFromReference,Cref);
       if weighted then
         (whiteningValid,wr,wj) := RegistrationWeighted.WeightedWhiten(Sigma,zeros(3),J,minimumPivot);
         if not whiteningValid then invalidCount := invalidCount+1; end if;
-        normalPacked := normalPacked+Numerics.LinearAlgebra.SymmetricMatrix.gram(wj);
+        normalPacked := normalPacked+LinearAlgebra.SymmetricMatrix.gram(wj);
         noisePacked := normalPacked;
       else
-        normalPacked := normalPacked+Numerics.LinearAlgebra.SymmetricMatrix.gram(J);
+        normalPacked := normalPacked+LinearAlgebra.SymmetricMatrix.gram(J);
         // Sigma is constructed from symmetric point covariances above.
-        noisePacked := noisePacked+Numerics.LinearAlgebra.SymmetricMatrix.transform(
-          transpose(J),Numerics.LinearAlgebra.SymmetricMatrix.pack(Sigma));
+        noisePacked := noisePacked+LinearAlgebra.SymmetricMatrix.transform(
+          transpose(J),LinearAlgebra.SymmetricMatrix.pack(Sigma));
       end if;
     end if;
   end for;
-  normalMatrix := Numerics.LinearAlgebra.SymmetricMatrix.unpack(6,normalPacked);
-  noiseMatrix := Numerics.LinearAlgebra.SymmetricMatrix.unpack(6,noisePacked);
+  normalMatrix := LinearAlgebra.SymmetricMatrix.unpack(6,normalPacked);
+  noiseMatrix := LinearAlgebra.SymmetricMatrix.unpack(6,noisePacked);
   (Hinv,hValid,minimumScaledPivot) := RGBDUncertaintyInverse6(normalMatrix,minimumPivot);
-  candidateRelative := Numerics.LinearAlgebra.transformCovariance(Hinv,noiseMatrix);
+  candidateRelative := LinearAlgebra.transformCovariance(Hinv,noiseMatrix);
   cameraRotation := if pose then referenceBodyRotation*opticalToBody*transpose(currentFromReference) else identity(3);
   arm := if pose then translation+transpose(opticalToBody)*cameraOriginBody else zeros(3);
   skewArm := RGBDUncertaintySkew(arm); rotationBlock := -cameraRotation*skewArm;
@@ -94,7 +94,7 @@ algorithm
       observationJacobian[a+3,b+3] := if pose then -opticalToBody[a,b] else 0.0;
     end for;
   end for;
-  candidateObservation := Numerics.LinearAlgebra.transformCovariance(observationJacobian,candidateRelative);
+  candidateObservation := LinearAlgebra.transformCovariance(observationJacobian,candidateRelative);
   (unusedInverse,cValid,unusedPivot) := RGBDUncertaintyInverse6(candidateObservation,minimumPivot);
   rejectionReason := if not configuration then 1.0 else if not pose then 2.0 else if invalidCount > 0.0 then 3.0
     else if validCount < 3.0 then 4.0 else if not hValid then 5.0 else if not cValid then 6.0 else 0.0;

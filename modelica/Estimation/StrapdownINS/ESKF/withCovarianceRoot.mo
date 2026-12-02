@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function withCovarianceRoot "Set the authoritative root and its dense diagnostic"
   input State previous;
@@ -11,7 +11,7 @@ algorithm
     quaternionWorldBody=previous.quaternionWorldBody,
     gyroscopeBiasBodyFlu_rad_s=previous.gyroscopeBiasBodyFlu_rad_s,
     accelerometerBiasBodyFlu_m_s2=previous.accelerometerBiasBodyFlu_m_s2,
-    covariance=Numerics.LinearAlgebra.symmetrize(Numerics.LinearAlgebra.SymmetricMatrix.unpack(TangentLength, Numerics.LinearAlgebra.SymmetricMatrix.gram(transpose(root)))),
+    covariance=LinearAlgebra.symmetrize(LinearAlgebra.SymmetricMatrix.unpack(TangentLength, LinearAlgebra.SymmetricMatrix.gram(transpose(root)))),
     covarianceRoot=root,
     useSquareRootCovariance=previous.useSquareRootCovariance,
     barometerBiasCrossCovariance=barometerBiasCrossCovariance,

@@ -1,7 +1,7 @@
-within Robotics.Planning.DubinsPolynomial;
+within Planning.DubinsPolynomial;
 function jointOptimizeOffsets
   "Analytical joint quadratic optimization with one fixed true-derivative repair pass"
-  input Robotics.Planning.Dubins.Path path;
+  input Planning.Dubins.Path path;
   input Real startCurvature;
   input Real goalCurvature;
   input Real startCurvatureDerivative = 0.0;
@@ -29,9 +29,9 @@ protected
   Real normal[2];
   Real averagedNormalDerivative[3];
   Real segmentDistance;
-  Robotics.Planning.Dubins.Pose junctionPose;
-  Robotics.Planning.DubinsPolynomial.State leftState;
-  Robotics.Planning.DubinsPolynomial.State rightState;
+  Planning.Dubins.Pose junctionPose;
+  Planning.DubinsPolynomial.State leftState;
+  Planning.DubinsPolynomial.State rightState;
   Boolean mapAccepted;
   Boolean solveAccepted;
   Boolean segmentAccepted;
@@ -44,13 +44,13 @@ algorithm
     segmentLength[segmentIndex] := path.turnRadius
       * path.normalizedSegmentLength[segmentIndex];
     nominalKappa[segmentIndex] :=
-      Robotics.Planning.DubinsPolynomial.nominalCurvature(
+      Planning.DubinsPolynomial.nominalCurvature(
         path.pathType, segmentIndex, path.turnRadius);
     accepted := accepted and segmentLength[segmentIndex] > 1.0e-8;
   end for;
 
   if not accepted then
-    (offsetCoefficient, accepted) := Robotics.Planning.DubinsPolynomial.smoothOffsets(
+    (offsetCoefficient, accepted) := Planning.DubinsPolynomial.smoothOffsets(
       path, startCurvature, goalCurvature,
       startCurvatureDerivative, goalCurvatureDerivative);
     return;
@@ -59,13 +59,13 @@ algorithm
   globalHessian := zeros(16, 16);
   globalGradient := zeros(16);
   for segmentIndex in 1:3 loop
-    (coefficientMap, mapAccepted) := Numerics.Polynomials.hermiteCoefficientMap(
+    (coefficientMap, mapAccepted) := Polynomials.hermiteCoefficientMap(
       4, segmentLength[segmentIndex]);
     accepted := accepted and mapAccepted;
     costMatrix := zeros(8, 8);
     for derivativeOrder in 0:3 loop
       costMatrix := costMatrix + derivativeWeight[derivativeOrder + 1]
-        * Numerics.Polynomials.derivativeCostMatrix(
+        * Polynomials.derivativeCostMatrix(
           8, derivativeOrder, segmentLength[segmentIndex]);
     end for;
     endpointCost := transpose(coefficientMap) * costMatrix * coefficientMap;
@@ -102,11 +102,11 @@ algorithm
       - sum(globalHessian[freeIndex + 4, fixedIndex]
         * globalDerivative[fixedIndex] for fixedIndex in 13:16);
   end for;
-  (freeSolution, solveAccepted) := Numerics.LinearAlgebra.solve(
+  (freeSolution, solveAccepted) := LinearAlgebra.solve(
     freeHessian, freeRightHandSide, 1.0e-11);
   accepted := accepted and solveAccepted;
   if not accepted then
-    (offsetCoefficient, accepted) := Robotics.Planning.DubinsPolynomial.smoothOffsets(
+    (offsetCoefficient, accepted) := Planning.DubinsPolynomial.smoothOffsets(
       path, startCurvature, goalCurvature,
       startCurvatureDerivative, goalCurvatureDerivative);
     return;
@@ -120,7 +120,7 @@ algorithm
       globalDerivative[4 * segmentIndex + 1:4 * segmentIndex + 4]);
     boundary[3] := boundary[3] - nominalKappa[segmentIndex];
     boundary[7] := boundary[7] - nominalKappa[segmentIndex];
-    (coefficientMap, mapAccepted) := Numerics.Polynomials.hermiteCoefficientMap(
+    (coefficientMap, mapAccepted) := Polynomials.hermiteCoefficientMap(
       4, segmentLength[segmentIndex]);
     offsetCoefficient[segmentIndex, :] := coefficientMap * boundary;
     accepted := accepted and mapAccepted;
@@ -129,10 +129,10 @@ algorithm
   for segmentIndex in 1:3 loop
     for derivativeIndex in 1:4 loop
       startDerivative[segmentIndex, derivativeIndex] :=
-        Numerics.Polynomials.evaluateDerivative(
+        Polynomials.evaluateDerivative(
           offsetCoefficient[segmentIndex, :], 0.0, derivativeIndex - 1);
       endDerivative[segmentIndex, derivativeIndex] :=
-        Numerics.Polynomials.evaluateDerivative(
+        Polynomials.evaluateDerivative(
           offsetCoefficient[segmentIndex, :], segmentLength[segmentIndex],
           derivativeIndex - 1);
     end for;
@@ -140,15 +140,15 @@ algorithm
 
   for junctionIndex in 1:2 loop
     segmentDistance := segmentLength[junctionIndex];
-    leftState := Robotics.Planning.DubinsPolynomial.evaluateSegment(
+    leftState := Planning.DubinsPolynomial.evaluateSegment(
       path.startPosition, path.startHeading, path.turnRadius, path.pathType,
       path.normalizedSegmentLength, offsetCoefficient[junctionIndex, :],
       junctionIndex, segmentDistance);
-    rightState := Robotics.Planning.DubinsPolynomial.evaluateSegment(
+    rightState := Planning.DubinsPolynomial.evaluateSegment(
       path.startPosition, path.startHeading, path.turnRadius, path.pathType,
       path.normalizedSegmentLength, offsetCoefficient[junctionIndex + 1, :],
       junctionIndex + 1, 0.0);
-    junctionPose := Robotics.Planning.DubinsPolynomial.segmentStartPose(
+    junctionPose := Planning.DubinsPolynomial.segmentStartPose(
       path.startPosition, path.startHeading, path.turnRadius, path.pathType,
       path.normalizedSegmentLength, junctionIndex + 1);
     normal := {-sin(junctionPose.heading), cos(junctionPose.heading)};
@@ -161,13 +161,13 @@ algorithm
     startDerivative[junctionIndex + 1, 1] :=
       endDerivative[junctionIndex, 1];
     (repairedDerivative, inverseAccepted) :=
-      Robotics.Planning.DubinsPolynomial.invertNormalDerivatives(
+      Planning.DubinsPolynomial.invertNormalDerivatives(
         endDerivative[junctionIndex, 1], nominalKappa[junctionIndex],
         averagedNormalDerivative);
     endDerivative[junctionIndex, 2:4] := repairedDerivative;
     accepted := accepted and inverseAccepted;
     (repairedDerivative, inverseAccepted) :=
-      Robotics.Planning.DubinsPolynomial.invertNormalDerivatives(
+      Planning.DubinsPolynomial.invertNormalDerivatives(
         startDerivative[junctionIndex + 1, 1],
         nominalKappa[junctionIndex + 1], averagedNormalDerivative);
     startDerivative[junctionIndex + 1, 2:4] := repairedDerivative;
@@ -177,13 +177,13 @@ algorithm
   if accepted then
     for segmentIndex in 1:3 loop
       (offsetCoefficient[segmentIndex, :], segmentAccepted) :=
-        Numerics.Polynomials.hermiteCoefficients(
+        Polynomials.hermiteCoefficients(
           startDerivative[segmentIndex, :], endDerivative[segmentIndex, :],
           segmentLength[segmentIndex]);
       accepted := accepted and segmentAccepted;
     end for;
   else
-    (offsetCoefficient, accepted) := Robotics.Planning.DubinsPolynomial.smoothOffsets(
+    (offsetCoefficient, accepted) := Planning.DubinsPolynomial.smoothOffsets(
       path, startCurvature, goalCurvature,
       startCurvatureDerivative, goalCurvatureDerivative);
   end if;

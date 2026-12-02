@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE23.Quat;
+within LieGroups.SE23.Quat;
 function mixed_increment_coefficient_derivatives
   "Derivatives of the mixed exponential increment coefficients by theta squared"
   input Real theta_sq "Squared magnitude of the algebra element's rotation part";
@@ -17,7 +17,7 @@ algorithm
     // of order theta^4, theta^5, and theta^6; expressed this way the worst
     // cancellation left is of order theta^2/60, which single-precision
     // generated code can carry down to the branch radius.
-    C := Robotics.LieGroups.SE23.Quat.mixed_increment_coefficients(theta_sq);
+    C := LieGroups.SE23.Quat.mixed_increment_coefficients(theta_sq);
     dC := {C[3] - 0.5 * C[2],
       (C[1] - 3.0 * C[2]) / (2.0 * theta_sq),
       (0.5 * C[2] - 2.0 * C[3]) / theta_sq};

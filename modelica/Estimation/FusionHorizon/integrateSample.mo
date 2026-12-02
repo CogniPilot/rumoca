@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function integrateSample
   "Integrate one IMU interval into a delta measured from the identity"
@@ -12,7 +12,7 @@ function integrateSample
   input Real accelerometerBiasAnchorBodyFlu_m_s2[3];
   input Real dt(unit = "s");
   input Boolean useFirstOrderHold;
-  output Robotics.Estimation.FusionHorizon.Delta delta;
+  output Estimation.FusionHorizon.Delta delta;
 protected
   Real deltaPosition_m[3];
   Real deltaVelocity_m_s[3];
@@ -38,7 +38,7 @@ algorithm
    velocityAccelerometerBiasJacobian_s,
    positionGyroscopeBiasJacobian_m_s,
    positionAccelerometerBiasJacobian_s2) :=
-    Robotics.Estimation.StrapdownINS.preintegrateImuStep(
+    Estimation.StrapdownINS.preintegrateImuStep(
       zeros(3),
       zeros(3),
       {1.0, 0.0, 0.0, 0.0},
@@ -55,7 +55,7 @@ algorithm
       useFirstOrderHold,
       previousAngularVelocityMeasuredBodyFlu_rad_s,
       previousSpecificForceMeasuredBodyFlu_m_s2);
-  delta := Robotics.Estimation.FusionHorizon.Delta(
+  delta := Estimation.FusionHorizon.Delta(
     deltaPositionBodyFlu_m=deltaPosition_m,
     deltaVelocityBodyFlu_m_s=deltaVelocity_m_s,
     deltaQuaternionBodyFlu=deltaQuaternion,

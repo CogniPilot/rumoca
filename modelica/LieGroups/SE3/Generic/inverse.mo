@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE3.Generic;
+within LieGroups.SE3.Generic;
 function inverse "SE(3) group inverse"
   input Element element;
   output Element result;

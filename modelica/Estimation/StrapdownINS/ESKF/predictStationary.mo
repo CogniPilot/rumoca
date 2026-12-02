@@ -1,10 +1,10 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function predictStationary
   "Propagate a declared stationary vehicle with random-walk biases"
   input State previous;
   input Real dt(unit = "s");
-  input Robotics.Estimation.StrapdownINS.ProcessNoise processNoise;
+  input Estimation.StrapdownINS.ProcessNoise processNoise;
   output State predicted;
 protected
   Covariance transition;
@@ -24,8 +24,8 @@ algorithm
     quaternionWorldBody=previous.quaternionWorldBody,
     gyroscopeBiasBodyFlu_rad_s=previous.gyroscopeBiasBodyFlu_rad_s,
     accelerometerBiasBodyFlu_m_s2=previous.accelerometerBiasBodyFlu_m_s2,
-    covariance=Numerics.LinearAlgebra.symmetrize(
-      Numerics.LinearAlgebra.transformCovariance(transition, previous.covariance)
+    covariance=LinearAlgebra.symmetrize(
+      LinearAlgebra.transformCovariance(transition, previous.covariance)
         + noise),
     covarianceRoot=previous.covarianceRoot,
     barometerBiasCrossCovariance=transition * previous.barometerBiasCrossCovariance,
@@ -34,9 +34,9 @@ algorithm
     useJointBarometerBias=previous.useJointBarometerBias,
     useSquareRootCovariance=previous.useSquareRootCovariance);
   if previous.useSquareRootCovariance then
-    (noiseRoot, factorized) := Numerics.LinearAlgebra.factorPSD(noise);
+    (noiseRoot, factorized) := LinearAlgebra.factorPSD(noise);
     assert(factorized, "Stationary process covariance is not positive semidefinite");
-    predicted := withCovarianceRoot(predicted, Numerics.LinearAlgebra.covarianceRoot(
+    predicted := withCovarianceRoot(predicted, LinearAlgebra.covarianceRoot(
       cat(2, transition * previous.covarianceRoot, noiseRoot)),
       predicted.barometerBiasCrossCovariance);
   end if;

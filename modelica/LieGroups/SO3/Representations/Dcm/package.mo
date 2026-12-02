@@ -1,6 +1,6 @@
-within Robotics.LieGroups.SO3.Representations;
+within LieGroups.SO3.Representations;
 package Dcm
-  extends Robotics.LieGroups.SO3.Interfaces.PartialRotation;
+  extends LieGroups.SO3.Interfaces.PartialRotation;
 
   redeclare record extends Orientation
     Real R[3, 3] "Direction cosine matrix";
@@ -31,14 +31,14 @@ package Dcm
     input Real tangent[3];
     output Orientation element;
   algorithm
-    element.R := Robotics.LieGroups.SO3.Dcm.exp_map(tangent);
+    element.R := LieGroups.SO3.Dcm.exp_map(tangent);
   end exp_map;
 
   redeclare function log_map
     input Orientation element;
     output Real tangent[3];
   algorithm
-    tangent := Robotics.LieGroups.SO3.Dcm.log_map(element.R);
+    tangent := LieGroups.SO3.Dcm.log_map(element.R);
   end log_map;
 
   redeclare function to_Matrix

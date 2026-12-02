@@ -1,4 +1,4 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Convert accepted camera-frame registration to a map-frame BODY observation.
 // The reference pose is the retained estimator/keyframe pose, never truth.
 // Registration convention: currentPoint = currentFromReference * referencePoint
@@ -7,7 +7,7 @@ within Robotics.SLAM.Localization;
 // This component composes a measurement; it does not estimate covariance,
 // persist keyframes, reject dynamic objects, or implement loop closure.
 model RGBDRelativePose
-  import RGBDProperRotation = Robotics.SLAM.Localization.RGBDProperRotation;
+  import RGBDProperRotation = SLAM.Localization.RGBDProperRotation;
 
   constant Integer dimension = 3;
   input Real referenceBodyRotation[dimension,dimension] = identity(dimension);

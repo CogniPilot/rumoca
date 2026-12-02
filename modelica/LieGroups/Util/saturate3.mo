@@ -1,4 +1,4 @@
-within Robotics.LieGroups.Util;
+within LieGroups.Util;
 function saturate3 "Clamp 3-vector element-wise"
   input Real x[3];
   input Real x_min[3];

@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function addWallLayers "Insert conforming layers between a closed body wall and its adjacent fluid cells"
   input PolyMesh core;
   input Integer layers(min=1);

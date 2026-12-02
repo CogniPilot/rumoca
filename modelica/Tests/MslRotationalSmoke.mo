@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 model MslRotationalSmoke "Verify the pinned MSL Rotational library executes"
   Modelica.Mechanics.Rotational.Sources.ConstantTorque torque(tau_constant=1);
   Modelica.Mechanics.Rotational.Components.Inertia inertia(

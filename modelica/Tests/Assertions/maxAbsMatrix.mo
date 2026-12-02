@@ -1,4 +1,4 @@
-within Robotics.Tests.Assertions;
+within Tests.Assertions;
 function maxAbsMatrix "Maximum absolute element of a matrix"
   input Real values[:, :];
   output Real result;

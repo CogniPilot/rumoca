@@ -1,4 +1,4 @@
-within Robotics.Marine.Powerboats;
+within Marine.Powerboats;
 model EngineFuelSystem "Starter, idle shutdown and gasoline tank for a motorboat"
   parameter Real capacity(min=0,unit="l") "Usable tank capacity";
   parameter Real tankCenter[3](each unit="m") "Tank centroid in the forward, port, up hull frame";

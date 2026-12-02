@@ -1,4 +1,4 @@
-within Robotics.LieGroups.Analysis;
+within LieGroups.Analysis;
 function logQuadraticPotential
   "Local quadratic Lyapunov candidate in principal SO(3) logarithm coordinates"
   input Real R[3, 3];
@@ -7,6 +7,6 @@ function logQuadraticPotential
 protected
   Real tangent[3];
 algorithm
-  tangent := Robotics.LieGroups.SO3.Dcm.log_map(R);
-  value := 0.5 * Numerics.LinearAlgebra.quadraticForm(tangent, metric);
+  tangent := LieGroups.SO3.Dcm.log_map(R);
+  value := 0.5 * LinearAlgebra.quadraticForm(tangent, metric);
 end logQuadraticPotential;

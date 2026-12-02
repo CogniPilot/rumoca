@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 record VarianceLimits "Mission-envelope upper bounds on the tangent variances"
   Real position_m2[3];

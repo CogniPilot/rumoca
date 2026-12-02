@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function transitionCells "Join refinement levels using pyramids and tetrahedra around a coarse-cell centre"
   input PolyMesh core "Hex-dominant Cartesian mesh with conforming split interfaces";
   output PolyMesh mesh;

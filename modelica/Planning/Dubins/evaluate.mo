@@ -1,11 +1,11 @@
-within Robotics.Planning.Dubins;
+within Planning.Dubins;
 function evaluate "Evaluate a Dubins path at a fraction in [0, 1]"
-  input Robotics.Planning.Dubins.Path path;
+  input Planning.Dubins.Path path;
   input Real fraction;
-  output Robotics.Planning.Dubins.Pose pose;
+  output Planning.Dubins.Pose pose;
 protected
-  Robotics.Planning.Dubins.Pose current;
-  Robotics.Planning.Dubins.Pose nextPose;
+  Planning.Dubins.Pose current;
+  Planning.Dubins.Pose nextPose;
   Real remaining;
   Real used;
 algorithm
@@ -19,10 +19,10 @@ algorithm
   for segmentIndex in 1:3 loop
     used := min(max(remaining, 0.0),
       path.normalizedSegmentLength[segmentIndex]);
-    nextPose := Robotics.Planning.Dubins.advance(
+    nextPose := Planning.Dubins.advance(
       current.position,
       current.heading,
-      Robotics.Planning.Dubins.segmentType(path.pathType, segmentIndex),
+      Planning.Dubins.segmentType(path.pathType, segmentIndex),
       used,
       path.turnRadius);
     current := nextPose;

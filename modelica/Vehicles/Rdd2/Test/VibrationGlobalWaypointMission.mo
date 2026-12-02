@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 model VibrationGlobalWaypointMission
   "GPS-navigated RDD2 waypoint mission flown with rotor vibration on the IMU"
   parameter Real vibrationAngularAmplitude_rad_s(unit = "rad/s") = 0.05

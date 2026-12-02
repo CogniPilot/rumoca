@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function correctPseudoPosition
   "Fuse a synthetic measurement that the vehicle is still at its held position"
@@ -25,7 +25,7 @@ protected
 algorithm
   // Same body-frame position residual convention as correctMocap and
   // correctGpsPosition, so the position rows of H are the identity.
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
     predicted.quaternionWorldBody);
   residual := transpose(rotationWorldBody)
     * (holdPositionWorldEnu_m - predicted.positionWorldEnu_m);

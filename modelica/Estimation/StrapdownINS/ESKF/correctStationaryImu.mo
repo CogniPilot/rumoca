@@ -1,11 +1,11 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function correctStationaryImu
   "Observe gyro bias and coupled gravity/accelerometer bias during declared rest"
   input State predicted;
-  input Robotics.Avionics.ImuSample imu;
+  input Avionics.ImuSample imu;
   input Real gravityWorldEnu_m_s2[3];
-  input Robotics.Estimation.StrapdownINS.ProcessNoise processNoise;
+  input Estimation.StrapdownINS.ProcessNoise processNoise;
   input Real innovationGate = 0.0;
   input Boolean useSemiDirectBias = false;
   output State corrected;
@@ -24,15 +24,15 @@ protected
   Real stateNoiseCovariance[TangentLength, 6];
 algorithm
   dt := imu.integrationTime_s;
-  rotationIncrement := Robotics.LieGroups.SO3.Quat.log_map(
+  rotationIncrement := LieGroups.SO3.Quat.log_map(
     imu.deltaQuaternionBodyFlu);
   measuredAngularVelocity := rotationIncrement / dt
     + imu.gyroscopeBiasLinearizationBodyFlu_rad_s;
   measuredSpecificForce :=
-    Robotics.LieGroups.SO3.Quat.left_jacobian_inv(rotationIncrement)
+    LieGroups.SO3.Quat.left_jacobian_inv(rotationIncrement)
       * imu.deltaVelocityBodyFlu_m_s / dt
     + imu.accelerometerBiasLinearizationBodyFlu_m_s2;
-  gravityBodyFlu := -transpose(Robotics.LieGroups.SO3.Quat.to_DCM(
+  gravityBodyFlu := -transpose(LieGroups.SO3.Quat.to_DCM(
     predicted.quaternionWorldBody)) * gravityWorldEnu_m_s2;
   residual := cat(1,
     measuredAngularVelocity - predicted.gyroscopeBiasBodyFlu_rad_s,
@@ -40,7 +40,7 @@ algorithm
       - predicted.accelerometerBiasBodyFlu_m_s2);
   H := cat(1,
     cat(2, zeros(3, 9), identity(3), zeros(3, 3)),
-    cat(2, zeros(3, 6), Robotics.LieGroups.SO3.Quat.wedge(gravityBodyFlu),
+    cat(2, zeros(3, 6), LieGroups.SO3.Quat.wedge(gravityBodyFlu),
       zeros(3, 3), identity(3)));
   covariance := cat(1,
     cat(2, processNoise.gyroscope_rad2_s / dt

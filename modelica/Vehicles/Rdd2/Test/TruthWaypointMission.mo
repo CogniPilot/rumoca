@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model TruthWaypointMission
   "RDD2 waypoint mission using plant truth as the controller baseline"

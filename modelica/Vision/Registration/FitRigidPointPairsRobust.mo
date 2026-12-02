@@ -1,14 +1,14 @@
-within Robotics.Vision.Registration;
+within Vision.Registration;
 // Deterministic bounded consensus is considered only after the original fit's
 // strict residual refusal. Domain, invalid-pair, rank and eigensolver refusals
 // are never rescued. Clean fits retain the exact original fit and operation order.
 // Added configuration: hypotheses1..1024 and consensus fraction in(0,1].
 // Reason7 means no admissible stable consensus within the declared work bounds.
 function FitRigidPointPairsRobust
-  import RegistrationWeighted = Robotics.Vision.Registration.RegistrationWeighted;
-  import FitRigidPointPairs = Robotics.Vision.Registration.FitRigidPointPairs;
-  import RegistrationPairResidual = Robotics.Vision.Registration.RegistrationPairResidual;
-  import RegistrationWhitenedResidual3 = Robotics.Vision.Registration.RegistrationWhitenedResidual3;
+  import RegistrationWeighted = Vision.Registration.RegistrationWeighted;
+  import FitRigidPointPairs = Vision.Registration.FitRigidPointPairs;
+  import RegistrationPairResidual = Vision.Registration.RegistrationPairResidual;
+  import RegistrationWhitenedResidual3 = Vision.Registration.RegistrationWhitenedResidual3;
 
   input Real sourcePoint[:,:];
   input Real targetPoint[:,:];

@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function stretchFarField "Expand an axis-aligned outer mesh while keeping near-body coordinates fixed"
   input PolyMesh mesh;
   input Real fixedLower[3](each unit="m"),fixedUpper[3](each unit="m")

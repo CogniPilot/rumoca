@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Templates;
+within Vehicles.Templates;
 
 // Parameterized 6-DOF quadrotor plant model.
 //
@@ -18,7 +18,7 @@ model QuadrotorPlant
   parameter Real vehicle_iyy = 0.02166666666666667 "Body inertia yy [kg*m^2]";
   parameter Real vehicle_izz = 0.04000000000000001 "Body inertia zz [kg*m^2]";
 
-  extends Robotics.RigidBody.RigidBody6DOF(
+  extends RigidBody.RigidBody6DOF(
     mass = vehicle_mass,
     g = gravity,
     ixx = vehicle_ixx,

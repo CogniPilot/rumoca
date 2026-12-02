@@ -1,4 +1,4 @@
-within Robotics.MultiBodyLie;
+within MultiBodyLie;
 package Geometry "Mesh contact and independent visual attachments on a rigid body's frame"
   record TriangleMesh "Indexed triangle shell in local coordinates, with one-based vertex indices"
     parameter Integer nVertices(min=3)=3;
@@ -33,7 +33,7 @@ package Geometry "Mesh contact and independent visual attachments on a rigid bod
     input Real originA[3](each unit="m"),centreA[3](each unit="m"),radiusA(unit="m");
     input Real originB[3](each unit="m"),TB[3,3] "World to mesh rotation";
     input TriangleMesh mesh;
-    output Robotics.Collision.ContactPoint point;
+    output Collision.ContactPoint point;
   protected
     Real p[3],a[3],b[3],c[3],q[3],delta[3],normal[3],nearest[3],faceNormal[3],n[3];
     Real squared,best,distance;
@@ -51,7 +51,7 @@ package Geometry "Mesh contact and independent visual attachments on a rigid bod
     end for;
     distance:=sqrt(best);
     n:=transpose(TB)*(if distance>1e-12 then (if inside then -1 else 1)*(p-nearest)/distance else faceNormal);
-    point:=Robotics.Collision.ContactPoint(gap=(if inside then -distance else distance)-radiusA,n=n,
+    point:=Collision.ContactPoint(gap=(if inside then -distance else distance)-radiusA,n=n,
       armA=centreA-radiusA*n,armB=transpose(TB)*nearest);
   end sphereMesh;
 
@@ -60,18 +60,18 @@ package Geometry "Mesh contact and independent visual attachments on a rigid bod
     parameter Real centre[n,3](each unit="m")=zeros(n,3),radius[n](each unit="m",each min=0);
     parameter TriangleMesh mesh;
     parameter Real originWorld[3](each unit="m")=zeros(3),worldToMesh[3,3]=identity(3);
-    parameter Robotics.Collision.Material material;
+    parameter Collision.Material material;
     Interfaces.Frame_a frame_a;
     output Real forceWorld[3](each unit="N"),torqueWorld[3](each unit="N.m");
   protected
     Forces.WorldForceAndTorque wrench(resolveInFrame=Types.ResolveInFrameB.world,animation=false);
-    Robotics.Collision.ContactPoint points[n];
+    Collision.ContactPoint points[n];
     Real force[n,3],torque[n,3];
   equation
     connect(frame_a,wrench.frame_b);
     for i in 1:n loop
       points[i]=sphereMesh(frame_a.r_0,transpose(frame_a.R.T)*centre[i,:],radius[i],originWorld,worldToMesh,mesh);
-      force[i,:]=Robotics.Collision.contactForce(points[i],transpose(frame_a.R.T)*frame_a.v+cross(transpose(frame_a.R.T)*frame_a.R.w,points[i].armA),material);
+      force[i,:]=Collision.contactForce(points[i],transpose(frame_a.R.T)*frame_a.v+cross(transpose(frame_a.R.T)*frame_a.R.w,points[i].armA),material);
       torque[i,:]=cross(points[i].armA,force[i,:]);
     end for;
     for k in 1:3 loop

@@ -1,4 +1,4 @@
-within Robotics.Control;
+within Control;
 package Multirotor "Multirotor control algorithms"
   annotation(Documentation(info="<html>
     <p>Geometric and conventional control algorithms for multirotor aircraft.

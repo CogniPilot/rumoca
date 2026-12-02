@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE2;
+within LieGroups.SE2;
 function small_adjoint "Small adjoint ad_xi for se(2), translation-first ordering"
   input Real xi[3] "Lie algebra {vx, vy, omega}";
   output Real ad[3,3] "3x3 small adjoint matrix";

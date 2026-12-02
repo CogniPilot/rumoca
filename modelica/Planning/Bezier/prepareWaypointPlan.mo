@@ -1,4 +1,4 @@
-within Robotics.Planning.Bezier;
+within Planning.Bezier;
 function prepareWaypointPlan
   "Validate and convert the fixed-capacity payload of one waypoint message"
   input Real waypoint[:, 3]
@@ -28,8 +28,8 @@ algorithm
   for waypointIndex in 1:size(waypoint, 1) loop
     if waypointIndex <= waypointCount then
       if globalFrame then
-        localWaypoint[waypointIndex, :] := Robotics.Geodesy.geodeticToLocalEnu(
-          Robotics.Geodesy.GeodeticOrigin(
+        localWaypoint[waypointIndex, :] := Geodesy.geodeticToLocalEnu(
+          Geodesy.GeodeticOrigin(
             originGeodetic[1], originGeodetic[2], originGeodetic[3]),
           waypoint[waypointIndex, 1],
           waypoint[waypointIndex, 2],

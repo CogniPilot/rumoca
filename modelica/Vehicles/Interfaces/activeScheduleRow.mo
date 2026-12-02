@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Interfaces;
+within Vehicles.Interfaces;
 function activeScheduleRow
   "Locate the last schedule row whose activation time has passed"
   input Real now_s(unit = "s");

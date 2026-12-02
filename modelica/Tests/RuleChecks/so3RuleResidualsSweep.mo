@@ -1,4 +1,4 @@
-within Robotics.Tests.RuleChecks;
+within Tests.RuleChecks;
 function so3RuleResidualsSweep
   "Worst |rule - central difference| over a whole list of rotation magnitudes"
   input Real angleScales[:] "Rotation magnitudes to sweep";
@@ -26,7 +26,7 @@ algorithm
   worstRotateRotation := 0.0;
   worstRotateVector := 0.0;
   for i in 1:size(angleScales, 1) loop
-    row := Robotics.Tests.RuleChecks.so3RuleResiduals(angleScales[i], step, trials);
+    row := Tests.RuleChecks.so3RuleResiduals(angleScales[i], step, trials);
     worstExponential := max(worstExponential, row[1]);
     worstLogarithm := max(worstLogarithm, row[2]);
     worstProductLeft := max(worstProductLeft, row[3]);

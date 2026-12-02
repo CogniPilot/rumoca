@@ -1,4 +1,4 @@
-within Robotics.Marine.Sailing;
+within Marine.Sailing;
 function jibMastPlane "Supporting plane of the lower spar, expressed in jib axes"
   input Real stations[8,3],rotation[3,3],tack[3];
   input Real mastRadius(unit="m")=.065;

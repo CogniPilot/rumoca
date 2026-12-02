@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function jacobianBlock "Read one 3x3 bias Jacobian out of a ring row"
   input Real row[DeltaLength];

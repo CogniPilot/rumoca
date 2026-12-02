@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 impure function writeBodySTL "Export the wall of an exterior fluid mesh, wound outward from the solid"
   input String path;
   input PolyMesh mesh;

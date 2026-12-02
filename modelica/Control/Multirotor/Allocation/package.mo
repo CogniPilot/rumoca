@@ -1,4 +1,4 @@
-within Robotics.Control.Multirotor;
+within Control.Multirotor;
 package Allocation "Multirotor control allocation"
 
   function rotorEffectiveness
@@ -30,7 +30,7 @@ package Allocation "Multirotor control allocation"
   algorithm
     effectiveness := rotorEffectiveness(
       positionBodyFlu_m, yawMomentPerThrust_m);
-    (wrenchToRotorThrust, accepted) := Numerics.LinearAlgebra.solve(
+    (wrenchToRotorThrust, accepted) := LinearAlgebra.solve(
       effectiveness, identity(4));
     assert(accepted,
       "Quadrotor geometry must provide independent thrust, roll, pitch, and yaw authority");
@@ -120,7 +120,7 @@ package Allocation "Multirotor control allocation"
     rotorThrust := rotorThrust + yawScale * yawRotorDelta;
 
     for rotor in 1:nRotors loop
-      rotorThrust[rotor] := Numerics.MathUtilities.clip(rotorThrust[rotor], 0.0,
+      rotorThrust[rotor] := MathUtilities.clip(rotorThrust[rotor], 0.0,
         maximumRotorThrust[rotor]);
       rotorSpeed[rotor] := sqrt(
         rotorThrust[rotor] / thrustCoefficient[rotor]);

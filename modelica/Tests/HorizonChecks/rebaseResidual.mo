@@ -1,4 +1,4 @@
-within Robotics.Tests.HorizonChecks;
+within Tests.HorizonChecks;
 
 function rebaseResidual
   "Worst |re-base by one fold - re-base by stepwise composition| after a shift"
@@ -14,12 +14,12 @@ protected
   Real specificForce_m_s2[3];
   Real previousAngularVelocity_rad_s[3];
   Real previousSpecificForce_m_s2[3];
-  Real ring[count, Robotics.Estimation.FusionHorizon.DeltaLength];
-  Robotics.Estimation.FusionHorizon.Delta tick;
-  Robotics.Estimation.FusionHorizon.Pose horizonPose;
-  Robotics.Estimation.FusionHorizon.Pose correctedPose;
-  Robotics.Estimation.FusionHorizon.Pose foldedPose;
-  Robotics.Estimation.FusionHorizon.Pose steppedPose;
+  Real ring[count, Estimation.FusionHorizon.DeltaLength];
+  Estimation.FusionHorizon.Delta tick;
+  Estimation.FusionHorizon.Pose horizonPose;
+  Estimation.FusionHorizon.Pose correctedPose;
+  Estimation.FusionHorizon.Pose foldedPose;
+  Estimation.FusionHorizon.Pose steppedPose;
   Real extendedPose[10];
   Real correctedExtendedPose[10];
   Real attitudeError_rad[3];
@@ -34,53 +34,53 @@ algorithm
   previousSpecificForce_m_s2 := zeros(3);
   for k in 1:count loop
     (angularVelocity_rad_s, specificForce_m_s2) :=
-      Robotics.Tests.HorizonChecks.syntheticImu(k, dt);
+      Tests.HorizonChecks.syntheticImu(k, dt);
     if k == 1 then
       previousAngularVelocity_rad_s := angularVelocity_rad_s;
       previousSpecificForce_m_s2 := specificForce_m_s2;
     end if;
-    tick := Robotics.Estimation.FusionHorizon.integrateSample(
+    tick := Estimation.FusionHorizon.integrateSample(
       angularVelocity_rad_s, specificForce_m_s2,
       previousAngularVelocity_rad_s, previousSpecificForce_m_s2,
       zeros(3), zeros(3), dt, true);
-    ring[k, :] := Robotics.Estimation.FusionHorizon.packDelta(tick);
+    ring[k, :] := Estimation.FusionHorizon.packDelta(tick);
     previousAngularVelocity_rad_s := angularVelocity_rad_s;
     previousSpecificForce_m_s2 := specificForce_m_s2;
   end for;
 
-  horizonPose := Robotics.Estimation.FusionHorizon.Pose(
+  horizonPose := Estimation.FusionHorizon.Pose(
     positionWorldEnu_m={3.0, -2.0, 11.0},
     velocityWorldEnu_m_s={0.7, 1.3, -0.4},
-    quaternionWorldBody=Robotics.LieGroups.SO3.Quat.exp_map({0.2, -0.35, 0.9}));
+    quaternionWorldBody=LieGroups.SO3.Quat.exp_map({0.2, -0.35, 0.9}));
   // The shift is the same right injection the filters apply, written as the
   // group operation rather than through any filter's inject function: the
   // horizon must not care which filter produced it.
   extendedPose := cat(1, horizonPose.positionWorldEnu_m,
     horizonPose.velocityWorldEnu_m_s, horizonPose.quaternionWorldBody);
-  correctedExtendedPose := Robotics.LieGroups.SE23.Quat.product(
-    extendedPose, Robotics.LieGroups.SE23.Quat.exp_map(correction));
-  correctedPose := Robotics.Estimation.FusionHorizon.Pose(
+  correctedExtendedPose := LieGroups.SE23.Quat.product(
+    extendedPose, LieGroups.SE23.Quat.exp_map(correction));
+  correctedPose := Estimation.FusionHorizon.Pose(
     positionWorldEnu_m=correctedExtendedPose[1:3],
     velocityWorldEnu_m_s=correctedExtendedPose[4:6],
-    quaternionWorldBody=Robotics.LieGroups.SO3.Quat.normalize(
+    quaternionWorldBody=LieGroups.SO3.Quat.normalize(
       correctedExtendedPose[7:10]));
 
-  foldedPose := Robotics.Estimation.FusionHorizon.composePose(
+  foldedPose := Estimation.FusionHorizon.composePose(
     correctedPose,
-    Robotics.Estimation.FusionHorizon.foldBuffer(ring, 1, count),
+    Estimation.FusionHorizon.foldBuffer(ring, 1, count),
     gravityWorldEnu_m_s2);
 
   steppedPose := correctedPose;
   for k in 1:count loop
-    steppedPose := Robotics.Estimation.FusionHorizon.composePose(
+    steppedPose := Estimation.FusionHorizon.composePose(
       steppedPose,
-      Robotics.Estimation.FusionHorizon.unpackDelta(ring[k, :]),
+      Estimation.FusionHorizon.unpackDelta(ring[k, :]),
       gravityWorldEnu_m_s2);
   end for;
 
-  attitudeError_rad := Robotics.LieGroups.SO3.Quat.log_map(
-    Robotics.LieGroups.SO3.Quat.product(
-      Robotics.LieGroups.SO3.Quat.inverse(steppedPose.quaternionWorldBody),
+  attitudeError_rad := LieGroups.SO3.Quat.log_map(
+    LieGroups.SO3.Quat.product(
+      LieGroups.SO3.Quat.inverse(steppedPose.quaternionWorldBody),
       foldedPose.quaternionWorldBody));
   worst := {
     max(abs(foldedPose.positionWorldEnu_m - steppedPose.positionWorldEnu_m)),

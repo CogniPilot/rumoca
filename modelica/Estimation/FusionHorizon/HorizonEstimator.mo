@@ -1,10 +1,10 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 block HorizonEstimator
   "One fusion horizon, any strapdown filter, an inertial-rate published state"
 
-  replaceable block FilterModel = Robotics.Estimation.StrapdownINS.ESKF.Estimator
-    constrainedby Robotics.Estimation.StrapdownINS.PartialEstimator
+  replaceable block FilterModel = Estimation.StrapdownINS.ESKF.Estimator
+    constrainedby Estimation.StrapdownINS.PartialEstimator
     "The filter that runs AT the horizon. It is swapped by redeclaration and
      nothing else in this block changes: the buffer, the predictor, the
      re-base, and the published boundary are shared, which is what makes a
@@ -63,26 +63,26 @@ block HorizonEstimator
      release rate it is derived from. It is forwarded to the predictor, whose
      existing budget assertion then compares it against the measured fold
      budget -- and at the flight lattice that comparison FAILS, which is the
-     honest outcome and is discussed in Robotics.Estimation.FusionHorizon.HorizonEstimator documentation.";
+     honest outcome and is discussed in Estimation.FusionHorizon.HorizonEstimator documentation.";
   parameter Real maximumSourceDelay_s(unit = "s", min = 0.0) = 0.11
     "Worst end-to-end age any aiding source is declared to deliver at. The
      horizon must cover it with headroom; see
-     Robotics.Estimation.FusionHorizon.AidingBuffer, which owns the relation and asserts
+     Estimation.FusionHorizon.AidingBuffer, which owns the relation and asserts
      it";
   parameter Real horizonJitterMargin_s(unit = "s", min = 0.0) = 0.05;
   parameter Real maximumResidualAge_s(unit = "s", min = 0.0) = fusionPeriod_s
     "How far the fusion instant may stand past a measurement's own timestamp
-     and still fuse it. See Robotics.Estimation.FusionHorizon.AidingBuffer, which owns
+     and still fuse it. See Estimation.FusionHorizon.AidingBuffer, which owns
      this bound and publishes the residual actually achieved";
 
   input Boolean reset;
   input Real angularVelocityMeasuredBodyFlu_rad_s[3](each unit = "rad/s");
   input Real specificForceMeasuredBodyFlu_m_s2[3](each unit = "m/s2");
-  Robotics.Avionics.MocapSampleInput mocap;
-  Robotics.Avionics.GpsSampleInput gps;
-  Robotics.Avionics.MagnetometerSampleInput magnetometer;
-  Robotics.Avionics.BarometerSampleInput barometer;
-  Robotics.Avionics.OpticalFlowSampleInput opticalFlow;
+  Avionics.MocapSampleInput mocap;
+  Avionics.GpsSampleInput gps;
+  Avionics.MagnetometerSampleInput magnetometer;
+  Avionics.BarometerSampleInput barometer;
+  Avionics.OpticalFlowSampleInput opticalFlow;
 
   // TWO STATES, NAMED APART. Once the filter fuses at t - D the block holds
   // two different answers to "where is the vehicle", and they are 200 ms and
@@ -103,10 +103,10 @@ block HorizonEstimator
   // analysis, NEES, and any log line that is compared against a covariance
   // must use IT and not the predicted one. Using the predicted state against
   // the filter's covariance compares a state the covariance does not describe.
-  discrete Robotics.Avionics.NavigationEstimateOutput predictedEstimate
+  discrete Avionics.NavigationEstimateOutput predictedEstimate
     "The state at NOW, republished every inertial tick. THE CONTROL PATH: this
      is what guidance, control, and any mode-entry latch consume.";
-  discrete Robotics.Avionics.NavigationEstimateOutput horizonEstimate
+  discrete Avionics.NavigationEstimateOutput horizonEstimate
     "The filter's own state at the fusion instant t - D, republished at the
      inertial rate and stamped with the fusion instant rather than with now.
      NOT FOR CONTROL. It is the state the filter's covariance describes, so it
@@ -135,7 +135,7 @@ block HorizonEstimator
      and a nonzero value is a statement about the horizon length rather than
      about the filter";
 
-  Robotics.Estimation.FusionHorizon.OutputPredictor horizon(
+  Estimation.FusionHorizon.OutputPredictor horizon(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -156,7 +156,7 @@ block HorizonEstimator
   // is stamped ahead of the instant the filter is standing on, and the
   // filter's own timestamp rule rejects a negative age outright. The queues
   // hold each measurement until the fusion instant reaches its timestamp.
-  Robotics.Estimation.FusionHorizon.AidingBuffer aiding(
+  Estimation.FusionHorizon.AidingBuffer aiding(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -251,7 +251,7 @@ algorithm
     // corrections hold the level true across the filter-tick boundary, and the
     // second correction would never reach the predictor. So the boundary
     // carries a monotonic accepted-correction count and the edge is a change
-    // in it. Robotics.Avionics.EstimatorStatus.acceptedCorrectionCount was added for
+    // in it. Avionics.EstimatorStatus.acceptedCorrectionCount was added for
     // this and its documentation records why the level was the wrong signal.
     filterShiftedHeld := filter.status.acceptedCorrectionCount
       <> pre(filterCorrectionCountHeld);
@@ -268,8 +268,8 @@ algorithm
      predictedEstimate.rotationWorldBody,
      predictedEstimate.eulerRpy_rad,
      predictedEstimate.angularVelocityWorldEnu_rad_s) :=
-      Robotics.Estimation.FusionHorizon.navigationEstimate(
-        Robotics.Estimation.FusionHorizon.Pose(
+      Estimation.FusionHorizon.navigationEstimate(
+        Estimation.FusionHorizon.Pose(
           positionWorldEnu_m=horizon.positionWorldEnu_m,
           velocityWorldEnu_m_s=horizon.velocityWorldEnu_m_s,
           quaternionWorldBody=horizon.quaternionWorldBody),
@@ -296,8 +296,8 @@ algorithm
      horizonEstimate.rotationWorldBody,
      horizonEstimate.eulerRpy_rad,
      horizonEstimate.angularVelocityWorldEnu_rad_s) :=
-      Robotics.Estimation.FusionHorizon.navigationEstimate(
-        Robotics.Estimation.FusionHorizon.Pose(
+      Estimation.FusionHorizon.navigationEstimate(
+        Estimation.FusionHorizon.Pose(
           positionWorldEnu_m=filterPositionHeld_m,
           velocityWorldEnu_m_s=filterVelocityHeld_m_s,
           quaternionWorldBody=filterQuaternionHeld),
@@ -383,7 +383,7 @@ equation
     <p>Buffer aiding measurements, run the selected filter at a delayed fusion
     instant, then predict its corrected state to the present. The default
     filter is the ESKF; alternatives implement
-    <a href=\"modelica://Robotics.Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>.</p>
+    <a href=\"modelica://Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>.</p>
     <h4>Output epochs</h4>
     <p><code>predictedEstimate</code> is the current-time state for control and
     guidance. <code>horizonEstimate</code> is the delayed state described by

@@ -1,8 +1,8 @@
-within Robotics.Vision.Features;
+within Vision.Features;
 // Exact FAST-9 score from sixteen integer circle-minus-center differences.
 // The same ordered minima/maxima as FastCircleScore, in integer arithmetic.
 function FastIntegerCircleScore
-  import FastCircleStencil = Robotics.Vision.Features.FastCircleStencil;
+  import FastCircleStencil = Vision.Features.FastCircleStencil;
 
   input Integer differences[FastCircleStencil.sampleCount];
   output Integer score;

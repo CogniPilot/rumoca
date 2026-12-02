@@ -1,4 +1,4 @@
-within Robotics.Planning.Dubins;
+within Planning.Dubins;
 function mod2pi "Wrap an angle to [0, 2*pi)"
   input Real angle;
   output Real wrapped;

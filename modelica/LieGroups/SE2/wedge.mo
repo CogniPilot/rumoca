@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE2;
+within LieGroups.SE2;
 function wedge "Wedge map: se(2) vector -> 3x3 matrix (xi^wedge)"
   input Real xi[3] "Lie algebra {vx, vy, omega}";
   output Real M[3,3] "3x3 Lie algebra matrix";

@@ -1,12 +1,12 @@
-within Numerics;
+within;
 package Optimization "Convex optimization primitives for contact and control"
   annotation(Documentation(info = "<html>
 <p>Small convex quadratic programs solved by pure Modelica algorithms, with no
 external C and no Modelica Standard Library dependency.</p>
 <ul>
-<li><a href=\"modelica://Numerics.Optimization.boxQP\">boxQP</a>: minimize
+<li><a href=\"modelica://Optimization.boxQP\">boxQP</a>: minimize
 1/2 x'Hx + g'x subject to lower &lt;= x &lt;= upper.</li>
-<li><a href=\"modelica://Numerics.Optimization.frictionConeQP\">frictionConeQP</a>: minimize
+<li><a href=\"modelica://Optimization.frictionConeQP\">frictionConeQP</a>: minimize
 1/2 f'Af + b'f with one elliptic friction cone per contact.</li>
 </ul>
 <p>Every solver returns its solution together with its active set (bound state per

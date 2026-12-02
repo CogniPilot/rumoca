@@ -1,4 +1,4 @@
-within Robotics.Marine.Sailing;
+within Marine.Sailing;
 function stayPanelContact "Frictionless finite stay against a four-column triangulated sail, in common local axes"
   input Real wire[3,3](each unit="m") "Pin, moving midpoint and hounds";
   input Real vertex[:,3](each unit="m") "Row-major sail mesh, luff to leech";

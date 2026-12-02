@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Cubs2;
+within Vehicles.Cubs2;
 
 // SPDX-License-Identifier: Apache-2.0
 
@@ -201,38 +201,38 @@ algorithm
     measurementVelocityDelta_m_s :=
       velocity_m_s - pre(previousMeasurementVelocity_m_s);
     for axis in 1:3 loop
-      measurementEulerDelta_rad[axis] := Numerics.MathUtilities.wrapAngle(
+      measurementEulerDelta_rad[axis] := MathUtilities.wrapAngle(
         euler_rad[axis] - pre(previousMeasurementEuler_rad[axis]));
       measurementEulerRateDelta_rad_s[axis] :=
         eulerRate_rad_s[axis] - pre(previousMeasurementEulerRate_rad_s[axis]);
     end for;
     sampleMotion_m :=
-      Numerics.MathUtilities.norm3(measurementPositionDelta_m)
-      + attitudeFreshnessLength * Numerics.MathUtilities.norm3(measurementEulerDelta_rad)
-      + dt * Numerics.MathUtilities.norm3(measurementVelocityDelta_m_s)
+      MathUtilities.norm3(measurementPositionDelta_m)
+      + attitudeFreshnessLength * MathUtilities.norm3(measurementEulerDelta_rad)
+      + dt * MathUtilities.norm3(measurementVelocityDelta_m_s)
       + dt * attitudeFreshnessLength
-        * Numerics.MathUtilities.norm3(measurementEulerRateDelta_rad_s);
+        * MathUtilities.norm3(measurementEulerRateDelta_rad_s);
     measurementWeight :=
-      Numerics.MathUtilities.clip(sampleMotion_m / freshnessDistance, 0.0, 1.0);
+      MathUtilities.clip(sampleMotion_m / freshnessDistance, 0.0, 1.0);
 
     predictedPosition_m :=
       pre(estimate.position_m) + dt * pre(estimate.velocity_m_s);
     for axis in 1:3 loop
-      predictedEuler_rad[axis] := Numerics.MathUtilities.wrapAngle(
+      predictedEuler_rad[axis] := MathUtilities.wrapAngle(
         pre(estimate.euler_rad[axis])
           + dt * pre(estimate.eulerRate_rad_s[axis]));
-      attitudeInnovation_rad[axis] := Numerics.MathUtilities.wrapAngle(
+      attitudeInnovation_rad[axis] := MathUtilities.wrapAngle(
         euler_rad[axis] - predictedEuler_rad[axis]);
     end for;
     positionInnovation_m := position_m - predictedPosition_m;
-    positionInnovationWeight := Numerics.MathUtilities.clip(
+    positionInnovationWeight := MathUtilities.clip(
       positionCorrectionSpeedLimit * dt
-        / max(Numerics.MathUtilities.norm3(positionInnovation_m), 1.0e-12),
+        / max(MathUtilities.norm3(positionInnovation_m), 1.0e-12),
       0.0,
       1.0);
-    attitudeInnovationWeight := Numerics.MathUtilities.clip(
+    attitudeInnovationWeight := MathUtilities.clip(
       attitudeCorrectionRateLimit * dt
-        / max(Numerics.MathUtilities.norm3(attitudeInnovation_rad), 1.0e-12),
+        / max(MathUtilities.norm3(attitudeInnovation_rad), 1.0e-12),
       0.0,
       1.0);
 
@@ -240,27 +240,27 @@ algorithm
       + filterSampleWeight * measurementWeight
         * positionInnovationWeight * positionInnovation_m;
     for axis in 1:3 loop
-      estimate.euler_rad[axis] := Numerics.MathUtilities.wrapAngle(
+      estimate.euler_rad[axis] := MathUtilities.wrapAngle(
         predictedEuler_rad[axis]
           + filterSampleWeight * measurementWeight
             * attitudeInnovationWeight * attitudeInnovation_rad[axis]);
     end for;
-    estimate.velocity_m_s := Numerics.MathUtilities.lowPass3(
+    estimate.velocity_m_s := MathUtilities.lowPass3(
       velocity_m_s,
       pre(estimate.velocity_m_s),
       velocitySampleWeight * measurementWeight);
-    estimate.eulerRate_rad_s := Numerics.MathUtilities.lowPass3(
+    estimate.eulerRate_rad_s := MathUtilities.lowPass3(
       eulerRate_rad_s,
       pre(estimate.eulerRate_rad_s),
       filterSampleWeight * measurementWeight);
 
-    measuredSpeed := Numerics.MathUtilities.norm3(estimate.velocity_m_s);
-    measuredFlightPathAngle := asin(Numerics.MathUtilities.clip(
+    measuredSpeed := MathUtilities.norm3(estimate.velocity_m_s);
+    measuredFlightPathAngle := asin(MathUtilities.clip(
       estimate.velocity_m_s[3] / max(measuredSpeed, 1.0e-5), -1.0, 1.0));
     estimate.speed := measuredSpeed;
     estimate.flightPathAngle := measuredFlightPathAngle;
     rawAcceleration_m_s2 := (estimate.speed - pre(estimate.speed)) / dt;
-    estimate.acceleration_m_s2 := Numerics.MathUtilities.lowPass(
+    estimate.acceleration_m_s2 := MathUtilities.lowPass(
       rawAcceleration_m_s2,
       pre(estimate.acceleration_m_s2),
       accelSampleWeight);
@@ -332,7 +332,7 @@ algorithm
 
     segmentVector := segmentEnd - segmentStart;
     horizontalSegmentVector := horizontalPart(segmentVector);
-    horizontalSegmentLength := max(Numerics.MathUtilities.norm2(horizontalSegmentVector), 1e-6);
+    horizontalSegmentLength := max(MathUtilities.norm2(horizontalSegmentVector), 1e-6);
     segmentHeading := atan2(horizontalSegmentVector[2], horizontalSegmentVector[1]);
     segmentUnit := horizontalSegmentVector / horizontalSegmentLength;
     crossTrackUnit := {-segmentUnit[2], segmentUnit[1]};
@@ -342,9 +342,9 @@ algorithm
     remainingAlongTrackDistance :=
       max(0.0,
           horizontalSegmentLength
-          - Numerics.MathUtilities.clip(alongTrackDistance, 0.0, horizontalSegmentLength));
+          - MathUtilities.clip(alongTrackDistance, 0.0, horizontalSegmentLength));
     pathProgress :=
-      Numerics.MathUtilities.clip(alongTrackDistance / horizontalSegmentLength, 0.0, 1.0);
+      MathUtilities.clip(alongTrackDistance / horizontalSegmentLength, 0.0, 1.0);
     pathAltitude :=
       segmentStart[3] + pathProgress * (segmentEnd[3] - segmentStart[3]);
     altitudeError := pathAltitude - estimate.position_m[3];
@@ -354,11 +354,11 @@ algorithm
 
     setpoints.speed := route.cruiseSpeed;
     setpoints.flightPathAngle :=
-      Numerics.MathUtilities.clip(atan2(route.altitudeToFlightPathGain * altitudeError,
+      MathUtilities.clip(atan2(route.altitudeToFlightPathGain * altitudeError,
                  max(route.altitudeLookaheadDistance, 1e-6)),
            -route.flightPathAngleLimit,
            route.flightPathAngleLimit);
-    setpoints.heading := Numerics.MathUtilities.wrapAngle(segmentHeading + steeringCorrection);
+    setpoints.heading := MathUtilities.wrapAngle(segmentHeading + steeringCorrection);
     setpoints.acceleration :=
       route.speedToAccelerationGain * (setpoints.speed - estimate.speed);
 
@@ -396,9 +396,9 @@ function tecsTransition
   input Real dt(unit="s");
   input VehicleParameters vehicle;
   input TecsParameters tecs;
-  input Robotics.Control.PidParameters thrustPid;
-  input Robotics.Control.PidParameters pitchPid;
-  input Robotics.Control.PidCoefficients pidCoefficients;
+  input Control.PidParameters thrustPid;
+  input Control.PidParameters pitchPid;
+  input Control.PidCoefficients pidCoefficients;
   input GuidanceSetpoints setpoints;
   input FlightState estimate;
   input TecsState previous;
@@ -420,15 +420,15 @@ protected
   Real loadFactorExcess;
   Real feedforwardThrust(unit="N");
   Real feedforwardPitch(unit="rad");
-  Robotics.Control.PidState nextThrustState;
-  Robotics.Control.PidState nextPitchState;
-  Robotics.Control.PidResult thrustFeedback;
-  Robotics.Control.PidResult pitchFeedback;
+  Control.PidState nextThrustState;
+  Control.PidState nextPitchState;
+  Control.PidResult thrustFeedback;
+  Control.PidResult pitchFeedback;
 
 algorithm
   accelerationMin := -vehicle.drag / vehicle.mass;
   accelerationMax := (vehicle.thrustMax - vehicle.drag) / vehicle.mass;
-  diagnostics.boundedAcceleration := Numerics.MathUtilities.clip(
+  diagnostics.boundedAcceleration := MathUtilities.clip(
     setpoints.acceleration, accelerationMin, accelerationMax);
   accelerationCommandOverG := diagnostics.boundedAcceleration / vehicle.g;
   accelerationEstimateOverG := estimate.acceleration_m_s2 / vehicle.g;
@@ -451,20 +451,20 @@ algorithm
   diagnostics.energyDistributionError :=
     energyDistributionCommand - energyDistributionEstimate;
 
-  (nextThrustState, thrustFeedback) := Robotics.Control.pidTransition(
+  (nextThrustState, thrustFeedback) := Control.pidTransition(
     thrustPid,
     pidCoefficients,
-    Robotics.Control.PidState(
+    Control.PidState(
       previous.thrustIntegralContribution,
       previous.thrustError,
       previous.thrustDerivative),
     totalEnergyRateCommand,
     totalEnergyRateEstimate,
     previousAppliedThrust - feedforwardThrust);
-  (nextPitchState, pitchFeedback) := Robotics.Control.pidTransition(
+  (nextPitchState, pitchFeedback) := Control.pidTransition(
     pitchPid,
     pidCoefficients,
-    Robotics.Control.PidState(
+    Control.PidState(
       previous.pitchIntegralContribution,
       previous.pitchError,
       previous.pitchDerivative),
@@ -479,22 +479,22 @@ algorithm
   next.pitchError := nextPitchState.error;
   next.pitchDerivative := nextPitchState.derivative;
 
-  commands.thrustPreview := Numerics.MathUtilities.clip(
+  commands.thrustPreview := MathUtilities.clip(
     feedforwardThrust + thrustFeedback.preview,
     0.0,
     vehicle.thrustMax);
-  commands.pitchPreview := Numerics.MathUtilities.clip(
+  commands.pitchPreview := MathUtilities.clip(
     feedforwardPitch + pitchFeedback.preview,
     -tecs.pitchCommandLimit,
     tecs.pitchCommandLimit);
 
   diagnostics.unconstrainedThrust :=
     feedforwardThrust + thrustFeedback.unconstrainedCommand;
-  commands.thrust := Numerics.MathUtilities.clip(
+  commands.thrust := MathUtilities.clip(
     diagnostics.unconstrainedThrust, 0.0, vehicle.thrustMax);
   diagnostics.unconstrainedPitch :=
     feedforwardPitch + pitchFeedback.unconstrainedCommand;
-  commands.pitch := Numerics.MathUtilities.clip(
+  commands.pitch := MathUtilities.clip(
     diagnostics.unconstrainedPitch,
     -tecs.pitchCommandLimit,
     tecs.pitchCommandLimit);
@@ -506,7 +506,7 @@ algorithm
     <code>E_dot_s/V = gamma + V_dot/g</code>; Equation (4) gives
     <code>T_req = W (gamma + V_dot/g) + D</code>. The total-energy-rate
     and energy-distribution PI laws immediately following Equation (4) are
-    represented by the two calls to <code>Robotics.Control.pidTransition</code>.</p>
+    represented by the two calls to <code>Control.pidTransition</code>.</p>
     <p>The trim/turn terms are explicit feedforward outside those PID maps.
     Command limits and applied-command tracking are CUBS2 adaptations and are
     not presented as equations from the NASA report.</p>
@@ -519,7 +519,7 @@ block TECSController
   parameter Real dt(unit="s", min=1.0e-9) = 0.02;
   parameter VehicleParameters vehicle = VehicleParameters();
   parameter TecsParameters tecs = TecsParameters();
-  final parameter Robotics.Control.PidParameters thrustPid = Robotics.Control.PidParameters(
+  final parameter Control.PidParameters thrustPid = Control.PidParameters(
     samplePeriod=dt,
     kp=vehicle.weight * tecs.thrustKp,
     ki=vehicle.weight * tecs.thrustKi,
@@ -528,7 +528,7 @@ block TECSController
     commandMin=-vehicle.thrustMax,
     commandMax=vehicle.thrustMax,
     trackingTime=tecs.trackingTime);
-  final parameter Robotics.Control.PidParameters pitchPid = Robotics.Control.PidParameters(
+  final parameter Control.PidParameters pitchPid = Control.PidParameters(
     samplePeriod=dt,
     kp=tecs.pitchKp,
     ki=tecs.pitchKi,
@@ -537,8 +537,8 @@ block TECSController
     commandMin=-tecs.pitchCommandLimit,
     commandMax=tecs.pitchCommandLimit,
     trackingTime=tecs.trackingTime);
-  final parameter Robotics.Control.PidCoefficients pidCoefficients =
-    Robotics.Control.PidCoefficients(
+  final parameter Control.PidCoefficients pidCoefficients =
+    Control.PidCoefficients(
       derivativeWeight=1.0,
       trackingCoefficient=dt / max(tecs.trackingTime, 1.0e-9));
 
@@ -601,26 +601,26 @@ block AttitudeController
   parameter Real dt(unit="s", min=1.0e-9) = 0.02;
   parameter VehicleParameters vehicle = VehicleParameters();
   parameter AttitudeParameters params = AttitudeParameters();
-  parameter Robotics.Control.PidParameters headingPid =
-    Robotics.Control.PidParameters(samplePeriod=dt, kp=0.5, ki=0.0,
+  parameter Control.PidParameters headingPid =
+    Control.PidParameters(samplePeriod=dt, kp=0.5, ki=0.0,
                           kd=0.5, integralLimit=0.0,
                           commandMin=-params.rollLimit,
                           commandMax=params.rollLimit);
   // Closed pitch loop: the plant's stick-to-pitch response is not trusted,
   // so the open-loop gain rides along as feedforward and the PID trims it.
-  parameter Robotics.Control.PidParameters pitchPid =
-    Robotics.Control.PidParameters(samplePeriod=dt, kp=2.3, ki=0.0, kd=0.0,
+  parameter Control.PidParameters pitchPid =
+    Control.PidParameters(samplePeriod=dt, kp=2.3, ki=0.0, kd=0.0,
                           integralLimit=0.0,
                           commandMin=-1.0, commandMax=1.0);
 
-  final parameter Robotics.Control.PidCoefficients headingCoefficients =
-    Robotics.Control.PidCoefficients(
+  final parameter Control.PidCoefficients headingCoefficients =
+    Control.PidCoefficients(
       derivativeWeight=if headingPid.derivativeCutoffHz > 0.0 then
         1.0 - exp(-2.0 * 3.141592653589793
           * headingPid.derivativeCutoffHz * dt) else 1.0,
       trackingCoefficient=dt / max(headingPid.trackingTime, 1.0e-9));
-  final parameter Robotics.Control.PidCoefficients pitchCoefficients =
-    Robotics.Control.PidCoefficients(
+  final parameter Control.PidCoefficients pitchCoefficients =
+    Control.PidCoefficients(
       derivativeWeight=if pitchPid.derivativeCutoffHz > 0.0 then
         1.0 - exp(-2.0 * 3.141592653589793
           * pitchPid.derivativeCutoffHz * dt) else 1.0,
@@ -652,7 +652,7 @@ protected
   discrete Real pitchCommand(start=0.0);
 
 equation
-  courseError = -Numerics.MathUtilities.wrapAngle(
+  courseError = -MathUtilities.wrapAngle(
     setpoints.heading
     - atan2(estimate.velocity_m_s[2], estimate.velocity_m_s[1]));
 
@@ -668,12 +668,12 @@ algorithm
           - pre(headingDerivative));
     headingUnconstrained := headingPid.kp * headingError
       + pre(headingIntegral) + headingPid.kd * headingDerivative;
-    headingCommand := Numerics.MathUtilities.clip(
+    headingCommand := MathUtilities.clip(
       headingUnconstrained, headingPid.commandMin, headingPid.commandMax);
-    headingPreview := Numerics.MathUtilities.clip(
+    headingPreview := MathUtilities.clip(
       headingPid.kp * headingError + headingPid.kd * headingDerivative,
       headingPid.commandMin, headingPid.commandMax);
-    headingIntegral := Numerics.MathUtilities.clip(
+    headingIntegral := MathUtilities.clip(
       pre(headingIntegral) + headingPid.ki * headingError * dt
         + headingCoefficients.trackingCoefficient
           * (pre(headingCommand) - headingUnconstrained),
@@ -685,9 +685,9 @@ algorithm
         * ((pitchError - pre(pitchError)) / dt - pre(pitchDerivative));
     pitchUnconstrained := pitchPid.kp * pitchError
       + pre(pitchIntegral) + pitchPid.kd * pitchDerivative;
-    pitchCommand := Numerics.MathUtilities.clip(
+    pitchCommand := MathUtilities.clip(
       pitchUnconstrained, pitchPid.commandMin, pitchPid.commandMax);
-    pitchIntegral := Numerics.MathUtilities.clip(
+    pitchIntegral := MathUtilities.clip(
       pre(pitchIntegral) + pitchPid.ki * pitchError * dt
         + pitchCoefficients.trackingCoefficient
           * (pre(pitchCommand) - pitchUnconstrained),
@@ -695,26 +695,26 @@ algorithm
 
     unlimitedRollCommand := headingCommand;
     rollCommandState :=
-      Numerics.MathUtilities.clip(
-        Numerics.MathUtilities.rateLimit(unlimitedRollCommand,
+      MathUtilities.clip(
+        MathUtilities.rateLimit(unlimitedRollCommand,
           pre(rollCommandState), params.rollRateLimit * dt),
         -params.rollLimit, params.rollLimit);
     rollCommand := rollCommandState;
     rollCommandPreview :=
-      Numerics.MathUtilities.clip(headingPreview, -params.rollLimit, params.rollLimit);
+      MathUtilities.clip(headingPreview, -params.rollLimit, params.rollLimit);
     // Assign the record array as one guarded producer. Besides expressing the
     // command atomically, this gives event schedulers a complete transaction
     // instead of four element writes to one array-valued variable.
     commands.normalized := {
-      Numerics.MathUtilities.clip(
+      MathUtilities.clip(
         params.rollCommandToAileronGain * rollCommand, -1.0, 1.0),
-      Numerics.MathUtilities.clip(
+      MathUtilities.clip(
         params.trimElevator
           + params.pitchCommandToElevatorGain * tecsCommands.pitch
           + pitchCommand,
         -1.0, 1.0),
       0.0,
-      Numerics.MathUtilities.clip(
+      MathUtilities.clip(
         tecsCommands.thrust / vehicle.thrustMax, 0.0, 1.0)};
   end when;
 end AttitudeController;

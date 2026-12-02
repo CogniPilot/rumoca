@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function fromTetrahedra "Import a conforming first-order tetrahedral mesh as oriented finite-volume faces"
   input Real points[:,3](each unit="m");
   input Integer tetrahedra[:,4] "One-based node indices, either winding";

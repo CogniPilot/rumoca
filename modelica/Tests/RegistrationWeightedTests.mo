@@ -1,10 +1,10 @@
-within Robotics.Tests;
+within Tests;
 model RegistrationWeightedTests
   function run
     output Boolean passed;
   protected
-    import RegistrationWeighted = Robotics.Vision.Registration.RegistrationWeighted;
-    import FitRigidPointPairs = Robotics.Vision.Registration.FitRigidPointPairs;
+    import RegistrationWeighted = Vision.Registration.RegistrationWeighted;
+    import FitRigidPointPairs = Vision.Registration.FitRigidPointPairs;
     Real source[8,3]; Real target[8,3]; Real mask[8]; Real Cs[8,3,3]; Real Ct[8,3,3];
     Real seedR[3,3]; Real seedT[3]; Real R[3,3]; Real t[3]; Boolean valid;
     Real fitAccepted; Real reason; Real count; Real invalid; Real rank; Real cost; Real rms; Real gap;

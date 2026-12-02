@@ -1,4 +1,4 @@
-within Robotics.Control.Multirotor;
+within Control.Multirotor;
 package RateLoop "Multirotor body-rate control"
 
   function bodyMoment

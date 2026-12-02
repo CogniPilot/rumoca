@@ -1,6 +1,6 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 model RGBDLocalizationOrientation
-  import SLAMRotationLog = Robotics.SLAM.Inertial.SLAMRotationLog;
+  import SLAMRotationLog = SLAM.Inertial.SLAMRotationLog;
 
   extends SLAMRotationLog;
   output Real unitQuaternion[4];

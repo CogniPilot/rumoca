@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function indexSurface "Index a triangle soup by exactly shared vertex coordinates"
   input Real triangles[:,3,3](each unit="m");
   output Real points[:,3](each unit="m");

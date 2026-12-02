@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model ManualGuidanceDynamics
   "Time-domain behaviour of the manual guidance source and the mode switch"
@@ -15,10 +15,10 @@ model ManualGuidanceDynamics
   final parameter Real relativePose[10] = cat(1,
     relativeTranslation_m,
     zeros(3),
-    Robotics.LieGroups.SO3.EulerB321.to_Quat({relativeHeading_rad, 0.0, 0.0}))
+    LieGroups.SO3.EulerB321.to_Quat({relativeHeading_rad, 0.0, 0.0}))
     "The transform G relating the two stationary vehicles. Its velocity block
      is zero because a rigid transform of the world does not add speed.";
-  Robotics.Vehicles.Rdd2.ScriptedTransmitter transmitter(
+  Vehicles.Rdd2.ScriptedTransmitter transmitter(
     eventCount = 9,
     eventTime_s = {0.0, 3.0, 4.0, 4.1, 5.0, 6.0, 6.5, 7.0, 8.0},
     channelPwm_us = [
@@ -31,18 +31,18 @@ model ManualGuidanceDynamics
       1500.0, 1500.0, 1500.0, 1500.0,  700.0;
       1500.0, 1500.0, 1500.0, 1500.0, 1170.0;
       1500.0, 1500.0, 1500.0, 1500.0, 1900.0]);
-  Robotics.Vehicles.Rdd2.FlightModeSelector selector(samplePeriod = samplePeriod);
-  Robotics.Vehicles.Rdd2.ManualTrajectorySource held(
+  Vehicles.Rdd2.FlightModeSelector selector(samplePeriod = samplePeriod);
+  Vehicles.Rdd2.ManualTrajectorySource held(
     samplePeriod = samplePeriod,
     horizontalLeash_m = horizontalLeash_m,
     horizontalSpeedLeash_m_s = horizontalSpeedLeash_m_s)
     "Flown against a vehicle that cannot move at all";
-  Robotics.Vehicles.Rdd2.ManualTrajectorySource transformed(
+  Vehicles.Rdd2.ManualTrajectorySource transformed(
     samplePeriod = samplePeriod,
     horizontalLeash_m = horizontalLeash_m,
     horizontalSpeedLeash_m_s = horizontalSpeedLeash_m_s)
     "The same sticks flown against the transformed vehicle";
-  Robotics.Vehicles.Rdd2.ManualTrajectorySource entered(
+  Vehicles.Rdd2.ManualTrajectorySource entered(
     samplePeriod = samplePeriod,
     horizontalLeash_m = horizontalLeash_m,
     horizontalSpeedLeash_m_s = horizontalSpeedLeash_m_s)
@@ -64,11 +64,11 @@ protected
 
 equation
   stickCommand = {
-    Robotics.Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
-    Robotics.Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
-    Robotics.Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
+    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
+    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
+    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
   throttleCommand =
-    Robotics.Vehicles.Interfaces.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
+    Vehicles.Interfaces.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
   selector.switchPwm_us = transmitter.channelPwm_us_out[5];
 
   held.engaged = true;
@@ -93,30 +93,30 @@ equation
   entered.navigation.velocityWorldEnu_m_s = {cruiseSpeed_m_s, 0.0, 0.0};
   entered.navigation.quaternionWorldBody = {1.0, 0.0, 0.0, 0.0};
 
-  heldOffset_m = Numerics.MathUtilities.norm2(held.positionWorldEnu_m[1:2]);
-  heldSpeed_m_s = Numerics.MathUtilities.norm2(held.velocityWorldEnu_m_s[1:2]);
+  heldOffset_m = MathUtilities.norm2(held.positionWorldEnu_m[1:2]);
+  heldSpeed_m_s = MathUtilities.norm2(held.velocityWorldEnu_m_s[1:2]);
   expectedTransformedPose =
-    Robotics.LieGroups.SE23.Quat.product(relativePose, held.extendedPose);
+    LieGroups.SE23.Quat.product(relativePose, held.extendedPose);
   equivarianceResidual = sqrt(
-    Robotics.LieGroups.SE23.Quat.log_map(
-      Robotics.LieGroups.SE23.Quat.product(
-        Robotics.LieGroups.SE23.Quat.inverse(expectedTransformedPose),
+    LieGroups.SE23.Quat.log_map(
+      LieGroups.SE23.Quat.product(
+        LieGroups.SE23.Quat.inverse(expectedTransformedPose),
         transformed.extendedPose))
-    * Robotics.LieGroups.SE23.Quat.log_map(
-      Robotics.LieGroups.SE23.Quat.product(
-        Robotics.LieGroups.SE23.Quat.inverse(expectedTransformedPose),
+    * LieGroups.SE23.Quat.log_map(
+      LieGroups.SE23.Quat.product(
+        LieGroups.SE23.Quat.inverse(expectedTransformedPose),
         transformed.extendedPose)));
-  enteredPositionError_m = Numerics.MathUtilities.norm3(
+  enteredPositionError_m = MathUtilities.norm3(
     entered.positionWorldEnu_m - cruisePosition_m);
-  enteredSpeedError_m_s = Numerics.MathUtilities.norm3(
+  enteredSpeedError_m_s = MathUtilities.norm3(
     entered.velocityWorldEnu_m_s - {cruiseSpeed_m_s, 0.0, 0.0});
-  enteredOffset_m = Numerics.MathUtilities.norm2(
+  enteredOffset_m = MathUtilities.norm2(
     entered.positionWorldEnu_m[1:2] - cruisePosition_m[1:2]);
 
   // THE ASSERTIONS LIVE IN THE EQUATION SECTION. An assertion inside a
   // when-clause is logged and then ignored by the OpenModelica runtime, so a
   // time-windowed claim has to be written as an implication over the whole
-  // simulation, exactly as Robotics.Tests.Cubs2EstimatorTests does.
+  // simulation, exactly as Tests.Cubs2EstimatorTests does.
 
   // LEFT EQUIVARIANCE. The same sticks flown from a rotated and translated
   // vehicle must produce the rotated and translated reference, exactly. This

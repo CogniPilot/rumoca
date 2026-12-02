@@ -1,9 +1,9 @@
-within Robotics.Tests;
+within Tests;
 model RGBDLoopConsistencyTests
   function run
     output Boolean passed;
   protected
-    import RGBDCatalogLoopVerification = Robotics.SLAM.LoopClosure.RGBDCatalogLoopVerification;
+    import RGBDCatalogLoopVerification = SLAM.LoopClosure.RGBDCatalogLoopVerification;
     Boolean accepted; Real squared;
   algorithm
     // Identical shelf geometry at a different, well-localized bay is an alias.

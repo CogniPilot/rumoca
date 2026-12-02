@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model LongRangeGpsMission
   "The same two hundred metres on GPS aiding, as the drift control"

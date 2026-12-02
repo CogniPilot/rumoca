@@ -1,4 +1,4 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // World-additive p/v, right-local theta, body ba/bg: ES15Dynamics convention.
 // Caller owns dt admission. This function does not extend the supported interval.
 function ES15TransitionNoise

@@ -1,4 +1,4 @@
-within Robotics.LieGroups.Rn;
+within LieGroups.Rn;
 function inverse "R^n group inverse"
   input Real x[:];
   output Real result[size(x, 1)];

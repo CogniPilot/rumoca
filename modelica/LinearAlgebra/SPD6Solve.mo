@@ -1,4 +1,4 @@
-within Numerics.LinearAlgebra;
+within LinearAlgebra;
 model SPD6Solve "Compatibility boundary for the packed six-state covariance solve"
   parameter Real pivot_floor = 1e-12;
   parameter Real symmetry_absolute = 1e-12;

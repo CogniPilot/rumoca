@@ -1,4 +1,4 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 function RGBDDescriptorValid
   input Real descriptor[:];
   input Real point[3];

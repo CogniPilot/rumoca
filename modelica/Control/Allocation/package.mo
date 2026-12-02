@@ -1,4 +1,4 @@
-within Robotics.Control;
+within Control;
 
 package Allocation "Geometry-derived control effectiveness and allocation"
 
@@ -43,7 +43,7 @@ package Allocation "Geometry-derived control effectiveness and allocation"
     assert(actuatorCount >= wrenchDimension,
       "A right inverse requires at least as many actuators as controlled wrench axes");
     gram := effectiveness * transpose(effectiveness);
-    (gramInverse, accepted) := Numerics.LinearAlgebra.solve(
+    (gramInverse, accepted) := LinearAlgebra.solve(
       gram, identity(wrenchDimension));
     assert(accepted,
       "Actuator geometry must provide independent authority in every controlled wrench axis");

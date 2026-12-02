@@ -1,4 +1,4 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Landmark coordinates stay local to stable keyframe identities. A graph
 // correction is a proposal until every persistent owner commits it together.
 package RGBDMapAnchors

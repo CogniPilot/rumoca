@@ -1,7 +1,7 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 // Reserve feature slots for pixels with valid calibrated depth.
 function RGBDDepthQualifiedScores
-  import RGBDCalibratedPoint = Robotics.Vision.Matching.RGBDCalibratedPoint;
+  import RGBDCalibratedPoint = Vision.Matching.RGBDCalibratedPoint;
 
   input Real depth[:,:];
   input Real scores[size(depth,1)*size(depth,2)];

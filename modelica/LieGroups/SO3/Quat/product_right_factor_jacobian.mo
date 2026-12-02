@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Quat;
+within LieGroups.SO3.Quat;
 function product_right_factor_jacobian
   "Right-trivialized derivative of product with respect to its right factor"
   input Real q[4] "Left quaternion {w,x,y,z}";

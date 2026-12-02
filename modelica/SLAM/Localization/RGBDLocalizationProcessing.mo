@@ -1,14 +1,14 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Ordinary acquisition publication retains the authoritative corrected pose view.
 // This owner never reconstructs a post-correction state from raw captures.
 package RGBDLocalizationProcessing
-  import RGBDGraphCaptureLedger = Robotics.SLAM.PoseGraph.RGBDGraphCaptureLedger;
-  import RGBDGraphEstimatorCommit = Robotics.SLAM.PoseGraph.RGBDGraphEstimatorCommit;
-  import RGBDGraphProcessing = Robotics.SLAM.PoseGraph.RGBDGraphProcessing;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLocalizationCatalog = Robotics.SLAM.Localization.RGBDLocalizationCatalog;
-  import RGBDVisualVocabulary = Robotics.SLAM.LoopClosure.RGBDVisualVocabulary;
-  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
+  import RGBDGraphCaptureLedger = SLAM.PoseGraph.RGBDGraphCaptureLedger;
+  import RGBDGraphEstimatorCommit = SLAM.PoseGraph.RGBDGraphEstimatorCommit;
+  import RGBDGraphProcessing = SLAM.PoseGraph.RGBDGraphProcessing;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLocalizationCatalog = SLAM.Localization.RGBDLocalizationCatalog;
+  import RGBDVisualVocabulary = SLAM.LoopClosure.RGBDVisualVocabulary;
+  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
 
   constant Integer capacity = RGBDKeyframes.keyframeCapacity;
   constant Integer dimension = RGBDKeyframes.dimension;

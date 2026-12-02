@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF.Visual;
+within Estimation.StrapdownINS.ESKF.Visual;
 
 function linearizeLandmark "Calibrated pinhole RGB-D observation in the right ESKF tangent"
   input NominalState nominal;
@@ -18,7 +18,7 @@ protected
   Real projectionJacobian[3, 3];
   Real cameraNavigationJacobian[3, 15];
 algorithm
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(nominal.quaternionWorldBody);
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(nominal.quaternionWorldBody);
   landmarkBody_m := transpose(rotationWorldBody)
     * (landmarkWorld_m - nominal.positionWorldEnu_m);
   landmarkCamera_m := transpose(rotationBodyCamera)
@@ -48,7 +48,7 @@ algorithm
     cameraNavigationJacobian := zeros(3, 15);
     cameraNavigationJacobian[:, 1:3] := -transpose(rotationBodyCamera);
     cameraNavigationJacobian[:, 7:9] := transpose(rotationBodyCamera)
-      * Robotics.LieGroups.SO3.Quat.wedge(landmarkBody_m);
+      * LieGroups.SO3.Quat.wedge(landmarkBody_m);
     navigationJacobian := projectionJacobian * cameraNavigationJacobian;
     landmarkJacobian := projectionJacobian * transpose(rotationBodyCamera)
       * transpose(rotationWorldBody);

@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function inflateStateCovariance "Inflate covariance in its selected representation"
   input State previous;
@@ -18,7 +18,7 @@ algorithm
       addendRoot[row, row] := sqrt(max(inflatedCovariance[row, row]
         - previous.covariance[row, row], 0.0));
     end for;
-    inflated := withCovarianceRoot(previous, Numerics.LinearAlgebra.covarianceRoot(
+    inflated := withCovarianceRoot(previous, LinearAlgebra.covarianceRoot(
       cat(2, previous.covarianceRoot, addendRoot)),
       previous.barometerBiasCrossCovariance);
   else

@@ -1,14 +1,14 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Full-raster source-owned FAST selection composed with the qualified core.
 // The host transports the complete state and does no selection or filter math.
 pure function AdvanceFastRGBDLocalization
-  import AdvanceRGBDLocalization = Robotics.SLAM.Localization.AdvanceRGBDLocalization;
-  import FastFrameScores = Robotics.Vision.Features.FastFrameScores;
-  import FastSelectionScoreFloor = Robotics.Vision.Features.FastSelectionScoreFloor;
-  import RGBDDepthQualifiedScores = Robotics.Vision.Matching.RGBDDepthQualifiedScores;
-  import RGBDNominalCalibration = Robotics.Vision.Matching.RGBDNominalCalibration;
-  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
-  import SelectRasterFeatures = Robotics.Vision.Features.SelectRasterFeatures;
+  import AdvanceRGBDLocalization = SLAM.Localization.AdvanceRGBDLocalization;
+  import FastFrameScores = Vision.Features.FastFrameScores;
+  import FastSelectionScoreFloor = Vision.Features.FastSelectionScoreFloor;
+  import RGBDDepthQualifiedScores = Vision.Matching.RGBDDepthQualifiedScores;
+  import RGBDNominalCalibration = Vision.Matching.RGBDNominalCalibration;
+  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import SelectRasterFeatures = Vision.Features.SelectRasterFeatures;
 
   input Real rgb[:,:,:];
   input Real depth[size(rgb,1),size(rgb,2)];

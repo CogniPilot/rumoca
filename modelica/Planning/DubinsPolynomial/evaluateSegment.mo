@@ -1,18 +1,18 @@
-within Robotics.Planning.DubinsPolynomial;
+within Planning.DubinsPolynomial;
 function evaluateSegment
   "Evaluate one transverse polynomial using physical nominal segment distance"
   input Real startPosition[2];
   input Real startHeading;
   input Real turnRadius;
-  input Robotics.Planning.Dubins.PathType pathType;
+  input Planning.Dubins.PathType pathType;
   input Real normalizedSegmentLength[3];
   input Real offsetCoefficient[:] "Increasing powers of local nominal distance";
   input Integer segmentIndex(min=1, max=3);
   input Real localDistance;
-  output Robotics.Planning.DubinsPolynomial.State state;
+  output Planning.DubinsPolynomial.State state;
 protected
-  Robotics.Planning.Dubins.Pose segmentStart;
-  Robotics.Planning.Dubins.Pose nominalPose;
+  Planning.Dubins.Pose segmentStart;
+  Planning.Dubins.Pose nominalPose;
   Real segmentLength;
   Real distance;
   Real nominalKappa;
@@ -36,20 +36,20 @@ algorithm
       localDistance <= segmentLength + 1.0e-12,
     "Local Dubins-polynomial distance lies outside its segment");
   distance := min(max(localDistance, 0.0), segmentLength);
-  segmentStart := Robotics.Planning.DubinsPolynomial.segmentStartPose(
+  segmentStart := Planning.DubinsPolynomial.segmentStartPose(
     startPosition, startHeading, turnRadius, pathType,
     normalizedSegmentLength, segmentIndex);
-  nominalPose := Robotics.Planning.Dubins.advance(
+  nominalPose := Planning.Dubins.advance(
     segmentStart.position,
     segmentStart.heading,
-    Robotics.Planning.Dubins.segmentType(pathType, segmentIndex),
+    Planning.Dubins.segmentType(pathType, segmentIndex),
     distance / turnRadius,
     turnRadius);
-  nominalKappa := Robotics.Planning.DubinsPolynomial.nominalCurvature(
+  nominalKappa := Planning.DubinsPolynomial.nominalCurvature(
     pathType, segmentIndex, turnRadius);
   for derivativeOrder in 0:3 loop
     offsetDerivative[derivativeOrder + 1] :=
-      Numerics.Polynomials.evaluateDerivative(
+      Polynomials.evaluateDerivative(
         offsetCoefficient, distance, derivativeOrder);
   end for;
 

@@ -1,9 +1,9 @@
-within Robotics.Estimation.StrapdownINS.UKF;
+within Estimation.StrapdownINS.UKF;
 
 function correctOpticalFlow
   "Unscented body-velocity correction from co-timed flow and range"
   input State predicted;
-  input Robotics.Avionics.OpticalFlowSample measurement;
+  input Avionics.OpticalFlowSample measurement;
   input Real innovationGate = 0.0;
   input Real measurementAge_s(unit = "s") = 0.0;
   input Real angularVelocityMeasuredBodyFlu_rad_s[3] = zeros(3);
@@ -37,36 +37,36 @@ protected
   Boolean covarianceUsable;
 algorithm
   measurementFinite := abs(measurement.timestamp_s)
-      < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+      < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
     and abs(measurement.integrationTime_s)
-      < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+      < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
     and abs(measurement.groundDistance_m)
-      < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+      < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
     and abs(measurement.groundDistanceVariance_m2)
-      < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+      < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
     and abs(measurement.quality)
-      < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+      < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
   covarianceUsable := measurement.groundDistanceVariance_m2 >= 0.0;
   for row in 1:2 loop
     measurementFinite := measurementFinite
       and abs(measurement.integratedLineOfSight_rad[row])
-        < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+        < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
       and abs(measurement.integratedGyroscopeBodyFlu_rad[row])
-        < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+        < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
     covarianceUsable := covarianceUsable
       and measurement.integratedLineOfSightCovariance_rad2[row, row] > 0.0
       and measurement.integratedGyroscopeCovariance_rad2[row, row] > 0.0;
     for column in 1:2 loop
       covarianceUsable := covarianceUsable
         and abs(measurement.integratedLineOfSightCovariance_rad2[row, column])
-          < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
+          < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit
         and abs(measurement.integratedGyroscopeCovariance_rad2[row, column])
-          < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+          < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
     end for;
   end for;
   measurementFinite := measurementFinite
     and abs(measurement.integratedGyroscopeBodyFlu_rad[3])
-      < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+      < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
   covarianceUsable := covarianceUsable
     and measurement.integratedGyroscopeCovariance_rad2[3, 3] > 0.0;
   nominal := stateVector(predicted);
@@ -80,7 +80,7 @@ algorithm
       angularVelocityMeasuredBodyFlu_rad_s,
       specificForceMeasuredBodyFlu_m_s2, gravityWorldEnu_m_s2,
       -max(measurementAge_s, 0.0));
-    rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
+    rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
       delayedSigmaState[7:10]);
     velocityBody := transpose(rotationWorldBody)
       * delayedSigmaState[4:6];
@@ -103,8 +103,8 @@ algorithm
     compensatedFlow_rad[2] / safeIntegrationTime_s,
     -compensatedFlow_rad[1] / safeIntegrationTime_s};
   measurementCovariance := measurementCovariance
-    + Numerics.LinearAlgebra.SymmetricMatrix.unpack(2,
-      Numerics.LinearAlgebra.SymmetricMatrix.weightedOuterProduct(velocityRangeDerivative_s,
+    + LinearAlgebra.SymmetricMatrix.unpack(2,
+      LinearAlgebra.SymmetricMatrix.weightedOuterProduct(velocityRangeDerivative_s,
         max(measurement.groundDistanceVariance_m2, 0.0)));
   corrected := State(
     positionWorldEnu_m=predicted.positionWorldEnu_m,
@@ -116,14 +116,14 @@ algorithm
   accepted := false;
   normalizedInnovationSquared := 0.0;
   if not measurementFinite then
-    rejectionReason := Robotics.Estimation.StrapdownINS.CorrectionRejectedNotFinite;
+    rejectionReason := Estimation.StrapdownINS.CorrectionRejectedNotFinite;
   elseif measurementAge_s < -1.0e-6
       or measurementAge_s > maximumAidingDelay_s then
-    rejectionReason := Robotics.Estimation.StrapdownINS.CorrectionRejectedTimestamp;
+    rejectionReason := Estimation.StrapdownINS.CorrectionRejectedTimestamp;
   elseif not sigmaUsable or not geometryUsable or not covarianceUsable
       or measurement.quality < minimumQuality then
     rejectionReason :=
-      Robotics.Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable;
+      Estimation.StrapdownINS.CorrectionRejectedCovarianceUnusable;
   else
     (corrected, accepted, rejectionReason, normalizedInnovationSquared) :=
       correctUnscented(predicted, sigmaMeasurement,

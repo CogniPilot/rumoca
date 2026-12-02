@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 model LinearAlgebraTests "Generic matrix sizes, success paths, and failure paths"
   constant Real tolerance = 1.0e-10;
   constant Real A1[1, 1] = [4.0];
@@ -35,12 +35,12 @@ model LinearAlgebraTests "Generic matrix sizes, success paths, and failure paths
   Real symmetric3[3, 3];
   Real joseph[3, 3];
 equation
-  residual1 = Robotics.Tests.Assertions.spdResidual(A1, B1);
-  residual3 = Robotics.Tests.Assertions.spdResidual(A3, B3);
-  residual5 = Robotics.Tests.Assertions.spdResidual(A5, B5);
-  acceptedIndefinite = Robotics.Tests.Assertions.spdAccepted(indefinite);
-  symmetric3 = Numerics.LinearAlgebra.symmetrize(asymmetric);
-  joseph = Numerics.LinearAlgebra.josephUpdate(
+  residual1 = Tests.Assertions.spdResidual(A1, B1);
+  residual3 = Tests.Assertions.spdResidual(A3, B3);
+  residual5 = Tests.Assertions.spdResidual(A5, B5);
+  acceptedIndefinite = Tests.Assertions.spdAccepted(indefinite);
+  symmetric3 = LinearAlgebra.symmetrize(asymmetric);
+  joseph = LinearAlgebra.josephUpdate(
     identity(3),
     identity(3),
     zeros(3, 2),
@@ -53,10 +53,10 @@ equation
     "solveSPD 3x3 residual exceeded tolerance");
   assert(residual5 < tolerance,
     "solveSPD 5x5 residual exceeded tolerance");
-  assert(Robotics.Tests.Assertions.maxAbsMatrix(symmetric3 - transpose(symmetric3)) < tolerance,
+  assert(Tests.Assertions.maxAbsMatrix(symmetric3 - transpose(symmetric3)) < tolerance,
     "symmetrize did not return a symmetric matrix");
   assert(abs(symmetric3[1, 2] - 3.0) < tolerance,
     "symmetrize did not average opposing entries");
-  assert(Robotics.Tests.Assertions.maxAbsMatrix(joseph - identity(3)) < tolerance,
+  assert(Tests.Assertions.maxAbsMatrix(joseph - identity(3)) < tolerance,
     "generic Joseph update returned an unexpected result");
 end LinearAlgebraTests;

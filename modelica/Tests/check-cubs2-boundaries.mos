@@ -1,6 +1,6 @@
 setCommandLineOptions("--std=3.6");
 
-if not loadModel(Robotics) then
+if not loadModel(Vehicles) then
   print(getErrorString());
   exit(1);
 end if;
@@ -8,28 +8,28 @@ end if;
 buildDirectory := getTempDirectoryPath();
 cd(buildDirectory);
 
-outerLoopTranslation := translateModel(Robotics.Vehicles.Cubs2.OuterLoop);
+outerLoopTranslation := translateModel(Vehicles.Cubs2.OuterLoop);
 outerLoopMessages := getErrorString();
 print(outerLoopMessages);
 if not outerLoopTranslation then
   exit(1);
 end if;
 
-avionicsTranslation := translateModel(Robotics.Vehicles.Cubs2.AvionicsSystem);
+avionicsTranslation := translateModel(Vehicles.Cubs2.AvionicsSystem);
 avionicsMessages := getErrorString();
 print(avionicsMessages);
 if not avionicsTranslation then
   exit(1);
 end if;
 
-vehicleTranslation := translateModel(Robotics.Vehicles.Cubs2.ClosedLoopVehicle);
+vehicleTranslation := translateModel(Vehicles.Cubs2.ClosedLoopVehicle);
 vehicleMessages := getErrorString();
 print(vehicleMessages);
 if not vehicleTranslation then
   exit(1);
 end if;
 
-missionTranslation := translateModel(Robotics.Vehicles.Cubs2.Test.Scenarios.Mission);
+missionTranslation := translateModel(Vehicles.Cubs2.Test.Scenarios.Mission);
 missionMessages := getErrorString();
 print(missionMessages);
 if not missionTranslation then

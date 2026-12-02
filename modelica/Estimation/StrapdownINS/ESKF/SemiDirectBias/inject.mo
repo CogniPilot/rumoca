@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF.SemiDirectBias;
+within Estimation.StrapdownINS.ESKF.SemiDirectBias;
 
 function inject
   "Inject pose and bias through the semi-direct group action"
@@ -9,8 +9,8 @@ protected
   NominalState poseCorrected;
   Real biasCorrection[6];
 algorithm
-  poseCorrected := Robotics.Estimation.StrapdownINS.ESKF.inject(nominal, correction);
-  biasCorrection := Robotics.LieGroups.SE3.Quat.right_jacobian(correction[4:9])
+  poseCorrected := Estimation.StrapdownINS.ESKF.inject(nominal, correction);
+  biasCorrection := LieGroups.SE3.Quat.right_jacobian(correction[4:9])
     * cat(1, correction[13:15], correction[10:12]);
   corrected := NominalState(
     positionWorldEnu_m=poseCorrected.positionWorldEnu_m,

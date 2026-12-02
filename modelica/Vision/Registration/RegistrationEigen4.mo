@@ -1,4 +1,4 @@
-within Robotics.Vision.Registration;
+within Vision.Registration;
 // Horn absolute orientation for matched 3D point pairs. No pose truth enters
 // this component. Correspondence production and temporal pose composition are
 // separate frontend/backend responsibilities.

@@ -1,15 +1,15 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 // The keyframe catalog owns nodes. This owner retains measured body edges,
 // never poses inferred from them. All results are proposals for an outer
 // estimator/reference/catalog/map transaction; callers must publish together.
 package RGBDGraphMeasurements
-  import RGBDKeyframeRetrieval = Robotics.SLAM.LoopClosure.RGBDKeyframeRetrieval;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLoopVerification = Robotics.SLAM.LoopClosure.RGBDLoopVerification;
-  import RGBDOpticalPointCovariance = Robotics.SLAM.Localization.RGBDOpticalPointCovariance;
-  import RGBDUncertaintyInverse6 = Robotics.SLAM.Localization.RGBDUncertaintyInverse6;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
-  import RegistrationPairResidual = Robotics.Vision.Registration.RegistrationPairResidual;
+  import RGBDKeyframeRetrieval = SLAM.LoopClosure.RGBDKeyframeRetrieval;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLoopVerification = SLAM.LoopClosure.RGBDLoopVerification;
+  import RGBDOpticalPointCovariance = SLAM.Localization.RGBDOpticalPointCovariance;
+  import RGBDUncertaintyInverse6 = SLAM.Localization.RGBDUncertaintyInverse6;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
+  import RegistrationPairResidual = Vision.Registration.RegistrationPairResidual;
 
   constant Integer nodeCapacity = RGBDKeyframes.keyframeCapacity;
   constant Integer edgeCapacity = 256;

@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Microduck;
+within Vehicles.Microduck;
 package Sensors "Inertial processing; RGB and ToF are rendered by Three.js"
   function specificForce "Accelerometer at an offset: acceleration minus gravity"
     input Real worldToBody[3,3];

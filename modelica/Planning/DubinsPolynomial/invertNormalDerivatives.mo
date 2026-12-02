@@ -1,4 +1,4 @@
-within Robotics.Planning.DubinsPolynomial;
+within Planning.DubinsPolynomial;
 function invertNormalDerivatives
   "Invert true unit-speed normal derivatives to nominal-distance offset derivatives"
   input Real offset;

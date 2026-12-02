@@ -1,4 +1,4 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // Nominal INS without visual corrections. Body FLU inputs; world ENU outputs.
 // Quaternion [w,x,y,z] rotates body to world. Rumoca integrates held IMU samples.
 model ModelicaInertial

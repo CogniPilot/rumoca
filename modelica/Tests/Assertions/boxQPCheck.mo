@@ -1,4 +1,4 @@
-within Robotics.Tests.Assertions;
+within Tests.Assertions;
 function boxQPCheck "Error of a cold-start boxQP solve against a known optimum and active set"
   input Real H[:, size(H, 1)];
   input Real g[size(H, 1)];
@@ -14,7 +14,7 @@ protected
   Integer iterations;
   Boolean converged;
 algorithm
-  (x, active, residual, iterations, converged) := Numerics.Optimization.boxQP(H, g, lower, upper);
+  (x, active, residual, iterations, converged) := Optimization.boxQP(H, g, lower, upper);
   error := 0.0;
   for i in 1:size(H, 1) loop
     error := max(error, abs(x[i] - expected[i]));

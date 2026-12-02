@@ -1,8 +1,8 @@
-within Robotics.Tests;
+within Tests;
 
 model MultisensorAidingTests
   "Simultaneous aiding, exactly-once consumption, and independent rejection health"
-    Robotics.Estimation.StrapdownINS.ESKF.Estimator estimator(samplePeriod=0.01,
+    Estimation.StrapdownINS.ESKF.Estimator estimator(samplePeriod=0.01,
       barometerBiasCalibrationSamples=5);
   equation
     estimator.reset = false;

@@ -1,9 +1,9 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block CommandMapping "Map pilot input into rate, attitude, and thrust demands"
-  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
+  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
 
   parameter Real samplePeriod(unit="s") = 0.001;
   parameter Real maxRollPitchRateRadS(unit="rad/s") = 6.0;
@@ -19,8 +19,8 @@ protected
 
 algorithm
   when sample(0.0, samplePeriod) then
-    normalizedStick := Numerics.MathUtilities.clipVector(pilot.stick, -1.0, 1.0);
-    commands.throttleInput := Numerics.MathUtilities.clip(pilot.throttle, 0.0, 1.0);
+    normalizedStick := MathUtilities.clipVector(pilot.stick, -1.0, 1.0);
+    commands.throttleInput := MathUtilities.clip(pilot.throttle, 0.0, 1.0);
 
     commands.acroRateDesired_rad_s :=
       {maxRollPitchRateRadS, maxRollPitchRateRadS, maxYawRateRadS}

@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Dcm;
+within LieGroups.SO3.Dcm;
 function log_map "Logarithmic map: DCM -> so(3) rotation vector"
   input Real R[3,3] "Rotation matrix";
   output Real v[3] "Rotation vector";

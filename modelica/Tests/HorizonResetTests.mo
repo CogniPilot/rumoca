@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model HorizonResetTests
   "The packet epoch is re-anchored by a mid-run reset and never drifts from
@@ -24,7 +24,7 @@ model HorizonResetTests
      continuous equation at all and OpenModelica index reduction refuses to
      build one. Not under test.";
 
-  Robotics.Estimation.FusionHorizon.OutputPredictor driven(
+  Estimation.FusionHorizon.OutputPredictor driven(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,

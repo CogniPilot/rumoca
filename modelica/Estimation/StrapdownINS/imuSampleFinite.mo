@@ -1,8 +1,8 @@
-within Robotics.Estimation.StrapdownINS;
+within Estimation.StrapdownINS;
 
 function imuSampleFinite
   "True when every numeric field of an inertial sample is finite and usable"
-  input Robotics.Avionics.ImuSample imu;
+  input Avionics.ImuSample imu;
   output Boolean finite;
 algorithm
   // AFFIRMATIVE ADMISSION. The prediction path has no innovation gate in front

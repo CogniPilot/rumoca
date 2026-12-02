@@ -1,8 +1,8 @@
-within Robotics.RigidBody;
+within RigidBody;
 function wrenchPower "Supply rate for a body-frame wrench"
-  input Robotics.RigidBody.State state;
-  input Robotics.RigidBody.Wrench wrench;
+  input RigidBody.State state;
+  input RigidBody.Wrench wrench;
   output Real power;
 algorithm
-  power := Robotics.RigidBody.portPower(wrench, Robotics.RigidBody.bodyTwist(state));
+  power := RigidBody.portPower(wrench, RigidBody.bodyTwist(state));
 end wrenchPower;

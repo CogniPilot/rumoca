@@ -1,11 +1,11 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 record Tuning
   "Fixed filter tuning held constant across every estimator tick"
   NominalState initialState
     "Nominal state used when no aiding source can seed initialization";
-  Robotics.Estimation.StrapdownINS.InitialVariances initialVariances;
-  Robotics.Estimation.StrapdownINS.ProcessNoise processNoise;
+  Estimation.StrapdownINS.InitialVariances initialVariances;
+  Estimation.StrapdownINS.ProcessNoise processNoise;
   VarianceLimits varianceLimits;
   Real innovationGate
     "Per-degree-of-freedom NIS gate; non-positive disables";

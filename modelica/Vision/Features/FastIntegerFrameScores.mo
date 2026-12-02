@@ -1,11 +1,11 @@
-within Robotics.Vision.Features;
+within Vision.Features;
 // Exact integer FAST-9 scores on channel sums s = r+g+b of an 8-bit raster.
 // Scores and floor are in sum units (three times grey levels); every target
 // (scalar, SIMD, GPU) computes identical values.
 function FastIntegerFrameScores
-  import FastIntegerCircleCanReachScore = Robotics.Vision.Features.FastIntegerCircleCanReachScore;
-  import FastIntegerCircleScore = Robotics.Vision.Features.FastIntegerCircleScore;
-  import FastCircleStencil = Robotics.Vision.Features.FastCircleStencil;
+  import FastIntegerCircleCanReachScore = Vision.Features.FastIntegerCircleCanReachScore;
+  import FastIntegerCircleScore = Vision.Features.FastIntegerCircleScore;
+  import FastCircleStencil = Vision.Features.FastCircleStencil;
 
   input Real rgb[:,:,:] "Finite, integer-valued 8-bit channels in 0..255; integer() floors other values";
   input Boolean enabled = true;

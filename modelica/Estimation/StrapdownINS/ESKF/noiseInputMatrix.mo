@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function noiseInputMatrix "Map continuous IMU and bias noise into the tangent"
   output Real G[TangentLength, ProcessNoiseLength];

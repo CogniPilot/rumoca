@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function correctLinear
   "Vectorized Joseph-form correction in the local right-error tangent space"
@@ -33,7 +33,7 @@ function correctLinear
   output State corrected;
   output Boolean accepted;
   output Integer rejectionReason
-    "Robotics.Estimation.StrapdownINS.Correction* code; Accepted when the
+    "Estimation.StrapdownINS.Correction* code; Accepted when the
      correction was applied, and a named rejection cause otherwise";
   output Real normalizedInnovationSquared
     "Innovation residual squared after whitening by its predicted covariance";
@@ -121,21 +121,21 @@ algorithm
   measurementColumns := zeros(measurementLength, TangentLength);
   measurementRoot := zeros(measurementLength, measurementLength);
   if predicted.useSquareRootCovariance then
-    (noiseStateRoot, crossFactorized) := Numerics.LinearAlgebra.solveLower(
+    (noiseStateRoot, crossFactorized) := LinearAlgebra.solveLower(
       predicted.covarianceRoot, measurementStateCrossCovariance);
-    (measurementRoot, noiseFactorized) := Numerics.LinearAlgebra.factorPSD(
+    (measurementRoot, noiseFactorized) := LinearAlgebra.factorPSD(
       measurementCovariance - transpose(noiseStateRoot) * noiseStateRoot);
     measurementColumns := H * predicted.covarianceRoot
       + transpose(noiseStateRoot);
     crossCovariance := predicted.covarianceRoot * transpose(measurementColumns);
-    innovationRoot := Numerics.LinearAlgebra.covarianceRoot(
+    innovationRoot := LinearAlgebra.covarianceRoot(
       cat(2, measurementColumns, measurementRoot));
     augmentedRhs := zeros(measurementLength, TangentLength + 2);
     augmentedRhs[:, 1:TangentLength] := transpose(crossCovariance);
     augmentedRhs[:, TangentLength + 1] := residual;
     augmentedRhs[:, TangentLength + 2] := barometerInnovationCrossCovariance;
     (augmentedSolution, whitened, factorized) :=
-      Numerics.LinearAlgebra.solveCovarianceRoot(innovationRoot, augmentedRhs);
+      LinearAlgebra.solveCovarianceRoot(innovationRoot, augmentedRhs);
     factorized := factorized and crossFactorized and noiseFactorized;
     normalizedInnovationSquared := whitened[:, TangentLength + 1]
       * whitened[:, TangentLength + 1];
@@ -143,19 +143,19 @@ algorithm
     crossFactorized := true;
     noiseStateRoot := zeros(TangentLength, measurementLength);
     if correlatedMeasurement then
-      (priorRoot, crossFactorized) := Numerics.LinearAlgebra.factorPSD(predicted.covariance);
-      (noiseStateRoot, noiseFactorized) := Numerics.LinearAlgebra.solveLower(
+      (priorRoot, crossFactorized) := LinearAlgebra.factorPSD(predicted.covariance);
+      (noiseStateRoot, noiseFactorized) := LinearAlgebra.solveLower(
         priorRoot, measurementStateCrossCovariance);
       crossFactorized := crossFactorized and noiseFactorized;
     end if;
-    (measurementRoot, noiseFactorized) := Numerics.LinearAlgebra.factorPSD(
+    (measurementRoot, noiseFactorized) := LinearAlgebra.factorPSD(
       measurementCovariance
         - transpose(noiseStateRoot) * noiseStateRoot);
     measurementCovarianceUsable := measurementCovarianceUsable
       and crossFactorized and noiseFactorized;
-    crossCovariance := Numerics.LinearAlgebra.SymmetricMatrix.mulDense(predicted.covariance, transpose(H))
+    crossCovariance := LinearAlgebra.SymmetricMatrix.mulDense(predicted.covariance, transpose(H))
       + measurementStateCrossCovariance;
-    innovationCovariance := Numerics.LinearAlgebra.symmetrize(
+    innovationCovariance := LinearAlgebra.symmetrize(
       H * crossCovariance
         + transpose(measurementStateCrossCovariance) * transpose(H)
         + measurementCovariance);
@@ -163,7 +163,7 @@ algorithm
     augmentedRhs[:, 1:TangentLength] := transpose(crossCovariance);
     augmentedRhs[:, TangentLength + 1] := residual;
     augmentedRhs[:, TangentLength + 2] := barometerInnovationCrossCovariance;
-    (augmentedSolution, factorized) := Numerics.LinearAlgebra.solveSPD(
+    (augmentedSolution, factorized) := LinearAlgebra.solveSPD(
       innovationCovariance, augmentedRhs);
     normalizedInnovationSquared :=
       residual * augmentedSolution[:, TangentLength + 1];
@@ -194,7 +194,7 @@ algorithm
       barometerGain := augmentedSolution[:, TangentLength + 2];
       barometerNavigationErrorMap := -transpose(H) * barometerGain;
       navigationBarometerCrossCovariance :=
-        Numerics.LinearAlgebra.SymmetricMatrix.mulDenseVector(predicted.covariance,
+        LinearAlgebra.SymmetricMatrix.mulDenseVector(predicted.covariance,
           barometerNavigationErrorMap)
         + predicted.barometerBiasCrossCovariance
         - measurementStateCrossCovariance * barometerGain;
@@ -225,7 +225,7 @@ algorithm
       correctedNominal := inject(nominal, correction);
     end if;
     if predicted.useSquareRootCovariance then
-      correctedRoot := Numerics.LinearAlgebra.covarianceRoot(cat(2,
+      correctedRoot := LinearAlgebra.covarianceRoot(cat(2,
         predicted.covarianceRoot - gain * measurementColumns,
         gain * measurementRoot));
       resetJacobian := identity(TangentLength);
@@ -233,20 +233,20 @@ algorithm
         resetJacobian := SemiDirectBias.resetJacobian(correction);
       else
         resetRotationJacobian :=
-          Robotics.LieGroups.SE23.Quat.right_jacobian(correction[1:9]);
+          LieGroups.SE23.Quat.right_jacobian(correction[1:9]);
         resetJacobian := cat(1,
           cat(2, resetRotationJacobian, zeros(9, 6)),
           cat(2, zeros(6, 9), identity(6)));
       end if;
-      correctedRoot := Numerics.LinearAlgebra.covarianceRoot(resetJacobian * correctedRoot);
+      correctedRoot := LinearAlgebra.covarianceRoot(resetJacobian * correctedRoot);
       correctedBarometerCrossCovariance :=
         resetJacobian * correctedBarometerCrossCovariance;
-      correctedCovariance := Numerics.LinearAlgebra.symmetrize(
-        Numerics.LinearAlgebra.SymmetricMatrix.unpack(TangentLength, Numerics.LinearAlgebra.SymmetricMatrix.gram(transpose(correctedRoot))));
+      correctedCovariance := LinearAlgebra.symmetrize(
+        LinearAlgebra.SymmetricMatrix.unpack(TangentLength, LinearAlgebra.SymmetricMatrix.gram(transpose(correctedRoot))));
     else
       josephFactor := identity(TangentLength) - gain * H;
-      posteriorCovariance := Numerics.LinearAlgebra.symmetrize(
-        Numerics.LinearAlgebra.josephUpdate(
+      posteriorCovariance := LinearAlgebra.symmetrize(
+        LinearAlgebra.josephUpdate(
           josephFactor,
           predicted.covariance,
           gain,
@@ -255,15 +255,15 @@ algorithm
         // Cov((I-KH)e - K v) includes both cross terms when Cov(e,v) != 0.
         // This generalized Joseph form remains valid for the effective gain
         // after the attitude trust limit and consider projection above.
-        posteriorCovariance := Numerics.LinearAlgebra.symmetrize(posteriorCovariance
-          - Numerics.LinearAlgebra.SymmetricMatrix.unpack(TangentLength,
-            Numerics.LinearAlgebra.SymmetricMatrix.crossSum(
+        posteriorCovariance := LinearAlgebra.symmetrize(posteriorCovariance
+          - LinearAlgebra.SymmetricMatrix.unpack(TangentLength,
+            LinearAlgebra.SymmetricMatrix.crossSum(
               josephFactor * measurementStateCrossCovariance, gain)));
       end if;
       if useSemiDirectBias then
         resetJacobian := SemiDirectBias.resetJacobian(correction);
-        correctedCovariance := Numerics.LinearAlgebra.symmetrize(
-          Numerics.LinearAlgebra.transformCovariance(resetJacobian, posteriorCovariance));
+        correctedCovariance := LinearAlgebra.symmetrize(
+          LinearAlgebra.transformCovariance(resetJacobian, posteriorCovariance));
         correctedBarometerCrossCovariance :=
           resetJacobian * correctedBarometerCrossCovariance;
       else
@@ -273,8 +273,8 @@ algorithm
         // it through: only the nonzero blocks are multiplied. The symmetric path computes
         // only the independent output triangle; the dense compatibility path
         // preserves nonsymmetric input behavior.
-        resetRotationJacobian := Robotics.LieGroups.SE23.Quat.right_jacobian(correction[1:9]);
-        correctedCovariance := Numerics.LinearAlgebra.symmetrize(
+        resetRotationJacobian := LieGroups.SE23.Quat.right_jacobian(correction[1:9]);
+        correctedCovariance := LinearAlgebra.symmetrize(
           conjugateReset(
             resetRotationJacobian, posteriorCovariance));
         correctedBarometerCrossCovariance := cat(1,

@@ -1,9 +1,9 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Time-zero initialization is a separate source transaction, not h=0 prediction.
 // The outer owner schedules it once and publishes the complete returned tuple.
 model RGBDInertialLocalizationInitialize
-  import InitializeRGBDLocalization = Robotics.SLAM.Localization.InitializeRGBDLocalization;
-  import RGBDInertialLocalizationInterface = Robotics.SLAM.Localization.RGBDInertialLocalizationInterface;
+  import InitializeRGBDLocalization = SLAM.Localization.InitializeRGBDLocalization;
+  import RGBDInertialLocalizationInterface = SLAM.Localization.RGBDInertialLocalizationInterface;
 
   extends RGBDInertialLocalizationInterface;
   input Real pixels[featureCapacity,2];

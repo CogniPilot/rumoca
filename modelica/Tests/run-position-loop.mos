@@ -1,25 +1,25 @@
-// Robotics.Tests.PositionLoopStabilityTests is simulated AS A TOP-LEVEL MODEL, not
-// through Robotics.Tests.All. Its variables are all constant-foldable, and when the
-// model is instantiated as a component of Robotics.Tests.All OpenModelica evaluates
-// the whole thing away at translation: the generated code for Robotics.Tests.All
+// Tests.PositionLoopStabilityTests is simulated AS A TOP-LEVEL MODEL, not
+// through Tests.All. Its variables are all constant-foldable, and when the
+// model is instantiated as a component of Tests.All OpenModelica evaluates
+// the whole thing away at translation: the generated code for Tests.All
 // contains none of these assertion messages, and rewriting every Routh
 // condition to the impossible `> 1.0e9` still leaves Tests/run.mos green.
 // Simulated on its own the same mutations all fail, so this is the entry
 // point that actually gates the property.
 setCommandLineOptions("--std=3.6");
 
-if not loadModel(Robotics) then
+if not loadModel(Tests) then
   print(getErrorString());
   exit(1);
 end if;
 
-print(checkModel(Robotics.Tests.PositionLoopStabilityTests));
+print(checkModel(Tests.PositionLoopStabilityTests));
 print(getErrorString());
 
 testOutputDirectory := getTempDirectoryPath();
 cd(testOutputDirectory);
 res := simulate(
-  Robotics.Tests.PositionLoopStabilityTests,
+  Tests.PositionLoopStabilityTests,
   startTime=0.0,
   stopTime=0.0,
   numberOfIntervals=1,

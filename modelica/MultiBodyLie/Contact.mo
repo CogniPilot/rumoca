@@ -1,4 +1,4 @@
-within Robotics.MultiBodyLie;
+within MultiBodyLie;
 package Contact "Smooth sphere contact against the ground plane z = 0 (world z up)"
   // Ground contact for MultiBody bodies, written as plain Modelica math.
   //
@@ -76,5 +76,5 @@ package Contact "Smooth sphere contact against the ground plane z = 0 (world z u
     end for;
   end groundWrench;
 
-  function contactSoftplus = .Robotics.Collision.contactSoftplus;
+  function contactSoftplus = .Collision.contactSoftplus;
 end Contact;

@@ -1,4 +1,4 @@
-within Robotics.RigidBody;
+within RigidBody;
 record State "Rigid-body state in world position and body velocity coordinates"
   Real worldPosition[3] "World position [m]";
   Real bodyVelocity[3] "Body-frame linear velocity [m/s]";

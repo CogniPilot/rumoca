@@ -1,9 +1,9 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Time-zero source initialization with the full original raster and selection.
 // No h/IMU prediction component is instantiated; the outer owner schedules once.
 model RGBDFastInertialLocalizationInitialize
-  import InitializeFastRGBDLocalization = Robotics.SLAM.Localization.InitializeFastRGBDLocalization;
-  import RGBDInertialLocalizationInterface = Robotics.SLAM.Localization.RGBDInertialLocalizationInterface;
+  import InitializeFastRGBDLocalization = SLAM.Localization.InitializeFastRGBDLocalization;
+  import RGBDInertialLocalizationInterface = SLAM.Localization.RGBDInertialLocalizationInterface;
 
   extends RGBDInertialLocalizationInterface;
   parameter Real selectedFeatureLimit = 350.0;

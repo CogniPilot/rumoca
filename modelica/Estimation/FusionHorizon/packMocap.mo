@@ -1,7 +1,7 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function packMocap "Flatten one mocap sample into a queue row"
-  input Robotics.Avionics.MocapSample measurement;
+  input Avionics.MocapSample measurement;
   output Real row[MocapMeasurementLength];
 algorithm
   // THE ONE PLACE THE MOCAP QUEUE LAYOUT IS KNOWN, together with

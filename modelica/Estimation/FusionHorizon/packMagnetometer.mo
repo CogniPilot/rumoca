@@ -1,7 +1,7 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function packMagnetometer "Flatten one magnetometer sample into a queue row"
-  input Robotics.Avionics.MagnetometerSample measurement;
+  input Avionics.MagnetometerSample measurement;
   output Real row[MagnetometerMeasurementLength];
 algorithm
   row := cat(1,

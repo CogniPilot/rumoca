@@ -1,4 +1,4 @@
-within Robotics.Tests.JacobianRuleTests;
+within Tests.JacobianRuleTests;
 model Se23Group "SE_2(3) product and inverse rules against central differences"
   constant Real step = 1.0e-6 "Central-difference step";
   constant Integer trials = 6 "Randomized points";
@@ -7,8 +7,8 @@ model Se23Group "SE_2(3) product and inverse rules against central differences"
      eps*50/h, about 1e-8; measured worst case 1.2e-8";
   Real worst[3] "product left factor, product right factor, inverse";
 equation
-  worst = Robotics.Tests.RuleChecks.se23GroupRuleResiduals(50.0, step, trials);
-  assert(Robotics.Tests.Assertions.maxAbsVector(worst) < tolerance,
+  worst = Tests.RuleChecks.se23GroupRuleResiduals(50.0, step, trials);
+  assert(Tests.Assertions.maxAbsVector(worst) < tolerance,
     "SE_2(3) group rules disagree with central differences");
   annotation(Documentation(info="<html>
     <p>These three rules are what gives <code>adjoint</code> its operational

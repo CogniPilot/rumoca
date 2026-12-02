@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model MocapWaypointMission
   "Motion-capture-navigated takeoff, box, and landing inside a rig volume"
@@ -25,7 +25,7 @@ model MocapWaypointMission
     yaw better than a magnetometer can in a hall full of steel, and absolute
     altitude better than an indoor pressure datum.</p>
     <p>Poses arrive 20 ms old through
-    <code>Robotics.Vehicles.Rdd2.mocapRigToWorld</code>, so this mission flies on the
+    <code>Vehicles.Rdd2.mocapRigToWorld</code>, so this mission flies on the
     age-alignment stanza in <code>correctMocap</code> rather than merely
     containing it.</p>
     </html>"));

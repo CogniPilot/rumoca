@@ -1,4 +1,4 @@
-within Numerics.Optimization.Internal;
+within Optimization.Internal;
 function boxResidual "Largest independent coordinate projected displacement at x"
   input Real H[:, size(H, 1)];
   input Real g[size(H, 1)];

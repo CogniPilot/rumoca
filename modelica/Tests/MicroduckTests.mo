@@ -1,7 +1,7 @@
-within Robotics.Tests;
+within Tests;
 package MicroduckTests "Microduck assembly: start pose against the rest-tree kinematics"
   model InitialPose "The start height computed from the rest tree puts the lowest sole sphere 1 mm above the ground"
-    Robotics.Vehicles.Microduck.Robot robot;
+    Vehicles.Microduck.Robot robot;
     Real soleCorner[2,4,3](each unit="m") "Sole contact-sphere centres, world";
     Real lowest(unit="m") "Lowest sole-sphere bottom";
   protected

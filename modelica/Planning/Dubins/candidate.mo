@@ -1,12 +1,12 @@
-within Robotics.Planning.Dubins;
+within Planning.Dubins;
 function candidate "Evaluate one classical Dubins path family"
   input Real startPosition[2];
   input Real startHeading;
   input Real goalPosition[2];
   input Real goalHeading;
   input Real turnRadius;
-  input Robotics.Planning.Dubins.PathType pathType;
-  output Robotics.Planning.Dubins.Candidate result;
+  input Planning.Dubins.PathType pathType;
+  output Planning.Dubins.Candidate result;
 protected
   Real dx;
   Real dy;
@@ -27,8 +27,8 @@ algorithm
   dy := (goalPosition[2] - startPosition[2]) / turnRadius;
   d := sqrt(dx * dx + dy * dy);
   direction := if d > 1.0e-14 then atan2(dy, dx) else 0.0;
-  alpha := Robotics.Planning.Dubins.mod2pi(startHeading - direction);
-  beta := Robotics.Planning.Dubins.mod2pi(goalHeading - direction);
+  alpha := Planning.Dubins.mod2pi(startHeading - direction);
+  beta := Planning.Dubins.mod2pi(goalHeading - direction);
   result.pathType := pathType;
   result.feasible := true;
   t := 0.0;
@@ -42,8 +42,8 @@ algorithm
     if pSquared >= -1.0e-12 then
       p := sqrt(max(0.0, pSquared));
       q := atan2(cos(beta) - cos(alpha), temporary);
-      t := Robotics.Planning.Dubins.mod2pi(-alpha + q);
-      q := Robotics.Planning.Dubins.mod2pi(beta - q);
+      t := Planning.Dubins.mod2pi(-alpha + q);
+      q := Planning.Dubins.mod2pi(beta - q);
     else
       result.feasible := false;
     end if;
@@ -54,8 +54,8 @@ algorithm
     if pSquared >= -1.0e-12 then
       p := sqrt(max(0.0, pSquared));
       q := atan2(cos(alpha) - cos(beta), temporary);
-      t := Robotics.Planning.Dubins.mod2pi(alpha - q);
-      q := Robotics.Planning.Dubins.mod2pi(-beta + q);
+      t := Planning.Dubins.mod2pi(alpha - q);
+      q := Planning.Dubins.mod2pi(-beta + q);
     else
       result.feasible := false;
     end if;
@@ -66,8 +66,8 @@ algorithm
       p := sqrt(max(0.0, pSquared));
       temporary := atan2(-cos(alpha) - cos(beta),
         d + sin(alpha) + sin(beta)) - atan2(-2.0, p);
-      t := Robotics.Planning.Dubins.mod2pi(-alpha + temporary);
-      q := Robotics.Planning.Dubins.mod2pi(-beta + temporary);
+      t := Planning.Dubins.mod2pi(-alpha + temporary);
+      q := Planning.Dubins.mod2pi(-beta + temporary);
     else
       result.feasible := false;
     end if;
@@ -78,8 +78,8 @@ algorithm
       p := sqrt(max(0.0, pSquared));
       temporary := atan2(cos(alpha) + cos(beta),
         d - sin(alpha) - sin(beta)) - atan2(2.0, p);
-      t := Robotics.Planning.Dubins.mod2pi(alpha - temporary);
-      q := Robotics.Planning.Dubins.mod2pi(beta - temporary);
+      t := Planning.Dubins.mod2pi(alpha - temporary);
+      q := Planning.Dubins.mod2pi(beta - temporary);
     else
       result.feasible := false;
     end if;
@@ -88,11 +88,11 @@ algorithm
       + 2.0 * d * (sin(alpha) - sin(beta))) / 8.0;
     if abs(temporary) <= 1.0 + 1.0e-12 then
       temporary := max(-1.0, min(1.0, temporary));
-      p := Robotics.Planning.Dubins.mod2pi(twoPi - acos(temporary));
-      t := Robotics.Planning.Dubins.mod2pi(alpha
+      p := Planning.Dubins.mod2pi(twoPi - acos(temporary));
+      t := Planning.Dubins.mod2pi(alpha
         - atan2(cos(alpha) - cos(beta), d - sin(alpha) + sin(beta))
         + 0.5 * p);
-      q := Robotics.Planning.Dubins.mod2pi(alpha - beta - t + p);
+      q := Planning.Dubins.mod2pi(alpha - beta - t + p);
     else
       result.feasible := false;
     end if;
@@ -101,11 +101,11 @@ algorithm
       + 2.0 * d * (-sin(alpha) + sin(beta))) / 8.0;
     if abs(temporary) <= 1.0 + 1.0e-12 then
       temporary := max(-1.0, min(1.0, temporary));
-      p := Robotics.Planning.Dubins.mod2pi(twoPi - acos(temporary));
-      t := Robotics.Planning.Dubins.mod2pi(-alpha
+      p := Planning.Dubins.mod2pi(twoPi - acos(temporary));
+      t := Planning.Dubins.mod2pi(-alpha
         - atan2(cos(alpha) - cos(beta), d + sin(alpha) - sin(beta))
         + 0.5 * p);
-      q := Robotics.Planning.Dubins.mod2pi(beta - alpha - t + p);
+      q := Planning.Dubins.mod2pi(beta - alpha - t + p);
     else
       result.feasible := false;
     end if;

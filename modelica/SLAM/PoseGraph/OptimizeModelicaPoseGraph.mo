@@ -1,8 +1,8 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 function OptimizeModelicaPoseGraph
-  import PGGraphCost = Robotics.SLAM.PoseGraph.PGGraphCost;
-  import PGRun = Robotics.SLAM.PoseGraph.PGRun;
-  import PGValidateGraph = Robotics.SLAM.PoseGraph.PGValidateGraph;
+  import PGGraphCost = SLAM.PoseGraph.PGGraphCost;
+  import PGRun = SLAM.PoseGraph.PGRun;
+  import PGValidateGraph = SLAM.PoseGraph.PGValidateGraph;
 
   input Real position[:,3]; input Real rotation[size(position,1),3,3]; input Real nodeMask[size(position,1)];
   input Real edgeMask[:]; input Real fromNode[size(edgeMask,1)]; input Real toNode[size(edgeMask,1)];

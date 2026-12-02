@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model StrapdownGpsSeedTimestampTests
   extends StrapdownEstimatorInterfaceTests.Harness(

@@ -1,8 +1,8 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 function UpdateCatalogLandmarkMap
-  import RGBDLandmarkCatalog = Robotics.SLAM.Mapping.RGBDLandmarkCatalog;
-  import RGBDLandmarkMapInterface = Robotics.SLAM.Mapping.RGBDLandmarkMapInterface;
-  import UpdateAnchoredLandmarkMap = Robotics.SLAM.Mapping.UpdateAnchoredLandmarkMap;
+  import RGBDLandmarkCatalog = SLAM.Mapping.RGBDLandmarkCatalog;
+  import RGBDLandmarkMapInterface = SLAM.Mapping.RGBDLandmarkMapInterface;
+  import UpdateAnchoredLandmarkMap = SLAM.Mapping.UpdateAnchoredLandmarkMap;
 
   extends RGBDLandmarkMapInterface;
   input Real previousLocalPoint[size(previousOccupied,1),3];

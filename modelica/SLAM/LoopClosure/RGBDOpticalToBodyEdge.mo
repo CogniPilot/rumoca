@@ -1,12 +1,12 @@
-within Robotics.SLAM.LoopClosure;
+within SLAM.LoopClosure;
 // Convert an already verified optical registration into the product residual
 // used by ModelicaPoseGraph. This component does not verify correspondences,
 // admit graph edges, or resolve correlations between reused images.
 // Dependencies: RGBDRegistrationUncertainty.mo (rotation/SPD helpers).
 function RGBDOpticalToBodyEdge
-  import RGBDUncertaintyInverse6 = Robotics.SLAM.Localization.RGBDUncertaintyInverse6;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
-  import RGBDUncertaintySkew = Robotics.SLAM.Localization.RGBDUncertaintySkew;
+  import RGBDUncertaintyInverse6 = SLAM.Localization.RGBDUncertaintyInverse6;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
+  import RGBDUncertaintySkew = SLAM.Localization.RGBDUncertaintySkew;
 
   input Real currentFromReference[3,3];
   input Real opticalTranslation[3];
@@ -72,7 +72,7 @@ algorithm
           J[4:6,4:6] := currentOpticalToBody;
           // Only roundoff asymmetry within the SPD helper's tolerance is
           // averaged. No damping or covariance floor invents an accepted edge.
-          covarianceCandidate := Numerics.LinearAlgebra.transformCovariance(J,Numerics.LinearAlgebra.symmetrize(opticalCovariance));
+          covarianceCandidate := LinearAlgebra.transformCovariance(J,LinearAlgebra.symmetrize(opticalCovariance));
           covarianceCandidate := (covarianceCandidate+transpose(covarianceCandidate))/2.0;
           (inverseCandidate,edgeValid,minimumScaledPivot) :=
             RGBDUncertaintyInverse6(covarianceCandidate,minimumPivot);

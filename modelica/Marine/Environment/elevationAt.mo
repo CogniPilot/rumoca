@@ -1,4 +1,4 @@
-within Robotics.Marine.Environment;
+within Marine.Environment;
 function elevationAt "Periodic bilinear elevation on an east-north grid"
   input Real grid[:,:],east,north,period;
   output Real elevation;

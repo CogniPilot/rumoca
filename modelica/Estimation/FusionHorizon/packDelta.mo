@@ -1,7 +1,7 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function packDelta "Flatten one delta into a ring row"
-  input Robotics.Estimation.FusionHorizon.Delta delta;
+  input Estimation.FusionHorizon.Delta delta;
   output Real row[DeltaLength];
 algorithm
   // The ring is one dense Real matrix rather than nine parallel arrays so the

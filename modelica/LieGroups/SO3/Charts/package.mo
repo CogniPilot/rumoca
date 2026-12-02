@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3;
+within LieGroups.SO3;
 package Charts "Swappable local coordinate charts on SO(3) about a base orientation"
   annotation(Documentation(info="<html>
     <p>A chart gives three local coordinates <code>delta</code> to a neighbourhood of a base
@@ -13,18 +13,18 @@ package Charts "Swappable local coordinate charts on SO(3) about a base orientat
     angular velocity, so a model with body-frame <code>omega</code> writes
     <code>der(delta) = Chart.rate(delta, omega)</code>.</p>
     <p><b>Swapping.</b> Write a model against
-    <code>replaceable package Chart = ... constrainedby Robotics.LieGroups.SO3.Charts.PartialChart</code> and
+    <code>replaceable package Chart = ... constrainedby LieGroups.SO3.Charts.PartialChart</code> and
     redeclare it. A tool's linearization of that model is then taken in the chosen chart. See
-    <a href=\"modelica://Robotics.LieGroups.SO3.Charts.Examples.RigidBodyInChart\">Examples.RigidBodyInChart</a>.
-    For long runs, <a href=\"modelica://Robotics.LieGroups.SO3.Charts.Examples.RigidBodyRecentered\">Examples.RigidBodyRecentered</a>
+    <a href=\"modelica://LieGroups.SO3.Charts.Examples.RigidBodyInChart\">Examples.RigidBodyInChart</a>.
+    For long runs, <a href=\"modelica://LieGroups.SO3.Charts.Examples.RigidBodyRecentered\">Examples.RigidBodyRecentered</a>
     keeps the chart small by recentering its base at events. For fixed-step targets,
-    <a href=\"modelica://Robotics.LieGroups.SO3.Charts.Examples.RigidBodyLieEuler\">Examples.RigidBodyLieEuler</a> steps the
+    <a href=\"modelica://LieGroups.SO3.Charts.Examples.RigidBodyLieEuler\">Examples.RigidBodyLieEuler</a> steps the
     orientation directly on the group.</p>
-    <p><b>Which chart matters when.</b> The symmetric charts <a href=\"modelica://Robotics.LieGroups.SO3.Charts.Exp\">Exp</a>,
-    <a href=\"modelica://Robotics.LieGroups.SO3.Charts.Cayley\">Cayley</a> and <a href=\"modelica://Robotics.LieGroups.SO3.Charts.Mrp\">Mrp</a>
+    <p><b>Which chart matters when.</b> The symmetric charts <a href=\"modelica://LieGroups.SO3.Charts.Exp\">Exp</a>,
+    <a href=\"modelica://LieGroups.SO3.Charts.Cayley\">Cayley</a> and <a href=\"modelica://LieGroups.SO3.Charts.Mrp\">Mrp</a>
     satisfy <code>to_Quat(-delta) = to_Quat(delta)^(-1)</code>, so their transition maps differ from each other
     only at third order. A linearization at <code>delta = 0</code> therefore gives identical A and B in any of them, even off
-    equilibrium. <a href=\"modelica://Robotics.LieGroups.SO3.Charts.EulerB321\">EulerB321</a> is not symmetric, and gives a
+    equilibrium. <a href=\"modelica://LieGroups.SO3.Charts.EulerB321\">EulerB321</a> is not symmetric, and gives a
     different A whenever the linearization point is not an equilibrium. The choice among symmetric charts matters
     away from the base: validity range, distance to singularity, and cost.</p>
   </html>"));

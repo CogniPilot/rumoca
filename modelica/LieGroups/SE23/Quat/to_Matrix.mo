@@ -1,11 +1,11 @@
-within Robotics.LieGroups.SE23.Quat;
+within LieGroups.SE23.Quat;
 function to_Matrix "Convert SE_2(3) element to 5x5 matrix"
   input Real X[10] "{p, v, q}";
   output Real M[5,5] "5x5 matrix {{R, v, p}, {0, I_2}}";
 protected
   Real R[3,3];
 algorithm
-  R := Robotics.LieGroups.SO3.Quat.to_DCM(X[7:10]);
+  R := LieGroups.SO3.Quat.to_DCM(X[7:10]);
   for i in 1:3 loop
     for j in 1:3 loop
       M[i,j] := R[i,j];

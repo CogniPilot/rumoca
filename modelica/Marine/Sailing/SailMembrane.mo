@@ -1,4 +1,4 @@
-within Robotics.Marine.Sailing;
+within Marine.Sailing;
 model SailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed frame"
   constant Integer cols=4,rows=6,n=cols*rows;
   parameter Real roach=0,cutAngle=0 "Foot angle in the unstrained sail pattern";

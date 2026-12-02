@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model SensorCorrectionTests
   "Barometer, terrain, magnetometer, and optical-flow structure checks"
@@ -7,10 +7,10 @@ model SensorCorrectionTests
   protected
     Real mocapAge_s;
     Real mocapVelocity_m_s[3];
-    Robotics.Estimation.StrapdownINS.ESKF.State agedPrior;
-    Robotics.Estimation.StrapdownINS.ESKF.State alignedCorrection;
-    Robotics.Estimation.StrapdownINS.ESKF.State unalignedCorrection;
-    Robotics.Avionics.MocapSample agedMocap;
+    Estimation.StrapdownINS.ESKF.State agedPrior;
+    Estimation.StrapdownINS.ESKF.State alignedCorrection;
+    Estimation.StrapdownINS.ESKF.State unalignedCorrection;
+    Avionics.MocapSample agedMocap;
     Boolean mocapAccepted;
     Integer mocapReason;
     Real nis;
@@ -24,17 +24,17 @@ model SensorCorrectionTests
     Real terrainAltitude_m;
     Real terrainVariance_m2;
     Boolean terrainAccepted;
-    Robotics.Estimation.StrapdownINS.ESKF.State predicted;
-    Robotics.Estimation.StrapdownINS.ESKF.State correctedNear;
-    Robotics.Estimation.StrapdownINS.ESKF.State correctedFar;
+    Estimation.StrapdownINS.ESKF.State predicted;
+    Estimation.StrapdownINS.ESKF.State correctedNear;
+    Estimation.StrapdownINS.ESKF.State correctedFar;
     Boolean acceptedNear;
     Boolean acceptedFar;
     Integer reasonNear;
     Integer reasonFar;
     Real nisNear;
     Real nisFar;
-    Robotics.Avionics.OpticalFlowSample flowNear;
-    Robotics.Avionics.OpticalFlowSample flowFar;
+    Avionics.OpticalFlowSample flowNear;
+    Avionics.OpticalFlowSample flowFar;
     Real magneticFieldWorldEnu_T[3];
     Real headingQuaternion[4];
     Real perturbedQuaternion[4];
@@ -55,10 +55,10 @@ model SensorCorrectionTests
   algorithm
     covariance := identity(15) * 0.01;
     (initialized, bias_m, biasVariance_m2, biasAccepted) :=
-      Robotics.Estimation.StrapdownINS.updateBarometerBias(
+      Estimation.StrapdownINS.updateBarometerBias(
         false, 0.0, 4.0, {0.0, 0.0, 2.0},
         {1.0, 0.0, 0.0, 0.0}, covariance,
-        Robotics.Avionics.BarometerSample(
+        Avionics.BarometerSample(
           valid=true, fresh=true, timestamp_s=0.0,
           altitudeWorldEnu_m=2.4, variance_m2=0.25),
         0.01, 0.0, 4.0, 1.0e-4);
@@ -68,10 +68,10 @@ model SensorCorrectionTests
       "Barometer bias variance did not contract after a valid observation");
 
     (initialized, terrainAltitude_m, terrainVariance_m2, terrainAccepted) :=
-      Robotics.Estimation.StrapdownINS.updateTerrainAltitude(
+      Estimation.StrapdownINS.updateTerrainAltitude(
         false, 0.0, 4.0, {0.0, 0.0, 2.0},
         {1.0, 0.0, 0.0, 0.0}, covariance,
-        Robotics.Avionics.OpticalFlowSample(
+        Avionics.OpticalFlowSample(
           valid=true, fresh=true, timestamp_s=0.0,
           integratedLineOfSight_rad=zeros(2),
           integratedLineOfSightCovariance_rad2=identity(2) * 1.0e-6,
@@ -86,7 +86,7 @@ model SensorCorrectionTests
     assert(terrainVariance_m2 > 0.0 and terrainVariance_m2 < 4.0,
       "Terrain variance did not contract after a valid range observation");
 
-    predicted := Robotics.Estimation.StrapdownINS.ESKF.State(
+    predicted := Estimation.StrapdownINS.ESKF.State(
       barometerBiasCrossCovariance=zeros(15),
       barometerBias_m=0.0, barometerBiasVariance_m2=0.0, useJointBarometerBias=false,
       positionWorldEnu_m={0.0, 0.0, 2.0},
@@ -96,7 +96,7 @@ model SensorCorrectionTests
       accelerometerBiasBodyFlu_m_s2=zeros(3),
       covariance=covariance,
         useSquareRootCovariance=false, covarianceRoot=zeros(15, 15));
-    flowNear := Robotics.Avionics.OpticalFlowSample(
+    flowNear := Avionics.OpticalFlowSample(
       valid=true, fresh=true, timestamp_s=0.0,
       integratedLineOfSight_rad={0.0, 0.005},
       integratedLineOfSightCovariance_rad2=identity(2) * 1.0e-6,
@@ -104,7 +104,7 @@ model SensorCorrectionTests
       integratedGyroscopeCovariance_rad2=identity(3) * 1.0e-8,
       integrationTime_s=0.01, groundDistance_m=2.0,
       groundDistanceVariance_m2=0.01, quality=1.0);
-    flowFar := Robotics.Avionics.OpticalFlowSample(
+    flowFar := Avionics.OpticalFlowSample(
       valid=flowNear.valid, fresh=flowNear.fresh,
       timestamp_s=flowNear.timestamp_s,
       integratedLineOfSight_rad=flowNear.integratedLineOfSight_rad,
@@ -119,13 +119,13 @@ model SensorCorrectionTests
       groundDistanceVariance_m2=flowNear.groundDistanceVariance_m2,
       quality=flowNear.quality);
     (correctedNear, acceptedNear, reasonNear, nisNear) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctOpticalFlow(
+      Estimation.StrapdownINS.ESKF.correctOpticalFlow(
         predicted, flowNear, 6.0);
     (correctedFar, acceptedFar, reasonFar, nisFar) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctOpticalFlow(
+      Estimation.StrapdownINS.ESKF.correctOpticalFlow(
         predicted, flowFar, 6.0);
     assert(acceptedNear and not acceptedFar
-        and reasonFar == Robotics.Estimation.StrapdownINS.CorrectionRejectedGate
+        and reasonFar == Estimation.StrapdownINS.CorrectionRejectedGate
         and nisFar > nisNear,
       "Optical-flow correction did not use co-timed range to form body velocity");
     // THE MAGNETOMETER HEADING JACOBIAN IS NOT YAW-ONLY.
@@ -139,27 +139,27 @@ model SensorCorrectionTests
     // the heading covariance optimistic again.
     magneticFieldWorldEnu_T := {-1.738e-6, 2.0024e-5, -4.7907e-5};
     headingQuaternion :=
-      Robotics.LieGroups.SO3.EulerB321.to_Quat({0.3, 0.15, -0.1});
+      LieGroups.SO3.EulerB321.to_Quat({0.3, 0.15, -0.1});
     perturbation := zeros(3);
     for axis in 1:3 loop
       perturbation[axis] := 1.0e-6;
-      perturbedQuaternion := Robotics.LieGroups.SO3.Quat.product(
-        headingQuaternion, Robotics.LieGroups.SO3.Quat.exp_map(perturbation));
+      perturbedQuaternion := LieGroups.SO3.Quat.product(
+        headingQuaternion, LieGroups.SO3.Quat.exp_map(perturbation));
       (headingPlus, scratchVariance, scratchUsable, scratchYaw,
        scratchTilt) :=
-        Robotics.Estimation.StrapdownINS.magnetometerYawObservation(
+        Estimation.StrapdownINS.magnetometerYawObservation(
           headingQuaternion,
-          transpose(Robotics.LieGroups.SO3.Quat.to_DCM(perturbedQuaternion))
+          transpose(LieGroups.SO3.Quat.to_DCM(perturbedQuaternion))
             * magneticFieldWorldEnu_T,
           identity(3) * 1.0e-13, magneticFieldWorldEnu_T);
       perturbation[axis] := -1.0e-6;
-      perturbedQuaternion := Robotics.LieGroups.SO3.Quat.product(
-        headingQuaternion, Robotics.LieGroups.SO3.Quat.exp_map(perturbation));
+      perturbedQuaternion := LieGroups.SO3.Quat.product(
+        headingQuaternion, LieGroups.SO3.Quat.exp_map(perturbation));
       (headingMinus, scratchVariance, scratchUsable, scratchYaw,
        scratchTilt) :=
-        Robotics.Estimation.StrapdownINS.magnetometerYawObservation(
+        Estimation.StrapdownINS.magnetometerYawObservation(
           headingQuaternion,
-          transpose(Robotics.LieGroups.SO3.Quat.to_DCM(perturbedQuaternion))
+          transpose(LieGroups.SO3.Quat.to_DCM(perturbedQuaternion))
             * magneticFieldWorldEnu_T,
           identity(3) * 1.0e-13, magneticFieldWorldEnu_T);
       numericSensitivity[axis] :=
@@ -168,9 +168,9 @@ model SensorCorrectionTests
     end for;
     (headingNominal, headingVariance_rad2, headingUsable, yawSensitivity,
      tiltSensitivity) :=
-      Robotics.Estimation.StrapdownINS.magnetometerYawObservation(
+      Estimation.StrapdownINS.magnetometerYawObservation(
         headingQuaternion,
-        transpose(Robotics.LieGroups.SO3.Quat.to_DCM(headingQuaternion))
+        transpose(LieGroups.SO3.Quat.to_DCM(headingQuaternion))
           * magneticFieldWorldEnu_T,
         identity(3) * 1.0e-13, magneticFieldWorldEnu_T);
     assert(headingUsable and abs(headingNominal - 0.3) < 1.0e-9,
@@ -203,7 +203,7 @@ model SensorCorrectionTests
     // and the aged one is the one that leaves the state alone.
     mocapAge_s := 0.02;
     mocapVelocity_m_s := {5.0, 0.0, 0.0};
-    agedPrior := Robotics.Estimation.StrapdownINS.ESKF.State(
+    agedPrior := Estimation.StrapdownINS.ESKF.State(
       barometerBiasCrossCovariance=zeros(15),
       barometerBias_m=0.0, barometerBiasVariance_m2=0.0, useJointBarometerBias=false,
       positionWorldEnu_m={10.0, 0.0, 2.0},
@@ -213,7 +213,7 @@ model SensorCorrectionTests
       accelerometerBiasBodyFlu_m_s2=zeros(3),
       covariance=identity(15),
         useSquareRootCovariance=false, covarianceRoot=zeros(15, 15));
-    agedMocap := Robotics.Avionics.MocapSample(
+    agedMocap := Avionics.MocapSample(
       valid=true,
       fresh=true,
       timestamp_s=0.0,
@@ -224,14 +224,14 @@ model SensorCorrectionTests
       attitudeCovarianceBody_rad2=identity(3) * 1.0e-4);
     // Aligned for the age: the measurement agrees with where the vehicle was.
     (alignedCorrection, mocapAccepted, mocapReason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctMocap(
+      Estimation.StrapdownINS.ESKF.correctMocap(
         agedPrior, agedMocap, 0.0, mocapAge_s,
         zeros(3), {0.0, 0.0, 9.81}, {0.0, 0.0, -9.81}, 0.25);
     assert(mocapAccepted,
       "An aged motion-capture pose inside the delay bound was refused");
     // Not aligned: the same measurement read as though it described now.
     (unalignedCorrection, mocapAccepted, mocapReason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctMocap(
+      Estimation.StrapdownINS.ESKF.correctMocap(
         agedPrior, agedMocap, 0.0, 0.0,
         zeros(3), {0.0, 0.0, 9.81}, {0.0, 0.0, -9.81}, 0.25);
     assert(mocapAccepted,
@@ -271,12 +271,12 @@ model SensorCorrectionTests
     // A pose older than the declared bound is refused BY NAME rather than
     // transported to meet the state.
     (alignedCorrection, mocapAccepted, mocapReason, nis) :=
-      Robotics.Estimation.StrapdownINS.ESKF.correctMocap(
+      Estimation.StrapdownINS.ESKF.correctMocap(
         agedPrior, agedMocap, 0.0, 0.30,
         zeros(3), {0.0, 0.0, 9.81}, {0.0, 0.0, -9.81}, 0.25);
     assert(not mocapAccepted
         and mocapReason
-          == Robotics.Estimation.StrapdownINS.CorrectionRejectedTimestamp,
+          == Estimation.StrapdownINS.CorrectionRejectedTimestamp,
       "A motion-capture pose older than maximumAidingDelay_s was fused instead
        of being refused on its timestamp");
 

@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF.Visual;
+within Estimation.StrapdownINS.ESKF.Visual;
 
 function worldErrorTransform
   "Map ordinary right ESKF errors to world position/velocity, right attitude, accel/gyro biases"

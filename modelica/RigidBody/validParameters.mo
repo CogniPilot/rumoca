@@ -1,7 +1,7 @@
-within Robotics.RigidBody;
+within RigidBody;
 function validParameters
   "Physical-domain predicate for mass, gravity, and symmetric positive-definite inertia"
-  input Robotics.RigidBody.Parameters parameters;
+  input RigidBody.Parameters parameters;
   output Boolean valid;
 protected
   Real J[3, 3];

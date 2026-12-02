@@ -1,7 +1,7 @@
-within Robotics.Planning.DubinsPolynomial;
+within Planning.DubinsPolynomial;
 function smoothOffsets
   "Construct a septic C3 transverse-offset seed, skipping zero-length segments"
-  input Robotics.Planning.Dubins.Path path;
+  input Planning.Dubins.Path path;
   input Real startCurvature;
   input Real goalCurvature;
   input Real startCurvatureDerivative = 0.0;
@@ -26,7 +26,7 @@ protected
 algorithm
   for segmentIndex in 1:3 loop
     nominalKappa[segmentIndex] :=
-      Robotics.Planning.DubinsPolynomial.nominalCurvature(
+      Planning.DubinsPolynomial.nominalCurvature(
         path.pathType, segmentIndex, path.turnRadius);
     segmentLength[segmentIndex] := path.turnRadius
       * path.normalizedSegmentLength[segmentIndex];
@@ -65,7 +65,7 @@ algorithm
         0.0,
         desiredEndCurvature - nominalKappa[segmentIndex],
         desiredEndCurvatureDerivative};
-      (coefficient, segmentAccepted) := Numerics.Polynomials.hermiteCoefficients(
+      (coefficient, segmentAccepted) := Polynomials.hermiteCoefficients(
         startDerivative, endDerivative, segmentLength[segmentIndex]);
       offsetCoefficient[segmentIndex, :] := coefficient;
       accepted := accepted and segmentAccepted;

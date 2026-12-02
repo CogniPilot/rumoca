@@ -1,10 +1,10 @@
-within Robotics.Vehicles.Cubs2;
+within Vehicles.Cubs2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block AvionicsSystem
   "CUBS2 outer-loop runtime composed with a simulation-only stabilizer"
-  import Components = Robotics.Vehicles.Cubs2.OuterLoopComponents;
+  import Components = Vehicles.Cubs2.OuterLoopComponents;
 
   parameter Real outerLoopPeriod(unit = "s") = 0.02;
   parameter Real stabilizerPeriod(unit = "s") = 0.005
@@ -39,13 +39,13 @@ block AvionicsSystem
   output Real rollCommand_rad;
 
 protected
-  Robotics.Vehicles.Cubs2.OuterLoop outerLoopTask(
+  Vehicles.Cubs2.OuterLoop outerLoopTask(
     dt = outerLoopPeriod,
     route = route,
     vehicle = vehicle,
     tecsParams = tecs,
     attitudeParams = attitude);
-  Robotics.Vehicles.Cubs2.OnboardStabilizerSurrogate onboardStabilizer;
+  Vehicles.Cubs2.OnboardStabilizerSurrogate onboardStabilizer;
 
 equation
   outerLoopTask.position_m = position_m;

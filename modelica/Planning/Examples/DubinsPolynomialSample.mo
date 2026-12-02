@@ -1,4 +1,4 @@
-within Robotics.Planning.Examples;
+within Planning.Examples;
 model DubinsPolynomialSample
   "Compare a shortest Dubins path with its smooth transverse-polynomial seed"
   parameter Real startPosition[2] = {0.0, 0.0};
@@ -10,14 +10,14 @@ model DubinsPolynomialSample
     "Allow RLR and LRL in the classical shortest-path search";
   parameter Real startCurvature = 0.0;
   parameter Real goalCurvature = 0.0;
-  parameter Robotics.Planning.Dubins.Path path = Robotics.Planning.Dubins.plan(
+  parameter Planning.Dubins.Path path = Planning.Dubins.plan(
     startPosition, startHeading, goalPosition, goalHeading, turnRadius,
     allowThreeTurnPaths);
   parameter Real offsetCoefficient[3, 8] =
-    Robotics.Planning.DubinsPolynomial.smoothOffsetCoefficients(
+    Planning.DubinsPolynomial.smoothOffsetCoefficients(
       path, startCurvature, goalCurvature);
   parameter Real continuityResidual =
-    Robotics.Planning.DubinsPolynomial.junctionContinuityResidual(
+    Planning.DubinsPolynomial.junctionContinuityResidual(
       path, offsetCoefficient);
   output Real nominalX;
   output Real nominalY;
@@ -32,11 +32,11 @@ model DubinsPolynomialSample
   output Real nominalPathDistance;
   output Integer nominalSegmentIndex;
 protected
-  Robotics.Planning.Dubins.Pose nominalPose;
-  Robotics.Planning.DubinsPolynomial.State smoothState;
+  Planning.Dubins.Pose nominalPose;
+  Planning.DubinsPolynomial.State smoothState;
 equation
-  nominalPose = Robotics.Planning.Dubins.evaluate(path, time);
-  smoothState = Robotics.Planning.DubinsPolynomial.evaluate(
+  nominalPose = Planning.Dubins.evaluate(path, time);
+  smoothState = Planning.DubinsPolynomial.evaluate(
     path, offsetCoefficient, time);
   nominalX = nominalPose.position[1];
   nominalY = nominalPose.position[2];
@@ -62,13 +62,13 @@ equation
   when initial() then
     assert(abs(smoothX - startPosition[1]) < 2.0e-8 and
         abs(smoothY - startPosition[2]) < 2.0e-8 and
-        abs(Robotics.Planning.Dubins.wrapAngle(smoothHeading - startHeading)) < 2.0e-8,
+        abs(Planning.Dubins.wrapAngle(smoothHeading - startHeading)) < 2.0e-8,
       "Dubins-polynomial gallery path failed its initial boundary condition");
   end when;
   when terminal() then
     assert(abs(smoothX - goalPosition[1]) < 2.0e-8 and
         abs(smoothY - goalPosition[2]) < 2.0e-8 and
-        abs(Robotics.Planning.Dubins.wrapAngle(smoothHeading - goalHeading)) < 2.0e-8,
+        abs(Planning.Dubins.wrapAngle(smoothHeading - goalHeading)) < 2.0e-8,
       "Dubins-polynomial gallery path failed its terminal boundary condition");
   end when;
   annotation(experiment(StartTime=0.0, StopTime=1.0, Interval=0.0025));

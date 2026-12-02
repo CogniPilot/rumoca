@@ -1,4 +1,4 @@
-within Robotics.Marine.Benchmarks;
+within Marine.Benchmarks;
 model OnrTumblehome "Model 5613 at Iowa basin scale; body axes forward, port, up"
   parameter Real L=3.147, mass=72.6, rho=998.6, g=9.80665;
   parameter Real diameter=0.1066, rudderArea=0.012, gm=0.0422, rollPeriod=1.665;

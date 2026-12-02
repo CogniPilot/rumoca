@@ -1,4 +1,4 @@
-within Robotics.Planning;
+within Planning;
 package DubinsPolynomial
   "Smooth transverse-polynomial offsets from nominal Dubins paths"
   annotation(Documentation(info="<html>

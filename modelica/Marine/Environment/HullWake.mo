@@ -1,4 +1,4 @@
-within Robotics.Marine.Environment;
+within Marine.Environment;
 model HullWake "Local water-relative, forced and damped linear surface-wave patch"
   constant Integer n=48;
   parameter Real dx=.30, dt=.05,c=1.35 "Effective wave speed for the short hull-wave band [m/s]";

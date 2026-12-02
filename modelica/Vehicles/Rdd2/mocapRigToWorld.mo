@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 function mocapRigToWorld
   "Map a motion-capture pose from the rig frame into the estimator world frame"
@@ -27,9 +27,9 @@ protected
 algorithm
   // ONE WORLD FRAME, TWO TRANSFORMS INTO IT. The estimator's world frame is
   // the local East-North-Up tangent frame anchored at the mission's
-  // Robotics.Geodesy.GeodeticOrigin datum, and it is the ONLY frame the filter's state
+  // Geodesy.GeodeticOrigin datum, and it is the ONLY frame the filter's state
   // lives in. GPS reaches it through that datum, by the same
-  // Robotics.Geodesy.geodeticToLocalEnu path the global waypoint routes already use.
+  // Geodesy.geodeticToLocalEnu path the global waypoint routes already use.
   // Motion capture reaches it through this function.
   //
   // PARAMETERIZED AS POSITION PLUS HEADING, not as a full SE(3). That is what
@@ -75,6 +75,6 @@ algorithm
     0.0,
     0.0,
     sin(0.5 * surveyHeadingError_rad)};
-  measuredQuaternionWorldBody := Robotics.LieGroups.SO3.Quat.normalize(
-    Robotics.LieGroups.SO3.Quat.product(headingQuaternion, quaternionWorldBody));
+  measuredQuaternionWorldBody := LieGroups.SO3.Quat.normalize(
+    LieGroups.SO3.Quat.product(headingQuaternion, quaternionWorldBody));
 end mocapRigToWorld;

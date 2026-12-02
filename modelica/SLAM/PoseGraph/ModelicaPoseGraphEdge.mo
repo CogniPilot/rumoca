@@ -1,6 +1,6 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 model ModelicaPoseGraphEdge
-  import PGEdgeDiagnostics = Robotics.SLAM.PoseGraph.PGEdgeDiagnostics;
+  import PGEdgeDiagnostics = SLAM.PoseGraph.PGEdgeDiagnostics;
 
   input Real pi[3] = zeros(3); input Real pj[3] = zeros(3);
   input Real Ri[3,3] = identity(3); input Real Rj[3,3] = identity(3);

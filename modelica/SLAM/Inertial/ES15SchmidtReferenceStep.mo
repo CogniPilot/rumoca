@@ -1,14 +1,14 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // One complete ordering transaction: IMU -> relative correction -> reference capture.
 // Each rejected substep preserves its incoming state. A valid IMU prediction
 // still advances when a visual observation or reference replacement is rejected.
 // The host persists these outputs together; it never rebuilds covariance blocks.
 model ES15SchmidtReferenceStep
-  import ES15SchmidtPrediction = Robotics.SLAM.Inertial.ES15SchmidtPrediction;
-  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
-  import SchmidtImagePairGate = Robotics.SLAM.Inertial.SchmidtImagePairGate;
-  import SchmidtReferenceCapture = Robotics.SLAM.Inertial.SchmidtReferenceCapture;
-  import SchmidtRelativePoseCorrection = Robotics.SLAM.Inertial.SchmidtRelativePoseCorrection;
+  import ES15SchmidtPrediction = SLAM.Inertial.ES15SchmidtPrediction;
+  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import SchmidtImagePairGate = SLAM.Inertial.SchmidtImagePairGate;
+  import SchmidtReferenceCapture = SLAM.Inertial.SchmidtReferenceCapture;
+  import SchmidtRelativePoseCorrection = SLAM.Inertial.SchmidtRelativePoseCorrection;
 
   input Real position[3] = zeros(3);
   input Real velocity[3] = zeros(3);

@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 impure function writePolyMesh "Write a native OpenFOAM ASCII polyMesh to a new or empty directory"
   input String directory;
   input PolyMesh mesh;

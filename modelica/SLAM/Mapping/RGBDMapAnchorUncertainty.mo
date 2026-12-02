@@ -1,10 +1,10 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Per-landmark conditional first-order bound. No landmark/filter independence
 // or joint-landmark guarantee. Local geometry remains an immutable input.
 package RGBDMapAnchorUncertainty
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
-  import RGBDUncertaintySkew = Robotics.SLAM.Localization.RGBDUncertaintySkew;
-  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
+  import RGBDUncertaintySkew = SLAM.Localization.RGBDUncertaintySkew;
+  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
 
   constant Integer anchorCapacity = 128;
   constant Integer landmarkCapacity = 14400;
@@ -70,7 +70,7 @@ package RGBDMapAnchorUncertainty
       if valid then
         J := zeros(3,6); J[:,1:3] := identity(3); lever := -anchorRotation*RGBDUncertaintySkew(localPoint); J[:,4:6] := lever;
         point := anchorPosition+anchorRotation*localPoint;
-        covariance := Numerics.LinearAlgebra.transformCovariance(J,anchorBound)/beta+Numerics.LinearAlgebra.transformCovariance(anchorRotation,localBound)/(1-beta);
+        covariance := LinearAlgebra.transformCovariance(J,anchorBound)/beta+LinearAlgebra.transformCovariance(anchorRotation,localBound)/(1-beta);
         rejectionReason := 6;
         valid := SLAMCovariancePSDCheck(covariance,1e-12) == 1;
         for i in 1:3 loop valid := valid and abs(point[i]) <= 1e6; end for;

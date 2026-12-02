@@ -1,12 +1,12 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 // Atomic proposal for the catalog and measured graph owners. Publication,
 // estimator correlation, optimization and map updates remain outer owners.
 package RGBDCatalogGraphCapture
-  import RGBDCatalogLoopVerification = Robotics.SLAM.LoopClosure.RGBDCatalogLoopVerification;
-  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDKeyframeRetrieval = Robotics.SLAM.LoopClosure.RGBDKeyframeRetrieval;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLoopVerification = Robotics.SLAM.LoopClosure.RGBDLoopVerification;
+  import RGBDCatalogLoopVerification = SLAM.LoopClosure.RGBDCatalogLoopVerification;
+  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDKeyframeRetrieval = SLAM.LoopClosure.RGBDKeyframeRetrieval;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLoopVerification = SLAM.LoopClosure.RGBDLoopVerification;
 
   record Result
     RGBDKeyframes.Catalog catalog;

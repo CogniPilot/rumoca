@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.EulerB321;
+within LieGroups.SO3.EulerB321;
 function to_Quat "Convert Euler B321 angles to quaternion via half-angle formula"
   input Real euler[3] "{yaw (psi), pitch (theta), roll (phi)} [rad]";
   output Real q[4] "Unit quaternion {w,x,y,z}";

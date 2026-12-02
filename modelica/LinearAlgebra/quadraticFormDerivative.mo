@@ -1,4 +1,4 @@
-within Numerics.LinearAlgebra;
+within LinearAlgebra;
 function quadraticFormDerivative
   "Time derivative of x' P x for supplied x_dot and P_dot"
   input Real x[:];

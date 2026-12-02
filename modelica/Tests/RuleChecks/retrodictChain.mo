@@ -1,7 +1,7 @@
-within Robotics.Tests.RuleChecks;
+within Tests.RuleChecks;
 function retrodictChain
   "Tangent map of retrodict built by chaining LieGroups derivative rules"
-  input Robotics.Estimation.StrapdownINS.ESKF.State current;
+  input Estimation.StrapdownINS.ESKF.State current;
   input Real angularVelocityMeasuredBodyFlu_rad_s[3];
   input Real specificForceMeasuredBodyFlu_m_s2[3];
   input Real gravityWorldEnu_m_s2[3];
@@ -33,9 +33,9 @@ algorithm
     zeros(3));
   coupling := [0.0, -age_s; 0.0, 0.0];
 
-  stateFactor := Robotics.LieGroups.SE23.Quat.exp_mixed_state_jacobian(
+  stateFactor := LieGroups.SE23.Quat.exp_mixed_state_jacobian(
     currentExtendedPose, leftIncrement, rightIncrement, coupling);
-  leftIncrementFactor := Robotics.LieGroups.SE23.Quat.exp_mixed_left_increment_jacobian(
+  leftIncrementFactor := LieGroups.SE23.Quat.exp_mixed_left_increment_jacobian(
     currentExtendedPose, leftIncrement, rightIncrement, coupling);
 
   // The biases reach the delayed pose only by shifting the left increment:

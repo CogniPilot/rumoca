@@ -1,4 +1,4 @@
-within Robotics.Marine;
+within Marine;
 model OceanWorld "Single-clock marine world, with onboard perception and guidance"
   parameter Boolean hobie=true "Choose the hull configuration at translation";
   parameter Real prevailingBearing=atan2(4,10);

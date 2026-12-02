@@ -1,4 +1,4 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Persistent state is explicit: callers retain only accepted next-state outputs.
 // All coordinates are in one unchanged world ENU frame. Points come from
 // RGBDLandmarkProjection and bodyPosition is estimated, never ground truth.

@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Mrp;
+within LieGroups.SO3.Mrp;
 function product "MRP composition"
   input Real a[3] "Left MRP";
   input Real b[3] "Right MRP";
@@ -26,5 +26,5 @@ algorithm
 
   // Shadow switch if ||r|| > 1.
   n_sq := r[1]^2 + r[2]^2 + r[3]^2;
-  r := if n_sq > 1.0 then Robotics.LieGroups.SO3.Mrp.shadow(r) else r;
+  r := if n_sq > 1.0 then LieGroups.SO3.Mrp.shadow(r) else r;
 end product;

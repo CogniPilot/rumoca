@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE23.Quat;
+within LieGroups.SE23.Quat;
 function mixed_increment_matrix_jacobian
   "Derivative of the mixed exponential increment block by its algebra element"
   input Real a[9] "Algebra element {vb, ab, omega}";
@@ -32,9 +32,9 @@ protected
 algorithm
   omega := a[7:9];
   theta_sq := omega * omega;
-  C := Robotics.LieGroups.SE23.Quat.mixed_increment_coefficients(theta_sq);
-  dC := Robotics.LieGroups.SE23.Quat.mixed_increment_coefficient_derivatives(theta_sq);
-  Om := Robotics.LieGroups.SO3.Quat.wedge(omega);
+  C := LieGroups.SE23.Quat.mixed_increment_coefficients(theta_sq);
+  dC := LieGroups.SE23.Quat.mixed_increment_coefficient_derivatives(theta_sq);
+  Om := LieGroups.SO3.Quat.wedge(omega);
   Om2 := Om * Om;
   A := transpose({a[4:6], a[1:3]});
   I2 := identity(2);
@@ -50,12 +50,12 @@ algorithm
 
   // Rotation slot: skew factors carry d(Om)/d(omega), gain terms carry
   // d(C)/d(omega) through theta squared.
-  velocityRotationJacobian := -Robotics.LieGroups.SO3.Quat.wedge(AM2[:, 1])
-    - Robotics.LieGroups.SO3.Quat.wedge(Om * AM3[:, 1])
-    - Om * Robotics.LieGroups.SO3.Quat.wedge(AM3[:, 1]);
-  positionRotationJacobian := -Robotics.LieGroups.SO3.Quat.wedge(AM2[:, 2])
-    - Robotics.LieGroups.SO3.Quat.wedge(Om * AM3[:, 2])
-    - Om * Robotics.LieGroups.SO3.Quat.wedge(AM3[:, 2]);
+  velocityRotationJacobian := -LieGroups.SO3.Quat.wedge(AM2[:, 1])
+    - LieGroups.SO3.Quat.wedge(Om * AM3[:, 1])
+    - Om * LieGroups.SO3.Quat.wedge(AM3[:, 1]);
+  positionRotationJacobian := -LieGroups.SO3.Quat.wedge(AM2[:, 2])
+    - LieGroups.SO3.Quat.wedge(Om * AM3[:, 2])
+    - Om * LieGroups.SO3.Quat.wedge(AM3[:, 2]);
   gainVelocity := dC[1] * OA[:, 1] + dC[2] * OAB[:, 1]
     + dC[2] * O2A[:, 1] + dC[3] * O2AB[:, 1];
   gainPosition := dC[1] * OA[:, 2] + dC[2] * OAB[:, 2]

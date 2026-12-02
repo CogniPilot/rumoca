@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function conditionAlignment
   "Condition the initial tangent covariance on the gravity vector used for alignment"
@@ -17,11 +17,11 @@ protected
   Integer outcome;
   Real nis;
 algorithm
-  gravityBodyFlu := -transpose(Robotics.LieGroups.SO3.Quat.to_DCM(
+  gravityBodyFlu := -transpose(LieGroups.SO3.Quat.to_DCM(
     prior.quaternionWorldBody)) * gravityWorldEnu_m_s2;
   residual := specificForceBodyFlu_m_s2 - gravityBodyFlu
     - prior.accelerometerBiasBodyFlu_m_s2;
-  H := cat(2, zeros(3, 6), Robotics.LieGroups.SO3.Quat.wedge(gravityBodyFlu),
+  H := cat(2, zeros(3, 6), LieGroups.SO3.Quat.wedge(gravityBodyFlu),
     zeros(3, 3), identity(3));
   (conditioned, accepted, outcome, nis) := correctLinear(
     prior, residual, H, specificForceCovariance, innovationGate, zeros(3), zeros(TangentLength, size(residual, 1)),

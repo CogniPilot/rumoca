@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function correctZeroVelocity
   "Fuse a synthetic measurement that the vehicle is not moving"
@@ -20,7 +20,7 @@ algorithm
   // Same body-frame velocity residual convention as correctGpsVelocity.
   // Through the velocity-attitude cross covariance this is the update that
   // makes a tilt error observable on a vehicle at rest with no aiding.
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
     predicted.quaternionWorldBody);
   residual := -(transpose(rotationWorldBody) * predicted.velocityWorldEnu_m_s);
   H := cat(2, zeros(3, 3), identity(3), zeros(3, TangentLength - 6));

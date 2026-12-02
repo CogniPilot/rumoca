@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 block VisualCouplingReplay "Matched Modelica fixed-map loose and tight visual updates"
   input Real quaternionWorldBody[4] = {1.0, 0.0, 0.0, 0.0};
@@ -21,21 +21,21 @@ block VisualCouplingReplay "Matched Modelica fixed-map loose and tight visual up
   output Real looseNis;
   output Real tightNis;
 protected
-  Robotics.Estimation.StrapdownINS.ESKF.State predicted(
+  Estimation.StrapdownINS.ESKF.State predicted(
     positionWorldEnu_m=positionWorld_m, velocityWorldEnu_m_s=zeros(3),
     quaternionWorldBody=quaternionWorldBody,
     gyroscopeBiasBodyFlu_rad_s=zeros(3), accelerometerBiasBodyFlu_m_s2=zeros(3),
     covariance=priorCovariance, useSquareRootCovariance=false, covarianceRoot=zeros(15, 15),
     barometerBiasCrossCovariance=zeros(15), barometerBias_m=0.0,
     barometerBiasVariance_m2=0.0, useJointBarometerBias=false);
-  Robotics.Estimation.StrapdownINS.ESKF.State loose;
-  Robotics.Estimation.StrapdownINS.ESKF.State tight;
+  Estimation.StrapdownINS.ESKF.State loose;
+  Estimation.StrapdownINS.ESKF.State tight;
 algorithm
   when sample(0.0, 0.01) then
-    (loose, looseAccepted, looseNis) := Robotics.SLAM.Fusion.correctMappedLandmarksLoose(
+    (loose, looseAccepted, looseNis) := SLAM.Fusion.correctMappedLandmarksLoose(
       predicted, landmarksWorld_m, observations, measurementCovariance,
       rotationBodyCamera, cameraPositionBody_m, intrinsics);
-    (tight, tightAccepted, tightNis) := Robotics.SLAM.Fusion.correctMappedLandmarksTight(
+    (tight, tightAccepted, tightNis) := SLAM.Fusion.correctMappedLandmarksTight(
       predicted, landmarksWorld_m, observations, measurementCovariance,
       rotationBodyCamera, cameraPositionBody_m, intrinsics);
     looseState := cat(1, loose.positionWorldEnu_m, loose.velocityWorldEnu_m_s,

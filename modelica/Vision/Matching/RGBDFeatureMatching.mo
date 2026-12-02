@@ -1,6 +1,6 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 model RGBDFeatureMatching
-  import MatchRGBDDescriptors = Robotics.Vision.Matching.MatchRGBDDescriptors;
+  import MatchRGBDDescriptors = Vision.Matching.MatchRGBDDescriptors;
 
   constant Integer featureCapacity = 350;
   constant Integer descriptorWidth = 7;

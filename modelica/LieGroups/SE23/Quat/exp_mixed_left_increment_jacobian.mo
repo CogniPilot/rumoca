@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE23.Quat;
+within LieGroups.SE23.Quat;
 function exp_mixed_left_increment_jacobian
   "Right-trivialized derivative of exp_mixed with respect to its left increment"
   input Real X0[10] "Initial state {p0, v0, q0}";
@@ -11,13 +11,13 @@ protected
   Real DN[6, 9];
   Real RlTransposed[3, 3];
 algorithm
-  DN := Robotics.LieGroups.SE23.Quat.mixed_increment_matrix_jacobian(l, B);
-  RlTransposed := transpose(Robotics.LieGroups.SO3.Quat.to_DCM(
-    Robotics.LieGroups.SO3.Quat.exp_map(l[7:9])));
+  DN := LieGroups.SE23.Quat.mixed_increment_matrix_jacobian(l, B);
+  RlTransposed := transpose(LieGroups.SO3.Quat.to_DCM(
+    LieGroups.SO3.Quat.exp_map(l[7:9])));
   J := zeros(9, 9);
   J[1:3, :] := RlTransposed * DN[4:6, :];
   J[4:6, :] := RlTransposed * DN[1:3, :];
-  J[7:9, 7:9] := Robotics.LieGroups.SO3.Quat.right_jacobian_exact(l[7:9]);
+  J[7:9, 7:9] := LieGroups.SO3.Quat.right_jacobian_exact(l[7:9]);
   annotation(Documentation(info="<html>
     <p>Rule for <code>exp_mixed</code>, left-increment slot. The increment is a
     plain algebra vector and is perturbed additively; the result is read back on

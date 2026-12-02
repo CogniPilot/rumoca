@@ -1,18 +1,18 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // One source-owned publication of localization and optional catalog/map work.
 // The enclosing model binds proposed to the actual localization outputs once.
 // This is not graph correction, independent graph noise, or a complete SLAM preset.
 package RGBDLocalizationCatalog
-  import ES15HeldIntervalValid = Robotics.SLAM.Inertial.ES15HeldIntervalValid;
-  import RGBDCatalogFrame = Robotics.SLAM.Mapping.RGBDCatalogFrame;
-  import RGBDCatalogMapping = Robotics.SLAM.Mapping.RGBDCatalogMapping;
-  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDKeyframePolicy = Robotics.SLAM.LoopClosure.RGBDKeyframePolicy;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLocalizationFrame = Robotics.SLAM.Localization.RGBDLocalizationFrame;
-  import RGBDMapAnchors = Robotics.SLAM.Mapping.RGBDMapAnchors;
-  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
-  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
+  import ES15HeldIntervalValid = SLAM.Inertial.ES15HeldIntervalValid;
+  import RGBDCatalogFrame = SLAM.Mapping.RGBDCatalogFrame;
+  import RGBDCatalogMapping = SLAM.Mapping.RGBDCatalogMapping;
+  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDKeyframePolicy = SLAM.LoopClosure.RGBDKeyframePolicy;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLocalizationFrame = SLAM.Localization.RGBDLocalizationFrame;
+  import RGBDMapAnchors = SLAM.Mapping.RGBDMapAnchors;
+  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
+  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
 
   constant Integer dimension = RGBDKeyframes.dimension;
   constant Integer currentDimension = RGBDLocalizationFrame.currentDimension;

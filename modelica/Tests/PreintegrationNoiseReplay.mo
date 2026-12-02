@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 block PreintegrationNoiseReplay
   "Held-input covariance used by preintegrated prediction"
@@ -10,12 +10,12 @@ block PreintegrationNoiseReplay
   output Real covariance[15, 15](each start=0, each fixed=true);
 algorithm
   when sample(0, 0.01) then
-    covariance := Robotics.Estimation.StrapdownINS.ESKF.discreteProcessCovariance(
-      Robotics.Estimation.StrapdownINS.ESKF.continuousTransition(
+    covariance := Estimation.StrapdownINS.ESKF.discreteProcessCovariance(
+      Estimation.StrapdownINS.ESKF.continuousTransition(
         angularVelocity, specificForce),
-      Robotics.Estimation.StrapdownINS.ESKF.noiseInputMatrix(),
-      Robotics.Estimation.StrapdownINS.ESKF.processNoiseMatrix(
-        Robotics.Estimation.StrapdownINS.ProcessNoise(
+      Estimation.StrapdownINS.ESKF.noiseInputMatrix(),
+      Estimation.StrapdownINS.ESKF.processNoiseMatrix(
+        Estimation.StrapdownINS.ProcessNoise(
           gyroscope_rad2_s=gyroscopeDensity * identity(3),
           accelerometer_m2_s3=accelerometerDensity * identity(3),
           gyroscopeBias_rad2_s3=zeros(3, 3),

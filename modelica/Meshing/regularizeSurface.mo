@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function regularizeSurface "Resolve ambiguous edge and vertex contacts while retaining manifold fluid slits"
   input Integer labels[:,:,:] "Negative inside the solid, zero in fluid";
   output Integer repaired[size(labels,1),size(labels,2),size(labels,3)];

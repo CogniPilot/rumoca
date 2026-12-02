@@ -1,10 +1,10 @@
-within Robotics.Planning.DubinsPolynomial;
+within Planning.DubinsPolynomial;
 function evaluate "Evaluate a piecewise transverse-offset path at a global fraction"
-  input Robotics.Planning.Dubins.Path path;
+  input Planning.Dubins.Path path;
   input Real offsetCoefficient[3, :]
     "One power-basis polynomial per Dubins segment";
   input Real fraction;
-  output Robotics.Planning.DubinsPolynomial.State state;
+  output Planning.DubinsPolynomial.State state;
 protected
   Integer selectedSegment;
   Integer lastPositiveSegment;
@@ -42,7 +42,7 @@ algorithm
     localDistance := path.turnRadius
       * path.normalizedSegmentLength[lastPositiveSegment];
   end if;
-  state := Robotics.Planning.DubinsPolynomial.evaluateSegment(
+  state := Planning.DubinsPolynomial.evaluateSegment(
     path.startPosition,
     path.startHeading,
     path.turnRadius,

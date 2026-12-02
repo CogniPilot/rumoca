@@ -1,19 +1,19 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Ordered reusable full-domain step. Both original equation models above/in
 // SchmidtReferenceState remain unchanged reference owners. Explicit covariance
 // inputs carry tuned priors; these defaults match the existing public interface.
 pure function AdvanceRGBDLocalization
-  import ES15PredictHeldInterval = Robotics.SLAM.Inertial.ES15PredictHeldInterval;
-  import ObserveRGBDRelativeFrame = Robotics.SLAM.Localization.ObserveRGBDRelativeFrame;
-  import RGBDLocalizationTracking = Robotics.SLAM.Localization.RGBDLocalizationTracking;
-  import RGBDNominalCalibration = Robotics.Vision.Matching.RGBDNominalCalibration;
-  import RGBDProjectLandmarks = Robotics.SLAM.Mapping.RGBDProjectLandmarks;
-  import RGBDProperRotationValue = Robotics.SLAM.Localization.RGBDProperRotationValue;
-  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
-  import SLAMRotationCoordinates = Robotics.SLAM.Inertial.SLAMRotationCoordinates;
-  import SchmidtCaptureReference = Robotics.SLAM.Inertial.SchmidtCaptureReference;
-  import SchmidtCorrectRelativePose = Robotics.SLAM.Inertial.SchmidtCorrectRelativePose;
-  import SchmidtImagePairEligibility = Robotics.SLAM.Inertial.SchmidtImagePairEligibility;
+  import ES15PredictHeldInterval = SLAM.Inertial.ES15PredictHeldInterval;
+  import ObserveRGBDRelativeFrame = SLAM.Localization.ObserveRGBDRelativeFrame;
+  import RGBDLocalizationTracking = SLAM.Localization.RGBDLocalizationTracking;
+  import RGBDNominalCalibration = Vision.Matching.RGBDNominalCalibration;
+  import RGBDProjectLandmarks = SLAM.Mapping.RGBDProjectLandmarks;
+  import RGBDProperRotationValue = SLAM.Localization.RGBDProperRotationValue;
+  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import SLAMRotationCoordinates = SLAM.Inertial.SLAMRotationCoordinates;
+  import SchmidtCaptureReference = SLAM.Inertial.SchmidtCaptureReference;
+  import SchmidtCorrectRelativePose = SLAM.Inertial.SchmidtCorrectRelativePose;
+  import SchmidtImagePairEligibility = SLAM.Inertial.SchmidtImagePairEligibility;
 
   input Real rgb[:,:,:];
   input Real depth[size(rgb,1),size(rgb,2)];

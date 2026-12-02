@@ -1,4 +1,4 @@
-within Numerics.LinearAlgebra;
+within LinearAlgebra;
 
 function covarianceRoot "Lower triangular covariance root from factor columns"
   input Real columns[:, :];

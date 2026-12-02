@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function predictNominal
   "Propagate the nominal state with the existing mixed SE_2(3) exponential"
@@ -28,7 +28,7 @@ algorithm
     zeros(3), correctedSpecificForce * dt, correctedAngularVelocity * dt);
   rightIncrement := cat(1,
     zeros(3), gravityWorldEnu_m_s2 * dt, zeros(3));
-  predictedExtendedPose := Robotics.LieGroups.SE23.Quat.exp_mixed(
+  predictedExtendedPose := LieGroups.SE23.Quat.exp_mixed(
     previousExtendedPose,
     leftIncrement,
     rightIncrement,
@@ -36,7 +36,7 @@ algorithm
   predicted := NominalState(
     positionWorldEnu_m=predictedExtendedPose[1:3],
     velocityWorldEnu_m_s=predictedExtendedPose[4:6],
-    quaternionWorldBody=Robotics.LieGroups.SO3.Quat.normalize(
+    quaternionWorldBody=LieGroups.SO3.Quat.normalize(
       predictedExtendedPose[7:10]),
     gyroscopeBiasBodyFlu_rad_s=previous.gyroscopeBiasBodyFlu_rad_s,
     accelerometerBiasBodyFlu_m_s2=previous.accelerometerBiasBodyFlu_m_s2);

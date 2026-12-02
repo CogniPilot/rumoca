@@ -1,7 +1,7 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 function PGExp
-  import PGMultiply = Robotics.SLAM.PoseGraph.PGMultiply;
-  import PGSkew = Robotics.SLAM.PoseGraph.PGSkew;
+  import PGMultiply = SLAM.PoseGraph.PGMultiply;
+  import PGSkew = SLAM.PoseGraph.PGSkew;
 
   input Real angle[3]; output Real R[3,3];
 protected Real square; Real theta; Real a; Real b; Real S[3,3];

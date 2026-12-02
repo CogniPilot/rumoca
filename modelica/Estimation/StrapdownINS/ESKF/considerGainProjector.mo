@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function considerGainProjector
   "Consider-projector for the rotation rows of a Kalman gain"
@@ -23,7 +23,7 @@ algorithm
     fuses it into that contraction's loop nest: every element instantiates the
     whole guard plus a ternary chain selecting which product the computed index
     names. Measured on
-    <code>Robotics.Vehicles.Rdd2.NavigationEstimator --target galec-production</code>,
+    <code>Vehicles.Rdd2.NavigationEstimator --target galec-production</code>,
     that fusion took each <code>correctLinear</code> specialization from 669 to
     about 22,200 lines of emitted C, and there are four specializations. A
     function output is materialized instead of fused, so the nine elements are

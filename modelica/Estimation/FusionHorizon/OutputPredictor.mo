@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 block OutputPredictor
   "SE_2(3) delta ring, delayed fusion window, and output predictor"
@@ -62,7 +62,7 @@ block OutputPredictor
      whole budget, in a configuration the parameters said was legal";
   parameter Real foldBudget_hz(unit = "1/s", min = 0.0) = 7.3
     "Configured buffer-fold budget. Measure generated code on the intended
-     target before deployment; see Robotics.Estimation.FusionHorizon.HorizonEstimator documentation";
+     target before deployment; see Estimation.FusionHorizon.HorizonEstimator documentation";
   parameter Real correctionRateBudget_hz(unit = "1/s", min = 0.0) = 5.0
     "The share of foldBudget_hz reserved for accepted corrections, which are
      the folds the design exists to perform. Five per second covers a 5 Hz GPS
@@ -133,7 +133,7 @@ block OutputPredictor
      signal is strictly causal and carries no smoothing horizon; the filter
      contributes only the slowly varying bias, so the fusion lag delays the
      bias estimate and never the rate";
-  discrete Robotics.Avionics.ImuSampleOutput horizonPacket
+  discrete Avionics.ImuSampleOutput horizonPacket
     "The composed window handed to the filter at the fusion instant";
   discrete output Integer bufferedDeltaCount(start = 0, fixed = true)
     "Inertial ticks standing between the fusion instant and now";
@@ -250,7 +250,7 @@ algorithm
      freshProductRow,
      rebuildCount,
      maintainedProductResidual,
-     productReplaced) := Robotics.Estimation.FusionHorizon.step(
+     productReplaced) := Estimation.FusionHorizon.step(
       reset,
       pre(tickIndex),
       angularVelocityMeasuredBodyFlu_rad_s,
@@ -269,7 +269,7 @@ algorithm
       pre(seeded),
       pre(horizonReleased),
       pre(ticksSinceRebase),
-      Robotics.Estimation.FusionHorizon.Pose(
+      Estimation.FusionHorizon.Pose(
         positionWorldEnu_m=pre(positionWorldEnu_m),
         velocityWorldEnu_m_s=pre(velocityWorldEnu_m_s),
         quaternionWorldBody=pre(quaternionWorldBody)),
@@ -278,7 +278,7 @@ algorithm
       anchorAccelerometerBias_m_s2,
       horizonStateValid,
       horizonStateShifted,
-      Robotics.Estimation.FusionHorizon.Pose(
+      Estimation.FusionHorizon.Pose(
         positionWorldEnu_m=if horizonStateValid
           then horizonPositionWorldEnu_m else initialPositionWorldEnu_m,
         velocityWorldEnu_m_s=if horizonStateValid
@@ -299,7 +299,7 @@ algorithm
     // dynamic array index at model level: it cannot prove the slot in range
     // there, and a ring buffer whose index it cannot bound is exactly what it
     // is right to refuse.
-    ring := Robotics.Estimation.FusionHorizon.storeRow(pre(ring), storeSlot, storedRow);
+    ring := Estimation.FusionHorizon.storeRow(pre(ring), storeSlot, storedRow);
     headSlot := headSlotNext;
     // The packet is assembled field by field. Assigning a whole record to a
     // connector is not something OpenModelica generates code for -- it reports
@@ -307,14 +307,14 @@ algorithm
     // aliased it silently publishes zeros instead -- which is why every
     // estimator in this library publishes its connector the same way.
     //
-    // Robotics.Avionics.ImuSample is the whole estimator-facing interface of the
+    // Avionics.ImuSample is the whole estimator-facing interface of the
     // horizon: an accumulated SE_2(3) delta, its span, the bias anchor it was
     // integrated at, and the five Jacobians needed to move it. It already
     // exists, it is already algorithm-neutral, and both shipped filters
     // already consume it. Presenting the horizon window in it is what lets a
     // filter be swapped without the buffer knowing.
     releasedSpan_s := max(releasedRow[11], 1.0e-9);
-    releasedDeltaAngle_rad := Robotics.LieGroups.SO3.Quat.log_map(releasedRow[7:10]);
+    releasedDeltaAngle_rad := LieGroups.SO3.Quat.log_map(releasedRow[7:10]);
     // PULSED delivery, on the release tick and no other. valid and fresh are
     // the same boolean here on purpose: a window either was handed over on
     // this tick or was not, and there is no held packet to distinguish the two
@@ -347,15 +347,15 @@ algorithm
     horizonPacket.accelerometerBiasLinearizationBodyFlu_m_s2 :=
       anchorAccelerometerBias_m_s2;
     horizonPacket.deltaRotationGyroscopeBiasJacobian_s :=
-      Robotics.Estimation.FusionHorizon.jacobianBlock(releasedRow, 11);
+      Estimation.FusionHorizon.jacobianBlock(releasedRow, 11);
     horizonPacket.deltaVelocityGyroscopeBiasJacobian_m :=
-      Robotics.Estimation.FusionHorizon.jacobianBlock(releasedRow, 20);
+      Estimation.FusionHorizon.jacobianBlock(releasedRow, 20);
     horizonPacket.deltaVelocityAccelerometerBiasJacobian_s :=
-      Robotics.Estimation.FusionHorizon.jacobianBlock(releasedRow, 29);
+      Estimation.FusionHorizon.jacobianBlock(releasedRow, 29);
     horizonPacket.deltaPositionGyroscopeBiasJacobian_m_s :=
-      Robotics.Estimation.FusionHorizon.jacobianBlock(releasedRow, 38);
+      Estimation.FusionHorizon.jacobianBlock(releasedRow, 38);
     horizonPacket.deltaPositionAccelerometerBiasJacobian_s2 :=
-      Robotics.Estimation.FusionHorizon.jacobianBlock(releasedRow, 47);
+      Estimation.FusionHorizon.jacobianBlock(releasedRow, 47);
     previousAngularVelocity_rad_s := angularVelocityMeasuredBodyFlu_rad_s;
     previousSpecificForce_m_s2 := specificForceMeasuredBodyFlu_m_s2;
     positionWorldEnu_m := predictedVector[1:3];
@@ -458,7 +458,7 @@ equation
     Per inertial tick it integrates one interval into an SE_2(3) right factor,
     accumulates it into the window being built, and composes it onto the
     predicted state. At each fusion release the completed window is adopted and
-    the oldest one leaves the buffer as an <code>Robotics.Avionics.ImuSample</code> for
+    the oldest one leaves the buffer as an <code>Avionics.ImuSample</code> for
     whatever filter is wired to it. When that filter reports it moved the
     horizon state, the predictor is recomposed over the whole buffer.</p>
     <p><b>The ring is release-granular, not tick-granular.</b> Composition is

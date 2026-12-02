@@ -1,11 +1,11 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model UkfWaypointMission
   "Optical-flow waypoint mission using the StrapdownINS manifold UKF"
   parameter Real cruiseAltitude_m = 2.0;
   parameter Real boxSide_m = 4.0;
-  extends Robotics.Vehicles.Rdd2.WaypointVehicleSystem(
-    redeclare block EstimatorModel = Robotics.Estimation.StrapdownINS.UKF.Estimator,
+  extends Vehicles.Rdd2.WaypointVehicleSystem(
+    redeclare block EstimatorModel = Estimation.StrapdownINS.UKF.Estimator,
     useGlobalWaypoints=false,
     navigationSource=2,
     estimatorInitialPositionWorldEnu_m={0.08, -0.06, 0.04},

@@ -1,8 +1,8 @@
-within Robotics.SLAM;
+within SLAM;
 // Public lifecycle adapter; Rumoca compiles the complete Modelica implementation.
 model RGBDFastSLAMStep
-  import AdvanceFastSLAM = Robotics.SLAM.AdvanceFastSLAM;
-  import RGBDFastSLAMInterface = Robotics.SLAM.RGBDFastSLAMInterface;
+  import AdvanceFastSLAM = SLAM.AdvanceFastSLAM;
+  import RGBDFastSLAMInterface = SLAM.RGBDFastSLAMInterface;
 
   extends RGBDFastSLAMInterface;
 equation

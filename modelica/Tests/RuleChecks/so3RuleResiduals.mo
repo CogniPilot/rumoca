@@ -1,4 +1,4 @@
-within Robotics.Tests.RuleChecks;
+within Tests.RuleChecks;
 function so3RuleResiduals
   "Worst |rule - central difference| over randomized SO(3) points"
   input Real angleScale "Magnitude of the rotation vector each rule is evaluated at";
@@ -34,35 +34,35 @@ algorithm
   worstRotateRotation := 0.0;
   worstRotateVector := 0.0;
   for trial in 1:trials loop
-    draw := Robotics.Tests.RuleChecks.pseudoRandom(7919 * trial + 13, 12);
+    draw := Tests.RuleChecks.pseudoRandom(7919 * trial + 13, 12);
     axis := draw[1:3];
     axisNorm := sqrt(axis[1]^2 + axis[2]^2 + axis[3]^2);
     v := (angleScale / max(axisNorm, 1.0e-12)) * axis;
-    q := Robotics.LieGroups.SO3.Quat.exp_map(v);
-    p := Robotics.LieGroups.SO3.Quat.exp_map(2.0 * draw[4:6]);
+    q := LieGroups.SO3.Quat.exp_map(v);
+    p := LieGroups.SO3.Quat.exp_map(2.0 * draw[4:6]);
     target := 5.0 * draw[7:9];
 
-    worstExponential := max(worstExponential, Robotics.Tests.Assertions.maxAbsMatrix(
-      Robotics.LieGroups.SO3.Quat.exp_map_jacobian(v)
-      - Robotics.Tests.RuleChecks.fdSo3ExpMapJacobian(v, step)));
-    worstLogarithm := max(worstLogarithm, Robotics.Tests.Assertions.maxAbsMatrix(
-      Robotics.LieGroups.SO3.Quat.log_map_jacobian(q)
-      - Robotics.Tests.RuleChecks.fdSo3LogMapJacobian(q, step)));
-    worstProductLeft := max(worstProductLeft, Robotics.Tests.Assertions.maxAbsMatrix(
-      Robotics.LieGroups.SO3.Quat.product_left_factor_jacobian(q, p)
-      - Robotics.Tests.RuleChecks.fdSo3ProductJacobian(q, p, 1, step)));
-    worstProductRight := max(worstProductRight, Robotics.Tests.Assertions.maxAbsMatrix(
-      Robotics.LieGroups.SO3.Quat.product_right_factor_jacobian(q, p)
-      - Robotics.Tests.RuleChecks.fdSo3ProductJacobian(q, p, 2, step)));
-    worstInverse := max(worstInverse, Robotics.Tests.Assertions.maxAbsMatrix(
-      Robotics.LieGroups.SO3.Quat.inverse_jacobian(q)
-      - Robotics.Tests.RuleChecks.fdSo3InverseJacobian(q, step)));
-    worstRotateRotation := max(worstRotateRotation, Robotics.Tests.Assertions.maxAbsMatrix(
-      Robotics.LieGroups.SO3.Quat.rotate_rotation_jacobian(q, target)
-      - Robotics.Tests.RuleChecks.fdSo3RotateJacobian(q, target, 1, step)));
-    worstRotateVector := max(worstRotateVector, Robotics.Tests.Assertions.maxAbsMatrix(
-      Robotics.LieGroups.SO3.Quat.rotate_vector_jacobian(q, target)
-      - Robotics.Tests.RuleChecks.fdSo3RotateJacobian(q, target, 2, step)));
+    worstExponential := max(worstExponential, Tests.Assertions.maxAbsMatrix(
+      LieGroups.SO3.Quat.exp_map_jacobian(v)
+      - Tests.RuleChecks.fdSo3ExpMapJacobian(v, step)));
+    worstLogarithm := max(worstLogarithm, Tests.Assertions.maxAbsMatrix(
+      LieGroups.SO3.Quat.log_map_jacobian(q)
+      - Tests.RuleChecks.fdSo3LogMapJacobian(q, step)));
+    worstProductLeft := max(worstProductLeft, Tests.Assertions.maxAbsMatrix(
+      LieGroups.SO3.Quat.product_left_factor_jacobian(q, p)
+      - Tests.RuleChecks.fdSo3ProductJacobian(q, p, 1, step)));
+    worstProductRight := max(worstProductRight, Tests.Assertions.maxAbsMatrix(
+      LieGroups.SO3.Quat.product_right_factor_jacobian(q, p)
+      - Tests.RuleChecks.fdSo3ProductJacobian(q, p, 2, step)));
+    worstInverse := max(worstInverse, Tests.Assertions.maxAbsMatrix(
+      LieGroups.SO3.Quat.inverse_jacobian(q)
+      - Tests.RuleChecks.fdSo3InverseJacobian(q, step)));
+    worstRotateRotation := max(worstRotateRotation, Tests.Assertions.maxAbsMatrix(
+      LieGroups.SO3.Quat.rotate_rotation_jacobian(q, target)
+      - Tests.RuleChecks.fdSo3RotateJacobian(q, target, 1, step)));
+    worstRotateVector := max(worstRotateVector, Tests.Assertions.maxAbsMatrix(
+      LieGroups.SO3.Quat.rotate_vector_jacobian(q, target)
+      - Tests.RuleChecks.fdSo3RotateJacobian(q, target, 2, step)));
   end for;
   worst := {worstExponential, worstLogarithm, worstProductLeft,
     worstProductRight, worstInverse, worstRotateRotation, worstRotateVector};

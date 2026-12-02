@@ -1,8 +1,8 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function navigationEstimate
   "Publish the predicted pose in the canonical estimator-independent fields"
-  input Robotics.Estimation.FusionHorizon.Pose pose;
+  input Estimation.FusionHorizon.Pose pose;
   input Real angularVelocityBodyFlu_rad_s[3]
     "Already corrected by the estimator's gyroscope bias";
   input Real specificForceMeasuredBodyFlu_m_s2[3];
@@ -19,7 +19,7 @@ protected
   Real eulerB321_rad[3];
   Real correctedSpecificForceBody_m_s2[3];
 algorithm
-  // Separate outputs rather than one Robotics.Avionics.NavigationEstimate, and the
+  // Separate outputs rather than one Avionics.NavigationEstimate, and the
   // caller assigns the connector field by field. That is how every estimator in
   // this library publishes: a whole record assigned to a connector is not
   // something OpenModelica generates code for, and Rumoca counts it short of
@@ -29,8 +29,8 @@ algorithm
   // instead of the filter state at the horizon. The redundant attitude forms
   // are produced here rather than by the consumer so no consumer depends on a
   // representation choice.
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(pose.quaternionWorldBody);
-  eulerB321_rad := Robotics.LieGroups.SO3.EulerB321.from_Quat(pose.quaternionWorldBody);
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(pose.quaternionWorldBody);
+  eulerB321_rad := LieGroups.SO3.EulerB321.from_Quat(pose.quaternionWorldBody);
   correctedSpecificForceBody_m_s2 := specificForceMeasuredBodyFlu_m_s2
     - accelerometerBiasBodyFlu_m_s2;
   positionWorldEnu_m := pose.positionWorldEnu_m;

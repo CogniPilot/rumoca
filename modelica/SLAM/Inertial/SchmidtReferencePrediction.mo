@@ -1,10 +1,10 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // Correlated reference lifecycle, composed with the existing ES15/Schmidt models.
 // All numerical work is Modelica; the host only retains and copies returned state.
 // Current errors: world dp,dv; right-local dtheta; body dba,dbg. Reference: dp,dtheta.
 // This source is not yet compiler-admitted or integrated into the production node.
 model SchmidtReferencePrediction
-  import SchmidtPredictCovariance = Robotics.SLAM.Inertial.SchmidtPredictCovariance;
+  import SchmidtPredictCovariance = SLAM.Inertial.SchmidtPredictCovariance;
 
   constant Integer currentDimension = 15;
   constant Integer referenceDimension = 6;

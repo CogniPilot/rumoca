@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 package RuleChecks
   "Central-difference oracles and residual drivers for the LieGroups derivative rules"
   annotation(Documentation(info="<html>

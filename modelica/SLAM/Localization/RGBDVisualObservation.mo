@@ -1,4 +1,4 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Review graph: raw RGB/depth -> descriptors -> matches -> rigid registration
 // -> map-frame body pose. Compile with RGBDFeatureMatching,
 // RigidPointRegistration and RGBDRelativePose source files.
@@ -6,10 +6,10 @@ within Robotics.SLAM.Localization;
 // keyframe data. No ground-truth pose or host feature matching enters this graph.
 // This is a visual observation frontend, not a persistent SLAM estimator.
 model RGBDVisualObservation
-  import RGBDDescriptorFrame = Robotics.Vision.Matching.RGBDDescriptorFrame;
-  import RGBDFeatureMatching = Robotics.Vision.Matching.RGBDFeatureMatching;
-  import RGBDRelativePose = Robotics.SLAM.Localization.RGBDRelativePose;
-  import RigidPointRegistration = Robotics.Vision.Registration.RigidPointRegistration;
+  import RGBDDescriptorFrame = Vision.Matching.RGBDDescriptorFrame;
+  import RGBDFeatureMatching = Vision.Matching.RGBDFeatureMatching;
+  import RGBDRelativePose = SLAM.Localization.RGBDRelativePose;
+  import RigidPointRegistration = Vision.Registration.RigidPointRegistration;
 
   parameter Integer imageWidth(min=1) = 160;
   parameter Integer imageHeight(min=1) = 90;

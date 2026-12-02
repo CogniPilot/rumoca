@@ -1,5 +1,5 @@
-within Robotics.RigidBody;
-record StateDerivative "Derivative corresponding to Robotics.RigidBody.State"
+within RigidBody;
+record StateDerivative "Derivative corresponding to RigidBody.State"
   Real worldPosition[3];
   Real bodyVelocity[3];
   Real attitude[4];

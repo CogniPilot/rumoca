@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 block PreintegrationReplay
   "800 Hz FOH preintegration for the external comparison harness"
@@ -23,7 +23,7 @@ protected
 algorithm
   when sample(0,samplePeriod) then
     (position,velocity,quaternion,rotationGyro,velocityGyro,velocityAccel,
-     positionGyro,positionAccel) := Robotics.Estimation.StrapdownINS.preintegrateImuStep(
+     positionGyro,positionAccel) := Estimation.StrapdownINS.preintegrateImuStep(
        if clear then zeros(3) else pre(position),
        if clear then zeros(3) else pre(velocity),
        if clear then {1,0,0,0} else pre(quaternion),

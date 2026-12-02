@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Quat;
+within LieGroups.SO3.Quat;
 function small_adjoint "Small adjoint ad_xi: the 3x3 skew-symmetric matrix [v]x"
   input Real v[3] "Lie algebra element (rotation vector)";
   output Real ad[3,3] "3x3 skew-symmetric matrix";

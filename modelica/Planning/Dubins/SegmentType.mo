@@ -1,4 +1,4 @@
-within Robotics.Planning.Dubins;
+within Planning.Dubins;
 type SegmentType = enumeration(
   left "Constant-curvature left turn",
   straight "Straight segment",

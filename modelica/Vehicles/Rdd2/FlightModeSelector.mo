@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
@@ -62,7 +62,7 @@ algorithm
   when sample(0.0, samplePeriod) then
     channelValid := switchPwm_us > minimumChannel_us
       and switchPwm_us < maximumChannel_us;
-    candidate := Robotics.Vehicles.Interfaces.switchBandPosition(
+    candidate := Vehicles.Interfaces.switchBandPosition(
       switchPwm_us, bandEdge_us, hysteresis_us, max(1, pre(position)));
 
     if not channelValid then
@@ -75,7 +75,7 @@ algorithm
       // Seed from the first valid sample without announcing a change, as
       // ArduPilot seeds a switch on its first radio read. The seed uses the
       // memoryless quantizer because there is no previous position yet.
-      position := Robotics.Vehicles.Interfaces.switchBandPosition(
+      position := Vehicles.Interfaces.switchBandPosition(
         switchPwm_us, bandEdge_us, 0.0, 1);
       pending := position;
       agreement := 0;
@@ -113,7 +113,7 @@ algorithm
     delays each chatter by the debounce interval. Hysteresis is the right
     answer for that case and does nothing for glitch frames. The two are
     orthogonal, so this block applies both:
-    <code>Robotics.Vehicles.Interfaces.switchBandPosition</code> supplies the amplitude
+    <code>Vehicles.Interfaces.switchBandPosition</code> supplies the amplitude
     half and the counter here supplies the temporal half.</p>
     <h4>Mode table</h4>
     <p>The default table maps a three-position switch low to high onto

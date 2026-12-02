@@ -1,4 +1,4 @@
-within Numerics.Optimization.Internal;
+within Optimization.Internal;
 function boxSweep "One projected Gauss-Seidel sweep over all coordinates of a box QP"
   input Real H[:, size(H, 1)];
   input Real g[size(H, 1)];

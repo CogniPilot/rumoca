@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE3.Generic;
+within LieGroups.SE3.Generic;
 function to_Matrix "SE(3) homogeneous matrix"
   input Element element;
   output Real matrixRepresentation[4, 4];

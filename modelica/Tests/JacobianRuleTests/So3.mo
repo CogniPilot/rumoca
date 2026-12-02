@@ -1,4 +1,4 @@
-within Robotics.Tests.JacobianRuleTests;
+within Tests.JacobianRuleTests;
 model So3 "SO(3) rules against central differences over a dense magnitude sweep"
   constant Real step = 1.0e-6
     "Central-difference step: the O(h^2) truncation and the O(eps/h) rounding
@@ -30,12 +30,12 @@ model So3 "SO(3) rules against central differences over a dense magnitude sweep"
   Real atBranch[7] "0.0999 rad, the last magnitude below 0.1";
   Real large[7] "2.0 rad";
 equation
-  sweep = Robotics.Tests.RuleChecks.so3RuleResidualsSweep(magnitudes, step, trials);
-  family = Robotics.Tests.RuleChecks.so3JacobianFamilyResiduals(magnitudes, trials);
-  series = Robotics.Tests.RuleChecks.so3RuleResiduals(0.05, step, trials);
-  belowBranch = Robotics.Tests.RuleChecks.so3RuleResiduals(0.095, step, trials);
-  atBranch = Robotics.Tests.RuleChecks.so3RuleResiduals(0.0999, step, trials);
-  large = Robotics.Tests.RuleChecks.so3RuleResiduals(2.0, step, trials);
+  sweep = Tests.RuleChecks.so3RuleResidualsSweep(magnitudes, step, trials);
+  family = Tests.RuleChecks.so3JacobianFamilyResiduals(magnitudes, trials);
+  series = Tests.RuleChecks.so3RuleResiduals(0.05, step, trials);
+  belowBranch = Tests.RuleChecks.so3RuleResiduals(0.095, step, trials);
+  atBranch = Tests.RuleChecks.so3RuleResiduals(0.0999, step, trials);
+  large = Tests.RuleChecks.so3RuleResiduals(2.0, step, trials);
 
   assert(sweep[1] < tolerance[1],
     "exp_map_jacobian disagrees with a central difference of exp_map");
@@ -64,9 +64,9 @@ equation
   // building blocks' 0.1 rad series radius reports its own truncation, of
   // order |v|^5/720, as a disagreement with exp_map: 1.0e-8 and 1.3e-8, both
   // over the 1e-8 budget this model used to share between all seven rules.
-  assert(Robotics.Tests.Assertions.maxAbsVector(belowBranch) < 5.0e-9,
+  assert(Tests.Assertions.maxAbsVector(belowBranch) < 5.0e-9,
     "SO(3) rules disagree with central differences at 0.095 rad");
-  assert(Robotics.Tests.Assertions.maxAbsVector(atBranch) < 5.0e-9,
+  assert(Tests.Assertions.maxAbsVector(atBranch) < 5.0e-9,
     "SO(3) rules disagree with central differences at 0.0999 rad");
 
   annotation(Documentation(info="<html>

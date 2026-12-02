@@ -1,13 +1,13 @@
-within Robotics.SLAM.PoseGraph;
+within SLAM.PoseGraph;
 // Conditional first-order bound transport, not graph covariance certification.
 // ENU additive position and body right-local attitude; selected order p,theta,p,theta.
 // Anchor/relative cross-correlation is UNKNOWN, never silently set to zero.
 // sourceRevision is a positive session identity token, not a verified hash here.
 // Positive provenance tokens assert caller-provided bounds; they certify nothing.
 package GraphGaugeUncertainty
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
-  import RGBDUncertaintySkew = Robotics.SLAM.Localization.RGBDUncertaintySkew;
-  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
+  import RGBDUncertaintySkew = SLAM.Localization.RGBDUncertaintySkew;
+  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
 
   constant Integer chartENUPositionRightLocalAttitude = 1;
   constant Integer selectedDimension = 12;
@@ -149,7 +149,7 @@ package GraphGaugeUncertainty
             C[offset+i,offset+j] := anchorRotation[i,j]; C[offset+i+3,offset+j+3] := if i == j then 1 else 0;
           end for; end for;
         end for;
-        candidate := Numerics.LinearAlgebra.transformCovariance(B,anchorBound)/beta+Numerics.LinearAlgebra.transformCovariance(C,relativeJointBound)/(1-beta);
+        candidate := LinearAlgebra.transformCovariance(B,anchorBound)/beta+LinearAlgebra.transformCovariance(C,relativeJointBound)/(1-beta);
         rejectionReason := 7;
         valid := SLAMCovariancePSDCheck(candidate,1e-12) == 1;
         if valid then

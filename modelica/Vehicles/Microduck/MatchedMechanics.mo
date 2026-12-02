@@ -1,8 +1,8 @@
-within Robotics.Vehicles.Microduck;
+within Vehicles.Microduck;
 package MatchedMechanics "Opt-in mechanical constraints for reference-model qualification"
   model RigidServoJoint "Zero relative pose; carries the complete rigid-frame wrench"
-    extends Robotics.MultiBodyLie.Joints.PartialServoJoint;
-    Robotics.MultiBodyLie.Parts.FixedTranslation fixedPose(r=zeros(3),animation=false);
+    extends MultiBodyLie.Joints.PartialServoJoint;
+    MultiBodyLie.Parts.FixedTranslation fixedPose(r=zeros(3),animation=false);
   initial equation
     assert(armature==0,"Rigid servo replacement has no reflected rotor state");
   equation
@@ -25,7 +25,7 @@ package MatchedMechanics "Opt-in mechanical constraints for reference-model qual
   protected
     Real transform[6,6];
   algorithm
-    transform := Robotics.MultiBodyLie.Math.motionTransform(childFromParent,childOffset);
+    transform := MultiBodyLie.Math.motionTransform(childFromParent,childOffset);
     combined := parentInertia + transpose(transform)*childInertia*transform;
     annotation(Documentation(info="<html><p>This is rigid-body inertia addition at a fixed attachment: X maps the parent's spatial velocity to the child's. It introduces no velocity coordinate, armature, solver or integration choice. The caller must have an actual fixed relative pose; a zero-target hinge does not satisfy this condition.</p></html>"));
   end weldedSpatialInertia;

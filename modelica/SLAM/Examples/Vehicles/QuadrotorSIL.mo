@@ -1,4 +1,4 @@
-within Robotics.SLAM.Examples.Vehicles;
+within SLAM.Examples.Vehicles;
 // Quadrotor plant pinned in models/upstream/quadrotor/provenance.json.
 // Control and rigid-body dependencies: models/Libraries/CogniPilot.
 // 6-DOF quadrotor SIL plant model.
@@ -19,7 +19,7 @@ model QuadrotorSIL
   parameter Real vehicle_iyy = 0.02166666666666667 "Body inertia yy [kg*m^2]";
   parameter Real vehicle_izz = 0.04000000000000001 "Body inertia zz [kg*m^2]";
 
-  extends Robotics.RigidBody.RigidBody6DOF(
+  extends RigidBody.RigidBody6DOF(
     mass = vehicle_mass,
     g = 9.8,
     ixx = vehicle_ixx,

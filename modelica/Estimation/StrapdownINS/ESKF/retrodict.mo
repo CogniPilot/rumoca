@@ -1,4 +1,4 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function retrodict
   "Retrodict the nominal state with one held IMU sample"
@@ -27,11 +27,11 @@ algorithm
     -correctedAngularVelocity * age_s);
   rightIncrement := cat(1, zeros(3), -gravityWorldEnu_m_s2 * age_s,
     zeros(3));
-  delayedExtendedPose := Robotics.LieGroups.SE23.Quat.exp_mixed(
+  delayedExtendedPose := LieGroups.SE23.Quat.exp_mixed(
     currentExtendedPose, leftIncrement, rightIncrement,
     [0.0, -age_s; 0.0, 0.0]);
   delayedStateVector := cat(1, delayedExtendedPose[1:6],
-    Robotics.LieGroups.SO3.Quat.normalize(delayedExtendedPose[7:10]),
+    LieGroups.SO3.Quat.normalize(delayedExtendedPose[7:10]),
     current.gyroscopeBiasBodyFlu_rad_s,
     current.accelerometerBiasBodyFlu_m_s2);
 end retrodict;

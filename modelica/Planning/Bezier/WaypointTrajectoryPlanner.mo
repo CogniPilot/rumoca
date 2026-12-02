@@ -1,4 +1,4 @@
-within Robotics.Planning.Bezier;
+within Planning.Bezier;
 block WaypointTrajectoryPlanner
   "Accept local or global waypoint plans and emit a tracked Bezier reference"
 
@@ -10,8 +10,8 @@ block WaypointTrajectoryPlanner
   input Boolean hold
     "Freeze mission progress while another guidance source is flying";
 
-  Robotics.Planning.Interfaces.WaypointPlanInput plan(capacity = maxWaypoints);
-  Robotics.Planning.Interfaces.TrajectoryReferenceOutput reference;
+  Planning.Interfaces.WaypointPlanInput plan(capacity = maxWaypoints);
+  Planning.Interfaces.TrajectoryReferenceOutput reference;
 
 protected
   discrete Integer waypointCount(start = 0, fixed = true);
@@ -42,7 +42,7 @@ algorithm
       sequence := plan.sequence;
       trajectoryTime := 0.0;
       (localWaypoint, velocityEnu, yaw, segmentDuration, totalDuration) :=
-        Robotics.Planning.Bezier.prepareWaypointPlan(
+        Planning.Bezier.prepareWaypointPlan(
           plan.waypoint,
           plan.velocityEnu,
           plan.yaw,
@@ -66,7 +66,7 @@ algorithm
     reference.totalDuration := totalDuration;
     reference.complete := reference.valid and trajectoryTime >= totalDuration;
     if waypointCount >= 2 then
-      activeSegment := Robotics.Planning.Bezier.activeWaypointSegment(
+      activeSegment := Planning.Bezier.activeWaypointSegment(
         segmentDuration,
         waypointCount,
         trajectoryTime);
@@ -77,7 +77,7 @@ algorithm
        referenceSnap,
        referenceYaw,
        referenceYawRate,
-       referenceYawAcceleration) := Robotics.Planning.Bezier.trackWaypointTrajectory(
+       referenceYawAcceleration) := Planning.Bezier.trackWaypointTrajectory(
         localWaypoint,
         velocityEnu,
         yaw,

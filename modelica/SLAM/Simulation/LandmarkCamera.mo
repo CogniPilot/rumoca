@@ -1,4 +1,4 @@
-within Robotics.SLAM.Simulation;
+within SLAM.Simulation;
 
 block LandmarkCamera "Landmark-level RGB-D camera with explicit visibility and errors"
   parameter Integer landmarkCount(min=1) = 12;
@@ -52,9 +52,9 @@ algorithm
     rolling shutter or association ambiguity.</p>
     <h4>Example</h4>
     <pre>
-Robotics.SLAM.Simulation.LandmarkCamera camera(
+SLAM.Simulation.LandmarkCamera camera(
   landmarkCount=4,
-  landmarksWorld_m=Robotics.SLAM.Simulation.landmarkGrid(2, 2, 2.0),
+  landmarksWorld_m=SLAM.Simulation.landmarkGrid(2, 2, 2.0),
   positionWorld_m=truthPositionWorld_m,
   quaternionWorldBody=truthQuaternionWorldBody,
   fieldOfView_rad={1.4, 1.0}, depthRange_m={0.2, 8.0});

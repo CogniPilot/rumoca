@@ -1,15 +1,15 @@
-within Robotics.SLAM;
+within SLAM;
 
 package Mapping
   "Landmark projection, identity and persistent map storage"
   annotation(Documentation(info = "<html>
     <h4>Landmark ownership</h4>
 <p>Landmarks retain identity, position and their reference/anchor relationship.
-<a href=\"modelica://Robotics.SLAM.Mapping.RGBDProjectLandmarks\">RGBDProjectLandmarks</a>
+<a href=\"modelica://SLAM.Mapping.RGBDProjectLandmarks\">RGBDProjectLandmarks</a>
 transforms valid optical points through camera extrinsics and body pose into
 world coordinates. Its masks and validity outputs are part of the contract.</p>
-<p><a href=\"modelica://Robotics.SLAM.Mapping.RGBDAnchoredLandmarkMap\">RGBDAnchoredLandmarkMap</a>
-and <a href=\"modelica://Robotics.SLAM.Mapping.RGBDLandmarkCatalog\">RGBDLandmarkCatalog</a>
+<p><a href=\"modelica://SLAM.Mapping.RGBDAnchoredLandmarkMap\">RGBDAnchoredLandmarkMap</a>
+and <a href=\"modelica://SLAM.Mapping.RGBDLandmarkCatalog\">RGBDLandmarkCatalog</a>
 provide anchored and catalog representations. Array slots are storage, not
 permanent feature identities. Preserve anchor and generation metadata across
 map updates and graph corrections.</p>

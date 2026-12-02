@@ -1,6 +1,6 @@
 setCommandLineOptions("--std=3.6");
 
-if not loadModel(Robotics) then
+if not loadModel(Vehicles) then
   print(getErrorString());
   exit(1);
 end if;
@@ -9,7 +9,7 @@ buildDirectory := getTempDirectoryPath();
 cd(buildDirectory);
 
 rdd2Result := simulate(
-  Robotics.Vehicles.Rdd2.Test.WaypointMission,
+  Vehicles.Rdd2.Test.WaypointMission,
   startTime = 0.0,
   stopTime = 0.01,
   numberOfIntervals = 2,
@@ -23,7 +23,7 @@ if rdd2File == "" then
 end if;
 
 cubs2Result := simulate(
-  Robotics.Vehicles.Cubs2.Test.Scenarios.Mission,
+  Vehicles.Cubs2.Test.Scenarios.Mission,
   startTime = 0.0,
   stopTime = 0.04,
   numberOfIntervals = 4,

@@ -1,7 +1,7 @@
-within Robotics.RigidBody.Examples;
+within RigidBody.Examples;
 
 model RoverPlant
-  extends Robotics.RigidBody.RigidBody6DOF(
+  extends RigidBody.RigidBody6DOF(
     mass = 18.0,
     g = 9.8,
     ixx = 1.8,

@@ -1,12 +1,12 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model ReducedControllerWaypointMission
   "Optical-flow box mission flown by the reduced-authority controller variant"
   parameter Real cruiseAltitude_m = 2.0;
   parameter Real boxSide_m = 4.0;
 
-  extends Robotics.Vehicles.Rdd2.WaypointVehicleSystem(
-    redeclare block ControllerModel = Robotics.Vehicles.Rdd2.ReducedRateController,
+  extends Vehicles.Rdd2.WaypointVehicleSystem(
+    redeclare block ControllerModel = Vehicles.Rdd2.ReducedRateController,
     useGlobalWaypoints = false,
     navigationSource = 2,
     estimatorInitialPositionWorldEnu_m = {0.08, -0.06, 0.04},

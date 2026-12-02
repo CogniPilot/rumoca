@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 function loftHexMesh "Build a conforming all-hex block through an ordered stack of quadrilateral grids"
   input Real sections[:,:,:,3](each unit="m") "Coordinates indexed by chordwise, transverse, spanwise node";
   output PolyMesh mesh;

@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 block VisualNavigationReplay "Sequential fixed-map visual and GPS aiding comparison"
   input Boolean tightCoupling = false;
@@ -26,7 +26,7 @@ block VisualNavigationReplay "Sequential fixed-map visual and GPS aiding compari
   output Real gpsNis;
   output Real cameraNis;
 protected
-  Robotics.Estimation.StrapdownINS.ESKF.State previous(
+  Estimation.StrapdownINS.ESKF.State previous(
     positionWorldEnu_m=previousNominal[1:3],
     velocityWorldEnu_m_s=previousNominal[4:6],
     quaternionWorldBody=previousNominal[7:10],
@@ -35,47 +35,47 @@ protected
     covariance=previousCovariance, useSquareRootCovariance=false,
     covarianceRoot=zeros(15, 15), barometerBiasCrossCovariance=zeros(15),
     barometerBias_m=0.0, barometerBiasVariance_m2=0.0, useJointBarometerBias=false);
-  Robotics.Estimation.StrapdownINS.ProcessNoise processNoise(
+  Estimation.StrapdownINS.ProcessNoise processNoise(
     gyroscope_rad2_s=imuNoiseDensity[1]^2 * identity(3),
     accelerometer_m2_s3=imuNoiseDensity[2]^2 * identity(3),
     gyroscopeBias_rad2_s3=zeros(3, 3), accelerometerBias_m2_s5=zeros(3, 3));
-  Robotics.Avionics.GpsSample gps(
+  Avionics.GpsSample gps(
     valid=gpsAvailable, fresh=gpsAvailable, positionValid=gpsAvailable,
     velocityValid=gpsAvailable, timestamp_s=0.0, geodetic_deg_m=zeros(3),
     positionWorldEnu_m=gpsPositionWorld_m,
     velocityWorldEnu_m_s=gpsVelocityWorld_m_s,
     positionCovarianceWorld_m2=gpsStandardDeviation[1]^2 * identity(3),
     velocityCovarianceWorld_m2_s2=gpsStandardDeviation[2]^2 * identity(3));
-  Robotics.Estimation.StrapdownINS.ESKF.State predicted;
-  Robotics.Estimation.StrapdownINS.ESKF.State gpsCorrected;
-  Robotics.Estimation.StrapdownINS.ESKF.State cameraCorrected;
+  Estimation.StrapdownINS.ESKF.State predicted;
+  Estimation.StrapdownINS.ESKF.State gpsCorrected;
+  Estimation.StrapdownINS.ESKF.State cameraCorrected;
   Integer rejectionReason;
 algorithm
   when sample(0.0, 0.01) then
-    predicted := Robotics.Estimation.StrapdownINS.ESKF.predict(previous,
+    predicted := Estimation.StrapdownINS.ESKF.predict(previous,
       angularVelocityBody_rad_s, specificForceBody_m_s2,
       {0.0, 0.0, -9.81}, interval_s, processNoise);
     if gpsAvailable then
       (gpsCorrected, gpsAccepted, rejectionReason, gpsNis) :=
-        Robotics.Estimation.StrapdownINS.ESKF.correctGps(predicted, gps);
+        Estimation.StrapdownINS.ESKF.correctGps(predicted, gps);
     else
-      gpsCorrected := Robotics.Estimation.StrapdownINS.ESKF.copyState(predicted);
+      gpsCorrected := Estimation.StrapdownINS.ESKF.copyState(predicted);
       gpsAccepted := false;
       gpsNis := 0.0;
       rejectionReason := 0;
     end if;
     if cameraAvailable then
       if tightCoupling then
-        (cameraCorrected, cameraAccepted, cameraNis) := Robotics.SLAM.Fusion.correctMappedLandmarksTight(
+        (cameraCorrected, cameraAccepted, cameraNis) := SLAM.Fusion.correctMappedLandmarksTight(
           gpsCorrected, landmarksWorld_m, observations, measurementCovariance,
           rotationBodyCamera, cameraPositionBody_m, intrinsics);
       else
-        (cameraCorrected, cameraAccepted, cameraNis) := Robotics.SLAM.Fusion.correctMappedLandmarksLoose(
+        (cameraCorrected, cameraAccepted, cameraNis) := SLAM.Fusion.correctMappedLandmarksLoose(
           gpsCorrected, landmarksWorld_m, observations, measurementCovariance,
           rotationBodyCamera, cameraPositionBody_m, intrinsics);
       end if;
     else
-      cameraCorrected := Robotics.Estimation.StrapdownINS.ESKF.copyState(gpsCorrected);
+      cameraCorrected := Estimation.StrapdownINS.ESKF.copyState(gpsCorrected);
       cameraAccepted := false;
       cameraNis := 0.0;
     end if;

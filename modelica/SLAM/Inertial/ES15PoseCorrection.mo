@@ -1,4 +1,4 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // One complete ES15 pose-observation correction, matching ErrorStateFilter.correct_pose.
 // World-additive p/v, right-local theta, body accel/gyro biases; Hamilton wxyz output.
 // Compile this source together with SPD6Solve.mo for ES15CorrectionSolve below.
@@ -93,7 +93,7 @@ equation
     end for;
     solve_rhs[i,16] = innovation[i];
   end for;
-  cross_covariance = Numerics.LinearAlgebra.SymmetricMatrix.mulDense(covariance,transpose(H));
+  cross_covariance = LinearAlgebra.SymmetricMatrix.mulDense(covariance,transpose(H));
   innovation_covariance = H*cross_covariance+observation_covariance;
   for i in 1:15 loop
     for j in 1:6 loop
@@ -112,7 +112,7 @@ equation
   next_accepted_count = accepted_count+accepted;
   next_rejected_count = rejected_count+1.0-accepted;
   residual_map = identity(15)-gain*H;
-  joseph_covariance = Numerics.LinearAlgebra.josephUpdate(residual_map,covariance,gain,observation_covariance);
+  joseph_covariance = LinearAlgebra.josephUpdate(residual_map,covariance,gain,observation_covariance);
   delta_angle = sqrt(correction[7]^2+correction[8]^2+correction[9]^2);
   a = if noEvent(delta_angle < 1e-7) then 1.0 else sin(delta_angle)/max(delta_angle,1e-7);
   b = if noEvent(delta_angle < 1e-7) then 0.5 else (1.0-cos(delta_angle))/max(delta_angle^2,1e-14);

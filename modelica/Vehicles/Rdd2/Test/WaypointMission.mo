@@ -1,11 +1,11 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 
 model WaypointMission
   "Optical-flow-navigated takeoff, box, and landing mission in the local East-North-Up frame"
   parameter Real cruiseAltitude_m = 2.0;
   parameter Real boxSide_m = 4.0;
 
-  extends Robotics.Vehicles.Rdd2.WaypointVehicleSystem(
+  extends Vehicles.Rdd2.WaypointVehicleSystem(
     useGlobalWaypoints = false,
     navigationSource = 2,
     estimatorInitialPositionWorldEnu_m = {0.08, -0.06, 0.04},
@@ -28,7 +28,7 @@ model WaypointMission
     Documentation(info = "<html>
       <p>Defines only the local box route and experiment. Plant, task periods,
       signal routing, planning, guidance, rate control, and allocation belong
-      to the reusable <code>Robotics.Vehicles.Rdd2.WaypointVehicleSystem</code> stack.</p>
+      to the reusable <code>Vehicles.Rdd2.WaypointVehicleSystem</code> stack.</p>
       <p>Guidance flies on the optical-flow-aided inertial solution
       (<code>navigationSource&nbsp;=&nbsp;2</code>): position is dead-reckoned
       from the IMU with planar body-velocity aiding, matching a GPS-denied

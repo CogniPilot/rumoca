@@ -1,7 +1,7 @@
-within Robotics.Tests;
+within Tests;
 package WorldContactTests "Collision world assembly, masks, broad phase and applied wrenches"
-  import Robotics.MultiBodyLie.Collision;
-  import Kind=Robotics.MultiBodyLie.Collision.ShapeKind;
+  import MultiBodyLie.Collision;
+  import Kind=MultiBodyLie.Collision.ShapeKind;
   constant Real identityRows[9]={1,0,0,0,1,0,0,0,1};
 
   model PairTables "One moving pair, one stationary finite contact, and excluded pairs"
@@ -54,9 +54,9 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
   end CapsuleBoxPair;
 
   model PlaneLoads "A supported frame receives the ground reaction through its world contact connector"
-    inner Robotics.MultiBodyLie.World world(g=0,enableAnimation=false);
+    inner MultiBodyLie.World world(g=0,enableAnimation=false);
     inner Collision.Scene scene(k={1e4});
-    Robotics.MultiBodyLie.Parts.FixedTranslation stand(r={0,0,.019});
+    MultiBodyLie.Parts.FixedTranslation stand(r={0,0,.019});
     Collision.WorldContacts contacts(nBodies=1,nShapes=1,size={{.02,0,0}},r={{.01,0,0}});
   equation
     connect(world.frame_b,stand.frame_a);
@@ -69,11 +69,11 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
 
   model OffCentreImpact "Two connected free bodies exchange linear and angular momentum once"
     parameter Real inertia[3]={1e-4,2e-4,1.5e-4};
-    inner Robotics.MultiBodyLie.World world(g=0,enableAnimation=false);
+    inner MultiBodyLie.World world(g=0,enableAnimation=false);
     inner Collision.Scene scene(nStatic=0,k={1e4});
-    Robotics.MultiBodyLie.Parts.Body a(m=.2,I_11=inertia[1],I_22=inertia[2],I_33=inertia[3],
+    MultiBodyLie.Parts.Body a(m=.2,I_11=inertia[1],I_22=inertia[2],I_33=inertia[3],
       r_0(start={0,0,0},each fixed=true),v_0(start={.5,0,0},each fixed=true),angles_fixed=true,w_0_fixed=true);
-    Robotics.MultiBodyLie.Parts.Body b(m=.3,I_11=inertia[1],I_22=inertia[2],I_33=inertia[3],
+    MultiBodyLie.Parts.Body b(m=.3,I_11=inertia[1],I_22=inertia[2],I_33=inertia[3],
       r_0(start={.1,.02,.01},each fixed=true),v_0(start={0,0,0},each fixed=true),angles_fixed=true,w_0_fixed=true,
       w_0_start={.3,-.2,.1});
     Collision.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},size=[.03,0,0;.02,0,0]);
@@ -90,10 +90,10 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
   end OffCentreImpact;
 
   model ArticulatedLink "A masked adjacent link still receives torque from a world obstacle"
-    inner Robotics.MultiBodyLie.World world(g=0,enableAnimation=false);
+    inner MultiBodyLie.World world(g=0,enableAnimation=false);
     inner Collision.Scene scene(nStatic=1,staticKind={Kind.Sphere},staticR=[.22,.10,0],staticSize=[.1,0,0],k={1e4});
-    Robotics.MultiBodyLie.Joints.Revolute joint(n={0,0,1},phi(start=0,fixed=true),w(start=0,fixed=true));
-    Robotics.MultiBodyLie.Parts.Body link(m=.12,r_CM={.09,0,0},I_11=1e-3,I_22=1e-3,I_33=1e-3);
+    MultiBodyLie.Joints.Revolute joint(n={0,0,1},phi(start=0,fixed=true),w(start=0,fixed=true));
+    MultiBodyLie.Parts.Body link(m=.12,r_CM={.09,0,0},I_11=1e-3,I_22=1e-3,I_33=1e-3);
     Collision.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},r=[0,0,0;.14,0,0],
       size=[.131,0,0;.05,0,0],bodyPairs=[false,false;false,false]);
   equation

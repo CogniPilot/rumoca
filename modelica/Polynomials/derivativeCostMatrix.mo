@@ -1,4 +1,4 @@
-within Numerics.Polynomials;
+within Polynomials;
 function derivativeCostMatrix
   "Integral quadratic cost matrix for a polynomial derivative"
   input Integer coefficientCount(min=1);
@@ -18,8 +18,8 @@ algorithm
       if leftPower >= derivativeOrder and rightPower >= derivativeOrder then
         exponent := leftPower + rightPower - 2 * derivativeOrder + 1;
         cost[row, column] :=
-          Numerics.Polynomials.fallingFactorial(leftPower, derivativeOrder)
-          * Numerics.Polynomials.fallingFactorial(rightPower, derivativeOrder)
+          Polynomials.fallingFactorial(leftPower, derivativeOrder)
+          * Polynomials.fallingFactorial(rightPower, derivativeOrder)
           * intervalLength^exponent / exponent;
       end if;
     end for;

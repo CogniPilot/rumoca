@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SE23.Quat;
+within LieGroups.SE23.Quat;
 function product_right_factor_jacobian
   "Right-trivialized derivative of product with respect to its right factor"
   input Real X1[10] "Left element {p1, v1, q1}";

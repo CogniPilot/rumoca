@@ -1,4 +1,4 @@
-within Robotics.Vision.Matching;
+within Vision.Matching;
 // Shared patch admission and source-order normalization for gray and RGB inputs.
 function RGBDDescriptorConfiguration
   input Integer imageSize[2];

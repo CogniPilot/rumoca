@@ -1,10 +1,10 @@
-within Robotics.SLAM.LoopClosure;
+within SLAM.LoopClosure;
 // Persistent keyframe ownership, independent of the current single-reference
 // filter. A saved histogram and its calibrated geometry share one record/slot.
 // These functions are not yet connected to the browser SLAM estimator.
 package RGBDKeyframes
-  import RGBDUncertaintyInverse6 = Robotics.SLAM.Localization.RGBDUncertaintyInverse6;
-  import RGBDUncertaintyProper = Robotics.SLAM.Localization.RGBDUncertaintyProper;
+  import RGBDUncertaintyInverse6 = SLAM.Localization.RGBDUncertaintyInverse6;
+  import RGBDUncertaintyProper = SLAM.Localization.RGBDUncertaintyProper;
 
   constant Integer imageHeight = 90;
   constant Integer imageWidth = 160;

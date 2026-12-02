@@ -1,4 +1,4 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 // Continuous error dynamics for the RGB-D / airframe IMU teaching filter.
 // Error order: world dp, world dv, right-local dtheta, body dba, body dbg.
 // R_true = R * Exp(dtheta); measurements are true body values + bias + noise.

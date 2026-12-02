@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 model RetrodictJacobianTests
   "Chained LieGroups rules against retrodict and against the ESKF transition"
   constant Real step = 1.0e-6 "Central-difference step";
@@ -11,10 +11,10 @@ model RetrodictJacobianTests
   Real fiftyMilliseconds[4];
   Real quarterSecond[4];
 equation
-  fiveMilliseconds = Robotics.Tests.RuleChecks.retrodictChainResiduals(0.005, step, trials);
-  twentyMilliseconds = Robotics.Tests.RuleChecks.retrodictChainResiduals(0.02, step, trials);
-  fiftyMilliseconds = Robotics.Tests.RuleChecks.retrodictChainResiduals(0.05, step, trials);
-  quarterSecond = Robotics.Tests.RuleChecks.retrodictChainResiduals(0.25, step, trials);
+  fiveMilliseconds = Tests.RuleChecks.retrodictChainResiduals(0.005, step, trials);
+  twentyMilliseconds = Tests.RuleChecks.retrodictChainResiduals(0.02, step, trials);
+  fiftyMilliseconds = Tests.RuleChecks.retrodictChainResiduals(0.05, step, trials);
+  quarterSecond = Tests.RuleChecks.retrodictChainResiduals(0.25, step, trials);
 
   assert(fiveMilliseconds[1] < chainTolerance,
     "Chained rules disagree with the retrodict difference at 5 ms");

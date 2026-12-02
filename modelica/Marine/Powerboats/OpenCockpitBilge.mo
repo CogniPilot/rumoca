@@ -1,4 +1,4 @@
-within Robotics.Marine.Powerboats;
+within Marine.Powerboats;
 model OpenCockpitBilge "Water retained by an open cockpit with scuppers and a switched bilge pump"
   import Modelica.Units.SI;
   constant SI.Acceleration gravity=Modelica.Constants.g_n;

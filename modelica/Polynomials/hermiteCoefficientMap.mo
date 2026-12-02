@@ -1,4 +1,4 @@
-within Numerics.Polynomials;
+within Polynomials;
 function hermiteCoefficientMap
   "Map endpoint derivatives to minimum-degree Hermite coefficients"
   input Integer derivativeCount(min=1);
@@ -19,14 +19,14 @@ algorithm
       power := coefficientIndex - 1;
       if power >= derivativeIndex - 1 then
         constraints[derivativeIndex, coefficientIndex] :=
-          Numerics.Polynomials.fallingFactorial(power, derivativeIndex - 1)
+          Polynomials.fallingFactorial(power, derivativeIndex - 1)
           * 0.0^(power - derivativeIndex + 1);
         constraints[derivativeCount + derivativeIndex, coefficientIndex] :=
-          Numerics.Polynomials.fallingFactorial(power, derivativeIndex - 1)
+          Polynomials.fallingFactorial(power, derivativeIndex - 1)
           * intervalLength^(power - derivativeIndex + 1);
       end if;
     end for;
   end for;
-  (coefficientMap, accepted) := Numerics.LinearAlgebra.solve(
+  (coefficientMap, accepted) := LinearAlgebra.solve(
     constraints, identityMatrix);
 end hermiteCoefficientMap;

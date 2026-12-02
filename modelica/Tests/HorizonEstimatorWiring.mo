@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model HorizonEstimatorWiring
   "The same fusion horizon carries an ESKF and a manifold UKF unchanged"
@@ -10,7 +10,7 @@ model HorizonEstimatorWiring
     // checked against the constraining type by the compiler this corpus is
     // pinned to, and a redeclaration that names the filter directly is both
     // accepted and easier to read.
-    Robotics.Estimation.FusionHorizon.HorizonEstimator estimator(
+    Estimation.FusionHorizon.HorizonEstimator estimator(
       samplePeriod=0.00125,
       fusionPeriod_s=0.01,
       fusionHorizon_s=0.05,
@@ -81,14 +81,14 @@ model HorizonEstimatorWiring
   end Harness;
 
   // The generality claim, exercised rather than asserted in prose. Nothing in
-  // Robotics.Estimation.FusionHorizon changes across this line: the ring, the
+  // Estimation.FusionHorizon changes across this line: the ring, the
   // composition, the re-base, and the published boundary are the same code and
   // only the block behind the horizon differs. If the interface had leaked an
   // error-state, a covariance, or a sigma point, this redeclaration would not
   // translate.
   model UkfHarness "The same harness with the manifold UKF behind the horizon"
     extends Harness(estimator(
-      redeclare block FilterModel = Robotics.Estimation.StrapdownINS.UKF.Estimator));
+      redeclare block FilterModel = Estimation.StrapdownINS.UKF.Estimator));
   end UkfHarness;
 
   Harness eskf;
@@ -99,10 +99,10 @@ model HorizonEstimatorWiring
     Documentation(info="<html>
     <p>Translated by OpenModelica; neither simulated by OpenModelica nor lowered
     by Rumoca, and both limitations are upstream of this package. A model
-    containing a bare <code>Robotics.Estimation.StrapdownINS.PartialEstimator</code>
+    containing a bare <code>Estimation.StrapdownINS.PartialEstimator</code>
     cannot be built by OpenModelica at all -- an independent subset of the
     flattened estimator is reported over-determined by nineteen equations --
-    and the existing <code>Robotics.Tests.StrapdownEstimatorInterfaceTests</code> fails
+    and the existing <code>Tests.StrapdownEstimatorInterfaceTests</code> fails
     identically on an untouched tree, which is why it too is compiled and never
     simulated. That limitation is upstream of this package and is recorded here
     so the next reader does not mistake a translation-only gate for a design
@@ -111,7 +111,7 @@ model HorizonEstimatorWiring
     fourteen per harness. <b>That is not the same class of imbalance</b>, and an
     earlier version of this note said it was. It is not about a bare estimator:
     the bare <code>PartialEstimator</code> lowers, the concrete ESKF lowers, the
-    concrete UKF lowers, and <code>Robotics.Estimation.FusionHorizon.OutputPredictor</code>
+    concrete UKF lowers, and <code>Estimation.FusionHorizon.OutputPredictor</code>
     lowers all the way to galec-production, which is the gate
     <code>tools/ci.py</code> runs on it. What does not lower is any block that
     holds a navigation estimator as a SUB-COMPONENT and passes the aiding
@@ -120,11 +120,11 @@ model HorizonEstimatorWiring
     <p>The cause is pinned down rather than left as a class: Rumoca does not
     count the BOOLEAN components of a sub-block's input connector among the
     unknowns, while the whole-record pass-through equality still contributes
-    their equations. <code>Robotics.Avionics.PartialNavigationEstimator</code> declares
+    their equations. <code>Avionics.PartialNavigationEstimator</code> declares
     six input connectors carrying fourteen Booleans between them, so a wrapper
     around one estimator is over by fourteen and this model, which holds two, is
     over by twenty-eight. Nothing in
-    <code>Robotics.Estimation.FusionHorizon</code> is implicated, and the fix is
+    <code>Estimation.FusionHorizon</code> is implicated, and the fix is
     upstream.</p>
     </html>"));
 end HorizonEstimatorWiring;

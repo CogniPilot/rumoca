@@ -1,4 +1,4 @@
-within Robotics.Estimation.FusionHorizon;
+within Estimation.FusionHorizon;
 
 function unpackOpticalFlow
   "Expand one optical-flow queue row into connector fields"

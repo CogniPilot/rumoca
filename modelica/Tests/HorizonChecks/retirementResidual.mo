@@ -1,4 +1,4 @@
-within Robotics.Tests.HorizonChecks;
+within Tests.HorizonChecks;
 
 function retirementResidual
   "Worst |retireDelta(first, first (x) second) - second| over every block"
@@ -8,11 +8,11 @@ function retirementResidual
   output Real worst[4]
     "position [m], velocity [m/s], attitude [rad], worst Jacobian block";
 protected
-  Robotics.Estimation.FusionHorizon.Delta first;
-  Robotics.Estimation.FusionHorizon.Delta second;
-  Robotics.Estimation.FusionHorizon.Delta composed;
-  Robotics.Estimation.FusionHorizon.Delta recovered;
-  Robotics.Estimation.FusionHorizon.Delta tick;
+  Estimation.FusionHorizon.Delta first;
+  Estimation.FusionHorizon.Delta second;
+  Estimation.FusionHorizon.Delta composed;
+  Estimation.FusionHorizon.Delta recovered;
+  Estimation.FusionHorizon.Delta tick;
   Real angularVelocity_rad_s[3];
   Real specificForce_m_s2[3];
   Real previousAngularVelocity_rad_s[3];
@@ -25,34 +25,34 @@ algorithm
   // the same coning-rich and sculling-rich stream every other arm uses, so a
   // block whose retirement is only approximately right shows up here rather
   // than as slow drift in a maintained product nobody re-anchors.
-  first := Robotics.Estimation.FusionHorizon.identityDelta();
-  second := Robotics.Estimation.FusionHorizon.identityDelta();
+  first := Estimation.FusionHorizon.identityDelta();
+  second := Estimation.FusionHorizon.identityDelta();
   previousAngularVelocity_rad_s := zeros(3);
   previousSpecificForce_m_s2 := zeros(3);
   for k in 1:(firstCount + secondCount) loop
     (angularVelocity_rad_s, specificForce_m_s2) :=
-      Robotics.Tests.HorizonChecks.syntheticImu(k, dt);
+      Tests.HorizonChecks.syntheticImu(k, dt);
     if k == 1 then
       previousAngularVelocity_rad_s := angularVelocity_rad_s;
       previousSpecificForce_m_s2 := specificForce_m_s2;
     end if;
-    tick := Robotics.Estimation.FusionHorizon.integrateSample(
+    tick := Estimation.FusionHorizon.integrateSample(
       angularVelocity_rad_s, specificForce_m_s2,
       previousAngularVelocity_rad_s, previousSpecificForce_m_s2,
       zeros(3), zeros(3), dt, true);
     if k <= firstCount then
-      first := Robotics.Estimation.FusionHorizon.composeDelta(first, tick);
+      first := Estimation.FusionHorizon.composeDelta(first, tick);
     else
-      second := Robotics.Estimation.FusionHorizon.composeDelta(second, tick);
+      second := Estimation.FusionHorizon.composeDelta(second, tick);
     end if;
     previousAngularVelocity_rad_s := angularVelocity_rad_s;
     previousSpecificForce_m_s2 := specificForce_m_s2;
   end for;
-  composed := Robotics.Estimation.FusionHorizon.composeDelta(first, second);
-  recovered := Robotics.Estimation.FusionHorizon.retireDelta(first, composed);
-  attitudeError_rad := Robotics.LieGroups.SO3.Quat.log_map(
-    Robotics.LieGroups.SO3.Quat.product(
-      Robotics.LieGroups.SO3.Quat.inverse(second.deltaQuaternionBodyFlu),
+  composed := Estimation.FusionHorizon.composeDelta(first, second);
+  recovered := Estimation.FusionHorizon.retireDelta(first, composed);
+  attitudeError_rad := LieGroups.SO3.Quat.log_map(
+    LieGroups.SO3.Quat.product(
+      LieGroups.SO3.Quat.inverse(second.deltaQuaternionBodyFlu),
       recovered.deltaQuaternionBodyFlu));
   jacobianWorst := max({
     max(abs(recovered.deltaRotationGyroscopeBiasJacobian_s

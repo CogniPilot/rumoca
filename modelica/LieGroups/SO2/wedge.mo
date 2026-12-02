@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO2;
+within LieGroups.SO2;
 function wedge "so(2) scalar to skew-symmetric matrix"
   input Real omega;
   output Real matrixRepresentation[2, 2];

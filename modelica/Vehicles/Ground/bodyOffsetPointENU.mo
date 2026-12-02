@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Ground;
+within Vehicles.Ground;
 function bodyOffsetPointENU "Transform an offset from a rigid body origin into world ENU"
   input Real originENU[3](each unit="m");
   input Real attitude[3](each unit="rad") "Heading, pitch up, roll right down";

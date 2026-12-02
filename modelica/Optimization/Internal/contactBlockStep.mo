@@ -1,4 +1,4 @@
-within Numerics.Optimization.Internal;
+within Optimization.Internal;
 function contactBlockStep "One projected gradient step on one contact block"
   input Real A[:, size(A, 1)];
   input Real b[size(A, 1)];
@@ -21,7 +21,7 @@ algorithm
       gradient[k] := gradient[k] + A[row, j] * f[j];
     end for;
   end for;
-  (normal, tangent1, tangent2) := Numerics.Optimization.Internal.projectCone(
+  (normal, tangent1, tangent2) := Optimization.Internal.projectCone(
     f[3 * contact - 2] - gradient[1] / lipschitz,
     f[3 * contact - 1] - gradient[2] / lipschitz,
     f[3 * contact] - gradient[3] / lipschitz,

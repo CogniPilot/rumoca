@@ -1,4 +1,4 @@
-within Robotics.LieGroups.SO3.Mrp;
+within LieGroups.SO3.Mrp;
 function log_map "Logarithmic map: MRP -> so(3) rotation vector"
   input Real r[3] "MRP parameters";
   output Real v[3] "Rotation vector";

@@ -1,4 +1,4 @@
-within Robotics.Marine.Wreck;
+within Marine.Wreck;
 model PerceptionExport
   input Real u;
   function link

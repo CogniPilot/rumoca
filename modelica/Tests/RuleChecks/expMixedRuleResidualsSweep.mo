@@ -1,4 +1,4 @@
-within Robotics.Tests.RuleChecks;
+within Tests.RuleChecks;
 function expMixedRuleResidualsSweep
   "Worst |rule - central difference| for the exp_mixed rules over a magnitude list"
   input Real angleScales[:] "Increment rotation magnitudes to sweep";
@@ -21,7 +21,7 @@ algorithm
   worstRight := 0.0;
   worstBlock := 0.0;
   for i in 1:size(angleScales, 1) loop
-    row := Robotics.Tests.RuleChecks.expMixedRuleResiduals(
+    row := Tests.RuleChecks.expMixedRuleResiduals(
       angleScales[i], positionScale, coupling, step, trials);
     worstState := max(worstState, row[1]);
     worstLeft := max(worstLeft, row[2]);

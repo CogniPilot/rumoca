@@ -1,7 +1,7 @@
-within Robotics.SLAM.Inertial;
+within SLAM.Inertial;
 function SchmidtPredictCovariance
-  import SLAMCovariancePSDCheck = Robotics.SLAM.Inertial.SLAMCovariancePSDCheck;
-  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
+  import SLAMCovariancePSDCheck = SLAM.Inertial.SLAMCovariancePSDCheck;
+  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
 
   input Real covariance[15,15];
   input Real crossCovariance[15,6];
@@ -21,8 +21,8 @@ protected
   Real priorJointValid; Real proposedJointValid;
   Real finiteTransition[15,15];
 algorithm
-  raw := Numerics.LinearAlgebra.transformCovariance(transition,covariance)+processCovariance;
-  proposed := Numerics.LinearAlgebra.symmetrize(raw);
+  raw := LinearAlgebra.transformCovariance(transition,covariance)+processCovariance;
+  proposed := LinearAlgebra.symmetrize(raw);
   proposedCross := transition*crossCovariance;
   priorJoint := cat(1,cat(2,covariance,crossCovariance),
     cat(2,transpose(crossCovariance),referenceCovariance));

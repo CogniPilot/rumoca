@@ -1,4 +1,4 @@
-within Robotics.Tests;
+within Tests;
 
 model StrapdownEstimatorInterfaceTests
   "Both algorithms instantiate and execute through the common replaceable boundary"
@@ -6,8 +6,8 @@ model StrapdownEstimatorInterfaceTests
     parameter Boolean gpsEnabled = false;
     parameter Real gpsPositionVariance_m2 = 1.0;
     parameter Real gpsInvalidTimestampUntil_s = 0.0;
-    replaceable block EstimatorModel = Robotics.Estimation.StrapdownINS.ESKF.Estimator
-      constrainedby Robotics.Estimation.StrapdownINS.PartialEstimator;
+    replaceable block EstimatorModel = Estimation.StrapdownINS.ESKF.Estimator
+      constrainedby Estimation.StrapdownINS.PartialEstimator;
     EstimatorModel estimator(samplePeriod=0.5);
   equation
     estimator.reset = false;
@@ -80,7 +80,7 @@ model StrapdownEstimatorInterfaceTests
 
   Harness eskf;
   Harness ukf(
-    redeclare block EstimatorModel = Robotics.Estimation.StrapdownINS.UKF.Estimator);
+    redeclare block EstimatorModel = Estimation.StrapdownINS.UKF.Estimator);
   annotation(experiment(StartTime=0.0, StopTime=0.02,
     Tolerance=1.0e-8, Interval=0.005));
 end StrapdownEstimatorInterfaceTests;

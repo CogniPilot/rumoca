@@ -1,4 +1,4 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 // Finite proper rotation gate shared by models and held-IMU functions.
 function RGBDProperRotationValue
   input Real rotation[3,3] = identity(3);

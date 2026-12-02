@@ -1,13 +1,13 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Mapping consumes an admitted visual/catalog/graph proposal. Publication is
 // still local until estimator/reference and any graph correction also accept.
 package RGBDCatalogMapping
-  import RGBDCatalogGraphCapture = Robotics.SLAM.PoseGraph.RGBDCatalogGraphCapture;
-  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDKeyframeRetrieval = Robotics.SLAM.LoopClosure.RGBDKeyframeRetrieval;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDMapAnchors = Robotics.SLAM.Mapping.RGBDMapAnchors;
-  import UpdateCatalogLandmarkMap = Robotics.SLAM.Mapping.UpdateCatalogLandmarkMap;
+  import RGBDCatalogGraphCapture = SLAM.PoseGraph.RGBDCatalogGraphCapture;
+  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDKeyframeRetrieval = SLAM.LoopClosure.RGBDKeyframeRetrieval;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDMapAnchors = SLAM.Mapping.RGBDMapAnchors;
+  import UpdateCatalogLandmarkMap = SLAM.Mapping.UpdateCatalogLandmarkMap;
 
   constant Integer mapCapacity = RGBDMapAnchors.mapCapacity;
   constant Integer featureCapacity = RGBDKeyframes.featureCapacity;

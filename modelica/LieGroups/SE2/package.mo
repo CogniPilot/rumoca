@@ -1,4 +1,4 @@
-within Robotics.LieGroups;
+within LieGroups;
 package SE2 "Special Euclidean Group SE(2) — 2D rigid body motions"
   annotation(Documentation(info="<html>
     <p>Group element: X = {px, py, theta} (translation-first ordering).</p>

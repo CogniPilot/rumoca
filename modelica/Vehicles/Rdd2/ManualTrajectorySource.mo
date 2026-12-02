@@ -1,10 +1,10 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block ManualTrajectorySource
   "Trajectory reference the pilot pushes along SE_2(3) with the sticks"
-  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
+  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
 
   parameter Real samplePeriod(unit = "s") = 0.01
     "Release interval of the manual guidance task";
@@ -134,9 +134,9 @@ algorithm
     // the block, taken at the boundary where a full attitude enters, and it
     // uses the repo's single heading convention so the stick frame, the leash
     // frame, and the guidance attitude reference all mean the same heading.
-    vehicleEulerB321_rad := Robotics.LieGroups.SO3.EulerB321.from_Quat(
+    vehicleEulerB321_rad := LieGroups.SO3.EulerB321.from_Quat(
       navigation.quaternionWorldBody);
-    vehicleHeadingQuaternion := Robotics.LieGroups.SO3.EulerB321.to_Quat({
+    vehicleHeadingQuaternion := LieGroups.SO3.EulerB321.to_Quat({
       vehicleEulerB321_rad[1], 0.0, 0.0});
     vehiclePose := cat(1,
       navigation.positionWorldEnu_m,
@@ -154,25 +154,25 @@ algorithm
       else zeros(3);
     baseHeadingRate := if continuing then pre(headingRateCommand_rad_s)
       else 0.0;
-    baseBodyVelocity := Robotics.LieGroups.SO3.Quat.rotate(
-      Robotics.LieGroups.SO3.Quat.inverse(basePose[7:10]), basePose[4:6]);
+    baseBodyVelocity := LieGroups.SO3.Quat.rotate(
+      LieGroups.SO3.Quat.inverse(basePose[7:10]), basePose[4:6]);
 
     // Stick shaping. Dead band first, then expo, so the curve is continuous
     // at the band edge and still reaches full authority at full stick.
-    shapedRoll := Numerics.MathUtilities.expo(
-      Numerics.MathUtilities.deadzone(pilot.stick[1], stickDeadband), stickExpo);
-    shapedPitch := Numerics.MathUtilities.expo(
-      Numerics.MathUtilities.deadzone(pilot.stick[2], stickDeadband), stickExpo);
-    shapedYaw := Numerics.MathUtilities.expo(
-      Numerics.MathUtilities.deadzone(pilot.stick[3], stickDeadband), stickExpo);
-    shapedThrottle := Numerics.MathUtilities.expo(
-      Numerics.MathUtilities.deadzone(
-        2.0 * Numerics.MathUtilities.clip(pilot.throttle, 0.0, 1.0) - 1.0,
+    shapedRoll := MathUtilities.expo(
+      MathUtilities.deadzone(pilot.stick[1], stickDeadband), stickExpo);
+    shapedPitch := MathUtilities.expo(
+      MathUtilities.deadzone(pilot.stick[2], stickDeadband), stickExpo);
+    shapedYaw := MathUtilities.expo(
+      MathUtilities.deadzone(pilot.stick[3], stickDeadband), stickExpo);
+    shapedThrottle := MathUtilities.expo(
+      MathUtilities.deadzone(
+        2.0 * MathUtilities.clip(pilot.throttle, 0.0, 1.0) - 1.0,
         stickDeadband),
       stickExpo);
     // The square stick gate is limited to the unit disc so a diagonal command
     // is not faster than an axis command.
-    stickDisc := Numerics.MathUtilities.limitNorm({shapedPitch, -shapedRoll}, 1.0);
+    stickDisc := MathUtilities.limitNorm({shapedPitch, -shapedRoll}, 1.0);
     verticalSpeedScale := if shapedThrottle >= 0.0 then climbSpeed_m_s
       else descentSpeed_m_s;
 
@@ -188,22 +188,22 @@ algorithm
     // Acceleration that closes the velocity error without overshooting once
     // the jerk bound has to unwind the command.
     velocityError := targetBodyVelocity - baseBodyVelocity;
-    horizontalRateTarget := Numerics.MathUtilities.limitNorm(
+    horizontalRateTarget := MathUtilities.limitNorm(
       velocityError[1:2] / samplePeriod,
       min(horizontalAcceleration_m_s2,
-        Numerics.MathUtilities.squareRootRamp(
-          Numerics.MathUtilities.norm2(velocityError[1:2]),
+        MathUtilities.squareRootRamp(
+          MathUtilities.norm2(velocityError[1:2]),
           1.0 / samplePeriod,
           jerk_m_s3)));
-    verticalRateTarget := Numerics.MathUtilities.clip(
-      Numerics.MathUtilities.squareRootRamp(
+    verticalRateTarget := MathUtilities.clip(
+      MathUtilities.squareRootRamp(
         velocityError[3], 1.0 / samplePeriod, jerk_m_s3),
       -verticalAcceleration_m_s2, verticalAcceleration_m_s2);
     // Hard jerk guard. The ramp above already rides the jerk bound while it
     // decelerates; this bounds the step a slammed stick can command.
-    horizontalRateStep := Numerics.MathUtilities.limitNorm(
+    horizontalRateStep := MathUtilities.limitNorm(
       horizontalRateTarget - baseAcceleration[1:2], jerk_m_s3 * samplePeriod);
-    verticalRateStep := Numerics.MathUtilities.clip(
+    verticalRateStep := MathUtilities.clip(
       verticalRateTarget - baseAcceleration[3],
       -jerk_m_s3 * samplePeriod, jerk_m_s3 * samplePeriod);
     commandAcceleration := cat(1,
@@ -219,13 +219,13 @@ algorithm
     // carries the velocity-to-position coupling exactly, so the double
     // integration a pushed reference needs is one call rather than two
     // hand-written integrators. This is the same primitive and the same
-    // argument order that Robotics.Estimation.StrapdownINS.ESKF.predictNominal uses to
+    // argument order that Estimation.StrapdownINS.ESKF.predictNominal uses to
     // propagate the nominal state, with gravity set to zero.
     stepBodyIncrement := cat(1,
       zeros(3),
       commandAcceleration * samplePeriod,
       {0.0, 0.0, commandHeadingRate * samplePeriod});
-    unleashedPose := Robotics.LieGroups.SE23.Quat.exp_mixed(
+    unleashedPose := LieGroups.SE23.Quat.exp_mixed(
       basePose,
       stepBodyIncrement,
       zeros(9),
@@ -240,24 +240,24 @@ algorithm
     // speed from running away from the same vehicle, which is the anti-windup
     // of the velocity feed-forward and is only expressible because velocity
     // lives inside the group element.
-    poseError := Robotics.LieGroups.SE23.Quat.log_map(
-      Robotics.LieGroups.SE23.Quat.product(
-        Robotics.LieGroups.SE23.Quat.inverse(vehiclePose), unleashedPose));
+    poseError := LieGroups.SE23.Quat.log_map(
+      LieGroups.SE23.Quat.product(
+        LieGroups.SE23.Quat.inverse(vehiclePose), unleashedPose));
     leashedError := cat(1,
-      Numerics.MathUtilities.limitNorm(poseError[1:2], horizontalLeash_m),
-      {Numerics.MathUtilities.clip(poseError[3], -verticalLeash_m, verticalLeash_m)},
-      Numerics.MathUtilities.limitNorm(poseError[4:5], horizontalSpeedLeash_m_s),
-      {Numerics.MathUtilities.clip(
+      MathUtilities.limitNorm(poseError[1:2], horizontalLeash_m),
+      {MathUtilities.clip(poseError[3], -verticalLeash_m, verticalLeash_m)},
+      MathUtilities.limitNorm(poseError[4:5], horizontalSpeedLeash_m_s),
+      {MathUtilities.clip(
          poseError[6], -verticalSpeedLeash_m_s, verticalSpeedLeash_m_s),
        0.0,
        0.0,
-       Numerics.MathUtilities.clip(
+       MathUtilities.clip(
          poseError[9], -headingLeash_rad, headingLeash_rad)});
-    leashedPoseRaw := Robotics.LieGroups.SE23.Quat.product(
-      vehiclePose, Robotics.LieGroups.SE23.Quat.exp_map(leashedError));
+    leashedPoseRaw := LieGroups.SE23.Quat.product(
+      vehiclePose, LieGroups.SE23.Quat.exp_map(leashedError));
     leashedPose := cat(1,
       leashedPoseRaw[1:6],
-      Robotics.LieGroups.SO3.Quat.normalize(leashedPoseRaw[7:10]));
+      LieGroups.SO3.Quat.normalize(leashedPoseRaw[7:10]));
 
     // Selecting the accepted reference is an expression rather than a guarded
     // assignment, so every state of this task is written on exactly one
@@ -273,9 +273,9 @@ algorithm
     positionWorldEnu_m := extendedPose[1:3];
     velocityWorldEnu_m_s := extendedPose[4:6];
     headingQuaternionWorldBody := extendedPose[7:10];
-    accelerationWorldEnu_m_s2 := Robotics.LieGroups.SO3.Quat.rotate(
+    accelerationWorldEnu_m_s2 := LieGroups.SO3.Quat.rotate(
       headingQuaternionWorldBody, bodyAcceleration_m_s2);
-    referenceEulerB321_rad := Robotics.LieGroups.SO3.EulerB321.from_Quat(
+    referenceEulerB321_rad := LieGroups.SO3.EulerB321.from_Quat(
       headingQuaternionWorldBody);
     yaw_rad := referenceEulerB321_rad[1];
 
@@ -296,7 +296,7 @@ algorithm
     acceleration limited and its velocity is the feed-forward the cascade
     consumes, so velocity belongs inside the group element rather than beside
     it. The reference then maps one to one onto the four reference inputs of
-    <code>Robotics.Control.Multirotor.LogLinear.Controller</code>: position, velocity,
+    <code>Control.Multirotor.LogLinear.Controller</code>: position, velocity,
     the heading quaternion, and the rotated body acceleration.</p>
     <p>Four things follow from the group formulation rather than being coded.
     The heading-frame stick mapping is just the fact that the command lives in
@@ -315,12 +315,12 @@ algorithm
     the guidance already expects is heading only.</p>
     <h4>One flow, shared with the estimator</h4>
     <p>A sample of reference motion is one call to
-    <code>Robotics.LieGroups.SE23.Quat.exp_mixed</code>, the exact flow of the
+    <code>LieGroups.SE23.Quat.exp_mixed</code>, the exact flow of the
     time-extended SE_2(3) in which a world-frame term is a left factor, the
     body input a right factor, and the velocity-to-position coupling exact
     through a nilpotent time block. It is the same primitive, with the same
     argument order, that
-    <code>Robotics.Estimation.StrapdownINS.ESKF.predictNominal</code> propagates the
+    <code>Estimation.StrapdownINS.ESKF.predictNominal</code> propagates the
     nominal state with; the only difference is that a reference is not in free
     fall, so the world-frame increment is zero where the estimator passes
     gravity. The commanded acceleration and heading rate are the body
@@ -331,10 +331,10 @@ algorithm
     SE_2(3), a left-invariant error read in the local frame, and the reference
     advances by right composition <code>X * exp(xi)</code>. This is the same
     convention as both neighbours:
-    <code>Robotics.Control.Multirotor.LogLinear.stateError</code> takes
+    <code>Control.Multirotor.LogLinear.stateError</code> takes
     <code>log(actual^-1 * reference)</code> through
-    <code>Robotics.LieGroups.SE23.Quat</code>, and
-    <code>Robotics.Estimation.StrapdownINS.ESKF.inject</code> right-injects its local
+    <code>LieGroups.SE23.Quat</code>, and
+    <code>Estimation.StrapdownINS.ESKF.inject</code> right-injects its local
     tangent correction as <code>X * exp(delta)</code>. Guidance, estimation,
     and this source therefore all read their tangents in the local frame, which
     is the mismatch that would otherwise stay invisible until it flew.</p>
@@ -369,7 +369,7 @@ algorithm
     tight that curve can be, exactly as it limits a straight-line change of
     speed. A yaw rate whose implied centripetal acceleration exceeds the bound
     widens the turn rather than being refused.</p>
-    <p><code>Robotics.Planning.Interfaces.TrajectoryReferenceOutput</code> carries the
+    <p><code>Planning.Interfaces.TrajectoryReferenceOutput</code> carries the
     heading as a scalar, so the reference quaternion is also published as
     <code>yaw_rad</code> and rebuilt by the guidance task. The projection is
     exact for a pure heading rotation and no angle is accumulated across
@@ -378,10 +378,10 @@ algorithm
     <h4>Conventions</h4>
     <p>Positions and velocities are world ENU. <code>pilot.stick</code> is
     normalized {roll, pitch, yaw} in body FLU, matching
-    <code>Robotics.Vehicles.Rdd2.CommandMapping</code>; <code>pilot.throttle</code> is
+    <code>Vehicles.Rdd2.CommandMapping</code>; <code>pilot.throttle</code> is
     normalized collective whose center commands level flight in this mode. The
     SE_2(3) tangent is ordered {position, velocity, rotation}, as in
-    <code>Robotics.LieGroups.SE23.Quat</code>.</p>
+    <code>LieGroups.SE23.Quat</code>.</p>
     <h4>Timing</h4>
     <p>One <code>sample</code> clock, every history reference an explicit
     <code>pre</code>. The block is a pure function of this sample's pilot and

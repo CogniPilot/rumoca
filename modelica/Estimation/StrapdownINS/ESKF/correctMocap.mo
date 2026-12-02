@@ -1,8 +1,8 @@
-within Robotics.Estimation.StrapdownINS.ESKF;
+within Estimation.StrapdownINS.ESKF;
 
 function correctMocap "Correct position and attitude from motion capture"
   input State predicted;
-  input Robotics.Avionics.MocapSample measurement;
+  input Avionics.MocapSample measurement;
   input Real innovationGate = 0.0
     "Per-degree-of-freedom NIS gate; non-positive disables";
   input Real measurementAge_s(unit = "s") = 0.0;
@@ -14,7 +14,7 @@ function correctMocap "Correct position and attitude from motion capture"
   output State corrected;
   output Boolean accepted;
   output Integer rejectionReason
-    "Robotics.Estimation.StrapdownINS.Correction* outcome code";
+    "Estimation.StrapdownINS.Correction* outcome code";
   output Real normalizedInnovationSquared;
 protected
   Real delayedPosition[3];
@@ -40,21 +40,21 @@ algorithm
     specificForceMeasuredBodyFlu_m_s2
       - predicted.accelerometerBiasBodyFlu_m_s2),
     -max(measurementAge_s, 0.0));
-  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(delayedQuaternion);
-  attitudeError := Robotics.LieGroups.SO3.Quat.product(
-    Robotics.LieGroups.SO3.Quat.inverse(delayedQuaternion),
-    Robotics.LieGroups.SO3.Quat.normalize(measurement.quaternionWorldBody));
+  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(delayedQuaternion);
+  attitudeError := LieGroups.SO3.Quat.product(
+    LieGroups.SO3.Quat.inverse(delayedQuaternion),
+    LieGroups.SO3.Quat.normalize(measurement.quaternionWorldBody));
   residual := cat(1,
     transpose(rotationWorldBody)
       * (measurement.positionWorldEnu_m - delayedPosition),
-    Robotics.LieGroups.SO3.Quat.log_map(attitudeError));
+    LieGroups.SO3.Quat.log_map(attitudeError));
   delayedH := cat(1,
     cat(2, identity(3), zeros(3, TangentLength - 3)),
     cat(2, zeros(3, 6), identity(3),
       zeros(3, TangentLength - 9)));
   H := delayedH * currentToDelayed;
   measurementCovariance := cat(1,
-    cat(2, Numerics.LinearAlgebra.transformCovariance(
+    cat(2, LinearAlgebra.transformCovariance(
       transpose(rotationWorldBody), measurement.positionCovarianceWorld_m2),
       zeros(3, 3)),
     cat(2, zeros(3, 3), measurement.attitudeCovarianceBody_rad2));

@@ -1,4 +1,4 @@
-within Robotics.Marine.Sailing;
+within Marine.Sailing;
 model Regatta "Five-minute fleet starts and an equilateral triangular course"
   input Real utc "Unix seconds from the browser clock";
   input Real east,north;
@@ -77,8 +77,8 @@ model Regatta "Five-minute fleet starts and an equilateral triangular course"
   protected
     // Three successive hull boxes approximate the launch's narrowing forebody.
     constant Real boxX[3]={-1,1.65,2.75},halfLength[3]={2,.65,.45},halfBeam[3]={1.04,.83,.40};
-    Robotics.MultiBodyLie.Collision.Material rubber(k=12000,d=.65,mu=.24,eps=.0003,v_eps=.06);
-    Robotics.MultiBodyLie.Collision.ContactPoint point;
+    MultiBodyLie.Collision.Material rubber(k=12000,d=.65,mu=.24,eps=.0003,v_eps=.06);
+    MultiBodyLie.Collision.ContactPoint point;
     Real racerAxes[3,3],launchAxes[3,3],arm[3],box[3],v[3],w[3],omega[3],f[3],m[3],fb[3],mb[3],lateral;
   algorithm
     load:=zeros(12);
@@ -94,10 +94,10 @@ model Regatta "Five-minute fleet starts and an equilateral triangular course"
           arm:=stations[k]*racerAxes[1,:]+lateral*racerAxes[2,:];
           for j in 1:3 loop
             box:=boxX[j]*launchAxes[1,:]+.24*launchAxes[3,:];
-            point:=Robotics.MultiBodyLie.Collision.sphereBox({delta[1],delta[2],state[5]},arm,widths[k],
+            point:=MultiBodyLie.Collision.sphereBox({delta[1],delta[2],state[5]},arm,widths[k],
               {0,0,launchHeight},box,launchAxes,{halfLength[j],halfBeam[j],.54});
             if point.gap<.015 then
-              (f,m,fb,mb):=Robotics.MultiBodyLie.Collision.pairWrenches(point,v,w,launchVelocity,omega,rubber);
+              (f,m,fb,mb):=MultiBodyLie.Collision.pairWrenches(point,v,w,launchVelocity,omega,rubber);
               load:=load+cat(1,f,m,fb,mb);
             end if;
           end for;
@@ -123,7 +123,7 @@ model Regatta "Five-minute fleet starts and an equilateral triangular course"
   Real buoyEast[3],buoyNorth[3],depthAt[3,3],buoyLift[3,3],buoyV[3,3];
   input Real landingReaction[6] "Drone contact wrench on launch, world ENU";
   output Real deckState[12] "Origin ENU, yaw/roll/bow-up pitch, linear and angular velocity ENU";
-  function elevationAt = Robotics.Marine.Environment.elevationAt;
+  function elevationAt = Marine.Environment.elevationAt;
   output Real countdown;
   discrete output Integer stage(start=0,fixed=true) "0 prestart, 1 start open, 2/3 marks, 4 finish, 5 finished";
   discrete output Real elapsed(start=0,fixed=true);

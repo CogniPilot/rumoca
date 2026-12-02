@@ -1,4 +1,4 @@
-within Robotics.LieGroups.Rn;
+within LieGroups.Rn;
 function wedge "Homogeneous matrix representation of an R^n algebra element"
   input Real tangent[:];
   output Real matrixRepresentation[size(tangent, 1) + 1,

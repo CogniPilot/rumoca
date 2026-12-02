@@ -1,8 +1,8 @@
-within Robotics.Vehicles.Rdd2;
+within Vehicles.Rdd2;
 
 block NavigationEstimator
   "RDD2 eFMU implementation of the stable navigation estimator boundary"
-  extends Robotics.Estimation.StrapdownINS.ESKF.Estimator(
+  extends Estimation.StrapdownINS.ESKF.Estimator(
     samplePeriod = 0.01,
     // RDD2 supplies a calibrated local field and its body-frame covariance.
     // Keep its tilt information as well as heading; heading-only corrections
@@ -14,7 +14,7 @@ block NavigationEstimator
     // the RDD2 deployment through these extends modifiers. The values come
     // from replaying a recorded RDD2 flight through the exported estimator
     // and scoring the aided solution against the GPS fixes.
-    processNoise = Robotics.Estimation.StrapdownINS.ProcessNoise(
+    processNoise = Estimation.StrapdownINS.ProcessNoise(
       // Gyroscope angular-random-walk density. Raised from the generic
       // 1e-5 because the flight's turn dynamics needed more attitude
       // process noise than the bench default carried for the fixes to keep
@@ -33,7 +33,7 @@ block NavigationEstimator
       gyroscopeBias_rad2_s3 = identity(3) * 1.0e-10,
       // Accelerometer-bias random-walk density held at the generic default.
       accelerometerBias_m2_s5 = identity(3) * 1.0e-6),
-    initialVariances = Robotics.Estimation.StrapdownINS.InitialVariances(
+    initialVariances = Estimation.StrapdownINS.InitialVariances(
       // Position, velocity, attitude, and accelerometer-bias initial
       // variances held at the generic defaults.
       position_m2 = fill(1.0, 3),
@@ -62,7 +62,7 @@ block NavigationEstimator
 
   annotation(Documentation(info = "<html>
     <p>Export this block as the default RDD2 estimator eFMU. Alternate filter
-    blocks extend <code>Robotics.Avionics.PartialNavigationEstimator</code>
+    blocks extend <code>Avionics.PartialNavigationEstimator</code>
     and therefore replace this artifact without changing any sensor input,
     navigation output, status field, or controller wiring.</p>
     <p>The process-noise and initial-variance modifiers, the enabled
@@ -72,7 +72,7 @@ block NavigationEstimator
     flight-log tuning of the generic strapdown defaults. The calibrated
     magnetic-vector update observes tilt as well as heading, and geometric
     alignment conditions startup uncertainty on the measured vectors; the defaults in
-    <code>Robotics.Estimation.StrapdownINS.PartialEstimator</code> are unchanged, so
+    <code>Estimation.StrapdownINS.PartialEstimator</code> are unchanged, so
     every other consumer of the filter keeps them.</p>
   </html>"));
 end NavigationEstimator;

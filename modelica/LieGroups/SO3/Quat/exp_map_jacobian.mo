@@ -1,10 +1,10 @@
-within Robotics.LieGroups.SO3.Quat;
+within LieGroups.SO3.Quat;
 function exp_map_jacobian
   "Right-trivialized derivative of exp_map with respect to its rotation vector"
   input Real v[3] "Rotation vector, the argument of exp_map";
   output Real J[3, 3] "d/d(dv) of log_map(exp_map(v)^-1 * exp_map(v + dv)) at dv = 0";
 algorithm
-  J := Robotics.LieGroups.SO3.Quat.right_jacobian_exact(v);
+  J := LieGroups.SO3.Quat.right_jacobian_exact(v);
   annotation(Documentation(info="<html>
     <p>Rule for <code>exp_map</code>. The rotation-vector slot is additive and
     the group-valued result is read back on the right, so this returns the

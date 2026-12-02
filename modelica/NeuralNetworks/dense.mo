@@ -1,4 +1,4 @@
-within Robotics.NeuralNetworks;
+within NeuralNetworks;
 
 function dense "Affine fully connected layer"
   input Real x[:];

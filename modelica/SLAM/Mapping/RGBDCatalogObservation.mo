@@ -1,11 +1,11 @@
-within Robotics.SLAM.Mapping;
+within SLAM.Mapping;
 // Mapping between captures: the retained catalog and raw measured graph hold.
 // Reuses the capture/map owner's noncapture validation and insertion receipts.
 package RGBDCatalogObservation
-  import RGBDCatalogMapping = Robotics.SLAM.Mapping.RGBDCatalogMapping;
-  import RGBDGraphMeasurements = Robotics.SLAM.PoseGraph.RGBDGraphMeasurements;
-  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
-  import UpdateKeyframeLandmarks = Robotics.SLAM.Mapping.UpdateKeyframeLandmarks;
+  import RGBDCatalogMapping = SLAM.Mapping.RGBDCatalogMapping;
+  import RGBDGraphMeasurements = SLAM.PoseGraph.RGBDGraphMeasurements;
+  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import UpdateKeyframeLandmarks = SLAM.Mapping.UpdateKeyframeLandmarks;
 
   function Update
     input RGBDKeyframes.Catalog previousCatalog;

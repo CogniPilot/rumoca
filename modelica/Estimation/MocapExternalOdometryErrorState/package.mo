@@ -1,4 +1,4 @@
-within Robotics.Estimation;
+within Estimation;
 package MocapExternalOdometryErrorState
   "Mocap-aided external-odometry error-state Kalman filter"
   constant Integer TangentLength = 12

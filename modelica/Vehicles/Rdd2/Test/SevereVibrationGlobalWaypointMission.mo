@@ -1,4 +1,4 @@
-within Robotics.Vehicles.Rdd2.Test;
+within Vehicles.Rdd2.Test;
 model SevereVibrationGlobalWaypointMission
   "Vibration mission flown with a worn or badly unbalanced rotor set"
   extends VibrationGlobalWaypointMission(

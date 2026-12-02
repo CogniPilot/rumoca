@@ -1,4 +1,4 @@
-within Robotics.Marine.Wreck;
+within Marine.Wreck;
 package Perception "Acoustic/optical acquisition and pressure- and gravity-aided keyframe SLAM"
   constant Integer rays=1017, width=36, height=24, keys=48, stride=180;
   constant Real cameraFx=18/tan(40*pi/180),cameraFy=12/tan(32*pi/180);
@@ -140,7 +140,7 @@ package Perception "Acoustic/optical acquisition and pressure- and gravity-aided
       for y in 5+gy*5:min(18,9+gy*5) loop for x in 5+gx*4:min(30,8+gx*4) loop
         p:=1+x+36*y;
         for k in 1:16 loop diff[k]:=image[p+offsets[k]]-image[p];end for;
-        score:=Robotics.Vision.Features.FastCircleScore(diff);
+        score:=Vision.Features.FastCircleScore(diff);
         if score>best then best:=score;chosen:=p;end if;
       end for;end for;
       if chosen>0 then
@@ -429,7 +429,7 @@ package Perception "Acoustic/optical acquisition and pressure- and gravity-aided
     output Real sensor[91],elev[100],image[864],state[21],graph[keys,stride],ft[24,5],ping[65,32];
   protected Real T[3,3],depth[rays],raw[195];
   algorithm
-    T:=Robotics.MultiBodyLie.Math.quaternionToT(truth[4:7]);
+    T:=MultiBodyLie.Math.quaternionToT(truth[4:7]);
     if useRaster>.5 then depth:=overrideDepth;else depth:=renderDepth(truth[1:3],T,d,camera,sonar);end if;
     (raw,image):=instruments(t,truth[1:3],T,truth[8:10],truth[16:18],truth[13:15],truth[12],depth,d,camera);
     if sonar and useRaster<.5 then

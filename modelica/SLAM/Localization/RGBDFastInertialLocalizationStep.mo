@@ -1,7 +1,7 @@
-within Robotics.SLAM.Localization;
+within SLAM.Localization;
 model RGBDFastInertialLocalizationStep
-  import AdvanceFastRGBDLocalization = Robotics.SLAM.Localization.AdvanceFastRGBDLocalization;
-  import RGBDInertialLocalizationInterface = Robotics.SLAM.Localization.RGBDInertialLocalizationInterface;
+  import AdvanceFastRGBDLocalization = SLAM.Localization.AdvanceFastRGBDLocalization;
+  import RGBDInertialLocalizationInterface = SLAM.Localization.RGBDInertialLocalizationInterface;
 
   extends RGBDInertialLocalizationInterface;
   parameter Real selectedFeatureLimit = 350.0;

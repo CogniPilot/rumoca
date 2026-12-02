@@ -1,10 +1,10 @@
-within Robotics.Tests;
+within Tests;
 
 model StrapdownGpsSeedTests
   extends StrapdownEstimatorInterfaceTests.Harness(
     gpsEnabled=true, gpsPositionVariance_m2=0.25,
     estimator(samplePeriod=0.01,
-      initialVariances=Robotics.Estimation.StrapdownINS.InitialVariances(
+      initialVariances=Estimation.StrapdownINS.InitialVariances(
         position_m2=fill(0.04, 3), velocity_m2_s2=fill(0.01, 3),
         attitude_rad2=fill(0.01, 3), gyroscopeBias_rad2_s2=fill(0.01, 3),
         accelerometerBias_m2_s4=fill(0.01, 3))));

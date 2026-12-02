@@ -1,4 +1,4 @@
-within Robotics.Meshing;
+within Meshing;
 impure function loadMesh "Load coordinates, cell ownership, boundary patches and polygon connectivity without regenerating the mesh"
   import Modelica.Utilities.Streams;
   input String path;
