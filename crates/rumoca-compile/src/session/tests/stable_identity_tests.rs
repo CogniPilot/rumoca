@@ -214,19 +214,47 @@ fn fields_named<'a>(
 /// position in one session's scope tree.
 #[test]
 fn an_occurrence_names_its_declaring_class_and_no_scope() {
-    let dae = model_of_b(&mut session_with(EARLIER_BEFORE));
+    let mut session = session_with(EARLIER_BEFORE);
+    let dae = model_of_b(&mut session);
     let mut class_equations = Vec::new();
     fields_named(&dae, "class_equation", &mut class_equations);
     assert!(
         !class_equations.is_empty(),
         "B's equations have occurrences"
     );
-    for class_equation in class_equations {
+    for class_equation in &class_equations {
         assert!(
             class_equation["class"].is_string(),
             "the declaring class is an identity: {class_equation}"
         );
         assert!(class_equation.get("scope").is_none(), "{class_equation}");
+    }
+
+    // An inherited equation names the class that declares it, not the one
+    // that extends that class.
+    let tree = session.resolved().expect("B resolves").into_inner();
+    for (class, equation) in [
+        ("TwoPin", "v = p.v - n.v;"),
+        ("TwoPin", "p.i + n.i = 0;"),
+        ("Res", "v = par.R * p.i;"),
+        ("Cap", "der(x) = v / par.C;"),
+        ("Gnd", "p.v = 0;"),
+    ] {
+        let at = LATER.find(equation).expect("the equation is in the source") as u64;
+        let id = tree.definitions.classes[class].def_id.unwrap();
+        let named: Vec<_> = class_equations
+            .iter()
+            .filter(|occurrence| {
+                let offset = |end: &str| occurrence["span"][end].as_u64().unwrap();
+                offset("start") <= at && at < offset("end")
+            })
+            .map(|occurrence| occurrence["class"].as_str().unwrap().to_string())
+            .collect();
+        assert!(!named.is_empty(), "`{equation}` has an occurrence");
+        assert!(
+            named.iter().all(|name| *name == id.index().to_string()),
+            "`{equation}` is declared in {class}: {named:?}"
+        );
     }
 }
 
