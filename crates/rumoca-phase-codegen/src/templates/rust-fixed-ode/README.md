@@ -45,7 +45,9 @@ contract visible to embedded integration code and static analysis.
   `init_state` writes only starts computed from parameters: other states
   start at 0, so a literal `start` is not applied.
 - `Method` is `Euler`, `Heun`, or `Rk4`. A step is clipped to land on every
-  time event (static instants and `sample` clock ticks).
+  time event (static instants and `sample` clock ticks). A time event within
+  the time-match tolerance of the step end applies at the end, so ulp-level
+  rounding in `time() + h` adds no sliver step.
 - `EventLocation` decides where a state event found at a step end is applied:
   `StepEnd` (no extra evaluations, up to one step late), `Secant` (at most
   `settings.secant_trials` refinements on the step's cubic Hermite interpolant), or

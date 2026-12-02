@@ -242,3 +242,53 @@ end Late;
     let x: f64 = stdout.trim().parse().expect("x");
     assert!((x - 0.01).abs() < 1e-5, "x = {x}");
 }
+
+/// Steps of 0.1 drift off the ticks of `sample(0, 0.1)` by a few ulps. A tick
+/// within the time-match tolerance of a step's end applies at that end, so
+/// `time` at the tick equals the step end even when the tick lies before it.
+#[test]
+fn rust_fixed_ode_events_apply_a_tick_near_the_step_end_at_the_end() {
+    let source = r#"
+model Drift
+  discrete Real t_k(start = -1, fixed = true);
+equation
+  when sample(0, 0.1) then
+    t_k = time;
+  end when;
+end Drift;
+"#;
+    let result = compiled("Drift", source);
+    let stdout = run_body_from(
+        &result,
+        "Drift",
+        0.0,
+        r#"
+    let t_k = slot(P_SLOTS, "t_k").unwrap();
+    sim.initialize().unwrap();
+    for _ in 0..20 {
+        let events = sim.do_step(0.1).unwrap();
+        println!("{} {} {}", events, sim.time(), sim.p()[t_k]);
+    }
+"#,
+    );
+    let rows: Vec<Vec<f64>> = stdout
+        .lines()
+        .map(|line| {
+            line.split(' ')
+                .map(|field| field.parse().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(rows.len(), 20);
+    // Some step ends past its tick, so the tick lies inside the step.
+    assert!(
+        rows.iter()
+            .enumerate()
+            .any(|(k, row)| row[1] > (k + 1) as f64 / 10.0),
+        "{rows:?}"
+    );
+    for row in &rows {
+        assert_eq!(row[0], 1.0, "{rows:?}");
+        assert_eq!(row[1], row[2], "{rows:?}");
+    }
+}

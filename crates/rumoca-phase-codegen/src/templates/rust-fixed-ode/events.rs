@@ -259,7 +259,10 @@ impl Simulator {
             }
         }
         while time < end {
+            // A time event within the time-match tolerance of `end` applies
+            // at `end`, so ulp-level rounding in `time + h` adds no sliver step.
             let (target, time_event) = match next_time_event(time, end)? {
+                Some(instant) if ev_time_match(instant, end) => (end, true),
                 Some(instant) => (instant.min(end), true),
                 None => (end, false),
             };
