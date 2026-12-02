@@ -17,19 +17,24 @@
 use super::*;
 
 impl<'dae> ExpressionAt<'_, 'dae> {
+    /// Whether `operand` is the field of a call result: the one expression
+    /// [`Self::pass_assigned`] forwards.
+    pub fn is_call_field(&self, operand: ExprId<'dae>) -> bool {
+        let nodes = &self.storage.expressions.nodes;
+        matches!(
+            nodes.get(operand.index() as usize),
+            Some(ExprNode::Field { base, .. })
+                if matches!(nodes.get(*base as usize), Some(ExprNode::Call { .. }))
+        )
+    }
+
     /// Forward the value or absence of a call result's field to a call
     /// argument, without the presence check a plain read of it performs.
     pub fn pass_assigned(
         self,
         operand: ExprId<'dae>,
     ) -> Result<ExprId<'dae>, DaeConstructionError> {
-        let nodes = &self.storage.expressions.nodes;
-        let admitted = matches!(
-            nodes.get(operand.index() as usize),
-            Some(ExprNode::Field { base, .. })
-                if matches!(nodes.get(*base as usize), Some(ExprNode::Call { .. }))
-        );
-        if !admitted {
+        if !self.is_call_field(operand) {
             return Err(DaeConstructionError::InvalidAssignedStatePass {
                 span: self.provenance.span(),
             });

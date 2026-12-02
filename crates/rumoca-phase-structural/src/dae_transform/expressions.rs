@@ -532,9 +532,10 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         provenance: dae::DaeProvenance,
     ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
         let operand = self.rebuild_instantiated(operand)?;
-        match self.target.at(provenance).pass_assigned(operand) {
-            Err(dae::DaeConstructionError::InvalidAssignedStatePass { .. }) => Ok(operand),
-            forwarded => forwarded,
+        if self.target.at(provenance).is_call_field(operand) {
+            self.target.at(provenance).pass_assigned(operand)
+        } else {
+            Ok(operand)
         }
     }
 
