@@ -1306,7 +1306,7 @@ fn test_type_compatible_class_inheritance() {
     let derived_def_id = rumoca_core::DefId::new(301);
     tree.scope_tree.add_predefined_member(
         rumoca_core::ComponentPath::from_flat_path("ExternalObject"),
-        rumoca_core::DefId::new(u32::MAX),
+        rumoca_core::DefId::new(u64::from(u32::MAX)),
     );
 
     // Base class

@@ -35,7 +35,7 @@ fn declaration_parts(name: &str) -> Vec<(&str, DefId)> {
     };
     parts
         .iter()
-        .map(|&(part, id)| (part, DefId::new(id)))
+        .map(|&(part, id)| (part, DefId::new(u64::from(id))))
         .collect()
 }
 

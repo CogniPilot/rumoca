@@ -197,7 +197,10 @@ pub(crate) use construction_checks::{
 /// 55 retains each variable's declared `displayUnit` attribute.
 /// 56 records a root class declared `partial` (MLS §4.6), with the span of its
 /// name when the source has one; Solve lowering refuses it as a simulation model.
-pub const DAE_SCHEMA_VERSION: u16 = 56;
+/// 57 names a declaration by its content-derived identity, the same in every
+/// session, and an equation's occurrence by its declaring class instead of a
+/// scope id.
+pub const DAE_SCHEMA_VERSION: u16 = 57;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;

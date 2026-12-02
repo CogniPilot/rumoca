@@ -31,7 +31,7 @@ pub(super) fn component(name: &str, id: u32, span: Span) -> ComponentReference {
             ident: name.into(),
             span,
             subs: vec![],
-            def_id: DefId::new(id),
+            def_id: DefId::new(u64::from(id)),
         }],
     )
     .unwrap()

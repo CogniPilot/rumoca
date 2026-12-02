@@ -174,6 +174,12 @@ condition, event, and clock systems own behavior. The current
 `DAE_SCHEMA_VERSION` wire schema is the only supported version; every other
 version is rejected without superseded readers or adapters.
 
+Every 64-bit id is a canonical decimal string in JSON; binary formats carry it
+as u64. This holds for every IR wire (Flat, DAE, Solve): a JSON number is exact
+only up to 2^53 in JavaScript, and a reader refuses a number, so no writer can
+emit one unnoticed (`rumoca-core` `ir_primitives/wide_id.rs`; `DefId`,
+`SourceId`).
+
 Finalized DAE is valid by construction. Invariant-bearing fields are private,
 checked child constructors establish local expression/type/shape/domain
 contracts, and root construction establishes catalog membership and

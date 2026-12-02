@@ -335,7 +335,7 @@ fn a_component_occurrence_is_construction_metadata_not_dump_content() {
     let plain = serde_json::to_string(&equation).expect("equation serializes");
     equation.occurrence = Some(rumoca_core::ComponentOccurrence {
         class_equation: rumoca_core::ClassEquation {
-            scope: rumoca_core::ScopeId(7),
+            class: rumoca_core::DefId(7),
             span: test_span(),
         },
         instance: rumoca_core::InstanceId(3),

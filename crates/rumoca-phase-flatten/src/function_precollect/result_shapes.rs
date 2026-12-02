@@ -112,7 +112,7 @@ mod tests {
 
     fn function(name: &str, id: u32, dims: &[i64]) -> Function {
         let mut function = Function::new(name, Span::DUMMY);
-        function.def_id = Some(DefId::new(id));
+        function.def_id = Some(DefId::new(u64::from(id)));
         function.outputs.push(
             crate::test_support::real_param("result", dims.to_vec(), Span::DUMMY).with_shape_expr(
                 dims.iter()

@@ -86,7 +86,7 @@ fn make_resolved_name(text: &str, def_id: DefId) -> rumoca_ir_ast::Name {
 fn register_predefined_external_object(tree: &mut ast::ClassTree) {
     tree.scope_tree.add_predefined_member(
         rumoca_core::ComponentPath::from_flat_path("ExternalObject"),
-        DefId::new(u32::MAX),
+        DefId::new(u64::from(u32::MAX)),
     );
 }
 

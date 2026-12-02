@@ -922,7 +922,7 @@ fn exact_model_coordinate<'dae>(
         .copied()
         .ok_or(dae::DaeConstructionError::UnknownId {
             kind: "Flat runtime coordinate instance",
-            index: instance.index(),
+            index: u64::from(instance.index()),
             span,
         })
 }

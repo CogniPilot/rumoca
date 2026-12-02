@@ -2,7 +2,7 @@
 //! each program, through the JSON and binary wires, and a block without one
 //! keeps its JSON bytes unchanged.
 
-use rumoca_core::{ClassEquation, ComponentOccurrence, InstanceId, ScopeId, SourceId, Span};
+use rumoca_core::{ClassEquation, ComponentOccurrence, DefId, InstanceId, SourceId, Span};
 use rumoca_ir_solve::{LinearOp, ScalarProgramBlock};
 
 fn span() -> Span {
@@ -12,7 +12,7 @@ fn span() -> Span {
 fn occurrence(instance: u32) -> ComponentOccurrence {
     ComponentOccurrence {
         class_equation: ClassEquation {
-            scope: ScopeId(3),
+            class: DefId(3),
             span: span(),
         },
         instance: InstanceId(instance),

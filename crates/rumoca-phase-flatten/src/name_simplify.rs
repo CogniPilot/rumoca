@@ -803,9 +803,9 @@ mod tests {
                     ident: ident.to_string(),
                     span,
                     subs: Vec::new(),
-                    def_id: rumoca_core::DefId::new(
+                    def_id: rumoca_core::DefId::new(u64::from(
                         NEXT_FIXTURE_ID.fetch_add(1, Ordering::Relaxed),
-                    ),
+                    )),
                 })
                 .collect(),
         )
@@ -845,7 +845,7 @@ mod tests {
                         def_id: if index == final_index {
                             rumoca_core::DefId::new(17)
                         } else {
-                            rumoca_core::DefId::new(15 + index as u32)
+                            rumoca_core::DefId::new(u64::from(15 + index as u32))
                         },
                     })
                     .collect(),

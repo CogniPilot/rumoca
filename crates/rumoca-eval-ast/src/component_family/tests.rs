@@ -40,7 +40,7 @@ fn component_reference(name: &ast::QualifiedName) -> rumoca_core::ComponentRefer
                             )
                         })
                         .collect(),
-                    def_id: rumoca_core::DefId::new(index as u32 + 1),
+                    def_id: rumoca_core::DefId::new(u64::from(index as u32 + 1)),
                 },
             )
             .collect(),

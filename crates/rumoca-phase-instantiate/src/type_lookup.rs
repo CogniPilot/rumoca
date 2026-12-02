@@ -292,7 +292,7 @@ mod tests {
 
     fn class(name: &str, def_id: u32) -> ast::ClassDef {
         ast::ClassDef {
-            def_id: Some(DefId::new(def_id)),
+            def_id: Some(DefId::new(u64::from(def_id))),
             name: Token {
                 text: name.into(),
                 ..Default::default()
@@ -304,7 +304,7 @@ mod tests {
     fn extends(name: &str, def_id: u32) -> ast::Extend {
         ast::Extend {
             base_name: ast::Name::from_string(name),
-            base_def_id: Some(DefId::new(def_id)),
+            base_def_id: Some(DefId::new(u64::from(def_id))),
             location: Location::default(),
             modifications: Vec::new(),
             break_names: Vec::new(),

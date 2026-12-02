@@ -21,6 +21,7 @@ mod loops_and_scopes;
 mod partial_replaceable;
 mod redeclare_modifiers;
 mod semantic_rules;
+mod stable_identity;
 
 fn resolve_test_source(source: &str) -> Result<ResolvedTree, Diagnostics> {
     resolve(parsed_tree_from_source(source))

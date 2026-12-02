@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::{Inlining, ReadState, inlines_counted};
 
 fn span(start: u64) -> Value {
-    json!({ "source": 1, "start": start, "end": start + 1 })
+    json!({ "source": "1", "start": start, "end": start + 1 })
 }
 
 fn real() -> Value {

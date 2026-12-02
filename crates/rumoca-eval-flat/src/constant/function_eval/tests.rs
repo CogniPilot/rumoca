@@ -47,7 +47,7 @@ fn component_reference(name: &str) -> rumoca_core::ComponentReference {
             ident: name.to_string(),
             span: test_span(),
             subs: Vec::new(),
-            def_id: rumoca_core::DefId::new(def_id.max(1)),
+            def_id: rumoca_core::DefId::new(u64::from(def_id.max(1))),
         }],
     )
     .expect("fixture assignment target is exact")
@@ -296,7 +296,7 @@ fn element_target(name: &str, subscripts: Vec<Subscript>) -> ComponentReference 
             ident: name.to_string(),
             span: test_span(),
             subs: subscripts,
-            def_id: rumoca_core::DefId::new(def_id.max(1)),
+            def_id: rumoca_core::DefId::new(u64::from(def_id.max(1))),
         }],
     )
     .expect("fixture assignment target is exact")

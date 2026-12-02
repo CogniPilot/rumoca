@@ -8,7 +8,7 @@ fn source() -> (SourceMap, Span) {
 
 fn function(declaration: u32, instance: u32, span: Span) -> Function {
     let mut function = Function::new("f", span);
-    function.def_id = Some(DefId::new(declaration));
+    function.def_id = Some(DefId::new(u64::from(declaration)));
     function.instance_id = Some(FunctionInstanceId::new(instance));
     function
 }

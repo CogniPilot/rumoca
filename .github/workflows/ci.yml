@@ -138,6 +138,9 @@ jobs:
       - name: Check humanoid benchmark policy and runner controls
         run: python3 -m unittest discover -s examples/benchmarks/humanoid -p test_benchmark.py -v
 
+      - name: Check the typed-call fixture staging tool
+        run: python3 -B -m unittest discover -s crates/rumoca-exec-wasm/tests/suite_typed_calls -p test_replace_source_tables.py -v
+
       - name: Install Node for CI script tests
         uses: actions/setup-node@v5
         with:

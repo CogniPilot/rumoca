@@ -282,7 +282,11 @@ fn redeclare_container_identity_comes_from_the_scope_tree_not_rendered_text() {
     let global = resolver.scope_tree.global();
 
     let (_base, _) = declare_test_class(&mut resolver, None, "Base", global);
-    let base_state = resolver.alloc_def_id(Some("Base"), "State");
+    let base_state = resolver.alloc_def_id(
+        crate::identity::DeclarationKind::Class,
+        Some("Base"),
+        "State",
+    );
     let (container, container_scope) = declare_test_class(&mut resolver, None, "Outer", global);
     let mut inherited = rumoca_ir_ast::AstIndexMap::default();
     inherited.insert(
@@ -294,7 +298,11 @@ fn redeclare_container_identity_comes_from_the_scope_tree_not_rendered_text() {
         .set_inherited_members(container_scope, inherited);
 
     let (_unrelated_base, _) = declare_test_class(&mut resolver, None, "Unrelated", global);
-    let unrelated_state = resolver.alloc_def_id(Some("Unrelated"), "State");
+    let unrelated_state = resolver.alloc_def_id(
+        crate::identity::DeclarationKind::Class,
+        Some("Unrelated"),
+        "State",
+    );
     let (unrelated, unrelated_scope) = declare_test_class(&mut resolver, None, "Decoy", global);
     let mut unrelated_inherited = rumoca_ir_ast::AstIndexMap::default();
     unrelated_inherited.insert(
@@ -339,7 +347,7 @@ fn declare_test_class(
     leaf: &str,
     enclosing_scope: ScopeId,
 ) -> (DefId, ScopeId) {
-    let def_id = resolver.alloc_def_id(enclosing, leaf);
+    let def_id = resolver.alloc_def_id(crate::identity::DeclarationKind::Class, enclosing, leaf);
     let scope = resolver
         .scope_tree
         .create_scope(enclosing_scope, rumoca_ir_ast::ScopeKind::Class);

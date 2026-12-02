@@ -381,7 +381,7 @@ fn model_event_algorithm_total_element_loop_stays_one_tensor_map() {
                 }),
                 span: index_span,
             }],
-            def_id: rumoca_core::DefId::new(test_instance_id("x").index()),
+            def_id: rumoca_core::DefId::new(u64::from(test_instance_id("x").index())),
         }],
     )
     .unwrap();
@@ -502,7 +502,7 @@ fn function_call_loop_algorithm(source: &TestSource) -> flat::Algorithm {
                 expr: Box::new(index_expression()),
                 span: index_span,
             }],
-            def_id: rumoca_core::DefId::new(test_instance_id("x").index()),
+            def_id: rumoca_core::DefId::new(u64::from(test_instance_id("x").index())),
         }],
     )
     .unwrap();
@@ -737,7 +737,7 @@ fn model_event_algorithm_indexed_writes_form_one_tensor_ssa_value() {
                 ident: "x".to_string(),
                 span,
                 subs: vec![Subscript::Index { value: index, span }],
-                def_id: rumoca_core::DefId::new(test_instance_id("x").index()),
+                def_id: rumoca_core::DefId::new(u64::from(test_instance_id("x").index())),
             }],
         )
         .unwrap()
@@ -876,7 +876,7 @@ fn two_stage_tensor_loop(source: &TestSource, second_index: Expression) -> flat:
                     }),
                     span: index_span,
                 }],
-                def_id: rumoca_core::DefId::new(test_instance_id(name).index()),
+                def_id: rumoca_core::DefId::new(u64::from(test_instance_id(name).index())),
             }],
         )
         .unwrap()

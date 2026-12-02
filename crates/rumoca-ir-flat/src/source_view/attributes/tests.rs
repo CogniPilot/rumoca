@@ -336,7 +336,7 @@ fn structured_reference(parts: &[(&str, u32)], cached: &str) -> Expression {
             .map(|(ident, def)| ComponentRefPart {
                 ident: (*ident).into(),
                 span: span(),
-                def_id: DefId::new(*def),
+                def_id: DefId::new(u64::from(*def)),
                 subs: vec![],
             })
             .collect(),

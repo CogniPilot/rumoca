@@ -75,7 +75,7 @@ pub enum DaeConstructionError {
     #[error("unknown {kind} identity {index}")]
     UnknownId {
         kind: &'static str,
-        index: u32,
+        index: u64,
         span: Span,
     },
     #[error("expression type mismatch: expected {expected:?}, found {found:?}")]

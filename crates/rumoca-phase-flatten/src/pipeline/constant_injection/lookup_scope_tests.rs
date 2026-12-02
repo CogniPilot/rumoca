@@ -50,7 +50,7 @@ fn fixture_def_id(name: &str) -> DefId {
     let hash = name.bytes().fold(2_166_136_261_u32, |hash, byte| {
         hash.wrapping_mul(16_777_619) ^ u32::from(byte)
     });
-    DefId::new(hash.max(1))
+    DefId::new(u64::from(hash.max(1)))
 }
 
 fn int_expr(value: i64) -> ast::Expression {

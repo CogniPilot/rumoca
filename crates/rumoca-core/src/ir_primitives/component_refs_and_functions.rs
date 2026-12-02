@@ -1525,7 +1525,7 @@ mod iterator_provenance_tests {
 
     #[test]
     fn iterator_wire_rejects_reserved_source_zero_json_and_bincode() {
-        let error = serde_json::from_str::<IndexBinderProvenance>(r#"{"Source":0}"#).unwrap_err();
+        let error = serde_json::from_str::<IndexBinderProvenance>(r#"{"Source":"0"}"#).unwrap_err();
         assert!(error.to_string().contains("nonzero DefId"));
         let binary = bincode::serialize(&IndexBinderProvenance::Source(DefId::new(0))).unwrap();
         assert!(

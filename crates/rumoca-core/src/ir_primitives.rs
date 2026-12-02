@@ -19,15 +19,13 @@ pub use generated_names::*;
 mod shape_rules;
 pub use shape_rules::*;
 
+mod def_id;
+pub use def_id::DefId;
+
+mod wide_id;
+
 mod reference_serde;
 pub use reference_serde::ReferenceContractError;
-
-/// A unique identifier for a definition (class, component, etc.).
-///
-/// DefIds are assigned during semantic analysis to enable efficient
-/// lookup and cross-referencing between compiler phases.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub struct DefId(pub u32);
 
 /// Unique identity of one concrete component or class instance.
 ///
@@ -66,24 +64,6 @@ impl InstanceId {
 impl Display for InstanceId {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "InstanceId({})", self.0)
-    }
-}
-
-impl DefId {
-    /// Create a new DefId from an index.
-    pub fn new(index: u32) -> Self {
-        Self(index)
-    }
-
-    /// Get the underlying index.
-    pub fn index(&self) -> u32 {
-        self.0
-    }
-}
-
-impl Display for DefId {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "DefId({})", self.0)
     }
 }
 
@@ -188,9 +168,33 @@ impl Display for ScopeId {
     }
 }
 
-/// A source file identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+/// A source file identifier: a 64-bit hash of the file's name.
+///
+/// In a human-readable format (JSON) it is a decimal string, as every 64-bit
+/// id is (SPEC_0007, the 64-bit id rule). In a binary format it is the newtype `SourceId` over a plain `u64`,
+/// the form the Solve block digest recognizes by name and skips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct SourceId(pub u64);
+
+impl Serialize for SourceId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            wide_id::write_text(self.0, serializer)
+        } else {
+            serializer.serialize_newtype_struct("SourceId", &self.0)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SourceId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            wide_id::read_text(deserializer, "source id").map(Self)
+        } else {
+            u64::deserialize(deserializer).map(Self)
+        }
+    }
+}
 
 impl SourceId {
     /// Reserved source id for compiler-generated constructs or missing source

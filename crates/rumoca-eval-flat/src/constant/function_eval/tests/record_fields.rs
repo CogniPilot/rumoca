@@ -8,7 +8,7 @@ fn field_target(record: &str, field: &str) -> ComponentReference {
         ident: ident.to_string(),
         span: test_span(),
         subs: Vec::new(),
-        def_id: rumoca_core::DefId::new(id),
+        def_id: rumoca_core::DefId::new(u64::from(id)),
     };
     ComponentReference::construct(false, test_span(), vec![part(record, 31), part(field, 32)])
         .expect("fixture field target is exact")

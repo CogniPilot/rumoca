@@ -12,7 +12,7 @@ fn record_reference(model: &mut flat::Model, name: &str, dims: Vec<i64>, span: S
             ident: name.to_string(),
             span,
             subs: Vec::new(),
-            def_id: DefId::new(900 + ordinal),
+            def_id: DefId::new(u64::from(900 + ordinal)),
         }],
     )
     .expect("fixture record has a declared component identity");

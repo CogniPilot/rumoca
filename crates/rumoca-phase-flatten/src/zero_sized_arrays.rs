@@ -168,7 +168,9 @@ mod tests {
                 ident: ident.clone(),
                 span: test_span(),
                 subs: Vec::new(),
-                def_id: rumoca_core::DefId::new(def_id + u32::try_from(index).expect("small path")),
+                def_id: rumoca_core::DefId::new(u64::from(
+                    def_id + u32::try_from(index).expect("small path"),
+                )),
             })
             .collect();
         rumoca_core::Expression::VarRef {

@@ -95,7 +95,7 @@ fn element(name: &str, index: &str, def_id: u32) -> ComponentReference {
                 expr: Box::new(var(index)),
                 span: span(),
             }],
-            def_id: rumoca_core::DefId::new(def_id),
+            def_id: rumoca_core::DefId::new(u64::from(def_id)),
         }],
     )
     .expect("test component reference has exact identity")
