@@ -176,13 +176,16 @@ fn event_owner_parameter_reads<A: RefreshProgramAccess + ?Sized>(
     // An event iteration settles a simultaneous block from its own warm start
     // and commits the result as the continuous-time seed, so with such a
     // block the settled coordinate itself is an operand every input reaches.
-    if !algebraic.causal_solution_certified
-        || algebraic
-            .value_stages
-            .iter()
-            .any(|stage| matches!(stage, solve::RefreshStage::ProjectionBlock { .. }))
+    if !algebraic.causal_solution_certified {
+        reach_fallback("uncertified causal solution");
+        return Ok(None);
+    }
+    if algebraic
+        .value_stages
+        .iter()
+        .any(|stage| matches!(stage, solve::RefreshStage::ProjectionBlock { .. }))
     {
-        reach_fallback("uncertified causal solution or projection block");
+        reach_fallback("projection block");
         return Ok(None);
     }
     let state_count = problem.solve_layout.state_scalar_count();

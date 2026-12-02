@@ -188,8 +188,10 @@ fn full_source_ranges_include_unused_loads_and_distinct_immutable_owners() {
     assert_eq!(COUNTS.with(Cell::get), (2, 6));
 }
 
-#[test]
-fn a_guard_only_forward_read_refuses_the_certificate_without_reordering() {
+/// Row 0's value reads only y0, but its guard reads y1. Row 1 assigns y1 from
+/// a constant, or from y0 when `cyclic`, which closes a cycle through the
+/// guard.
+fn guard_read_plan(cyclic: bool) -> (PreparedScalarProgramBlock, RefreshPlan) {
     let (mut problem, _) = fixture(2, true);
     let mut guarded =
         crate::execution_read_tests::guarded_program(solve::LinearOp::LoadY { dst: 1, index: 1 });
@@ -204,9 +206,14 @@ fn a_guard_only_forward_read_refuses_the_certificate_without_reordering() {
         },
         solve::LinearOp::StoreOutput { src: 4 },
     ]);
-    let constant = vec![
+    let operand = if cyclic {
+        solve::LinearOp::LoadY { dst: 1, index: 0 }
+    } else {
+        solve::LinearOp::Const { dst: 1, value: 2.0 }
+    };
+    let assigned = vec![
         solve::LinearOp::LoadY { dst: 0, index: 1 },
-        solve::LinearOp::Const { dst: 1, value: 2.0 },
+        operand,
         solve::LinearOp::Binary {
             dst: 2,
             op: solve::BinaryOp::Sub,
@@ -217,7 +224,7 @@ fn a_guard_only_forward_read_refuses_the_certificate_without_reordering() {
     ];
     let block = PreparedScalarProgramBlock::new(
         solve::ScalarProgramBlock::with_program_spans(
-            vec![guarded, constant],
+            vec![guarded, assigned],
             vec![solve::source_span_from_offsets(814, 1, 2); 2],
         )
         .unwrap(),
@@ -226,6 +233,26 @@ fn a_guard_only_forward_read_refuses_the_certificate_without_reordering() {
     problem.continuous.implicit_rhs =
         solve::ComputeBlock::from_scalar_program_block(block.block().clone());
     let plan = build_algebraic_refresh_plan(&problem, &block).unwrap();
+    (block, plan)
+}
+
+fn row_targets(plan: &RefreshPlan) -> Vec<usize> {
+    plan.rows.iter().map(|row| row.target_index()).collect()
+}
+
+#[test]
+fn a_guard_only_read_orders_its_producer_first_and_keeps_the_certificate() {
+    let (_, plan) = guard_read_plan(false);
+    // The value footprint alone would issue row 0 first; its guard reads y1,
+    // so the causal order runs row 1 first and the checker certifies it.
+    assert_eq!(row_targets(&plan), [1, 0]);
+    assert!(plan.causal_solution_certified);
+    assert_eq!(plan.execution_order_refusal, None);
+}
+
+#[test]
+fn a_guard_only_forward_read_on_a_cycle_refuses_the_certificate_without_reordering() {
+    let (block, plan) = guard_read_plan(true);
     assert!(!plan.causal_solution_certified);
     assert!(matches!(
         plan.execution_order_refusal,
@@ -235,13 +262,7 @@ fn a_guard_only_forward_read_refuses_the_certificate_without_reordering() {
             ..
         })
     ));
-    assert_eq!(
-        plan.rows
-            .iter()
-            .map(|row| row.target_index())
-            .collect::<Vec<_>>(),
-        [0, 1]
-    );
+    assert_eq!(row_targets(&plan), [0, 1]);
     assert_eq!(
         plan.possible_stage_schedules(),
         &[solve::RefreshStageSchedule::Uncertified]
