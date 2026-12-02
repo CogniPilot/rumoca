@@ -110,6 +110,10 @@ impl Session {
         self.query_state.dae = Default::default();
     }
 
+    pub(in crate::session) fn has_structural_overrides(&self) -> bool {
+        !self.structural_override_sources.is_empty()
+    }
+
     pub(in crate::session) fn register_structural_override_sources(
         &self,
         source_map: &mut SourceMap,
@@ -146,6 +150,55 @@ mod tests {
             .compile_model_strict("M")
             .expect("second structural variant should compile");
         assert_eq!(state_scalar_count(second.result()), 4);
+    }
+
+    /// A resolution built before the overrides were set has a source map
+    /// without their virtual sources, or with an earlier value's text.
+    #[test]
+    fn overrides_set_after_resolution_bring_their_own_sources() {
+        for standard_build in [false, true] {
+            let mut session = Session::new(SessionConfig::default());
+            session
+                .add_document(
+                    "input.mo",
+                    "model M\n  parameter Integer n = 3;\n  Real x[n];\nequation\n  der(x) = -x;\nend M;\n",
+                )
+                .expect("fixture should parse");
+            if standard_build {
+                session.build_resolved().expect("fixture should resolve");
+            }
+            assert_eq!(compiled_state_count(&mut session, &[]), 3);
+            for value in [2_i64, 10] {
+                let overrides = [("n".to_string(), StructuralOverride::Int(value))];
+                let count = compiled_state_count(&mut session, &overrides);
+                assert_eq!(i64::try_from(count), Ok(value));
+                assert_eq!(mapped_override_text(&mut session), value.to_string());
+            }
+            assert_eq!(compiled_state_count(&mut session, &[]), 3);
+        }
+    }
+
+    fn compiled_state_count(
+        session: &mut Session,
+        overrides: &[(String, StructuralOverride)],
+    ) -> usize {
+        session.set_structural_overrides(overrides);
+        let compiled = session
+            .compile_model_strict("M")
+            .expect("every structural variant should compile");
+        state_scalar_count(compiled.result())
+    }
+
+    fn mapped_override_text(session: &mut Session) -> String {
+        let target = session.resolve_strict_target("M").ok();
+        let target = target.expect("the fixture target should resolve");
+        let map = &target.resolved.inner().source_map;
+        map.get_id(&structural_override_source_name(
+            &QualifiedName::from_dotted("n"),
+        ))
+        .and_then(|id| map.get_source(id))
+        .map(|(_, text)| text.to_string())
+        .expect("the override source should be mapped")
     }
 
     fn state_scalar_count(result: &crate::session::CompilationResult) -> usize {

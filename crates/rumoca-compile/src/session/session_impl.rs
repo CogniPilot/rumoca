@@ -553,6 +553,11 @@ impl Session {
         &mut self,
         model_name: &str,
     ) -> Result<StrictTargetResolution, StrictTargetResolutionFailure> {
+        // The shared resolution may predate the structural overrides, and its
+        // source map cannot name their virtual sources.
+        if self.has_structural_overrides() {
+            return self.resolve_strict_target(model_name);
+        }
         let Some(artifact) = self.query_state.resolved.builds.standard.clone() else {
             return self.resolve_strict_target(model_name);
         };
@@ -617,7 +622,14 @@ impl Session {
         let target_source_files =
             collect_target_source_files(planning_tree, &closure.reachable_classes);
         let retained_names = reachable_definition_names(planning_tree, &closure.reachable_classes);
-        let source_map = planning_tree.source_map.clone();
+        // The planning tree is reused across override changes. Its map lacks an
+        // override set later and keeps the text of one whose value changed, so
+        // the session's current sources are mapped again.
+        let source_map = if self.has_structural_overrides() {
+            self.session_source_map()
+        } else {
+            planning_tree.source_map.clone()
+        };
         let failures =
             collect_parse_failures_for_files(&self.documents, &source_map, &target_source_files);
         if !failures.is_empty() {
