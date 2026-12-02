@@ -1,4 +1,4 @@
-within Marine.Wreck;
+within Robotics.Marine.Wreck;
 package ImagingSonar "Forward imaging sonar, bearing and two-way travel-time bins"
   constant Integer bearings=65,bins=128,verticalSamples=15;
   constant Real halfFan=65*pi/180,rangeMax=18, depression=6*pi/180;

@@ -1,4 +1,4 @@
-within LinearAlgebra;
+within Numerics.LinearAlgebra;
 
 function transformCovariance "Covariance under a linear map"
   input Real transform[:, :];

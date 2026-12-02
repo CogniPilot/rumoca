@@ -1,4 +1,4 @@
-within LinearAlgebra;
+within Numerics.LinearAlgebra;
 function contractionResidual
   "Matrix residual M_dot + A' M + M A + 2 rate M for contraction certificates"
   input Real A[:, :];
@@ -10,6 +10,6 @@ function contractionResidual
 algorithm
   assert(size(A, 1) == size(A, 2),
     "The contraction Jacobian must be square");
-  residual := LinearAlgebra.symmetrize(
+  residual := Numerics.LinearAlgebra.symmetrize(
     MDerivative + transpose(A) * M + M * A + 2.0 * rate * M);
 end contractionResidual;

@@ -1,4 +1,4 @@
-within MathUtilities;
+within Numerics.MathUtilities;
 function squareRootRamp
   "Correction toward zero error that a bounded derivative can still unwind"
   input Real error "Quantity to drive to zero";

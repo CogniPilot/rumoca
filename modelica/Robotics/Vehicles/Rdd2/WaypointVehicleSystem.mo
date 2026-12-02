@@ -1,4 +1,4 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
@@ -41,13 +41,13 @@ model WaypointVehicleSystem
     "Start of the commanded GPS outage window";
   parameter Real gpsDeniedEnd_s(unit = "s") = 0.0
     "End of the commanded GPS outage window";
-  parameter Geodesy.GeodeticOrigin origin = Geodesy.GeodeticOrigin(
+  parameter Robotics.Geodesy.GeodeticOrigin origin = Robotics.Geodesy.GeodeticOrigin(
     latitude_deg = 40.4237,
     longitude_deg = -86.9212,
     altitude_m = 180.0);
   parameter Real localRoute[maxWaypoints, 3];
   parameter Real globalRoute[maxWaypoints, 3] =
-    Geodesy.routeLocalEnuToGeodetic(origin, localRoute);
+    Robotics.Geodesy.routeLocalEnuToGeodetic(origin, localRoute);
   parameter Real waypointVelocityEnu[maxWaypoints, 3] = zeros(maxWaypoints, 3);
   parameter Real waypointYaw[maxWaypoints] = zeros(maxWaypoints);
   parameter Real nominalSpeed(unit = "m/s") = 1.0;
@@ -84,7 +84,7 @@ model WaypointVehicleSystem
   // PX4 also ships EKF2_DELAY_MAX = 200 ms, described as "the delay between
   // the current time and the delayed-time horizon", which "should be at least
   // as large as the largest EKF2_XXX_DELAY parameter". That is the same
-  // quantity as Estimation.FusionHorizon fusionHorizon_s and the same value,
+  // quantity as Robotics.Estimation.FusionHorizon fusionHorizon_s and the same value,
   // which is worth recording: the 200 ms horizon is not this corpus's
   // invention, it is what the reference implementation runs.
   parameter Real gpsSamplePeriod(unit = "s") = 0.1
@@ -173,7 +173,7 @@ model WaypointVehicleSystem
   parameter Real mocapRigOriginWorldEnu_m[3] = {0.0, 0.0, 0.0}
     "Where the rig's own origin sits in the estimator world frame. The world
      frame is the local East-North-Up tangent frame anchored at `origin`, the
-     same Geodesy.GeodeticOrigin datum the global waypoint routes project
+     same Robotics.Geodesy.GeodeticOrigin datum the global waypoint routes project
      through, and it is the only frame the filter's state lives in";
   parameter Real mocapRigSurveyOffsetWorldEnu_m[3] = {0.0, 0.0, 0.0}
     "Error in the surveyed rig origin: what the survey believes minus where the
@@ -185,7 +185,7 @@ model WaypointVehicleSystem
     "Error in the surveyed rig heading about world up. Position and heading are
      what a rig survey realistically delivers; roll and pitch are assumed
      levelled out by the calibration wand, which is stated in
-     Vehicles.Rdd2.mocapRigToWorld rather than left implicit";
+     Robotics.Vehicles.Rdd2.mocapRigToWorld rather than left implicit";
   parameter Real mocapPositionCovarianceWorld_m2[3, 3] = identity(3) * 1.0e-4
     "1 cm per axis, a rig-class position solution";
   parameter Real mocapAttitudeCovarianceBody_rad2[3, 3] = identity(3) * 1.0e-4
@@ -222,8 +222,8 @@ model WaypointVehicleSystem
     "Half-width of the calibrated synthetic feature grid";
   parameter Real estimatorInitialPositionWorldEnu_m[3] = zeros(3)
     "Initial Kalman-filter position before absolute aiding is available";
-  parameter Estimation.StrapdownINS.InitialVariances estimatorInitialVariances =
-    Estimation.StrapdownINS.InitialVariances(
+  parameter Robotics.Estimation.StrapdownINS.InitialVariances estimatorInitialVariances =
+    Robotics.Estimation.StrapdownINS.InitialVariances(
       position_m2=fill(0.04, 3),
       velocity_m2_s2=fill(0.01, 3),
       attitude_rad2=fill(0.007615435494667714, 3),
@@ -262,26 +262,26 @@ model WaypointVehicleSystem
     "Largest vertical speed the pilot reference may lead the vehicle by";
 
   parameter Real segmentDuration[maxWaypoints - 1] =
-    Planning.Bezier.waypointDurations(
+    Robotics.Planning.Bezier.waypointDurations(
       localRoute, nominalSpeed, minSegmentDuration);
   parameter Real trajectoryDuration(unit = "s") = sum(segmentDuration);
   parameter Real disarmTime_s = armTime_s + trajectoryDuration + disarmDelay_s;
   final parameter Real localMagneticFieldWorldEnu_T[3] =
-    if useWorldMagneticModel then Geodesy.WMM2025.magneticFieldEnu(
+    if useWorldMagneticModel then Robotics.Geodesy.WMM2025.magneticFieldEnu(
       origin.latitude_deg, origin.longitude_deg, origin.altitude_m,
       magneticModelDecimalYear) else configuredLocalMagneticFieldWorldEnu_T;
 
-  Vehicles.Rdd2.Plant plant;
-  Vehicles.Rdd2.ScriptedTransmitter transmitter(
+  Robotics.Vehicles.Rdd2.Plant plant;
+  Robotics.Vehicles.Rdd2.ScriptedTransmitter transmitter(
     eventCount = transmitterEventCount,
     eventTime_s = transmitterEventTime_s,
     channelPwm_us = transmitterChannel_us);
-  Vehicles.Rdd2.FlightModeSelector modeSelector(
+  Robotics.Vehicles.Rdd2.FlightModeSelector modeSelector(
     samplePeriod = guidancePeriod,
     bandEdge_us = modeSwitchEdge_us,
     modeForPosition = modeForSwitchPosition);
-  replaceable block ControllerModel = Vehicles.Rdd2.AvionicsSystem
-    constrainedby Vehicles.Rdd2.PartialController
+  replaceable block ControllerModel = Robotics.Vehicles.Rdd2.AvionicsSystem
+    constrainedby Robotics.Vehicles.Rdd2.PartialController
     "Flight controller stack selected for the vehicle";
   ControllerModel avionics(
     maxWaypoints = maxWaypoints,
@@ -296,8 +296,8 @@ model WaypointVehicleSystem
     manualVerticalLeash_m = manualVerticalLeash_m,
     manualHorizontalSpeedLeash_m_s = manualHorizontalSpeedLeash_m_s,
     manualVerticalSpeedLeash_m_s = manualVerticalSpeedLeash_m_s);
-  replaceable block EstimatorModel = Vehicles.Rdd2.NavigationEstimator
-    constrainedby Estimation.StrapdownINS.PartialEstimator
+  replaceable block EstimatorModel = Robotics.Vehicles.Rdd2.NavigationEstimator
+    constrainedby Robotics.Estimation.StrapdownINS.PartialEstimator
     "Algorithm selected for aided strapdown navigation";
   EstimatorModel estimator(
     samplePeriod=estimatorSamplePeriod,
@@ -495,7 +495,7 @@ equation
   // read through delay() and the packet is stamped at the instant it
   // describes. Before this the stream was held permanently invalid with a zero
   // payload, which is why the age-alignment stanza in
-  // Estimation.StrapdownINS.ESKF.correctMocap was never exercised on this
+  // Robotics.Estimation.StrapdownINS.ESKF.correctMocap was never exercised on this
   // vehicle: there was no age for it to align over.
   mocapDelayedPositionWorldEnu_m = {
     delay(plant.truth.positionWorldEnu_m[1], mocapTransportDelay_s),
@@ -511,7 +511,7 @@ equation
   // actually flies in. With an exact survey the two are the same frame and
   // this is the identity.
   (mocapCapturePositionWorldEnu_m, mocapCaptureQuaternionWorldBody) =
-    Vehicles.Rdd2.mocapRigToWorld(
+    Robotics.Vehicles.Rdd2.mocapRigToWorld(
       mocapDelayedPositionWorldEnu_m,
       mocapDelayedQuaternionWorldBody,
       mocapRigOriginWorldEnu_m,
@@ -562,7 +562,7 @@ equation
   // modification alone and leave the timestamp below claiming an age the plant
   // never applied.
   magnetometerCaptureQuaternionWorldBody = plant.truth.quaternionWorldBody;
-  magnetometerCaptureRotationWorldBody = LieGroups.SO3.Quat.to_DCM(
+  magnetometerCaptureRotationWorldBody = Robotics.LieGroups.SO3.Quat.to_DCM(
     magnetometerCaptureQuaternionWorldBody);
   magnetometerIdealFieldBodyFlu_T =
     transpose(magnetometerCaptureRotationWorldBody)
@@ -598,16 +598,16 @@ equation
   modeSelector.switchPwm_us = transmitter.channelPwm_us_out[5];
   avionics.mode = modeSelector.mode;
   avionics.pilot.stick = {
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
+    Robotics.Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
+    Robotics.Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
+    Robotics.Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
   avionics.pilot.throttle =
-    Vehicles.Interfaces.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
+    Robotics.Vehicles.Interfaces.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
   flightMode = modeSelector.mode;
   referencePositionWorldEnu_m = avionics.reference.position;
   referenceVelocityWorldEnu_m_s = avionics.reference.velocity;
   referenceYaw_rad = avionics.reference.yaw;
-  referenceTrackingError_m = MathUtilities.norm3(
+  referenceTrackingError_m = Numerics.MathUtilities.norm3(
     avionics.reference.position - plant.truth.positionWorldEnu_m);
   connect(avionics.motorCommands, plant.commands);
 
@@ -701,7 +701,7 @@ equation
 
   (opticalFlowIdealIntegratedLineOfSight_rad,
    opticalFlowIdealGroundDistance_m,
-   opticalFlowSurfaceVisibility) = Vehicles.Rdd2.simulateOpticalFlowPlane(
+   opticalFlowSurfaceVisibility) = Robotics.Vehicles.Rdd2.simulateOpticalFlowPlane(
      opticalFlowCapturePositionWorldEnu_m,
      opticalFlowCaptureVelocityWorldEnu_m_s,
      opticalFlowCaptureRotationWorldBody,
@@ -821,12 +821,12 @@ equation
   euler_rad = plant.truth.eulerRpy_rad;
   motorCommand = avionics.motorCommands.motor;
   thrust_N = avionics.thrust_N;
-  geodetic = Geodesy.localEnuToGeodetic(
+  geodetic = Robotics.Geodesy.localEnuToGeodetic(
     origin, position_m[1], position_m[2], position_m[3]);
-  navigationError_m = MathUtilities.norm3(
+  navigationError_m = Numerics.MathUtilities.norm3(
     avionics.navigation.positionWorldEnu_m
       - plant.truth.positionWorldEnu_m);
-  controllerEstimatorFeedbackError_m = MathUtilities.norm3(
+  controllerEstimatorFeedbackError_m = Numerics.MathUtilities.norm3(
     avionics.navigation.positionWorldEnu_m
       - estimator.estimate.positionWorldEnu_m);
   for i in 1:3 loop
@@ -843,29 +843,29 @@ equation
     imuAngularVelocityNoise_rad_s[i] = if enableSensorNoise then
       sqrt(estimator.processNoise.gyroscope_rad2_s[i, i]
         / imuSamplePeriod)
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / imuSamplePeriod, i + 8.0, sensorNoiseSeed) else 0.0;
     imuSpecificForceNoise_m_s2[i] = if enableSensorNoise then
       sqrt(estimator.processNoise.accelerometer_m2_s3[i, i]
         / imuSamplePeriod)
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / imuSamplePeriod, i + 11.0, sensorNoiseSeed) else 0.0;
     gpsPositionNoise_m[i] = if enableSensorNoise then
       sqrt(gpsPositionCovarianceWorld_m2[i, i])
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / gpsSamplePeriod, 1.0 * i, sensorNoiseSeed) else 0.0;
     gpsVelocityNoise_m_s[i] = if enableSensorNoise then
       sqrt(gpsVelocityCovarianceWorld_m2_s2[i, i])
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / gpsSamplePeriod, i + 3.0, sensorNoiseSeed) else 0.0;
     opticalFlowGyroscopeNoise_rad_s[i] = if enableSensorNoise then
       sqrt(opticalFlowGyroscopeRateCovariance_rad2_s2[i, i])
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / opticalFlowSamplePeriod, i + 21.0,
           sensorNoiseSeed) else 0.0;
     magnetometerNoiseBodyFlu_T[i] = if enableSensorNoise then
       sqrt(magnetometerCovarianceBody_T2[i, i])
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / magnetometerSamplePeriod, i + 24.0,
           sensorNoiseSeed) else 0.0;
     assert(gpsPositionCovarianceWorld_m2[i, i] > 0.0
@@ -889,11 +889,11 @@ equation
   for i in 1:3 loop
     mocapPositionNoise_m[i] = if enableSensorNoise then
       sqrt(mocapPositionCovarianceWorld_m2[i, i])
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / mocapSamplePeriod, i + 21.0, sensorNoiseSeed) else 0.0;
     mocapAttitudeNoise_rad[i] = if enableSensorNoise then
       sqrt(mocapAttitudeCovarianceBody_rad2[i, i])
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / mocapSamplePeriod, i + 24.0, sensorNoiseSeed) else 0.0;
     assert(mocapPositionCovarianceWorld_m2[i, i] > 0.0
       and mocapAttitudeCovarianceBody_rad2[i, i] > 0.0,
@@ -903,7 +903,7 @@ equation
     opticalFlowIntegratedNoise_rad[i] = if enableSensorNoise then
       sqrt(opticalFlowRateCovariance_rad2_s2[i, i])
         * opticalFlowSamplePeriod
-        * Vehicles.Rdd2.standardNormalNoise(
+        * Robotics.Vehicles.Rdd2.standardNormalNoise(
           time / opticalFlowSamplePeriod, i + 6.0, sensorNoiseSeed) else 0.0;
     assert(opticalFlowRateCovariance_rad2_s2[i, i] > 0.0,
       "Optical-flow measurement covariance diagonal must be positive");
@@ -916,31 +916,31 @@ equation
   end for;
   opticalFlowGroundDistanceNoise_m = if enableSensorNoise then
     sqrt(opticalFlowGroundDistanceVariance_m2)
-      * Vehicles.Rdd2.standardNormalNoise(
+      * Robotics.Vehicles.Rdd2.standardNormalNoise(
         time / opticalFlowSamplePeriod, 20.0, sensorNoiseSeed) else 0.0;
   barometerNoise_m = if enableSensorNoise then sqrt(barometerVariance_m2)
-    * Vehicles.Rdd2.standardNormalNoise(
+    * Robotics.Vehicles.Rdd2.standardNormalNoise(
       time / barometerSamplePeriod, 28.0, sensorNoiseSeed) else 0.0;
   // Keep the six function calls outside the clocked algorithm and give each
   // one a literal channel. This preserves independent axes in Rumoca, whose
   // algorithm lowering may otherwise hoist an iterator-dependent call.
   imuGyroscopeBiasDrivingNoise[1] =
-    Vehicles.Rdd2.standardNormalNoise(
+    Robotics.Vehicles.Rdd2.standardNormalNoise(
       time / imuSamplePeriod, 29.0, sensorNoiseSeed);
   imuGyroscopeBiasDrivingNoise[2] =
-    Vehicles.Rdd2.standardNormalNoise(
+    Robotics.Vehicles.Rdd2.standardNormalNoise(
       time / imuSamplePeriod, 30.0, sensorNoiseSeed);
   imuGyroscopeBiasDrivingNoise[3] =
-    Vehicles.Rdd2.standardNormalNoise(
+    Robotics.Vehicles.Rdd2.standardNormalNoise(
       time / imuSamplePeriod, 31.0, sensorNoiseSeed);
   imuAccelerometerBiasDrivingNoise[1] =
-    Vehicles.Rdd2.standardNormalNoise(
+    Robotics.Vehicles.Rdd2.standardNormalNoise(
       time / imuSamplePeriod, 32.0, sensorNoiseSeed);
   imuAccelerometerBiasDrivingNoise[2] =
-    Vehicles.Rdd2.standardNormalNoise(
+    Robotics.Vehicles.Rdd2.standardNormalNoise(
       time / imuSamplePeriod, 33.0, sensorNoiseSeed);
   imuAccelerometerBiasDrivingNoise[3] =
-    Vehicles.Rdd2.standardNormalNoise(
+    Robotics.Vehicles.Rdd2.standardNormalNoise(
       time / imuSamplePeriod, 34.0, sensorNoiseSeed);
   assert(opticalFlowGroundDistanceVariance_m2 > 0.0,
     "Optical-flow ground-distance variance must be positive");
@@ -977,10 +977,10 @@ algorithm
     // its dimension: measured 3.01 against 6. That reads as a filter whose
     // innovation covariance is twice too large, when in fact the plant was not
     // producing the noise the covariance declared.
-    mocapPacketQuaternionWorldBody := LieGroups.SO3.Quat.normalize(
-      LieGroups.SO3.Quat.product(
+    mocapPacketQuaternionWorldBody := Robotics.LieGroups.SO3.Quat.normalize(
+      Robotics.LieGroups.SO3.Quat.product(
         mocapCaptureQuaternionWorldBody,
-        LieGroups.SO3.Quat.exp_map(mocapAttitudeNoise_rad)));
+        Robotics.LieGroups.SO3.Quat.exp_map(mocapAttitudeNoise_rad)));
   end when;
 
   when sample(0.0, gpsSamplePeriod) then
@@ -1069,7 +1069,7 @@ algorithm
        imuUpdatedVelocityAccelerometerBiasJacobian_s,
        imuUpdatedPositionGyroscopeBiasJacobian_m_s,
        imuUpdatedPositionAccelerometerBiasJacobian_s2) :=
-        Estimation.StrapdownINS.preintegrateImuStep(
+        Robotics.Estimation.StrapdownINS.preintegrateImuStep(
           pre(imuAccumulatedDeltaPosition_m),
           pre(imuAccumulatedDeltaVelocity_m_s),
           pre(imuAccumulatedQuaternion),
@@ -1088,7 +1088,7 @@ algorithm
           pre(imuPreviousMeasuredSpecificForce_m_s2));
       if abs(time / imuPreintegrationPeriod
           - floor(time / imuPreintegrationPeriod + 0.5)) < 1.0e-7 then
-        imuPacketDeltaAngle_rad := LieGroups.SO3.Quat.log_map(
+        imuPacketDeltaAngle_rad := Robotics.LieGroups.SO3.Quat.log_map(
           imuUpdatedQuaternion);
         imuPacketDeltaVelocity_m_s := imuUpdatedDeltaVelocity_m_s;
         imuPacketDeltaPosition_m := imuUpdatedDeltaPosition_m;

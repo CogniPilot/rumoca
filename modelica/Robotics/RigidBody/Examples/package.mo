@@ -1,3 +1,3 @@
-within RigidBody;
+within Robotics.RigidBody;
 package Examples
 end Examples;

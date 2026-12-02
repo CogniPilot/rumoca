@@ -1,9 +1,9 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function correctBarometer
   "Unscented vertical-position correction from bias-compensated pressure altitude"
   input State predicted;
-  input Avionics.BarometerSample measurement;
+  input Robotics.Avionics.BarometerSample measurement;
   input Real barometerBias_m;
   input Real barometerBiasVariance_m2;
   input Real innovationGate = 0.0;
@@ -60,25 +60,25 @@ algorithm
   if measurementAge_s < -1.0e-6
       or measurementAge_s > maximumAidingDelay_s then
     candidateRejectionReason :=
-      Estimation.StrapdownINS.CorrectionRejectedTimestamp;
+      Robotics.Estimation.StrapdownINS.CorrectionRejectedTimestamp;
   elseif not sigmaUsable then
     candidateRejectionReason :=
-      Estimation.StrapdownINS.CorrectionRejectedFactorization;
+      Robotics.Estimation.StrapdownINS.CorrectionRejectedFactorization;
   else
     (candidate, candidateAccepted, candidateRejectionReason, candidateNis) :=
       correctUnscented(predicted, sigmaMeasurement,
         measured, measurementCovariance, innovationGate);
   end if;
-  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(candidate.quaternionWorldBody);
+  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(candidate.quaternionWorldBody);
   verticalDirectionLocal := rotationWorldBody[3, :];
   verticalVariance_m2 := verticalDirectionLocal
-      * LinearAlgebra.SymmetricMatrix.mulDenseVector(
+      * Numerics.LinearAlgebra.SymmetricMatrix.mulDenseVector(
         candidate.covariance[1:3, 1:3], verticalDirectionLocal);
   floorIncrement_m2 := if candidateAccepted then
     max(barometerBiasVariance_m2 - verticalVariance_m2, 0.0) else 0.0;
   covarianceFloor := zeros(TangentLength, TangentLength);
-  covarianceFloor[1:3, 1:3] := LinearAlgebra.SymmetricMatrix.unpack(3,
-    LinearAlgebra.SymmetricMatrix.weightedOuterProduct(
+  covarianceFloor[1:3, 1:3] := Numerics.LinearAlgebra.SymmetricMatrix.unpack(3,
+    Numerics.LinearAlgebra.SymmetricMatrix.weightedOuterProduct(
       verticalDirectionLocal, floorIncrement_m2));
   corrected := State(
     positionWorldEnu_m=candidate.positionWorldEnu_m,
@@ -86,7 +86,7 @@ algorithm
     quaternionWorldBody=candidate.quaternionWorldBody,
     gyroscopeBiasBodyFlu_rad_s=candidate.gyroscopeBiasBodyFlu_rad_s,
     accelerometerBiasBodyFlu_m_s2=candidate.accelerometerBiasBodyFlu_m_s2,
-    covariance=LinearAlgebra.symmetrize(candidate.covariance + covarianceFloor));
+    covariance=Numerics.LinearAlgebra.symmetrize(candidate.covariance + covarianceFloor));
   accepted := candidateAccepted;
   rejectionReason := candidateRejectionReason;
   normalizedInnovationSquared := candidateNis;

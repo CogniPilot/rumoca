@@ -1,9 +1,9 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 // Existing public numerical interface delegates to the same kernel. Receipts
 // are consumed by anchored composition; old callers retain their exact outputs.
 function UpdateLandmarkMap
-  import RGBDLandmarkMapInterface = SLAM.Mapping.RGBDLandmarkMapInterface;
-  import UpdateLandmarkMapWithReceipts = SLAM.Mapping.UpdateLandmarkMapWithReceipts;
+  import RGBDLandmarkMapInterface = Robotics.SLAM.Mapping.RGBDLandmarkMapInterface;
+  import UpdateLandmarkMapWithReceipts = Robotics.SLAM.Mapping.UpdateLandmarkMapWithReceipts;
 
   extends RGBDLandmarkMapInterface;
 protected

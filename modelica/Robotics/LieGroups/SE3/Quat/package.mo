@@ -1,4 +1,4 @@
-within LieGroups.SE3;
+within Robotics.LieGroups.SE3;
 package Quat "SE(3) with quaternion rotation parameterization"
   annotation(Documentation(info="<html>
     <p>Group element: X = {px, py, pz, qw, qx, qy, qz} (7 params).</p>

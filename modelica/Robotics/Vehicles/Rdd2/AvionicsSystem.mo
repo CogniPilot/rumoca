@@ -1,24 +1,24 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block AvionicsSystem
   "Ideal RTOS composition of planning and the shared flight controller"
-  extends Vehicles.Rdd2.PartialController;
-  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
+  extends Robotics.Vehicles.Rdd2.PartialController;
+  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
 
 protected
-  Planning.Bezier.WaypointTrajectoryPlanner planningTask(
+  Robotics.Planning.Bezier.WaypointTrajectoryPlanner planningTask(
     maxWaypoints = maxWaypoints,
     samplePeriod = planningPeriod);
-  Vehicles.Rdd2.GuidanceController guidanceTask(
+  Robotics.Vehicles.Rdd2.GuidanceController guidanceTask(
     samplePeriod = guidancePeriod);
-  Vehicles.Rdd2.RateControlAllocator rateTask(
+  Robotics.Vehicles.Rdd2.RateControlAllocator rateTask(
     samplePeriod = ratePeriod);
   // Both trajectory sources are the same deployable task on the same clock,
   // so the published reference has one cadence whatever the mode is and the
   // selection below never has to reconcile two message rates.
-  Vehicles.Rdd2.ManualTrajectorySource manualTask(
+  Robotics.Vehicles.Rdd2.ManualTrajectorySource manualTask(
     samplePeriod = planningPeriod,
     horizontalSpeed_m_s = manualHorizontalSpeed_m_s,
     climbSpeed_m_s = manualClimbSpeed_m_s,
@@ -118,9 +118,9 @@ equation
     <p>The model assumes zero transport delay and deterministic task release at
     phase zero. Concrete RTOS and message transports can be compared against
     this ideal composition without changing the task models themselves.</p>
-    <p>It implements the swappable <code>Vehicles.Rdd2.PartialController</code>
+    <p>It implements the swappable <code>Robotics.Vehicles.Rdd2.PartialController</code>
     boundary and is the default flight controller selected by
-    <code>Vehicles.Rdd2.WaypointVehicleSystem</code>.</p>
+    <code>Robotics.Vehicles.Rdd2.WaypointVehicleSystem</code>.</p>
     <p>Two guidance sources publish into the one trajectory-reference message.
     Mode 2 takes the planned mission trajectory; mode 3 takes the reference the
     pilot pushes with the sticks. The selection is the only place the two meet,

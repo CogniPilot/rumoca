@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function seedPositionVariances
   "Bound an aiding position seed's uncertainty in the local tangent frame"
@@ -22,13 +22,13 @@ algorithm
     end for;
   end for;
   if covarianceFinite then
-    (probe, covariancePositive) := LinearAlgebra.solveSPD(
-      LinearAlgebra.symmetrize(covarianceWorld_m2), zeros(3, 1));
+    (probe, covariancePositive) := Numerics.LinearAlgebra.solveSPD(
+      Numerics.LinearAlgebra.symmetrize(covarianceWorld_m2), zeros(3, 1));
     if covariancePositive then
-      rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
-        LieGroups.SO3.Quat.normalize(quaternionWorldBody));
-      covarianceBody_m2 := LinearAlgebra.transformCovariance(transpose(rotationWorldBody),
-        LinearAlgebra.symmetrize(covarianceWorld_m2));
+      rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
+        Robotics.LieGroups.SO3.Quat.normalize(quaternionWorldBody));
+      covarianceBody_m2 := Numerics.LinearAlgebra.transformCovariance(transpose(rotationWorldBody),
+        Numerics.LinearAlgebra.symmetrize(covarianceWorld_m2));
       for row in 1:3 loop
         // The initializer stores diagonal tangent variances. Absolute row
         // sums give a diagonal majorant of the full rotated covariance,

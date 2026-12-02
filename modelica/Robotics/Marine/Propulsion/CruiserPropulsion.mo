@@ -1,4 +1,4 @@
-within Marine.Propulsion;
+within Robotics.Marine.Propulsion;
 model CruiserPropulsion "Open-water propeller and finite-aspect foil in the inboard cruiser's body frame"
   parameter Real waterDensity(unit="kg/m3")=1025;
   parameter Real propellerDiameter(unit="m")=.46;

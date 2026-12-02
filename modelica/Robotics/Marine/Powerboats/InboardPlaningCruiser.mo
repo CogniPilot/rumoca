@@ -1,4 +1,4 @@
-within Marine.Powerboats;
+within Robotics.Marine.Powerboats;
 model InboardPlaningCruiser "Reduced-order inboard cruiser with a shaft propeller and planar V-hull strips"
   parameter Real referenceMass(min=1,unit="kg")=3250 "Displacement with a full tank";
   parameter Real fuelCapacity(min=0,unit="l")=380;
@@ -57,7 +57,7 @@ model InboardPlaningCruiser "Reduced-order inboard cruiser with a shaft propelle
   EngineFuelSystem powerplant(capacity=fuelCapacity,tankCenter=fuelCenter,initialFuelLitres=initialFuelLitres,
     fuelDensity=fuelDensity,idleFuelRate=idleFuelRate,fullFuelRate=fullFuelRate,engineOffAfter=engineOffAfter,
     engineCrankTime=engineCrankTime,throttleLever=throttleLever);
-  Marine.Propulsion.CruiserPropulsion propulsion(waterDensity=waterDensity,shaftRevolutions=shaftRPM/60,
+  Robotics.Marine.Propulsion.CruiserPropulsion propulsion(waterDensity=waterDensity,shaftRevolutions=shaftRPM/60,
     helm=helmLever,upInBody=rotationBodyToENU[3,:],
     propellerInflow=waterRelativeBody+cross(transpose(rotationBodyToENU)*angularVelocityENU,propulsion.propellerCenter),
     rudderInflow=waterRelativeBody+cross(transpose(rotationBodyToENU)*angularVelocityENU,propulsion.rudderCenter),

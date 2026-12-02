@@ -1,10 +1,10 @@
-within SLAM;
+within Robotics.SLAM;
 // Source-owned held-IMU batching for the complete raw-camera SLAM lifecycle.
 model RGBDFastSLAMIntervals
-  import AdvanceFastSLAMIntervals = SLAM.AdvanceFastSLAMIntervals;
-  import RGBDGraphProcessing = SLAM.PoseGraph.RGBDGraphProcessing;
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDNominalCalibration = Vision.Matching.RGBDNominalCalibration;
+  import AdvanceFastSLAMIntervals = Robotics.SLAM.AdvanceFastSLAMIntervals;
+  import RGBDGraphProcessing = Robotics.SLAM.PoseGraph.RGBDGraphProcessing;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDNominalCalibration = Robotics.Vision.Matching.RGBDNominalCalibration;
 
   parameter Integer imageHeight(min=1) = RGBDKeyframes.imageHeight;
   parameter Integer imageWidth(min=1) = RGBDKeyframes.imageWidth;

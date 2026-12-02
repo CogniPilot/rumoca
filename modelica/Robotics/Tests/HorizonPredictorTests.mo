@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model HorizonPredictorTests
   "Algebraic identities the delayed fusion horizon and its predictor rest on"
@@ -7,7 +7,7 @@ model HorizonPredictorTests
   constant Integer horizonEntries = 160 "200 ms of buffer at 800 Hz";
   constant Real gravityWorldEnu_m_s2[3] = {0.0, 0.0, -9.81};
   // The lattice the step-level arms below are run on. Deliberately the short
-  // horizon of Tests.HorizonInterfaceTests rather than the flight one: the
+  // horizon of Robotics.Tests.HorizonInterfaceTests rather than the flight one: the
   // ring has to FILL and RELEASE inside the run for the re-base path to be
   // reached at all, and at twenty windows that would take 169 ticks before the
   // first release.
@@ -18,20 +18,20 @@ model HorizonPredictorTests
   // (a) Composing the buffer reproduces one accumulating integration pass.
   // FOH paper Lemma 5, Sec. IV-C: adjacent right factors multiply.
   final parameter Real compositionFirstOrderHold[4] =
-    Tests.HorizonChecks.compositionResidual(
+    Robotics.Tests.HorizonChecks.compositionResidual(
       horizonEntries, samplePeriod, true);
   final parameter Real compositionZeroOrderHold[4] =
-    Tests.HorizonChecks.compositionResidual(
+    Robotics.Tests.HorizonChecks.compositionResidual(
       horizonEntries, samplePeriod, false);
   // Refine the sample period over the same span to check that the derivative
   // composition identity also holds independently of the discretization.
   final parameter Real compositionRefined[4] =
-    Tests.HorizonChecks.compositionResidual(
+    Robotics.Tests.HorizonChecks.compositionResidual(
       2 * horizonEntries, 0.5 * samplePeriod, true);
 
   // (b) A shifted horizon pose reapplies the same buffered factors.
   // FOH paper Theorem 6, Sec. VI.
-  final parameter Real rebase[3] = Tests.HorizonChecks.rebaseResidual(
+  final parameter Real rebase[3] = Robotics.Tests.HorizonChecks.rebaseResidual(
     horizonEntries, samplePeriod, gravityWorldEnu_m_s2,
     {0.30, -0.20, 0.15, 0.05, 0.09, -0.04, 0.02, -0.03, 0.06});
 
@@ -39,7 +39,7 @@ model HorizonPredictorTests
   // the exact epoch pose, THROUGH step.mo: the ring, the live-window carry,
   // the release bookkeeping and the state machine are all inside this one.
   final parameter Real incremental[4] =
-    Tests.HorizonChecks.incrementalResidual(
+    Robotics.Tests.HorizonChecks.incrementalResidual(
       stepTicks, samplePeriod, deltasPerFusion, horizonWindows,
       gravityWorldEnu_m_s2);
 
@@ -49,11 +49,11 @@ model HorizonPredictorTests
   constant Real accelerometerBiasMove_m_s2[3] = {2.0e-2, -1.0e-2, 3.0e-2};
   constant Real specificForceSupremum_m_s2 =
     sqrt(1.5 ^ 2 + 1.1 ^ 2 + (9.81 + 0.8) ^ 2)
-    "Envelope of Tests.HorizonChecks.syntheticImu: the three force amplitudes
+    "Envelope of Robotics.Tests.HorizonChecks.syntheticImu: the three force amplitudes
      taken together. The velocity and position bounds below are the attitude
      bound integrated against this, so they are derived from the same
      proposition and the same stream rather than picked to pass.";
-  final parameter Real biasMove[3] = Tests.HorizonChecks.biasMoveResidual(
+  final parameter Real biasMove[3] = Robotics.Tests.HorizonChecks.biasMoveResidual(
     horizonEntries, samplePeriod,
     gyroscopeBiasMove_rad_s, accelerometerBiasMove_m_s2);
   final parameter Real windowSpan_s = horizonEntries * samplePeriod;
@@ -92,7 +92,7 @@ model HorizonPredictorTests
   // The predictor's fold moves a whole HORIZON of buffered deltas at once, so
   // its remainder is bounded by fusionHorizon_s and that is what (d) measures.
   // The filter never sees that window. It consumes one RELEASED window per
-  // step, and Estimation.StrapdownINS.correctPreintegratedImu applies the same
+  // step, and Robotics.Estimation.StrapdownINS.correctPreintegratedImu applies the same
   // first-order move to that packet alone when the packet is consumed, so the
   // span in Prop. 8 is one fusionPeriod_s.
   //
@@ -104,7 +104,7 @@ model HorizonPredictorTests
   // done to them when the bias estimate moves. They do not: each carries its
   // own anchor and its own Jacobians and is moved when it is consumed.
   final parameter Real releasedBiasMove[3] =
-    Tests.HorizonChecks.biasMoveResidual(
+    Robotics.Tests.HorizonChecks.biasMoveResidual(
       deltasPerFusion, samplePeriod,
       gyroscopeBiasMove_rad_s, accelerometerBiasMove_m_s2);
   final parameter Real releasedSpan_s = deltasPerFusion * samplePeriod;
@@ -136,7 +136,7 @@ model HorizonPredictorTests
   // affine map with orthogonal leading coefficients is solved by a subtraction
   // and a transpose, so nothing is linearized and nothing is inverted.
   final parameter Real retirement[4] =
-    Tests.HorizonChecks.retirementResidual(
+    Robotics.Tests.HorizonChecks.retirementResidual(
       horizonEntries, horizonEntries, samplePeriod);
 
 equation
@@ -294,9 +294,9 @@ equation
   annotation(experiment(StartTime=0.0, StopTime=0.0,
     Tolerance=1.0e-10, Interval=1.0),
     Documentation(info="<html>
-    <p>Simulated AS A TOP-LEVEL MODEL, not through <code>Tests.All</code>. Every
+    <p>Simulated AS A TOP-LEVEL MODEL, not through <code>Robotics.Tests.All</code>. Every
     variable here is constant-foldable, and when the model is instantiated as a
-    component of <code>Tests.All</code> OpenModelica evaluates the whole thing
+    component of <code>Robotics.Tests.All</code> OpenModelica evaluates the whole thing
     away at translation, so none of these messages reach the generated code.
     <code>Tests/run-horizon.mos</code> is the entry point that actually gates
     the properties; this is the same argument recorded in

@@ -1,17 +1,17 @@
-within SLAM.LoopClosure;
+within Robotics.SLAM.LoopClosure;
 // Geometric verification of a retrieved keyframe. A verified measurement is a
 // proposal: graph identity/eviction and shared-image correlation policies must
 // still admit it before any optimizer or estimator state can change.
 package RGBDLoopVerification
-  import RegistrationWeighted = Vision.Registration.RegistrationWeighted;
-  import FitRigidPointPairs = Vision.Registration.FitRigidPointPairs;
-  import MatchRGBDDescriptors = Vision.Matching.MatchRGBDDescriptors;
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDOpticalPointCovariance = SLAM.Localization.RGBDOpticalPointCovariance;
-  import RGBDOpticalToBodyEdge = SLAM.LoopClosure.RGBDOpticalToBodyEdge;
-  import RGBDRegistrationSandwich = SLAM.Localization.RGBDRegistrationSandwich;
-  import RegistrationPairResidual = Vision.Registration.RegistrationPairResidual;
-  import RegistrationWhitenedResidual3 = Vision.Registration.RegistrationWhitenedResidual3;
+  import RegistrationWeighted = Robotics.Vision.Registration.RegistrationWeighted;
+  import FitRigidPointPairs = Robotics.Vision.Registration.FitRigidPointPairs;
+  import MatchRGBDDescriptors = Robotics.Vision.Matching.MatchRGBDDescriptors;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDOpticalPointCovariance = Robotics.SLAM.Localization.RGBDOpticalPointCovariance;
+  import RGBDOpticalToBodyEdge = Robotics.SLAM.LoopClosure.RGBDOpticalToBodyEdge;
+  import RGBDRegistrationSandwich = Robotics.SLAM.Localization.RGBDRegistrationSandwich;
+  import RegistrationPairResidual = Robotics.Vision.Registration.RegistrationPairResidual;
+  import RegistrationWhitenedResidual3 = Robotics.Vision.Registration.RegistrationWhitenedResidual3;
 
   constant Integer featureCapacity = RGBDKeyframes.featureCapacity;
   constant Integer dimension = 3;

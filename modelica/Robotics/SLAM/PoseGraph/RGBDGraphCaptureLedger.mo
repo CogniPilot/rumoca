@@ -1,8 +1,8 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 // Durable capture birth identities. Catalog ID, camera epoch and accepted
 // processing-step sequence are separate clocks; none is inferred from another.
 package RGBDGraphCaptureLedger
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
 
   constant Integer capacity = RGBDKeyframes.keyframeCapacity;
   constant Integer identifierLimit = RGBDKeyframes.identifierLimit;

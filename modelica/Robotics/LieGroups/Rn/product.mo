@@ -1,4 +1,4 @@
-within LieGroups.Rn;
+within Robotics.LieGroups.Rn;
 function product "R^n group product"
   input Real x[:];
   input Real y[size(x, 1)];

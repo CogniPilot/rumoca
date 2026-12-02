@@ -1,7 +1,7 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 function PGValidateGraph
-  import PGCholesky = SLAM.PoseGraph.PGCholesky;
-  import PGProperRotation = SLAM.PoseGraph.PGProperRotation;
+  import PGCholesky = Robotics.SLAM.PoseGraph.PGCholesky;
+  import PGProperRotation = Robotics.SLAM.PoseGraph.PGProperRotation;
 
   input Real p[:,3]; input Real R[size(p,1),3,3]; input Real nodeMask[size(p,1)]; input Real edgeMask[:];
   input Real fromNode[size(edgeMask,1)]; input Real toNode[size(edgeMask,1)];

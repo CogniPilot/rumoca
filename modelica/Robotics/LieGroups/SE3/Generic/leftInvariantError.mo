@@ -1,4 +1,4 @@
-within LieGroups.SE3.Generic;
+within Robotics.LieGroups.SE3.Generic;
 function leftInvariantError
   "Log(reference^(-1) actual), a local error coordinate for analysis"
   input Element reference;

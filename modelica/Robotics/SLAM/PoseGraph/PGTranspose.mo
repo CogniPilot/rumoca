@@ -1,4 +1,4 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 // Bounded pose-graph numerical component; no loop detection or truth inputs.
 // Body-to-world R, world-additive p and RIGHT-local attitude increments.
 // Residual [Ri'*(pj-pi)-translation, Log(measuredRotation'*Ri'*Rj)].

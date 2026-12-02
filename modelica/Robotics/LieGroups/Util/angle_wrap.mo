@@ -1,4 +1,4 @@
-within LieGroups.Util;
+within Robotics.LieGroups.Util;
 function angle_wrap "Wrap angle to [-pi, pi]"
   input Real theta;
   output Real wrapped;

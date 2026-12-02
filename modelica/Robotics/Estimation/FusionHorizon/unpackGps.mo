@@ -1,4 +1,4 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function unpackGps "Expand one GPS queue row into connector fields"
   input Real row[GpsMeasurementLength];

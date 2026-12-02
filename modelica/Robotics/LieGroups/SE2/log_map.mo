@@ -1,4 +1,4 @@
-within LieGroups.SE2;
+within Robotics.LieGroups.SE2;
 function log_map "Logarithmic map: SE(2) -> se(2)"
   input Real X[3] "Group element {px, py, theta}";
   output Real xi[3] "Lie algebra {vx, vy, omega}";

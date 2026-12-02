@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 block SquareRootCorrectionReplay
   "Deployment probe for correlated square-root corrections and constrained gains"
@@ -20,11 +20,11 @@ block SquareRootCorrectionReplay
   output Integer reason;
   output Real nis;
 protected
-  Estimation.StrapdownINS.ESKF.State posterior;
+  Robotics.Estimation.StrapdownINS.ESKF.State posterior;
 algorithm
   when sample(0.0, 0.01) then
-    (posterior, accepted, reason, nis) := Estimation.StrapdownINS.ESKF.correctLinear(
-      Estimation.StrapdownINS.ESKF.State(
+    (posterior, accepted, reason, nis) := Robotics.Estimation.StrapdownINS.ESKF.correctLinear(
+      Robotics.Estimation.StrapdownINS.ESKF.State(
         barometerBiasCrossCovariance=zeros(15),
         barometerBias_m=0.0, barometerBiasVariance_m2=0.0, useJointBarometerBias=false,
         positionWorldEnu_m=priorState[1:3], velocityWorldEnu_m_s=priorState[4:6],

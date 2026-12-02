@@ -1,4 +1,4 @@
-within Meshing.Examples;
+within Robotics.Meshing.Examples;
 model SurfacePrismStudy "Measure a fitted prism block on a closed, outward-wound STL in metres"
   parameter String surfacePath="port.stl", wallPath="";
   parameter Real thickness(unit="m")=0.00005 "Requested total thickness across three layers";
@@ -16,15 +16,15 @@ protected
   protected
     Real triangles[:,3,3],points[:,3],volumes[:],displacement[3],height;
     Integer faces[:,3],np;
-    Meshing.PolyMesh mesh;
+    Robotics.Meshing.PolyMesh mesh;
   algorithm
-    triangles:=Meshing.readAsciiSTL(path);
-    (points,faces):=Meshing.indexSurface(triangles);
-    mesh:=Meshing.surfacePrismMesh(points,faces,thickness*{0.25,0.56,1},limitThickness=limitThickness);
-    (referenceArea,wallArea,referenceVolume,wallVolume):=Meshing.bodySurfaceMetrics(mesh,triangles);
+    triangles:=Robotics.Meshing.readAsciiSTL(path);
+    (points,faces):=Robotics.Meshing.indexSurface(triangles);
+    mesh:=Robotics.Meshing.surfacePrismMesh(points,faces,thickness*{0.25,0.56,1},limitThickness=limitThickness);
+    (referenceArea,wallArea,referenceVolume,wallVolume):=Robotics.Meshing.bodySurfaceMetrics(mesh,triangles);
     cells:=mesh.nCells;
-    shells:=Meshing.bodyComponentCount(mesh);
-    volumes:=Meshing.cellVolumes(mesh,true);
+    shells:=Robotics.Meshing.bodyComponentCount(mesh);
+    volumes:=Robotics.Meshing.cellVolumes(mesh,true);
     minimumVolume:=min(volumes);
     np:=size(points,1);
     maxHeight:=0;
@@ -35,7 +35,7 @@ protected
       minHeight:=min(minHeight,height);
       maxHeight:=max(maxHeight,height);
     end for;
-    if wallPath<>"" then Meshing.writeBodySTL(wallPath,mesh); end if;
+    if wallPath<>"" then Robotics.Meshing.writeBodySTL(wallPath,mesh); end if;
   end measure;
 initial algorithm
   (cells,shells,referenceArea,wallArea,referenceVolume,wallVolume,minimumCellVolume,minHeight,maxHeight):=

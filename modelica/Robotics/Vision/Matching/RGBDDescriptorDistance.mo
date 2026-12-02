@@ -1,4 +1,4 @@
-within Vision.Matching;
+within Robotics.Vision.Matching;
 function RGBDDescriptorDistance
   input Real first[:];
   input Real second[size(first,1)];

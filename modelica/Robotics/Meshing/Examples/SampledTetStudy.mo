@@ -1,4 +1,4 @@
-within Meshing.Examples;
+within Robotics.Meshing.Examples;
 model SampledTetStudy "Clip an unstructured nodal field and measure its exterior volume mesh"
   parameter String fieldPath="field.mat" "Real MAT matrices points[N,3], tets[K,4], patch[K,4], phi[N,1]";
   parameter String surfacePath="port.stl" "Reference surface in metres";
@@ -17,7 +17,7 @@ protected
     input String fieldPath;
     input Integer layers;
     input Real layerThickness;
-    output Meshing.PolyMesh m;
+    output Robotics.Meshing.PolyMesh m;
   protected
     Integer nodes[2]=Streams.readMatrixSize(fieldPath,"points"),elements[2]=Streams.readMatrixSize(fieldPath,"tets");
     Real p[nodes[1],3]=Streams.readRealMatrix(fieldPath,"points",nodes[1],3);
@@ -33,9 +33,9 @@ protected
         assert(tetrahedra[i,j]==t[i,j] and patch[i,j]==ids[i,j],"Indices and patch IDs must be integral");
       end for;
     end for;
-    m:=Meshing.clipTetrahedra(p,tetrahedra,field[:,1],patch);
+    m:=Robotics.Meshing.clipTetrahedra(p,tetrahedra,field[:,1],patch);
     if layers>0 then
-      m:=Meshing.addWallLayers(m,layers,layerThickness);
+      m:=Robotics.Meshing.addWallLayers(m,layers,layerThickness);
     end if;
   end build;
   impure function measure
@@ -48,8 +48,8 @@ protected
     output String artifactPath;
     output Boolean cacheHit;
   protected
-    String digest,recipe="Meshing.SampledTetStudy/1 "+String(layers)+" "+String(layerThickness,significantDigits=17);
-    Meshing.PolyMesh m;
+    String digest,recipe="Robotics.Meshing.SampledTetStudy/1 "+String(layers)+" "+String(layerThickness,significantDigits=17);
+    Robotics.Meshing.PolyMesh m;
     Real triangles[:,3,3],volumes[:];
   algorithm
     artifactPath:="";
@@ -59,22 +59,22 @@ protected
       artifactPath:=cacheDirectory+"/"+digest+".mat";
       cacheHit:=Cache.verified(artifactPath,artifactPath+".sha256",digest);
     end if;
-    if cacheHit then m:=Meshing.loadMesh(artifactPath);
+    if cacheHit then m:=Robotics.Meshing.loadMesh(artifactPath);
     else m:=build(fieldPath,layers,layerThickness);end if;
-    volumes:=Meshing.cellVolumes(m,true);
+    volumes:=Robotics.Meshing.cellVolumes(m,true);
     cells:=m.nCells;
-    shells:=Meshing.bodyComponentCount(m);
+    shells:=Robotics.Meshing.bodyComponentCount(m);
     minimumVolume:=min(volumes);
     fluidVolume:=sum(volumes);
-    triangles:=Meshing.readAsciiSTL(surfacePath);
-    (referenceArea,wallArea,referenceVolume,wallVolume):=Meshing.bodySurfaceMetrics(m,triangles);
+    triangles:=Robotics.Meshing.readAsciiSTL(surfacePath);
+    (referenceArea,wallArea,referenceVolume,wallVolume):=Robotics.Meshing.bodySurfaceMetrics(m,triangles);
     if cacheDirectory<>"" and not cacheHit then
       assert(Cache.key(fieldPath,recipe)==digest,"The input field changed during generation");
       Modelica.Utilities.Files.createDirectory(cacheDirectory);
-      Meshing.saveMesh(artifactPath,m);
+      Robotics.Meshing.saveMesh(artifactPath,m);
       Cache.sign(artifactPath,artifactPath+".sha256",digest);
     end if;
-    if wallPath<>"" then Meshing.writeBodySTL(wallPath,m); end if;
+    if wallPath<>"" then Robotics.Meshing.writeBodySTL(wallPath,m); end if;
   end measure;
 initial algorithm
   (cells,shells,referenceArea,wallArea,referenceVolume,wallVolume,minimumCellVolume,fluidVolume,artifactPath,cacheHit):=

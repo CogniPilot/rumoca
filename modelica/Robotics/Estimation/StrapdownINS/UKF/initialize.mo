@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function initialize
   input Real positionWorldEnu_m[3];
@@ -6,12 +6,12 @@ function initialize
   input Real quaternionWorldBody[4];
   input Real gyroscopeBiasBodyFlu_rad_s[3];
   input Real accelerometerBiasBodyFlu_m_s2[3];
-  input Estimation.StrapdownINS.InitialVariances variances;
+  input Robotics.Estimation.StrapdownINS.InitialVariances variances;
   output State state;
 protected
-  Estimation.StrapdownINS.ESKF.State initialized;
+  Robotics.Estimation.StrapdownINS.ESKF.State initialized;
 algorithm
-  initialized := Estimation.StrapdownINS.ESKF.initialize(
+  initialized := Robotics.Estimation.StrapdownINS.ESKF.initialize(
     positionWorldEnu_m=positionWorldEnu_m,
     quaternionWorldBody=quaternionWorldBody,
     variances=variances,

@@ -1,14 +1,14 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function advanceStateTick
   "Advance the state through prediction, recovery and aiding as one bounded stage"
   input State previous;
-  input Avionics.ImuSample imu;
-  input Avionics.MocapSample mocap;
-  input Avionics.GpsSample gps;
-  input Avionics.MagnetometerSample magnetometer;
-  input Avionics.BarometerSample barometer;
-  input Avionics.OpticalFlowSample opticalFlow;
+  input Robotics.Avionics.ImuSample imu;
+  input Robotics.Avionics.MocapSample mocap;
+  input Robotics.Avionics.GpsSample gps;
+  input Robotics.Avionics.MagnetometerSample magnetometer;
+  input Robotics.Avionics.BarometerSample barometer;
+  input Robotics.Avionics.OpticalFlowSample opticalFlow;
   input Tuning tuning;
   input Real gravityWorldEnu_m_s2[3];
   input Real dt;

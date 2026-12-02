@@ -1,4 +1,4 @@
-within RigidBody;
+within Robotics.RigidBody;
 partial model RigidBody6DOF "Six-degree-of-freedom rigid body"
   parameter Real mass = 1.0 "Mass [kg]";
   parameter Real g = 9.8 "Gravity [m/s^2]";
@@ -32,9 +32,9 @@ partial model RigidBody6DOF "Six-degree-of-freedom rigid body"
   output Real a_b[3](start = {0, 0, 0}) "Body specific force [m/s^2]";
 
 protected
-  RigidBody.State state;
-  RigidBody.Wrench wrench;
-  RigidBody.Parameters physicalParameters;
+  Robotics.RigidBody.State state;
+  Robotics.RigidBody.Wrench wrench;
+  Robotics.RigidBody.Parameters physicalParameters;
   Real worldPositionRate[3];
   Real bodyVelocityRate[3];
   Real attitudeRate[4];
@@ -47,21 +47,21 @@ equation
   state.bodyAngularVelocity = omega;
   wrench.bodyForce = F_b;
   wrench.bodyTorque = M_b;
-  physicalParameters = RigidBody.Parameters(
+  physicalParameters = Robotics.RigidBody.Parameters(
     mass=mass,
     gravity=g,
     inertia=J,
     quaternionNormGain=qnorm_gain);
-  assert(RigidBody.validParameters(physicalParameters),
+  assert(Robotics.RigidBody.validParameters(physicalParameters),
     "Rigid-body parameters require positive mass, nonnegative gravity, and symmetric positive-definite inertia");
-  worldPositionRate = RigidBody.worldPositionRate(state);
-  bodyVelocityRate = RigidBody.bodyVelocityRate(
+  worldPositionRate = Robotics.RigidBody.worldPositionRate(state);
+  bodyVelocityRate = Robotics.RigidBody.bodyVelocityRate(
     state, wrench, physicalParameters);
-  attitudeRate = RigidBody.attitudeRate(state, physicalParameters);
-  bodyAngularVelocityRate = RigidBody.bodyAngularVelocityRate(
+  attitudeRate = Robotics.RigidBody.attitudeRate(state, physicalParameters);
+  bodyAngularVelocityRate = Robotics.RigidBody.bodyAngularVelocityRate(
     state, wrench, physicalParameters);
 
-  R = LieGroups.SO3.Quat.to_DCM(state.attitude);
+  R = Robotics.LieGroups.SO3.Quat.to_DCM(state.attitude);
   v_w = worldPositionRate;
   a_b = F_b / mass;
   der(p) = worldPositionRate;

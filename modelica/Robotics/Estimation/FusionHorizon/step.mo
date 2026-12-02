@@ -1,4 +1,4 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function step
   "One inertial tick of the buffered horizon: integrate, accumulate, release,
@@ -34,7 +34,7 @@ function step
      when the oldest is retired.
 
      It is the same group element foldBuffer would return for the same run,
-     and Estimation.FusionHorizon.retireDelta is exact, so `carried` here means
+     and Robotics.Estimation.FusionHorizon.retireDelta is exact, so `carried` here means
      equal and not approximately equal. What carrying costs instead is
      floating-point error that would random-walk without bound over a flight,
      which is what the rebuilt product below exists to bound.";
@@ -64,13 +64,13 @@ function step
     "A packet has already been handed over, so a fusion instant exists";
   input Integer ticksSinceRebase(min = 0)
     "Inertial ticks since the predictor was last recomposed from the horizon";
-  input Estimation.FusionHorizon.Pose predicted "The state at the previous now";
+  input Robotics.Estimation.FusionHorizon.Pose predicted "The state at the previous now";
   input Real packetTimestamp_s(unit = "s");
   input Real gyroscopeBiasAnchorBodyFlu_rad_s[3];
   input Real accelerometerBiasAnchorBodyFlu_m_s2[3];
   input Boolean horizonStateValid;
   input Boolean horizonStateShifted;
-  input Estimation.FusionHorizon.Pose horizonPose;
+  input Robotics.Estimation.FusionHorizon.Pose horizonPose;
   input Real horizonGyroscopeBiasBodyFlu_rad_s[3];
   input Real horizonAccelerometerBiasBodyFlu_m_s2[3];
   input Real dt(unit = "s");
@@ -128,9 +128,9 @@ protected
   Real gyroscopeBiasMoveMagnitude_rad_s;
   Real accelerometerBiasMoveMagnitude_m_s2;
   Real predictorDivergence_rad;
-  Estimation.FusionHorizon.Delta tickDelta;
-  Estimation.FusionHorizon.Delta liveDelta;
-  Estimation.FusionHorizon.Delta openingDelta;
+  Robotics.Estimation.FusionHorizon.Delta tickDelta;
+  Robotics.Estimation.FusionHorizon.Delta liveDelta;
+  Robotics.Estimation.FusionHorizon.Delta openingDelta;
   Real grownRow[DeltaLength];
   Real carriedRow[DeltaLength];
   Real grownFreshRow[DeltaLength];
@@ -159,7 +159,7 @@ algorithm
   // reset the hold starts from a zero slope. Theorem 1 (Sec. III-D): the
   // trapezoid means plus one Lie bracket, whose three components are the
   // classical coning, sculling, and scrolling corrections.
-  tickDelta := Estimation.FusionHorizon.integrateSample(
+  tickDelta := Robotics.Estimation.FusionHorizon.integrateSample(
     angularVelocityMeasuredBodyFlu_rad_s,
     specificForceMeasuredBodyFlu_m_s2,
     if reset or not seeded then angularVelocityMeasuredBodyFlu_rad_s
@@ -180,11 +180,11 @@ algorithm
   // and in foldBuffer, for the reason recorded there: written as an argument
   // it is re-evaluated once per component of the record it returns.
   openingDelta := if fusionBoundary or reset
-    then Estimation.FusionHorizon.identityDelta()
-    else Estimation.FusionHorizon.unpackDelta(previousLiveRow);
-  liveDelta := Estimation.FusionHorizon.composeDelta(openingDelta, tickDelta);
-  liveRow := Estimation.FusionHorizon.packDelta(liveDelta);
-  tickRow := Estimation.FusionHorizon.packDelta(tickDelta);
+    then Robotics.Estimation.FusionHorizon.identityDelta()
+    else Robotics.Estimation.FusionHorizon.unpackDelta(previousLiveRow);
+  liveDelta := Robotics.Estimation.FusionHorizon.composeDelta(openingDelta, tickDelta);
+  liveRow := Robotics.Estimation.FusionHorizon.packDelta(liveDelta);
+  tickRow := Robotics.Estimation.FusionHorizon.packDelta(tickDelta);
   // The very first tick has no completed window behind it. Adopting one there
   // would put an empty entry at the head of the buffer and advance the fusion
   // instant by a window that covers no time, which is exactly the kind of
@@ -231,9 +231,9 @@ algorithm
   // than zeros: a zero quaternion has no logarithm, and handing one to a
   // consumer that takes its log is how a not-a-number leaves a block that
   // never computed one.
-  identityRow := Estimation.FusionHorizon.packDelta(
-    Estimation.FusionHorizon.identityDelta());
-  releasedRow := Estimation.FusionHorizon.readRow(
+  identityRow := Robotics.Estimation.FusionHorizon.packDelta(
+    Robotics.Estimation.FusionHorizon.identityDelta());
+  releasedRow := Robotics.Estimation.FusionHorizon.readRow(
     ring, if released then nextRingTail else 0)
     + (if released then 0.0 else 1.0) * identityRow;
   if released then
@@ -261,10 +261,10 @@ algorithm
   // without completing. The record stays inside those functions.
   adopting := (not reset) and fusionBoundary and seeded;
   grownRow := if adopting
-    then Estimation.FusionHorizon.composeRows(windowProductRow, storedRow)
+    then Robotics.Estimation.FusionHorizon.composeRows(windowProductRow, storedRow)
     else windowProductRow;
   carriedRow := if released
-    then Estimation.FusionHorizon.retireRows(releasedRow, grownRow)
+    then Robotics.Estimation.FusionHorizon.retireRows(releasedRow, grownRow)
     else grownRow;
 
   // ---- 3c. rebuild a second product, one row per adopt --------------------
@@ -289,7 +289,7 @@ algorithm
   rebuilding := adopting and horizonReleased;
   grownFreshRow := if not rebuilding then freshProductRow
     elseif rebuildCount <= 0 then storedRow
-    else Estimation.FusionHorizon.composeRows(freshProductRow, storedRow);
+    else Robotics.Estimation.FusionHorizon.composeRows(freshProductRow, storedRow);
   completing := rebuilding and (rebuildCount + 1 >= horizonWindows);
   nextRebuildCount := if reset or not rebuilding then 0
     elseif completing then 0 else rebuildCount + 1;
@@ -396,16 +396,16 @@ algorithm
     // The epoch invariant is unchanged and is the reason this is correct: the
     // product stands for the ring BEFORE this tick moved it, which is the ring
     // the horizon pose belongs to.
-    foldedRow := Estimation.FusionHorizon.composeRows(
+    foldedRow := Robotics.Estimation.FusionHorizon.composeRows(
       if reset then identityRow else windowProductRow,
       if reset then identityRow else previousLiveRow);
-    windowRow := Estimation.FusionHorizon.composeRows(foldedRow, tickRow);
-    predictedVector := Estimation.FusionHorizon.predictPose(
+    windowRow := Robotics.Estimation.FusionHorizon.composeRows(foldedRow, tickRow);
+    predictedVector := Robotics.Estimation.FusionHorizon.predictPose(
       cat(1, horizonPose.positionWorldEnu_m, horizonPose.velocityWorldEnu_m_s,
         horizonPose.quaternionWorldBody), windowRow,
       gyroscopeBiasMove_rad_s, accelerometerBiasMove_m_s2, gravityWorldEnu_m_s2);
   else
-    predictedVector := Estimation.FusionHorizon.predictPose(
+    predictedVector := Robotics.Estimation.FusionHorizon.predictPose(
       cat(1, predicted.positionWorldEnu_m, predicted.velocityWorldEnu_m_s,
         predicted.quaternionWorldBody), tickRow, zeros(3), zeros(3),
       gravityWorldEnu_m_s2, false);

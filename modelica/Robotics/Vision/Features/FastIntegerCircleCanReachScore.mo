@@ -1,8 +1,8 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // Integer form of FastCircleCanReachScore: every FAST-9 arc contains adjacent
 // cardinal samples, including wraparound. A nonpositive floor keeps every score.
 function FastIntegerCircleCanReachScore
-  import FastCircleStencil = Vision.Features.FastCircleStencil;
+  import FastCircleStencil = Robotics.Vision.Features.FastCircleStencil;
 
   input Integer differences[FastCircleStencil.sampleCount];
   input Integer scoreFloor "Floor in the same integer units as the differences";

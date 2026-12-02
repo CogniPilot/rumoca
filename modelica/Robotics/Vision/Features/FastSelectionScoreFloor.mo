@@ -1,4 +1,4 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // Keep two rank bins below the threshold to preserve selector admission.
 function FastSelectionScoreFloor
   input Real absoluteThreshold;

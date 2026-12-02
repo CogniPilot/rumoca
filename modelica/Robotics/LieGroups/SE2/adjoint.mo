@@ -1,4 +1,4 @@
-within LieGroups.SE2;
+within Robotics.LieGroups.SE2;
 function adjoint "Adjoint Ad_X for SE(2), translation-first ordering"
   input Real X[3] "{px, py, theta}";
   output Real Ad[3,3] "3x3 adjoint matrix";

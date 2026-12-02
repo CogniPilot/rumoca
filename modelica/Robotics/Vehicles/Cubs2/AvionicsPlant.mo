@@ -1,9 +1,9 @@
-within Vehicles.Cubs2;
+within Robotics.Vehicles.Cubs2;
 
 model AvionicsPlant "CUBS2 PWM and odometry boundary around the physical plant"
   // Keep transitive CMM base packages visible to Rumoca source-root loading.
-  import LieGroups;
-  import RigidBody;
+  import Robotics.LieGroups;
+  import Robotics.RigidBody;
 
   Plant vehicle(
     q_start = {0.38268343236508984, 0.0, 0.0, -0.9238795325112867});
@@ -28,19 +28,19 @@ model AvionicsPlant "CUBS2 PWM and odometry boundary around the physical plant"
   output Real actuatorCommand[4] "{aileron, elevator, rudder, throttle}";
   output Real stickCommand[4] "{roll, pitch, yaw, throttle}";
   output Real armCommand "continuous normalized arm command [0, 1]";
-  output Vehicles.Cubs2.Interfaces.AutopilotDebug autopilotDebug;
-  output Vehicles.Cubs2.Interfaces.Odometry odometry;
+  output Robotics.Vehicles.Cubs2.Interfaces.AutopilotDebug autopilotDebug;
+  output Robotics.Vehicles.Cubs2.Interfaces.Odometry odometry;
 
 protected
   Real eulerB321_rad[3] "{yaw, pitch, roll}";
 
 equation
   stickCommand = {
-    -Vehicles.Interfaces.centeredPwmToUnit(pwm_us[1]),
-    -Vehicles.Interfaces.centeredPwmToUnit(pwm_us[2]),
-    Vehicles.Interfaces.centeredPwmToUnit(pwm_us[4]),
-    Vehicles.Interfaces.throttlePwmToUnit(pwm_us[3])};
-  armCommand = MathUtilities.clip((pwm_us[3] - 1000.0) / 50.0, 0.0, 1.0);
+    -Robotics.Vehicles.Interfaces.centeredPwmToUnit(pwm_us[1]),
+    -Robotics.Vehicles.Interfaces.centeredPwmToUnit(pwm_us[2]),
+    Robotics.Vehicles.Interfaces.centeredPwmToUnit(pwm_us[4]),
+    Robotics.Vehicles.Interfaces.throttlePwmToUnit(pwm_us[3])};
+  armCommand = Numerics.MathUtilities.clip((pwm_us[3] - 1000.0) / 50.0, 0.0, 1.0);
   onboardStabilizer.armed = armCommand;
   onboardStabilizer.pilotCommand = stickCommand;
   onboardStabilizer.gyro = vehicle.gyro;

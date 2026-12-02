@@ -1,4 +1,4 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 function simulateOpticalFlowPlane
   "Generate raw plane-induced flow for a co-located nadir camera"

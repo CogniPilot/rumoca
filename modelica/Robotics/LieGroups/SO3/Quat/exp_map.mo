@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function exp_map "Exponential map: so(3) rotation vector -> unit quaternion"
   input Real v[3] "Rotation vector (axis * angle)";
   output Real q[4] "Unit quaternion {w,x,y,z}";

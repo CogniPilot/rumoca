@@ -1,4 +1,4 @@
-within SLAM.Simulation;
+within Robotics.SLAM.Simulation;
 
 function landmarkGrid "Fixed planar landmarks with stable row-major identities"
   input Integer rows(min=1);

@@ -1,6 +1,6 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 model RGBDAnchoredMapCorrection
-  import RGBDMapAnchors = SLAM.Mapping.RGBDMapAnchors;
+  import RGBDMapAnchors = Robotics.SLAM.Mapping.RGBDMapAnchors;
 
   constant Integer mapCapacity = RGBDMapAnchors.mapCapacity;
   constant Integer keyframeCapacity = RGBDMapAnchors.keyframeCapacity;

@@ -1,4 +1,4 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 // Finite proper rotation gate. Invalid entries never enter matrix arithmetic.
 model RGBDLandmarkRotationCheck
   constant Integer dimension = 3;

@@ -1,6 +1,6 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 model FeatureSelection
-  import SelectRasterFeatures = Vision.Features.SelectRasterFeatures;
+  import SelectRasterFeatures = Robotics.Vision.Features.SelectRasterFeatures;
 
   parameter Integer width = 160;
   parameter Integer height = 90;

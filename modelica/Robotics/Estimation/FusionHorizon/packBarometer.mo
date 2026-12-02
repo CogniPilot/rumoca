@@ -1,7 +1,7 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function packBarometer "Flatten one barometer sample into a queue row"
-  input Avionics.BarometerSample measurement;
+  input Robotics.Avionics.BarometerSample measurement;
   output Real row[BarometerMeasurementLength];
 algorithm
   row := {measurement.timestamp_s,

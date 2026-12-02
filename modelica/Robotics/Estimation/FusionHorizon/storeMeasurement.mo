@@ -1,4 +1,4 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function storeMeasurement
   "Write one packed sample into a measurement queue and return the queue"
@@ -12,7 +12,7 @@ protected
   Real hit;
 algorithm
   // Masked and fixed-length for the reasons recorded in
-  // Estimation.FusionHorizon.storeMeasurement's read counterpart. Generic in
+  // Robotics.Estimation.FusionHorizon.storeMeasurement's read counterpart. Generic in
   // the row width so the five aiding sources share one store.
   for k in 1:size(queue, 1) loop
     hit := if k == slot then 1.0 else 0.0;

@@ -1,4 +1,4 @@
-within LieGroups.SE23.Quat;
+within Robotics.LieGroups.SE23.Quat;
 function exp_mixed_state_jacobian
   "Right-trivialized derivative of exp_mixed with respect to its initial state"
   input Real X0[10] "Initial state {p0, v0, q0}";
@@ -12,17 +12,17 @@ protected
   Real RlTransposed[3, 3];
   Real M[2, 2];
 algorithm
-  Nl := LieGroups.SE23.Quat.mixed_increment_matrix(l, B);
-  RlTransposed := transpose(LieGroups.SO3.Quat.to_DCM(
-    LieGroups.SO3.Quat.exp_map(l[7:9])));
+  Nl := Robotics.LieGroups.SE23.Quat.mixed_increment_matrix(l, B);
+  RlTransposed := transpose(Robotics.LieGroups.SO3.Quat.to_DCM(
+    Robotics.LieGroups.SO3.Quat.exp_map(l[7:9])));
   M := identity(2) + B;
   J := zeros(9, 9);
   J[1:3, 1:3] := M[2, 2] * RlTransposed;
   J[1:3, 4:6] := M[1, 2] * RlTransposed;
-  J[1:3, 7:9] := -RlTransposed * LieGroups.SO3.Quat.wedge(Nl[:, 2]);
+  J[1:3, 7:9] := -RlTransposed * Robotics.LieGroups.SO3.Quat.wedge(Nl[:, 2]);
   J[4:6, 1:3] := M[2, 1] * RlTransposed;
   J[4:6, 4:6] := M[1, 1] * RlTransposed;
-  J[4:6, 7:9] := -RlTransposed * LieGroups.SO3.Quat.wedge(Nl[:, 1]);
+  J[4:6, 7:9] := -RlTransposed * Robotics.LieGroups.SO3.Quat.wedge(Nl[:, 1]);
   J[7:9, 7:9] := RlTransposed;
   annotation(Documentation(info="<html>
     <p>Rule for <code>exp_mixed</code>, initial-state slot. The state is

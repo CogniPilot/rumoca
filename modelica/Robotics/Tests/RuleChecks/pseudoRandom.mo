@@ -1,4 +1,4 @@
-within Tests.RuleChecks;
+within Robotics.Tests.RuleChecks;
 function pseudoRandom "Deterministic pseudo-random stream on [-1, 1]"
   input Integer seed "Seed in 1 .. 2147483646";
   input Integer count "Number of values to draw";

@@ -1,4 +1,4 @@
-within Planning.Dubins;
+within Robotics.Planning.Dubins;
 function plan "Select the shortest feasible path from all six Dubins families"
   input Real startPosition[2];
   input Real startHeading;
@@ -7,28 +7,28 @@ function plan "Select the shortest feasible path from all six Dubins families"
   input Real turnRadius;
   input Boolean allowThreeTurnPaths = true
     "Include RLR and LRL candidates in the classical shortest-path search";
-  output Planning.Dubins.Path path;
+  output Robotics.Planning.Dubins.Path path;
 protected
-  Planning.Dubins.Candidate candidates[6];
+  Robotics.Planning.Dubins.Candidate candidates[6];
   Integer bestIndex;
 algorithm
   assert(turnRadius > 0.0, "Dubins turn radius must be positive");
-  candidates[1] := Planning.Dubins.candidate(
+  candidates[1] := Robotics.Planning.Dubins.candidate(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.LSL);
-  candidates[2] := Planning.Dubins.candidate(
+  candidates[2] := Robotics.Planning.Dubins.candidate(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.RSR);
-  candidates[3] := Planning.Dubins.candidate(
+  candidates[3] := Robotics.Planning.Dubins.candidate(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.LSR);
-  candidates[4] := Planning.Dubins.candidate(
+  candidates[4] := Robotics.Planning.Dubins.candidate(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.RSL);
-  candidates[5] := Planning.Dubins.candidate(
+  candidates[5] := Robotics.Planning.Dubins.candidate(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.RLR);
-  candidates[6] := Planning.Dubins.candidate(
+  candidates[6] := Robotics.Planning.Dubins.candidate(
     startPosition, startHeading, goalPosition, goalHeading,
     turnRadius, PathType.LRL);
 

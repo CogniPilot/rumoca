@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 model MultirotorInnerLoopTests "Multirotor body-rate and allocation tests"
   function run
     output Boolean passed;
@@ -15,43 +15,43 @@ model MultirotorInnerLoopTests "Multirotor body-rate and allocation tests"
     Real combinedRotorThrust[4];
     Real saturatedWrench[4];
     Real combinedWrench[4];
-    Vehicles.Rdd2.RotorGeometry rotorGeometry;
+    Robotics.Vehicles.Rdd2.RotorGeometry rotorGeometry;
   algorithm
     // A pure roll-rate error drives a single-axis moment via I * k * error.
-    moment := Control.Multirotor.RateLoop.bodyMoment(
+    moment := Robotics.Control.Multirotor.RateLoop.bodyMoment(
       {1.0, 0.0, 0.0},
       {0.0, 0.0, 0.0},
       {0.02, 0.02, 0.04},
       {20.0, 20.0, 10.0});
-    assert(Tests.Assertions.maxAbsVector(moment - {0.4, 0.0, 0.0}) < tolerance,
+    assert(Robotics.Tests.Assertions.maxAbsVector(moment - {0.4, 0.0, 0.0}) < tolerance,
       "Body-rate moment did not follow I * gain * rate error");
 
-    effectiveness := Control.Multirotor.Allocation.rotorEffectiveness(
+    effectiveness := Robotics.Control.Multirotor.Allocation.rotorEffectiveness(
       rotorGeometry.positionBodyFlu_m,
       rotorGeometry.yawMomentPerThrust_m);
-    wrenchToThrust := Control.Multirotor.Allocation.quadrotorWrenchToThrust(
+    wrenchToThrust := Robotics.Control.Multirotor.Allocation.quadrotorWrenchToThrust(
       rotorGeometry.positionBodyFlu_m,
       rotorGeometry.yawMomentPerThrust_m);
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         effectiveness * wrenchToThrust - identity(4)) < 1.0e-10,
       "Geometry-derived RDD2 allocation is not the effectiveness inverse");
 
     // Hover on the RDD2 airframe: 19.6 N split evenly is 4.9 N per rotor, which
     // is 0.688 normalized against the 1100 rad/s rotor limit.
-    motor := Control.Multirotor.Allocation.rotorCommands(
+    motor := Robotics.Control.Multirotor.Allocation.rotorCommands(
       4,
       19.6,
       {0.0, 0.0, 0.0},
       wrenchToThrust,
       fill(8.54858e-6, 4),
       fill(1100.0, 4));
-    assert(Tests.Assertions.maxAbsVector(motor - {
+    assert(Robotics.Tests.Assertions.maxAbsVector(motor - {
         0.6882, 0.6882, 0.6882, 0.6882}) < 2.0e-3,
       "Hover allocation did not match the RDD2 hover throttle");
 
     // An impossible 1.4 N.m yaw request must preserve hover collective and
     // use only the available differential thrust for yaw.
-    saturatedMotor := Control.Multirotor.Allocation.rotorCommands(
+    saturatedMotor := Robotics.Control.Multirotor.Allocation.rotorCommands(
       4, 19.6, {0.0, 0.0, 1.4}, wrenchToThrust,
       fill(8.54858e-6, 4), fill(1100.0, 4));
     saturatedRotorThrust := 8.54858e-6 * 1100.0 * 1100.0
@@ -65,7 +65,7 @@ model MultirotorInnerLoopTests "Multirotor body-rate and allocation tests"
       "Yaw desaturation did not preserve collective and tilt authority");
 
     // Roll/pitch have priority over yaw under a combined infeasible wrench.
-    combinedMotor := Control.Multirotor.Allocation.rotorCommands(
+    combinedMotor := Robotics.Control.Multirotor.Allocation.rotorCommands(
       4, 19.6, {2.0, 0.0, 1.4}, wrenchToThrust,
       fill(8.54858e-6, 4), fill(1100.0, 4));
     combinedRotorThrust := 8.54858e-6 * 1100.0 * 1100.0
@@ -78,7 +78,7 @@ model MultirotorInnerLoopTests "Multirotor body-rate and allocation tests"
         and combinedWrench[4] < saturatedWrench[4],
       "Yaw demand stole collective or roll/pitch allocation priority");
 
-    hexRotor := Control.Multirotor.Allocation.rotorCommands(
+    hexRotor := Robotics.Control.Multirotor.Allocation.rotorCommands(
       6,
       12.0,
       zeros(3),
@@ -90,7 +90,7 @@ model MultirotorInnerLoopTests "Multirotor body-rate and allocation tests"
        1.0 / 6.0, 0.0, 0.0, 0.0],
       fill(1.0, 6),
       fill(2.0, 6));
-    assert(Tests.Assertions.maxAbsVector(
+    assert(Robotics.Tests.Assertions.maxAbsVector(
         hexRotor - fill(1.0 / sqrt(2.0), 6)) < tolerance,
       "Allocator did not preserve a six-rotor tensor");
     passed := true;

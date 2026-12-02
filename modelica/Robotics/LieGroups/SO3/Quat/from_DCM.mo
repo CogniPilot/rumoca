@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function from_DCM "Convert 3x3 rotation matrix to unit quaternion (Shepperd's method)"
   input Real R[3,3] "Rotation matrix";
   output Real q[4] "Unit quaternion {w,x,y,z}";
@@ -45,7 +45,7 @@ algorithm
   end if;
 
   // Roundoff or a mildly noisy input matrix can perturb the norm.
-  q := LieGroups.SO3.Quat.normalize(q);
+  q := Robotics.LieGroups.SO3.Quat.normalize(q);
 
   // Ensure positive w convention. If-EXPRESSION (not a no-else if-statement) so
   // AD/both-branch compilers evaluate the condition correctly.

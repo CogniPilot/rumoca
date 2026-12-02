@@ -1,8 +1,8 @@
-within Estimation.StrapdownINS;
+within Robotics.Estimation.StrapdownINS;
 
 partial block PartialEstimator
   "Common replaceable interface for strapdown navigation estimators"
-  extends Avionics.PartialNavigationEstimator;
+  extends Robotics.Avionics.PartialNavigationEstimator;
 
   parameter Real gravityWorldEnu_m_s2[3] = {0.0, 0.0, -9.81};
   parameter Real initialPositionWorldEnu_m[3] = zeros(3);
@@ -10,15 +10,15 @@ partial block PartialEstimator
   parameter Real initialQuaternionWorldBody[4] = {1.0, 0.0, 0.0, 0.0};
   parameter Real initialGyroscopeBiasBodyFlu_rad_s[3] = zeros(3);
   parameter Real initialAccelerometerBiasBodyFlu_m_s2[3] = zeros(3);
-  parameter Estimation.StrapdownINS.InitialVariances initialVariances =
-    Estimation.StrapdownINS.InitialVariances(
+  parameter Robotics.Estimation.StrapdownINS.InitialVariances initialVariances =
+    Robotics.Estimation.StrapdownINS.InitialVariances(
       position_m2=fill(1.0, 3),
       velocity_m2_s2=fill(1.0, 3),
       attitude_rad2=fill(0.25, 3),
       gyroscopeBias_rad2_s2=fill(1.0e-4, 3),
       accelerometerBias_m2_s4=fill(1.0e-2, 3));
-  parameter Estimation.StrapdownINS.ProcessNoise processNoise =
-    Estimation.StrapdownINS.ProcessNoise(
+  parameter Robotics.Estimation.StrapdownINS.ProcessNoise processNoise =
+    Robotics.Estimation.StrapdownINS.ProcessNoise(
       gyroscope_rad2_s=identity(3) * 1.0e-5,
       accelerometer_m2_s3=identity(3) * 1.0e-3,
       gyroscopeBias_rad2_s3=identity(3) * 1.0e-8,
@@ -41,8 +41,8 @@ partial block PartialEstimator
   // These are WMM2025 evaluated at the RDD2 reference origin (40.4237 N,
   // 86.9212 W, 2026.6): declination -4.5 degrees, inclination 67.2 degrees,
   // magnitude 52.0 uT. A deployment away from that site must supply its own
-  // reference, ideally by evaluating Geodesy.WMM2025.magneticFieldEnu at the
-  // mission origin as Vehicles.Rdd2.WaypointVehicleSystem does, because no
+  // reference, ideally by evaluating Robotics.Geodesy.WMM2025.magneticFieldEnu at the
+  // mission origin as Robotics.Vehicles.Rdd2.WaypointVehicleSystem does, because no
   // fixed default is right everywhere.
   //
   // NOTE FOR TEST DESIGN: a simulated magnetometer synthesized from this same
@@ -75,7 +75,7 @@ partial block PartialEstimator
   output Real heightAboveTerrain_m;
 
   annotation(Documentation(info = "<html>
-    <p>Every algorithm under <code>Estimation.StrapdownINS</code> implements this
+    <p>Every algorithm under <code>Robotics.Estimation.StrapdownINS</code> implements this
     boundary. Inputs are time-stamped IMU, mocap, GPS, and optical-flow samples
     plus an explicit reset; outputs are the canonical ENU/FLU navigation
     estimate and algorithm-independent health status.</p>
@@ -88,7 +88,7 @@ partial block PartialEstimator
 <code>processNoise</code> contains continuous covariance spectral densities.
 A sensor standard deviation must be squared before constructing its covariance;
 continuous process noise must not be discretized twice. See
-<a href=\"modelica://Estimation.StrapdownINS.ProcessNoise\">ProcessNoise</a> for units.</p>
+<a href=\"modelica://Robotics.Estimation.StrapdownINS.ProcessNoise\">ProcessNoise</a> for units.</p>
 <p>Set <code>localMagneticFieldWorldEnu_T</code> for the mission location and date.
 The optical-flow ground plane and range limits are part of the measurement
 model, not camera calibration. Keep their normal, offset and altitude datum

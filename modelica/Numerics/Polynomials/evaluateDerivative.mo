@@ -1,4 +1,4 @@
-within Polynomials;
+within Numerics.Polynomials;
 function evaluateDerivative
   "Evaluate any derivative of a power-basis polynomial"
   input Real coefficient[:] "Increasing power order";
@@ -13,7 +13,7 @@ algorithm
     power := coefficientIndex - 1;
     if power >= derivativeOrder then
       value := value + coefficient[coefficientIndex]
-        * Polynomials.fallingFactorial(power, derivativeOrder)
+        * Numerics.Polynomials.fallingFactorial(power, derivativeOrder)
         * abscissa^(power - derivativeOrder);
     end if;
   end for;

@@ -1,4 +1,4 @@
-within LieGroups.SE2;
+within Robotics.LieGroups.SE2;
 function product "SE(2) group product: (t1,R1) * (t2,R2) = (R1*t2+t1, R1*R2)"
   input Real X1[3] "{px1, py1, theta1}";
   input Real X2[3] "{px2, py2, theta2}";

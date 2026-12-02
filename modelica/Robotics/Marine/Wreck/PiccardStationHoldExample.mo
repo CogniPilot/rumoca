@@ -1,4 +1,4 @@
-within Marine.Wreck;
+within Robotics.Marine.Wreck;
 model PiccardStationHoldExample "Exercise current compensation, yaw feedback and motor disengagement"
   extends Modelica.Icons.Example;
   PiccardStationController controller;

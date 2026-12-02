@@ -1,11 +1,11 @@
-within Tests;
+within Robotics.Tests;
 
 package AidingHorizonRefusals
-  "Configurations Estimation.FusionHorizon.AidingBuffer must refuse"
+  "Configurations Robotics.Estimation.FusionHorizon.AidingBuffer must refuse"
 
   model TightResidual
     "A residual bound tighter than one release window stops all aiding"
-    extends Tests.AidingHorizonRefusals.Arm(
+    extends Robotics.Tests.AidingHorizonRefusals.Arm(
       maximumResidualAge_s = 0.5 * fusionPeriod_s);
     annotation(experiment(StartTime=0.0, StopTime=0.05,
       Tolerance=1.0e-8, Interval=0.00125),
@@ -21,7 +21,7 @@ package AidingHorizonRefusals
 
   model ShortHorizon
     "A horizon that does not cover the slowest declared source plus margin"
-    extends Tests.AidingHorizonRefusals.Arm(
+    extends Robotics.Tests.AidingHorizonRefusals.Arm(
       fusionHorizon_s = 0.05,
       maximumSourceDelay_s = 0.11,
       horizonJitterMargin_s = 0.05);
@@ -49,7 +49,7 @@ package AidingHorizonRefusals
     parameter Real maximumSourceDelay_s = 0.0;
     parameter Real horizonJitterMargin_s = 0.0;
     Real elapsed_s(start = 0.0, fixed = true);
-    Estimation.FusionHorizon.AidingBuffer buffer(
+    Robotics.Estimation.FusionHorizon.AidingBuffer buffer(
       samplePeriod=samplePeriod,
       fusionPeriod_s=fusionPeriod_s,
       fusionHorizon_s=fusionHorizon_s,

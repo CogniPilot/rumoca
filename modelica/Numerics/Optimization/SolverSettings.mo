@@ -1,6 +1,6 @@
-within Optimization;
+within Numerics.Optimization;
 record SolverSettings "Iteration controls shared by the QP solvers"
-  Optimization.SolverMethod method = Optimization.SolverMethod.ProjectedGaussSeidel
+  Numerics.Optimization.SolverMethod method = Numerics.Optimization.SolverMethod.ProjectedGaussSeidel
     "Iterative method";
   Integer maxIterations = 1000 "Maximum number of full sweeps";
   Real tolerance = 1.0e-12

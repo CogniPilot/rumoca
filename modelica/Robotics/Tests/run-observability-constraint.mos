@@ -2,18 +2,18 @@ setCommandLineOptions("--std=3.6");
 // Compile the test functions instead of evaluating them in the frontend.
 setDebugFlags("-evalfunc,-nfEvalConstArgFuncs,-nfExpandFuncArgs,-nfExpandOperations,nfScalarize");
 
-if not loadModel(Tests) then
+if not loadModel(Robotics) then
   print(getErrorString());
   exit(1);
 end if;
 
-print(checkModel(Tests.ObservabilityConstrainedPredictionTests));
+print(checkModel(Robotics.Tests.ObservabilityConstrainedPredictionTests));
 print(getErrorString());
 
 testOutputDirectory := getTempDirectoryPath();
 cd(testOutputDirectory);
 res := simulate(
-  Tests.ObservabilityConstrainedPredictionTests,
+  Robotics.Tests.ObservabilityConstrainedPredictionTests,
   startTime=0.0,
   stopTime=0.001,
   numberOfIntervals=1,

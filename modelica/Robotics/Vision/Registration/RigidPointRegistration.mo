@@ -1,6 +1,6 @@
-within Vision.Registration;
+within Robotics.Vision.Registration;
 model RigidPointRegistration
-  import FitRigidPointPairs = Vision.Registration.FitRigidPointPairs;
+  import FitRigidPointPairs = Robotics.Vision.Registration.FitRigidPointPairs;
 
   parameter Integer capacity = 14400;
   parameter Real coordinateLimit = 1e6;

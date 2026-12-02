@@ -1,13 +1,13 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function rebiasDelta
   "Move a composed delta from its integration anchor to an estimated bias"
-  input Estimation.FusionHorizon.Delta delta;
+  input Robotics.Estimation.FusionHorizon.Delta delta;
   input Real gyroscopeBiasDeltaBodyFlu_rad_s[3]
     "Estimated gyroscope bias minus the anchor the delta was integrated at";
   input Real accelerometerBiasDeltaBodyFlu_m_s2[3]
     "Estimated accelerometer bias minus the anchor the delta was integrated at";
-  output Estimation.FusionHorizon.Delta rebiased;
+  output Robotics.Estimation.FusionHorizon.Delta rebiased;
 protected
   Real rotationCorrection_rad[3];
 algorithm
@@ -17,7 +17,7 @@ algorithm
   // ESKF, a manifold UKF, and any later filter: none of them get to inject an
   // error state into the buffer.
   //
-  // This is the same first-order move Estimation.StrapdownINS.correctPreintegratedImu
+  // This is the same first-order move Robotics.Estimation.StrapdownINS.correctPreintegratedImu
   // performs on one packet, applied once to the whole composed window. Its
   // remainder is second order and bounded by the FOH paper Proposition 8
   // (Sec. VI-A): theta_remainder <= (T_D * ||db_g||)^2 with T_D the window span,
@@ -25,7 +25,7 @@ algorithm
   // that is about 1e-4 rad, and it does not grow with flight time.
   rotationCorrection_rad := delta.deltaRotationGyroscopeBiasJacobian_s
     * gyroscopeBiasDeltaBodyFlu_rad_s;
-  rebiased := Estimation.FusionHorizon.Delta(
+  rebiased := Robotics.Estimation.FusionHorizon.Delta(
     deltaPositionBodyFlu_m=delta.deltaPositionBodyFlu_m
       + delta.deltaPositionGyroscopeBiasJacobian_m_s
         * gyroscopeBiasDeltaBodyFlu_rad_s
@@ -36,10 +36,10 @@ algorithm
         * gyroscopeBiasDeltaBodyFlu_rad_s
       + delta.deltaVelocityAccelerometerBiasJacobian_s
         * accelerometerBiasDeltaBodyFlu_m_s2,
-    deltaQuaternionBodyFlu=LieGroups.SO3.Quat.normalize(
-      LieGroups.SO3.Quat.product(
+    deltaQuaternionBodyFlu=Robotics.LieGroups.SO3.Quat.normalize(
+      Robotics.LieGroups.SO3.Quat.product(
         delta.deltaQuaternionBodyFlu,
-        LieGroups.SO3.Quat.exp_map(rotationCorrection_rad))),
+        Robotics.LieGroups.SO3.Quat.exp_map(rotationCorrection_rad))),
     integrationTime_s=delta.integrationTime_s,
     deltaRotationGyroscopeBiasJacobian_s=
       delta.deltaRotationGyroscopeBiasJacobian_s,

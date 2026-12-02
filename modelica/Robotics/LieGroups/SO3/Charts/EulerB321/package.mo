@@ -1,13 +1,13 @@
-within LieGroups.SO3.Charts;
+within Robotics.LieGroups.SO3.Charts;
 package EulerB321
   "Euler B321 chart with delta = {roll, pitch, yaw}, ordered so the Jacobian at zero is the identity; singular at pitch = +-pi/2"
-  extends LieGroups.SO3.Charts.PartialChart(final symmetric = false);
+  extends Robotics.LieGroups.SO3.Charts.PartialChart(final symmetric = false);
 
   redeclare function to_Quat
     input Real delta[3] "{roll (phi), pitch (theta), yaw (psi)} [rad]";
     output Real q[4];
   algorithm
-    q := LieGroups.SO3.EulerB321.to_Quat({delta[3], delta[2], delta[1]});
+    q := Robotics.LieGroups.SO3.EulerB321.to_Quat({delta[3], delta[2], delta[1]});
   end to_Quat;
 
   redeclare function from_Quat
@@ -16,7 +16,7 @@ package EulerB321
   protected
     Real euler[3] "{yaw, pitch, roll}";
   algorithm
-    euler := LieGroups.SO3.EulerB321.from_Quat(LieGroups.SO3.Quat.normalize(q));
+    euler := Robotics.LieGroups.SO3.EulerB321.from_Quat(Robotics.LieGroups.SO3.Quat.normalize(q));
     delta := {euler[3], euler[2], euler[1]};
   end from_Quat;
 
@@ -48,7 +48,7 @@ package EulerB321
     output Boolean valid;
   algorithm
     // Principal angles, so local(retract(delta)) = delta. cos(pitch) is periodic, so bound the pitch interval
-    // explicitly, and |roll|, |yaw| < pi. LieGroups.SO3.EulerB321.from_Quat switches to its gimbal-lock branch,
+    // explicitly, and |roll|, |yaw| < pi. Robotics.LieGroups.SO3.EulerB321.from_Quat switches to its gimbal-lock branch,
     // which sets roll to zero, once |sin(pitch)| > 0.9999, so the pitch bound is asin(0.9999) (cond(J) about 71).
     valid := abs(delta[2]) < asin(0.9999) and abs(delta[1]) < 2.0 * asin(1.0) and abs(delta[3]) < 2.0 * asin(1.0);
   end inDomain;

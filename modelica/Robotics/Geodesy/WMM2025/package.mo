@@ -1,4 +1,4 @@
-within Geodesy;
+within Robotics.Geodesy;
 
 package WMM2025
   "NOAA World Magnetic Model 2025-2030"

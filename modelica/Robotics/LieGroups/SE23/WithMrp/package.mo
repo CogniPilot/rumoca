@@ -1,5 +1,5 @@
-within LieGroups.SE23;
+within Robotics.LieGroups.SE23;
 package WithMrp
-  extends LieGroups.SE23.Generic(
-    redeclare package Rotation = LieGroups.SO3.Representations.Mrp);
+  extends Robotics.LieGroups.SE23.Generic(
+    redeclare package Rotation = Robotics.LieGroups.SO3.Representations.Mrp);
 end WithMrp;

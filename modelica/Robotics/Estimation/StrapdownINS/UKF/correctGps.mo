@@ -1,8 +1,8 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function correctGps "Unscented joint GPS position/velocity correction"
   input State predicted;
-  input Avionics.GpsSample measurement;
+  input Robotics.Avionics.GpsSample measurement;
   input Real innovationGate = 0.0;
   input Real measurementAge_s(unit = "s") = 0.0;
   input Real angularVelocityMeasuredBodyFlu_rad_s[3] = zeros(3);
@@ -50,9 +50,9 @@ algorithm
   normalizedInnovationSquared := 0.0;
   if measurementAge_s < -1.0e-6
       or measurementAge_s > maximumAidingDelay_s then
-    rejectionReason := Estimation.StrapdownINS.CorrectionRejectedTimestamp;
+    rejectionReason := Robotics.Estimation.StrapdownINS.CorrectionRejectedTimestamp;
   elseif not sigmaUsable then
-    rejectionReason := Estimation.StrapdownINS.CorrectionRejectedFactorization;
+    rejectionReason := Robotics.Estimation.StrapdownINS.CorrectionRejectedFactorization;
   else
     (corrected, accepted, rejectionReason, normalizedInnovationSquared) :=
       correctUnscented(predicted, sigmaMeasurement, measured, covariance,

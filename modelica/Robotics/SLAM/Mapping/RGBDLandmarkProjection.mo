@@ -1,9 +1,9 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 // Candidate coordinates only: no map persistence, pruning or SLAM lifecycle.
 // Points are already calibrated optical RDF (right/down/forward). The supplied
 // estimated body pose maps body FLU into world ENU; there is no truth input.
 model RGBDLandmarkProjection
-  import RGBDLandmarkRotationCheck = SLAM.Mapping.RGBDLandmarkRotationCheck;
+  import RGBDLandmarkRotationCheck = Robotics.SLAM.Mapping.RGBDLandmarkRotationCheck;
 
   constant Integer featureCapacity = 350;
   constant Integer dimension = 3;

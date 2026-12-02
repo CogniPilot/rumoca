@@ -1,4 +1,4 @@
-within Vehicles.Rdd2.Test;
+within Robotics.Vehicles.Rdd2.Test;
 
 package ConsistencyEnsemble
   "Seed-varied mission wrappers for the NEES/NIS consistency study"

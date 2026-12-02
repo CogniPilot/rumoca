@@ -1,4 +1,4 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 function standardNormalNoise
   "Reproducible standard-normal sample from an indexed sine hash"

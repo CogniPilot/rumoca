@@ -1,7 +1,7 @@
-within Tests.HorizonChecks;
+within Robotics.Tests.HorizonChecks;
 
 function runHorizonArm
-  "Drive Estimation.FusionHorizon.step over a whole run and keep its poses"
+  "Drive Robotics.Estimation.FusionHorizon.step over a whole run and keep its poses"
   input Integer count(min = 1) "Inertial ticks to run";
   input Real dt(unit = "s");
   input Integer deltasPerFusion(min = 1);
@@ -26,16 +26,16 @@ function runHorizonArm
      the maintained product is measured through the same state machine the
      block runs, and not through a separate re-implementation of it.";
 protected
-  Real windowProductRow[Estimation.FusionHorizon.DeltaLength];
-  Real freshProductRow[Estimation.FusionHorizon.DeltaLength];
+  Real windowProductRow[Robotics.Estimation.FusionHorizon.DeltaLength];
+  Real freshProductRow[Robotics.Estimation.FusionHorizon.DeltaLength];
   Integer rebuildCount;
   Real productResidual;
   Boolean productReplaced;
   Integer bufferLength;
-  Real ring[horizonWindows + 2, Estimation.FusionHorizon.DeltaLength];
-  Real liveRow[Estimation.FusionHorizon.DeltaLength];
-  Real storedRow[Estimation.FusionHorizon.DeltaLength];
-  Real releasedRow[Estimation.FusionHorizon.DeltaLength];
+  Real ring[horizonWindows + 2, Robotics.Estimation.FusionHorizon.DeltaLength];
+  Real liveRow[Robotics.Estimation.FusionHorizon.DeltaLength];
+  Real storedRow[Robotics.Estimation.FusionHorizon.DeltaLength];
+  Real releasedRow[Robotics.Estimation.FusionHorizon.DeltaLength];
   Real predictedVector[10];
   Integer headSlot;
   Integer headSlotNext;
@@ -60,24 +60,24 @@ protected
   Real previousAngularVelocity_rad_s[3];
   Real previousSpecificForce_m_s2[3];
   Real epochPose[10];
-  Estimation.FusionHorizon.Pose predicted;
-  Estimation.FusionHorizon.Pose horizonPose;
+  Robotics.Estimation.FusionHorizon.Pose predicted;
+  Robotics.Estimation.FusionHorizon.Pose horizonPose;
 algorithm
-  // The clocked lattice of Estimation.FusionHorizon.OutputPredictor written
+  // The clocked lattice of Robotics.Estimation.FusionHorizon.OutputPredictor written
   // out as a loop: the same state, carried the same way, calling the same pure
   // function. Running it here rather than only inside a simulated block is
   // what lets an identity be asserted on the RING and the STATE MACHINE
   // without an event scheduler in the way, and it is a check on step.mo
   // itself rather than on an algebraic helper step.mo happens to call.
   bufferLength := horizonWindows + 2;
-  windowProductRow := Estimation.FusionHorizon.packDelta(
-    Estimation.FusionHorizon.identityDelta());
+  windowProductRow := Robotics.Estimation.FusionHorizon.packDelta(
+    Robotics.Estimation.FusionHorizon.identityDelta());
   freshProductRow := windowProductRow;
   rebuildCount := 0;
   worstProductResidual := 0.0;
-  ring := zeros(bufferLength, Estimation.FusionHorizon.DeltaLength);
-  liveRow := Estimation.FusionHorizon.packDelta(
-    Estimation.FusionHorizon.identityDelta());
+  ring := zeros(bufferLength, Robotics.Estimation.FusionHorizon.DeltaLength);
+  liveRow := Robotics.Estimation.FusionHorizon.packDelta(
+    Robotics.Estimation.FusionHorizon.identityDelta());
   headSlot := 1;
   ringTail := 1;
   ringCount := 0;
@@ -87,7 +87,7 @@ algorithm
   seeded := false;
   horizonReleased := false;
   packetTimestamp_s := 0.0;
-  predicted := Estimation.FusionHorizon.Pose(
+  predicted := Robotics.Estimation.FusionHorizon.Pose(
     positionWorldEnu_m=zeros(3),
     velocityWorldEnu_m_s=zeros(3),
     quaternionWorldBody={1.0, 0.0, 0.0, 0.0});
@@ -96,7 +96,7 @@ algorithm
   previousSpecificForce_m_s2 := zeros(3);
   for k in 1:count loop
     (angularVelocity_rad_s, specificForce_m_s2) :=
-      Tests.HorizonChecks.syntheticImu(k, dt);
+      Robotics.Tests.HorizonChecks.syntheticImu(k, dt);
     shiftNow := rebaseEveryTick and k >= 2 and referenceReady[max(1, k - 1)];
     // THE EPOCH INDEX, written out because it is the invariant under test.
     // The pose a tick is handed belongs to the fusion instant reached by the
@@ -113,7 +113,7 @@ algorithm
     // silently rewrites the first tick.
     epochPose := if shiftNow then referencePose[epochIndex, :]
       else {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0};
-    horizonPose := Estimation.FusionHorizon.Pose(
+    horizonPose := Robotics.Estimation.FusionHorizon.Pose(
       positionWorldEnu_m=epochPose[1:3],
       velocityWorldEnu_m_s=epochPose[4:6],
       quaternionWorldBody=epochPose[7:10]);
@@ -140,7 +140,7 @@ algorithm
      freshProductRow,
      rebuildCount,
      productResidual,
-     productReplaced) := Estimation.FusionHorizon.step(
+     productReplaced) := Robotics.Estimation.FusionHorizon.step(
       false,
       tickIndex,
       angularVelocity_rad_s,
@@ -177,9 +177,9 @@ algorithm
       1.0,
       1.0);
     worstProductResidual := max(worstProductResidual, productResidual);
-    ring := Estimation.FusionHorizon.storeRow(ring, storeSlot, storedRow);
+    ring := Robotics.Estimation.FusionHorizon.storeRow(ring, storeSlot, storedRow);
     headSlot := headSlotNext;
-    predicted := Estimation.FusionHorizon.Pose(
+    predicted := Robotics.Estimation.FusionHorizon.Pose(
       positionWorldEnu_m=predictedVector[1:3],
       velocityWorldEnu_m_s=predictedVector[4:6],
       quaternionWorldBody=predictedVector[7:10]);

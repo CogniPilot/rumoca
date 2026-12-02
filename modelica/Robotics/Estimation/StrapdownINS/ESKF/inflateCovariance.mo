@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function inflateCovariance
   "Ramp position and velocity covariance toward the mission envelope"

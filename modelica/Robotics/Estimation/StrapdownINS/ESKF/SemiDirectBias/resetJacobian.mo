@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.ESKF.SemiDirectBias;
+within Robotics.Estimation.StrapdownINS.ESKF.SemiDirectBias;
 
 function resetJacobian
   "Reset the full pose-bias covariance after semi-direct injection"
@@ -13,21 +13,21 @@ protected
   Real biasCoupling[6, 6];
   Real coefficient;
 algorithm
-  poseAlgebra := LieGroups.SE3.Quat.small_adjoint(correction[4:9]);
-  biasJacobian := LieGroups.SE3.Quat.right_jacobian(correction[4:9]);
+  poseAlgebra := Robotics.LieGroups.SE3.Quat.small_adjoint(correction[4:9]);
+  biasJacobian := Robotics.LieGroups.SE3.Quat.right_jacobian(correction[4:9]);
   powerVector := cat(1, correction[13:15], correction[10:12]);
   powerDerivative := zeros(6, 6);
   biasCoupling := zeros(6, 6);
   coefficient := 1.0;
   for seriesOrder in 1:12 loop
     powerDerivative := poseAlgebra * powerDerivative
-      - LieGroups.SE3.Quat.small_adjoint(powerVector);
+      - Robotics.LieGroups.SE3.Quat.small_adjoint(powerVector);
     powerVector := poseAlgebra * powerVector;
     coefficient := -coefficient / (seriesOrder + 1.0);
     biasCoupling := biasCoupling + coefficient * powerDerivative;
   end for;
   reset := zeros(TangentLength, TangentLength);
-  reset[1:9, 1:9] := LieGroups.SE23.Quat.right_jacobian(correction[1:9]);
+  reset[1:9, 1:9] := Robotics.LieGroups.SE23.Quat.right_jacobian(correction[1:9]);
   reset[10:15, 4:9] := biasCoupling[biasOrder, :];
   reset[10:15, 10:15] := biasJacobian[biasOrder, biasOrder];
   annotation(Inline=false);

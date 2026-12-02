@@ -1,4 +1,4 @@
-within LieGroups.SE2;
+within Robotics.LieGroups.SE2;
 function inverse "SE(2) inverse: (t,R)^{-1} = (-R^T*t, -theta)"
   input Real X[3] "{px, py, theta}";
   output Real X_inv[3] "{px_inv, py_inv, theta_inv}";

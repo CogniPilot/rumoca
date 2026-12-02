@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS;
+within Robotics.Estimation.StrapdownINS;
 
 function magnetometerVectorObservation
   "Scale a magnetic-vector residual and its symmetric SO(3) output linearization"
@@ -19,17 +19,17 @@ protected
   Real inverseCovariance[3, 3];
   Boolean covarianceUsable;
 algorithm
-  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
+  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
   fieldMagnitudeSquared := magneticFieldWorldEnu_T * magneticFieldWorldEnu_T;
   fieldScale := sqrt(max(fieldMagnitudeSquared, 1.0e-20));
   predictedField := transpose(rotationWorldBody)
     * magneticFieldWorldEnu_T / fieldScale;
   measuredField := magneticFieldBodyFlu_T / fieldScale;
   residual := measuredField - predictedField;
-  attitudeJacobian := LieGroups.SO3.Quat.wedge(
+  attitudeJacobian := Robotics.LieGroups.SO3.Quat.wedge(
     0.5 * (predictedField + measuredField));
   covariance := covarianceBody_T2 / fieldScale^2;
-  (inverseCovariance, covarianceUsable) := LinearAlgebra.solveSPD(
+  (inverseCovariance, covarianceUsable) := Numerics.LinearAlgebra.solveSPD(
     covariance, identity(3));
   accepted := covarianceUsable and fieldMagnitudeSquared > 1.0e-20
     and fieldMagnitudeSquared < ESKF.FiniteMagnitudeLimit;

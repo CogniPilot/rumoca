@@ -1,15 +1,15 @@
-within SLAM.Inertial;
+within Robotics.SLAM.Inertial;
 // Modelica owns numerical subdivision of one unchanged held IMU measurement.
 // Each substep uses the current midpoint rotation and propagates the full joint
 // covariance. A failed substep rolls back the whole acquisition interval.
 function ES15PredictHeldInterval
-  import ES15Dynamics = SLAM.Inertial.ES15Dynamics;
-  import ES15HeldIntervalValid = SLAM.Inertial.ES15HeldIntervalValid;
-  import ES15NominalPrediction = SLAM.Inertial.ES15NominalPrediction;
-  import ES15TransitionNoise = SLAM.Inertial.ES15TransitionNoise;
-  import RGBDProperRotationValue = SLAM.Localization.RGBDProperRotationValue;
-  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
-  import SchmidtPredictCovariance = SLAM.Inertial.SchmidtPredictCovariance;
+  import ES15Dynamics = Robotics.SLAM.Inertial.ES15Dynamics;
+  import ES15HeldIntervalValid = Robotics.SLAM.Inertial.ES15HeldIntervalValid;
+  import ES15NominalPrediction = Robotics.SLAM.Inertial.ES15NominalPrediction;
+  import ES15TransitionNoise = Robotics.SLAM.Inertial.ES15TransitionNoise;
+  import RGBDProperRotationValue = Robotics.SLAM.Localization.RGBDProperRotationValue;
+  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
+  import SchmidtPredictCovariance = Robotics.SLAM.Inertial.SchmidtPredictCovariance;
 
   input Real position[3]; input Real velocity[3]; input Real rotation[3,3];
   input Real accelBias[3]; input Real gyroBias[3];
@@ -101,8 +101,8 @@ algorithm
             transition := Phi; processCovariance := Q;
           else
             transition := Phi*transition;
-            rawNoise := LinearAlgebra.transformCovariance(Phi,processCovariance)+Q;
-            processCovariance := LinearAlgebra.symmetrize(rawNoise);
+            rawNoise := Numerics.LinearAlgebra.transformCovariance(Phi,processCovariance)+Q;
+            processCovariance := Numerics.LinearAlgebra.symmetrize(rawNoise);
           end if;
           running := jointAccepted > 0.5;
           if running then

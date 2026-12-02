@@ -1,4 +1,4 @@
-within LieGroups.Analysis;
+within Robotics.LieGroups.Analysis;
 function attitudePotential
   "Sign- and coordinate-independent SO(3) potential 1-cos(angle)"
   input Real R[3, 3];

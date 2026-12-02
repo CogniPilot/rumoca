@@ -1,4 +1,4 @@
-within Vision.Registration;
+within Robotics.Vision.Registration;
 // Covariance-weighted refinement in the optical translation/left-angle chart.
 // Depth uncertainty is anisotropic: equal-weight Horn fits are only seeds.
 package RegistrationWeighted
@@ -44,15 +44,15 @@ algorithm
     for j in 1:6 loop
       v := if valid then A[i,j]/scale[i]/scale[j] else 0.0;
       for k in 1:6 loop
-        v := v-(if k < j and k <= i then L[LinearAlgebra.LowerTriangular.index(i, k)]*L[LinearAlgebra.LowerTriangular.index(j, k)] else 0.0);
+        v := v-(if k < j and k <= i then L[Numerics.LinearAlgebra.LowerTriangular.index(i, k)]*L[Numerics.LinearAlgebra.LowerTriangular.index(j, k)] else 0.0);
       end for;
       if j <= i then
         if j == i then
           minimumScaledPivot := min(minimumScaledPivot,v);
           valid := valid and v > minimumPivot and v <= 1e100;
-          L[LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(if valid then v else 1.0);
+          L[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := sqrt(if valid then v else 1.0);
         else
-          L[LinearAlgebra.LowerTriangular.index(i, j)] := if valid then v/L[LinearAlgebra.LowerTriangular.index(j, j)] else 0.0;
+          L[Numerics.LinearAlgebra.LowerTriangular.index(i, j)] := if valid then v/L[Numerics.LinearAlgebra.LowerTriangular.index(j, j)] else 0.0;
         end if;
       end if;
     end for;
@@ -62,16 +62,16 @@ algorithm
     for i in 1:6 loop
       v := if i == column then 1.0/scale[column] else 0.0;
       for k in 1:6 loop
-        v := v-(if k < i then L[LinearAlgebra.LowerTriangular.index(i, k)]*z[k] else 0.0);
+        v := v-(if k < i then L[Numerics.LinearAlgebra.LowerTriangular.index(i, k)]*z[k] else 0.0);
       end for;
-      z[i] := if valid then v/L[LinearAlgebra.LowerTriangular.index(i, i)] else 0.0;
+      z[i] := if valid then v/L[Numerics.LinearAlgebra.LowerTriangular.index(i, i)] else 0.0;
     end for;
     for index in 1:6 loop
       v := z[7-index];
       for k in 1:6 loop
-        v := v-(if k > 7-index then L[LinearAlgebra.LowerTriangular.index(k, 7-index)]*x[k] else 0.0);
+        v := v-(if k > 7-index then L[Numerics.LinearAlgebra.LowerTriangular.index(k, 7-index)]*x[k] else 0.0);
       end for;
-      x[7-index] := if valid then v/L[LinearAlgebra.LowerTriangular.index(7-index, 7-index)] else 0.0;
+      x[7-index] := if valid then v/L[Numerics.LinearAlgebra.LowerTriangular.index(7-index, 7-index)] else 0.0;
     end for;
     for i in 1:6 loop
       inverseA[i,column] := if valid then x[i]/scale[i] else 0.0;
@@ -98,19 +98,19 @@ end WeightedInverse6;
         v := covariance[row,column]/scale[row]/scale[column];
         valid := valid and abs(v) < 1e100
           and abs(covariance[row,column]-covariance[column,row]) <= 1e-10*max(1.0,abs(covariance[row,column]));
-        for k in 1:column-1 loop v := v-L[LinearAlgebra.LowerTriangular.index(row, k)]*L[LinearAlgebra.LowerTriangular.index(column, k)]; end for;
+        for k in 1:column-1 loop v := v-L[Numerics.LinearAlgebra.LowerTriangular.index(row, k)]*L[Numerics.LinearAlgebra.LowerTriangular.index(column, k)]; end for;
         if row == column then
           valid := valid and v > minimumPivot and v < 1e100;
-          if valid then L[LinearAlgebra.LowerTriangular.index(row, column)] := sqrt(v); end if;
-        elseif valid then L[LinearAlgebra.LowerTriangular.index(row, column)] := v/L[LinearAlgebra.LowerTriangular.index(column, column)]; end if;
+          if valid then L[Numerics.LinearAlgebra.LowerTriangular.index(row, column)] := sqrt(v); end if;
+        elseif valid then L[Numerics.LinearAlgebra.LowerTriangular.index(row, column)] := v/L[Numerics.LinearAlgebra.LowerTriangular.index(column, column)]; end if;
       end for;
       v := if valid then residual[row]/scale[row] else 0.0;
-      for k in 1:row-1 loop v := v-L[LinearAlgebra.LowerTriangular.index(row, k)]*wr[k]; end for;
-      if valid then wr[row] := v/L[LinearAlgebra.LowerTriangular.index(row, row)]; end if;
+      for k in 1:row-1 loop v := v-L[Numerics.LinearAlgebra.LowerTriangular.index(row, k)]*wr[k]; end for;
+      if valid then wr[row] := v/L[Numerics.LinearAlgebra.LowerTriangular.index(row, row)]; end if;
       for column in 1:6 loop
         v := if valid then jacobian[row,column]/scale[row] else 0.0;
-        for k in 1:row-1 loop v := v-L[LinearAlgebra.LowerTriangular.index(row, k)]*wj[k,column]; end for;
-        if valid then wj[row,column] := v/L[LinearAlgebra.LowerTriangular.index(row, row)]; end if;
+        for k in 1:row-1 loop v := v-L[Numerics.LinearAlgebra.LowerTriangular.index(row, k)]*wj[k,column]; end for;
+        if valid then wj[row,column] := v/L[Numerics.LinearAlgebra.LowerTriangular.index(row, row)]; end if;
       end for;
     end for;
   end WeightedWhiten;
@@ -130,14 +130,14 @@ end WeightedInverse6;
       if enabled[point] == 1.0 then
         q := rotation*sourcePoint[point,:]; r := q+translation-targetPoint[point,:];
         J := cat(2,identity(3),-WeightedSkew(q));
-        covariance := targetCovariance[point,:,:]+LinearAlgebra.transformCovariance(rotation,sourceCovariance[point,:,:]);
+        covariance := targetCovariance[point,:,:]+Numerics.LinearAlgebra.transformCovariance(rotation,sourceCovariance[point,:,:]);
         (pointValid,wr,wj) := WeightedWhiten(covariance,r,J,minimumPivot);
         valid := valid and pointValid;
-        informationPacked := informationPacked+LinearAlgebra.SymmetricMatrix.gram(wj); gradient := gradient+transpose(wj)*wr;
+        informationPacked := informationPacked+Numerics.LinearAlgebra.SymmetricMatrix.gram(wj); gradient := gradient+transpose(wj)*wr;
         cost := cost+wr*wr; squared := squared+r*r; count := count+1;
       end if;
     end for;
-    H := LinearAlgebra.SymmetricMatrix.unpack(6,informationPacked);
+    H := Numerics.LinearAlgebra.SymmetricMatrix.unpack(6,informationPacked);
     rms := if count > 0 then sqrt(squared/count) else 0;
     valid := valid and count >= 3 and cost >= 0 and cost < 1e100;
   end WeightedNormal;

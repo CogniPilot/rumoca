@@ -1,4 +1,4 @@
-within LinearAlgebra;
+within Numerics.LinearAlgebra;
 function josephUpdate "Dimension-generic Joseph-form covariance correction"
   input Real factor[:, size(factor, 1)] "I - K*H";
   input Real covariance[size(factor, 1), size(factor, 1)]

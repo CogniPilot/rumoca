@@ -1,4 +1,4 @@
-within Tests.Assertions;
+within Robotics.Tests.Assertions;
 function determinant3 "Determinant of a 3x3 matrix"
   input Real A[3, 3];
   output Real determinant;

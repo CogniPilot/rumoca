@@ -1,6 +1,6 @@
-within Vehicles.Microduck;
+within Robotics.Vehicles.Microduck;
 package Components "Editable component defaults for the Microduck assembly"
-  import MB = MultiBodyLie;
+  import MB = Robotics.MultiBodyLie;
   model Trunk "Rigid body of the trunk, the root of the tree: mass, centre of mass and inertia"
     extends MB.Parts.Body(
       m=0.199224*1^3,
@@ -128,10 +128,10 @@ package Components "Editable component defaults for the Microduck assembly"
     parameter Real jawLength(unit = "m")=0.03;
     parameter Real lumpedInertia[6](each unit = "kg.m2")={0.000320812,0.0002541,0.000149882,-6.32289e-7,6.57154e-6,4.18475e-6}
       "Imported head/jaw COM inertia: xx, yy, zz, xy, xz, yz";
-    final parameter Real jawToHead[3,3]=LieGroups.SO3.Quat.to_DCM(LieGroups.SO3.Quat.normalize({0.704015,-0.0,0.710185,0.0}));
+    final parameter Real jawToHead[3,3]=Robotics.LieGroups.SO3.Quat.to_DCM(Robotics.LieGroups.SO3.Quat.normalize({0.704015,-0.0,0.710185,0.0}));
     final parameter Real jawCentreInHead[3](each unit = "m")={-0.00809334,-0.0,-0.0777383}-jawToHead*{jawLength/2,0,0};
     final parameter Real jawInertia[3,3](each unit = "kg.m2")={{jawMass*(0.025^2+0.012^2)/12,0,0},{0,jawMass*(jawLength^2+0.012^2)/12,0},{0,0,jawMass*(jawLength^2+0.025^2)/12}};
-    final parameter Vehicles.Microduck.Mechanics.MassProperties properties=Vehicles.Microduck.Mechanics.splitHead(0.188766,{0.00460523,0.00120047,-0.0324761},lumpedInertia,jawMass,jawCentreInHead,jawToHead,jawInertia);
+    final parameter Robotics.Vehicles.Microduck.Mechanics.MassProperties properties=Robotics.Vehicles.Microduck.Mechanics.splitHead(0.188766,{0.00460523,0.00120047,-0.0324761},lumpedInertia,jawMass,jawCentreInHead,jawToHead,jawInertia);
     extends MB.Parts.Body(
       m=properties.m,
       r_CM=properties.c,
@@ -366,7 +366,7 @@ package Components "Editable component defaults for the Microduck assembly"
     output Real target(unit = "rad");
     output Real torque(unit = "N.m");
     replaceable MB.Joints.Revolute joint(n=n,useAxisFlange=true,armature=armature,phi(start=home,fixed=true),w(start=0,fixed=true)) constrainedby MB.Joints.PartialServoJoint;
-    Vehicles.Microduck.Mechanics.Drive rotor;
+    Robotics.Vehicles.Microduck.Mechanics.Drive rotor;
   equation
     connect(frame_a,joint.frame_a);
     connect(joint.frame_b,frame_b);
@@ -552,7 +552,7 @@ package Components "Editable component defaults for the Microduck assembly"
   end HeadImuMount;
   model JawMount "Fixed pose of the jaw frame in its parent body"
     parameter Real jawLength(unit = "m")=0.03;
-    final parameter Real childToHead[3,3]=LieGroups.SO3.Quat.to_DCM(LieGroups.SO3.Quat.normalize({0.704015,-0.0,0.710185,0.0}));
+    final parameter Real childToHead[3,3]=Robotics.LieGroups.SO3.Quat.to_DCM(Robotics.LieGroups.SO3.Quat.normalize({0.704015,-0.0,0.710185,0.0}));
     extends MB.Parts.FixedRotation(
       r={-0.00809334,-0.0,-0.0777383}-childToHead*{jawLength,0,0},
       rotationType=MB.Types.RotationTypes.TwoAxesVectors,
@@ -573,14 +573,14 @@ package Components "Editable component defaults for the Microduck assembly"
   model SoleContact "Four ground-contact spheres at the corners of a rectangular sole"
     parameter Real footLength(unit = "m")=0.07;
     parameter Real footWidth(unit = "m")=0.04;
-    extends MultiBodyLie.Contact.GroundContactBody(n=4,
+    extends Robotics.MultiBodyLie.Contact.GroundContactBody(n=4,
       centre={{-footLength/2,-footWidth/2,0},{-footLength/2,footWidth/2,0},{footLength/2,-footWidth/2,0},{footLength/2,footWidth/2,0}},
       radius=fill(0.003,4),k=10000,mu=0.8);
   end SoleContact;
   model BodyContact "One ground-contact sphere at a point of a body"
     parameter Real point[3](each unit = "m")=zeros(3);
     parameter Real radiusValue(unit = "m")=0.012;
-    extends MultiBodyLie.Contact.GroundContactBody(
+    extends Robotics.MultiBodyLie.Contact.GroundContactBody(
       n=1,
       centre={point},
       radius={radiusValue},

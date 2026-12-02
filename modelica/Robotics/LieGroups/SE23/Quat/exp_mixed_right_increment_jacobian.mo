@@ -1,4 +1,4 @@
-within LieGroups.SE23.Quat;
+within Robotics.LieGroups.SE23.Quat;
 function exp_mixed_right_increment_jacobian
   "Right-trivialized derivative of exp_mixed with respect to its right increment"
   input Real X0[10] "Initial state {p0, v0, q0}";
@@ -20,26 +20,26 @@ protected
   Real U[3, 2];
   Real rightJacobian[3, 3];
 algorithm
-  Nl := LieGroups.SE23.Quat.mixed_increment_matrix(l, B);
-  DNr := LieGroups.SE23.Quat.mixed_increment_matrix_jacobian(r, -B);
-  leftRotation := LieGroups.SO3.Quat.exp_map(l[7:9]);
-  initialThenLeft := LieGroups.SO3.Quat.to_DCM(
-    LieGroups.SO3.Quat.product(X0[7:10], leftRotation));
-  resultRotation := LieGroups.SO3.Quat.to_DCM(
-    LieGroups.SO3.Quat.product(
-      LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.exp_map(r[7:9]), X0[7:10]),
+  Nl := Robotics.LieGroups.SE23.Quat.mixed_increment_matrix(l, B);
+  DNr := Robotics.LieGroups.SE23.Quat.mixed_increment_matrix_jacobian(r, -B);
+  leftRotation := Robotics.LieGroups.SO3.Quat.exp_map(l[7:9]);
+  initialThenLeft := Robotics.LieGroups.SO3.Quat.to_DCM(
+    Robotics.LieGroups.SO3.Quat.product(X0[7:10], leftRotation));
+  resultRotation := Robotics.LieGroups.SO3.Quat.to_DCM(
+    Robotics.LieGroups.SO3.Quat.product(
+      Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.exp_map(r[7:9]), X0[7:10]),
       leftRotation));
   transportToLeft := transpose(initialThenLeft);
   transportToResult := transpose(resultRotation);
   M := identity(2) + B;
   P0 := {{X0[4], X0[1]}, {X0[5], X0[2]}, {X0[6], X0[3]}};
-  U := LieGroups.SO3.Quat.to_DCM(X0[7:10]) * Nl + P0 * M;
-  rightJacobian := LieGroups.SO3.Quat.right_jacobian_exact(r[7:9]);
+  U := Robotics.LieGroups.SO3.Quat.to_DCM(X0[7:10]) * Nl + P0 * M;
+  rightJacobian := Robotics.LieGroups.SO3.Quat.right_jacobian_exact(r[7:9]);
   J := zeros(9, 9);
-  J[1:3, 7:9] := -transportToLeft * LieGroups.SO3.Quat.wedge(U[:, 2])
+  J[1:3, 7:9] := -transportToLeft * Robotics.LieGroups.SO3.Quat.wedge(U[:, 2])
     * rightJacobian;
-  J[4:6, 7:9] := -transportToLeft * LieGroups.SO3.Quat.wedge(U[:, 1])
+  J[4:6, 7:9] := -transportToLeft * Robotics.LieGroups.SO3.Quat.wedge(U[:, 1])
     * rightJacobian;
   J[1:3, :] := J[1:3, :] + transportToResult
     * (M[1, 2] * DNr[1:3, :] + M[2, 2] * DNr[4:6, :]);

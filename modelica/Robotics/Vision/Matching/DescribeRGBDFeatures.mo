@@ -1,10 +1,10 @@
-within Vision.Matching;
+within Robotics.Vision.Matching;
 // Editable image-patch frontend. No pose truth or host matching enters here.
 function DescribeRGBDFeatures
-  import RGBDCalibratedPoint = Vision.Matching.RGBDCalibratedPoint;
-  import RGBDDescriptorConfiguration = Vision.Matching.RGBDDescriptorConfiguration;
-  import RGBDDescriptorPosition = Vision.Matching.RGBDDescriptorPosition;
-  import RGBDNormalizeDescriptor = Vision.Matching.RGBDNormalizeDescriptor;
+  import RGBDCalibratedPoint = Robotics.Vision.Matching.RGBDCalibratedPoint;
+  import RGBDDescriptorConfiguration = Robotics.Vision.Matching.RGBDDescriptorConfiguration;
+  import RGBDDescriptorPosition = Robotics.Vision.Matching.RGBDDescriptorPosition;
+  import RGBDNormalizeDescriptor = Robotics.Vision.Matching.RGBDNormalizeDescriptor;
 
   input Real gray[:,:] "Measured grayscale intensity in [0,1]";
   input Real depth[:,:] "Measured axial samples; depthUnits converts to meters";

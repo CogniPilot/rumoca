@@ -1,4 +1,4 @@
-within Tests.RuleChecks;
+within Robotics.Tests.RuleChecks;
 function fdSo3ProductJacobian
   "Central difference of the SO(3) product in one of its two slots"
   input Real q[4] "Left quaternion";
@@ -14,26 +14,26 @@ protected
   Real forwardElement[4];
   Real backwardElement[4];
 algorithm
-  baseInverse := LieGroups.SO3.Quat.inverse(
-    LieGroups.SO3.Quat.product(q, p));
+  baseInverse := Robotics.LieGroups.SO3.Quat.inverse(
+    Robotics.LieGroups.SO3.Quat.product(q, p));
   basis := identity(3);
   for j in 1:3 loop
-    forwardStep := LieGroups.SO3.Quat.exp_map(step * basis[:, j]);
-    backwardStep := LieGroups.SO3.Quat.exp_map(-step * basis[:, j]);
+    forwardStep := Robotics.LieGroups.SO3.Quat.exp_map(step * basis[:, j]);
+    backwardStep := Robotics.LieGroups.SO3.Quat.exp_map(-step * basis[:, j]);
     if slot == 1 then
-      forwardElement := LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.product(q, forwardStep), p);
-      backwardElement := LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.product(q, backwardStep), p);
+      forwardElement := Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.product(q, forwardStep), p);
+      backwardElement := Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.product(q, backwardStep), p);
     else
-      forwardElement := LieGroups.SO3.Quat.product(
-        q, LieGroups.SO3.Quat.product(p, forwardStep));
-      backwardElement := LieGroups.SO3.Quat.product(
-        q, LieGroups.SO3.Quat.product(p, backwardStep));
+      forwardElement := Robotics.LieGroups.SO3.Quat.product(
+        q, Robotics.LieGroups.SO3.Quat.product(p, forwardStep));
+      backwardElement := Robotics.LieGroups.SO3.Quat.product(
+        q, Robotics.LieGroups.SO3.Quat.product(p, backwardStep));
     end if;
-    J[:, j] := (LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+    J[:, j] := (Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
         baseInverse, forwardElement))
-      - LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
+      - Robotics.LieGroups.SO3.Quat.log_map(Robotics.LieGroups.SO3.Quat.product(
         baseInverse, backwardElement))) / (2.0 * step);
   end for;
 end fdSo3ProductJacobian;

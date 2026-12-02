@@ -1,4 +1,4 @@
-within Planning.Dubins;
+within Robotics.Planning.Dubins;
 function wrapAngle "Wrap an angle to [-pi, pi]"
   input Real angle;
   output Real wrapped;

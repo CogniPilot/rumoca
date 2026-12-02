@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS;
+within Robotics.Estimation.StrapdownINS;
 
 function rangeToPlane
   "Distance from a co-located nadir camera to a plane along its -body-z ray"
@@ -12,7 +12,7 @@ protected
   Real rayWorldEnu[3];
   Real denominator;
 algorithm
-  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
+  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(quaternionWorldBody);
   rayWorldEnu := rotationWorldBody * {0.0, 0.0, -1.0};
   denominator := planeNormalWorldEnu * rayWorldEnu;
   distance_m := (planeOffset_m

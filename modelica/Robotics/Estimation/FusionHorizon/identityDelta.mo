@@ -1,9 +1,9 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function identityDelta "The group identity over a zero span"
-  output Estimation.FusionHorizon.Delta delta;
+  output Robotics.Estimation.FusionHorizon.Delta delta;
 algorithm
-  delta := Estimation.FusionHorizon.Delta(
+  delta := Robotics.Estimation.FusionHorizon.Delta(
     deltaPositionBodyFlu_m=zeros(3),
     deltaVelocityBodyFlu_m_s=zeros(3),
     deltaQuaternionBodyFlu={1.0, 0.0, 0.0, 0.0},

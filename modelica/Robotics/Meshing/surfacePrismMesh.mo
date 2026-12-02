@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 function surfacePrismMesh "Extrude a closed triangular wall into a blade-fitted near-wall prism block"
   input Real points[:,3](each unit="m") "Referenced surface vertices";
   input Integer triangles[:,3] "Closed, consistently outward winding, one-based indices";

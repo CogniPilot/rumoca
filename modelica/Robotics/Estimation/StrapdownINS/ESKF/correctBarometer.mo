@@ -1,9 +1,9 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function correctBarometer
   "Correct vertical position from pressure altitude after bias compensation"
   input State predicted;
-  input Avionics.BarometerSample measurement;
+  input Robotics.Avionics.BarometerSample measurement;
   input Real barometerBias_m;
   input Real barometerBiasVariance_m2;
   input Real innovationGate = 0.0;
@@ -57,7 +57,7 @@ algorithm
     specificForceMeasuredBodyFlu_m_s2
       - predicted.accelerometerBiasBodyFlu_m_s2),
     -max(measurementAge_s, 0.0));
-  rotationWorldBody := LieGroups.SO3.Quat.to_DCM(
+  rotationWorldBody := Robotics.LieGroups.SO3.Quat.to_DCM(
     delayedQuaternion);
   bias_m := barometerBias_m;
   biasVariance_m2 := barometerBiasVariance_m2;
@@ -108,14 +108,14 @@ algorithm
     verticalVariance_m2 := verticalRoot * verticalRoot;
   else
     verticalVariance_m2 := verticalDirectionLocal
-      * LinearAlgebra.SymmetricMatrix.mulDenseVector(
+      * Numerics.LinearAlgebra.SymmetricMatrix.mulDenseVector(
         candidate.covariance[1:3, 1:3], verticalDirectionLocal);
   end if;
   floorIncrement_m2 := if candidateAccepted then
     max(barometerBiasVariance_m2 - verticalVariance_m2, 0.0) else 0.0;
   covarianceFloor := zeros(TangentLength, TangentLength);
-  covarianceFloor[1:3, 1:3] := LinearAlgebra.SymmetricMatrix.unpack(3,
-    LinearAlgebra.SymmetricMatrix.weightedOuterProduct(
+  covarianceFloor[1:3, 1:3] := Numerics.LinearAlgebra.SymmetricMatrix.unpack(3,
+    Numerics.LinearAlgebra.SymmetricMatrix.weightedOuterProduct(
       verticalDirectionLocal, floorIncrement_m2));
   if useBarometerBiasConsider or predicted.useJointBarometerBias then
     corrected := copyState(candidate);
@@ -125,9 +125,9 @@ algorithm
     floorColumns[:, TangentLength + 1] := cat(1,
       sqrt(floorIncrement_m2) * verticalDirectionLocal, zeros(TangentLength - 3));
     corrected := withCovarianceRoot(candidate,
-      LinearAlgebra.covarianceRoot(floorColumns), candidate.barometerBiasCrossCovariance);
+      Numerics.LinearAlgebra.covarianceRoot(floorColumns), candidate.barometerBiasCrossCovariance);
   else
-    corrected := withDenseCovariance(candidate, LinearAlgebra.symmetrize(
+    corrected := withDenseCovariance(candidate, Numerics.LinearAlgebra.symmetrize(
       candidate.covariance + covarianceFloor), candidate.barometerBiasCrossCovariance);
   end if;
   accepted := candidateAccepted;

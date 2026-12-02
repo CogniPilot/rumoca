@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function product "Hamilton quaternion product q * p"
   input Real q[4] "Left quaternion {w,x,y,z}";
   input Real p[4] "Right quaternion {w,x,y,z}";

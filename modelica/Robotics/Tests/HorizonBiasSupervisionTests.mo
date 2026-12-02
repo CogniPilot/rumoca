@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model HorizonBiasSupervisionTests
   "The bias move is bounded and reported, and the drift the incremental path
@@ -35,7 +35,7 @@ model HorizonBiasSupervisionTests
      continuous equation at all and OpenModelica index reduction refuses to
      build one. Not under test.";
 
-  Estimation.FusionHorizon.OutputPredictor inside(
+  Robotics.Estimation.FusionHorizon.OutputPredictor inside(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,
@@ -44,7 +44,7 @@ model HorizonBiasSupervisionTests
     maximumPredictorDivergence_rad=maximumPredictorDivergence_rad,
     foldBudget_hz=foldBudget_hz,
     correctionRateBudget_hz=correctionRateBudget_hz);
-  Estimation.FusionHorizon.OutputPredictor outside(
+  Robotics.Estimation.FusionHorizon.OutputPredictor outside(
     samplePeriod=samplePeriod,
     fusionPeriod_s=fusionPeriod_s,
     fusionHorizon_s=fusionHorizon_s,

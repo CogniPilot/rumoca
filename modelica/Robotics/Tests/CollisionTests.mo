@@ -1,9 +1,9 @@
-within Tests;
+within Robotics.Tests;
 package CollisionTests "Collision scene tables, the plane-sphere pair and the shared contact force law"
   model PlaneSphereAgainstGroundWrench "The plane-sphere pair with the shared force law gives the force and torque of Contact.groundWrench"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     parameter Real r0[3](each unit="m")={0.4,-0.3,-0.02} "Origin of the owning frame, world";
-    parameter Real T[3,3]=MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.2,-0.3,0.5})
+    parameter Real T[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.2,-0.3,0.5})
       "World-to-frame rotation of a tilted body";
     parameter Real w[3](each unit="rad/s")={0.7,-1.1,0.4} "Angular velocity, resolved in the frame";
     parameter Real v0[3](each unit="m/s")={0.03,-0.04,-0.05} "Velocity of the frame origin, world";
@@ -32,9 +32,9 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     f=Collision.contactForce(point,v,material);
     tau=cross(point.armA,f);
     fClear=Collision.contactForce(pointClear,v,material);
-    (fGround,tauGround)=MultiBodyLie.Contact.groundWrench(r0,T,w,v0,centre,{radius},
+    (fGround,tauGround)=Robotics.MultiBodyLie.Contact.groundWrench(r0,T,w,v0,centre,{radius},
       material.k,material.d,material.mu,material.eps,material.v_eps);
-    (fGroundClear,tauGroundClear)=MultiBodyLie.Contact.groundWrench(r0+{0,0,lift},T,w,v0,centre,{radius},
+    (fGroundClear,tauGroundClear)=Robotics.MultiBodyLie.Contact.groundWrench(r0+{0,0,lift},T,w,v0,centre,{radius},
       material.k,material.d,material.mu,material.eps,material.v_eps);
     assert(point.gap<0 and fGround[3]>1,"The fixture must press the sphere into the ground");
     for i in 1:3 loop
@@ -48,7 +48,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end PlaneSphereAgainstGroundWrench;
 
   model SoleAgainstGroundWrench "Four sole spheres through the scene tables give the force and torque of Contact.groundWrench"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     parameter Real footLength(unit="m")=0.07;
     parameter Real footWidth(unit="m")=0.04;
     parameter Real radius(unit="m")=0.003;
@@ -62,7 +62,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     parameter Real groundT[1,3,3]={identity(3)};
     parameter Boolean collides[1,1]={{true}};
     parameter Real r0[3](each unit="m")={0.1,0.2,0.004} "Foot frame origin, world: the heel side is pressed in, the toe side is clear";
-    parameter Real T[3,3]=MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.05,0.12,-0.4}) "World-to-foot rotation";
+    parameter Real T[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.05,0.12,-0.4}) "World-to-foot rotation";
     parameter Real w[3](each unit="rad/s")={0.3,-0.9,0.2};
     parameter Real v0[3](each unit="m/s")={0.05,0.02,-0.03};
     Real f[3](each unit="N");
@@ -72,7 +72,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   equation
     (f,tau)=Collision.sceneWrench(r0,T,w,v0,kind,centre,{identity(3) for i in 1:4},size,ones(4),ones(4),groundKind,groundR,groundT,{1},{1},
       {material.k},{material.d},{material.mu},{material.eps},{material.v_eps},collides);
-    (fGround,tauGround)=MultiBodyLie.Contact.groundWrench(r0,T,w,v0,centre,fill(radius,4),
+    (fGround,tauGround)=Robotics.MultiBodyLie.Contact.groundWrench(r0,T,w,v0,centre,fill(radius,4),
       material.k,material.d,material.mu,material.eps,material.v_eps);
     assert(fGround[3]>0.1,"The fixture must press part of the sole into the ground");
     for i in 1:3 loop
@@ -82,17 +82,17 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end SoleAgainstGroundWrench;
 
   model CapsuleAndBoxAgainstGroundWrench "A capsule and a box through the scene tables give the ground wrench of their end spheres and corners, to rounding"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     parameter Collision.Material material(k=1e4,d=0.5,mu=0.8,eps=1e-4,v_eps=0.01);
     parameter Real capsuleR[3](each unit="m")={0.03,-0.01,0.002} "Capsule centre in the body frame";
-    parameter Real capsuleT[3,3]=MultiBodyLie.Frames.axesRotationsT({3,2,1},{0.6,0.15,0}) "Body-to-capsule rotation";
+    parameter Real capsuleT[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({3,2,1},{0.6,0.15,0}) "Body-to-capsule rotation";
     parameter Real capsuleRadius(unit="m")=0.004;
     parameter Real capsuleHalf(unit="m")=0.02;
     parameter Real boxR[3](each unit="m")={-0.02,0.015,0.004} "Box centre in the body frame";
-    parameter Real boxT[3,3]=MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.1,-0.2,0.7}) "Body-to-box rotation";
+    parameter Real boxT[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.1,-0.2,0.7}) "Body-to-box rotation";
     parameter Real boxHalf[3](each unit="m")={0.012,0.008,0.005};
     parameter Real r0[3](each unit="m")={0.1,0.2,-0.004} "Body frame origin, world";
-    parameter Real T[3,3]=MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.04,-0.07,0.9}) "World-to-body rotation";
+    parameter Real T[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.04,-0.07,0.9}) "World-to-body rotation";
     parameter Real w[3](each unit="rad/s")={0.4,0.6,-0.3};
     parameter Real v0[3](each unit="m/s")={-0.02,0.05,-0.04};
     parameter Real spheres[10,3](each unit="m")={
@@ -119,11 +119,11 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     (f,tau)=Collision.sceneWrench(r0,T,w,v0,{Collision.ShapeKind.Capsule,Collision.ShapeKind.Box},{capsuleR,boxR},
       {capsuleT,boxT},{{capsuleRadius,capsuleHalf,0},boxHalf},{1,1},{1,1},{Collision.ShapeKind.Plane},zeros(1,3),
       {identity(3)},{1},{1},{material.k},{material.d},{material.mu},{material.eps},{material.v_eps},{{true}});
-    (fGround,tauGround)=MultiBodyLie.Contact.groundWrench(r0,T,w,v0,spheres,cat(1,fill(capsuleRadius,2),zeros(8)),
+    (fGround,tauGround)=Robotics.MultiBodyLie.Contact.groundWrench(r0,T,w,v0,spheres,cat(1,fill(capsuleRadius,2),zeros(8)),
       material.k,material.d,material.mu,material.eps,material.v_eps);
-    (fCapsule,tauCapsule)=MultiBodyLie.Contact.groundWrench(r0,T,w,v0,spheres[1:2,:],fill(capsuleRadius,2),
+    (fCapsule,tauCapsule)=Robotics.MultiBodyLie.Contact.groundWrench(r0,T,w,v0,spheres[1:2,:],fill(capsuleRadius,2),
       material.k,material.d,material.mu,material.eps,material.v_eps);
-    (fBox,tauBox)=MultiBodyLie.Contact.groundWrench(r0,T,w,v0,spheres[3:10,:],zeros(8),
+    (fBox,tauBox)=Robotics.MultiBodyLie.Contact.groundWrench(r0,T,w,v0,spheres[3:10,:],zeros(8),
       material.k,material.d,material.mu,material.eps,material.v_eps);
     assert(fCapsule[3]>0.1 and fBox[3]>0.1,"The fixture must press both shapes into the ground");
     for i in 1:3 loop
@@ -135,19 +135,19 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end CapsuleAndBoxAgainstGroundWrench;
 
   model FallingBodies "A body with a BodyShapes table moves as the same body with a GroundContactBody"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     parameter Real radius(unit="m")=0.01;
     parameter Real centre[2,3](each unit="m")={{0.02,0,0},{-0.02,0.01,0}};
-    inner MultiBodyLie.World world(n={0,0,-1},enableAnimation=false);
+    inner Robotics.MultiBodyLie.World world(n={0,0,-1},enableAnimation=false);
     inner Collision.Scene scene(k={1e4});
-    MultiBodyLie.Parts.Body table(m=0.2,r_CM={0.001,0.002,0},I_11=1e-4,I_22=2e-4,I_33=1.5e-4,
+    Robotics.MultiBodyLie.Parts.Body table(m=0.2,r_CM={0.001,0.002,0},I_11=1e-4,I_22=2e-4,I_33=1.5e-4,
       r_0(start={0,0,0.02},each fixed=true),v_0(start={0.1,0,0},each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start={0.5,-0.2,0.1});
-    MultiBodyLie.Parts.Body spheres(m=0.2,r_CM={0.001,0.002,0},I_11=1e-4,I_22=2e-4,I_33=1.5e-4,
+    Robotics.MultiBodyLie.Parts.Body spheres(m=0.2,r_CM={0.001,0.002,0},I_11=1e-4,I_22=2e-4,I_33=1.5e-4,
       r_0(start={0,0,0.02},each fixed=true),v_0(start={0.1,0,0},each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start={0.5,-0.2,0.1});
     Collision.BodyShapes shapes(n=2,r=centre,size={{radius,0,0} for i in 1:2});
-    MultiBodyLie.Contact.GroundContactBody ground(n=2,centre=centre,radius=fill(radius,2),k=1e4);
+    Robotics.MultiBodyLie.Contact.GroundContactBody ground(n=2,centre=centre,radius=fill(radius,2),k=1e4);
   equation
     connect(table.frame_a,shapes.frame_a);
     connect(spheres.frame_a,ground.frame_a);
@@ -160,7 +160,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end FallingBodies;
 
   model SpherePairs "A sphere against a sphere, a capsule and a box: analytic gaps, normals and witness points, and a balanced pair of wrenches"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     parameter Real originA[3](each unit="m")={1024,-2048,512} "Frame of the sphere, far from the world origin";
     parameter Real offset[3](each unit="m")={0.25,0.125,-0.1875}
       "From the sphere's frame to the other shape's frame; binary fractions, so originA+offset rounds nothing";
@@ -171,7 +171,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     parameter Real axis[3]={1,2,2}/3 "Unit vector along the capsule";
     parameter Real side[3]={2,1,-2}/3 "Unit vector across the capsule";
     parameter Real halfLength(unit="m")=0.05 "Half length of the capsule";
-    parameter Real TB[3,3]=MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.2,-0.3,0.5}) "World-to-box rotation";
+    parameter Real TB[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.2,-0.3,0.5}) "World-to-box rotation";
     parameter Real halfB[3](each unit="m")={0.05,0.03,0.02} "Half extents of the box";
     parameter Real centreB[3](each unit="m")={0.02,-0.01,0.03} "Middle of the capsule, and centre of the box, in their frame";
     parameter Collision.Material material(k=1e4,d=0.5,mu=0.8,eps=1e-4,v_eps=0.01);
@@ -254,7 +254,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end SpherePairs;
 
   model CapsulePairs "Two capsules crossing, end to side, end to end and lying along each other: analytic gaps, normals and witness points"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     parameter Real originA[3](each unit="m")={1024,-2048,512} "Frame of capsule a, far from the world origin";
     parameter Real offset[3](each unit="m")={0.25,0.125,-0.1875}
       "From a's frame to b's frame; binary fractions, so originA+offset rounds nothing";
@@ -308,7 +308,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end CapsulePairs;
 
   function offSurface "How far a contact point on a capsule b is from having a unit normal across the capsule's axis and its witness point on the capsule's surface there"
-    input MultiBodyLie.Collision.ContactPoint point "A contact point whose shape b is the capsule";
+    input Robotics.MultiBodyLie.Collision.ContactPoint point "A contact point whose shape b is the capsule";
     input Real onSegment[3](each unit="m") "The point of the capsule's segment the contact is at, as armB is given";
     input Real axis[3] "Unit vector along the capsule";
     input Real radius(unit="m") "Radius of the capsule";
@@ -322,7 +322,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end offSurface;
 
   model CapsuleEdgeCases "Capsules at a very small angle keep their nearest points, and a centreline that is met gives a normal across the capsule with witness points on the surfaces"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     parameter Real origin[3](each unit="m")={1024,-2048,512} "Frame of both shapes, far from the world origin";
     parameter Real centre[3](each unit="m")={0.01,0.02,-0.01} "A point in that frame";
     parameter Real x[3]={1,0,0};
@@ -361,14 +361,14 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     assert(abs(onAxisZ.gap+0.3)<1e-12 and abs(onAxisX.gap+0.3)<1e-12 and abs(onAxisSlant.gap+0.3)<1e-12
       and abs(onAxisTilted.gap+0.3)<1e-12 and abs(atEnd.gap+0.3)<1e-12,
       "A sphere centred on a capsule's segment overlaps by the sum of the radii");
-    assert(Tests.CollisionTests.offSurface(onAxisZ,centre,z,0.2)<1e-12 and Tests.CollisionTests.offSurface(onAxisX,centre,x,0.2)<1e-12
-      and Tests.CollisionTests.offSurface(onAxisSlant,centre,slant,0.2)<1e-12
-      and Tests.CollisionTests.offSurface(onAxisTilted,centre,tilted,0.2)<1e-12
-      and Tests.CollisionTests.offSurface(atEnd,centre+z,z,0.2)<1e-12,
+    assert(Robotics.Tests.CollisionTests.offSurface(onAxisZ,centre,z,0.2)<1e-12 and Robotics.Tests.CollisionTests.offSurface(onAxisX,centre,x,0.2)<1e-12
+      and Robotics.Tests.CollisionTests.offSurface(onAxisSlant,centre,slant,0.2)<1e-12
+      and Robotics.Tests.CollisionTests.offSurface(onAxisTilted,centre,tilted,0.2)<1e-12
+      and Robotics.Tests.CollisionTests.offSurface(atEnd,centre+z,z,0.2)<1e-12,
       "A sphere centred on a capsule's segment gets a unit normal across the capsule and a witness point on the capsule's surface");
     assert(abs(meeting.gap+0.05)<1e-12 and abs(collinear.gap+0.05)<1e-12,"Capsules whose centrelines meet overlap by the sum of the radii");
-    assert(Tests.CollisionTests.offSurface(meeting,centre,slant,0.03)<1e-12 and abs(meeting.n*x)<1e-12
-      and Tests.CollisionTests.offSurface(collinear,centre,z,0.03)<1e-12,
+    assert(Robotics.Tests.CollisionTests.offSurface(meeting,centre,slant,0.03)<1e-12 and abs(meeting.n*x)<1e-12
+      and Robotics.Tests.CollisionTests.offSurface(collinear,centre,z,0.03)<1e-12,
       "Capsules whose centrelines meet get a unit normal across both and witness points on their surfaces");
     for i in 1:3 loop
       assert(abs(onAxisZ.armA[i]-(centre[i]-0.1*onAxisZ.n[i]))<1e-12 and abs(meeting.armA[i]-(centre[i]-0.02*meeting.n[i]))<1e-12
@@ -378,15 +378,15 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end CapsuleEdgeCases;
 
   model BodiesAgainstPairs "The shape tables of two bodies give the sum of their pairs' wrenches: balanced, the same in either order, mixed materials, and only for groups that may touch"
-    import MultiBodyLie.Collision;
-    import Kind=MultiBodyLie.Collision.ShapeKind;
+    import Robotics.MultiBodyLie.Collision;
+    import Kind=Robotics.MultiBodyLie.Collision.ShapeKind;
     parameter Real r0A[3](each unit="m")={1024,-2048,512} "Frame of body a, far from the world origin";
     parameter Real offset[3](each unit="m")={0.25,0.125,-0.1875} "From a's frame to b's; binary fractions";
-    parameter Real TA[3,3]=MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.2,-0.3,0.5}) "World-to-frame rotation of a";
-    parameter Real TB[3,3]=MultiBodyLie.Frames.axesRotationsT({3,1,2},{-0.4,0.1,0.3}) "World-to-frame rotation of b";
-    parameter Real QA[3,3]=MultiBodyLie.Frames.axesRotationsT({2,3,1},{0.3,0.2,-0.1}) "From a's frame to its capsule's frame";
-    parameter Real QBox[3,3]=MultiBodyLie.Frames.axesRotationsT({1,3,2},{-0.2,0.4,0.1}) "From b's frame to its box's frame";
-    parameter Real QB[3,3]=MultiBodyLie.Frames.axesRotationsT({2,1,3},{0.5,-0.1,0.2}) "From b's frame to its capsule's frame";
+    parameter Real TA[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({1,2,3},{0.2,-0.3,0.5}) "World-to-frame rotation of a";
+    parameter Real TB[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({3,1,2},{-0.4,0.1,0.3}) "World-to-frame rotation of b";
+    parameter Real QA[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({2,3,1},{0.3,0.2,-0.1}) "From a's frame to its capsule's frame";
+    parameter Real QBox[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({1,3,2},{-0.2,0.4,0.1}) "From b's frame to its box's frame";
+    parameter Real QB[3,3]=Robotics.MultiBodyLie.Frames.axesRotationsT({2,1,3},{0.5,-0.1,0.2}) "From b's frame to its capsule's frame";
     parameter Real axisA[3]=transpose(TA)*QA[1,:] "a's capsule, world axes";
     parameter Real axisB[3]=transpose(TB)*QB[1,:] "b's capsule, world axes";
     parameter Real TBox[3,3]=QBox*TB "World-to-box rotation";
@@ -514,19 +514,19 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end BodiesAgainstPairs;
 
   model CollidingBodies "Two free bodies with a BodyPair meet off centre: their momentum and angular momentum stay, and they part"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     parameter Real mA(unit="kg")=0.2;
     parameter Real mB(unit="kg")=0.3;
     parameter Real IA[3](each unit="kg.m2")={1e-4,2e-4,1.5e-4} "Principal inertias of a about its origin";
     parameter Real IB[3](each unit="kg.m2")={2e-4,1e-4,3e-4} "Principal inertias of b about its origin";
     parameter Real vA0[3](each unit="m/s")={0.5,0,0} "a moves towards b at the start";
     parameter Real wB0[3](each unit="rad/s")={0.3,-0.2,0.1} "b spins at the start";
-    inner MultiBodyLie.World world(g=0,enableAnimation=false);
+    inner Robotics.MultiBodyLie.World world(g=0,enableAnimation=false);
     inner Collision.Scene scene(k={1e4});
-    MultiBodyLie.Parts.Body a(m=mA,I_11=IA[1],I_22=IA[2],I_33=IA[3],
+    Robotics.MultiBodyLie.Parts.Body a(m=mA,I_11=IA[1],I_22=IA[2],I_33=IA[3],
       r_0(start={0,0,0},each fixed=true),v_0(start=vA0,each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start={0,0,0});
-    MultiBodyLie.Parts.Body b(m=mB,I_11=IB[1],I_22=IB[2],I_33=IB[3],
+    Robotics.MultiBodyLie.Parts.Body b(m=mB,I_11=IB[1],I_22=IB[2],I_33=IB[3],
       r_0(start={0.1,0.02,0.01},each fixed=true),v_0(start={0,0,0},each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start=wB0);
     Collision.BodyPair pair(nA=1,sizeA={{0.03,0,0}},nB=1,sizeB={{0.02,0,0}}) "A sphere of 30 mm against a sphere of 20 mm";
@@ -549,7 +549,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end CollidingBodies;
 
   model SceneTables "A scene's default tables are the ground plane, one material and one group"
-    import MultiBodyLie.Collision;
+    import Robotics.MultiBodyLie.Collision;
     Collision.Scene scene;
   equation
     assert(scene.nStatic==1 and scene.staticKind[1]==Collision.ShapeKind.Plane,
@@ -561,9 +561,9 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end SceneTables;
 
   model StandaloneGeometry "A standalone shape query feeds the multibody force API"
-    import Geometry = Collision;
-    import MultibodyCollision = MultiBodyLie.Collision;
-    function legacyBox = MultiBodyLie.Collision.boxBoxSupport;
+    import Geometry = Robotics.Collision;
+    import MultibodyCollision = Robotics.MultiBodyLie.Collision;
+    function legacyBox = Robotics.MultiBodyLie.Collision.boxBoxSupport;
     parameter MultibodyCollision.ShapeKind sphere=MultibodyCollision.ShapeKind.Sphere;
     Geometry.ContactPoint point "Contact between two spheres in world axes";
     Real force[3](each unit="N") "Force on the first sphere";
@@ -580,7 +580,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end StandaloneGeometry;
 
   model BoundsAndMesh "Bounding volumes and mesh witnesses against unit geometry"
-    import Geometry = Collision;
+    import Geometry = Robotics.Collision;
     parameter Real vertices[8,3]=[-1,-1,-1;1,-1,-1;-1,1,-1;1,1,-1;-1,-1,1;1,-1,1;-1,1,1;1,1,1];
     parameter Integer triangles[12,3]=[1,3,2;2,3,4;5,6,7;6,8,7;1,2,5;2,6,5;3,7,4;4,7,8;1,5,3;3,5,7;2,4,6;4,8,6];
     parameter Real planes[6,4]=[1,0,0,1;-1,0,0,1;0,1,0,1;0,-1,0,1;0,0,1,1;0,0,-1,1];
@@ -611,7 +611,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
   end BoundsAndMesh;
 
   model SurfaceWitnesses "Closest points on segments and two-sided triangles"
-    import Geometry = Collision;
+    import Geometry = Robotics.Collision;
     constant Real face[3,3]=[0,0,0;2,0,0;0,2,0];
     constant Real collapsed[3,3]=[0,0,0;1,0,0;2,0,0];
     Real crossing[2,3],parallel[2,3],collapsedContact[2,3];

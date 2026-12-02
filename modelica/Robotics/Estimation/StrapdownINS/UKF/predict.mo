@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function predict
   "Unscented propagation through the strapdown nominal mechanization"
@@ -7,7 +7,7 @@ function predict
   input Real specificForceMeasuredBodyFlu_m_s2[3];
   input Real gravityWorldEnu_m_s2[3];
   input Real dt(unit = "s");
-  input Estimation.StrapdownINS.ProcessNoise processNoise;
+  input Robotics.Estimation.StrapdownINS.ProcessNoise processNoise;
   output State predicted;
   output Boolean success;
 protected
@@ -48,23 +48,23 @@ algorithm
   end for;
 
   deviation := localErrorVector(predictedMean, propagated[:, 1]);
-  covariancePacked := LinearAlgebra.SymmetricMatrix.weightedOuterProduct(deviation, CentralCovarianceWeight);
+  covariancePacked := Numerics.LinearAlgebra.SymmetricMatrix.weightedOuterProduct(deviation, CentralCovarianceWeight);
   for sigmaIndex in 2:SigmaCount loop
     deviation := localErrorVector(predictedMean, propagated[:, sigmaIndex]);
     covariancePacked := covariancePacked
-      + LinearAlgebra.SymmetricMatrix.weightedOuterProduct(deviation, SigmaWeight);
+      + Numerics.LinearAlgebra.SymmetricMatrix.weightedOuterProduct(deviation, SigmaWeight);
   end for;
 
   correctedAngularVelocity := angularVelocityMeasuredBodyFlu_rad_s
     - predictedMean[11:13];
   correctedSpecificForce := specificForceMeasuredBodyFlu_m_s2
     - predictedMean[14:16];
-  A := Estimation.StrapdownINS.ESKF.continuousTransition(
+  A := Robotics.Estimation.StrapdownINS.ESKF.continuousTransition(
     correctedAngularVelocity, correctedSpecificForce);
-  G := Estimation.StrapdownINS.ESKF.noiseInputMatrix();
+  G := Robotics.Estimation.StrapdownINS.ESKF.noiseInputMatrix();
   continuousNoise :=
-    Estimation.StrapdownINS.ESKF.processNoiseMatrix(processNoise);
-  discreteNoise := Estimation.StrapdownINS.ESKF.discreteProcessCovariance(
+    Robotics.Estimation.StrapdownINS.ESKF.processNoiseMatrix(processNoise);
+  discreteNoise := Robotics.Estimation.StrapdownINS.ESKF.discreteProcessCovariance(
     A, G, continuousNoise, dt);
   predicted := State(
     positionWorldEnu_m=predictedMean[1:3],
@@ -72,6 +72,6 @@ algorithm
     quaternionWorldBody=predictedMean[7:10],
     gyroscopeBiasBodyFlu_rad_s=predictedMean[11:13],
     accelerometerBiasBodyFlu_m_s2=predictedMean[14:16],
-    covariance=LinearAlgebra.SymmetricMatrix.unpack(TangentLength, covariancePacked
-      + LinearAlgebra.SymmetricMatrix.packSymmetrized(discreteNoise)));
+    covariance=Numerics.LinearAlgebra.SymmetricMatrix.unpack(TangentLength, covariancePacked
+      + Numerics.LinearAlgebra.SymmetricMatrix.packSymmetrized(discreteNoise)));
 end predict;

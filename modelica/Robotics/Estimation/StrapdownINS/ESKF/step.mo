@@ -1,16 +1,16 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function step
   "Predict, select absolute aiding, and fuse independent flow, height and heading"
   input Boolean initializedPrevious;
   input State previous;
   input Boolean reset;
-  input Avionics.ImuSample imu;
-  input Avionics.MocapSample mocap;
-  input Avionics.GpsSample gps;
-  input Avionics.MagnetometerSample magnetometer;
-  input Avionics.BarometerSample barometer;
-  input Avionics.OpticalFlowSample opticalFlow;
+  input Robotics.Avionics.ImuSample imu;
+  input Robotics.Avionics.MocapSample mocap;
+  input Robotics.Avionics.GpsSample gps;
+  input Robotics.Avionics.MagnetometerSample magnetometer;
+  input Robotics.Avionics.BarometerSample barometer;
+  input Robotics.Avionics.OpticalFlowSample opticalFlow;
   input Real gravityWorldEnu_m_s2[3];
   input Real dt;
   input Tuning tuning;
@@ -62,13 +62,13 @@ function step
      genuinely different source takes over the anchor; FROZEN, not
      cleared, while no source is delivering";
   output Integer recoveryStage
-    "Estimation.StrapdownINS.Recovery* code for the automatic
+    "Robotics.Estimation.StrapdownINS.Recovery* code for the automatic
      recovery ladder driven by sustained rejection";
   output Integer correctionOutcome
-    "Estimation.StrapdownINS.Correction* code for this tick's
+    "Robotics.Estimation.StrapdownINS.Correction* code for this tick's
      attempted aiding correction";
   output Integer correctionSource
-    "Estimation.StrapdownINS.Source* code the outcome refers to";
+    "Robotics.Estimation.StrapdownINS.Source* code the outcome refers to";
   output Real normalizedInnovationSquared
     "NIS for this tick's attempted correction, or zero when none was attempted";
   output Boolean estimateValid
@@ -83,7 +83,7 @@ function step
   output Integer opticalFlowRejectionsNext
     "Consecutive rejections of the optical-flow source alone";
   output Integer anchorSourceNext
-    "Estimation.StrapdownINS.Source* code of the anchor in force";
+    "Robotics.Estimation.StrapdownINS.Source* code of the anchor in force";
   output Real mocapStaleNext_s;
   output Real gpsStaleNext_s;
   output Real opticalFlowStaleNext_s;
@@ -112,7 +112,7 @@ function step
     "Position the synthetic hold-position measurement is taken at: the
      current estimate while an anchor is live, frozen when it drops";
   output Integer alignmentSource
-    "Estimation.StrapdownINS.Alignment* code of the alignment in force";
+    "Robotics.Estimation.StrapdownINS.Alignment* code of the alignment in force";
   output Real alignmentSpecificForce_m_s2[3]
     "Low-pass specific force the quasi-static test reads and the initial
      alignment levels on; the raw sample when no filter is configured";

@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 impure function meshSTL "Generate and verify an exterior volume mesh, then export OpenFOAM mesh objects"
   input String surfacePath, meshDirectory;
   input Real lower[3](each unit="m"),upper[3](each unit="m");

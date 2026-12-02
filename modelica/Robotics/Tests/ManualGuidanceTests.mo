@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model ManualGuidanceTests
   "Properties of the pilot stick shaping, ramp, leash, and mode switch"
@@ -12,8 +12,8 @@ model ManualGuidanceTests
     input Real value;
     output Real result;
   algorithm
-    result := MathUtilities.expo(
-      MathUtilities.deadzone(value, deadband), expoFraction);
+    result := Numerics.MathUtilities.expo(
+      Numerics.MathUtilities.deadzone(value, deadband), expoFraction);
   end shapedStick;
 
   function shapingOddnessResidual
@@ -78,14 +78,14 @@ model ManualGuidanceTests
     excursion := speed;
     for index in 1:steps loop
       target := if useSquareRootRamp then
-          MathUtilities.clip(
-            MathUtilities.squareRootRamp(
+          Numerics.MathUtilities.clip(
+            Numerics.MathUtilities.squareRootRamp(
               -speed, 1.0 / samplePeriod, jerkLimit),
             -accelerationLimit, accelerationLimit)
         else
-          MathUtilities.clip(
+          Numerics.MathUtilities.clip(
             -speed / samplePeriod, -accelerationLimit, accelerationLimit);
-      step := MathUtilities.clip(
+      step := Numerics.MathUtilities.clip(
         target - acceleration,
         -jerkLimit * samplePeriod, jerkLimit * samplePeriod);
       acceleration := acceleration + step;
@@ -103,9 +103,9 @@ model ManualGuidanceTests
     Real limited[2];
   algorithm
     source := {3.0, 4.0};
-    limited := MathUtilities.limitNorm(source, 1.0);
+    limited := Numerics.MathUtilities.limitNorm(source, 1.0);
     residual := abs(limited[1] * source[2] - limited[2] * source[1])
-      + abs(MathUtilities.norm2(limited) - 1.0);
+      + abs(Numerics.MathUtilities.norm2(limited) - 1.0);
   end limitNormDirectionResidual;
 
   function switchPosition "Band the switch quantizer reports"
@@ -114,7 +114,7 @@ model ManualGuidanceTests
     input Integer previous;
     output Integer position;
   algorithm
-    position := Vehicles.Interfaces.switchBandPosition(
+    position := Robotics.Vehicles.Interfaces.switchBandPosition(
       pwm_us, switchEdge_us, hysteresis_us, previous);
   end switchPosition;
 
@@ -162,11 +162,11 @@ model ManualGuidanceTests
     Real element[10];
     Real advanced[10];
   algorithm
-    element := LieGroups.SE23.Quat.exp_map(
+    element := Robotics.LieGroups.SE23.Quat.exp_map(
       {1.0, -2.0, 0.5, 0.4, 0.1, -0.2, 0.0, 0.0, 0.9});
-    advanced := LieGroups.SE23.Quat.product(
+    advanced := Robotics.LieGroups.SE23.Quat.product(
       element,
-      LieGroups.SE23.Quat.exp_map(
+      Robotics.LieGroups.SE23.Quat.exp_map(
         {0.3, 0.2, -0.1, 0.05, -0.05, 0.2, 0.0, 0.0, -1.7}));
     // Indices 7 to 10 are {qw, qx, qy, qz}; a pure heading rotation has qx and
     // qy identically zero.
@@ -186,30 +186,30 @@ model ManualGuidanceTests
     Real leashedPose[10];
     Real recovered[9];
   algorithm
-    vehiclePose := LieGroups.SE23.Quat.exp_map(
+    vehiclePose := Robotics.LieGroups.SE23.Quat.exp_map(
       {2.0, -1.0, 3.0, 0.5, 0.2, -0.1, 0.0, 0.0, 0.7});
-    farPose := LieGroups.SE23.Quat.product(
+    farPose := Robotics.LieGroups.SE23.Quat.product(
       vehiclePose,
-      LieGroups.SE23.Quat.exp_map(
+      Robotics.LieGroups.SE23.Quat.exp_map(
         {30.0, 40.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}));
-    error := LieGroups.SE23.Quat.log_map(
-      LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.inverse(vehiclePose), farPose));
+    error := Robotics.LieGroups.SE23.Quat.log_map(
+      Robotics.LieGroups.SE23.Quat.product(
+        Robotics.LieGroups.SE23.Quat.inverse(vehiclePose), farPose));
     clamped := cat(1,
-      MathUtilities.limitNorm(error[1:2], leash_m),
+      Numerics.MathUtilities.limitNorm(error[1:2], leash_m),
       {error[3]},
       error[4:6],
       {0.0, 0.0, error[9]});
-    leashedPose := LieGroups.SE23.Quat.product(
-      vehiclePose, LieGroups.SE23.Quat.exp_map(clamped));
-    recovered := LieGroups.SE23.Quat.log_map(
-      LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.inverse(vehiclePose), leashedPose));
+    leashedPose := Robotics.LieGroups.SE23.Quat.product(
+      vehiclePose, Robotics.LieGroups.SE23.Quat.exp_map(clamped));
+    recovered := Robotics.LieGroups.SE23.Quat.log_map(
+      Robotics.LieGroups.SE23.Quat.product(
+        Robotics.LieGroups.SE23.Quat.inverse(vehiclePose), leashedPose));
     // The leashed pose must lie at exactly the leash distance and on the same
     // ray of the error logarithm as the unleashed one.
-    residual := abs(MathUtilities.norm2(recovered[1:2]) - leash_m)
+    residual := abs(Numerics.MathUtilities.norm2(recovered[1:2]) - leash_m)
       + abs(recovered[1] * error[2] - recovered[2] * error[1])
-        / MathUtilities.norm2(error[1:2]);
+        / Numerics.MathUtilities.norm2(error[1:2]);
   end leashProjectionResidual;
 
   // THE ASSERTIONS LIVE IN THE EQUATION SECTION, NOT INSIDE A FUNCTION.
@@ -311,9 +311,9 @@ equation
     "Mode switch band index is not monotone in the channel");
 
   // SCHEDULE LOOKUP used by the scripted transmitter.
-  assert(Vehicles.Interfaces.activeScheduleRow(-1.0, {0.0, 1.0, 2.0}) == 1
-    and Vehicles.Interfaces.activeScheduleRow(1.5, {0.0, 1.0, 2.0}) == 2
-    and Vehicles.Interfaces.activeScheduleRow(9.0, {0.0, 1.0, 2.0}) == 3,
+  assert(Robotics.Vehicles.Interfaces.activeScheduleRow(-1.0, {0.0, 1.0, 2.0}) == 1
+    and Robotics.Vehicles.Interfaces.activeScheduleRow(1.5, {0.0, 1.0, 2.0}) == 2
+    and Robotics.Vehicles.Interfaces.activeScheduleRow(9.0, {0.0, 1.0, 2.0}) == 3,
     "Scripted transmitter schedule lookup does not hold the last passed row");
 
   // GROUP STRUCTURE the manual source relies on. A twist generated only by the

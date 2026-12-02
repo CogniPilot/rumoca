@@ -1,9 +1,9 @@
-within Estimation;
+within Robotics.Estimation;
 
 package FusionHorizon
   "Estimator-agnostic delayed fusion horizon and SE_2(3) output predictor"
   constant Integer DeltaLength = 56
-    "Flat storage width of one Estimation.FusionHorizon.Delta:
+    "Flat storage width of one Robotics.Estimation.FusionHorizon.Delta:
      3 position, 3 velocity, 4 quaternion, 1 span, and five 3x3 bias
      Jacobians stored row-major.";
 
@@ -19,7 +19,7 @@ package FusionHorizon
      because nothing in this package may depend on a filter.";
 
   constant Integer MocapMeasurementLength = 26
-    "Flat storage width of one Avionics.MocapSample as a queue holds it:
+    "Flat storage width of one Robotics.Avionics.MocapSample as a queue holds it:
      1 timestamp, 3 position, 4 quaternion, 9 position covariance, 9 attitude
      covariance. valid and fresh are NOT stored: a queued packet is by
      construction one that was valid when it arrived, and both flags are
@@ -99,9 +99,9 @@ package FusionHorizon
   annotation(Documentation(info = "<html>
     <p>Delayed aiding queues, preintegrated IMU increments and current-time
     SE_2(3) prediction. Start with
-    <a href=\"modelica://Estimation.FusionHorizon.HorizonEstimator\">HorizonEstimator</a>;
+    <a href=\"modelica://Robotics.Estimation.FusionHorizon.HorizonEstimator\">HorizonEstimator</a>;
     its replaceable filter implements
-    <a href=\"modelica://Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>.</p>
+    <a href=\"modelica://Robotics.Estimation.StrapdownINS.PartialEstimator\">PartialEstimator</a>.</p>
     <p>Aiding packets wait until their capture timestamps are reached by the
     delayed filter. The output predictor reapplies buffered increments and
     first-order bias-Jacobian corrections to carry that state to the present.

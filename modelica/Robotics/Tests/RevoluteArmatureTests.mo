@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 package RevoluteArmatureTests "Joint-owned armature versus the original external rotor law"
   model ExternalRotor "Reference law used by Microduck before the armature fold"
     parameter Real J(unit="kg.m2")=0.0018;
@@ -21,13 +21,13 @@ package RevoluteArmatureTests "Joint-owned armature versus the original external
     parameter Real J(unit="kg.m2")=0.0018;
     parameter Boolean reverse=false;
     parameter Real axis[3]={0,0,1};
-    inner MultiBodyLie.World world(g=0,enableAnimation=false);
-    MultiBodyLie.Joints.Revolute reference(n=axis,useAxisFlange=true,
+    inner Robotics.MultiBodyLie.World world(g=0,enableAnimation=false);
+    Robotics.MultiBodyLie.Joints.Revolute reference(n=axis,useAxisFlange=true,
       phi(start=0.2,fixed=true),w(start=0.3,fixed=true));
-    MultiBodyLie.Joints.Revolute folded(n=axis,useAxisFlange=true,armature=J,
+    Robotics.MultiBodyLie.Joints.Revolute folded(n=axis,useAxisFlange=true,armature=J,
       phi(start=0.2,fixed=true),w(start=0.3,fixed=true));
-    MultiBodyLie.Parts.Body referenceBody(m=1,I_11=0.02,I_22=0.02,I_33=0.02);
-    MultiBodyLie.Parts.Body foldedBody(m=1,I_11=0.02,I_22=0.02,I_33=0.02);
+    Robotics.MultiBodyLie.Parts.Body referenceBody(m=1,I_11=0.02,I_22=0.02,I_33=0.02);
+    Robotics.MultiBodyLie.Parts.Body foldedBody(m=1,I_11=0.02,I_22=0.02,I_33=0.02);
     ExternalRotor rotor(J=J);
     CommandTorque actuator;
     Real command(unit="N.m")=0.03+0.02*sin(3*time);
@@ -70,17 +70,17 @@ package RevoluteArmatureTests "Joint-owned armature versus the original external
     parameter Boolean folded=false;
     parameter Real J1(unit="kg.m2")=0.0018;
     parameter Real J2(unit="kg.m2")=0.05;
-    inner MultiBodyLie.World world(g=0,enableAnimation=false);
-    MultiBodyLie.Parts.Body base(m=2,I_11=0.04,I_22=0.05,I_33=0.06,
+    inner Robotics.MultiBodyLie.World world(g=0,enableAnimation=false);
+    Robotics.MultiBodyLie.Parts.Body base(m=2,I_11=0.04,I_22=0.05,I_33=0.06,
       r_0(start={0,0,0},each fixed=true),v_0(start={0.1,-0.05,0.02},each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start={0.2,-0.1,0.3});
-    MultiBodyLie.Joints.Revolute first(n={1,1,0},armature=if folded then J1 else 0,
+    Robotics.MultiBodyLie.Joints.Revolute first(n={1,1,0},armature=if folded then J1 else 0,
       phi(start=0.2,fixed=true),w(start=0.3,fixed=true));
-    MultiBodyLie.Joints.Revolute second(n={0,1,1},armature=if folded then J2 else 0,
+    Robotics.MultiBodyLie.Joints.Revolute second(n={0,1,1},armature=if folded then J2 else 0,
       phi(start=-0.1,fixed=true),w(start=-0.2,fixed=true));
-    MultiBodyLie.Parts.BodyShape link(r={0.1,0.02,-0.05},r_CM={0.04,0.01,-0.02},m=0.5,
+    Robotics.MultiBodyLie.Parts.BodyShape link(r={0.1,0.02,-0.05},r_CM={0.04,0.01,-0.02},m=0.5,
       I_11=0.012,I_22=0.015,I_33=0.011,I_21=0.001);
-    MultiBodyLie.Parts.Body tip(r_CM={0.01,0.02,0.03},m=0.3,
+    Robotics.MultiBodyLie.Parts.Body tip(r_CM={0.01,0.02,0.03},m=0.3,
       I_11=0.009,I_22=0.008,I_33=0.007);
     ExternalRotor drive1(J=if folded then 0 else J1);
     ExternalRotor drive2(J=if folded then 0 else J2);

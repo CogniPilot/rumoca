@@ -1,4 +1,4 @@
-within Vehicles.Ground;
+within Robotics.Vehicles.Ground;
 model SprungBicycleStep "Low-speed SUV bicycle dynamics with four wheel contacts and sprung body"
   input Real previous[11] "East, north, yaw, speed, steering, wheel travel, heave, heave rate, gear, shift time, engine RPM";
   input Real ground[4](each unit="m") "Terrain heights at front left, front right, rear left, rear right";

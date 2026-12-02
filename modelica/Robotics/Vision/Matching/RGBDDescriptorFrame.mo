@@ -1,6 +1,6 @@
-within Vision.Matching;
+within Robotics.Vision.Matching;
 model RGBDDescriptorFrame
-  import DescribeRGBDFrame = Vision.Matching.DescribeRGBDFrame;
+  import DescribeRGBDFrame = Robotics.Vision.Matching.DescribeRGBDFrame;
 
   parameter Integer imageHeight(min=1) = 90;
   parameter Integer imageWidth(min=1) = 160;

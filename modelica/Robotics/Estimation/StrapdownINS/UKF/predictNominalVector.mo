@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.UKF;
+within Robotics.Estimation.StrapdownINS.UKF;
 
 function predictNominalVector
   "Propagate a flattened nominal state through the strapdown mechanization"
@@ -22,10 +22,10 @@ algorithm
   leftIncrement := cat(1, zeros(3), correctedSpecificForce * dt,
     correctedAngularVelocity * dt);
   rightIncrement := cat(1, zeros(3), gravityWorldEnu_m_s2 * dt, zeros(3));
-  predictedExtendedPose := LieGroups.SE23.Quat.exp_mixed(
+  predictedExtendedPose := Robotics.LieGroups.SE23.Quat.exp_mixed(
     previous[1:10], leftIncrement, rightIncrement,
     [0.0, dt; 0.0, 0.0]);
   predicted := cat(1, predictedExtendedPose[1:6],
-    LieGroups.SO3.Quat.normalize(predictedExtendedPose[7:10]),
+    Robotics.LieGroups.SO3.Quat.normalize(predictedExtendedPose[7:10]),
     previous[11:16]);
 end predictNominalVector;

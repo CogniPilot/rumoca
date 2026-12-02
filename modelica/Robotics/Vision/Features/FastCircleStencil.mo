@@ -1,4 +1,4 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // FAST-9 samples a radius-three circle, not every cell of a square patch.
 package FastCircleStencil
   constant Integer radius = 3;

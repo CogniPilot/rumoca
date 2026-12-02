@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 record NominalState "Nominal navigation state"
   Real positionWorldEnu_m[3];

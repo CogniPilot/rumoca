@@ -1,4 +1,4 @@
-within Planning.DubinsPolynomial;
+within Robotics.Planning.DubinsPolynomial;
 function coordinatedRollAngle
   "Coordinated-flight roll angle associated with signed planar curvature"
   input Real curvature;

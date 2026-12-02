@@ -1,7 +1,7 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // Array-level acquisition guard: no grayscale or patch work on held-IMU calls.
 function FastFrameScores
-  import FastIntegerFrameScores = Vision.Features.FastIntegerFrameScores;
+  import FastIntegerFrameScores = Robotics.Vision.Features.FastIntegerFrameScores;
 
   input Real rgb[:,:,:] "Finite, integer-valued 8-bit channels in 0..255; integer() floors other values";
   input Boolean enabled = true;

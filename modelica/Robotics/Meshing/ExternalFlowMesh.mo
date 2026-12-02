@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 model ExternalFlowMesh "Generate an OpenFOAM case mesh during initialization"
   parameter String surfacePath "Path to a closed triangulated ASCII STL";
   parameter String meshDirectory="" "Optional export to a new or empty constant/polyMesh directory";

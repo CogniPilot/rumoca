@@ -1,4 +1,4 @@
-within Planning.Examples;
+within Robotics.Planning.Examples;
 model DubinsAircraftFlightPlan
   "General figure eight whose two traversal headings share one center position"
   parameter Integer waypointCount(min=2) = 7;
@@ -25,7 +25,7 @@ model DubinsAircraftFlightPlan
   parameter Real maximumBankAngle(min=0.0) = 0.5;
   parameter Real maximumRollRate(min=0.0) = 3.0;
 
-  Planning.Examples.DubinsAircraftTrajectory leg[waypointCount - 1](
+  Robotics.Planning.Examples.DubinsAircraftTrajectory leg[waypointCount - 1](
     startPosition=waypointPosition[1:waypointCount - 1, :],
     startHeading=waypointHeading[1:waypointCount - 1],
     goalPosition=waypointPosition[2:waypointCount, :],

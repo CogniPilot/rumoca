@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 block VisualLandmarkReplay "RGB-D observation and Lie injection qualification"
   input Real quaternionWorldBody[4] = {1.0, 0.0, 0.0, 0.0};
@@ -13,16 +13,16 @@ block VisualLandmarkReplay "RGB-D observation and Lie injection qualification"
   output Real landmarkJacobian[3, 3];
   output Boolean valid;
 protected
-  Estimation.StrapdownINS.ESKF.NominalState nominal(
+  Robotics.Estimation.StrapdownINS.ESKF.NominalState nominal(
     positionWorldEnu_m=positionWorld_m, velocityWorldEnu_m_s=zeros(3),
     quaternionWorldBody=quaternionWorldBody,
     gyroscopeBiasBodyFlu_rad_s=zeros(3), accelerometerBiasBodyFlu_m_s2=zeros(3));
-  Estimation.StrapdownINS.ESKF.NominalState corrected;
+  Robotics.Estimation.StrapdownINS.ESKF.NominalState corrected;
 algorithm
   when sample(0.0, 0.01) then
-    corrected := Estimation.StrapdownINS.ESKF.inject(nominal, correction);
+    corrected := Robotics.Estimation.StrapdownINS.ESKF.inject(nominal, correction);
     (expected, navigationJacobian, landmarkJacobian, valid) :=
-      Estimation.StrapdownINS.ESKF.Visual.linearizeLandmark(corrected,
+      Robotics.Estimation.StrapdownINS.ESKF.Visual.linearizeLandmark(corrected,
         landmarkWorld_m, rotationBodyCamera, cameraPositionBody_m, intrinsics);
   end when;
 end VisualLandmarkReplay;

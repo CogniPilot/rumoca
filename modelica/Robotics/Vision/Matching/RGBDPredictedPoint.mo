@@ -1,4 +1,4 @@
-within Vision.Matching;
+within Robotics.Vision.Matching;
 function RGBDPredictedPoint
   input Real point[3];
   input Real rotation[3,3];

@@ -1,8 +1,8 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function unpackDelta "Read one delta back out of a ring row"
   input Real row[DeltaLength];
-  output Estimation.FusionHorizon.Delta delta;
+  output Robotics.Estimation.FusionHorizon.Delta delta;
 algorithm
   // Flat, for the reason recorded in packDelta: the nested-loop form is what
   // the code generator turns into a per-element copy call.

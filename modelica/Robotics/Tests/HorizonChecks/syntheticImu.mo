@@ -1,4 +1,4 @@
-within Tests.HorizonChecks;
+within Robotics.Tests.HorizonChecks;
 
 function syntheticImu
   "One sample of a coning-rich and sculling-rich synthetic inertial stream"

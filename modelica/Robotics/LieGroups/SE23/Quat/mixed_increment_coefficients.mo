@@ -1,4 +1,4 @@
-within LieGroups.SE23.Quat;
+within Robotics.LieGroups.SE23.Quat;
 function mixed_increment_coefficients
   "Rotation coefficients C1, C2, C3 of the mixed exponential increment block"
   input Real theta_sq "Squared magnitude of the algebra element's rotation part";

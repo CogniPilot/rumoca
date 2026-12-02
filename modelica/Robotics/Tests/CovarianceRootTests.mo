@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model CovarianceRootTests
 protected
@@ -9,9 +9,9 @@ protected
   Real deficientRoot[3, 3];
   Real zeroRoot[3, 3];
 equation
-  root = LinearAlgebra.covarianceRoot(rectangular);
-  deficientRoot = LinearAlgebra.covarianceRoot(rankDeficient);
-  zeroRoot = LinearAlgebra.covarianceRoot(zeros(3, 1));
+  root = Numerics.LinearAlgebra.covarianceRoot(rectangular);
+  deficientRoot = Numerics.LinearAlgebra.covarianceRoot(rankDeficient);
+  zeroRoot = Numerics.LinearAlgebra.covarianceRoot(zeros(3, 1));
   assert(sum((root * transpose(root)
     - rectangular * transpose(rectangular)).^2) < 1.0e-20,
     "Rectangular covariance root changed the covariance");

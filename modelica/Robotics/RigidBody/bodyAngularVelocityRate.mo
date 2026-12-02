@@ -1,9 +1,9 @@
-within RigidBody;
+within Robotics.RigidBody;
 function bodyAngularVelocityRate
   "Body-angular-velocity component of the rigid-body vector field"
-  input RigidBody.State state;
-  input RigidBody.Wrench wrench;
-  input RigidBody.Parameters parameters;
+  input Robotics.RigidBody.State state;
+  input Robotics.RigidBody.Wrench wrench;
+  input Robotics.RigidBody.Parameters parameters;
   output Real rate[3];
 protected
   Real rightHandSide[3, 1];
@@ -13,7 +13,7 @@ algorithm
   rightHandSide[:, 1] := wrench.bodyTorque
     - cross(state.bodyAngularVelocity,
       parameters.inertia * state.bodyAngularVelocity);
-  (solution, accepted) := LinearAlgebra.solveSPD(
+  (solution, accepted) := Numerics.LinearAlgebra.solveSPD(
     parameters.inertia, rightHandSide);
   assert(accepted, "Rigid-body inertia must be symmetric positive definite");
   rate := solution[:, 1];

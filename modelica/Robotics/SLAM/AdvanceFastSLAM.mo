@@ -1,16 +1,16 @@
-within SLAM;
+within Robotics.SLAM;
 // Ordered raw-camera lifecycle. Reference qualification is separate from
 // compiler issuance and complete browser/runtime admission.
 function AdvanceFastSLAM
-  import AdvanceFastRGBDLocalization = SLAM.Localization.AdvanceFastRGBDLocalization;
-  import RGBDGraphProcessing = SLAM.PoseGraph.RGBDGraphProcessing;
-  import RGBDKeyframeRetrieval = SLAM.LoopClosure.RGBDKeyframeRetrieval;
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLocalizationCatalog = SLAM.Localization.RGBDLocalizationCatalog;
-  import RGBDLocalizationFrame = SLAM.Localization.RGBDLocalizationFrame;
-  import RGBDLocalizationProcessing = SLAM.Localization.RGBDLocalizationProcessing;
-  import RGBDNominalCalibration = Vision.Matching.RGBDNominalCalibration;
-  import SLAMRotationCoordinates = SLAM.Inertial.SLAMRotationCoordinates;
+  import AdvanceFastRGBDLocalization = Robotics.SLAM.Localization.AdvanceFastRGBDLocalization;
+  import RGBDGraphProcessing = Robotics.SLAM.PoseGraph.RGBDGraphProcessing;
+  import RGBDKeyframeRetrieval = Robotics.SLAM.LoopClosure.RGBDKeyframeRetrieval;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLocalizationCatalog = Robotics.SLAM.Localization.RGBDLocalizationCatalog;
+  import RGBDLocalizationFrame = Robotics.SLAM.Localization.RGBDLocalizationFrame;
+  import RGBDLocalizationProcessing = Robotics.SLAM.Localization.RGBDLocalizationProcessing;
+  import RGBDNominalCalibration = Robotics.Vision.Matching.RGBDNominalCalibration;
+  import SLAMRotationCoordinates = Robotics.SLAM.Inertial.SLAMRotationCoordinates;
 
   input RGBDGraphProcessing.State previous;
   input Real rgb[:,:,:];

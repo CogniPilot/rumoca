@@ -1,4 +1,4 @@
-within Tests.RuleChecks;
+within Robotics.Tests.RuleChecks;
 function expMixedRuleResiduals
   "Worst |rule - central difference| for the exp_mixed rules"
   input Real angleScale "Magnitude of the increment rotation vectors";
@@ -32,10 +32,10 @@ algorithm
   identityElement := {0, 0, 0, 0, 0, 0, 1, 0, 0, 0};
   B := [0.0, coupling; 0.0, 0.0];
   for trial in 1:trials loop
-    draw := Tests.RuleChecks.pseudoRandom(48611 * trial + 101, 24);
+    draw := Robotics.Tests.RuleChecks.pseudoRandom(48611 * trial + 101, 24);
     X0[1:3] := positionScale * draw[1:3];
     X0[4:6] := 0.2 * positionScale * draw[4:6];
-    X0[7:10] := LieGroups.SO3.Quat.exp_map(2.0 * draw[7:9]);
+    X0[7:10] := Robotics.LieGroups.SO3.Quat.exp_map(2.0 * draw[7:9]);
 
     l[1:3] := 0.1 * draw[10:12];
     l[4:6] := draw[13:15];
@@ -49,24 +49,24 @@ algorithm
     axisNorm := sqrt(axis[1]^2 + axis[2]^2 + axis[3]^2);
     r[7:9] := (angleScale / max(axisNorm, 1.0e-12)) * axis;
 
-    worstState := max(worstState, Tests.Assertions.maxAbsMatrix(
-      LieGroups.SE23.Quat.exp_mixed_state_jacobian(X0, l, r, B)
-      - Tests.RuleChecks.fdExpMixedJacobian(X0, l, r, B, 1, step)));
-    worstLeft := max(worstLeft, Tests.Assertions.maxAbsMatrix(
-      LieGroups.SE23.Quat.exp_mixed_left_increment_jacobian(X0, l, r, B)
-      - Tests.RuleChecks.fdExpMixedJacobian(X0, l, r, B, 2, step)));
-    worstRight := max(worstRight, Tests.Assertions.maxAbsMatrix(
-      LieGroups.SE23.Quat.exp_mixed_right_increment_jacobian(X0, l, r, B)
-      - Tests.RuleChecks.fdExpMixedJacobian(X0, l, r, B, 3, step)));
+    worstState := max(worstState, Robotics.Tests.Assertions.maxAbsMatrix(
+      Robotics.LieGroups.SE23.Quat.exp_mixed_state_jacobian(X0, l, r, B)
+      - Robotics.Tests.RuleChecks.fdExpMixedJacobian(X0, l, r, B, 1, step)));
+    worstLeft := max(worstLeft, Robotics.Tests.Assertions.maxAbsMatrix(
+      Robotics.LieGroups.SE23.Quat.exp_mixed_left_increment_jacobian(X0, l, r, B)
+      - Robotics.Tests.RuleChecks.fdExpMixedJacobian(X0, l, r, B, 2, step)));
+    worstRight := max(worstRight, Robotics.Tests.Assertions.maxAbsMatrix(
+      Robotics.LieGroups.SE23.Quat.exp_mixed_right_increment_jacobian(X0, l, r, B)
+      - Robotics.Tests.RuleChecks.fdExpMixedJacobian(X0, l, r, B, 3, step)));
 
     // exp_mixed at the identity with a zero right increment reduces to the
     // increment block itself, which pins the factored block against the
     // primitive the rules are supposed to differentiate.
-    reduced := LieGroups.SE23.Quat.exp_mixed(identityElement, l, zeros(9), B);
-    N := LieGroups.SE23.Quat.mixed_increment_matrix(l, B);
+    reduced := Robotics.LieGroups.SE23.Quat.exp_mixed(identityElement, l, zeros(9), B);
+    N := Robotics.LieGroups.SE23.Quat.mixed_increment_matrix(l, B);
     worstBlock := max(worstBlock, max(
-      Tests.Assertions.maxAbsVector(reduced[1:3] - N[:, 2]),
-      Tests.Assertions.maxAbsVector(reduced[4:6] - N[:, 1])));
+      Robotics.Tests.Assertions.maxAbsVector(reduced[1:3] - N[:, 2]),
+      Robotics.Tests.Assertions.maxAbsVector(reduced[4:6] - N[:, 1])));
   end for;
   worst := {worstState, worstLeft, worstRight, worstBlock};
 end expMixedRuleResiduals;

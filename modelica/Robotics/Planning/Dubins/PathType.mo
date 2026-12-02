@@ -1,4 +1,4 @@
-within Planning.Dubins;
+within Robotics.Planning.Dubins;
 type PathType = enumeration(
   LSL "Left-straight-left",
   RSR "Right-straight-right",

@@ -1,4 +1,4 @@
-within LinearAlgebra;
+within Numerics.LinearAlgebra;
 function solveSPD
   "Solve A*X=B for symmetric positive-definite A using Cholesky"
   input Real A[:, size(A, 1)] "Symmetric positive-definite system matrix";

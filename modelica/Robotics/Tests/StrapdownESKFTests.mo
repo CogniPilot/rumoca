@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model StrapdownESKFTests
   "Aided strapdown INS ESKF prediction, covariance, correction, and interfaces"
@@ -6,25 +6,25 @@ model StrapdownESKFTests
     output Boolean passed;
   protected
     constant Real tolerance = 1.0e-8;
-    Estimation.StrapdownINS.InitialVariances initialVariances;
-    Estimation.StrapdownINS.ProcessNoise processNoise;
-    Estimation.StrapdownINS.ESKF.State initialized;
-    Estimation.StrapdownINS.ESKF.State hoverPrediction;
-    Estimation.StrapdownINS.ESKF.State hoverRootPrediction;
-    Estimation.StrapdownINS.ESKF.State gpsPositionCorrection;
-    Estimation.StrapdownINS.ESKF.State gpsVelocityCorrection;
-    Estimation.StrapdownINS.ESKF.State mocapCorrection;
-    Estimation.StrapdownINS.ESKF.State flowPrior;
-    Estimation.StrapdownINS.ESKF.State flowCorrection;
-    Estimation.StrapdownINS.ESKF.NominalState transitionNominal;
-    Estimation.StrapdownINS.ESKF.NominalState transitionPerturbed;
-    Estimation.StrapdownINS.ESKF.NominalState transitionPredicted;
-    Estimation.StrapdownINS.ESKF.NominalState perturbedPredicted;
-    Avionics.GpsSample gps;
-    Avionics.MocapSample mocap;
-    Avionics.OpticalFlowSample opticalFlow;
-    Avionics.ImuSample imu;
-    Avionics.NavigationEstimate navigation;
+    Robotics.Estimation.StrapdownINS.InitialVariances initialVariances;
+    Robotics.Estimation.StrapdownINS.ProcessNoise processNoise;
+    Robotics.Estimation.StrapdownINS.ESKF.State initialized;
+    Robotics.Estimation.StrapdownINS.ESKF.State hoverPrediction;
+    Robotics.Estimation.StrapdownINS.ESKF.State hoverRootPrediction;
+    Robotics.Estimation.StrapdownINS.ESKF.State gpsPositionCorrection;
+    Robotics.Estimation.StrapdownINS.ESKF.State gpsVelocityCorrection;
+    Robotics.Estimation.StrapdownINS.ESKF.State mocapCorrection;
+    Robotics.Estimation.StrapdownINS.ESKF.State flowPrior;
+    Robotics.Estimation.StrapdownINS.ESKF.State flowCorrection;
+    Robotics.Estimation.StrapdownINS.ESKF.NominalState transitionNominal;
+    Robotics.Estimation.StrapdownINS.ESKF.NominalState transitionPerturbed;
+    Robotics.Estimation.StrapdownINS.ESKF.NominalState transitionPredicted;
+    Robotics.Estimation.StrapdownINS.ESKF.NominalState perturbedPredicted;
+    Robotics.Avionics.GpsSample gps;
+    Robotics.Avionics.MocapSample mocap;
+    Robotics.Avionics.OpticalFlowSample opticalFlow;
+    Robotics.Avionics.ImuSample imu;
+    Robotics.Avionics.NavigationEstimate navigation;
     Real A[15, 15];
     Real transition[15, 15];
     Real hoverTransition[15, 15];
@@ -52,9 +52,9 @@ model StrapdownESKFTests
     Real resetPriorCovariance[15, 15];
     Real denseResetCovariance[15, 15];
     Real blockResetCovariance[15, 15];
-    Estimation.StrapdownINS.ESKF.State trustPrior;
-    Estimation.StrapdownINS.ESKF.State trustCorrected;
-    Estimation.StrapdownINS.ESKF.NominalState trustExpectedNominal;
+    Robotics.Estimation.StrapdownINS.ESKF.State trustPrior;
+    Robotics.Estimation.StrapdownINS.ESKF.State trustCorrected;
+    Robotics.Estimation.StrapdownINS.ESKF.NominalState trustExpectedNominal;
     Real trustResidual[3];
     Real trustH[3, 15];
     Real trustR[3, 3];
@@ -79,46 +79,46 @@ model StrapdownESKFTests
     Integer flowReason;
     Real nis;
   algorithm
-    initialVariances := Estimation.StrapdownINS.InitialVariances(
+    initialVariances := Robotics.Estimation.StrapdownINS.InitialVariances(
       position_m2=fill(1.0, 3),
       velocity_m2_s2=fill(0.5, 3),
       attitude_rad2=fill(0.1, 3),
       gyroscopeBias_rad2_s2=fill(0.01, 3),
       accelerometerBias_m2_s4=fill(0.02, 3));
-    processNoise := Estimation.StrapdownINS.ProcessNoise(
+    processNoise := Robotics.Estimation.StrapdownINS.ProcessNoise(
       gyroscope_rad2_s=identity(3) * 1.0e-5,
       accelerometer_m2_s3=identity(3) * 1.0e-3,
       gyroscopeBias_rad2_s3=identity(3) * 1.0e-8,
       accelerometerBias_m2_s5=identity(3) * 1.0e-6);
-    initialized := Estimation.StrapdownINS.ESKF.initialize(
+    initialized := Robotics.Estimation.StrapdownINS.ESKF.initialize(
       zeros(3), {1.0, 0.0, 0.0, 0.0}, initialVariances);
-    hoverPrediction := Estimation.StrapdownINS.ESKF.predict(
+    hoverPrediction := Robotics.Estimation.StrapdownINS.ESKF.predict(
       initialized,
       zeros(3),
       {0.0, 0.0, 9.81},
       {0.0, 0.0, -9.81},
       0.01,
       processNoise);
-    hoverRootPrediction := Estimation.StrapdownINS.ESKF.predict(
-      Estimation.StrapdownINS.ESKF.initialize(
+    hoverRootPrediction := Robotics.Estimation.StrapdownINS.ESKF.predict(
+      Robotics.Estimation.StrapdownINS.ESKF.initialize(
         zeros(3), {1.0, 0.0, 0.0, 0.0}, initialVariances,
         useSquareRootCovariance=true),
       zeros(3), {0.0, 0.0, 9.81}, {0.0, 0.0, -9.81}, 0.01, processNoise);
     assert(min({hoverPrediction.covariance[axis, axis]
         - initialized.covariance[axis, axis] for axis in 1:9}) >= 0.0
-      and Tests.Assertions.maxAbsMatrix(hoverRootPrediction.covariance
+      and Robotics.Tests.Assertions.maxAbsMatrix(hoverRootPrediction.covariance
         - hoverPrediction.covariance) < tolerance,
       "Raw prediction lost prior uncertainty or disagrees between covariance representations");
-    A := Estimation.StrapdownINS.ESKF.continuousTransition(
+    A := Robotics.Estimation.StrapdownINS.ESKF.continuousTransition(
       zeros(3), {0.0, 0.0, 9.81});
     hoverTransition :=
-      Estimation.StrapdownINS.ESKF.discreteTransition(A, 0.01);
+      Robotics.Estimation.StrapdownINS.ESKF.discreteTransition(A, 0.01);
 
     // Barfoot SER (2nd ed.), inertial-navigation Eq. (9.208): process noise
     // is ordered gyro, accelerometer, gyro-bias walk, accelerometer-bias
     // walk.  A local/right pose perturbation receives -accelerometer noise
     // in velocity, -gyro noise in attitude, and positive bias walks.
-    noiseInput := Estimation.StrapdownINS.ESKF.noiseInputMatrix();
+    noiseInput := Robotics.Estimation.StrapdownINS.ESKF.noiseInputMatrix();
     expectedNoiseInput := cat(1,
       zeros(3, 12),
       cat(2, zeros(3, 3), -identity(3), zeros(3, 6)),
@@ -126,8 +126,8 @@ model StrapdownESKFTests
       cat(2, zeros(3, 6), identity(3), zeros(3, 3)),
       cat(2, zeros(3, 9), identity(3)));
     continuousNoise :=
-      Estimation.StrapdownINS.ESKF.processNoiseMatrix(processNoise);
-    discreteNoise := Estimation.StrapdownINS.ESKF.discreteProcessCovariance(
+      Robotics.Estimation.StrapdownINS.ESKF.processNoiseMatrix(processNoise);
+    discreteNoise := Robotics.Estimation.StrapdownINS.ESKF.discreteProcessCovariance(
       zeros(15, 15), noiseInput, continuousNoise, 0.01);
     expectedDiscreteNoise := 0.01 * noiseInput * continuousNoise
       * transpose(noiseInput);
@@ -138,20 +138,20 @@ model StrapdownESKFTests
     // a sign error in the covariance reset.
     resetCorrection := {0.08, -0.04, 0.03, -0.02, 0.05, 0.01,
       0.12, -0.07, 0.09};
-    resetGroup := LieGroups.SE23.Quat.exp_map(resetCorrection);
-    resetJacobian := LieGroups.SE23.Quat.right_jacobian(resetCorrection);
+    resetGroup := Robotics.LieGroups.SE23.Quat.exp_map(resetCorrection);
+    resetJacobian := Robotics.LieGroups.SE23.Quat.right_jacobian(resetCorrection);
     numericalResetJacobian := zeros(9, 9);
     for column in 1:9 loop
       for row in 1:9 loop
         resetPerturbation[row] := if row == column then
             finiteDifferenceStep else 0.0;
       end for;
-      perturbedResetGroup := LieGroups.SE23.Quat.exp_map(
+      perturbedResetGroup := Robotics.LieGroups.SE23.Quat.exp_map(
         resetCorrection + resetPerturbation);
-      resetErrorGroup := LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.inverse(resetGroup), perturbedResetGroup);
+      resetErrorGroup := Robotics.LieGroups.SE23.Quat.product(
+        Robotics.LieGroups.SE23.Quat.inverse(resetGroup), perturbedResetGroup);
       numericalResetJacobian[:, column] :=
-        LieGroups.SE23.Quat.log_map(resetErrorGroup) / finiteDifferenceStep;
+        Robotics.LieGroups.SE23.Quat.log_map(resetErrorGroup) / finiteDifferenceStep;
     end for;
     denseResetJacobian := cat(1,
       cat(2, resetJacobian, zeros(9, 6)),
@@ -161,7 +161,7 @@ model StrapdownESKFTests
     resetPriorCovariance[10, 1] := 0.004;
     denseResetCovariance := denseResetJacobian * resetPriorCovariance
       * transpose(denseResetJacobian);
-    blockResetCovariance := Estimation.StrapdownINS.ESKF.conjugateReset(
+    blockResetCovariance := Robotics.Estimation.StrapdownINS.ESKF.conjugateReset(
       resetJacobian, resetPriorCovariance);
 
     // Exercise the nonlinear trust-region branch.  The effective gain that
@@ -175,15 +175,15 @@ model StrapdownESKFTests
     trustGain := trustPrior.covariance * transpose(trustH)
       * (1.0 / 0.11);
     trustCorrection := trustGain * trustResidual;
-    trustScale := Estimation.StrapdownINS.ESKF.MaxAttitudeCorrection_rad
+    trustScale := Robotics.Estimation.StrapdownINS.ESKF.MaxAttitudeCorrection_rad
       / sqrt(trustCorrection[7] * trustCorrection[7]
         + trustCorrection[8] * trustCorrection[8]
         + trustCorrection[9] * trustCorrection[9]);
     trustGain := cat(1, trustGain[1:6, :],
       trustScale * trustGain[7:9, :], trustGain[10:15, :]);
     trustCorrection := trustGain * trustResidual;
-    trustExpectedNominal := Estimation.StrapdownINS.ESKF.inject(
-      Estimation.StrapdownINS.ESKF.NominalState(
+    trustExpectedNominal := Robotics.Estimation.StrapdownINS.ESKF.inject(
+      Robotics.Estimation.StrapdownINS.ESKF.NominalState(
         positionWorldEnu_m=trustPrior.positionWorldEnu_m,
         velocityWorldEnu_m_s=trustPrior.velocityWorldEnu_m_s,
         quaternionWorldBody=trustPrior.quaternionWorldBody,
@@ -192,37 +192,37 @@ model StrapdownESKFTests
           trustPrior.accelerometerBiasBodyFlu_m_s2),
       trustCorrection);
     trustJosephFactor := identity(15) - trustGain * trustH;
-    trustPosteriorCovariance := LinearAlgebra.symmetrize(
-      LinearAlgebra.josephUpdate(
+    trustPosteriorCovariance := Numerics.LinearAlgebra.symmetrize(
+      Numerics.LinearAlgebra.josephUpdate(
         trustJosephFactor, trustPrior.covariance, trustGain, trustR));
-    trustExpectedCovariance := LinearAlgebra.symmetrize(
-      Estimation.StrapdownINS.ESKF.conjugateReset(
-        LieGroups.SE23.Quat.right_jacobian(trustCorrection[1:9]),
+    trustExpectedCovariance := Numerics.LinearAlgebra.symmetrize(
+      Robotics.Estimation.StrapdownINS.ESKF.conjugateReset(
+        Robotics.LieGroups.SE23.Quat.right_jacobian(trustCorrection[1:9]),
         trustPosteriorCovariance));
     (trustCorrected, trustAccepted, trustReason, trustNis) :=
-      Estimation.StrapdownINS.ESKF.correctLinear(
+      Robotics.Estimation.StrapdownINS.ESKF.correctLinear(
         trustPrior, trustResidual, trustH, trustR);
 
-    transitionNominal := Estimation.StrapdownINS.ESKF.NominalState(
+    transitionNominal := Robotics.Estimation.StrapdownINS.ESKF.NominalState(
       positionWorldEnu_m={1.0, -2.0, 0.5},
       velocityWorldEnu_m_s={0.4, -0.2, 0.1},
-      quaternionWorldBody=LieGroups.SO3.Quat.exp_map({0.2, -0.1, 0.3}),
+      quaternionWorldBody=Robotics.LieGroups.SO3.Quat.exp_map({0.2, -0.1, 0.3}),
       gyroscopeBiasBodyFlu_rad_s={0.01, -0.02, 0.03},
       accelerometerBiasBodyFlu_m_s2={0.1, -0.05, 0.02});
     measuredAngularVelocity := {0.5, -0.2, 0.4};
     measuredSpecificForce := {1.0, 0.3, 9.0};
-    transitionPredicted := Estimation.StrapdownINS.ESKF.predictNominal(
+    transitionPredicted := Robotics.Estimation.StrapdownINS.ESKF.predictNominal(
       transitionNominal,
       measuredAngularVelocity,
       measuredSpecificForce,
       {0.0, 0.0, -9.81},
       transitionDt);
-    A := Estimation.StrapdownINS.ESKF.continuousTransition(
+    A := Robotics.Estimation.StrapdownINS.ESKF.continuousTransition(
       measuredAngularVelocity
         - transitionNominal.gyroscopeBiasBodyFlu_rad_s,
       measuredSpecificForce
         - transitionNominal.accelerometerBiasBodyFlu_m_s2);
-    transition := Estimation.StrapdownINS.ESKF.discreteTransition(
+    transition := Robotics.Estimation.StrapdownINS.ESKF.discreteTransition(
       A, transitionDt);
     numericalTransition := zeros(15, 15);
     for column in 1:15 loop
@@ -230,9 +230,9 @@ model StrapdownESKFTests
         perturbation[row] := if row == column then
             finiteDifferenceStep else 0.0;
       end for;
-      transitionPerturbed := Estimation.StrapdownINS.ESKF.inject(
+      transitionPerturbed := Robotics.Estimation.StrapdownINS.ESKF.inject(
         transitionNominal, perturbation);
-      perturbedPredicted := Estimation.StrapdownINS.ESKF.predictNominal(
+      perturbedPredicted := Robotics.Estimation.StrapdownINS.ESKF.predictNominal(
         transitionPerturbed,
         measuredAngularVelocity,
         measuredSpecificForce,
@@ -246,10 +246,10 @@ model StrapdownESKFTests
         perturbedPredicted.positionWorldEnu_m,
         perturbedPredicted.velocityWorldEnu_m_s,
         perturbedPredicted.quaternionWorldBody);
-      localGroupError := LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.inverse(nominalExtendedPose),
+      localGroupError := Robotics.LieGroups.SE23.Quat.product(
+        Robotics.LieGroups.SE23.Quat.inverse(nominalExtendedPose),
         perturbedExtendedPose);
-      localErrorTangent := LieGroups.SE23.Quat.log_map(localGroupError);
+      localErrorTangent := Robotics.LieGroups.SE23.Quat.log_map(localGroupError);
       numericalTransition[1:9, column] :=
         localErrorTangent / finiteDifferenceStep;
       numericalTransition[10:12, column] :=
@@ -262,7 +262,7 @@ model StrapdownESKFTests
           / finiteDifferenceStep;
     end for;
 
-    gps := Avionics.GpsSample(
+    gps := Robotics.Avionics.GpsSample(
       valid=true,
       fresh=true,
       positionValid=true,
@@ -274,27 +274,27 @@ model StrapdownESKFTests
       positionCovarianceWorld_m2=identity(3) * 0.01,
       velocityCovarianceWorld_m2_s2=identity(3) * 0.02);
     (gpsPositionCorrection, gpsPositionAccepted, gpsPositionReason, nis) :=
-      Estimation.StrapdownINS.ESKF.correctGpsPosition(
+      Robotics.Estimation.StrapdownINS.ESKF.correctGpsPosition(
         hoverPrediction, gps);
     (gpsVelocityCorrection, gpsVelocityAccepted, gpsVelocityReason, nis) :=
-      Estimation.StrapdownINS.ESKF.correctGpsVelocity(
+      Robotics.Estimation.StrapdownINS.ESKF.correctGpsVelocity(
         gpsPositionCorrection, gps);
 
-    mocap := Avionics.MocapSample(
+    mocap := Robotics.Avionics.MocapSample(
       valid=true,
       fresh=true,
       timestamp_s=0.01,
       positionWorldEnu_m=gpsVelocityCorrection.positionWorldEnu_m,
-      quaternionWorldBody=LieGroups.SO3.Quat.exp_map({0.0, 0.0, 0.1}),
+      quaternionWorldBody=Robotics.LieGroups.SO3.Quat.exp_map({0.0, 0.0, 0.1}),
       positionCovarianceWorld_m2=identity(3) * 0.001,
       attitudeCovarianceBody_rad2=identity(3) * 0.001);
     (mocapCorrection, mocapAccepted, mocapReason, nis) :=
-      Estimation.StrapdownINS.ESKF.correctMocap(
+      Robotics.Estimation.StrapdownINS.ESKF.correctMocap(
         gpsVelocityCorrection, mocap);
 
     flowPrior := initialized;
     flowPrior.velocityWorldEnu_m_s := {1.0, 0.0, 0.0};
-    opticalFlow := Avionics.OpticalFlowSample(
+    opticalFlow := Robotics.Avionics.OpticalFlowSample(
       valid=true,
       fresh=true,
       timestamp_s=0.01,
@@ -307,10 +307,10 @@ model StrapdownESKFTests
       groundDistanceVariance_m2=0.01,
       quality=1.0);
     (flowCorrection, flowAccepted, flowReason, nis) :=
-      Estimation.StrapdownINS.ESKF.correctOpticalFlow(
+      Robotics.Estimation.StrapdownINS.ESKF.correctOpticalFlow(
         flowPrior, opticalFlow);
 
-    imu := Avionics.ImuSample(
+    imu := Robotics.Avionics.ImuSample(
       valid=true,
       fresh=true,
       timestamp_s=0.01,
@@ -338,41 +338,41 @@ model StrapdownESKFTests
      navigation.eulerRpy_rad,
      navigation.angularVelocityBodyFlu_rad_s,
      navigation.angularVelocityWorldEnu_rad_s) :=
-      Estimation.StrapdownINS.ESKF.navigationEstimate(
+      Robotics.Estimation.StrapdownINS.ESKF.navigationEstimate(
         mocapCorrection, imu, {0.0, 0.0, -9.81}, true);
 
-    assert(Tests.Assertions.maxAbsVector(
+    assert(Robotics.Tests.Assertions.maxAbsVector(
         hoverPrediction.positionWorldEnu_m) < tolerance and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         hoverPrediction.velocityWorldEnu_m_s) < tolerance,
       "Mixed SE_2(3) hover prediction did not cancel gravity");
     assert(abs(hoverTransition[1, 4] - 0.01) < tolerance and
       abs(hoverTransition[4, 8] - 0.0981) < 1.0e-6,
       "Geometric error-state covariance transition omitted position or force coupling");
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         transition - numericalTransition) < 2.0e-5,
       "Geometric error-state covariance transition does not linearize mixed prediction");
-    assert(Tests.Assertions.maxAbsMatrix(noiseInput - expectedNoiseInput)
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(noiseInput - expectedNoiseInput)
         < tolerance,
       "Invariant process-noise input matrix disagrees with the local-error convention");
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         discreteNoise - expectedDiscreteNoise) < tolerance,
       "Zero-dynamics process covariance is not the exact Qd = dt G Q G' integral");
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         resetJacobian - numericalResetJacobian) < 2.0e-6,
       "Covariance reset is not the differential of right correction injection");
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         blockResetCovariance - denseResetCovariance) < tolerance,
       "Block covariance reset differs from dense Jr P Jr' conjugation");
     assert(trustAccepted and trustReason
-        == Estimation.StrapdownINS.CorrectionAccepted and
-      Tests.Assertions.maxAbsVector(
+        == Robotics.Estimation.StrapdownINS.CorrectionAccepted and
+      Robotics.Tests.Assertions.maxAbsVector(
         trustCorrected.quaternionWorldBody
           - trustExpectedNominal.quaternionWorldBody) < tolerance and
-      Tests.Assertions.maxAbsMatrix(
+      Robotics.Tests.Assertions.maxAbsMatrix(
         trustCorrected.covariance - trustExpectedCovariance) < tolerance,
       "Trust-limited correction and Joseph covariance used different effective gains");
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         hoverPrediction.covariance
           - transpose(hoverPrediction.covariance)) < tolerance,
       "Geometric error-state covariance prediction was not symmetric");
@@ -380,13 +380,13 @@ model StrapdownESKFTests
       and flowAccepted,
       "A positive-definite multisensor correction was rejected");
     assert(gpsPositionReason
-        == Estimation.StrapdownINS.CorrectionAccepted
+        == Robotics.Estimation.StrapdownINS.CorrectionAccepted
       and gpsVelocityReason
-        == Estimation.StrapdownINS.CorrectionAccepted
+        == Robotics.Estimation.StrapdownINS.CorrectionAccepted
       and mocapReason
-        == Estimation.StrapdownINS.CorrectionAccepted
+        == Robotics.Estimation.StrapdownINS.CorrectionAccepted
       and flowReason
-        == Estimation.StrapdownINS.CorrectionAccepted,
+        == Robotics.Estimation.StrapdownINS.CorrectionAccepted,
       "A disabled innovation gate reported a rejection");
     assert(gpsPositionCorrection.positionWorldEnu_m[1] > 0.0 and
       gpsPositionCorrection.positionWorldEnu_m[1] < 1.0,
@@ -394,9 +394,9 @@ model StrapdownESKFTests
     assert(flowCorrection.velocityWorldEnu_m_s[1] < 1.0 and
       flowCorrection.velocityWorldEnu_m_s[1] > 0.5,
       "Optical-flow correction did not reduce planar velocity error");
-    assert(Tests.Assertions.maxAbsMatrix(
+    assert(Robotics.Tests.Assertions.maxAbsMatrix(
         navigation.rotationWorldBody
-          - LieGroups.SO3.Quat.to_DCM(
+          - Robotics.LieGroups.SO3.Quat.to_DCM(
               navigation.quaternionWorldBody)) < tolerance and
       abs(navigation.eulerRpy_rad[3] - 0.1) < 1.0e-2,
       "Canonical navigation attitude representations are inconsistent");
@@ -404,24 +404,24 @@ model StrapdownESKFTests
     // must carry; the named boundary prevents positional output mixups.
     assert(navigation.valid and
       abs(navigation.timestamp_s - 0.01) < tolerance and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         navigation.positionWorldEnu_m
           - mocapCorrection.positionWorldEnu_m) < tolerance and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         navigation.velocityWorldEnu_m_s
           - mocapCorrection.velocityWorldEnu_m_s) < tolerance and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         navigation.quaternionWorldBody
           - mocapCorrection.quaternionWorldBody) < tolerance and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         navigation.angularVelocityBodyFlu_rad_s
           - (imu.angularVelocityBodyFlu_rad_s
             - mocapCorrection.gyroscopeBiasBodyFlu_rad_s)) < tolerance and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         navigation.angularVelocityWorldEnu_rad_s
           - navigation.rotationWorldBody
             * navigation.angularVelocityBodyFlu_rad_s) < tolerance and
-      Tests.Assertions.maxAbsVector(
+      Robotics.Tests.Assertions.maxAbsVector(
         navigation.accelerationWorldEnu_m_s2
           - (navigation.rotationWorldBody
             * (imu.specificForceBodyFlu_m_s2

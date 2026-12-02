@@ -1,10 +1,10 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block RateControlAllocator
   "Sampled body-rate control and motor allocation task"
-  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
+  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
 
   parameter Real samplePeriod(unit = "s") = 0.000625;
   parameter Real inertia[3] = {
@@ -17,13 +17,13 @@ block RateControlAllocator
   parameter Real thrustCoefficient = 8.54858e-6
     "Rotor thrust coefficient [N/(rad/s)^2]";
   parameter Real maxMotorSpeed(unit = "rad/s") = 1100.0;
-  parameter Vehicles.Rdd2.RotorGeometry rotorGeometry =
-    Vehicles.Rdd2.RotorGeometry()
+  parameter Robotics.Vehicles.Rdd2.RotorGeometry rotorGeometry =
+    Robotics.Vehicles.Rdd2.RotorGeometry()
     "Airframe geometry, fixed at code generation; geometry changes recompile
      through calibration rather than tuning the allocation at runtime"
     annotation(Evaluate = true);
   parameter Real wrenchToRotorThrust[4, 4] =
-    Control.Multirotor.Allocation.quadrotorWrenchToThrust(
+    Robotics.Control.Multirotor.Allocation.quadrotorWrenchToThrust(
       rotorGeometry.positionBodyFlu_m,
       rotorGeometry.yawMomentPerThrust_m);
 
@@ -53,19 +53,19 @@ initial algorithm
 
 algorithm
   when sample(0.0, samplePeriod) then
-    unboundedMomentBodyFlu_Nm := Control.Multirotor.RateLoop.bodyMoment(
+    unboundedMomentBodyFlu_Nm := Robotics.Control.Multirotor.RateLoop.bodyMoment(
       inputSignal.angularVelocityCommandFlu_rad_s,
       inputSignal.angularVelocityMeasuredFlu_rad_s,
       inertia,
       rateGain);
     momentBodyFlu_Nm := {
-      MathUtilities.clip(unboundedMomentBodyFlu_Nm[1],
+      Numerics.MathUtilities.clip(unboundedMomentBodyFlu_Nm[1],
         -maximumBodyMoment_Nm[1], maximumBodyMoment_Nm[1]),
-      MathUtilities.clip(unboundedMomentBodyFlu_Nm[2],
+      Numerics.MathUtilities.clip(unboundedMomentBodyFlu_Nm[2],
         -maximumBodyMoment_Nm[2], maximumBodyMoment_Nm[2]),
-      MathUtilities.clip(unboundedMomentBodyFlu_Nm[3],
+      Numerics.MathUtilities.clip(unboundedMomentBodyFlu_Nm[3],
         -maximumBodyMoment_Nm[3], maximumBodyMoment_Nm[3])};
-    allocatedMotorCommand := Control.Multirotor.Allocation.rotorCommands(
+    allocatedMotorCommand := Robotics.Control.Multirotor.Allocation.rotorCommands(
       4,
       inputSignal.thrust_N,
       momentBodyFlu_Nm,

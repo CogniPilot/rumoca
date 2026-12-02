@@ -1,4 +1,4 @@
-within SLAM.Examples;
+within Robotics.SLAM.Examples;
 // Evaluation-only initial-heading map. This source never supplies observations
 // or corrections to the estimator. The caller owns previousSquaredError and
 // sampleCount so replay/reset and missing-truth frames stay explicit.

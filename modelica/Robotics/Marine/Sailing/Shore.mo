@@ -1,4 +1,4 @@
-within Marine.Sailing;
+within Robotics.Marine.Sailing;
 package Shore "Beach and convex shoreline boulders in east, north, up coordinates"
   // BEGIN BAKED
   constant Real rocks[46,13]=[36.918666,50.4818769,0.0546509,1.2236195,0.5208195,0.5762196,0.254188,-0.7568849,0.2067527,1.0821336,0.5268973,-0.6976057,0.5018164;

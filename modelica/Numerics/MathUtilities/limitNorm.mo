@@ -1,4 +1,4 @@
-within MathUtilities;
+within Numerics.MathUtilities;
 function limitNorm "Scale a vector so its Euclidean norm respects a bound"
   input Real value[:];
   input Real maximumNorm(min = 0.0);

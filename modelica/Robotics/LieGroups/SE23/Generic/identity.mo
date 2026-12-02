@@ -1,4 +1,4 @@
-within LieGroups.SE23.Generic;
+within Robotics.LieGroups.SE23.Generic;
 function identity "SE_2(3) identity"
   output Element element;
 algorithm

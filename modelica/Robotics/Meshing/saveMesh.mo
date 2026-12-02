@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 impure function saveMesh "Atomically save a complete PolyMesh as portable MATLAB v4 matrices"
   input String path;
   input PolyMesh mesh;
@@ -9,7 +9,7 @@ protected
     input Real points[np,3];
     input Integer first[nf+1],owner[nf],other[nf],patch[nf],corners[nk];
     external "C" mesh_write_mat(path,np,nf,nk,nc,points,first,owner,other,patch,corners)
-      annotation(Include="#include \"meshing_cache.h\"",IncludeDirectory="modelica://Meshing/Resources/Include");
+      annotation(Include="#include \"meshing_cache.h\"",IncludeDirectory="modelica://Robotics.Meshing/Resources/Include");
   end writeMatrices;
   String tmp;
 algorithm

@@ -1,4 +1,4 @@
-within LieGroups.Rn;
+within Robotics.LieGroups.Rn;
 function vee "Recover an R^n algebra vector from its homogeneous matrix"
   input Real matrixRepresentation[:, size(matrixRepresentation, 1)];
   output Real tangent[size(matrixRepresentation, 1) - 1];

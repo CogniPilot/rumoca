@@ -1,4 +1,4 @@
-within Marine.Environment;
+within Robotics.Marine.Environment;
 model MarineWind "Advected gusts, directional shifts and short-wave response on a periodic 288 m patch"
   constant Integer n=48;
   parameter Real period=288,dt=.25,seed=1;

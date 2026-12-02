@@ -1,6 +1,6 @@
-within Marine;
+within Robotics.Marine;
 package Wreck "Submerged survey vehicle, wreck contact and sensor navigation"
-  import Marine.Environment.SpectralSea;
+  import Robotics.Marine.Environment.SpectralSea;
   constant Real g=9.80665;
   constant Real rho=1025;
   constant Real pi=Modelica.Constants.pi;
@@ -23,17 +23,17 @@ package Wreck "Submerged survey vehicle, wreck contact and sensor navigation"
   end stationReached;
 
   model Plant "Six-degree-of-freedom survey submarine with ballasting, actuation and contact"
-    inner MultiBodyLie.World world(n={0,0,-1});
+    inner Robotics.MultiBodyLie.World world(n={0,0,-1});
     parameter Real dryMass=18, displaced=0.0184;
     parameter Real drag[3]={8,23,30}, angularDrag[3]={2,3,3};
-    MultiBodyLie.Parts.Body body(m=dryMass,I_11=0.32,I_22=1.6,I_33=1.7,
+    Robotics.MultiBodyLie.Parts.Body body(m=dryMass,I_11=0.32,I_22=1.6,I_33=1.7,
       angles_fixed=true,w_0_fixed=true,Q(each stateSelect=StateSelect.always),w_a(each stateSelect=StateSelect.always),r_0(each stateSelect=StateSelect.always,start={-5,0,-10},each fixed=true),v_0(each stateSelect=StateSelect.always,each fixed=true));
-    MultiBodyLie.Forces.WorldForceAndTorque collision(resolveInFrame=MultiBodyLie.Types.ResolveInFrameB.world);
-    MultiBodyLie.Forces.WorldForceAndTorque loads(resolveInFrame=MultiBodyLie.Types.ResolveInFrameB.frame_b);
+    Robotics.MultiBodyLie.Forces.WorldForceAndTorque collision(resolveInFrame=Robotics.MultiBodyLie.Types.ResolveInFrameB.world);
+    Robotics.MultiBodyLie.Forces.WorldForceAndTorque loads(resolveInFrame=Robotics.MultiBodyLie.Types.ResolveInFrameB.frame_b);
     input Real windSpeed(start=11), windDirection(start=0.45);
     input Real hullSurfaceOffset=0, propSurfaceOffset[7]=zeros(7)
       "Additional local free-surface elevation at the hull and at each propeller [m]";
-    Marine.Environment.WaterColumn ocean(pos=body.r_0,windSpeed=windSpeed,windDirection=windDirection);
+    Robotics.Marine.Environment.WaterColumn ocean(pos=body.r_0,windSpeed=windSpeed,windDirection=windDirection);
     output Real waveHeight[SpectralSea.N,SpectralSea.N]=ocean.tile;
     output Real seaLevel=ocean.tide, windActual=ocean.wind;
     output Real specificForce[3]=loads.force/dryMass, rates[3]=body.w_a;
@@ -96,12 +96,12 @@ package Wreck "Submerged survey vehicle, wreck contact and sensor navigation"
     der(verticalSpeed)=sensor[88]-g+(if sensor[63]>0.5 then 4*(vzDvl-verticalSpeed) else -0.2*verticalSpeed);
     // Rows 1..4 are signed DVL beam velocities, 5..8 slant ranges, 9..57 sonar.
     // Row 58 gyro, 59 pressure, 60..62 scan-matched planar pose, 63 lock.
-    cornerScore=Vision.Features.FastCircleScore(sensor[68:83]);
+    cornerScore=Robotics.Vision.Features.FastCircleScore(sensor[68:83]);
     visualWeight=if sensor[85]>0.5 and cornerScore>6 and abs(sensor[84]-sensor[58])<0.16 then 0.22 else 0;
     // Hold one coherent pose factor between successive 5 Hz scan acquisitions.
     when sample(0,0.2) then
-      (edge,Ji,Jj,edgeValid)=SLAM.PoseGraph.PGEdge({nav[1],nav[2],0},identity(3),
-        {sensor[60],sensor[61],0},SLAM.PoseGraph.PGExp({0,0,sensor[62]-nav[3]}),zeros(3),identity(3));
+      (edge,Ji,Jj,edgeValid)=Robotics.SLAM.PoseGraph.PGEdge({nav[1],nav[2],0},identity(3),
+        {sensor[60],sensor[61],0},Robotics.SLAM.PoseGraph.PGExp({0,0,sensor[62]-nav[3]}),zeros(3),identity(3));
     end when;
     trackWeight=if edgeValid and sensor[67]>=8 and edge[1]^2+edge[2]^2<1 then 1.8 else 0;
     der(nav[1])=sensor[64]*cos(nav[3])-sensor[65]*sin(nav[3])+trackWeight*edge[1];

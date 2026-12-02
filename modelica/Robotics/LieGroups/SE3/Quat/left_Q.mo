@@ -1,4 +1,4 @@
-within LieGroups.SE3.Quat;
+within Robotics.LieGroups.SE3.Quat;
 function left_Q "Barfoot Q-matrix: off-diagonal block of the SE(3) left Jacobian"
   input Real rho[3] "Translational algebra part";
   input Real omega[3] "Rotation algebra part";
@@ -43,8 +43,8 @@ algorithm
     C5 := (2.0 - 2.0*ct - theta*st) / (2.0*s^2);
   end if;
 
-  V := LieGroups.SO3.Quat.wedge(rho);
-  O := LieGroups.SO3.Quat.wedge(omega);
+  V := Robotics.LieGroups.SO3.Quat.wedge(rho);
+  O := Robotics.LieGroups.SO3.Quat.wedge(omega);
   O2 := O*O;
   OV := O*V;
   VO := V*O;

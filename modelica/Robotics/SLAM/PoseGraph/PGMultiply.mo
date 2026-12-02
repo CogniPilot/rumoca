@@ -1,4 +1,4 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 function PGMultiply
   input Real A[3,3]; input Real B[3,3]; output Real C[3,3];
 algorithm

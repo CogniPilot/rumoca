@@ -1,4 +1,4 @@
-within Vehicles.Rdd2.Test;
+within Robotics.Vehicles.Rdd2.Test;
 
 model MocapHandoffIdealMission
   "The same two-way handoff with a perfect rig survey"

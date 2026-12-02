@@ -1,4 +1,4 @@
-within SLAM.Examples;
+within Robotics.SLAM.Examples;
 
 package Sensors
 end Sensors;

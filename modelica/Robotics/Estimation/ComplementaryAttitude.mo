@@ -1,4 +1,4 @@
-within Estimation;
+within Robotics.Estimation;
 block ComplementaryAttitude "Quaternion attitude estimate corrected by gravity"
   parameter Real samplePeriod(unit="s") = 0.005;
   parameter Real gravity(unit="m/s2") = 9.81;
@@ -31,7 +31,7 @@ protected
 
 algorithm
   when sample(0.0, samplePeriod) then
-    accelNorm := MathUtilities.norm3(accel_m_s2);
+    accelNorm := Numerics.MathUtilities.norm3(accel_m_s2);
     accelValid := accelNorm >= accelMinG * gravity and
       accelNorm <= accelMaxG * gravity;
 
@@ -101,7 +101,7 @@ algorithm
         (pre(quaternion[1]) * correctedGyro[3] +
           pre(quaternion[2]) * correctedGyro[2] -
           pre(quaternion[3]) * correctedGyro[1]) * samplePeriod;
-      quaternionNorm := MathUtilities.norm4(unnormalizedQuaternion);
+      quaternionNorm := Numerics.MathUtilities.norm4(unnormalizedQuaternion);
       if quaternionNorm > 1.0e-3 then
         quaternion := unnormalizedQuaternion / quaternionNorm;
       else
@@ -114,7 +114,7 @@ algorithm
         quaternion[3] * quaternion[4]),
       1.0 - 2.0 *
         (quaternion[2] * quaternion[2] + quaternion[3] * quaternion[3]));
-    euler_rad[2] := asin(MathUtilities.clip(
+    euler_rad[2] := asin(Numerics.MathUtilities.clip(
       2.0 * (quaternion[1] * quaternion[3] -
         quaternion[4] * quaternion[2]),
       -1.0,

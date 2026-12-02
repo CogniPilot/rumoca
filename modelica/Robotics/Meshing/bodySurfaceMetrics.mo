@@ -1,4 +1,4 @@
-within Meshing;
+within Robotics.Meshing;
 function bodySurfaceMetrics "Compare the meshed wall with a closed, oriented triangle surface"
   input PolyMesh mesh;
   input Real triangles[:,3,3](each unit="m")

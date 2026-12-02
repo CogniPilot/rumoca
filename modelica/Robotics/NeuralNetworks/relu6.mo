@@ -1,4 +1,4 @@
-within NeuralNetworks;
+within Robotics.NeuralNetworks;
 
 function relu6 "MobileNet bounded rectified activation"
   input Real x[:,:,:];

@@ -1,4 +1,4 @@
-within MathUtilities;
+within Numerics.MathUtilities;
 function lowPass "Apply a scalar first-order sample blend"
   input Real sample;
   input Real previous;

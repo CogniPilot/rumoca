@@ -1,4 +1,4 @@
-within Tests;
+within Robotics.Tests;
 
 model PositionLoopStabilityTests
   "Closed-loop stability of the log-linear horizontal position loop"
@@ -16,21 +16,21 @@ model PositionLoopStabilityTests
   protected
     Real quaternionWorldBody[4];
     Real error[9];
-    Control.Multirotor.LogLinear.OuterLoopResult result;
+    Robotics.Control.Multirotor.LogLinear.OuterLoopResult result;
     Real angularVelocity[3];
   algorithm
     // Pitch about body y tilts world z toward world x, which is the axis the
     // east position loop closes through.
     quaternionWorldBody := {cos(0.5 * pitch_rad), 0.0, sin(0.5 * pitch_rad),
       0.0};
-    error := Control.Multirotor.LogLinear.stateError(
+    error := Robotics.Control.Multirotor.LogLinear.stateError(
       {positionErrorEast_m, 0.0, 0.0},
       {velocityErrorEast_m_s, 0.0, 0.0},
       quaternionWorldBody,
       {0.0, 0.0, 0.0},
       {0.0, 0.0, 0.0},
       {1.0, 0.0, 0.0, 0.0});
-    result := Control.Multirotor.LogLinear.outerLoop(
+    result := Robotics.Control.Multirotor.LogLinear.outerLoop(
       error,
       {0.0, 0.0, 0.0},
       quaternionWorldBody,
@@ -39,7 +39,7 @@ model PositionLoopStabilityTests
       thrustTrim,
       mass,
       gravity);
-    angularVelocity := Control.Multirotor.LogLinear.attitudeControl(
+    angularVelocity := Robotics.Control.Multirotor.LogLinear.attitudeControl(
       attitudeGain, quaternionWorldBody, result.attitudeSetpoint)
       + result.angularVelocityCorrection;
     pitchRate_rad_s := angularVelocity[2];
@@ -49,7 +49,7 @@ model PositionLoopStabilityTests
     "Coefficients of s^3 + a2 s^2 + a1 s + a0 for the closed east loop"
     output Real coefficient[3] "a2, a1, a0";
   protected
-    // RDD2 parameterization, matching Vehicles.Rdd2.LogLinearController.
+    // RDD2 parameterization, matching Robotics.Vehicles.Rdd2.LogLinearController.
     constant Real mass = 2.0;
     constant Real gravity = 9.8;
     constant Real thrustTrim = 19.6;

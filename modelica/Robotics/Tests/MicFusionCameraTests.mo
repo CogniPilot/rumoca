@@ -1,6 +1,6 @@
-within Tests;
+within Robotics.Tests;
 model MicFusionCameraTests "Visible and thermal optics, mount stops, rainfall and wiping"
-  import MIC = Vision.Sensors.MicFusion9000;
+  import MIC = Robotics.Vision.Sensors.MicFusion9000;
   parameter Real wide[4]=MIC.visibleIntrinsics(1);
   parameter Real tele[4]=MIC.visibleIntrinsics(30);
   parameter Real infrared[4]=MIC.thermalIntrinsics();

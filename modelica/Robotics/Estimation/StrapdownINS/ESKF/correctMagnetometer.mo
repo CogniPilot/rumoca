@@ -1,9 +1,9 @@
-within Estimation.StrapdownINS.ESKF;
+within Robotics.Estimation.StrapdownINS.ESKF;
 
 function correctMagnetometer
   "Correct heading or a calibrated magnetic vector in the local tangent"
   input State predicted;
-  input Avionics.MagnetometerSample measurement;
+  input Robotics.Avionics.MagnetometerSample measurement;
   input Real magneticFieldWorldEnu_T[3];
   input Real innovationGate = 0.0;
   input Real measurementAge_s(unit = "s") = 0.0;
@@ -60,7 +60,7 @@ algorithm
     rejectionReason := CorrectionRejectedTimestamp;
   elseif useEquivariantVector then
     (vectorResidual, vectorAttitudeJacobian, vectorCovariance, vectorUsable) :=
-      Estimation.StrapdownINS.magnetometerVectorObservation(
+      Robotics.Estimation.StrapdownINS.magnetometerVectorObservation(
         delayedQuaternion, measurement.magneticFieldBodyFlu_T,
         measurement.covarianceBody_T2, magneticFieldWorldEnu_T);
     vectorH := cat(2, zeros(3, 6), vectorAttitudeJacobian, zeros(3, 6))
@@ -76,13 +76,13 @@ algorithm
   else
     (measuredHeading, measuredHeadingVariance, measurementUsable,
      yawSensitivityBodyFlu, tiltSensitivityBodyFlu) :=
-      Estimation.StrapdownINS.magnetometerYawObservation(
+      Robotics.Estimation.StrapdownINS.magnetometerYawObservation(
         delayedQuaternion, measurement.magneticFieldBodyFlu_T,
         measurement.covarianceBody_T2, magneticFieldWorldEnu_T);
-    euler := LieGroups.SO3.EulerB321.from_Quat(
+    euler := Robotics.LieGroups.SO3.EulerB321.from_Quat(
       delayedQuaternion);
     cosPitch := cos(euler[2]);
-    residual[1] := MathUtilities.wrapAngle(measuredHeading - euler[1]);
+    residual[1] := Numerics.MathUtilities.wrapAngle(measuredHeading - euler[1]);
     delayedH := zeros(1, TangentLength);
     if abs(cosPitch) > 0.1 then
       delayedH[1, 7:9] := yawSensitivityBodyFlu + tiltSensitivityBodyFlu;
@@ -91,7 +91,7 @@ algorithm
     // The gain acts in the CURRENT tangent, so the axis it is allowed to
     // rotate about is the world vertical resolved in the current body frame.
     predictedRotationWorldBody :=
-      LieGroups.SO3.Quat.to_DCM(predicted.quaternionWorldBody);
+      Robotics.LieGroups.SO3.Quat.to_DCM(predicted.quaternionWorldBody);
     verticalAxisBodyFlu := predictedRotationWorldBody[3, :];
     covariance[1, 1] := measuredHeadingVariance;
     if not measurementUsable or abs(cosPitch) <= 0.1 then

@@ -1,10 +1,10 @@
-within SLAM.Inertial;
+within Robotics.SLAM.Inertial;
 // Raw-image reuse policy: no image may participate in two visual updates.
 // Epochs are exact nonnegative integer-valued Real IDs, <=2^53-1; -1 is the
 // last-used sentinel. This gate caches no measurement or numerical result.
 // Pure image-ledger eligibility counterpart of the unchanged equation model below.
 pure function SchmidtImagePairEligibility
-  import SLAMExactRealEqual = SLAM.Inertial.SLAMExactRealEqual;
+  import SLAMExactRealEqual = Robotics.SLAM.Inertial.SLAMExactRealEqual;
 
   input Real referenceAvailable = 0.0;
   input Real referenceUsed = 0.0;

@@ -1,4 +1,4 @@
-within LieGroups.SO3.Quat;
+within Robotics.LieGroups.SO3.Quat;
 function right_jacobian_exact
   "Right Jacobian J_r(v) of SO(3), closed form down to the exp_map branch radius"
   input Real v[3] "Rotation vector";
@@ -22,7 +22,7 @@ protected
 algorithm
   theta_sq := v[1]^2 + v[2]^2 + v[3]^2;
 
-  S := LieGroups.SO3.Quat.wedge(v);
+  S := Robotics.LieGroups.SO3.Quat.wedge(v);
   S2 := S * S;
 
   if theta_sq < eps then

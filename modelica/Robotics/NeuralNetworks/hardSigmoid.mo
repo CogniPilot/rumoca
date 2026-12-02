@@ -1,4 +1,4 @@
-within NeuralNetworks;
+within Robotics.NeuralNetworks;
 
 function hardSigmoid "Piecewise-linear MobileNet gate"
   input Real x[:];

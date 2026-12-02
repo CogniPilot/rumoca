@@ -1,4 +1,4 @@
-within Polynomials;
+within Numerics.Polynomials;
 function hermiteCoefficients
   "Minimum-degree polynomial satisfying endpoint derivatives of arbitrary order"
   input Real startDerivative[:]
@@ -27,14 +27,14 @@ algorithm
       power := coefficientIndex - 1;
       if power >= derivativeIndex - 1 then
         constraints[derivativeIndex, coefficientIndex] :=
-          Polynomials.fallingFactorial(power, derivativeIndex - 1)
+          Numerics.Polynomials.fallingFactorial(power, derivativeIndex - 1)
           * 0.0^(power - derivativeIndex + 1);
         constraints[derivativeCount + derivativeIndex, coefficientIndex] :=
-          Polynomials.fallingFactorial(power, derivativeIndex - 1)
+          Numerics.Polynomials.fallingFactorial(power, derivativeIndex - 1)
           * intervalLength^(power - derivativeIndex + 1);
       end if;
     end for;
   end for;
-  (solution, accepted) := LinearAlgebra.solve(constraints, boundary);
+  (solution, accepted) := Numerics.LinearAlgebra.solve(constraints, boundary);
   coefficient := solution[:, 1];
 end hermiteCoefficients;

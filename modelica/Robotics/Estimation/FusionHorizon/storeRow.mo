@@ -1,4 +1,4 @@
-within Estimation.FusionHorizon;
+within Robotics.Estimation.FusionHorizon;
 
 function storeRow "Write one delta into the ring and return the ring"
   input Real ring[:, DeltaLength];

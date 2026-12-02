@@ -1,4 +1,4 @@
-within Vehicles.Rdd2.Test;
+within Robotics.Vehicles.Rdd2.Test;
 model GlobalWaypointMission
   "GPS-navigated RDD2 waypoint mission authored in global latitude/longitude/altitude"
   extends WaypointMission(

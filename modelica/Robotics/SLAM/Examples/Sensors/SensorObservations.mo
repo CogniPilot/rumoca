@@ -1,4 +1,4 @@
-within SLAM.Examples.Sensors;
+within Robotics.SLAM.Examples.Sensors;
 // Editable IMU and GPS observation mathematics. Uniform draws are explicit
 // replayable inputs. Camera noise and quantization run in the GPU depth shader.
 model SensorObservations

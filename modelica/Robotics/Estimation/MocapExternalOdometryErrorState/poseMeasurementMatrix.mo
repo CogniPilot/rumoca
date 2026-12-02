@@ -1,4 +1,4 @@
-within Estimation.MocapExternalOdometryErrorState;
+within Robotics.Estimation.MocapExternalOdometryErrorState;
 function poseMeasurementMatrix "Pose observation map in tangent coordinates"
   output MeasurementMatrix H;
 algorithm

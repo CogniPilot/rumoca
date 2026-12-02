@@ -1,11 +1,11 @@
-within SLAM.Mapping;
+within Robotics.SLAM.Mapping;
 // Capture of a descriptor/calibration/pose/histogram record joins the map
 // transaction. The enclosing estimator/reference/graph must join this commit.
 function UpdateKeyframeLandmarks
-  import RGBDKeyframes = SLAM.LoopClosure.RGBDKeyframes;
-  import RGBDLandmarkMapInterface = SLAM.Mapping.RGBDLandmarkMapInterface;
-  import RGBDMapAnchors = SLAM.Mapping.RGBDMapAnchors;
-  import UpdateCatalogLandmarkMap = SLAM.Mapping.UpdateCatalogLandmarkMap;
+  import RGBDKeyframes = Robotics.SLAM.LoopClosure.RGBDKeyframes;
+  import RGBDLandmarkMapInterface = Robotics.SLAM.Mapping.RGBDLandmarkMapInterface;
+  import RGBDMapAnchors = Robotics.SLAM.Mapping.RGBDMapAnchors;
+  import UpdateCatalogLandmarkMap = Robotics.SLAM.Mapping.UpdateCatalogLandmarkMap;
 
   extends RGBDLandmarkMapInterface;
   input RGBDKeyframes.Catalog previousCatalog;

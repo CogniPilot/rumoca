@@ -1,6 +1,6 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 function PGPrecondition
-  import PGSolveBlock = SLAM.PoseGraph.PGSolveBlock;
+  import PGSolveBlock = Robotics.SLAM.PoseGraph.PGSolveBlock;
 
   input Real rhs[:,6]; input Real factors[size(rhs,1),6,6]; input Real nodeMask[size(rhs,1)];
   output Real z[size(rhs,1),6];

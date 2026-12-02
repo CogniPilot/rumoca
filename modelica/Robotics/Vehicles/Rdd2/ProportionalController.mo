@@ -1,10 +1,10 @@
-within Vehicles.Rdd2;
+within Robotics.Vehicles.Rdd2;
 
 // SPDX-License-Identifier: Apache-2.0
 
 block ProportionalController
   "Sampled proportional controller with symmetric output limiting"
-  import Interfaces = Vehicles.Rdd2.ControllerInterfaces;
+  import Interfaces = Robotics.Vehicles.Rdd2.ControllerInterfaces;
 
   parameter Real samplePeriod(unit = "s") = 0.005;
   parameter Real gain = 1.0;
@@ -16,7 +16,7 @@ block ProportionalController
 algorithm
   when sample(0.0, samplePeriod) then
     outputSignal.error := inputSignal.setpoint - inputSignal.measurement;
-    outputSignal.command := MathUtilities.clip(
+    outputSignal.command := Numerics.MathUtilities.clip(
       gain * outputSignal.error,
       -outputLimit,
       outputLimit);

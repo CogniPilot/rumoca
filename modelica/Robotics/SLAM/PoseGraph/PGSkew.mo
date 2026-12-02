@@ -1,4 +1,4 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 function PGSkew
   input Real x[3]; output Real S[3,3];
 algorithm

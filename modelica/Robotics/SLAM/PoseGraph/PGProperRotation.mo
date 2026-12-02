@@ -1,4 +1,4 @@
-within SLAM.PoseGraph;
+within Robotics.SLAM.PoseGraph;
 function PGProperRotation
   input Real R[3,3]; output Boolean valid;
 protected Real value; Real determinant;

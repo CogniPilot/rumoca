@@ -1,4 +1,4 @@
-within Vision.Sensors;
+within Robotics.Vision.Sensors;
 package MicFusion9000 "Bosch MIC-9502-Z30WVF dual-imager simulation"
   constant Real rad = 2*asin(1.0)/180 "Radians per degree";
   constant Integer visibleSize[2] = {1920,1080} "Full HD stream, width then height";

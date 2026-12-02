@@ -1,6 +1,6 @@
-within Vision.Registration;
+within Robotics.Vision.Registration;
 function RegistrationPairResidual
-  import RegistrationWhitenedResidual3 = Vision.Registration.RegistrationWhitenedResidual3;
+  import RegistrationWhitenedResidual3 = Robotics.Vision.Registration.RegistrationWhitenedResidual3;
 
   input Real source[3]; input Real target[3];
   input Real rotation[3,3]; input Real translation[3];
@@ -13,7 +13,7 @@ protected
 algorithm
   residual := rotation*source+translation-target;
   if useCovariance then
-    covariance := LinearAlgebra.transformCovariance(rotation,sourceCovariance)+targetCovariance;
+    covariance := Numerics.LinearAlgebra.transformCovariance(rotation,sourceCovariance)+targetCovariance;
     (valid,squaredResidual) := RegistrationWhitenedResidual3(residual,covariance,minimumPivot);
   else
     squaredResidual := residual*residual;

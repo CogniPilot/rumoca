@@ -1,4 +1,4 @@
-within Estimation.StrapdownINS;
+within Robotics.Estimation.StrapdownINS;
 
 function initialAlignmentQuaternion
   "Level from stationary specific force and align yaw from raw magnetic field"
@@ -24,17 +24,17 @@ algorithm
   magnitude := sqrt(specificForceBodyFlu_m_s2
     * specificForceBodyFlu_m_s2);
   accepted := magnitude > 1.0e-3
-    and magnitude < Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
+    and magnitude < Robotics.Estimation.StrapdownINS.ESKF.FiniteMagnitudeLimit;
   // For R_world_body = Rz(yaw) Ry(pitch) Rx(roll), a stationary
   // accelerometer observes R' * {0,0,g} =
   // {-sin(pitch), cos(pitch)sin(roll), cos(pitch)cos(roll)} * g.
-  pitch := asin(MathUtilities.clip(
+  pitch := asin(Numerics.MathUtilities.clip(
     -specificForceBodyFlu_m_s2[1] / max(magnitude, 1.0e-3), -1.0, 1.0));
   roll := atan2(specificForceBodyFlu_m_s2[2],
     specificForceBodyFlu_m_s2[3]);
-  levelingQuaternion := LieGroups.SO3.EulerB321.to_Quat(
+  levelingQuaternion := Robotics.LieGroups.SO3.EulerB321.to_Quat(
     {0.0, pitch, roll});
-  fieldLeveled := LieGroups.SO3.Quat.to_DCM(levelingQuaternion)
+  fieldLeveled := Robotics.LieGroups.SO3.Quat.to_DCM(levelingQuaternion)
     * magneticFieldBodyFlu_T;
   horizontalMagnitudeSquared := fieldLeveled[1] * fieldLeveled[1]
     + fieldLeveled[2] * fieldLeveled[2];
@@ -44,17 +44,17 @@ algorithm
   if useMagnetometer then
     accepted := accepted and horizontalMagnitudeSquared > 1.0e-20
       and referenceHorizontalMagnitudeSquared > 1.0e-20;
-    heading := MathUtilities.wrapAngle(
+    heading := Numerics.MathUtilities.wrapAngle(
       atan2(magneticFieldWorldEnu_T[2], magneticFieldWorldEnu_T[1])
         - atan2(fieldLeveled[2], fieldLeveled[1]));
   else
     heading := 0.0;
   end if;
   if accepted then
-    quaternionWorldBody := LieGroups.SO3.EulerB321.to_Quat(
+    quaternionWorldBody := Robotics.LieGroups.SO3.EulerB321.to_Quat(
       {heading, pitch, roll});
   else
-    quaternionWorldBody := LieGroups.SO3.Quat.normalize(
+    quaternionWorldBody := Robotics.LieGroups.SO3.Quat.normalize(
       fallbackQuaternionWorldBody);
   end if;
 end initialAlignmentQuaternion;

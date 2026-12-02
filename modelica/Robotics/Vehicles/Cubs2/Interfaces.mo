@@ -1,4 +1,4 @@
-within Vehicles.Cubs2;
+within Robotics.Vehicles.Cubs2;
 
 // SPDX-License-Identifier: Apache-2.0
 

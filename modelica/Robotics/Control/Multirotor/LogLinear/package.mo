@@ -1,4 +1,4 @@
-within Control.Multirotor;
+within Robotics.Control.Multirotor;
 package LogLinear
   "Left-invariant SE_2(3) position and SO(3) attitude control"
 
@@ -85,9 +85,9 @@ package LogLinear
       positionReferenceWorld,
       velocityReferenceWorld,
       quaternionReferenceWorldBody);
-    error := LieGroups.SE23.Quat.log_map(
-      LieGroups.SE23.Quat.product(
-        LieGroups.SE23.Quat.inverse(actual),
+    error := Robotics.LieGroups.SE23.Quat.log_map(
+      Robotics.LieGroups.SE23.Quat.product(
+        Robotics.LieGroups.SE23.Quat.inverse(actual),
         reference));
     annotation(Documentation(info="<html>
       <p>The actual and reference navigation states are represented as
@@ -109,11 +109,11 @@ package LogLinear
   protected
     Real error[3](each unit = "rad") "SO(3) logarithmic error";
   algorithm
-    error := LieGroups.SO3.Quat.log_map(
-      LieGroups.SO3.Quat.product(
-        LieGroups.SO3.Quat.inverse(quaternionWorldBody),
+    error := Robotics.LieGroups.SO3.Quat.log_map(
+      Robotics.LieGroups.SO3.Quat.product(
+        Robotics.LieGroups.SO3.Quat.inverse(quaternionWorldBody),
         quaternionReferenceWorldBody));
-    angularVelocityBody := LieGroups.SO3.Quat.left_jacobian(error)
+    angularVelocityBody := Robotics.LieGroups.SO3.Quat.left_jacobian(error)
       * diagonal(gain) * error;
     annotation(Documentation(info="<html>
       <p>Uses the shortest-path SO(3) logarithm and maps the proportional
@@ -145,7 +145,7 @@ package LogLinear
       assert(integralFractionLimit[axis] >= 0.0,
         "Every position integral limit must be nonnegative");
       limit := gravity * integralFractionLimit[axis] / integralGain[axis];
-      nextPositionIntegralWorld[axis] := MathUtilities.clip(
+      nextPositionIntegralWorld[axis] := Numerics.MathUtilities.clip(
         positionIntegralWorld[axis] + dt * positionErrorWorld[axis],
         -limit,
         limit);
@@ -182,7 +182,7 @@ package LogLinear
     input Real integralGain[3] = {0.05, 0.05, 0.05};
     input Real translationalCorrectionFraction = 0.3
       "Maximum feedback force divided by vehicle weight";
-    output Control.Multirotor.LogLinear.OuterLoopResult result;
+    output Robotics.Control.Multirotor.LogLinear.OuterLoopResult result;
   protected
     constant Real worldX[3] = {1.0, 0.0, 0.0};
     constant Real worldY[3] = {0.0, 1.0, 0.0};
@@ -222,10 +222,10 @@ package LogLinear
     // creates a +0.0418 1/s pole.
     feedbackAccelerationBody := positionGain_s2 .* stateError[1:3]
       + velocityGain_s .* stateError[4:6];
-    feedbackAccelerationWorld := LieGroups.SO3.Quat.rotate(
+    feedbackAccelerationWorld := Robotics.LieGroups.SO3.Quat.rotate(
       quaternionWorldBody, feedbackAccelerationBody);
     feedbackAccelerationNorm :=
-      MathUtilities.norm3(feedbackAccelerationWorld);
+      Numerics.MathUtilities.norm3(feedbackAccelerationWorld);
     feedbackAccelerationLimit := translationalCorrectionFraction * gravity;
     if feedbackAccelerationNorm > feedbackAccelerationLimit then
       feedbackAccelerationWorld := feedbackAccelerationLimit
@@ -243,13 +243,13 @@ package LogLinear
     // correction. Adding the old LQR rotation rows as a second body-rate
     // command double-counted that correction and caused the unstable pole.
     result.angularVelocityCorrection := zeros(3);
-    result.thrust := MathUtilities.norm3(thrustVectorWorld);
+    result.thrust := Numerics.MathUtilities.norm3(thrustVectorWorld);
     thrustDirectionWorld := if result.thrust > 1.0e-3 then
         thrustVectorWorld / result.thrust
       else
         worldZ;
 
-    headingEuler := LieGroups.SO3.EulerB321.from_Quat(
+    headingEuler := Robotics.LieGroups.SO3.EulerB321.from_Quat(
       headingQuaternionWorldBody);
     headingDirectionWorld := {
       cos(headingEuler[1]),
@@ -257,7 +257,7 @@ package LogLinear
       0.0};
     headingBasisWorld := headingDirectionWorld;
     bodyYWorld := cross(thrustDirectionWorld, headingBasisWorld);
-    bodyYNorm := MathUtilities.norm3(bodyYWorld);
+    bodyYNorm := Numerics.MathUtilities.norm3(bodyYWorld);
     if bodyYNorm <= 1.0e-3 then
       headingBasisWorld := if abs(thrustDirectionWorld[1])
           <= abs(thrustDirectionWorld[2])
@@ -270,7 +270,7 @@ package LogLinear
         else
           worldZ;
       bodyYWorld := cross(thrustDirectionWorld, headingBasisWorld);
-      bodyYNorm := MathUtilities.norm3(bodyYWorld);
+      bodyYNorm := Numerics.MathUtilities.norm3(bodyYWorld);
     end if;
     assert(bodyYNorm > 1.0e-6,
       "Unable to construct a body frame from the thrust direction");
@@ -279,7 +279,7 @@ package LogLinear
     bodyToWorld[:, 1] := bodyXWorld;
     bodyToWorld[:, 2] := bodyYWorld;
     bodyToWorld[:, 3] := thrustDirectionWorld;
-    result.attitudeSetpoint := LieGroups.SO3.Quat.from_DCM(bodyToWorld);
+    result.attitudeSetpoint := Robotics.LieGroups.SO3.Quat.from_DCM(bodyToWorld);
     annotation(Documentation(info="<html>
       <p>Maps the body-local SE_2(3) position and velocity errors into a
       bounded world-frame acceleration, adds un-clipped trajectory
@@ -334,17 +334,17 @@ package LogLinear
       each fixed = true);
 
   protected
-    Control.Multirotor.LogLinear.OuterLoopResult outerLoopResult;
+    Robotics.Control.Multirotor.LogLinear.OuterLoopResult outerLoopResult;
   equation
     assert(samplePeriod > 0.0, "Controller sample period must be positive");
-    stateError = Control.Multirotor.LogLinear.stateError(
+    stateError = Robotics.Control.Multirotor.LogLinear.stateError(
       positionWorld,
       velocityWorld,
       quaternionWorldBody,
       positionReferenceWorld,
       velocityReferenceWorld,
       headingQuaternionReference);
-    outerLoopResult = Control.Multirotor.LogLinear.outerLoop(
+    outerLoopResult = Robotics.Control.Multirotor.LogLinear.outerLoop(
       stateError,
       accelerationReferenceWorld,
       quaternionWorldBody,
@@ -360,7 +360,7 @@ package LogLinear
     thrust = outerLoopResult.thrust;
     attitudeSetpoint = outerLoopResult.attitudeSetpoint;
     angularVelocityCorrection = outerLoopResult.angularVelocityCorrection;
-    angularVelocitySetpoint = Control.Multirotor.LogLinear.attitudeControl(
+    angularVelocitySetpoint = Robotics.Control.Multirotor.LogLinear.attitudeControl(
       attitudeGain,
       quaternionWorldBody,
       attitudeSetpoint);
@@ -371,7 +371,7 @@ package LogLinear
         positionIntegralWorld := zeros(3);
       else
         positionIntegralWorld :=
-          Control.Multirotor.LogLinear.integratePositionError(
+          Robotics.Control.Multirotor.LogLinear.integratePositionError(
           positionReferenceWorld - positionWorld,
           pre(positionIntegralWorld),
           samplePeriod,
@@ -406,7 +406,7 @@ package LogLinear
     </ul>
     <h4>Use with a flat trajectory</h4>
     <p>Connect position, velocity, and acceleration from
-    <code>Planning.Bezier.MultirotorTrajectory</code>. Construct
+    <code>Robotics.Planning.Bezier.MultirotorTrajectory</code>. Construct
     <code>headingQuaternionReference</code> from the trajectory yaw. The full
     flatness attitude may be used for feed-forward analysis, while this
     controller constructs its own feedback-corrected thrust attitude.</p>

@@ -1,4 +1,4 @@
-within LieGroups.SE3.Generic;
+within Robotics.LieGroups.SE3.Generic;
 function product "SE(3) group product"
   input Element left;
   input Element right;

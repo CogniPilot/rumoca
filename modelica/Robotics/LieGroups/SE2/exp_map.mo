@@ -1,4 +1,4 @@
-within LieGroups.SE2;
+within Robotics.LieGroups.SE2;
 function exp_map "Exponential map: se(2) -> SE(2)"
   input Real xi[3] "Lie algebra {vx, vy, omega}";
   output Real X[3] "Group element {px, py, theta}";

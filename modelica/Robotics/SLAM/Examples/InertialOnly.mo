@@ -1,6 +1,6 @@
-within SLAM.Examples;
+within Robotics.SLAM.Examples;
 model InertialOnly "Inertial navigation with filtered airframe IMU measurements"
-  import ModelicaInertial = SLAM.Inertial.ModelicaInertial;
+  import ModelicaInertial = Robotics.SLAM.Inertial.ModelicaInertial;
 
   parameter Real accelTimeConstant(unit="s", min=1e-6) = 0.03
     "Accelerometer filter time constant";

@@ -1,4 +1,4 @@
-within Vision.Features;
+within Robotics.Vision.Features;
 // Ranked raster selection with stable ties and square suppression.
 function SelectRasterFeatures
   input Real scores[:];
