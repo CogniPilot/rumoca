@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{SolveAssertionMessage, SolveOperation, TypedProgram};
+use super::{SolveAssertionMessage, SolveOperation, SolvePureCallTable, TypedProgram};
 use rumoca_core::Span;
 
 /// Typed-function targets whose finite-domain operation support is checked here.
@@ -126,6 +126,42 @@ impl SolveFunctionTarget {
     }
 }
 
+impl SolvePureCallTable {
+    /// The first call in any owner, its directional body or a nested region
+    /// that hands assigned record-field states across (#686). Generated code
+    /// has no calling convention for them, so a text target refuses the table.
+    #[must_use]
+    pub fn first_assigned_state_call(&self) -> Option<Span> {
+        self.owners().iter().find_map(|owner| {
+            first_state_call(owner.body()).or_else(|| {
+                owner
+                    .directional()
+                    .and_then(|directional| first_state_call(directional.body()))
+            })
+        })
+    }
+}
+
+fn carries_states(operation: &SolveOperation) -> bool {
+    matches!(
+        operation,
+        SolveOperation::Call { state_arguments, state_destinations, .. }
+            if !state_arguments.is_empty() || !state_destinations.is_empty()
+    )
+}
+
+fn first_state_call(program: &TypedProgram) -> Option<Span> {
+    program.operations().iter().find_map(|spanned| {
+        if carries_states(spanned.operation()) {
+            return Some(spanned.provenance());
+        }
+        regions(spanned.operation())
+            .into_iter()
+            .flatten()
+            .find_map(first_state_call)
+    })
+}
+
 fn first_finite_check(
     program: &TypedProgram,
     path: &mut Vec<(usize, usize)>,
@@ -133,13 +169,7 @@ fn first_finite_check(
     for (index, spanned) in program.operations().iter().enumerate() {
         let kind = match spanned.operation() {
             SolveOperation::CheckFinite { .. } => Some(UnsupportedKind::CheckFinite),
-            SolveOperation::Call {
-                state_arguments,
-                state_destinations,
-                ..
-            } if !state_arguments.is_empty() || !state_destinations.is_empty() => {
-                Some(UnsupportedKind::AssignedStateCall)
-            }
+            operation if carries_states(operation) => Some(UnsupportedKind::AssignedStateCall),
             _ => None,
         };
         if let Some(kind) = kind {

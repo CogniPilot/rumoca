@@ -521,6 +521,25 @@ fn the_c_fmi_targets_refuse_a_call_that_carries_field_states() {
     }
 }
 
+/// So are the Solve text targets, at the entry all of their renderers share:
+/// `cuda-ode` prints typed functions from its own template, which has no
+/// carried states.
+#[test]
+fn the_solve_text_targets_refuse_a_call_that_carries_field_states() {
+    let compiled = Compiler::new()
+        .model("PassedOn")
+        .compile_str(&PASSED_ON.replace("READER", "pick"), "PassedOn.mo")
+        .unwrap_or_else(|error| panic!("PassedOn compiles: {error:?}"));
+    let error = match rumoca::render_target_files(&compiled, "PassedOn", "cuda-ode", None) {
+        Ok(_) => panic!("cuda-ode: a carried field state has no generated form"),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(
+        error.contains("unsupported-feature:call_assigned_states"),
+        "{error}"
+    );
+}
+
 /// Two coupled algebraic rows, each reading a carried field through its own
 /// call, are solved together: their residual and Jacobian rows are
 /// selectable programs that a whole-block call reaches through one call
