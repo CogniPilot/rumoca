@@ -6,7 +6,10 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
 use crate::simulation_api::build_simulation_options;
-use crate::{WasmError, compile_requested_model, qualify_input_model_name, with_singleton_session};
+use crate::{
+    WasmError, compile_requested_model, qualify_input_model_name, set_input_document,
+    with_singleton_session,
+};
 use rumoca_compile::codegen::SolveTemplateRenderer;
 use rumoca_compile::codegen::targets::{
     TargetBundle, TargetTemplateSource, validate_dae_target_capabilities,
@@ -57,7 +60,7 @@ thread_local! {
 #[wasm_bindgen]
 pub fn prepare_gpu_simulation(source: &str, model_name: &str) -> Result<String, WasmError> {
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let requested_model = qualify_input_model_name(session, model_name);
         let result = compile_requested_model(session, &requested_model)?;
 
@@ -208,7 +211,7 @@ pub fn update_gpu_parameters(
         Ok(prep.t_start)
     })?;
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let requested_model = qualify_input_model_name(session, model_name);
         let result = compile_requested_model(session, &requested_model)?;
         let (mut opts, _solver_label) = build_simulation_options(&result, 0.0, 0.0, "");

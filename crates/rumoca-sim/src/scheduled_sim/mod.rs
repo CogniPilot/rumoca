@@ -168,6 +168,7 @@ pub fn run(args: ScheduledSimArgs) -> std::result::Result<(), ScheduledSimError>
     session
         .add_document(&model_uri, &args.model_source)
         .map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
+    while session.load_next_embedded_package()?.is_some() {}
     let result = compile_model_with_diagnostics(
         &mut session,
         &args.model_name,

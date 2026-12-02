@@ -33,6 +33,66 @@ impl Session {
         crate::source_root_discovery::plan_source_root_loads(&referenced, &loaded)
     }
 
+    /// Load one embedded numerics package that a document in this session
+    /// names and no document defines, and return its name; `None` when there
+    /// is none. One package per call, so a caller's own source roots answer
+    /// the names the loaded package introduces before the embedded ones do.
+    /// A package loaded earlier that a document now defines is unloaded.
+    pub fn load_next_embedded_package(&mut self) -> Result<Option<&'static str>> {
+        for package in crate::embedded_packages::EMBEDDED_PACKAGES {
+            let set_id = format!("embedded::{}", package.name);
+            let loaded = self
+                .source_set_uris(&set_id)
+                .is_some_and(|uris| !uris.is_empty());
+            let defined = self.defines_top_level_class(package.name, &set_id);
+            if loaded && defined {
+                self.replace_embedded_package(&set_id, Vec::new());
+            } else if !loaded && !defined && self.names_identifier(package.name) {
+                let documents = package.parse()?;
+                self.replace_embedded_package(&set_id, documents);
+                return Ok(Some(package.name));
+            }
+        }
+        Ok(None)
+    }
+
+    fn replace_embedded_package(&mut self, set_id: &str, documents: Vec<ParsedSourceDocument>) {
+        self.replace_in_memory_source_set(set_id, SourceRootKind::DurableExternal, documents, None);
+    }
+
+    /// Whether a document outside `except_source_set` defines `name`.
+    fn defines_top_level_class(&self, name: &str, except_source_set: &str) -> bool {
+        let except = self.source_set_uris(except_source_set);
+        self.documents.iter().any(|(uri, document)| {
+            if except.is_some_and(|uris| uris.contains(uri)) {
+                return false;
+            }
+            let Some(definition) = document.parsed().or_else(|| document.recovered()) else {
+                return false;
+            };
+            let enclosing = definition
+                .within
+                .as_ref()
+                .and_then(|within| within.name.first());
+            match enclosing {
+                Some(first) => &*first.text == name,
+                None => definition.classes.contains_key(name),
+            }
+        })
+    }
+
+    fn names_identifier(&self, name: &str) -> bool {
+        self.documents.iter().any(|(uri, document)| {
+            document
+                .embedded_package_names
+                .get_or_init(|| {
+                    let source = self.document_source_text(uri).unwrap_or_default();
+                    crate::embedded_packages::names_in(&source)
+                })
+                .contains(&name)
+        })
+    }
+
     /// Replace a parsed source-set in one operation.
     ///
     /// Existing parsed docs in this source-set are removed first. Documents with

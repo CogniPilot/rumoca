@@ -15,7 +15,7 @@ use rumoca_compile::source_roots::{decode_source_root_snapshot, encode_source_ro
 use super::{
     BUNDLED_SOURCE_ROOT_CACHE_BYTES, BUNDLED_SOURCE_ROOT_MANIFEST_JSON, BundledSourceRootManifest,
     WASM_BUNDLED_SOURCE_ROOT_SET_ID, WASM_WORKSPACE_SOURCE_SET_ID, WasmError,
-    compile_source_in_session, wasm_elapsed_ms, wasm_timing_start,
+    compile_source_in_session, set_input_document, wasm_elapsed_ms, wasm_timing_start,
 };
 
 #[derive(Default)]
@@ -301,7 +301,7 @@ pub fn compile_check_with_source_roots(
         reset_compile_phase_timing_stats();
 
         let update_started = wasm_timing_start();
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let update_ms = wasm_elapsed_ms(update_started);
 
         let qualify_started = wasm_timing_start();

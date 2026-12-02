@@ -12,7 +12,9 @@ export MODELICAPATH=/path/to/rumoca/modelica:/path/to/ModelicaStandardLibrary
 rumoca sim Example.mo --model Example --t-end 1 --output example.html
 ```
 
-The packages are not built into rumoca; use them from `MODELICAPATH`.
+`LinearAlgebra`, `MathUtilities`, `Optimization` and `Polynomials` are built into
+rumoca and need no path; a package of the same name on `MODELICAPATH` is used
+instead. The other packages are not built in; use them from `MODELICAPATH`.
 
 With OpenModelica, load the packages you use from a script:
 

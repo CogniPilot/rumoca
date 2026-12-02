@@ -728,13 +728,25 @@ pub(crate) fn qualify_input_model_name(session: &Session, model_name: &str) -> S
     session.qualify_model_name("input.mo", model_name)
 }
 
+/// Make `source` the session's input document, with the embedded packages it
+/// names.
+pub(crate) fn set_input_document(session: &mut Session, source: &str) -> Result<(), WasmError> {
+    session.update_document("input.mo", source);
+    while session
+        .load_next_embedded_package()
+        .map_err(|error| WasmError::new(format!("embedded package: {error:#}")))?
+        .is_some()
+    {}
+    Ok(())
+}
+
 fn compile_source_in_session(
     session: &mut Session,
     source: &str,
     model_name: &str,
 ) -> Result<String, WasmError> {
     reset_compile_phase_timing_stats();
-    session.update_document("input.mo", source);
+    set_input_document(session, source)?;
     let requested_model = qualify_input_model_name(session, model_name);
     let result = compile_requested_model(session, &requested_model)?;
     let timing = compile_phase_timing_stats();
@@ -1660,7 +1672,7 @@ fn class_type_keyword(class_type: &ClassType) -> &'static str {
 #[wasm_bindgen]
 pub fn lsp_hover(source: &str, line: u32, character: u32) -> Result<String, WasmError> {
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let Some(doc) = session.get_document("input.mo").cloned() else {
             return serde_json::to_string(&Option::<lsp_types::Hover>::None)
                 .map_err(|e| WasmError::new(format!("JSON error: {}", e)));
@@ -1687,7 +1699,7 @@ pub fn lsp_hover(source: &str, line: u32, character: u32) -> Result<String, Wasm
 #[wasm_bindgen]
 pub fn lsp_completion(source: &str, line: u32, character: u32) -> Result<String, WasmError> {
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let doc = session.get_document("input.mo").cloned();
         let ast = doc.as_ref().and_then(|doc| doc.parsed());
         let (items, _) = timed_wasm_completion(session, source, ast, line, character);
@@ -1703,7 +1715,7 @@ pub fn lsp_completion_with_timing(
     character: u32,
 ) -> Result<String, WasmError> {
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let doc = session.get_document("input.mo").cloned();
         let ast = doc.as_ref().and_then(|doc| doc.parsed());
         let (items, timing) = timed_wasm_completion(session, source, ast, line, character);
@@ -1716,7 +1728,7 @@ pub fn lsp_completion_with_timing(
 #[wasm_bindgen]
 pub fn lsp_definition(source: &str, line: u32, character: u32) -> Result<String, WasmError> {
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let Some(doc) = session.get_document("input.mo").cloned() else {
             return serde_json::to_string(&Option::<lsp_types::GotoDefinitionResponse>::None)
                 .map_err(|e| WasmError::new(format!("JSON error: {}", e)));
@@ -1768,7 +1780,7 @@ pub fn lsp_definition(source: &str, line: u32, character: u32) -> Result<String,
 #[wasm_bindgen]
 pub fn lsp_document_symbols(source: &str) -> Result<String, WasmError> {
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let symbols = session
             .document_symbol_query("input.mo")
             .map(|symbols| rumoca_tool_lsp::handle_document_symbols(symbols, source));

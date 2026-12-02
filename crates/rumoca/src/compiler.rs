@@ -34,7 +34,6 @@
 //!     .compile_str(modelica_code, "Integrator.mo")?;
 //! ```
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -60,6 +59,7 @@ use rumoca_sim::{lower_solve_artifacts, lower_solve_package, lower_solve_problem
 
 use crate::error::CompilerError;
 
+mod libraries;
 mod solve_model;
 
 #[cfg(test)]
@@ -457,37 +457,6 @@ impl Compiler {
         Ok(())
     }
 
-    fn load_required_source_roots(
-        &self,
-        session: &mut Session,
-        source: &str,
-    ) -> Result<(), CompilerError> {
-        let mut completed = HashSet::new();
-        loop {
-            let load_plan =
-                session.required_source_root_load_plan(source, &self.source_root_paths, &completed);
-            for skipped in &load_plan.duplicate_root_skips {
-                self.log_verbose(format!(
-                    "[rumoca] Skipping source root {} (duplicate root '{}' already loaded from {})",
-                    skipped.source_root_path, skipped.root_name, skipped.provider_path
-                ));
-            }
-            if load_plan.load_paths.is_empty() {
-                break;
-            }
-            for source_root_path in &load_plan.load_paths {
-                self.log_verbose(format!(
-                    "[rumoca] Loading source root: {}",
-                    source_root_path
-                ));
-                self.load_source_root_into_session(session, source_root_path)?;
-                completed.insert(canonical_path_key(source_root_path));
-            }
-        }
-
-        Ok(())
-    }
-
     fn load_local_compile_unit(
         &self,
         session: &mut Session,
@@ -622,7 +591,7 @@ impl Compiler {
         }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_source_roots(&mut session, source)?;
+        self.load_required_libraries(&mut session, source)?;
 
         if self.verbose {
             eprintln!(
@@ -720,7 +689,7 @@ impl Compiler {
         self.load_required_source_roots(&mut session, source)?;
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_source_roots(&mut session, source)?;
+        self.load_required_libraries(&mut session, source)?;
         let flat = session
             .compile_model_flat_strict_reachable_uncached_with_recovery_detailed(model_name)
             .map_err(|failure| strict_failure_error(*failure, CompilerError::FlattenError))?;
@@ -752,7 +721,7 @@ impl Compiler {
         }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_source_roots(&mut session, source)?;
+        self.load_required_libraries(&mut session, source)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 3-6: Strict-reachable DAE compile...");

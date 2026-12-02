@@ -164,6 +164,9 @@
               && !(pkgs.lib.hasInfix ".venv" rel)
               && !(pkgs.lib.hasInfix "node_modules" rel)
             )
+            # The compiler embeds packages of the Modelica library.
+            || pkgs.lib.hasPrefix "modelica/" rel
+            || rel == "modelica"
             || pkgs.lib.hasPrefix ".cargo" rel
             || rel == "Cargo.toml"
             || rel == "Cargo.lock"
