@@ -33,6 +33,7 @@ mod rdd2_gate_environment;
 #[cfg(feature = "rdd2-metric-gates")]
 mod galec_review_surface;
 mod mls_formalization_manifest_test;
+mod modelica_layering_test;
 #[cfg(feature = "rdd2-metric-gates")]
 mod rdd2_perf_guard;
 mod spec_budget_test;
