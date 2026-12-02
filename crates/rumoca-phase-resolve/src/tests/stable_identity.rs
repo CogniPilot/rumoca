@@ -98,3 +98,32 @@ fn a_declaration_whose_identity_is_taken_fails_the_resolve() {
     assert_eq!(of_iterator.len(), 1, "{of_iterator:?}");
     assert!(of_iterator[0].contains("iterator `i`"), "{of_iterator:?}");
 }
+
+const SHORT: &str = "model Base parameter Real a[3]; end Base; \
+     model Short = Base(a = {i for i in 1:3});";
+
+/// The identity of the iterator in `class`'s modifier of `a`.
+fn modifier_iterator(source: &str, class: &str) -> rumoca_core::IndexBinderProvenance {
+    let tree = resolve_tree_source(source).into_inner();
+    let modification = &tree.definitions.classes[class].extends[0].modifications[0];
+    let ast::Expression::Modification { value, .. } = &modification.expr else {
+        panic!("the fixture modifies `a`: {:?}", modification.expr);
+    };
+    let ast::Expression::ArrayComprehension { indices, .. } = value.as_ref() else {
+        panic!("the modifier is an array constructor: {value:?}");
+    };
+    indices[0].binder.expect("a resolved iterator")
+}
+
+/// The modifier of a top-level short class is read outside the class
+/// (MLS §4.6.1), where there is no class: its iterator still belongs to the
+/// short class, so another short class above it does not renumber it.
+#[test]
+fn a_short_class_modifier_iterator_belongs_to_the_short_class() {
+    let alone = modifier_iterator(SHORT, "Short");
+    let with_another = format!("{SHORT} model Other = Base(a = {{i for i in 1:3}});");
+    let above = format!("model Above = Base(a = {{i for i in 1:3}}); {SHORT}");
+    assert_eq!(modifier_iterator(&above, "Short"), alone);
+    assert_eq!(modifier_iterator(&with_another, "Short"), alone);
+    assert_ne!(modifier_iterator(&with_another, "Other"), alone);
+}
