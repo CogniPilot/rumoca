@@ -748,10 +748,19 @@ fn render_function_call(func_call: &Value, cfg: &ExprConfig) -> RenderResult {
         return render_builtin_python(builtin, &args, cfg);
     }
 
-    let name = super::emitted_symbol(&raw_name, cfg)?;
+    let name = quoted_function_name(super::emitted_symbol(&raw_name, cfg)?, cfg);
 
     let args = render_args(func_call, cfg)?;
     Ok(format!("{}({})", name, args))
+}
+
+/// The name of a called function, as one quoted identifier when it is dotted
+/// and the target asks for that (`quote_function_names`).
+pub(crate) fn quoted_function_name(name: String, cfg: &ExprConfig) -> String {
+    if cfg.quote_function_names && name.contains('.') && !name.starts_with('\'') {
+        return format!("'{name}'");
+    }
+    name
 }
 
 /// Map Modelica.Math.* function names to their BuiltinCall equivalents.

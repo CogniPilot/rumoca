@@ -110,6 +110,38 @@ equation
 end Each;
 "#;
 
+const FUNCTIONS_MODEL: &str = "Functions";
+const FUNCTIONS_SOURCE: &str = r#"
+package Lib
+  function scale
+    input Real x;
+    output Real y;
+  protected
+    Real k = 2;
+  algorithm
+    y := k * x;
+  end scale;
+  function total
+    input Real v[3];
+    output Real s;
+  algorithm
+    s := 0;
+    for i in 1:3 loop
+      if v[i] > 0 then
+        s := s + v[i];
+      end if;
+    end for;
+  end total;
+end Lib;
+model Functions
+  Real x(start = 1);
+  Real z;
+equation
+  der(x) = -Lib.scale(x);
+  z = Lib.total({x, 2 * x, 3});
+end Functions;
+"#;
+
 /// A compiled smoke model plus the name the CLI would render it under.
 struct Fixture {
     model_name: &'static str,
@@ -826,5 +858,37 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "rust-fixed-ode-events.jinja <- rust-fixed-ode/events.rs".to_string(),
         ],
         "the shared render-environment inventory changed"
+    );
+}
+
+/// Base Modelica has no library to find a function in: the document declares
+/// each function the model calls, under its full name as one identifier, before
+/// the model (MCP-0031, grammar.md, start rule). A function body is statements:
+/// `:=` assigns (MLS §11.2.1) and `end if` closes an if statement (MLS §11.2.6).
+/// A component of a function that is neither input nor output is declared like
+/// the others: Base Modelica has no `protected` section (grammar.md, B22).
+#[test]
+fn base_modelica_declares_the_functions_the_model_calls() {
+    let fixture = compile_fixture(FUNCTIONS_MODEL, FUNCTIONS_SOURCE);
+    let files = render_target_files(&fixture.compiled, fixture.model_name, "base-modelica", None)
+        .unwrap_or_else(|error| panic!("base-modelica must render: {error:#}"));
+    let text = &files[0].content;
+    for expected in [
+        "function 'Lib.scale'\n  input Real x;\n  output Real y;\n  Real k = 2;\nalgorithm\n  y := (k * x);\nend 'Lib.scale';",
+        "function 'Lib.total'\n  input Real v[3];\n  output Real s;\nalgorithm\n  s := 0;\n  for i in 1:3 loop\n",
+        "if (v[i] > 0) then\n          s := (s + v[i]);\n      end if;\n  end for;\nend 'Lib.total';",
+        "der(x) = (-'Lib.scale'(x));",
+        "z = 'Lib.total'({x, (2 * x), 3});",
+    ] {
+        assert!(
+            text.contains(expected),
+            "base-modelica must print `{expected}`:\n{text}"
+        );
+    }
+    let functions = text.find("function 'Lib.total'").expect("function");
+    let model = text.find("model 'Functions'").expect("model");
+    assert!(
+        functions < model,
+        "base-modelica must declare the functions before the model:\n{text}"
     );
 }
