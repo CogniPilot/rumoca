@@ -1173,7 +1173,7 @@ fn render_field_access(fa: &Value, cfg: &ExprConfig) -> RenderResult {
 
 #[cfg(test)]
 mod tests {
-    use super::{render_c_float_literal, render_expression};
+    use super::{quoted_function_name, render_c_float_literal, render_expression};
     use crate::codegen::{ExprConfig, IfStyle};
     use minijinja::Value;
 
@@ -1205,6 +1205,16 @@ mod tests {
             }],
             span: rumoca_core::Span::DUMMY,
         }
+    }
+
+    #[test]
+    fn test_quoted_function_name_quotes_a_dotted_name_on_request() {
+        let mut cfg = ExprConfig::default();
+        assert_eq!(quoted_function_name("Lib.f".to_string(), &cfg), "Lib.f");
+        cfg.quote_function_names = true;
+        assert_eq!(quoted_function_name("Lib.f".to_string(), &cfg), "'Lib.f'");
+        assert_eq!(quoted_function_name("'Lib.f'".to_string(), &cfg), "'Lib.f'");
+        assert_eq!(quoted_function_name("f".to_string(), &cfg), "f");
     }
 
     #[test]
