@@ -75,7 +75,7 @@ fn verified_archive(root: &Path, spec: &LibrarySpec) -> Result<Vec<u8>> {
         verify_sha256(&data, &spec.sha256, &path.display().to_string())?;
         return Ok(data);
     }
-    let data = download_to_memory(&spec.url)?;
+    let data = crate::http_fetch::download_to_memory(&spec.url)?;
     verify_sha256(&data, &spec.sha256, &spec.url)?;
     let parent = path.parent().context("dependency archive has no parent")?;
     fs::create_dir_all(parent)?;

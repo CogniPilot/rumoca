@@ -1,9 +1,9 @@
 use super::{
     super::VerifyMslParityArgs, BaselineChoice, CompilerContractMigrationHeader,
-    DistributionMedian, InitialConditionStats, MSL_QUALITY_GATE_VERSION, MetricSchemaMigration,
-    MslQualityBaselineHeader, OmcContextMigration, PartialClassificationMigration,
-    PromotedBaselineBridge, RuntimeRatioStats, StateSelectionStats, TraceAccuracyStats,
-    choose_baseline, ensure_initialization_not_lost, load_baseline_header,
+    DistributionMedian, InitialConditionStats, MSL_QUALITY_BASELINE_ASSET_URL,
+    MSL_QUALITY_GATE_VERSION, MetricSchemaMigration, MslQualityBaselineHeader, OmcContextMigration,
+    PartialClassificationMigration, PromotedBaselineBridge, RuntimeRatioStats, StateSelectionStats,
+    TraceAccuracyStats, choose_baseline, ensure_initialization_not_lost, load_baseline_header,
     per_model_migration::ensure_trace_error_not_raised, require_promoted_asset,
     reviewed_affected_partial_models, reviewed_partial_model_names, validate_context_migration,
     validate_metric_schema_migration, validate_partial_classification_migration,
@@ -569,17 +569,22 @@ fn actual_header_binds_new_candidates_and_defers_historical_reader_activation() 
 #[test]
 fn a_failed_asset_download_fails_in_ci_and_is_announced_offline() {
     let mut lines = Vec::new();
-    let error = require_promoted_asset(true, None, &mut |line| lines.push(line.to_string()))
+    let why = || Err("HTTP 404 (storage BlobNotFound)".to_string());
+    let error = require_promoted_asset(true, why(), &mut |line| lines.push(line.to_string()))
         .unwrap_err()
         .to_string();
+    // The failure names the asset and why it could not be read.
     assert!(error.contains("CI never falls back"), "{error}");
-    let offline = require_promoted_asset(false, None, &mut |line| lines.push(line.to_string()));
+    assert!(error.contains(MSL_QUALITY_BASELINE_ASSET_URL), "{error}");
+    assert!(error.contains("BlobNotFound"), "{error}");
+    let offline = require_promoted_asset(false, why(), &mut |line| lines.push(line.to_string()));
     assert_eq!(offline.unwrap(), None);
     assert_eq!(lines.len(), 1);
     assert!(lines[0].contains("local/offline runs only"), "{lines:?}");
+    assert!(lines[0].contains("BlobNotFound"), "{lines:?}");
     let asset = PathBuf::from("asset.json");
     let mut quiet = Vec::new();
-    let found = require_promoted_asset(true, Some(asset.clone()), &mut |line| {
+    let found = require_promoted_asset(true, Ok(asset.clone()), &mut |line| {
         quiet.push(line.to_string())
     });
     assert_eq!(found.unwrap(), Some(asset));

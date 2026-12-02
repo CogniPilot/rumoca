@@ -5,6 +5,7 @@ mod coverage_gate;
 mod coverage_run_cmd;
 mod crate_dag_cmd;
 mod docs_cmd;
+mod http_fetch;
 mod licenses_cmd;
 mod lsp_benchmark_cmd;
 #[cfg(test)]

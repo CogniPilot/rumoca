@@ -156,6 +156,14 @@ pub(crate) struct VerifyMslRatchetArgs {
     accuracy_changes: Option<PathBuf>,
 }
 
+/// Arguments of `verify msl-promoted-asset`.
+#[derive(Debug, Args, Clone, PartialEq, Eq)]
+pub(crate) struct VerifyMslPromotedAssetArgs {
+    /// Where to write the downloaded asset
+    #[arg(long)]
+    out: PathBuf,
+}
+
 /// Arguments of `verify msl-accuracy-changes`.
 #[derive(Debug, Args, Clone, PartialEq, Eq)]
 pub(crate) struct VerifyMslAccuracyChangesArgs {
@@ -565,6 +573,9 @@ pub(crate) enum VerifyCommand {
     /// Generate the statement of every model whose mean channel error rose
     /// against the baseline (or delete it when none rose)
     MslAccuracyChanges(VerifyMslAccuracyChangesArgs),
+    /// Download the published MSL quality baseline (the release asset a
+    /// promotion judges against), or fail; never a fallback
+    MslPromotedAsset(VerifyMslPromotedAssetArgs),
     /// Re-measure a shard's watchdog-killed stages on the same runner, with
     /// only that stage's budget raised by the runner's speed
     MslRemeasure(msl_remeasure::VerifyMslRemeasureArgs),
@@ -764,8 +775,15 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::Binaries => test_cmd::run_workspace_binary_build(root),
         VerifyCommand::Docs => test_cmd::run_workspace_docs(root),
         VerifyCommand::MslParity(args) => parity_sweep::run(root, &args, &mut run_msl_quality_gate),
-        VerifyCommand::MslRatchet(args) => run_msl_ratchet(root, &args),
-        VerifyCommand::MslAccuracyChanges(args) => run_msl_accuracy_changes(root, &args),
+        VerifyCommand::MslRatchet(args) => msl_quality_baseline::run_ratchet(root, &args),
+        VerifyCommand::MslAccuracyChanges(args) => {
+            msl_quality_baseline::run_accuracy_changes(root, &args)
+        }
+        VerifyCommand::MslPromotedAsset(args) => msl_quality_baseline::run_promoted_asset(
+            root,
+            &args.out,
+            msl_quality_baseline::AssetSource::live().get,
+        ),
         VerifyCommand::MslRemeasure(args) => msl_remeasure::run(root, &args),
         VerifyCommand::Gate(args) => gate::run(root, &args),
         VerifyCommand::MslHotspots => run_msl_hotspot_flamegraphs(root),
@@ -773,44 +791,6 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::CorpusPin(args) => corpus_pin::run(root, &args),
         VerifyCommand::Embedded(args) => embedded::run(root, &args),
     }
-}
-
-fn run_msl_ratchet(root: &Path, args: &VerifyMslRatchetArgs) -> Result<()> {
-    let checked_in = args
-        .checked_in
-        .clone()
-        .unwrap_or_else(|| root.join(msl_quality_baseline::MSL_QUALITY_BASELINE_FALLBACK_REL));
-    let accuracy_changes = args
-        .accuracy_changes
-        .clone()
-        .unwrap_or_else(|| root.join(rumoca_msl_quality::ACCURACY_STATEMENT_FILE));
-    msl_quality_baseline::ratchet::promote_baseline_if_improved(
-        &args.source,
-        &args.baseline,
-        &checked_in,
-        &accuracy_changes,
-        &mut |line| println!("{line}"),
-    )
-    .map(|_| ())
-}
-
-fn run_msl_accuracy_changes(root: &Path, args: &VerifyMslAccuracyChangesArgs) -> Result<()> {
-    let checked_in = args
-        .checked_in
-        .clone()
-        .unwrap_or_else(|| root.join(msl_quality_baseline::MSL_QUALITY_BASELINE_FALLBACK_REL));
-    let out = args
-        .out
-        .clone()
-        .unwrap_or_else(|| root.join(rumoca_msl_quality::ACCURACY_STATEMENT_FILE));
-    let done = msl_quality_baseline::ratchet::write_accuracy_statement(
-        &args.source,
-        &args.baseline,
-        &checked_in,
-        &out,
-    )?;
-    println!("{done}");
-    Ok(())
 }
 
 fn run_examples_smoke(root: &Path) -> Result<()> {
