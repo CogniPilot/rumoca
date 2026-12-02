@@ -1,0 +1,10 @@
+maxAbsVector
+maxAbsMatrix
+isFiniteVector
+isFiniteMatrix
+determinant3
+spdResidual
+spdAccepted
+boxQPCheck
+boxQPWarmStartIterations
+frictionConeQPCheck

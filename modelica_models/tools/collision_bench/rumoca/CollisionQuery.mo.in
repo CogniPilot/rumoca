@@ -1,0 +1,8 @@
+model CollisionQuery "Select one native contact query"
+  input Real data[11] "{ax,ay,az,ra,bx,by,bz,rb or hx,hy,hz,isBox}";
+  output Real gap;
+equation
+  gap = if data[11] > 0.5 then
+    BenchKernels.sphereBox(data[1],data[2],data[3],data[4],data[5],data[6],data[7],data[8],data[9],data[10])
+    else BenchKernels.sphereSphere(data[1],data[2],data[3],data[4],data[5],data[6],data[7],data[8]);
+end CollisionQuery;

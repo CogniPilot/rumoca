@@ -1,0 +1,23 @@
+model OverlapRecovery "Two unconstrained spheres recovering from a prescribed overlap"
+  parameter Real radius(unit="m")=.25;
+  parameter Real initialDistance(unit="m")=.30;
+  parameter Real mass(unit="kg")=1;
+  final parameter Real inertia(unit="kg.m2")=.4*mass*radius^2;
+  inner MultiBodyLie.World world(g=0,enableAnimation=false);
+  inner MultiBodyLie.Collision.Scene scene(nStatic=0,mu={0});
+  MultiBodyLie.Parts.Body a(m=mass,I_11=inertia,I_22=inertia,I_33=inertia,
+    r_0(start={-initialDistance/2,0,0},each fixed=true),v_0(each start=0,each fixed=true),
+    angles_fixed=true,w_0_fixed=true);
+  MultiBodyLie.Parts.Body b(m=mass,I_11=inertia,I_22=inertia,I_33=inertia,
+    r_0(start={initialDistance/2,0,0},each fixed=true),v_0(each start=0,each fixed=true),
+    angles_fixed=true,w_0_fixed=true);
+  MultiBodyLie.Collision.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},size=[radius,0,0;radius,0,0]);
+  output Real xA[3]=a.r_0;
+  output Real xB[3]=b.r_0;
+  output Real vA[3]=a.v_0;
+  output Real vB[3]=b.v_0;
+equation
+  connect(a.frame_a,contacts.frames[1]);
+  connect(b.frame_a,contacts.frames[2]);
+  annotation(experiment(StopTime=.4,Interval=.001,Tolerance=1e-9));
+end OverlapRecovery;

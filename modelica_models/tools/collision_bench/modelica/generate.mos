@@ -1,0 +1,16 @@
+msl := getEnvironmentVar("MODELICA_MODELS_MSL");
+if msl == "" then
+  loaded := loadModel(Modelica, {"4.1.0"});
+else
+  loaded := loadFile(msl + "/Complex.mo") and
+    loadFile(msl + "/ModelicaServices 4.1.0/package.mo") and
+    loadFile(msl + "/Modelica 4.1.0/package.mo");
+end if;
+if not loaded then print(getErrorString()); exit(1); end if;
+if not loadFile(getEnvironmentVar("COLLISION_BENCH_PACKAGE")) then
+  print(getErrorString()); exit(1);
+end if;
+if not loadFile("BenchKernels.mo") then print(getErrorString()); exit(1); end if;
+translateModel(BenchKernels.Probe, fileNamePrefix="Probe");
+print(getErrorString());
+if not regularFileExists("Probe_functions.c") then exit(1); end if;
