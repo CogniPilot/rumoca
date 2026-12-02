@@ -4,6 +4,9 @@ This directory is a Modelica library root: point `MODELICAPATH` at it. It holds
 **libraries only**, two of them, each one root package with one version. The rules
 are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`; the architecture gate checks this file.
 
+Imported from CogniPilot/modelica_models at 08c3628 (206 commits) as one commit; the
+full history stays in that repository, which is archived read-only, not deleted.
+
 ## The libraries
 
 | Library | Holds | May import |
