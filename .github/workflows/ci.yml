@@ -434,10 +434,14 @@ jobs:
       - name: Build the rumoca CLI
         run: nix develop .#full --command cargo build --release -p rumoca --bin rumoca
 
-      - name: Check the Modelica library with rumoca
+      - name: Check the Modelica library release zip with rumoca
         run: |
+          set -euo pipefail
+          mkdir -p target/rml
+          infra/modelica_models/package_rml.sh check target/rml
+          unzip -q target/rml/rml-check.zip -d target/rml
           nix develop .#full --command infra/modelica_models/check_with_rumoca.sh \
-            target/release/rumoca target/msl/ModelicaStandardLibrary-4.1.0
+            target/release/rumoca target/msl/ModelicaStandardLibrary-4.1.0 target/rml/rml-check
 
   kani:
     if: github.event.action != 'closed'
@@ -3437,6 +3441,13 @@ jobs:
           # dependencies require ships next to them.
           cp infra/licenses/THIRD_PARTY_NOTICES.md release-assets/THIRD_PARTY_NOTICES.md
 
+          # RML, the rumoca Modelica library, for rumoca and any other tool. The
+          # v0.10.3 recovery builds a source without it.
+          if [ "${{ github.event_name }}" = push ]; then
+            tag="${{ steps.tag.outputs.name }}"
+            infra/modelica_models/package_rml.sh "${tag#v}" release-assets
+          fi
+
           echo "=== Downloaded structure ==="
           find artifacts -type f | sed -n '1,50p'
 
@@ -3529,10 +3540,12 @@ jobs:
           else
             gh release create ${{ steps.tag.outputs.name }} \
               --title "Release ${{ steps.tag.outputs.name }}" \
+              --notes "RML, the rumoca Modelica library, is vendor independent: plain standard Modelica for any tool (rml-${RELEASE_TAG#v}.zip)." \
               --generate-notes
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.tag.outputs.name }}
 
       - name: Upload release assets
         run: |

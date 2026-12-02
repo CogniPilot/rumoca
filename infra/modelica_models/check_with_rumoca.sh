@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Run the rumoca checks of the libraries in modelica/ (rumoca-checks.txt):
+# Run the rumoca checks of the libraries in modelica/, or in a copy of it
+# (rumoca-checks.txt):
 # each model is lowered, simulated or generated with the given CLI, and the
 # script fails if any of them fails, except those in rumoca-known-failures.txt.
 # That list is exact: a listed model that passes, fails without its expected
 # text, or is not checked fails the script too.
 #
-#   infra/modelica_models/check_with_rumoca.sh <rumoca-cli> <msl-dir>
+#   infra/modelica_models/check_with_rumoca.sh <rumoca-cli> <msl-dir> [library-dir]
 set -euo pipefail
 cli=$(realpath "$1")
 msl=$(realpath "$2")
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-root=$repo/modelica
+root=$(realpath "${3:-$repo/modelica}")
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 export MODELICAPATH=$msl
