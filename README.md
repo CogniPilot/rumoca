@@ -8,17 +8,17 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-**Rumoca is a Modelica compiler for scientific computing.** In Modelica, you write equations for how the parts of a system interact, whether you’re modeling the joints of a humanoid robot or the forces on a sail. Rumoca works out how to evaluate those equations.
+**Rumoca is a Modelica compiler for scientific computing.** It turns a Modelica package into a symbolic system of equations you can inspect, simulate, differentiate, or export as code. A robotics team can use the same dynamics to simulate a robot in Rust and optimize its trajectory in JAX.
 
 This **monorepo** brings the Rust compiler and the Rumoca Modelica Library of reusable components, systems, and worlds together in one Git repository.
 
-**[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Playground](https://cognipilot.github.io/rumoca/)**
+**[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Try the Playground in your browser](https://cognipilot.github.io/rumoca/)** (no installation required)
 
 ## Why Rumoca Exists
 
-Think of Rumoca as a cookbook for the age of AI. Each recipe captures a way to evaluate a set of equations efficiently. For example, if a matrix has many entries that are always zero, the compiler can skip work. An expert who improves that method can help everyone whose model has the same structure.
+Decades of engineering work are available in the Modelica Standard Library and other packages. Rumoca resolves the components and connections in a package so you can take its equations into the tools you already use. CasADi and JAX expose derivatives for optimization. CUDA kernels can evaluate candidate trajectories in parallel. Other targets generate allocation-free Rust for fixed-step simulation, C for embedded controllers, and experimental WebGPU kernels for the browser. [Code generation targets](docs/user-guide/src/codegen/targets.md)
 
-Engineers can build on decades of work in the Modelica Standard Library and other libraries, then choose how to use their equations. For example, a robotics team can use CasADi or JAX to differentiate a robot’s dynamics for trajectory optimization, or generate CUDA kernels to evaluate many candidate trajectories in parallel. Rumoca also generates allocation-free Rust for fixed-step simulation and C for embedded controllers. An experimental WebGPU target runs dynamics kernels in the browser. [Code generation targets](docs/user-guide/src/codegen/targets.md)
+Think of the compiler as a cookbook for the age of AI. A numerical method contributed by one domain can help another wherever their equations share structure. For example, a compiler that recognizes which matrix entries are always zero can skip those calculations in both a fluid model and a controller.
 
 [Benchmark results: TRELLIS.2 with PyTorch and propeller CFD with OpenFOAM](infra/benchmarks/README.md#recorded-comparisons)
 
@@ -35,16 +35,17 @@ Today, developers select a compilation target explicitly. Our goal is to let a r
 
 ## Quick start
 
-Install the CLI from [GitHub Releases](https://github.com/CogniPilot/rumoca/releases) or follow the [installation guide](https://cognipilot.github.io/rumoca/user-guide/getting-started/installation.html). From the repository root, run the bouncing-ball example with the installed CLI.
+Install the CLI from [GitHub Releases](https://github.com/CogniPilot/rumoca/releases) or follow the [installation guide](https://cognipilot.github.io/rumoca/user-guide/getting-started/installation.html). From the repository root, inspect the bouncing ball’s continuous equations, then simulate it long enough to see the first bounce.
 
 ```sh
-rumoca sim examples/models/Ball.mo --model Ball --t-end 1
+rumoca compile examples/models/Ball.mo --model Ball --emit dae-mo
+rumoca sim examples/models/Ball.mo --model Ball --t-end 3
 ```
 
-To run the same example from source, use the toolchain in [rust-toolchain.toml](rust-toolchain.toml). The root Nix flake also provides it through `nix develop`.
+Open `Ball_results.html` to see the height and velocity over time. To run from source, use the pinned Rust toolchain or enter the development shell with `nix develop`. [Toolchain](rust-toolchain.toml)
 
 ```sh
-cargo run -p rumoca --release -- sim examples/models/Ball.mo --model Ball --t-end 1
+cargo run -p rumoca --release -- sim examples/models/Ball.mo --model Ball --t-end 3
 ```
 
 ## Rumoca Modelica Library
@@ -65,6 +66,7 @@ Browse the systems and worlds, inspect their source, or download the library in 
 
 | Task | Where to start |
 | --- | --- |
+| Check which Modelica language features are supported | [Language support status](docs/user-guide/src/language/support-status.md) |
 | Build a simulation from an existing system and world | [Rumoca Library and composition example](modelica/Rumoca/README.md) |
 | Run simulations, choose a solver, or configure a scenario | [Simulation guide](docs/user-guide/src/simulation/running.md) and [scenario files](docs/user-guide/src/simulation/scenario-tomls.md) |
 | Generate code or export equations | [Targets and templates](docs/user-guide/src/codegen/targets.md) |
