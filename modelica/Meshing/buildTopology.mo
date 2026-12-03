@@ -47,8 +47,10 @@ algorithm
             sp:=if plus>0 then
               stride[idx[1],idx[2],idx[3]] else 0;
             if plus<>minus then
+              // A coarse side can border both solid and fine fluid. Tile the solid portion
+              // at classification resolution so it cannot overlap the fluid interface.
               s:=if min(sm,sp)>0 then
-                min(sm,sp) else max(sm,sp);
+                min(sm,sp) else if plane==0 or plane==n[axis] then max(sm,sp) else 1;
               if mod(a,s)==0 and mod(b,s)==0 then
                 positive:=minus>0 and (plus==0 or minus<plus);
                 label:=if min(minus,plus)>0 then

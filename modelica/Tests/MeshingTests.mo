@@ -12,6 +12,7 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     Real sections[3,3,4,3],angle;
     Real swept[:],change[:],vEnd[:];
     Integer walls=0,base, gapLabels[5,5,5], repaired[5,5,5];
+    Integer mixedIds[3,2,2],mixedStride[3,2,2];
     Boolean crease[12];
     Real bands[10,5],projected[10];
     Real sourceArea,wallArea,sourceVolume,wallVolume;
@@ -25,6 +26,12 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     m:=Meshing.levelSetMesh({0,0.5,1},{0,0.5,1},{0,0.5,1},planePhi);
     v:=Meshing.cellVolumes(m,true);
     assert(abs(sum(v)-0.5)<1e-12 and Meshing.bodyComponentCount(m)==1,"Linear interface with exact-zero nodes");
+    // One quadrant of a coarse leaf touches solid while the other three touch fine fluid.
+    mixedIds:=fill(1,3,2,2);mixedStride:=fill(2,3,2,2);
+    mixedIds[3,:,:]:={{-1,2},{3,4}};mixedStride[3,:,:]:={{0,1},{1,1}};
+    m:=Meshing.buildTopology(mixedIds,mixedStride,4,{0,0,0},{3,2,2});
+    v:=Meshing.cellVolumes(m,true);
+    assert(max(abs(v-{8,1,1,1}))<1e-10,"Mixed wall and fluid interface must close the coarse cell");
     // The resolved fluid lane between two plates is already manifold.
     gapLabels:=fill(0,5,5,5);
     gapLabels[2,:,:]:=fill(-1,5,5);
