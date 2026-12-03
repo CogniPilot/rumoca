@@ -8,20 +8,13 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Rumoca is a **monorepo**, meaning the team develops two related projects together in one Git repository.
-
-- **Rumoca Compiler** is the tool that reads Modelica equations, runs simulations, and generates code. Its implementation is written in Rust. [Compiler source](crates/)
-- **Rumoca Modelica Library** is a collection of models you can use and extend, from individual controllers to complete aircraft and simulation worlds. The models are written in standard Modelica and can also be used with other Modelica tools. [Library source](modelica/Rumoca/)
+Rumoca is a **monorepo**, a single Git repository that contains both the Rumoca Compiler, written in Rust, and the Rumoca Modelica Library of reusable models.
 
 **[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Playground](https://cognipilot.github.io/rumoca/)**
 
 ## Why Rumoca Exists
 
 Engineers often need the same model for simulation, controller design, and deployment. Rumoca reads the equations from a Modelica package and makes them available as a simulation, a symbolic system for analysis, or generated code. That lets teams reuse a model across tools without translating the equations by hand.
-
-## Rumoca Modelica Library
-
-The library provides reusable Modelica components for dynamics, control, and fluid simulation. It also includes complete systems and worlds you can combine, such as an aircraft and a wind tunnel. Browse the models, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/).
 
 ## Quick start
 
@@ -36,6 +29,10 @@ To run the same example from source, use the toolchain in [rust-toolchain.toml](
 ```sh
 cargo run -p rumoca --release -- sim examples/models/Ball.mo --model Ball --t-end 1
 ```
+
+## Rumoca Modelica Library
+
+The library provides standard Modelica components for dynamics, control, and fluid simulation. It also includes systems and worlds you can combine, such as an aircraft and a wind tunnel. Browse the models, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/).
 
 ## Working with models
 
