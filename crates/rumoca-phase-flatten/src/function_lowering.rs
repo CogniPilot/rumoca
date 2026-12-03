@@ -92,6 +92,8 @@ fn rewrite_decomposed_params_in_defaults(
         .chain(func.outputs.iter_mut())
         .chain(func.locals.iter_mut())
     {
+        parameter.shape_expr =
+            RecordFieldAccessRewriter { params }.rewrite_subscripts(&parameter.shape_expr);
         for expression in [
             &mut parameter.default,
             &mut parameter.min,

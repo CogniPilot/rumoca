@@ -2124,12 +2124,15 @@ fn resolve_certificate(
             }
             _ => values.insert(name, shape.clone()),
         }
+        bind_record_fields(flat, parameter, false, &mut values)?;
         parameters.push(shape);
     }
+    let assigned = assigned_function_targets(&function.body);
     let mut results = Vec::with_capacity(function.outputs.len());
     for result in &function.outputs {
         let shape = resolve_declared_shape(result, None, Some(&function.body), &values)?;
         values.insert(VarName::new(&result.name), shape.clone());
+        bind_record_fields(flat, result, !assigned.contains(&result.name), &mut values)?;
         results.push(shape);
     }
     // MLS §12.2 admits a declared dimension "given by the input formal
@@ -2139,7 +2142,6 @@ fn resolve_certificate(
     // literally, so a local's settled declaration value is bound before the
     // later locals whose extents read it — but only when the body never assigns
     // it, because a reassigned local has no single entry value to read.
-    let assigned = assigned_function_targets(&function.body);
     for local in &function.locals {
         let shape = resolve_declared_shape(local, None, Some(&function.body), &values)?;
         let name = VarName::new(&local.name);
@@ -2172,8 +2174,8 @@ fn resolve_certificate(
             }
             _ => values.insert(name, shape),
         }
+        bind_record_fields(flat, local, !assigned.contains(&local.name), &mut values)?;
     }
-    bind_record_fields(flat, function, &assigned, &mut values)?;
     infer_function_integer_bounds(&function.body, &mut values);
     Ok(FunctionShapeCertificate {
         key,
@@ -2196,66 +2198,58 @@ fn resolve_certificate(
 /// (`res.ns1` as a loop bound).
 fn bind_record_fields(
     flat: &flat::Model,
-    function: &rumoca_core::Function,
-    assigned: &HashSet<String>,
+    value: &rumoca_core::FunctionParam,
+    declaration_value: bool,
     values: &mut ShapeEnvironment,
 ) -> Result<(), ToDaeError> {
     let mut record_scopes: HashMap<VarName, ShapeEnvironment> = HashMap::new();
-    for (ordinal, value) in function
-        .inputs
-        .iter()
-        .chain(&function.outputs)
-        .chain(&function.locals)
-        .enumerate()
-    {
-        let projections = record_field_projections(value, flat);
-        let record = VarName::new(&value.name);
-        let arguments = match &value.default {
-            Some(Expression::FunctionCall {
-                is_constructor: true,
-                args,
-                ..
-            }) if ordinal >= function.inputs.len() && !assigned.contains(&value.name) => {
-                let fields = projections
-                    .iter()
-                    .filter(|(_, parent, _)| *parent == record)
-                    .count();
-                (args.len() == fields).then_some(args.as_slice())
-            }
-            _ => None,
+    let projections = record_field_projections(value, flat);
+    let record = VarName::new(&value.name);
+    let arguments = match &value.default {
+        Some(Expression::FunctionCall {
+            is_constructor: true,
+            args,
+            ..
+        }) if declaration_value => {
+            let fields = projections
+                .iter()
+                .filter(|(_, parent, _)| *parent == record)
+                .count();
+            (args.len() == fields).then_some(args.as_slice())
+        }
+        _ => None,
+    };
+    let mut field_ordinal = 0;
+    for (path, parent, field) in projections {
+        let mut shape = values.get(&parent).cloned().ok_or_else(|| {
+            ToDaeError::unsupported_flat(
+                "function shape proof",
+                format!("record field `{path}` has no proven parent shape"),
+                field.span,
+            )
+        })?;
+        let scope = record_scopes.get(&parent).unwrap_or(&*values);
+        let field_shape = resolve_declared_shape(field, None, None, scope)?;
+        let argument = if parent == record {
+            field_ordinal += 1;
+            arguments.and_then(|args| args.get(field_ordinal - 1))
+        } else {
+            None
         };
-        let mut field_ordinal = 0;
-        for (path, parent, field) in projections {
-            let mut shape = values.get(&parent).cloned().ok_or_else(|| {
-                ToDaeError::unsupported_flat(
-                    "function shape proof",
-                    format!("record field `{path}` has no proven parent shape"),
-                    field.span,
-                )
-            })?;
-            let scope = record_scopes.get(&parent).unwrap_or(&*values);
-            let field_shape = resolve_declared_shape(field, None, None, scope)?;
-            let argument = if parent == record {
-                field_ordinal += 1;
-                arguments.and_then(|args| args.get(field_ordinal - 1))
-            } else {
-                None
-            };
-            shape.extend(field_shape);
-            let settled = argument
-                .filter(|_| shape.is_empty())
-                .and_then(|argument| values.fold_value(argument))
-                .filter(is_scalar_value);
-            match settled {
-                Some(settled) => {
-                    record_scopes
-                        .entry(parent)
-                        .or_insert_with(|| values.clone())
-                        .bind_scalar_value(VarName::new(&field.name), settled.clone());
-                    values.bind_scalar_value(path, settled);
-                }
-                None => values.insert(path, shape),
+        shape.extend(field_shape);
+        let settled = argument
+            .filter(|_| shape.is_empty())
+            .and_then(|argument| values.fold_value(argument))
+            .filter(is_scalar_value);
+        match settled {
+            Some(settled) => {
+                record_scopes
+                    .entry(parent)
+                    .or_insert_with(|| values.clone())
+                    .bind_scalar_value(VarName::new(&field.name), settled.clone());
+                values.bind_scalar_value(path, settled);
             }
+            None => values.insert(path, shape),
         }
     }
     Ok(())

@@ -366,3 +366,52 @@ end W;
             .is_none()
     );
 }
+
+#[test]
+fn function_shape_selection_keeps_its_record_receiver() {
+    // MLS §§10.1, 12.4.4. Two instances share a field declaration but supply
+    // different extents. A protected record stays local to the function.
+    let flat = flatten_source(
+        r#"
+model Shapes
+  record Layout
+    Integer rows;
+  end Layout;
+  function selected
+    input Layout left;
+    input Layout right;
+    input Real u;
+    output Real a[left.rows]=fill(u, left.rows);
+    output Real b[right.rows]=fill(u, right.rows);
+  end selected;
+  function measured
+    input Integer rows;
+    input Real u;
+    output Real total;
+  protected
+    Layout localLayout=Layout(rows);
+    Real values[localLayout.rows]=fill(u, localLayout.rows);
+  algorithm
+    total:=sum(values);
+  end measured;
+  Real a[2],b[3],total=measured(4,time);
+equation
+  (a,b)=selected(Layout(2),Layout(3),time);
+end Shapes;
+"#,
+        "Shapes",
+    );
+    let function = flat
+        .functions
+        .values()
+        .find(|f| f.outputs.len() == 2)
+        .unwrap();
+    for (output, expected) in function.outputs.iter().zip(["left_rows", "right_rows"]) {
+        let [rumoca_core::Subscript::Expr { expr, .. }] = output.shape_expr.as_slice() else {
+            panic!("expected dependent extent");
+        };
+        assert!(
+            matches!(expr.as_ref(), rumoca_core::Expression::VarRef {name,..} if name.as_str()==expected)
+        );
+    }
+}
