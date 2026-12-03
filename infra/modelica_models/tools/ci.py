@@ -85,7 +85,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
 def find_repository_root(start: Path) -> Path:
     for directory in (start, *start.parents):
         if (directory / "Tests/run.mos").is_file() and (
-            directory / "Vehicles/package.mo"
+            directory / "Systems/package.mo"
         ).is_file():
             return directory
     raise TaskError(f"could not find the repository root above {start}")

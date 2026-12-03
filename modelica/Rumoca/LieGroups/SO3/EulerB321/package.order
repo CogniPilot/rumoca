@@ -8,3 +8,4 @@ log_map
 adjoint
 right_jacobian
 left_jacobian
+eulerFromQuaternion

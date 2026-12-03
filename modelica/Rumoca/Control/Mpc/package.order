@@ -5,3 +5,5 @@ gaussNewtonSqpStep
 PartialTranscription
 MultipleShooting
 Test
+pathIntegralUpdate
+selectCoordinateStep

@@ -114,7 +114,7 @@ model ManualGuidanceTests
     input Integer previous;
     output Integer position;
   algorithm
-    position := Vehicles.Interfaces.switchBandPosition(
+    position := Avionics.Radio.switchBandPosition(
       pwm_us, switchEdge_us, hysteresis_us, previous);
   end switchPosition;
 
@@ -311,9 +311,9 @@ equation
     "Mode switch band index is not monotone in the channel");
 
   // SCHEDULE LOOKUP used by the scripted transmitter.
-  assert(Vehicles.Interfaces.activeScheduleRow(-1.0, {0.0, 1.0, 2.0}) == 1
-    and Vehicles.Interfaces.activeScheduleRow(1.5, {0.0, 1.0, 2.0}) == 2
-    and Vehicles.Interfaces.activeScheduleRow(9.0, {0.0, 1.0, 2.0}) == 3,
+  assert(Avionics.Radio.activeScheduleRow(-1.0, {0.0, 1.0, 2.0}) == 1
+    and Avionics.Radio.activeScheduleRow(1.5, {0.0, 1.0, 2.0}) == 2
+    and Avionics.Radio.activeScheduleRow(9.0, {0.0, 1.0, 2.0}) == 3,
     "Scripted transmitter schedule lookup does not hold the last passed row");
 
   // GROUP STRUCTURE the manual source relies on. A twist generated only by the

@@ -35,7 +35,6 @@ end Example;
 
 | Package | |
 |---|---|
-| `Aerodynamics` | Sectional force models for lifting surfaces and rotors |
 | `Avionics` | Pure-Modelica sensor and navigation contracts |
 | `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |
 | `Collision` | Rigid-shape queries and balanced contact wrenches |
@@ -55,9 +54,9 @@ end Example;
 | `Polynomials` | Dimension-generic polynomial construction and analysis |
 | `RigidBody` | Reusable rigid-body dynamics |
 | `SLAM` | Visual inertial localization, mapping and loop closure |
+| `Simulation` | Compose a system and an environment in a common east-north-up frame |
 | `Systems` | Complete systems grouped by platform type |
 | `Tests` | Assertion-based tests for the reusable Modelica libraries |
-| `Vehicles` | Reusable vehicle plants and avionics interfaces |
 | `Vision` | Calibrated visual acquisition, matching and registration |
 | `Worlds` | Composed simulation environments |
 
@@ -69,3 +68,25 @@ Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Contributing: [docs/modelica/CONTRIBUTING.md](../../docs/modelica/CONTRIBUTING.md).
 Originally developed as CogniPilot/modelica_models.
+
+## Composing systems and worlds
+
+Select the world and system independently in a Modelica scenario. Each platform's `System.mo` adapts its native plant to the common world interface. Controllers and physical parameters can be modified on the plant.
+
+```modelica
+model TunnelFlight
+  extends Rumoca.Simulation.Scenario(
+    redeclare model Environment = Rumoca.Worlds.AucklandTwistedWindTunnel.World,
+    redeclare model PlatformType = Rumoca.Systems.FixedWing.Cubs2.System);
+end TunnelFlight;
+```
+
+The system supplies ENU station positions. The world returns wind, water velocity, free-surface height and terrain height at each station. The Ocean world exposes a per-station fitted-flow correction. The basin currently provides mean current and wave elevation, and the tunnel provides the commanded open jet. These fields have different fidelity. A platform package can also supply alternative dynamics, such as `Cubs2.Kinematic` for prescribed-airspeed route studies.
+
+## Licenses and attribution
+
+The Modelica sources, package metadata, original browser code and documentation are distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for authors, source projects and model-specific credits. The Ocean harbor terrain, fish models, crane, hull-flow cases and caustic tile were adapted from [CogniPilot Ocean Web](https://github.com/CogniPilot/ocean_web). The Auckland rig uses published AC33 sail geometry and tap positions.
+
+Every shared music and sound file has its own row with creator, source, license and edits in the [audio README](Worlds/Resources/Audio/README.md). The preview images, GLBs and visualization modules under the individual system and world packages are credited in [NOTICE](NOTICE), including the RDD2 preview by Cafitz3D (CC BY 4.0) and the marine-animal and diver artwork based on Quaternius assets (CC0).
+
+The Hobie race predictor and planner are adapted from the Apache-2.0 Ocean Web NPC controller. Sailing tactics own the VMG course selection. The three-knot Hobie predictor owns the sail polar, wind scenarios, heading limits and mark-approach cost. The reusable sampling update and coordinate-search step are in [Control.Mpc](Control/Mpc).

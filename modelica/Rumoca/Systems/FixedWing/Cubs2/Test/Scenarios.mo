@@ -29,7 +29,7 @@ equation
   {plant.ail, plant.elev, plant.rud, plant.thr} = actuatorCommand;
   time_s = time;
   position_m = plant.position;
-  euler_rad = Vehicles.Interfaces.eulerFromQuaternion(plant.quat);
+  euler_rad = LieGroups.SO3.EulerB321.eulerFromQuaternion(plant.quat);
   airspeed_m_s = plant.airspeed;
 end TakeoffOpenLoop;
 

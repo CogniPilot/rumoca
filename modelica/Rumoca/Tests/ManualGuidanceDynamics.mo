@@ -64,11 +64,11 @@ protected
 
 equation
   stickCommand = {
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
+    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
+    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
+    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
   throttleCommand =
-    Vehicles.Interfaces.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
+    Avionics.Radio.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
   selector.switchPwm_us = transmitter.channelPwm_us_out[5];
 
   held.engaged = true;

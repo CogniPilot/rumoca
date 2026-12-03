@@ -598,11 +598,11 @@ equation
   modeSelector.switchPwm_us = transmitter.channelPwm_us_out[5];
   avionics.mode = modeSelector.mode;
   avionics.pilot.stick = {
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
-    Vehicles.Interfaces.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
+    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[1]),
+    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[2]),
+    Avionics.Radio.centeredPwmToUnit(transmitter.channelPwm_us_out[3])};
   avionics.pilot.throttle =
-    Vehicles.Interfaces.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
+    Avionics.Radio.throttlePwmToUnit(transmitter.channelPwm_us_out[4]);
   flightMode = modeSelector.mode;
   referencePositionWorldEnu_m = avionics.reference.position;
   referenceVelocityWorldEnu_m_s = avionics.reference.velocity;

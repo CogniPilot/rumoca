@@ -405,7 +405,7 @@ def run_openmodelica(
             "\n".join(
                 [
                     'setCommandLineOptions("--std=3.6");',
-                    f'loadFile("{root / "Vehicles/package.mo"}");',
+                    f'loadFile("{root / "Systems/package.mo"}");',
                     "print(getErrorString());",
                     f'cd("{working}");',
                     "result := simulate(",

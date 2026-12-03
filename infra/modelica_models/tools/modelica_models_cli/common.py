@@ -23,7 +23,7 @@ def repository_root(start: Path | None = None) -> Path:
     for candidate in candidates:
         if (
             (candidate / "Tests/package.mo").is_file()
-            and (candidate / "Vehicles/package.mo").is_file()
+            and (candidate / "Systems/package.mo").is_file()
             and (candidate / "README.md").is_file()
         ):
             return candidate.resolve()

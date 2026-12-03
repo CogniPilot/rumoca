@@ -1,0 +1,128 @@
+[
+  {
+    "title": "Tiki Bar Mixer",
+    "file": "Music/tiki-bar-mixer.mp3",
+    "artist": "Kevin MacLeod",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2000006",
+    "changes": "Unmodified recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/tiki-bar-mixer.mp3"
+  },
+  {
+    "title": "Moonlight Beach",
+    "file": "Music/moonlight-beach.mp3",
+    "artist": "Kevin MacLeod",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2000005",
+    "changes": "Unmodified recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/moonlight-beach.mp3"
+  },
+  {
+    "title": "Thief in the Night",
+    "file": "Music/thief-in-the-night.mp3",
+    "artist": "Kevin MacLeod",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600019",
+    "changes": "Unmodified recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/thief-in-the-night.mp3"
+  },
+  {
+    "title": "Maccary Bay",
+    "file": "Music/maccary-bay.mp3",
+    "artist": "Kevin MacLeod, guitar by Brett VanDonsel",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500019",
+    "changes": "Unmodified recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/maccary-bay.mp3"
+  },
+  {
+    "title": "Mandeville",
+    "file": "Music/mandeville.mp3",
+    "artist": "Kevin MacLeod",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100809",
+    "changes": "Unmodified recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/mandeville.mp3"
+  },
+  {
+    "title": "Secret of Tiki Island",
+    "file": "Music/secret-of-tiki-island.mp3",
+    "artist": "Kevin MacLeod and Bryan Teoh",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600037",
+    "changes": "Unmodified recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/secret-of-tiki-island.mp3"
+  },
+  {
+    "title": "Vibing Over Venus",
+    "file": "Music/vibing-over-venus.mp3",
+    "artist": "Kevin MacLeod",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2300005",
+    "changes": "Unmodified recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/vibing-over-venus.mp3"
+  },
+  {
+    "title": "Wholesome",
+    "file": "Music/wholesome.mp3",
+    "artist": "Kevin MacLeod",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1900022",
+    "changes": "Unmodified recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/wholesome.mp3"
+  },
+  {
+    "title": "Spanish Ladies",
+    "file": "Music/spanish-ladies-radio.mp3",
+    "artist": "Ocean Web contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/ocean_web",
+    "changes": "Original piano performance of the traditional melody collected by Ralph Vaughan Williams, Journal of the Folk-Song Society 2(8), 1905, p. 179.",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Music/spanish-ladies-radio.mp3"
+  },
+  {
+    "title": "Rain and thunder",
+    "file": "Effects/dark-rainy-night.mp3",
+    "artist": "kindland",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/rain-and-thunders",
+    "changes": "Loudness matched, MP3 encoded",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/dark-rainy-night.mp3"
+  },
+  {
+    "title": "Underwater rumble",
+    "file": "Effects/underwater-rumble.flac",
+    "artist": "gmason",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/underwater-or-space-engine-rumble",
+    "changes": "From the deep rumble recording",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/underwater-rumble.flac"
+  },
+  {
+    "title": "Hull lapping",
+    "file": "Effects/hull-lapping.mp3",
+    "artist": "transitking",
+    "license": "CC0-1.0",
+    "source": "https://freesound.org/people/transitking/sounds/11505/",
+    "changes": "Four excerpts mixed to mono, crossfaded and encoded",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/hull-lapping.mp3"
+  },
+  {
+    "title": "Hull wash",
+    "file": "Effects/hull-wash.mp3",
+    "artist": "kurt (kurtisevan)",
+    "license": "CC-BY-3.0",
+    "source": "https://opengameart.org/content/stream-sounds",
+    "changes": "Cropped, crossfaded, filtered, mixed to mono and encoded",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/hull-wash.mp3"
+  },
+  {
+    "title": "Hull rush",
+    "file": "Effects/hull-rush.mp3",
+    "artist": "kurt (kurtisevan)",
+    "license": "CC-BY-3.0",
+    "source": "https://opengameart.org/content/stream-sounds",
+    "changes": "Cropped, crossfaded, filtered, mixed to mono and encoded",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/hull-rush.mp3"
+  }
+]

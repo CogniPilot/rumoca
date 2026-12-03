@@ -23,7 +23,7 @@ and transcriptions.</li>
 <p>A planner supplies position, velocity, acceleration and heading references.
 A navigation estimate supplies the measured physical state. Outer-loop commands
 feed attitude/rate control and allocation, then a plant under
-<a href=\"modelica://Rumoca.Vehicles\">Vehicles</a>. Keep reference and measurement frames
+<a href=\"modelica://Rumoca.Systems\">Systems</a>. Keep reference and measurement frames
 consistent; transport and actuator protocols belong at the vehicle boundary.</p>
     </html>"));
 end Control;

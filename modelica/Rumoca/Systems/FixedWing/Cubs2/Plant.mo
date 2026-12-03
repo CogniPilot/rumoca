@@ -1,6 +1,6 @@
 within Rumoca.Systems.FixedWing.Cubs2;
 model Plant "CUBS2 Sport Cub parameterization"
-  extends Vehicles.Templates.FixedWingPlant(
+  extends RigidBody.Flight.FixedWingPlant(
     vehicle_mass = 0.065,
     gravity = 9.81,
     Jx = 8.0e-4,

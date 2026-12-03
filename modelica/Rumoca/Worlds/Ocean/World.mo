@@ -1,11 +1,12 @@
 within Rumoca.Worlds.Ocean;
 model World "Single-clock marine world, with onboard perception and guidance"
+  extends Rumoca.Simulation.PartialEnvironment;
   parameter Boolean hobie=true "Choose the hull configuration at translation";
   parameter Real prevailingBearing=atan2(4,10);
-  input Real windSpeed(start=11),windBearing(start=prevailingBearing),seaState,epoch;
-  input Real sailingManual(start=1),rudder,trim,vang(start=.5),downhaul(start=0),deckManual,mainCar,jibCar,jibSheet;
-  input Real ballastManual,ballastX,ballastY,traffic[4,9];
-  input Real subManual(start=1),subPilot[4],navigationUp(start=0),navigationUpValid(start=0),flightManual(start=1),flightPilot[4],motorCut;
+  input Real windSpeed(start=11)=11,windBearing(start=prevailingBearing)=prevailingBearing,seaState=0,epoch=0;
+  input Real sailingManual(start=1)=1,rudder=0,trim=0,vang(start=.5)=.5,downhaul(start=0)=0,deckManual=0,mainCar=0,jibCar=0,jibSheet=0;
+  input Real ballastManual=0,ballastX=0,ballastY=0,traffic[4,9]=zeros(4,9);
+  input Real subManual(start=1)=1,subPilot[4]=zeros(4),navigationUp(start=0)=0,navigationUpValid(start=0)=0,flightManual(start=1)=1,flightPilot[4]=zeros(4),motorCut=0;
   Rumoca.Marine.Sailing.Sailboat boat(catamaran=hobie,mass=if hobie then 205 else 64,
     launchHeight=if hobie then .2 else .069,ballastMass=if hobie then 60 else 0,
     halfSpacing=if hobie then 1.02 else 0,deckZ=if hobie then .23 else .077,
@@ -54,7 +55,21 @@ model World "Single-clock marine world, with onboard perception and guidance"
   Real stripAlong[2,6],stripAcross[2];
   Real receiverPosition[9,2],receiverWater[9];
   discrete Real sampledWake[9](each start=0,each fixed=true),priorWake[9](each start=0,each fixed=true);
+  input Real wreckVelocityDelta[nSites,3](each unit="m/s")=zeros(nSites,3) "Local fitted CFD minus incident flow at each station, zero outside recorded coverage";
+  Real residual[nSites,2](each unit="m/s");
 equation
+  for i in 1:nSites loop
+    terrain[i]=Harbor.Bathymetry.plane(sites[i,1],sites[i,2]);
+    air[i,:]={wind.meanEast,wind.meanNorth,0};
+    surface[i]=boatWater.tide+Rumoca.Marine.Wreck.Perception.seaHeight(boatWater.tile,sites[i,1],sites[i,2])
+      +Rumoca.Marine.Environment.elevationAt(waves.height,sites[i,1]-waves.driftE,sites[i,2]-waves.driftN,waves.period);
+    for axis in 1:2 loop
+      residual[i,axis]=Modelica.Math.Vectors.interpolate(boatWater.profile[:,1],boatWater.profile[:,axis+1],
+        min(max(-sites[i,3],boatWater.profile[1,1]),boatWater.profile[size(boatWater.profile,1),1]));
+    end for;
+    water[i,:]=wreckVelocityDelta[i,:]+Rumoca.Marine.Environment.Current.meanVelocity(sites[i,3],boatWater.tide,boatWater.wind,
+      boatWater.bearing,boatWater.tidalEast,residual[i,:],Rumoca.Marine.Environment.Current.shelterAt(sites[i,:]));
+  end for;
   receiverPosition[1,:]=sub.position[1:2];
   receiverPosition[2:8,:]=sub.propPosition[:,1:2];
   receiverPosition[9,:]=drone.position[1:2];

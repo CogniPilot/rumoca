@@ -17,6 +17,7 @@ package Mpc "Online receding-horizon optimal control as a plain Modelica library
     <code>LinearAlgebra.solveSPD</code>). Selecting a transcription is one
     <code>redeclare</code> line in the consuming model, the same pattern as
     <code>Estimation.StrapdownINS.PartialEstimator</code>.</p>
+    <p>For sampled direct shooting, <code>selectCoordinateStep</code> selects between scored trial controls. <code>pathIntegralUpdate</code> combines Gaussian rollout perturbations with MPPI importance weights. The calling system supplies its dynamics, constraints and rollout cost.</p>
     <p>Execution is online and clocked: the transcription re-solves inside
     a <code>when sample(0.0, ocp.samplePeriod)</code> clause each control
     tick as a real-time iteration, warm-started by shifting the previous

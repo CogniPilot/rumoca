@@ -71,7 +71,7 @@ model Plant "RDD2 quadrotor with native avionics-facing connectors"
     "Specific-force vibration added to the sensed specific force";
 
 protected
-  Vehicles.Templates.QuadrotorPlant dynamics(
+  RigidBody.Flight.QuadrotorPlant dynamics(
     contactMomentWorld=contactMomentWorld,ground_z=groundAltitude,exposedFraction=exposedFraction,fluidForceWorld=fluidForceWorld,
     windWorld = windWorld,
     vehicle_mass = vehicleMass_kg,

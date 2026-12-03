@@ -36,10 +36,10 @@ protected
 
 equation
   stickCommand = {
-    -Vehicles.Interfaces.centeredPwmToUnit(pwm_us[1]),
-    -Vehicles.Interfaces.centeredPwmToUnit(pwm_us[2]),
-    Vehicles.Interfaces.centeredPwmToUnit(pwm_us[4]),
-    Vehicles.Interfaces.throttlePwmToUnit(pwm_us[3])};
+    -Avionics.Radio.centeredPwmToUnit(pwm_us[1]),
+    -Avionics.Radio.centeredPwmToUnit(pwm_us[2]),
+    Avionics.Radio.centeredPwmToUnit(pwm_us[4]),
+    Avionics.Radio.throttlePwmToUnit(pwm_us[3])};
   armCommand = MathUtilities.clip((pwm_us[3] - 1000.0) / 50.0, 0.0, 1.0);
   onboardStabilizer.armed = armCommand;
   onboardStabilizer.pilotCommand = stickCommand;

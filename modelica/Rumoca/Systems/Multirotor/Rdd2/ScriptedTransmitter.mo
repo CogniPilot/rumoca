@@ -26,14 +26,14 @@ equation
       "ScriptedTransmitter event times must be strictly ascending");
   end for;
 
-  channelPwm_us_out = Vehicles.Interfaces.scheduledChannels(
+  channelPwm_us_out = Avionics.Radio.scheduledChannels(
     time, eventTime_s, channelPwm_us);
 
   annotation(Documentation(info = "<html>
     <p>Models the pilot's radio as what a receiver actually delivers: raw
     pulse widths per channel, held between frames. Normalization is left to
-    <code>Vehicles.Interfaces.centeredPwmToUnit</code> and
-    <code>Vehicles.Interfaces.throttlePwmToUnit</code> and mode decoding to
+    <code>Avionics.Radio.centeredPwmToUnit</code> and
+    <code>Avionics.Radio.throttlePwmToUnit</code> and mode decoding to
     <code>Systems.Multirotor.Rdd2.FlightModeSelector</code>, so a closed-loop test
     exercises the same conversion chain a flight would.</p>
     <p>Channel order is {roll, pitch, yaw, throttle, mode switch}. Roll

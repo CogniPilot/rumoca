@@ -1,0 +1,13 @@
+within Rumoca.Systems.Sailboat.Hobie16;
+model System "World-coupled Hobie16"
+  extends Rumoca.Simulation.PartialSystem(final nSites=1);
+  Plant plant(windEast=air[1,1],windNorth=air[1,2],currentEast=water[1,1],currentNorth=water[1,2],
+    waveHeight=surface[1],waveRoll=0,wavePitch=0,orbitalEast=0,orbitalNorth=0,orbitalUp=water[1,3],
+    useSectionWater=0,sectionWater=zeros(2,6),previousWater=zeros(2,6),waterStamp=0,
+    manualHelm=0,rudderInput=0,trimInput=0,vangInput=.5,downhaulInput=0,swellAmplitude=0,
+    reachTrial=0,deckManual=0,mainCarInput=0,jibCarInput=0,jibTrimInput=0,
+    ballastManual=0,ballastCmdX=0,ballastCmdY=0,traffic=zeros(4,9),committeeLoad=zeros(6),
+    wakeEast=0,wakeNorth=0,wakeYaw=0);
+equation
+  sites[1,:]={plant.east,plant.north,plant.heave};
+end System;

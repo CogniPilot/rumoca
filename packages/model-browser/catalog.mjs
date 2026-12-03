@@ -6,7 +6,7 @@ function details(item) {
   const body = $('details');
   body.replaceChildren(element('span',item.category,'type'),element('h2',item.name),element('p',item.description),element('code',item.model));
   const links = element('ul');
-  for (const [label,url] of [['Browse package source',item.repository],['View '+item.source.split('/').pop(),item.source],...item.components.map(c=>[c.name,c.url]),...item.resources.map(r=>[r.name,r.url])]) {
+  for (const [label,url] of [['Browse package source',item.repository],['View '+item.source.split('/').pop(),item.source],...item.variants.map(v=>[v.model,v.url]),...item.components.map(c=>[c.name,c.url]),...item.resources.map(r=>[r.name,r.url])]) {
     const a = element('a',label); a.href = url;
     const li = element('li'); li.append(a); links.append(li);
   }

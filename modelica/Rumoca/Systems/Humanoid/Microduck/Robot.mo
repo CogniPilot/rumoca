@@ -18,6 +18,7 @@ model Robot "Named MultiBody assembly with editable component defaults"
   parameter Real cooling(unit = "W/K")=0.2;
   parameter Real batteryEnergy(unit = "J")=20000;
   parameter Real goal[3](each unit = "m")={0.60,0,0.12};
+  input Real floorElevation(unit="m")=0;
   input Real action[15]={0,0,0,0,0,0,0,0,0,-1,0,0,0,0,0};
   input Boolean usePolicyPosition=false;
   input Real policyPosition[15](each unit = "rad")=zeros(15) "Native proposed radians; each servo enforces its physical limits";
@@ -103,23 +104,23 @@ model Robot "Named MultiBody assembly with editable component defaults"
   C.TofMount tofMount;
   C.LeftSoleMount leftSole;
   C.RightSoleMount rightSole;
-  C.SoleContact leftSoleContact(footLength=footLength,footWidth=footWidth);
-  C.SoleContact rightSoleContact(footLength=footLength,footWidth=footWidth);
-  C.BodyContact trunkContact(point=trunk.r_CM,radiusValue=0.012);
-  C.BodyContact leftHipYawLinkContact(point=leftHipYawLink.r_CM,radiusValue=0.012);
-  C.BodyContact leftHipRollLinkContact(point=leftHipRollLink.r_CM,radiusValue=0.012);
-  C.BodyContact leftUpperLegContact(point=leftUpperLeg.r_CM,radiusValue=0.012*leftUpperLeg.lengthScale);
-  C.BodyContact leftLowerLegContact(point=leftLowerLeg.r_CM,radiusValue=0.012*leftLowerLeg.lengthScale);
-  C.BodyContact leftFootContact(point=leftFoot.r_CM,radiusValue=0.012);
-  C.BodyContact neckLinkContact(point=neckLink.r_CM,radiusValue=0.012);
-  C.BodyContact headPitchLinkContact(point=headPitchLink.r_CM,radiusValue=0.012);
-  C.BodyContact headYawLinkContact(point=headYawLink.r_CM,radiusValue=0.012);
-  C.BodyContact headContact(point=head.r_CM,radiusValue=0.012);
-  C.BodyContact rightHipYawLinkContact(point=rightHipYawLink.r_CM,radiusValue=0.012);
-  C.BodyContact rightHipRollLinkContact(point=rightHipRollLink.r_CM,radiusValue=0.012);
-  C.BodyContact rightUpperLegContact(point=rightUpperLeg.r_CM,radiusValue=0.012*rightUpperLeg.lengthScale);
-  C.BodyContact rightLowerLegContact(point=rightLowerLeg.r_CM,radiusValue=0.012*rightLowerLeg.lengthScale);
-  C.BodyContact rightFootContact(point=rightFoot.r_CM,radiusValue=0.012);
+  C.SoleContact leftSoleContact(groundHeight=floorElevation,footLength=footLength,footWidth=footWidth);
+  C.SoleContact rightSoleContact(groundHeight=floorElevation,footLength=footLength,footWidth=footWidth);
+  C.BodyContact trunkContact(groundHeight=floorElevation,point=trunk.r_CM,radiusValue=0.012);
+  C.BodyContact leftHipYawLinkContact(groundHeight=floorElevation,point=leftHipYawLink.r_CM,radiusValue=0.012);
+  C.BodyContact leftHipRollLinkContact(groundHeight=floorElevation,point=leftHipRollLink.r_CM,radiusValue=0.012);
+  C.BodyContact leftUpperLegContact(groundHeight=floorElevation,point=leftUpperLeg.r_CM,radiusValue=0.012*leftUpperLeg.lengthScale);
+  C.BodyContact leftLowerLegContact(groundHeight=floorElevation,point=leftLowerLeg.r_CM,radiusValue=0.012*leftLowerLeg.lengthScale);
+  C.BodyContact leftFootContact(groundHeight=floorElevation,point=leftFoot.r_CM,radiusValue=0.012);
+  C.BodyContact neckLinkContact(groundHeight=floorElevation,point=neckLink.r_CM,radiusValue=0.012);
+  C.BodyContact headPitchLinkContact(groundHeight=floorElevation,point=headPitchLink.r_CM,radiusValue=0.012);
+  C.BodyContact headYawLinkContact(groundHeight=floorElevation,point=headYawLink.r_CM,radiusValue=0.012);
+  C.BodyContact headContact(groundHeight=floorElevation,point=head.r_CM,radiusValue=0.012);
+  C.BodyContact rightHipYawLinkContact(groundHeight=floorElevation,point=rightHipYawLink.r_CM,radiusValue=0.012);
+  C.BodyContact rightHipRollLinkContact(groundHeight=floorElevation,point=rightHipRollLink.r_CM,radiusValue=0.012);
+  C.BodyContact rightUpperLegContact(groundHeight=floorElevation,point=rightUpperLeg.r_CM,radiusValue=0.012*rightUpperLeg.lengthScale);
+  C.BodyContact rightLowerLegContact(groundHeight=floorElevation,point=rightLowerLeg.r_CM,radiusValue=0.012*rightLowerLeg.lengthScale);
+  C.BodyContact rightFootContact(groundHeight=floorElevation,point=rightFoot.r_CM,radiusValue=0.012);
 protected
   final parameter Real startHeight=Systems.Humanoid.Microduck.Mechanics.initialHeight(
     {0,1,2,3,4,5,1,7,8,9,1,11,12,13,14},

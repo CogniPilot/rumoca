@@ -44,7 +44,7 @@ model ClosedLoopVehicle
   output Real rollCommand_rad;
 
 equation
-  euler_rad = Vehicles.Interfaces.eulerFromQuaternion(plant.quat);
+  euler_rad = LieGroups.SO3.EulerB321.eulerFromQuaternion(plant.quat);
   avionics.position_m = plant.position;
   avionics.euler_rad = euler_rad;
   avionics.velocity_m_s = plant.velocity;

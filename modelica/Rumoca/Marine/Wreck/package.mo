@@ -34,6 +34,14 @@ package Wreck "Submerged survey vehicle, wreck contact and sensor navigation"
     input Real hullSurfaceOffset=0, propSurfaceOffset[7]=zeros(7)
       "Additional local free-surface elevation at the hull and at each propeller [m]";
     Marine.Environment.WaterColumn ocean(pos=body.r_0,windSpeed=windSpeed,windDirection=windDirection);
+    input Real ambientVelocity[3](each unit="m/s")=ocean.velocity;
+    input Real ambientWind[3](each unit="m/s")={ocean.wind*cos(ocean.bearing),ocean.wind*sin(ocean.bearing),0};
+    input Real ambientPressure(unit="Pa")=ocean.gaugePressure;
+    input Real centerElevation(unit="m")=ocean.surface+hullSurfaceOffset;
+    input Real propElevation[7](each unit="m")={propSurfaceOffset[i]+ocean.tide+
+      Perception.seaHeight(ocean.tile,propPosition[i,1],propPosition[i,2]) for i in 1:7};
+    parameter Boolean useWreckContact=true "Resolve contact with the reference wreck scene";
+    input Real floorElevation(unit="m")=-13.7;
     output Real waveHeight[SpectralSea.N,SpectralSea.N]=ocean.tile;
     output Real seaLevel=ocean.tide, windActual=ocean.wind;
     output Real specificForce[3]=loads.force/dryMass, rates[3]=body.w_a;
@@ -60,7 +68,7 @@ package Wreck "Submerged survey vehicle, wreck contact and sensor navigation"
     Real propPosition[7,3],propDiskHeight[7],diskCut[7],localSurface[7];
     output Real propWet[7];
     Real shaftDemand[7], tipDynamicPressure[7];
-    output Real position[3]=body.r_0, orientation[4]=body.Q, velocity[3]=body.frame_a.v, yawRate=body.w_a[3], pressure=ocean.gaugePressure, current[3]=ocean.velocity, tankLitres[2]=1000*{fore.volume,aft.volume}, motor[6]=thrust;
+    output Real position[3]=body.r_0, orientation[4]=body.Q, velocity[3]=body.frame_a.v, yawRate=body.w_a[3], pressure=ambientPressure, current[3]=ambientVelocity, tankLitres[2]=1000*{fore.volume,aft.volume}, motor[6]=thrust;
     output Real nav[3](start={-5,0,0},each fixed=true) "East, north, yaw from onboard sensors";
     output Real cornerScore, visualWeight;
     discrete Real edge[6](each start=0,each fixed=true), Ji[6,6](each start=0,each fixed=true), Jj[6,6](each start=0,each fixed=true);
@@ -141,30 +149,36 @@ package Wreck "Submerged survey vehicle, wreck contact and sensor navigation"
     shaftDemand=cat(1,thrust,{lateralThrust});
     for i in 1:7 loop
       propPosition[i,:]=body.r_0+transpose(body.frame_a.R.T)*propMount[i,:];
-      localSurface[i]=propSurfaceOffset[i]+seaLevel+Perception.seaHeight(ocean.tile,propPosition[i,1],propPosition[i,2]);
+      localSurface[i]=propElevation[i];
       propDiskHeight[i]=.5*propellerDiameter*sqrt(max(0,1-(up*propAxis[i,:])^2));
       diskCut[i]=max(-1,min(1,(localSurface[i]-propPosition[i,3])/max(.001,propDiskHeight[i])));
       propWet[i]=.5+(asin(diskCut[i])+diskCut[i]*sqrt(max(0,1-diskCut[i]^2)))/pi;
       appliedThrust[i]=(propWet[i]+(1-propWet[i])*airDensity/rho)*shaftDemand[i];
       propellerRPM[i]=60*shaftDemand[i]/sqrt(rho*thrustCoefficient*propellerDiameter^4*sqrt(shaftDemand[i]^2+0.0001));
       tipDynamicPressure[i]=0.5*rho*(pi*propellerDiameter*propellerRPM[i]/60)^2;
-      cavitation[i]=propWet[i]*max(0,min(1,1-(101325+ocean.gaugePressure-2300)/(inceptionNumber*max(1,tipDynamicPressure[i]))));
+      cavitation[i]=propWet[i]*max(0,min(1,1-(101325+ambientPressure-2300)/(inceptionNumber*max(1,tipDynamicPressure[i]))));
     end for;
-    fore.pressure=ocean.gaugePressure;
-    aft.pressure=ocean.gaugePressure;
+    fore.pressure=ambientPressure;
+    aft.pressure=ambientPressure;
     fore.target=max(0,min(fore.capacity,0.00042-0.00010*verticalError-0.0002*pitch));
     aft.target=max(0,min(aft.capacity,0.00042-0.00010*verticalError+0.0002*pitch));
     up=body.frame_a.R.T*{0,0,1};
-    wet=max(0,min(1,(ocean.surface+hullSurfaceOffset-body.r_0[3]+0.16)/0.32));
+    wet=max(0,min(1,(centerElevation-body.r_0[3]+0.16)/0.32));
     buoy=rho*g*displaced*wet*up;
     ballast=-g*(fore.mass+aft.mass)*up;
-    rel=body.frame_a.v-body.frame_a.R.T*ocean.velocity;
-    apparentAir=body.frame_a.R.T*({ocean.wind*cos(ocean.bearing),ocean.wind*sin(ocean.bearing),0}-body.v_0)
+    rel=body.frame_a.v-body.frame_a.R.T*ambientVelocity;
+    apparentAir=body.frame_a.R.T*(ambientWind-body.v_0)
       -cross(body.w_a,windageCenter);
     windForce=0.5*airDensity*(1-wet)*windageCdA.*apparentAir.*abs(apparentAir);
     effectiveMass=fill(dryMass+fore.mass+aft.mass,3)+addedMass;
     loads.force=dryMass*(netForce ./ effectiveMass+g*up);
-    (contactTarget,momentTarget)=structureContact(body.r_0,body.frame_a.R.T,body.v_0,body.w_a);
+    if useWreckContact then
+      (contactTarget,momentTarget)=structureContact(body.r_0,body.frame_a.R.T,body.v_0,body.w_a);
+    else
+      (contactTarget,momentTarget)=MultiBodyLie.Contact.groundWrench(body.r_0,body.frame_a.R.T,body.w_a,body.v_0,
+        [0.49,0,.08;-.45,0,.08;.36,.31,-.03;.36,-.31,-.03;-.38,.31,-.03;-.38,-.31,-.03],
+        {.19,.19,.14,.14,.14,.14},1300,.8,.22,.0003,.12,floorElevation);
+    end if;
     der(contactForce)=(contactTarget-contactForce)/0.014;
     der(contactMoment)=(momentTarget-contactMoment)/0.014;
     netForce=windForce+buoy+ballast-dryMass*g*up-cross(body.w_a,addedMass.*rel)-wet*(3*rel+drag.*rel.*abs(rel))+transpose(propAxis)*appliedThrust;

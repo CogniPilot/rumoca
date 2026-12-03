@@ -164,12 +164,12 @@ equation
     wheelForces[k] = noEvent(if wheelTravel[k]<-reboundLimit then 0 else
       max(0,cornerLoad+wheelRate[k]*supportedTravel[k]+bumpRate*max(0,supportedTravel[k]-bumpEngagement)
         -damperRate[k]*wheelVerticalRate[k]));
-    wheelRest[k,:] = Rumoca.Vehicles.Ground.bodyOffsetPointENU(zeros(3),attitude,
+    wheelRest[k,:] = Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),attitude,
       {side[k],along[k],wheelRadius});
     heightFloor[k] = ground[k]+wheelRadius-wheelRest[k,3]-jounceLimit*verticalScale;
     jounce[k] = max(-reboundLimit,min(jounceLimit,
       (ground[k]+wheelRadius-state[7]-wheelRest[k,3])/verticalScale));
-    wheelOffset[k,:] = Rumoca.Vehicles.Ground.bodyOffsetPointENU(zeros(3),attitude,{0,0,jounce[k]});
+    wheelOffset[k,:] = Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),attitude,{0,0,jounce[k]});
     wheelsENU[k,:] = chassisENU+wheelRest[k,:]+wheelOffset[k,:];
     suspensionENU[k,:] = chassisENU+wheelRest[k,:];
     wheelNormal[k] = wheelForces[k];
@@ -202,5 +202,5 @@ equation
   steerAtWheel = {wheelSteer[1],wheelSteer[2],0,0};
   driveBrakeENU[1,:] = direction*driveForce*{sin(yaw),cos(yaw),0};
   driveBrakeENU[2,:] = -direction*brakeForce*{sin(yaw),cos(yaw),0};
-  cameraENU = Rumoca.Vehicles.Ground.bodyOffsetPointENU(chassisENU,attitude,roof);
+  cameraENU = Rumoca.RigidBody.Ground.bodyOffsetPointENU(chassisENU,attitude,roof);
 end Plant;
