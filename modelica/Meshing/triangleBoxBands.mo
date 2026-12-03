@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 within Meshing;
 function triangleBoxBands "Centre intervals for intersection of a triangle with a translated axis-aligned box"
   input Real vertices[3,3] "Three corner positions in a common Cartesian frame";
@@ -19,5 +20,5 @@ algorithm
     radius:=abs(direction)*halfExtent;
     bands[q,:]:={direction[1],direction[2],direction[3],min(projection)-radius,max(projection)+radius};
   end for;
-  annotation(Documentation(info="<html><p>First restrict candidate centres using the triangle bounds expanded by the box half-widths along X, Y and Z. The remaining ten axes are the triangle normal and the cross products of its three edges with the Cartesian axes. A centre intersects when its projection lies in every interval. A zero axis imposes no constraint. Coordinates can be scaled per axis before computing the bands.</p></html>"));
+  annotation(Documentation(info="<html><p>First restrict candidate centres using the triangle bounds expanded by the box half-widths along X, Y and Z. The separating-axis triangle test follows Akenine-Möller (2001), <a href=\"https://doi.org/10.1080/10867651.2001.10487535\">Fast 3D Triangle-Box Overlap Testing</a>. The remaining ten axes are the triangle normal and the cross products of its three edges with the Cartesian axes. A centre intersects when its projection lies in every interval. A zero axis imposes no constraint. Coordinates can be scaled per axis before computing the bands.</p></html>"));
 end triangleBoxBands;
