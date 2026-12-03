@@ -81,6 +81,9 @@ pub(crate) fn render_expression(expr: &Value, cfg: &ExprConfig) -> RenderResult 
     if let Ok(field_access) = get_field(expr, "FieldAccess") {
         return render_field_access(&field_access, cfg);
     }
+    if let Ok(conversion) = get_field(expr, "StringConversion") {
+        return render_string_conversion(&conversion, cfg);
+    }
     // Unit variants (e.g. Empty) serialize as plain strings, not objects,
     // so get_field() won't match them — check string representation instead.
     let s = expr.to_string();
@@ -470,6 +473,10 @@ fn render_builtin(builtin: &Value, cfg: &ExprConfig) -> RenderResult {
             let inner = required_arg(&args_val, idx, &format!("BuiltinCall {func_name}"))?;
             return render_expression(&inner, cfg);
         }
+        // A Modelica text dump prints the operator as written (MLS 3.7 §16).
+        "Sample" | "Clock" | "Previous" | "Hold" | "FirstTick" | "NoClock" | "SubSample"
+        | "SuperSample" | "ShiftSample" | "BackSample"
+            if cfg.modelica_builtins => {}
         "Sample" => {
             return Err(render_err(
                 "BuiltinCall Sample must be lowered into clock/event metadata and ordinary equations before template rendering",
@@ -588,6 +595,15 @@ fn render_builtin_modelica(func_name: &str, args: &str, _cfg: &ExprConfig) -> St
         // MLS §3.7.4.5 spells the operator in camel case; the lowercase fallback
         // below would emit Modelica that no longer names the builtin.
         "SemiLinear" => format!("semiLinear({})", args),
+        // The clock operators of MLS 3.7 §16 are spelled in camel case, and
+        // the clock constructor is `Clock`.
+        "Clock" => format!("Clock({})", args),
+        "FirstTick" => format!("firstTick({})", args),
+        "NoClock" => format!("noClock({})", args),
+        "SubSample" => format!("subSample({})", args),
+        "SuperSample" => format!("superSample({})", args),
+        "ShiftSample" => format!("shiftSample({})", args),
+        "BackSample" => format!("backSample({})", args),
         _ => format!("{}({})", func_name.to_lowercase(), args),
     }
 }
@@ -725,18 +741,20 @@ fn render_chained_minmaxsum_elements(
 fn render_function_call(func_call: &Value, cfg: &ExprConfig) -> RenderResult {
     let raw_name = render_name_field(func_call, "name", "FunctionCall")?;
 
-    if matches!(
-        raw_name.as_str(),
-        "Clock"
-            | "previous"
-            | "hold"
-            | "firstTick"
-            | "noClock"
-            | "subSample"
-            | "superSample"
-            | "shiftSample"
-            | "backSample"
-    ) {
+    if !cfg.modelica_builtins
+        && matches!(
+            raw_name.as_str(),
+            "Clock"
+                | "previous"
+                | "hold"
+                | "firstTick"
+                | "noClock"
+                | "subSample"
+                | "superSample"
+                | "shiftSample"
+                | "backSample"
+        )
+    {
         return Err(render_err(format!(
             "FunctionCall {raw_name} must be lowered with its clock schedule before template rendering"
         )));
@@ -1171,6 +1189,40 @@ fn render_field_access(fa: &Value, cfg: &ExprConfig) -> RenderResult {
     Ok(format!("{base}.{field}"))
 }
 
+/// `String(value, ...)` (MLS 3.7 §3.7.1.2). Only a Modelica text dump prints
+/// it, with its named options or its format string; every other target is
+/// refused by name, since it has no string runtime to print to.
+fn render_string_conversion(conversion: &Value, cfg: &ExprConfig) -> RenderResult {
+    if !cfg.modelica_builtins {
+        return Err(render_err(
+            "String conversion has no rendering for this target; only Modelica text prints it",
+        ));
+    }
+    let value = get_field(conversion, "value")
+        .map_err(|_| render_err("String conversion missing 'value' field"))?;
+    let mut args = vec![render_expression(&value, cfg)?];
+    let format = get_field(conversion, "format")
+        .map_err(|_| render_err("String conversion missing 'format' field"))?;
+    if let Ok(options) = get_field(&format, "Options") {
+        for (field, name) in [
+            ("minimum_length", "minimumLength"),
+            ("left_justified", "leftJustified"),
+            ("significant_digits", "significantDigits"),
+        ] {
+            if let Ok(option) = get_field(&options, field) {
+                args.push(format!("{name} = {}", render_expression(&option, cfg)?));
+            }
+        }
+    } else if let Ok(format) = get_field(&format, "Format") {
+        let value = get_field(&format, "value")
+            .map_err(|_| render_err("String conversion format missing 'value' field"))?;
+        args.push(format!("format = {}", render_expression(&value, cfg)?));
+    } else {
+        return Err(render_err("String conversion has an unknown format"));
+    }
+    Ok(format!("String({})", args.join(", ")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{quoted_function_name, render_c_float_literal, render_expression};
@@ -1306,6 +1358,59 @@ mod tests {
             let result = render_expression(&Value::from_serialize(&indexed), &cfg).unwrap();
             assert_eq!(result, "profile[size(profile, 1)]");
         }
+    }
+
+    #[test]
+    fn a_string_conversion_prints_as_modelica_text_and_is_refused_elsewhere() {
+        use rumoca_core::{DefId, Expression, Literal, Reference, Span, StringConversionFormat};
+        let span = Span::DUMMY;
+        let literal = |value| Expression::Literal {
+            value: Literal::Integer(value),
+            span,
+        };
+        let options = Expression::StringConversion {
+            declaration: DefId::new(1),
+            value: Box::new(Expression::VarRef {
+                name: Reference::new("x"),
+                subscripts: Vec::new(),
+                span,
+            }),
+            format: StringConversionFormat::Options {
+                minimum_length: Some(Box::new(literal(6))),
+                left_justified: None,
+                significant_digits: Some(Box::new(literal(3))),
+            },
+            span,
+        };
+        let formatted = Expression::StringConversion {
+            declaration: DefId::new(1),
+            value: Box::new(literal(1)),
+            format: StringConversionFormat::Format {
+                value: Box::new(Expression::Literal {
+                    value: Literal::String("d".to_string()),
+                    span,
+                }),
+            },
+            span,
+        };
+        let modelica = ExprConfig {
+            modelica_builtins: true,
+            ..ExprConfig::default()
+        };
+        assert_eq!(
+            render_expression(&Value::from_serialize(&options), &modelica).unwrap(),
+            "String(x, minimumLength = 6, significantDigits = 3)"
+        );
+        assert_eq!(
+            render_expression(&Value::from_serialize(&formatted), &modelica).unwrap(),
+            "String(1, format = \"d\")"
+        );
+        let error = render_expression(&Value::from_serialize(&options), &ExprConfig::default())
+            .expect_err("a target without strings refuses the conversion");
+        assert!(
+            error.to_string().contains("only Modelica text prints it"),
+            "{error}"
+        );
     }
 
     #[test]
