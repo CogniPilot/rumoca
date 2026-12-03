@@ -18,7 +18,7 @@ This **monorepo** brings the Rust compiler and the Rumoca Modelica Library of re
 
 Think of Rumoca as a cookbook for the age of AI. Each recipe captures a way to evaluate a set of equations efficiently. For example, if a matrix has many entries that are always zero, the compiler can skip work. An expert who improves that method can help everyone whose model has the same structure.
 
-Engineers can build on decades of work in the Modelica Standard Library and other libraries, then choose how to use their equations. With Rumoca, you can simulate a physical system, export its dynamics to CasADi or JAX for optimization, or generate C for an embedded controller.
+Engineers can build on decades of work in the Modelica Standard Library and other libraries, then choose how to use their equations. For example, a robotics team can use CasADi or JAX to differentiate a robot’s dynamics for trajectory optimization, or generate CUDA kernels to evaluate many candidate trajectories in parallel. Rumoca also generates allocation-free Rust for fixed-step simulation and C for embedded controllers. An experimental WebGPU target runs dynamics kernels in the browser. [Code generation targets](docs/user-guide/src/codegen/targets.md)
 
 We use automated benchmarks to guide compiler development. For example, our neural network benchmark checks outputs and gradients alongside execution time, so a speedup also has to preserve the result. [Benchmark suite](infra/benchmarks/README.md)
 
