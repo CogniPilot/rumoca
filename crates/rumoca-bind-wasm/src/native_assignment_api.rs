@@ -1,6 +1,9 @@
 //! Portable CPU WASM preparation from construction-issued native value stages.
 
-use crate::{WasmError, compile_requested_model, qualify_input_model_name, with_singleton_session};
+use crate::{
+    WasmError, compile_requested_model, qualify_input_model_name, set_input_document,
+    with_singleton_session,
+};
 use sha2::{Digest, Sha256};
 use wasm_bindgen::prelude::*;
 
@@ -19,7 +22,7 @@ pub(crate) fn with_prepared_native_model(
     artifact: impl FnOnce(&rumoca_ir_solve::SolveModel, &str, &str) -> Result<String, WasmError>,
 ) -> Result<String, WasmError> {
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let requested = qualify_input_model_name(session, model_name);
         let compilation = compile_requested_model(session, &requested)?;
         let lowered =

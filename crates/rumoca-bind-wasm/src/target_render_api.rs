@@ -27,7 +27,7 @@ use rumoca_compile::compile::{Dae, FlatModel};
 
 #[cfg(target_arch = "wasm32")]
 use crate::source_root_api::load_workspace_sources_in_session;
-use crate::{WasmError, compile_requested_model, qualify_input_model_name};
+use crate::{WasmError, compile_requested_model, qualify_input_model_name, set_input_document};
 #[cfg(target_arch = "wasm32")]
 use crate::{WasmRenderedTarget, serialize_js_value, with_singleton_session};
 
@@ -385,7 +385,7 @@ pub(crate) fn render_target_in_session(
     manifest_source: &str,
     templates_json: &str,
 ) -> Result<Vec<RenderedTargetFile>, WasmError> {
-    session.update_document("input.mo", source);
+    set_input_document(session, source)?;
     let requested_model = qualify_input_model_name(session, model_name);
     let result = compile_requested_model(session, &requested_model)?;
     render_target_files(
