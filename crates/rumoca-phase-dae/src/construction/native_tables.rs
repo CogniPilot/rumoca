@@ -199,8 +199,8 @@ fn build_one_table(
         id,
         data: call.matrix()?,
         columns: call.columns()?,
-        smoothness: call.enum_code("smoothness", smoothness_code)?,
-        extrapolation: call.enum_code("extrapolation", extrapolation_code)?,
+        smoothness: call.enum_code("smoothness", SMOOTHNESS)?,
+        extrapolation: call.enum_code("extrapolation", EXTRAPOLATION)?,
     })
 }
 
@@ -397,26 +397,27 @@ impl ConstructorCall<'_> {
     /// The runtime code for an enumeration-valued constructor argument.
     ///
     /// A Modelica enumeration value is one-based and identical to the runtime
-    /// smoothness/extrapolation code, so an evaluated ordinal is used directly;
-    /// an `Enum(type, literal)` value is mapped by its literal name for the same
-    /// code (MLS §4.8.5).
-    fn enum_code(
-        &self,
-        parameter: &str,
-        classify: fn(&str) -> Option<i64>,
-    ) -> Result<i64, ToDaeError> {
+    /// smoothness/extrapolation code, so an evaluated ordinal is the code and an
+    /// `Enum(type, literal)` value is looked up by its literal name (MLS
+    /// §4.8.5). Both are read from `supported`; a value it does not list is
+    /// refused.
+    fn enum_code(&self, parameter: &str, supported: &[(&str, i64)]) -> Result<i64, ToDaeError> {
         let value = self.evaluate(parameter)?;
-        if let Some(code) = value.as_integer() {
-            return Ok(code);
-        }
-        let (_, literal) = value.as_enum().ok_or_else(|| {
-            self.reject(&format!(
+        let (given, code) = if let Some(code) = value.as_integer() {
+            let supported = supported.iter().any(|(_, known)| *known == code);
+            (code.to_string(), supported.then_some(code))
+        } else if let Some((_, literal)) = value.as_enum() {
+            (literal.to_string(), supported_code(supported, literal))
+        } else {
+            return Err(self.reject(&format!(
                 "the native table `{parameter}` is not an enumeration value"
-            ))
-        })?;
-        classify(literal).ok_or_else(|| {
+            )));
+        };
+        code.ok_or_else(|| {
+            let names: Vec<&str> = supported.iter().map(|(name, _)| *name).collect();
             self.reject(&format!(
-                "the native table `{parameter}` value `{literal}` is not recognized"
+                "the native table `{parameter}` value `{given}` is not supported; supported are {}",
+                names.join(", ")
             ))
         })
     }
@@ -426,35 +427,27 @@ impl ConstructorCall<'_> {
     }
 }
 
-/// MLS `Modelica.Blocks.Types.Smoothness` enumeration values, as the native
-/// table runtime interprets them. Code 1 (`LinearSegments`) interpolates
-/// linearly, code 2 (`ContinuousDerivative`) with the Akima cubic Hermite
-/// spline, and code 3 (`ConstantSegments`) holds each segment. The monotone
-/// variants (codes 4, 5) and `ModifiedContinuousDerivative` (code 6) are
-/// carried through with their runtime codes but the runtime still interpolates
-/// them linearly, pending their own spline constructions.
-fn smoothness_code(literal: &str) -> Option<i64> {
-    match literal {
-        "LinearSegments" => Some(1),
-        "ContinuousDerivative" => Some(2),
-        "ConstantSegments" => Some(3),
-        "MonotoneContinuousDerivative1" => Some(4),
-        "MonotoneContinuousDerivative2" => Some(5),
-        "ModifiedContinuousDerivative" => Some(6),
-        _ => None,
-    }
-}
+/// The `Modelica.Blocks.Types.Smoothness` values the native table runtime
+/// carries out, with its code for each: linear segments, the Akima cubic Hermite
+/// spline, and constant segments. The runtime has no monotone or modified Akima
+/// spline, so those three values are refused.
+const SMOOTHNESS: &[(&str, i64)] = &[
+    ("LinearSegments", 1),
+    ("ContinuousDerivative", 2),
+    ("ConstantSegments", 3),
+];
 
-/// MLS `Modelica.Blocks.Types.Extrapolation` enumeration values, matching the
-/// runtime extrapolation modes (hold, linear, periodic, none).
-fn extrapolation_code(literal: &str) -> Option<i64> {
-    match literal {
-        "HoldLastPoint" => Some(1),
-        "LastTwoPoints" => Some(2),
-        "Periodic" => Some(3),
-        "NoExtrapolation" => Some(4),
-        _ => None,
-    }
+/// The `Modelica.Blocks.Types.Extrapolation` values the native table runtime
+/// carries out, with its code for each. The runtime holds the last point where
+/// `NoExtrapolation` must stop with an error outside the table, so that value is
+/// refused.
+const EXTRAPOLATION: &[(&str, i64)] =
+    &[("HoldLastPoint", 1), ("LastTwoPoints", 2), ("Periodic", 3)];
+
+fn supported_code(supported: &[(&str, i64)], literal: &str) -> Option<i64> {
+    supported
+        .iter()
+        .find_map(|(name, code)| (*name == literal).then_some(*code))
 }
 
 fn unsupported(name: &VarName, reason: &str, span: Span) -> ToDaeError {
@@ -468,8 +461,8 @@ fn unsupported(name: &VarName, reason: &str, span: Span) -> ToDaeError {
 #[cfg(test)]
 mod tests {
     use super::{
-        AbscissaBound, ExternalTableData, TableFamily, classify_symbol, extrapolation_code,
-        smoothness_code,
+        AbscissaBound, EXTRAPOLATION, ExternalTableData, SMOOTHNESS, TableFamily, classify_symbol,
+        supported_code,
     };
 
     fn abscissa_table(abscissa: &[f64]) -> ExternalTableData {
@@ -569,13 +562,17 @@ mod tests {
 
     #[test]
     fn smoothness_and_extrapolation_codes_match_the_runtime() {
-        assert_eq!(smoothness_code("LinearSegments"), Some(1));
-        assert_eq!(smoothness_code("ConstantSegments"), Some(3));
-        assert_eq!(smoothness_code("ContinuousDerivative"), Some(2));
-        assert_eq!(smoothness_code("Unrecognized"), None);
-        assert_eq!(extrapolation_code("HoldLastPoint"), Some(1));
-        assert_eq!(extrapolation_code("Periodic"), Some(3));
-        assert_eq!(extrapolation_code("NoExtrapolation"), Some(4));
-        assert_eq!(extrapolation_code("Unrecognized"), None);
+        let code = |literal| supported_code(SMOOTHNESS, literal);
+        assert_eq!(code("LinearSegments"), Some(1));
+        assert_eq!(code("ContinuousDerivative"), Some(2));
+        assert_eq!(code("ConstantSegments"), Some(3));
+        assert_eq!(code("MonotoneContinuousDerivative1"), None);
+        assert_eq!(code("Unrecognized"), None);
+        let code = |literal| supported_code(EXTRAPOLATION, literal);
+        assert_eq!(code("HoldLastPoint"), Some(1));
+        assert_eq!(code("LastTwoPoints"), Some(2));
+        assert_eq!(code("Periodic"), Some(3));
+        assert_eq!(code("NoExtrapolation"), None);
+        assert_eq!(code("Unrecognized"), None);
     }
 }
