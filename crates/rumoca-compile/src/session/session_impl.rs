@@ -546,7 +546,7 @@ impl Session {
             model_name,
             &target.resolved.inner().source_map,
         )
-        .map_err(|failure| with_parse_causes(failure, &self.documents))?;
+        .map_err(|failure| with_parse_causes(failure, &self.documents, model_name))?;
         Ok(target)
     }
 
@@ -1240,7 +1240,7 @@ impl Session {
                     model_name,
                     &target.resolved.inner().source_map,
                 )
-                .map_err(|failure| with_parse_causes(failure, &self.documents))?;
+                .map_err(|failure| with_parse_causes(failure, &self.documents, model_name))?;
                 Ok(target)
             })
             .map_err(|failure| {

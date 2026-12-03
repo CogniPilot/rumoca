@@ -40,3 +40,18 @@ fn a_class_lost_to_a_parse_error_reports_the_parse_error() {
         .expect("the file does not parse");
     assert!(error.contains("`outer`"), "{error}");
 }
+
+/// A mistyped model name is refused as missing, not led by the parse error of
+/// a file that could not have declared it: package `P` cannot hold `Q.Matrix`.
+#[test]
+fn a_mistyped_name_is_not_led_by_an_unrelated_parse_error() {
+    let source = "package P\n  function outer\n    input Real x;\n    output Real y;\n  algorithm\n    y := x;\n  end outer;\n  model Matrix\n    Real z = time;\n  end Matrix;\nend P;\n";
+    let error = Compiler::new()
+        .model("Q.Matrix")
+        .compile_str(source, "M.mo")
+        .err()
+        .map(|error| format!("{error:?}"))
+        .expect("Q.Matrix does not exist");
+    assert!(error.contains("Q.Matrix"), "{error}");
+    assert!(!error.contains("`outer`"), "{error}");
+}
