@@ -4,14 +4,13 @@
 //! with parts missing.
 
 use anyhow::{Context, Result};
-#[cfg(feature = "fmi")]
-use rumoca_compile::codegen::targets::validate_solve_target_capabilities;
 #[cfg(feature = "scheduled-sim")]
 use rumoca_compile::codegen::targets::TargetBundle;
+#[cfg(feature = "fmi")]
+use rumoca_compile::codegen::targets::validate_solve_target_capabilities;
 use rumoca_compile::codegen::targets::{
-    TargetCapabilities, TargetManifest, TargetTemplateIr,
-    validate_dae_target_capabilities, validate_flat_target_capabilities,
-    validate_solve_target_capabilities_with_calls,
+    TargetCapabilities, TargetManifest, TargetTemplateIr, validate_dae_target_capabilities,
+    validate_flat_target_capabilities, validate_solve_target_capabilities_with_calls,
 };
 
 #[cfg(feature = "fmi")]
