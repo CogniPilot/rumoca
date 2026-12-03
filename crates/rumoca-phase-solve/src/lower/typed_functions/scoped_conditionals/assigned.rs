@@ -1,12 +1,18 @@
 use super::super::regions::{EnvironmentLayout, RegionContext};
 use super::*;
 
+/// What one captured run of assigned states belongs to: a function value a
+/// conditional of the body assigns, or a parameter that may arrive absent
+/// (#686).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::lower::typed_functions) enum StateKey<'dae> {
+    Value(dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>),
+    Parameter(dae::FunctionParameterId<'dae>),
+}
+
 #[derive(Clone)]
 pub(in crate::lower::typed_functions) struct AssignedCaptureEnvironment<'program, 'dae> {
-    pub(in crate::lower::typed_functions) keys: Vec<(
-        (dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>),
-        std::ops::Range<usize>,
-    )>,
+    pub(in crate::lower::typed_functions) keys: Vec<(StateKey<'dae>, std::ops::Range<usize>)>,
     pub(in crate::lower::typed_functions) captures: Vec<solve::ProgramAssignedState<'program>>,
 }
 
@@ -32,10 +38,17 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         });
         let mut keys = Vec::new();
         let mut captures = Vec::new();
-        for (key, states) in entries {
+        for ((conditional, value), states) in entries {
             let start = captures.len();
             captures.extend(states);
-            keys.push((*key, start..captures.len()));
+            keys.push((StateKey::Value(*conditional, *value), start..captures.len()));
+        }
+        let mut parameters = self.parameter_states.iter().collect::<Vec<_>>();
+        parameters.sort_by_key(|(parameter, _)| **parameter);
+        for (parameter, states) in parameters {
+            let start = captures.len();
+            captures.extend(states);
+            keys.push((StateKey::Parameter(*parameter), start..captures.len()));
         }
         AssignedCaptureEnvironment { keys, captures }
     }
@@ -111,10 +124,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
 
 pub(in crate::lower::typed_functions) fn bind_states<'program, 'dae>(
     lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
-    keys: &[(
-        (dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>),
-        std::ops::Range<usize>,
-    )],
+    keys: &[(StateKey<'dae>, std::ops::Range<usize>)],
     captures: &[solve::ProgramAssignedState<'program>],
     provenance: rumoca_core::Span,
 ) -> Result<(), solve::SolveProgramConstructionError> {
@@ -123,7 +133,14 @@ pub(in crate::lower::typed_functions) fn bind_states<'program, 'dae>(
             .get(range.clone())
             .ok_or(solve::SolveProgramConstructionError::InvalidRegion { provenance })?
             .to_vec();
-        lowerer.assigned_values.insert(*key, states);
+        match *key {
+            StateKey::Value(conditional, value) => {
+                lowerer.assigned_values.insert((conditional, value), states);
+            }
+            StateKey::Parameter(parameter) => {
+                lowerer.parameter_states.insert(parameter, states);
+            }
+        }
     }
     Ok(())
 }

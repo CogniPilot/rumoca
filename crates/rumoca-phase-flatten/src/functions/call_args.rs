@@ -992,7 +992,7 @@ mod tests {
             .enumerate()
             .map(|(index, name)| {
                 crate::test_support::real_param(name, Vec::new(), span())
-                    .with_def_id(rumoca_core::DefId(300 + index as u32))
+                    .with_def_id(rumoca_core::DefId(300 + index as u64))
             })
             .collect();
         let mut apply = rumoca_core::Function::new("Pkg.apply", span());

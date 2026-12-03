@@ -1109,7 +1109,7 @@ mod nested_class_constant_scope_tests {
                     def_id: Some(if index == final_index {
                         def_id
                     } else {
-                        rumoca_core::DefId::new(20_001 + index as u32)
+                        rumoca_core::DefId::new(u64::from(20_001 + index as u32))
                     }),
                 })
                 .collect(),

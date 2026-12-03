@@ -57,7 +57,7 @@ fn require_source_clock(
         let node = storage.expressions.nodes.get(raw as usize).ok_or_else(|| {
             DaeConstructionError::UnknownId {
                 kind: "expression",
-                index: raw,
+                index: u64::from(raw),
                 span: at.span(),
             }
         })?;

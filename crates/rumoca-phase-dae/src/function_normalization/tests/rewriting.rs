@@ -11,7 +11,7 @@ impl ExpressionRewriter for ScopedReplacement {
         if let Expression::VarRef { name, .. } = expression
             && name
                 .component_ref()
-                .is_some_and(|reference| reference.target_def_id() == DefId::new(INDEX))
+                .is_some_and(|reference| reference.target_def_id() == DefId::new(u64::from(INDEX)))
         {
             return self.replacement.clone();
         }

@@ -40,7 +40,7 @@ impl TypedProgram {
         )
     }
 
-    pub(super) fn construct_with_assigned_interface(
+    pub(in crate::typed_program) fn construct_with_assigned_interface(
         arithmetic: SolveArithmeticProfile,
         available_calls: SolvePureCallTableView<'_>,
         assertion_outputs: &[SolvePureCallOutput],

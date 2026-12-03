@@ -2,13 +2,13 @@
 //! through the JSON and binary wires and back, and a row without one keeps its
 //! JSON bytes unchanged.
 
-use rumoca_core::{ClassEquation, ComponentOccurrence, InstanceId, ScopeId, SourceMap, Span};
+use rumoca_core::{ClassEquation, ComponentOccurrence, DefId, InstanceId, SourceMap, Span};
 use rumoca_ir_dae::{Dae, DaeLiteral, DaeProvenance};
 
 fn occurrence(span: Span, instance: u32) -> ComponentOccurrence {
     ComponentOccurrence {
         class_equation: ClassEquation {
-            scope: ScopeId(4),
+            class: DefId(4),
             span,
         },
         instance: InstanceId(instance),

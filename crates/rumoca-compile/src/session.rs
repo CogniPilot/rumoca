@@ -1591,6 +1591,8 @@ pub struct Document {
     /// The file text a source map read from disk for a document that carries
     /// none, kept so every source map of the session reads the file once.
     disk_text: std::sync::OnceLock<Arc<str>>,
+    /// The embedded packages whose names the text contains, found once.
+    embedded_package_names: std::sync::OnceLock<Vec<&'static str>>,
     syntax: Arc<crate::parse::SyntaxFile>,
     query_fingerprints: DocumentQueryFingerprints,
 }
@@ -1603,6 +1605,7 @@ impl Document {
             content: Arc::<str>::from(content),
             source_root_content: None,
             disk_text: std::sync::OnceLock::new(),
+            embedded_package_names: std::sync::OnceLock::new(),
             syntax: Arc::new(syntax),
             query_fingerprints,
         }

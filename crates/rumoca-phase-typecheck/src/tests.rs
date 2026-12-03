@@ -159,7 +159,7 @@ fn test_instance_component_reference(
                     def_id: if index == last_index {
                         def_id
                     } else {
-                        rumoca_core::DefId::new(index as u32 + 10_000)
+                        rumoca_core::DefId::new(u64::from(index as u32 + 10_000))
                     },
                 },
             )

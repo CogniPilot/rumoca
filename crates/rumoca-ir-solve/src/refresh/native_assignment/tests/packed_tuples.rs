@@ -196,3 +196,27 @@ fn move_packed_range_store_checks_even_unused_call_arguments_against_whole_tuple
         }
     }
 }
+
+#[test]
+fn concatenated_scalar_residuals_require_matching_target_coordinates() {
+    for (starts, valid) in [([3, 7], true), ([7, 3], false), ([3, 3], false)] {
+        let mut ops = operations(2, false, false);
+        ops.splice(
+            8..10,
+            [LinearOp::TensorConcatenate {
+                dst_start: 8,
+                sources: starts
+                    .into_iter()
+                    .map(|start| crate::TensorConcatenateSource {
+                        start,
+                        dimensions: vec![1].into(),
+                    })
+                    .collect(),
+                dimensions: vec![2].into(),
+                axis: 0,
+                lanes: 1,
+            }],
+        );
+        assert_eq!(derive(&source(ops), &targets(2), &layout(2)).is_ok(), valid);
+    }
+}

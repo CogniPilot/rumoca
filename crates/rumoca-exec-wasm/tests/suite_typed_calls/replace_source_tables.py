@@ -101,6 +101,12 @@ def tracked_bytes(path):
     raise ValueError(f"unsupported tracked source entry type: {path}")
 
 
+def is_declaration_id(value):
+    """A declaration id in JSON: the canonical decimal string of a nonzero u64."""
+    return (isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value) is not None
+            and int(value) < 2**64)
+
+
 def verify_binders(value):
     source_count = 0
     if isinstance(value, dict):
@@ -109,7 +115,7 @@ def verify_binders(value):
                 provenance = binder["provenance"]  # Missing authority fails closed.
                 require(provenance == "Generated" or (
                     isinstance(provenance, dict) and set(provenance) == {"Source"}
-                    and type(provenance["Source"]) is int and 0 < provenance["Source"] < 2**32
+                    and is_declaration_id(provenance["Source"])
                 ), "invalid structured binder provenance")
                 source_count += provenance != "Generated"
         source_count += sum(verify_binders(child) for child in value.values())

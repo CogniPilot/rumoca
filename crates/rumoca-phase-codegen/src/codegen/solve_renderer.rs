@@ -436,6 +436,27 @@ fn parameter_names(problem: &solve::SolveProblem) -> Vec<Option<String>> {
     names
 }
 
+/// Generated code has no calling convention for a record field's assigned
+/// state (#686): every Solve text target refuses a model whose calls hand one
+/// across, before its template sees the call, rather than print the call
+/// without the check at the read.
+fn refuse_assigned_state_calls(
+    handle: &super::solve_lazy::SolveRenderHandle,
+) -> Result<(), CodegenError> {
+    let call = [handle.inlined_pure_calls(), handle.pure_calls()]
+        .into_iter()
+        .flatten()
+        .find_map(solve::SolvePureCallTable::first_assigned_state_call);
+    match call {
+        Some(span) => Err(CodegenError::dae_preparation_failed(
+            "unsupported-feature:call_assigned_states: a record field checked where it is read \
+             (#686) is not supported in generated code",
+            Some(span),
+        )),
+        None => Ok(()),
+    }
+}
+
 fn solve_render_context_value_with_handles(
     handle: super::solve_lazy::SolveRenderHandle,
     model_name: Option<&str>,
@@ -445,6 +466,7 @@ fn solve_render_context_value_with_handles(
     // fields serialize on demand and op lists materialize one op at a time, so a
     // ~150k-op model costs O(one program) here instead of ~5 GB of eager `Value`
     // materialization (`from_serialize(solve_problem)` alone was ~4.7 GB).
+    refuse_assigned_state_calls(&handle)?;
     let fmi_entry = handle.fmi_value()?;
     let solve_problem = handle.problem();
     if solve_problem

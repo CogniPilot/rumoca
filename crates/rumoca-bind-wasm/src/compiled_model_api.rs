@@ -2,7 +2,7 @@
 
 use crate::{
     WasmError, build_compile_response, compile_requested_model, qualify_input_model_name,
-    with_singleton_session,
+    set_input_document, with_singleton_session,
 };
 use rumoca_compile::codegen::SolveTemplateRenderer;
 use rumoca_compile::codegen::targets::{
@@ -68,7 +68,7 @@ pub fn compile_with_options(
     }
     with_singleton_session(|session| {
         reset_compile_phase_timing_stats();
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let name = qualify_input_model_name(session, model_name);
         let compiled = compile_requested_model(session, &name)?;
         let compile_response = build_compile_response(&compiled, compile_phase_timing_stats())?;

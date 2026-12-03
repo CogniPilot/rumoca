@@ -164,7 +164,7 @@ mod tests {
                         token_type: 0,
                     },
                     subs: None,
-                    def_id: Some(rumoca_core::DefId::new(16_001 + index as u32)),
+                    def_id: Some(rumoca_core::DefId::new(u64::from(16_001 + index as u32))),
                 })
                 .collect(),
             span: rumoca_core::Span::DUMMY,

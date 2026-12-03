@@ -136,6 +136,84 @@ end UsesLoopIndexJ;
         .expect("loop index `j` must resolve as a value, not as global class `j`");
 }
 
+const FUNCTION_NAME_ARGUMENT: &str = r#"
+package P
+  partial function Rhs
+    input Real x;
+    output Real dx;
+  end Rhs;
+  function decay
+    extends Rhs;
+  algorithm
+    dx := -x;
+  end decay;
+  function step
+    input Rhs f;
+    input Real x;
+    output Real y;
+  algorithm
+    y := x + f(x);
+  end step;
+  function inherited
+    extends step;
+  end inherited;
+  record Pair
+    Real a;
+    Real b;
+  end Pair;
+  model Other
+  end Other;
+  model M
+    Real y;
+    discrete Real z(start = 1, fixed = true);
+  equation
+    y = step(decay, time);
+    when sample(0, 1) then
+      z = step(f = decay, x = pre(z));
+    end when;
+  end M;
+end P;
+"#;
+
+/// MLS §12.4.2: a function name is a function argument, in an equation as in a
+/// binding or an algorithm, by position and by name.
+#[test]
+fn test_function_name_as_an_equation_call_argument_is_allowed() {
+    resolve_test_source(FUNCTION_NAME_ARGUMENT).expect("a function name is a function argument");
+    for callee in ["P.step", "inherited"] {
+        let source =
+            FUNCTION_NAME_ARGUMENT.replace("y = step(decay", &format!("y = {callee}(decay"));
+        resolve_test_source(&source).expect(callee);
+    }
+}
+
+/// Only a function is one: a model's name is still not a value, as a call
+/// argument or inside one; nor is a function's name outside a call argument.
+#[test]
+fn test_other_class_names_in_equations_are_still_not_values() {
+    let mut accepted = Vec::new();
+    for (from, to) in [
+        ("y = step(decay, time)", "y = step(Other, time)"),
+        ("y = step(decay, time)", "y = step(decay, decay + 1)"),
+        ("y = step(decay, time)", "y = decay"),
+        ("f = decay", "f = Other"),
+        // The parameter takes no function.
+        ("y = step(decay, time)", "y = step(decay, decay)"),
+        ("x = pre(z)", "x = decay"),
+        ("y = step(decay, time)", "y = sin(decay)"),
+        ("y = step(decay, time)", "y = abs(decay)"),
+        ("y = step(decay, time)", "y = Pair(decay, 1)"),
+    ] {
+        let source = FUNCTION_NAME_ARGUMENT.replace(from, to);
+        assert_ne!(source, FUNCTION_NAME_ARGUMENT);
+        let refused = resolve_test_source(&source)
+            .is_err_and(|diags| diags.iter().any(|d| d.code.as_deref() == Some("ER011")));
+        if !refused {
+            accepted.push(to);
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
 #[test]
 fn test_evaluate_on_type_declarations_is_allowed() {
     // MLS §18.6 permits Evaluate on a component's type or a base of that type.

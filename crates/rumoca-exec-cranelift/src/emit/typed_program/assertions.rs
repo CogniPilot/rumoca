@@ -173,6 +173,18 @@ impl ProgramLowerer<'_, '_> {
         output: Value,
     ) -> Result<(), CompileError> {
         let status = self.emit_owner_call(owner, arguments, output)?;
+        self.observe_status(status, destinations, forwarding, output)
+    }
+
+    /// An observed child call's status: a failure propagates, each forwarded
+    /// predicate folds into its parent, and a stop exits after them.
+    pub(super) fn observe_status(
+        &mut self,
+        status: Value,
+        destinations: &[solve::SolveRegisterId],
+        forwarding: &[solve::SolveAssertionForwarding],
+        output: Value,
+    ) -> Result<(), CompileError> {
         let (stopped, failure) = status::separate_stop(self.builder, status);
         status::propagate(self.builder, failure);
         let observation = self.observation_lowering()?;

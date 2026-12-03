@@ -240,6 +240,11 @@ fn render_galec_impl(
             .add_document(path, content)
             .map_err(|error| format!("failed to load `{path}`: {error}"))?;
     }
+    while session
+        .load_next_embedded_package()
+        .map_err(|error| format!("embedded package: {error:#}"))?
+        .is_some()
+    {}
     let result = session
         .compile_model_dae_strict_reachable_uncached_with_recovery(model_name)
         .map_err(|error| format!("compilation error: {error}"))?;
@@ -580,6 +585,19 @@ end GalecWasmDemo;
                     .is_some_and(|text| text.contains("invalid source-root cache"))
             );
         }
+    }
+
+    #[test]
+    fn a_source_that_names_an_embedded_package_renders_with_no_library_loaded() {
+        let source =
+            DISCRETE_SOURCE.replace("gain * count", "MathUtilities.clip(gain * count, 0, 10)");
+        assert_ne!(source, DISCRETE_SOURCE);
+        let value = parse(&render_galec(
+            &workspace("input.mo", &source),
+            "GalecWasmDemo",
+            GALEC_PRODUCTION_TARGET,
+        ));
+        assert_eq!(value["ok"], true, "{value}");
     }
 
     #[test]

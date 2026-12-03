@@ -559,6 +559,13 @@ pub(crate) fn compile_source_in_session(
 ) -> Result<(HighLevelCompilationResult, String), PyRuntimeStringError> {
     ensure_required_source_roots_loaded(session, source, source_root_paths)?;
     load_local_compile_unit(session, source, file_name)?;
+    while session
+        .load_next_embedded_package()
+        .map_err(|error| PyRuntimeStringError(format!("{error:#}")))?
+        .is_some()
+    {
+        ensure_required_source_roots_loaded(session, source, source_root_paths)?;
+    }
     let model_name = match model_name {
         Some(name) => name.to_string(),
         None => infer_model_name_from_session(session, file_name)?,

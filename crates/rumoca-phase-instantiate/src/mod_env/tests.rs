@@ -66,12 +66,12 @@ fn make_resolved_comp_ref_expr(parts: &[(&str, u32)]) -> ast::Expression {
         unreachable!("component-reference helper must return a component reference");
     };
     for (part, (_, def_id)) in comp_ref.parts.iter_mut().zip(parts) {
-        part.def_id = Some(rumoca_core::DefId::new(*def_id));
+        part.def_id = Some(rumoca_core::DefId::new(u64::from(*def_id)));
     }
     expr
 }
 
-fn resolved_component(def_id: u32) -> ast::Component {
+fn resolved_component(def_id: u64) -> ast::Component {
     let mut component = ast::Component::empty_with_span(test_span());
     component.def_id = Some(rumoca_core::DefId::new(def_id));
     component
@@ -920,7 +920,7 @@ fn assert_projected_ref(expr: &ast::Expression, base_def_ids: &[u32], field_def_
     assert_eq!(field, "PRef");
     assert_eq!(
         *actual_field_def_id,
-        Some(rumoca_core::DefId::new(field_def_id))
+        Some(rumoca_core::DefId::new(u64::from(field_def_id)))
     );
     assert_eq!(
         comp_ref
@@ -930,7 +930,7 @@ fn assert_projected_ref(expr: &ast::Expression, base_def_ids: &[u32], field_def_
             .collect::<Vec<_>>(),
         base_def_ids
             .iter()
-            .map(|def_id| rumoca_core::DefId::new(*def_id))
+            .map(|def_id| rumoca_core::DefId::new(u64::from(*def_id)))
             .collect::<Vec<_>>()
     );
 }

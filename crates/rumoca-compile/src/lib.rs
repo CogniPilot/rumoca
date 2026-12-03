@@ -46,6 +46,7 @@ mod adversarial_when_call_tests;
 pub mod cache;
 mod codegen_api;
 mod codegen_target;
+mod embedded_packages;
 mod experiment;
 mod instrumentation;
 #[cfg(test)]
@@ -150,6 +151,7 @@ pub mod codegen {
         render_flat_template_with_name, render_solve_template_with_name,
         render_wgsl_value_function,
     };
+    pub use rumoca_phase_codegen::render_flat_template_with_dae;
     pub mod targets {
         pub use crate::codegen_target::{
             AssetBundle, BuiltinTargetDescriptor, ChecksumAlgorithm, ChecksumNeed,

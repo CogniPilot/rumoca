@@ -879,10 +879,12 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                 arguments,
                 destinations,
                 assertion_forwarding,
+                state_arguments,
+                state_destinations,
             } => self.derive_call(
                 *owner,
-                arguments,
-                destinations,
+                (arguments, state_arguments),
+                (destinations, state_destinations),
                 assertion_forwarding,
                 provenance,
             ),
@@ -1574,11 +1576,15 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         self.bind(destination, Directional { primal, tangent }, provenance)
     }
 
+    /// The directional call hands the callee's directional owner each value
+    /// and each assigned state followed by its tangent (#686: a state's
+    /// tangent has the same presence and carries the payload's tangent), and
+    /// binds what it returns in the same expanded order.
     fn derive_call(
         &mut self,
         owner: SolvePureCallOwnerId,
-        arguments: &[SolveRegisterId],
-        destinations: &[SolveRegisterId],
+        (arguments, state_arguments): (&[SolveRegisterId], &[SolveAssignedStateId]),
+        (destinations, state_destinations): (&[SolveRegisterId], &[SolveAssignedStateId]),
         forwarding: &[SolveAssertionForwarding],
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
@@ -1586,7 +1592,11 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
             return Err(SolveProgramConstructionError::UnknownCallOwner { provenance });
         }
         let arguments = self.expanded_registers(arguments, provenance)?;
-        let call = self.builder.emit_call(owner, &arguments, provenance)?;
+        let state_arguments = self.expanded_states(state_arguments, provenance)?;
+        let call =
+            self.builder
+                .emit_call_with_states(owner, &arguments, &state_arguments, provenance)?;
+        self.bind_expanded_states(state_destinations, call.states(), provenance)?;
         let child = self
             .available
             .as_primal()

@@ -11,7 +11,7 @@ fn declaration(declaration: u32, instance: u32) -> (flat::Model, flat::Variable,
             ident: "radius".into(),
             span: span(),
             subs: Vec::new(),
-            def_id: DefId::new(declaration),
+            def_id: DefId::new(u64::from(declaration)),
         }],
     )
     .unwrap();

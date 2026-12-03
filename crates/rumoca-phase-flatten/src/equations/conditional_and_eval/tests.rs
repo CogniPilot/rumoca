@@ -21,7 +21,7 @@ fn make_comp_ref(path: &str) -> ComponentReference {
                     ..Token::default()
                 },
                 subs: None,
-                def_id: Some(rumoca_core::DefId::new(15_001 + index as u32)),
+                def_id: Some(rumoca_core::DefId::new(u64::from(15_001 + index as u32))),
             })
             .collect(),
         span: test_span(),

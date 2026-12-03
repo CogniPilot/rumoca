@@ -267,3 +267,75 @@ fn specializations_with_colliding_spellings_stay_distinct() {
         assert_eq!(result.data[column][0], expected, "{name}");
     }
 }
+
+/// A generic step that takes the right-hand side, in the
+/// three places a model calls it: a binding, an equation and a when-equation.
+const GENERIC_STEP: &str = r#"
+package Generic
+  partial function Rhs
+    input Real t;
+    input Real x[:];
+    output Real dx[size(x, 1)];
+  end Rhs;
+  function decay
+    extends Rhs;
+  algorithm
+    dx := -x;
+  end decay;
+  function eulerStep
+    input Rhs f;
+    input Real t;
+    input Real x[:];
+    input Real h;
+    output Real y[size(x, 1)];
+  algorithm
+    y := x + h * f(t, x);
+  end eulerStep;
+  model Top
+    Real bound[2] = eulerStep(decay, time, {1, 2}, 0.1);
+    Real equated[2];
+    discrete Real sampled[2](start = {1, 2}, each fixed = true);
+  equation
+    equated = eulerStep(decay, time, {1 + time, 2}, 0.1);
+    when sample(0.1, 0.1) then
+      sampled = eulerStep(f = decay, t = time, x = pre(sampled), h = 0.1);
+    end when;
+  end Top;
+end Generic;
+"#;
+
+#[test]
+fn a_generic_step_takes_the_right_hand_side_in_a_binding_and_in_equations() {
+    let compiled = Compiler::new()
+        .model("Generic.Top")
+        .compile_str(GENERIC_STEP, "Generic.mo")
+        .unwrap_or_else(|error| panic!("Generic.Top compiles: {error:?}"));
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.35,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("Generic.Top simulates: {error}"));
+    let last = |name: &str| {
+        let index = result.names.iter().position(|n| n == name).expect(name);
+        *result.data[index].last().expect(name)
+    };
+    let end = *result.times.last().expect("a final time");
+    for (name, expected) in [
+        ("bound[1]", 0.9),
+        ("bound[2]", 1.8),
+        ("equated[1]", 0.9 * (1.0 + end)),
+        ("equated[2]", 1.8),
+        // Ticks at 0.1, 0.2 and 0.3.
+        ("sampled[1]", 0.9f64.powi(3)),
+        ("sampled[2]", 2.0 * 0.9f64.powi(3)),
+    ] {
+        assert!(
+            (last(name) - expected).abs() < 1e-12,
+            "{name}: {}",
+            last(name)
+        );
+    }
+}

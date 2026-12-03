@@ -33,7 +33,7 @@ fn sanitize_root(name: &str) -> Option<String> {
 }
 
 /// Returns true if `needle` appears in `source` as an identifier token.
-fn source_contains_identifier(source: &str, needle: &str) -> bool {
+pub(crate) fn source_contains_identifier(source: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
     }

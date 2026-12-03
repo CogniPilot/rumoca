@@ -22,12 +22,12 @@ use rumoca_compile::codegen::targets::{
     render_dae_target_files, safe_target_join, validate_dae_target_capabilities,
     validate_flat_target_capabilities,
 };
-use rumoca_compile::codegen::{AlgorithmCodeTemplateRenderer, render_flat_template_with_name};
+use rumoca_compile::codegen::{AlgorithmCodeTemplateRenderer, render_flat_template_with_dae};
 use rumoca_compile::compile::{Dae, FlatModel};
 
 #[cfg(target_arch = "wasm32")]
 use crate::source_root_api::load_workspace_sources_in_session;
-use crate::{WasmError, compile_requested_model, qualify_input_model_name};
+use crate::{WasmError, compile_requested_model, qualify_input_model_name, set_input_document};
 #[cfg(target_arch = "wasm32")]
 use crate::{WasmRenderedTarget, serialize_js_value, with_singleton_session};
 
@@ -159,7 +159,7 @@ pub(crate) fn render_target_files(
                      render_target_for_source or render_target_with_workspace_sources"
                 )
             })?;
-            render_flat_target_files(&templates, &manifest, flat, model_name)
+            render_flat_target_files(&templates, &manifest, flat, dae, model_name)
         }
         ir @ (TargetTemplateIr::Fmi | TargetTemplateIr::Ast) => bail!(
             "{ir:?} target '{label}' is not available in the browser; generate it with the \
@@ -271,13 +271,16 @@ fn render_flat_target_files(
     templates: &impl TargetTemplateSource,
     manifest: &TargetManifest,
     flat: &FlatModel,
+    dae: &Dae,
     model_name: &str,
 ) -> anyhow::Result<Vec<RenderedTargetFile>> {
     if let Some(capabilities) = manifest.capabilities.as_ref() {
         validate_flat_target_capabilities(flat, manifest, capabilities)?;
     }
     render_manifest_files(templates, manifest, |template| {
-        Ok(render_flat_template_with_name(flat, template, model_name)?)
+        Ok(render_flat_template_with_dae(
+            flat, dae, template, model_name,
+        )?)
     })
 }
 
@@ -382,7 +385,7 @@ pub(crate) fn render_target_in_session(
     manifest_source: &str,
     templates_json: &str,
 ) -> Result<Vec<RenderedTargetFile>, WasmError> {
-    session.update_document("input.mo", source);
+    set_input_document(session, source)?;
     let requested_model = qualify_input_model_name(session, model_name);
     let result = compile_requested_model(session, &requested_model)?;
     render_target_files(

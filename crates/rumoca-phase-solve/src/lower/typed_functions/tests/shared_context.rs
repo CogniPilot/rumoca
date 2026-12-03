@@ -22,6 +22,7 @@ fn nested_region_lowerers_share_one_immutable_owner_context() {
             assertion_output_base: 0,
             loop_statements: Default::default(),
             conditional_statements: Default::default(),
+            checked_reads: Default::default(),
         };
         let environment = EnvironmentLayout {
             model_coordinates: vec![],
@@ -30,6 +31,7 @@ fn nested_region_lowerers_share_one_immutable_owner_context() {
             expressions: vec![],
             fold_parameters: vec![],
             binders: vec![],
+            assigned_parameters: vec![],
         };
         let value_type =
             solve::SolveValueType::scalar(solve::SolveScalarType::real(arithmetic_profile()));

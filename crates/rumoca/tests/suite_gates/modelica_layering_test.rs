@@ -67,13 +67,13 @@ fn code_only(source: &str) -> String {
     out
 }
 
-/// The packages of the numerics set: the run-time numerical methods.
-const NUMERICS: [&str; 4] = [
-    "LinearAlgebra",
-    "MathUtilities",
-    "Optimization",
-    "Polynomials",
-];
+/// The packages of the numerics set: the run-time numerical methods. The
+/// compiler embeds the packages of this list.
+const NUMERICS: &str = include_str!("../../../rumoca-compile/numerics/packages.txt");
+
+fn is_numerics(package: &str) -> bool {
+    NUMERICS.lines().any(|name| name == package)
+}
 
 /// The packages of `modelica/`, from the directory: one per subdirectory.
 fn packages() -> Vec<String> {
@@ -207,10 +207,10 @@ fn the_readme_describes_every_package() {
 
 #[test]
 fn the_numerics_set_names_nothing_outside_itself() {
-    for package in NUMERICS {
+    for package in NUMERICS.lines() {
         let foreign = foreign_packages(package)
             .into_iter()
-            .filter(|named| !NUMERICS.contains(&named.as_str()))
+            .filter(|named| !is_numerics(named))
             .collect::<Vec<_>>();
         assert!(foreign.is_empty(), "{package} names {foreign:?}");
     }
@@ -221,7 +221,7 @@ fn the_geometry_packages_name_only_numerics_and_themselves() {
     for package in ["Geodesy", "LieGroups"] {
         let foreign = foreign_packages(package)
             .into_iter()
-            .filter(|named| !NUMERICS.contains(&named.as_str()))
+            .filter(|named| !is_numerics(named))
             .collect::<Vec<_>>();
         assert!(foreign.is_empty(), "{package} names {foreign:?}");
     }

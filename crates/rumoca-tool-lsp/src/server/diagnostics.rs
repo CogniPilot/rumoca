@@ -1,31 +1,59 @@
 use super::*;
 
 impl ModelicaLanguageServer {
+    /// Load the source roots `text` refers to, then each embedded package the
+    /// session's documents name. The roots are planned again after each
+    /// package, so a user's own package answers a name it introduces.
     pub(super) async fn ensure_source_roots_loaded_with_paths(
         &self,
         text: &str,
         current_document_path: &str,
         source_root_paths: &[String],
     ) -> bool {
-        let (already_loaded, mut source_root_state_epoch) = {
-            let session = self.session.read().await;
-            (
-                session.loaded_source_root_path_keys(),
-                session.source_root_state_epoch(),
-            )
-        };
-        let mut loaded_any = false;
+        let already_loaded = self.session.read().await.loaded_source_root_path_keys();
         let referenced_source_root_paths =
             rumoca_compile::source_roots::referenced_unloaded_source_root_paths(
                 text,
                 source_root_paths,
                 &already_loaded,
             );
-        let load_plan = rumoca_compile::source_roots::plan_source_root_loads(
+        let mut load_plan = rumoca_compile::source_roots::plan_source_root_loads(
             &referenced_source_root_paths,
             &already_loaded,
         );
+        let mut loaded_any = false;
+        loop {
+            loaded_any |= self
+                .load_planned_source_roots(load_plan, current_document_path)
+                .await;
+            let embedded = self.session.write().await.load_next_embedded_package();
+            let name = match embedded {
+                Ok(Some(name)) => name,
+                Ok(None) => return loaded_any,
+                Err(err) => {
+                    let message = format!("embedded package: {err:#}");
+                    self.client.log_message(MessageType::WARNING, message).await;
+                    return loaded_any;
+                }
+            };
+            loaded_any = true;
+            let message = format!("[rumoca] Loading embedded package: {name}");
+            self.client.log_message(MessageType::INFO, message).await;
+            load_plan = self.session.read().await.required_source_root_load_plan(
+                text,
+                source_root_paths,
+                &HashSet::new(),
+            );
+        }
+    }
 
+    async fn load_planned_source_roots(
+        &self,
+        load_plan: rumoca_compile::source_roots::SourceRootLoadPlan,
+        current_document_path: &str,
+    ) -> bool {
+        let mut source_root_state_epoch = self.session.read().await.source_root_state_epoch();
+        let mut loaded_any = false;
         let mut progress_messages = Vec::new();
         let mut load_errors = Vec::new();
         for skipped in &load_plan.duplicate_root_skips {

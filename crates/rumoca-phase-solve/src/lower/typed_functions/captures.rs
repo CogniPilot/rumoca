@@ -15,6 +15,9 @@ struct EnvironmentRequirements<'dae> {
     expressions: HashSet<dae::ExprId<'dae>>,
     fold_parameters: HashSet<(dae::FunctionFoldId<'dae>, u32)>,
     binders: HashSet<(u32, u32)>,
+    /// Parameters that may arrive absent, read in the region: their assigned
+    /// states cross the region boundary as state captures (#686).
+    assigned_parameters: HashSet<dae::FunctionParameterId<'dae>>,
 }
 
 impl<'dae> EnvironmentRequirements<'dae> {
@@ -229,6 +232,23 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 (*id, start..captures.len())
             })
             .collect();
+        // A parameter this scope holds no states for is left out: a read of
+        // it inside the region then fails construction, never reads a value.
+        let mut assigned = self
+            .parameter_states
+            .iter()
+            .filter(|(id, _)| requirements.assigned_parameters.contains(id))
+            .collect::<Vec<_>>();
+        assigned.sort_by_key(|(id, _)| **id);
+        let mut state_count = 0;
+        let assigned_parameters = assigned
+            .into_iter()
+            .map(|(id, states)| {
+                let start = state_count;
+                state_count += states.len();
+                (*id, start..state_count)
+            })
+            .collect();
         (
             captures,
             EnvironmentLayout {
@@ -238,6 +258,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 expressions,
                 fold_parameters,
                 binders,
+                assigned_parameters,
             },
         )
     }
@@ -338,6 +359,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     requirements.expressions.insert(id);
                     false
                 }
+                dae::ExpressionOperation::AssignedParameter { parameter, .. } => {
+                    requirements.assigned_parameters.insert(parameter);
+                    false
+                }
                 _ => true,
             }
         });
@@ -412,5 +437,26 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             return Err(solve::SolveProgramConstructionError::InvalidRegion { provenance });
         }
         Ok(pending)
+    }
+}
+
+impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
+    /// The assigned states `environment` captures, in its state order.
+    pub(super) fn state_captures(
+        &self,
+        environment: &EnvironmentLayout<'dae>,
+        provenance: rumoca_core::Span,
+    ) -> Result<Vec<solve::ProgramAssignedState<'program>>, solve::SolveProgramConstructionError>
+    {
+        let mut states = Vec::new();
+        for (parameter, range) in &environment.assigned_parameters {
+            let held = self
+                .parameter_states
+                .get(parameter)
+                .filter(|held| held.len() == range.len() && states.len() == range.start)
+                .ok_or(solve::SolveProgramConstructionError::InvalidRegion { provenance })?;
+            states.extend(held.iter().copied());
+        }
+        Ok(states)
     }
 }

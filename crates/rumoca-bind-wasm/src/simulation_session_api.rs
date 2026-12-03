@@ -8,7 +8,7 @@ use rumoca_sim::{SESSION_PROTOCOL_VERSION, SessionCommand, SessionEvent};
 use wasm_bindgen::prelude::*;
 
 use crate::{
-    WasmError, compile_cached_requested_model, qualify_input_model_name,
+    WasmError, compile_cached_requested_model, qualify_input_model_name, set_input_document,
     simulation_api::build_simulation_options, with_singleton_session,
 };
 
@@ -284,7 +284,7 @@ fn create_interactive_session(
     initial_inputs: impl FnOnce() -> Result<Vec<(String, f64)>, WasmError>,
 ) -> Result<WasmSimulationSession, WasmError> {
     let (dae, opts) = with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let requested_model = qualify_input_model_name(session, model_name);
         let result = compile_cached_requested_model(session, &requested_model)?;
         let (opts, _) = build_simulation_options(&result, 0.0, options.dt, &options.solver);

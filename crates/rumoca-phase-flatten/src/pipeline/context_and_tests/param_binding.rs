@@ -2,6 +2,7 @@
 //! passes, plus the binding-shape predicates those passes classify with.
 
 use super::*;
+use rumoca_eval_flat::constant::DeclaredScalar;
 
 #[derive(Clone, Copy)]
 pub(super) struct ParamBinding<'a> {
@@ -16,6 +17,36 @@ pub(super) struct ParamBinding<'a> {
     /// value belongs to the enumeration inventory. A parameter of any other
     /// type never holds an enumeration value, whatever its binding spells.
     pub(super) enumeration: bool,
+    /// The declared type, which decides the one inventory its value is written
+    /// to.
+    pub(super) declared: DeclaredType,
+}
+
+/// The type of a declaration (MLS 3.7 §4.9), read from its effective type and
+/// never from the spelling or the value of its binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DeclaredType {
+    /// A predefined scalar type.
+    Scalar(DeclaredScalar),
+    /// An enumeration, a record or a clock.
+    Other,
+    /// The model carries no effective type for the declaration.
+    Unknown,
+}
+
+impl DeclaredType {
+    pub(super) fn of(flat: &Model, var: &flat::Variable) -> Self {
+        let Some(effective) = flat.effective_types.get(&var.type_id) else {
+            return Self::Unknown;
+        };
+        DeclaredScalar::of(effective, &flat.predefined_types).map_or(Self::Other, Self::Scalar)
+    }
+
+    /// Whether a pass that fills the inventory of `wanted` evaluates a
+    /// declaration of this type.
+    pub(super) fn is(self, wanted: DeclaredScalar) -> bool {
+        self == Self::Scalar(wanted) || self == Self::Unknown
+    }
 }
 
 pub(super) fn is_array_literal_binding(binding: &Expression) -> bool {

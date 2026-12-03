@@ -283,7 +283,7 @@ mod tests {
                     token_type: 0,
                 },
                 subs: None,
-                def_id: Some(rumoca_core::DefId::new(10_001 + index as u32)),
+                def_id: Some(rumoca_core::DefId::new(u64::from(10_001 + index as u32))),
             });
         }
         ast::Expression::ComponentReference(ComponentReference {

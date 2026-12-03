@@ -167,7 +167,8 @@ pub enum CodegenInput<'a> {
         problem: &'a solve::SolveProblem,
         artifacts: &'a solve::SolveArtifacts,
     },
-    Flat(&'a flat::Model),
+    /// With the DAE built from the model, whose checked types a template may read.
+    Flat(&'a flat::Model, Option<&'a dae::Dae>),
     Ast(&'a ast::ClassTree),
 }
 
@@ -195,7 +196,7 @@ fn render_with_input_context(
         (CodegenInput::Solve { problem, artifacts }, name) => {
             render_solve_context(tmpl, problem, artifacts, name)?
         }
-        (CodegenInput::Flat(flat_model), name) => {
+        (CodegenInput::Flat(flat_model, dae_model), name) => {
             // Only a template that reads the model can read a placeholder row
             // (a file-path template reads just the name), and one that reads
             // the loop-aware rows prints each unmaterialized `for` family as a
@@ -207,7 +208,7 @@ fn render_with_input_context(
                     reads.contains(flat_family_loops::CONTEXT_KEY),
                 )?;
             }
-            render_flat_context(tmpl, flat_model, name)?
+            render_flat_context(tmpl, flat_model, dae_model, name)?
         }
         (CodegenInput::Ast(ast_tree), name) => render_ast_context(tmpl, ast_tree, name)?,
     };
@@ -476,8 +477,13 @@ fn solve_template_compute_block_json(block: &solve::ComputeBlock) -> Result<Valu
 fn render_flat_context(
     tmpl: &minijinja::Template<'_, '_>,
     flat_model: &flat::Model,
+    dae_model: Option<&dae::Dae>,
     model_name: Option<&str>,
 ) -> RenderResult {
+    use crate::views::each_attributes;
+    let each_attributes = Value::from_serialize(
+        dae_model.map(|dae_model| each_attributes::context_value(flat_model, dae_model)),
+    );
     let flat_value = Value::from_serialize(flat_model);
     let type_names = Value::from_serialize(qualified_enumeration_type_names(flat_model));
     let equation_rows = Value::from_serialize(flat_family_loops::context_value(flat_model));
@@ -488,6 +494,7 @@ fn render_flat_context(
             ir_kind => "flat",
             flat_type_names => type_names,
             flat_equation_rows => equation_rows,
+            flat_each_attributes => each_attributes,
             model_name => name,
         }),
         None => tmpl.render(minijinja::context! {
@@ -496,6 +503,7 @@ fn render_flat_context(
             ir_kind => "flat",
             flat_type_names => type_names,
             flat_equation_rows => equation_rows,
+            flat_each_attributes => each_attributes,
         }),
     }
 }
@@ -708,7 +716,19 @@ pub fn render_flat_template_with_name(
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
-    render_template_with_name_for_input(CodegenInput::Flat(flat), template, model_name)
+    render_template_with_name_for_input(CodegenInput::Flat(flat, None), template, model_name)
+}
+
+/// Render a Flat template with the DAE built from the model, whose checked
+/// types the template may read: `flat_each_attributes`.
+pub fn render_flat_template_with_dae(
+    flat: &flat::Model,
+    dae: &dae::Dae,
+    template: &str,
+    model_name: &str,
+) -> Result<String, CodegenError> {
+    let input = CodegenInput::Flat(flat, Some(dae));
+    render_template_with_name_for_input(input, template, model_name)
 }
 
 /// Reusable solve-template renderer.
@@ -824,6 +844,10 @@ fn create_environment() -> Environment<'static> {
     env.add_function("allocate_symbols", allocate_symbols_function);
     env.add_function("symbol", symbol_function);
     env.add_function("source_ref", source_ref_function);
+
+    env.add_function("wgsl_real_power_prelude", || {
+        include_str!("wgsl_real_power.wgsl")
+    });
 
     // Custom functions for expression rendering
     env.add_function(

@@ -188,7 +188,9 @@ fn top_level_connector_fields_retain_external_causality() {
                         ident: ident.to_string(),
                         span: declaration,
                         subs: Vec::new(),
-                        def_id: rumoca_core::DefId::new(test_instance_id(ident).index().max(1)),
+                        def_id: rumoca_core::DefId::new(u64::from(
+                            test_instance_id(ident).index().max(1),
+                        )),
                     })
                     .collect(),
             )

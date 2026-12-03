@@ -277,7 +277,8 @@ supported IR and dispatches that view generically. Rendering never performs a
 compiler transformation or repairs an artifact. Adding another target over an
 existing view MUST require no Rust change; adding support for another IR adds
 only its target-neutral semantic view and capability vocabulary. An export IR
-selectable by a target remains outside the canonical compiler pipeline.
+selectable by a target remains outside the canonical compiler pipeline. A view
+MAY read checked facts of a later IR built from the selected one, as the DAE.
 
 GALEC Production Code consumes a checked `SolveAlgorithmBlock` (pending:
 2026-08-08 plan, M3-4), never the high-level Algorithm Code template view.

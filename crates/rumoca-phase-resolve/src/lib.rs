@@ -25,6 +25,7 @@ mod contents;
 mod cycles;
 mod errors;
 mod extends;
+mod identity;
 mod inherited_scopes;
 mod lookup;
 mod path_utils;
@@ -36,6 +37,7 @@ pub mod validation;
 pub use errors::{ResolveError, ResolveResult};
 pub use validation::{UnresolvedKind, UnresolvedSymbol, ValidationResult, validate_resolution};
 
+use identity::DeclarationKind;
 use rumoca_core::{
     BUILTIN_FUNCTIONS, BUILTIN_TYPES, BUILTIN_VARIABLES, ComponentPath, DefId, Diagnostic,
     Diagnostics, PrimaryLabel, ScopeId, SourceMap, Span, maybe_elapsed_ms, maybe_start_timer,
@@ -246,8 +248,8 @@ impl std::fmt::Display for ResolutionStats {
 
 /// Name resolution context.
 pub struct Resolver {
-    /// Counter for generating unique DefIds.
-    next_def_id: u32,
+    /// The identities minted for this tree.
+    identities: identity::Identities,
     /// The scope tree being built.
     pub(crate) scope_tree: ScopeTree,
     /// Source map for file name → SourceId resolution in diagnostics.
@@ -269,6 +271,10 @@ pub struct Resolver {
     /// Index from class DefId to its base class DefIds for O(1) lookup.
     /// Built incrementally as extends are resolved.
     pub(crate) class_to_bases: IndexMap<DefId, Vec<DefId>>,
+    /// The class whose contents are being resolved: the owner of every iterator
+    /// minted there. A short class's modifiers are read in the scope outside it
+    /// (MLS §4.6.1), so the owner is not the class that encloses a scope.
+    pub(crate) contents_owner: Option<DefId>,
     /// Map class scope id -> class DefId for inherited lookups from nested scopes.
     pub(crate) scope_to_class_def: std::collections::HashMap<ScopeId, DefId>,
     /// Inverse of `scope_to_class_def`: each class declaration's own scope,
@@ -295,8 +301,8 @@ pub struct Resolver {
     /// declaration at Resolve. Flatten owns that proof (EF020) once every
     /// connection in the instance is known.
     pub(crate) expandable_connector_ids: std::collections::HashSet<DefId>,
-    /// Exclusive upper bound for builtin DefIds. `DefId(0)` is root/global.
-    builtin_count: u32,
+    /// The builtin declarations.
+    builtin_ids: std::collections::HashSet<DefId>,
     /// Statistics collected during resolution.
     pub(crate) stats: ResolutionStats,
     /// Timing from the most recent core resolve pass.
@@ -382,7 +388,7 @@ impl Resolver {
     /// Create a new resolver with builtins pre-registered.
     pub fn new() -> Self {
         let mut resolver = Self {
-            next_def_id: 1,
+            identities: identity::Identities::default(),
             scope_tree: ScopeTree::new(),
             source_map: SourceMap::default(),
             def_names: IndexMap::default(),
@@ -392,13 +398,14 @@ impl Resolver {
             resolving_extends: std::collections::HashSet::new(),
             inheritance_edges: Vec::new(),
             class_to_bases: IndexMap::default(),
+            contents_owner: None,
             scope_to_class_def: std::collections::HashMap::new(),
             class_def_scopes: std::collections::HashMap::new(),
             component_type_def_ids: std::collections::HashMap::new(),
             dynamic_member_root_ids: std::collections::HashSet::new(),
             partial_type_root_ids: std::collections::HashSet::new(),
             expandable_connector_ids: std::collections::HashSet::new(),
-            builtin_count: 0,
+            builtin_ids: std::collections::HashSet::new(),
             stats: ResolutionStats::default(),
             #[cfg(not(target_arch = "wasm32"))]
             last_core_timing: ResolveCoreTiming::default(),
@@ -426,14 +433,15 @@ impl Resolver {
 
         for &name in all_builtins {
             if !self.name_to_def.contains_key(name) {
-                let def_id = self.alloc_def_id(None, name);
+                let def_id = self.alloc_def_id(DeclarationKind::Builtin, None, name);
                 self.scope_tree
                     .add_predefined_member(ComponentPath::from_flat_path(name), def_id);
             }
         }
         for &(enum_name, literals) in rumoca_core::PREDEFINED_ENUM_LITERALS {
             for &literal in literals {
-                let literal_id = self.alloc_def_id(Some(enum_name), literal);
+                let literal_id =
+                    self.alloc_def_id(DeclarationKind::Builtin, Some(enum_name), literal);
                 self.scope_tree.add_predefined_member(
                     ComponentPath::from_parts([enum_name, literal]),
                     literal_id,
@@ -446,21 +454,41 @@ impl Resolver {
         // has to be predeclared here; otherwise `Connections.branch` would
         // reach the qualified-name traversal as a missing static tail.
         for &operator in CONNECTION_GRAPH_OPERATORS {
-            let operator_id = self.alloc_def_id(Some(CONNECTIONS_NAMESPACE), operator);
+            let operator_id = self.alloc_def_id(
+                DeclarationKind::Builtin,
+                Some(CONNECTIONS_NAMESPACE),
+                operator,
+            );
             self.scope_tree.add_predefined_member(
                 ComponentPath::from_parts([CONNECTIONS_NAMESPACE, operator]),
                 operator_id,
             );
         }
 
-        // All DefIds allocated so far are builtins
-        self.builtin_count = self.next_def_id;
+        // Every declaration so far is a builtin.
+        self.builtin_ids = self.def_names.keys().copied().collect();
     }
 
-    /// Check if a DefId is a builtin (O(1) comparison).
+    /// Refuse a tree in which two different declarations hashed to one
+    /// identity. Each was still given an id of its own, so nothing was merged;
+    /// the build fails rather than rely on that. Called at every mint, so no
+    /// declaration is minted unchecked.
+    fn refuse_identity_collisions(&mut self) {
+        for (held, colliding) in self.identities.take_collisions() {
+            self.diagnostics.emit(Diagnostic::global_error(
+                "ER140",
+                format!(
+                    "declaration identity collision: {colliding} has the identity of {held}; \
+                     rename one of the two declarations"
+                ),
+            ));
+        }
+    }
+
+    /// Whether `def_id` is a builtin declaration.
     #[inline]
     pub fn is_builtin(&self, def_id: DefId) -> bool {
-        def_id.index() > 0 && def_id.index() < self.builtin_count
+        self.builtin_ids.contains(&def_id)
     }
 
     /// Allocate a new DefId for `leaf` declared inside `enclosing` (None for
@@ -468,13 +496,18 @@ impl Resolver {
     ///
     /// The qualified name is composed here from the structured pair; callers
     /// never join-and-resplit paths.
-    pub(crate) fn alloc_def_id(&mut self, enclosing: Option<&str>, leaf: &str) -> DefId {
-        let id = self.alloc_local_def_id();
-
+    pub(crate) fn alloc_def_id(
+        &mut self,
+        kind: DeclarationKind,
+        enclosing: Option<&str>,
+        leaf: &str,
+    ) -> DefId {
         let name = match enclosing {
             Some(enclosing) if !enclosing.is_empty() => format!("{enclosing}.{leaf}"),
             _ => leaf.to_string(),
         };
+        let id = self.identities.named(kind, &name);
+        self.refuse_identity_collisions();
 
         // Insert into both maps: clone for first, move for second.
         self.name_to_def.insert(name.clone(), id);
@@ -483,12 +516,17 @@ impl Resolver {
         id
     }
 
-    /// Allocate a source declaration identity that is visible only through its
-    /// lexical scope. Loop iterators have no global or qualified class name and
-    /// therefore must never enter the class entry-point indexes.
-    pub(crate) fn alloc_local_def_id(&mut self) -> DefId {
-        let id = DefId::new(self.next_def_id);
-        self.next_def_id += 1;
+    /// The identity of the iterator `name`, visible only through its loop scope.
+    /// Loop iterators have no global or qualified class name and therefore must
+    /// never enter the class entry-point indexes. It is identified by the class
+    /// whose contents hold it and its order there, so an edit elsewhere in the
+    /// file does not change it.
+    pub(crate) fn alloc_local_def_id(&mut self, name: &str) -> DefId {
+        let class = self
+            .contents_owner
+            .expect("iterators are bound only while a class's contents are resolved");
+        let id = self.identities.iterator(class, name);
+        self.refuse_identity_collisions();
         id
     }
 

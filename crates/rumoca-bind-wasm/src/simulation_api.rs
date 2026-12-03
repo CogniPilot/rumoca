@@ -2,6 +2,7 @@ pub(crate) mod experiment;
 
 use crate::{
     WasmError, compile_cached_requested_model, compile_requested_model, qualify_input_model_name,
+    set_input_document,
     source_root_api::{load_source_root_sources_in_session, load_workspace_sources_for_simulation},
     wasm_elapsed_ms, wasm_timing_start, with_singleton_session,
 };
@@ -64,7 +65,7 @@ pub(crate) fn lower_model_to_solve_json_impl(
     parameter_overrides_json: &str,
 ) -> Result<String, WasmError> {
     with_singleton_session(|session| {
-        session.update_document("input.mo", source);
+        set_input_document(session, source)?;
         let requested_model = qualify_input_model_name(session, model_name);
         let result = compile_requested_model(session, &requested_model)?;
         let (opts, _solver_label) = build_simulation_options(&result, t_end, dt, "bdf");
@@ -182,7 +183,7 @@ fn simulate_model_in_session(
     options: BatchSimulationOptions<'_>,
     parameter_overrides_json: &str,
 ) -> Result<String, WasmError> {
-    session.update_document("input.mo", source);
+    set_input_document(session, source)?;
     let requested_model = qualify_input_model_name(session, model_name);
     let result = compile_cached_requested_model(session, &requested_model)?;
 
@@ -232,7 +233,7 @@ fn model_parameter_metadata_in_session(
     source: &str,
     model_name: &str,
 ) -> Result<String, WasmError> {
-    session.update_document("input.mo", source);
+    set_input_document(session, source)?;
     let requested_model = qualify_input_model_name(session, model_name);
     let result = compile_cached_requested_model(session, &requested_model)?;
     let (opts, _) = build_simulation_options(&result, 0.0, 0.0, "auto");

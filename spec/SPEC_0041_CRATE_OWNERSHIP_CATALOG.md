@@ -303,3 +303,6 @@ reference occurrence/type facts and canonical array-construction shape algebra
 are reused. Unknown call/selection/compound shapes refuse; they require their
 canonical typecheck facts before the corresponding source consumer can migrate.
 No rendered delimiter/name heuristic or numerical Solve admission is introduced.
+The `base-modelica` target takes the fact from the DAE built from the Flat
+model, which holds each attribute as a checked scalar or array expression
+(`rumoca-phase-codegen::views::each_attributes`).

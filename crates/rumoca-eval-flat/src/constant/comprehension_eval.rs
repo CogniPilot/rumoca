@@ -314,7 +314,7 @@ mod tests {
                         ident: name.to_string(),
                         span: span(),
                         subs: vec![],
-                        def_id: rumoca_core::DefId::new(id),
+                        def_id: rumoca_core::DefId::new(u64::from(id)),
                     }],
                 )
                 .expect("resolved reference"),
@@ -326,7 +326,9 @@ mod tests {
 
     fn source_index(id: u32, range: Expression) -> ComprehensionIndex {
         ComprehensionIndex {
-            binder: rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(id)),
+            binder: rumoca_core::IndexBinderProvenance::Source(rumoca_core::DefId::new(u64::from(
+                id,
+            ))),
             name: "i".to_string(),
             range,
         }

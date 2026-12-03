@@ -200,3 +200,41 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         Ok(())
     }
 }
+
+impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
+    /// Bind each primal state destination to its returned state and, for a
+    /// Real payload, the tangent state that follows it.
+    pub(super) fn bind_expanded_states(
+        &mut self,
+        destinations: &[SolveAssignedStateId],
+        states: &[ProgramAssignedState<'program>],
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        let mut next = 0usize;
+        for destination in destinations {
+            let payload = self
+                .primal
+                .assigned_state_types()
+                .get(destination.index())
+                .ok_or(SolveProgramConstructionError::InvalidRegion { provenance })?;
+            let primal = *states
+                .get(next)
+                .ok_or(SolveProgramConstructionError::InvalidRegion { provenance })?;
+            next += 1;
+            let tangent = if is_real(payload) {
+                let tangent = *states
+                    .get(next)
+                    .ok_or(SolveProgramConstructionError::InvalidRegion { provenance })?;
+                next += 1;
+                Some(tangent)
+            } else {
+                None
+            };
+            self.bind_state(*destination, Directional { primal, tangent }, provenance)?;
+        }
+        if next != states.len() {
+            return Err(SolveProgramConstructionError::InvalidRegion { provenance });
+        }
+        Ok(())
+    }
+}

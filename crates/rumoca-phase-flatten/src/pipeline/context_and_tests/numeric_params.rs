@@ -3,6 +3,7 @@
 
 use super::param_binding::ParamBinding;
 use super::*;
+use rumoca_eval_flat::constant::DeclaredScalar;
 
 impl Context {
     /// Record one extracted constant under its declaration identity and under
@@ -48,6 +49,12 @@ impl Context {
             else {
                 continue;
             };
+            if rumoca_ir_ast::declared_record_constructors(record, |id| class_index.get(id))
+                .is_some()
+            {
+                self.declared_constructor_records.insert(def_id);
+                continue;
+            }
             let scope = class_index
                 .qualified_name(def_id)
                 .unwrap_or_default()
@@ -107,6 +114,7 @@ impl Context {
                 binding_from_modification: false,
                 aggregate: false,
                 enumeration: false,
+                declared: super::param_binding::DeclaredType::Scalar(DeclaredScalar::Integer),
             })
             .collect::<Vec<_>>();
         self.eval_integer_param_bindings(&params)
@@ -123,9 +131,36 @@ impl Context {
                 binding_from_modification: true,
                 aggregate: false,
                 enumeration: false,
+                declared: super::param_binding::DeclaredType::Scalar(DeclaredScalar::Integer),
             })
             .collect::<Vec<_>>();
         self.eval_integer_param_bindings(&params)
+    }
+
+    /// Run the Real, Integer and Boolean passes once over bindings of
+    /// declarations of type `declared`. A test seam: the binding view is
+    /// private to this module.
+    #[cfg(test)]
+    pub(crate) fn eval_scalar_passes_declared(
+        &mut self,
+        declared: DeclaredScalar,
+        params: &[(String, Expression)],
+    ) {
+        let params = params
+            .iter()
+            .map(|(name, binding)| ParamBinding {
+                name: name.as_str(),
+                binding,
+                may_be_record_alias: false,
+                binding_from_modification: false,
+                aggregate: false,
+                enumeration: false,
+                declared: super::param_binding::DeclaredType::Scalar(declared),
+            })
+            .collect::<Vec<_>>();
+        self.eval_real_params(&params);
+        self.eval_integer_param_bindings(&params);
+        self.eval_boolean_params(&params);
     }
 
     pub(super) fn eval_integer_param_bindings(&mut self, params: &[ParamBinding<'_>]) -> bool {
@@ -155,6 +190,7 @@ impl Context {
 
         let new_vals: Vec<(String, i64)> = params
             .iter()
+            .filter(|param| param.declared.is(DeclaredScalar::Integer))
             .filter_map(
                 |ParamBinding {
                      name,
@@ -267,6 +303,7 @@ impl Context {
         let mut param_evaluator = ParamEvaluator::new(&self.param_eval_context(None));
         let new_vals: Vec<(String, bool)> = params
             .iter()
+            .filter(|param| param.declared.is(DeclaredScalar::Boolean))
             .filter_map(
                 |ParamBinding {
                      name,
@@ -297,6 +334,7 @@ impl Context {
         let mut param_evaluator = ParamEvaluator::new(&self.param_eval_context(None));
         let new_vals: Vec<(String, f64)> = params
             .iter()
+            .filter(|param| param.declared.is(DeclaredScalar::Real))
             .filter_map(
                 |ParamBinding {
                      name,
@@ -382,18 +420,6 @@ impl Context {
                 return self.integral_real_param(&resolved);
             }
             return Some(val);
-        }
-        // Fallback: try real parameters that are whole numbers (e.g., Real m = 3)
-        let real_name = if resolved != name { &resolved } else { name };
-        if let Some(val) = self
-            .real_parameter_values
-            .get(real_name)
-            .or_else(|| self.real_parameter_values.get(name))
-            .copied()
-            && val.fract() == 0.0
-            && val.is_finite()
-        {
-            return Some(val as i64);
         }
         None
     }

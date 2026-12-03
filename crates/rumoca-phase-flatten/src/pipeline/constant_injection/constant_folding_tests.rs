@@ -26,7 +26,7 @@ fn fixture_def_id(name: &str) -> rumoca_core::DefId {
     let hash = name.bytes().fold(2_166_136_261_u32, |hash, byte| {
         hash.wrapping_mul(16_777_619) ^ u32::from(byte)
     });
-    rumoca_core::DefId::new(hash.max(1))
+    rumoca_core::DefId::new(u64::from(hash.max(1)))
 }
 
 fn bool_expr(value: bool) -> ast::Expression {

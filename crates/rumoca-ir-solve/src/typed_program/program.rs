@@ -507,6 +507,11 @@ pub enum SolveOperation {
         owner: SolvePureCallOwnerId,
         arguments: Box<[SolveRegisterId]>,
         destinations: Box<[SolveRegisterId]>,
+        /// Assigned states handed to the owner, in its state-input order
+        /// (#686): whether each forwarded record field was written.
+        state_arguments: Box<[SolveAssignedStateId]>,
+        /// Assigned states the owner returns, in its state-output order.
+        state_destinations: Box<[SolveAssignedStateId]>,
     },
     /// A square Binary64 system over whole matrix/vector registers.
     LinearSolve {
@@ -1796,83 +1801,6 @@ impl<'program> TypedProgramBuilder<'program> {
             provenance,
         );
         Ok(destination)
-    }
-
-    /// Legacy value-only facade; all call emission delegates to `emit_call`.
-    pub fn call(
-        &mut self,
-        owner: SolvePureCallOwnerId,
-        arguments: &[ProgramRegister<'program>],
-        provenance: Span,
-    ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
-        self.emit_call(owner, arguments, provenance)
-            .map(ProgramCall::into_registers)
-    }
-
-    pub fn emit_call(
-        &mut self,
-        owner: SolvePureCallOwnerId,
-        arguments: &[ProgramRegister<'program>],
-        provenance: Span,
-    ) -> Result<ProgramCall<'program>, SolveProgramConstructionError> {
-        require_provenance(provenance)?;
-        let interface = self
-            .available_calls
-            .get(owner.index() as usize)
-            .filter(|interface| interface.id == owner)
-            .ok_or(SolveProgramConstructionError::UnknownCallOwner { provenance })?;
-        if interface.inputs.len() != arguments.len()
-            || interface
-                .inputs
-                .iter()
-                .zip(arguments)
-                .any(|(expected, argument)| {
-                    self.register_type(*argument, provenance) != Ok(expected)
-                })
-        {
-            return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
-        }
-        let output_types = interface
-            .outputs
-            .iter()
-            .map(|output| output.value_type().clone())
-            .collect::<Vec<_>>();
-        let final_count = self
-            .register_types
-            .len()
-            .checked_add(output_types.len())
-            .ok_or(SolveProgramConstructionError::IdentityOverflow { provenance })?;
-        if final_count > u32::MAX as usize {
-            return Err(SolveProgramConstructionError::IdentityOverflow { provenance });
-        }
-        let destinations = output_types
-            .into_iter()
-            .map(|value_type| self.issue_register(value_type, provenance))
-            .collect::<Result<Vec<_>, _>>()?;
-        let operation = self.operations.len();
-        self.push(
-            SolveOperation::Call {
-                assertion_forwarding: Box::new([]),
-                owner,
-                arguments: arguments
-                    .iter()
-                    .map(|argument| argument.id)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-                destinations: destinations
-                    .iter()
-                    .map(|destination| destination.id)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            },
-            provenance,
-        );
-        Ok(ProgramCall {
-            operation,
-            owner,
-            registers: destinations,
-            marker: PhantomData,
-        })
     }
 
     fn aggregate_type(

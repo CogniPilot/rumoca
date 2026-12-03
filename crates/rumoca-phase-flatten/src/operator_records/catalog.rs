@@ -32,6 +32,8 @@ pub(super) struct OperatorFunction {
     pub(super) inputs: Vec<OperandType>,
     /// Inputs without a default, which every call must supply.
     pub(super) required: usize,
+    /// Each input's name, and whether it has a default.
+    pub(super) names: Vec<(String, bool)>,
 }
 
 /// Operator records and their operators, discovered on demand.
@@ -127,6 +129,13 @@ impl<'tree> OperatorCatalog<'tree> {
             .iter()
             .rposition(|component| component.binding.is_none() && !component.has_explicit_binding)
             .map_or(0, |last| last + 1);
+        let names = input_components
+            .iter()
+            .map(|input| {
+                let defaulted = input.binding.is_some() || input.has_explicit_binding;
+                (input.name.clone(), defaulted)
+            })
+            .collect();
         let inputs = input_components
             .into_iter()
             .map(|component| self.component_type(component))
@@ -135,6 +144,7 @@ impl<'tree> OperatorCatalog<'tree> {
             def_id,
             inputs,
             required,
+            names,
         })
     }
 

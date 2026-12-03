@@ -34,7 +34,6 @@
 //!     .compile_str(modelica_code, "Integrator.mo")?;
 //! ```
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -42,7 +41,7 @@ use std::sync::Arc;
 use rumoca_compile::analysis as dae_analysis;
 use rumoca_compile::codegen::{
     CodegenError, SolveTemplateRenderer, render_ast_template_with_name, render_dae_template,
-    render_dae_template_with_name, render_flat_template_with_name,
+    render_dae_template_with_name, render_flat_template_with_dae,
 };
 use rumoca_compile::compile::{
     Dae, DaeCompilationResult as CompileDaeCompilationResult, FlatModel, ParsedSourceRootLoad,
@@ -60,6 +59,7 @@ use rumoca_sim::{lower_solve_artifacts, lower_solve_package, lower_solve_problem
 
 use crate::error::CompilerError;
 
+mod libraries;
 mod solve_model;
 
 #[cfg(test)]
@@ -238,8 +238,10 @@ impl CompilationResult {
                     .render_with_name(template, model_name)
                     .map_err(CompilerError::TemplateError)
             }
-            TemplateIr::Flat => render_flat_template_with_name(&self.flat, template, model_name)
-                .map_err(CompilerError::TemplateError),
+            TemplateIr::Flat => {
+                render_flat_template_with_dae(&self.flat, &self.dae, template, model_name)
+                    .map_err(CompilerError::TemplateError)
+            }
             TemplateIr::Ast => {
                 render_ast_template_with_name(self.resolved.inner(), template, model_name)
                     .map_err(CompilerError::TemplateError)
@@ -455,37 +457,6 @@ impl Compiler {
         Ok(())
     }
 
-    fn load_required_source_roots(
-        &self,
-        session: &mut Session,
-        source: &str,
-    ) -> Result<(), CompilerError> {
-        let mut completed = HashSet::new();
-        loop {
-            let load_plan =
-                session.required_source_root_load_plan(source, &self.source_root_paths, &completed);
-            for skipped in &load_plan.duplicate_root_skips {
-                self.log_verbose(format!(
-                    "[rumoca] Skipping source root {} (duplicate root '{}' already loaded from {})",
-                    skipped.source_root_path, skipped.root_name, skipped.provider_path
-                ));
-            }
-            if load_plan.load_paths.is_empty() {
-                break;
-            }
-            for source_root_path in &load_plan.load_paths {
-                self.log_verbose(format!(
-                    "[rumoca] Loading source root: {}",
-                    source_root_path
-                ));
-                self.load_source_root_into_session(session, source_root_path)?;
-                completed.insert(canonical_path_key(source_root_path));
-            }
-        }
-
-        Ok(())
-    }
-
     fn load_local_compile_unit(
         &self,
         session: &mut Session,
@@ -620,7 +591,7 @@ impl Compiler {
         }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_source_roots(&mut session, source)?;
+        self.load_required_libraries(&mut session, source)?;
 
         if self.verbose {
             eprintln!(
@@ -718,7 +689,7 @@ impl Compiler {
         self.load_required_source_roots(&mut session, source)?;
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_source_roots(&mut session, source)?;
+        self.load_required_libraries(&mut session, source)?;
         let flat = session
             .compile_model_flat_strict_reachable_uncached_with_recovery_detailed(model_name)
             .map_err(|failure| strict_failure_error(*failure, CompilerError::FlattenError))?;
@@ -750,7 +721,7 @@ impl Compiler {
         }
         self.load_local_compile_unit(&mut session, source, file_name)?;
         // A sibling file may be the only one referring to a source root.
-        self.load_required_source_roots(&mut session, source)?;
+        self.load_required_libraries(&mut session, source)?;
 
         if self.verbose {
             eprintln!("[rumoca] Phase 3-6: Strict-reachable DAE compile...");

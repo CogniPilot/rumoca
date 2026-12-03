@@ -65,7 +65,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             };
             let message = match assertion.message {
                 crate::lower::typed_functions::FunctionAssertionMessage::Expression(message) => self.assertion_message(&message_owner, message, call_span)?,
-                source @ crate::lower::typed_functions::FunctionAssertionMessage::UnassignedValue(_) => solve::SolveEventMessage { parts: vec![solve::SolveEventMessagePart::Text(source.literal(self.view).ok_or_else(|| LowerError::contract("assigned-state diagnostic has no canonical value", call_span))?)] },
+                source @ (crate::lower::typed_functions::FunctionAssertionMessage::UnassignedValue(_) | crate::lower::typed_functions::FunctionAssertionMessage::UnassignedParameter(_)) => solve::SolveEventMessage { parts: vec![solve::SolveEventMessagePart::Text(source.literal(self.view).ok_or_else(|| LowerError::contract("assigned-state diagnostic has no canonical value", call_span))?)] },
             };
             self.insert_assertion(
                 root_program
