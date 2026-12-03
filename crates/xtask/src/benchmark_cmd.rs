@@ -22,11 +22,20 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(result.stdout)?.trim().to_owned())
 }
 
+/// Whether `path` is the top of its own git checkout. Git prints its top level
+/// in its own form (`C:/...` with forward slashes on Windows), so both sides are
+/// canonicalized by the operating system before they are compared; comparing
+/// git's text with a canonical path (`\\?\C:\...` on Windows) never matched there.
+fn is_checkout_root(path: &Path) -> Result<bool> {
+    let top = git(path, &["rev-parse", "--show-toplevel"])?;
+    Ok(Path::new(&top).canonicalize()? == path.canonicalize()?)
+}
+
 fn checkout(parent: &Path, name: &str, source: &Source) -> Result<()> {
     let path = parent.join(name);
     if path.exists() {
         ensure!(
-            Path::new(&git(&path, &["rev-parse", "--show-toplevel"])?) == path.canonicalize()?
+            is_checkout_root(&path)?
                 && git(&path, &["rev-parse", "HEAD"])? == source.rev
                 && git(&path, &["status", "--porcelain", "--untracked-files=no"])?.is_empty(),
             "{} is not a clean checkout of {}",
@@ -110,6 +119,10 @@ mod tests {
         };
         let dest = tempfile::tempdir()?;
         checkout(dest.path(), "firmware", &pin)?;
+        assert!(is_checkout_root(&dest.path().join("firmware"))?);
+        // A directory inside another checkout is not a checkout of its own.
+        fs::create_dir(dest.path().join("firmware/nested"))?;
+        assert!(!is_checkout_root(&dest.path().join("firmware/nested"))?);
         checkout(dest.path(), "firmware", &pin)?;
         let data = dest.path().join("firmware/data");
         fs::write(&data, b"local change")?;
