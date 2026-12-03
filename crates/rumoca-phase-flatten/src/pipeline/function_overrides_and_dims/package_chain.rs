@@ -154,6 +154,18 @@ pub(crate) fn resolve_function_in_package_chain_exposed(
 
         let direct = format!("{package_name}.{function_leaf}");
         let exposed = format!("{exposed_package_name}.{function_leaf}");
+        // MLS §7.3: `extends Base(redeclare function f = g)` replaces the f
+        // this package inherits, so it is found before the bases are searched.
+        if let Some(target) = super::redeclare_aliases::extends_class_redeclare_target(
+            tree,
+            class_index,
+            class_def,
+            package_name,
+            function_leaf,
+        ) && target.class_type == rumoca_core::ClassType::Function
+        {
+            return Some((exposed, target.def_id?));
+        }
         if let Some(function_def) = class_index.get_by_qualified_name(&direct)
             && function_def.class_type == rumoca_core::ClassType::Function
         {

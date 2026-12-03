@@ -351,6 +351,7 @@ mod refresh_execution_order;
 mod refresh_profile;
 mod replaceable_alias_member_suffixes;
 mod replaceable_function_redeclare;
+mod replaceable_function_selection;
 mod replaceable_package_members;
 mod requested_states;
 mod root_time_event_coincidence;

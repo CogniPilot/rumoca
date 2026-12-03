@@ -556,6 +556,21 @@ pub(super) fn resolve_exact_function_rewrite(
         rewrite.occurrence_identity = CallOccurrenceIdentity::ExposedDeclaration;
         return Ok(Some(rewrite));
     }
+    if let Some(redeclared) = extends_redeclared_member(component_ref, ctx) {
+        let selection = FunctionSelection {
+            exposure: redeclared,
+            implementation: redeclared,
+        };
+        return resolved_function_rewrite(
+            reference,
+            selection,
+            None,
+            ctx,
+            span,
+            "redeclared function has no canonical display entry",
+        )
+        .map(Some);
+    }
     let implementation =
         exact_function_implementation(reference, current_target, target_class, ctx, span)?;
     let exposure = exact_function_exposure(
@@ -585,4 +600,28 @@ pub(super) fn resolve_exact_function_rewrite(
         "selected implementation has no canonical display entry",
     )
     .map(Some)
+}
+
+/// The function a call's package redeclares under the call's leaf in one of
+/// its extends clauses (MLS §7.3: `package D extends M(redeclare function f =
+/// g)` makes `D.f` the function g), while Resolve identified the call with
+/// the f the package inherits.
+fn extends_redeclared_member(
+    component_ref: &rumoca_core::ComponentReference,
+    ctx: &FunctionOverrideRewriteContext<'_>,
+) -> Option<rumoca_core::DefId> {
+    let prefix = component_ref.component_scope().prefix_parts().last()?;
+    let owner = exact_prefix_owner_def_id(ctx.class_index, prefix.def_id)?;
+    let owner_class = ctx.class_index.get(owner)?;
+    let owner_name = ctx.class_index.qualified_name(owner)?;
+    let leaf = component_ref.parts().last()?;
+    super::redeclare_aliases::extends_class_redeclare_target(
+        ctx.tree,
+        ctx.class_index,
+        owner_class,
+        owner_name,
+        leaf.ident.as_str(),
+    )
+    .filter(|target| target.class_type == rumoca_core::ClassType::Function)?
+    .def_id
 }

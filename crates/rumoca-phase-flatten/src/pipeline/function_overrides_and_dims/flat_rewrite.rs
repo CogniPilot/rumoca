@@ -532,63 +532,14 @@ impl ExpressionRewriter for FunctionSelfPackageRewriter<'_> {
         else {
             return self.walk_expression(expr);
         };
-        let rewritten_args = self.rewrite_expressions(args);
-        if *is_constructor {
-            return Expression::FunctionCall {
-                name: name.clone(),
-                args: rewritten_args,
-                is_constructor: *is_constructor,
-                span: *span,
-            };
-        }
-        if !self.reference_belongs_to_override_tree(name) {
-            return Expression::FunctionCall {
-                name: name.clone(),
-                args: rewritten_args,
-                is_constructor: *is_constructor,
-                span: *span,
-            };
-        }
-        if let Some(rewritten_name) = self.rewrite_nested_package_call(name) {
-            return Expression::FunctionCall {
-                name: rewritten_name,
-                args: rewritten_args,
-                is_constructor: *is_constructor,
-                span: *span,
-            };
-        }
-        if !self.reference_is_direct_override_member(name) {
-            return Expression::FunctionCall {
-                name: name.clone(),
-                args: rewritten_args,
-                is_constructor: *is_constructor,
-                span: *span,
-            };
-        }
-        let Some((resolved_name, target_def_id)) = resolve_function_in_package_chain_exposed(
-            self.ctx.tree,
-            self.ctx.class_index,
-            &self.ctx.package,
-            name.last_segment(),
-        )
-        .filter(|(resolved_name, _)| resolved_name != name.as_str()) else {
-            return Expression::FunctionCall {
-                name: name.clone(),
-                args: rewritten_args,
-                is_constructor: *is_constructor,
-                span: *span,
-            };
+        let name = if *is_constructor {
+            name.clone()
+        } else {
+            self.exposed_callee(name).unwrap_or_else(|| name.clone())
         };
         Expression::FunctionCall {
-            name: retarget_exposed_function_reference(
-                name,
-                resolved_name,
-                &self.ctx.package.name,
-                self.ctx.package.def_id,
-                target_def_id,
-                self.ctx.class_index,
-            ),
-            args: rewritten_args,
+            name,
+            args: self.rewrite_expressions(args),
             is_constructor: *is_constructor,
             span: *span,
         }
@@ -596,6 +547,71 @@ impl ExpressionRewriter for FunctionSelfPackageRewriter<'_> {
 }
 
 impl FunctionSelfPackageRewriter<'_> {
+    /// The callee this package exposes for `name`, when `name` is a member of
+    /// the package chain the function was inherited through: an expression
+    /// call and a call statement (a tuple call) select it alike.
+    fn exposed_callee(&self, name: &rumoca_core::Reference) -> Option<rumoca_core::Reference> {
+        if self.unqualified_inherited_member(name) {
+            return self.exposed_member(name);
+        }
+        if !self.reference_belongs_to_override_tree(name) {
+            return None;
+        }
+        if let Some(rewritten_name) = self.rewrite_nested_package_call(name) {
+            return Some(rewritten_name);
+        }
+        if !self.reference_is_direct_override_member(name) {
+            return None;
+        }
+        self.exposed_member(name)
+    }
+
+    /// A callee written without a package prefix (a call statement keeps its
+    /// written name) whose declaration is a member of the package chain.
+    fn unqualified_inherited_member(&self, name: &rumoca_core::Reference) -> bool {
+        let Some([part]) = name
+            .component_ref()
+            .map(rumoca_core::ComponentReference::parts)
+        else {
+            return false;
+        };
+        self.ctx
+            .class_index
+            .parent_def_id(part.def_id)
+            .filter(|owner| {
+                *owner != self.ctx.package.def_id
+                    && self.ctx.class_index.qualified_name(*owner)
+                        != Some(self.ctx.package.name.as_str())
+            })
+            .is_some_and(|owner| {
+                package_chain_contains_def_id(
+                    self.ctx.tree,
+                    self.ctx.class_index,
+                    &self.ctx.package,
+                    owner,
+                )
+            })
+    }
+
+    /// `name`'s leaf as this package exposes it, when that differs from `name`.
+    fn exposed_member(&self, name: &rumoca_core::Reference) -> Option<rumoca_core::Reference> {
+        let (resolved_name, target_def_id) = resolve_function_in_package_chain_exposed(
+            self.ctx.tree,
+            self.ctx.class_index,
+            &self.ctx.package,
+            name.last_segment(),
+        )
+        .filter(|(resolved_name, _)| resolved_name != name.as_str())?;
+        Some(retarget_exposed_function_reference(
+            name,
+            resolved_name,
+            &self.ctx.package.name,
+            self.ctx.package.def_id,
+            target_def_id,
+            self.ctx.class_index,
+        ))
+    }
+
     fn reference_belongs_to_override_tree(&self, name: &rumoca_core::Reference) -> bool {
         name.component_ref().is_some_and(|reference| {
             reference
@@ -711,7 +727,26 @@ impl FunctionSelfPackageRewriter<'_> {
     }
 }
 
-impl StatementRewriter for FunctionSelfPackageRewriter<'_> {}
+impl StatementRewriter for FunctionSelfPackageRewriter<'_> {
+    fn rewrite_statement(&mut self, statement: &rumoca_core::Statement) -> rumoca_core::Statement {
+        let rewritten = self.walk_statement(statement);
+        let rumoca_core::Statement::FunctionCall {
+            comp,
+            args,
+            outputs,
+            span,
+        } = rewritten
+        else {
+            return rewritten;
+        };
+        rumoca_core::Statement::FunctionCall {
+            comp: self.exposed_callee(&comp).unwrap_or(comp),
+            args,
+            outputs,
+            span,
+        }
+    }
+}
 
 pub(super) fn function_lexical_package_def_id(
     function_name: &str,
