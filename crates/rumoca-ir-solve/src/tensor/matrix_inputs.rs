@@ -74,17 +74,6 @@ impl ScalarProgramBlock {
 }
 
 impl ComputeNode {
-    /// Initial storage cells for two contiguous row-major matrix operands.
-    /// Returns a fact only when the complete, disjoint register runs consist of
-    /// ordered direct reads. The source and result dimensions belong to the node.
-    pub fn contiguous_matrix_inputs(&self) -> Option<[(TensorInputKind, usize); 2]> {
-        let views = self.matrix_input_views()?;
-        views
-            .iter()
-            .all(|view| !view.transposed)
-            .then(|| views.map(|v| (v.input, v.offset)))
-    }
-
     /// Borrow both operands when their setup only reads dense inputs and optionally
     /// transposes them. A later setup must preserve the first product operand.
     pub fn matrix_input_views(&self) -> Option<[MatrixInputView; 2]> {
