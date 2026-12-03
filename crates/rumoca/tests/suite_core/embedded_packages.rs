@@ -8,7 +8,7 @@ use tempfile::tempdir;
 
 const MODEL: &str = "model UsesClip
   Real x(start = 1, fixed = true);
-  Real y = MathUtilities.clip(3, 0, 2);
+  Real y = Rumoca.MathUtilities.clip(3, 0, 2);
 equation
   der(x) = -x;
 end UsesClip;
@@ -56,11 +56,12 @@ fn a_model_uses_an_embedded_package_with_no_library_path() {
 #[test]
 fn a_package_on_the_source_path_replaces_the_embedded_one() {
     let library = tempdir().unwrap();
-    let package = library.path().join("MathUtilities");
+    let package = library.path().join("Rumoca");
     std::fs::create_dir(&package).unwrap();
     std::fs::write(
         package.join("package.mo"),
-        "package MathUtilities
+        "package Rumoca
+package MathUtilities
   function clip
     input Real value;
     input Real lower;
@@ -69,6 +70,7 @@ fn a_package_on_the_source_path_replaces_the_embedded_one() {
   algorithm
   end clip;
 end MathUtilities;
+end Rumoca;
 ",
     )
     .unwrap();
@@ -78,7 +80,8 @@ end MathUtilities;
 #[test]
 fn a_package_in_the_model_file_replaces_the_embedded_one() {
     let own = format!(
-        "package MathUtilities
+        "package Rumoca
+package MathUtilities
   function clip
     input Real value;
     input Real lower;
@@ -87,6 +90,7 @@ fn a_package_in_the_model_file_replaces_the_embedded_one() {
   algorithm
   end clip;
 end MathUtilities;
+end Rumoca;
 {MODEL}"
     );
     assert_eq!(simulated_y(&own, None), 7.0);

@@ -15,7 +15,7 @@ def build(args):
             "Estimation.StrapdownINS.UKF.Estimator",
             "Estimation/StrapdownINS/UKF/Estimator.mo",
         ),
-        ("Vehicles.Rdd2.NavigationEstimator", "Vehicles/Rdd2/NavigationEstimator.mo"),
+        ("Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator", "Systems/Multirotor/Rdd2/NavigationEstimator.mo"),
         ("Tests.PreintegrationReplay", "Tests/PreintegrationReplay.mo"),
     ]
     ukf_name, estimator_name, preintegrator_name = [name for name, _ in blocks]

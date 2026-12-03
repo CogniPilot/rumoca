@@ -977,16 +977,15 @@ fn live_diagnostics_do_not_load_libraries() {
     });
 }
 
-/// The embedded `Polynomials` names `LinearAlgebra`: the user's own package of
-/// that name answers it, not the embedded one.
+/// An installed Rumoca library owns the whole namespace.
 #[test]
-fn a_package_on_the_source_path_answers_a_name_an_embedded_package_introduces() {
+fn a_rumoca_source_root_takes_precedence_over_the_embedded_library() {
     run_async_test(async {
         let temp = new_temp_dir("embedded-package-source-root");
-        let source_root_path = write_test_source_root(&temp, "LinearAlgebra");
+        let source_root_path = write_test_source_root(&temp, "Rumoca");
         let source_root_key = canonical_path_key(source_root_path.to_string_lossy().as_ref());
         let active_path = temp.join("active.mo").to_string_lossy().to_string();
-        let source = "model Active\n  import Polynomials;\nend Active;\n";
+        let source = "model Active\n  import Rumoca.Polynomials;\nend Active;\n";
 
         let service = new_test_service();
         let server = service.inner();
@@ -1007,13 +1006,13 @@ fn a_package_on_the_source_path_answers_a_name_an_embedded_package_introduces() 
         assert!(loaded);
         assert!(
             session
-                .get_document("embedded:/Polynomials/package.mo")
-                .is_some()
+                .get_document("embedded:/Rumoca/Polynomials/package.mo")
+                .is_none()
         );
         assert!(session.is_source_root_path_loaded(&source_root_key));
         assert!(
             session
-                .get_document("embedded:/LinearAlgebra/package.mo")
+                .get_document("embedded:/Rumoca/LinearAlgebra/package.mo")
                 .is_none()
         );
     });

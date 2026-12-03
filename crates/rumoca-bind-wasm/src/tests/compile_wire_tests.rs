@@ -35,6 +35,6 @@ fn compile_payload_roundtrips_through_canonical_dae_decoder() {
 #[test]
 fn a_source_that_names_an_embedded_package_compiles_with_no_library_loaded() {
     let mut session = Session::default();
-    let source = "model UsesClip Real y = MathUtilities.clip(3, 0, 2); end UsesClip;";
+    let source = "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;";
     compile_source_in_session(&mut session, source, "UsesClip").unwrap();
 }

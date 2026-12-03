@@ -10,7 +10,7 @@ A flooded compartment and its doorway share the same fluid. A useful solution mu
 | Face-based artificial compressibility | Milani, Bonelle and Ern tested splitting methods on general polyhedral meshes. They provide an alternative to a coupled saddle-point system. For transient jets, compare both the pressure error and the physical time step needed at a given error. [Paper](https://arxiv.org/abs/2105.00914) |
 | Hybrid high-order methods | Castañón Quiroz and Di Pietro obtain pressure robustness and a Reynolds-semi-robust error estimate on polytopal meshes. Face and cell polynomial unknowns offer an option when first-order transport damps recirculation too strongly. Compare cost per resolved shedding period at matched probe error. [Paper](https://doi.org/10.1016/j.cma.2024.117660) |
 
-## Sparse baseline in Meshing.Flow
+## Sparse baseline in CFD.FiniteVolume
 
 For an oriented internal face, let B have a +1 in the owner's row and a −1 in the neighbour's. The pressure product is B diag(g) Bᵀ, where g is the squared face area divided by the dot product of the area vector and cell-centre displacement. Each internal face supplies one positive weight. The solver applies this product directly with the owner and neighbour arrays. Conjugate gradients uses a cached inverse diagonal and reports the true residual recomputed from corrected fluxes. Each closed fluid component has a free pressure offset and needs balanced prescribed boundary flux. An isolated cell may have a zero diagonal.
 

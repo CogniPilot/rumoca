@@ -589,8 +589,10 @@ end GalecWasmDemo;
 
     #[test]
     fn a_source_that_names_an_embedded_package_renders_with_no_library_loaded() {
-        let source =
-            DISCRETE_SOURCE.replace("gain * count", "MathUtilities.clip(gain * count, 0, 10)");
+        let source = DISCRETE_SOURCE.replace(
+            "gain * count",
+            "Rumoca.MathUtilities.clip(gain * count, 0, 10)",
+        );
         assert_ne!(source, DISCRETE_SOURCE);
         let value = parse(&render_galec(
             &workspace("input.mo", &source),

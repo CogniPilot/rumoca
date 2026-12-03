@@ -39,12 +39,15 @@ impl Session {
     /// the names the loaded package introduces before the embedded ones do.
     /// A package loaded earlier that a document now defines is unloaded.
     pub fn load_next_embedded_package(&mut self) -> Result<Option<&'static str>> {
+        let defined = self.defines_external_rumoca();
+        if !defined && !self.names_identifier("Rumoca") {
+            return Ok(None);
+        }
         for package in crate::embedded_packages::EMBEDDED_PACKAGES {
             let set_id = format!("embedded::{}", package.name);
             let loaded = self
                 .source_set_uris(&set_id)
                 .is_some_and(|uris| !uris.is_empty());
-            let defined = self.defines_top_level_class(package.name, &set_id);
             if loaded && defined {
                 self.replace_embedded_package(&set_id, Vec::new());
             } else if !loaded && !defined && self.names_identifier(package.name) {
@@ -60,11 +63,10 @@ impl Session {
         self.replace_in_memory_source_set(set_id, SourceRootKind::DurableExternal, documents, None);
     }
 
-    /// Whether a document outside `except_source_set` defines `name`.
-    fn defines_top_level_class(&self, name: &str, except_source_set: &str) -> bool {
-        let except = self.source_set_uris(except_source_set);
+    /// An explicitly supplied Rumoca root owns its complete namespace (MLS §13.3).
+    fn defines_external_rumoca(&self) -> bool {
         self.documents.iter().any(|(uri, document)| {
-            if except.is_some_and(|uris| uris.contains(uri)) {
+            if uri.starts_with("embedded:/") {
                 return false;
             }
             let Some(definition) = document.parsed().or_else(|| document.recovered()) else {
@@ -75,8 +77,8 @@ impl Session {
                 .as_ref()
                 .and_then(|within| within.name.first());
             match enclosing {
-                Some(first) => &*first.text == name,
-                None => definition.classes.contains_key(name),
+                Some(_) => false,
+                None => definition.classes.contains_key("Rumoca"),
             }
         })
     }

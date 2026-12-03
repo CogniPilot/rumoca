@@ -14,7 +14,7 @@ python -m tools.modelica_models_cli test rumoca
 
 See the [build guide](../README.md#testing) for environment setup and the full
 suite. Mission assumptions and interpretation belong to the Modelica help
-under `Vehicles.Cubs2` and `Vehicles.Rdd2.Test`.
+under `Rumoca.Systems.FixedWing.Cubs2` and `Rumoca.Systems.Multirotor.Rdd2.Test`.
 
 ## Visual aiding
 

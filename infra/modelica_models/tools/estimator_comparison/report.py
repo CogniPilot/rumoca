@@ -288,7 +288,7 @@ error a runtime/configuration failure metric. At 25/25/25 Hz the corresponding e
 (about 0.63–0.82 m); there is no single best stack across all axes.</p>
 <h2>What was compared</h2>
 <table><tr><th>Stack</th><th>Executable implementation</th><th>Configuration and interpretation</th></tr>
-<tr><td>Modelica ESKF</td><td>Vehicles.Rdd2.NavigationEstimator, generated C99 by released Rumoca 0.10.2</td>
+<tr><td>Modelica ESKF</td><td>Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator, generated C99 by released Rumoca 0.10.2</td>
 <td>Actual 800 Hz FOH preintegration and analytic bias Jacobians, 100 Hz filter; RDD2 process noise/initial variances.
 Pseudo-position and zero-velocity corrections disabled to avoid a trajectory-dependent motion oracle.</td></tr>
 <tr><td>Modelica UKF</td><td>Estimation.StrapdownINS.UKF.Estimator, same compiler/preintegrator</td>
