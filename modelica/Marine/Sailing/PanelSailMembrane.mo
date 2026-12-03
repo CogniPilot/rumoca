@@ -61,6 +61,12 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
   output Real forestayLuffLoad[3](each unit="N") "Contact reaction transmitted to the constrained luff";
   input Real shroudFoot[2,3],shroudHead[3] "Two finite sidestays in the rotating sail frame";
   input Real air[3], water[3], omega[3], gravity[3], waterPlane[4] "Signed immersion = plane[4]+plane[1:3]*p";
+  final parameter Integer latticePanels=(rows-1)*(cols-1);
+  input Real sailVortexLattice=0 "Use the coupled vortex-lattice air loads";
+  input Real latticeForce[latticePanels,3]=zeros(latticePanels,3) "Force at the quarter-chord midpoint, in sail axes";
+  input Real latticeFlow[latticePanels,3]=zeros(latticePanels,3) "Effective local air velocity, in sail axes";
+  input Real recordPressure=0 "Collect the signed load per unit area from the panel model when above 0.5";
+  discrete output Real panelPressureJump[latticePanels](each unit="Pa",each start=0,each fixed=true);
   // Rows run from the tack toward the head. The luff is attached to the stay.
   // The clew at the other end of the foot is attached to the boom.
   function sectionGirth "Piecewise-linear leech outline from the sail plan"
@@ -182,21 +188,25 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
   function sailTelltales
     input Real points[:,3],vel[size(points,1),3],wind[3],spin[3],t;
     input Integer count, windowRows[3];
+    input Boolean useLattice;
+    input Real boundFlow[:,3];
     output Real tail[6,3],separation[6],luffLevel;
   protected
-    Integer j;
+    Integer j,row;
     Real chord[3],spanwise[3],normal[3],anchor[3],flowAt[3],tangentFlow[3];
     Real signFace,speed,incidence,exposure,stall,luff,unsteady;
   algorithm
     tail:=zeros(6,3);separation:=zeros(6);luffLevel:=0;
     for k in 1:6 loop
       if k<=2*count then
-        j:=(windowRows[div(k-1,2)+1]-1)*cols+1;
+        row:=windowRows[div(k-1,2)+1]-1;
+        j:=row*cols+1;
         chord:=points[j+1,:]-points[j,:];spanwise:=points[j+cols+1,:]-points[j+1,:];
         normal:=cross(chord,spanwise);normal:=normal/max(1e-8,sqrt(normal*normal));
         chord:=chord/max(1e-8,sqrt(chord*chord));
         anchor:=.40*points[j,:]+.12*points[j+1,:]+.48*points[j+cols+1,:];
-        flowAt:=wind-cross(spin,anchor)-(.40*vel[j,:]+.12*vel[j+1,:]+.48*vel[j+cols+1,:]);
+        flowAt:=if useLattice then boundFlow[row*(cols-1)+1,:]
+          else wind-cross(spin,anchor)-(.40*vel[j,:]+.12*vel[j+1,:]+.48*vel[j+cols+1,:]);
         tangentFlow:=flowAt-(flowAt*normal)*normal;
         speed:=sqrt(flowAt*flowAt);
         signFace:=if mod(k,2)==1 then 1 else -1;
@@ -226,7 +236,11 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
     input Real airLiftSlope,inducedDrag;
     input Real footStay[2,3],headStay[3],tipOffset[3],shape[rows],edgeTension,shift[rows,3],wireMid[2,3],contactK[2];
     input Real contactLoad[n,3]=zeros(n,3);
+    input Boolean useLattice=false;
+    input Real boundLoad[(rows-1)*(cols-1),3]=zeros((rows-1)*(cols-1),3);
+    input Boolean recordPressure=false;
     output Real p[n,3],v[n,3],force[3],moment[3],wetArea,leechSpeed,clewForce[3],mastLoad[3],wireForce[2];
+    output Real pressureJump[(rows-1)*(cols-1)];
   protected
     Real invMass[n],boomArm[n],mass[n],nodal[n,3],normal[3],a[3],b[3],c[3],center[3],dv[3],q[3],load[3],relative[3];
     Real implicitFactor,gust,pressureSlope,stall,attached,normalWind,liftCoefficient,d[3],low,mid,high,wet,area,u,vn,dist,reference,extension,wa,wb,correction,restArea;
@@ -236,11 +250,20 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
     Real panelWind[3],wire[3],wireStart[3],wireEnd[3],offset[3],denom,along,edge,penetration,loadY,totalInv,direction;
     Real wireMinX,wireMaxX,wireMinZ,wireMaxZ,wireMinSide;
     Integer left,j,k,c1,c2,c3,backRow;
+    Real minX[rows],maxX[rows],minZ[rows],maxZ[rows];
+    Real panelArea,attachedArea,maxBoundLoad,boundMagnitude,chord[3],airArea,airNormalLoad,clewRise;
   algorithm
     p:=old;v:=oldV;mass:=fill(.0001,n);nodal:=zeros(n,3);force:=zeros(3);moment:=zeros(3);wetArea:=0;
+    pressureJump:=zeros((rows-1)*(cols-1));
     for row in 0:rows-2 loop
       for col in 1:cols-1 loop
         left:=row*cols+col;
+        panelArea:=0;attachedArea:=0;maxBoundLoad:=0;
+        airArea:=0;airNormalLoad:=0;
+        if useLattice then
+          chord:=old[left+1,:]-old[left,:];
+          chord:=chord/max(1e-9,sqrt(chord*chord));
+        end if;
         for tri in 1:2 loop
           c1:=left;c2:=if tri==1 then left+1 else left+cols+1;
           c3:=if tri==1 then left+cols+1 else left+cols;
@@ -252,6 +275,7 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
           wet:=if high<=0 then 0 elseif low>=0 then 1 elseif mid<=0 then high/(high-low)*high/(high-mid)
             else 1-low/(low-high)*low/(low-mid);
           wetArea:=wetArea+wet*area;load:=zeros(3);
+          panelArea:=panelArea+area;
           for fluid in 1:2 loop
             if (fluid==1 and wet<1) or (fluid==2 and wet>0) then
               relative:=(if fluid==1 then air else water)-dv;
@@ -261,7 +285,17 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
                 relative:=relative+gust*{-air[2],air[1],0};
               end if;
               u:=sqrt(relative*relative);vn:=relative*normal;
-              if fluid==1 and airLiftSlope>1.4 then
+              if fluid==1 and useLattice then
+                // The steady lattice resolves attached lift and induced drag.
+                // Blend back to plate pressure at stall or in reversed flow.
+                stall:=max(0,min(1,(abs(vn)/max(.001,u)-.22)/.23));
+                attached:=(1-stall*stall*(3-2*stall))*max(0,min(1,((relative*chord)/max(.001,u)-.15)/.12));
+                implicitFactor:=1/(1+dt*.7*1.225*u*(1-wet)/(mu+wet*1025*.04));
+                load:=load+.6125*(1-wet)*area*(implicitFactor*1.4*(1-attached)*u*vn*normal+
+                  .008*u*(relative-vn*normal));
+                attachedArea:=attachedArea+(1-wet)*area*attached;
+                maxBoundLoad:=maxBoundLoad+1.225*(1-wet)*area*u^2*attached;
+              elseif fluid==1 and airLiftSlope>1.4 then
                 // Attached finite-span circulation produces lift across the
                 // apparent flow. Blend to separated plate pressure at stall.
                 stall:=max(0,min(1,(abs(vn)/max(.001,u)-.22)/.34));
@@ -283,6 +317,10 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
                 load:=load+implicitFactor*.5*(if fluid==1 then 1.225*(1-wet) else 1025*wet)*area*
                   (1.4*u*vn*normal+.008*u*(relative-vn*normal));
               end if;
+              if recordPressure and fluid==1 then
+                airArea:=airArea+(1-wet)*area;
+                airNormalLoad:=airNormalLoad+load*normal;
+              end if;
             end if;
           end for;
           force:=force+load;moment:=moment+cross(center,load);
@@ -293,6 +331,22 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
             nodal[j,:]:=nodal[j,:]+load/3;
           end for;
         end for;
+        if recordPressure and airArea>1e-9 then
+          pressureJump[row*(cols-1)+col]:=airNormalLoad/airArea;
+        end if;
+        if useLattice and attachedArea>0 then
+          load:=boundLoad[row*(cols-1)+col,:]*(attachedArea/max(1e-9,panelArea));
+          boundMagnitude:=sqrt(load*load);
+          // Limit the load from almost-collapsed cloth cells using a local lift coefficient of two.
+          load:=load*min(1,maxBoundLoad/max(1e-9,boundMagnitude));
+          center:=.375*(old[left,:]+old[left+cols,:])+.125*(old[left+1,:]+old[left+cols+1,:]);
+          force:=force+load;
+          moment:=moment+cross(center,load);
+          nodal[left,:]:=nodal[left,:]+.375*load;
+          nodal[left+1,:]:=nodal[left+1,:]+.125*load;
+          nodal[left+cols,:]:=nodal[left+cols,:]+.375*load;
+          nodal[left+cols+1,:]:=nodal[left+cols+1,:]+.125*load;
+        end if;
       end for;
     end for;
     for r in 1:rows loop
@@ -324,7 +378,9 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
     for i in 2:cols loop
       if boomArm[i]>0 then
         along:=rest[i,1]-outhaul*boomArm[i];
-        p[i,:]:={along*cos(elevation),0,-along*sin(elevation)}+(if trackedFoot then shift[1,:] else zeros(3));
+        clewRise:=if trackedFoot then 0 else rest[i,3];
+        p[i,:]:={along*cos(elevation)+clewRise*sin(elevation),0,
+          clewRise*cos(elevation)-along*sin(elevation)}+(if trackedFoot then shift[1,:] else zeros(3));
         // The sheet pin is constrained before solving the cloth links so
         // their reactions use the same attachment point as the sheet.
         penetration:=sparPlane[4]-sparPlane[1:3]*p[i,:];
@@ -442,6 +498,14 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
     // triangle in the sail XZ plane. Signed separation varies linearly over
     // the intersection interval, so its extrema occur on those edges.
     if contact then
+      // Wire loads move only Y. Bounds of each row and the following row
+      // cover its horizontal, vertical and diagonal edges throughout the solve.
+      for row in 1:rows loop
+        minX[row]:=min({p[(row-1)*cols+col,1] for col in 1:cols});
+        maxX[row]:=max({p[(row-1)*cols+col,1] for col in 1:cols});
+        minZ[row]:=min({p[(row-1)*cols+col,3] for col in 1:cols});
+        maxZ[row]:=max({p[(row-1)*cols+col,3] for col in 1:cols});
+      end for;
       for pass in 1:3 loop
         for side in 1:2 loop
           for half in 1:2 loop
@@ -455,38 +519,44 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
             wireMinZ:=min(wireStart[3],wireEnd[3])-1e-9;
             wireMaxZ:=max(wireStart[3],wireEnd[3])+1e-9;
             wireMinSide:=min(direction*wireStart[2],direction*wireEnd[2])-.009-1e-9;
-            for j in 1:n loop
-              for link in 1:3 loop
-                k:=if link==1 then j+1 elseif link==2 then j+cols else j+cols+1;
-                if k<=n and (link==2 or mod(j,cols)<>0) then
-                  if (invMass[j]>0 or invMass[k]>0)
-                    and max(p[j,1],p[k,1])>=wireMinX and min(p[j,1],p[k,1])<=wireMaxX
-                    and max(p[j,3],p[k,3])>=wireMinZ and min(p[j,3],p[k,3])<=wireMaxZ
-                    and max(direction*p[j,2],direction*p[k,2])>=wireMinSide then
-                    d:=p[k,:]-p[j,:];offset:=wireStart-p[j,:];
-                    denom:=d[1]*wire[3]-d[3]*wire[1];
-                    if abs(denom)>1e-9 then
-                      edge:=(offset[1]*wire[3]-offset[3]*wire[1])/denom;
-                      along:=(offset[1]*d[3]-offset[3]*d[1])/denom;
-                      if edge>=0 and edge<=1 and along>=0 and along<=1 then
-                        penetration:=direction*(p[j,2]+edge*d[2]-wireStart[2]-along*wire[2])+.009;
-                        if penetration>0 then
-                          wa:=invMass[j];
-                          wb:=invMass[k];
-                          totalInv:=wa*(1-edge)^2+wb*edge^2;
-                          if totalInv>1e-8 then
-                            loadY:=-direction*penetration/(totalInv+1/(max(1,contactK[side])*dt^2));
-                            wireForce[side]:=wireForce[side]-loadY/dt^2;
-                            p[j,2]:=p[j,2]+wa*(1-edge)*loadY;
-                            p[k,2]:=p[k,2]+wb*edge*loadY;
-                            clewForce[2]:=clewForce[2]+(boomArm[j]*(1-edge)+boomArm[k]*edge)*loadY/dt^2;
+            for row in 1:rows loop
+              if max(maxX[row],maxX[min(rows,row+1)])>=wireMinX and min(minX[row],minX[min(rows,row+1)])<=wireMaxX
+                and max(maxZ[row],maxZ[min(rows,row+1)])>=wireMinZ and min(minZ[row],minZ[min(rows,row+1)])<=wireMaxZ then
+                for col in 1:cols loop
+                  j:=(row-1)*cols+col;
+                  for link in 1:3 loop
+                    k:=if link==1 then j+1 elseif link==2 then j+cols else j+cols+1;
+                    if k<=n and (link==2 or mod(j,cols)<>0) then
+                      if (invMass[j]>0 or invMass[k]>0)
+                        and max(p[j,1],p[k,1])>=wireMinX and min(p[j,1],p[k,1])<=wireMaxX
+                        and max(p[j,3],p[k,3])>=wireMinZ and min(p[j,3],p[k,3])<=wireMaxZ
+                        and max(direction*p[j,2],direction*p[k,2])>=wireMinSide then
+                        d:=p[k,:]-p[j,:];offset:=wireStart-p[j,:];
+                        denom:=d[1]*wire[3]-d[3]*wire[1];
+                        if abs(denom)>1e-9 then
+                          edge:=(offset[1]*wire[3]-offset[3]*wire[1])/denom;
+                          along:=(offset[1]*d[3]-offset[3]*d[1])/denom;
+                          if edge>=0 and edge<=1 and along>=0 and along<=1 then
+                            penetration:=direction*(p[j,2]+edge*d[2]-wireStart[2]-along*wire[2])+.009;
+                            if penetration>0 then
+                              wa:=invMass[j];
+                              wb:=invMass[k];
+                              totalInv:=wa*(1-edge)^2+wb*edge^2;
+                              if totalInv>1e-8 then
+                                loadY:=-direction*penetration/(totalInv+1/(max(1,contactK[side])*dt^2));
+                                wireForce[side]:=wireForce[side]-loadY/dt^2;
+                                p[j,2]:=p[j,2]+wa*(1-edge)*loadY;
+                                p[k,2]:=p[k,2]+wb*edge*loadY;
+                                clewForce[2]:=clewForce[2]+(boomArm[j]*(1-edge)+boomArm[k]*edge)*loadY/dt^2;
+                              end if;
+                            end if;
                           end if;
                         end if;
                       end if;
                     end if;
-                  end if;
-                end if;
-              end for;
+                  end for;
+                end for;
+              end if;
             end for;
           end for;
         end for;
@@ -516,11 +586,12 @@ equation
   legacyVertex=if battenCount>0 then coarseVertices(vertex,coarseStencil(nativeSpan)) else vertex[1:24,:];
   when sample(0,stepSize) then
     if hasForestay then
-      (contactLoad,forestayReaction)=stayPanelContact(forestay,pre(vertex));
+      (contactLoad,forestayReaction)=Marine.Sailing.stayPanelContact(forestay,pre(vertex));
     else
       contactLoad=zeros(n,3);forestayReaction=zeros(3,3);
     end if;
-    (vertex,velocity,fluidForce,fluidMoment,wetArea,leechSpeed,clewForce,mastLoad,wireReaction)=advanceCloth(mesh,rows,n,pre(vertex),pre(velocity),air,water,omega,gravity,waterPlane,stepSize,arealMass,time,boomElevation,clewOffset,battenRow,battenEI,battenRelaxation,(if battenCount>0 then leechRelaxation else 0),battenLinearMass,linkProperties,hasShrouds,footInTrack,mastPlane,liftSlope,inducedDragFactor,shroudFoot,shroudHead,mastOffset,modeShape,leechTension,luffShift,shroudMid,wireK,contactLoad);
-    (faceTail,separated,luffLevel)=sailTelltales(vertex,velocity,air,omega,time,telltaleCount,telltaleRows);
+    (vertex,velocity,fluidForce,fluidMoment,wetArea,leechSpeed,clewForce,mastLoad,wireReaction,panelPressureJump)=
+      advanceCloth(mesh,rows,n,pre(vertex),pre(velocity),air,water,omega,gravity,waterPlane,stepSize,arealMass,time,boomElevation,clewOffset,battenRow,battenEI,battenRelaxation,(if battenCount>0 then leechRelaxation else 0),battenLinearMass,linkProperties,hasShrouds,footInTrack,mastPlane,liftSlope,inducedDragFactor,shroudFoot,shroudHead,mastOffset,modeShape,leechTension,luffShift,shroudMid,wireK,contactLoad,sailVortexLattice>.5,latticeForce,recordPressure>.5 and sailVortexLattice<=.5);
+    (faceTail,separated,luffLevel)=sailTelltales(vertex,velocity,air,omega,time,telltaleCount,telltaleRows,sailVortexLattice>.5,latticeFlow);
   end when;
 end PanelSailMembrane;
