@@ -10,9 +10,11 @@
 
 Rumoca is a Modelica compiler written in Rust. It reads Modelica packages, simulates their differential-algebraic equations, and exports symbolic systems and generated code for use in other tools.
 
-**[Model Browser](https://cognipilot.github.io/rumoca/library/)** · **[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Browser Playground](https://cognipilot.github.io/rumoca/)** · **[Contributing Guidelines](CONTRIBUTING.md)**
+**[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Playground](https://cognipilot.github.io/rumoca/)**
 
-Use the **Model Browser** to browse systems and worlds, inspect their Modelica sources, and download the library. The **User Guide** walks through installation, a first model, simulation, and code generation. The **Playground** runs Modelica in your browser.
+## Rumoca Modelica Library
+
+The library provides reusable Modelica components for dynamics, control, and fluid simulation. It also includes complete systems and worlds you can combine, such as an aircraft and a wind tunnel. Browse the models, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/).
 
 ## Quick start
 
@@ -41,7 +43,7 @@ cargo run -p rumoca --release -- sim examples/models/Ball.mo --model Ball --t-en
 
 ## Development
 
-The [Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/) covers the compiler pipeline, solver, code generation, and tooling. The [contributing guidelines](CONTRIBUTING.md) cover setup, verification, and pull requests. The [specification index](spec/README.md) lists the project's design rules. [Report an issue](https://github.com/CogniPilot/rumoca/issues).
+The [contributing guidelines](CONTRIBUTING.md) cover setup, verification, and pull requests. The [specification index](spec/README.md) lists the project's design rules. [Report an issue](https://github.com/CogniPilot/rumoca/issues).
 
 ```sh
 cargo build --workspace
