@@ -49,6 +49,12 @@ impl Context {
             else {
                 continue;
             };
+            if rumoca_ir_ast::declared_record_constructors(record, |id| class_index.get(id))
+                .is_some()
+            {
+                self.declared_constructor_records.insert(def_id);
+                continue;
+            }
             let scope = class_index
                 .qualified_name(def_id)
                 .unwrap_or_default()

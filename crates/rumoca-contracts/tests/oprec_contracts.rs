@@ -252,9 +252,8 @@ fn oprec_004_constructor_output_ok() {
                 import Complex;
                 function from_real
                     input Real x;
-                    output Complex c;
+                    output Complex c(re = x, im = x);
                 algorithm
-                    c := Complex(x, x);
                 end from_real;
             end 'constructor';
         end Complex;
@@ -262,7 +261,7 @@ fn oprec_004_constructor_output_ok() {
         model Test
             Complex c;
         equation
-            c = Complex(1, 2);
+            c = Complex(1);
         end Test;
     "#,
         "Test",

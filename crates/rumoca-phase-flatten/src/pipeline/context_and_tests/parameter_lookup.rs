@@ -48,6 +48,7 @@ impl Context {
             extends_field_values: rustc_hash::FxHashMap::default(),
             record_modification_refusal: None,
             record_constructor_inputs: rustc_hash::FxHashMap::default(),
+            declared_constructor_records: rustc_hash::FxHashSet::default(),
             flat_parameter_constant_keys: rustc_hash::FxHashSet::default(),
             expanded_component_keys: rustc_hash::FxHashSet::default(),
             array_dimensions: rustc_hash::FxHashMap::default(),

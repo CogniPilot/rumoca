@@ -122,6 +122,9 @@ pub(crate) struct Context {
     /// constructor is built with.
     pub(crate) record_constructor_inputs:
         rustc_hash::FxHashMap<rumoca_core::DefId, Vec<RecordConstructorInput>>,
+    /// The records that declare their own constructors: a call of one is a
+    /// call of a constructor function (MLS 3.7 §14.3), never its fields.
+    pub(crate) declared_constructor_records: rustc_hash::FxHashSet<rumoca_core::DefId>,
     /// Parameter/constant variable keys materialized from the instantiated flat model.
     /// Injected class defaults must not overwrite these effective instance values.
     pub flat_parameter_constant_keys: rustc_hash::FxHashSet<String>,

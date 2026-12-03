@@ -57,7 +57,9 @@ pub(crate) fn propagate_record_binding_to_fields(
         &effective
     };
     let preserve_declared_defaults =
-        is_default_record_constructor_call(binding.value, nested_class);
+        is_default_record_constructor_call(binding.value, nested_class)
+            && ast::declared_record_constructors(nested_class, |id| tree.get_class_by_def_id(id))
+                .is_none();
     let mut projected_keys = IndexMap::default();
     let mut base_cache = ProjectionBaseCache::new();
 
@@ -505,6 +507,11 @@ fn constructor_class_for_call<'a>(
         .or_else(|| find_class_in_tree(tree, &comp.to_string()))
         .or_else(|| resolve_scoped_constructor_class(tree, comp, binding_source_scope))
         .filter(|class| class.class_type == rumoca_core::ClassType::Record)
+        // A call of a record that declares its own constructors calls one of
+        // them (MLS 3.7 §14.3), so it is a function call like any other.
+        .filter(|class| {
+            ast::declared_record_constructors(class, |id| tree.get_class_by_def_id(id)).is_none()
+        })
 }
 
 fn resolve_scoped_constructor_class<'a>(
