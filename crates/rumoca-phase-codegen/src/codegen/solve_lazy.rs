@@ -243,7 +243,7 @@ impl Object for LazyMap {
     }
 }
 
-fn lazy_map(
+pub(super) fn lazy_map(
     keys: &'static [&'static str],
     get: impl Fn(&str) -> Option<Value> + Send + Sync + 'static,
 ) -> Value {

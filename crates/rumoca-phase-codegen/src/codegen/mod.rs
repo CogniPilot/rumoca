@@ -437,14 +437,57 @@ impl minijinja::value::Object for LazyDerivativeNodesValue {
 
 fn solve_template_compute_block_json(block: &solve::ComputeBlock) -> Result<Value, CodegenError> {
     lazy_scalar_projection::validate(block)?;
-    let partition = render_solve::native_family_template_partition(block)?;
+    let block = std::sync::Arc::new(block.clone());
     let uses_linear_solve = block.uses_linear_solve_component();
     // Lazy nodes (one ComputeNode -> ops materialized on demand) so blocks whose
     // nodes contain large op programs don't materialize as eager Values.
-    let nodes = solve_lazy::nodes_value(std::sync::Arc::new(block.clone()))?;
+    let nodes = solve_lazy::nodes_value(block.clone())?;
     let output_count = block.len()?;
-    let (scalar_programs, scalar_plan) =
-        lazy_scalar_projection::views(std::sync::Arc::new(block.clone()));
+    let (scalar_programs, scalar_plan) = lazy_scalar_projection::views(block.clone());
+    Ok(minijinja::context! {
+        nodes => nodes,
+        scalar_plan => scalar_plan,
+        jax_plan => render_solve::jax_plan_value(block.clone()),
+        scalar_programs => scalar_programs,
+        output_count => output_count,
+        tensor_node_count => block.tensor_node_count(),
+        scalar_programs_use_linear_solve_component => uses_linear_solve,
+        mlir_partition => partition_view(block.clone(), render_solve::DenseFallback::SkipNative),
+        ..partition_view(block, render_solve::DenseFallback::Include),
+    })
+}
+
+fn partition_view(
+    block: std::sync::Arc<solve::ComputeBlock>,
+    fallback: render_solve::DenseFallback,
+) -> Value {
+    const KEYS: &[&str] = &[
+        "fallback_programs",
+        "native_families",
+        "native_dense_nodes",
+        "scalar_fallback_rows",
+        "map_family_count",
+        "stencil_family_count",
+    ];
+    let cached = std::sync::OnceLock::new();
+    solve_lazy::lazy_map(KEYS, move |key| {
+        if !KEYS.contains(&key) {
+            return None;
+        }
+        match cached.get_or_init(|| partition_json(&block, fallback)) {
+            Ok(value) => value.get_attr(key).ok(),
+            Err(error) => Some(Value::from(
+                render_err(error.to_string()).with_source(error.clone()),
+            )),
+        }
+    })
+}
+
+fn partition_json(
+    block: &solve::ComputeBlock,
+    fallback: render_solve::DenseFallback,
+) -> Result<Value, CodegenError> {
+    let partition = render_solve::template_partition(block, fallback)?;
     let fallback_programs = Value::from_object(render_solve::SolveRowsValue::new(
         partition.fallback_programs,
     ));
@@ -458,19 +501,12 @@ fn solve_template_compute_block_json(block: &solve::ComputeBlock) -> Result<Valu
         partition.native_dense_nodes,
     )?);
     Ok(minijinja::context! {
-        nodes => nodes,
-        scalar_plan => scalar_plan,
-        jax_plan => render_solve::jax_plan_value(std::sync::Arc::new(block.clone())),
-        scalar_programs => scalar_programs,
         fallback_programs => fallback_programs,
         native_families => native_families,
         native_dense_nodes => native_dense_nodes,
         scalar_fallback_rows => scalar_fallback_rows,
-        output_count => output_count,
-        tensor_node_count => block.tensor_node_count(),
         map_family_count => partition.map_family_count,
         stencil_family_count => partition.stencil_family_count,
-        scalar_programs_use_linear_solve_component => uses_linear_solve,
     })
 }
 

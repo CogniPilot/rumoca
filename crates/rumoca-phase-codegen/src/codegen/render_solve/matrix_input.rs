@@ -15,7 +15,11 @@ pub(super) fn emit_matrix_view(
     };
     let count = rows * columns;
     let flat = format!("memref<{count}xf64, strided<[1], offset: {offset}>>");
-    let matrix = format!("memref<{rows}x{columns}xf64, strided<[{columns}, 1], offset: {offset}>>");
+    let matrix = if offset == 0 {
+        format!("memref<{rows}x{columns}xf64>")
+    } else {
+        format!("memref<{rows}x{columns}xf64, strided<[{columns}, 1], offset: {offset}>>")
+    };
     writeln!(out, "    %{name}_flat = memref.subview %{storage}[{offset}] [{count}] [1] : memref<?xf64> to {flat}").unwrap();
     writeln!(
         out,

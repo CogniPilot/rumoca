@@ -16,8 +16,7 @@ const MATMUL_RENDER_ENUMERATION_LIMIT: usize = 1_000_000;
 
 impl MatMulRenderShape {
     pub(in crate::codegen) fn output_count(self) -> Result<usize, minijinja::Error> {
-        let count = checked_matmul_product(self.m, self.n, "MatMul output count")?;
-        checked_matmul_render_count(count, "MatMul output count")
+        checked_matmul_product(self.m, self.n, "MatMul output count")
     }
 
     fn dense_lhs_count(self) -> Result<usize, minijinja::Error> {
@@ -75,22 +74,20 @@ impl MatMulRenderShape {
     }
 }
 
-fn validate_matmul_render_shape(
+fn validate_matmul_enumeration(
     shape: MatMulRenderShape,
     is_diagonal_matvec: bool,
     is_explicit_sparse: bool,
-) -> Result<usize, minijinja::Error> {
-    let end_offset = shape.end_offset()?;
+) -> Result<(), minijinja::Error> {
     if is_diagonal_matvec {
         shape.diagonal_output_count()?;
     } else if is_explicit_sparse {
-        shape.output_count()?;
+        checked_matmul_render_count(shape.output_count()?, "MatMul output count")?;
     } else {
         shape.dense_lhs_count()?;
         shape.dense_rhs_count()?;
-        shape.output_count()?;
     }
-    Ok(end_offset)
+    Ok(())
 }
 
 fn checked_matmul_product(
@@ -167,8 +164,7 @@ pub(in crate::codegen) fn render_matmul_mlir_function(
         n,
         offset,
     };
-    let end_offset =
-        validate_matmul_render_shape(shape, is_diagonal_matvec, explicit_nnz.is_some())?;
+    let end_offset = shape.end_offset()?;
 
     let pfx = format!("mm{id}");
     let mut out = format!(
@@ -187,6 +183,7 @@ pub(in crate::codegen) fn render_matmul_mlir_function(
         render_dense_product(&mut out, &pfx, shape, &a_type, &b_type)?;
         return Ok(out);
     }
+    validate_matmul_enumeration(shape, is_diagonal_matvec, explicit_nnz.is_some())?;
     let lhs_ops = get_field(&node, "lhs_ops")?;
     let rhs_ops = get_field(&node, "rhs_ops")?;
     emit_linear_ops_mlir(&lhs_ops, &pfx, &mut out)?;
@@ -714,6 +711,12 @@ fn binary_to_mlir_op(op: &str) -> Option<&'static str> {
 /// and silently omit the node's outputs from generated MLIR.
 pub(in crate::codegen) fn mlir_native_dense_node_supported(node: &solve::ComputeNode) -> bool {
     match node {
+        solve::ComputeNode::MatMul { lhs_pattern, .. }
+            if matches!(lhs_pattern.view(), solve::StructuralPatternView::Full)
+                && node.contiguous_matrix_inputs().is_some() =>
+        {
+            true
+        }
         solve::ComputeNode::MatMul {
             lhs_ops, rhs_ops, ..
         } => lhs_ops
