@@ -17,6 +17,7 @@ export function layerControls(parent,change,includeSlice=false) {
         mode(mode) {
             for(const key of ['lines','particles','vortices'])fields[key].disabled=mode!=='vlm';
             fields.pressure.disabled=mode==='ns';
+            if(fields.slice)fields.slice.disabled=mode==='ns';
             fields.panels.parentNode.lastChild.textContent=mode==='ns'?' Cell edges':' Panel edges';
         },
     };

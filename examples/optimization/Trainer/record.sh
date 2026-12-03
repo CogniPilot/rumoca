@@ -11,9 +11,9 @@ run() {
 }
 run baseline 'iterations=0'
 run step 'iterations=3'
-run local 'iterations=8000'
-run multi 'iterations=8000,starts=12'
-run refined 'iterations=8000,useLattice=true,saveHistory=true'
+run local 'iterations=80000'
+run multi 'iterations=80000,starts=12'
+run refined 'iterations=80000,useLattice=true,saveHistory=true'
 awk '/^frame,/{history=1} history {print > "history.csv"; next} {print > "field.csv"}' refined.csv
 mv field.csv refined.csv
 for file in baseline step local multi refined history; do

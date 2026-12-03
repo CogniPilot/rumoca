@@ -46,3 +46,4 @@ accuracyStudy
 classifyVolume
 writeGridSlice
 ResolutionCheck
+writeWake

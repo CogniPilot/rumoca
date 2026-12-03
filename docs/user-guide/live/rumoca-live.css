@@ -503,3 +503,9 @@ pre.rumoca-readonly-listing { white-space: normal; }
 .pressure-key i {display:inline-block;width:5em;height:.55em;background:linear-gradient(90deg,#386cc1,#29c0c6,#e2e9cc,#f4a951,#ca4946)}
 .spar-reading {font-size:.85em;margin:.4em 0}
 .rumoca-live-radial > #optimization-replay,.rumoca-live-radial > .aircraft-study {width:100%;box-sizing:border-box}
+.replay-settings > label {display:inline-flex;align-items:center;gap:.5em;font-size:.9em}
+.replay-settings > label select {color:#e2eef1;background:#253f48;border:1px solid #61828a;border-radius:.3em;padding:.25em .4em}
+@media(max-width:550px) {
+  .replay-insets {display:grid;grid-template-columns:1fr}
+  .replay-insets figcaption {min-height:0}
+}

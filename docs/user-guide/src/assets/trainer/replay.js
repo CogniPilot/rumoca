@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-import {drawSection} from './view.js';
+import {drawSection,methods,control} from './view.js';
 import {flowClock,layerControls} from './layers.js';
 
 function readFrames(text) {
+    const fields={wing:'vlm',hull:'body',section:'section',frameFlow:'flow',frameCell:'cell',
+        frameSolid:'solid',frameSpar:'spar',frameFlex:'flex',knot:'knots',uvlm:'uvlm',
+        wake:'wake',ns:'ns',cell:'cell',fieldSpeed:'fieldSpeed'};
     const frames=[];
     let frame;
     for(const line of text.trim().split(/\r?\n/)) {
-        const tag=line.slice(0,line.indexOf(','));
-        if(!['frame','wing','hull','section','frameFlow','frameCell','frameSolid','frameSpar','frameFlex'].includes(tag))continue;
-        const row=line.slice(tag.length+1).split(',').map(Number);
+        const separator=line.indexOf(','),tag=line.slice(0,separator);
+        if(tag!=='frame'&&(!frame||!Object.hasOwn(fields,tag)))continue;
+        const row=line.slice(separator+1).split(',').map(Number);
         if(row.some(v=>!Number.isFinite(v)))throw Error('Invalid design history');
-        if(tag==='frame') {
-            frame={meta:row,vlm:[],body:[],section:[],flow:[],cell:[],solid:[],spar:[],flex:[]};frames.push(frame);
-        }else if(frame) {
-            frame[{wing:'vlm',hull:'body',section:'section',frameFlow:'flow',frameCell:'cell',frameSolid:'solid',frameSpar:'spar',frameFlex:'flex'}[tag]].push(row);
-        }
+        if(tag==='frame'){
+            frame=Object.fromEntries(Object.values(fields).map(key=>[key,[]]));
+            frame.meta=row;frames.push(frame);
+        }else frame[fields[tag]].push(row);
     }
     if(!frames.length || frames.some(f=>f.meta.length!==19||f.flow.length!==20||!f.cell.length||f.solid.length!==852||f.spar.length!==16||f.flex.length!==1||f.vlm.length!==60||f.body.length!==168||f.section.length!==49))
         throw Error('Incomplete aircraft design history');
@@ -50,7 +52,7 @@ function plot(canvas,frames,index) {
     ctx.textAlign='right';ctx.fillText('Final design',x(frames.length-1),height-3);ctx.textAlign='left';
 }
 
-function airfoil(canvas,initial,current) {
+function airfoil(canvas,initial,current,knots) {
     const {ctx,width,height}=surface(canvas,100);
     ctx.clearRect(0,0,width,height);
     const scale=Math.min(width-20,330),left=(width-scale)/2;
@@ -60,23 +62,38 @@ function airfoil(canvas,initial,current) {
         ctx.closePath();ctx.stroke();ctx.setLineDash([]);
     }
     line(initial,'#a4b8bf',[3,4]);line(current,'#76dece',[]);
+    for(const [x,upper,lower,camberControl,thicknessControl] of knots) {
+        const px=left+x*scale,top=height*.56-upper*scale,bottom=height*.56-lower*scale;
+        const accent=camberControl||thicknessControl;
+        ctx.fillStyle=accent?'#ffc26d':'#a6e6df';ctx.strokeStyle=accent?'#ffc26d':'#142831';
+        if(accent){
+            ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(px,top);ctx.lineTo(px,bottom);ctx.stroke();
+            ctx.font='10px system-ui';ctx.textAlign='center';
+            ctx.fillText(camberControl?'Camber':'Thickness',px,Math.max(11,top-9));
+        }
+        for(const py of top===bottom?[top]:[top,bottom]){
+            ctx.beginPath();ctx.arc(px,py,accent?3.4:2.1,0,2*Math.PI);ctx.fill();ctx.lineWidth=.8;ctx.stroke();
+        }
+    }
 }
 
 async function mount(host) {
-    host.innerHTML=`<div class="replay-metrics"><div>Trimmed cruise power<strong></strong></div><div>Wing span<strong></strong></div><div>Wing taper<strong></strong></div><div>Mission limits met<strong></strong></div></div>
+    host.innerHTML=`<div class="replay-metrics"><div>VLM-trimmed cruise power<strong></strong></div><div>Wing span<strong></strong></div><div>Wing taper<strong></strong></div><div>Mission limits met<strong></strong></div></div>
     <canvas class="replay-plane" tabindex="0" aria-label="Aircraft geometry and panel pressure, drag or use arrow keys to orbit"></canvas>
-    <div class="replay-settings"></div><small class="pressure-key">Wing pressure jump <i></i> −2.4 to +2.4 kPa</small><div class="spar-reading"></div>
-    <div class="replay-insets"><figure><figcaption>Wing root section · starting outline dashed</figcaption><canvas></canvas></figure><figure><figcaption>Trimmed cruise power (kW) by checkpoint</figcaption><canvas></canvas></figure></div>
+    <div class="replay-settings"></div><small class="pressure-key"><span>Wing pressure jump</span> <i></i> <span>−2.4 to +2.4 kPa</span></small><div class="spar-reading"></div>
+    <div class="replay-insets"><figure><figcaption>Wing root spline · dots mark knots, dashed outline shows start</figcaption><canvas></canvas></figure><figure><figcaption>Trimmed cruise power (kW) by checkpoint</figcaption><canvas></canvas></figure></div>
     <div class="replay-transport"><button type="button" disabled>Play optimization</button><input aria-label="Optimization checkpoint" type="range" min="0" value="0" step="1" disabled><select aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
     <output>Loading the Modelica design history…</output>`;
     const plane=host.querySelector('.replay-plane'),[foil,chart]=host.querySelectorAll('figure canvas');
     const [power,span,taper,checks]=host.querySelectorAll('strong'),status=host.querySelector('output');
-    const button=host.querySelector('button'),scrub=host.querySelector('input'),speed=host.querySelector('select');
+    const transport=host.querySelector('.replay-transport');
+    const button=transport.querySelector('button'),scrub=transport.querySelector('input'),speed=transport.querySelector('select');
+    const method=control(host.querySelector('.replay-settings'),'Aerodynamic model',methods);
     let frames=[],position=0,playing=false,phase=0,az=-.76,el=.64,previousIndex=-1;
     const options=layerControls(host.querySelector('.replay-settings'),()=>{draw(true);clock.wake();},true);
     const clock=flowClock(plane,dt=>{
         if(!frames.length)return false;
-        const moving=options.read().particles;
+        const moving=method.value==='vlm'&&options.read().particles;
         if(!playing&&!moving)return false;
         phase+=dt*.05;
         if(playing)position=Math.min(frames.length-1,position+dt*Number(speed.value)/.75);
@@ -88,11 +105,16 @@ async function mount(host) {
         const index=Math.floor(position),from=frames[index];
         const {ctx,width,height}=surface(plane,plane.clientHeight);
         const layers=options.read();
-        drawSection(ctx,width,height,from,'vlm',1,az,el,1.08,layers,index?frames[0]:null,phase);
+        const mode=method.value;
+        drawSection(ctx,width,height,from,mode,8,az,el,mode==='ns'?.82:1.08,layers,index?frames[0]:null,phase);
         if(previousIndex===index&&!force)return;
         previousIndex=index;
-        airfoil(foil,frames[0].section,from.section);plot(chart,frames,index);
-        host.querySelector('.pressure-key').hidden=!layers.pressure;
+        airfoil(foil,frames[0].section,from.section,from.knots);plot(chart,frames,index);
+        const key=host.querySelector('.pressure-key'),[name,scale]=key.querySelectorAll('span');
+        key.hidden=mode!=='ns'&&!layers.pressure;
+        name.textContent={vlm:'Wing pressure jump',uvlm:'UVLM wake at '+(from.uvlm[0]?.[2]??0).toFixed(2)+' s · pressure jump',
+            body:'Fuselage pressure coefficient',ns:'Airspeed at '+((from.ns[0]?.[2]??0)*1000).toFixed(1)+' ms'}[mode];
+        scale.textContent=mode==='ns'?'0 to '+(1.6*from.fieldSpeed[0][0]).toFixed(0)+' m/s':mode==='body'?'−1.5 to +1.0':'−2.4 to +2.4 kPa';
         const [tip,rigid,bent,angle,stress,ratio]=from.flex[0];
         host.querySelector('.spar-reading').textContent=layers.spar?'Limit load · peak cap stress '+(stress/1e6).toFixed(1)+' MPa · tip deflection '+(100*ratio).toFixed(2)+'% of half-span. Cruise bending · tip '+(1000*tip).toFixed(0)+' mm · retrimmed power '+bent.toFixed(2)+' kW vs rigid '+rigid.toFixed(2)+' kW.':'';
         const m=from.meta;power.textContent=m[2].toFixed(2)+' kW';span.textContent=m[7].toFixed(2)+' m';
@@ -113,8 +135,21 @@ async function mount(host) {
     function install(text) {
         const next=readFrames(text);stop();position=0;previousIndex=-1;frames=next;
         scrub.max=String(frames.length-1);scrub.disabled=button.disabled=frames.length<2;
-        button.textContent='Play optimization';draw(true);clock.wake();
+        const diagnostics=frames.every(f=>f.ns.length&&f.fieldSpeed.length&&f.cell[0]?.length===6&&f.uvlm.length===60&&f.wake.length&&f.body[0]?.length===10);
+        for(const option of method.options)option.disabled=option.value!=='vlm'&&!diagnostics;
+        if(!diagnostics)method.value='vlm';
+        options.mode(method.value);button.textContent='Play optimization';draw(true);clock.wake();
     }
+    let aircraftOrbit;
+    method.onchange=()=>{
+        options.mode(method.value);
+        if(method.value==='ns'){
+            aircraftOrbit=[az,el];az=0;el=.09;
+        }else if(aircraftOrbit){
+            [az,el]=aircraftOrbit;aircraftOrbit=null;
+        }
+        draw(true);clock.wake();
+    };
     button.onclick=play;scrub.oninput=()=>{position=Number(scrub.value);stop();draw();};
     plane.onpointerdown=e=>plane.setPointerCapture(e.pointerId);
     plane.onpointermove=e=>{if(plane.hasPointerCapture(e.pointerId)){az-=e.movementX*.008;el=Math.max(-1.4,Math.min(1.4,el+e.movementY*.008));draw();}};

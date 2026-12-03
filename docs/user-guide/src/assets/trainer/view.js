@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {layerControls,flowClock,flowGeometry} from './layers.js';
 // Project the geometry and fields written by Trainer.recordCase into a rotatable view.
-const methods = [
+export const methods = [
     ['vlm', 'Steady vortex lattice'], ['uvlm', 'Unsteady vortex lattice'],
     ['body', 'Fuselage source panels'], ['ns', '3D Navier–Stokes'],
 ];
@@ -28,7 +28,7 @@ function palette(unit,light=1) {
     const v = Math.max(0,Math.min(1,unit))*4, i = Math.min(3,Math.floor(v));
     return 'rgb('+anchors[i].map((x,k)=>Math.round(light*(x+(v-i)*(anchors[i+1][k]-x)))).join(',')+')';
 }
-function control(parent,label,options) {
+export function control(parent,label,options) {
     const holder=document.createElement('label'),select=document.createElement('select');
     holder.append(label+' ',select);parent.append(holder);
     select.setAttribute("aria-label",label);
@@ -95,7 +95,7 @@ export function drawSection(ctx,w,h,r,mode,age,azimuth,elevation,zoom,layers,sta
     }
     if(mode==='ns') for(const [x,y,z,dx,dz,u] of r.cell) {
         add([[x-dx/2,y,z-dz/2],[x+dx/2,y,z-dz/2],[x+dx/2,y,z+dz/2],[x-dx/2,y,z+dz/2]],
-            palette(u/(1.6*r.mission[0][8])),false,edges);
+            palette(u/(1.6*(r.fieldSpeed?.[0]?.[0]??r.mission[0][8]))),false,edges);
     }
     if(layers.slice&&mode!=='ns')for(const [x,y,z,dx,dz] of r.cell||[]) {
         const a=[x-dx/2,y,z-dz/2];add([a,[x+dx/2,y,a[2]],[x+dx/2,y,z+dz/2],[a[0],y,z+dz/2],a],'#83aecc73',true);
@@ -233,7 +233,7 @@ async function localControls(host,show,read,selectDesign,cache) {
         }catch{}},1600);
         try {
             const response=await fetch(endpoint+'/study',{method:'POST',body:JSON.stringify({
-                useLattice:correction.firstChild.checked,speed:speed.valueAsNumber,volumeSteps:Number(steps.value),starts:Math.max(1,Number(run.value)),iterations:run.value==='0'?0:8000,
+                useLattice:correction.firstChild.checked,speed:speed.valueAsNumber,volumeSteps:Number(steps.value),starts:Math.max(1,Number(run.value)),iterations:run.value==='0'?0:80000,
                 initialDesign:fields.map((f,i)=>Math.max(0,Math.min(1,(f.valueAsNumber-lo[i])/(hi[i]-lo[i]))))
             })});
             const text=await response.text();if(!response.ok)throw Error(text);

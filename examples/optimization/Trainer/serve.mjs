@@ -29,10 +29,10 @@ const server=http.createServer(async(req,res)=>{
         const {speed,starts,iterations,initialDesign:requestedDesign,volumeSteps=8,useLattice=true}=JSON.parse(body);
         const initialDesign=Array.isArray(requestedDesign)&&requestedDesign.length===9?[...requestedDesign,1/3,0.5,0.5]:requestedDesign;
         if(typeof useLattice!=="boolean"||!Number.isFinite(speed)||speed<48||speed>64||![1,12].includes(starts)
-            ||![8,32,64].includes(volumeSteps)||![0,8000].includes(iterations)||!Array.isArray(initialDesign)||initialDesign.length!==12
+            ||![8,32,64].includes(volumeSteps)||![0,8000,80000].includes(iterations)||!Array.isArray(initialDesign)||initialDesign.length!==12
             ||initialDesign.some(v=>!Number.isFinite(v)||v<0||v>1))throw Error('Invalid cruise design inputs');
         dir=await mkdtemp(path.join(tmpdir(),'rumoca-trainer-'));
-        const settings=['speed='+speed,'starts='+starts,'volumeSteps='+volumeSteps,'iterations='+iterations,'useLattice='+useLattice,'saveHistory='+(iterations>0),
+        const settings=['speed='+speed,'starts='+starts,'volumeSteps='+volumeSteps,'iterations='+iterations,'refinementBudget='+(iterations===8000?4:40),'useLattice='+useLattice,'saveHistory='+(iterations>0),
             ...initialDesign.map((v,i)=>'initialDesign['+(i+1)+']='+v)];
         const child=spawn(binary,['-inputPath='+path.dirname(binary),'-override='+settings.join(',')],
             {cwd:dir,stdio:['ignore','pipe','pipe']});
@@ -43,7 +43,7 @@ const server=http.createServer(async(req,res)=>{
             log=(log+b).slice(-4096);const lines=(partial+b).split('\n');partial=lines.pop();
             for(const line of lines){const at=line.indexOf('Aircraft study: ');if(at>=0)phase=line.slice(at+16).trim();}
         });child.stderr.on('data',b=>log=(log+b).slice(-4096));
-        const timer=setTimeout(cancel,900000);
+        const timer=setTimeout(cancel,iterations===80000?3600000:900000);
         try {
             const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
             if(code!==0)throw Error(log.match(/No feasible candidate[^\n]*/)?.[0]||'Modelica rejected this case; check the starting geometry and mission speed.');

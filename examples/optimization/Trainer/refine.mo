@@ -2,7 +2,7 @@
 within Trainer;
 function refine "Trust-region model management using freshly trimmed VLM power"
   input Real start[nDesign],speed;
-  input Integer budget=4 "Maximum discrepancy Jacobian updates";
+  input Integer budget=40 "Maximum discrepancy Jacobian updates";
   output Real best[nDesign]=start,bestPower;
   output Integer accepted=0;
   output Real path[budget,nDesign]=zeros(budget,nDesign) "Accepted VLM-corrected designs";
@@ -29,16 +29,20 @@ protected
   Real merit,g[nDesign],report[6],checks[nLimits],predicted,residual,agreement,lo[nDesign],hi[nDesign];
   Real a,t,panels[60,4,3],f[60,3],gamma[60],bend[16],flex[8];
   Integer iterations;
+  Boolean rebuildJacobian=true;
 algorithm
   bestPower:=flexibleTrim(best,speed);
   for updateIndex in 1:budget loop
     (merit,g,report):=mission(best,speed);
     base:=bestPower-report[1];
-    for j in 1:nDesign loop
-      plus:=best;minus:=best;
-      plus[j]:=min(1,best[j]+h);minus[j]:=max(0,best[j]-h);
-      slope[j]:=(discrepancy(plus,speed)-discrepancy(minus,speed))/(plus[j]-minus[j]);
-    end for;
+    if rebuildJacobian then
+      for j in 1:nDesign loop
+        plus:=best;minus:=best;
+        plus[j]:=min(1,best[j]+h);minus[j]:=max(0,best[j]-h);
+        slope[j]:=(discrepancy(plus,speed)-discrepancy(minus,speed))/(plus[j]-minus[j]);
+      end for;
+      rebuildJacobian:=false;
+    end if;
     lo:={max(0,best[j]-radius) for j in 1:nDesign};
     hi:={min(1,best[j]+radius) for j in 1:nDesign};
     (trial,merit,residual,iterations):=localSolve(cat(1,{speed,base},best,slope),best,lo,hi,1200);
@@ -49,6 +53,7 @@ algorithm
     (merit,g,report,checks):=mission(trial,speed,delta);
     agreement:=(bestPower-power)/max(1e-6,bestPower-predicted);
     if flex[5]*1.5<=165e6 and flex[6]<=0.075 and power<bestPower and agreement>0.1 and max({sense[i]*(checks[i]/limits[i]-1) for i in 1:nLimits})<=0 then
+      rebuildJacobian:=true;
       best:=trial;bestPower:=power;accepted:=accepted+1;path[accepted,:]:=best;
       if agreement>0.75 then radius:=min(0.3,1.5*radius);end if;
     else
