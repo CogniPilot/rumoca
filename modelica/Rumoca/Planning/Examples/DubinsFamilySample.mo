@@ -23,7 +23,7 @@ equation
   when terminal() then
     assert(abs(x - goalPosition[1]) < 2.0e-8 and
         abs(y - goalPosition[2]) < 2.0e-8 and
-        abs(Planning.Dubins.wrapAngle(heading - goalHeading)) < 2.0e-8,
+        abs(MathUtilities.wrapAngle(heading - goalHeading)) < 2.0e-8,
       "Dubins gallery path failed its terminal boundary condition");
   end when;
   annotation(experiment(StartTime=0.0, StopTime=1.0, Interval=0.0025));

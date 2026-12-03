@@ -2,6 +2,7 @@ Assertions
 RuleChecks
 HorizonChecks
 LinearAlgebraTests
+MathUtilitiesTests
 PackedLinearAlgebraTests
 LieGroupsTests
 LieGroupTests

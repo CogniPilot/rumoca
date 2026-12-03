@@ -192,7 +192,7 @@ algorithm
       velocityError[1:2] / samplePeriod,
       min(horizontalAcceleration_m_s2,
         MathUtilities.squareRootRamp(
-          MathUtilities.norm2(velocityError[1:2]),
+          MathUtilities.norm(velocityError[1:2]),
           1.0 / samplePeriod,
           jerk_m_s3)));
     verticalRateTarget := MathUtilities.clip(

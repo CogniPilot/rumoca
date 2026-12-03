@@ -2,6 +2,7 @@
 # kind model argument: dae = lower to DAE JSON, sim = simulate to the given end time, galec = GALEC production code.
 dae Rumoca.Tests.All -
 sim Rumoca.Tests.MicroduckTests.InitialPose 0.0
+sim Rumoca.Tests.MathUtilitiesTests 0.0
 sim Rumoca.Tests.LieGroupTests.SO2 0.0
 sim Rumoca.Tests.LieGroupTests.SE2 0.0
 sim Rumoca.Tests.CovarianceRootTests 0.0

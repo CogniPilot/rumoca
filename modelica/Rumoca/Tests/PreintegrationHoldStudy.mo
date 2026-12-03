@@ -156,21 +156,21 @@ model PreintegrationHoldStudy
       end if;
       previousAngularVelocitySample_rad_s := angularVelocityTruth_rad_s;
       previousSpecificForceSample_m_s2 := specificForceTruth_m_s2;
-      zohAttitudeError_rad := MathUtilities.norm3(
+      zohAttitudeError_rad := MathUtilities.norm(
         LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
           LieGroups.SO3.Quat.inverse(quaternionTruth),
           zohDeltaQuaternion)));
-      fohAttitudeError_rad := MathUtilities.norm3(
+      fohAttitudeError_rad := MathUtilities.norm(
         LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
           LieGroups.SO3.Quat.inverse(quaternionTruth),
           fohDeltaQuaternion)));
-      zohVelocityError_m_s := MathUtilities.norm3(
+      zohVelocityError_m_s := MathUtilities.norm(
         zohDeltaVelocity_m_s - velocityTruth_m_s);
-      fohVelocityError_m_s := MathUtilities.norm3(
+      fohVelocityError_m_s := MathUtilities.norm(
         fohDeltaVelocity_m_s - velocityTruth_m_s);
-      zohPositionError_m := MathUtilities.norm3(
+      zohPositionError_m := MathUtilities.norm(
         zohDeltaPosition_m - positionTruth_m);
-      fohPositionError_m := MathUtilities.norm3(
+      fohPositionError_m := MathUtilities.norm(
         fohDeltaPosition_m - positionTruth_m);
     end when;
   end HoldCase;
