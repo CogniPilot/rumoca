@@ -232,7 +232,8 @@ test("touch overlay hides on fine pointers and does not block the capture handle
   assert.match(touch, /const COARSE_POINTER_QUERY = '\(pointer: coarse\)'/);
   assert.match(touch, /touch-action: none/);
   assert.match(touch, /env\(safe-area-inset-bottom/);
-  assert.match(runtime, /closest\?\.\('\.rumoca-interactive-controls, \.rumoca-touch-controls'\)/);
+  // Only the scene surface can claim the pointer. Overlay buttons and sticks receive their events.
+  assert.match(runtime, /event\.target !== this\.viewer\.canvas && event\.target !== this\.container\) \{\s*this\.setCaptureActive\(false\);\s*return;/);
 });
 
 test("stick shaping removes the deadzone, keeps full range and softens center", () => {

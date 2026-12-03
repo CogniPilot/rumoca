@@ -224,6 +224,8 @@ show_armed = true
 status_title = "Quadrotor"
 
 [[viewer.camera]]
+look = [1, 0, 0]
+up = [0, 0, 1]
 frame = "body"
 mount = [
     0.3,

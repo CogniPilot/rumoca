@@ -13,7 +13,8 @@ use the viewer's **Stop** control, or interrupt the native process.
 
 The interactive examples live under `examples/interactive/`. They use the
 same scenario settings surface as batch simulations, but enable input routing
-and viewer presentation.
+and viewer presentation. Click the aircraft scene to take control. Press **V**
+to switch between the chase view and the onboard camera with its flight HUD.
 
 ### Quadrotor SIL
 
@@ -59,7 +60,6 @@ cargo run -p rumoca --release -- \
 ### Reusable Booster Autonomous Landing
 
 ```modelica,interactive
-// rumoca-live-viewer: inline
 // rumoca-live-prebuilt: landing.dae.json.gz
 // rumoca-live-scenario: ../repo-examples/interactive/reusable_booster/rumoca-scenario.toml
 ```

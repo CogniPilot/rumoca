@@ -209,7 +209,7 @@ function homeView(api) {
 }
 function orbitView(api,dx,dy) {
   if(!Number.isFinite(dx)||!Number.isFinite(dy))return;
-  api.cam.angle+=dx*0.006;
+  api.cam.angle-=dx*0.006;
   api.cam.elev=Math.max(-1.15,Math.min(1.15,api.cam.elev+dy*0.004));
   applyOrbitView(api);
 }

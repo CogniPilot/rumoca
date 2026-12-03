@@ -122,6 +122,7 @@ fn check_playground_js_syntax(root: &Path) -> Result<()> {
         "packages/rumoca-web/runtime/rumoca_worker.js",
         "packages/rumoca-web/runtime/rumoca_runtime.js",
         "packages/rumoca-web/runtime/rumoca_interactive.js",
+        "packages/rumoca-web/runtime/flight_view.js",
         "packages/rumoca-web/runtime/rumoca_touch_controls.js",
         "packages/rumoca-web/runtime/modelica_language.js",
         "packages/rumoca-web/runtime/parse_worker.js",

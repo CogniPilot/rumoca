@@ -231,6 +231,7 @@ async function main() {
       `import * as THREE from 'three';`,
       `import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';`,
       `export * from 'three';`,
+      `export * from './runtime/flight_view.js';`,
       `export { GLTFLoader, THREE };`,
     ].join('\n'),
     path.join(vendorRoot, 'three_viewer.js'),

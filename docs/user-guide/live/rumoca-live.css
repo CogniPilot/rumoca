@@ -215,6 +215,10 @@
     touch-action: none;
 }
 
+.rumoca-live-interactive-host canvas[hidden] {
+    display: none;
+}
+
 .rumoca-interactive-flight-hud {
     position: absolute;
     inset: 0;

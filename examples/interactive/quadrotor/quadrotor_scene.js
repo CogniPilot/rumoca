@@ -343,10 +343,15 @@ ctx.onInit = async function(api) {
   const scale = 0.9 / span;
   model.scale.setScalar(scale);
   model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
-  quad.add(model);
+  // The GLB nose is +X. Rotate the centered artwork into the body frame
+  // used by the camera (+Z forward, +X left, +Y up).
+  const artwork = new THREE.Group();
+  artwork.rotation.y = -Math.PI / 2;
+  artwork.add(model);
+  quad.add(artwork);
 
   const propNamesByMotor = ["Object_34", "Object_38", "Object_36", "Object_32"];
-  const propSpinSignsByMotor = [-1, -1, -1, -1];
+  const propSpinSignsByMotor = [1, -1, 1, -1];
   const motorLightColors = [0x28ff45, 0xffffff, 0xffffff, 0xff1d10];
   const propNodes = new Map();
   const motorLightPositions = [];
@@ -450,10 +455,9 @@ ctx.onInit = async function(api) {
   s.cameraMount.name = "camera_mount";
   s.vehicleCameraFrame.add(s.cameraMount);
 
-  // The drone GLB's visual nose is along local +X, so the chase camera sits
-  // on local -X instead of the side of the vehicle.
+  // Start the chase camera aft of the body.
   if (api.cam) {
-    api.cam.angle = -Math.PI / 2;
+    api.cam.angle = Math.PI;
   }
 };
 
@@ -462,31 +466,9 @@ ctx.onFrame = function(api) {
   const s = api.state;
   const get = api.get;
 
-  const px = get("px") ?? 0;
-  const py = get("py") ?? 0;
-  const pz = get("pz") ?? 0;
-  const q0 = get("q0") ?? 1;
-  const q1 = get("q1") ?? 0;
-  const q2 = get("q2") ?? 0;
-  const q3 = get("q3") ?? 0;
-
-  // Model/world axes are Forward-Left-Up. The mesh is authored in Three.js
-  // coordinates with +Z forward, -X left, and +Y up.
-  const tx = -py, ty = pz, tz = px;
-
-  // Build DCM from quaternion (body-to-world, NED)
-  const R11 = 1-2*(q2*q2+q3*q3), R12 = 2*(q1*q2-q0*q3), R13 = 2*(q1*q3+q0*q2);
-  const R21 = 2*(q1*q2+q0*q3), R22 = 1-2*(q1*q1+q3*q3), R23 = 2*(q2*q3-q0*q1);
-  const R31 = 2*(q1*q3-q0*q2), R32 = 2*(q2*q3+q0*q1), R33 = 1-2*(q1*q1+q2*q2);
-
-  // Transform: M_three = A * R_model * A^-1, where
-  // A maps model FLU vectors to Three vectors: [x3,y3,z3]=[-y,z,x].
-  s.quad.matrix.set(
-    R22,  -R23, -R21, tx,
-   -R32,   R33,  R31, ty,
-   -R12,   R13,  R11, tz,
-      0,     0,    0,  1
-  );
+  const body = api.frames.get("body");
+  const [tx, ty, tz] = body.elements.slice(12, 15);
+  s.quad.matrix.copy(body);
   s.quad.matrixAutoUpdate = false;
   s.quad.matrixWorldNeedsUpdate = true;
 
@@ -536,7 +518,7 @@ ctx.onFrame = function(api) {
     // rotated by heading only, so roll/pitch maneuvers do not shake the camera.
     const c = api.cam;
     s.vehicleCameraFrame.position.set(tx, ty, tz);
-    s.vehicleCameraFrame.rotation.set(0, -Math.atan2(-R12, R22), 0);
+    s.vehicleCameraFrame.rotation.set(0, Math.atan2(body.elements[8], body.elements[10]), 0);
     s.cameraTargetAnchor.position.set(0, 0.18, 0);
     s.cameraMount.position.set(
       c.dist * Math.sin(c.angle) * Math.cos(c.elev),

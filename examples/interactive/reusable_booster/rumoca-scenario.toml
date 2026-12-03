@@ -239,6 +239,7 @@ scene = "reusable_booster_scene.js"
 port = 8081
 
 [viewer]
+forward_axis = "x"
 mode = "external_web"
 status_title = "Reusable Booster Landing"
 

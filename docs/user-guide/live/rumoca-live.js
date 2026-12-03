@@ -1283,7 +1283,7 @@ self.onmessage = async (event) => {
     }
 
     // Render a time-series plot of the selected series as an inline SVG.
-    function renderPlot(container, times, series) {
+    function renderPlot(container, times, series, xLabel = 'time [s]') {
         const width = 640;
         const height = 320;
         const margin = { left: 56, right: 12, top: 12, bottom: 56 };
@@ -1351,7 +1351,7 @@ self.onmessage = async (event) => {
             x: margin.left + plotW / 2, y: margin.top + plotH + 36,
             'text-anchor': 'middle', class: 'rumoca-live-plot-axis',
         });
-        xAxis.textContent = 'time [s]';
+        xAxis.textContent = xLabel;
         svg.appendChild(xAxis);
 
         series.forEach((s, index) => {
@@ -1823,9 +1823,10 @@ self.onmessage = async (event) => {
                     widget.hideDefaultPlot = true;
                 }
             },
-            plotSeries: (seriesNames) => {
+            plotSeries: (seriesNames, xLabel) => {
                 if (widget) {
                     widget.plotSeries = Array.isArray(seriesNames) ? seriesNames.slice() : [];
+                    widget.plotXLabel = xLabel;
                 }
             },
             makeCanvas: (width, height) => makeCanvas(container, width, height),
@@ -2540,11 +2541,6 @@ self.onmessage = async (event) => {
             return Boolean(scenarioConfig.input);
         }
 
-        function scenarioViewerMode() {
-            return liveDirectives.viewer === 'inline' ? 'inline'
-                : trimMaybeString(scenarioConfig?.viewer?.mode).toLowerCase();
-        }
-
         function scenarioTask() {
             return trimMaybeString(scenarioConfig?.rumoca?.task).toLowerCase();
         }
@@ -2589,85 +2585,6 @@ self.onmessage = async (event) => {
                 return response.text();
             }
             return '';
-        }
-
-        async function startExternalInteractiveViewer({
-            external,
-            wasm,
-            THREE,
-            source,
-            model,
-            interactiveRuntime,
-            sourceRootCacheUrl,
-            scriptText,
-        }) {
-            const title = `${model} - Rumoca interactive viewer`;
-            if (!external || external.closed) {
-                throw new Error('The interactive viewer was closed before simulation startup completed.');
-            }
-            external.document.open();
-            external.document.write(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Rumoca interactive viewer</title>
-<style>
-html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #071825; color: #d8e6f3; font-family: system-ui, sans-serif; }
-#viewer { position: fixed; inset: 0; outline: none; }
-#status { position: fixed; top: calc(0.75rem + env(safe-area-inset-top, 0px)); left: calc(0.75rem + env(safe-area-inset-left, 0px)); z-index: 4; max-width: calc(100vw - 1.5rem); box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0.35rem 0.55rem; border-radius: 5px; background: rgba(5, 10, 16, 0.72); font: 12px monospace; }
-#viewer.has-touch-controls .rumoca-interactive-controls { top: calc(2.75rem + env(safe-area-inset-top, 0px)); flex-wrap: wrap; }
-.rumoca-interactive-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-.rumoca-interactive-flight-hud { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-.rumoca-interactive-controls { position: absolute; left: 0.75rem; right: 0.75rem; bottom: 0.75rem; z-index: 3; display: flex; gap: 0.4rem; pointer-events: auto; }
-.rumoca-interactive-controls button { border: 1px solid rgba(255,255,255,0.3); border-radius: 5px; background: rgba(5,10,16,0.78); color: #f4f7fb; font: 13px system-ui, sans-serif; min-height: 2.3em; padding: 0.45em 0.65em; touch-action: none; }
-</style>
-</head>
-<body>
-<div id="viewer" tabindex="0"></div>
-<div id="status">starting</div>
-</body>
-</html>`);
-            external.document.close();
-            external.document.title = title;
-            const host = external.document.getElementById('viewer');
-            const statusNode = external.document.getElementById('status');
-            const runner = await interactiveRuntime.createInteractiveSimulation({
-                wasm,
-                THREE,
-                source,
-                modelName: model,
-                config: scenarioConfig,
-                sourceRootCacheUrl,
-                container: host,
-                scriptText,
-                assetBaseUrl: scenarioAssetBaseUrl(),
-                onStatus: (text) => {
-                    widget.setStatus(text);
-                    statusNode.textContent = `${text || 'running'} · Esc releases capture · Q stops`;
-                },
-            });
-            external.addEventListener('beforeunload', () => {
-                if (widget.interactiveRunner?.runner === runner) {
-                    widget.interactiveRunner = null;
-                }
-                runner.dispose();
-            }, { once: true });
-            runner.start();
-            statusNode.textContent = 'running · Esc releases capture · Q stops';
-            return {
-                runner,
-                reset() {
-                    runner.reset();
-                    statusNode.textContent = 'reset · Esc releases capture · Q stops';
-                },
-                dispose() {
-                    runner.dispose();
-                    if (!external.closed) {
-                        external.close();
-                    }
-                },
-            };
         }
 
         function syncExecutionModes() {
@@ -3207,17 +3124,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 return;
             }
             stopInteractiveRunner();
-            const externalRequested = scenarioWantsInputRuntime(null)
-                && scenarioViewerMode() === 'external_web';
-            let externalViewer = externalRequested ? window.open('', '_blank') : null;
-            if (externalRequested && !externalViewer) {
-                showError(new Error('External viewer window was blocked. Allow popups for this page and try again.'));
-                return;
-            }
-            if (externalViewer) {
-                externalViewer.document.title = 'Rumoca interactive viewer';
-                externalViewer.document.body.textContent = 'Preparing simulation…';
-            }
             return withWasm('simulate', 'Compiling & simulating…', async (wasm, source, model, signal) => {
             const sim = scenarioConfig?.sim || {};
             const solver = trimMaybeString(sim.solver).toLowerCase() || solverSelect.value || 'auto';
@@ -3230,32 +3136,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                     widget.sourceRootCacheUrl(wasm),
                 ]);
                 throwIfAborted(signal);
-                if (scenarioViewerMode() === 'external_web') {
-                    setPhase('Opening external interactive viewer', null);
-                    const runner = await startExternalInteractiveViewer({
-                        external: externalViewer,
-                        wasm,
-                        THREE,
-                        source,
-                        model,
-                        interactiveRuntime,
-                        sourceRootCacheUrl,
-                        scriptText,
-                    });
-                    if (signal.aborted) {
-                        runner?.dispose?.();
-                        throw makeAbortError();
-                    }
-                    widget.interactiveRunner = runner;
-                    externalViewer = null;
-                    output.replaceChildren(Object.assign(document.createElement('div'), {
-                        className: 'rumoca-live-note',
-                        textContent: 'External interactive viewer opened in a separate browser window. Press Esc there to release input capture; Q stops the simulation.',
-                    }));
-                    output.hidden = false;
-                    widget.setStatus('External interactive simulation running');
-                    return;
-                }
                 const shell = document.createElement('div');
                 shell.className = 'rumoca-live-interactive';
                 const host = document.createElement('div');
@@ -3655,7 +3535,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             }, signal);
             throwIfAborted(signal);
             await renderRunResult(JSON.parse(raw));
-            }).finally(() => externalViewer?.close());
+            });
         });
 
         stopBtn.addEventListener('click', () => {
@@ -3720,7 +3600,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             if (!widget.hideDefaultPlot) {
                 const plot = document.createElement('div');
                 plot.className = 'rumoca-live-plot';
-                renderPlot(plot, allData[0], pickPlotSeries(payload, widget.plotSeries));
+                renderPlot(plot, allData[0], pickPlotSeries(payload, widget.plotSeries), widget.plotXLabel);
                 views.push(plot);
             }
             output.replaceChildren(...views);

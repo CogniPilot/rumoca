@@ -20,9 +20,8 @@ const page = await context.newPage();
 const verifyArtifact = await observeShippedArtifact(page, ["rumoca_interactive.js"]);
 const browserFailures = createBrowserFailureCollector();
 browserFailures.watch(page);
-let viewer = page;
+const viewer = page;
 context.on("page", (opened) => {
-  viewer = opened;
   browserFailures.watch(opened);
 });
 
@@ -71,14 +70,20 @@ try {
   assert.ok(await page.evaluate(() => !!window.fixedWingSession),
     await widget.locator(".rumoca-live-output").textContent());
   await waitForModel(() => window.fixedWingSession?.time() > 0);
-  assert.notEqual(viewer, page, "the scenario launches its external interactive viewer");
+  assert.equal(context.pages().length, 1, "the guide embeds the interactive viewer");
   const capture = viewer.locator(".rumoca-interactive-canvas");
   await capture.waitFor({ timeout: 120000 });
   assert.equal(await page.evaluate(() => window.fixedWingSession.get("armed")), 0);
   const armedReadout = viewer.locator(".rumoca-interactive-armed-state");
   assert.equal(await armedReadout.textContent(), "Aircraft: Disarmed");
 
+  const hud = widget.locator(".rumoca-interactive-flight-hud");
+  assert.equal(await hud.isVisible(), false);
   await capture.click();
+  await viewer.keyboard.press("v");
+  await hud.waitFor({ state: "visible" });
+  await viewer.keyboard.press("v");
+  await hud.waitFor({ state: "hidden" });
   assert.equal(await viewer.locator(".rumoca-interactive-root.is-capturing").count(), 1);
   await viewer.keyboard.press("Space");
   await waitForModel(() => window.fixedWingSession.get("armed") === 1);

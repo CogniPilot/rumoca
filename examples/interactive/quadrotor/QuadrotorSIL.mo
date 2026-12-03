@@ -6,9 +6,9 @@
 // Internal frame matches the cyecca model: local world Z is Up and body axes
 // are Forward-Left-Up. Wrappers can expose NED/FRD values.
 //
-// Motor layout (ArduPilot Quad-X output order):
-//   1: front-right  CCW   2: rear-left   CCW
-//   3: front-left   CW    4: rear-right  CW
+// Motor layout (Rumoca.Systems.Multirotor.Rdd2.RotorGeometry, viewed from above):
+//   1: front-right  CCW   2: rear-right  CW
+//   3: rear-left    CCW   4: front-left  CW
 
 model QuadrotorSIL
   parameter Real vehicle_mass = 2.0 "Total vehicle mass [kg]";
@@ -67,9 +67,9 @@ model QuadrotorSIL
   parameter Real motor_omega_cmd_max = 1600 "Maximum commanded motor speed [rad/s]";
   parameter Real motor_omega_cmd_eps = 20 "Smooth command saturation width [rad/s]";
   parameter Real motor_moment_map[3, 4] = [
+    -d,  -d,   d,   d;
     -d,   d,   d,  -d;
-    -d,   d,  -d,   d;
-   -Cm, -Cm,  Cm,  Cm
+   -Cm,  Cm, -Cm,  Cm
   ] "Motor thrust to body moment map";
   parameter Real rate_damping[3] = {
     4 * S * arm_length * Cl_p,
@@ -208,9 +208,9 @@ model AcroRatePID
   parameter Real i_lim[3] = {i_lim_rp, i_lim_rp, i_lim_y};
   parameter Real mixer[4, 3] = [
     -1,  1,  1;
+    -1, -1, -1;
      1, -1,  1;
-     1,  1, -1;
-    -1, -1, -1
+     1,  1, -1
   ];
 
   input Real stick_rate[3](start = {0, 0, 0}) "Roll, pitch, yaw stick commands [-1..1]";

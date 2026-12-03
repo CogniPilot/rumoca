@@ -1,3 +1,4 @@
+import { cameraAttitude, drawPitchLadder, fluVector, updateFrameMatrices } from './flight_view.js';
 import { ensureParsedSourceRootCache } from './rumoca_runtime.js';
 import {
   createVirtualGamepad,
@@ -533,6 +534,7 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
   canvas.className = 'rumoca-interactive-canvas';
   const flightHud = ownerDocument.createElement('canvas');
   flightHud.className = 'rumoca-interactive-flight-hud';
+  flightHud.hidden = true;
   container.replaceChildren(canvas, flightHud);
 
   const scene = new THREE.Scene();
@@ -554,9 +556,9 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
   const configuredCameras = (Array.isArray(viewerConfig.camera) ? viewerConfig.camera : []).map((cameraConfig) => ({
     name: trimMaybeString(cameraConfig.name),
     frame: trimMaybeString(cameraConfig.frame),
-    mount: fluVector(THREE, cameraConfig.mount, [0, 0, 0]),
-    look: fluVector(THREE, cameraConfig.look, [1, 0, 0]).normalize(),
-    up: fluVector(THREE, cameraConfig.up, [0, 0, 1]).normalize(),
+    mount: fluVector(THREE, cameraConfig.mount, [0, 0, 0], viewerConfig.forward_axis),
+    look: fluVector(THREE, cameraConfig.look, [1, 0, 0], viewerConfig.forward_axis).normalize(),
+    up: fluVector(THREE, cameraConfig.up, [0, 0, 1], viewerConfig.forward_axis).normalize(),
   })).filter((cameraConfig) => cameraConfig.name && cameraConfig.frame);
   const cameraModes = ['scene', ...configuredCameras.map((cameraConfig) => cameraConfig.name)];
   const cameraScratch = {
@@ -616,43 +618,7 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
     const hudColor = 'rgba(94, 255, 190, 0.92)';
     const hudDim = 'rgba(94, 255, 190, 0.42)';
     const textShadow = 'rgba(0, 0, 0, 0.75)';
-    const pitchPxPerRad = Math.min(width, height) * 0.42;
-
-    flightHudCtx.save();
-    flightHudCtx.translate(cx, cy);
-    flightHudCtx.rotate(-roll);
-    flightHudCtx.translate(0, pitch * pitchPxPerRad);
-    flightHudCtx.strokeStyle = hudColor;
-    flightHudCtx.lineWidth = 2;
-    flightHudCtx.beginPath();
-    flightHudCtx.moveTo(-160, 0);
-    flightHudCtx.lineTo(-35, 0);
-    flightHudCtx.moveTo(35, 0);
-    flightHudCtx.lineTo(160, 0);
-    flightHudCtx.stroke();
-
-    flightHudCtx.strokeStyle = hudDim;
-    flightHudCtx.lineWidth = 1.5;
-    flightHudCtx.font = '12px monospace';
-    flightHudCtx.textAlign = 'center';
-    flightHudCtx.textBaseline = 'middle';
-    for (let deg = -30; deg <= 30; deg += 10) {
-      if (deg === 0) {
-        continue;
-      }
-      const y = -deg * Math.PI / 180 * pitchPxPerRad;
-      const half = Math.abs(deg) % 20 === 0 ? 72 : 45;
-      flightHudCtx.beginPath();
-      flightHudCtx.moveTo(-half, y);
-      flightHudCtx.lineTo(-16, y);
-      flightHudCtx.moveTo(16, y);
-      flightHudCtx.lineTo(half, y);
-      flightHudCtx.stroke();
-      flightHudCtx.fillStyle = hudColor;
-      flightHudCtx.fillText(String(Math.abs(deg)), -half - 18, y);
-      flightHudCtx.fillText(String(Math.abs(deg)), half + 18, y);
-    }
-    flightHudCtx.restore();
+    drawPitchLadder(flightHudCtx, width, height, camera, roll, pitch, hudColor, hudDim);
 
     flightHudCtx.save();
     flightHudCtx.translate(cx, cy);
@@ -769,6 +735,7 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
       }
       const next = (cameraModes.indexOf(cameraMode) + 1) % cameraModes.length;
       cameraMode = cameraModes[next];
+      if (cameraMode === 'scene') camera.up.set(0, 1, 0);
       api.cameraMode = cameraMode;
       return cameraMode;
     },
@@ -779,10 +746,13 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
       flightHudVisible = !flightHudVisible;
       return flightHudVisible;
     },
+    updateFrames() {
+      updateFrameMatrices(frames, frameMatrices, currentState(), viewerConfig.forward_axis);
+    },
     render() {
       resize();
       const hudState = currentState();
-      updateFrameMatrices(frames, frameMatrices, hudState);
+
       const activeCamera = configuredCameras.find((cameraConfig) => cameraConfig.name === cameraMode);
       if (activeCamera) {
         applyConfiguredCamera(activeCamera);
@@ -792,8 +762,7 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
       const hud = viewerConfig.hud;
       flightHud.hidden = !(hud && activeCamera && flightHudVisible);
       if (!flightHud.hidden) {
-        const matrix = frameMatrices.get(hud.frame);
-        const attitude = matrix ? visualAttitudeFromMatrix(THREE, matrix) : { roll: 0, pitch: 0 };
+        const attitude = cameraAttitude(camera);
         const speedSignals = Array.isArray(hud.speed) ? hud.speed : [];
         const speed = Math.sqrt(speedSignals.reduce((sum, name) => {
           const value = Number(hudState[name] ?? 0);
@@ -803,76 +772,6 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
       }
       renderer.render(scene, camera);
     },
-  };
-}
-
-function fluVector(THREE, value, fallback) {
-  const vector = Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
-    ? value
-    : fallback;
-  return new THREE.Vector3(-vector[1], vector[2], vector[0]);
-}
-
-function signalCoord(state, ref) {
-  if (typeof ref === 'number') {
-    return ref;
-  }
-  const value = Number(state[ref]);
-  return Number.isFinite(value) ? value : 0;
-}
-
-function updateFrameMatrices(frames, frameMatrices, state) {
-  for (const frame of frames) {
-    const matrix = frameMatrices.get(frame.name);
-    if (!matrix) {
-      continue;
-    }
-    const position = frame.position ?? [];
-    const px = signalCoord(state, position[0] ?? 0);
-    const py = signalCoord(state, position[1] ?? 0);
-    const pz = signalCoord(state, position[2] ?? 0);
-    let q0 = 1;
-    let q1 = 0;
-    let q2 = 0;
-    let q3 = 0;
-    if (frame.quaternion) {
-      q0 = signalCoord(state, frame.quaternion[0]);
-      q1 = signalCoord(state, frame.quaternion[1]);
-      q2 = signalCoord(state, frame.quaternion[2]);
-      q3 = signalCoord(state, frame.quaternion[3]);
-      if (q0 === 0 && q1 === 0 && q2 === 0 && q3 === 0) {
-        q0 = 1;
-      }
-    } else if (frame.heading !== undefined && frame.heading !== null) {
-      const psi = signalCoord(state, frame.heading);
-      q0 = Math.cos(psi / 2);
-      q3 = Math.sin(psi / 2);
-    }
-    const r11 = 1 - 2 * (q2 * q2 + q3 * q3);
-    const r12 = 2 * (q1 * q2 - q0 * q3);
-    const r13 = 2 * (q1 * q3 + q0 * q2);
-    const r21 = 2 * (q1 * q2 + q0 * q3);
-    const r22 = 1 - 2 * (q1 * q1 + q3 * q3);
-    const r23 = 2 * (q2 * q3 - q0 * q1);
-    const r31 = 2 * (q1 * q3 - q0 * q2);
-    const r32 = 2 * (q2 * q3 + q0 * q1);
-    const r33 = 1 - 2 * (q1 * q1 + q2 * q2);
-    matrix.set(
-      r22, -r23, -r21, -py,
-      -r32, r33, r31, pz,
-      -r12, r13, r11, px,
-      0, 0, 0, 1
-    );
-  }
-}
-
-function visualAttitudeFromMatrix(THREE, matrix) {
-  const forward = new THREE.Vector3(-1, 0, 0).transformDirection(matrix);
-  const right = new THREE.Vector3(0, 0, 1).transformDirection(matrix);
-  const up = new THREE.Vector3(0, 1, 0).transformDirection(matrix);
-  return {
-    roll: Math.atan2(right.y, up.y),
-    pitch: Math.asin(clamp(forward.y, [-1, 1])),
   };
 }
 
@@ -1088,6 +987,7 @@ class InteractiveSimulationController {
   }
 
   renderFrame() {
+    this.viewer.updateFrames();
     if (typeof this.scene.onFrame === 'function') {
       this.scene.onFrame(this.viewer.api);
     }

@@ -73,6 +73,8 @@ api.addAnimation(times, (i, playing) => {
 }, 8000);
 ```
 
+The burner plays [Fire Loop by qubodup](https://opengameart.org/content/fire-loop) ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)). The ambient wind is [Mild Wind Background Noise](https://opengameart.org/content/mild-wind-background-noise) by [Bashar from Skirmish.io](https://skirmish.io/bashar) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
 Note what you did *not* have to write: no integration loop, no state vector
 bookkeeping, no event logic. `der(h)` means the time derivative of `h`, and
 the compiler transforms the equations into a form a numerical solver can

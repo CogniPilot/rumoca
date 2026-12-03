@@ -307,6 +307,8 @@ throttle = "stick_throttle"
 yaw = "stick_yaw"
 
 [[viewer.camera]]
+look = [1, 0, 0]
+up = [0, 0, 1]
 name = "onboard"
 frame = "body"
 mount = [0.4, 0, 0.18]

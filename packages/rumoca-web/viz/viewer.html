@@ -59,7 +59,7 @@
 </head>
 <body>
 <div id="container"></div>
-<canvas id="flight-hud"></canvas>
+<canvas id="flight-hud" hidden></canvas>
 <div id="hud">
   <div class="panel-title">Rumoca SIL <button class="panel-toggle" data-collapse="hud" title="Collapse SIL status"></button></div>
   <div class="panel-body">
@@ -93,7 +93,7 @@
 <div id="debug"></div>
 
 <script type="module">
-import { GLTFLoader, THREE } from "/vendor/three_viewer.js";
+import { GLTFLoader, THREE, cameraAttitude, drawPitchLadder, fluVector, updateFrameMatrices } from "/vendor/three_viewer.js";
 
 const WS_PORT = __WS_PORT__;
 const DEBUG = __DEBUG__;
@@ -255,62 +255,19 @@ const cam = { angle: -Math.PI / 2, elev: 0.35, dist: 4, target: new THREE.Vector
 // [[viewer.frame]] entries are kinematic frames in model FLU coordinates
 // (x forward, y left, z up) driven by viewer signals. The single
 // FLU-to-renderer conversion lives in updateFrameMatrices: renderer
-// X = -y, Y = z, Z = x. At identity orientation a frame's axes coincide
+// X = y, Y = z, Z = x by default. At identity orientation a frame's axes coincide
 // with renderer axes, so frame-mounted meshes are authored nose +Z, up +Y.
 const VIEWER_FRAMES = VIEWER_CONFIG?.frame ?? [];
 const VIEWER_CAMERAS = VIEWER_CONFIG?.camera ?? [];
 const frameMatrices = new Map(VIEWER_FRAMES.map(f => [f.name, new THREE.Matrix4()]));
 
-function fluVector(value, fallback) {
-  const a = Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
-    ? value : fallback;
-  return new THREE.Vector3(-a[1], a[2], a[0]);
-}
-
 const configuredCameras = VIEWER_CAMERAS.map(c => ({
   name: c.name,
   frame: c.frame,
-  mount: fluVector(c.mount, [0, 0, 0]),
-  look: fluVector(c.look, [1, 0, 0]).normalize(),
-  up: fluVector(c.up, [0, 0, 1]).normalize(),
+  mount: fluVector(THREE, c.mount, [0, 0, 0], VIEWER_CONFIG?.forward_axis),
+  look: fluVector(THREE, c.look, [1, 0, 0], VIEWER_CONFIG?.forward_axis).normalize(),
+  up: fluVector(THREE, c.up, [0, 0, 1], VIEWER_CONFIG?.forward_axis).normalize(),
 }));
-
-function signalCoord(state, ref) {
-  if (typeof ref === "number") return ref;
-  const v = Number(state[ref]);
-  return Number.isFinite(v) ? v : 0;
-}
-
-function updateFrameMatrices(state) {
-  for (const f of VIEWER_FRAMES) {
-    const m = frameMatrices.get(f.name);
-    const p = f.position ?? [];
-    const px = signalCoord(state, p[0] ?? 0);
-    const py = signalCoord(state, p[1] ?? 0);
-    const pz = signalCoord(state, p[2] ?? 0);
-    let q0 = 1, q1 = 0, q2 = 0, q3 = 0;
-    if (f.quaternion) {
-      q0 = signalCoord(state, f.quaternion[0]);
-      q1 = signalCoord(state, f.quaternion[1]);
-      q2 = signalCoord(state, f.quaternion[2]);
-      q3 = signalCoord(state, f.quaternion[3]);
-      if (q0 === 0 && q1 === 0 && q2 === 0 && q3 === 0) q0 = 1;
-    } else if (f.heading !== undefined && f.heading !== null) {
-      const psi = signalCoord(state, f.heading);
-      q0 = Math.cos(psi / 2);
-      q3 = Math.sin(psi / 2);
-    }
-    const R11 = 1-2*(q2*q2+q3*q3), R12 = 2*(q1*q2-q0*q3), R13 = 2*(q1*q3+q0*q2);
-    const R21 = 2*(q1*q2+q0*q3), R22 = 1-2*(q1*q1+q3*q3), R23 = 2*(q2*q3-q0*q1);
-    const R31 = 2*(q1*q3-q0*q2), R32 = 2*(q2*q3+q0*q1), R33 = 1-2*(q1*q1+q2*q2);
-    m.set(
-      R22,  -R23, -R21, -py,
-     -R32,   R33,  R31,  pz,
-     -R12,   R13,  R11,  px,
-        0,     0,    0,   1
-    );
-  }
-}
 
 // "scene" hands the camera to the scene script; other entries are the
 // configured [[viewer.camera]] names.
@@ -416,7 +373,7 @@ function shouldCaptureKey(event) {
   return repeatingControlKeys.has(event.code)
     || event.code === "Space"
     || event.code === "KeyT"
-    || event.code === "KeyC"
+    || (event.code === "KeyV" || event.code === "KeyC")
     || event.code === "KeyH"
     || event.code === "KeyR"
     || event.code === "KeyL"
@@ -429,10 +386,11 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   event.preventDefault();
-  if (event.code === "KeyC") {
+  if ((event.code === "KeyV" || event.code === "KeyC")) {
     if (!event.repeat && cameraModes.length > 1) {
       const next = (cameraModes.indexOf(cameraMode) + 1) % cameraModes.length;
       cameraMode = cameraModes[next];
+      if (cameraMode === 'scene') camera.up.set(0, 1, 0);
       echoKey(`camera ${cameraMode}`);
     }
     return;
@@ -447,7 +405,6 @@ document.addEventListener("keydown", (event) => {
   if (event.code === "KeyH") {
     if (!event.repeat && VIEWER_CONFIG?.hud) {
       flightHudVisible = !flightHudVisible;
-      flightHud.style.display = flightHudVisible ? "" : "none";
       document.getElementById("v-hud-visible").textContent = flightHudVisible ? "ON" : "OFF";
       echoKey(`hud ${flightHudVisible ? "on" : "off"}`);
     }
@@ -466,7 +423,7 @@ document.addEventListener("keyup", (event) => {
   heldControlKeys.delete(event.code);
   if (shouldCaptureKey(event)) {
     event.preventDefault();
-    if (event.code === "KeyT" || event.code === "KeyC" || event.code === "KeyH") {
+    if (event.code === "KeyT" || (event.code === "KeyV" || event.code === "KeyC") || event.code === "KeyH") {
       return;
     }
     sendKeyEvent(event, false);
@@ -595,41 +552,7 @@ function drawFlightHud(state, hud, roll, pitch, speed) {
   const hudColor = "rgba(94, 255, 190, 0.92)";
   const hudDim = "rgba(94, 255, 190, 0.42)";
   const textShadow = "rgba(0, 0, 0, 0.75)";
-  const pitchPxPerRad = Math.min(w, h) * 0.42;
-
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(-roll);
-  ctx.translate(0, pitch * pitchPxPerRad);
-  ctx.strokeStyle = hudColor;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-160, 0);
-  ctx.lineTo(-35, 0);
-  ctx.moveTo(35, 0);
-  ctx.lineTo(160, 0);
-  ctx.stroke();
-
-  ctx.strokeStyle = hudDim;
-  ctx.lineWidth = 1.5;
-  ctx.font = "12px monospace";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (let deg = -30; deg <= 30; deg += 10) {
-    if (deg === 0) continue;
-    const y = -deg * Math.PI / 180 * pitchPxPerRad;
-    const half = Math.abs(deg) % 20 === 0 ? 72 : 45;
-    ctx.beginPath();
-    ctx.moveTo(-half, y);
-    ctx.lineTo(-16, y);
-    ctx.moveTo(16, y);
-    ctx.lineTo(half, y);
-    ctx.stroke();
-    ctx.fillStyle = hudColor;
-    ctx.fillText(String(Math.abs(deg)), -half - 18, y);
-    ctx.fillText(String(Math.abs(deg)), half + 18, y);
-  }
-  ctx.restore();
+  drawPitchLadder(ctx, w, h, camera, roll, pitch, hudColor, hudDim);
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -693,16 +616,6 @@ function drawFlightHud(state, hud, roll, pitch, speed) {
     if (hud.sticks.throttle) rows.push(`THR ${stick(hud.sticks.throttle)}`);
     if (rows.length > 0) hudText(rows.join("  "), cx, h - 44, "center");
   }
-}
-
-function visualAttitudeFromMatrix(m) {
-  const forward = new THREE.Vector3(-1, 0, 0).transformDirection(m);
-  const right = new THREE.Vector3(0, 0, 1).transformDirection(m);
-  const up = new THREE.Vector3(0, 1, 0).transformDirection(m);
-  return {
-    roll: Math.atan2(right.y, up.y),
-    pitch: Math.asin(Math.max(-1, Math.min(1, forward.y))),
-  };
 }
 
 const cameraScratch = {
@@ -777,7 +690,7 @@ function animate() {
     if (window._renderLog.length > 600) window._renderLog.shift();
   }
 
-  updateFrameMatrices(s);
+  updateFrameMatrices(VIEWER_FRAMES, frameMatrices, s, VIEWER_CONFIG?.forward_axis);
 
   // Call scene script with authoritative state
   if (sceneOnFrame) {
@@ -836,9 +749,10 @@ function animate() {
     camera.up.set(0, 1, 0);
   }
   const hud = VIEWER_CONFIG?.hud;
-  if (hud && flightHudVisible) {
-    const frame = frameMatrices.get(hud.frame);
-    const attitude = frame ? visualAttitudeFromMatrix(frame) : { roll: 0, pitch: 0 };
+  flightHud.hidden = !(hud && activeCamera && flightHudVisible);
+  document.getElementById("v-hud-visible").textContent = flightHud.hidden ? "OFF" : "ON";
+  if (!flightHud.hidden) {
+    const attitude = cameraAttitude(camera);
     const speedSignals = Array.isArray(hud.speed) ? hud.speed : [];
     const speed = Math.sqrt(speedSignals.reduce((sum, name) => {
       const v = Number(s[name] ?? 0);

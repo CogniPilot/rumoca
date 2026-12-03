@@ -122,31 +122,36 @@ export async function createBalloonScene(THREE, host) {
     shadow.renderOrder = 1;
     scene.add(shadow);
 
-    const burnerSound = new Audio();
-    burnerSound.preload = 'none';
-    host.appendChild(burnerSound);
-    burnerSound.loop = true;
-    burnerSound.volume = 0.45;
-    burnerSound.src = new URL('burner.ogg', import.meta.url).href;
-    let sounding = false;
-    function setSound(on) {
-        if (on === sounding) return;
-        sounding = on;
-        if (on) {
-            burnerSound.play().catch(() => { /* Silent playback if browser audio is unavailable. */ });
-        } else {
-            burnerSound.pause();
-        }
+    function audioLoop(filename, volume) {
+        const audio = new Audio();
+        audio.preload = 'none';
+        audio.loop = true;
+        audio.volume = volume;
+        audio.src = new URL(filename, import.meta.url).href;
+        host.appendChild(audio);
+        let requested = false;
+        return (on) => {
+            if (on === requested) return;
+            requested = on;
+            if (on) audio.play().catch(() => { /* The scene also works with browser audio blocked. */ });
+            else audio.pause();
+        };
     }
-    function silenceWhenHidden() {
-        if (document.hidden) setSound(false);
+    const playBurner = audioLoop('burner.ogg', 0.45);
+    const playWind = audioLoop('wind.ogg', 0.22);
+    let isPlaying = false;
+    function updateSound() {
+        const audible = isPlaying && host.isConnected && !document.hidden;
+        playWind(audible);
+        playBurner(audible && flame.visible);
     }
-    document.addEventListener('visibilitychange', silenceWhenHidden);
+    document.addEventListener('visibilitychange', updateSound);
     function draw(altitude, burning, playing) {
         if (disposed) return;
-        setSound(Boolean(playing && burning && host.isConnected && !document.hidden));
+        isPlaying = Boolean(playing);
         balloon.position.y = altitude;
         flame.visible = burning;
+        updateSound();
         const width = host.clientWidth || 640;
         const height = Math.round(Math.max(250, Math.min(440, width * 0.62)));
         if (renderer.domElement.style.width !== width + 'px' || renderer.domElement.style.height !== height + 'px') {
@@ -162,13 +167,14 @@ export async function createBalloonScene(THREE, host) {
         shadow.material.opacity = 0.17 / (1 + altitude / 9);
         renderer.render(scene, camera);
     }
-    const observer = new ResizeObserver(() => { if (!disposed) draw(balloon.position.y, flame.visible, sounding); });
+    const observer = new ResizeObserver(() => { if (!disposed) draw(balloon.position.y, flame.visible, isPlaying); });
     observer.observe(host);
     const lifecycle = new MutationObserver(() => {
         if (host.isConnected) return;
         disposed = true;
-        setSound(false);
-        document.removeEventListener('visibilitychange', silenceWhenHidden);
+        isPlaying = false;
+        updateSound();
+        document.removeEventListener('visibilitychange', updateSound);
         lifecycle.disconnect();
         observer.disconnect();
         scene.traverse(({ geometry, material }) => { geometry?.dispose(); material?.dispose(); });

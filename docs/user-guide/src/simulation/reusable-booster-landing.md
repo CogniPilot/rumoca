@@ -9,7 +9,6 @@ state, and a geometric controller drives an illustrative hybrid allocation
 between the center-engine gimbal and RCS.
 
 ```modelica,interactive
-// rumoca-live-viewer: inline
 // rumoca-live-prebuilt: landing.dae.json.gz
 // rumoca-live-scenario: ../repo-examples/interactive/reusable_booster/rumoca-scenario.toml
 ```
