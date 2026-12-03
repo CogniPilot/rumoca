@@ -109,6 +109,9 @@ fn register_call_body<'dae>(
         callees.insert(nested_call, registered.callee);
     }
     let interface = &facts.interface;
+    let carried = std::sync::Arc::new(carried_states::CarriedStates::lower(
+        view, function, interface, arithmetic,
+    )?);
     let refused = assertions::refused_message_values(view, assertions, &callees);
     let kept_calls = if refused.is_empty() {
         nested_call_ids.clone()
@@ -120,7 +123,7 @@ fn register_call_body<'dae>(
         (assertions, &refused),
         &kept_calls,
         &callees,
-        interface.result_leaf_count(),
+        carried.value_leaf_count(),
         arithmetic,
     )?;
     let scalar_storable =
@@ -138,13 +141,17 @@ fn register_call_body<'dae>(
         callees: callees.into(),
         inventory: &facts.assertions,
         layout,
+        carried,
     };
-    let owner = table.add_owner(
+    let owner = table.add_owner_with_states(
         identity,
-        body.interface.inputs.clone(),
+        body.carried.value_inputs.clone(),
         body.outputs(),
+        (body.carried.inputs.clone(), body.carried.outputs.clone()),
         provenance,
-        |builder, inputs, outputs| body.lower(view, builder, inputs, outputs, provenance),
+        |builder, inputs, outputs, states| {
+            body.lower(view, builder, (inputs, states), outputs, provenance)
+        },
     )?;
     let site = table
         .call_site(owner)
@@ -209,6 +216,11 @@ pub(super) struct FunctionInterface<'dae> {
 }
 
 impl<'dae> FunctionInterface<'dae> {
+    /// The input leaves of parameter `ordinal`.
+    pub(super) fn parameter_range(&self, ordinal: usize) -> Option<Range<usize>> {
+        self.parameter_ranges.get(ordinal).cloned()
+    }
+
     pub(super) fn lower(
         view: dae::DaeView<'dae>,
         function: dae::FunctionView<'dae>,
@@ -242,19 +254,79 @@ pub(super) struct OwnerBody<'a, 'dae> {
     /// loop and conditional statement maps every region lowers from.
     pub(super) inventory: &'a assertions::FunctionAssertionInventory<'dae>,
     pub(super) layout: AssertionLayout<'dae>,
+    /// The owner's assigned-state interface (#686); empty for almost every
+    /// function.
+    pub(super) carried: std::sync::Arc<carried_states::CarriedStates<'dae>>,
 }
 
 impl<'dae> OwnerBody<'_, 'dae> {
-    /// Result leaves, then every assertion slot, in owner output order.
+    /// Result leaves that are not carried, then every assertion slot, in owner
+    /// output order. A carried leaf is a state output only (#686).
     pub(super) fn outputs(&self) -> Vec<solve::SolvePureCallOutput> {
         self.interface
             .result_layout
             .leaves
             .iter()
-            .cloned()
+            .zip(&self.carried.leaves)
+            .filter(|(_, leaf)| matches!(leaf, carried_states::ResultLeaf::Value(_)))
+            .map(|(leaf, _)| leaf.clone())
             .map(solve::SolvePureCallOutput::result)
             .chain(self.layout.slots.iter().map(AssertionSlot::output))
             .collect()
+    }
+
+    /// The value output of result leaf `leaf`; a carried leaf has none.
+    fn value_slot(
+        &self,
+        leaf: usize,
+        provenance: rumoca_core::Span,
+    ) -> Result<usize, solve::SolveProgramConstructionError> {
+        match self.carried.leaf(leaf) {
+            Some(carried_states::ResultLeaf::Value(slot)) => Ok(slot),
+            _ => Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance }),
+        }
+    }
+
+    /// A result record that assembles a carried field (#686): each field the
+    /// body did not carry is lowered and stored into its value outputs; a
+    /// carried field left through its `CarryAssigned` state outputs.
+    fn store_deferred_result<'program>(
+        &self,
+        view: dae::DaeView<'dae>,
+        lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
+        definition: dae::FunctionDefinitionView<'dae>,
+        range: Range<usize>,
+        outputs: &[solve::ProgramSlot<'program>],
+    ) -> Result<(), solve::SolveProgramConstructionError> {
+        let provenance = definition.provenance().span();
+        let record = view
+            .expression(definition.rhs())
+            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
+        let dae::ExpressionOperation::Record(fields) = record.operation() else {
+            return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance });
+        };
+        let carried = self
+            .carried
+            .values
+            .iter()
+            .map(|(value, _)| *value)
+            .collect::<Vec<_>>();
+        for (field, operand) in fields.iter().enumerate() {
+            if carried_states::carried_operand(view, operand, &carried).is_some() {
+                continue;
+            }
+            let leaves =
+                record_field_leaf_range(view, record.value_type_id(), field, arithmetic_profile())?;
+            let value = lowerer.expression(operand)?;
+            if value.leaves.len() != leaves.len() {
+                return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance });
+            }
+            for (leaf, source) in leaves.zip(value.leaves) {
+                let slot = self.value_slot(range.start + leaf, provenance)?;
+                lowerer.builder.store(outputs[slot], source, provenance)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn callee(
@@ -265,7 +337,8 @@ impl<'dae> OwnerBody<'_, 'dae> {
         CalleeInterface {
             owner,
             result_layout: self.interface.result_layout.clone(),
-            result_leaf_count: self.interface.result_leaf_count(),
+            result_leaf_count: self.carried.value_leaf_count(),
+            carried: self.carried.clone(),
             assertion_slots: std::sync::Arc::from(self.layout.slots.clone()),
             assertions: self.layout.registered.clone().into(),
             recursive: self.callees.values().any(|callee| callee.recursive),
@@ -277,19 +350,37 @@ impl<'dae> OwnerBody<'_, 'dae> {
         &self,
         view: dae::DaeView<'dae>,
         builder: &mut solve::TypedProgramBuilder<'program>,
-        inputs: &[solve::ProgramSlot<'program>],
+        (inputs, input_states): (
+            &[solve::ProgramSlot<'program>],
+            &[solve::ProgramAssignedState<'program>],
+        ),
         outputs: &[solve::ProgramSlot<'program>],
         provenance: rumoca_core::Span,
     ) -> Result<(), solve::SolveProgramConstructionError> {
         let function = self.function;
         let interface = self.interface;
         let mut parameters = HashMap::new();
-        for ((parameter, value_type), range) in function
+        // A parameter that may arrive absent (#686) is a state input only.
+        let mut parameter_states = HashMap::new();
+        let mut value_input = 0usize;
+        for (ordinal, ((parameter, value_type), range)) in function
             .parameters()
             .zip(interface.parameter_types.iter().copied())
             .zip(&interface.parameter_ranges)
+            .enumerate()
         {
-            let leaves = inputs[range.clone()]
+            if let Some(states) = self.carried.parameter_states(ordinal as u32) {
+                let states = input_states.get(states).ok_or(
+                    solve::SolveProgramConstructionError::InvalidCallInterface { provenance },
+                )?;
+                parameter_states.insert(parameter.id(), states.to_vec());
+                continue;
+            }
+            let start = value_input;
+            value_input += range.len();
+            let leaves = inputs
+                .get(start..value_input)
+                .ok_or(solve::SolveProgramConstructionError::InvalidCallInterface { provenance })?
                 .iter()
                 .map(|input| builder.load(*input, provenance))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -297,43 +388,43 @@ impl<'dae> OwnerBody<'_, 'dae> {
         }
         let assertion_slots = std::sync::Arc::<[AssertionSlot]>::from(self.layout.slots.clone());
         let mut lowerer = ExpressionLowerer {
-            view,
-            builder,
-            model_coordinates: HashMap::new(),
             parameters,
-            function_values: HashMap::new(),
-            fold_parameters: HashMap::new(),
-            fold_values: HashMap::new(),
-            binders: HashMap::new(),
             callees: self.callees.clone(),
             predicate_ranges: self.layout.predicate_ranges.clone(),
-            cache: HashMap::new(),
-            call_values: HashMap::new(),
             predicate_values: vec![None; assertion_slots.len()],
             assertion_slots,
-            next_direct_assertion: 0,
             direct_assertion_count: self.inventory.assertions.len(),
             direct_assertions: std::sync::Arc::from(
                 self.layout.registered[..self.inventory.assertions.len()].to_vec(),
             ),
-            assertion_output_base: interface.result_leaf_count(),
+            assertion_output_base: self.carried.value_leaf_count(),
             loop_statements: self.inventory.loops.clone(),
             conditional_statements: self.inventory.conditionals.clone(),
-            assigned_values: HashMap::new(),
-            totality: HashMap::new(),
-            zero_coefficients: Default::default(),
-            selected_values: Default::default(),
+            carried_results: self.carried.clone(),
+            parameter_states,
+            checked_reads: self.inventory.checked_reads.clone(),
+            deferred_results: self
+                .carried
+                .deferred_outputs
+                .iter()
+                .filter_map(|&output| function.result_values().get(output))
+                .map(|definition| definition.id())
+                .collect(),
             selected_calls: self.selected_calls.clone(),
-            implied_guards: Vec::new(),
-            eager: EagerScope::default(),
+            ..ExpressionLowerer::for_model_coordinates(view, builder, HashMap::new())
         };
         lowerer.statements(function.statements())?;
-        for ((definition, value_type), range) in function
+        for (output, ((definition, value_type), range)) in function
             .result_values()
             .iter()
             .zip(interface.result_layout.signature.iter().copied())
             .zip(&interface.result_layout.ranges)
+            .enumerate()
         {
+            if self.carried.deferred_outputs.contains(&output) {
+                self.store_deferred_result(view, &mut lowerer, definition, range.clone(), outputs)?;
+                continue;
+            }
             let value = lowerer
                 .function_values
                 .get(&definition.id())
@@ -346,16 +437,17 @@ impl<'dae> OwnerBody<'_, 'dae> {
                     provenance: definition.provenance().span(),
                 });
             }
-            for (output, source) in outputs[range.clone()].iter().zip(value.leaves) {
+            for (leaf, source) in range.clone().zip(value.leaves) {
+                let slot = self.value_slot(leaf, definition.provenance().span())?;
                 lowerer
                     .builder
-                    .store(*output, source, definition.provenance().span())?;
+                    .store(outputs[slot], source, definition.provenance().span())?;
             }
         }
         for slot in 0..lowerer.predicate_values.len() {
             lowerer.predicate_values[slot] = Some(lowerer.published_slot(slot, provenance)?);
         }
-        let result_leaf_count = interface.result_leaf_count();
+        let result_leaf_count = self.carried.value_leaf_count();
         for (predicate, output) in lowerer
             .predicate_values
             .into_iter()

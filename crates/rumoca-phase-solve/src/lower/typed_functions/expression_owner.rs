@@ -59,7 +59,8 @@ impl<'dae> ExactExpressionForm<'dae> {
         Self::collect(view, expression, Containment::Closed)
     }
 
-    /// The owner form of an Integer quotient or comparison, or `None` for any
+    /// The owner form of an Integer quotient or comparison, or of a call that
+    /// forwards a record field's assigned state (#686), or `None` for any
     /// other expression.
     pub(crate) fn try_admit(
         view: dae::DaeView<'dae>,
@@ -68,7 +69,7 @@ impl<'dae> ExactExpressionForm<'dae> {
         let node = view
             .expression(expression)
             .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-        if !needs_integer_owner(view, node) {
+        if !needs_integer_owner(view, node) && !forwards_assigned_states(view, expression, node) {
             return Ok(None);
         }
         Self::collect(view, expression, Containment::WithCalls).map(Some)
@@ -206,6 +207,31 @@ fn collect_coordinate_reader<'dae>(
     true
 }
 
+/// A scalar call whose arguments forward a record field's value or absence
+/// (`PassAssigned`, #686). A scalar row has no assigned-state form, so the
+/// whole call is one typed owner: the state flows between its nested calls
+/// inside that owner, and the row reads only its value and assertion slots.
+fn forwards_assigned_states<'dae>(
+    view: dae::DaeView<'dae>,
+    expression: dae::ExprId<'dae>,
+    node: dae::ExpressionView<'dae>,
+) -> bool {
+    if !matches!(node.operation(), dae::ExpressionOperation::Call { .. })
+        || node.value_type().is_record()
+        || !node.value_type().is_scalar()
+    {
+        return false;
+    }
+    let mut forwards = false;
+    dae::for_each_expression(view, expression, |_, node| {
+        forwards |= matches!(
+            node.operation(),
+            dae::ExpressionOperation::PassAssigned { .. }
+        );
+    });
+    forwards
+}
+
 fn needs_integer_owner<'dae>(view: dae::DaeView<'dae>, node: dae::ExpressionView<'dae>) -> bool {
     match node.operation() {
         dae::ExpressionOperation::Builtin {
@@ -309,6 +335,7 @@ impl<'dae> PureCallRegistry<'dae> {
         let registered = RegisteredCall {
             site,
             callee: CalleeInterface {
+                carried: Default::default(),
                 owner,
                 result_layout: std::sync::Arc::new(FunctionResultsLayout::scalar_expression(
                     node.value_type_id(),

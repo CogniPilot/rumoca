@@ -19,15 +19,38 @@ pub(super) struct InputResults {
 }
 
 impl InputResults {
-    pub(super) fn new(
+    /// The memo of `program`'s owner: its value coordinate plus the cells of
+    /// its assigned-state interface.
+    pub(super) fn for_program(
         coordinate: solve::SolvePureCallInputCoordinate,
+        program: &solve::TypedProgram,
+    ) -> Result<Self, CompileError> {
+        Self::new(
+            coordinate,
+            (
+                super::assigned_state::interface_cells(program.assigned_state_inputs())?,
+                super::assigned_state::interface_cells(program.assigned_state_outputs())?,
+            ),
+        )
+    }
+
+    /// The memo of one owner's last call. `state_cells` are the assigned-state
+    /// input and output cells (#686) that follow the value cells in the call
+    /// tapes: they belong to the key and to the result, so a call with other
+    /// field states misses, and a hit restores the returned states too.
+    fn new(
+        coordinate: solve::SolvePureCallInputCoordinate,
+        (state_input_cells, state_output_cells): (u32, u32),
     ) -> Result<Self, CompileError> {
         let input_cells = u32::try_from(coordinate.input_cells()).map_err(|_| {
             CompileError::Backend("pure call input extent exceeds native storage".into())
         })?;
+        let input_cells = checked_cells(input_cells, state_input_cells, "pure call state inputs")?;
         let output_cells = u32::try_from(coordinate.output_cells()).map_err(|_| {
             CompileError::Backend("pure call output extent exceeds native storage".into())
         })?;
+        let output_cells =
+            checked_cells(output_cells, state_output_cells, "pure call state outputs")?;
         let count = checked_cells(input_cells, output_cells, "pure result coordinate")?;
         let count = checked_cells(count, 1, "pure result flag")?;
         // All offsets used below must be representable before any code is issued.

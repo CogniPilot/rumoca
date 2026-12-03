@@ -18,7 +18,7 @@ impl<'model> EvalFrame<'model, '_> {
             .ok_or_else(|| invalid_error("read internal assigned state", at))
     }
 
-    fn write_assigned(
+    pub(super) fn write_assigned(
         &mut self,
         id: SolveAssignedStateId,
         value: Option<TypedValue>,

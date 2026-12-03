@@ -18,8 +18,9 @@
 //!   assigned field by field into one local per field and assembles the
 //!   result from them at the end of the body);
 //! - the inputs that may arrive absent: an input some call passes such a
-//!   field to directly, or passes its own such input to. This is the least
-//!   fixed point over the call graph.
+//!   field to directly, or passes its own such input to, and the same input
+//!   of a supplied derivative of that function. This is the least fixed
+//!   point over the call graph and the derivative links.
 //!
 //! Both are over-approximations by syntax. A field local the definedness plan
 //! proves written on every path is simply always present, and a call site
@@ -137,6 +138,36 @@ impl AbsentFieldStates {
         }
         for (name, function) in &flat.functions {
             self.visit_statements(flat, Some((name, function)), &function.body, found);
+            self.visit_derivatives(flat, name, function, found);
+        }
+    }
+
+    /// A derivative function (MLS 3.7 §12.7.1) receives every input of the
+    /// function it differentiates, in the same positions and before the
+    /// tangents, so an input that may arrive absent there may arrive absent
+    /// here too.
+    fn visit_derivatives(
+        &self,
+        flat: &flat::Model,
+        name: &VarName,
+        function: &rumoca_core::Function,
+        found: &mut Found,
+    ) {
+        let Some(absent) = self.parameters.get(name) else {
+            return;
+        };
+        for annotation in &function.derivatives {
+            let derivative = annotation
+                .derivative_function
+                .resolved_function()
+                .and_then(|reference| flat.get_function_instance(reference.instance_id));
+            if let Some(derivative) = derivative
+                && derivative.external.is_none()
+            {
+                found
+                    .parameters
+                    .extend(absent.iter().map(|&input| (derivative.name.clone(), input)));
+            }
         }
     }
 

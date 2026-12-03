@@ -2,7 +2,7 @@ mod assigned;
 mod selection;
 
 use assigned::AssignedRegionInputs;
-pub(super) use assigned::bind_states;
+pub(super) use assigned::{StateKey, bind_states};
 use std::collections::BTreeSet;
 
 use super::assertions::{BranchStatements, ConditionalStatements, statement_roots};

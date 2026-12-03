@@ -359,13 +359,8 @@ fn derive_execution(
                     registers[source.index()].clone()
                 };
             }
-            SolveOperation::Call {
-                owner,
-                arguments,
-                destinations,
-                ..
-            } => {
-                substitute_call(*owner, arguments, destinations, &mut registers, context)?;
+            SolveOperation::Call { .. } => {
+                derive_call(operation, (&mut registers, &mut assigned), context)?
             }
             SolveOperation::Fold {
                 state_captures,
@@ -691,6 +686,80 @@ fn derive_conditional_dependencies(
     }
     for destination in program.state_destinations() {
         assigned[destination.index()] = dependencies.clone();
+    }
+}
+
+/// A call's dependencies: its callee's substituted into the destinations,
+/// then widened over any assigned states it carries.
+fn derive_call(
+    operation: &SolveOperation,
+    (registers, assigned): (
+        &mut [Vec<SolveCallDependency>],
+        &mut [Vec<SolveCallDependency>],
+    ),
+    context: regions::Context<'_>,
+) -> Result<(), SolveProgramConstructionError> {
+    let SolveOperation::Call {
+        owner,
+        arguments,
+        destinations,
+        state_arguments,
+        state_destinations,
+        ..
+    } = operation
+    else {
+        return Ok(());
+    };
+    substitute_call(*owner, arguments, destinations, registers, context)?;
+    widen_call_states(
+        (arguments, state_arguments),
+        (destinations, state_destinations),
+        registers,
+        assigned,
+    );
+    Ok(())
+}
+
+/// A call that carries assigned states (#686): a state holds the forwarded
+/// value, and inside the owner a state input has no dependency coordinate, so
+/// every result of the call also depends, widened, on the state arguments'
+/// sources, and each returned state on every argument. Always a superset of
+/// the exact dependencies; sparsity is lost only for calls that carry states.
+fn widen_call_states(
+    (arguments, state_arguments): (&[SolveRegisterId], &[crate::SolveAssignedStateId]),
+    (destinations, state_destinations): (&[SolveRegisterId], &[crate::SolveAssignedStateId]),
+    registers: &mut [Vec<SolveCallDependency>],
+    assigned: &mut [Vec<SolveCallDependency>],
+) {
+    if state_arguments.is_empty() && state_destinations.is_empty() {
+        return;
+    }
+    let mut carried = Dependencies::default();
+    for state in state_arguments {
+        for source in &assigned[state.index()] {
+            carried.insert(source.widened());
+        }
+    }
+    let carried = carried.finish();
+    for destination in destinations {
+        let mut dependencies = Dependencies::default();
+        for source in registers[destination.index()].iter().chain(&carried) {
+            dependencies.insert(source.clone());
+        }
+        registers[destination.index()] = dependencies.finish();
+    }
+    let mut every = Dependencies::default();
+    for argument in arguments {
+        for source in &registers[argument.index()] {
+            every.insert(source.widened());
+        }
+    }
+    for source in &carried {
+        every.insert(source.clone());
+    }
+    let every = every.finish();
+    for destination in state_destinations {
+        assigned[destination.index()] = every.clone();
     }
 }
 

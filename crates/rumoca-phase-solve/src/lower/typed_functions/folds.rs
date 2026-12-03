@@ -47,10 +47,7 @@ struct FoldIteration<'a, 'dae> {
     transition: &'a FoldTransition<'dae>,
     environment: &'a EnvironmentLayout<'dae>,
     context: &'a RegionContext<'dae>,
-    state_keys: &'a [(
-        (dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>),
-        Range<usize>,
-    )],
+    state_keys: &'a [(super::scoped_conditionals::StateKey<'dae>, Range<usize>)],
     carried_layout: &'a CarriedLayout<'dae>,
     /// Assertion slots of calls the iterations reach, carried after the
     /// targets (see [`FoldAssertions`]).

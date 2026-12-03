@@ -1418,7 +1418,10 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             dae::ExpressionOperation::Literal(value) => {
                 self.literal(value, node.provenance().span())
             }
-            // Refused before lowering (`carried_field_state`).
+            // A scalar row never holds an assigned state: a call forwarding
+            // one is a single typed expression owner (ExactExpressionForm),
+            // and a parameter that may arrive absent exists only inside a
+            // function body.
             dae::ExpressionOperation::PassAssigned { .. }
             | dae::ExpressionOperation::AssignedParameter { .. } => Err(LowerError::unsupported(
                 "an assigned state has no scalar row",

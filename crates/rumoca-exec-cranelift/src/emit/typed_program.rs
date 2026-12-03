@@ -689,7 +689,7 @@ impl TableCompiler {
         } = unit;
         let config = self.module.target_config();
         let pointer_type = config.pointer_type();
-        let input_results = InputResults::new(coordinate)?;
+        let input_results = InputResults::for_program(coordinate, program)?;
         let mut context = self.module.make_context();
         program_signature(
             &mut context.func.signature,
@@ -1231,13 +1231,28 @@ impl ProgramLowerer<'_, '_> {
                 arguments,
                 destinations,
                 assertion_forwarding,
-            } => self.lower_call(
-                *owner,
-                arguments,
-                destinations,
-                assertion_forwarding,
-                bindings,
-            ),
+                state_arguments,
+                state_destinations,
+            } => {
+                // A call carrying assigned states (#686) packs them beside its
+                // values; it is never inlined, so no state is dropped.
+                if state_arguments.is_empty() && state_destinations.is_empty() {
+                    self.lower_call(
+                        *owner,
+                        arguments,
+                        destinations,
+                        assertion_forwarding,
+                        bindings,
+                    )
+                } else {
+                    self.lower_call_with_states(
+                        *owner,
+                        (arguments, state_arguments),
+                        (destinations, state_destinations),
+                        assertion_forwarding,
+                    )
+                }
+            }
         }
     }
 
@@ -1472,8 +1487,20 @@ impl ProgramLowerer<'_, '_> {
         output: Value,
     ) -> Result<Value, CompileError> {
         let input = self.packed_tape(arguments, "nested typed input")?;
+        let width = self.register_cell_count(arguments, "native child invocation")?;
+        self.emit_owner_call_on(owner, input, width, output)
+    }
+
+    /// Call `owner` on an already packed input tape of which the first
+    /// `width` cells are its value arguments, and return its status.
+    pub(super) fn emit_owner_call_on(
+        &mut self,
+        owner: solve::SolvePureCallOwnerId,
+        input: Value,
+        width: u32,
+        output: Value,
+    ) -> Result<Value, CompileError> {
         if self.observation.is_some() {
-            let width = self.register_cell_count(arguments, "native child invocation")?;
             self.carrier_event(
                 super::observation_carrier::CALL_ENTER,
                 input,

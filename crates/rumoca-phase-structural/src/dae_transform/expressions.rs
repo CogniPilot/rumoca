@@ -500,16 +500,18 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                     .collect::<Result<Vec<_>, _>>()?;
                 self.target.at(provenance).builtin(builtin, arguments)
             }
-            // Differentiation admits no carried field state: a forwarded call
-            // result field and a parameter that may arrive absent are neither
-            // differentiable nor time invariant (`operation_is_differentiable`),
-            // so no admitted expression is instantiated through one. Reaching
-            // one is a broken admission, refused rather than given a value.
-            dae::ExpressionOperation::PassAssigned { .. }
-            | dae::ExpressionOperation::AssignedParameter { .. } => {
-                Err(dae::DaeConstructionError::InvalidAssignedStatePass {
-                    span: provenance.span(),
-                })
+            // A supplied derivative (MLS 3.7 §12.7.1) hands its function's
+            // record fields on: the instantiated argument stays a forward.
+            // Differentiating one is refused at admission.
+            dae::ExpressionOperation::PassAssigned { operand } => {
+                self.rebuild_instantiated_pass(operand, provenance)
+            }
+            dae::ExpressionOperation::AssignedParameter { parameter, checked } => {
+                let argument = self
+                    .function_context
+                    .parameter_argument(parameter)
+                    .expect("instantiation proof resolves this function parameter");
+                self.rebuild_instantiated_assigned_argument(argument, checked)
             }
             // A model expression inside a structured family carries the family's
             // binder domain but no function scope; it needs no argument
@@ -518,6 +520,43 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             // expression is restricted by the instantiation preflight.
             _ if source.function_scope().is_none() => self.rebuild(source_id),
             _ => unreachable!("instantiation preflight rejects this function expression"),
+        }
+    }
+
+    /// An instantiated forward of a call result's field. It stays a forward
+    /// while it is still the field of a rebuilt call; a field the instantiation
+    /// projects to its defining expression has a value, so it is that value.
+    fn rebuild_instantiated_pass(
+        &mut self,
+        operand: dae::ExprId<'source>,
+        provenance: dae::DaeProvenance,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        let operand = self.rebuild_instantiated(operand)?;
+        if self.target.at(provenance).is_call_field(operand) {
+            self.target.at(provenance).pass_assigned(operand)
+        } else {
+            Ok(operand)
+        }
+    }
+
+    /// The argument an instantiated parameter that may arrive absent stands
+    /// for. A checked read reads a forwarded field with the presence check of
+    /// a plain field read; an unchecked use keeps forwarding it.
+    fn rebuild_instantiated_assigned_argument(
+        &mut self,
+        argument: dae::ExprId<'source>,
+        checked: bool,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        let forwarded = self
+            .source
+            .expression(argument)
+            .expect("instantiated expression resolves")
+            .operation();
+        match forwarded {
+            dae::ExpressionOperation::PassAssigned { operand } if checked => {
+                self.rebuild_instantiated(operand)
+            }
+            _ => self.rebuild_instantiated(argument),
         }
     }
 

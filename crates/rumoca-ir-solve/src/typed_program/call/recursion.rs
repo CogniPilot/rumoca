@@ -140,6 +140,9 @@ impl PendingOwner {
             id: self.id,
             inputs: &self.inputs,
             outputs: &self.outputs,
+            // A recursive group's owners carry no assigned state (#686 1b).
+            state_inputs: &[],
+            state_outputs: &[],
             dependencies: &self.dependencies,
             execution_reads: &self.execution_reads,
             projections: None,
@@ -147,6 +150,24 @@ impl PendingOwner {
             assertion_flow: Some(&self.assertion_flow),
         }
     }
+}
+
+/// A recursive member carries no assigned state and declares no assertion:
+/// it returns at least one value, and only values.
+fn require_member_results(
+    outputs: &[SolvePureCallOutput],
+    provenance: Span,
+) -> Result<(), SolveProgramConstructionError> {
+    if outputs.is_empty() {
+        return Err(SolveProgramConstructionError::EmptyCallOutput { provenance });
+    }
+    if outputs
+        .iter()
+        .any(|output| output.kind() != SolvePureCallOutputKind::Result)
+    {
+        return Err(SolveProgramConstructionError::RecursiveAssertion { provenance });
+    }
+    Ok(())
 }
 
 /// Construct one group after `owners`, building member `i`'s body with
@@ -175,15 +196,7 @@ pub(super) fn construct_group(
             &member.outputs,
             member.provenance,
         )?;
-        if member
-            .outputs
-            .iter()
-            .any(|output| output.kind() != SolvePureCallOutputKind::Result)
-        {
-            return Err(SolveProgramConstructionError::RecursiveAssertion {
-                provenance: member.provenance,
-            });
-        }
+        require_member_results(&member.outputs, member.provenance)?;
         let duplicate = owners.iter().any(|owner| owner.identity == member.identity)
             || members[..ordinal]
                 .iter()

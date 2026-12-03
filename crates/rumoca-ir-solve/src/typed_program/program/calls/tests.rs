@@ -52,6 +52,7 @@ fn call_capability_binds_operation_owner_and_every_destination() {
                     operation: another.operation,
                     owner: call.owner,
                     registers: call.registers.clone(),
+                    states: Vec::new(),
                     marker: PhantomData,
                 };
                 assert!(

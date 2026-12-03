@@ -275,6 +275,8 @@ enum SolveOperationWire {
         owner: SolvePureCallOwnerId,
         arguments: Box<[SolveRegisterId]>,
         destinations: Box<[SolveRegisterId]>,
+        state_arguments: Box<[SolveAssignedStateId]>,
+        state_destinations: Box<[SolveAssignedStateId]>,
     },
     LinearSolve {
         destination: SolveRegisterId,
@@ -319,15 +321,24 @@ pub(in crate::typed_program) fn replay_program(
     wire: &TypedProgramWire,
     available_calls: SolvePureCallTableView<'_>,
 ) -> Result<TypedProgram, SolveProgramConstructionError> {
-    replay_owner_program(wire, available_calls, &[])
+    replay_owner_program(wire, available_calls, &[], None)
 }
 
+/// `state_provenance` is the owner's provenance when the owner may carry
+/// assigned states (#686); `None` refuses a wire that has any.
 pub(in crate::typed_program) fn replay_owner_program(
     wire: &TypedProgramWire,
     available_calls: SolvePureCallTableView<'_>,
     assertion_outputs: &[SolvePureCallOutput],
+    state_provenance: Option<Span>,
 ) -> Result<TypedProgram, SolveProgramConstructionError> {
-    replay_program_interface(wire, available_calls, assertion_outputs, None, false)
+    replay_program_interface(
+        wire,
+        available_calls,
+        assertion_outputs,
+        state_provenance,
+        false,
+    )
 }
 
 fn replay_program_interface(
@@ -963,13 +974,25 @@ fn replay_operation<'program>(
             owner,
             arguments,
             destinations,
+            state_arguments,
+            state_destinations,
         } => {
             let arguments = arguments
                 .iter()
                 .map(|argument| register_at(registers, *argument))
                 .collect::<Result<Vec<_>, _>>()?;
-            let call = builder.emit_call(*owner, &arguments, at)?;
+            let state_arguments = state_arguments
+                .iter()
+                .map(|state| assigned_at(builder, *state, at))
+                .collect::<Result<Vec<_>, _>>()?;
+            let call = builder.emit_call_with_states(*owner, &arguments, &state_arguments, at)?;
             require_destinations(call.registers(), destinations, registers, wire)?;
+            if call.states().len() != state_destinations.len() {
+                return Err(SolveProgramConstructionError::WireMismatch);
+            }
+            for (actual, expected) in call.states().iter().zip(state_destinations.iter()) {
+                require_assigned_destination(*actual, *expected)?;
+            }
             for forwarding in assertion_forwarding {
                 let parent = builder.assertion_output(forwarding.parent_predicate, at)?;
                 builder.forward_assertion(&call, forwarding.child_predicate, parent, at)?;

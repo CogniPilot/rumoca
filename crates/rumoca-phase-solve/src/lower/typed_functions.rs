@@ -5,7 +5,9 @@ mod assigned_lowering;
 mod assigned_sources;
 pub use assigned_sources::FunctionAssertionMessage;
 mod assertions;
+mod calls;
 mod captures;
+mod carried_states;
 mod constant_aggregates;
 mod eager_scope;
 mod error;
@@ -168,6 +170,9 @@ pub(crate) struct CalleeInterface<'dae> {
     /// only Integer values scalar row storage holds exactly and converts no
     /// Real to an Integer, derived once when the owner is registered.
     pub(crate) scalar_storable: bool,
+    /// Which result leaves the owner returns as assigned states (#686); empty
+    /// for every owner that carries none.
+    pub(crate) carried: std::sync::Arc<carried_states::CarriedStates<'dae>>,
 }
 
 /// One call-scoped assertion output of a pure-call owner.
@@ -359,6 +364,9 @@ struct ExpressionLowerer<'builder, 'program, 'dae> {
     predicate_ranges: std::sync::Arc<HashMap<dae::ExprId<'dae>, Range<usize>>>,
     cache: HashMap<dae::ExprId<'dae>, LoweredValue<'program, 'dae>>,
     call_values: HashMap<dae::ExprId<'dae>, Vec<solve::ProgramRegister<'program>>>,
+    /// The assigned states each issued call returned (#686), in its owner's
+    /// state-output order; empty for an owner that carries none.
+    call_states: HashMap<dae::ExprId<'dae>, Vec<solve::ProgramAssignedState<'program>>>,
     predicate_values: Vec<Option<solve::ProgramRegister<'program>>>,
     /// Kind of each entry of `predicate_values`, in owner output order.
     assertion_slots: std::sync::Arc<[AssertionSlot]>,
@@ -375,6 +383,19 @@ struct ExpressionLowerer<'builder, 'program, 'dae> {
         (dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>),
         Vec<solve::ProgramAssignedState<'program>>,
     >,
+    /// The owner's carried states (#686): a `CarryAssigned` stores its
+    /// value's states into the state outputs named here.
+    carried_results: std::sync::Arc<carried_states::CarriedStates<'dae>>,
+    /// The states of each parameter that may arrive absent (#686), one per
+    /// leaf: its reads go through them, checked or forwarded.
+    parameter_states:
+        HashMap<dae::FunctionParameterId<'dae>, Vec<solve::ProgramAssignedState<'program>>>,
+    /// The own assertion slot of each checked read of a parameter that may
+    /// arrive absent (#686).
+    checked_reads: std::sync::Arc<HashMap<dae::ExprId<'dae>, usize>>,
+    /// Result definitions whose record assembles a carried field: the owner
+    /// stores their other fields after the body, never the whole record.
+    deferred_results: Vec<dae::FunctionDefinitionId<'dae>>,
     /// Whether each expression evaluates without failure or effect (see
     /// `total_conditionals`).
     totality: FaultMemo<'dae>,
@@ -409,6 +430,7 @@ impl<'builder, 'program, 'dae> ExpressionLowerer<'builder, 'program, 'dae> {
             predicate_ranges: Default::default(),
             cache: HashMap::new(),
             call_values: HashMap::new(),
+            call_states: HashMap::new(),
             predicate_values: Vec::new(),
             assertion_slots: std::sync::Arc::from([]),
             next_direct_assertion: 0,
@@ -418,6 +440,10 @@ impl<'builder, 'program, 'dae> ExpressionLowerer<'builder, 'program, 'dae> {
             loop_statements: Default::default(),
             conditional_statements: Default::default(),
             assigned_values: HashMap::new(),
+            carried_results: Default::default(),
+            parameter_states: HashMap::new(),
+            checked_reads: std::sync::Arc::default(),
+            deferred_results: Vec::new(),
             totality: HashMap::new(),
             zero_coefficients: Default::default(),
             selected_values: Default::default(),
@@ -489,12 +515,13 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                         provenance.span(),
                     )?;
                 }
-                // Refused before lowering (`carried_field_state`): the call
-                // interface carries no assigned state yet.
-                dae::FunctionStatementView::CarryAssigned { provenance, .. } => {
-                    return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                        provenance: provenance.span(),
-                    });
+                dae::FunctionStatementView::CarryAssigned {
+                    conditional,
+                    value,
+                    provenance,
+                    ..
+                } => {
+                    self.carry_assigned_statement(conditional.id(), value, provenance.span())?;
                 }
                 dae::FunctionStatementView::Conditional { conditional } => {
                     self.scoped_conditional(conditional)?;
@@ -582,41 +609,52 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let false_operands = operands[2..].to_vec();
         let true_pending = pending.clone();
         let false_pending = pending.clone();
-        let destinations = self.builder.conditional(
+        let states = self.state_captures(&environment, provenance)?;
+        let destinations = self.conditional_with_states(
             condition,
-            &captures,
+            (&captures, &states),
             output_types,
             provenance,
-            move |builder, inputs, outputs| {
-                lower_region_conditional(
-                    builder,
-                    inputs,
-                    outputs,
-                    &true_environment,
-                    &true_context,
-                    RegionConditional {
-                        value_type,
-                        operands: true_operands,
-                        pending: true_pending,
-                        provenance,
-                    },
-                )
-            },
-            move |builder, inputs, outputs| {
-                lower_region_conditional(
-                    builder,
-                    inputs,
-                    outputs,
-                    &environment,
-                    &context,
-                    RegionConditional {
-                        value_type,
-                        operands: false_operands,
-                        pending: false_pending,
-                        provenance,
-                    },
-                )
-            },
+            (
+                move |builder: &mut solve::TypedProgramBuilder<'_>,
+                      inputs: &[solve::ProgramSlot<'_>],
+                      states: &[solve::ProgramAssignedState<'_>],
+                      outputs: &[solve::ProgramSlot<'_>]| {
+                    lower_region_conditional(
+                        builder,
+                        inputs,
+                        states,
+                        outputs,
+                        &true_environment,
+                        &true_context,
+                        RegionConditional {
+                            value_type,
+                            operands: true_operands,
+                            pending: true_pending,
+                            provenance,
+                        },
+                    )
+                },
+                move |builder: &mut solve::TypedProgramBuilder<'_>,
+                      inputs: &[solve::ProgramSlot<'_>],
+                      states: &[solve::ProgramAssignedState<'_>],
+                      outputs: &[solve::ProgramSlot<'_>]| {
+                    lower_region_conditional(
+                        builder,
+                        inputs,
+                        states,
+                        outputs,
+                        &environment,
+                        &context,
+                        RegionConditional {
+                            value_type,
+                            operands: false_operands,
+                            pending: false_pending,
+                            provenance,
+                        },
+                    )
+                },
+            ),
         )?;
         for slot in pending {
             let predicate = self.inactive_slot(slot, provenance)?;
@@ -735,8 +773,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     ) -> Vec<usize> {
         let mut pending = BTreeSet::new();
         for root in expressions {
-            dae::for_each_expression(self.view, root, |_, node| {
-                self.collect_pending_call_predicates(node, &mut pending);
+            dae::for_each_expression(self.view, root, |id, node| {
+                self.collect_pending_call_predicates(id, node, &mut pending);
             });
         }
         pending.into_iter().collect()
@@ -744,9 +782,21 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
 
     fn collect_pending_call_predicates(
         &self,
+        id: dae::ExprId<'dae>,
         node: dae::ExpressionView<'dae>,
         pending: &mut BTreeSet<usize>,
     ) {
+        // A checked read of a parameter that may arrive absent settles its own
+        // slot where it runs, like a call settles its callee's slots.
+        if let dae::ExpressionOperation::AssignedParameter { checked: true, .. } = node.operation()
+        {
+            if let Some(&slot) = self.checked_reads.get(&id)
+                && self.predicate_values.get(slot).is_some_and(Option::is_none)
+            {
+                pending.insert(slot);
+            }
+            return;
+        }
         let dae::ExpressionOperation::Call { owner, .. } = node.operation() else {
             return;
         };
@@ -820,43 +870,54 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let false_conditions = conditions[1..].to_vec();
         let false_branches = branches[1..].to_vec();
         let false_fallback = fallback.to_vec();
-        let destinations = self.builder.conditional(
+        let states = self.state_captures(&environment, provenance)?;
+        let destinations = self.conditional_with_states(
             condition,
-            &captures,
+            (&captures, &states),
             output_types,
             provenance,
-            move |builder, inputs, outputs| {
-                lower_region_values(
-                    builder,
-                    inputs,
-                    outputs,
-                    &true_environment,
-                    &true_context,
-                    RegionValues {
-                        results: &true_branch,
-                        pending_predicates: &true_pending,
-                        publish_predicates: false,
-                        provenance,
-                    },
-                )
-            },
-            move |builder, inputs, outputs| {
-                lower_region_assignment_chain(
-                    builder,
-                    inputs,
-                    outputs,
-                    &environment,
-                    &context,
-                    RegionAssignmentChain {
-                        value_types: false_value_types,
-                        conditions: false_conditions,
-                        branches: false_branches,
-                        fallback: false_fallback,
-                        pending: false_pending,
-                        provenance,
-                    },
-                )
-            },
+            (
+                move |builder: &mut solve::TypedProgramBuilder<'_>,
+                      inputs: &[solve::ProgramSlot<'_>],
+                      states: &[solve::ProgramAssignedState<'_>],
+                      outputs: &[solve::ProgramSlot<'_>]| {
+                    lower_region_values(
+                        builder,
+                        inputs,
+                        states,
+                        outputs,
+                        &true_environment,
+                        &true_context,
+                        RegionValues {
+                            results: &true_branch,
+                            pending_predicates: &true_pending,
+                            publish_predicates: false,
+                            provenance,
+                        },
+                    )
+                },
+                move |builder: &mut solve::TypedProgramBuilder<'_>,
+                      inputs: &[solve::ProgramSlot<'_>],
+                      states: &[solve::ProgramAssignedState<'_>],
+                      outputs: &[solve::ProgramSlot<'_>]| {
+                    lower_region_assignment_chain(
+                        builder,
+                        inputs,
+                        states,
+                        outputs,
+                        &environment,
+                        &context,
+                        RegionAssignmentChain {
+                            value_types: false_value_types,
+                            conditions: false_conditions,
+                            branches: false_branches,
+                            fallback: false_fallback,
+                            pending: false_pending,
+                            provenance,
+                        },
+                    )
+                },
+            ),
         )?;
         self.publish_chain_slots(&destinations, all_pending, pending, provenance)
     }
@@ -1093,6 +1154,12 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput {
                     provenance: at,
                 })?,
+            // An unchecked forward has no value of its own: only a call
+            // argument consumes it, through the callee's state inputs.
+            dae::ExpressionOperation::AssignedParameter {
+                parameter,
+                checked: true,
+            } => self.checked_parameter_read(expression, parameter, node.value_type_id(), at)?,
             _ => {
                 return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
                     provenance: at,
@@ -1283,6 +1350,9 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         field: u32,
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
+        if let Some(value) = self.carried_call_field(value_type, base, field, at)? {
+            return Ok(value);
+        }
         let base_value = self.expression(base)?;
         let range = record_field_leaf_range(
             self.view,
@@ -1589,127 +1659,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
 
     // SPEC_0021: Exception - exhaustive checked typed-call interface lowering.
     #[allow(clippy::excessive_nesting)]
-    fn call(
-        &mut self,
-        owner: dae::ExprId<'dae>,
-        expression: dae::ExprId<'dae>,
-        output: u32,
-        arguments: dae::ExpressionOperands<'dae>,
-        at: rumoca_core::Span,
-    ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
-        let call = self
-            .callees
-            .get(&owner)
-            .cloned()
-            .ok_or(solve::SolveProgramConstructionError::UnknownCallOwner { provenance: at })?;
-        let Some(range) = call.result_layout.ranges.get(output as usize).cloned() else {
-            return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at });
-        };
-        let values = match self.call_values.get(&owner).cloned() {
-            Some(values) => values,
-            None => {
-                let lowered_arguments = self.call_arguments(expression, arguments, at)?;
-                let issued = self.builder.emit_call(call.owner, &lowered_arguments, at)?;
-                if issued.registers().len() != call.result_leaf_count + call.assertion_slots.len() {
-                    return Err(solve::SolveProgramConstructionError::InvalidCallOutput {
-                        provenance: at,
-                    });
-                }
-                let predicate_range = self.predicate_ranges.get(&owner).cloned().ok_or(
-                    solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at },
-                )?;
-                if predicate_range.len() != call.assertion_slots.len() {
-                    return Err(solve::SolveProgramConstructionError::InvalidCallOutput {
-                        provenance: at,
-                    });
-                }
-                for (offset, kind) in call.assertion_slots.iter().enumerate() {
-                    if matches!(kind, AssertionSlot::Predicate { .. }) {
-                        let parent = self.builder.assertion_output(
-                            self.assertion_output_base + predicate_range.start + offset,
-                            at,
-                        )?;
-                        self.builder.forward_assertion(
-                            &issued,
-                            call.result_leaf_count + offset,
-                            parent,
-                            at,
-                        )?;
-                    }
-                }
-                let values = issued.into_registers();
-                for (slot, predicate) in
-                    predicate_range.zip(values[call.result_leaf_count..].iter().copied())
-                {
-                    let destination = self.predicate_values.get_mut(slot).ok_or(
-                        solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at },
-                    )?;
-                    // A slot already holds a value only when a conditional
-                    // region of this lowerer evaluated the same call owner
-                    // and published its predicate (a region's call values
-                    // stay inside the region). This evaluation is the same
-                    // pure call in the same environment, unconditional here,
-                    // so its predicate is exact on every path and the
-                    // region's selected-or-vacuous value is subsumed by it.
-                    *destination = Some(predicate);
-                }
-                self.call_values.insert(owner, values.clone());
-                values
-            }
-        };
-        let value_type = self
-            .view
-            .expression(expression)
-            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-            .value_type_id();
-        Ok(LoweredValue {
-            value_type,
-            leaves: values[range].to_vec(),
-        })
-    }
-
-    fn call_arguments(
-        &mut self,
-        expression: dae::ExprId<'dae>,
-        arguments: dae::ExpressionOperands<'dae>,
-        at: rumoca_core::Span,
-    ) -> Result<Vec<solve::ProgramRegister<'program>>, solve::SolveProgramConstructionError> {
-        let node = self
-            .view
-            .expression(expression)
-            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-        let dae::ExpressionOperation::Call { function, .. } = node.operation() else {
-            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: at,
-            });
-        };
-        let function = self
-            .view
-            .function(function)
-            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-        let parameter_types = function.parameter_types();
-        if parameter_types.len() != arguments.len() {
-            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: at,
-            });
-        }
-        let mut lowered = Vec::new();
-        for (argument, target) in arguments.iter().zip(parameter_types.iter()) {
-            if is_text_value(
-                self.view
-                    .value_type(target)
-                    .ok_or(solve::SolveProgramConstructionError::WireMismatch)?,
-            ) {
-                // A text input occupies no leaf (a decomposed record's `name`
-                // field, for example), so its argument is not lowered.
-                continue;
-            }
-            let value = self.expression(argument)?;
-            lowered.extend(self.coerce_value(value, target, at)?.leaves);
-        }
-        Ok(lowered)
-    }
-
     fn literal(
         &mut self,
         literal: &dae::DaeLiteral,
