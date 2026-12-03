@@ -119,3 +119,10 @@ Ocean harbor facilities, seabed, ecology, flow case drivers and shared audio
 The harbor and shipwreck case Modelica sources were adapted from CogniPilot/ocean_web (Apache-2.0).
 Shared world audio retains the recording-specific licenses and credits in Worlds/Resources/Audio/README.md.
 HobieRacePlanner is adapted from the Ocean Web NPC race controller. The generic MPPI weighting and coordinate-search selection in Control.Mpc are Apache-2.0. Path-integral control reference: Williams, Aldrich and Theodorou (2017), https://doi.org/10.2514/1.G001921.
+
+McAllister Park and Farm
+------------------------
+Both scenes derive from Bundle Lab (Apache-2.0) and USGS survey data.
+The park uses Indiana GIO leaf-on imagery (CC0). The farm includes Quaternius
+Farm Buildings and Poly Haven Tree Small 02 (CC0). See each world's
+Resources/README.md for the data, scene and preview credits.

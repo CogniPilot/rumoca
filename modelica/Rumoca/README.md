@@ -85,6 +85,8 @@ The system supplies ENU station positions. The world returns wind, water velocit
 
 ## Licenses and attribution
 
+McAllister Park and Farm share the Lafayette terrain survey. McAllister Park adds the Wabash River with a prescribed current and an estimated submerged bed. Farm uses the dry terrain and an authored agricultural layout. Both packages include a downloadable 3D scene and preview. [McAllister Park sources](Worlds/McAllisterPark/Resources/README.md) · [Farm sources](Worlds/Farm/Resources/README.md).
+
 The Modelica sources, package metadata, original browser code and documentation are distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for authors, source projects and model-specific credits. The Ocean harbor terrain, fish models, crane, hull-flow cases and caustic tile were adapted from [CogniPilot Ocean Web](https://github.com/CogniPilot/ocean_web). The Auckland rig uses published AC33 sail geometry and tap positions.
 
 Every shared music and sound file has its own row with creator, source, license and edits in the [audio README](Worlds/Resources/Audio/README.md). The preview images, GLBs and visualization modules under the individual system and world packages are credited in [NOTICE](NOTICE), including the RDD2 preview by Cafitz3D (CC BY 4.0) and the marine-animal and diver artwork based on Quaternius assets (CC0).
