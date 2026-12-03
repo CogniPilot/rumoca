@@ -38,7 +38,17 @@ cargo run -p rumoca --release -- sim examples/models/Ball.mo --model Ball --t-en
 
 ## Rumoca Modelica Library
 
-The library provides standard Modelica components for dynamics, control, and fluid simulation. It also includes systems and worlds you can combine, such as an aircraft and a wind tunnel. Browse the models, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/).
+We publish a growing collection of reusable models as the **Rumoca Modelica Library**. Its 24 top-level packages cover domains from fluid dynamics to machine learning and share tools for tasks such as meshing and optimization. You can also combine complete systems and worlds, for example to fly a Sport Cub S2 in the Auckland Twisted Wind Tunnel.
+
+| Area | Packages under `Rumoca` |
+| --- | --- |
+| Mathematics | `LieGroups`, `LinearAlgebra`, `MathUtilities`, `Optimization`, `Polynomials` |
+| Physics and mechanics | `CFD`, `Collision`, `GeneralRelativity`, `Marine`, `Meshing`, `MultiBodyLie`, `RigidBody` |
+| Control and navigation | `Avionics`, `Control`, `Estimation`, `Geodesy`, `Planning`, `SLAM` |
+| Learning and perception | `NeuralNetworks`, `Vision` |
+| Simulation and testing | `Simulation`, `Systems`, `Worlds`, `Tests` |
+
+Browse the systems and worlds, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/). For a description of each package, see the [package guide](modelica/Rumoca/README.md#packages).
 
 ## Working with models
 
