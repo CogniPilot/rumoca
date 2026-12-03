@@ -59,7 +59,7 @@ items.sort((a,b) => a.name.localeCompare(b.name, 'en'));
 for (const f of ['index.html','catalog.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
 cpSync(join(library,'Worlds/Resources/Audio'),join(out,'audio'),{recursive:true});
 copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
-for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(library,file), join(out,file+'.txt'));
+for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));
 execFileSync(process.execPath,[join(repo,'infra/modelica_models/package-library.mjs'),revision.slice(0,12),out]);
 writeFileSync(join(out,'release.json'),JSON.stringify({archive:'rumoca-library-'+revision.slice(0,12)+'.zip'}));
 writeFileSync(join(out,'catalog.json'),JSON.stringify(items));
