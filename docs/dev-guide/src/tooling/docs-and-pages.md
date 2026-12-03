@@ -13,9 +13,10 @@ https://cognipilot.github.io/rumoca/pkg/<subdir>/ ← rumoca-bind-wasm package
 https://cognipilot.github.io/rumoca/src/        ← playground JS modules
 ```
 
-The deploy job publishes whatever the WASM build job staged into
-`gh-pages/`; any new public static content must be copied there in that CI
-step (`.github/workflows/ci.yml`, "Prepare GitHub Pages content").
+The WASM build job stages the Model Browser under `gh-pages/library/` and assembles
+the playground and both books alongside it. Pull requests build the catalog.
+Pushes to `main` publish the complete site. When a release tag is pushed with
+the same commit, the tag run handles deployment. See [the CI workflow](https://github.com/CogniPilot/rumoca/blob/main/.github/workflows/ci.yml).
 
 ## Books
 
