@@ -330,7 +330,7 @@ reserved address space: [SPEC_0041 §6](SPEC_0041_CRATE_OWNERSHIP_CATALOG.md#6-p
 Workspace crates use six tiers. Dependencies flow downward.
 
 ```
-Tier 6 — Binary & bindings: rumoca, bind-python, bind-wasm, contracts
+Tier 6 — Binary & bindings: rumoca, bind-python, bind-wasm, contracts; std-only build-time macros
 Tier 5 — Integration/runtime: codec/input/solver/sim/opt/viz/tool-lsp families; std-only tool-build-info
 Tier 4 — Orchestration: rumoca-compile, tool-fmt, tool-lint
 Tier 3 — Phases & evaluation: rumoca-phase-*, rumoca-eval-*

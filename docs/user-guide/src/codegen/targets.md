@@ -123,6 +123,31 @@ The module needs Rust 1.86 or later. The event iteration keeps about twenty
 copies of `State` and `Parameters` on the stack, about 160 bytes per slot of
 `Y_LEN + P_LEN`; size the calling thread's stack for large models.
 
+### Including a model with `rumoca_macros::model!`
+
+The `rumoca-macros` crate declares a model's module in one line, with no
+`build.rs`:
+
+```toml
+[dependencies]
+rumoca-macros = { git = "https://github.com/CogniPilot/rumoca", rev = "…" }
+```
+
+```rust
+rumoca_macros::model!(pub mod plant = "models/Plant.mo");
+
+let mut model = plant::Model::new(&plant::Parameters::default())?;
+model.step(&plant::Inputs { u: 1.0 }, 1e-3, 1)?;
+```
+
+The module holds the `typed` API and `SimError`; the whole rendered module is
+`plant::raw`. The path is relative to the crate's manifest and the model is
+the file stem. The macro runs the executable named by `RUMOCA` (else `rumoca`
+on `PATH`) when the crate builds, caches renders in the system temp
+directory, and rebuilds when the `.mo` file or the executable changes. Files
+loaded from library source roots are not tracked; use the `build.rs` recipe
+below for models that load libraries.
+
 ### Generating rust-fixed-ode from `build.rs`
 
 A crate can render the module at build time with a prebuilt `rumoca`. Cargo

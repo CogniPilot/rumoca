@@ -13,6 +13,7 @@ members = [
     "crates/rumoca",
     "crates/rumoca-worker",
     "crates/rumoca-allocator",
+    "crates/rumoca-macros",
     "crates/rumoca-test-msl",
     "crates/rumoca-msl-quality",
     "crates/rumoca-core",

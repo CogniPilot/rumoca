@@ -1,0 +1,14 @@
+[package]
+name = "rumoca-macros"
+description = "model!: a Modelica model as a Rust module, rendered by a prebuilt rumoca executable"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true
