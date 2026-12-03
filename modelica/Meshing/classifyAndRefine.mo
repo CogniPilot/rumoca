@@ -14,6 +14,7 @@ function classifyAndRefine "Tag exterior fluid leaves on a locally refined Carte
   input Boolean captureThinSolids=false "Capture intersected cells where adjacent centres miss the solid";
   input Integer cellsAcrossGap(min=0)=4 "Desired cells across resolved fluid gaps; zero disables gap refinement";
   input Integer finestWallBand(min=0)=2 "Padding around each finest-level surface facet, in finest cell widths";
+  input Integer gradingCells(min=0)=0 "Intermediate cell widths between refinement levels; zero disables extra grading";
   output Integer cellId[baseCells[1]*integer(2^levels),baseCells[2]*integer(2^levels),baseCells[3]*integer(2^levels)];
   output Integer stride[size(cellId,1),size(cellId,2),size(cellId,3)] "Finest-grid intervals per leaf edge";
   output Integer nCells;
@@ -132,6 +133,7 @@ algorithm
     cellId:=regularizeSurface(cellId);
     required:=refineFluidGaps(cellId,required,levels,cellsAcrossGap);
   end if;
+  if gradingCells>0 then required:=gradeRefinement(cellId,required,levels,gradingCells);end if;
   nCells:=0;
   for level in 0:levels loop
     s:=integer(2^(levels-level));

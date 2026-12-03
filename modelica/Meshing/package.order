@@ -6,6 +6,8 @@ regularizeSurface
 triangleBoxBands
 markSurfaceCells
 refineFluidGaps
+gradeRefinement
+maxAdjacentStrideRatio
 classifyAndRefine
 buildTopology
 transitionCells

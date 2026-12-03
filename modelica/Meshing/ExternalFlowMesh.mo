@@ -19,8 +19,9 @@ model ExternalFlowMesh "Generate an OpenFOAM case mesh during initialization"
   parameter String cacheDirectory="" "Set to reuse a stored volume mesh";
   parameter Integer cellsAcrossGap(min=0)=4 "Desired cells across resolved fluid gaps";
   parameter Integer finestWallBand(min=0)=2 "Padding around each finest-level surface facet, in finest cell widths";
+  parameter Integer gradingCells(min=0)=0 "Intermediate cell widths between refinement levels; zero disables extra grading";
   final parameter Integer cells(fixed=false);
 initial algorithm
   cells:=meshSTL(surfacePath,meshDirectory,lower,upper,baseCells,levels,metresPerUnit,
-    snapFraction,layers,layerThickness,growth,refinementBoxes,boxLevels,smoothSurfaceLevel,featureAngle,captureThinSolids,expectedBodyComponents,method,cacheDirectory,cellsAcrossGap,finestWallBand);
+    snapFraction,layers,layerThickness,growth,refinementBoxes,boxLevels,smoothSurfaceLevel,featureAngle,captureThinSolids,expectedBodyComponents,method,cacheDirectory,cellsAcrossGap,finestWallBand,gradingCells);
 end ExternalFlowMesh;

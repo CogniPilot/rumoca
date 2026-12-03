@@ -14,6 +14,7 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     Integer walls=0,base, gapLabels[5,5,5], repaired[5,5,5];
     Integer mixedIds[3,2,2],mixedStride[3,2,2];
     Integer wallStride[32,32,32],narrowCells,wideCells;
+    Integer tags[32,8,8],graded[32,8,8];
     Boolean crease[12];
     Real bands[10,5],projected[10];
     Real sourceArea,wallArea,sourceVolume,wallVolume;
@@ -53,6 +54,15 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
         triangles[i,j,:]:=points[faces[i,j],:];
       end for;
     end for;
+    // A fine request close to a parent edge must reserve two widths across that edge.
+    tags:=fill(0,32,8,8);
+    tags[8,4,4]:=3;
+    graded:=Meshing.gradeRefinement(fill(0,32,8,8),tags,3,2);
+    assert(graded[8,4,4]==3 and graded[9,1,1]==2 and graded[17,1,1]==1
+      and max(graded[25:32,:,:])==0,"Expected fine, intermediate, and far-field bands");
+    tags:=fill(0,32,8,8);
+    tags[1,1,1]:=4;tags[2,1,1]:=1;tags[4,1,1]:=8;
+    assert(Meshing.maxAdjacentStrideRatio(tags)==4,"Only face-adjacent fluid contributes to grading");
     // At 0.25 m pitch, this probe lies three fine widths outside the x=2 wall.
     (,wallStride,narrowCells):=Meshing.classifyAndRefine({0,0,0},{8,8,8},{4,4,4},3,triangles,finestWallBand=1);
     assert(wallStride[12,6,6]>1,"Narrow wall band extended to the outer probe");
