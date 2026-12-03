@@ -13,6 +13,7 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     Real swept[:],change[:],vEnd[:];
     Integer walls=0,base, gapLabels[5,5,5], repaired[5,5,5];
     Boolean crease[12];
+    Real bands[10,5],projected[10];
     Real sourceArea,wallArea,sourceVolume,wallVolume;
   algorithm
     // A slanted cut through the unit cube leaves exactly half of its volume.
@@ -30,6 +31,15 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     gapLabels[4,:,:]:=fill(-1,5,5);
     repaired:=Meshing.regularizeSurface(gapLabels);
     assert(min(repaired[3,:,:])==0,"Topology repair closed a resolved one-cell channel");
+    repaired:=Meshing.refineFluidGaps(gapLabels,fill(0,5,5,5),2,4);
+    assert(min(repaired[3,:,:])==2 and max(repaired[1,:,:])==0 and max(repaired[5,:,:])==0,
+      "Refine the bounded channel while leaving the open sides coarse");
+    bands:=Meshing.triangleBoxBands({{0,0,0},{8,8,0},{8,8,8}},fill(0.25,3));
+    projected:=bands[:,1:3]*{4,4,2};
+    assert(min(projected-bands[:,4])>=0 and max(projected-bands[:,5])<=0,"Missed a sloping facet");
+    projected:=bands[:,1:3]*{7,1,2};
+    assert(min(projected-bands[:,4])<0 or max(projected-bands[:,5])>0,
+      "Triangle bounding-box corner incorrectly marked for refinement");
     for i in 1:12 loop
       for j in 1:3 loop
         triangles[i,j,:]:=points[faces[i,j],:];

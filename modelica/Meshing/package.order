@@ -3,7 +3,9 @@ PolyMesh
 readAsciiSTL
 surfaceFeatureFaces
 regularizeSurface
+triangleBoxBands
 markSurfaceCells
+refineFluidGaps
 classifyAndRefine
 buildTopology
 transitionCells
