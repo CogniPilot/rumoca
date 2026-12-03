@@ -1,6 +1,7 @@
 within Tests;
 model All "Complete Modelica assertion suite"
   Tests.MarinePhysicsTests marinePhysics;
+  Tests.SailVortexLatticeTests sailLattice;
   Tests.NeuralTests neural;
   Tests.GroundVehicleTests groundVehicles;
   Tests.MicFusionCameraTests micCamera;
