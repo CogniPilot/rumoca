@@ -326,7 +326,7 @@ enum OpListSource {
 }
 
 impl SolveOpListObject {
-    pub(super) fn ops(&self) -> &[solve::LinearOp] {
+    fn ops(&self) -> &[solve::LinearOp] {
         match &self.ops {
             OpListSource::Program(block, idx) => &block.programs()[*idx],
             OpListSource::Raw(ops) => ops,
@@ -401,9 +401,14 @@ pub(in crate::codegen) fn compute_node_value(
     })
 }
 
+#[derive(Debug)]
+pub(super) struct MatrixInputViews(pub(super) [(solve::TensorInputKind, usize); 2]);
+impl Object for MatrixInputViews {}
+
 fn matmul_value(node: Arc<solve::ComputeNode>) -> Value {
     lazy_map(
         &[
+            "input_views",
             "lhs_ops",
             "lhs_start",
             "rhs_ops",
@@ -436,6 +441,9 @@ fn matmul_value(node: Arc<solve::ComputeNode>) -> Value {
                 return None;
             };
             match k {
+                "input_views" => node
+                    .contiguous_matrix_inputs()
+                    .map(|views| Value::from_object(MatrixInputViews(views))),
                 "lhs_ops" => Some(raw_op_list_value(Arc::new(lhs_ops.clone()))),
                 "rhs_ops" => Some(raw_op_list_value(Arc::new(rhs_ops.clone()))),
                 "lhs_start" => Some(Value::from(*lhs_start)),

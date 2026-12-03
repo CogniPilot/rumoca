@@ -1,4 +1,5 @@
-use super::matrix_input::MatrixInput;
+use super::super::solve_lazy::MatrixInputViews;
+use super::matrix_input::emit_matrix_view;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -141,9 +142,7 @@ pub(in crate::codegen) fn render_matmul_mlir_function(
     let id = required_usize_arg(&node_id, "MatMul node_id")?;
     let offset = required_usize_arg(&output_offset, "MatMul output_offset")?;
 
-    let lhs_ops = get_field(&node, "lhs_ops")?;
     let lhs_start = solve_field_usize(&node, "lhs_start")?;
-    let rhs_ops = get_field(&node, "rhs_ops")?;
     let rhs_start = solve_field_usize(&node, "rhs_start")?;
     let m = solve_field_usize(&node, "m")?;
     let k = solve_field_usize(&node, "k")?;
@@ -177,16 +176,19 @@ pub(in crate::codegen) fn render_matmul_mlir_function(
         m, k, n, offset, end_offset
     );
 
-    if !is_diagonal_matvec && explicit_nnz.is_none() && disjoint_inputs(shape)? {
-        let a = MatrixInput::from_loads(&lhs_ops, lhs_start, m, k);
-        let b = MatrixInput::from_loads(&rhs_ops, rhs_start, k, n);
-        if let (Some(a), Some(b)) = (a, b) {
-            let a_type = a.emit(&mut out, &format!("{pfx}_A"), m, k);
-            let b_type = b.emit(&mut out, &format!("{pfx}_B"), k, n);
-            render_dense_product(&mut out, &pfx, shape, &a_type, &b_type)?;
-            return Ok(out);
-        }
+    if !is_diagonal_matvec
+        && explicit_nnz.is_none()
+        && let Some(views) = node
+            .get_attr("input_views")?
+            .downcast_object_ref::<MatrixInputViews>()
+    {
+        let a_type = emit_matrix_view(&mut out, &format!("{pfx}_A"), views.0[0], m, k);
+        let b_type = emit_matrix_view(&mut out, &format!("{pfx}_B"), views.0[1], k, n);
+        render_dense_product(&mut out, &pfx, shape, &a_type, &b_type)?;
+        return Ok(out);
     }
+    let lhs_ops = get_field(&node, "lhs_ops")?;
+    let rhs_ops = get_field(&node, "rhs_ops")?;
     emit_linear_ops_mlir(&lhs_ops, &pfx, &mut out)?;
     emit_linear_ops_mlir(&rhs_ops, &pfx, &mut out)?;
 
@@ -216,20 +218,6 @@ pub(in crate::codegen) fn render_matmul_mlir_function(
 
     render_dense_matmul_mlir(&mut out, &pfx, shape)?;
     Ok(out)
-}
-
-fn disjoint_inputs(shape: MatMulRenderShape) -> Result<bool, minijinja::Error> {
-    let lhs_end = checked_matmul_sum(
-        shape.lhs_start,
-        shape.dense_lhs_count()?,
-        "MatMul lhs register extent",
-    )?;
-    let rhs_end = checked_matmul_sum(
-        shape.rhs_start,
-        shape.dense_rhs_count()?,
-        "MatMul rhs register extent",
-    )?;
-    Ok(lhs_end <= shape.rhs_start || rhs_end <= shape.lhs_start)
 }
 
 fn render_dense_matmul_mlir(
