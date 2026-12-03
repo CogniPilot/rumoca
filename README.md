@@ -20,14 +20,20 @@ Decades of engineering work are available in the Modelica Standard Library and o
 
 Think of the compiler as a cookbook for the age of AI. A numerical method contributed by one domain can help another wherever their equations share structure. For example, a compiler that recognizes which matrix entries are always zero can skip those calculations in both a fluid model and a controller.
 
-[Benchmark results: TRELLIS.2 with PyTorch and propeller CFD with OpenFOAM](infra/benchmarks/README.md#recorded-comparisons)
+[Benchmark results for TRELLIS.2, propeller CFD, and collision detection and dynamics](infra/benchmarks/README.md#recorded-comparisons)
 
 ### Learning across domains
 
 A shared modeling language makes a new field easier to enter. The user guide lets you start with heat flowing through a solid, then explore how a controller lands a reusable booster. Both examples put the equations beside a simulation you can run. [Heat conduction](https://cognipilot.github.io/rumoca/user-guide/language/arrays-pde.html) · [Booster landing](https://cognipilot.github.io/rumoca/user-guide/simulation/reusable-booster-landing.html)
 
-- **Ocean Web.** Fly a drone off a moving boat in a storm, then use its onboard camera to find the deck’s AprilTags for landing. Modelica describes the vehicle dynamics, flight control, and contact between the landing gear and deck. The browser renders the camera image and a WebAssembly detector reads the tags. [Fly the drone](https://cognipilot.github.io/ocean_web/?control=drone&view=fpv) · [Ocean Web source](https://github.com/CogniPilot/ocean_web)
-- **SLAM Lab.** Follow a camera observation from feature matching through Kalman filtering to a map correction, then inspect the path planner and flight controller in the same language. Keeping these algorithms in Modelica lets a robotics team change how they run together without maintaining a separate implementation for each deployment. [Open SLAM Lab](https://cognipilot.github.io/slam_web/) · [SLAM Lab source](https://github.com/CogniPilot/slam_web)
+Ocean Web brings several of these models into one harbor. [Ocean Web source](https://github.com/CogniPilot/ocean_web)
+
+- **Flight control.** Take off from the moving committee boat in first-person view and try the approach in a storm. The RDD2’s onboard camera can pick up the deck’s AprilTags on the return approach. [Fly the RDD2 drone](https://cognipilot.github.io/ocean_web/?control=drone&view=fpv&spawn=committee-pad)
+- **Sailing.** Trim the mainsail and jib as you steer a catamaran around the racecourse. [Sail the Hobie 16](https://cognipilot.github.io/ocean_web/?spawn=committee-pad&boat=Hobie16)
+- **Fluid dynamics.** Follow streamlines through openings in a shipwreck and inspect velocity on a cross section. [Explore the shipwreck CFD](https://cognipilot.github.io/ocean_web/wreck-volume.html)
+- **Policy training.** Train a scuba diver’s swim controller to follow movement commands while maintaining trim. [Train the scuba diver](https://cognipilot.github.io/ocean_web/?training=diver)
+
+**SLAM Lab.** Follow a camera observation from feature matching through Kalman filtering to a map correction, then inspect the path planner and flight controller in the same language. Keeping these algorithms in Modelica lets a robotics team change how they run together without maintaining a separate implementation for each deployment. [Open SLAM Lab](https://cognipilot.github.io/slam_web/) · [SLAM Lab source](https://github.com/CogniPilot/slam_web)
 
 ### Heterogeneous computing
 
@@ -50,7 +56,7 @@ cargo run -p rumoca --release -- sim examples/models/Ball.mo --model Ball --t-en
 
 ## Rumoca Modelica Library
 
-We publish a growing collection of reusable models as the **Rumoca Modelica Library**. Its 24 top-level packages cover domains from fluid dynamics to machine learning and share tools for tasks such as meshing and optimization. The Ocean world, for example, supplies the wind and moving landing deck for the RDD2 drone. [Fly the RDD2 over the ocean](https://cognipilot.github.io/ocean_web/?control=drone&view=fpv)
+We publish a growing collection of reusable models as the **Rumoca Modelica Library**. Its 24 top-level packages cover domains from fluid dynamics to machine learning and share tools for tasks such as meshing and optimization. The Ocean world, for example, supplies the wind and moving landing deck for the RDD2 drone.
 
 | Area | Packages under `Rumoca` |
 | --- | --- |
