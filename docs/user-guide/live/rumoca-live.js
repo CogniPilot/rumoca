@@ -1573,6 +1573,7 @@ self.onmessage = async (event) => {
         const stop = () => {
             playing = false;
             playBtn.textContent = '▶';
+            playBtn.setAttribute('aria-label', 'Play animation');
             if (rafId !== null) {
                 cancelAnimationFrame(rafId);
                 rafId = null;
@@ -1584,7 +1585,7 @@ self.onmessage = async (event) => {
         // loop while the button still reads "playing".
         const draw = (frame) => {
             try {
-                clock.textContent = drawFrame(clampFrame(frame)) || '';
+                clock.textContent = drawFrame(clampFrame(frame), playing) || '';
             } catch (error) {
                 stop();
                 clock.textContent = `draw error: ${error.message || error}`;
@@ -1601,18 +1602,22 @@ self.onmessage = async (event) => {
         playBtn.addEventListener('click', () => {
             if (playing) {
                 stop();
+                draw(Number(slider.value));
                 return;
             }
             playing = true;
             playBtn.textContent = '⏸';
+            playBtn.setAttribute('aria-label', 'Pause animation');
             // Delta-time accumulation: robust to rAF timestamp skew and to
             // pauses, and resumes from the current slider position.
             let framePos = Number(slider.value) >= times.length - 1
                 ? 0 : Number(slider.value);
+            draw(framePos);
             let lastTick = null;
             const framesPerMs = (times.length - 1) / playDurationMs;
             const step = (now) => {
-                if (!playing) {
+                if (!playing || !container.isConnected) {
+                    stop();
                     return;
                 }
                 if (lastTick !== null) {
@@ -1622,11 +1627,9 @@ self.onmessage = async (event) => {
                 lastTick = now;
                 const frame = clampFrame(framePos);
                 slider.value = String(frame);
+                if (frame >= times.length - 1) stop();
                 draw(frame);
-                if (frame >= times.length - 1) {
-                    stop();
-                    return;
-                }
+                if (!playing) return;
                 rafId = requestAnimationFrame(step);
             };
             rafId = requestAnimationFrame(step);
@@ -2209,14 +2212,14 @@ self.onmessage = async (event) => {
         gpuLabel.className = 'rumoca-live-gpu';
         const gpuCheck = document.createElement('input');
         gpuCheck.type = 'checkbox';
-        gpuCheck.checked = false;
+        gpuCheck.disabled = true;
         gpuLabel.append(gpuCheck, document.createTextNode(' GPU'));
         gpuLabel.title = 'Run on WebGPU (wgsl-ode backend; experimental)';
         const liveLabel = document.createElement('label');
         liveLabel.className = 'rumoca-live-gpu';
         const liveCheck = document.createElement('input');
         liveCheck.type = 'checkbox';
-        liveCheck.checked = false;
+        liveCheck.disabled = true;
         liveLabel.append(liveCheck, document.createTextNode(' Interactive'));
         liveLabel.title = 'Keep registered input sliders live during WasmSimulationSession runs';
         const scenarioControlsPending = Boolean(scenarioUrl);
@@ -2369,7 +2372,7 @@ self.onmessage = async (event) => {
             sourceRootCacheUrlPromise: null,
             sourceRootsSessionKey: null,
             workspaceSourceRootsPromise: null,
-            liveInputsEnabled() { return liveCheck.checked; },
+            liveInputsEnabled() { return !liveCheck.disabled && liveCheck.checked; },
             scenarioSourceRootPaths() {
                 return normalizeStringArray(scenarioConfig?.source_roots);
             },
@@ -2667,6 +2670,17 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             };
         }
 
+        function syncExecutionModes() {
+            const canSelect = gpuAvailable && !sourceLoading && !sourceOnly
+                && !isCodegenScenario() && !scenarioWantsInputRuntime(null);
+            const gpuEnabled = canSelect && gpuAllowed;
+            const liveEnabled = canSelect && liveAllowed;
+            gpuCheck.checked = gpuEnabled && (gpuCheck.disabled ? gpuDefault : gpuCheck.checked);
+            if (!liveEnabled) liveCheck.checked = false;
+            gpuLabel.hidden = gpuCheck.disabled = !gpuEnabled;
+            liveLabel.hidden = liveCheck.disabled = !liveEnabled;
+        }
+
         function refreshExecutionAvailability(loading = false) {
             loading = loading || sourceLoading;
             const codegen = isCodegenScenario();
@@ -2675,13 +2689,8 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             runBtn.title = codegen
                 ? 'Render the code generation target configured by this scenario'
                 : '';
-            if (codegen) {
-                gpuCheck.checked = false;
-                liveCheck.checked = false;
-            }
+            syncExecutionModes();
             solverLabel.hidden = codegen;
-            gpuLabel.hidden = codegen || !gpuAllowed || !gpuAvailable;
-            liveLabel.hidden = codegen || !liveAllowed || !gpuAvailable;
             daeBtn.hidden = codegen;
             const unavailable = sourceOnly;
             runBtn.disabled = loading || unavailable;
@@ -2881,10 +2890,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
         if ((gpuAllowed || liveAllowed) && navigator.gpu) {
             void guideGpuAvailable().then(available => {
                 gpuAvailable = available;
-                const canSelect = available && !isCodegenScenario();
-                gpuLabel.hidden = !canSelect || !gpuAllowed;
-                liveLabel.hidden = !canSelect || !liveAllowed;
-                gpuCheck.checked = canSelect && gpuDefault;
+                syncExecutionModes();
             });
         }
         if (sourceLoading) {
@@ -2933,7 +2939,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             // Registered input tuners stay enabled in Interactive mode because
             // the WasmSimulationSession path reads their current values before each advance.
             for (const input of widget.tunerInputs) {
-                input.disabled = !(liveCheck.checked && input.dataset.rumocaLiveInput);
+                input.disabled = !(widget.liveInputsEnabled() && input.dataset.rumocaLiveInput);
             }
             const started = beginProgress(key, busyLabel);
             let succeeded = false;
@@ -3305,7 +3311,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             const sourceRootCacheUrl = await widget.sourceRootCacheUrl(wasm);
             setPhase('Preparing solver and compiling model', null);
             throwIfAborted(signal);
-            if (liveCheck.checked) {
+            if (widget.liveInputsEnabled()) {
                 const liveSource = enableLiveInputModelSource(source);
                 if (typeof wasm.prepare_gpu_simulation !== 'function') {
                     throw new Error('Interactive timing metadata needs prepare_gpu_simulation in this WASM build.');
@@ -3537,7 +3543,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 widget.setStatus('Interactive simulation running');
                 return;
             }
-            if (gpuCheck.checked) {
+            if (!gpuCheck.disabled && gpuCheck.checked) {
                 const gpu = await loadGpuDriver();
                 if (!gpu || typeof gpu.probeGpu !== 'function') {
                     throw new Error(

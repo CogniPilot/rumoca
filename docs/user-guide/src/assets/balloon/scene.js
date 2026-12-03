@@ -122,7 +122,29 @@ export async function createBalloonScene(THREE, host) {
     shadow.renderOrder = 1;
     scene.add(shadow);
 
-    function draw(altitude, burning) {
+    const burnerSound = new Audio();
+    burnerSound.preload = 'none';
+    host.appendChild(burnerSound);
+    burnerSound.loop = true;
+    burnerSound.volume = 0.45;
+    burnerSound.src = new URL('burner.ogg', import.meta.url).href;
+    let sounding = false;
+    function setSound(on) {
+        if (on === sounding) return;
+        sounding = on;
+        if (on) {
+            burnerSound.play().catch(() => { /* Silent playback if browser audio is unavailable. */ });
+        } else {
+            burnerSound.pause();
+        }
+    }
+    function silenceWhenHidden() {
+        if (document.hidden) setSound(false);
+    }
+    document.addEventListener('visibilitychange', silenceWhenHidden);
+    function draw(altitude, burning, playing) {
+        if (disposed) return;
+        setSound(Boolean(playing && burning && host.isConnected && !document.hidden));
         balloon.position.y = altitude;
         flame.visible = burning;
         const width = host.clientWidth || 640;
@@ -140,11 +162,13 @@ export async function createBalloonScene(THREE, host) {
         shadow.material.opacity = 0.17 / (1 + altitude / 9);
         renderer.render(scene, camera);
     }
-    const observer = new ResizeObserver(() => { if (!disposed) draw(balloon.position.y, flame.visible); });
+    const observer = new ResizeObserver(() => { if (!disposed) draw(balloon.position.y, flame.visible, sounding); });
     observer.observe(host);
     const lifecycle = new MutationObserver(() => {
         if (host.isConnected) return;
         disposed = true;
+        setSound(false);
+        document.removeEventListener('visibilitychange', silenceWhenHidden);
         lifecycle.disconnect();
         observer.disconnect();
         scene.traverse(({ geometry, material }) => { geometry?.dispose(); material?.dispose(); });

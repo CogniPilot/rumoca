@@ -124,5 +124,14 @@
     "source": "https://opengameart.org/content/stream-sounds",
     "changes": "Cropped, crossfaded, filtered, mixed to mono and encoded",
     "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/hull-rush.mp3"
+  },
+  {
+    "title": "Balloon burner",
+    "file": "Effects/balloon-burner.ogg",
+    "artist": "0new4y",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/compressed-gas-leak-sfx",
+    "changes": "Pitched down one octave, filtered and level limited",
+    "uri": "modelica://Rumoca/Worlds/Resources/Audio/Effects/balloon-burner.ogg"
   }
 ]

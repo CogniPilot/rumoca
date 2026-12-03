@@ -102,7 +102,7 @@ try {
     .then(() => true)
     .catch(() => false);
   check(monacoLoaded, "Monaco editor mounted");
-  check(await page.locator(".rumoca-live-gpu:visible").count() === 0,
+  check(await page.locator(".rumoca-live-gpu:visible, .rumoca-live-gpu input:enabled").count() === 0,
     "HotAirBalloon only offers its supported CPU simulation");
 
   await page.locator(".rumoca-live-run").first().click();
@@ -115,6 +115,14 @@ try {
     .locator(".rumoca-live-surface canvas").waitFor({ timeout: 30000 })
     .then(() => true).catch(() => false);
   check(balloon, "HotAirBalloon exact visualization rendered its Three.js canvas");
+
+  const playBalloon = page.getByRole("button", { name: "Play animation" });
+  const burner = page.locator(".rumoca-live-surface audio");
+  check(await burner.evaluate(audio => audio.paused), "burner is silent before playback");
+  await playBalloon.click();
+  await page.waitForFunction(() => document.querySelector(".rumoca-live-surface audio")?.currentTime > 0);
+  await page.getByRole("button", { name: "Pause animation" }).click();
+  check(await burner.evaluate(audio => audio.paused), "pausing the animation silences the burner");
 
   // The inspector displays the actual checked DAE, including event owners.
   await page.locator(".rumoca-live button:has-text('Show DAE')").first().click();

@@ -64,10 +64,11 @@ host.className = "rumoca-live-surface-host";
 container.appendChild(host);
 const draw = await createBalloonScene(THREE, host);
 const altitude = api.series("h"), fuel = api.series("fuel");
-api.addAnimation(times, (i) => {
+const burner = api.series("burner");
+api.addAnimation(times, (i, playing) => {
   const h = Math.max(0, altitude[i]);
-  const burning = i + 1 < fuel.length ? fuel[i + 1] < fuel[i] : fuel[i] < fuel[i - 1];
-  draw(h, burning);
+  const burning = burner[i] > 0;
+  draw(h, burning, playing);
   return `${api.formatTick(times[i])} s · altitude ${h.toFixed(1)} m · fuel ${Math.max(0, 100 * fuel[i]).toFixed(0)}%`;
 }, 8000);
 ```
