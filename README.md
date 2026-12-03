@@ -16,7 +16,9 @@ This **monorepo** brings the Rust compiler and the Rumoca Modelica Library of re
 
 ## Why Rumoca Exists
 
-Decades of engineering work are available in the Modelica Standard Library and other packages. Rumoca resolves the components and connections in a package so you can take its equations into the tools you already use. CasADi and JAX expose derivatives for optimization. CUDA kernels can evaluate candidate trajectories in parallel. Other targets generate allocation-free Rust for fixed-step simulation, C for embedded controllers, and experimental WebGPU kernels for the browser. [Code generation targets](docs/user-guide/src/codegen/targets.md)
+Decades of engineering work are available in the Modelica Standard Library and other packages. Rumoca resolves the components and connections in a package so you can take its equations into the tools you already use. CasADi and JAX expose derivatives for optimization. CUDA kernels can evaluate candidate trajectories in parallel. Other targets generate allocation-free Rust for fixed-step simulation and experimental WebGPU kernels for the browser. [Code generation targets](docs/user-guide/src/codegen/targets.md)
+
+**Deploy a controller to a robot with eFMI.** Rumoca can export a fixed-sample discrete Modelica controller as an eFMI package containing the algorithm and its generated C99 source. You compile that C directly into the robot’s firmware. For example, a motor controller can read an encoder, call the generated step function once per control tick, and send the resulting command to the motor drive. [Try the eFMI export](https://cognipilot.github.io/rumoca/user-guide/codegen/galec-efmi.html) · [eFMI standard](https://efmi-standard.org/)
 
 Think of the compiler as a cookbook for the age of AI. A numerical method contributed by one domain can help another wherever their equations share structure. For example, a compiler that recognizes which matrix entries are always zero can skip those calculations in both a fluid model and a controller.
 
