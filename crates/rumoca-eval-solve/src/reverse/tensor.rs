@@ -29,6 +29,7 @@ use rumoca_ir_solve::{LinearOp, Reg, TensorInputKind};
 
 mod geometry;
 mod integer_power;
+mod matrix;
 #[cfg(test)]
 mod tests;
 
@@ -450,6 +451,9 @@ fn reverse_matmul(op: &LinearOp, regs: &[f64], state: &mut Adjoints<'_>) {
         unreachable!("reverse_matmul receives a matrix product")
     };
     let dst_adj = take_range(state.adj, dst_start, rows * columns);
+    if matrix::accumulate(op, regs, &dst_adj, state) {
+        return;
+    }
     for (output, &g) in dst_adj.iter().enumerate() {
         let (row, column) = (output / columns, output % columns);
         let terms = (0..inner).map(|term| {

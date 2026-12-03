@@ -83,6 +83,7 @@ mod patterns;
 mod call;
 #[cfg(test)]
 mod contract_tests;
+mod direct_matrix;
 mod history;
 mod indexed;
 mod region;
@@ -186,6 +187,17 @@ pub fn reverse_scalar_block_vjp(
         admission
             .row(row, row_idx)
             .map_err(|e| e.with_source_span(block.program_span(row_idx)))?;
+    }
+    if let Some(plan) = block.direct_matrix_pullback()
+        && direct_matrix::apply(
+            &plan,
+            inputs,
+            output_cotangents,
+            cot,
+            &mut scratch.pending[1],
+        )
+    {
+        return Ok(());
     }
     // The primal output sink assigns each slot. If several stores target
     // the same slot, only the final writer contributes to its derivative.

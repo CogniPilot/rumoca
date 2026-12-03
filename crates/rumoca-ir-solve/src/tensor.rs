@@ -1,6 +1,8 @@
 mod dispatch_geometry;
 mod matrix_inputs;
 pub use matrix_inputs::MatrixInputView;
+mod matrix_pullback;
+pub use matrix_pullback::{AdjointMatrixProduct, DirectMatrixPullback, MatrixPullbackLayout};
 mod source_view;
 
 pub use dispatch_geometry::{
