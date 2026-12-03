@@ -40,7 +40,7 @@ try {
     await route.continue();
   });
   // Library startup may outlive transient user activation on a slow connection.
-  await page.route("**/source-roots/cache.bin.gz", async (route) => {
+  await page.route("**/source-roots/cache*.bin.gz", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 6000));
     await route.continue();
   });
@@ -72,14 +72,14 @@ try {
     await widget.locator(".rumoca-live-output").textContent());
   await waitForModel(() => window.fixedWingSession?.time() > 0);
   assert.notEqual(viewer, page, "the scenario launches its external interactive viewer");
-  const capture = viewer.locator(".rumoca-interactive-capture-toggle");
+  const capture = viewer.locator(".rumoca-interactive-canvas");
   await capture.waitFor({ timeout: 120000 });
   assert.equal(await page.evaluate(() => window.fixedWingSession.get("armed")), 0);
   const armedReadout = viewer.locator(".rumoca-interactive-armed-state");
   assert.equal(await armedReadout.textContent(), "Aircraft: Disarmed");
 
   await capture.click();
-  assert.equal(await capture.getAttribute("aria-pressed"), "true");
+  assert.equal(await viewer.locator(".rumoca-interactive-root.is-capturing").count(), 1);
   await viewer.keyboard.press("Space");
   await waitForModel(() => window.fixedWingSession.get("armed") === 1);
   assert.equal(await armedReadout.textContent(), "Aircraft: Armed");
@@ -115,7 +115,7 @@ try {
   assert.ok(Object.values(state.values).every(Number.isFinite));
   console.log("PASS: reset restores low throttle and permits rearming; all model values finite");
   await viewer.keyboard.press("Escape");
-  assert.equal(await capture.getAttribute("aria-pressed"), "false");
+  assert.equal(await viewer.locator(".rumoca-interactive-root.is-capturing").count(), 0);
   await widget.getByRole("button", { name: "Stop", exact: true }).click();
   await verifyArtifact();
   await browserFailures.check();

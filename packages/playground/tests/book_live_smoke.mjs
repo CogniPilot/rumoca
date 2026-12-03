@@ -81,6 +81,14 @@ try {
       name, JSON.stringify(receipt));
   }
 
+  await page.goto(base + "/docs/user-guide/book/simulation/neural-network.html", { waitUntil: "domcontentloaded" });
+  const listing = page.locator("pre.rumoca-readonly-listing").first();
+  await listing.locator(".monaco-editor").waitFor();
+  check(await listing.locator(".view-lines .mtk1 ~ span").count() > 0,
+    "the static Modelica listing uses Monaco token highlighting");
+  check(await listing.locator("textarea[readonly], [contenteditable=false]").count() > 0,
+    "the static listing uses a read-only editor");
+
   // --- Introduction page: Monaco editor, simulate, diagnostics, DAE ---
   await page.goto(`${base}/docs/user-guide/book/introduction.html`, {
     waitUntil: "domcontentloaded",
@@ -94,6 +102,8 @@ try {
     .then(() => true)
     .catch(() => false);
   check(monacoLoaded, "Monaco editor mounted");
+  check(await page.locator(".rumoca-live-gpu:visible").count() === 0,
+    "HotAirBalloon only offers its supported CPU simulation");
 
   await page.locator(".rumoca-live-run").first().click();
   const plot = await page
@@ -130,6 +140,7 @@ try {
   if (monacoLoaded) {
     // LSP diagnostics: inject a syntax error into the first editor and
     // wait for rumoca-owned markers.
+    await page.locator(".rumoca-live .monaco-editor").first().click();
     const markerCount = await page.evaluate(async () => {
       const model = window.monaco.editor.getModels()[0];
       model.setValue("model Broken\n  Real x = ;\nequation\nend Broken;");
@@ -212,11 +223,11 @@ try {
   for (const [index, name, canvasSelector] of [[1, "Wave2D", ".rumoca-live-surface canvas"],
     [2, "AirfoilFlow", "canvas"]]) {
     const widget = page.locator(".rumoca-live").nth(index);
-    check(await widget.locator(".rumoca-live-gpu input").first().isChecked(), `${name} authored GPU default selected`);
     if (!admission.admitted) {
       console.log(`SKIP: ${name} hardware-admitted WebGPU execution: ${admission.reason}; mandatory CPU compilation/preparation is a separate native gate`);
       continue;
     }
+    check(await widget.locator(".rumoca-live-gpu input").first().isChecked(), `${name} authored GPU default selected`);
     const before = await page.evaluate(() => ({ ...window.guideGpuReceipt }));
     await widget.locator(".rumoca-live-run").click();
     await widget.locator(canvasSelector).waitFor({ timeout: 180000 });

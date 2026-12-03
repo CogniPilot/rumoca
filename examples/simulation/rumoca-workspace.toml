@@ -1,0 +1,2 @@
+# Each simulation scenario declares the libraries its model needs.
+replace_source_roots = true

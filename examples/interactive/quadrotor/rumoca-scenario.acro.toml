@@ -294,7 +294,7 @@ keys = "F"
 
 [[viewer.controls.keyboard]]
 action = "Camera"
-keys = "C"
+keys = "V"
 
 [[viewer.controls.keyboard]]
 action = "HUD"

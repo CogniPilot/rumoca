@@ -59,13 +59,14 @@ cargo run -p rumoca --release -- \
 ### Reusable Booster Autonomous Landing
 
 ```modelica,interactive
+// rumoca-live-viewer: inline
+// rumoca-live-prebuilt: landing.dae.json.gz
 // rumoca-live-scenario: ../repo-examples/interactive/reusable_booster/rumoca-scenario.toml
 ```
 
 Native run:
 
 ```bash
-cargo xtask repo modelica-deps ensure
 cargo run -p rumoca --release -- \
   sim -c examples/interactive/reusable_booster/rumoca-scenario.toml
 ```

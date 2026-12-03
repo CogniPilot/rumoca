@@ -130,7 +130,6 @@ function ensureInteractiveRuntimeStyles(ownerDocument) {
 .rumoca-interactive-controls button {
   cursor: pointer;
 }
-.rumoca-interactive-controls.is-capturing .rumoca-interactive-capture-toggle,
 .rumoca-interactive-controls .rumoca-interactive-pacing-toggle.is-fast,
 .rumoca-interactive-controls .rumoca-interactive-fullscreen-toggle.is-fullscreen {
   border-color: #37b7ff;
@@ -578,14 +577,20 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
     });
   }
 
+  let lastWidth = 0, lastHeight = 0, lastDpr = 0;
   function resize() {
     const rect = container.getBoundingClientRect();
     const width = Math.max(1, Math.floor(rect.width));
     const height = Math.max(240, Math.floor(rect.height || width * 0.56));
+    const dpr = Math.max(1, Math.min(2, ownerWindow.devicePixelRatio || 1));
+    if (width === lastWidth && height === lastHeight && dpr === lastDpr) return;
+    lastWidth = width;
+    lastHeight = height;
+    lastDpr = dpr;
+    renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    const dpr = Math.max(1, Math.min(2, ownerWindow.devicePixelRatio || 1));
     flightHud.width = Math.floor(width * dpr);
     flightHud.height = Math.floor(height * dpr);
     flightHud.style.width = `${width}px`;
@@ -757,6 +762,7 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
     canvas,
     ownerDocument,
     ownerWindow,
+    hasOnboardCamera: configuredCameras.length > 0,
     cycleCamera() {
       if (cameraModes.length <= 1) {
         return cameraMode;
@@ -771,7 +777,6 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
         return flightHudVisible;
       }
       flightHudVisible = !flightHudVisible;
-      flightHud.style.display = flightHudVisible ? '' : 'none';
       return flightHudVisible;
     },
     render() {
@@ -785,7 +790,8 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
         camera.up.set(0, 1, 0);
       }
       const hud = viewerConfig.hud;
-      if (hud && flightHudVisible) {
+      flightHud.hidden = !(hud && activeCamera && flightHudVisible);
+      if (!flightHud.hidden) {
         const matrix = frameMatrices.get(hud.frame);
         const attitude = matrix ? visualAttitudeFromMatrix(THREE, matrix) : { roll: 0, pitch: 0 };
         const speedSignals = Array.isArray(hud.speed) ? hud.speed : [];
@@ -794,24 +800,10 @@ function createViewerRuntime({ THREE, container, viewerSignals, assetBaseUrl, po
           return sum + value * value;
         }, 0));
         drawFlightHud(hud, hudState, attitude.roll, attitude.pitch, speed);
-      } else {
-        const rect = canvas.getBoundingClientRect();
-        flightHudCtx.clearRect(0, 0, Math.max(1, rect.width), Math.max(1, rect.height));
       }
       renderer.render(scene, camera);
     },
   };
-}
-
-function keyDisplayName(key) {
-  switch (key) {
-    case 'ArrowUp': return '↑';
-    case 'ArrowDown': return '↓';
-    case 'ArrowLeft': return '←';
-    case 'ArrowRight': return '→';
-    case 'Space': return 'Space';
-    default: return key.length === 1 ? key.toUpperCase() : key;
-  }
 }
 
 function fluVector(THREE, value, fallback) {
@@ -955,6 +947,37 @@ async function createInteractiveSession(options, input, onStatus) {
   if (!wasm || typeof wasm.WasmSimulationSession !== 'function') {
     throw new Error('Interactive simulation sessions are missing from this WASM package.');
   }
+  const simConfig = config?.sim || {};
+  const initialModel = {
+    time: () => 0,
+    get: (name) => {
+      throw new Error(`Initial input route requires model '${name}' before initialization. Use a local or constant source.`);
+    },
+  };
+  const initialInputs = buildModelInputs(config, input, initialModel, input.runtimeFields(0, 0));
+  const optionsJson = JSON.stringify({
+      dt: finiteNumber(simConfig.dt, 0),
+      solver: trimMaybeString(simConfig.solver),
+      atol: finiteNumber(simConfig.atol, 0),
+      rtol: finiteNumber(simConfig.rtol, 0),
+      initial_inputs: initialInputs,
+      parameters: config?.parameters ?? {},
+  });
+  if (options.prebuiltUrl && wasm.WasmSimulationSession.fromPrebuiltArtifact) {
+    await options.onPreparePhase?.('Loading precompiled equations');
+    try {
+      const response = await fetch(options.prebuiltUrl);
+      if (!response.ok) throw new Error('Prebuilt equations unavailable (' + response.status + ')');
+      const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
+      const { artifact, workspace } = await new Response(stream).json();
+      await options.onPreparePhase?.('Initializing the solver');
+      return wasm.WasmSimulationSession.fromPrebuiltArtifact(artifact, source, modelName, workspace, optionsJson);
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      console.warn('Preparing the example from source:', error);
+    }
+  }
+  await options.onPreparePhase?.('Preparing model libraries');
   await ensureParsedSourceRootCache(wasm, sourceRootCacheUrl);
   if (hasJsonObjectPayload(sourceRoots)) {
     if (typeof wasm.load_source_roots !== 'function') {
@@ -971,26 +994,8 @@ async function createInteractiveSession(options, input, onStatus) {
     wasm.sync_workspace_sources(workspaceSources);
   }
   onStatus('compiling session');
-  const simConfig = config?.sim || {};
-  const initialModel = {
-    time: () => 0,
-    get: (name) => {
-      throw new Error(`Initial input route requires model '${name}' before initialization. Use a local or constant source.`);
-    },
-  };
-  const initialInputs = buildModelInputs(config, input, initialModel, input.runtimeFields(0, 0));
-  return wasm.WasmSimulationSession.withInteractiveConfiguration(
-    source,
-    modelName,
-    JSON.stringify({
-      dt: finiteNumber(simConfig.dt, 0),
-      solver: trimMaybeString(simConfig.solver),
-      atol: finiteNumber(simConfig.atol, 0),
-      rtol: finiteNumber(simConfig.rtol, 0),
-      initial_inputs: initialInputs,
-      parameters: config?.parameters ?? {},
-    }),
-  );
+  await options.onPreparePhase?.('Compiling Modelica equations');
+  return wasm.WasmSimulationSession.withInteractiveConfiguration(source, modelName, optionsJson);
 }
 
 function createPointerState() {
@@ -1265,8 +1270,6 @@ class InteractiveControls {
     this.ownerDocument = this.viewer.ownerDocument;
     this.ownerWindow = this.viewer.ownerWindow;
     this.inputCaptureActive = false;
-    this.lastCapturedKey = '';
-    this.pointerLockExitReleasesCapture = true;
     this.eventCaptureOptions = { capture: true, passive: false };
     this.handlers = this.createHandlers();
     this.createElements();
@@ -1285,10 +1288,8 @@ class InteractiveControls {
       capturePointerDown: (event) => this.capturePointerDown(event),
       capturePointerEvent: (event) => this.capturePointerEvent(event),
       captureWheel: (event) => this.captureWheel(event),
-      focus: () => this.focus(),
-      handlePointerLockChange: () => this.handlePointerLockChange(),
-      keyDown: (event) => this.keyDown(event),
-      keyUp: (event) => this.input.keyUp(event),
+      focus: () => this.setCaptureActive(true),
+      focusOut: () => this.setCaptureActive(false),
       releaseCapture: () => this.setCaptureActive(false),
       resize: () => this.viewer.render(),
       updateFullscreenUi: () => this.updateFullscreenUi(),
@@ -1310,13 +1311,6 @@ class InteractiveControls {
     return handled;
   }
 
-  keyDown(event) {
-    if (!event.repeat && this.handleViewerKeyDown(event)) {
-      event.preventDefault();
-      return true;
-    }
-    return this.applyInputKeyDown(event);
-  }
 
   updatePointerFromEvent(event) {
     const rect = this.viewer.canvas.getBoundingClientRect();
@@ -1326,30 +1320,6 @@ class InteractiveControls {
     this.pointer.y = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0;
     this.pointer.dx += finiteNumber(event.movementX, 0);
     this.pointer.dy += finiteNumber(event.movementY, 0);
-  }
-
-  requestPointerCapture() {
-    if (this.ownerDocument.pointerLockElement === this.viewer.canvas
-        || typeof this.viewer.canvas.requestPointerLock !== 'function') {
-      return;
-    }
-    try {
-      this.viewer.canvas.requestPointerLock();
-    } catch {
-      this.pointer.captured = false;
-    }
-  }
-
-  releasePointerCapture() {
-    if (this.ownerDocument.pointerLockElement !== this.viewer.canvas
-        || typeof this.ownerDocument.exitPointerLock !== 'function') {
-      return;
-    }
-    this.pointerLockExitReleasesCapture = false;
-    this.ownerDocument.exitPointerLock();
-    queueMicrotask(() => {
-      this.pointerLockExitReleasesCapture = true;
-    });
   }
 
   isFullscreenActive() {
@@ -1387,18 +1357,15 @@ class InteractiveControls {
     });
   }
 
-  setCaptureActive(active, options = {}) {
-    this.inputCaptureActive = Boolean(active);
-    if (!this.inputCaptureActive) {
+  setCaptureActive(active) {
+    this.inputCaptureActive = active;
+    this.pointer.captured = active;
+    if (!active) {
       this.input.releaseKeys();
       this.pointer.buttons = 0;
-      if (!options.keepPointerLock) {
-        this.releasePointerCapture();
-      }
-    } else if (options.requestPointerLock) {
-      this.requestPointerCapture();
+      this.pointer.dx = this.pointer.dy = this.pointer.wheel = 0;
     }
-    this.updateCaptureUi(this.inputCaptureActive);
+    this.container.classList.toggle('is-capturing', active);
   }
 
   handleViewerKeyDown(event) {
@@ -1406,32 +1373,27 @@ class InteractiveControls {
       return false;
     }
     const key = normalizedKeyboardKey(event);
-    if (key === 'c') {
-      this.lastCapturedKey = `camera ${this.viewer.cycleCamera()}`;
-      this.updateCaptureUi(this.inputCaptureActive);
+    if (key === 'v' || key === 'c') {
+      this.viewer.cycleCamera();
       return true;
     }
     if (key === 'h') {
-      this.lastCapturedKey = `hud ${this.viewer.toggleHud() ? 'on' : 'off'}`;
-      this.updateCaptureUi(this.inputCaptureActive);
+      this.viewer.toggleHud();
       return true;
     }
     if (key === 't') {
-      this.lastCapturedKey = `time ${pacingModeLabel(this.controller.togglePacingMode())}`;
-      this.updateCaptureUi(this.inputCaptureActive);
+      this.controller.togglePacingMode();
       return true;
     }
     if (key === 'f') {
-      this.lastCapturedKey = 'fullscreen';
       this.toggleFullscreen();
-      this.updateCaptureUi(this.inputCaptureActive);
       return true;
     }
     return false;
   }
 
   captureKeyDown(event) {
-    if (!this.inputCaptureActive) {
+    if (!this.inputCaptureActive || event.key === 'Tab' || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
     event.preventDefault();
@@ -1441,12 +1403,10 @@ class InteractiveControls {
       this.setCaptureActive(false);
       return;
     }
-    this.lastCapturedKey = normalizedKeyboardKey(event);
     if (this.handleViewerKeyDown(event)) {
       return;
     }
     if (this.input.hasKeyboardBinding(event)) {
-      this.updateCaptureUi(true);
       this.applyInputKeyDown(event);
     }
   }
@@ -1473,10 +1433,11 @@ class InteractiveControls {
   }
 
   capturePointerEvent(event) {
+    if (this.viewer.canvas.dataset.pointerControls === "scene") return;
     if (!this.inputCaptureActive) {
       return;
     }
-    if (event.target?.closest?.('.rumoca-interactive-controls, .rumoca-touch-controls')) {
+    if (event.target !== this.viewer.canvas) {
       return;
     }
     this.updatePointerFromEvent(event);
@@ -1486,7 +1447,8 @@ class InteractiveControls {
   }
 
   captureWheel(event) {
-    if (!this.inputCaptureActive) {
+    if (this.viewer.canvas.dataset.pointerControls === "scene") return;
+    if (!this.inputCaptureActive || event.target !== this.viewer.canvas) {
       return;
     }
     this.pointer.wheel += finiteNumber(event.deltaY, 0);
@@ -1495,31 +1457,19 @@ class InteractiveControls {
     event.stopImmediatePropagation();
   }
 
-  handlePointerLockChange() {
-    this.pointer.captured = this.ownerDocument.pointerLockElement === this.viewer.canvas;
-    if (!this.pointer.captured && this.inputCaptureActive && this.pointerLockExitReleasesCapture) {
-      this.setCaptureActive(false, { keepPointerLock: true });
-    } else {
-      this.updateCaptureUi(this.inputCaptureActive);
-    }
-  }
-
   focus() {
     this.container.focus({ preventScroll: true });
   }
 
   capturePointerDown(event) {
-    if (event.target?.closest?.('.rumoca-interactive-controls, .rumoca-touch-controls')) {
+    if (event.target !== this.viewer.canvas && event.target !== this.container) {
+      this.setCaptureActive(false);
       return;
     }
-    if (this.container.contains(event.target)) {
-      this.focus();
-      if (this.inputCaptureActive) {
-        this.capturePointerEvent(event);
-      }
-    } else {
-      this.setCaptureActive(false);
-    }
+    this.focus();
+    this.setCaptureActive(true);
+    this.updatePointerFromEvent(event);
+    event.preventDefault();
   }
 
   createElement(tag, className, title = '') {
@@ -1534,16 +1484,15 @@ class InteractiveControls {
 
   createElements() {
     this.controls = this.createElement('div', 'rumoca-interactive-controls');
-    this.captureToggle = this.createElement(
-      'button',
-      'rumoca-interactive-capture-toggle',
-      'Capture input. Move to orbit, drag middle/right to pan, wheel to zoom, Escape to release.',
-    );
     this.pacingToggle = this.createElement(
       'button',
       'rumoca-interactive-pacing-toggle',
       'Toggle simulation pacing. Shortcut: T.',
     );
+    this.viewToggle = this.createElement('button', 'rumoca-interactive-view-toggle', 'Switch camera (V)');
+    this.viewToggle.hidden = !this.viewer.hasOnboardCamera;
+    this.viewToggle.textContent = 'View';
+    this.viewToggle.onclick = () => this.viewer.cycleCamera();
     this.speedReadout = this.createElement('span', 'rumoca-interactive-key-echo rumoca-interactive-speed-readout');
     this.runStateReadout = this.createElement('span', 'rumoca-interactive-key-echo rumoca-interactive-run-state');
     this.armedReadout = this.createElement('span', 'rumoca-interactive-key-echo rumoca-interactive-armed-state');
@@ -1554,7 +1503,7 @@ class InteractiveControls {
       'Toggle fullscreen. Shortcut: F.',
     );
     for (const element of [
-      this.captureToggle,
+      this.viewToggle,
       this.pacingToggle,
       this.runStateReadout,
       this.armedReadout,
@@ -1563,14 +1512,6 @@ class InteractiveControls {
     ]) {
       this.controls.appendChild(element);
     }
-  }
-
-  updateCaptureUi(active) {
-    this.captureToggle.textContent = active
-      ? `Release: Esc${this.lastCapturedKey ? ` · ${keyDisplayName(this.lastCapturedKey)}` : ''}${this.pointer.captured ? ' · mouse' : ''}`
-      : 'Capture';
-    this.captureToggle.setAttribute('aria-pressed', active ? 'true' : 'false');
-    this.controls.classList.toggle('is-capturing', active);
   }
 
   updatePacingUi() {
@@ -1600,12 +1541,6 @@ class InteractiveControls {
   }
 
   installElementHandlers() {
-    this.captureToggle.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this.setCaptureActive(!this.inputCaptureActive, { requestPointerLock: true });
-      this.focus();
-    });
     this.pacingToggle.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1623,7 +1558,6 @@ class InteractiveControls {
     this.container.classList.add('rumoca-interactive-root');
     ensureInteractiveRuntimeStyles(this.ownerDocument);
     this.installElementHandlers();
-    this.updateCaptureUi(false);
     this.updatePacingUi();
     this.updateFullscreenUi();
     this.updateRunStateUi('Ready', 'ready');
@@ -1634,15 +1568,12 @@ class InteractiveControls {
     this.container.tabIndex = 0;
     this.viewer.canvas.tabIndex = -1;
     this.registerListeners('addEventListener');
-    this.focus();
   }
 
   registerListeners(method) {
     const h = this.handlers;
-    this.container[method]('keydown', h.keyDown);
-    this.container[method]('keyup', h.keyUp);
-    this.container[method]('pointerdown', h.focus);
-    this.viewer.canvas[method]('pointerdown', h.focus);
+    this.container[method]('focus', h.focus);
+    this.container[method]('blur', h.focusOut);
     this.ownerWindow[method]('keydown', h.captureKeyDown, true);
     this.ownerWindow[method]('keyup', h.captureKeyUp, true);
     this.ownerWindow[method]('keypress', h.captureKeyPress, true);
@@ -1654,7 +1585,6 @@ class InteractiveControls {
     this.ownerDocument[method]('pointerup', h.capturePointerEvent, true);
     this.ownerDocument[method]('pointercancel', h.capturePointerEvent, true);
     this.ownerDocument[method]('wheel', h.captureWheel, this.eventCaptureOptions);
-    this.ownerDocument[method]('pointerlockchange', h.handlePointerLockChange);
     this.ownerDocument[method]('fullscreenchange', h.updateFullscreenUi);
     this.ownerDocument[method]('webkitfullscreenchange', h.updateFullscreenUi);
     this.ownerWindow[method]('blur', h.releaseCapture);
@@ -1663,7 +1593,7 @@ class InteractiveControls {
 
   dispose() {
     this.registerListeners('removeEventListener');
-    this.releasePointerCapture();
+    this.setCaptureActive(false);
     this.touchControls?.dispose();
   }
 }
@@ -1682,6 +1612,7 @@ export async function createInteractiveSimulation(options) {
   const input = createInputRuntime(config, { virtualGamepad });
   const session = await createInteractiveSession(options || {}, input, onStatus);
   try {
+    await options.onPreparePhase?.('Building the 3D scene');
     const viewerSignals = new Map();
     const pointer = createPointerState();
     const viewer = createViewerRuntime({

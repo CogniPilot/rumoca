@@ -59,9 +59,14 @@ How it works:
   Modelica language definition
   `packages/rumoca-web/runtime/modelica_language.js`, with a plain-textarea
   fallback when those assets are absent.
-- **Language services** (completion, hover, diagnostics-as-markers) call
-  the `lsp_*` functions of `rumoca-bind-wasm` directly on the main thread —
-  book examples are small, so no worker is needed.
+- **Read-only listings** use the same Monaco tokenizer as the runnable examples.
+  They mount near the viewport and keep the full source available for copying and printing.
+- **Language services** run in a worker. Browsers with module shared workers
+  can reuse parsed libraries for completion, hover, and parameter discovery across chapters.
+- **Execution controls** are opt-in per fence. Use `gpu` to select GPU by
+  default, `gpu-optional` to offer it unchecked, and `live-inputs` for a model
+  with working live inputs. These controls appear after the browser finds a
+  WebGPU adapter. Simulation and code-generation examples share the Settings panel.
 - **Simulate** calls the shared `packages/rumoca-web/runtime/rumoca_runtime.js`
   interface, which loads the parsed source-root cache and routes explicit BDF
   requests through the lazy diffsol addon. Results render as an inline SVG
@@ -76,8 +81,8 @@ How it works:
   at runtime.
 - **Package discovery** probes `<site>/pkg/<subdir>/` (deployed layout)
   and `<repo>/packages/rumoca/dist/<subdir>/` (local repo-root serve), overridable with
-  `window.RUMOCA_LIVE_PKG_BASE`. The WASM download happens lazily on first
-  interaction. `cargo xtask docs serve` builds the missing local package
+  `window.RUMOCA_LIVE_PKG_BASE`. The runnable chapter loads WASM alongside Monaco before the first
+  run. `cargo xtask docs serve` builds the missing local package
   before serving unless `--skip-wasm-build` is passed.
 - **Visualizations**: a `viz-radial` fence annotation adds a built-in
   animated cross-section for 1-D array states; a following

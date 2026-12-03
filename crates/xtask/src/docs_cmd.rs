@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -38,6 +39,11 @@ const DOCS_SOURCE_ROOTS: &[DocsSourceRoot] = &[
         key: "examples/reinforcement_learning/cartpole/CartPole.mo",
         source: "examples/reinforcement_learning/cartpole/CartPole.mo",
         matches: &["examples/reinforcement_learning/cartpole/CartPole.mo"],
+    },
+    DocsSourceRoot {
+        key: "modelica/Rumoca",
+        source: "modelica/Rumoca",
+        matches: &["modelica/Rumoca"],
     },
     DocsSourceRoot {
         key: "target/msl/ModelicaStandardLibrary-4.1.0",
@@ -111,11 +117,11 @@ pub(crate) fn check(root: &Path) -> Result<()> {
 }
 
 fn serve(root: &Path, args: DocsServeArgs) -> Result<()> {
-    if !args.skip_build {
-        build_books(root, args.book)?;
-    }
     if !args.skip_wasm_build {
         crate::ensure_docs_wasm_package(root)?;
+    }
+    if !args.skip_build {
+        build_books(root, args.book)?;
     }
     let urls = urls_for_book(args.book);
     static_server::serve_with_options(
@@ -134,6 +140,22 @@ fn build_books(root: &Path, book: DocsBook) -> Result<()> {
         run_mdbook(root, book_dir)?;
         if *book_dir == USER_GUIDE_DIR {
             stage_user_guide_repo_examples(root)?;
+            stage_user_guide_prebuilt_example(root)?;
+        }
+    }
+    Ok(())
+}
+
+fn stage_user_guide_prebuilt_example(root: &Path) -> Result<()> {
+    for package in ["release-full-web", "release-full-web-rayon"] {
+        let dir = crate::wasm_package_dist_dir(root).join(package);
+        if dir.join("rumoca_bind_wasm_bg.wasm").is_file() {
+            let mut cmd = Command::new("node");
+            cmd.current_dir(root)
+                .arg("packages/playground/scripts/prebuild-guide-booster.mjs")
+                .arg(dir)
+                .arg(root.join(USER_GUIDE_DIR).join("book"));
+            return run_status(cmd);
         }
     }
     Ok(())
@@ -203,10 +225,18 @@ fn stage_user_guide_source_roots(root: &Path, out_dir: &Path) -> Result<Vec<Stri
             continue;
         }
         source_root_specs.push((source_root.key.to_string(), source.to_path_buf()));
-        workspace_roots.push(source_root.key.to_string());
+        let dedicated_cache = if source_root.key == "modelica/Rumoca" {
+            let path = out_dir.join("rumoca.bin.gz");
+            build_source_root_cache(root, &path, &[(source_root.key.to_owned(), source.clone())])?;
+            Some(fingerprint_cache(&path)?)
+        } else {
+            workspace_roots.push(source_root.key.to_string());
+            None
+        };
         roots.push(json!({
             "key": source_root.key,
             "matches": source_root.matches,
+            "cache": dedicated_cache,
         }));
     }
 
@@ -217,7 +247,7 @@ fn stage_user_guide_source_roots(root: &Path, out_dir: &Path) -> Result<Vec<Stri
     let cache_present = cache_path.is_file();
     let manifest = json!({
         "version": 1,
-        "cache": if cache_present { Some(SOURCE_ROOT_CACHE_FILE) } else { None },
+        "cache": if cache_present { Some(fingerprint_cache(&cache_path)?) } else { None },
         "roots": roots
     });
     fs::write(
@@ -231,6 +261,13 @@ fn stage_user_guide_source_roots(root: &Path, out_dir: &Path) -> Result<Vec<Stri
         )
     })?;
     Ok(workspace_roots)
+}
+
+fn fingerprint_cache(path: &Path) -> Result<String> {
+    let bytes = fs::read(path)?;
+    let name = format!("cache-{:x}.bin.gz", Sha256::digest(bytes));
+    fs::rename(path, path.with_file_name(&name))?;
+    Ok(name)
 }
 
 /// Build the source-root cache through the compiler package's portable-cache

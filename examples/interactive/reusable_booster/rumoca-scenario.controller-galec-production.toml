@@ -1,4 +1,4 @@
-source_roots = ["../../../target/cmm/CMM-a642c381"]
+source_roots = ["../../../modelica/Rumoca"]
 
 [rumoca]
 version = "1"

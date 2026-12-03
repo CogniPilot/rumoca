@@ -261,10 +261,6 @@
     touch-action: none;
 }
 
-.rumoca-interactive-controls.is-capturing .rumoca-interactive-capture-toggle {
-    border-color: #7fc7ff;
-    background: rgba(16, 103, 153, 0.9);
-}
 
 .rumoca-live-radial-controls {
     display: flex;
@@ -414,7 +410,7 @@
 }
 
 .rumoca-live-progress-indeterminate {
-    width: 100% !important;
+    width: calc(100% + 34px) !important;
     background: repeating-linear-gradient(
         -45deg, #2470c2 0 12px, #7db4e8 12px 24px);
     background-size: 200% 100%;
@@ -422,8 +418,8 @@
 }
 
 @keyframes rumoca-live-progress-slide {
-    from { background-position: 0 0; }
-    to { background-position: 34px 0; }
+    from { transform: translateX(-34px); }
+    to { transform: translateX(0); }
 }
 
 .rumoca-live-gpu {
@@ -452,3 +448,14 @@
     flex: 1;
     max-width: 18em;
 }
+
+/* Keep the complete source for mdBook's Copy button and print stylesheet. */
+@media screen {
+    pre.rumoca-readonly-listing > code { display: none; }
+}
+pre.rumoca-readonly-listing { white-space: normal; }
+.rumoca-listing-editor { width: 100%; }
+@media print {
+    .rumoca-listing-editor { display: none; }
+}
+.rumoca-live-toolbar [hidden] { display: none; }

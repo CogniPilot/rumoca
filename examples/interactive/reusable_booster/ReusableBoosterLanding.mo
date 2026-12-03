@@ -406,7 +406,7 @@ algorithm
     position_gain .* position_gain_scale .* error[1:3],
     velocity_gain .* velocity_gain_scale .* error[4:6],
     zeros(3));
-  jacobian := LieGroups.SE23.Quat.left_jacobian(error);
+  jacobian := Rumoca.LieGroups.SE23.Quat.left_jacobian(error);
   feedback := jacobian * weighted_error;
   correction := feedback[1:3] + feedback[4:6];
 end se23TranslationalCorrection;
@@ -424,9 +424,9 @@ algorithm
   if previous_norm < 0.5 or sample_period <= 1.0e-9 then
     body_rate := {0, 0, 0};
   else
-    relative_quat := LieGroups.SO3.Quat.product(
-      LieGroups.SO3.Quat.inverse(previous_quat), current_quat);
-    body_rate := LieGroups.SO3.Quat.log_map(relative_quat) / sample_period;
+    relative_quat := Rumoca.LieGroups.SO3.Quat.product(
+      Rumoca.LieGroups.SO3.Quat.inverse(previous_quat), current_quat);
+    body_rate := Rumoca.LieGroups.SO3.Quat.log_map(relative_quat) / sample_period;
   end if;
 end quaternionReferenceRate;
 
@@ -445,20 +445,20 @@ protected
 algorithm
   previous_norm := sqrt(previous_quat * previous_quat);
   if previous_norm < 0.5 then
-    limited_quat := LieGroups.SO3.Quat.normalize(desired_quat);
+    limited_quat := Rumoca.LieGroups.SO3.Quat.normalize(desired_quat);
   elseif sample_period <= 1.0e-9 or max_rate <= 0.0 then
-    limited_quat := LieGroups.SO3.Quat.normalize(previous_quat);
+    limited_quat := Rumoca.LieGroups.SO3.Quat.normalize(previous_quat);
   else
-    relative_quat := LieGroups.SO3.Quat.product(
-      LieGroups.SO3.Quat.inverse(previous_quat), desired_quat);
-    rotation_step := LieGroups.SO3.Quat.log_map(relative_quat);
+    relative_quat := Rumoca.LieGroups.SO3.Quat.product(
+      Rumoca.LieGroups.SO3.Quat.inverse(previous_quat), desired_quat);
+    rotation_step := Rumoca.LieGroups.SO3.Quat.log_map(relative_quat);
     rotation_norm := sqrt(rotation_step * rotation_step);
     step_scale := min(
       1.0, max_rate * sample_period / max(rotation_norm, 1.0e-12));
-    limited_quat := LieGroups.SO3.Quat.normalize(
-      LieGroups.SO3.Quat.product(
+    limited_quat := Rumoca.LieGroups.SO3.Quat.normalize(
+      Rumoca.LieGroups.SO3.Quat.product(
         previous_quat,
-        LieGroups.SO3.Quat.exp_map(step_scale * rotation_step)));
+        Rumoca.LieGroups.SO3.Quat.exp_map(step_scale * rotation_step)));
   end if;
 end slewLimitedQuaternionReference;
 
@@ -470,9 +470,9 @@ function expressReferenceRateInBody
 protected
   Real attitude_error_quat[4];
 algorithm
-  attitude_error_quat := LieGroups.SO3.Quat.product(
-    LieGroups.SO3.Quat.inverse(actual_quat), reference_quat);
-  actual_body_rate := LieGroups.SO3.Quat.rotate(
+  attitude_error_quat := Rumoca.LieGroups.SO3.Quat.product(
+    Rumoca.LieGroups.SO3.Quat.inverse(actual_quat), reference_quat);
+  actual_body_rate := Rumoca.LieGroups.SO3.Quat.rotate(
     attitude_error_quat, reference_rate);
 end expressReferenceRateInBody;
 
@@ -614,15 +614,15 @@ algorithm
   reference_quat := thrustDirectionQuaternion(reference_force_direction);
   actual_group := cat(1, state[1:3], state[4:6], state[7:10]);
   reference_group := cat(1, reference[1:3], reference[4:6], reference_quat);
-  error := LieGroups.SE23.Quat.log_map(
-    LieGroups.SE23.Quat.product(
-      LieGroups.SE23.Quat.inverse(actual_group),
+  error := Rumoca.LieGroups.SE23.Quat.log_map(
+    Rumoca.LieGroups.SE23.Quat.product(
+      Rumoca.LieGroups.SE23.Quat.inverse(actual_group),
       reference_group));
   correction := se23TranslationalCorrection(
     error,
     gains[1:3],
     gains[4:6]);
-  rotation := LieGroups.SO3.Quat.to_DCM(state[7:10]);
+  rotation := Rumoca.LieGroups.SO3.Quat.to_DCM(state[7:10]);
   translation_control := reusableBoosterTranslationalControlLaw(
     reference[7:9], rotation * correction, vehicle[6:8], vehicle[2]);
   acceleration := translation_control[1:3];
@@ -633,9 +633,9 @@ algorithm
     force_quat_desired,
     vehicle[1],
     attitude_rate_limit);
-  attitude_error := LieGroups.SO3.Quat.log_map(
-    LieGroups.SO3.Quat.product(
-      LieGroups.SO3.Quat.inverse(state[7:10]),
+  attitude_error := Rumoca.LieGroups.SO3.Quat.log_map(
+    Rumoca.LieGroups.SO3.Quat.product(
+      Rumoca.LieGroups.SO3.Quat.inverse(state[7:10]),
       force_quat));
   reference_omega := quaternionReferenceRate(
     state[14:17], force_quat, vehicle[1]);
@@ -753,7 +753,7 @@ algorithm
     1, zeros(3), specific_force * dt, gyro * dt);
   right_increment := {0, 0, 0, 0, 0, -gravity * dt, 0, 0, 0};
   coupling := [0, dt; 0, 0];
-  predicted := LieGroups.SE23.Quat.exp_mixed(
+  predicted := Rumoca.LieGroups.SE23.Quat.exp_mixed(
     previous, left_increment, right_increment, coupling);
 end predictSe23EstimatorState;
 
@@ -777,7 +777,7 @@ protected
 algorithm
   transition := identity(9);
   process_covariance := zeros(9, 9);
-  rotation_previous := LieGroups.SO3.Quat.to_DCM(state_previous[7:10]);
+  rotation_previous := Rumoca.LieGroups.SO3.Quat.to_DCM(state_previous[7:10]);
   specific_force_skew := [
     0.0, -specific_force[3], specific_force[2];
     specific_force[3], 0.0, -specific_force[1];
@@ -852,8 +852,8 @@ algorithm
     state_next[axis] := state_predicted[axis] + correction[axis];
     state_next[axis + 3] := state_predicted[axis + 3] + correction[axis + 3];
   end for;
-  attitude_correction_quat := LieGroups.SO3.Quat.exp_map(correction[7:9]);
-  attitude_correction_quat := LieGroups.SO3.Quat.product(
+  attitude_correction_quat := Rumoca.LieGroups.SO3.Quat.exp_map(correction[7:9]);
+  attitude_correction_quat := Rumoca.LieGroups.SO3.Quat.product(
     state_predicted[7:10], attitude_correction_quat);
   for index in 1:4 loop
     state_next[index + 6] := attitude_correction_quat[index];
@@ -888,7 +888,7 @@ algorithm
   for index in 1:6 loop
     packet[index] := state[index];
   end for;
-  normalized_quat := LieGroups.SO3.Quat.normalize(state[7:10]);
+  normalized_quat := Rumoca.LieGroups.SO3.Quat.normalize(state[7:10]);
   for index in 1:4 loop
     packet[index + 6] := normalized_quat[index];
   end for;
@@ -1221,6 +1221,7 @@ protected
   Real deck_target[12];
 
   Real leg_r_b[3, 4] "Deployed landing-foot offsets in body coordinates [m]";
+  Rumoca.Collision.ContactPoint footContact[4] "Deployed foot-tip witnesses against the moving deck face";
   Real leg_position_w[3, 4];
   Real leg_velocity_w[3, 4];
   Real leg_position_deck[3, 4];
@@ -1416,7 +1417,7 @@ equation
     -deck_roll_rate * sin(deck_pitch)};
   deck_roll_display = deck_roll * 180.0 / pi;
   deck_pitch_display = deck_pitch * 180.0 / pi;
-  deck_rotation = LieGroups.SO3.Quat.to_DCM(deck_quat);
+  deck_rotation = Rumoca.LieGroups.SO3.Quat.to_DCM(deck_quat);
   deck_normal_w = deck_rotation * {0, 0, 1};
 
   engine_plane_position_w = position + rotation * {0, 0, -cg_to_foot};
@@ -1561,7 +1562,7 @@ equation
   acceleration_command = controller_command[14:16];
   moment_command = controller_command[20:22];
   thrust_request = controller_command[23];
-  rotation = LieGroups.SO3.Quat.to_DCM(quat);
+  rotation = Rumoca.LieGroups.SO3.Quat.to_DCM(quat);
   air_velocity_w = velocity - wind_velocity;
   body_velocity = transpose(rotation) * air_velocity_w;
 
@@ -1685,7 +1686,9 @@ equation
       + deck_normal_w[3] * leg_relative_velocity_w[3, leg];
     leg_tangent_velocity_w[:, leg] = leg_relative_velocity_w[:, leg]
       - leg_normal_speed[leg] * deck_normal_w;
-    leg_compression[leg] = max(0.0, -leg_position_deck[3, leg]);
+    footContact[leg] = Rumoca.MultiBodyLie.Collision.planeSphere(deck_position,
+      deck_normal_w, position, leg_position_w[:, leg] - position, 0.0);
+    leg_compression[leg] = max(0.0, -footContact[leg].gap);
     leg_contact_gate[leg] = leg_deploy * leg_on_deck[leg]
       * min(max(leg_compression[leg] / 0.05, 0.0), 1.0);
     leg_normal_force[leg] = leg_contact_gate[leg] * max(
@@ -1741,7 +1744,7 @@ equation
   der(position) = velocity;
   der(velocity) = (rotation * total_force_b + contact_force_w) / vehicle_mass + {0, 0, -gravity};
   quaternion_norm_error = quat[1]^2 + quat[2]^2 + quat[3]^2 + quat[4]^2 - 1.0;
-  quaternion_derivative = LieGroups.SO3.Quat.kinematics(quat, omega);
+  quaternion_derivative = Rumoca.LieGroups.SO3.Quat.kinematics(quat, omega);
   der(quat) = quaternion_derivative - quaternion_norm_error * quat;
   angular_momentum = inertia .* omega;
   der(omega) = (total_moment_b - cross(omega, angular_momentum)) ./ inertia;

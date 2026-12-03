@@ -97,7 +97,7 @@ test("book live runner can execute codegen scenarios", async () => {
   const liveSource = await readRepoFile("docs/user-guide/live/rumoca-live.js");
 
   assert.match(liveSource, /GALEC_CODEGEN_TARGETS/);
-  assert.match(liveSource, /function buildGalecCodegenWidget/);
+  assert.doesNotMatch(liveSource, /function buildGalecCodegenWidget/);
   assert.match(liveSource, /renderGalecFilesWithRuntime/);
   assert.match(liveSource, /renderGalecCFromAlgWithRuntime/);
   assert.match(liveSource, /Generate \.alg/);
@@ -112,15 +112,8 @@ test("book live runner can execute codegen scenarios", async () => {
   assert.match(liveSource, /C \.h\/\.c/);
   assert.match(liveSource, /rumoca-live-codegen-editor/);
 
-  const codegenWidget = liveSource.slice(
-    liveSource.indexOf("function buildGalecCodegenWidget"),
-    liveSource.indexOf("function buildWidget")
-  );
-  assert.doesNotMatch(codegenWidget, /Show DAE/);
-  assert.doesNotMatch(codegenWidget, /GPU/);
-  assert.doesNotMatch(codegenWidget, /Interactive/);
-  assert.doesNotMatch(codegenWidget, /solverLabel/);
-  assert.doesNotMatch(codegenWidget, /stopBtn/);
+  assert.match(liveSource, /settingsBtn.textContent = 'Settings'/);
+  assert.match(liveSource, /daeBtn.hidden = codegen/);
 
   const galecDocs = await readRepoFile("docs/user-guide/src/codegen/galec-efmi.md");
   assert.match(galecDocs, /```modelica,codegen/);

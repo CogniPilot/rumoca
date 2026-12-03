@@ -478,7 +478,7 @@ freestream sweeps in from the inlet and far-field boundaries. This is the
 heaviest example in the book (about 2,700 integrated states on the default
 grid): expect the first run to take a while.
 
-```modelica,interactive,gpu
+```modelica,interactive,gpu,live-inputs
 model AirfoilFlow "2-D flow over a NACA 2412: artificial compressibility + penalization"
   parameter Integer NX = 30 "Cells along the channel";
   parameter Integer NY = 18 "Cells across the channel";

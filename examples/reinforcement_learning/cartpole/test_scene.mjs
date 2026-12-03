@@ -19,3 +19,16 @@ frame(2,.3,12);expected([{episode:1,score:12}]);
 frame(2,0,0);expected([]);
 frame(3,1,NaN);expected([]);
 console.log('8 actual-function history controls PASS: normal/sparse/duplicate/reset/new-run/time-regression/nonfinite');
+
+// From the default +Z view, dragging the near side of the cart to the right
+// orbits the camera toward -X. The model's pole angle is independent of this.
+const position = { set(x,y,z) { Object.assign(this,{x,y,z}); }, toArray() { return [this.x,this.y,this.z]; } };
+const view = {
+  cam: { angle: Math.PI/2, elev: 0.12, dist: 5.3, target: {x:0,y:1.85,z:0} },
+  camera: {position,lookAt(){}}, canvas:{dataset:{}}, renderer:{render(){}},
+};
+context.orbitView(view,40,0);
+assert.ok(position.x < 0);
+assert.equal(view.cam.elev,0.12);
+context.orbitView(view,-40,0);
+assert.ok(Math.abs(position.x)<1e-10);

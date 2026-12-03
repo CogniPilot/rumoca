@@ -60,12 +60,14 @@ export function createSourceRootCacheResolver({ manifestUrl, fetchImpl = fetch }
       }
       const { url, payload } = await loadManifest();
       const entries = Array.isArray(payload?.roots) ? payload.roots : [];
+      const dedicated = entries.find((entry) => entry.cache
+        && roots.every((root) => sourceRootMatchesEntry(entry, root)));
       for (const sourceRoot of roots) {
         if (!entries.some((entry) => sourceRootMatchesEntry(entry, sourceRoot))) {
           throw new Error(`Source root is not staged for this runtime: ${sourceRoot}`);
         }
       }
-      const cache = trimMaybeString(payload?.cache);
+      const cache = trimMaybeString(dedicated?.cache || payload?.cache);
       if (!cache) {
         throw new Error('Parsed source-root cache is missing from the runtime manifest.');
       }
@@ -75,7 +77,8 @@ export function createSourceRootCacheResolver({ manifestUrl, fetchImpl = fetch }
 }
 
 export async function fetchGzipBytes(url, fetchImpl = fetch) {
-  const response = await fetchImpl(url);
+  const immutable = /\/cache-[0-9a-f]{64}\.bin\.gz$/.test(url);
+  const response = await fetchImpl(url, { cache: immutable ? "force-cache" : "default" });
   if (!response.ok) {
     throw new Error(`Parsed source-root cache is unavailable (${response.status})`);
   }

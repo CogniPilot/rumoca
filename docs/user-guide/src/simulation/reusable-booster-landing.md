@@ -1,7 +1,7 @@
 # Reusable Booster Autonomous Landing
 
 This live example starts a reusable orbital booster on a moving drone
-ship. Press `Space` to ignite the center engine. The stage performs a six-second
+ship. Select **Simulate**, then click the embedded scene. Press `Space` to ignite the center engine. The stage performs a six-second
 ascent burn, coasts through apogee, captures its descending state, and plans a
 return to the deck. A differential-flatness planner generates the landing
 reference, an `SE_2(3)` GPS/IMU error-state Kalman filter estimates the vehicle
@@ -9,6 +9,8 @@ state, and a geometric controller drives an illustrative hybrid allocation
 between the center-engine gimbal and RCS.
 
 ```modelica,interactive
+// rumoca-live-viewer: inline
+// rumoca-live-prebuilt: landing.dae.json.gz
 // rumoca-live-scenario: ../repo-examples/interactive/reusable_booster/rumoca-scenario.toml
 ```
 
@@ -25,12 +27,14 @@ run has no preset end time; it continues after touchdown so the landed state
 and deck motion remain observable until you stop or reset it. The upper-right
 badge shows mission phase, wind and gust speed, and deck roll/pitch. `T`
 switches between realtime and fast pacing, `F` toggles fullscreen, and `Q`
-stops the run.
+stops the run. Click outside the scene or press `Esc` to return keyboard input to the guide.
+Press `V` or tap **View** to switch between the chase view and the stage-mounted camera.
+On touchscreens the right stick orbits the chase camera and the left stick pans or zooms.
+Tap **Launch** or **Reset** to operate the autonomous demonstration.
 
 For a native run:
 
 ```bash
-cargo xtask repo modelica-deps ensure
 cargo run -p rumoca --release -- \
   sim -c examples/interactive/reusable_booster/rumoca-scenario.toml
 ```
@@ -76,7 +80,7 @@ Xhat = (phat, vhat, Rhat) in SE_2(3)
 ```
 
 At 10 Hz, piecewise-constant gyroscope and accelerometer measurements drive
-`LieGroups.SE23.Quat.exp_mixed`. The function implements the closed-form mixed
+`Rumoca.LieGroups.SE23.Quat.exp_mixed`. The function implements the closed-form mixed
 invariant propagation described in Purdue's
 [On Closed-Form Preintegration for a Class of Mixed-Invariant Systems in
 SE_n(3)](https://docs.lib.purdue.edu/cgi/viewcontent.cgi?article=1061&context=aaepubs):
@@ -87,7 +91,7 @@ Xhat(k+1) = exp(M dt) Xhat(k) exp(N dt)
 
 The call includes gravity as a world-frame right increment and the nilpotent
 position-velocity coupling matrix. This is the library implementation from the
-pinned CogniPilot `modelica_models` checkout; the example does not duplicate
+Rumoca Modelica Library’s checkout; the example does not duplicate
 the exponential.
 
 A 5 Hz synthetic differential-GPS position fix performs the Kalman correction.
@@ -111,7 +115,7 @@ delta = J_left(xi) K xi
 ```
 
 `inverse`, `product`, `log_map`, and `left_jacobian` come directly from the
-pinned CogniPilot `modelica_models` `LieGroups.SE23.Quat` package. Translation
+Rumoca Modelica Library’s `Rumoca.LieGroups.SE23.Quat` package. Translation
 feedback corrects the flatness acceleration, and an SO(3) inner loop aligns the
 booster axis with the resulting force vector. The inner loop tracks the
 geodesically rate-limited attitude command with per-axis gain vectors and
@@ -128,12 +132,16 @@ axial moment. RCS availability fades in between 80 and 120 m engine-plane
 altitude, its aggregate force/moment has an 80 ms first-order response, and its
 representative cold-gas mass flow contributes to vehicle mass depletion.
 Engine and RCS plume geometry, light, and opacity follow actual actuator state.
+Each of the four landing feet uses a zero-radius sphere at the contact tip.
+`Rumoca.MultiBodyLie.Collision.planeSphere` measures its signed gap to the
+barge’s moving upper face. The 88 m × 50 m deck footprint bounds the contact,
+and deployment, spring compression and relative foot velocity determine the load.
 Landing-foot tangential damping is regularized by a Coulomb cone, so friction
 is capped by normal load and vanishes for an unloaded foot.
 
 ## Embeddable eFMI Control Law
 
-The continuous vehicle and the CMM-based Lie-group preprocessing remain in the
+The continuous vehicle and the library Lie-group preprocessing remain in the
 simulation model. The force/moment feedback law behind them is a separate deep
 module with four vector inputs: translational terms, rotational terms, gain
 scales, and principal inertia. The 20 Hz simulation controller and the export
@@ -153,11 +161,10 @@ The native packaging command emits both a directory-form eFMU and a matching
 `.efmu` archive with Algorithm Code and Production Code representations:
 
 ```bash
-cargo xtask repo modelica-deps ensure
 cargo run -p rumoca -- \
   compile examples/interactive/reusable_booster/ReusableBoosterLanding.mo \
   --model ReusableBoosterEmbeddedControlLaw \
-  --source-root target/cmm/CMM-a642c381 \
+  --source-root modelica/Rumoca \
   --target galec-production \
   --output examples/interactive/reusable_booster/gen/control_law_efmu
 ```
@@ -224,7 +231,7 @@ dynamics, and four spring-damper landing contacts. The
 scene includes an interstage, nine-engine mount, deployed grid fins,
 articulated landing legs, and a scale-matched autonomous drone ship.
 
-After pressing **Capture**, mouse movement orbits and tilts the scene, the
+After clicking the scene, mouse movement orbits and tilts the scene, the
 middle or right mouse button pans, and the wheel zooms. Press `Escape` to
 release capture.
 

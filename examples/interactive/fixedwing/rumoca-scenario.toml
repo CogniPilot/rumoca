@@ -270,7 +270,7 @@ keys = "F"
 
 [[viewer.controls.keyboard]]
 action = "Camera"
-keys = "C"
+keys = "V"
 
 [[viewer.controls.keyboard]]
 action = "HUD"
@@ -305,3 +305,8 @@ pitch = "stick_pitch"
 roll = "stick_roll"
 throttle = "stick_throttle"
 yaw = "stick_yaw"
+
+[[viewer.camera]]
+name = "onboard"
+frame = "body"
+mount = [0.4, 0, 0.18]

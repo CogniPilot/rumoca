@@ -1,0 +1,1 @@
+../../../user-guide/src/assets/guide-editor-worker.js

@@ -51,9 +51,10 @@ assert.deepEqual(roots.roots.map(root => root.key).sort(), [
   "examples/reinforcement_learning/NeuralNetwork.mo",
   "examples/reinforcement_learning/cartpole/CartPole.mo",
   "examples/reinforcement_learning/cartpole/PolicySearch.mo",
+  "modelica/Rumoca",
   "target/cmm/CMM-a642c381",
   "target/msl/ModelicaStandardLibrary-4.1.0",
-], "the guide stages only RL dependencies and both pinned libraries");
+], "the guide stages the Rumoca Library, RL dependencies and pinned libraries");
 assert.ok(roots.cache, "the checked binary source-root cache must be staged");
 
 // The canonical server supplies the isolation headers used by the live book.
