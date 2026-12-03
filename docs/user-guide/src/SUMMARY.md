@@ -40,9 +40,13 @@
 - [Airfoil and Shipwreck Flow](./cfd/flow.md)
 - [Four-Seat Aircraft Cruise Design](./cfd/aircraft-design.md)
 
-# Reinforcement Learning
+# Neural Networks
 
 - [Neural Network Functions](./simulation/neural-network.md)
+- [TRELLIS.2 image to 3D](./simulation/trellis2.md)
+
+# Reinforcement Learning
+
 - [CartPole: Swing-Up and Balance](./simulation/cartpole.md)
 - [Canyon Run: Continuous Control](./simulation/canyon-run.md)
 
