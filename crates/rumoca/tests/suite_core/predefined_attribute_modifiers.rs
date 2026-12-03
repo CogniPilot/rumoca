@@ -67,3 +67,12 @@ fn a_modification_of_an_attribute_of_an_enumeration_is_refused_by_its_element() 
     );
     assert!(!error.contains("missing structured identity"), "{error}");
 }
+
+#[test]
+fn a_modifier_naming_no_attribute_of_an_enumeration_is_refused() {
+    assert_unknown_modifier(
+        "model C\n  type Color = enumeration(red, green);\n  Color c(foo = 1);\nequation\n  c = Color.red;\nend C;\n",
+        "C",
+        "foo",
+    );
+}

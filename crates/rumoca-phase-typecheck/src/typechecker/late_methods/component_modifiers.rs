@@ -24,9 +24,7 @@ impl TypeChecker {
         // MLS 3.7 §4.9.5: the attributes of an enumeration type are predefined
         // like those of Real, and have no elements either.
         if matches!(ty, Type::Enumeration(_)) {
-            for (modifier_name, modifier_expr) in &comp.modifications {
-                self.validate_builtin_attribute_elements(comp, modifier_name, modifier_expr);
-            }
+            self.validate_attribute_modifiers(comp_name, comp, "enumeration component");
             return;
         }
 
@@ -182,7 +180,14 @@ impl TypeChecker {
         if !matches!(ty, Type::Builtin(_)) {
             return;
         }
+        self.validate_attribute_modifiers(comp_name, comp, "builtin component");
+    }
 
+    /// MLS 3.7 §4.9: a component of a predefined or enumeration type is
+    /// modified only through the predefined attributes, so a modifier naming
+    /// none of them is refused by name; an attribute's own modification is
+    /// checked for elements it cannot have.
+    fn validate_attribute_modifiers(&mut self, comp_name: &str, comp: &Component, kind: &str) {
         for (modifier_name, modifier_expr) in &comp.modifications {
             if modifier_name.starts_with(rumoca_core::CONSTRAINEDBY_MOD_PREFIX) {
                 continue;
@@ -195,14 +200,14 @@ impl TypeChecker {
                 comp,
                 modifier_expr,
                 modifier_name,
-                "builtin component modifier",
+                &format!("{kind} modifier"),
             ) else {
                 continue;
             };
             self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
                 "ET001",
                 format!(
-                    "unknown modifier `{}` for builtin component `{}` of type `{}`",
+                    "unknown modifier `{}` for {kind} `{}` of type `{}`",
                     modifier_name, comp_name, comp.type_name
                 ),
                 "unknown modifier",
