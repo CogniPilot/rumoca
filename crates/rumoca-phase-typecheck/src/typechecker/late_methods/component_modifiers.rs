@@ -21,6 +21,14 @@ impl TypeChecker {
             self.validate_builtin_component_modifiers(comp_name, comp, type_table, type_id);
             return;
         }
+        // MLS 3.7 §4.9.5: the attributes of an enumeration type are predefined
+        // like those of Real, and have no elements either.
+        if matches!(ty, Type::Enumeration(_)) {
+            for (modifier_name, modifier_expr) in &comp.modifications {
+                self.validate_builtin_attribute_elements(comp, modifier_name, modifier_expr);
+            }
+            return;
+        }
 
         let Type::Class(class_ty) = ty else {
             return;
@@ -180,6 +188,7 @@ impl TypeChecker {
                 continue;
             }
             if Self::is_allowed_builtin_modifier(modifier_name) {
+                self.validate_builtin_attribute_elements(comp, modifier_name, modifier_expr);
                 continue;
             }
             let Some(span) = self.modifier_diagnostic_span(
@@ -200,6 +209,41 @@ impl TypeChecker {
                 span,
             ));
         }
+    }
+
+    /// MLS 3.7 §4.9: an attribute of a predefined or enumeration type has no
+    /// elements, so a modification of one (`Real x(start(y = 1))`) names an
+    /// element that does not exist; it is refused here by that element's
+    /// name, in OpenModelica's words.
+    fn validate_builtin_attribute_elements(
+        &mut self,
+        comp: &Component,
+        attribute: &str,
+        modifier_expr: &Expression,
+    ) {
+        let class_modification = match modifier_expr {
+            Expression::Binary {
+                op: rumoca_core::OpBinary::Assign,
+                lhs,
+                ..
+            } => lhs.as_ref(),
+            other => other,
+        };
+        let Expression::ClassModification { modifications, .. } = class_modification else {
+            return;
+        };
+        let Some((element, span)) = modifications.iter().find_map(nested_element) else {
+            return;
+        };
+        self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
+            "ET001",
+            format!(
+                "Modified element {attribute}.{element} not found in class {}",
+                comp.type_name
+            ),
+            "modified element not found",
+            span,
+        ));
     }
 
     fn modifier_diagnostic_span(
@@ -470,4 +514,23 @@ impl TypeChecker {
             .map_or(trimmed, |(prefix, _subscript)| prefix);
         root.trim().to_string()
     }
+}
+
+/// The element a nested modification names, and where it is written.
+fn nested_element(modification: &Expression) -> Option<(String, Span)> {
+    let target = match modification {
+        Expression::Modification { target, .. } | Expression::ClassModification { target, .. } => {
+            target
+        }
+        Expression::Binary {
+            op: rumoca_core::OpBinary::Assign,
+            lhs,
+            ..
+        } => match lhs.as_ref() {
+            Expression::ClassModification { target, .. } => target,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some((target.to_string(), modification.span()))
 }
