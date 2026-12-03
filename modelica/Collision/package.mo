@@ -602,6 +602,143 @@ package Collision "Rigid-shape queries and balanced contact wrenches"
     annotation(Documentation(info="<html><p>Tests for overlap along each of the three coordinate axes. See Ericson, <a href=\"https://realtimecollisiondetection.net/books/rtcd/toc/index.html\">Real-Time Collision Detection</a>, section 4.2.</p></html>"));
   end aabbOverlap;
 
+  function axialSolidSupport "Support witness of a sphere, box, or body-axis-aligned cylinder"
+    input Real shape[7] "Local centre [m], three half-extents [m], axis (0 box, -1 sphere, 1..3 cylinder)";
+    input Real direction[3] "Unit search direction in the body frame";
+    output Real witness[3](each unit="m") "Point resolved in the body frame";
+  protected
+    Integer axis;
+    Real offset[3], length, radius;
+  algorithm
+    axis := integer(shape[7]);
+    if axis == -1 then
+      offset := shape[4]*direction;
+    elseif axis == 0 then
+      for i in 1:3 loop
+        offset[i] := if abs(direction[i])>1e-7 then sign(direction[i])*shape[3+i] else 0;
+      end for;
+    else
+      offset := direction;
+      offset[axis] := 0;
+      length := sqrt(offset*offset);
+      radius := if axis==1 then shape[5] else shape[4];
+      offset := if length>1e-7 then (radius/length)*offset else zeros(3);
+      offset[axis] := if abs(direction[axis])>1e-7 then sign(direction[axis])*shape[3+axis] else 0;
+    end if;
+    witness := shape[1:3]+offset;
+  end axialSolidSupport;
+
+  function convexMeshAssemblyContact "Deepest support witness of an assembly against the face planes of a static convex mesh"
+    input Real position[3](each unit="m") "Body origin in the world frame";
+    input Real worldToBody[3,3];
+    input Real shapes[:,7] "Rows as specified by axialSolidSupport";
+    input Real meshPosition[3](each unit="m");
+    input Real worldToMesh[3,3] "Inverse linear mesh transform, including scale";
+    input Real planes[:,4] "Mesh-local outward plane normals and offsets";
+    input Real margin(unit="m")=0 "Maximum returned contact distance";
+    output ContactPoint contact "World-frame witnesses relative to the two origins";
+  protected
+    Real faces[size(planes,1),4], local[3], gradient[3], gradientLength;
+    Real gap, planeGap, arm[3], normal[3], witness[3], bestGap, bestArm[3], bestNormal[3];
+    Real worldArm[3], worldNormal[3];
+  algorithm
+    local := worldToMesh*(position-meshPosition);
+    for face in 1:size(planes,1) loop
+      gradient := transpose(worldToMesh)*planes[face,1:3];
+      gradientLength := sqrt(gradient*gradient);
+      faces[face,:] := cat(1,worldToBody*gradient,{local*planes[face,1:3]-planes[face,4]})/gradientLength;
+    end for;
+    bestGap := margin;
+    bestArm := zeros(3);
+    bestNormal := zeros(3);
+    for part in 1:size(shapes,1) loop
+      gap := 0;
+      arm := zeros(3);
+      normal := zeros(3);
+      for face in 1:size(planes,1) loop
+        witness := axialSolidSupport(shapes[part,:],-faces[face,1:3]);
+        planeGap := witness*faces[face,1:3]+faces[face,4];
+        if face==1 or planeGap>gap then
+          gap := planeGap;
+          arm := witness;
+          normal := faces[face,1:3];
+        end if;
+        if gap>=bestGap then break; end if;
+      end for;
+      if gap<bestGap then
+        bestGap := gap;
+        bestArm := arm;
+        bestNormal := normal;
+      end if;
+    end for;
+    worldArm := transpose(worldToBody)*bestArm;
+    worldNormal := transpose(worldToBody)*bestNormal;
+    contact := ContactPoint(bestGap,worldNormal,worldArm,position-meshPosition+worldArm-bestGap*worldNormal);
+    annotation(Documentation(info="<html><p>Evaluates the mesh face planes as separating axes. This is conservative at edges and corners. It returns a single contact for the assembly so overlapping parts do not multiply the reaction. Supply a nonempty, closed, convex mesh with outward-oriented faces.</p></html>"));
+  end convexMeshAssemblyContact;
+
+  function convexMeshSceneWrench "Force and moment of a compound body against transformed instances of a static convex mesh"
+    input Real position[3](each unit="m") "Body origin in the world frame";
+    input Real worldToBody[3,3];
+    input Real velocity[3](each unit="m/s") "Velocity of the origin in world axes";
+    input Real angularVelocity[3](each unit="rad/s") "Angular velocity in world axes";
+    input Real shapes[:,7] "Body-local solid data as specified by axialSolidSupport";
+    input Real reach(unit="m") "Radius enclosing the assembly about its origin";
+    input Real meshes[:,13] "World centre, enclosing radius, and row-major inverse linear transform";
+    input Real planes[:,4] "Outward planes of the shared convex mesh";
+    input Material material;
+    input Real margin(unit="m");
+    input Real penetrationLimit(unit="m") "Positive cap on penetration in the compliant force law";
+    output Real force[3](each unit="N") "Total contact force in world axes";
+    output Real moment[3](each unit="N.m") "Total contact moment about the body origin in world axes";
+  protected
+    Real worldToMesh[3,3], load[3];
+    ContactPoint point;
+  algorithm
+    force := zeros(3);
+    moment := zeros(3);
+    for mesh in 1:size(meshes,1) loop
+      if sphereBoundsOverlap(position,reach+margin,meshes[mesh,1:3],meshes[mesh,4]) then
+        worldToMesh := {{meshes[mesh,4+3*(row-1)+col] for col in 1:3} for row in 1:3};
+        point := convexMeshAssemblyContact(position,worldToBody,shapes,
+          meshes[mesh,1:3],worldToMesh,planes,margin);
+        if point.gap<margin then
+          point.gap := max(-penetrationLimit,point.gap);
+          load := contactForce(point,velocity+cross(angularVelocity,point.armA),material);
+          force := force+load;
+          moment := moment+cross(point.armA,load);
+        end if;
+      end if;
+    end for;
+  end convexMeshSceneWrench;
+
+  function rollingCylinderContact "Compliant tread contact against a horizontal plane"
+    input Real centre[3](each unit="m"), axis[3] "Wheel centre and unit axle in world axes";
+    input Real velocity[3](each unit="m/s"), angularVelocity[3](each unit="rad/s");
+    input Real groundHeight(unit="m"), radius(unit="m"), halfWidth(unit="m");
+    input Real stiffness(unit="N/m"), damping(unit="s/m"), eps(unit="m");
+    input Real rollSpeed(unit="m/s"), lateralSpeed(unit="m/s") "Slip scales in the two tread directions";
+    output Real arm[3](each unit="m"), force[3](each unit="N");
+  protected
+    Real radial[3], rolling[3], lateral[3], contactVelocity[3];
+    Real horizontal, penetration, normal, slipForward, slipSide;
+  algorithm
+    horizontal := sqrt(axis[1]^2+axis[2]^2+1e-10);
+    radial := {0,0,1}-axis[3]*axis;
+    arm := -radius*radial/horizontal-halfWidth*axis[3]*axis/sqrt(axis[3]^2+.04^2);
+    penetration := groundHeight-centre[3]-arm[3];
+    force := zeros(3);
+    if penetration> -50*eps then
+      contactVelocity := velocity+cross(angularVelocity,arm);
+      normal := stiffness*contactSoftplus(penetration,eps)*contactSoftplus(1-damping*contactVelocity[3],.05);
+      rolling := {axis[2],-axis[1],0}/horizontal;
+      lateral := {-rolling[2],rolling[1],0};
+      slipForward := (contactVelocity*rolling)/rollSpeed;
+      slipSide := (contactVelocity*lateral)/lateralSpeed;
+      force := {0,0,normal}-normal*(slipForward*rolling+slipSide*lateral)/sqrt(1+slipForward^2+slipSide^2);
+    end if;
+  end rollingCylinderContact;
+
   function boundsProjectionMin "Minimum projection of a local box onto a supplied axis"
     input Real lower[3](each unit="m"),upper[3](each unit="m");
     input Real axis[3];

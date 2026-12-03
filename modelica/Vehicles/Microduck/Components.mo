@@ -577,13 +577,15 @@ package Components "Editable component defaults for the Microduck assembly"
       centre={{-footLength/2,-footWidth/2,0},{-footLength/2,footWidth/2,0},{footLength/2,-footWidth/2,0},{footLength/2,footWidth/2,0}},
       radius=fill(0.003,4),k=10000,mu=0.8);
   end SoleContact;
-  model BodyContact "One ground-contact sphere at a point of a body"
+  model BodyContact "Configurable contact spheres attached to one robot link"
     parameter Real point[3](each unit = "m")=zeros(3);
     parameter Real radiusValue(unit = "m")=0.012;
+    parameter Real sphereCentres[:,3](each unit = "m")={point};
+    parameter Real sphereRadii[size(sphereCentres,1)](each unit = "m")=fill(radiusValue,size(sphereCentres,1));
     extends MultiBodyLie.Contact.GroundContactBody(
-      n=1,
-      centre={point},
-      radius={radiusValue},
+      n=size(sphereCentres,1),
+      centre=sphereCentres,
+      radius=sphereRadii,
       k=10000,
       mu=0.8
     );

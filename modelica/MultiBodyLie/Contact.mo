@@ -1,9 +1,9 @@
 within MultiBodyLie;
-package Contact "Smooth sphere contact against the ground plane z = 0 (world z up)"
+package Contact "Smooth sphere contact against a horizontal surface (world z up)"
   // Ground contact for MultiBody bodies, written as plain Modelica math.
   //
   // Each body carries a list of contact spheres fixed in its frame_a. Against the ground
-  // plane z = 0 every common shape reduces exactly to spheres: a sphere is itself, a capsule
+  // plane every common shape reduces exactly to spheres: a sphere is itself, a capsule
   // is the two spheres at the ends of its segment (the lowest point of a segment is always
   // an endpoint), and a box is its eight corners with radius zero.
   //
@@ -24,6 +24,10 @@ package Contact "Smooth sphere contact against the ground plane z = 0 (world z u
     parameter Real eps(unit = "m") = 1e-4 "Penetration smoothing [m]";
     parameter Real v_eps(unit = "m/s") = 0.01 "Friction regularization speed [m/s]";
     input Real v0[3](each unit = "m/s") "Velocity of the frame_a origin, world frame [m/s]";
+    input Real groundHeight(unit = "m") = 0 "World elevation of the contact plane";
+    input Real additionalForce[3](each unit = "N") = zeros(3) "Additional contact force in world axes";
+    input Real additionalMoment[3](each unit = "N.m") = zeros(3) "Additional contact moment about frame_a, in world axes";
+    output Real worldSpheres[n,4](each unit = "m") "World sphere centres and radii";
     Interfaces.Frame_a frame_a;
     Forces.WorldForceAndTorque wrench(resolveInFrame = Types.ResolveInFrameB.world, animation = false);
     Real f[3](each unit = "N") "Total contact force, world frame [N]";
@@ -31,13 +35,17 @@ package Contact "Smooth sphere contact against the ground plane z = 0 (world z u
     Real fz(unit = "N") "Total normal force [N]";
   equation
     connect(frame_a, wrench.frame_b);
-    (f, tau) = groundWrench(frame_a.r_0, frame_a.R.T, frame_a.R.w, v0, centre, radius, k, d, mu, eps, v_eps);
+    (f, tau) = groundWrench(frame_a.r_0, frame_a.R.T, frame_a.R.w, v0, centre, radius, k, d, mu, eps, v_eps, groundHeight);
     fz = f[3];
-    wrench.force = f;
-    wrench.torque = tau;
+    wrench.force = f + additionalForce;
+    wrench.torque = tau + additionalMoment;
+    for sphere in 1:n loop
+      worldSpheres[sphere,1:3] = frame_a.r_0 + transpose(frame_a.R.T)*centre[sphere,:];
+      worldSpheres[sphere,4] = radius[sphere];
+    end for;
   end GroundContactBody;
 
-  function groundWrench "Contact force and torque of a body's spheres against the plane z = 0"
+  function groundWrench "Contact force and torque of a body's spheres against a horizontal plane"
     input Real r0[3](each unit = "m") "frame_a origin, world [m]";
     input Real T[3, 3] "World-to-frame_a rotation";
     input Real w[3](each unit = "rad/s") "Angular velocity, resolved in frame_a [rad/s]";
@@ -49,6 +57,7 @@ package Contact "Smooth sphere contact against the ground plane z = 0 (world z u
     input Real mu;
     input Real eps(unit = "m");
     input Real v_eps(unit = "m/s");
+    input Real groundHeight(unit = "m") = 0 "World elevation of the contact plane";
     output Real f[3](each unit = "N") "Force, world [N]";
     output Real tau[3](each unit = "N.m") "Torque about r0, world [N.m]";
   protected
@@ -64,10 +73,10 @@ package Contact "Smooth sphere contact against the ground plane z = 0 (world z u
     for i in 1:size(centre, 1) loop
       arm := transpose(T) * centre[i, :];
       // Broad phase: a sphere more than 50 smoothing lengths above the ground carries no force.
-      if r0[3] + arm[3] - radius[i] < 50 * eps then
+      if r0[3] + arm[3] - radius[i] - groundHeight < 50 * eps then
         lowest := arm - {0, 0, radius[i]};
         v := v0 + cross(transpose(T) * w, lowest);
-        fn := k * contactSoftplus(-(r0[3] + lowest[3]), eps) * contactSoftplus(1 - d * v[3], 0.05);
+        fn := k * contactSoftplus(groundHeight - (r0[3] + lowest[3]), eps) * contactSoftplus(1 - d * v[3], 0.05);
         vt := sqrt(v[1] ^ 2 + v[2] ^ 2 + v_eps ^ 2);
         fi := {-mu * fn * v[1] / vt, -mu * fn * v[2] / vt, fn};
         f := f + fi;
