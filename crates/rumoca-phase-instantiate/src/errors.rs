@@ -410,8 +410,8 @@ pub enum InstantiateError {
     },
 
     /// A record constructor call whose arguments do not match the record's
-    /// inputs (more positional arguments than inputs, or a positional argument
-    /// after a named one).
+    /// inputs (more positional arguments than inputs, a positional argument after a
+    /// named one, an input given twice, or a name that is no input).
     #[error("record constructor `{record}`: {reason}")]
     #[diagnostic(
         code(rumoca::instantiate::EI037),

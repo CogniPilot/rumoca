@@ -148,6 +148,7 @@ fn bind_constructor_arguments(
             inputs.len()
         )));
     }
+    refuse_unfilled_slots(&args[positional..], &inputs[..positional], inputs).map_err(refuse)?;
     let token_type = comp.parts.last().map_or(0, |part| part.ident.token_type);
     let mut bound = Vec::with_capacity(args.len());
     let mut args = args.into_iter();
@@ -172,6 +173,31 @@ fn bind_constructor_arguments(
     }
     bound.extend(args);
     Ok(bound)
+}
+
+/// Why the named arguments `named` do not each fill an input of their own
+/// (MLS 3.7 §12.4.1): one names no input, or an input `positional` or an
+/// earlier named argument already fills.
+fn refuse_unfilled_slots(
+    named: &[ast::Expression],
+    positional: &[ast::RecordConstructorInput],
+    inputs: &[ast::RecordConstructorInput],
+) -> Result<(), String> {
+    let mut filled: Vec<&str> = positional.iter().map(|input| input.name.as_str()).collect();
+    for argument in named {
+        let ast::Expression::NamedArgument { name, .. } = argument else {
+            continue;
+        };
+        let name = name.text.as_ref();
+        if !inputs.iter().any(|input| input.name == name) {
+            return Err(format!("it has no input `{name}`"));
+        }
+        if filled.contains(&name) {
+            return Err(format!("its input `{name}` is given twice"));
+        }
+        filled.push(name);
+    }
+    Ok(())
 }
 
 /// MLS 3.7 §12.6: a record component that does not allow a modification (a

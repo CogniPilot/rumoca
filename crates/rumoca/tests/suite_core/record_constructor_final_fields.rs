@@ -143,3 +143,27 @@ end P;
         "{message}"
     );
 }
+
+/// MLS 3.7 §12.4.1: each argument of a constructor call fills an input of its
+/// own. OpenModelica refuses all four.
+#[test]
+fn a_constructor_call_filling_no_input_of_its_own_is_refused() {
+    for (call, reason) in [
+        ("R(1, a = 2)", "input `a` is given twice"),
+        ("R(a = 1, a = 2)", "input `a` is given twice"),
+        ("R(1, zz = 2)", "no input `zz`"),
+        ("R(a = 1, b = 2, zz = 3)", "no input `zz`"),
+    ] {
+        let source = format!(
+            "record R\n  Real a;\n  Real b = 7;\nend R;\nmodel W\n  R r = {call};\n  Real y = r.a;\nend W;\n"
+        );
+        let Err(error) = Compiler::new().model("W").compile_str(&source, "W.mo") else {
+            panic!("{call} must be refused");
+        };
+        let message = format!("{error:?}");
+        assert!(
+            message.contains("EI037") && message.contains(reason),
+            "{call}: {message}"
+        );
+    }
+}
