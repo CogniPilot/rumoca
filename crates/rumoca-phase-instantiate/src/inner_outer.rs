@@ -78,6 +78,8 @@ pub(crate) fn retry_with_synthetic_inners(
 
     let mut ctx = InstantiateContext::with_options(options);
     ctx.index_source_scopes(tree);
+    ctx.issue_record_constructors(tree)
+        .map_err(SyntheticInnerError::SourceContext)?;
     let mut overlay = super::entry::begin_root_overlay(tree, &mut ctx, model);
     let root_instance_id = overlay.alloc_id();
 

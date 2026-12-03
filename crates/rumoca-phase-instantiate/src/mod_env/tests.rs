@@ -1364,6 +1364,8 @@ fn test_propagate_record_binding_projects_through_unique_constructor_record_fiel
     tree.def_map.insert(outer_def_id, "Pkg.Outer".to_string());
 
     let mut ctx = InstantiateContext::new();
+    ctx.issue_record_constructors(&tree)
+        .expect("the record constructor table is issued");
     let binding_expr = ast::Expression::FunctionCall {
         comp: ast::ComponentReference {
             local: false,

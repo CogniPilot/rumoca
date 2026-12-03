@@ -1,4 +1,6 @@
 use super::*;
+
+mod record_calls;
 use rumoca_core::DefId;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -55,6 +57,16 @@ pub(crate) fn propagate_record_binding_to_fields(
         &nested_class.components
     } else {
         &effective
+    };
+    // MLS 3.7 §12.6: the binding's record constructor calls, each in its one
+    // bound form (named arguments in input order) before any field is taken.
+    let (value, source) =
+        record_calls::normalize_binding(tree, &ctx.record_constructors, &binding)?;
+    let binding = RecordBindingProjection {
+        value: &value,
+        source: source.as_ref(),
+        source_scope: binding.source_scope,
+        each: binding.each,
     };
     let preserve_declared_defaults =
         is_default_record_constructor_call(binding.value, nested_class)
@@ -415,9 +427,8 @@ fn constructor_projected_field_binding(
     } else {
         &effective
     };
-    refuse_binding_a_final_field(comp, args, components, binding_expr)?;
 
-    if let Some(arg_binding) = constructor_argument_field_binding(args, components, field_name) {
+    if let Some(arg_binding) = constructor_argument_field_binding(args, field_name) {
         return Ok(Some(arg_binding));
     }
 
@@ -426,66 +437,19 @@ fn constructor_projected_field_binding(
         .and_then(|component| component.binding.clone()))
 }
 
-/// MLS 3.7 §12.6: a record component that does not allow a modification (a
-/// `final` one) is not an input of the record's constructor, but the fields
-/// here are bound over every component, so a positional argument or one
-/// naming a `final` field would bind the wrong field. Such a call is refused
-/// (EI036) rather than giving the record wrong values.
-fn refuse_binding_a_final_field(
-    comp: &ast::ComponentReference,
-    args: &[ast::Expression],
-    components: &IndexMap<String, ast::Component>,
-    binding_expr: &ast::Expression,
-) -> InstantiateResult<()> {
-    let Some((first_final, _)) = components.iter().find(|(_, component)| component.is_final) else {
-        return Ok(());
-    };
-    let named_final = args.iter().find_map(|arg| match arg {
-        ast::Expression::NamedArgument { name, .. }
-            if components
-                .get(name.text.as_ref())
-                .is_some_and(|component| component.is_final) =>
-        {
-            Some(name.text.to_string())
-        }
-        _ => None,
-    });
-    let reason = match named_final {
-        Some(field) => format!("its field `{field}` is final, so it is not a constructor input"),
-        None if args
-            .iter()
-            .any(|arg| !matches!(arg, ast::Expression::NamedArgument { .. })) =>
-        {
-            format!("positional arguments are not bound while its field `{first_final}` is final")
-        }
-        None => return Ok(()),
-    };
-    Err(Box::new(InstantiateError::unbound_final_record_field(
-        comp.to_string(),
-        reason,
-        binding_expr.span(),
-    )))
-}
-
+/// The argument a constructor call gives the field `field_name`. Every record
+/// constructor call is in its bound form (`record_calls`): its arguments are
+/// named, so none is taken by its position.
 fn constructor_argument_field_binding(
     args: &[ast::Expression],
-    components: &IndexMap<String, ast::Component>,
     field_name: &str,
 ) -> Option<ast::Expression> {
-    if let Some(named) = args.iter().find_map(|arg| match arg {
+    args.iter().find_map(|arg| match arg {
         ast::Expression::NamedArgument { name, value, .. } if name.text.as_ref() == field_name => {
             Some(value.as_ref().clone())
         }
         _ => None,
-    }) {
-        return Some(named);
-    }
-
-    let field_index = components.keys().position(|name| name == field_name)?;
-    args.iter()
-        .filter(|arg| !matches!(arg, ast::Expression::NamedArgument { .. }))
-        .nth(field_index)
-        .cloned()
+    })
 }
 
 fn constructor_class_for_call<'a>(

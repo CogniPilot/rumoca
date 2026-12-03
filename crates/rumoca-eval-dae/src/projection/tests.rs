@@ -11,6 +11,7 @@ mod linear_solve;
 mod literal_update_sweeps;
 mod ordered_fold_replay;
 mod parameter_fragment_reuse;
+mod point_invariant_folds;
 mod profiled_folds;
 mod query;
 mod record_comprehension;

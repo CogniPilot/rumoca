@@ -40,10 +40,12 @@
 //! This module is designed to be extensible and serves as the foundation for parsing,
 //! analyzing, and generating code for the custom language or model representation.
 
+mod component_modifications;
 pub mod declared_constants;
 mod external_object;
 pub mod instance;
 mod modelica;
+pub use component_modifications::{DeriveResult, ModificationDeriveError};
 mod modification_merge;
 pub use modification_merge::{ClassifyNested, MergeRefusal, NestedArguments};
 mod nodes;
@@ -91,7 +93,7 @@ pub use instance::{
     ClassInstanceData, ClassOverride, ClassOverrideMap, InstanceBranchSelection,
     InstanceConnection, InstanceConnectionEndpoint, InstanceConnectionFamily, InstanceData,
     InstanceEquation, InstanceOverlay, InstanceStatement, InstancedTree, ModificationEnvironment,
-    ModificationValue, QualifiedName,
+    ModificationValue, QualifiedName, RecordConstructorInput, RecordConstructorTable,
 };
 pub use scope::{Import as ScopeImport, InheritedMember, Scope, ScopeKind, ScopeTree};
 pub use state_machines::{State, StateMachine, StateMachineState, StateMachines, Transition};

@@ -511,7 +511,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                     .function_context
                     .parameter_argument(parameter)
                     .expect("instantiation proof resolves this function parameter");
-                self.rebuild_instantiated_assigned_argument(argument, checked)
+                self.rebuild_instantiated_assigned_argument(argument, checked, provenance)
             }
             // A model expression inside a structured family carries the family's
             // binder domain but no function scope; it needs no argument
@@ -540,24 +540,29 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
     }
 
     /// The argument an instantiated parameter that may arrive absent stands
-    /// for. A checked read reads a forwarded field with the presence check of
-    /// a plain field read; an unchecked use keeps forwarding it.
+    /// for: a function differentiated through its body passes the parameter on
+    /// (`mid(x, r) = hvl(x, r)`), and the forward it receives stays a forward.
+    ///
+    /// A checked read of a forwarded field is refused: no differentiation the
+    /// structural phase admits reads one (a body that reads such a field leaves
+    /// its preferred state unchosen, ES017), so it gets no untested meaning.
     fn rebuild_instantiated_assigned_argument(
         &mut self,
         argument: dae::ExprId<'source>,
         checked: bool,
+        provenance: dae::DaeProvenance,
     ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
         let forwarded = self
             .source
             .expression(argument)
             .expect("instantiated expression resolves")
             .operation();
-        match forwarded {
-            dae::ExpressionOperation::PassAssigned { operand } if checked => {
-                self.rebuild_instantiated(operand)
-            }
-            _ => self.rebuild_instantiated(argument),
+        if checked && matches!(forwarded, dae::ExpressionOperation::PassAssigned { .. }) {
+            return Err(dae::DaeConstructionError::InvalidAssignedStatePass {
+                span: provenance.span(),
+            });
         }
+        self.rebuild_instantiated(argument)
     }
 
     #[expect(

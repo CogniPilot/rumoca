@@ -822,6 +822,16 @@ fn register_template_filters(env: &mut Environment<'static>) {
 /// Create a minijinja environment with all custom filters and functions.
 fn create_environment() -> Environment<'static> {
     let mut env = Environment::new();
+    configure_environment(&mut env);
+    register_filters_and_symbols(&mut env);
+    register_render_functions(&mut env);
+    dae_diagnostics::register(&mut env);
+    env
+}
+
+/// The environment's settings, its build-wide globals, and the shared
+/// templates every target manifest publishes.
+fn configure_environment(env: &mut Environment<'static>) {
     // Artifact bytes are target-owned. Preserve an explicit final newline so
     // strict text and compiler formats can state their EOF policy in templates.
     env.set_keep_trailing_newline(true);
@@ -871,8 +881,11 @@ fn create_environment() -> Environment<'static> {
         env.add_template(shared.name, shared.source)
             .expect("build-time checked shared template must parse");
     }
+}
 
-    register_template_filters(&mut env);
+/// Filters, and the helpers for target-local emitted symbols.
+fn register_filters_and_symbols(env: &mut Environment<'static>) {
+    register_template_filters(env);
     env.add_function(
         "inactive_assertion_message",
         pure_call_families::inactive_assertion_message,
@@ -887,7 +900,10 @@ fn create_environment() -> Environment<'static> {
     env.add_function("wgsl_real_power_prelude", || {
         include_str!("wgsl_real_power.wgsl")
     });
+}
 
+/// Functions that render expressions, equations and statements.
+fn register_render_functions(env: &mut Environment<'static>) {
     // Custom functions for expression rendering
     env.add_function(
         "real_extremum_prelude",
@@ -958,9 +974,6 @@ fn create_environment() -> Environment<'static> {
     // Custom function for detecting self-referential (builtin alias) functions
     env.add_function("is_self_call", is_self_call_function);
     env.add_function("fail", fail_function);
-    dae_diagnostics::register(&mut env);
-
-    env
 }
 
 /// Sanitize a name for use as a simple emitted identifier.

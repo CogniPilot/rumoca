@@ -302,6 +302,9 @@ impl ScopeFrame {
 pub struct InstantiateContext {
     /// Diagnostics collector.
     pub diags: Diagnostics,
+    /// MLS 3.7 §12.6: the record constructor table, issued once from each
+    /// record class's effective components before the model is instantiated.
+    pub(crate) record_constructors: ast::RecordConstructorTable,
     /// Current context path during instantiation.
     context_path: Vec<(String, Vec<i64>)>,
     /// Resolve identity for each corresponding component-path segment.
@@ -395,6 +398,7 @@ impl InstantiateContext {
     pub fn with_options(options: InstantiateOptions) -> Self {
         Self {
             diags: Diagnostics::new(),
+            record_constructors: ast::RecordConstructorTable::default(),
             context_path: Vec::new(),
             context_path_def_ids: Vec::new(),
             next_instance_id: 0,

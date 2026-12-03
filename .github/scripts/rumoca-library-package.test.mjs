@@ -17,7 +17,7 @@ test('the release zip holds modelica/ and opens with the vendor-independent line
     execFileSync('unzip', ['-q', join(out, 'rumoca-library-1.2.3.zip'), '-d', out]);
     const library = join(out, 'rumoca-library-1.2.3');
     const committed = execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD:modelica'],
-      { cwd: repo, encoding: 'utf8' }).trim().split('\n').sort();
+      { cwd: repo, encoding: 'utf8' }).trim().split('\n').concat(['LICENSE', 'NOTICE']).sort();
     const packaged = readdirSync(library, { recursive: true, withFileTypes: true })
       .filter(entry => !entry.isDirectory())
       .map(entry => join(entry.parentPath, entry.name).slice(library.length + 1)).sort();

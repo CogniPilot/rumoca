@@ -162,7 +162,7 @@ fn description(package: &str) -> String {
 }
 
 #[test]
-fn modelica_holds_only_packages_and_their_notices() {
+fn modelica_holds_only_packages_and_its_readme() {
     let library = modelica_root();
     let roots: Vec<_> = fs::read_dir(library.parent().unwrap())
         .unwrap()
@@ -187,13 +187,7 @@ fn modelica_holds_only_packages_and_their_notices() {
     files.sort();
     assert_eq!(
         files,
-        [
-            "LICENSE",
-            "NOTICE",
-            "README.md",
-            "package.mo",
-            "package.order"
-        ],
+        ["README.md", "package.mo", "package.order"],
         "modelica/ holds packages only (docs/modelica/CONTRIBUTING.md)"
     );
     for package in packages() {

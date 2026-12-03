@@ -174,11 +174,15 @@ end UsesC;
             .get_by_qualified_name("C.'constructor'.fromInteger")
             .is_some()
     );
-    // The current typed boundary cannot yet choose between the retained
-    // overloads. MLS §14.3.3 selection may later make this source legal; until
-    // then it must fail closed without borrowing a default from either child.
+    // `C(1)` is a valid match for both constructor functions (an Integer
+    // argument fills a Real input), so the call is refused as ambiguous (MLS
+    // 3.7 §14.2, §14.3) rather than built from either child's default.
     let error = session
         .compile_model_flat_strict_reachable_uncached_with_recovery("UsesC")
-        .expect_err("two identity constructors cannot donate an arbitrary default");
-    assert!(error.contains("input `im` has no argument and no default"));
+        .expect_err("two matching constructor functions cannot donate an arbitrary default");
+    assert!(
+        error.contains("more than one `'constructor'` function takes these arguments"),
+        "{error}"
+    );
+    assert!(!error.contains("has no argument and no default"), "{error}");
 }

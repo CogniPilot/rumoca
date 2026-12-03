@@ -1,8 +1,11 @@
-modelica_models (CogniPilot Modelica Models)
-Copyright 2026 CogniPilot Foundation
+rumoca
+Copyright 2025-2026 CogniPilot Foundation
 
 This product includes software developed by the CogniPilot Foundation.
 See LICENSE for the Apache License, Version 2.0.
+
+The sections below concern the Rumoca Library in modelica/Rumoca/, released as
+rumoca-library-<version>.zip; their paths are relative to modelica/Rumoca/.
 
 World Magnetic Model 2025
 -------------------------

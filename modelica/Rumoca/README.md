@@ -64,7 +64,7 @@ Each package documents its own classes.
 
 ## License
 
-Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache-2.0; see [LICENSE](../../LICENSE) and [NOTICE](../../NOTICE) at the repository root. The release zip carries both at its root.
 
 Contributing: [docs/modelica/CONTRIBUTING.md](../../docs/modelica/CONTRIBUTING.md).
 Originally developed as CogniPilot/modelica_models.
@@ -87,8 +87,8 @@ The system supplies ENU station positions. The world returns wind, water velocit
 
 McAllister Park and Farm share the Lafayette terrain survey. McAllister Park adds the Wabash River with a prescribed current and an estimated submerged bed. Farm uses the dry terrain and an authored agricultural layout. Both packages include a downloadable 3D scene and preview. [McAllister Park sources](Worlds/McAllisterPark/Resources/README.md) · [Farm sources](Worlds/Farm/Resources/README.md).
 
-The Modelica sources, package metadata, original browser code and documentation are distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for authors, source projects and model-specific credits. The Ocean harbor terrain, fish models, crane, hull-flow cases and caustic tile were adapted from [CogniPilot Ocean Web](https://github.com/CogniPilot/ocean_web). The Auckland rig uses published AC33 sail geometry and tap positions.
+The Modelica sources, package metadata, original browser code and documentation are distributed under the [Apache License 2.0](../../LICENSE). See [NOTICE](../../NOTICE) for authors, source projects and model-specific credits. The Ocean harbor terrain, fish models, crane, hull-flow cases and caustic tile were adapted from [CogniPilot Ocean Web](https://github.com/CogniPilot/ocean_web). The Auckland rig uses published AC33 sail geometry and tap positions.
 
-Every shared music and sound file has its own row with creator, source, license and edits in the [audio README](Worlds/Resources/Audio/README.md). The preview images, GLBs and visualization modules under the individual system and world packages are credited in [NOTICE](NOTICE), including the RDD2 preview by Cafitz3D (CC BY 4.0) and the marine-animal and diver artwork based on Quaternius assets (CC0).
+Every shared music and sound file has its own row with creator, source, license and edits in the [audio README](Worlds/Resources/Audio/README.md). The preview images, GLBs and visualization modules under the individual system and world packages are credited in [NOTICE](../../NOTICE), including the RDD2 preview by Cafitz3D (CC BY 4.0) and the marine-animal and diver artwork based on Quaternius assets (CC0).
 
 The Hobie race predictor and planner are adapted from the Apache-2.0 Ocean Web NPC controller. Sailing tactics own the VMG course selection. The three-knot Hobie predictor owns the sail polar, wind scenarios, heading limits and mark-approach cost. The reusable sampling update and coordinate-search step are in [Control.Mpc](Control/Mpc).

@@ -45,6 +45,7 @@ impl<'dae> Projection<'_, 'dae> {
                     .ok_or(ProjectionError::IntegerOverflow { span })
             }
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Binder(binder)) => {
+                self.binder_reads.push(binder.domain().index());
                 crate::domain_point_integer(
                     binder.domain(),
                     binder.ordinal() as usize,
@@ -79,6 +80,7 @@ impl<'dae> Projection<'_, 'dae> {
                 self.integer_binary_expression(operator, lhs, rhs, scalar_index, span)
             }
             dae::ExpressionOperation::Conditional(_) if node.value_type().is_scalar() => {
+                self.binder_reads.push(super::ALL_DOMAINS);
                 let points = &self.domain_contexts.points;
                 crate::FunctionCallContext::integer_at_domain_point(self.view, expression, points)
                     .ok_or(ProjectionError::DynamicSubscript { span })
