@@ -8,9 +8,13 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Rumoca is a Modelica compiler written in Rust. It reads Modelica packages, simulates their differential-algebraic equations, and exports symbolic systems and generated code for use in other tools.
+Rumoca is a Modelica compiler and simulator written in Rust.
 
 **[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Playground](https://cognipilot.github.io/rumoca/)**
+
+## Why Rumoca Exists
+
+Engineers often need the same model for simulation, controller design, and deployment. Rumoca reads the equations from a Modelica package and makes them available as a simulation, a symbolic system for analysis, or generated code. That lets teams reuse a model across tools without translating the equations by hand.
 
 ## Rumoca Modelica Library
 
