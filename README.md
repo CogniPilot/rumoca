@@ -20,16 +20,18 @@ Think of Rumoca as a cookbook for the age of AI. Each recipe captures a way to e
 
 Engineers can build on decades of work in the Modelica Standard Library and other libraries, then choose how to use their equations. For example, a robotics team can use CasADi or JAX to differentiate a robot’s dynamics for trajectory optimization, or generate CUDA kernels to evaluate many candidate trajectories in parallel. Rumoca also generates allocation-free Rust for fixed-step simulation and C for embedded controllers. An experimental WebGPU target runs dynamics kernels in the browser. [Code generation targets](docs/user-guide/src/codegen/targets.md)
 
-### Benchmark results
+[Benchmark results: TRELLIS.2 with PyTorch and propeller CFD with OpenFOAM](infra/benchmarks/README.md#recorded-comparisons)
 
-| Recorded workload on an NVIDIA RTX 3090 | Rumoca research implementation | Reference |
-| --- | ---: | ---: |
-| TRELLIS.2 output projection, both gradients | **73.80 µs** | 79.25 µs, fastest tested PyTorch |
-| TRELLIS.2 structure transformer, 30-block forward pass | **230.88 ms** | 230.12 ms, compiled PyTorch |
-| Same transformer, forward pass and latent gradient | **544.03 ms** | 527.93 ms, compiled PyTorch |
-| ONR Tumblehome propeller, 1.338 s of simulated startup | **39.87 s** | 2,531 s, OpenFOAM |
+### Learning across domains
 
-The TRELLIS.2 research executor took 6.9% less time on the isolated projection and 3.1% more on the full forward and gradient. The propeller timings compare two solver configurations at 538 rpm with different grids and wall treatments. Their speed at equal accuracy remains unmeasured. In a separate wake comparison two diameters downstream, mean axial velocity agreed within 0.001 m/s at 16 cells per diameter, while signed swirl differed by 0.186 m/s. [Measurements, accuracy checks, and run conditions](infra/benchmarks/README.md)
+A shared modeling language makes a new field easier to enter. The user guide lets you start with heat flowing through a solid, then explore how a controller lands a reusable booster. Both examples put the equations beside a simulation you can run. [Heat conduction](https://cognipilot.github.io/rumoca/user-guide/language/arrays-pde.html) · [Booster landing](https://cognipilot.github.io/rumoca/user-guide/simulation/reusable-booster-landing.html)
+
+- **Ocean Web.** Fly a drone off a moving boat in a storm, then use its onboard camera to find the deck’s AprilTags for landing. Modelica describes the vehicle dynamics, flight control, and contact between the landing gear and deck. The browser renders the camera image and a WebAssembly detector reads the tags. [Fly the drone](https://cognipilot.github.io/ocean_web/?control=drone&view=fpv) · [Ocean Web source](https://github.com/CogniPilot/ocean_web)
+- **SLAM Lab.** Follow a camera observation from feature matching through Kalman filtering to a map correction, then inspect the path planner and flight controller in the same language. Keeping these algorithms in Modelica lets a robotics team change how they run together without maintaining a separate implementation for each deployment. [Open SLAM Lab](https://cognipilot.github.io/slam_web/) · [SLAM Lab source](https://github.com/CogniPilot/slam_web)
+
+### Heterogeneous computing
+
+Today, developers select a compilation target explicitly. Our goal is to let a robotics team specify its Modelica model and the hardware on board. For a robot with four CPU cores, a GPU, and a neural network accelerator, Rumoca could then choose where perception, estimation, and control run, accounting for the cost of moving data and the deadlines of the control loop.
 
 ## Quick start
 
@@ -47,7 +49,7 @@ cargo run -p rumoca --release -- sim examples/models/Ball.mo --model Ball --t-en
 
 ## Rumoca Modelica Library
 
-We publish a growing collection of reusable models as the **Rumoca Modelica Library**. Its 24 top-level packages cover domains from fluid dynamics to machine learning and share tools for tasks such as meshing and optimization. You can also combine complete systems and worlds, for example to fly a Sport Cub S2 in the Auckland Twisted Wind Tunnel.
+We publish a growing collection of reusable models as the **Rumoca Modelica Library**. Its 24 top-level packages cover domains from fluid dynamics to machine learning and share tools for tasks such as meshing and optimization. The Ocean world, for example, supplies the wind and moving landing deck for the RDD2 drone. [Fly the RDD2 over the ocean](https://cognipilot.github.io/ocean_web/?control=drone&view=fpv)
 
 | Area | Packages under `Rumoca` |
 | --- | --- |

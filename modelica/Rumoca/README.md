@@ -73,13 +73,7 @@ Originally developed as CogniPilot/modelica_models.
 
 Select the world and system independently in a Modelica scenario. Each platform's `System.mo` adapts its native plant to the common world interface. Controllers and physical parameters can be modified on the plant.
 
-```modelica
-model TunnelFlight
-  extends Rumoca.Simulation.Scenario(
-    redeclare model Environment = Rumoca.Worlds.AucklandTwistedWindTunnel.World,
-    redeclare model PlatformType = Rumoca.Systems.FixedWing.Cubs2.System);
-end TunnelFlight;
-```
+For a working example, fly the RDD2 over the Ocean world. The world instantiates `Rumoca.Systems.Multirotor.Rdd2.Rdd2Survey`, supplies the wind at the drone and the pose and velocity of the landing deck, and returns the drone’s contact forces and moments to the boat. You can follow both directions of the coupling in the world model. [Ocean world source](Worlds/Ocean/World.mo) · [Fly the RDD2](https://cognipilot.github.io/ocean_web/?control=drone&view=fpv)
 
 The system supplies ENU station positions. The world returns wind, water velocity, free-surface height and terrain height at each station. The Ocean world exposes a per-station fitted-flow correction. The basin currently provides mean current and wave elevation, and the tunnel provides the commanded open jet. These fields have different fidelity. A platform package can also supply alternative dynamics, such as `Cubs2.Kinematic` for prescribed-airspeed route studies.
 
