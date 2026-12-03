@@ -16,6 +16,8 @@ This **monorepo** brings the Rust compiler and the Rumoca Modelica Library of re
 
 ## Why Rumoca Exists
 
+Think of Rumoca as a cookbook for the age of AI. Each recipe captures a way to evaluate a set of equations efficiently. For example, if a matrix has many entries that are always zero, the compiler can skip work. An expert who improves that method can help everyone whose model has the same structure.
+
 Engineers can build on decades of work in the Modelica Standard Library and other libraries, then choose how to use their equations. With Rumoca, you can simulate a physical system, export its dynamics to CasADi or JAX for optimization, or generate C for an embedded controller.
 
 We use automated benchmarks to guide compiler development. For example, our neural network benchmark checks outputs and gradients alongside execution time, so a speedup also has to preserve the result. [Benchmark suite](infra/benchmarks/README.md)
@@ -50,6 +52,10 @@ The library provides standard Modelica components for dynamics, control, and flu
 | Run examples that use external Modelica packages | Fetch the pinned libraries with `cargo xtask repo modelica-deps ensure`, then run `cargo xtask verify examples`. See the [dependency manifest](examples/modelica_dependencies.toml). |
 
 ## Development
+
+Try Rumoca on a problem you know well. If it gives the wrong answer, takes too long, or can’t solve the model, share the smallest example that shows what happened and what you expected. A short issue is useful on its own. If you find a fix, on your own or with a coding agent, open a pull request with the model as a regression test.
+
+We’re looking for experts in computational fluid dynamics, general relativity, control theory, machine learning, physical AI, and other fields to review the compiler’s numerical methods. A reference solution or benchmark from your field gives us a way to measure whether a change helps.
 
 The [contributing guidelines](CONTRIBUTING.md) cover setup, verification, and pull requests. The [specification index](spec/README.md) lists the project's design rules. [Report an issue](https://github.com/CogniPilot/rumoca/issues).
 
