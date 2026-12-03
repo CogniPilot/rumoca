@@ -133,6 +133,11 @@ impl<'dae> Projection<'_, 'dae> {
             .expect("checked fold resolves");
         let parent = self.view.domain(transition.domain()).unwrap().parent();
         let context = self.domain_contexts.for_domain(self.view, parent);
+        // The node is keyed by its enclosing points, so it reads each of them
+        // as surely as a binder value does.
+        let parent_points = self.domain_contexts.snapshot(context);
+        self.binder_reads
+            .extend(parent_points.iter().map(|(domain, _)| *domain));
         let integer_profile = Arc::clone(
             &self
                 .fold_summary_capture(fold.function())
@@ -148,7 +153,7 @@ impl<'dae> Projection<'_, 'dae> {
             scalar,
             initial: transition.initial_values().rhs(carried as usize).unwrap(),
             update: transition.update_values().rhs(carried as usize).unwrap(),
-            parent: self.domain_contexts.snapshot(context),
+            parent: parent_points,
         };
         let node = self.cache.fold_nodes.intern(node);
         self.fold_summary_capture(fold.function())

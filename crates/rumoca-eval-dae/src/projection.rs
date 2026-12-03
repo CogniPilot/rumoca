@@ -118,6 +118,9 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
     fold_edges: HashMap<fold_graph::FoldNode<'dae>, Vec<fold_graph::FoldNode<'dae>>>,
     #[cfg(test)]
     fold_walks: usize,
+    /// Points of a fold domain a summary capture projected a carried update at.
+    #[cfg(test)]
+    fold_point_walks: usize,
     #[cfg(test)]
     fold_reuses: usize,
     #[cfg(test)]
@@ -293,6 +296,10 @@ struct Projection<'visit, 'dae> {
     model_visited: visited::Visited,
     /// One memo per entry of `function_frames`, with the same invocation lifetime.
     frame_memos: Vec<FrameMemo>,
+    /// Domains whose current point a binder value was read from, in read
+    /// order; [`ALL_DOMAINS`] when a value read the whole point sequence. A
+    /// point enters a dependency walk only through such a read.
+    binder_reads: Vec<u32>,
     cache: &'visit mut ScalarCoordinateProjectionCache<'dae>,
     visit: &'visit mut dyn FnMut(dae::CoordinateView<'dae>, usize),
     relevant: Option<ProjectionQuery<'visit, 'dae>>,
@@ -318,6 +325,7 @@ impl<'visit, 'dae> Projection<'visit, 'dae> {
             function_summary_captures: Vec::new(),
             model_visited: std::mem::take(&mut cache.model_visited),
             frame_memos: Vec::new(),
+            binder_reads: Vec::new(),
             cache,
             visit,
             relevant: request.relevant,
@@ -413,6 +421,9 @@ enum FunctionSummaryEntry {
     /// A local capture requires its original actual-call walk. Never cached.
     Direct,
 }
+
+/// A [`Projection::binder_reads`] entry for a value read at every active point.
+const ALL_DOMAINS: u32 = u32::MAX;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum FunctionParameterDependency {
@@ -776,13 +787,58 @@ impl<'dae> Projection<'_, 'dae> {
             .structured()
             .index_tuples()
             .expect("checked fold domain remains representable");
-        for point in points {
+        let reads = self.binder_reads.len();
+        for (pass, point) in points.into_iter().enumerate() {
+            #[cfg(test)]
+            {
+                self.cache.fold_point_walks += 1;
+            }
             self.domain_contexts.push(fold.domain(), point);
             let projected = self.projected_value(node.update, node.field.as_ref(), node.scalar);
             self.domain_contexts.pop();
             projected?;
+            // A pass reaches its point only through a binder value of this
+            // fold's domain or one nested in it. A first pass that read none
+            // projected exactly what every later pass would: the same
+            // coordinates, parameter dependencies and fold edges, which a
+            // summary records once each in first-occurrence order. A `while`
+            // loop compacted to `for w in 1:B loop if c then S end if` is such
+            // a fold whenever its body never reads `w`.
+            if pass == 0 && !self.read_binder_within(reads, fold.domain()) {
+                break;
+            }
         }
+        self.forget_binder_reads_within(reads, fold.domain());
         Ok(())
+    }
+
+    /// Whether a binder value read since `reads` belongs to `domain` or a
+    /// domain nested in it.
+    fn read_binder_within(&self, reads: usize, domain: dae::DomainId<'dae>) -> bool {
+        self.binder_reads[reads..].iter().any(|&read| {
+            read == ALL_DOMAINS
+                || self
+                    .view
+                    .domain_id(read as usize)
+                    .is_some_and(|read| self.domain_is_within(read, domain))
+        })
+    }
+
+    /// Drop the reads of `domain` and its nested domains made since `reads`:
+    /// enclosing folds are told apart by their own domains, so only the other
+    /// reads still bear on them (once each).
+    fn forget_binder_reads_within(&mut self, reads: usize, domain: dae::DomainId<'dae>) {
+        let mut kept = self.binder_reads.split_off(reads);
+        kept.retain(|&read| {
+            read == ALL_DOMAINS
+                || !self
+                    .view
+                    .domain_id(read as usize)
+                    .is_some_and(|read| self.domain_is_within(read, domain))
+        });
+        kept.sort_unstable();
+        kept.dedup();
+        self.binder_reads.extend(kept);
     }
 
     /// Project either one scalar of a value or one scalar of a record field.
