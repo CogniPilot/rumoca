@@ -6,8 +6,10 @@
 use anyhow::{Context, Result};
 #[cfg(feature = "fmi")]
 use rumoca_compile::codegen::targets::validate_solve_target_capabilities;
+#[cfg(feature = "scheduled-sim")]
+use rumoca_compile::codegen::targets::TargetBundle;
 use rumoca_compile::codegen::targets::{
-    TargetBundle, TargetCapabilities, TargetManifest, TargetTemplateIr,
+    TargetCapabilities, TargetManifest, TargetTemplateIr,
     validate_dae_target_capabilities, validate_flat_target_capabilities,
     validate_solve_target_capabilities_with_calls,
 };
@@ -106,6 +108,8 @@ fn validate_flat_requirements(
 }
 
 /// The manifest of the built-in target `target`, whose template a dump renders.
+/// The dumps are the CLI's, so these helpers exist only where the CLI does.
+#[cfg(feature = "scheduled-sim")]
 fn builtin_manifest(target: &str) -> Result<TargetManifest> {
     TargetBundle::builtin(target)
         .ok_or_else(|| anyhow::anyhow!("missing built-in {target} target"))?
@@ -116,12 +120,14 @@ fn builtin_manifest(target: &str) -> Result<TargetManifest> {
 /// dumped through its template (`--emit flat-mo`, `--emit dae-mo`): the
 /// same check the target runs, so a dump refuses what its template does not
 /// print instead of printing a model with those sections missing.
+#[cfg(feature = "scheduled-sim")]
 pub(crate) fn validate_builtin_dump(result: &CompilationResult, target: &str) -> Result<()> {
     validate_target_requirements(result, &builtin_manifest(target)?).map(|_| ())
 }
 
 /// The capability gate of the built-in target `target` for a Flat model
 /// dumped through its template before the DAE exists.
+#[cfg(feature = "scheduled-sim")]
 pub(crate) fn validate_builtin_flat_dump(
     flat: &rumoca_compile::compile::FlatModel,
     target: &str,
