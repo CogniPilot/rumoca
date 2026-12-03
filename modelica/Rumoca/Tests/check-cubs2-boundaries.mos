@@ -1,0 +1,39 @@
+setCommandLineOptions("--std=3.6");
+
+if not loadModel(Rumoca) then
+  print(getErrorString());
+  exit(1);
+end if;
+
+buildDirectory := getTempDirectoryPath();
+cd(buildDirectory);
+
+outerLoopTranslation := translateModel(Rumoca.Systems.FixedWing.Cubs2.OuterLoop);
+outerLoopMessages := getErrorString();
+print(outerLoopMessages);
+if not outerLoopTranslation then
+  exit(1);
+end if;
+
+avionicsTranslation := translateModel(Rumoca.Systems.FixedWing.Cubs2.AvionicsSystem);
+avionicsMessages := getErrorString();
+print(avionicsMessages);
+if not avionicsTranslation then
+  exit(1);
+end if;
+
+vehicleTranslation := translateModel(Rumoca.Systems.FixedWing.Cubs2.ClosedLoopVehicle);
+vehicleMessages := getErrorString();
+print(vehicleMessages);
+if not vehicleTranslation then
+  exit(1);
+end if;
+
+missionTranslation := translateModel(Rumoca.Systems.FixedWing.Cubs2.Test.Scenarios.Mission);
+missionMessages := getErrorString();
+print(missionMessages);
+if not missionTranslation then
+  exit(1);
+end if;
+
+exit(0);

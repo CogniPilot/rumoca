@@ -1,0 +1,60 @@
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const repo = resolve(here, '../..');
+const out = resolve(process.argv[2] || join(repo, 'target/model-browser'));
+const library = join(repo, 'modelica/Rumoca');
+const revision = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
+const items = [];
+const displayNames = {Hobie16: 'Hobie 16', Cubs2: 'Sport Cub S2', Rdd2: 'RDD2', Microduck: 'MicroDuck',
+  OnrTumblehome: 'ONR Tumblehome', Humpback: 'Humpback whale', GreatWhite: 'Great white shark', IihrWaveBasin: 'IIHR Wave Basin', AucklandTwistedWindTunnel: 'Auckland Twisted Wind Tunnel'};
+const title = id => displayNames[id] || id.replace(/([a-z])([A-Z0-9])/g, '$1 $2');
+const directories = path => readdirSync(path, {withFileTypes: true})
+  .filter(d => d.isDirectory() && existsSync(join(path, d.name, 'package.mo'))).map(d => d.name);
+function add(kind, category, folder, entry) {
+  const dir = join(library, kind, category, folder);
+  const source = join(dir, entry + '.mo');
+  const body = readFileSync(source, 'utf8');
+  const description = (kind === 'Systems' ? readFileSync(join(dir, 'package.mo'), 'utf8') : body)
+    .match(/(?:package|model)\s+\w+\s+"([^"]+)"/)?.[1] || title(folder);
+  const parts = [kind, category, folder].filter(Boolean);
+  const id = [...parts, entry].join('.');
+  const vis = join(dir, 'Resources/Visualization');
+  const assets = existsSync(vis) ? readdirSync(vis, {withFileTypes: true}).filter(f => f.isFile()).map(f => f.name) : [];
+  const destination = join(out, 'models', id);
+  mkdirSync(destination, {recursive: true});
+  for (const asset of assets) copyFileSync(join(vis, asset), join(destination, asset));
+  copyFileSync(source, join(destination, entry + '.mo'));
+  const base = 'models/' + id + '/';
+  const thumbnail = assets.find(a => /^preview\.(png|webp|jpg)$/.test(a));
+  const repository = 'https://github.com/CogniPilot/rumoca/tree/' + revision + '/modelica/Rumoca/' + parts.join('/');
+  const components = kind === 'Worlds' ? readdirSync(dir,{withFileTypes:true}).flatMap(f => {
+    if (f.isDirectory() && existsSync(join(dir,f.name,'package.mo'))) return [{name:title(f.name),url:repository+'/'+f.name}];
+    if (f.isFile() && f.name.endsWith('.mo') && !['package.mo','World.mo'].includes(f.name)) return [{name:title(f.name.slice(0,-3)),url:repository+'/'+f.name}];
+    return [];
+  }) : [];
+  items.push({id, kind, category: title(category), name: title(folder || category), description,
+    model: 'Rumoca.' + id, source: base + entry + '.mo', thumbnail: thumbnail && base + thumbnail,
+    repository, components,
+    resources: assets.filter(a => a !== thumbnail).map(a => ({name:a, url:base + a}))});
+}
+
+for (const category of directories(join(library, 'Systems'))) {
+  for (const folder of directories(join(library, 'Systems', category))) {
+    add('Systems', category, folder, folder === 'Microduck' ? 'Robot' : 'Plant');
+  }
+}
+for (const category of directories(join(library, 'Worlds'))) {
+  add('Worlds', category, '', 'World');
+}
+items.sort((a,b) => a.name.localeCompare(b.name, 'en'));
+for (const f of ['index.html','catalog.mjs','style.css']) copyFileSync(join(here,f),join(out,f));
+copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
+for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(library,file), join(out,file+'.txt'));
+execFileSync(process.execPath,[join(repo,'infra/modelica_models/package-library.mjs'),revision.slice(0,12),out]);
+writeFileSync(join(out,'release.json'),JSON.stringify({archive:'rumoca-library-'+revision.slice(0,12)+'.zip'}));
+writeFileSync(join(out,'catalog.json'),JSON.stringify(items));
+console.log('Built '+items.length+' catalog entries in '+out);

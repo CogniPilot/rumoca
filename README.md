@@ -8,7 +8,7 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-**[Try Rumoca in your browser](https://cognipilot.github.io/rumoca/)** (no installation required).
+**[Try Rumoca in your browser](https://cognipilot.github.io/rumoca/)** (no installation required). **[Browse systems and worlds in the Model Browser](https://cognipilot.github.io/rumoca/library/)**.
 
 Rumoca is a modern **Modelica compiler and symbolic interoperability platform** written in Rust.
 

@@ -68,7 +68,7 @@ This library follows the conventions used by the Modelica Standard Library
 
 ## What belongs in `modelica/`
 
-`modelica/` is a `MODELICAPATH` root that holds packages and nothing else; the
+`modelica/` is a `MODELICAPATH` root that contains the single library directory `Rumoca/`; the
 rules are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`.
 
 - Run-time numerical methods live in the numerics packages (`LinearAlgebra`,
@@ -76,7 +76,7 @@ rules are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`.
   that lives there has a Rust copy.
 - A numerics package imports only numerics packages, and so do `Geodesy` and
   `LieGroups`; library code never imports `Tests`; the imports between packages form
-  no cycle. `modelica/README.md` has one row per package, in the words of its
+  no cycle. `modelica/Rumoca/README.md` has one row per package, in the words of its
   `package.mo`.
   `crates/rumoca/tests/suite_gates/modelica_layering_test.rs` checks this on code.
 - Plain standard Modelica (MLS 3.7): no rumoca-only annotations or extensions.
@@ -89,3 +89,7 @@ rules are in `spec/SPEC_0055_NUMERICS_LIBRARY.md`.
 | Anything that transforms a model (differentiation, index reduction, BLT, sparsity analysis) | Rust, in `crates/` |
 | Rust code and build tools | `crates/`, `infra/`, `xtask` |
 | Library documentation | `docs/modelica/` |
+
+## Complete systems and visualization
+
+Group complete platforms under `Rumoca.Systems.<Category>.<Platform>`. Use a package directory for each platform. Keep the plant, controller and platform-specific components together. Put optional model geometry, textures and viewer adapters in `Resources/Visualization/` inside the platform directory. Only Modelica classes and constants belong in `package.order`. A client can resolve an asset such as `modelica://Rumoca.Systems.Sailboat.Hobie16/Resources/Visualization/hobie-hulls.glb`. Viewer modules are loaded explicitly by the application. Simulating the plant requires only its Modelica dependencies.

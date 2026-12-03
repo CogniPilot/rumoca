@@ -1,0 +1,75 @@
+// Rumoca.Tests.GeneralRelativityTests and the other Rumoca.Tests.GeneralRelativity* models are
+// simulated as top-level models rather than through Rumoca.Tests.All: they are entirely
+// constant-foldable (see run-horizon.mos for why that matters) and they pass
+// functions as functional inputs, which the Rumoca lowering of Rumoca.Tests.All need
+// not support.
+// The GeneralRelativity examples follow, each as a top-level model with its
+// own experiment annotation (the Schwarzschild orbit runs for 1500 units of
+// proper time, the star interior starts at r = 1e-3) and continuous
+// assertions, so a non-empty result file means every assertion held.
+setCommandLineOptions("--std=3.6");
+
+if not loadModel(Modelica, {"4.1.0"}) then
+  print(getErrorString());
+  exit(1);
+end if;
+
+if not loadModel(Rumoca) then
+  print(getErrorString());
+  exit(1);
+end if;
+
+testOutputDirectory := getTempDirectoryPath();
+cd(testOutputDirectory);
+
+models := {
+  "Rumoca.Tests.GeneralRelativityTests",
+  "Rumoca.Tests.GeneralRelativityCurvatureTests",
+  "Rumoca.Tests.GeneralRelativityGeometryTests",
+  "Rumoca.Tests.GeneralRelativityConnectionTests",
+  "Rumoca.Tests.GeneralRelativityMetricTests",
+  "Rumoca.Tests.GeneralRelativityVisualizationTests",
+  "Rumoca.Tests.GeneralRelativityLensingTests",
+  "Rumoca.Tests.GeneralRelativityLensInversionTests",
+  "Rumoca.Tests.GeneralRelativityCompactBinaryTests",
+  "Rumoca.Tests.GeneralRelativityBinaryInspiralTest",
+  "Rumoca.Tests.GeneralRelativityCosmologyTests",
+  "Rumoca.Tests.GeneralRelativityIndexTests",
+  "Rumoca.GeneralRelativity.Examples.SchwarzschildCurvature",
+  "Rumoca.GeneralRelativity.Examples.IndexNotationDemo",
+  "Rumoca.GeneralRelativity.Examples.SchwarzschildOrbit",
+  "Rumoca.GeneralRelativity.Examples.SchwarzschildNewtonCartanOrbit",
+  "Rumoca.GeneralRelativity.Examples.SchwarzschildOrbitScene",
+  "Rumoca.GeneralRelativity.Examples.KerrOrbitScene",
+  "Rumoca.GeneralRelativity.Examples.TwinParadox",
+  "Rumoca.GeneralRelativity.Examples.BinaryMerger",
+  "Rumoca.GeneralRelativity.Examples.CosmicExpansion",
+  "Rumoca.GeneralRelativity.Examples.CosmicMicrowaveBackground",
+  "Rumoca.GeneralRelativity.Examples.LightDeflection",
+  "Rumoca.GeneralRelativity.Examples.GalaxyLensing",
+  "Rumoca.GeneralRelativity.Examples.LensInversion",
+  "Rumoca.GeneralRelativity.Examples.LensInversionFromFile",
+  "Rumoca.GeneralRelativity.Examples.LensInversionLibrary",
+  "Rumoca.GeneralRelativity.Examples.EarthJ2Orbit",
+  "Rumoca.GeneralRelativity.Examples.EarthJ2OrbitScene",
+  "Rumoca.GeneralRelativity.Examples.CislunarOrbit",
+  "Rumoca.GeneralRelativity.Examples.CislunarOrbitScene",
+  "Rumoca.GeneralRelativity.Examples.WeakFieldPoisson",
+  "Rumoca.GeneralRelativity.Examples.StarInterior",
+  "Rumoca.GeneralRelativity.Examples.PolytropeStar",
+  "Rumoca.GeneralRelativity.Examples.GravitationalWavePulse"};
+
+for name in models loop
+  print("==> " + name + "\n");
+  result := simulate(stringTypeName(name), method="dassl", outputFormat="csv",
+    fileNamePrefix="modelica_models_" + name); getErrorString();
+  if result.resultFile == "" then
+    print(name + " simulation failed\n");
+    print(result.messages);
+    exit(1);
+  end if;
+  print(name + " OK\n");
+end for;
+
+print("GENERAL_RELATIVITY_EXAMPLES_OK\n");
+exit(0);

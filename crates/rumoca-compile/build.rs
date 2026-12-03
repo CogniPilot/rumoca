@@ -13,12 +13,18 @@ use std::{env, fs};
 fn main() -> Result<(), Box<dyn Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let packaged = manifest_dir.join("numerics");
-    let repository = manifest_dir.join("../../modelica");
+    let repository = manifest_dir.join("../../modelica/Rumoca");
     let list = packaged.join("packages.txt");
     println!("cargo:rerun-if-changed={}", list.display());
 
     let mut generated =
         String::from("pub(crate) static EMBEDDED_PACKAGES: &[EmbeddedPackage] = &[\n");
+    let root_package = packaged.join("package.mo").canonicalize()?;
+    println!("cargo:rerun-if-changed={}", root_package.display());
+    writeln!(
+        generated,
+        "    EmbeddedPackage {{ name: \"Rumoca\", files: &[(\"Rumoca/package.mo\", include_str!({root_package:?}))] }},"
+    )?;
     for name in fs::read_to_string(&list)?.lines() {
         if name.trim().is_empty() {
             return Err(format!("{}: blank line", list.display()).into());
@@ -38,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?;
         for file in files {
             let relative = file.strip_prefix(&root)?.to_str().ok_or("non-UTF-8 path")?;
-            let uri = format!("{name}/{}", relative.replace('\\', "/"));
+            let uri = format!("Rumoca/{name}/{}", relative.replace('\\', "/"));
             let path = file.canonicalize()?;
             writeln!(generated, "        ({uri:?}, include_str!({path:?})),")?;
         }
