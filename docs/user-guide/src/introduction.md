@@ -80,6 +80,16 @@ bookkeeping, no event logic. `der(h)` means the time derivative of `h`, and
 the compiler transforms the equations into a form a numerical solver can
 integrate.
 
+## Balloon traffic challenge
+
+Keep the envelope below **82 m** while six aircraft pass. The left camera follows the wind-driven balloon. The basket camera on the right detects orange wing silhouettes in its RGB image. Apparent wingspan estimates distance and image elevation estimates aircraft altitude. These observations drive the avoidance target and a PID commands the burner or vent. This detector is calibrated to the painted, level aircraft in this scene.
+
+Change the requested basket altitude, or turn off automatic avoidance to fly your own altitude profile. An aircraft strike bursts the envelope. Crossing the ceiling ends the flight. **Reset** starts a new run.
+
+```modelica,interactive
+// rumoca-live-scenario: ./assets/balloon/rumoca-scenario.toml
+```
+
 ## What Rumoca Gives You
 
 | Capability | Where to read more |

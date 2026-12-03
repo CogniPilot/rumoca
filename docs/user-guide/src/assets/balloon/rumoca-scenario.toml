@@ -1,0 +1,78 @@
+[rumoca]
+version = "1"
+task = "simulate"
+[model]
+name = "BalloonTraffic"
+file = "BalloonTraffic.mo"
+[sim]
+dt = 0.05
+mode = "realtime"
+solver = "rk-like"
+[input]
+mode = "keyboard"
+[input.keyboard.keys.r]
+action = "signal"
+signal = "reset"
+[reset]
+on_signal = "reset"
+reset_session = true
+reset_locals = true
+[viewer]
+status_title = "Balloon traffic"
+[[viewer.controls.keyboard]]
+keys = "R"
+action = "Restart flight"
+[transport.http]
+scene = "traffic-scene.js"
+asset_dir = "."
+[locals.cruise]
+type = "float"
+default = 35.0
+[locals.avoid]
+type = "float"
+default = 1.0
+[locals.imageWidth]
+type = "float"
+default = 0.0
+[locals.imageElevation]
+type = "float"
+default = 0.0
+[locals.imageOffset]
+type = "float"
+default = 0.0
+[signals.model_inputs]
+cruise = "local:cruise"
+avoid = "local:avoid"
+imageWidth = "local:imageWidth"
+imageElevation = "local:imageElevation"
+imageOffset = "local:imageOffset"
+[signals.viewer]
+clock = "model:clock"
+basket = "model:basket"
+climb = "model:climb"
+drift = "model:drift"
+top = "model:top"
+target = "model:target"
+command = "model:command"
+outcome = "model:outcome"
+headroom = "model:headroom"
+rangeAhead = "model:rangeAhead"
+obstacleAltitude = "model:obstacleAltitude"
+across1 = "model:across[1]"
+forward1 = "model:forward[1]"
+planeHeight1 = "model:planeHeight[1]"
+across2 = "model:across[2]"
+forward2 = "model:forward[2]"
+planeHeight2 = "model:planeHeight[2]"
+across3 = "model:across[3]"
+forward3 = "model:forward[3]"
+planeHeight3 = "model:planeHeight[3]"
+across4 = "model:across[4]"
+forward4 = "model:forward[4]"
+planeHeight4 = "model:planeHeight[4]"
+across5 = "model:across[5]"
+forward5 = "model:forward[5]"
+planeHeight5 = "model:planeHeight[5]"
+across6 = "model:across[6]"
+forward6 = "model:forward[6]"
+planeHeight6 = "model:planeHeight[6]"

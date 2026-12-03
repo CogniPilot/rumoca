@@ -5,9 +5,78 @@ export async function createBalloonScene(THREE, host) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 1000);
+    let disposed = false;
+    const { horizon, balloon, flame, shadow, textures } = createBalloonWorld(THREE, scene, renderer, () => {
+        if (!disposed) renderer.render(scene,camera);
+    });
+    const playBurner = audioLoop(host, 'burner.ogg', 0.45);
+    const playWind = audioLoop(host, 'wind.ogg', 0.22);
+    let isPlaying = false;
+    function updateSound() {
+        const audible = isPlaying && host.isConnected && !document.hidden;
+        playWind(audible);
+        playBurner(audible && flame.visible);
+    }
+    document.addEventListener('visibilitychange', updateSound);
+    function draw(altitude, burning, playing) {
+        if (disposed) return;
+        isPlaying = Boolean(playing);
+        balloon.position.y = altitude;
+        flame.visible = burning;
+        updateSound();
+        const width = host.clientWidth || 640;
+        const height = Math.round(Math.max(250, Math.min(440, width * 0.62)));
+        if (renderer.domElement.style.width !== width + 'px' || renderer.domElement.style.height !== height + 'px') {
+            renderer.setSize(width, height);
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+        }
+        camera.position.set(17, 7 + altitude * 0.55, 34);
+        horizon.position.copy(camera.position);
+        camera.lookAt(0, altitude + 10, 0);
+        shadow.scale.set(6, 4.4, 1);
+        shadow.position.set(3 + 0.4 * altitude, 0.1, 1);
+        shadow.material.opacity = 0.17 / (1 + altitude / 9);
+        renderer.render(scene, camera);
+    }
+    const observer = new ResizeObserver(() => { if (!disposed) draw(balloon.position.y, flame.visible, isPlaying); });
+    observer.observe(host);
+    const lifecycle = new MutationObserver(() => {
+        if (host.isConnected) return;
+        disposed = true;
+        isPlaying = false;
+        updateSound();
+        document.removeEventListener('visibilitychange', updateSound);
+        lifecycle.disconnect();
+        observer.disconnect();
+        scene.traverse(({ geometry, material }) => { geometry?.dispose(); material?.dispose(); });
+        textures.forEach(map => map.dispose());
+        renderer.dispose();
+    });
+    lifecycle.observe(document.body, { childList: true, subtree: true });
+    return draw;
+}
+
+export function audioLoop(host, filename, volume) {
+        const audio = new Audio();
+        audio.preload = 'none';
+        audio.loop = true;
+        audio.volume = volume;
+        audio.src = new URL(filename, import.meta.url).href;
+        host.appendChild(audio);
+        let requested = false;
+        return (on) => {
+            if (on === requested) return;
+            requested = on;
+            if (on) audio.play().catch(() => { /* The scene also works with browser audio blocked. */ });
+            else audio.pause();
+        };
+}
+
+export function createBalloonWorld(THREE, scene, renderer, onTexture) {
     scene.background = new THREE.Color(0xbacbd9);
     scene.fog = new THREE.FogExp2(0xb8b9a6, 0.003);
-    const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 1000);
     const skyLight = new THREE.HemisphereLight(0xffeedb, 0x796e50, 1.65);
     const sun = new THREE.DirectionalLight(0xffdbad, 2);
     sun.position.set(-40, 24, 12);
@@ -15,11 +84,8 @@ export async function createBalloonScene(THREE, host) {
 
     const loader = new THREE.TextureLoader();
     const textures = [];
-    let disposed = false;
     function texture(file, repeat = 1) {
-        const map = loader.load(new URL(file, import.meta.url).href, () => {
-            if (!disposed) renderer.render(scene, camera);
-        });
+        const map = loader.load(new URL(file, import.meta.url).href, onTexture);
         map.colorSpace = THREE.SRGBColorSpace;
         map.wrapS = map.wrapT = THREE.RepeatWrapping;
         map.repeat.set(repeat, repeat);
@@ -122,65 +188,5 @@ export async function createBalloonScene(THREE, host) {
     shadow.renderOrder = 1;
     scene.add(shadow);
 
-    function audioLoop(filename, volume) {
-        const audio = new Audio();
-        audio.preload = 'none';
-        audio.loop = true;
-        audio.volume = volume;
-        audio.src = new URL(filename, import.meta.url).href;
-        host.appendChild(audio);
-        let requested = false;
-        return (on) => {
-            if (on === requested) return;
-            requested = on;
-            if (on) audio.play().catch(() => { /* The scene also works with browser audio blocked. */ });
-            else audio.pause();
-        };
-    }
-    const playBurner = audioLoop('burner.ogg', 0.45);
-    const playWind = audioLoop('wind.ogg', 0.22);
-    let isPlaying = false;
-    function updateSound() {
-        const audible = isPlaying && host.isConnected && !document.hidden;
-        playWind(audible);
-        playBurner(audible && flame.visible);
-    }
-    document.addEventListener('visibilitychange', updateSound);
-    function draw(altitude, burning, playing) {
-        if (disposed) return;
-        isPlaying = Boolean(playing);
-        balloon.position.y = altitude;
-        flame.visible = burning;
-        updateSound();
-        const width = host.clientWidth || 640;
-        const height = Math.round(Math.max(250, Math.min(440, width * 0.62)));
-        if (renderer.domElement.style.width !== width + 'px' || renderer.domElement.style.height !== height + 'px') {
-            renderer.setSize(width, height);
-            camera.aspect = width / height;
-            camera.updateProjectionMatrix();
-        }
-        camera.position.set(17, 7 + altitude * 0.55, 34);
-        horizon.position.copy(camera.position);
-        camera.lookAt(0, altitude + 10, 0);
-        shadow.scale.set(6, 4.4, 1);
-        shadow.position.set(3 + 0.4 * altitude, 0.1, 1);
-        shadow.material.opacity = 0.17 / (1 + altitude / 9);
-        renderer.render(scene, camera);
-    }
-    const observer = new ResizeObserver(() => { if (!disposed) draw(balloon.position.y, flame.visible, isPlaying); });
-    observer.observe(host);
-    const lifecycle = new MutationObserver(() => {
-        if (host.isConnected) return;
-        disposed = true;
-        isPlaying = false;
-        updateSound();
-        document.removeEventListener('visibilitychange', updateSound);
-        lifecycle.disconnect();
-        observer.disconnect();
-        scene.traverse(({ geometry, material }) => { geometry?.dispose(); material?.dispose(); });
-        textures.forEach(map => map.dispose());
-        renderer.dispose();
-    });
-    lifecycle.observe(document.body, { childList: true, subtree: true });
-    return draw;
+    return {horizon, balloon, canopy: balloon.children[0], flame, shadow, textures};
 }

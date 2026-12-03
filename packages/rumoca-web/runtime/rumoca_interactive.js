@@ -945,6 +945,7 @@ class InteractiveSimulationController {
 
   stopAnimation() {
     this.running = false;
+    this.scene.onStop?.();
     if (this.raf !== null) {
       if (this.scheduledWithTimeout) {
         this.viewer.ownerWindow.clearTimeout(this.raf);
@@ -1107,7 +1108,7 @@ class InteractiveSimulationController {
         }
         simAdvanced += this.simDt;
         steps += 1;
-      } while (steps < 500 && performance.now() - started < 30);
+      } while (steps < 500 && simAdvanced < (this.scene.maxFrameInterval ?? Infinity) && performance.now() - started < 30);
     } else {
       this.accumulator += wallDt;
       while (this.accumulator >= this.simDt && steps < 8) {
@@ -1565,7 +1566,7 @@ export async function createInteractiveSimulation(options) {
           try {
             controls.dispose();
           } finally {
-            session.free();
+            try { scene.onDispose?.(); } finally { session.free(); }
           }
         }
       },
