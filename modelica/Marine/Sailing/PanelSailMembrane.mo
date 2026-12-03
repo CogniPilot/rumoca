@@ -62,9 +62,9 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
   input Real shroudFoot[2,3],shroudHead[3] "Two finite sidestays in the rotating sail frame";
   input Real air[3], water[3], omega[3], gravity[3], waterPlane[4] "Signed immersion = plane[4]+plane[1:3]*p";
   final parameter Integer latticePanels=(rows-1)*(cols-1);
-  input Real sailVortexLattice=0 "Use the coupled vortex-lattice air loads";
-  input Real latticeForce[latticePanels,3]=zeros(latticePanels,3) "Force at the quarter-chord midpoint, in sail axes";
-  input Real latticeFlow[latticePanels,3]=zeros(latticePanels,3) "Effective local air velocity, in sail axes";
+  input Real sailVortexLattice "Use the coupled vortex-lattice air loads";
+  input Real latticeForce[latticePanels,3] "Force at the quarter-chord midpoint, in sail axes";
+  input Real latticeFlow[latticePanels,3] "Effective local air velocity, in sail axes";
   input Real recordPressure=0 "Collect the signed load per unit area from the panel model when above 0.5";
   discrete output Real panelPressureJump[latticePanels](each unit="Pa",each start=0,each fixed=true);
   // Rows run from the tack toward the head. The luff is attached to the stay.
