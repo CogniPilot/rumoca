@@ -1,6 +1,8 @@
 mod cpu;
+mod decay_fixture;
 mod drone_monte_carlo;
 mod fixture;
+mod gpu_cuda_models;
 mod gpu_ptx;
 mod gpu_trig;
 mod render_mlir;
