@@ -42,6 +42,21 @@ package L
     type Pressure = Real(min = 0);
     type Count = Integer(min = 0);
   end Fluid;
+  class Table
+    extends ExternalObject;
+    function constructor
+      output Table table;
+      external "C" table = tableOpen();
+    end constructor;
+    function destructor
+      input Table table;
+      external "C" tableClose(table);
+    end destructor;
+  end Table;
+  model Holder
+    parameter StateSelect s = StateSelect.prefer;
+    parameter Table table = Table();
+  end Holder;
   model Vessel
     replaceable package Medium = Fluid;
     parameter Medium.Pressure p = 3;
@@ -330,12 +345,12 @@ fn a_modified_member_is_written_to_the_inventory_of_its_type_only() {
     assert_eq!(reals, ["source.PRef"]);
 }
 
-/// A declaration whose type is not known here (no declared types recorded) is
-/// written as a Real only: its binding's spelling or value does not make it an
-/// Integer or a Boolean. Writing an Integer copy for such names (the Medium
-/// types of MSL Fluid) left a stale Integer 0 beside a Real 20.
+/// A declaration whose type was not resolved (here: no declared types
+/// recorded) is refused by name (EF039) and written to no inventory: its
+/// binding's spelling or value never decides its type. Guessing wrote a stale
+/// Integer 0 beside a Real 20 for MSL Fluid's Medium types.
 #[test]
-fn a_constant_of_unknown_type_is_written_as_a_real_only() {
+fn a_declaration_of_unresolved_type_is_refused_by_name() {
     let tree = tree();
     let class_index = ast::ClassDefIndex::from_tree(&tree);
     let mut ctx = Context::new();
@@ -343,8 +358,36 @@ fn a_constant_of_unknown_type_is_written_as_a_real_only() {
     extract_constants_from_class_with_prefix(&class_index, "q.b", base, &mut ctx);
     let (integers, reals) = held(&ctx, "q.b.");
     assert!(integers.is_empty(), "{integers:?}");
-    assert_eq!(reals, ["PRef", "c", "m", "nNodes", "v"]);
+    assert!(reals.is_empty(), "{reals:?}");
     assert_eq!(ctx.boolean_parameter_values.get("q.b.on"), None);
+    let refusal = ctx
+        .raise_constant_refusal()
+        .expect_err("refused")
+        .to_string();
+    assert_eq!(
+        refusal,
+        "the declared type of `q.b.m` could not be resolved"
+    );
+}
+
+/// The predefined types that are not scalars have a declared type too:
+/// `StateSelect` is an enumeration and a class extending `ExternalObject`
+/// is an external object, so neither is refused.
+#[test]
+fn a_predefined_enumeration_and_an_external_object_are_resolved() {
+    use crate::pipeline::DeclaredType;
+
+    let tree = tree();
+    let class_index = ast::ClassDefIndex::from_tree(&tree);
+    let mut ctx = seeded(&tree, &class_index);
+    let holder = class_index
+        .get_by_qualified_name("L.Holder")
+        .expect("L.Holder");
+    let declared = |name: &str| ctx.declared_type(holder.components[name].def_id);
+    assert_eq!(declared("s"), DeclaredType::Other);
+    assert_eq!(declared("table"), DeclaredType::Other);
+    extract_constants_from_class_with_prefix(&class_index, "q.h", holder, &mut ctx);
+    assert!(ctx.raise_constant_refusal().is_ok());
 }
 
 /// Real's Boolean attribute `unbounded` (MLS 3.7 §4.9) is a Boolean.

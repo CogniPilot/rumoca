@@ -115,9 +115,9 @@ pub(crate) struct Context {
     /// field reads and its record's whole value are both built from.
     pub(crate) extends_field_values:
         rustc_hash::FxHashMap<String, (rumoca_core::Expression, rumoca_core::Span)>,
-    /// The first extends modification of a record field that could not be
-    /// applied to the record's value (EF038), raised once extraction is done.
-    pub(crate) record_modification_refusal: Option<crate::FlattenError>,
+    /// The first constant that is refused rather than written (EF038, EF039),
+    /// raised once extraction is done.
+    pub(crate) constant_refusal: Option<crate::FlattenError>,
     /// Each record class's constructor inputs in order, from the one walk the
     /// constructor is built with.
     pub(crate) record_constructor_inputs:

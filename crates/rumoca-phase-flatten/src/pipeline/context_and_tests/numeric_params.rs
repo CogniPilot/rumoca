@@ -85,15 +85,16 @@ impl Context {
         }
     }
 
-    /// Keep the first refused extends modification of a record field (EF038).
-    pub(crate) fn refuse_record_modification(&mut self, refusal: crate::FlattenError) {
-        self.record_modification_refusal.get_or_insert(refusal);
+    /// Keep the first refused constant: an extends modification of a record
+    /// field that cannot be applied (EF038), or a declaration whose type could
+    /// not be resolved (EF039).
+    pub(crate) fn refuse_constant(&mut self, refusal: crate::FlattenError) {
+        self.constant_refusal.get_or_insert(refusal);
     }
 
-    /// Raise the refused extends modification of a record field, if any: a
-    /// field read and a whole read of the record would disagree (MLS 3.7 §7.2).
-    pub(crate) fn raise_record_modification_refusal(&mut self) -> Result<(), crate::FlattenError> {
-        self.record_modification_refusal.take().map_or(Ok(()), Err)
+    /// Raise the first refused constant, if any, once extraction is done.
+    pub(crate) fn raise_constant_refusal(&mut self) -> Result<(), crate::FlattenError> {
+        self.constant_refusal.take().map_or(Ok(()), Err)
     }
 
     /// Try to evaluate integer parameters in one pass.

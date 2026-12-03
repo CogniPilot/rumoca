@@ -1247,6 +1247,12 @@ mod nested_class_constant_scope_tests {
             ast::Component {
                 name: "n".to_string(),
                 type_name: ast::Name::from_string("Real"),
+                def_id: ctx.declared_for_test(
+                    9001,
+                    crate::pipeline::DeclaredType::Scalar(
+                        rumoca_eval_flat::constant::DeclaredScalar::Real,
+                    ),
+                ),
                 variability: rumoca_core::Variability::Constant(rumoca_core::Token::default()),
                 binding: Some(ast::Expression::Array {
                     elements: vec![
@@ -1303,6 +1309,12 @@ mod nested_class_constant_scope_tests {
             ast::Component {
                 name: "T_start".to_string(),
                 type_name: ast::Name::from_string("Real"),
+                def_id: ctx.declared_for_test(
+                    9002,
+                    crate::pipeline::DeclaredType::Scalar(
+                        rumoca_eval_flat::constant::DeclaredScalar::Real,
+                    ),
+                ),
                 variability: rumoca_core::Variability::Parameter(rumoca_core::Token::default()),
                 binding: Some(unsigned_integer("298")),
                 has_explicit_binding: true,
@@ -1322,6 +1334,12 @@ mod nested_class_constant_scope_tests {
             ast::Component {
                 name: "leaked".to_string(),
                 type_name: ast::Name::from_string("Real"),
+                def_id: ctx.declared_for_test(
+                    9006,
+                    crate::pipeline::DeclaredType::Scalar(
+                        rumoca_eval_flat::constant::DeclaredScalar::Real,
+                    ),
+                ),
                 variability: rumoca_core::Variability::Parameter(rumoca_core::Token::default()),
                 binding: Some(unsigned_integer("1")),
                 has_explicit_binding: true,
@@ -1358,6 +1376,7 @@ mod nested_class_constant_scope_tests {
 
     #[test]
     fn extract_referenced_nested_class_constants_uses_inherited_nested_models() {
+        let mut ctx = Context::new();
         let table_based_def = rumoca_core::DefId::new(1);
         let mut table_based = ast::ClassDef {
             name: token("TableBased"),
@@ -1375,6 +1394,12 @@ mod nested_class_constant_scope_tests {
             ast::Component {
                 name: "T_start".to_string(),
                 type_name: ast::Name::from_string("Real"),
+                def_id: ctx.declared_for_test(
+                    9003,
+                    crate::pipeline::DeclaredType::Scalar(
+                        rumoca_eval_flat::constant::DeclaredScalar::Real,
+                    ),
+                ),
                 variability: rumoca_core::Variability::Parameter(rumoca_core::Token::default()),
                 binding: Some(unsigned_integer("298")),
                 has_explicit_binding: true,
@@ -1409,7 +1434,6 @@ mod nested_class_constant_scope_tests {
         tree.name_map
             .insert("TableBased".to_string(), table_based_def);
         let class_index = ast::ClassDefIndex::from_tree(&tree);
-        let mut ctx = Context::new();
 
         extract_referenced_nested_class_constants_with_prefix(
             &tree,

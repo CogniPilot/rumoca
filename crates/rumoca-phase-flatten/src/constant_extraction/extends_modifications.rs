@@ -118,7 +118,7 @@ pub(crate) fn extract_extends_modification_constants(
     {
         let (values, refusals) = value_modifications(ctx, class_index, &ext_mod.expr);
         for refusal in refusals {
-            ctx.refuse_record_modification(refusal);
+            ctx.refuse_constant(refusal);
         }
         for expr in values {
             record_extends_modification(
@@ -156,7 +156,7 @@ fn extract_inner_extends_modification_constants(
     {
         let (values, refusals) = value_modifications(ctx, class_index, &ext_mod.expr);
         for refusal in refusals {
-            ctx.refuse_record_modification(refusal);
+            ctx.refuse_constant(refusal);
         }
         for expr in values {
             let outer_modified = matches!(
@@ -398,7 +398,7 @@ pub(crate) fn merge_modified_fields(
             merged
         }
         Err(refusal) => {
-            ctx.refuse_record_modification(refusal);
+            ctx.refuse_constant(refusal);
             value
         }
     }
@@ -849,7 +849,7 @@ fn extract_extends_modification_value(
             && crate::pipeline::is_record_constructor_call(&qualified_value, ctx)
             && let ast::Expression::FunctionCall { comp, .. } = &qualified_value
         {
-            ctx.refuse_record_modification(FlattenError::unapplied_record_modification(
+            ctx.refuse_constant(FlattenError::unapplied_record_modification(
                 full_name.clone(),
                 full_name.clone(),
                 format!("its record value `{comp}(...)` does not lower to a record constructor"),

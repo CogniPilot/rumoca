@@ -10,7 +10,7 @@ use rumoca_eval_flat::constant::DeclaredScalar;
 pub(crate) enum DeclaredType {
     /// A predefined scalar type.
     Scalar(DeclaredScalar),
-    /// An enumeration, a record or a clock.
+    /// An enumeration, a record, a clock or an external object.
     Other,
     /// The type is not known here.
     Unknown,
@@ -26,16 +26,22 @@ impl DeclaredType {
     }
 
     /// The type a type name stands for: the predefined type at the end of its
-    /// short type definitions (`type T = Integer`).
+    /// short type definitions (`type T = Integer`). A predefined type that is
+    /// not a scalar (an enumeration such as `StateSelect`, `Clock`,
+    /// `ExternalObject`) and every class extending one is `Other`.
     fn of_type(
         mut declared: rumoca_core::DefId,
         class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
         predefined: PredefinedScalars,
+        predefined_others: &[rumoca_core::DefId],
     ) -> Self {
         let mut seen = Vec::new();
         loop {
             if let Some(scalar) = predefined.scalar(declared) {
                 return Self::Scalar(scalar);
+            }
+            if predefined_others.contains(&declared) {
+                return Self::Other;
             }
             let Some(class) = class_index.get(declared) else {
                 return Self::Unknown;
@@ -136,11 +142,26 @@ impl Context {
             self.declared_types
                 .insert(declaration, DeclaredType::Scalar(scalar));
         }
+        // The other predefined types (MLS 3.7 §4.9): ExternalObject, Clock and
+        // the predefined enumerations, which have no class in the tree.
+        let predefined_others: Vec<rumoca_core::DefId> = rumoca_core::BUILTIN_TYPES
+            .iter()
+            .filter_map(|name| {
+                tree.scope_tree
+                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path(name))
+            })
+            .filter(|declaration| predefined.scalar(*declaration).is_none())
+            .collect();
+        for &declaration in &predefined_others {
+            self.declared_types.insert(declaration, DeclaredType::Other);
+        }
         for def_id in class_index.def_ids() {
             let Some(class) = class_index.get(def_id) else {
                 continue;
             };
-            let of_type = |declared| DeclaredType::of_type(declared, class_index, predefined);
+            let of_type = |declared| {
+                DeclaredType::of_type(declared, class_index, predefined, &predefined_others)
+            };
             self.declared_types.insert(def_id, of_type(def_id));
             let components = class.components.values().filter_map(|component| {
                 let declared = component
@@ -158,5 +179,20 @@ impl Context {
         declaration
             .and_then(|declaration| self.declared_types.get(&declaration).copied())
             .unwrap_or(DeclaredType::Unknown)
+    }
+}
+
+#[cfg(test)]
+impl Context {
+    /// Record `declared` for a test declaration built by hand, which Resolve
+    /// never gave an identity, and return the identity it now has.
+    pub(crate) fn declared_for_test(
+        &mut self,
+        id: u64,
+        declared: DeclaredType,
+    ) -> Option<rumoca_core::DefId> {
+        let declaration = rumoca_core::DefId::new(id);
+        self.declared_types.insert(declaration, declared);
+        Some(declaration)
     }
 }

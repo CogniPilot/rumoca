@@ -438,6 +438,13 @@ pub(crate) fn extract_constants_from_class(class_def: &ClassDef, ctx: &mut Conte
             continue;
         };
         let declared = ctx.declared_type(comp.def_id);
+        if declared == DeclaredType::Unknown {
+            ctx.refuse_constant(crate::FlattenError::unresolved_declared_type(
+                name.as_str(),
+                expr.span(),
+            ));
+            continue;
+        }
         if !ctx.constant_values.contains_key(name)
             && let Some(val) = try_extract_record_array_constructor_constant(expr, ctx, "", name)
         {
@@ -945,7 +952,7 @@ pub(crate) fn refuse_record_call_binding_a_final_field(
         ),
         None => return false,
     };
-    ctx.refuse_record_modification(crate::FlattenError::unapplied_record_modification(
+    ctx.refuse_constant(crate::FlattenError::unapplied_record_modification(
         full_name,
         full_name,
         reason,

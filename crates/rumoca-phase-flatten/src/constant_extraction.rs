@@ -1189,6 +1189,13 @@ fn extract_single_constant_with_prefix_and_function_scope(
     }
 
     let declared = ctx.declared_type(comp.def_id);
+    if declared == DeclaredType::Unknown {
+        ctx.refuse_constant(crate::FlattenError::unresolved_declared_type(
+            full,
+            expr.span(),
+        ));
+        return;
+    }
     let preserve_existing = ctx.flat_parameter_constant_keys.contains(full);
     if let Some(val) = try_extract_named_record_constructor_constant(expr, ctx, prefix, full)
         && (!preserve_existing || !ctx.constant_values.contains_key(full))
