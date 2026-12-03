@@ -43,7 +43,8 @@ end Example;
 | `GeneralRelativity` | Metric curvature, stress-energy, weak-field perturbation theory, geodesics and field solvers in the (-+++) convention |
 | `Geodesy` | Local-frame and geodetic conversion helpers |
 | `LieGroups` | Lie group library for rigid body mechanics |
-| `LinearAlgebra` | Dimension-generic numerical linear algebra for estimation and control |
+| `FEA` | Static cantilever bending with distributed and tip loads |
+| `LinearAlgebra` | Dimension-generic numerical linear algebra including dense and banded positive-definite solves |
 | `Marine` | Surface and submerged marine vehicle simulation |
 | `MathUtilities` | General scalar and array math utilities |
 | `Meshing` | Three-dimensional finite-volume meshes for closed triangulated solids |
@@ -51,7 +52,7 @@ end Example;
 | `NeuralNetworks` | Shape-static neural-network inference primitives |
 | `Optimization` | Convex optimization primitives for contact and control |
 | `Planning` | Path and trajectory planning algorithms |
-| `Polynomials` | Dimension-generic polynomial construction and analysis |
+| `Polynomials` | Dimension-generic polynomial construction, analysis and cubic spline interpolation |
 | `RigidBody` | Reusable rigid-body dynamics |
 | `SLAM` | Visual inertial localization, mapping and loop closure |
 | `Simulation` | Compose a system and an environment in a common east-north-up frame |

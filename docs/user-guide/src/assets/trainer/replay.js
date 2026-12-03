@@ -1,29 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import {drawSection} from './view.js';
+import {flowClock,layerControls} from './layers.js';
 
 function readFrames(text) {
     const frames=[];
     let frame;
     for(const line of text.trim().split(/\r?\n/)) {
         const tag=line.slice(0,line.indexOf(','));
-        if(!['frame','wing','hull','section'].includes(tag))continue;
+        if(!['frame','wing','hull','section','frameFlow','frameCell','frameSolid','frameSpar','frameFlex'].includes(tag))continue;
         const row=line.slice(tag.length+1).split(',').map(Number);
         if(row.some(v=>!Number.isFinite(v)))throw Error('Invalid design history');
         if(tag==='frame') {
-            frame={meta:row,vlm:[],body:[],section:[]};frames.push(frame);
+            frame={meta:row,vlm:[],body:[],section:[],flow:[],cell:[],solid:[],spar:[],flex:[]};frames.push(frame);
         }else if(frame) {
-            frame[{wing:'vlm',hull:'body',section:'section'}[tag]].push(row);
+            frame[{wing:'vlm',hull:'body',section:'section',frameFlow:'flow',frameCell:'cell',frameSolid:'solid',frameSpar:'spar',frameFlex:'flex'}[tag]].push(row);
         }
     }
-    if(!frames.length || frames.some(f=>f.meta.length!==16||f.vlm.length!==60||f.body.length!==168||f.section.length!==49))
+    if(!frames.length || frames.some(f=>f.meta.length!==19||f.flow.length!==20||!f.cell.length||f.solid.length!==852||f.spar.length!==16||f.flex.length!==1||f.vlm.length!==60||f.body.length!==168||f.section.length!==49))
         throw Error('Incomplete aircraft design history');
     return frames;
-}
-
-// Smooth only vertex positions. Pressure, mission metrics and the chart use solved checkpoints.
-function morph(from,to,t) {
-    const geometry=(key,width)=>from[key].map((row,i)=>row.map((v,j)=>j<width?v+t*(to[key][i][j]-v):v));
-    return {vlm:geometry('vlm',12),body:geometry('body',9),section:geometry('section',2)};
 }
 
 function surface(canvas,height) {
@@ -68,47 +63,57 @@ function airfoil(canvas,initial,current) {
 }
 
 async function mount(host) {
-    host.innerHTML=`<div class="replay-metrics"><div>Trimmed cruise power<strong></strong></div><div>Wing span<strong></strong></div><div>Mission limits met<strong></strong></div></div>
+    host.innerHTML=`<div class="replay-metrics"><div>Trimmed cruise power<strong></strong></div><div>Wing span<strong></strong></div><div>Wing taper<strong></strong></div><div>Mission limits met<strong></strong></div></div>
     <canvas class="replay-plane" tabindex="0" aria-label="Aircraft geometry and panel pressure, drag or use arrow keys to orbit"></canvas>
+    <div class="replay-settings"></div><small class="pressure-key">Wing pressure jump <i></i> −2.4 to +2.4 kPa</small><div class="spar-reading"></div>
     <div class="replay-insets"><figure><figcaption>Wing root section · starting outline dashed</figcaption><canvas></canvas></figure><figure><figcaption>Trimmed cruise power (kW) by checkpoint</figcaption><canvas></canvas></figure></div>
     <div class="replay-transport"><button type="button" disabled>Play optimization</button><input aria-label="Optimization checkpoint" type="range" min="0" value="0" step="1" disabled><select aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div>
     <output>Loading the Modelica design history…</output>`;
     const plane=host.querySelector('.replay-plane'),[foil,chart]=host.querySelectorAll('figure canvas');
-    const [power,span,checks]=host.querySelectorAll('strong'),status=host.querySelector('output');
+    const [power,span,taper,checks]=host.querySelectorAll('strong'),status=host.querySelector('output');
     const button=host.querySelector('button'),scrub=host.querySelector('input'),speed=host.querySelector('select');
-    let frames=[],position=0,timer=0,last=0,az=-.76,el=.64;
-    function draw() {
+    let frames=[],position=0,playing=false,phase=0,az=-.76,el=.64,previousIndex=-1;
+    const options=layerControls(host.querySelector('.replay-settings'),()=>{draw(true);clock.wake();},true);
+    const clock=flowClock(plane,dt=>{
+        if(!frames.length)return false;
+        const moving=options.read().particles;
+        if(!playing&&!moving)return false;
+        phase+=dt*.05;
+        if(playing)position=Math.min(frames.length-1,position+dt*Number(speed.value)/.75);
+        draw();if(position>=frames.length-1&&playing)stop();
+        return moving||playing;
+    });
+    function draw(force=false) {
         if(!frames.length||!plane.clientWidth)return;
-        const index=Math.floor(position),from=frames[index],to=frames[Math.min(index+1,frames.length-1)],fraction=position-index;
+        const index=Math.floor(position),from=frames[index];
         const {ctx,width,height}=surface(plane,plane.clientHeight);
-        const shape=fraction?morph(from,to,fraction):from;
-        drawSection(ctx,width,height,shape,'vlm',1,az,el,1.12,false,index||fraction?frames[0]:null);
-        airfoil(foil,frames[0].section,shape.section);plot(chart,frames,index);
+        const layers=options.read();
+        drawSection(ctx,width,height,from,'vlm',1,az,el,1.08,layers,index?frames[0]:null,phase);
+        if(previousIndex===index&&!force)return;
+        previousIndex=index;
+        airfoil(foil,frames[0].section,from.section);plot(chart,frames,index);
+        host.querySelector('.pressure-key').hidden=!layers.pressure;
+        const [tip,rigid,bent,angle,stress,ratio]=from.flex[0];
+        host.querySelector('.spar-reading').textContent=layers.spar?'Limit load · peak cap stress '+(stress/1e6).toFixed(1)+' MPa · tip deflection '+(100*ratio).toFixed(2)+'% of half-span. Cruise bending · tip '+(1000*tip).toFixed(0)+' mm · retrimmed power '+bent.toFixed(2)+' kW vs rigid '+rigid.toFixed(2)+' kW.':'';
         const m=from.meta;power.textContent=m[2].toFixed(2)+' kW';span.textContent=m[7].toFixed(2)+' m';
-        checks.textContent=m[5]+' / 27';scrub.value=String(index);
-        const phase=m[0]?'VLM refinement '+m[1]:'Sizing iteration '+m[1];
-        status.value=phase+' · checkpoint '+(index+1)+' of '+frames.length;
+        taper.textContent=m[16].toFixed(2);checks.textContent=m[5]+' / 27';scrub.value=String(index);
+        const stage=m[0]?'VLM refinement '+m[1]:'Sizing iteration '+m[1];
+        status.value=stage+' · checkpoint '+(index+1)+' of '+frames.length;
         scrub.setAttribute('aria-valuetext',status.value);
     }
     function stop() {
-        cancelAnimationFrame(timer);timer=0;last=0;
+        playing=false;
         button.textContent=position===frames.length-1?'Replay optimization':'Play optimization';
     }
-    function tick(now) {
-        if(!host.isConnected||document.hidden){stop();return;}
-        if(last)position=Math.min(frames.length-1,position+(now-last)*Number(speed.value)/750);
-        last=now;draw();
-        if(position>=frames.length-1)stop();else timer=requestAnimationFrame(tick);
+    function start(restart=false) {
+        if(restart||position>=frames.length-1)position=0;
+        playing=true;button.textContent='Pause';draw(true);clock.wake();
     }
-    function play() {
-        if(timer){stop();return;}
-        if(position>=frames.length-1)position=0;
-        button.textContent='Pause';last=0;timer=requestAnimationFrame(tick);
-    }
+    function play(){if(playing)stop();else start();}
     function install(text) {
-        const next=readFrames(text);stop();position=0;frames=next;
+        const next=readFrames(text);stop();position=0;previousIndex=-1;frames=next;
         scrub.max=String(frames.length-1);scrub.disabled=button.disabled=frames.length<2;
-        button.textContent='Play optimization';draw();
+        button.textContent='Play optimization';draw(true);clock.wake();
     }
     button.onclick=play;scrub.oninput=()=>{position=Number(scrub.value);stop();draw();};
     plane.onpointerdown=e=>plane.setPointerCapture(e.pointerId);
@@ -116,13 +121,31 @@ async function mount(host) {
     plane.onkeydown=e=>{if(!['ArrowRight','ArrowLeft','ArrowDown','ArrowUp'].includes(e.key))return;
         e.preventDefault();az+=(e.key==='ArrowLeft'?.1:e.key==='ArrowRight'?-.1:0);el+=(e.key==='ArrowUp'?.1:e.key==='ArrowDown'?-.1:0);draw();};
     document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
-    document.addEventListener('aircraft-design-history',e=>install(e.detail));
-    new ResizeObserver(draw).observe(plane);
+    document.addEventListener('aircraft-design-history',e=>{install(e.detail);start(true);});
+    new ResizeObserver(()=>draw(true)).observe(plane);
     try {
         const response=await fetch(new URL('history.csv',import.meta.url));
         if(!response.ok)throw Error('Design history download failed');
         const text=await response.text();if(!frames.length)install(text);
-    }catch(error){if(!frames.length)status.value=error.message;}
+    }catch(error){status.value=error.message;}
+    return ()=>{if(frames.length)start(true);};
 }
 const host=document.getElementById('optimization-replay');
-if(host)mount(host);
+const ready=host&&mount(host);
+const home=host?.parentElement;
+export async function attachRunningReplay(container) {
+    if(!host)return;
+    const start=await ready;
+    container.append(host);
+    // The guide assembles the result off-screen before installing it in the document.
+    requestAnimationFrame(function attached(){
+        if(container.isConnected) {
+            start();
+            const observer=new MutationObserver(()=>{
+                if(host.parentElement!==container){observer.disconnect();return;}
+                if(!container.isConnected){home.append(host);observer.disconnect();}
+            });
+            observer.observe(document.body,{subtree:true,childList:true});
+        } else if(host.parentElement===container)setTimeout(attached,50);
+    });
+}

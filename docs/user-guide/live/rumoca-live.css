@@ -497,3 +497,9 @@ pre.rumoca-readonly-listing { white-space: normal; }
 .replay-transport button {min-width:8.5em;cursor:pointer}
 .replay-transport input {flex:1;min-width:5em;accent-color:#76dece}
 @media(max-width:550px){.replay-metrics,.replay-insets,.replay-transport{gap:.45em}.replay-insets figcaption{min-height:2.6em}.replay-metrics strong{font-size:1.35em}}
+.aircraft-layers {display:flex;flex-wrap:wrap;gap:.35em .85em;margin:.5em 0;font: .86em system-ui}
+.aircraft-layers label {white-space:nowrap}
+.aircraft-layers input {accent-color:#78d7c7}
+.pressure-key i {display:inline-block;width:5em;height:.55em;background:linear-gradient(90deg,#386cc1,#29c0c6,#e2e9cc,#f4a951,#ca4946)}
+.spar-reading {font-size:.85em;margin:.4em 0}
+.rumoca-live-radial > #optimization-replay,.rumoca-live-radial > .aircraft-study {width:100%;box-sizing:border-box}

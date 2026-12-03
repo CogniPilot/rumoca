@@ -62,17 +62,20 @@ protected
     barLandingDist=0,
     barDeflection=0,
     barSlowTail=0;
+  Real taper,sparThickness,barTaper,barOffset;
   Real mu,gust,cgFour,barGust=0,barMu=0,barCgFour=0;
   Real violation[nLimits],seed[nLimits];
 algorithm
-  assert(size(x,1)==9 and speed>0,"Nine design coordinates and positive cruise speed required");
+  assert(size(x,1)==nDesign and speed>0,"Twelve design coordinates and positive cruise speed required");
   (span,area,dihedral,camber,thickness,length,radius,horizontalVolume,verticalVolume) := dimensions(x);
   arm:=0.60*length;
   chord:=area/span;
   ht:=horizontalVolume*area*chord/arm;
   vt:=verticalVolume*area*span/arm;
   wet:=1.6*pi*radius*length;
-  depth:=0.74*thickness*1.25*chord;
+  taper:=lower[10]+(upper[10]-lower[10])*x[10];
+  sparThickness:=thickness*seedThicknessAtSpar+lower[12]+(upper[12]-lower[12])*x[12];
+  depth:=0.74*sparThickness*2*chord/(1+taper);
   mu:=2*1157/(1.225*area*chord*5);
   gust:=1+0.88*mu/(5.3+mu)*0.5*1.225*63.5*5*15.24*area/(1157*9.81);
   moment:=1.5*max(3.8,gust)*1157*9.81*span/8;
@@ -251,8 +254,10 @@ algorithm
     barMu:=barGust*(gust-1)*5.3/(mu*(5.3+mu));
   barArea:=barArea+barGust*(gust-1)/area-barMu*mu/area;
     barChord:=barChord-barMu*mu/chord;
-  barThickness:=barThickness+barDepth*(0.925*chord);
-  barChord:=barChord+barDepth*((0.74*thickness)*1.25);
+  barOffset:=barDepth*depth/sparThickness;
+  barThickness:=barThickness+barOffset*seedThicknessAtSpar;
+  barTaper:=-barDepth*depth/(1+taper);
+  barChord:=barChord+barDepth*depth/chord;
   barLength:=barLength+barWet*((1.6*pi)*radius);
   barRadius:=barRadius+barWet*((1.6*pi)*length);
   barSpan:=barSpan+barVt*vt/span;
@@ -266,5 +271,5 @@ algorithm
   barSpan:=barSpan+barChord*(-chord/span);
   barArea:=barArea+barChord*(1/span);
   barLength:=barLength+barArm*0.6;
-  gradient:=barPower*correctionSlope+(upper-lower).*{barSpan,barArea,barDihedral,barCamber,barThickness,barLength,barRadius,barHorizontalVolume,barVerticalVolume};
+  gradient:=barPower*correctionSlope+(upper-lower).*{barSpan,barArea,barDihedral,barCamber,barThickness,barLength,barRadius,barHorizontalVolume,barVerticalVolume,barTaper,0,barOffset};
 end mission;

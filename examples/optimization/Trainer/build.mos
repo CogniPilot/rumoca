@@ -13,6 +13,8 @@ if not loaded or not loadModel(Rumoca) or not loadModel(Trainer) then
   print(getErrorString());exit(1);
 end if;
 checked:=Trainer.verify();
+structureChecked:=Trainer.verifyStructure();
+if not structureChecked then print(getErrorString());exit(1);end if;
 if not checked then print(getErrorString());exit(1);end if;
 sphereError:=Trainer.verifyPanels();
 if sphereError>0.09 then print("Sphere pressure check failed\n");exit(1);end if;

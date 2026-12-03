@@ -3,8 +3,8 @@ within Trainer;
 function verifyPanels "Check fuselage solver against the analytic sphere pressure distribution"
   output Real rms;
 protected
-  Real triangles[168,3,3]=body(baseline),p[3],cp[168],area,total=0,sumError=0;
-  Real d[9]=lower+(upper-lower).*baseline;
+  Real triangles[168,3,3]=body(baseline,ellipsoid=true),p[3],cp[168],area,total=0,sumError=0;
+  Real d[nDesign]=lower+(upper-lower).*baseline;
 algorithm
   for i in 1:168 loop
     for j in 1:3 loop

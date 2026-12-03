@@ -14,3 +14,4 @@ factorPSD
 solveLower
 solveCovarianceRoot
 SPD6Solve
+solveBandedSPD

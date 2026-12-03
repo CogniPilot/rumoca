@@ -2,7 +2,7 @@
 
 [Watch the design optimization in the user guide](https://cognipilot.github.io/rumoca/user-guide/cfd/aircraft-design.html#optimization-replay). The replay runs immediately from a saved native Modelica calculation. The CFD inspector below it opens with **Simulate**.
 
-The example sizes a 172S-class fixed-gear aircraft for a 300 nmi leg at 110 kt true airspeed and 5,000 ft ISA. It keeps the 180 hp engine fixed. Nine shape variables and 27 engineering checks cover mission fuel and reserve, payload, cabin and tank packaging, spar bending, stall, climb, field length, CG, stability and trim. The user guide gives the assumptions and limitations of each estimate. The design represents a preliminary sizing study.
+The example sizes a 172S-class fixed-gear aircraft for a 300 nmi leg at 110 kt true airspeed and 5,000 ft ISA. It keeps the 180 hp engine fixed. Twelve shape variables and 27 engineering checks cover mission fuel and reserve, payload, cabin and tank packaging, spar bending, stall, climb, field length, CG, stability and trim. The user guide gives the assumptions and limitations of each estimate. The design represents a preliminary sizing study.
 
 ## Reproduce the recordings
 
@@ -16,9 +16,9 @@ build=$(mktemp -d)
 "$repo/examples/optimization/Trainer/record.sh" "$build/Trainer.Study"
 ```
 
-The build checks the hand-coded reverse pullback against central differences at six designs. It also checks the source-panel solution against the analytical surface pressure of a sphere. The generated study accepts `speed` in m/s true airspeed, `initialDesign[1]` through `initialDesign[9]` in normalized coordinates, solver budgets `iterations` and `starts`, `useLattice` for VLM-informed refinement, and `volumeSteps` for Navier–Stokes startup. `saveHistory=true` appends the actual accepted design checkpoints to the field recording. Use a new output path on each invocation because the Modelica stream writes rows by appending.
+The build checks the hand-coded reverse pullback against central differences at six designs. It checks the banded Cholesky solve against the dense solver, beam displacements and reactions against a cantilever solution, and spline thickness across the design bounds. It also checks the source-panel solution against the analytical surface pressure of a sphere. The generated study accepts `speed` in m/s true airspeed, `initialDesign[1]` through `initialDesign[12]` in normalized coordinates, solver budgets `iterations` and `starts`, `useLattice` for VLM-informed refinement, and `volumeSteps` for Navier–Stokes startup. `saveHistory=true` appends the actual accepted design checkpoints to the field recording. Use a new output path on each invocation because the Modelica stream writes rows by appending.
 
-`record.sh` regenerates the five CFD recordings and the optimization history in the guide. The history records steady VLM pressure, 3D geometry and the wing root section for each sampled design. The two-dimensional section and the aircraft geometry interpolate during playback. Numerical readouts and pressure colors advance only at recorded checkpoints. Intermediate optimizer iterates may violate mission constraints.
+`record.sh` regenerates the five CFD recordings and the optimization history in the guide. Each checkpoint records the retrimmed elastic wing, panel pressure jump, streamlines, spar deflection, deformed fluid mesh section and airfoil. The guide shows the computed geometry at each checkpoint and animates tracers along its streamlines. To repeat the aerodynamic and structural resolution checks, build and run `Trainer.ResolutionCheck` in the same environment. It writes the eleven values documented in `accuracyStudy.mo` to `resolution.csv`. Override `initialDesign` with another normalized design to check its resolution sensitivity. Intermediate optimizer iterates may violate mission constraints.
 
 ## Recompute from the local guide
 

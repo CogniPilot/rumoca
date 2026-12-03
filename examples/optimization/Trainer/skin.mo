@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 within Trainer;
-function skin "Watertight finite-thickness NACA wing or tail for volume meshing"
+function skin "Watertight finite-thickness spline wing or tail for volume meshing"
   input Real x[:],tail;input Integer surface,ns=8,nc=8;
+  input Real bend[:]=zeros(0);
   output Real triangles[4*ns*nc+4*(nc-1),3,3];
 protected
   Real nodes[ns+1,nc+1,2,3],eta,s;
@@ -11,7 +12,7 @@ algorithm
     eta:=if surface==3 then (j-1)/ns else 2*(j-1)/ns-1;
     for i in 1:nc+1 loop
       s:=(1-cos(3.141592653589793*(i-1)/nc))/2;
-      for side in 1:2 loop nodes[j,i,side,:]:=point(x,surface,eta,s,3-2*side,tail);end for;
+      for side in 1:2 loop nodes[j,i,side,:]:=point(x,surface,eta,s,3-2*side,tail,bend);end for;
     end for;
   end for;
   for j in 1:ns loop

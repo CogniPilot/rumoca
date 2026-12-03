@@ -3,3 +3,5 @@ evaluateDerivative
 hermiteCoefficientMap
 hermiteCoefficients
 derivativeCostMatrix
+splineEvaluate
+splineSecondDerivatives

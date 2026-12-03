@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 within Trainer;
 function trim "Trim the coupled wing and tail to the mission weight and zero pitching moment"
-  input Real x[:],speed;
+  input Real x[:],speed,bend[:]=zeros(0);
+  input Integer strips[3]={10,6,4},rows=3;
   output Real alpha,tail;
 protected
-  constant Integer n=60;
-  Real value,g[9],r[6],c[nLimits],d[9]=lower+(upper-lower).*x;
+  Integer n=sum(strips)*rows;
+  Real value,g[nDesign],r[6],c[nLimits],d[nDesign]=lower+(upper-lower).*x;
   Real corners[n,4,3],f[n,3],v[3],centre[3],moment[3],residual[2,3],jac[2,2],update[2],a,t;
 algorithm
   (value,g,r,c):=mission(x,speed);
@@ -14,7 +15,7 @@ algorithm
     for sample in 1:3 loop
       a:=alpha+(if sample==2 then 0.0001 else 0);
       t:=tail+(if sample==3 then 0.0001 else 0);
-      corners:=lattice(x,t);
+      corners:=lattice(x,t,strips,rows,bend);
       v:=speed*{cos(a),0,sin(a)};
       f:=Rumoca.CFD.VortexLattice.solve(corners,{v for j in 1:n},v,density=1.0555);
       moment:=zeros(3);
