@@ -56,6 +56,22 @@ artifacts; they do not own alternate copies of these models.
   contact law. `MultiBodyLie.Collision.WorldContacts` connects declarative
   shape tables and the shared contact solver to moving body and link frames.
 - `MathUtilities/`: shared clipping, filtering, angle, rate, and norm helpers.
+- `GeneralRelativity/`: metric curvature in the (-+++) convention: Christoffel,
+  Riemann, Ricci, Einstein and implied stress-energy tensors from any metric
+  function; Schwarzschild, Kerr, weak-field Earth (J2, Lense-Thirring) and
+  cislunar metrics; vacuum, dust, perfect-fluid and cosmological-constant
+  sources; general affine connections (torsion, non-metricity) and
+  Newton-Cartan gravity; Weyl, Cotton and cubic invariants, tetrads,
+  Newman-Penrose scalars, Petrov types and energy conditions; 3+1 ADM
+  constraints, Killing vectors, differential forms and spherical harmonics;
+  linearized gravity, PPN and post-Newtonian equations of motion;
+  finite-difference and finite-element Poisson solvers plus a method-of-lines
+  wave model; and a newline-delimited JSON scene stream rendered by the
+  Three.js viewer in `GeneralRelativity/Visualization/threejs/`, which shows
+  any scene as an embedding surface, the river model, a time-dilation clock
+  grid, a 2+1 spacetime diagram with light cones, a lensed deep field, or a
+  GPU ray tracer; and lens inversion, which recovers the mass behind a lensed
+  image by simulating and fitting it (`Lensing.Inversion`).
 - `Control/`: reusable control laws and sampled controller building blocks,
   including the multirotor SE_2(3)/SO(3) log-linear controller and the
   `Multirotor.RateLoop` and `Multirotor.Allocation` inner-loop building blocks.

@@ -40,6 +40,7 @@ msl
 # Rumoca web ships viewer shells as bundled assets; unignore them specifically.
 !packages/rumoca-web/*.html
 !packages/rumoca-web/viz/*.html
+!modelica/GeneralRelativity/Visualization/threejs/index.html
 .rumoca
 !examples/.rumoca/
 !examples/.rumoca/**
