@@ -174,6 +174,8 @@ fn compile_cpu_shared_library(
             .args([
                 "--linalg-generalize-named-ops",
                 "--convert-linalg-to-loops",
+                "--expand-strided-metadata",
+                "--lower-affine",
                 "--convert-scf-to-cf",
                 "--convert-cf-to-llvm",
                 "--convert-math-to-llvm",

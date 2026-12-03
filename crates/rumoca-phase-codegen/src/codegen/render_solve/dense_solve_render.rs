@@ -1,3 +1,4 @@
+use super::matrix_input::MatrixInput;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -176,6 +177,16 @@ pub(in crate::codegen) fn render_matmul_mlir_function(
         m, k, n, offset, end_offset
     );
 
+    if !is_diagonal_matvec && explicit_nnz.is_none() && disjoint_inputs(shape)? {
+        let a = MatrixInput::from_loads(&lhs_ops, lhs_start, m, k);
+        let b = MatrixInput::from_loads(&rhs_ops, rhs_start, k, n);
+        if let (Some(a), Some(b)) = (a, b) {
+            let a_type = a.emit(&mut out, &format!("{pfx}_A"), m, k);
+            let b_type = b.emit(&mut out, &format!("{pfx}_B"), k, n);
+            render_dense_product(&mut out, &pfx, shape, &a_type, &b_type)?;
+            return Ok(out);
+        }
+    }
     emit_linear_ops_mlir(&lhs_ops, &pfx, &mut out)?;
     emit_linear_ops_mlir(&rhs_ops, &pfx, &mut out)?;
 
@@ -205,6 +216,20 @@ pub(in crate::codegen) fn render_matmul_mlir_function(
 
     render_dense_matmul_mlir(&mut out, &pfx, shape)?;
     Ok(out)
+}
+
+fn disjoint_inputs(shape: MatMulRenderShape) -> Result<bool, minijinja::Error> {
+    let lhs_end = checked_matmul_sum(
+        shape.lhs_start,
+        shape.dense_lhs_count()?,
+        "MatMul lhs register extent",
+    )?;
+    let rhs_end = checked_matmul_sum(
+        shape.rhs_start,
+        shape.dense_rhs_count()?,
+        "MatMul rhs register extent",
+    )?;
+    Ok(lhs_end <= shape.rhs_start || rhs_end <= shape.lhs_start)
 }
 
 fn render_dense_matmul_mlir(
@@ -241,35 +266,49 @@ fn render_dense_matmul_mlir(
         }
     }
 
+    render_dense_product(
+        out,
+        pfx,
+        shape,
+        &format!("memref<{m}x{k}xf64>"),
+        &format!("memref<{k}x{n}xf64>"),
+    )?;
+    out.push_str(&format!(
+        "    memref.dealloc %{pfx}_B : memref<{k}x{n}xf64>\n    memref.dealloc %{pfx}_A : memref<{m}x{k}xf64>\n"
+    ));
+    Ok(())
+}
+
+/// The two operands are read before the separate output buffer is written.
+fn render_dense_product(
+    out: &mut String,
+    pfx: &str,
+    shape: MatMulRenderShape,
+    a_type: &str,
+    b_type: &str,
+) -> Result<(), minijinja::Error> {
+    let MatMulRenderShape { m, n, .. } = shape;
     out.push_str(&format!(
         "    %{pfx}_zero = arith.constant 0.0 : f64\n\
          \t%{pfx}_C = memref.alloc() : memref<{m}x{n}xf64>\n\
          \tlinalg.fill ins(%{pfx}_zero : f64) outs(%{pfx}_C : memref<{m}x{n}xf64>)\n\
-         \tlinalg.matmul ins(%{pfx}_A, %{pfx}_B : memref<{m}x{k}xf64>, memref<{k}x{n}xf64>) \
+         \tlinalg.matmul ins(%{pfx}_A, %{pfx}_B : {a_type}, {b_type}) \
                         outs(%{pfx}_C : memref<{m}x{n}xf64>)\n"
     ));
 
-    for i in 0..m {
-        for j in 0..n {
-            let slot = checked_matmul_sum(
-                checked_matmul_product(i, n, "MatMul output row offset")?,
-                j,
-                "MatMul output cell offset",
-            )?;
-            let output_idx = shape.output_index(slot)?;
-            out.push_str(&format!(
-                "    %{pfx}_Ci{i}_{j} = arith.constant {i} : index\n\
-                 \t%{pfx}_Cj{i}_{j} = arith.constant {j} : index\n\
-                 \t%{pfx}_Cv{i}_{j} = memref.load %{pfx}_C[%{pfx}_Ci{i}_{j}, %{pfx}_Cj{i}_{j}] : memref<{m}x{n}xf64>\n\
-                 \t%{pfx}_oi{i}_{j} = arith.constant {output_idx} : index\n\
-                 \tmemref.store %{pfx}_Cv{i}_{j}, %out[%{pfx}_oi{i}_{j}] : memref<?xf64>\n"
-            ));
-        }
+    let count = shape.output_count()?;
+    let offset = shape.offset;
+    if count != 0 {
+        let flat = format!("memref<{count}xf64>");
+        let slice = format!("memref<{count}xf64, strided<[1], offset: {offset}>>");
+        out.push_str(&format!(
+            "    %{pfx}_result = memref.collapse_shape %{pfx}_C [[0, 1]] : memref<{m}x{n}xf64> into {flat}\n\
+             \t%{pfx}_dst = memref.subview %out[{offset}] [{count}] [1] : memref<?xf64> to {slice}\n\
+             \tmemref.copy %{pfx}_result, %{pfx}_dst : {flat} to {slice}\n"
+        ));
     }
     out.push_str(&format!(
-        "    memref.dealloc %{pfx}_C : memref<{m}x{n}xf64>\n\
-         \tmemref.dealloc %{pfx}_B : memref<{k}x{n}xf64>\n\
-         \tmemref.dealloc %{pfx}_A : memref<{m}x{k}xf64>\n"
+        "    memref.dealloc %{pfx}_C : memref<{m}x{n}xf64>\n"
     ));
     Ok(())
 }

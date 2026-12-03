@@ -326,7 +326,7 @@ enum OpListSource {
 }
 
 impl SolveOpListObject {
-    fn ops(&self) -> &[solve::LinearOp] {
+    pub(super) fn ops(&self) -> &[solve::LinearOp] {
         match &self.ops {
             OpListSource::Program(block, idx) => &block.programs()[*idx],
             OpListSource::Raw(ops) => ops,

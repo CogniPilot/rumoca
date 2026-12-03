@@ -7,6 +7,7 @@
 mod dense_solve_render;
 mod jax_family;
 mod jax_plan;
+mod matrix_input;
 mod mlir_family;
 #[cfg(test)]
 mod render_solve_tests;
