@@ -677,6 +677,68 @@ package Collision "Rigid-shape queries and balanced contact wrenches"
     annotation(Documentation(info="<html><p>Evaluates the mesh face planes as separating axes. This is conservative at edges and corners. It returns a single contact for the assembly so overlapping parts do not multiply the reaction. Supply a nonempty, closed, convex mesh with outward-oriented faces.</p></html>"));
   end convexMeshAssemblyContact;
 
+  function convexMeshSceneWrench "Force and moment of a compound body against transformed instances of a static convex mesh"
+    input Real position[3](each unit="m") "Body origin in the world frame";
+    input Real worldToBody[3,3];
+    input Real velocity[3](each unit="m/s") "Velocity of the origin in world axes";
+    input Real angularVelocity[3](each unit="rad/s") "Angular velocity in world axes";
+    input Real shapes[:,7] "Body-local solid data as specified by axialSolidSupport";
+    input Real reach(unit="m") "Radius enclosing the assembly about its origin";
+    input Real meshes[:,13] "World centre, enclosing radius, and row-major inverse linear transform";
+    input Real planes[:,4] "Outward planes of the shared convex mesh";
+    input Material material;
+    input Real margin(unit="m");
+    input Real penetrationLimit(unit="m") "Positive cap on penetration in the compliant force law";
+    output Real force[3](each unit="N") "Total contact force in world axes";
+    output Real moment[3](each unit="N.m") "Total contact moment about the body origin in world axes";
+  protected
+    Real worldToMesh[3,3], load[3];
+    ContactPoint point;
+  algorithm
+    force := zeros(3);
+    moment := zeros(3);
+    for mesh in 1:size(meshes,1) loop
+      if sphereBoundsOverlap(position,reach+margin,meshes[mesh,1:3],meshes[mesh,4]) then
+        worldToMesh := {{meshes[mesh,4+3*(row-1)+col] for col in 1:3} for row in 1:3};
+        point := convexMeshAssemblyContact(position,worldToBody,shapes,
+          meshes[mesh,1:3],worldToMesh,planes,margin);
+        if point.gap<margin then
+          point.gap := max(-penetrationLimit,point.gap);
+          load := contactForce(point,velocity+cross(angularVelocity,point.armA),material);
+          force := force+load;
+          moment := moment+cross(point.armA,load);
+        end if;
+      end if;
+    end for;
+  end convexMeshSceneWrench;
+
+  function rollingCylinderContact "Compliant tread contact against a horizontal plane"
+    input Real centre[3](each unit="m"), axis[3] "Wheel centre and unit axle in world axes";
+    input Real velocity[3](each unit="m/s"), angularVelocity[3](each unit="rad/s");
+    input Real groundHeight(unit="m"), radius(unit="m"), halfWidth(unit="m");
+    input Real stiffness(unit="N/m"), damping(unit="s/m"), eps(unit="m");
+    input Real rollSpeed(unit="m/s"), lateralSpeed(unit="m/s") "Slip scales in the two tread directions";
+    output Real arm[3](each unit="m"), force[3](each unit="N");
+  protected
+    Real radial[3], rolling[3], lateral[3], contactVelocity[3];
+    Real horizontal, penetration, normal, slipForward, slipSide;
+  algorithm
+    horizontal := sqrt(axis[1]^2+axis[2]^2+1e-10);
+    radial := {0,0,1}-axis[3]*axis;
+    arm := -radius*radial/horizontal-halfWidth*axis[3]*axis/sqrt(axis[3]^2+.04^2);
+    penetration := groundHeight-centre[3]-arm[3];
+    force := zeros(3);
+    if penetration> -50*eps then
+      contactVelocity := velocity+cross(angularVelocity,arm);
+      normal := stiffness*contactSoftplus(penetration,eps)*contactSoftplus(1-damping*contactVelocity[3],.05);
+      rolling := {axis[2],-axis[1],0}/horizontal;
+      lateral := {-rolling[2],rolling[1],0};
+      slipForward := (contactVelocity*rolling)/rollSpeed;
+      slipSide := (contactVelocity*lateral)/lateralSpeed;
+      force := {0,0,normal}-normal*(slipForward*rolling+slipSide*lateral)/sqrt(1+slipForward^2+slipSide^2);
+    end if;
+  end rollingCylinderContact;
+
   function boundsProjectionMin "Minimum projection of a local box onto a supplied axis"
     input Real lower[3](each unit="m"),upper[3](each unit="m");
     input Real axis[3];
