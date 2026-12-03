@@ -38,6 +38,15 @@ package L
   model Drive
     extends Template(source(PRef = 120, m = 4));
   end Drive;
+  package Fluid
+    type Pressure = Real(min = 0);
+    type Count = Integer(min = 0);
+  end Fluid;
+  model Vessel
+    replaceable package Medium = Fluid;
+    parameter Medium.Pressure p = 3;
+    parameter Medium.Count n = 2;
+  end Vessel;
 end L;
 "#;
 
@@ -358,4 +367,27 @@ fn a_boolean_attribute_of_a_real_type_is_a_boolean() {
         Some(&true)
     );
     assert_eq!(ctx.real_parameter_values.get("q.w.unbounded"), None);
+}
+
+/// A type named through a replaceable package (`Medium.Count`) has the type
+/// the package it currently binds gives it: an Integer is written as an Integer and a
+/// Real as a Real, not left to the Unknown rule.
+#[test]
+fn a_type_through_a_replaceable_package_is_its_declared_type() {
+    use crate::pipeline::DeclaredType;
+    use rumoca_eval_flat::constant::DeclaredScalar;
+
+    let tree = tree();
+    let class_index = ast::ClassDefIndex::from_tree(&tree);
+    let mut ctx = seeded(&tree, &class_index);
+    let vessel = class_index
+        .get_by_qualified_name("L.Vessel")
+        .expect("L.Vessel");
+    let declared = |name: &str| ctx.declared_type(vessel.components[name].def_id);
+    assert_eq!(declared("p"), DeclaredType::Scalar(DeclaredScalar::Real));
+    assert_eq!(declared("n"), DeclaredType::Scalar(DeclaredScalar::Integer));
+    extract_constants_from_class_with_prefix(&class_index, "q.v", vessel, &mut ctx);
+    let (integers, reals) = held(&ctx, "q.v.");
+    assert_eq!(integers, ["n"]);
+    assert_eq!(reals, ["p"]);
 }

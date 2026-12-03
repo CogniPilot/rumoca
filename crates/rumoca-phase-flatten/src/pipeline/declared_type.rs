@@ -100,6 +100,27 @@ impl PredefinedScalars {
     }
 }
 
+/// The class a type name reaches through a replaceable package
+/// (`Medium.AbsolutePressure`), which Resolve leaves to instantiation and
+/// keeps only the first part of. The member is looked up in the package the
+/// replaceable declaration currently binds (its default). Every redeclaration
+/// is a subtype of the constraining type, and so is that default (MLS 3.7
+/// §7.3.2), so the member's predefined type is the same in each of them.
+fn type_through_replaceable(
+    tree: &ClassTree,
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    type_name: &rumoca_ir_ast::Name,
+) -> Option<rumoca_core::DefId> {
+    let (_, members) = type_name.name.split_first()?;
+    let mut current = type_name.def_id?;
+    for member in members {
+        let scope = class_index.get(current)?.scope_id?;
+        let member = rumoca_core::ComponentPath::from_flat_path(member.text.as_ref());
+        current = tree.scope_tree.lookup_member(scope, &member)?;
+    }
+    Some(current)
+}
+
 impl Context {
     /// Record the declared type of every component of every class, and the type
     /// every class stands for.
@@ -122,7 +143,10 @@ impl Context {
             let of_type = |declared| DeclaredType::of_type(declared, class_index, predefined);
             self.declared_types.insert(def_id, of_type(def_id));
             let components = class.components.values().filter_map(|component| {
-                let declared = component.type_def_id.map_or(DeclaredType::Unknown, of_type);
+                let declared = component
+                    .type_def_id
+                    .or_else(|| type_through_replaceable(tree, class_index, &component.type_name))
+                    .map_or(DeclaredType::Unknown, of_type);
                 Some((component.def_id?, declared))
             });
             self.declared_types.extend(components);
