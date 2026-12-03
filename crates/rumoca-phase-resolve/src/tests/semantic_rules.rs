@@ -154,6 +154,13 @@ package P
   algorithm
     y := x + f(x);
   end step;
+  function inherited
+    extends step;
+  end inherited;
+  record Pair
+    Real a;
+    Real b;
+  end Pair;
   model Other
   end Other;
   model M
@@ -173,25 +180,39 @@ end P;
 #[test]
 fn test_function_name_as_an_equation_call_argument_is_allowed() {
     resolve_test_source(FUNCTION_NAME_ARGUMENT).expect("a function name is a function argument");
+    for callee in ["P.step", "inherited"] {
+        let source =
+            FUNCTION_NAME_ARGUMENT.replace("y = step(decay", &format!("y = {callee}(decay"));
+        resolve_test_source(&source).expect(callee);
+    }
 }
 
 /// Only a function is one: a model's name is still not a value, as a call
 /// argument or inside one; nor is a function's name outside a call argument.
 #[test]
 fn test_other_class_names_in_equations_are_still_not_values() {
+    let mut accepted = Vec::new();
     for (from, to) in [
         ("y = step(decay, time)", "y = step(Other, time)"),
         ("y = step(decay, time)", "y = step(decay, decay + 1)"),
         ("y = step(decay, time)", "y = decay"),
         ("f = decay", "f = Other"),
+        // The parameter takes no function.
+        ("y = step(decay, time)", "y = step(decay, decay)"),
+        ("x = pre(z)", "x = decay"),
+        ("y = step(decay, time)", "y = sin(decay)"),
+        ("y = step(decay, time)", "y = abs(decay)"),
+        ("y = step(decay, time)", "y = Pair(decay, 1)"),
     ] {
         let source = FUNCTION_NAME_ARGUMENT.replace(from, to);
-        let diags = resolve_test_source(&source).expect_err(to);
-        assert!(
-            diags.iter().any(|d| d.code.as_deref() == Some("ER011")),
-            "{to}: {diags:?}"
-        );
+        assert_ne!(source, FUNCTION_NAME_ARGUMENT);
+        let refused = resolve_test_source(&source)
+            .is_err_and(|diags| diags.iter().any(|d| d.code.as_deref() == Some("ER011")));
+        if !refused {
+            accepted.push(to);
+        }
     }
+    assert!(accepted.is_empty(), "{accepted:?}");
 }
 #[test]
 fn test_evaluate_on_type_declarations_is_allowed() {
