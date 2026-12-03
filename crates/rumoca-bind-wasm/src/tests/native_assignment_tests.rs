@@ -396,3 +396,26 @@ fn gpu_value_function_requires_an_explicit_stateless_real_schedule() {
         );
     }
 }
+
+#[test]
+fn gpu_value_function_routes_runtime_exponents_through_signed_power() {
+    let _lock = session_test_guard();
+    let source =
+        "model PowerProbe input Real base, exponent; output Real y=base^exponent; end PowerProbe;";
+    let artifact = crate::prepare_gpu_value_function(source, "PowerProbe").unwrap();
+    let gpu: serde_json::Value = serde_json::from_str(&artifact).unwrap();
+    let wgsl = gpu["wgsl"].as_str().unwrap();
+    assert!(
+        wgsl.split("fn rumoca_evaluate")
+            .last()
+            .unwrap()
+            .contains("rumoca_real_pow(")
+    );
+    let module = naga::front::wgsl::parse_str(wgsl).expect("valid runtime power module");
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .expect("checked runtime power function");
+}

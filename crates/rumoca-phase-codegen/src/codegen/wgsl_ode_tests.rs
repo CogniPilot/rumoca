@@ -396,7 +396,7 @@ fn test_wgsl_ode_builtin_target_renders_row_parallel_kernel() {
     assert!(rendered.contains("out[0] = (-(((p[0]) * (y[0]))));"));
     // der1: select-based conditional with float-forced constants and pow
     assert!(rendered.contains("select(0.0, 1.0, (y[0]) > (2.0))"));
-    assert!(rendered.contains("pow(y[0], 3.0)"));
+    assert!(rendered.contains("rumoca_real_pow(y[0], 3.0)"));
     assert!(
         !rendered.contains(" ? "),
         "WGSL output must not contain C ternaries: {rendered}"

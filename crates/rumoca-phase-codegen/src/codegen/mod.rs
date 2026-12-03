@@ -845,6 +845,10 @@ fn create_environment() -> Environment<'static> {
     env.add_function("symbol", symbol_function);
     env.add_function("source_ref", source_ref_function);
 
+    env.add_function("wgsl_real_power_prelude", || {
+        include_str!("wgsl_real_power.wgsl")
+    });
+
     // Custom functions for expression rendering
     env.add_function(
         "real_extremum_prelude",
