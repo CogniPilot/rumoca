@@ -765,6 +765,24 @@ pub fn render_ast_template_with_name(
     render_template_with_name_for_input(CodegenInput::Ast(ast), template, model_name)
 }
 
+fn register_template_filters(env: &mut Environment<'static>) {
+    env.add_filter("sanitize", sanitize_filter);
+    env.add_filter("product", product_filter);
+    env.add_filter("last_segment", last_segment_filter);
+    // eFMI manifest render env (contract §3b): autoescape is OFF, so every
+    // text value is escaped explicitly and every raw f64 is rendered as a
+    // valid xs:double lexical.
+    env.add_filter("modelica_string", modelica_string_filter);
+    env.add_filter("xml_escape", xml_escape_filter);
+    env.add_filter("xs_double", xs_double_filter);
+    // Declared-range decisions in a target's own numeric domain: a template
+    // picks the domain its type denotes, Rust owns whether that bound is
+    // unbounded (`none`), representable (literal text), or unrepresentable
+    // (fail closed). See `binary32_bound_str` / `int32_bound_str`.
+    env.add_filter("binary32_bound", binary32_bound_filter);
+    env.add_filter("int32_bound", int32_bound_filter);
+}
+
 /// Create a minijinja environment with all custom filters and functions.
 fn create_environment() -> Environment<'static> {
     let mut env = Environment::new();
@@ -818,22 +836,7 @@ fn create_environment() -> Environment<'static> {
             .expect("build-time checked shared template must parse");
     }
 
-    // Custom filters
-    env.add_filter("sanitize", sanitize_filter);
-    env.add_filter("product", product_filter);
-    env.add_filter("last_segment", last_segment_filter);
-    // eFMI manifest render env (contract §3b): autoescape is OFF, so every
-    // text value is escaped explicitly and every raw f64 is rendered as a
-    // valid xs:double lexical.
-    env.add_filter("modelica_string", modelica_string_filter);
-    env.add_filter("xml_escape", xml_escape_filter);
-    env.add_filter("xs_double", xs_double_filter);
-    // Declared-range decisions in a target's own numeric domain: a template
-    // picks the domain its type denotes, Rust owns whether that bound is
-    // unbounded (`none`), representable (literal text), or unrepresentable
-    // (fail closed). See `binary32_bound_str` / `int32_bound_str`.
-    env.add_filter("binary32_bound", binary32_bound_filter);
-    env.add_filter("int32_bound", int32_bound_filter);
+    register_template_filters(&mut env);
     env.add_function(
         "inactive_assertion_message",
         pure_call_families::inactive_assertion_message,
