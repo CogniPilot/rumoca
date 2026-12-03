@@ -137,12 +137,18 @@ fn lower_algorithm_plan<'dae>(
     }
     let owner_provenance =
         dae::DaeProvenance::generated(dae::DaeGeneration::AlgorithmEquation, algorithm.span)?;
-    let discrete_owner = discrete_values.owner(
-        owner_provenance,
-        model_algorithm_targets(request.flat, algorithm),
-        request.environment.coordinates,
-        request.topology,
-    )?;
+    // A lone tuple call lowers as its multi-output equation, which owns its
+    // discrete receivers itself; a second owner here would define them twice.
+    let discrete_owner = if matches!(plan, ModelAlgorithmPlan::DeclarativeFunctionCall { .. }) {
+        None
+    } else {
+        discrete_values.owner(
+            owner_provenance,
+            model_algorithm_targets(request.flat, algorithm),
+            request.environment.coordinates,
+            request.topology,
+        )?
+    };
     let mut lowering = ModelAlgorithmLowering {
         construction,
         discrete_values,

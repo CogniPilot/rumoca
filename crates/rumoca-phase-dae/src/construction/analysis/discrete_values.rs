@@ -116,7 +116,7 @@ pub(super) fn analyze_discrete_value_topology(
         &mut observed,
         &mut owners,
     )?;
-    collect_algorithm_owners(flat, roles, &mut owners)?;
+    collect_algorithm_owners(flat, roles, &reads, &mut observed, &mut owners)?;
     collect_when_owners(flat, roles, when_function_calls, &mut owners)?;
     let held_targets = add_held_owners(flat, roles, &mut owners)?;
     order_owners(flat, owners, held_targets, &observed)
@@ -228,26 +228,19 @@ fn collect_equation_owners(
             EquationPartition::DiscreteValue(plan) => vec![plan],
             EquationPartition::DiscreteElements(plans) => plans,
             EquationPartition::MultiOutput { receivers, call } => {
-                let targets = receivers
-                    .iter()
-                    .filter(|receiver| {
-                        matches!(roles.get(*receiver), Some(PlannedRole::DiscreteValue))
-                    })
-                    .collect::<Vec<_>>();
-                if !targets.is_empty()
-                    && discrete_definition_time(
+                plan_multi_output_owner(
+                    MultiOutputDefinition {
                         flat,
                         roles,
                         reads,
-                        &targets,
                         call,
-                        Some(row),
-                        equation.span,
-                    )? == DefinitionTime::Observed
-                {
-                    observed.extend(targets.into_iter().cloned());
-                }
-                push_multi_output_owner(flat, equation, call, &receivers, roles, owners);
+                        receivers: &receivers,
+                        row: Some(row),
+                        span: equation.span,
+                    },
+                    observed,
+                    owners,
+                )?;
                 continue;
             }
             _ => continue,
@@ -280,12 +273,55 @@ fn collect_equation_owners(
     Ok(())
 }
 
+/// One MLS §12.4.3 multi-result call: a model equation row, or a model
+/// algorithm that is only that call.
+struct MultiOutputDefinition<'flat, 'call> {
+    flat: &'flat flat::Model,
+    roles: &'call HashMap<VarName, PlannedRole>,
+    reads: &'call LazyModelReads<'flat>,
+    call: &'call Expression,
+    receivers: &'call [VarName],
+    row: Option<usize>,
+    span: Span,
+}
+
+/// Plan the discrete-valued receivers of one multi-result call, the same for
+/// its equation and its algorithm form: their definition time (observed when
+/// the call is continuous-time) and their one owner.
+fn plan_multi_output_owner(
+    definition: MultiOutputDefinition<'_, '_>,
+    observed: &mut HashSet<VarName>,
+    owners: &mut Vec<SourceOwner>,
+) -> Result<(), ToDaeError> {
+    let MultiOutputDefinition {
+        flat,
+        roles,
+        reads,
+        call,
+        receivers,
+        row,
+        span,
+    } = definition;
+    let targets = receivers
+        .iter()
+        .filter(|receiver| matches!(roles.get(*receiver), Some(PlannedRole::DiscreteValue)))
+        .collect::<Vec<_>>();
+    if !targets.is_empty()
+        && discrete_definition_time(flat, roles, reads, &targets, call, row, span)?
+            == DefinitionTime::Observed
+    {
+        observed.extend(targets.into_iter().cloned());
+    }
+    push_multi_output_owner(flat, span, call, receivers, roles, owners);
+    Ok(())
+}
+
 /// One MLS §12.4.3 multi-result equation defines all its discrete-valued
 /// receivers from one call, so they share one owner whose dependencies are the
 /// call's current discrete reads.
 fn push_multi_output_owner(
     flat: &flat::Model,
-    equation: &flat::Equation,
+    span: Span,
     call: &Expression,
     receivers: &[VarName],
     roles: &HashMap<VarName, PlannedRole>,
@@ -298,25 +334,43 @@ fn push_multi_output_owner(
         .map(|receiver| SourceTarget {
             name: receiver.clone(),
             dependencies: dependencies.clone(),
-            span: equation.span,
+            span,
             ordered_scalar_self_dependencies: false,
             selection: None,
         })
         .collect::<Vec<_>>();
     if !targets.is_empty() {
-        owners.push(SourceOwner {
-            targets,
-            span: equation.span,
-        });
+        owners.push(SourceOwner { targets, span });
     }
 }
 
 fn collect_algorithm_owners(
     flat: &flat::Model,
     roles: &HashMap<VarName, PlannedRole>,
+    reads: &LazyModelReads<'_>,
+    observed: &mut HashSet<VarName>,
     owners: &mut Vec<SourceOwner>,
 ) -> Result<(), ToDaeError> {
     for algorithm in &flat.algorithms {
+        // A lone tuple call is its multi-output equation (the plan of
+        // `multi_output_equations::lone_tuple_call`), so its discrete
+        // receivers are defined and observed as the equation's are.
+        if let Some(tuple) = super::multi_output_equations::lone_tuple_call(algorithm, roles) {
+            plan_multi_output_owner(
+                MultiOutputDefinition {
+                    flat,
+                    roles,
+                    reads,
+                    call: &tuple.call(),
+                    receivers: &tuple.receivers(),
+                    row: None,
+                    span: algorithm.span,
+                },
+                observed,
+                owners,
+            )?;
+            continue;
+        }
         let target_names =
             stable_discrete_targets(flat, roles, model_algorithm_targets(flat, algorithm));
         let target_instances = target_names

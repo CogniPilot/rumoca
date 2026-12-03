@@ -290,6 +290,7 @@ mod matrix_reduction_dimensions;
 mod mlir_verification_wiring;
 mod mod_propagation_test;
 mod model_algorithm_continuous;
+mod model_algorithm_tuple_calls;
 mod model_conditional_dead_arm_test;
 mod model_value_forms;
 mod modifier_value_context;

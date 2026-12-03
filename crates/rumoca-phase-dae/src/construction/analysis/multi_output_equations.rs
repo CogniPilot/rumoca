@@ -18,13 +18,43 @@ pub(in crate::construction) struct MultiOutputRecord {
     pub(in crate::construction) plan: RecordEquationPlan,
 }
 
-pub(super) fn analyze_declarative_function_call(
-    flat: &flat::Model,
-    algorithm: &flat::Algorithm,
+/// A model algorithm that is one tuple call means the multi-output equation
+/// with the same receivers (MLS 3.7 §11.1, §12.4.3), which owns continuous
+/// and discrete receivers alike. A call that receives only discrete values
+/// stays a discrete update of the event system.
+pub(super) struct LoneTupleCall<'flat> {
+    pub(super) comp: &'flat rumoca_core::Reference,
+    pub(super) args: &'flat [Expression],
+    pub(super) outputs: &'flat [Option<rumoca_core::ComponentReference>],
+    pub(super) span: Span,
+}
+
+impl LoneTupleCall<'_> {
+    /// The call as the right side of its multi-output equation.
+    pub(super) fn call(&self) -> Expression {
+        Expression::FunctionCall {
+            name: self.comp.clone(),
+            args: self.args.to_vec(),
+            is_constructor: false,
+            span: self.span,
+        }
+    }
+
+    pub(super) fn receivers(&self) -> Vec<VarName> {
+        self.outputs
+            .iter()
+            .flatten()
+            .map(rumoca_core::ComponentReference::to_var_name)
+            .collect()
+    }
+}
+
+/// The one tuple call `algorithm` consists of, when it receives at least one
+/// continuous value and every receiver is continuous or discrete.
+pub(super) fn lone_tuple_call<'flat>(
+    algorithm: &'flat flat::Algorithm,
     roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    shapes: &FunctionShapeAnalysis,
-) -> Result<Option<ModelAlgorithmPlan>, ToDaeError> {
+) -> Option<LoneTupleCall<'flat>> {
     let [
         rumoca_core::Statement::FunctionCall {
             comp,
@@ -34,17 +64,49 @@ pub(super) fn analyze_declarative_function_call(
         },
     ] = algorithm.statements.as_slice()
     else {
-        return Ok(None);
+        return None;
     };
+    let role = |output: &rumoca_core::ComponentReference| roles.get(&output.to_var_name());
     let continuous = |output: &rumoca_core::ComponentReference| {
         matches!(
-            roles.get(&output.to_var_name()),
+            role(output),
             Some(PlannedRole::State | PlannedRole::Algebraic | PlannedRole::Output)
         )
     };
-    if outputs.iter().flatten().next().is_none() || !outputs.iter().flatten().all(continuous) {
+    let discrete = |output: &rumoca_core::ComponentReference| {
+        matches!(
+            role(output),
+            Some(PlannedRole::DiscreteReal | PlannedRole::DiscreteValue)
+        )
+    };
+    let receivers = || outputs.iter().flatten();
+    (receivers().any(continuous)
+        && receivers().all(|output| continuous(output) || discrete(output)))
+    .then_some(LoneTupleCall {
+        comp,
+        args,
+        outputs,
+        span: *span,
+    })
+}
+
+pub(super) fn analyze_declarative_function_call(
+    flat: &flat::Model,
+    algorithm: &flat::Algorithm,
+    roles: &HashMap<VarName, PlannedRole>,
+    states: &HashSet<VarName>,
+    shapes: &FunctionShapeAnalysis,
+) -> Result<Option<ModelAlgorithmPlan>, ToDaeError> {
+    let Some(LoneTupleCall {
+        comp,
+        args,
+        outputs,
+        span,
+    }) = lone_tuple_call(algorithm, roles)
+    else {
         return Ok(None);
-    }
+    };
+    let span = &span;
     require_span(algorithm.span, "model algorithm")?;
     super::model_algorithm_statements::validate_function_call_callee(comp, *span)?;
     for output in outputs.iter().flatten() {
