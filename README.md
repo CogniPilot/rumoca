@@ -8,7 +8,7 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-**Rumoca is a Modelica compiler for scientific computing.** It turns a Modelica package into a symbolic system of equations you can inspect, simulate, differentiate, or export as code. A robotics team can use the same dynamics to simulate a robot in Rust and optimize its trajectory in JAX.
+**Rumoca is a Modelica compiler for scientific computing.** It turns a Modelica package into a symbolic system of equations you can inspect, simulate, differentiate, or export as code. For instance, you could use the same equations to simulate a robot’s motion in Rust and optimize its trajectory in JAX.
 
 This **monorepo** brings the Rust compiler and the Rumoca Modelica Library of reusable components, systems, and worlds together in one Git repository.
 
