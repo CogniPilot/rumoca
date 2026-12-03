@@ -1,5 +1,5 @@
 within Rumoca.Worlds.Farm;
-model World "Indiana farm on the McAllister survey with four crop fields and a county road"
+model World "Farm"
   extends Rumoca.Simulation.PartialEnvironment;
   parameter Real windENU[3](each unit="m/s")=zeros(3) "Uniform ambient wind";
 equation

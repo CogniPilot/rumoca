@@ -2,9 +2,16 @@ const $ = id => document.getElementById(id);
 const dialog = document.querySelector('dialog');
 const element = (tag,text,cls) => Object.assign(document.createElement(tag),{textContent:text || '',className:cls || ''});
 let items = [], kind;
+function appendTitle(parent,item,tag) {
+  if(item.category!==item.name)parent.append(element('span',item.category,'type'));
+  parent.append(element(tag,item.name));
+  if(item.description && item.description!==item.name)parent.append(element('p',item.description));
+}
 function details(item) {
   const body = $('details');
-  body.replaceChildren(element('span',item.category,'type'),element('h2',item.name),element('p',item.description),element('code',item.model));
+  body.replaceChildren();
+  appendTitle(body,item,'h2');
+  body.append(element('code',item.model));
   const links = element('ul');
   const credits = item.credits ? [['Scene sources and licenses',item.credits]] : [];
   for (const [label,url] of [['Browse package source',item.repository],['View '+item.source.split('/').pop(),item.source],...item.variants.map(v=>[v.model,v.url]),...item.components.map(c=>[c.name,c.url]),...item.resources.map(r=>[r.name,r.url]),...credits]) {
@@ -23,7 +30,7 @@ function render(){
     const button = element('button','','card'), thumb = element('span','','thumb'), copy = element('span','','copy');
     if(i.thumbnail){const image=element('img');image.src=i.thumbnail;image.alt='';image.loading='lazy';thumb.append(image);}
     else thumb.append(element('code',i.model.split('.').slice(-2).join('.')));
-    copy.append(element('span',i.category,'type'),element('strong',i.name),element('p',i.description));
+    appendTitle(copy,i,'strong');
     button.append(thumb,copy);button.addEventListener('click',()=>details(i));$('cards').append(button);
   }
 }

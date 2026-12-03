@@ -1,4 +1,4 @@
 within Rumoca.Worlds;
-package Farm "Indiana farm with a county road, planted fields and farmyard"
+package Farm "Farm"
   extends Modelica.Icons.Package;
 end Farm;

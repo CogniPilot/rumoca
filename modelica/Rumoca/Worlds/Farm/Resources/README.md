@@ -1,4 +1,4 @@
-# Indiana Farm
+# Farm
 
 This authored farm shares McAllister Park's local ENU origin and 5 m terrain survey. The farm has dry ground throughout. Set the world's windENU parameter to prescribe a uniform wind.
 
