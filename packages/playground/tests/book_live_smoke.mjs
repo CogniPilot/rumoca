@@ -13,6 +13,7 @@ import { launchGuideBrowser, hardwareWebGpuAdmission } from "./browser_launcher.
 import { readFile } from "node:fs/promises";
 import { checkAlgebraicCircuit } from "./gpu_algebraic_circuit.mjs";
 import { checkSampledDrive } from "./gpu_sampled_drive.mjs";
+import { checkRealPower } from "./gpu_real_power.mjs";
 import { observeShippedArtifact } from "./browser_artifact_identity.mjs";
 import { createBrowserFailureCollector } from "./browser_failures.mjs";
 
@@ -198,6 +199,7 @@ try {
     const circuit = await readFile(new URL("../../../examples/models/Circuit.mo", import.meta.url), "utf8");
     check(await page.evaluate(checkAlgebraicCircuit, circuit), "RC capacitor voltage and resistor current follow the analytical response");
     check(await page.evaluate(checkSampledDrive), "periodic model tick and RK4 readback match the analytical trajectory");
+    check(await page.evaluate(checkRealPower), "runtime powers of signed bases agree with the scalar evaluator");
   }
   if (!admission.admitted) {
     // Live widgets load this helper lazily when GPU execution starts. Hardware

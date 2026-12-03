@@ -40,7 +40,7 @@ pub(super) fn render_solve_binary_wgsl(op: &str, lhs: String, rhs: String) -> Re
         "Sub" => Ok(format!("(({lhs}) - ({rhs}))")),
         "Mul" => Ok(format!("(({lhs}) * ({rhs}))")),
         "Div" => Ok(format!("(({lhs}) / ({rhs}))")),
-        "Pow" => Ok(format!("pow({lhs}, {rhs})")),
+        "Pow" => Ok(format!("rumoca_real_pow({lhs}, {rhs})")),
         "And" => Ok(format!(
             "select(0.0, 1.0, (({lhs}) != 0.0) && (({rhs}) != 0.0))"
         )),
