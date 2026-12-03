@@ -680,12 +680,29 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     assert(abs(degenerate.gap-.8)<1e-12,"Capsule with zero half length reduces to a sphere");
   end CapsuleBoxWitnesses;
 
+  model ConvexMeshAssembly "An axially symmetric compound shape approaching a scaled mesh face"
+    constant Real cube[6,4]=[1,0,0,1; -1,0,0,1; 0,1,0,1; 0,-1,0,1; 0,0,1,1; 0,0,-1,1];
+    constant Real scale[3,3]=diagonal({.5,1,2});
+    constant Real parts[3,7]=[-.22,0,0,.12,.12,.12,-1; 0,0,0,.19,.1,.1,1; .01,0,0,.08,.08,.08,0];
+    Collision.ContactPoint hit, clear, turned;
+  equation
+    hit=Collision.convexMeshAssemblyContact({2.30-time,0,0},identity(3),parts,zeros(3),scale,cube,.003);
+    clear=Collision.convexMeshAssemblyContact({2.35+time,0,0},identity(3),parts,zeros(3),scale,cube,.003);
+    turned=Collision.convexMeshAssemblyContact({2.30+time,0,0},diagonal({-1,-1,1}),parts,zeros(3),scale,cube,.003);
+    assert(abs(hit.gap+.04+time)<1e-12 and max(abs(hit.n-{1,0,0}))<1e-12,
+      "The mesh's nonuniform scale preserves world gaps and normals");
+    assert(abs(hit.armA[1]+.34)<1e-12 and abs(hit.armB[1]-2)<1e-12,
+      "The two witnesses lie on the sphere and the mesh");
+    assert(clear.gap>=.003 and turned.gap>=.003,"Separated and turned bodies clear the mesh");
+  end ConvexMeshAssembly;
+
   model Suite "Plane pairs and the scene tables against the ground wrench; sphere and capsule pairs against analytic cases and at their degenerate poses; two bodies against their pairs; a falling body on both contact models and two colliding bodies"
     StandaloneGeometry standaloneGeometry;
     BoundsAndMesh boundsAndMesh;
     SurfaceWitnesses surfaceWitnesses;
     SweptSpheres sweptSpheres;
     CapsuleBoxWitnesses capsuleBoxWitnesses;
+    ConvexMeshAssembly convexMeshAssembly;
     PlaneSphereAgainstGroundWrench planeSphere;
     SoleAgainstGroundWrench sole;
     CapsuleAndBoxAgainstGroundWrench capsuleAndBox;
