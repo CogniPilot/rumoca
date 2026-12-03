@@ -2,7 +2,7 @@ mod additive;
 #[cfg(test)]
 mod additive_tests;
 pub(super) mod cached;
-mod concatenate;
+pub(super) mod concatenate;
 mod dependency_candidates;
 #[cfg(test)]
 mod dependency_candidates_tests;

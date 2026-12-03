@@ -65,3 +65,34 @@ fn the_separate_stage_abi_refuses_family_call_owners() {
         "{error:?}"
     );
 }
+
+#[test]
+fn concatenated_scalar_residuals_execute_in_declared_order() {
+    let _lock = session_test_guard();
+    for (expression, expected) in [
+        ("{30, 24}", [30.0, 24.0]),
+        ("{u + 2, 3 * u}", [7.0, 15.0]),
+        ("{0, 24}", [0.0, 24.0]),
+    ] {
+        let model =
+            format!("model Pair input Real u = 5; output Real pair[2] = {expression}; end Pair;");
+        let artifact: serde_json::Value = serde_json::from_str(
+            &crate::native_program_api::prepare_native_program(&model, "Pair").unwrap(),
+        )
+        .unwrap();
+        let parameters = artifact["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_f64().unwrap())
+            .collect::<Vec<_>>();
+        let values = CallExecution::new(&artifact).run(&parameters);
+        assert_eq!(
+            [
+                values[slot(&artifact, "pair[1]", "Y")],
+                values[slot(&artifact, "pair[2]", "Y")]
+            ],
+            expected
+        );
+    }
+}

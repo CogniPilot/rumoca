@@ -6,7 +6,10 @@ use crate::{LinearOp, Reg};
 /// The source register a concatenation lane copies: the inverse of the
 /// row-major placement of each source along the concatenation axis. `None`
 /// when `register` is not a lane of a well-formed concatenation.
-pub(super) fn source_register(program: ProgramPrefix<'_>, register: Reg) -> Option<Reg> {
+pub(in crate::refresh) fn source_register(
+    program: ProgramPrefix<'_>,
+    register: Reg,
+) -> Option<Reg> {
     let LinearOp::TensorConcatenate {
         dst_start,
         sources,
