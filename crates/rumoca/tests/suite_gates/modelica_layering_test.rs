@@ -11,7 +11,7 @@ fn modelica_root() -> PathBuf {
         .parent()
         .and_then(Path::parent)
         .expect("workspace root")
-        .join("modelica")
+        .join("modelica/Rumoca")
 }
 
 fn modelica_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -94,6 +94,7 @@ fn packages() -> Vec<String> {
 
 /// The first identifier of a qualified name, when it has more than one.
 fn qualifier(name: &str) -> Option<&str> {
+    let name = name.strip_prefix("Rumoca.").unwrap_or(name);
     name.find('.').map(|end| &name[..end])
 }
 
@@ -162,6 +163,16 @@ fn description(package: &str) -> String {
 
 #[test]
 fn modelica_holds_only_packages_and_its_readme() {
+    let library = modelica_root();
+    let roots: Vec<_> = fs::read_dir(library.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(roots, ["Rumoca"]);
+    let order = fs::read_to_string(library.join("package.order")).unwrap();
+    let mut children: Vec<_> = order.lines().collect();
+    children.sort_unstable();
+    assert_eq!(children, packages());
     let mut files = fs::read_dir(modelica_root())
         .expect("modelica/ exists")
         .map(|entry| entry.expect("directory entry").path())
@@ -176,7 +187,7 @@ fn modelica_holds_only_packages_and_its_readme() {
     files.sort();
     assert_eq!(
         files,
-        ["README.md"],
+        ["README.md", "package.mo", "package.order"],
         "modelica/ holds packages only (docs/modelica/CONTRIBUTING.md)"
     );
     for package in packages() {

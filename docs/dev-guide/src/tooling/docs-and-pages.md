@@ -6,6 +6,7 @@ GitHub Pages serves one artifact assembled by the WASM build job in CI:
 
 ```text
 https://cognipilot.github.io/rumoca/            ← playground (packages/playground)
+https://cognipilot.github.io/rumoca/library/    ← Model Browser (packages/model-browser)
 https://cognipilot.github.io/rumoca/user-guide/ ← mdBook, docs/user-guide
 https://cognipilot.github.io/rumoca/dev-guide/  ← mdBook, docs/dev-guide
 https://cognipilot.github.io/rumoca/pkg/<subdir>/ ← rumoca-bind-wasm package

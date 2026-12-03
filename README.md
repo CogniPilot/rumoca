@@ -8,7 +8,7 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-**[Try Rumoca in your browser](https://cognipilot.github.io/rumoca/)** (no installation required).
+**[Try Rumoca in your browser](https://cognipilot.github.io/rumoca/)** (no installation required). **[Browse systems and worlds in the Model Browser](https://cognipilot.github.io/rumoca/library/)**.
 
 Rumoca is a modern **Modelica compiler and symbolic interoperability platform** written in Rust.
 
@@ -452,6 +452,7 @@ Compiler-affecting changes should still follow:
 ## License
 
 Rumoca is licensed under the [Apache License 2.0](LICENSE).
+Modelica library source and visual-asset attributions are in the [library README](modelica/Rumoca/README.md) and [NOTICE](NOTICE). The [shared audio credits](modelica/Rumoca/Worlds/Resources/Audio/README.md) identify the creator, source and license of every recording.
 
 The published `rumoca` and `rumoca-lsp` binaries are statically linked and
 embed their Rust dependencies, so they ship under those dependencies' licenses

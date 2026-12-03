@@ -23,36 +23,36 @@ from .structure import check as check_structure
 
 EXPORTS = {
     "cubs2-controller": (
-        "Vehicles/Cubs2/OuterLoop.mo",
-        "Vehicles.Cubs2.OuterLoop",
+        "Systems/FixedWing/Cubs2/OuterLoop.mo",
+        "Rumoca.Systems.FixedWing.Cubs2.OuterLoop",
         "--target",
         "galec-production",
         "artifacts/vehicles/cubs2/controller",
     ),
     "cubs2-plant": (
-        "Vehicles/Cubs2/AvionicsPlant.mo",
-        "Vehicles.Cubs2.AvionicsPlant",
+        "Systems/FixedWing/Cubs2/AvionicsPlant.mo",
+        "Rumoca.Systems.FixedWing.Cubs2.AvionicsPlant",
         "--target",
         "fmi3",
         "artifacts/vehicles/cubs2/plant",
     ),
     "rdd2-controller": (
-        "Vehicles/Rdd2/Controller.mo",
-        "Vehicles.Rdd2.Controller",
+        "Systems/Multirotor/Rdd2/Controller.mo",
+        "Rumoca.Systems.Multirotor.Rdd2.Controller",
         "--target",
         "galec-production",
         "artifacts/vehicles/rdd2/controller",
     ),
     "rdd2-estimator": (
-        "Vehicles/Rdd2/NavigationEstimator.mo",
-        "Vehicles.Rdd2.NavigationEstimator",
+        "Systems/Multirotor/Rdd2/NavigationEstimator.mo",
+        "Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator",
         "--target",
         "galec-production",
         "artifacts/vehicles/rdd2/estimator",
     ),
     "rdd2-plant": (
-        "Vehicles/Rdd2/Plant.mo",
-        "Vehicles.Rdd2.Plant",
+        "Systems/Multirotor/Rdd2/Plant.mo",
+        "Rumoca.Systems.Multirotor.Rdd2.Plant",
         "--target",
         "fmi3",
         "artifacts/vehicles/rdd2/plant",
@@ -64,10 +64,10 @@ EXPORTS = {
 # them rather than in the fast compiler-and-assertions job, and it runs first
 # because it is the shorter of the two.
 QUALIFICATIONS = {
-    "cubs2": ("Vehicles/Cubs2/Test/run_qualification.py",),
+    "cubs2": ("Systems/FixedWing/Cubs2/Test/run_qualification.py",),
     "rdd2": (
-        "Vehicles/Rdd2/Test/run_manual_flight.py",
-        "Vehicles/Rdd2/Test/run_waypoint_qualification.py",
+        "Systems/Multirotor/Rdd2/Test/run_manual_flight.py",
+        "Systems/Multirotor/Rdd2/Test/run_waypoint_qualification.py",
     ),
 }
 
@@ -163,7 +163,7 @@ def mission_report(root: Path, mode: str, arguments: Sequence[str]) -> None:
     run(
         [
             interpreter,
-            root / "Vehicles/Rdd2/Test/run_mission_plot.py",
+            root / "Systems/Multirotor/Rdd2/Test/run_mission_plot.py",
             *arguments,
             "--mode",
             mode,

@@ -1,0 +1,94 @@
+# Rumoca Library
+
+Vendor independent: plain standard Modelica, usable from any tool.
+
+The [benchmark guide](https://github.com/CogniPilot/rumoca/tree/main/infra/benchmarks) lists the cross-language comparisons and how to reproduce them.
+
+## Use it
+
+With rumoca, put the parent of the Rumoca directory on `MODELICAPATH`, next to the Modelica Standard
+Library, which some packages use:
+
+```sh
+export MODELICAPATH=/path/to/rumoca/modelica:/path/to/ModelicaStandardLibrary
+rumoca sim Example.mo --model Example --t-end 1 --output example.html
+```
+
+The compiler embeds the numerics packages under Rumoca, including Rumoca.LinearAlgebra. An installed Rumoca package on MODELICAPATH takes precedence over the embedded library.
+
+With OpenModelica, load the library from a script:
+
+```modelica
+loadFile("/path/to/rumoca/modelica/Rumoca/package.mo");
+```
+
+`Example.mo`:
+
+```modelica
+model Example
+  import Rumoca.LinearAlgebra.solve;
+  Real x[2, 1] = solve([2, 0; 0, 4], [1 + time; 1]);
+end Example;
+```
+
+## Packages
+
+| Package | |
+|---|---|
+| `Avionics` | Pure-Modelica sensor and navigation contracts |
+| `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |
+| `Collision` | Rigid-shape queries and balanced contact wrenches |
+| `Control` | Reusable control algorithms |
+| `Estimation` | Aided inertial filters and delayed fusion |
+| `GeneralRelativity` | Metric curvature, stress-energy, weak-field perturbation theory, geodesics and field solvers in the (-+++) convention |
+| `Geodesy` | Local-frame and geodetic conversion helpers |
+| `LieGroups` | Lie group library for rigid body mechanics |
+| `LinearAlgebra` | Dimension-generic numerical linear algebra for estimation and control |
+| `Marine` | Surface and submerged marine vehicle simulation |
+| `MathUtilities` | General scalar and array math utilities |
+| `Meshing` | Three-dimensional finite-volume meshes for closed triangulated solids |
+| `MultiBodyLie` | MSL MultiBody rewritten on articulated-body connectors (layout and names follow Modelica.Mechanics.MultiBody) |
+| `NeuralNetworks` | Shape-static neural-network inference primitives |
+| `Optimization` | Convex optimization primitives for contact and control |
+| `Planning` | Path and trajectory planning algorithms |
+| `Polynomials` | Dimension-generic polynomial construction and analysis |
+| `RigidBody` | Reusable rigid-body dynamics |
+| `SLAM` | Visual inertial localization, mapping and loop closure |
+| `Simulation` | Compose a system and an environment in a common east-north-up frame |
+| `Systems` | Complete systems grouped by platform type |
+| `Tests` | Assertion-based tests for the reusable Modelica libraries |
+| `Vision` | Calibrated visual acquisition, matching and registration |
+| `Worlds` | Composed simulation environments |
+
+Each package documents its own classes.
+
+## License
+
+Apache-2.0; see [LICENSE](../../LICENSE) and [NOTICE](../../NOTICE) at the repository root. The release zip carries both at its root.
+
+Contributing: [docs/modelica/CONTRIBUTING.md](../../docs/modelica/CONTRIBUTING.md).
+Originally developed as CogniPilot/modelica_models.
+
+## Composing systems and worlds
+
+Select the world and system independently in a Modelica scenario. Each platform's `System.mo` adapts its native plant to the common world interface. Controllers and physical parameters can be modified on the plant.
+
+```modelica
+model TunnelFlight
+  extends Rumoca.Simulation.Scenario(
+    redeclare model Environment = Rumoca.Worlds.AucklandTwistedWindTunnel.World,
+    redeclare model PlatformType = Rumoca.Systems.FixedWing.Cubs2.System);
+end TunnelFlight;
+```
+
+The system supplies ENU station positions. The world returns wind, water velocity, free-surface height and terrain height at each station. The Ocean world exposes a per-station fitted-flow correction. The basin currently provides mean current and wave elevation, and the tunnel provides the commanded open jet. These fields have different fidelity. A platform package can also supply alternative dynamics, such as `Cubs2.Kinematic` for prescribed-airspeed route studies.
+
+## Licenses and attribution
+
+McAllister Park and Farm share the Lafayette terrain survey. McAllister Park adds the Wabash River with a prescribed current and an estimated submerged bed. Farm uses the dry terrain and an authored agricultural layout. Both packages include a downloadable 3D scene and preview. [McAllister Park sources](Worlds/McAllisterPark/Resources/README.md) · [Farm sources](Worlds/Farm/Resources/README.md).
+
+The Modelica sources, package metadata, original browser code and documentation are distributed under the [Apache License 2.0](../../LICENSE). See [NOTICE](../../NOTICE) for authors, source projects and model-specific credits. The Ocean harbor terrain, fish models, crane, hull-flow cases and caustic tile were adapted from [CogniPilot Ocean Web](https://github.com/CogniPilot/ocean_web). The Auckland rig uses published AC33 sail geometry and tap positions.
+
+Every shared music and sound file has its own row with creator, source, license and edits in the [audio README](Worlds/Resources/Audio/README.md). The preview images, GLBs and visualization modules under the individual system and world packages are credited in [NOTICE](../../NOTICE), including the RDD2 preview by Cafitz3D (CC BY 4.0) and the marine-animal and diver artwork based on Quaternius assets (CC0).
+
+The Hobie race predictor and planner are adapted from the Apache-2.0 Ocean Web NPC controller. Sailing tactics own the VMG course selection. The three-knot Hobie predictor owns the sail polar, wind scenarios, heading limits and mark-approach cost. The reusable sampling update and coordinate-search step are in [Control.Mpc](Control/Mpc).

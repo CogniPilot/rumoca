@@ -84,12 +84,12 @@ artifacts; they do not own alternate copies of these models.
 - `SLAM/`: localization, mapping, loop closure, pose graphs, visual fusion and
   examples. The existing world-additive visual inertial reference is under
   `SLAM.Inertial`; the navigation ESKF remains under `Estimation.StrapdownINS`.
-- `Vehicles/Templates/`: parameterized fixed-wing and quadrotor plants.
-- `Vehicles/Cubs2/` and `Vehicles/Rdd2/`: named parameterizations,
+- `RigidBody/Flight/`: parameterized fixed-wing and quadrotor plants.
+- `Systems/FixedWing/Cubs2/` and `Systems/Multirotor/Rdd2/`: named parameterizations,
   flight-control models, avionics plant interfaces, and qualification missions.
   RDD2 includes both its cascaded sampled controller and a thin vehicle
   parameterization of the reusable log-linear controller.
-- `Vehicles/Microduck/`: a walking biped on `MultiBodyLie`: fifteen bodies,
+- `Systems/Humanoid/Microduck/`: a walking biped on `MultiBodyLie`: fifteen bodies,
   revolute servos with reflected rotor inertia, and smooth ground contact.
 - [`tools/`](tools/README.md): non-library Python orchestration for validation, qualification,
   export, CI caching, and reports. Nothing under this directory is part of the
@@ -140,11 +140,11 @@ correction functions; they are different timing strategies, not separate filters
 The current ESKF accounts for the [uncertainty and correlation of the held IMU
 packet](Estimation/StrapdownINS/ESKF/correctGps.mo) used by its delayed GPS approximation.
 The paired GPS-to-Mocap missions [measure the survey offset against an ideal
-control mission](Vehicles/Rdd2/Test/package.mo) while retaining each source's
+control mission](Systems/Multirotor/Rdd2/Test/package.mo) while retaining each source's
 flight and consistency limits.
 
 The CUBS2 deployment boundary is intentionally narrower than the closed-loop
-test model. `Vehicles.Cubs2.OuterLoop` is the deployable Modelica controller;
+test model. `Rumoca.Systems.FixedWing.Cubs2.OuterLoop` is the deployable Modelica controller;
 it sends pilot-style commands to an onboard inner-loop stabilizer whose
 proprietary implementation is unavailable to this project. Closed-loop CUBS2
 tests use `OnboardStabilizerSurrogate` only as an explicit simulation fixture.
@@ -158,7 +158,7 @@ executed directly or exported for another runtime.
 `Control.Multirotor.LogLinear` contains the alternate controller as one
 documented package. It exposes the left-invariant state error, bounded position
 integral, SE_2(3) outer loop, SO(3) attitude loop, and sampled controller model.
-`Vehicles.Rdd2.LogLinearController` supplies only the RDD2 parameters. A
+`Rumoca.Systems.Multirotor.Rdd2.LogLinearController` supplies only the RDD2 parameters. A
 differentially flat trajectory connects directly through its world-frame
 position, velocity, acceleration, and yaw-reference quaternion.
 
@@ -169,10 +169,10 @@ velocity (zero for rest-to-rest), feeding world-frame position, velocity, and
 acceleration to the log-linear controller; its collective thrust and body-rate
 command pass through `Control.Multirotor.RateLoop` and
 `Control.Multirotor.Allocation` onto the four rotors.
-`Vehicles.Rdd2.Test.TruthWaypointMission` flies a truth-feedback comparison
-baseline. `Vehicles.Rdd2.Test.WaypointMission` takes off, flies a box, and
+`Rumoca.Systems.Multirotor.Rdd2.Test.TruthWaypointMission` flies a truth-feedback comparison
+baseline. `Rumoca.Systems.Multirotor.Rdd2.Test.WaypointMission` takes off, flies a box, and
 lands in the local East-North-Up frame using the optical-flow-aided ESKF, and
-`Vehicles.Rdd2.Test.GlobalWaypointMission` authors the same box in
+`Rumoca.Systems.Multirotor.Rdd2.Test.GlobalWaypointMission` authors the same box in
 latitude/longitude/altitude, projects it back through a fixed mission origin,
 and flies it using the GPS-aided ESKF. Parallel `UkfWaypointMission` and
 `UkfGlobalWaypointMission` models fly the same missions with the UKF. All four
@@ -192,8 +192,8 @@ becoming a hidden assumption.
 
 An aerospace change follows one source path:
 
-1. Edit a reusable plant under `Vehicles/Templates/`, or a named vehicle,
-   controller, and mission under `Vehicles/Cubs2/` or `Vehicles/Rdd2/`.
+1. Edit a reusable plant under `RigidBody/Flight/`, or a named vehicle,
+   controller, and mission under `Systems/FixedWing/Cubs2/` or `Systems/Multirotor/Rdd2/`.
 2. Run the named vehicle qualification. Each mission exercises the controller
    and plant together and writes reviewable traces and reports beneath
    `artifacts/vehicles/`.
@@ -285,8 +285,8 @@ revision. Provenance records resolved compiler and Python paths and their
 SHA-256 digests. Exact receipted compiler and model revisions are mandatory
 whether the tools came from Nix or a native installation.
 
-The optical command always selects `Vehicles.Rdd2.Test.WaypointMission`; the
-GPS command always selects `Vehicles.Rdd2.Test.GlobalWaypointMission`. Defaults
+The optical command always selects `Rumoca.Systems.Multirotor.Rdd2.Test.WaypointMission`; the
+GPS command always selects `Rumoca.Systems.Multirotor.Rdd2.Test.GlobalWaypointMission`. Defaults
 match the collected model evidence: 45 seconds with a 5 ms output step. The
 GPS report shows the existing 0.5 m model navigation-error criterion as a
 diagnostic. The optical report shows absolute-position drift without applying
@@ -316,7 +316,7 @@ The receipt schema is:
   "schema": "rdd2-mission-trace-receipt-v1",
   "engine": "rumoca",
   "mode": "gps",
-  "model": "Vehicles.Rdd2.Test.GlobalWaypointMission",
+  "model": "Rumoca.Systems.Multirotor.Rdd2.Test.GlobalWaypointMission",
   "compiler": {
     "name": "Rumoca",
     "identity": "rdd2-flight-freeze-2-9860c307",

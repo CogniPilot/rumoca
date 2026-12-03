@@ -6,7 +6,7 @@ PROPOSED
 ## Summary
 Rumoca's run-time numerical methods (time integration, nonlinear and linear
 solves, root finding, initialization) are written once, in standard Modelica,
-in the numerics set: named top-level packages of `modelica/` in this repository
+in the numerics set: named subpackages of Rumoca of `modelica/` in this repository
 (NUM-003), called Numerics below. The compiler stays in Rust and does every transformation of the model. The
 library ships as source inside every rumoca binary and is compiled with each
 model, so every backend runs the same methods. diffsol is removed when the
@@ -32,11 +32,11 @@ and magnetic circuits); 2 complete on neither. Completion only, not accuracy.
 | ID | Rule |
 |---|---|
 | NUM-001 | `modelica/` at the repository root is a MODELICAPATH root that holds libraries only. Its contents rule is in `docs/modelica/CONTRIBUTING.md`, enforced by the architecture gate. |
-| NUM-002 | All of CogniPilot/modelica_models moves into `modelica/`, one directory per top-level package and the names unchanged, with one version for all packages. The import is one commit; the history stays in the archived repository. |
-| NUM-003 | Numerics is a named set of top-level packages, not a package: `LinearAlgebra`, `MathUtilities`, `Optimization`, `Polynomials`, and the new `NonlinearEquations` and `DifferentialEquations` when they are added. The list is in the layering gate. |
+| NUM-002 | All of CogniPilot/modelica_models moves into `modelica/`, under a single Rumoca package, with one version for all packages. The import is one commit; the history stays in the archived repository. |
+| NUM-003 | Numerics is a named set of subpackages of Rumoca, not a package: `LinearAlgebra`, `MathUtilities`, `Optimization`, `Polynomials`, and the new `NonlinearEquations` and `DifferentialEquations` when they are added. The list is in the layering gate. |
 | NUM-004 | Every other package is outside the set: the geometry layer `Geodesy` and `LieGroups`, and `Avionics`, `Collision`, `Control`, `Estimation`, `GeneralRelativity`, `Marine`, `Meshing`, `MultiBodyLie`, `NeuralNetworks`, `Planning`, `RigidBody`, `SLAM`, `Vehicles`, `Vision`; tests in `Tests`. |
 | NUM-005 | Membership of the set is decided by imports: a numerics package imports only numerics packages. |
-| NUM-006 | Layering is checked by CI: numerics packages import only numerics packages; `Geodesy` and `LieGroups` import only numerics packages; library code never imports `Tests`; the import graph stays acyclic. References are read from code: comments and documentation strings are not imports. `modelica/README.md` describes every package in its own words, checked the same way. |
+| NUM-006 | Layering is checked by CI: numerics packages import only numerics packages; `Geodesy` and `LieGroups` import only numerics packages; library code never imports `Tests`; the import graph stays acyclic. References are read from code: comments and documentation strings are not imports. `modelica/Rumoca/README.md` describes every package in its own words, checked the same way. |
 | NUM-007 | Tests are in `Tests`; CI runs them in a job separate from the compiler tests: checks of the numerics set block a compiler pull request, the rest do not. The repository's tools go to `infra/`, its docs to `docs/modelica/`; its flake and Python project merge into rumoca's or are dropped if unused. |
 | NUM-008 | Method selection and settings follow one pattern across Numerics (today `Optimization.SolverMethod` / `SolverSettings`); a second settings pattern is refused in review. |
 

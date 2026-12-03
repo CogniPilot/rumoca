@@ -4,8 +4,8 @@ Copyright 2025-2026 CogniPilot Foundation
 This product includes software developed by the CogniPilot Foundation.
 See LICENSE for the Apache License, Version 2.0.
 
-The sections below concern the Modelica libraries in modelica/ (RML),
-released as rml-<version>.zip; their paths are relative to modelica/.
+The sections below concern the Rumoca Library in modelica/Rumoca/, released as
+rumoca-library-<version>.zip; their paths are relative to modelica/Rumoca/.
 
 World Magnetic Model 2025
 -------------------------
@@ -32,7 +32,7 @@ CogniPilot implementations
 The following Modelica implementations follow Apache-2.0-licensed
 CogniPilot sources, copyright CogniPilot Foundation:
 
-Vehicles/Templates/FixedWingPlant.mo
+RigidBody/Flight/FixedWingPlant.mo
     CogniPilot/cubs2: cubs2_dynamics/cubs2_dynamics/sportcub.py
 Control/Multirotor/LogLinear/
     CogniPilot/cyecca: cyecca/models/rdd2_loglinear.py
@@ -59,3 +59,73 @@ Meshing.triangleBoxBands independently implements the separating-axis
 triangle/box test described by Tomas Akenine-Möller, “Fast 3D Triangle-Box
 Overlap Testing”, Journal of Graphics Tools 6(1), 2001.
 https://doi.org/10.1080/10867651.2001.10487535
+
+Complete systems and visualization resources
+--------------------------------------------
+The Sea Ray twin sterndrives, marine animals, diver, Piccard geometry,
+Hobie batten tips and original boat shell assets are derived from
+CogniPilot/ocean_web, Apache-2.0. Piccard inspiration: https://piccard.science/.
+Pilothouse inspiration: https://srlm.io/2015/07/02/introducing-pilothouse-a-robotic-sailboat/.
+The Defender 110 drivetrain and suspension are adapted from ParkVehicleStep
+in CogniPilot/bundle_web, Apache-2.0. The system accepts terrain heights
+from its environment.
+
+System catalog previews
+-----------------------
+Resources/Visualization/preview.webp images are rendered thumbnails.
+Hobie 16, Pilothouse sloop, Sea Ray Sundancer 320, Boston Whaler 190,
+Piccard and herring gull show the CogniPilot/ocean_web visualization rigs.
+The Defender 110 preview shows the CogniPilot/bundle_web park SUV CAD model.
+The Sport Cub S2 preview uses Rumoca's fixed-wing example aircraft as a
+representative visualization. It is not a dimensional reference for the model.
+https://github.com/CogniPilot/ocean_web
+https://github.com/CogniPilot/bundle_web
+
+Great white shark, humpback whale and manta ray previews show Ocean Web's
+rigs based on Animated Fish by Quaternius (CC0 1.0). The scuba diver
+preview shows the Ocean Web diver based on Universal Base Characters by
+Quaternius (CC0 1.0), with added diving equipment.
+https://quaternius.com/packs/animatedfish.html
+https://quaternius.com/packs/universalbasecharacters.html
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Multirotor/Rdd2/Resources/Visualization/preview.webp is a lit and
+scaled rendering of “Drone” by Cafitz3D, used under CC BY 4.0.
+The preview is distributed under CC BY 4.0.
+https://sketchfab.com/3d-models/drone-2588b8a0917d474e97886763c98a65af
+https://sketchfab.com/Cafitz3D
+https://creativecommons.org/licenses/by/4.0/
+
+The AC33 pressure fixture uses numerical offsets sampled from the G3/M2 rigid sail CAD published by I. M. Viola and R. G. J. Flay. The virtual taps use the normalized chord locations from their pressure workbook. See the original comparison and geometry citations in the Auckland world documentation.
+
+The Microduck preview diagrams the rest-pose joint origins from the
+Apache-2.0 robot XML by Pollen Robotics. The diagram uses simple links
+and markers. The ONR Tumblehome preview depicts the six buoyancy strips
+from Plant.mo using their half-beams, lengths and displacement volumes.
+https://github.com/pollen-robotics/microduck_rl
+
+World catalog previews
+----------------------
+Worlds/Ocean shows the CogniPilot/ocean_web harbor chart island. The
+chart render uses Coast Sand 01 by Rob Tuytel and Palm Tree Bark by
+Dimitrios Savva and Rico Cilliers, from Poly Haven under CC0 1.0.
+https://polyhaven.com/a/coast_sand_01
+https://polyhaven.com/a/palm_tree_bark
+https://polyhaven.com/license
+
+Worlds/IihrWaveBasin and Worlds/AucklandTwistedWindTunnel show Ocean
+Web's reconstructed facility scenes. The images are simulator renders.
+https://github.com/CogniPilot/ocean_web
+
+Ocean harbor facilities, seabed, ecology, flow case drivers and shared audio
+---------------------------------------------------------------------------
+The harbor and shipwreck case Modelica sources were adapted from CogniPilot/ocean_web (Apache-2.0).
+Shared world audio retains the recording-specific licenses and credits in Worlds/Resources/Audio/README.md.
+HobieRacePlanner is adapted from the Ocean Web NPC race controller. The generic MPPI weighting and coordinate-search selection in Control.Mpc are Apache-2.0. Path-integral control reference: Williams, Aldrich and Theodorou (2017), https://doi.org/10.2514/1.G001921.
+
+McAllister Park and Farm
+------------------------
+Both scenes derive from Bundle Lab (Apache-2.0) and USGS survey data.
+The park uses Indiana GIO leaf-on imagery (CC0). The farm includes Quaternius
+Farm Buildings and Poly Haven Tree Small 02 (CC0). See each world's
+Resources/README.md for the data, scene and preview credits.

@@ -30,8 +30,9 @@ include!(concat!(env!("OUT_DIR"), "/embedded_packages.rs"));
 mod tests {
     use crate::compile::Session;
 
-    const USES_CLIP: &str = "model M\n  Real y = MathUtilities.clip(3, 0, 2);\nend M;\n";
-    const OWN_PACKAGE: &str = "package MathUtilities\n  constant Real c = 1;\nend MathUtilities;\n";
+    const USES_CLIP: &str = "model M\n  Real y = Rumoca.MathUtilities.clip(3, 0, 2);\nend M;\n";
+    const OWN_PACKAGE: &str =
+        "package Rumoca package MathUtilities constant Real c = 1; end MathUtilities; end Rumoca;";
 
     #[test]
     fn an_unnamed_package_is_not_loaded() {
@@ -46,12 +47,16 @@ mod tests {
         session.update_document("m.mo", USES_CLIP);
         assert_eq!(
             session.load_next_embedded_package().unwrap(),
+            Some("Rumoca")
+        );
+        assert_eq!(
+            session.load_next_embedded_package().unwrap(),
             Some("MathUtilities")
         );
         assert_eq!(session.load_next_embedded_package().unwrap(), None);
         assert!(
             session
-                .get_document("embedded:/MathUtilities/package.mo")
+                .get_document("embedded:/Rumoca/MathUtilities/package.mo")
                 .is_some()
         );
     }
@@ -60,12 +65,12 @@ mod tests {
     fn a_package_defined_later_in_the_session_unloads_the_embedded_one() {
         let mut session = Session::default();
         session.update_document("m.mo", USES_CLIP);
-        session.load_next_embedded_package().unwrap();
+        while session.load_next_embedded_package().unwrap().is_some() {}
         session.update_document("own.mo", OWN_PACKAGE);
         assert_eq!(session.load_next_embedded_package().unwrap(), None);
         assert!(
             session
-                .get_document("embedded:/MathUtilities/package.mo")
+                .get_document("embedded:/Rumoca/MathUtilities/package.mo")
                 .is_none()
         );
         assert!(session.get_document("own.mo").is_some());
