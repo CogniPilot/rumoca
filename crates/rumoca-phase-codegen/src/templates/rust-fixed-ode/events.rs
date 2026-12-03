@@ -8,8 +8,8 @@
 // compiler issued (`EVENT_PASS`, `RELATION_PASS`, `SETTLE_PASS`). Everything
 // below is the algorithm:
 //
-//   Simulator::do_step(h)
-//     loop until t + h:
+//   Simulator::do_step_to(end)   (do_step(h) is do_step_to(time + h))
+//     loop until end:
 //       1. clip the sub-step at the next time event (instant or clock tick)
 //       2. take one fixed step (Euler, Heun or RK4)
 //       3. compare the sign of every event indicator with the stored domain
@@ -60,9 +60,10 @@ pub enum SimError {
     /// More than `EventSettings::max_events_per_step` state events inside one
     /// step (Zeno).
     TooManyEvents,
-    /// `do_step` was given a negative or non-finite step.
+    /// `do_step` was given a negative or non-finite step, or `do_step_to` an
+    /// end behind `time()` or a non-finite one.
     InvalidStep,
-    /// `do_step` ran before `initialize`.
+    /// `do_step` or `do_step_to` ran before `initialize`.
     NotInitialized,
     /// A clock ticks faster than the time resolution can separate.
     UnresolvedClockTick,
@@ -234,14 +235,24 @@ impl Simulator {
 
     /// Advance exactly to `time() + h`, `h >= 0`. Returns the number of events
     /// applied. On error the simulator keeps the state it had before the call.
+    /// Repeated calls sum `h` into `time()`; `do_step_to` avoids that rounding.
     pub fn do_step(&mut self, h: Scalar) -> Result<u32, SimError> {
         if !h.is_finite() || h < 0.0 {
+            return Err(SimError::InvalidStep);
+        }
+        self.do_step_to(self.time + h)
+    }
+
+    /// Advance exactly to `end >= time()`, e.g. `t0 + n * h` from a fixed-step
+    /// host. Returns the number of events applied. On error the simulator keeps
+    /// the state it had before the call.
+    pub fn do_step_to(&mut self, end: Scalar) -> Result<u32, SimError> {
+        if !end.is_finite() || end < self.time {
             return Err(SimError::InvalidStep);
         }
         if !self.initialized {
             return Err(SimError::NotInitialized);
         }
-        let end = self.time + h;
         let (mut time, mut y, mut p, mut events) = (self.time, self.y, self.p, self.events);
         let mut sliding = self.sliding;
         let (mut count, mut state_events) = (0, 0);

@@ -292,3 +292,47 @@ end Drift;
         assert_eq!(row[1], row[2], "{rows:?}");
     }
 }
+
+/// A host that passes absolute step ends `k / 10` keeps every tick of
+/// `sample(0, 0.1)` at a step end for 1e5 steps, past where summing `0.1`
+/// drifts beyond the time-match tolerance. `do_step_to` refuses an end behind
+/// `time()` or a non-finite one.
+#[test]
+fn rust_fixed_ode_do_step_to_keeps_ticks_on_absolute_step_ends() {
+    let source = r#"
+model Lattice
+  discrete Real t_k(start = -1, fixed = true);
+equation
+  when sample(0, 0.1) then
+    t_k = time;
+  end when;
+end Lattice;
+"#;
+    let result = compiled("Lattice", source);
+    let stdout = run_body_from(
+        &result,
+        "Lattice",
+        0.0,
+        r#"
+    let t_k = slot(P_SLOTS, "t_k").unwrap();
+    sim.initialize().unwrap();
+    let mut off = 0;
+    for k in 1..=100_000u32 {
+        let end = f64::from(k) / 10.0;
+        let events = sim.do_step_to(end).unwrap();
+        if events != 1 || sim.time() != end || sim.p()[t_k] != end {
+            off += 1;
+        }
+    }
+    println!("{off}");
+    println!("{:?}", sim.do_step_to(sim.time() - 0.1));
+    println!("{:?}", sim.do_step_to(f64::NAN));
+"#,
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        ["0", "Err(InvalidStep)", "Err(InvalidStep)"],
+        "{stdout}"
+    );
+}

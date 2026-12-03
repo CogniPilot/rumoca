@@ -25,8 +25,10 @@ contract visible to embedded integration code and static analysis.
 - `Simulator` advances the model by fixed communication steps with events:
   `Simulator::new(method, location, settings, t0, y, p)`, `initialize()` (the initial
   event), then `do_step(h)`, which lands exactly on `t + h` and returns the
-  number of events it applied. Inputs and tunable parameters are written
-  through `p_mut()` between steps.
+  number of events it applied. `do_step_to(end)` lands exactly on `end`; a
+  fixed-step host that passes `t0 + n * h` keeps clock ticks on its step ends,
+  where repeated `do_step(h)` sums rounding into `time()`. Inputs and tunable
+  parameters are written through `p_mut()` between steps.
 - `typed` names the slots: records `Parameters`, `Inputs`, `States`,
   `Outputs` and `Discretes` with one field per model variable of that role
   (dots become underscores, Rust keywords get `r#`, arrays are row-major
