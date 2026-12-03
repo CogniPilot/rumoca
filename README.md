@@ -8,7 +8,10 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Rumoca is a Modelica compiler and simulator written in Rust.
+Rumoca is a **monorepo**, meaning the team develops two related projects together in one Git repository.
+
+- **Rumoca Compiler** is the tool that reads Modelica equations, runs simulations, and generates code. Its implementation is written in Rust. [Compiler source](crates/)
+- **Rumoca Modelica Library** is a collection of models you can use and extend, from individual controllers to complete aircraft and simulation worlds. The models are written in standard Modelica and can also be used with other Modelica tools. [Library source](modelica/Rumoca/)
 
 **[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Playground](https://cognipilot.github.io/rumoca/)**
 
