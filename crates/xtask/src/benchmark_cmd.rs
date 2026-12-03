@@ -1,11 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 pub(crate) mod manifest;
 pub(crate) mod neural;
@@ -31,7 +26,7 @@ fn checkout(parent: &Path, name: &str, source: &Source) -> Result<()> {
     let path = parent.join(name);
     if path.exists() {
         ensure!(
-            PathBuf::from(git(&path, &["rev-parse", "--show-toplevel"])?) == path.canonicalize()?
+            Path::new(&git(&path, &["rev-parse", "--show-toplevel"])?) == path.canonicalize()?
                 && git(&path, &["rev-parse", "HEAD"])? == source.rev
                 && git(&path, &["status", "--porcelain", "--untracked-files=no"])?.is_empty(),
             "{} is not a clean checkout of {}",

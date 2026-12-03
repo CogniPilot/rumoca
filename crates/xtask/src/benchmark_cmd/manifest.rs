@@ -68,15 +68,16 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         record(&mut sources, root, &root.join(path))?;
     }
     let mut captures = Hashes::new();
-    for prefix in ["", "lower_"] {
-        for speed in ["0.25", "0.6"] {
-            for seed in [7, 19, 41] {
-                let dir = args.data_root.join(format!("{prefix}{speed}_{seed}"));
-                if dir.is_dir() {
-                    captures.extend(collect(&args.data_root, &dir, 1, |_| true)?);
-                }
-            }
-        }
+    let names = ["", "lower_"].into_iter().flat_map(|prefix| {
+        ["0.25", "0.6"]
+            .into_iter()
+            .flat_map(move |speed| [7, 19, 41].map(|seed| format!("{prefix}{speed}_{seed}")))
+    });
+    for dir in names
+        .map(|name| args.data_root.join(name))
+        .filter(|dir| dir.is_dir())
+    {
+        captures.extend(collect(&args.data_root, &dir, 1, |_| true)?);
     }
     let pins: BTreeMap<String, Source> = serde_json::from_str(include_str!(
         "../../../../infra/benchmarks/estimation/revisions.json"
