@@ -1,0 +1,20 @@
+SHA-256 of full CPU solver log: 1ce14e0dadc107ec4e57f9d8a83c510aad8cd6e06e1063c85617478b43435018
+Build  : _45e7c4a0-20241224 OPENFOAM=2412 version=2412
+Exec   : pimpleFoam -parallel
+nProcs : 4
+Selecting RAS turbulence model kOmegaSST
+Reported time steps: 2880
+Time = 1.338289962825247
+ExecutionTime = 713.32 s  ClockTime = 744 s
+End
+
+SHA-256 of full hybrid solver log: 7067671e0967dce947619a7cb2d067834878faae7e5289a070e3e7c099e107a2
+Build  : _45e7c4a0-20241224 OPENFOAM=2412 version=2412
+Exec   : pimpleFoam
+nProcs : 1
+Selecting RAS turbulence model kOmegaSST
+OpenFOAM linear systems on OpenCL GPU NVIDIA GeForce RTX 3090
+Reported time steps: 2880
+Time = 1.338289962825247
+ExecutionTime = 2450 s  ClockTime = 2531 s
+End
