@@ -34,6 +34,9 @@ pub const CUDA_SUCCESS: CUresult = 0;
 type FnCuInit = unsafe extern "C" fn(u32) -> CUresult;
 type FnCuDeviceGet = unsafe extern "C" fn(*mut CUdevice, i32) -> CUresult;
 type FnCuCtxCreate = unsafe extern "C" fn(*mut CUcontext, u32, CUdevice) -> CUresult;
+type FnCuCtxPush = unsafe extern "C" fn(CUcontext) -> CUresult;
+type FnCuCtxPop = unsafe extern "C" fn(*mut CUcontext) -> CUresult;
+type FnCuCtxDestroy = unsafe extern "C" fn(CUcontext) -> CUresult;
 type FnCuModuleLoadData = unsafe extern "C" fn(*mut CUmoduleRaw, *const c_void) -> CUresult;
 type FnCuModuleGetFunction =
     unsafe extern "C" fn(*mut CUfunctionRaw, CUmoduleRaw, *const i8) -> CUresult;
@@ -86,6 +89,10 @@ pub struct CudaDriver {
     pub cu_stream_synchronize: FnCuStreamSynchronize,
     pub cu_stream_destroy: FnCuStreamDestroy,
     pub ctx: CUcontext,
+    push_context: FnCuCtxPush,
+    pop_context: FnCuCtxPop,
+    owned_context: CUcontext,
+    destroy_context: FnCuCtxDestroy,
 }
 
 impl CudaDriver {
@@ -112,14 +119,17 @@ impl CudaDriver {
 
         let cu_init: FnCuInit = sym!(b"cuInit\0", FnCuInit);
         let cu_device_get: FnCuDeviceGet = sym!(b"cuDeviceGet\0", FnCuDeviceGet);
-        let cu_ctx_create: FnCuCtxCreate = sym!(b"cuCtxCreate\0", FnCuCtxCreate);
+        let cu_ctx_create: FnCuCtxCreate = sym!(b"cuCtxCreate_v2\0", FnCuCtxCreate);
 
+        let push_context = sym!(b"cuCtxPushCurrent_v2\0", FnCuCtxPush);
+        let pop_context = sym!(b"cuCtxPopCurrent_v2\0", FnCuCtxPop);
+        let destroy_context = sym!(b"cuCtxDestroy_v2\0", FnCuCtxDestroy);
         let cu_module_load_data = sym!(b"cuModuleLoadData\0", FnCuModuleLoadData);
         let cu_module_get_function = sym!(b"cuModuleGetFunction\0", FnCuModuleGetFunction);
-        let cu_mem_alloc = sym!(b"cuMemAlloc\0", FnCuMemAlloc);
-        let cu_memcpy_h2d = sym!(b"cuMemcpyHtoD\0", FnCuMemcpyHtoD);
-        let cu_memcpy_d2h = sym!(b"cuMemcpyDtoH\0", FnCuMemcpyDtoH);
-        let cu_mem_free = sym!(b"cuMemFree\0", FnCuMemFree);
+        let cu_mem_alloc = sym!(b"cuMemAlloc_v2\0", FnCuMemAlloc);
+        let cu_memcpy_h2d = sym!(b"cuMemcpyHtoD_v2\0", FnCuMemcpyHtoD);
+        let cu_memcpy_d2h = sym!(b"cuMemcpyDtoH_v2\0", FnCuMemcpyDtoH);
+        let cu_mem_free = sym!(b"cuMemFree_v2\0", FnCuMemFree);
         let cu_launch_kernel = sym!(b"cuLaunchKernel\0", FnCuLaunchKernel);
         let cu_ctx_synchronize = sym!(b"cuCtxSynchronize\0", FnCuCtxSynchronize);
         let cu_stream_create = sym!(b"cuStreamCreate\0", FnCuStreamCreate);
@@ -148,7 +158,29 @@ impl CudaDriver {
             cu_stream_synchronize,
             cu_stream_destroy,
             ctx,
+            push_context,
+            pop_context,
+            owned_context: ctx,
+            destroy_context,
         })
+    }
+
+    pub(crate) fn restore_previous_context(&self) -> Result<(), MlirError> {
+        cuda_check(
+            unsafe { (self.pop_context)(&mut std::ptr::null_mut()) },
+            "cuCtxPopCurrent",
+        )
+    }
+
+    pub(crate) fn in_context<T>(
+        &self,
+        work: impl FnOnce() -> Result<T, MlirError>,
+    ) -> Result<T, MlirError> {
+        cuda_check(unsafe { (self.push_context)(self.ctx) }, "cuCtxPushCurrent")?;
+        let guard = CurrentContext(self.pop_context);
+        let value = work()?;
+        guard.restore()?;
+        Ok(value)
     }
 
     /// Load a PTX blob (null-terminated text) and return the module handle.
@@ -358,6 +390,29 @@ impl CudaDriver {
             unsafe { (self.cu_stream_destroy)(stream.0) },
             "cuStreamDestroy",
         )
+    }
+}
+
+struct CurrentContext(FnCuCtxPop);
+
+impl CurrentContext {
+    fn restore(self) -> Result<(), MlirError> {
+        let pop = self.0;
+        std::mem::forget(self);
+        cuda_check(unsafe { pop(&mut std::ptr::null_mut()) }, "cuCtxPopCurrent")
+    }
+}
+
+impl Drop for CurrentContext {
+    fn drop(&mut self) {
+        unsafe { (self.0)(&mut std::ptr::null_mut()) };
+    }
+}
+
+impl Drop for CudaDriver {
+    fn drop(&mut self) {
+        // A driver owns the context created in new(), including modules and buffers.
+        unsafe { (self.destroy_context)(self.owned_context) };
     }
 }
 

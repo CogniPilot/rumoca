@@ -17,66 +17,25 @@
       (alloc_ptr, aligned_ptr, offset: i64, size: i64, stride: i64)
     The Rust caller passes: ptr, ptr, 0, len, 1  (alloc==aligned for Rust slices).
 -#}
-{%- set drv_rows = solve_blocks.continuous.derivative_rhs.fallback_programs
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.derivative_rhs is defined
-         and solve_blocks.continuous.derivative_rhs.fallback_programs is defined else (
-      solve_blocks.continuous.derivative_rhs.scalar_programs.programs
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.derivative_rhs is defined
-         and solve_blocks.continuous.derivative_rhs.scalar_programs is defined
-         and solve_blocks.continuous.derivative_rhs.scalar_programs.programs is defined else (
-         solve.continuous.derivative_rhs.programs
-         if solve is defined and solve.continuous is defined
-            and solve.continuous.derivative_rhs is defined
-            and solve.continuous.derivative_rhs.programs is defined else [])) %}
-{%- set drv_output_indices = solve_blocks.continuous.derivative_rhs.scalar_programs.output_indices
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.derivative_rhs is defined
-         and solve_blocks.continuous.derivative_rhs.scalar_programs is defined
-         and solve_blocks.continuous.derivative_rhs.scalar_programs.output_indices is defined else [] %}
-{%- set drv_output_count = solve_blocks.continuous.derivative_rhs.output_count
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.derivative_rhs is defined
-         and solve_blocks.continuous.derivative_rhs.output_count is defined else (drv_rows | length) %}
-{%- set drv_native_families = solve_blocks.continuous.derivative_rhs.native_families
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.derivative_rhs is defined
-         and solve_blocks.continuous.derivative_rhs.native_families is defined else [] %}
-{%- set drv_fallback = solve_blocks.continuous.derivative_rhs.scalar_fallback_rows
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.derivative_rhs is defined
-         and solve_blocks.continuous.derivative_rhs.scalar_fallback_rows is defined else [] %}
-{%- set drv_native_dense = solve_blocks.continuous.derivative_rhs.native_dense_nodes
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.derivative_rhs is defined
-         and solve_blocks.continuous.derivative_rhs.native_dense_nodes is defined else [] %}
-{%- set impl_rows = solve_blocks.continuous.implicit_rhs.fallback_programs
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.implicit_rhs is defined
-         and solve_blocks.continuous.implicit_rhs.fallback_programs is defined else (
+{%- set continuous = solve_blocks.continuous if solve_blocks is defined and solve_blocks.continuous is defined else {} %}
+{%- set drv_block = continuous.derivative_rhs | default({}) %}
+{%- set drv_partition = drv_block.mlir_partition | default(drv_block) %}
+{%- set drv_rows = drv_partition.fallback_programs if drv_partition.fallback_programs is defined else (
+      drv_block.scalar_programs.programs if drv_block.scalar_programs is defined and drv_block.scalar_programs.programs is defined else (
+      solve.continuous.derivative_rhs.programs if solve is defined and solve.continuous is defined and solve.continuous.derivative_rhs is defined and solve.continuous.derivative_rhs.programs is defined else [])) %}
+{%- set drv_output_count = drv_block.output_count if drv_block.output_count is defined else (drv_rows | length) %}
+{%- set drv_native_families = drv_partition.native_families | default([]) %}
+{%- set drv_fallback = drv_partition.scalar_fallback_rows | default([]) %}
+{%- set drv_native_dense = drv_partition.native_dense_nodes | default([]) %}
+{%- set impl_block = continuous.implicit_rhs | default({}) %}
+{%- set impl_partition = impl_block.mlir_partition | default(impl_block) %}
+{%- set impl_rows = impl_partition.fallback_programs if impl_partition.fallback_programs is defined else (
       solve_implicit_rows if solve_implicit_rows is defined else (
-         solve_blocks.continuous.implicit_rhs.scalar_programs.programs
-         if solve_blocks is defined and solve_blocks.continuous is defined
-            and solve_blocks.continuous.implicit_rhs is defined
-            and solve_blocks.continuous.implicit_rhs.scalar_programs is defined
-            and solve_blocks.continuous.implicit_rhs.scalar_programs.programs is defined else [])) %}
-{%- set impl_output_count = solve_blocks.continuous.implicit_rhs.output_count
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.implicit_rhs is defined
-         and solve_blocks.continuous.implicit_rhs.output_count is defined else (impl_rows | length) %}
-{%- set impl_native_families = solve_blocks.continuous.implicit_rhs.native_families
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.implicit_rhs is defined
-         and solve_blocks.continuous.implicit_rhs.native_families is defined else [] %}
-{%- set impl_fallback = solve_blocks.continuous.implicit_rhs.scalar_fallback_rows
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.implicit_rhs is defined
-         and solve_blocks.continuous.implicit_rhs.scalar_fallback_rows is defined else [] %}
-{%- set impl_native_dense = solve_blocks.continuous.implicit_rhs.native_dense_nodes
-      if solve_blocks is defined and solve_blocks.continuous is defined
-         and solve_blocks.continuous.implicit_rhs is defined
-         and solve_blocks.continuous.implicit_rhs.native_dense_nodes is defined else [] %}
+      impl_block.scalar_programs.programs if impl_block.scalar_programs is defined and impl_block.scalar_programs.programs is defined else [])) %}
+{%- set impl_output_count = impl_block.output_count if impl_block.output_count is defined else (impl_rows | length) %}
+{%- set impl_native_families = impl_partition.native_families | default([]) %}
+{%- set impl_fallback = impl_partition.scalar_fallback_rows | default([]) %}
+{%- set impl_native_dense = impl_partition.native_dense_nodes | default([]) %}
 {%- set jac_rows = solve_jacobian_rows
       if solve_jacobian_rows is defined else [] %}
 {%- set root_rows = solve.events.root_conditions.programs
@@ -306,7 +265,12 @@ module @{{ name }} {
 {%- else %}{{ emit_op(op, r, fallback_row.output_index, r) }}{%- endif %}
 {%- endfor %}
 {% endfor %}
-{% elif drv_native_families | length == 0 %}
+{% elif drv_native_families | length == 0 and drv_native_dense | length == 0 %}
+{%- set drv_output_indices = solve_blocks.continuous.derivative_rhs.scalar_programs.output_indices
+      if solve_blocks is defined and solve_blocks.continuous is defined
+         and solve_blocks.continuous.derivative_rhs is defined
+         and solve_blocks.continuous.derivative_rhs.scalar_programs is defined
+         and solve_blocks.continuous.derivative_rhs.scalar_programs.output_indices is defined else [] %}
 {%- set ns = namespace(out=0) %}
 {% for row in drv_rows %}{%- set r = loop.index0 %}
 {%- for op in row %}{%- if op.StoreOutputRange is defined %}{%- for offset in range(op.StoreOutputRange.count) %}{%- set out_i = drv_output_indices[ns.out] if drv_output_indices | length > ns.out else ns.out %}{{ emit_store_output(op.StoreOutputRange.start + offset * op.StoreOutputRange.stride, r, out_i, ns.out) }}{%- set ns.out = ns.out + 1 %}{%- endfor %}{%- else %}{%- set out_i = drv_output_indices[ns.out] if drv_output_indices | length > ns.out else ns.out %}{{ emit_op(op, r, out_i, ns.out) }}{%- if op.StoreOutput is defined %}{%- set ns.out = ns.out + 1 %}{%- endif %}{%- endif %}{% endfor %}
@@ -340,7 +304,7 @@ module @{{ name }} {
 {%- else %}{{ emit_op(op, r, fallback_row.output_index, r) }}{%- endif %}
 {%- endfor %}
 {% endfor %}
-{% elif impl_native_families | length == 0 %}
+{% elif impl_native_families | length == 0 and impl_native_dense | length == 0 %}
 {%- set ns = namespace(out=0) %}
 {% for row in impl_rows %}{%- set r = loop.index0 %}
 {%- for op in row %}{%- if op.StoreOutputRange is defined %}{%- for offset in range(op.StoreOutputRange.count) %}{{ emit_store_output(op.StoreOutputRange.start + offset * op.StoreOutputRange.stride, r, ns.out, ns.out) }}{%- set ns.out = ns.out + 1 %}{%- endfor %}{%- else %}{{ emit_op(op, r, ns.out, ns.out) }}{%- if op.StoreOutput is defined %}{%- set ns.out = ns.out + 1 %}{%- endif %}{%- endif %}{% endfor %}

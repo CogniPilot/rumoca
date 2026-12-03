@@ -2,6 +2,8 @@
 
 Vendor independent: plain standard Modelica, usable from any tool.
 
+The [benchmark guide](https://github.com/CogniPilot/rumoca/tree/main/infra/benchmarks) lists the cross-language comparisons and how to reproduce them.
+
 ## Use it
 
 With rumoca, put this directory on `MODELICAPATH`, next to the Modelica Standard

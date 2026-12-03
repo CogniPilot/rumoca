@@ -427,6 +427,63 @@ fn native_family_inventory_rejects_invalid_domain_metadata() {
 }
 
 #[test]
+fn mlir_compact_projection_keeps_large_products_shaped() {
+    let span = fixture_span("large_product.mo");
+    let provenance =
+        solve::PatternProvenance::derived(solve::PatternDerivation::ConservativeFull, span)
+            .unwrap();
+    let (m, k, n) = (4096, 8192, 1536);
+    let load = |dst_start, input, count| {
+        vec![solve::LinearOp::TensorLoad {
+            dst_start,
+            input,
+            input_start: 0,
+            count,
+            lanes: 1,
+            seed_start: None,
+        }]
+    };
+    let block = solve::ComputeBlock {
+        nodes: vec![solve::ComputeNode::MatMul {
+            lhs_start: 0,
+            lhs_ops: load(0, solve::TensorInputKind::Y, m * k),
+            rhs_start: (m * k) as u32,
+            rhs_ops: load((m * k) as u32, solve::TensorInputKind::P, k * n),
+            m,
+            k,
+            n,
+            lhs_pattern: solve::StructuralPattern::full(m, k, provenance).unwrap(),
+            rhs_pattern: solve::StructuralPattern::full(k, n, provenance).unwrap(),
+            metadata: Default::default(),
+            span,
+        }],
+    };
+    let derivative = super::super::solve_template_compute_block_json(&block).unwrap();
+    let plan = derivative.get_attr("mlir_partition").unwrap();
+    assert_eq!(
+        plan.get_attr("scalar_fallback_rows").unwrap().len(),
+        Some(0)
+    );
+    let mut env = super::super::create_environment();
+    let source = crate::templates::builtin_target("mlir")
+        .unwrap()
+        .template_source("mlir.mlir.jinja")
+        .unwrap();
+    env.add_template("projection", source).unwrap();
+    let mlir = env.get_template("projection").unwrap().render(minijinja::context! {
+        solve_blocks => minijinja::context! {continuous => minijinja::context!{derivative_rhs => derivative}},
+        model_name => "projection",
+    }).unwrap();
+    assert_eq!(mlir.matches("linalg.matmul").count(), 1);
+    assert!(mlir.contains("memref<4096x1536xf64>"));
+    assert!(
+        mlir.len() < 8192,
+        "large product emitted {} bytes",
+        mlir.len()
+    );
+}
+
+#[test]
 fn matmul_render_shape_rejects_output_count_overflow() {
     let shape = MatMulRenderShape {
         lhs_start: 0,

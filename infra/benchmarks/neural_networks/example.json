@@ -1,0 +1,22 @@
+{
+  "fixture": "fixture",
+  "samples": 12,
+  "outputs": [
+    { "file": "velocity.f32", "oracle": "oracle/velocity.f32", "max_relative_l2": 0.015 },
+    { "file": "latent-vjp.f32", "oracle": "oracle/latent-vjp.f32", "max_relative_l2": 0.04 }
+  ],
+  "candidate": {
+    "args": ["{fixture}/bin/candidate", "{fixture}", "{out}"],
+    "timing_file": "timing.json", "samples_pointer": "/wallMs"
+  },
+  "references": {
+    "compiled-sdpa": {
+      "args": ["{fixture}/bin/reference", "{fixture}", "{out}", "compiled-sdpa"],
+      "timing_file": "timing.json", "samples_pointer": "/wallMs"
+    },
+    "compiled-matmul": {
+      "args": ["{fixture}/bin/reference", "{fixture}", "{out}", "compiled-matmul"],
+      "timing_file": "timing.json", "samples_pointer": "/wallMs"
+    }
+  }
+}

@@ -83,6 +83,7 @@ mod patterns;
 mod call;
 #[cfg(test)]
 mod contract_tests;
+mod direct_matrix;
 mod history;
 mod indexed;
 mod region;
@@ -186,6 +187,17 @@ pub fn reverse_scalar_block_vjp(
         admission
             .row(row, row_idx)
             .map_err(|e| e.with_source_span(block.program_span(row_idx)))?;
+    }
+    if let Some(plan) = block.direct_matrix_pullback()
+        && direct_matrix::apply(
+            &plan,
+            inputs,
+            output_cotangents,
+            cot,
+            &mut scratch.pending[1],
+        )
+    {
+        return Ok(());
     }
     // The primal output sink assigns each slot. If several stores target
     // the same slot, only the final writer contributes to its derivative.
@@ -573,7 +585,7 @@ fn reverse_row_adjoints(
             } => {
                 let src = indexed::source(base, stride, dimensions, indices, regs)?;
                 let weight = take_adj(adj, dst);
-                if !skips_untaken(untaken, adj, dst, weight, &[src]) {
+                if !skips_untaken(untaken, adj, dst, weight, [src]) {
                     add_adj(adj, src, weight);
                 }
             }
@@ -606,7 +618,7 @@ fn reverse_row_adjoints(
                 input,
             } => {
                 let weight = take_adj(adj, dst);
-                if skips_untaken(untaken, adj, dst, weight, &[input]) {
+                if skips_untaken(untaken, adj, dst, weight, [input]) {
                     continue;
                 }
                 let lookup = if matches!(op, LinearOp::TableLookup { .. }) {
@@ -629,7 +641,7 @@ fn reverse_row_adjoints(
             LinearOp::Move { dst, src } => {
                 let dst_adj = take_adj(adj, dst);
                 // A copy carries an unselected arm's mark to its source.
-                if skips_untaken(untaken, adj, dst, dst_adj, &[src]) {
+                if skips_untaken(untaken, adj, dst, dst_adj, [src]) {
                     continue;
                 }
                 add_adj(adj, src, dst_adj);
@@ -641,14 +653,14 @@ fn reverse_row_adjoints(
             // path still yields a non-finite derivative.
             LinearOp::Unary { dst, op, arg } => {
                 let dst_adj = take_adj(adj, dst);
-                if skips_untaken(untaken, adj, dst, dst_adj, &[arg]) {
+                if skips_untaken(untaken, adj, dst, dst_adj, [arg]) {
                     continue;
                 }
                 add_adj(adj, arg, dst_adj * unary_derivative(op, reg(regs, arg)));
             }
             LinearOp::Binary { dst, op, lhs, rhs } => {
                 let dst_adj = take_adj(adj, dst);
-                if skips_untaken(untaken, adj, dst, dst_adj, &[lhs, rhs]) {
+                if skips_untaken(untaken, adj, dst, dst_adj, [lhs, rhs]) {
                     continue;
                 }
                 let (dl, dr) = binary_partials(op, reg(regs, lhs), reg(regs, rhs));
@@ -668,7 +680,7 @@ fn reverse_row_adjoints(
                 } else {
                     (if_false, if_true)
                 };
-                if skips_untaken(untaken, adj, dst, dst_adj, &[taken, unselected]) {
+                if skips_untaken(untaken, adj, dst, dst_adj, [taken, unselected]) {
                     continue;
                 }
                 add_adj(adj, taken, dst_adj);
@@ -921,11 +933,11 @@ fn skips_untaken(
     adj: &[f64],
     dst: Reg,
     dst_adj: f64,
-    operands: &[Reg],
+    operands: impl IntoIterator<Item = Reg>,
 ) -> bool {
     let skip = std::mem::take(&mut untaken[dst as usize]) && dst_adj == 0.0;
     if skip {
-        for &operand in operands {
+        for operand in operands {
             if adj[operand as usize] == 0.0 {
                 untaken[operand as usize] = true;
             }

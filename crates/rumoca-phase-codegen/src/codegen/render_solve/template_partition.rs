@@ -674,6 +674,19 @@ pub(in crate::codegen) struct NativeFamilyTemplatePartition {
 pub(in crate::codegen) fn native_family_template_partition(
     block: &solve::ComputeBlock,
 ) -> Result<NativeFamilyTemplatePartition, rumoca_eval_solve::ScalarizeError> {
+    template_partition(block, DenseFallback::Include)
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::codegen) enum DenseFallback {
+    Include,
+    SkipNative,
+}
+
+pub(in crate::codegen) fn template_partition(
+    block: &solve::ComputeBlock,
+    dense_fallback: DenseFallback,
+) -> Result<NativeFamilyTemplatePartition, rumoca_eval_solve::ScalarizeError> {
     let mut partition = NativeFamilyTemplatePartition {
         families: Vec::new(),
         native_dense_nodes: Vec::new(),
@@ -683,8 +696,17 @@ pub(in crate::codegen) fn native_family_template_partition(
         stencil_family_count: 0,
     };
     let mut output_cursor = 0;
+    // A single output program has no other writer whose order must be preserved.
+    if matches!(dense_fallback, DenseFallback::SkipNative)
+        && let [solve::ComputeNode::ScalarPrograms(program)] = block.nodes.as_slice()
+        && let Some((product, placement)) = program.direct_matrix_product()
+    {
+        let span = scalar_program_block_source_span(program)?;
+        push_native_dense_node(&mut partition, &product, placement.start, span)?;
+        return Ok(partition);
+    }
     for node in &block.nodes {
-        partition_node_for_template(&mut partition, node, &mut output_cursor)?;
+        partition_node_for_template(&mut partition, node, &mut output_cursor, dense_fallback)?;
     }
     Ok(partition)
 }
@@ -697,6 +719,7 @@ fn partition_node_for_template(
     partition: &mut NativeFamilyTemplatePartition,
     node: &solve::ComputeNode,
     output_cursor: &mut usize,
+    dense_fallback: DenseFallback,
 ) -> Result<(), rumoca_eval_solve::ScalarizeError> {
     match node {
         solve::ComputeNode::Map {
@@ -790,6 +813,7 @@ fn partition_node_for_template(
                 node,
                 count,
                 native_dense,
+                dense_fallback,
                 span,
             )?;
         }
@@ -805,6 +829,7 @@ fn partition_node_for_template(
                 node,
                 *n,
                 native_dense,
+                dense_fallback,
                 span,
             )?;
         }
@@ -935,6 +960,7 @@ fn push_multi_output_tensor_fallback_program(
     node: &solve::ComputeNode,
     count: usize,
     native_dense: bool,
+    dense_fallback: DenseFallback,
     span: rumoca_core::Span,
 ) -> Result<(), rumoca_eval_solve::ScalarizeError> {
     let next_output_cursor = rumoca_eval_solve::checked_contiguous_output_count(
@@ -943,6 +969,10 @@ fn push_multi_output_tensor_fallback_program(
         "scalar fallback output",
         span,
     )?;
+    if native_dense && matches!(dense_fallback, DenseFallback::SkipNative) {
+        *output_cursor = next_output_cursor;
+        return Ok(());
+    }
     reserve_partition_capacity(
         &mut partition.scalar_fallback_rows,
         count,

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from eskf_innovations import check
-from manifest import digest
+from native_release import digest
 from replay_eskf_innovations import VARIANTS
 
 

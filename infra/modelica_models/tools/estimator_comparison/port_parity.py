@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import struct
 
-from manifest import digest
+from native_release import digest
 
 
 def records(path):

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import shutil
 
-from manifest import digest
+from native_release import digest
 
 
 LEAVES = {

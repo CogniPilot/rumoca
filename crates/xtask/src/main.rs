@@ -1,3 +1,4 @@
+mod benchmark_cmd;
 mod ci_cmd;
 mod completion_cmd;
 mod coverage_analysis;

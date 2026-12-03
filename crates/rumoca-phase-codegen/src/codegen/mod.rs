@@ -437,14 +437,57 @@ impl minijinja::value::Object for LazyDerivativeNodesValue {
 
 fn solve_template_compute_block_json(block: &solve::ComputeBlock) -> Result<Value, CodegenError> {
     lazy_scalar_projection::validate(block)?;
-    let partition = render_solve::native_family_template_partition(block)?;
+    let block = std::sync::Arc::new(block.clone());
     let uses_linear_solve = block.uses_linear_solve_component();
     // Lazy nodes (one ComputeNode -> ops materialized on demand) so blocks whose
     // nodes contain large op programs don't materialize as eager Values.
-    let nodes = solve_lazy::nodes_value(std::sync::Arc::new(block.clone()))?;
+    let nodes = solve_lazy::nodes_value(block.clone())?;
     let output_count = block.len()?;
-    let (scalar_programs, scalar_plan) =
-        lazy_scalar_projection::views(std::sync::Arc::new(block.clone()));
+    let (scalar_programs, scalar_plan) = lazy_scalar_projection::views(block.clone());
+    Ok(minijinja::context! {
+        nodes => nodes,
+        scalar_plan => scalar_plan,
+        jax_plan => render_solve::jax_plan_value(block.clone()),
+        scalar_programs => scalar_programs,
+        output_count => output_count,
+        tensor_node_count => block.tensor_node_count(),
+        scalar_programs_use_linear_solve_component => uses_linear_solve,
+        mlir_partition => partition_view(block.clone(), render_solve::DenseFallback::SkipNative),
+        ..partition_view(block, render_solve::DenseFallback::Include),
+    })
+}
+
+fn partition_view(
+    block: std::sync::Arc<solve::ComputeBlock>,
+    fallback: render_solve::DenseFallback,
+) -> Value {
+    const KEYS: &[&str] = &[
+        "fallback_programs",
+        "native_families",
+        "native_dense_nodes",
+        "scalar_fallback_rows",
+        "map_family_count",
+        "stencil_family_count",
+    ];
+    let cached = std::sync::OnceLock::new();
+    solve_lazy::lazy_map(KEYS, move |key| {
+        if !KEYS.contains(&key) {
+            return None;
+        }
+        match cached.get_or_init(|| partition_json(&block, fallback)) {
+            Ok(value) => value.get_attr(key).ok(),
+            Err(error) => Some(Value::from(
+                render_err(error.to_string()).with_source(error.clone()),
+            )),
+        }
+    })
+}
+
+fn partition_json(
+    block: &solve::ComputeBlock,
+    fallback: render_solve::DenseFallback,
+) -> Result<Value, CodegenError> {
+    let partition = render_solve::template_partition(block, fallback)?;
     let fallback_programs = Value::from_object(render_solve::SolveRowsValue::new(
         partition.fallback_programs,
     ));
@@ -458,19 +501,12 @@ fn solve_template_compute_block_json(block: &solve::ComputeBlock) -> Result<Valu
         partition.native_dense_nodes,
     )?);
     Ok(minijinja::context! {
-        nodes => nodes,
-        scalar_plan => scalar_plan,
-        jax_plan => render_solve::jax_plan_value(std::sync::Arc::new(block.clone())),
-        scalar_programs => scalar_programs,
         fallback_programs => fallback_programs,
         native_families => native_families,
         native_dense_nodes => native_dense_nodes,
         scalar_fallback_rows => scalar_fallback_rows,
-        output_count => output_count,
-        tensor_node_count => block.tensor_node_count(),
         map_family_count => partition.map_family_count,
         stencil_family_count => partition.stencil_family_count,
-        scalar_programs_use_linear_solve_component => uses_linear_solve,
     })
 }
 
@@ -765,6 +801,24 @@ pub fn render_ast_template_with_name(
     render_template_with_name_for_input(CodegenInput::Ast(ast), template, model_name)
 }
 
+fn register_template_filters(env: &mut Environment<'static>) {
+    env.add_filter("sanitize", sanitize_filter);
+    env.add_filter("product", product_filter);
+    env.add_filter("last_segment", last_segment_filter);
+    // eFMI manifest render env (contract §3b): autoescape is OFF, so every
+    // text value is escaped explicitly and every raw f64 is rendered as a
+    // valid xs:double lexical.
+    env.add_filter("modelica_string", modelica_string_filter);
+    env.add_filter("xml_escape", xml_escape_filter);
+    env.add_filter("xs_double", xs_double_filter);
+    // Declared-range decisions in a target's own numeric domain: a template
+    // picks the domain its type denotes, Rust owns whether that bound is
+    // unbounded (`none`), representable (literal text), or unrepresentable
+    // (fail closed). See `binary32_bound_str` / `int32_bound_str`.
+    env.add_filter("binary32_bound", binary32_bound_filter);
+    env.add_filter("int32_bound", int32_bound_filter);
+}
+
 /// Create a minijinja environment with all custom filters and functions.
 fn create_environment() -> Environment<'static> {
     let mut env = Environment::new();
@@ -818,22 +872,7 @@ fn create_environment() -> Environment<'static> {
             .expect("build-time checked shared template must parse");
     }
 
-    // Custom filters
-    env.add_filter("sanitize", sanitize_filter);
-    env.add_filter("product", product_filter);
-    env.add_filter("last_segment", last_segment_filter);
-    // eFMI manifest render env (contract §3b): autoescape is OFF, so every
-    // text value is escaped explicitly and every raw f64 is rendered as a
-    // valid xs:double lexical.
-    env.add_filter("modelica_string", modelica_string_filter);
-    env.add_filter("xml_escape", xml_escape_filter);
-    env.add_filter("xs_double", xs_double_filter);
-    // Declared-range decisions in a target's own numeric domain: a template
-    // picks the domain its type denotes, Rust owns whether that bound is
-    // unbounded (`none`), representable (literal text), or unrepresentable
-    // (fail closed). See `binary32_bound_str` / `int32_bound_str`.
-    env.add_filter("binary32_bound", binary32_bound_filter);
-    env.add_filter("int32_bound", int32_bound_filter);
+    register_template_filters(&mut env);
     env.add_function(
         "inactive_assertion_message",
         pure_call_families::inactive_assertion_message,
