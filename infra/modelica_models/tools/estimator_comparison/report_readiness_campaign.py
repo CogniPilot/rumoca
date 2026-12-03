@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 from statistics import median
 
-from manifest import digest
+from native_release import digest
 
 
 METRICS = (

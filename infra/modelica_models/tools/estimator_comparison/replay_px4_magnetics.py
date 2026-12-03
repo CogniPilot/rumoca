@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from manifest import digest
+from native_release import digest
 from native_delay import replace_once
 from native_release import SOURCE_PINS
 

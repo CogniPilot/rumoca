@@ -1,0 +1,4 @@
+{
+  "px4": {"url": "https://github.com/PX4/PX4-Autopilot.git", "rev": "d6f12ad1c4f70ad3230afd7d86e971421e02fef4"},
+  "ardupilot": {"url": "https://github.com/ArduPilot/ardupilot.git", "rev": "dbe792162d06cab66c3475fd5556bf7a120f119e"}
+}

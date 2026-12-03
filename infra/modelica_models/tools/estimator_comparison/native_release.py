@@ -1,9 +1,20 @@
 """Adapt the external replay boundary to the pinned stable firmware APIs."""
 
-SOURCE_PINS = {
-    "px4": "d6f12ad1c4f70ad3230afd7d86e971421e02fef4",
-    "ardupilot": "dbe792162d06cab66c3475fd5556bf7a120f119e",
-}
+import hashlib
+import json
+from pathlib import Path
+
+_PINS = Path(__file__).resolve().parents[3] / "benchmarks/estimation/revisions.json"
+SOURCE_PINS = {name: entry["rev"] for name, entry in json.loads(_PINS.read_text()).items()}
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def hashes(root, paths):
+    return {str(p.relative_to(root)): digest(p) for p in sorted(paths) if p.is_file()}
 
 
 def px4_release_adapter(text, release, replace):

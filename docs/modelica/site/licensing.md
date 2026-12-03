@@ -8,7 +8,7 @@ ArduPilot implementation code.
 
 ## Native validation boundary
 
-PX4 and ArduPilot are pinned validation submodules. Their original licenses
+PX4 and ArduPilot are pinned external validation checkouts. Their original licenses
 apply to their sources and native executables. Separate Modelica ports retain
 their own licenses and are not production ESKF dependencies.
 
