@@ -915,7 +915,7 @@ fn extends_target_type(
         if let DeclaredType::Scalar(scalar) = ctx.declared_type(owner) {
             return match name {
                 "min" | "max" | "start" | "nominal" => DeclaredType::Scalar(scalar),
-                "fixed" => DeclaredType::Scalar(DeclaredScalar::Boolean),
+                "fixed" | "unbounded" => DeclaredType::Scalar(DeclaredScalar::Boolean),
                 _ => DeclaredType::Other,
             };
         }

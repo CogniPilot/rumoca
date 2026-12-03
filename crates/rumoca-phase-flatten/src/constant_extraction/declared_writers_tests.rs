@@ -25,6 +25,7 @@ package L
   constant R r = R(p = 0, n = 2);
   type Temperature = Real(min = 0, nominal = 300);
   type Index = Integer(min = 1);
+  type Wide = Real(unbounded = true);
   package Gas
     constant R data = R(p = 1, n = 2);
   end Gas;
@@ -130,6 +131,48 @@ fn a_record_default_does_not_replace_or_shadow_a_modified_real_field() {
     assert_eq!(ctx.parameter_values.get("q.r.p"), None);
     assert_eq!(ctx.get_integer_param("q.r.p"), None);
     assert_eq!(ctx.get_integer_param("q.r.n"), Some(9));
+    // Read through the record constant too, the field is the modified value,
+    // not the constructor's default.
+    let read = |field| {
+        crate::postprocess::resolve_constant_field_access(
+            "q.r",
+            field,
+            rumoca_core::Span::DUMMY,
+            &ctx,
+        )
+    };
+    assert!(
+        matches!(
+            read("n"),
+            Some(rumoca_core::Expression::Literal {
+                value: rumoca_core::Literal::Integer(9),
+                ..
+            })
+        ),
+        "{:?}",
+        read("n")
+    );
+    assert!(
+        matches!(
+            read("p"),
+            Some(rumoca_core::Expression::Literal {
+                value: rumoca_core::Literal::Real(value),
+                ..
+            }) if value == 102.18857277543316
+        ),
+        "{:?}",
+        read("p")
+    );
+    for field in ["q.r.p", "q.r.n"] {
+        assert!(
+            !matches!(
+                ctx.constant_values.get(field),
+                Some(rumoca_core::Expression::Literal { .. })
+            ),
+            "{field}: {:?}",
+            ctx.constant_values.get(field)
+        );
+    }
 }
 
 /// A field of a record constant is written by its declared type too: the Real
@@ -276,4 +319,43 @@ fn a_modified_member_is_written_to_the_inventory_of_its_type_only() {
     let (integers, reals) = held(&ctx, "q.d.");
     assert_eq!(integers, ["source.m"]);
     assert_eq!(reals, ["source.PRef"]);
+}
+
+/// A declaration whose type is not known here (no declared types recorded) is
+/// written as a Real only: its binding's spelling or value does not make it an
+/// Integer or a Boolean. Writing an Integer copy for such names (the Medium
+/// types of MSL Fluid) left a stale Integer 0 beside a Real 20.
+#[test]
+fn a_constant_of_unknown_type_is_written_as_a_real_only() {
+    let tree = tree();
+    let class_index = ast::ClassDefIndex::from_tree(&tree);
+    let mut ctx = Context::new();
+    let base = class_index.get_by_qualified_name("L.Base").expect("L.Base");
+    extract_constants_from_class_with_prefix(&class_index, "q.b", base, &mut ctx);
+    let (integers, reals) = held(&ctx, "q.b.");
+    assert!(integers.is_empty(), "{integers:?}");
+    assert_eq!(reals, ["PRef", "c", "m", "nNodes", "v"]);
+    assert_eq!(ctx.boolean_parameter_values.get("q.b.on"), None);
+}
+
+/// Real's Boolean attribute `unbounded` (MLS 3.7 §4.9) is a Boolean.
+#[test]
+fn a_boolean_attribute_of_a_real_type_is_a_boolean() {
+    let tree = tree();
+    let class_index = ast::ClassDefIndex::from_tree(&tree);
+    let mut ctx = seeded(&tree, &class_index);
+    let wide = class_index.get_by_qualified_name("L.Wide").expect("L.Wide");
+    extract_extends_modification_constants(
+        &tree,
+        &class_index,
+        "q.w",
+        &wide.extends[0],
+        "L",
+        &mut ctx,
+    );
+    assert_eq!(
+        ctx.boolean_parameter_values.get("q.w.unbounded"),
+        Some(&true)
+    );
+    assert_eq!(ctx.real_parameter_values.get("q.w.unbounded"), None);
 }

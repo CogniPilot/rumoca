@@ -56,15 +56,9 @@ pub(super) fn register_named_record_field_constant(
     declared: DeclaredType,
     value: &rumoca_core::Expression,
 ) {
-    insert_with_prefix(
-        &mut ctx.constant_values,
-        record_prefix,
-        field_name,
-        field_full_name,
-        value.clone(),
-    );
     // MLS 3.7 §7.2.4: a field the instantiated model already gave a value keeps
-    // it; the constructor here may carry only the declaration's default.
+    // it, in every store; the constructor here may carry only the
+    // declaration's default.
     if ctx.flat_parameter_constant_keys.contains(field_full_name)
         && (ctx.parameter_values.contains_key(field_full_name)
             || ctx.real_parameter_values.contains_key(field_full_name)
@@ -73,6 +67,13 @@ pub(super) fn register_named_record_field_constant(
     {
         return;
     }
+    insert_with_prefix(
+        &mut ctx.constant_values,
+        record_prefix,
+        field_name,
+        field_full_name,
+        value.clone(),
+    );
     match value {
         // A Real field given an Integer literal holds that Real (MLS §10.6.13).
         rumoca_core::Expression::Literal {
