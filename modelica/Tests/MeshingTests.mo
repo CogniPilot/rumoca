@@ -13,6 +13,7 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     Real swept[:],change[:],vEnd[:];
     Integer walls=0,base, gapLabels[5,5,5], repaired[5,5,5];
     Integer mixedIds[3,2,2],mixedStride[3,2,2];
+    Integer wallStride[32,32,32],narrowCells,wideCells;
     Boolean crease[12];
     Real bands[10,5],projected[10];
     Real sourceArea,wallArea,sourceVolume,wallVolume;
@@ -52,6 +53,12 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
         triangles[i,j,:]:=points[faces[i,j],:];
       end for;
     end for;
+    // At 0.25 m pitch, this probe lies three fine widths outside the x=2 wall.
+    (,wallStride,narrowCells):=Meshing.classifyAndRefine({0,0,0},{8,8,8},{4,4,4},3,triangles,finestWallBand=1);
+    assert(wallStride[12,6,6]>1,"Narrow wall band extended to the outer probe");
+    (,wallStride,wideCells):=Meshing.classifyAndRefine({0,0,0},{8,8,8},{4,4,4},3,triangles,finestWallBand=4);
+    assert(wallStride[12,6,6]==1 and wallStride[32,32,32]>1 and wideCells>narrowCells,
+      "Four-width wall band must refine the outer probe while preserving coarse open fluid");
     distances:=Meshing.surfaceDistanceGrid(triangles,{0,0,0},{3,3,3},{6,6,6});
     for f in 1:12 loop plate[f,:,:]:=triangles[13-f,:,:];end for;
     reversed:=Meshing.surfaceDistanceGrid(plate,{0,0,0},{3,3,3},{6,6,6});

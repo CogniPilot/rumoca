@@ -13,6 +13,7 @@ function classifyAndRefine "Tag exterior fluid leaves on a locally refined Carte
   input Real featureAngle(unit="rad")=Modelica.Constants.pi/4 "Dihedral threshold for finest surface refinement";
   input Boolean captureThinSolids=false "Capture intersected cells where adjacent centres miss the solid";
   input Integer cellsAcrossGap(min=0)=4 "Desired cells across resolved fluid gaps; zero disables gap refinement";
+  input Integer finestWallBand(min=0)=2 "Padding around each finest-level surface facet, in finest cell widths";
   output Integer cellId[baseCells[1]*integer(2^levels),baseCells[2]*integer(2^levels),baseCells[3]*integer(2^levels)];
   output Integer stride[size(cellId,1),size(cellId,2),size(cellId,3)] "Finest-grid intervals per leaf edge";
   output Integer nCells;
@@ -22,7 +23,7 @@ protected
   Real h[3]=(upper-lower)./n;
   Integer required[n[1],n[2],n[3]]=fill(0,n[1],n[2],n[3]);
   Integer crossings[n[1]+1,n[2],n[3]]=fill(0,n[1]+1,n[2],n[3]);
-  Integer lo[3],hi[3],first,parity,s;
+  Integer lo[3],hi[3],first,parity,s,parent,padding;
   Real a[3],b[3],c[3],det,p[2],u,v,hit;
   Real gridVertices[3,3],bands[10,5],centre[3],projection;
   Boolean inBand;
@@ -65,16 +66,19 @@ algorithm
     // Bound the search cheaply, then tag cells near the actual triangle.
     for level in 1:(if feature[t] then levels else smoothSurfaceLevel) loop
       s:=integer(2^(levels-level));
-      bands:=triangleBoxBands(gridVertices,fill(2*s+0.5,3));
+      // A marked child forces its whole parent to split. Test that parent once.
+      parent:=2*s;
+      padding:=s*(if level==levels then finestWallBand else 2);
+      bands:=triangleBoxBands(gridVertices,fill(padding+0.5*parent,3));
       for d in 1:3 loop
-        lo[d]:=max(1,integer(floor((min(triangles[t,:,d])-lower[d])/h[d]))+1-2*s);
-        hi[d]:=min(n[d],integer(floor((max(triangles[t,:,d])-lower[d])/h[d]))+1+2*s);
+        lo[d]:=1+parent*max(0,integer(ceil((min(gridVertices[:,d])-padding)/parent))-1);
+        hi[d]:=min(n[d],1+parent*integer(floor((max(gridVertices[:,d])+padding)/parent)));
       end for;
-      for k in lo[3]:hi[3] loop
-        for j in lo[2]:hi[2] loop
-          for i in lo[1]:hi[1] loop
+      for k in lo[3]:parent:hi[3] loop
+        for j in lo[2]:parent:hi[2] loop
+          for i in lo[1]:parent:hi[1] loop
             if required[i,j,k]<level then
-              centre:={i-0.5,j-0.5,k-0.5};
+              centre:={i-1,j-1,k-1} .+ 0.5*parent;
               inBand:=true;
               for q in 1:10 loop
                 projection:=bands[q,1:3]*centre;

@@ -18,8 +18,9 @@ model ExternalFlowMesh "Generate an OpenFOAM case mesh during initialization"
   parameter Method method=if captureThinSolids then Method.thinWallCartesian else Method.snappedCartesian;
   parameter String cacheDirectory="" "Set to reuse a stored volume mesh";
   parameter Integer cellsAcrossGap(min=0)=4 "Desired cells across resolved fluid gaps";
+  parameter Integer finestWallBand(min=0)=2 "Padding around each finest-level surface facet, in finest cell widths";
   final parameter Integer cells(fixed=false);
 initial algorithm
   cells:=meshSTL(surfacePath,meshDirectory,lower,upper,baseCells,levels,metresPerUnit,
-    snapFraction,layers,layerThickness,growth,refinementBoxes,boxLevels,smoothSurfaceLevel,featureAngle,captureThinSolids,expectedBodyComponents,method,cacheDirectory,cellsAcrossGap);
+    snapFraction,layers,layerThickness,growth,refinementBoxes,boxLevels,smoothSurfaceLevel,featureAngle,captureThinSolids,expectedBodyComponents,method,cacheDirectory,cellsAcrossGap,finestWallBand);
 end ExternalFlowMesh;

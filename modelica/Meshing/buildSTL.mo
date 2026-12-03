@@ -18,11 +18,12 @@ impure function buildSTL "Build or reuse a validated exterior volume mesh"
   input Method method=if captureThinSolids then Method.thinWallCartesian else Method.snappedCartesian;
   input String cacheDirectory=".meshing-cache" "Empty disables caching";
   input Integer cellsAcrossGap(min=0)=4 "Desired cells across resolved fluid gaps";
+  input Integer finestWallBand(min=0)=2 "Padding around each finest-level surface facet, in finest cell widths";
   output PolyMesh mesh;
   output Boolean cacheHit;
   output String artifactPath;
 protected
-  String recipe=Cache.generatorVersion+" "+String(method)+" "+String(levels)+" "+String(smoothSurfaceLevel)+" "+String(layers)+" "+String(cellsAcrossGap);
+  String recipe=Cache.generatorVersion+" "+String(method)+" "+String(levels)+" "+String(smoothSurfaceLevel)+" "+String(layers)+" "+String(cellsAcrossGap)+" "+String(finestWallBand);
   String digest;
   Real triangles[:,3,3],volumes[:];
 algorithm
@@ -50,7 +51,7 @@ algorithm
   else
     triangles:=readAsciiSTL(surfacePath,metresPerUnit);
     mesh:=generate(lower,upper,baseCells,levels,triangles,snapFraction,refinementBoxes,boxLevels,
-      smoothSurfaceLevel,featureAngle,captureThinSolids,method,cellsAcrossGap);
+      smoothSurfaceLevel,featureAngle,captureThinSolids,method,cellsAcrossGap,finestWallBand);
     if layers>0 then mesh:=addWallLayers(mesh,layers,layerThickness,growth);end if;
     volumes:=cellVolumes(mesh,checkFacePyramids=true);
     assert(min(volumes)>0,"Mesh quality check failed");
