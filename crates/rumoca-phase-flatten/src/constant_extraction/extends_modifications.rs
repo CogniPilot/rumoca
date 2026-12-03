@@ -608,12 +608,7 @@ fn complete_omitted_inputs(
         }
         // A declared default is evaluated at this call only, so a default that
         // reads another field always reads this call's value of it.
-        let default = if input.declared_default.is_some() {
-            default_at_call(ctx, input, record)
-        } else {
-            input.default.clone()
-        }
-        .ok_or_else(|| {
+        let default = default_at_call(ctx, input, record).ok_or_else(|| {
             format!(
                 "its field `{}` has no argument and no default that lowers to a constant in `{}`",
                 input.name,

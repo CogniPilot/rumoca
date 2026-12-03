@@ -73,11 +73,6 @@ impl Context {
                                 component.variability,
                                 rumoca_core::Variability::Constant(_)
                             ),
-                        default: component.binding.as_ref().and_then(|binding| {
-                            crate::pipeline::try_eval_const_flat_expr_with_scope(
-                                binding, self, &scope,
-                            )
-                        }),
                         declared_default: component.binding.clone(),
                         scope: scope.clone(),
                     },
