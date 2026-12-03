@@ -61,7 +61,7 @@ Each package documents its own classes.
 
 ## License
 
-Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache-2.0; see [LICENSE](../LICENSE) and [NOTICE](../NOTICE) at the repository root. The release zip carries both at its root.
 
 Contributing: [docs/modelica/CONTRIBUTING.md](../docs/modelica/CONTRIBUTING.md).
 Originally developed as CogniPilot/modelica_models.

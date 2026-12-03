@@ -161,7 +161,7 @@ fn description(package: &str) -> String {
 }
 
 #[test]
-fn modelica_holds_only_packages_and_their_notices() {
+fn modelica_holds_only_packages_and_its_readme() {
     let mut files = fs::read_dir(modelica_root())
         .expect("modelica/ exists")
         .map(|entry| entry.expect("directory entry").path())
@@ -176,7 +176,7 @@ fn modelica_holds_only_packages_and_their_notices() {
     files.sort();
     assert_eq!(
         files,
-        ["LICENSE", "NOTICE", "README.md"],
+        ["README.md"],
         "modelica/ holds packages only (docs/modelica/CONTRIBUTING.md)"
     );
     for package in packages() {

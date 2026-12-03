@@ -537,6 +537,6 @@ singular or locally reversed offset curve.
 
 ## License
 
-Project-authored code uses the [Apache-2.0 license](LICENSE).
-[NOTICE](NOTICE) records source attributions and third-party material.
+Project-authored code uses the [Apache-2.0 license](../../LICENSE).
+[NOTICE](../../NOTICE) records source attributions and third-party material.
 See [estimator licensing](docs/licensing.md) for native validation boundaries.
