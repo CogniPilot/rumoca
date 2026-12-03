@@ -1,4 +1,5 @@
 geometry
+cellVorticity
 pressureProduct
 inverseDiagonal
 projectFlux
