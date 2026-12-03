@@ -4,11 +4,14 @@ function maxAdjacentStrideRatio "Maximum nominal width ratio of face-adjacent fl
   input Integer stride[:,:,:] "Dyadic fluid leaf widths in finest-grid intervals; zero denotes solid";
   output Integer ratio=1;
 protected
-  Integer n[3]=size(stride),a,b;
+  Integer n[3]=size(stride),a,b,i,j,k;
 algorithm
-  for k in 1:n[3] loop
-    for j in 1:n[2] loop
-      for i in 1:n[1] loop
+  k:=1;
+  while k<=n[3] loop
+    j:=1;
+    while j<=n[2] loop
+      i:=1;
+      while i<=n[1] loop
         a:=stride[i,j,k];
         if a>0 then
           for axis in 1:3 loop
@@ -17,7 +20,10 @@ algorithm
             if b>0 then ratio:=max(ratio,div(max(a,b),min(a,b)));end if;
           end for;
         end if;
-      end for;
-    end for;
-  end for;
+        i:=i+1;
+      end while;
+      j:=j+1;
+    end while;
+    k:=k+1;
+  end while;
 end maxAdjacentStrideRatio;
