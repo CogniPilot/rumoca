@@ -8,7 +8,7 @@ pub(super) fn reverse_cross(dst: Reg, lhs: Reg, rhs: Reg, regs: &[f64], state: &
         let (lj, lk, rj, rk) = (lhs + j, lhs + k, rhs + j, rhs + k);
         let d = offset(dst, i);
         let g = take_adj(state.adj, d);
-        if skips_untaken(state.untaken, state.adj, d, g, &[lj, rk, lk, rj]) {
+        if skips_untaken(state.untaken, state.adj, d, g, [lj, rk, lk, rj]) {
             continue;
         }
         add_adj(state.adj, lj, g * reg(regs, rk));
@@ -78,7 +78,7 @@ pub(super) fn reverse_update(op: &LinearOp, regs: &[f64], state: &mut Adjoints<'
         let dst = offset(update.dst, i);
         let src = update.source(i, regs);
         let g = take_adj(state.adj, dst);
-        if !skips_untaken(state.untaken, state.adj, dst, g, &[src]) {
+        if !skips_untaken(state.untaken, state.adj, dst, g, [src]) {
             add_adj(state.adj, src, g);
         }
     }
