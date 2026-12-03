@@ -1,0 +1,221 @@
+{#- Experimental custom target used by the user guide's optimal control page;
+    it is not a built-in Rumoca target. A JavaScript port of the built-in
+    casadi-ode target for the casadi-wasm npm package: the same Solve IR and
+    names (rhs, init_params, init_state, ...); every arithmetic operator becomes
+    a ca.* call because JavaScript has no operator overloading. Registers live
+    in the array r. -#}
+{%- macro scalar_const(op) -%}
+{%- if op.value_class == "finite" -%}{{ op.value }}
+{%- elif op.value_class == "positive_infinity" -%}Infinity
+{%- elif op.value_class == "negative_infinity" -%}(-Infinity)
+{%- else -%}NaN
+{%- endif -%}
+{%- endmacro %}
+{%- macro unary(operator, arg) -%}
+{%- if operator == "Neg" -%}ca.times(-1, r[{{ arg }}])
+{%- elif operator == "Not" -%}ca.if_else(ca.eq(r[{{ arg }}], 0), 1, 0)
+{%- elif operator == "Abs" -%}ca.abs(r[{{ arg }}])
+{%- elif operator == "Sign" -%}ca.sign(r[{{ arg }}])
+{%- elif operator == "Trunc" -%}trunc(r[{{ arg }}])
+{%- elif operator in ["Sqrt", "Floor", "Ceil", "Sin", "Cos", "Tan", "Asin", "Acos", "Atan", "Sinh", "Cosh", "Tanh", "Exp", "Log", "Log10"] -%}ca.{{ operator | lower }}(r[{{ arg }}])
+{%- else -%}{{ fail("unsupported-feature:scalar.unary." ~ operator) }}
+{%- endif -%}
+{%- endmacro %}
+{%- macro binary(operator, lhs, rhs) -%}
+{%- if operator == "Add" -%}ca.plus(r[{{ lhs }}], r[{{ rhs }}])
+{%- elif operator == "Sub" -%}ca.minus(r[{{ lhs }}], r[{{ rhs }}])
+{%- elif operator == "Mul" -%}ca.times(r[{{ lhs }}], r[{{ rhs }}])
+{%- elif operator == "Div" -%}ca.rdivide(r[{{ lhs }}], r[{{ rhs }}])
+{%- elif operator == "Pow" -%}ca.power(r[{{ lhs }}], r[{{ rhs }}])
+{%- elif operator == "And" -%}ca.if_else(ca.and(ca.ne(r[{{ lhs }}], 0), ca.ne(r[{{ rhs }}], 0)), 1, 0)
+{%- elif operator == "Or" -%}ca.if_else(ca.or(ca.ne(r[{{ lhs }}], 0), ca.ne(r[{{ rhs }}], 0)), 1, 0)
+{%- elif operator == "Atan2" -%}ca.atan2(r[{{ lhs }}], r[{{ rhs }}])
+{%- elif operator == "Min" -%}rumoca_real_min(r[{{ lhs }}], r[{{ rhs }}])
+{%- elif operator == "Max" -%}rumoca_real_max(r[{{ lhs }}], r[{{ rhs }}])
+{%- else -%}{{ fail("unsupported-feature:scalar.binary." ~ operator) }}
+{%- endif -%}
+{%- endmacro %}
+{%- macro compare(operator, lhs, rhs) -%}
+{%- if operator in ["Lt", "Le", "Gt", "Ge", "Eq", "Ne"] -%}ca.{{ operator | lower }}(r[{{ lhs }}], r[{{ rhs }}])
+{%- else -%}{{ fail("unsupported-feature:scalar.compare." ~ operator) }}
+{%- endif -%}
+{%- endmacro %}
+{%- macro scalar_op(op, y="x", out="out", captures="captures", indent="\t") %}
+{%- if op.kind == "Const" %}
+{{ indent }}r[{{ op.dst }}] = SX({{ scalar_const(op) }});
+{%- elif op.kind == "LoadTime" %}
+{{ indent }}r[{{ op.dst }}] = t;
+{%- elif op.kind == "LoadY" %}
+{{ indent }}r[{{ op.dst }}] = {{ y }}[{{ op.index }}];
+{%- elif op.kind == "LoadP" %}
+{{ indent }}r[{{ op.dst }}] = P[{{ op.index }}];
+{%- elif op.kind == "LoadIndexedP" %}
+{{ indent }}{
+{{ indent }}	const i = ca.fmin(ca.fmax(ca.if_else(ca.ge(r[{{ op.index_ref }}], 0), ca.floor(ca.plus(r[{{ op.index_ref }}], 0.5)), ca.ceil(ca.minus(r[{{ op.index_ref }}], 0.5))), 0), {{ op.count - 1 if op.count > 0 else 0 }});
+{{ indent }}	r[{{ op.dst }}] = {% if op.count == 0 %}P[{{ op.base }}]{% else %}{% for offset in range(op.count - 1) %}ca.if_else(ca.eq(i, {{ offset }}), P[{{ op.base + offset }}], {% endfor %}P[{{ op.base + op.count - 1 }}]{% for offset in range(op.count - 1) %}){% endfor %}{% endif %};
+{{ indent }}}
+{%- elif op.kind == "Move" %}
+{{ indent }}r[{{ op.dst }}] = r[{{ op.src }}];
+{%- elif op.kind == "LinearSolveComponent" %}
+{{ indent }}r[{{ op.dst }}] = linsolve_component(
+{{ indent }}	[{% for index in range(op.matrix_start, op.matrix_start + op.n * op.n) %}r[{{ index }}]{{ ", " if not loop.last else "" }}{% endfor %}],
+{{ indent }}	[{% for index in range(op.rhs_start, op.rhs_start + op.n) %}r[{{ index }}]{{ ", " if not loop.last else "" }}{% endfor %}],
+{{ indent }}	{{ op.n }}, {{ op.component }});
+{%- elif op.kind == "Unary" %}
+{{ indent }}r[{{ op.dst }}] = {{ unary(op.operator, op.arg) }};
+{%- elif op.kind == "Binary" %}
+{{ indent }}r[{{ op.dst }}] = {{ binary(op.operator, op.lhs, op.rhs) }};
+{%- elif op.kind == "Compare" %}
+{{ indent }}r[{{ op.dst }}] = {{ compare(op.operator, op.lhs, op.rhs) }};
+{%- elif op.kind == "Select" %}
+{{ indent }}r[{{ op.dst }}] = ca.if_else(r[{{ op.cond }}], r[{{ op.if_true }}], r[{{ op.if_false }}]);
+{%- elif op.kind == "LoadFunctionConditionalCapture" %}
+{{ indent }}r[{{ op.dst }}] = {{ captures }}[{{ op.index }}];
+{%- elif op.kind == "FunctionConditional" %}
+{#- Each arm and the fallback run in their own register scope on the captured
+    values; the first arm whose condition holds is selected. SX evaluates every
+    arm, the Python target's MX Function.if_else only the selected one. #}
+{{ indent }}{
+{{ indent }}	const captures = [{% for offset in range(op.capture_count) %}r[{{ op.capture_start + offset }}]{{ ", " if not loop.last else "" }}{% endfor %}];
+{{ indent }}	const arms = [];
+{%- for arm in op.arms %}
+{{ indent }}	arms.push((() => {
+{{ indent }}		const r = [], condition = [], result = Array({{ op.result_count }});
+{%- for child in arm.condition.ops %}
+{{ scalar_op(child, y=y, out="condition", indent=indent ~ "\t\t") }}
+{%- endfor %}
+{%- for child in arm.result.ops %}
+{{ scalar_op(child, y=y, out="result", indent=indent ~ "\t\t") }}
+{%- endfor %}
+{{ indent }}		return [ca.ne(condition[0], 0), result];
+{{ indent }}	})());
+{%- endfor %}
+{{ indent }}	const fallback = (() => {
+{{ indent }}		const r = [], result = Array({{ op.result_count }});
+{%- for child in op.fallback.ops %}
+{{ scalar_op(child, y=y, out="result", indent=indent ~ "\t\t") }}
+{%- endfor %}
+{{ indent }}		return result;
+{{ indent }}	})();
+{{ indent }}	for (let k = 0; k < {{ op.result_count }}; k++) {
+{{ indent }}		r[{{ op.dst }} + k] = arms.reduceRight((rest, [condition, result]) => ca.if_else(condition, result[k], rest), fallback[k]);
+{{ indent }}	}
+{{ indent }}}
+{%- elif op.kind == "StoreOutput" %}
+{{ indent }}{{ out }}[{{ op.output_index }}] = r[{{ op.src }}];
+{%- elif op.kind == "StoreOutputRange" %}
+{%- for output_index in op.output_indices %}
+{{ indent }}{{ out }}[{{ output_index }}] = r[{{ op.start + loop.index0 * op.stride }}];
+{%- endfor %}
+{%- else %}
+{{ fail("unsupported-feature:scalar.op." ~ op.kind) }}
+{%- endif %}
+{%- endmacro %}
+{%- macro scalar_name(name) -%}
+{%- if name is mapping -%}{{ name.name }}{% if name.dimensions %}[{{ name.dimensions | join(",") }}]{% endif %}
+{%- else -%}{{ name }}
+{%- endif -%}
+{%- endmacro -%}
+// Generated by Rumoca - CasADi (casadi-wasm) solve-IR export
+//
+// Explicit ODE right-hand side  xdot = rhs(t, x, u, p)  built from the
+// scalarized, causalized solve IR, the same source as Rumoca's casadi-ode
+// (Python) target. Use with the casadi-wasm npm package:
+//
+//   import { build } from './{{ model_name }}_casadi.mjs';
+//   const model = build(ca);       // ca: the loaded casadi-wasm module
+//   model.rhs.call([t, x, u, p]);  // a ca.Function: differentiable, composable
+//
+//   x : state vector           ({{ solve.solve_layout.state_scalar_count }})
+//   u : control inputs         ({{ solve.solve_layout.input_scalar_names | length }})
+//   p : model parameter vector ({{ solve.solve_layout.parameter_count }}, model-declaration order)
+//   xdot = d/dt(x)             ({{ (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).output_count }})
+{% set n_y = solve.solve_layout.state_scalar_count %}
+export const MODEL_NAME = '{{ model_name }}';
+export const N_Y = {{ n_y }};
+export const N_U = {{ solve.solve_layout.input_scalar_names | length }};
+export const N_P = {{ solve.solve_layout.parameter_count }};
+const N_P_COMPILED = {{ solve.solve_layout.compiled_parameter_len }};
+const N_Y_FULL = {{ solve.layout.y_scalars }};
+
+export const STATE_NAMES = [{% for name in solve.state_names() %}{% if loop.index0 < n_y %}'{{ name }}'{% if loop.index0 + 1 < n_y %}, {% endif %}{% endif %}{% endfor %}];
+export const INPUT_NAMES = [{% for name in solve.solve_layout.input_scalar_names %}'{{ scalar_name(name) }}'{{ ", " if not loop.last else "" }}{% endfor %}];
+export const PARAM_NAMES = [{% for name in solve_parameter_names[:solve.solve_layout.parameter_count] %}'{{ name if name is not none else "" }}', {% endfor %}];
+export const DEFAULT_X = [{% for variable in dae.variables %}{% if variable.role == "state" %}{% for scalar in range(variable.scalar_count) %}{% if variable.attributes.start_values %}{{ variable.attributes.start_values[scalar] }}, {% elif variable.attributes.binding_values %}{{ variable.attributes.binding_values[scalar] }}, {% else %}NaN, {% endif %}{% endfor %}{% endif %}{% endfor %}];
+// NaN marks a parameter computed from others: complete it with init_params.
+export const DEFAULT_P = [{% for value in solve_parameter_defaults[:solve.solve_layout.parameter_count] %}{{ value if value is not none else 'NaN' }}, {% endfor %}];
+
+export function build(ca) {
+	const SX = v => ca.SX(v);
+	const pad = (list, n, fill) => list.concat(Array(Math.max(0, n - list.length)).fill(fill));
+	const column = list => ca.vertcat(...list.map(SX));
+	const trunc = v => ca.if_else(ca.lt(v, 0), ca.ceil(v), ca.floor(v));
+	// Real min/max with Rumoca's NaN rule (SPEC_0040 SOLVE-C66).
+	const isnan = v => ca.ne(v, v);
+	const rumoca_real_min = (a, b) => ca.if_else(ca.and(isnan(a), isnan(b)), ca.plus(a, b), ca.if_else(ca.or(isnan(b), ca.lt(a, b)), a, b));
+	const rumoca_real_max = (a, b) => ca.if_else(ca.and(isnan(a), isnan(b)), ca.plus(a, b), ca.if_else(ca.or(isnan(b), ca.gt(a, b)), a, b));
+	const linsolve_component = (matrix, rhs, n, component) =>
+		ca.vertsplit(ca.solve(ca.transpose(ca.reshape(column(matrix), n, n)), column(rhs)))[component];
+
+	const p = ca.SX.sym('p', N_P);
+	const r = [];
+
+	// init_params(p): the parameters defined by other parameters, from p.
+	let P = pad(ca.vertsplit(p), N_P_COMPILED, 0);
+{%- set pinit = solve_blocks.parameter_initialization %}
+{%- if pinit and pinit.output_count > 0 %}
+{%- for program in pinit.scalar_plan.programs %}
+{%- for op in program.ops %}
+{{ scalar_op(op, out="P") }}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+	const init_params = ca.Function('init_params', [p], [column(P.slice(0, N_P))], ['p'], ['p_full']);
+
+	// init_state(p): state start values, those computed from parameters included.
+	P = pad(ca.vertsplit(p), N_P_COMPILED, 0);
+	let init_state;
+	{
+		const y = pad(DEFAULT_X.slice(), N_Y_FULL, NaN);
+{%- set sinit = solve_blocks.state_initialization %}
+{%- if sinit and sinit.output_count > 0 %}
+{%- for program in sinit.scalar_plan.programs %}
+{%- for op in program.ops %}
+{{ scalar_op(op, y="y", out="y", indent="\t\t") }}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+		init_state = ca.Function('init_state', [p], [column(y.slice(0, N_Y))], ['p'], ['x0']);
+	}
+
+	// rhs(t, x, u, p)
+	const t = ca.SX.sym('t');
+	const xs = ca.SX.sym('x', N_Y);
+	const us = ca.SX.sym('u', N_U);
+	// Compiled parameter vector the bytecode indexes: [params, inputs, pad].
+	P = pad(ca.vertsplit(p).concat(ca.vertsplit(us)), N_P_COMPILED, 0);
+	const x = ca.vertsplit(xs);
+{%- set alg = solve_blocks.continuous.algebraic_assignments %}
+{%- set alg_plan = alg.scalar_plan if alg else none %}
+{%- if alg_plan and alg_plan.output_count > 0 %}
+	// Algebraic slots of y = [states, algebraics, ...], in checked exact-assignment order.
+	const y = pad(x.slice(), N_Y_FULL, NaN);
+{%- for program in alg_plan.programs %}
+{%- for op in program.ops %}
+{{ scalar_op(op, y="y", out="y") }}
+{%- endfor %}
+{%- endfor %}
+{%- set yname = "y" %}
+{%- else %}
+{%- set yname = "x" %}
+{%- endif %}
+	const out = Array({{ (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).output_count }});
+{%- for program in (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan.programs %}
+{%- for op in program.ops %}
+{{ scalar_op(op, y=yname) }}
+{%- endfor %}
+{%- endfor %}
+	const rhs = ca.Function('rhs', [t, xs, us, p], [column(out)], ['t', 'x', 'u', 'p'], ['xdot']);
+
+	return { rhs, init_params, init_state, MODEL_NAME, N_Y, N_U, N_P, STATE_NAMES, INPUT_NAMES, PARAM_NAMES, DEFAULT_X, DEFAULT_P };
+}

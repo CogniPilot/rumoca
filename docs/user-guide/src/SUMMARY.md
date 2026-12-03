@@ -55,6 +55,7 @@
 - [Targets and Templates](./codegen/targets.md)
 - [Custom Targets](./codegen/custom-targets.md)
 - [eFMI Algorithm Code Export (GALEC)](./codegen/galec-efmi.md)
+- [Optimal Control with CasADi (experimental)](./codegen/optimal-control.md)
 
 ---
 

@@ -1,0 +1,42 @@
+version = 1
+ir = "solve"
+name = "casadi-js"
+description = "Experimental: CasADi (casadi-wasm) explicit ODE rhs(t, x, u, p) from the solve IR, as an ES module"
+readiness_level = 0
+execution_mode = "symbolic"
+deployment_class = "symbolic"
+
+[capabilities]
+continuous_states = true
+residual_equations = false
+exact_algebraic_assignments = true
+parameter_initialization = true
+scalar_fallback = true
+external_functions = false
+external_tables = false
+random = false
+initialization = false
+events = false
+runtime_events = false
+clocks = false
+dynamic_ranges = false
+dynamic_derivative_subscripts = false
+forward_ad = true
+reverse_ad = false
+dynamic_control_flow = false
+host_callbacks = false
+
+[capabilities.tensor]
+matmul = "scalar"
+linsolve = "scalar"
+elementwise = "scalar"
+stencil = "scalar"
+reductions = "scalar"
+layout = "row-major"
+supports_dynamic_shapes = false
+sparse = false
+dtypes = ["f64"]
+
+[[files]]
+path = "{{ model_name }}_casadi.mjs"
+template = "casadi_js.mjs.jinja"
