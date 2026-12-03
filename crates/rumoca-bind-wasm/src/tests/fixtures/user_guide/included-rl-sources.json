@@ -1,7 +1,6 @@
 [
   {
     "page": "simulation/canyon-run.md",
-    "line": 199,
     "language": "python",
     "source_line_count": 1,
     "directive_sha256": "26b3f6100f3baff8017ff6b088b34d1ecab3906e7ab8f6bf7cf4048b8754a8db",
@@ -10,7 +9,6 @@
   },
   {
     "page": "simulation/canyon-run.md",
-    "line": 208,
     "language": "python",
     "source_line_count": 1,
     "directive_sha256": "0eeaec4753fa1eb4dc835649804c0521f0a24edf956559e1a4077e723809fd88",
@@ -19,7 +17,6 @@
   },
   {
     "page": "simulation/cartpole.md",
-    "line": 78,
     "language": "modelica",
     "source_line_count": 1,
     "directive_sha256": "183ef7400fe899c005fdf72cf3f2f864c36f637a687b2e563d0762fedc5db60c",
@@ -28,7 +25,6 @@
   },
   {
     "page": "simulation/cartpole.md",
-    "line": 169,
     "language": "python",
     "source_line_count": 1,
     "directive_sha256": "e91225b648a9a5ae2bc45995b3e9590e364030a3cc371b251c935209ac6cbb51",
@@ -37,7 +33,6 @@
   },
   {
     "page": "simulation/neural-network.md",
-    "line": 20,
     "language": "modelica",
     "source_line_count": 1,
     "directive_sha256": "d8bf237d768a73955b575f025602786d19872f6339087b22faa33464173098d2",

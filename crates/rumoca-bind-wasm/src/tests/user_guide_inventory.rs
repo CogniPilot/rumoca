@@ -221,15 +221,19 @@ fn check_model_contexts(inventory: &Value) {
             .iter()
             .find(|fence| {
                 fence.page == repository_root().join("docs/user-guide/src").join(page)
-                    && entry["line"].as_u64() == Some(fence.line as u64)
+                    && entry["source_sha256"] == source_digest(&fence.source)
             })
             .expect("authored model context must identify an actual fence");
         assert_eq!(fence.language, "modelica");
         assert_eq!(fence.model_name().as_deref(), Some(model));
         assert_eq!(entry["source_line_count"], fence.source_line_count);
-        let digest = format!("{:x}", Sha256::digest(fence.source.as_bytes()));
-        assert_eq!(entry["source_sha256"], digest);
     }
+}
+
+/// The key an example is inventoried under: its content, not its line, so
+/// that prose added above an example leaves the inventory valid.
+fn source_digest(source: &str) -> String {
+    format!("{:x}", Sha256::digest(source.as_bytes()))
 }
 
 #[test]
@@ -240,7 +244,7 @@ fn user_guide_other_language_inventory_rejects_unclassified_or_changed_examples(
         ))
         .unwrap();
     let inventory: Value = serde_json::from_str(&inventory).unwrap();
-    assert_eq!(inventory["schema"], 2);
+    assert_eq!(inventory["schema"], 3);
     check_model_contexts(&inventory);
     let entries = inventory["entries"].as_array().unwrap();
     let fences: Vec<_> = markdown_fences()
@@ -263,11 +267,14 @@ fn user_guide_other_language_inventory_rejects_unclassified_or_changed_examples(
             .to_str()
             .unwrap();
         assert_eq!(entry["page"], page);
-        assert_eq!(entry["line"], fence.line);
+        assert_eq!(
+            entry["source_sha256"],
+            source_digest(&fence.source),
+            "{page}:{}",
+            fence.line
+        );
         assert_eq!(entry["source_line_count"], fence.source_line_count);
         assert_eq!(entry["language"], fence.language);
-        let digest = format!("{:x}", Sha256::digest(fence.source.as_bytes()));
-        assert_eq!(entry["source_sha256"], digest, "{page}:{}", fence.line);
         let key = entry["profile"].as_str().expect("classified example");
         let owner = profile_owner(&inventory["profiles"][key], &fence.language, page)
             .unwrap_or_else(|error| panic!("{page}:{}: {error}", fence.line));

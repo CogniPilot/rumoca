@@ -218,7 +218,11 @@ fn included_library_sources() -> std::collections::BTreeMap<String, String> {
             .join(record["page"].as_str().unwrap());
         let fence = fences
             .iter()
-            .find(|fence| fence.page == page && Some(fence.line as u64) == record["line"].as_u64())
+            .find(|fence| {
+                fence.page == page
+                    && format!("{:x}", Sha256::digest(fence.source.as_bytes()))
+                        == record["directive_sha256"]
+            })
             .unwrap();
         let path = fence
             .included_library_path()
