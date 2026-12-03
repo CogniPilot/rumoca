@@ -13,6 +13,9 @@ function generate "Generate a locally refined external-flow mesh for a closed tr
   input Real featureAngle(unit="rad")=Modelica.Constants.pi/4 "Dihedral threshold for finest surface refinement";
   input Boolean captureThinSolids=false "Capture intersected cells where adjacent centres miss the solid";
   input Method method=if captureThinSolids then Method.thinWallCartesian else Method.snappedCartesian;
+  input Integer cellsAcrossGap(min=0)=4 "Desired cells across resolved gaps in the Cartesian methods";
+  input Integer finestWallBand(min=0)=2 "Padding around each finest-level surface facet, in finest cell widths";
+  input Integer gradingCells(min=0)=0 "Intermediate cell widths between refinement levels; zero disables extra grading";
   output PolyMesh mesh;
 protected
   Real phi[:,:,:];
@@ -28,7 +31,7 @@ algorithm
       linspace(lower[3],upper[3],n[3]+1),phi);
     return;
   end if;
-  (ids,stride,nCells):=classifyAndRefine(lower,upper,baseCells,levels,triangles,refinementBoxes,boxLevels,smoothSurfaceLevel,featureAngle,method==Method.thinWallCartesian);
+  (ids,stride,nCells):=classifyAndRefine(lower,upper,baseCells,levels,triangles,refinementBoxes,boxLevels,smoothSurfaceLevel,featureAngle,method==Method.thinWallCartesian,cellsAcrossGap,finestWallBand,gradingCells);
   assert(size(triangles,1)==0 or min(ids)<0,
     "No solid cell was resolved; refine the mesh or check the geometry units");
   mesh:=buildTopology(ids,stride,nCells,lower,upper);

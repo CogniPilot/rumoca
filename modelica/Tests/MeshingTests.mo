@@ -12,7 +12,11 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     Real sections[3,3,4,3],angle;
     Real swept[:],change[:],vEnd[:];
     Integer walls=0,base, gapLabels[5,5,5], repaired[5,5,5];
+    Integer mixedIds[3,2,2],mixedStride[3,2,2];
+    Integer wallStride[32,32,32],narrowCells,wideCells;
+    Integer tags[32,8,8],graded[32,8,8];
     Boolean crease[12];
+    Real bands[10,5],projected[10];
     Real sourceArea,wallArea,sourceVolume,wallVolume;
   algorithm
     // A slanted cut through the unit cube leaves exactly half of its volume.
@@ -24,17 +28,47 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     m:=Meshing.levelSetMesh({0,0.5,1},{0,0.5,1},{0,0.5,1},planePhi);
     v:=Meshing.cellVolumes(m,true);
     assert(abs(sum(v)-0.5)<1e-12 and Meshing.bodyComponentCount(m)==1,"Linear interface with exact-zero nodes");
+    // One quadrant of a coarse leaf touches solid while the other three touch fine fluid.
+    mixedIds:=fill(1,3,2,2);mixedStride:=fill(2,3,2,2);
+    mixedIds[3,:,:]:={{-1,2},{3,4}};mixedStride[3,:,:]:={{0,1},{1,1}};
+    m:=Meshing.buildTopology(mixedIds,mixedStride,4,{0,0,0},{3,2,2});
+    v:=Meshing.cellVolumes(m,true);
+    assert(max(abs(v-{8,1,1,1}))<1e-10,"Mixed wall and fluid interface must close the coarse cell");
     // The resolved fluid lane between two plates is already manifold.
     gapLabels:=fill(0,5,5,5);
     gapLabels[2,:,:]:=fill(-1,5,5);
     gapLabels[4,:,:]:=fill(-1,5,5);
     repaired:=Meshing.regularizeSurface(gapLabels);
     assert(min(repaired[3,:,:])==0,"Topology repair closed a resolved one-cell channel");
+    repaired:=Meshing.refineFluidGaps(gapLabels,fill(0,5,5,5),2,4);
+    assert(min(repaired[3,:,:])==2 and max(repaired[1,:,:])==0 and max(repaired[5,:,:])==0,
+      "Refine the bounded channel while leaving the open sides coarse");
+    bands:=Meshing.triangleBoxBands({{0,0,0},{8,8,0},{8,8,8}},fill(0.25,3));
+    projected:=bands[:,1:3]*{4,4,2};
+    assert(min(projected-bands[:,4])>=0 and max(projected-bands[:,5])<=0,"Missed a sloping facet");
+    projected:=bands[:,1:3]*{7,1,2};
+    assert(min(projected-bands[:,4])<0 or max(projected-bands[:,5])>0,
+      "Triangle bounding-box corner incorrectly marked for refinement");
     for i in 1:12 loop
       for j in 1:3 loop
         triangles[i,j,:]:=points[faces[i,j],:];
       end for;
     end for;
+    // A fine request close to a parent edge must reserve two widths across that edge.
+    tags:=fill(0,32,8,8);
+    tags[8,4,4]:=3;
+    graded:=Meshing.gradeRefinement(fill(0,32,8,8),tags,3,2);
+    assert(graded[8,4,4]==3 and graded[9,1,1]==2 and graded[17,1,1]==1
+      and max(graded[25:32,:,:])==0,"Expected fine, intermediate, and far-field bands");
+    tags:=fill(0,32,8,8);
+    tags[1,1,1]:=4;tags[2,1,1]:=1;tags[4,1,1]:=8;
+    assert(Meshing.maxAdjacentStrideRatio(tags)==4,"Only face-adjacent fluid contributes to grading");
+    // At 0.25 m pitch, this probe lies three fine widths outside the x=2 wall.
+    (,wallStride,narrowCells):=Meshing.classifyAndRefine({0,0,0},{8,8,8},{4,4,4},3,triangles,finestWallBand=1);
+    assert(wallStride[12,6,6]>1,"Narrow wall band extended to the outer probe");
+    (,wallStride,wideCells):=Meshing.classifyAndRefine({0,0,0},{8,8,8},{4,4,4},3,triangles,finestWallBand=4);
+    assert(wallStride[12,6,6]==1 and wallStride[32,32,32]>1 and wideCells>narrowCells,
+      "Four-width wall band must refine the outer probe while preserving coarse open fluid");
     distances:=Meshing.surfaceDistanceGrid(triangles,{0,0,0},{3,3,3},{6,6,6});
     for f in 1:12 loop plate[f,:,:]:=triangles[13-f,:,:];end for;
     reversed:=Meshing.surfaceDistanceGrid(plate,{0,0,0},{3,3,3},{6,6,6});
@@ -140,6 +174,7 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     v:=Meshing.cellVolumes(m,checkFacePyramids=true);
     assert(m.nFaces==7 and sum(m.neighbour)==2 and max(abs(v-fill(1/6,2)))<1e-12 and sum(m.patch)==9,
       "Imported tetrahedra must share one face and retain external patch IDs and volumes");
+    assert(abs(Tests.PolyhedralFlowTests.check()+0.05)<1e-12,"Sparse pressure and wall shear");
     passed:=true;
   end check;
 initial algorithm
