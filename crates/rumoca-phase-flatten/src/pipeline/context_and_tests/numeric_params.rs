@@ -78,6 +78,8 @@ impl Context {
                                 binding, self, &scope,
                             )
                         }),
+                        declared_default: component.binding.clone(),
+                        scope: scope.clone(),
                     },
                 )
                 .collect();

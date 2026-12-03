@@ -457,9 +457,25 @@ pub(crate) fn record_constructor_value(
 ) -> Result<rumoca_core::Expression, String> {
     match value {
         rumoca_core::Expression::FunctionCall {
+            name,
+            mut args,
             is_constructor: true,
-            ..
-        } => Ok(value),
+            span,
+        } => {
+            if let Some(inputs) = name
+                .target_def_id()
+                .and_then(|class| ctx.record_constructor_inputs.get(&class))
+                .cloned()
+            {
+                complete_omitted_inputs(ctx, &name, &inputs, &mut args, span)?;
+            }
+            Ok(rumoca_core::Expression::FunctionCall {
+                name,
+                args,
+                is_constructor: true,
+                span,
+            })
+        }
         rumoca_core::Expression::VarRef { ref name, .. } => {
             let reference = name.as_str().to_string();
             if followed.contains(&reference) {
@@ -491,7 +507,7 @@ pub(crate) fn record_constructor_value(
 /// constructor (MLS 3.7 §12.6) but is laid out as one, so an argument could
 /// bind the wrong field.
 pub(crate) fn positional_record_constructor(
-    ctx: &Context,
+    ctx: &mut Context,
     name: rumoca_core::Reference,
     args: Vec<rumoca_core::Expression>,
     span: rumoca_core::Span,
@@ -499,6 +515,7 @@ pub(crate) fn positional_record_constructor(
     let inputs = name
         .target_def_id()
         .and_then(|class| ctx.record_constructor_inputs.get(&class))
+        .cloned()
         .ok_or_else(|| "its value is not a record constructor".to_string())?;
     if let Some(input) = inputs.iter().find(|input| input.fixed) {
         return Err(format!(
@@ -528,42 +545,111 @@ pub(crate) fn positional_record_constructor(
             name.as_str()
         ));
     }
-    let named_arg = |field: &str, value| rumoca_core::Expression::FunctionCall {
-        name: rumoca_core::Reference::generated(format!("__rumoca_named_arg__.{field}")),
-        args: vec![value],
-        is_constructor: true,
-        span,
-    };
-    let given = args[positional..]
-        .iter()
-        .filter_map(named_field)
-        .collect::<Vec<_>>();
     let mut record = Vec::with_capacity(inputs.len());
     let mut args = args.into_iter();
     for (input, value) in inputs.iter().zip(args.by_ref().take(positional)) {
-        record.push(named_arg(&input.name, value));
+        record.push(named_argument(&input.name, value, span));
     }
     record.extend(args);
-    // An input given no argument takes its declared default; one without a
-    // default the record value cannot be built without.
-    for input in &inputs[positional..] {
-        if given.contains(&input.name) {
-            continue;
-        }
-        let default = input.default.clone().ok_or_else(|| {
-            format!(
-                "its field `{}` has no argument and no default that lowers to a constant",
-                input.name
-            )
-        })?;
-        record.push(named_arg(&input.name, default));
-    }
+    complete_omitted_inputs(ctx, &name, &inputs, &mut record, span)?;
     Ok(rumoca_core::Expression::FunctionCall {
         name,
         args: record,
         is_constructor: true,
         span,
     })
+}
+
+/// `field = value` as the named-argument form a record constructor call carries.
+fn named_argument(
+    field: &str,
+    value: rumoca_core::Expression,
+    span: rumoca_core::Span,
+) -> rumoca_core::Expression {
+    rumoca_core::Expression::FunctionCall {
+        name: rumoca_core::Reference::generated(format!("__rumoca_named_arg__.{field}")),
+        args: vec![value],
+        is_constructor: true,
+        span,
+    }
+}
+
+/// The field a named argument binds and its value.
+fn named_argument_value(arg: &rumoca_core::Expression) -> Option<(&str, &rumoca_core::Expression)> {
+    match arg {
+        rumoca_core::Expression::FunctionCall { name, args, .. } => {
+            let field = name.as_str().strip_prefix("__rumoca_named_arg__.")?;
+            Some((field, args.first()?))
+        }
+        _ => None,
+    }
+}
+
+/// Give each input of `inputs` that `record` (named arguments) does not bind
+/// its declared default, in declaration order (MLS 3.7 §12.6). The default is
+/// evaluated once, here, as in the record: its names resolve in the record's
+/// scope, and a name of another field reads the value this call binds to it
+/// (`y = 2*x`). An input whose default does not lower to a constant refuses
+/// the call.
+fn complete_omitted_inputs(
+    ctx: &mut Context,
+    name: &rumoca_core::Reference,
+    inputs: &[crate::pipeline::RecordConstructorInput],
+    record: &mut Vec<rumoca_core::Expression>,
+    span: rumoca_core::Span,
+) -> Result<(), String> {
+    for input in inputs {
+        if record
+            .iter()
+            .filter_map(named_argument_value)
+            .any(|(field, _)| field == input.name)
+        {
+            continue;
+        }
+        // A declared default is evaluated at this call only, so a default that
+        // reads another field always reads this call's value of it.
+        let default = if input.declared_default.is_some() {
+            default_at_call(ctx, input, record)
+        } else {
+            input.default.clone()
+        }
+        .ok_or_else(|| {
+            format!(
+                "its field `{}` has no argument and no default that lowers to a constant in `{}`",
+                input.name,
+                name.as_str()
+            )
+        })?;
+        record.push(named_argument(&input.name, default, span));
+    }
+    Ok(())
+}
+
+/// `input`'s declared default evaluated in its record's scope, with the fields
+/// `record` binds visible under that scope for the one evaluation.
+fn default_at_call(
+    ctx: &mut Context,
+    input: &crate::pipeline::RecordConstructorInput,
+    record: &[rumoca_core::Expression],
+) -> Option<rumoca_core::Expression> {
+    let declared = input.declared_default.as_ref()?;
+    let shadowed = record
+        .iter()
+        .filter_map(named_argument_value)
+        .map(|(field, value)| {
+            let key = format!("{}.{field}", input.scope);
+            let previous = ctx.constant_values.insert(key.clone(), value.clone());
+            (key, previous)
+        })
+        .collect::<Vec<_>>();
+    let value = crate::pipeline::try_eval_const_flat_expr_with_scope(declared, ctx, &input.scope);
+    for (key, previous) in shadowed.into_iter().rev() {
+        match previous {
+            Some(previous) => ctx.constant_values.insert(key, previous),
+            None => ctx.constant_values.remove(&key),
+        };
+    }
+    value
 }
 
 /// The component the declaration `declaration` names, from the class that

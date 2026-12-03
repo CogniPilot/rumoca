@@ -34,6 +34,7 @@ mod initialization_parameter_conditionals;
 mod model_jacobian_product;
 mod nested_function_receiver;
 mod periodic_clock_session;
+mod record_constructor_scoped_defaults;
 mod record_event_snapshot;
 mod reported_bug_runtime;
 mod same_tick_function_chain;

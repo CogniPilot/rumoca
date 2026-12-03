@@ -234,4 +234,9 @@ pub(crate) struct RecordConstructorInput {
     pub(crate) declared: crate::pipeline::DeclaredType,
     /// The field's declared default, when it lowers to a constant.
     pub(crate) default: Option<rumoca_core::Expression>,
+    /// The field's declared default as written, for a default that needs the
+    /// call's other fields (`y = 2*x`): evaluated per call in `scope`.
+    pub(crate) declared_default: Option<rumoca_ir_ast::Expression>,
+    /// The record class's qualified name, where its defaults' names resolve.
+    pub(crate) scope: String,
 }
