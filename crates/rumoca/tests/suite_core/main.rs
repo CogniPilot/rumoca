@@ -333,6 +333,7 @@ mod periodic_source_counter_regression;
 mod phasor_sources;
 mod piecewise_index_reduction;
 mod pipeline_test;
+mod predefined_attribute_modifiers;
 mod predefined_function_lookup;
 mod prepared_vectors_refresh;
 mod process_allocator_address_space;

@@ -106,18 +106,6 @@ pub fn is_any_predefined_component_attribute(attribute_name: &str) -> bool {
     PREDEFINED_COMPONENT_ATTRIBUTES.contains(&attribute_name)
 }
 
-/// Modification names accepted by the parser on primitive typed components.
-///
-/// `each` and `final` are modification prefixes rather than attributes, but
-/// older parser paths surface them through the same validation hook.
-pub fn predefined_component_modification_names(type_name: &str) -> Vec<&'static str> {
-    let mut names = predefined_component_attribute_names(type_name).to_vec();
-    if !names.is_empty() {
-        names.extend(["each", "final"]);
-    }
-    names
-}
-
 impl BuiltinFunction {
     /// True for unary math functions whose compile-time result is always Real.
     ///

@@ -976,47 +976,6 @@ fn modification_derive_error(error: rumoca_ir_ast::ModificationDeriveError) -> a
             format!("duplicate modification of element '{name}'"),
             &target,
         ),
-        E::AttributeSubmodification {
-            name,
-            type_name,
-            target,
-        } => {
-            let loc = target
-                .parts
-                .first()
-                .map_or(String::new(), |f| loc_info(&f.ident));
-            semantic_error_from_component_reference(
-                format!("Modified element {name}.y not found in class {type_name}{loc}"),
-                &target,
-            )
-        }
-        E::InvalidAttribute {
-            name,
-            type_name,
-            valid,
-            target,
-        } => {
-            let loc = target.parts.first().map_or(String::new(), |f| {
-                format!(
-                    " at line {}, column {}",
-                    f.ident.location.start_line, f.ident.location.start_column
-                )
-            });
-            semantic_error_from_component_reference(
-                format!(
-                    "Invalid modification '{}' for type '{}'{}\nValid attributes are: {}",
-                    name,
-                    type_name,
-                    loc,
-                    valid.join(", ")
-                ),
-                &target,
-            )
-        }
-        E::MalformedShapeDimension { token } => semantic_error_from_token(
-            format!("malformed shape dimension `{}`", token.text),
-            &token,
-        ),
     }
 }
 
