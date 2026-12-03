@@ -185,7 +185,13 @@ impl FallibleExpressionRewriter for FunctionShapeConstantMaterializer<'_> {
             })?;
         let rewritten_subscripts = self.rewrite_subscripts(subscripts)?;
 
-        if self.local_def_ids.contains(&target) {
+        // A selection from a function-local record is scoped by the receiver.
+        // Its terminal DefId names a field shared by every instance of that type.
+        if self.local_def_ids.contains(&target)
+            || name
+                .component_ref()
+                .is_some_and(|reference| self.local_def_ids.contains(&reference.root_def_id()))
+        {
             return Ok(Expression::VarRef {
                 name: name.clone(),
                 subscripts: rewritten_subscripts,

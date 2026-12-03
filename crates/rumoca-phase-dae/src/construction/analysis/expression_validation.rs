@@ -321,6 +321,20 @@ impl<'a> ExpressionValidator<'a> {
             Expression::VarRef {
                 name, subscripts, ..
             } => self.validate_reference(name, subscripts, span),
+            // MLS §10.3.1 and §12.9: the extent of an external output is known
+            // before the callee writes its elements. Use the same specialization
+            // proof as lowering; every ordinary value read still needs a role.
+            Expression::BuiltinCall {
+                function: BuiltinFunction::Size,
+                args,
+                ..
+            } if matches!(args.as_slice(), [Expression::VarRef { subscripts, .. }, _] if subscripts.is_empty())
+                && self.values.is_some_and(|scope| {
+                    scope.is_specialization() && scope.proven_extent(expression).is_some()
+                }) =>
+            {
+                self.validate(&args[1])
+            }
             Expression::BuiltinCall { function, args, .. } => {
                 self.validate_builtin(*function, args, span)
             }

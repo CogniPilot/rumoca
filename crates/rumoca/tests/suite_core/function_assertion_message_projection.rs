@@ -432,3 +432,34 @@ fn an_unselected_nested_assertion_never_fires() {
         );
     }
 }
+
+#[test]
+fn message_can_render_a_previously_assigned_asserting_call_result() {
+    let source = r#"
+model CapturedResult
+  function guarded
+    input Real u;
+    output Real x;
+    output Real residual;
+  algorithm
+    assert(u>=0,"input out of bounds");
+    x:=u;
+    residual:=2*u;
+  end guarded;
+  function checked
+    input Real u;
+    output Real x;
+  protected
+    Real residual;
+  algorithm
+    (x,residual):=guarded(u);
+    assert(residual<3,"residual="+String(residual));
+  end checked;
+  Real x(start=1,fixed=true);
+equation
+  der(x)=checked(x);
+end CapturedResult;
+"#;
+    let package = lower(source, "CapturedResult", "captured_result.mo");
+    assert_eq!(assertion_message(&package, &[2.0]), "residual=4");
+}

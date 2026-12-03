@@ -102,3 +102,48 @@ end VectorizedEquation;
         );
     }
 }
+
+#[test]
+fn protected_record_sizes_a_sibling_with_runtime_data() {
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document(
+            "local_layout.mo",
+            r#"
+model LocalLayout
+  record Layout
+    Integer rows;
+  end Layout;
+  function sumColumns
+    input Integer rows;
+    input Real current;
+    output Real total;
+  protected
+    Layout layout = Layout(rows);
+    Real values[layout.rows] = fill(current,layout.rows);
+  algorithm
+    total := sum(values);
+  end sumColumns;
+  Real difference = sumColumns(5,time+1)-sumColumns(2,time+1);
+end LocalLayout;
+"#,
+        )
+        .unwrap();
+    let compiled = session.compile_model("LocalLayout").unwrap();
+    let result = simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let index = result
+        .names
+        .iter()
+        .position(|name| name == "difference")
+        .unwrap();
+    for (t, actual) in result.times.iter().zip(&result.data[index]) {
+        assert!((actual - 3.0 * (1.0 + t)).abs() < 1e-10);
+    }
+}

@@ -196,3 +196,29 @@ fn a_reader_inside_an_array_comprehension_runs_at_translation() {
         .expect("n is recorded");
     assert_eq!(result.data[column].last().copied(), Some(32.0));
 }
+
+#[test]
+fn external_output_extent_is_available_before_its_value() {
+    let source = r#"
+model ExternalExtent
+  pure function sample
+    input Integer rows;
+    output Real values[rows];
+    external "C" fill_buffer(values,size(values,1));
+  end sample;
+  Real values[2]=sample(2);
+end ExternalExtent;
+"#;
+    Compiler::new()
+        .model("ExternalExtent")
+        .compile_str(source, "external_extent.mo")
+        .expect("output extent reaches the DAE ABI");
+    let invalid = source.replace("size(values,1)", "sum(values)");
+    assert!(
+        Compiler::new()
+            .model("ExternalExtent")
+            .compile_str(&invalid, "external_read.mo")
+            .is_err(),
+        "an external call cannot consume the unwritten output elements"
+    );
+}

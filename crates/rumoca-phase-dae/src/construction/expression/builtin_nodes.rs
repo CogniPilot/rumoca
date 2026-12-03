@@ -14,7 +14,7 @@ pub(super) fn lower_builtin_node<'dae>(
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let proven = (function == BuiltinFunction::Size
         && arguments.len() == 2
-        && symbols.function_body.is_some())
+        && symbols.shapes.is_specialization())
     .then(|| symbols.shapes.proven_extent(expression))
     .flatten();
     match proven {
