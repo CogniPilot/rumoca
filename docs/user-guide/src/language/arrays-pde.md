@@ -1243,7 +1243,7 @@ cells and a more specialized incompressible-flow discretization.
 
 ## Optimize a NACA section for a cruise mission
 
-Start with a NACA 2412. Can you reduce the thrust a **600 kg trainer** needs to hold **36 m/s** in level flight? Its rectangular wing has 12 m² of area and a 1.2 m chord. At sea-level density (1.225 kg/m³), it must carry a lift coefficient of 0.618. Every candidate is evaluated at the incidence that supplies that lift. Selecting a higher angle of attack alone cannot improve the score.
+Start with a thick section with 1.8% camber at mid-chord and 15.9% thickness. Can you reduce the thrust a **600 kg trainer** needs to hold **36 m/s** in level flight? Its rectangular wing has 12 m² of area and a 1.2 m chord. At sea-level density (1.225 kg/m³), it must carry a lift coefficient of 0.618. Every candidate is evaluated at the incidence that supplies that lift. Selecting a higher angle of attack alone cannot improve the score.
 
 | Design requirement | Assumption used in the search |
 |---|---|
@@ -1265,6 +1265,9 @@ const { canvas, ctx2d: ctx } = api.makeCanvas(640, 165);
 const fields = ["camber", "position", "thickness", "liftToDrag", "cruiseCm", "approachCl", "cruiseAlpha"];
 const [camber, position, thickness, ld, cm, slowCl, alpha] = fields.map(api.series);
 
+const { designFlow } = await import(new URL("../assets/naca-flow/view.js", document.baseURI));
+const drawFlow = designFlow(container, times.map((_,i) => [camber[i],position[i],thickness[i],alpha[i]]));
+
 function contour(m, p, t) {
   const upper = [], lower = [];
   for (let i = 0; i <= 100; i++) {
@@ -1285,6 +1288,7 @@ function contour(m, p, t) {
 }
 
 api.addAnimation(times, i => {
+  drawFlow(i);
   ctx.fillStyle = "#132b37";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   contour(camber[i], position[i], thickness[i]);
@@ -1300,11 +1304,13 @@ api.addAnimation(times, i => {
 }, 6500);
 ```
 
-The preceding flow visualization uses chord Reynolds number 100. This search uses a smooth local fit to **NeuralFoil** viscous polars at 2.92 million in cruise and 2.19 million on approach, with natural transition and Ncrit = 7. The forward pass evaluates the polynomial basis. A reverse pass seeded with one unit of L/D accumulates all three shape derivatives. The optimizer projects each trial into the geometry bounds and halves the step until L/D increases and both aerodynamic constraints pass. Once it stalls, subsequent frames hold the last accepted shape.
+The speed map and streamlines come from a separate steady solve at each distinct design and its trimmed incidence. A background worker marches the Re = 100 momentum and pressure equations on a 112 × 42 grid, using a Rumoca-compiled Modelica cell kernel. Each solve requires a maximum nondimensional residual below 0.001 at three consecutive checks. The colors use one scale across all designs. The small trailing-edge gap is closed in the flow mesh. This search uses a smooth local fit to **NeuralFoil** viscous polars at 2.92 million in cruise and 2.19 million on approach, with natural transition and Ncrit = 7. The forward pass evaluates the polynomial basis. A reverse pass seeded with one unit of L/D accumulates all three shape derivatives. The optimizer projects each trial into the geometry bounds and halves the step until L/D increases and both aerodynamic constraints pass. Once it stalls, subsequent frames hold the last accepted shape.
 
-With the default constraints, estimated cruise L/D rises from **15.90 to 16.19**. Recomputing both sections directly with NeuralFoil gives **15.92 to 16.15** using the same aircraft drag assumptions. The final section has 2.77% camber at 30% chord and reaches the 11% thickness floor.
+With the default constraints, estimated cruise L/D rises from **15.50 to 16.19**. A direct NeuralFoil evaluation of the final section gives approximately 16.15 with the same aircraft drag assumptions. The final section has 2.77% camber at 30% chord and reaches the 11% thickness floor.
 
 The fit uses 216 training sections. On 96 separately sampled shapes, the largest absolute errors against NeuralFoil were 0.000124 in profile drag coefficient, 0.00030 in moment coefficient, 0.0019 in approach lift coefficient and 0.013° in cruise incidence. This is preliminary section selection. The approach check samples one incidence, and sizing a real airplane also requires stall, trim drag, structural loads and three-dimensional validation. [NeuralFoil model and validation](https://github.com/peterdsharpe/NeuralFoil) · [NASA induced drag equation](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/modern-drag-equation/)
+
+Continue to [four-seat aircraft cruise design](../cfd/aircraft-design.md) to study a finite wing, tail, fuselage and fixed powerplant.
 
 ## Scaling the Resolution
 

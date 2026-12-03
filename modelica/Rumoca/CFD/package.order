@@ -2,3 +2,5 @@ FiniteVolume
 VortexLattice
 UnsteadyVortexLattice
 bladeElementForce
+sourcePanelPressure
+ArtificialCompressibility2D

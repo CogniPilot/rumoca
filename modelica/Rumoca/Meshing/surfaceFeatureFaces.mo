@@ -33,7 +33,8 @@ algorithm
       b:=triangles[f,mod(j,3)+1,:];
       // Bins accelerate lookup only. The endpoint comparison decides identity.
       for d in 1:3 loop
-        bin[d]:=integer(floor(((a[d]-origin[d])+(b[d]-origin[d]))*0.5*scale[d]));
+        // Quantize before adding so reversing an edge gives the same integer key.
+        bin[d]:=integer(floor((a[d]-origin[d])*scale[d]))+integer(floor((b[d]-origin[d])*scale[d]));
       end for;
       key:=1+mod(bin[1]*65537+bin[2]*257+bin[3],capacity);
       edge:=head[key];

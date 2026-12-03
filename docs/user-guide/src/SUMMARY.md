@@ -35,6 +35,11 @@
 - [Reusable Booster Autonomous Landing](./simulation/reusable-booster-landing.md)
 - [Inspecting and Debugging Models](./simulation/inspect.md)
 
+# Computational Fluid Dynamics
+
+- [Airfoil and Shipwreck Flow](./cfd/flow.md)
+- [Four-Seat Aircraft Cruise Design](./cfd/aircraft-design.md)
+
 # Reinforcement Learning
 
 - [Neural Network Functions](./simulation/neural-network.md)

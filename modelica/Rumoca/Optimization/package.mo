@@ -1,5 +1,5 @@
 within Rumoca;
-package Optimization "Convex optimization primitives for contact and control"
+package Optimization "Constrained quadratic programs and gradient-based design search"
   annotation(Documentation(info = "<html>
 <p>Small convex quadratic programs solved by pure Modelica algorithms, with no
 external C and no Modelica Standard Library dependency.</p>
@@ -9,7 +9,8 @@ external C and no Modelica Standard Library dependency.</p>
 <li><a href=\"modelica://Rumoca.Optimization.frictionConeQP\">frictionConeQP</a>: minimize
 1/2 f'Af + b'f with one elliptic friction cone per contact.</li>
 </ul>
-<p>Every solver returns its solution together with its active set (bound state per
+<p><a href='modelica://Rumoca.Optimization.boxMinimize'>boxMinimize</a> minimizes a differentiable objective over a box. Redeclare its objective to supply the value and gradient in the chosen coordinates. The outputs include the projected-gradient residual, accepted iteration count and optional sampled designs. <a href='modelica://Rumoca.Optimization.haltonPoint'>haltonPoint</a> supplies deterministic starts in the unit box.</p>
+<p>Both quadratic-program solvers return its solution together with its active set (bound state per
 coordinate; geometric zero, interior or boundary class per contact), a
 method-independent optimality residual, the iteration count and a converged flag.
 At a nondegenerate active set, a sensitivity of the solution can be obtained by

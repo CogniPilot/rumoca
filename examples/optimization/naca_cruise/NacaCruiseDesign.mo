@@ -1,7 +1,7 @@
 model NacaCruiseDesign "Level cruise of a 600 kg trainer"
-  parameter Real initialCamber = 0.02;
-  parameter Real initialPosition = 0.4;
-  parameter Real initialThickness = 0.12;
+  parameter Real initialCamber = 0.018;
+  parameter Real initialPosition = 0.50;
+  parameter Real initialThickness = 0.159;
   parameter Real minimumThickness(min=0.11, max=0.16) = 0.11 "Structural envelope, chord fraction";
   parameter Real momentLimit = 0.08 "Maximum absolute cruise quarter-chord Cm";
   parameter Real liftReserve = 0.05 "Extra approach lift at nine degrees, fraction";
