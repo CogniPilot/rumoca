@@ -34,6 +34,33 @@ impl GuideFence {
         })
     }
 
+    /// The repository path of a complete example model the fence includes
+    /// whole (`{{#include ../../../../examples/...}}`): the page shows that
+    /// file, which must exist and declare a model. Library packages loaded
+    /// as source roots are `included_library_path` instead.
+    pub(super) fn included_example_model_path(&self) -> Option<PathBuf> {
+        let path = self
+            .source
+            .trim()
+            .strip_prefix("{{#include ")?
+            .strip_suffix("}}")?
+            .strip_prefix("../../../../")?;
+        let path = Path::new(path);
+        if !path.starts_with("examples")
+            || path.starts_with("examples/reinforcement_learning")
+            || path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return None;
+        }
+        let source = std::fs::read_to_string(repository_root().join(path)).ok()?;
+        source
+            .lines()
+            .any(|line| line.starts_with("model "))
+            .then(|| path.to_path_buf())
+    }
+
     pub(super) fn included_library_path(&self) -> Option<PathBuf> {
         let path = self
             .source
@@ -49,13 +76,22 @@ impl GuideFence {
         }
     }
 
+    /// The repository path of the scenario a live cell runs: a staged
+    /// repository example (`../repo-examples/...`), or a file beside the
+    /// guide page, which the browser resolves relative to the page.
     pub(super) fn scenario_path(&self) -> Option<PathBuf> {
         self.source.lines().find_map(|line| {
             let path = line.strip_prefix("// rumoca-live-scenario: ")?;
-            let relative = path
-                .strip_prefix("../repo-examples/")
-                .expect("guide scenarios refer to staged repository examples");
-            Some(Path::new("examples").join(relative))
+            if let Some(relative) = path.strip_prefix("../repo-examples/") {
+                return Some(Path::new("examples").join(relative));
+            }
+            let page_dir = self
+                .page
+                .parent()
+                .expect("guide page directory")
+                .strip_prefix(repository_root())
+                .expect("guide page inside the repository");
+            Some(page_dir.join(path.strip_prefix("./").unwrap_or(path)))
         })
     }
 }
@@ -119,10 +155,10 @@ pub(super) fn guide_fences() -> Vec<GuideFence> {
 #[test]
 fn user_guide_fence_inventory_preserves_every_embedded_source() {
     let fences = guide_fences();
-    assert_eq!(fences.len(), 48, "review new embedded examples explicitly");
+    assert_eq!(fences.len(), 53, "review new embedded examples explicitly");
     assert_eq!(
         fences.iter().filter(|f| f.model_name().is_some()).count(),
-        17
+        20
     );
     assert_eq!(fences.iter().filter(|f| f.has_flag("fragment")).count(), 8);
     let contexts: std::collections::BTreeSet<_> = fences
@@ -139,7 +175,7 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
         .iter()
         .filter_map(GuideFence::scenario_path)
         .collect();
-    assert_eq!(scenarios.len(), 22);
+    assert_eq!(scenarios.len(), 23);
     let issued: Vec<PathBuf> =
         serde_json::from_str(
             &std::fs::read_to_string(repository_root().join(
@@ -148,8 +184,22 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
             .expect("mandatory browser scenario roster"),
         )
         .expect("scenario path array");
-    let actual: std::collections::BTreeSet<_> = scenarios.iter().cloned().collect();
+    // The browser roster covers the staged repository examples; a scenario
+    // beside its guide page is checked here to exist, not run by the roster.
+    let actual: std::collections::BTreeSet<_> = scenarios
+        .iter()
+        .filter(|path| path.starts_with("examples"))
+        .cloned()
+        .collect();
     assert_eq!(actual.len(), 17);
+    assert_eq!(
+        scenarios
+            .iter()
+            .filter(|path| !path.starts_with("examples"))
+            .count(),
+        1,
+        "review new guide-local scenarios"
+    );
     assert_eq!(issued.len(), actual.len(), "no duplicate scenario cells");
     assert_eq!(
         issued
@@ -183,6 +233,7 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
             fence.model_name().is_some()
                 || fence.scenario_path().is_some()
                 || fence.included_library_path().is_some()
+                || fence.included_example_model_path().is_some()
         };
         assert!(
             classified,
