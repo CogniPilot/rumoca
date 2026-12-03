@@ -8,13 +8,17 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Rumoca is a **monorepo**, a single Git repository that contains both the Rumoca Compiler, written in Rust, and the Rumoca Modelica Library of reusable models.
+**Rumoca is a Modelica compiler for scientific computing.** In Modelica, you write equations for how the parts of a system interact, whether you’re modeling the joints of a humanoid robot or the forces on a sail. Rumoca works out how to evaluate those equations.
+
+This **monorepo** brings the Rust compiler and the Rumoca Modelica Library of reusable components, systems, and worlds together in one Git repository.
 
 **[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Playground](https://cognipilot.github.io/rumoca/)**
 
 ## Why Rumoca Exists
 
-Engineers often need the same model for simulation, controller design, and deployment. Rumoca reads the equations from a Modelica package and makes them available as a simulation, a symbolic system for analysis, or generated code. That lets teams reuse a model across tools without translating the equations by hand.
+Engineers can build on decades of work in the Modelica Standard Library and other libraries, then choose how to use their equations. With Rumoca, you can simulate a physical system, export its dynamics to CasADi or JAX for optimization, or generate C for an embedded controller.
+
+We use automated benchmarks to guide compiler development. For example, our neural network benchmark checks outputs and gradients alongside execution time, so a speedup also has to preserve the result. [Benchmark suite](infra/benchmarks/README.md)
 
 ## Quick start
 
