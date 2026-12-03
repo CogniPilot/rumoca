@@ -1,4 +1,4 @@
-//! Exact scalar residuals packed by original immutable Move producers.
+//! Exact scalar residuals packed by original immutable copy operations.
 
 #[cfg(test)]
 mod tests;
@@ -8,8 +8,17 @@ use super::*;
 pub(super) fn is_packed(prefix: ProgramPrefix<'_>, output: Reg) -> bool {
     prefix
         .producer_position(output)
-        .and_then(|position| prefix.operation(position))
-        .is_some_and(|op| matches!(op, LinearOp::Move { dst, .. } if *dst == output))
+        .is_some_and(|position| copied_register(prefix, output, position).is_some())
+}
+
+fn copied_register(prefix: ProgramPrefix<'_>, output: Reg, position: usize) -> Option<Reg> {
+    match prefix.operation(position)? {
+        LinearOp::Move { dst, src } if *dst == output => Some(*src),
+        LinearOp::TensorConcatenate { .. } => {
+            crate::refresh::assignment_shape::concatenate::source_register(prefix, output)
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn derive(
@@ -17,7 +26,7 @@ pub(super) fn derive(
     output: Reg,
     targets: &Range<usize>,
     dependencies: &dependency::Dependencies,
-) -> Checked<Vec<Reg>> {
+) -> Checked<Vec<Option<Reg>>> {
     targets
         .clone()
         .enumerate()
@@ -51,13 +60,11 @@ fn definition<'a>(
             .ok_or(NativeRefreshAssignmentRefusal(
                 "invalid native scalar tuple prefix",
             ))?;
-        match prefix.operation(position) {
-            Some(LinearOp::Move { dst, src }) if *dst == register => {
-                prefix = before;
-                register = *src;
-            }
-            _ => return Ok((prefix, register, position)),
-        }
+        let Some(source) = copied_register(prefix, register, position) else {
+            return Ok((prefix, register, position));
+        };
+        prefix = before;
+        register = source;
     }
 }
 
@@ -66,8 +73,14 @@ fn isolated(
     output: Reg,
     target: usize,
     dependencies: &dependency::Dependencies,
-) -> Checked<Reg> {
+) -> Checked<Option<Reg>> {
     let (prefix, register, position) = definition(prefix, output)?;
+    // Folding y - (+0) leaves just the owned target load.
+    if matches!(prefix.operation(position), Some(LinearOp::LoadY { dst, index })
+        if *dst == register && *index == target)
+    {
+        return Ok(None);
+    }
     let Some(LinearOp::Binary {
         dst,
         op: BinaryOp::Sub,
@@ -91,13 +104,13 @@ fn isolated(
             if *dst == load && *index == target)
             && !dependencies.depends_on(before, value, 1, 1)?
         {
-            return Ok(value);
+            return Ok(Some(value));
         }
     }
     refused("native scalar tuple couples its owned target range")
 }
 
-pub(super) fn pack(operations: &mut Vec<LinearOp>, registers: &[Reg]) -> Checked<Reg> {
+pub(super) fn pack(operations: &mut Vec<LinearOp>, registers: &[Option<Reg>]) -> Checked<Reg> {
     let start = next_register(operations)?;
     let last = registers
         .len()
@@ -106,14 +119,12 @@ pub(super) fn pack(operations: &mut Vec<LinearOp>, registers: &[Reg]) -> Checked
     if last.and_then(|last| start.checked_add(last)).is_none() {
         return refused("native scalar tuple materialization overflows");
     }
-    operations.extend(
-        registers
-            .iter()
-            .enumerate()
-            .map(|(offset, &src)| LinearOp::Move {
-                dst: start + offset as u32,
-                src,
-            }),
-    );
+    operations.extend(registers.iter().enumerate().map(|(offset, &source)| {
+        let dst = start + offset as u32;
+        match source {
+            Some(src) => LinearOp::Move { dst, src },
+            None => LinearOp::Const { dst, value: 0.0 },
+        }
+    }));
     Ok(start)
 }
