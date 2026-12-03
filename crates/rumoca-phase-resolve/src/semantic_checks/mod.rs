@@ -1671,19 +1671,39 @@ fn check_statement_semantics(visitor: &mut ContextSensitiveVisitor<'_>, stmt: &S
             label,
         ));
     }
-    if matches!(stmt, Statement::Reinit { .. })
-        && !visitor.ctx.in_when_statement
-        && let Some(label) = label_from_statement(
-            stmt,
-            "check_statement/reinit_outside_when_statement",
-            "reinit() used outside when-statement",
-        )
-    {
+    // reinit belongs to the body of a when-equation only (MLS §8.3.6), so a
+    // reinit statement is refused wherever it stands: in a when-statement, an
+    // algorithm, or a function.
+    if let Some(label) = reinit_statement_label(stmt) {
         visitor.diags.push(semantic_error(
             ER008_REINIT_OUTSIDE_WHEN,
-            "reinit() can only be used inside when-statements (MLS §8.3.6)",
+            "reinit() can only be used in the body of a when-equation, not in an algorithm (MLS §8.3.6)",
             label,
         ));
+    }
+}
+
+/// The label of a `reinit(...)` statement: the parser gives one as a call
+/// statement, and the AST also has a dedicated form.
+fn reinit_statement_label(stmt: &Statement) -> Option<PrimaryLabel> {
+    match stmt {
+        Statement::FunctionCall { comp, outputs, .. }
+            if outputs.is_empty()
+                && comp.parts.len() == 1
+                && &*comp.parts[0].ident.text == "reinit" =>
+        {
+            Some(label_from_token(
+                &comp.parts[0].ident,
+                "check_statement/reinit_in_algorithm",
+                "reinit() used in an algorithm",
+            ))
+        }
+        Statement::Reinit { .. } => label_from_statement(
+            stmt,
+            "check_statement/reinit_in_algorithm",
+            "reinit() used in an algorithm",
+        ),
+        _ => None,
     }
 }
 
