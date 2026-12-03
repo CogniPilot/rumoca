@@ -325,7 +325,53 @@ const RESERVED_KEYWORDS: &[&str] = &[
     "within",
 ];
 
+/// The class keywords a class name follows (MLS 3.7 §4.6).
+const CLASS_KEYWORDS: &[&str] = &[
+    "block",
+    "class",
+    "connector",
+    "function",
+    "model",
+    "package",
+    "record",
+    "type",
+];
+
+/// A reserved keyword in the parser's lookahead where a class name belongs,
+/// right after a class keyword (`function outer`). The parser reports the token
+/// its lookahead started from; the keyword is what makes the source invalid,
+/// so the error names it there. `class extends` keeps its meaning.
+fn keyword_class_name(err: &SyntaxError, source: &str) -> Option<usize> {
+    let keyword = |index: usize| {
+        let token = err.unexpected_tokens.get(index)?;
+        let text = source.get(token.token.start as usize..token.token.end as usize)?;
+        let text = text.to_lowercase();
+        (RESERVED_KEYWORDS.contains(&text.as_str()) && token.token_type.to_lowercase() == text)
+            .then_some(text)
+    };
+    (1..err.unexpected_tokens.len()).find(|&index| {
+        keyword(index - 1).is_some_and(|class| CLASS_KEYWORDS.contains(&class.as_str()))
+            && keyword(index).is_some_and(|name| name != "extends")
+    })
+}
+
 fn convert_syntax_error(err: SyntaxError, source: &str) -> ParseError {
+    if let Some(index) = keyword_class_name(&err, source) {
+        let name = &err.unexpected_tokens[index];
+        let text = source
+            .get(name.token.start as usize..name.token.end as usize)
+            .unwrap_or_default()
+            .to_string();
+        return ParseError::SyntaxError {
+            message: format!(
+                "`{}` is a reserved keyword in Modelica (MLS §2.3.3) and cannot be used as a class name",
+                text.to_lowercase()
+            ),
+            expected: vec!["identifier".to_string()],
+            unexpected: Some(text),
+            span: location_to_span(&name.token),
+        };
+    }
     let unexpected_token = err.unexpected_tokens.first();
     let span = unexpected_token
         .map(|token| location_to_span(&token.token))

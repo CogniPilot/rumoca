@@ -566,6 +566,29 @@ pub(super) fn admit_root(
     }
 }
 
+/// A refused root together with every document that failed to parse: a class
+/// that a failed parse dropped is missing for that reason, so the parse
+/// failures come first and the refusal follows.
+pub(super) fn with_parse_causes(
+    mut failure: super::StrictTargetResolutionFailure,
+    documents: &IndexMap<String, Arc<Document>>,
+) -> super::StrictTargetResolutionFailure {
+    let source_map = failure.source_map.as_ref();
+    let mut failures: Vec<ModelFailureDiagnostic> = documents
+        .values()
+        .flat_map(|doc| collect_document_parse_failures(doc, source_map))
+        .collect();
+    if failures.is_empty() {
+        return failure;
+    }
+    failure
+        .diagnostics
+        .extend(collect_parse_error_diagnostics(documents, source_map));
+    failures.append(&mut failure.failures);
+    failure.failures = failures;
+    failure
+}
+
 /// Why the requested model has no result: its first failure. Every path that
 /// ends without a result records why (a refused or missing root is refused at
 /// admission, `admit_root`), so no cause is ever guessed.

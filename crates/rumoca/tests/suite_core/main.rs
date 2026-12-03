@@ -39,6 +39,7 @@ mod reported_bug_runtime;
 mod same_tick_function_chain;
 mod solve_renderer_without_dae;
 mod solve_residual_scalar;
+mod source_root_parse_errors;
 mod state_manifold_initialization;
 mod state_manifold_kernel;
 mod string_constant_elements;

@@ -270,9 +270,8 @@ impl Session {
                     cache_key: None,
                     cache_file: None,
                     diagnostics: vec![format!(
-                        "Failed to load source root '{}': {}",
+                        "Failed to load source root '{}': {err:#}",
                         source_root_path.display(),
-                        err
                     )],
                 };
             }

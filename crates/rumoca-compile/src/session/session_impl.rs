@@ -545,7 +545,8 @@ impl Session {
             &target.closure.compile_target,
             model_name,
             &target.resolved.inner().source_map,
-        )?;
+        )
+        .map_err(|failure| with_parse_causes(failure, &self.documents))?;
         Ok(target)
     }
 
@@ -1238,7 +1239,8 @@ impl Session {
                     &target.closure.compile_target,
                     model_name,
                     &target.resolved.inner().source_map,
-                )?;
+                )
+                .map_err(|failure| with_parse_causes(failure, &self.documents))?;
                 Ok(target)
             })
             .map_err(|failure| {

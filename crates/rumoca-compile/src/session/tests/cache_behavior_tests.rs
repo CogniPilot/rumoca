@@ -592,6 +592,33 @@ fn test_load_source_root_tolerant_reports_parse_failure_without_inserting_docs()
     assert!(session.document_uris().is_empty());
 }
 
+/// The report names the file, the line and the token that failed to parse,
+/// not only the source root.
+#[test]
+fn test_load_source_root_tolerant_names_the_file_and_token_that_failed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let lib_dir = temp.path().join("lib");
+    std::fs::create_dir_all(lib_dir.join("P")).expect("mkdir");
+    std::fs::write(
+        lib_dir.join("P").join("package.mo"),
+        "package P\n  function outer\n    input Real x;\n    output Real y;\n  algorithm\n    y := x;\n  end outer;\nend P;\n",
+    )
+    .expect("write package");
+
+    let mut session = Session::default();
+    let report = session.load_source_root_tolerant(
+        "external::keyword",
+        SourceRootKind::External,
+        &lib_dir,
+        None,
+    );
+    let diagnostics = report.diagnostics.join("\n");
+    assert!(
+        diagnostics.contains("package.mo") && diagnostics.contains("`outer`"),
+        "{diagnostics}"
+    );
+}
+
 #[test]
 fn test_compile_model_phases_uses_cache_until_session_invalidated() {
     let mut session = Session::default();
