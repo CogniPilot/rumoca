@@ -95,6 +95,8 @@ fn compile_cuda(
         Command::new("mlir-opt-18")
             .arg(&mlir_path)
             .args([
+                "--convert-scf-to-cf",
+                "--convert-cf-to-llvm",
                 "--convert-math-to-llvm",
                 "--convert-arith-to-llvm",
                 "--convert-func-to-llvm",
@@ -175,6 +177,8 @@ fn compile_rocm(
         Command::new("mlir-opt-18")
             .arg(&mlir_path)
             .args([
+                "--convert-scf-to-cf",
+                "--convert-cf-to-llvm",
                 "--convert-math-to-llvm",
                 "--convert-arith-to-llvm",
                 "--convert-func-to-llvm",
