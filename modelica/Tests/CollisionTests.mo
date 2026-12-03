@@ -680,12 +680,38 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     assert(abs(degenerate.gap-.8)<1e-12,"Capsule with zero half length reduces to a sphere");
   end CapsuleBoxWitnesses;
 
+  model ConvexMeshAssembly "An axially symmetric compound shape approaching a scaled mesh face"
+    constant Real cube[6,4]=[1,0,0,1; -1,0,0,1; 0,1,0,1; 0,-1,0,1; 0,0,1,1; 0,0,-1,1];
+    constant Real scale[3,3]=diagonal({.5,1,2});
+    constant Real parts[3,7]=[-.22,0,0,.12,.12,.12,-1; 0,0,0,.19,.1,.1,1; .01,0,0,.08,.08,.08,0];
+    constant Real meshes[2,13]=[0,0,0,3,.5,0,0,0,1,0,0,0,2;
+      200,20,0,3,.5,0,0,0,1,0,0,0,2];
+    constant Collision.Material material(k=7200,d=1.6,mu=.24,eps=.0003,v_eps=.1);
+    Collision.ContactPoint hit, clear, turned;
+    Real force[3], moment[3], expectedForce[3];
+  equation
+    hit=Collision.convexMeshAssemblyContact({2.30-time,0,0},identity(3),parts,zeros(3),scale,cube,.003);
+    clear=Collision.convexMeshAssemblyContact({2.35+time,0,0},identity(3),parts,zeros(3),scale,cube,.003);
+    turned=Collision.convexMeshAssemblyContact({2.30+time,0,0},diagonal({-1,-1,1}),parts,zeros(3),scale,cube,.003);
+    assert(abs(hit.gap+.04+time)<1e-12 and max(abs(hit.n-{1,0,0}))<1e-12,
+      "The mesh's nonuniform scale preserves world gaps and normals");
+    assert(abs(hit.armA[1]+.34)<1e-12 and abs(hit.armB[1]-2)<1e-12,
+      "The two witnesses lie on the sphere and the mesh");
+    assert(clear.gap>=.003 and turned.gap>=.003,"Separated and turned bodies clear the mesh");
+    (force,moment)=Collision.convexMeshSceneWrench({2.30-time,0,0},identity(3),{-1,0,0},zeros(3),
+      parts,.35,meshes,cube,material,.003,.5);
+    expectedForce=Collision.contactForce(hit,{-1,0,0},material);
+    assert(force[1]>0 and max(abs(force-expectedForce))<1e-10 and max(abs(moment))<1e-12,
+      "An approaching body receives the mesh wrench once");
+  end ConvexMeshAssembly;
+
   model Suite "Plane pairs and the scene tables against the ground wrench; sphere and capsule pairs against analytic cases and at their degenerate poses; two bodies against their pairs; a falling body on both contact models and two colliding bodies"
     StandaloneGeometry standaloneGeometry;
     BoundsAndMesh boundsAndMesh;
     SurfaceWitnesses surfaceWitnesses;
     SweptSpheres sweptSpheres;
     CapsuleBoxWitnesses capsuleBoxWitnesses;
+    ConvexMeshAssembly convexMeshAssembly;
     PlaneSphereAgainstGroundWrench planeSphere;
     SoleAgainstGroundWrench sole;
     CapsuleAndBoxAgainstGroundWrench capsuleAndBox;

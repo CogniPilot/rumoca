@@ -29,6 +29,7 @@ use rumoca_ir_solve::{LinearOp, Reg, TensorInputKind};
 
 mod geometry;
 mod integer_power;
+mod matrix;
 #[cfg(test)]
 mod tests;
 
@@ -364,7 +365,7 @@ pub(super) fn reverse(
         LinearOp::TensorUpdate { .. } => geometry::reverse_update(op, regs, &mut state),
         LinearOp::TensorConcatenate { .. } => concatenate_pairs(op, |dst, src| {
             let g = take_adj(state.adj, dst);
-            if !skips_untaken(state.untaken, state.adj, dst, g, &[src]) {
+            if !skips_untaken(state.untaken, state.adj, dst, g, [src]) {
                 add_adj(state.adj, src, g);
             }
         }),
@@ -410,21 +411,29 @@ fn reverse_dot(op: &LinearOp, regs: &[f64], state: &mut Adjoints<'_>) {
         unreachable!("reverse_dot receives a dot product")
     };
     let dst_adj = take_adj(state.adj, dst);
-    let terms: Vec<(Reg, Reg)> = (0..count)
-        .map(|term| {
-            (
-                offset(lhs_start, term * lhs_stride),
-                offset(rhs_start, term * rhs_stride),
-            )
-        })
-        .collect();
-    let operands: Vec<Reg> = terms.iter().flat_map(|&(l, r)| [l, r]).collect();
-    if skips_untaken(state.untaken, state.adj, dst, dst_adj, &operands) {
+    let terms = (0..count).map(|term| {
+        (
+            offset(lhs_start, term * lhs_stride),
+            offset(rhs_start, term * rhs_stride),
+        )
+    });
+    reverse_product_terms(state, regs, dst, dst_adj, terms);
+}
+
+fn reverse_product_terms(
+    state: &mut Adjoints<'_>,
+    regs: &[f64],
+    dst: Reg,
+    weight: f64,
+    terms: impl Iterator<Item = (Reg, Reg)> + Clone,
+) {
+    let operands = terms.clone().flat_map(|(lhs, rhs)| [lhs, rhs]);
+    if skips_untaken(state.untaken, state.adj, dst, weight, operands) {
         return;
     }
     for (lhs, rhs) in terms {
-        add_adj(state.adj, lhs, dst_adj * reg(regs, rhs));
-        add_adj(state.adj, rhs, dst_adj * reg(regs, lhs));
+        add_adj(state.adj, lhs, weight * reg(regs, rhs));
+        add_adj(state.adj, rhs, weight * reg(regs, lhs));
     }
 }
 
@@ -442,32 +451,18 @@ fn reverse_matmul(op: &LinearOp, regs: &[f64], state: &mut Adjoints<'_>) {
         unreachable!("reverse_matmul receives a matrix product")
     };
     let dst_adj = take_range(state.adj, dst_start, rows * columns);
+    if matrix::accumulate(op, regs, &dst_adj, state) {
+        return;
+    }
     for (output, &g) in dst_adj.iter().enumerate() {
         let (row, column) = (output / columns, output % columns);
-        let terms: Vec<(Reg, Reg)> = (0..inner)
-            .map(|term| {
-                (
-                    offset(lhs_start, row * inner + term),
-                    offset(rhs_start, term * columns + column),
-                )
-            })
-            .collect();
-        // Each output is its own dot product: an unselected output passes
-        // nothing back and marks exactly its own row and column, as `Binary`.
-        let operands: Vec<Reg> = terms.iter().flat_map(|&(l, r)| [l, r]).collect();
-        if skips_untaken(
-            state.untaken,
-            state.adj,
-            offset(dst_start, output),
-            g,
-            &operands,
-        ) {
-            continue;
-        }
-        for (lhs, rhs) in terms {
-            add_adj(state.adj, lhs, g * reg(regs, rhs));
-            add_adj(state.adj, rhs, g * reg(regs, lhs));
-        }
+        let terms = (0..inner).map(|term| {
+            (
+                offset(lhs_start, row * inner + term),
+                offset(rhs_start, term * columns + column),
+            )
+        });
+        reverse_product_terms(state, regs, offset(dst_start, output), g, terms);
     }
 }
 
@@ -490,7 +485,7 @@ fn reverse_binary(op: &LinearOp, regs: &[f64], state: &mut Adjoints<'_>) {
         let dst = offset(dst_start, element);
         let lhs = offset(lhs_start, element * lhs_stride);
         let rhs = offset(rhs_start, element * rhs_stride);
-        if skips_untaken(state.untaken, state.adj, dst, g, &[lhs, rhs]) {
+        if skips_untaken(state.untaken, state.adj, dst, g, [lhs, rhs]) {
             continue;
         }
         let (dl, dr) = binary_partials(binary, reg(regs, lhs), reg(regs, rhs));
@@ -503,7 +498,7 @@ fn reverse_transpose(op: &LinearOp, state: &mut Adjoints<'_>) {
     // Each destination element is a copy of one source element: `Move`'s rule.
     for (dst, src) in transpose_pairs(op) {
         let g = take_adj(state.adj, dst);
-        if skips_untaken(state.untaken, state.adj, dst, g, &[src]) {
+        if skips_untaken(state.untaken, state.adj, dst, g, [src]) {
             continue;
         }
         add_adj(state.adj, src, g);
@@ -524,7 +519,7 @@ fn reverse_fill(op: &LinearOp, state: &mut Adjoints<'_>) {
     for element in 0..count {
         let dst = offset(dst_start, element);
         let g = take_adj(state.adj, dst);
-        if skips_untaken(state.untaken, state.adj, dst, g, &[value_start]) {
+        if skips_untaken(state.untaken, state.adj, dst, g, [value_start]) {
             continue;
         }
         add_adj(state.adj, value_start, g);

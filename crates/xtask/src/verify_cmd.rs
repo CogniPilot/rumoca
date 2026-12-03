@@ -548,6 +548,15 @@ fn write_parity_config(root: &Path, args: &VerifyMslParityArgs) -> Result<()> {
 
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq)]
 pub(crate) enum VerifyCommand {
+    /// Fetch the pinned reference firmware into a separate estimator benchmark checkout.
+    EstimatorSources { destination: std::path::PathBuf },
+    /// Record source, capture, and result provenance for a native estimator comparison.
+    EstimatorManifest(crate::benchmark_cmd::manifest::Args),
+    /// Screen reference implementations and confirm paired neural-network timings.
+    NeuralBenchmark {
+        config: std::path::PathBuf,
+        output: std::path::PathBuf,
+    },
     /// Architecture-hardening gates (env-var registry, file-size, layering)
     Architecture,
     /// Rust formatting, traversal policy, and clippy
@@ -770,6 +779,13 @@ impl VerifySuite {
 
 pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
     match args.command {
+        VerifyCommand::EstimatorSources { destination } => {
+            crate::benchmark_cmd::estimator_sources(&destination)
+        }
+        VerifyCommand::NeuralBenchmark { config, output } => {
+            crate::benchmark_cmd::neural::run(&config, &output)
+        }
+        VerifyCommand::EstimatorManifest(args) => crate::benchmark_cmd::manifest::run(root, &args),
         VerifyCommand::Lint => run_lint_job(root),
         VerifyCommand::Clippy => test_cmd::run_workspace_clippy(root),
         VerifyCommand::Kani(args) => kani::run(root, &args),

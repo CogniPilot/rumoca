@@ -401,12 +401,22 @@ pub(super) fn refused_message_values<'dae>(
         .flat_map(|assertion| message_values(view, assertion))
     {
         let mut asserting = false;
-        dae::for_each_expression(view, value, |_, node| {
+        dae::for_each_expression_pruned(view, value, |_, node| {
+            // A read of a statement result consumes the value already issued by
+            // the function frame. Its defining call ran before the assertion.
+            if matches!(
+                node.operation(),
+                dae::ExpressionOperation::FunctionValue { .. }
+                    | dae::ExpressionOperation::FunctionConditionalOutput { .. }
+            ) {
+                return false;
+            }
             if let dae::ExpressionOperation::Call { owner, .. } = node.operation() {
                 asserting |= callees
                     .get(&owner)
                     .is_some_and(|callee| !callee.assertions.is_empty());
             }
+            true
         });
         if asserting {
             refused.insert(value);

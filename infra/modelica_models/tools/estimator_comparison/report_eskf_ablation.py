@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 from statistics import median
 
-from manifest import digest
+from native_release import digest
 from replay_eskf_innovations import VARIANTS
 from report_readiness_campaign import METRICS, NATIVE, WINDOWS, indexed, join, write_csv
 
@@ -303,7 +303,7 @@ def report(args):
                 "report_eskf_ablation.py",
                 "report_readiness_campaign.py",
                 "replay_eskf_innovations.py",
-                "manifest.py",
+                "native_release.py",
             )
         },
         comparison_sha256=digest(args.output / "comparison.csv"),

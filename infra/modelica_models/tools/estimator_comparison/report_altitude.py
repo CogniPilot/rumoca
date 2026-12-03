@@ -123,7 +123,7 @@ internal rates, observation/source policies and averaging/delay semantics remain
 stack-specific. Neither this experiment nor its plots establish a general
 algorithm ranking or universal ESKF superiority. See native-configuration-audit
 for the remaining fidelity gaps. Native cores remain unmodified validation
-submodules; partial Modelica ports are not used.
+checkouts; partial Modelica ports are not used.
 
 Open the sibling HTML for interactive metrics/windows and seed ranges. The CSV
 contains every seed/window value. GPS and denied discussion below uses full

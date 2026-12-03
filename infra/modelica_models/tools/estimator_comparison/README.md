@@ -68,22 +68,13 @@ pins before building a native executable.
 ## Native sources
 
 Stable-release replays use PX4 **v1.17.0** and ArduPilot **Copter-4.7.1**.
-Their commit pins are in [`native_release.py`](native_release.py) and match
-the validation submodules. Rumoca is pinned to **0.10.2** in `flake.nix`.
-
-The validation submodules pin upstream source without making it a production
-Modelica dependency. Initialize them in an owned scratch clone:
+The [benchmark manifest](../../../benchmarks/estimation/revisions.json) pins their exact commits. From the Rumoca checkout, prepare both in a separate directory:
 
 ```sh
-validation_sources="$HOME/scratch/modelica_models/validation-sources"
-git clone --no-hardlinks . "$validation_sources"
-git -C "$validation_sources" submodule update --init -- \
-  tools/estimator_comparison/upstream/px4 \
-  tools/estimator_comparison/upstream/ardupilot
+cargo xtask verify estimator-sources "$HOME/scratch/estimator-sources"
 ```
 
-Build with adapters matching the selected replay API and source revision.
-Do not update submodules to a moving remote branch for a reproducible run.
+Supply the resulting px4 and ardupilot checkout paths to the native replay. The fetch is explicit and repeatable. The legacy campaign's provenance writer is now `cargo xtask verify estimator-manifest --help`.
 Native code, generated native probes and their licenses stay outside ESKF
 artifacts; see the [licensing boundary](../../docs/licensing.md).
 

@@ -446,6 +446,7 @@
         # through named shells, and the packaged compiler remains an explicit
         # `nix build .#rumoca` operation.
         devShells.default = mkDevShell [ ];
+        devShells.benchmarks = mkDevShell [ pkgs.git ];
         devShells.full = fullShell;
         devShells.wasm = wasmShell;
         devShells.python = pythonShell;

@@ -25,7 +25,7 @@ use super::super::support;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-fn fixture_span(label: &str) -> Span {
+pub(super) fn fixture_span(label: &str) -> Span {
     Span::from_offsets(SourceId::from_source_name(label), 0, label.len())
 }
 
@@ -45,7 +45,7 @@ fn pattern(
         .expect("fixture structural pattern")
 }
 
-fn full_pattern(rows: usize, columns: usize, span: Span) -> StructuralPattern {
+pub(super) fn full_pattern(rows: usize, columns: usize, span: Span) -> StructuralPattern {
     pattern(
         rows,
         columns,

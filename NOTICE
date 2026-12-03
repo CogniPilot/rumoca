@@ -52,3 +52,10 @@ ocean_web. The wave synthesis follows Jerry Tessendorf's Simulating Ocean
 Water. Model 5613 particulars are from the University of Iowa IIHR ONR
 Tumblehome benchmark.
 https://github.com/CogniPilot/ocean_web
+
+Fluid mesh refinement
+---------------------
+Meshing.triangleBoxBands independently implements the separating-axis
+triangle/box test described by Tomas Akenine-Möller, “Fast 3D Triangle-Box
+Overlap Testing”, Journal of Graphics Tools 6(1), 2001.
+https://doi.org/10.1080/10867651.2001.10487535

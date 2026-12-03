@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from manifest import digest
+from native_release import digest
 from score import read
 
 

@@ -7,6 +7,7 @@
 mod dense_solve_render;
 mod jax_family;
 mod jax_plan;
+mod matrix_input;
 mod mlir_family;
 #[cfg(test)]
 mod render_solve_tests;
@@ -38,12 +39,12 @@ pub(super) use jax_family::render_solve_native_family_jax_function;
 pub(super) use jax_plan::jax_plan_value;
 pub(super) use mlir_family::render_solve_native_family_mlir_function;
 pub(super) use template_partition::{
-    RenderNativeAffineFamily, SolveNativeDenseNodesValue, SolveNativeFamiliesValue,
+    DenseFallback, RenderNativeAffineFamily, SolveNativeDenseNodesValue, SolveNativeFamiliesValue,
     SolveNativeFamilyValue, SolveRowsValue, SolveScalarFallbackRowsValue,
     native_family_template_partition, render_solve_native_family_output_index_wgsl_function,
     render_solve_native_family_output_map_start_function, render_solve_native_family_wgsl_function,
     render_wgsl_kernel_schedule_json_function, render_wgsl_kernel_workgroup_total_function,
-    render_wgsl_native_family_inventory_json_function,
+    render_wgsl_native_family_inventory_json_function, template_partition,
 };
 #[cfg(test)]
 pub(super) use template_partition::{

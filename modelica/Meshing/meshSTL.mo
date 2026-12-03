@@ -17,12 +17,15 @@ impure function meshSTL "Generate and verify an exterior volume mesh, then expor
   input Integer expectedBodyComponents(min=0)=0 "Expected number of wall shells; zero skips this check";
   input Method method=if captureThinSolids then Method.thinWallCartesian else Method.snappedCartesian;
   input String cacheDirectory="" "Optional directory of reusable binary volume meshes";
+  input Integer cellsAcrossGap(min=0)=4 "Desired cells across resolved fluid gaps";
+  input Integer finestWallBand(min=0)=2 "Padding around each finest-level surface facet, in finest cell widths";
+  input Integer gradingCells(min=0)=0 "Intermediate cell widths between refinement levels; zero disables extra grading";
   output Integer cells;
 protected
   PolyMesh mesh;
 algorithm
   mesh:=buildSTL(surfacePath,lower,upper,baseCells,levels,metresPerUnit,snapFraction,layers,layerThickness,growth,
-    refinementBoxes,boxLevels,smoothSurfaceLevel,featureAngle,captureThinSolids,expectedBodyComponents,method,cacheDirectory);
+    refinementBoxes,boxLevels,smoothSurfaceLevel,featureAngle,captureThinSolids,expectedBodyComponents,method,cacheDirectory,cellsAcrossGap,finestWallBand,gradingCells);
   if meshDirectory<>"" then writePolyMesh(meshDirectory,mesh);end if;
   cells:=mesh.nCells;
 end meshSTL;

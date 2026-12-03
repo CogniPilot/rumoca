@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-from manifest import digest, hashes, upstream_revision
+from native_release import SOURCE_PINS, digest, hashes
 from native_delay import replace_once
 from port_parity import compare
 
@@ -33,8 +33,7 @@ static void trace_pair(int operation, int number, const char *field,
 
 
 def audit(args):
-    repo = Path(__file__).resolve().parents[2]
-    baseline_revision = upstream_revision(repo, "ardupilot")
+    baseline_revision = SOURCE_PINS["ardupilot"]
     expected_revision = args.upstream_revision or baseline_revision
     if not re.fullmatch(r"[0-9a-f]{40}", expected_revision):
         raise ValueError("Declare a full immutable upstream commit")
@@ -200,7 +199,7 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, required=True)
     parser.add_argument(
         "--upstream-revision",
-        help="Explicit release commit; defaults to the historical native submodule pin",
+        help="Explicit release commit; defaults to the pinned native comparison revision",
     )
     arguments = parser.parse_args()
     for name in ("port", "upstream", "build", "output"):

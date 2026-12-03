@@ -5,18 +5,20 @@ use crate::error::MlirError;
 use crate::gpu_blob::GpuCompiledBlob;
 use crate::options::MlirTarget;
 use rumoca_ir_solve::SolveModel;
-use std::rc::Rc;
 
 /// A single-trajectory ODE model whose derivative function runs on the GPU.
 ///
-/// Wraps the `CudaDriver`, a loaded PTX module, and per-call device buffers.
-/// `eval_state_derivatives` copies `y` and `p` to device, launches the kernel,
+/// Holds a private CUDA context and model-sized device buffers.
+/// `eval_state_derivatives` copies the changing state, launches the kernel,
 /// and copies `xdot` back in one blocking call.
 pub struct CudaGpuOdeModel {
-    driver: Rc<CudaDriver>,
+    driver: CudaDriver,
     _module: CUmodule,
     func: CUfunction,
-    parameters: Vec<f64>,
+    d_y: CUdeviceptr,
+    d_p: CUdeviceptr,
+    d_out: CUdeviceptr,
+    input_count: usize,
     state_count: usize,
     param_count: usize,
     pub initial_y: Vec<f64>,
@@ -26,36 +28,39 @@ pub struct CudaGpuOdeModel {
 impl CudaGpuOdeModel {
     /// Evaluate `xdot = f(y, p, t)` by launching the GPU kernel.
     pub fn eval_state_derivatives(&self, t: f64, y: &[f64]) -> Result<Vec<f64>, MlirError> {
-        let drv = &self.driver;
-        // Allocate device buffers.
-        let d_y = drv.alloc_f64(y.len().max(1))?;
-        let d_p = drv.alloc_f64(self.param_count.max(1))?;
-        let d_out = drv.alloc_f64(self.state_count.max(1))?;
-
-        drv.copy_h2d(d_y, y)?;
-        drv.copy_h2d(d_p, &self.parameters)?;
-
-        drv.launch_eval_derivative(EvalDerivativeLaunch {
-            func: self.func,
-            d_y,
-            len_y: y.len() as i64,
-            d_p,
-            len_p: self.param_count as i64,
-            t,
-            d_out,
-            len_out: self.state_count as i64,
-            stream: CUstream::null(),
-        })?;
-
-        drv.synchronize()?;
-
-        let mut out = vec![0.0f64; self.state_count];
-        drv.copy_d2h(&mut out, d_out)?;
-
-        drv.free(d_y)?;
-        drv.free(d_p)?;
-        drv.free(d_out)?;
-        Ok(out)
+        let state = y
+            .get(..self.input_count)
+            .ok_or_else(|| MlirError::InvalidInput {
+                operation: "eval_state_derivatives",
+                message: format!(
+                    "expected at least {} state slots, got {}",
+                    self.input_count,
+                    y.len()
+                ),
+            })?;
+        self.driver.in_context(|| {
+            if !state.is_empty() {
+                self.driver.copy_h2d(self.d_y, state)?;
+            }
+            self.driver.launch_eval_derivative(EvalDerivativeLaunch {
+                func: self.func,
+                d_y: self.d_y,
+                len_y: state.len() as i64,
+                d_p: self.d_p,
+                len_p: self.param_count as i64,
+                t,
+                d_out: self.d_out,
+                len_out: self.state_count as i64,
+                stream: CUstream::null(),
+            })?;
+            let mut out = vec![0.0; self.state_count];
+            if out.is_empty() {
+                self.driver.synchronize()?;
+            } else {
+                self.driver.copy_d2h(&mut out, self.d_out)?;
+            }
+            Ok(out)
+        })
     }
 
     pub fn state_count(&self) -> usize {
@@ -82,15 +87,26 @@ pub fn build_cuda_ode_model(
         });
     }
 
-    let driver = Rc::new(CudaDriver::new()?);
+    let driver = CudaDriver::new()?;
     let module = driver.load_ptx(&blob.device_ir)?;
     let func = driver.get_function(module, &blob.entry_point)?;
 
+    let input_count = model.problem.layout.y_scalars();
+    let d_y = driver.alloc_f64(input_count.max(1))?;
+    let d_out = driver.alloc_f64(model.state_scalar_count().max(1))?;
+    let d_p = driver.alloc_f64(model.parameters.len().max(1))?;
+    if !model.parameters.is_empty() {
+        driver.copy_h2d(d_p, &model.parameters.to_vec())?;
+    }
+    driver.restore_previous_context()?;
     Ok(CudaGpuOdeModel {
         driver,
         _module: module,
         func,
-        parameters: model.parameters.to_vec(),
+        d_y,
+        d_p,
+        d_out,
+        input_count,
         state_count: model.state_scalar_count(),
         param_count: model.parameters.len(),
         initial_y: model.initial_y.to_vec(),

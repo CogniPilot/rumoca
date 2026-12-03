@@ -1,6 +1,6 @@
 within Meshing;
 package Cache "Content keys and atomic publication for generated mesh artifacts"
-  constant String generatorVersion="Meshing.meshSTL/1" "Increment when a change affects generated mesh values";
+  constant String generatorVersion="Meshing.meshSTL/3" "Increment when a change affects generated mesh values";
   impure function key
     input String fileName,recipe;
     output String digest;

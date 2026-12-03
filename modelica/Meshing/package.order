@@ -3,7 +3,11 @@ PolyMesh
 readAsciiSTL
 surfaceFeatureFaces
 regularizeSurface
+triangleBoxBands
 markSurfaceCells
+refineFluidGaps
+gradeRefinement
+maxAdjacentStrideRatio
 classifyAndRefine
 buildTopology
 transitionCells
@@ -32,3 +36,4 @@ meshSTL
 ExternalFlowMesh
 writeBodySTL
 Examples
+Flow

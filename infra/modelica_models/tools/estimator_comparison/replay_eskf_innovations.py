@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from manifest import digest
+from native_release import digest
 
 
 VARIANTS = {

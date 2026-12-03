@@ -285,6 +285,11 @@ fn value_definitions(function: &rumoca_core::Function) -> HashMap<VarName, Vec<&
 fn collect_read_names(expression: &Expression, reads: &mut HashSet<VarName>) {
     if let Expression::VarRef { name, .. } = expression {
         reads.insert(name.var_name().clone());
+        if let Some(reference) = name.component_ref()
+            && let [receiver, _, ..] = reference.parts()
+        {
+            reads.insert(VarName::new(&receiver.ident));
+        }
     }
     for child in expression_children(expression) {
         collect_read_names(child, reads);
