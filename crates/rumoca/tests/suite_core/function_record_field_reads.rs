@@ -486,6 +486,38 @@ fn a_supplied_derivative_receives_the_field_states_of_its_function() {
     }
 }
 
+/// The record reaches the call with the supplied derivative through a
+/// function differentiated by its body, which passes it on: `hl(x) = mid(x,
+/// make(x))`, `mid(x, r) = hvl(x, r)`. Differentiating `mid` hands the forward
+/// it received to `hvl_der` unchanged. The preferred state is selected and the
+/// solution is exact, as OpenModelica gives (x(1) = 1.41422). MSL does not use
+/// this shape yet.
+#[test]
+fn a_function_differentiated_through_its_body_passes_a_field_state_on() {
+    let source = PREFERRED
+        .replace("READ", "r.a")
+        .replace(
+            "  function hl\n",
+            "  function mid\n    input Real x;\n    input R r;\n    output Real h;\n  algorithm\n    h := hvl(x, r);\n  end mid;\n  function hl\n",
+        )
+        .replace("h := hvl(x, make(x));", "h := mid(x, make(x));");
+    assert!(source.contains("mid(x, make(x))"), "the fixture changed");
+    assert_eq!(
+        super::state_select_priorities::integrated(&source, "Preferred"),
+        ["x"]
+    );
+    let result = simulate("Preferred", &source).expect("the preferred state integrates");
+    let x = column(&result, "x");
+    for (sample, time) in result.times.iter().enumerate() {
+        let expected = (1.0 + time).sqrt();
+        assert!(
+            (x[sample] - expected).abs() < 1e-5,
+            "x({time}) = {}, expected {expected}",
+            x[sample]
+        );
+    }
+}
+
 /// The derivative's reads are checked like any other: one that reads the
 /// field the other arm wrote fails at that read, when its path executes.
 #[test]
