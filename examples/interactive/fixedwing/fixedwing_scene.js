@@ -236,23 +236,9 @@ ctx.onFrame = function (api) {
   const get = api.get;
   if (!s.aircraft) return;
 
-  const px = get("px") ?? 0, py = get("py") ?? 0, pz = get("pz") ?? 100;
-  const q0 = get("q0") ?? 1, q1 = get("q1") ?? 0, q2 = get("q2") ?? 0, q3 = get("q3") ?? 0;
-
-  // Body->world DCM (FLU).
-  const R11 = 1 - 2 * (q2 * q2 + q3 * q3), R12 = 2 * (q1 * q2 - q0 * q3), R13 = 2 * (q1 * q3 + q0 * q2);
-  const R21 = 2 * (q1 * q2 + q0 * q3), R22 = 1 - 2 * (q1 * q1 + q3 * q3), R23 = 2 * (q2 * q3 - q0 * q1);
-  const R31 = 2 * (q1 * q3 - q0 * q2), R32 = 2 * (q2 * q3 + q0 * q1), R33 = 1 - 2 * (q1 * q1 + q2 * q2);
-
-  // World (FLU) -> three via A' = {fwd,left,up}->{left,up,fwd}: pos [py,pz,px].
-  const tx = py, ty = pz, tz = px;
-  // Orientation M' = A' R A'^-1 (airplane mesh is left wing +X).
-  s.aircraft.matrix.set(
-    R22, R23, R21, tx,
-    R32, R33, R31, ty,
-    R12, R13, R11, tz,
-    0, 0, 0, 1,
-  );
+  const body = api.frames.get("body");
+  const [tx, ty, tz] = body.elements.slice(12, 15);
+  s.aircraft.matrix.copy(body);
   s.aircraft.matrixWorldNeedsUpdate = true;
 
   // Control-surface deflections (rad), exaggerated slightly for visibility,
@@ -289,17 +275,19 @@ ctx.onFrame = function (api) {
   s.trail.geometry.setDrawRange(0, Math.min(s.trailCount, s.MAX_TRAIL));
 
   // Chase camera — follow position and heading (yaw only).
-  const c = api.cam;
-  c.target.set(tx, ty, tz);
-  const heading = Math.atan2(R21, R11);   // nose direction in three (col2 = R21,R31,R11)
-  const ang = c.angle + heading;
-  api.camera.position.set(
-    tx + c.dist * Math.sin(ang) * Math.cos(c.elev),
-    ty + c.dist * Math.sin(c.elev),
-    tz + c.dist * Math.cos(ang) * Math.cos(c.elev),
-  );
-  api.camera.position.y = Math.max(api.camera.position.y, 0.5);
-  api.camera.lookAt(c.target);
+  if (api.cameraMode === "scene") {
+    const c = api.cam;
+    c.target.set(tx, ty, tz);
+    const heading = Math.atan2(body.elements[8], body.elements[10]);
+    const ang = c.angle + heading;
+    api.camera.position.set(
+      tx + c.dist * Math.sin(ang) * Math.cos(c.elev),
+      ty + c.dist * Math.sin(c.elev),
+      tz + c.dist * Math.cos(ang) * Math.cos(c.elev),
+    );
+    api.camera.position.y = Math.max(api.camera.position.y, 0.5);
+    api.camera.lookAt(c.target);
+  }
 
   if (s.haze) s.haze.position.copy(api.camera.position);
 };

@@ -1,0 +1,2 @@
+replace_source_roots = true
+source_roots = ["../../../modelica/Rumoca"]

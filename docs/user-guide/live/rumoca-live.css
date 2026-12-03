@@ -215,6 +215,10 @@
     touch-action: none;
 }
 
+.rumoca-live-interactive-host canvas[hidden] {
+    display: none;
+}
+
 .rumoca-interactive-flight-hud {
     position: absolute;
     inset: 0;
@@ -261,10 +265,6 @@
     touch-action: none;
 }
 
-.rumoca-interactive-controls.is-capturing .rumoca-interactive-capture-toggle {
-    border-color: #7fc7ff;
-    background: rgba(16, 103, 153, 0.9);
-}
 
 .rumoca-live-radial-controls {
     display: flex;
@@ -414,7 +414,7 @@
 }
 
 .rumoca-live-progress-indeterminate {
-    width: 100% !important;
+    width: calc(100% + 34px) !important;
     background: repeating-linear-gradient(
         -45deg, #2470c2 0 12px, #7db4e8 12px 24px);
     background-size: 200% 100%;
@@ -422,8 +422,8 @@
 }
 
 @keyframes rumoca-live-progress-slide {
-    from { background-position: 0 0; }
-    to { background-position: 34px 0; }
+    from { transform: translateX(-34px); }
+    to { transform: translateX(0); }
 }
 
 .rumoca-live-gpu {
@@ -451,4 +451,61 @@
 .rumoca-live-tuner input[type="range"] {
     flex: 1;
     max-width: 18em;
+}
+
+/* Keep the complete source for mdBook's Copy button and print stylesheet. */
+@media screen {
+    pre.rumoca-readonly-listing > code { display: none; }
+}
+pre.rumoca-readonly-listing { white-space: normal; }
+.rumoca-listing-editor { width: 100%; }
+@media print {
+    .rumoca-listing-editor { display: none; }
+}
+.rumoca-live-toolbar [hidden] { display: none; }
+
+.rumoca-live-interactive:has(.balloon-observer) {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+}
+.rumoca-live-interactive:has(.balloon-observer) .rumoca-live-interactive-help { grid-column: 1 / -1; }
+.balloon-observer { display: flex; flex-direction: column; gap: .65rem; padding: .8rem; background: #142831; color: #edf4f1; }
+.balloon-observer canvas { width: 100%; height: auto; image-rendering: pixelated; }
+.balloon-observer output { font-variant-numeric: tabular-nums; }
+@media (max-width: 650px) {
+    .rumoca-live-interactive:has(.balloon-observer) { grid-template-columns: minmax(0,1fr); }
+}
+
+.aircraft-study canvas { display:block; width:100%; height:clamp(250px,52vw,440px); touch-action:none; cursor:grab; }
+.aircraft-controls { display:flex; flex-wrap:wrap; gap:.7em; align-items:center; margin:.5em 0; }
+.aircraft-study i { display:inline-block; width:8em; height:.65em; background:linear-gradient(90deg,#386cc1,#29c0c6,#e2e9cc,#f4a951,#ca4946); }
+.aircraft-study details { overflow:auto; }
+.aircraft-study details div { display:flex; flex-wrap:wrap; align-items:flex-start; gap:1em; }
+.aircraft-study table { font-size:.86em; }
+.aircraft-study form {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6em;padding:.6em 0}
+.aircraft-study form input,.aircraft-study form select {display:block;width:95%}
+
+#optimization-replay {background:#142831;color:#e2eef1;border-radius:.5em;overflow:hidden;margin:1.25em 0;padding:1em;scroll-margin-top:4rem}
+.replay-metrics,.replay-transport,.replay-insets {display:flex;gap:1em;align-items:center}
+.replay-metrics {justify-content:space-between;flex-wrap:wrap;font-size:.83em;color:#bbced2}
+.replay-metrics strong {display:block;color:#edf4f3;font:600 1.6em system-ui;font-variant-numeric:tabular-nums}
+.replay-plane {width:100%;height:clamp(185px,39vw,340px);display:block;touch-action:none;cursor:grab}
+.replay-insets figure {flex:1;min-width:0;margin:0}
+.replay-insets figcaption,#optimization-replay output {font-size:.8em;color:#b7cbd0}
+.replay-insets canvas {display:block;width:100%;height:100px}
+.replay-transport {margin:.8em 0 .25em;flex-wrap:wrap}
+.replay-transport button,.replay-transport select {padding:.35em .65em;color:#e2eef1;background:#253f48;border:1px solid #61828a;border-radius:.3em}
+.replay-transport button {min-width:8.5em;cursor:pointer}
+.replay-transport input {flex:1;min-width:5em;accent-color:#76dece}
+@media(max-width:550px){.replay-metrics,.replay-insets,.replay-transport{gap:.45em}.replay-insets figcaption{min-height:2.6em}.replay-metrics strong{font-size:1.35em}}
+.aircraft-layers {display:flex;flex-wrap:wrap;gap:.35em .85em;margin:.5em 0;font: .86em system-ui}
+.aircraft-layers label {white-space:nowrap}
+.aircraft-layers input {accent-color:#78d7c7}
+.pressure-key i {display:inline-block;width:5em;height:.55em;background:linear-gradient(90deg,#386cc1,#29c0c6,#e2e9cc,#f4a951,#ca4946)}
+.spar-reading {font-size:.85em;margin:.4em 0}
+.rumoca-live-radial > #optimization-replay,.rumoca-live-radial > .aircraft-study {width:100%;box-sizing:border-box}
+.replay-settings > label {display:inline-flex;align-items:center;gap:.5em;font-size:.9em}
+.replay-settings > label select {color:#e2eef1;background:#253f48;border:1px solid #61828a;border-radius:.3em;padding:.25em .4em}
+@media(max-width:550px) {
+  .replay-insets {display:grid;grid-template-columns:1fr}
+  .replay-insets figcaption {min-height:0}
 }

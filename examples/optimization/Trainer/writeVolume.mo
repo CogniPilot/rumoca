@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+within Trainer;
+impure function writeVolume "March laminar incompressible momentum on the common geometry and export a span station"
+  input String fileName;
+  input Real x[:],tail,v[3];
+  input Integer steps,levels;
+  input Real bend[:]=zeros(0);
+protected
+  Rumoca.Meshing.PolyMesh mesh;
+  Real u[:,3],flux[:],imbalance,courant,dt;
+  Integer internalCount,wallCount,openCount,iterations;
+algorithm
+  mesh:=volumeMesh(x,tail,levels,bend);
+  internalCount:=sum({if mesh.neighbour[f]>0 then 1 else 0 for f in 1:mesh.nFaces});
+  wallCount:=sum({if mesh.patch[f]==7 then 1 else 0 for f in 1:mesh.nFaces});
+  openCount:=mesh.nFaces-internalCount-wallCount;
+  assert(wallCount>0 and steps>=1,"Need a resolved aircraft wall and a transient advance");
+  dt:=0.0007/2^levels;
+  (u,flux,imbalance,courant,iterations):=Rumoca.CFD.FiniteVolume.fixedBoundaryFlow(mesh.nCells,mesh.owner,
+    mesh.neighbour,mesh.first,mesh.corners,mesh.points,mesh.patch,{false,false,false,false,false,false,true},
+    {v for p in 1:7},1.7e-5,v,dt,1e-5,steps,3000,internalCount,wallCount,openCount);
+
+  writeRow(fileName,"ns",{mesh.nCells,wallCount,dt*steps,imbalance,courant,iterations});
+  writeMeshSlice(fileName,"cell",mesh,u);
+end writeVolume;

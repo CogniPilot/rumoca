@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+// MODELICAPATH includes the Rumoca and Trainer package parents.
+if getEnvironmentVar("MODELICAPATH")<>"" then
+  setModelicaPath(getEnvironmentVar("MODELICAPATH")+":"+getModelicaPath());
+end if;
+msl:=getEnvironmentVar("MSL_ROOT");
+if msl<>"" then
+  loaded:=loadFile(msl+"/Complex.mo") and loadFile(msl+"/ModelicaServices/package.mo") and loadFile(msl+"/Modelica/package.mo");
+else
+  loaded:=loadModel(Modelica,{"4.1.0"});
+end if;
+if not loaded or not loadModel(Rumoca) or not loadModel(Trainer) then
+  print(getErrorString());exit(1);
+end if;
+checked:=Trainer.verify();
+structureChecked:=Trainer.verifyStructure();
+if not structureChecked then print(getErrorString());exit(1);end if;
+if not checked then print(getErrorString());exit(1);end if;
+sphereError:=Trainer.verifyPanels();
+if sphereError>0.09 then print("Sphere pressure check failed\n");exit(1);end if;
+artifacts:=buildModel(Trainer.Study,stopTime=0);
+if artifacts[1]=="" then print(getErrorString());exit(1);end if;

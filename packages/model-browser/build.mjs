@@ -9,7 +9,7 @@ const out = resolve(process.argv[2] || join(repo, 'target/model-browser'));
 const library = join(repo, 'modelica/Rumoca');
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
 const items = [];
-const displayNames = {McAllisterPark: 'McAllister Park', Hobie16: 'Hobie 16', Cubs2: 'Sport Cub S2', Rdd2: 'RDD2', Microduck: 'MicroDuck',
+const displayNames = {BoschMicFusion9000: 'Bosch MIC IP fusion 9000i', McAllisterPark: 'McAllister Park', Hobie16: 'Hobie 16', Cubs2: 'Sport Cub S2', Rdd2: 'RDD2', Microduck: 'MicroDuck',
   OnrTumblehome: 'ONR Tumblehome', Humpback: 'Humpback whale', GreatWhite: 'Great white shark', IihrWaveBasin: 'IIHR Wave Basin', AucklandTwistedWindTunnel: 'Auckland Twisted Wind Tunnel'};
 const title = id => displayNames[id] || id.replace(/([a-z])([A-Z0-9])/g, '$1 $2');
 const directories = path => readdirSync(path, {withFileTypes: true})

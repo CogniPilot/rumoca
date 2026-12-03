@@ -19,12 +19,11 @@ vehicle or flight software.
 | `rumoca-scenario.toml` | Realtime simulation, tunable parameters, viewer telemetry, and controls |
 | `rumoca-scenario.controller-galec-production.toml` | eFMI Algorithm Code + Production Code export of the shared discrete feedback law |
 | `reusable_booster_scene.js` | Three.js ocean, drone ship, scale-correct booster, plumes, and trajectory display |
-| `../../../target/cmm/CMM-a642c381/LieGroups/package.mo` | Pinned CogniPilot LieGroups dependency |
+| `../../../modelica/Rumoca/LieGroups/package.mo` | Quaternion and extended-pose operations from the Rumoca Modelica Library |
 
 ## Running
 
 ```bash
-cargo xtask repo modelica-deps ensure
 cargo run -p rumoca --release -- \
   sim -c examples/interactive/reusable_booster/rumoca-scenario.toml
 ```
@@ -96,7 +95,7 @@ Xref = (pref, vref, Rref)
 xi   = Log(X^-1 Xref)
 ```
 
-using `LieGroups.SE23.Quat.inverse`, `product`, and `log_map`. The
+using `Rumoca.LieGroups.SE23.Quat.inverse`, `product`, and `log_map`. The
 log-linear correction uses the library's full left Jacobian:
 
 ```text
@@ -132,7 +131,7 @@ and C99 Production Code with:
 cargo run -p rumoca -- \
   compile examples/interactive/reusable_booster/ReusableBoosterLanding.mo \
   --model ReusableBoosterEmbeddedControlLaw \
-  --source-root target/cmm/CMM-a642c381 \
+  --source-root modelica/Rumoca \
   --target galec-production \
   --output examples/interactive/reusable_booster/gen/control_law_efmu
 ```
@@ -143,7 +142,7 @@ same target in the code-generation editor.
 ## GPS/IMU Estimator
 
 The filter state is `(p, v, R)` on `SE_2(3)`. At 10 Hz it passes sampled
-specific force and body rate to CMM's `LieGroups.SE23.Quat.exp_mixed`, with
+specific force and body rate to the library's `Rumoca.LieGroups.SE23.Quat.exp_mixed`, with
 world-frame gravity and the nilpotent position-velocity coupling matrix. That
 function is the library implementation of the closed-form mixed-invariant
 prediction in Purdue's
@@ -192,7 +191,7 @@ allows the suspension a bounded interval to establish stable support. Unsafe
 contact, or failure to establish support before that interval expires, latches
 a crash. `R` clears either state.
 
-Press `Capture` to control the scene camera. Mouse movement orbits and tilts,
+Click the scene to control the camera. Mouse movement orbits and tilts,
 middle/right drag pans, the wheel zooms, and `Escape` releases capture.
 
 ## Model Scope
@@ -201,3 +200,7 @@ The stage geometry, engine layout, landing mass, inertia, throttle floor,
 controller gains, RCS thrust, and contact coefficients are representative
 values selected for a stable, inspectable terminal-landing example. They are
 not intended to reproduce any particular operational vehicle.
+
+The marine steel deck and weathered airframe base-colour textures in
+`examples/assets/reusable_booster` were generated with OpenAI ImageGen for
+this example and are distributed under the repository's Apache-2.0 license.

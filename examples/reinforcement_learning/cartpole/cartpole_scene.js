@@ -108,7 +108,7 @@ ctx.onFrame = function(api) {
   state.pole.rotation.z=-(Number(get('theta'))||0);
   state.buttons.forEach(button=>button.disabled=!trained || Number(get('bump'))!==0);
   state.status.textContent=trained?'Policy frozen · try a 0.3 s bump':'Learning in Modelica · Realtime / Fast controls below';
-  updateCapturedOrbit(api);
+  applyOrbitView(api,false);
   updateLearningPanels(api);
   state.detail.textContent=`Episode ${get('episode')} · best ${Number.isFinite(get('best'))?get('best')+' / 500 steps':(Number(get('bestScore'))>-1e8?Number(get('bestScore')).toFixed(2)+' reward':'awaiting first episode')} · t=${time.toFixed(2)} s · x=${Number(get('x')).toFixed(2)} m · bump=${Number(get('bump')).toFixed(0)} N · rail hits=${Number(get('railHits'))||0} · tilt=${(Number(get('theta'))*180/Math.PI).toFixed(1)}°`;
 };
@@ -231,6 +231,7 @@ function pinchGeometry(pointers) {
 function installOrbit(api) {
   const {canvas,state}=api;
   const pointers=new Map();
+  canvas.dataset.pointerControls="scene";
   canvas.style.touchAction='none';canvas.style.cursor='grab';
   canvas.setAttribute('aria-label','3D cart-pole: drag to rotate, pinch or scroll to zoom');
   homeView(api);
@@ -262,13 +263,4 @@ function installOrbit(api) {
     zoomView(api,Math.exp(-event.deltaY*0.001));event.preventDefault();
   },{passive:false});
   canvas.addEventListener('contextmenu',event=>event.preventDefault());
-}
-function updateCapturedOrbit(api) {
-  const pointer=api.pointer;
-  if(pointer?.captured) {
-    if(pointer.buttons&6)panView(api,pointer.dx,pointer.dy);
-    else orbitView(api,pointer.dx,pointer.dy);
-    if(pointer.wheel)zoomView(api,Math.exp(-pointer.wheel*0.001));
-  }
-  applyOrbitView(api,false);
 }

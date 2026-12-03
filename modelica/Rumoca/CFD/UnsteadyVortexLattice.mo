@@ -114,12 +114,16 @@ package UnsteadyVortexLattice "Ring lattice with a finite, prescribed-convection
       newWake[4,:]:=corners[source,3,:];
       newWake[2,:]:=(if previousRows>0 then previousWake[strip,1,1,:] else corners[source,2,:])+wakeOffset;
       newWake[3,:]:=(if previousRows>0 then previousWake[strip,1,4,:] else corners[source,3,:])+wakeOffset;
-      wake[strip,:,:,:]:={if age==1 then newWake[vertex,axis]
-        elseif age<=wakeRows then previousWake[strip,age-1,vertex,axis]+wakeOffset[axis]
-        else previousWake[strip,age,vertex,axis]
-        for axis in 1:3,vertex in 1:4,age in 1:size(previousWake,2)};
-      wakeStrength[strip,:]:={if age>1 and age<=wakeRows then previousWakeStrength[strip,age-1]
-        else previousWakeStrength[strip,age] for age in 1:size(previousWake,2)};
+      for age in 1:wakeRows loop
+        if age==1 then
+          wake[strip,age,:,:]:=newWake;
+        else
+          for vertex in 1:4 loop
+            wake[strip,age,vertex,:]:=previousWake[strip,age-1,vertex,:]+wakeOffset;
+          end for;
+          wakeStrength[strip,age]:=previousWakeStrength[strip,age-1];
+        end if;
+      end for;
     end for;
 
     matrix:=zeros(size(corners,1),size(corners,1));

@@ -4,14 +4,12 @@
 // editor windows backed by the Rumoca WASM package: syntax highlighting,
 // LSP completion/hover/diagnostics, one-click simulation with an inline plot,
 // and a "Show DAE" view of the flattened system. Blocks marked
-// `modelica,codegen` use a smaller GALEC code-generation widget.
+// `modelica,codegen` use the same scenario controls for code generation.
 //
-// Loading strategy:
-//   - Monaco loads from generated local vendor assets when a page contains at
-//     least one interactive block. If those assets are absent, the widget falls
-//     back to a plain editable textarea.
-//   - The Rumoca WASM package loads lazily on first interaction (editor
-//     focus or a toolbar click), so reading a page stays cheap.
+// Use the gpu fence flag for a GPU example enabled by default, gpu-optional
+// to offer it unchecked, and live-inputs for examples with a live input path.
+// Static listings use read-only Monaco without starting the compiler.
+// Runnable chapters prepare the compiler while the reader opens the editor.
 //
 // Page layout assumptions (see dev-guide "Docs and Pages"):
 //   GitHub Pages:  /user-guide/...  with the package at /pkg/<subdir>/ and
@@ -142,7 +140,16 @@
         return candidates;
     }
 
-    async function locatePkgBase() {
+    let pkgBasePromise;
+    function locatePkgBase() {
+        pkgBasePromise ??= probePkgBase().catch(error => {
+            pkgBasePromise = null;
+            throw error;
+        });
+        return pkgBasePromise;
+    }
+
+    async function probePkgBase() {
         for (const base of pkgBaseCandidates()) {
             const probe = pageUrl(base + 'rumoca_bind_wasm.js');
             try {
@@ -267,6 +274,21 @@
         return visualizationSharedPromise;
     }
 
+    let compiledCompilerPromise;
+    function compiledCompiler(base) {
+        if (!compiledCompilerPromise) {
+            compiledCompilerPromise = (async () => {
+                const response = await fetch(new URL('rumoca_bind_wasm_bg.wasm', base));
+                if (!response.ok) throw new Error('Could not download the compiler: ' + response.status);
+                if (WebAssembly.compileStreaming && response.headers.get('content-type')?.split(';')[0] === 'application/wasm') {
+                    return WebAssembly.compileStreaming(response);
+                }
+                return WebAssembly.compile(await response.arrayBuffer());
+            })().catch(error => { compiledCompilerPromise = null; throw error; });
+        }
+        return compiledCompilerPromise;
+    }
+
     function loadWasm() {
         if (!wasmModulePromise) {
             wasmRequested = true;
@@ -274,8 +296,10 @@
             wasmModulePromise = (async () => {
                 const base = await locatePkgBase();
                 resolvedPkgBase = base;
-                const module = await import(base + 'rumoca_bind_wasm.js');
-                await module.default();
+                const [module, compiler] = await Promise.all([
+                    import(base + 'rumoca_bind_wasm.js'), compiledCompiler(base),
+                ]);
+                await module.default({ module_or_path: compiler });
                 return module;
             })();
             wasmModulePromise.then(
@@ -307,9 +331,7 @@
                 let lastError = null;
                 for (const candidate of candidates) {
                     try {
-                        const url = new URL(candidate, window.location.href);
-                        url.searchParams.set('rumoca_live_runtime', String(Date.now()));
-                        return await import(url.href);
+                        return await import(new URL(candidate, window.location.href).href);
                     } catch (error) {
                         lastError = error;
                     }
@@ -333,9 +355,7 @@
                 let lastError = null;
                 for (const candidate of candidates) {
                     try {
-                        const url = new URL(candidate, window.location.href);
-                        url.searchParams.set('rumoca_live_interactive', String(Date.now()));
-                        return await import(url.href);
+                        return await import(new URL(candidate, window.location.href).href);
                     } catch (error) {
                         lastError = error;
                     }
@@ -418,8 +438,10 @@
 
     async function loadWorkspaceSourcesForFocus(focusPath) {
         const sources = {};
-        for (const path of workspaceConfigPathsForFocus(focusPath)) {
-            const text = await fetchWorkspaceConfig(path);
+        const paths = workspaceConfigPathsForFocus(focusPath);
+        const texts = await Promise.all(paths.map(fetchWorkspaceConfig));
+        for (const [index, path] of paths.entries()) {
+            const text = texts[index];
             if (text !== null) {
                 sources[path] = text;
             }
@@ -446,16 +468,20 @@
     // as `@cognipilot/rumoca/gpu`. Exposes probeGpu/buildGpuProgram/
     // runGpuSimulation. Returns null if unavailable (older package without it).
     function loadGpuDriver() {
-        if (!gpuDriverPromise && resolvedPkgBase) {
-            const url = new URL(resolvedPkgBase + 'rumoca_gpu.js', window.location.href);
-            url.searchParams.set('rumoca_live_gpu', String(Date.now()));
-            gpuDriverPromise = import(url.href)
-                .catch(() => {
-                    gpuDriverPromise = null;
-                    return null;
-                });
+        if (!gpuDriverPromise) {
+            gpuDriverPromise = locatePkgBase()
+                .then(base => import(new URL('rumoca_gpu.js', base).href))
+                .catch(() => { gpuDriverPromise = null; return null; });
         }
-        return gpuDriverPromise || Promise.resolve(null);
+        return gpuDriverPromise;
+    }
+
+    let gpuAvailablePromise;
+    function guideGpuAvailable() {
+        gpuAvailablePromise ??= loadGpuDriver()
+            .then(driver => driver.probeGpu())
+            .then(() => true, () => false);
+        return gpuAvailablePromise;
     }
 
     // -----------------------------------------------------------------
@@ -472,6 +498,7 @@
 
     function buildSimWorkerSource(pkgBase) {
         return `
+import { editorQuery } from '${pageUrl(bookRoot() + 'assets/guide-editor-worker.js')}';
 import init, * as rumoca from '${pkgBase}rumoca_bind_wasm.js';
 import {
     ensureParsedSourceRootCache,
@@ -481,8 +508,13 @@ import {
     simulateModelWithRuntime,
 } from '${pkgBase}rumoca_runtime.js';
 const GALEC_CODEGEN_TARGETS = new Set(['galec', 'galec-production', 'embedded-c-galec']);
-const ready = init();
+let ready;
 self.onmessage = async (event) => {
+    if (event.data.initialize) {
+        ready = event.data.compiler ? init({ module_or_path: event.data.compiler }) : init();
+        ready.catch(() => {}); // The first operation reports initialization failures.
+        return;
+    }
     const { id, action, args } = event.data;
     try {
         await ready;
@@ -545,40 +577,9 @@ self.onmessage = async (event) => {
                 );
                 result = JSON.stringify(Array.isArray(rendered?.files) ? rendered.files : []);
             }
-        } else if (action === 'rumoca.model.parameterMetadata') {
-            await ensureParsedSourceRootCache(rumoca, args.sourceRootCacheUrl || '');
-            if (typeof rumoca.model_parameter_metadata !== 'function') {
-                throw new Error('model_parameter_metadata missing in this WASM build');
-            }
-            result = rumoca.model_parameter_metadata(args.source || '', args.modelName || '');
-        } else if (action === 'diagnostics') {
-            await ensureParsedSourceRootCache(rumoca, args.sourceRootCacheUrl || '');
-            if (typeof rumoca.lsp_diagnostics !== 'function') {
-                throw new Error('lsp_diagnostics missing in this WASM build');
-            }
-            result = rumoca.lsp_diagnostics(args.source || '');
-        } else if (action === 'completion') {
-            await ensureParsedSourceRootCache(rumoca, args.sourceRootCacheUrl || '');
-            if (typeof rumoca.lsp_completion !== 'function') {
-                throw new Error('lsp_completion missing in this WASM build');
-            }
-            result = rumoca.lsp_completion(
-                args.source || '',
-                args.line || 0,
-                args.character || 0
-            );
-        } else if (action === 'hover') {
-            await ensureParsedSourceRootCache(rumoca, args.sourceRootCacheUrl || '');
-            if (typeof rumoca.lsp_hover !== 'function') {
-                throw new Error('lsp_hover missing in this WASM build');
-            }
-            result = rumoca.lsp_hover(
-                args.source || '',
-                args.line || 0,
-                args.character || 0
-            );
         } else {
-            throw new Error('unknown action ' + action);
+            await ensureParsedSourceRootCache(rumoca, args.sourceRootCacheUrl || '');
+            result = editorQuery(rumoca, action, args);
         }
         self.postMessage({ id, ok: true, result });
     } catch (error) {
@@ -607,13 +608,56 @@ self.onmessage = async (event) => {
         }
     }
 
+    const editorWorkers = new Map();
+
+    function sharedEditorRequest(base, action, args) {
+        const library = args.sourceRootCacheUrl;
+        let client = editorWorkers.get(library);
+        if (!client) {
+            const url = new URL(pageUrl(bookRoot() + 'assets/guide-editor-worker.js'));
+            url.searchParams.set('pkg', base);
+            url.searchParams.set('library', library);
+            const worker = new SharedWorker(url, { type: 'module', extendedLifetime: true });
+            client = { worker, pending: new Map(), nextId: 0 };
+            editorWorkers.set(library, client);
+            worker.port.onmessage = ({ data }) => {
+                const pending = client.pending.get(data.id);
+                if (!pending) return;
+                client.pending.delete(data.id);
+                if (data.ok) pending.resolve(data.result);
+                else pending.reject(new Error(data.error));
+            };
+            worker.onerror = event => {
+                editorWorkers.delete(library);
+                for (const pending of client.pending.values()) {
+                    pending.reject(new Error(event.message || 'Editor worker failed'));
+                }
+                client.pending.clear();
+                worker.port.close();
+            };
+        }
+        return new Promise((resolve, reject) => {
+            const id = client.nextId++;
+            client.pending.set(id, { resolve, reject });
+            client.worker.port.postMessage({ id, action, args });
+        });
+    }
+
     function loadSimWorker() {
         if (!simWorkerPromise) {
             simWorkerPromise = (async () => {
                 const base = await locatePkgBase();
-                const blob = new Blob([buildSimWorkerSource(base)], { type: 'text/javascript' });
-                const worker = new Worker(URL.createObjectURL(blob), { type: 'module' });
+                const compiler = await compiledCompiler(base);
                 const pending = new Map();
+                const url = URL.createObjectURL(new Blob([buildSimWorkerSource(base)], { type: 'text/javascript' }));
+                const worker = new Worker(url, { type: 'module' });
+                URL.revokeObjectURL(url);
+                try {
+                    worker.postMessage({ initialize: true, compiler });
+                } catch (error) {
+                    if (error.name !== 'DataCloneError') throw error;
+                    worker.postMessage({ initialize: true });
+                }
                 let nextId = 1;
                 const failAll = (failure) => {
                     for (const entry of pending.values()) {
@@ -642,11 +686,18 @@ self.onmessage = async (event) => {
                 };
                 worker.onerror = (event) => {
                     const failure = new Error(event.message || 'simulation worker failed');
+                    worker.terminate();
+                    simWorkerPromise = null;
                     failAll(failure);
                 };
                 return {
-                    request(action, args, signal) {
+                    async request(action, args, signal) {
                         throwIfAborted(signal);
+                        if (!signal && args.sourceRootCacheUrl && typeof SharedWorker === 'function'
+                            && ['diagnostics', 'hover', 'completion', 'rumoca.model.parameterMetadata'].includes(action)) {
+                            try { return await sharedEditorRequest(base, action, args); }
+                            catch { /* Module shared workers are optional. */ }
+                        }
                         return new Promise((resolve, reject) => {
                             const id = nextId++;
                             const onAbort = () => {
@@ -1232,7 +1283,7 @@ self.onmessage = async (event) => {
     }
 
     // Render a time-series plot of the selected series as an inline SVG.
-    function renderPlot(container, times, series) {
+    function renderPlot(container, times, series, xLabel = 'time [s]') {
         const width = 640;
         const height = 320;
         const margin = { left: 56, right: 12, top: 12, bottom: 56 };
@@ -1300,7 +1351,7 @@ self.onmessage = async (event) => {
             x: margin.left + plotW / 2, y: margin.top + plotH + 36,
             'text-anchor': 'middle', class: 'rumoca-live-plot-axis',
         });
-        xAxis.textContent = 'time [s]';
+        xAxis.textContent = xLabel;
         svg.appendChild(xAxis);
 
         series.forEach((s, index) => {
@@ -1522,6 +1573,7 @@ self.onmessage = async (event) => {
         const stop = () => {
             playing = false;
             playBtn.textContent = '▶';
+            playBtn.setAttribute('aria-label', 'Play animation');
             if (rafId !== null) {
                 cancelAnimationFrame(rafId);
                 rafId = null;
@@ -1533,7 +1585,7 @@ self.onmessage = async (event) => {
         // loop while the button still reads "playing".
         const draw = (frame) => {
             try {
-                clock.textContent = drawFrame(clampFrame(frame)) || '';
+                clock.textContent = drawFrame(clampFrame(frame), playing) || '';
             } catch (error) {
                 stop();
                 clock.textContent = `draw error: ${error.message || error}`;
@@ -1550,18 +1602,22 @@ self.onmessage = async (event) => {
         playBtn.addEventListener('click', () => {
             if (playing) {
                 stop();
+                draw(Number(slider.value));
                 return;
             }
             playing = true;
             playBtn.textContent = '⏸';
+            playBtn.setAttribute('aria-label', 'Pause animation');
             // Delta-time accumulation: robust to rAF timestamp skew and to
             // pauses, and resumes from the current slider position.
             let framePos = Number(slider.value) >= times.length - 1
                 ? 0 : Number(slider.value);
+            draw(framePos);
             let lastTick = null;
             const framesPerMs = (times.length - 1) / playDurationMs;
             const step = (now) => {
-                if (!playing) {
+                if (!playing || !container.isConnected) {
+                    stop();
                     return;
                 }
                 if (lastTick !== null) {
@@ -1571,11 +1627,9 @@ self.onmessage = async (event) => {
                 lastTick = now;
                 const frame = clampFrame(framePos);
                 slider.value = String(frame);
+                if (frame >= times.length - 1) stop();
                 draw(frame);
-                if (frame >= times.length - 1) {
-                    stop();
-                    return;
-                }
+                if (!playing) return;
                 rafId = requestAnimationFrame(step);
             };
             rafId = requestAnimationFrame(step);
@@ -1724,7 +1778,7 @@ self.onmessage = async (event) => {
                             widget.liveInputs[interactiveInput] = value;
                         }
                     }
-                    if (liveCheck.checked && !structural) {
+                    if (widget.liveInputsEnabled() && !structural) {
                         return;
                     }
                     if (widget.busy) {
@@ -1769,9 +1823,10 @@ self.onmessage = async (event) => {
                     widget.hideDefaultPlot = true;
                 }
             },
-            plotSeries: (seriesNames) => {
+            plotSeries: (seriesNames, xLabel) => {
                 if (widget) {
                     widget.plotSeries = Array.isArray(seriesNames) ? seriesNames.slice() : [];
+                    widget.plotXLabel = xLabel;
                 }
             },
             makeCanvas: (width, height) => makeCanvas(container, width, height),
@@ -1992,547 +2047,6 @@ self.onmessage = async (event) => {
         };
     }
 
-    function buildGalecCodegenWidget(codeEl, monaco) {
-        const pre = codeEl.parentElement;
-        let originalSource = codeEl.textContent.replace(/\n$/, '');
-        const liveDirectives = parseLiveDirectives(originalSource);
-        let sourceUrl = liveDirectives.source || '';
-        const scenarioUrl = liveDirectives.scenario || '';
-        let modelOverride = liveDirectives.model || '';
-        let scenarioText = '';
-        let scenarioConfig = null;
-        let scenarioDescriptor = null;
-
-        const workspaceFocusPath = () =>
-            repoExamplesRelativePath(scenarioUrl || sourceUrl);
-        const scenarioWorkspacePath = () =>
-            repoExamplesRelativePath(scenarioUrl) || 'rumoca-scenario.toml';
-
-        function scenarioWorkspaceSources(text = scenarioText) {
-            return JSON.stringify({ [scenarioWorkspacePath()]: text });
-        }
-
-        async function parseScenarioTextWithWasm(text) {
-            const wasm = await loadWasm();
-            if (typeof wasm.scenario_get_scenario_config_full !== 'function') {
-                throw new Error('scenario_get_scenario_config_full missing in this WASM build');
-            }
-            const parsed = JSON.parse(wasm.scenario_get_scenario_config_full(
-                scenarioWorkspaceSources(text),
-                scenarioWorkspacePath()
-            ));
-            if (!parsed?.ok) {
-                throw new Error(parsed?.error || 'failed to parse scenario config');
-            }
-            return parsed;
-        }
-
-        function codegenTarget() {
-            return trimMaybeString(scenarioConfig?.codegen?.target);
-        }
-
-        function modelWorkspacePath(model) {
-            return repoExamplesRelativePath(sourceUrl) || modelFileNameForInlineScenario(model);
-        }
-
-        function workspaceSourcesJson(source, model) {
-            return JSON.stringify({ [modelWorkspacePath(model)]: source });
-        }
-
-        const container = document.createElement('div');
-        container.className = 'rumoca-live rumoca-live-codegen-widget';
-        const editorHost = document.createElement('div');
-        editorHost.className = 'rumoca-live-editor-host';
-
-        const toolbar = document.createElement('div');
-        toolbar.className = 'rumoca-live-toolbar';
-        const generateAlgBtn = document.createElement('button');
-        generateAlgBtn.type = 'button';
-        generateAlgBtn.className = 'rumoca-live-button rumoca-live-run';
-        generateAlgBtn.textContent = 'Generate .alg';
-        generateAlgBtn.title = 'Project the Modelica source into GALEC Algorithm Code';
-        const resetBtn = document.createElement('button');
-        resetBtn.type = 'button';
-        resetBtn.className = 'rumoca-live-button';
-        resetBtn.textContent = 'Reset';
-        const status = document.createElement('span');
-        status.className = 'rumoca-live-status';
-        toolbar.append(generateAlgBtn, resetBtn, status);
-
-        const progress = document.createElement('div');
-        progress.className = 'rumoca-live-progress';
-        progress.hidden = true;
-        const progressFill = document.createElement('div');
-        progressFill.className = 'rumoca-live-progress-fill rumoca-live-progress-indeterminate';
-        progress.appendChild(progressFill);
-
-        const output = document.createElement('div');
-        output.className = 'rumoca-live-output';
-        output.hidden = true;
-        container.append(editorHost, toolbar, progress, output);
-        pre.replaceWith(container);
-
-        const editor = monaco
-            ? createMonacoEditor(monaco, editorHost, originalSource)
-            : createTextareaEditor(editorHost, originalSource);
-
-        const widget = {
-            busy: false,
-            generatedEditors: [],
-            languageServicesActive: false,
-            diagnosticsTimer: null,
-            diagnosticsSubscription: null,
-            diagnosticsRequestId: 0,
-            sourceRootCacheUrlPromise: null,
-            sourceRootsSessionKey: null,
-            workspaceSourceRootsPromise: null,
-            scenarioSourceRootPaths() {
-                return normalizeStringArray(scenarioConfig?.source_roots);
-            },
-            async workspaceSourceRootPaths(wasm) {
-                const focusPath = workspaceFocusPath();
-                if (!focusPath) {
-                    return [];
-                }
-                if (!widget.workspaceSourceRootsPromise) {
-                    widget.workspaceSourceRootsPromise = (async () => {
-                        const workspaceSources = await loadWorkspaceSourcesForFocus(focusPath);
-                        if (Object.keys(workspaceSources).length === 0) {
-                            return [];
-                        }
-                        if (!wasm || typeof wasm.workspace_effective_source_roots !== 'function') {
-                            throw new Error('workspace_effective_source_roots missing in this WASM build');
-                        }
-                        return normalizeStringArray(JSON.parse(wasm.workspace_effective_source_roots(
-                            JSON.stringify(workspaceSources),
-                            focusPath
-                        )));
-                    })().catch((error) => {
-                        widget.workspaceSourceRootsPromise = null;
-                        throw error;
-                    });
-                }
-                return widget.workspaceSourceRootsPromise;
-            },
-            async sourceRootPaths(wasm) {
-                const sourceRoots = uniqueStrings([
-                    ...(await widget.workspaceSourceRootPaths(wasm)),
-                    ...widget.scenarioSourceRootPaths(),
-                ]);
-                if (widget.scenarioSourceRootPaths().length > 0 && sourceRoots.length === 0) {
-                    throw new Error(
-                        `No effective Modelica source roots were resolved for ${workspaceFocusPath()}. ` +
-                        'Check the scenario source_roots and the staged source-root cache.'
-                    );
-                }
-                return sourceRoots;
-            },
-            sourceRootCacheUrl(wasm) {
-                if (!widget.sourceRootCacheUrlPromise) {
-                    widget.sourceRootCacheUrlPromise = widget.sourceRootPaths(wasm)
-                        .then(loadSourceRootCacheUrlForRoots)
-                        .catch((error) => {
-                            widget.sourceRootCacheUrlPromise = null;
-                            throw error;
-                        });
-                }
-                return widget.sourceRootCacheUrlPromise;
-            },
-            setStatus(text) { status.textContent = text; },
-            onWasmReady(wasm) {
-                if (widget.languageServicesActive) {
-                    activateEditorLanguageServices(wasm);
-                }
-            },
-        };
-        widgets.push(widget);
-        if (editor.model) {
-            monacoModelWidgets.set(editor.model, widget);
-        }
-
-        function scheduleDiagnostics(wasm) {
-            if (!monaco || !editor.model) {
-                return;
-            }
-            clearTimeout(widget.diagnosticsTimer);
-            widget.diagnosticsTimer = setTimeout(
-                () => updateDiagnostics(wasm, monaco, editor.model, widget),
-                DIAGNOSTIC_DEBOUNCE_MS
-            );
-        }
-
-        function activateEditorLanguageServices(wasm) {
-            widget.languageServicesActive = true;
-            if (!monaco || !editor.model) {
-                return;
-            }
-            updateDiagnostics(wasm, monaco, editor.model, widget);
-            if (!widget.diagnosticsSubscription) {
-                widget.diagnosticsSubscription = editor.onChange(() => scheduleDiagnostics(wasm));
-            }
-        }
-
-        function clearGeneratedEditors() {
-            for (const generatedEditor of widget.generatedEditors) {
-                generatedEditor.dispose?.();
-            }
-            widget.generatedEditors = [];
-        }
-
-        function showError(error) {
-            clearGeneratedEditors();
-            const message = error instanceof Error ? error.message : String(error);
-            const errBox = document.createElement('pre');
-            errBox.className = 'rumoca-live-error';
-            errBox.textContent = message;
-            output.replaceChildren(errBox);
-            output.hidden = false;
-            widget.setStatus('Failed');
-        }
-
-        function beginProgress(label) {
-            progress.hidden = false;
-            progressFill.style.width = '100%';
-            progressFill.classList.add('rumoca-live-progress-indeterminate');
-            widget.setStatus(label);
-        }
-
-        function endProgress() {
-            progress.hidden = true;
-            progressFill.classList.remove('rumoca-live-progress-indeterminate');
-        }
-
-        async function loadScenarioSource() {
-            const response = await fetch(pageUrl(scenarioUrl));
-            if (!response.ok) {
-                throw new Error(`${response.status} ${response.statusText}`);
-            }
-            scenarioText = (await response.text()).replace(/\n$/, '');
-            const parsed = await parseScenarioTextWithWasm(scenarioText);
-            scenarioConfig = parsed.config || {};
-            scenarioDescriptor = parsed.descriptor || {};
-            const task = trimMaybeString(scenarioConfig?.rumoca?.task).toLowerCase();
-            if (task && task !== 'codegen') {
-                throw new Error(`GALEC codegen widget expected task = "codegen", found "${task}".`);
-            }
-            const target = codegenTarget();
-            if (!GALEC_CODEGEN_TARGETS.has(target)) {
-                throw new Error(`GALEC codegen widget does not support target "${target || '(missing)'}".`);
-            }
-            modelOverride = trimMaybeString(scenarioDescriptor.model)
-                || trimMaybeString(scenarioConfig.model?.name)
-                || modelOverride;
-            sourceUrl = new URL(trimMaybeString(scenarioConfig.model?.file), pageUrl(scenarioUrl)).href;
-            widget.sourceRootCacheUrlPromise = null;
-            widget.sourceRootsSessionKey = null;
-            widget.workspaceSourceRootsPromise = null;
-        }
-
-        async function loadExternalSource() {
-            if (!sourceUrl && !scenarioUrl) {
-                return;
-            }
-            generateAlgBtn.disabled = true;
-            resetBtn.disabled = true;
-            widget.setStatus(`Loading ${scenarioUrl || sourceUrl}…`);
-            try {
-                if (scenarioUrl) {
-                    await loadScenarioSource();
-                }
-                const response = await fetch(sourceUrl.startsWith('http') ? sourceUrl : pageUrl(sourceUrl));
-                if (!response.ok) {
-                    throw new Error(`${response.status} ${response.statusText}`);
-                }
-                originalSource = (await response.text()).replace(/\n$/, '');
-                editor.setValue(originalSource);
-                generateAlgBtn.disabled = false;
-                resetBtn.disabled = false;
-                widget.setStatus('');
-                if (widget.languageServicesActive && wasmModulePromise && monaco && editor.model) {
-                    wasmModulePromise.then((wasm) => updateDiagnostics(wasm, monaco, editor.model, widget));
-                }
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                widget.setStatus(`Failed to load ${scenarioUrl || sourceUrl}: ${message}`);
-                resetBtn.disabled = false;
-            }
-        }
-
-        async function renderGalecAlgFiles(wasm, source, model, signal) {
-            const workspaceSources = workspaceSourcesJson(source, model);
-            const filesJson = await runHeavy('codegen', {
-                source,
-                model,
-                target: 'galec',
-                workspaceSources,
-                sourceRootCacheUrl: '',
-            }, async () => {
-                const runtime = await loadRuntimeDriver();
-                const files = await runtime.renderGalecFilesWithRuntime({
-                    pkgBase: resolvedPkgBase || await locatePkgBase(),
-                    workspaceSources,
-                    modelName: model,
-                    target: 'galec',
-                });
-                return JSON.stringify(files);
-            }, signal);
-            throwIfAborted(signal);
-            const files = JSON.parse(filesJson);
-            if (!Array.isArray(files) || files.length === 0) {
-                throw new Error('GALEC generation did not render any files.');
-            }
-            return files;
-        }
-
-        function codegenLanguageForPath(path) {
-            const lower = String(path || '').toLowerCase();
-            if (lower.endsWith('.alg')) return 'galec';
-            if (lower.endsWith('.c') || lower.endsWith('.h')) return 'c';
-            return 'plaintext';
-        }
-
-        function codegenStageLabel(path) {
-            const lower = String(path || '').toLowerCase();
-            if (lower.endsWith('.alg')) return 'GALEC Algorithm Code';
-            if (lower.endsWith('.h')) return 'C header';
-            if (lower.endsWith('.c')) return 'C source';
-            return 'Generated file';
-        }
-
-        function modelIdentifierFromAlgPath(path) {
-            const leaf = String(path || 'model.alg').split('/').pop() || 'model.alg';
-            const stem = leaf.replace(/\.alg$/i, '') || 'model';
-            return stem.replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^_+|_+$/g, '') || 'model';
-        }
-
-        function galecCGenerationTarget(target) {
-            return target === 'galec-production' || target === 'embedded-c-galec'
-                ? target
-                : 'embedded-c-galec';
-        }
-
-        async function generateCFromAlg(generatedEditor, algPath, configuredTarget, button) {
-            const target = galecCGenerationTarget(configuredTarget);
-            const algSource = generatedEditor.getValue();
-            const modelName = modelIdentifierFromAlgPath(algPath);
-            button.disabled = true;
-            widget.setStatus(`Generating C/H from ${algPath}…`);
-            try {
-                const runtime = await loadRuntimeDriver();
-                const cFiles = await runtime.renderGalecCFromAlgWithRuntime({
-                    pkgBase: resolvedPkgBase || await locatePkgBase(),
-                    algSource,
-                    fileName: algPath,
-                    modelName,
-                    target,
-                });
-                renderCodegenResult([{ path: algPath, content: algSource }, ...cFiles], target);
-                widget.setStatus(`Generated C/H from ${algPath}`);
-            } catch (error) {
-                showError(error);
-            } finally {
-                button.disabled = false;
-            }
-        }
-
-        function appendCodegenPipeline(shell, files) {
-            const hasAlg = files.some((file) => String(file.path || '').toLowerCase().endsWith('.alg'));
-            const hasC = files.some((file) => /\.(?:c|h)$/i.test(String(file.path || '')));
-            const stages = ['Modelica source'];
-            if (hasAlg) stages.push('GALEC .alg');
-            if (hasC) stages.push('C .h/.c');
-            const pipeline = document.createElement('div');
-            pipeline.className = 'rumoca-live-codegen-pipeline';
-            for (const [index, label] of stages.entries()) {
-                const stage = document.createElement('span');
-                stage.className = 'rumoca-live-codegen-stage';
-                stage.textContent = label;
-                pipeline.appendChild(stage);
-                if (index + 1 < stages.length) {
-                    const arrow = document.createElement('span');
-                    arrow.className = 'rumoca-live-codegen-arrow';
-                    arrow.textContent = '→';
-                    pipeline.appendChild(arrow);
-                }
-            }
-            shell.appendChild(pipeline);
-        }
-
-        function appendCodegenFile(shell, file, index, target) {
-            const path = trimMaybeString(file.path) || `file-${index + 1}`;
-            const content = String(file.content ?? '');
-            const language = codegenLanguageForPath(path);
-            const details = document.createElement('details');
-            details.open = index === 0;
-            const summary = document.createElement('summary');
-            const summaryMain = document.createElement('span');
-            summaryMain.className = 'rumoca-live-codegen-summary-main';
-            const stage = document.createElement('span');
-            stage.className = 'rumoca-live-codegen-kind';
-            stage.textContent = codegenStageLabel(path);
-            const name = document.createElement('span');
-            name.className = 'rumoca-live-codegen-name';
-            name.textContent = path;
-            summaryMain.append(stage, name);
-            summary.appendChild(summaryMain);
-            details.appendChild(summary);
-            shell.appendChild(details);
-
-            if (language === 'galec') {
-                const host = document.createElement('div');
-                host.className = 'rumoca-live-codegen-editor';
-                details.appendChild(host);
-                const generatedEditor = monaco
-                    ? createMonacoEditor(monaco, host, content, language, { maxLines: 34 })
-                    : createTextareaEditor(host, content);
-                widget.generatedEditors.push(generatedEditor);
-                details.addEventListener('toggle', () => {
-                    if (details.open) {
-                        generatedEditor.layout?.();
-                    }
-                });
-                if (monaco) {
-                    activateGalecEditorLanguageServices(monaco, generatedEditor, path);
-                }
-                const actions = document.createElement('span');
-                actions.className = 'rumoca-live-codegen-actions';
-                const generateCButton = document.createElement('button');
-                generateCButton.type = 'button';
-                generateCButton.className = 'rumoca-live-button rumoca-live-codegen-action';
-                generateCButton.textContent = 'Generate C/H';
-                generateCButton.title = 'Generate C header/source from the current GALEC .alg editor text';
-                generateCButton.addEventListener('click', (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    void generateCFromAlg(generatedEditor, path, target, generateCButton);
-                });
-                actions.appendChild(generateCButton);
-                summary.appendChild(actions);
-                return;
-            }
-
-            if (monaco) {
-                const host = document.createElement('div');
-                host.className = 'rumoca-live-codegen-editor';
-                details.appendChild(host);
-                const generatedEditor = createMonacoEditor(
-                    monaco,
-                    host,
-                    content,
-                    language,
-                    { readOnly: true },
-                );
-                widget.generatedEditors.push(generatedEditor);
-                details.addEventListener('toggle', () => {
-                    if (details.open) {
-                        generatedEditor.layout?.();
-                    }
-                });
-                return;
-            }
-
-            const pre = document.createElement('pre');
-            pre.className = 'rumoca-live-dae rumoca-live-codegen-pre';
-            pre.textContent = content;
-            details.appendChild(pre);
-        }
-
-        function renderCodegenResult(files, target) {
-            clearGeneratedEditors();
-            const shell = document.createElement('div');
-            shell.className = 'rumoca-live-codegen';
-            output.replaceChildren(shell);
-            output.hidden = false;
-            appendCodegenPipeline(shell, files);
-            files.forEach((file, index) => appendCodegenFile(shell, file, index, target));
-            const hasOnlyAlg = files.length === 1
-                && String(files[0]?.path || '').toLowerCase().endsWith('.alg');
-            widget.setStatus(hasOnlyAlg
-                ? 'Generated GALEC .alg; use Generate C/H in the .alg panel for the next step'
-                : `Generated ${files.length} ${target} file(s)`);
-        }
-
-        async function runGalecCodegen(wasm, source, model, signal) {
-            const target = codegenTarget();
-            if (!GALEC_CODEGEN_TARGETS.has(target)) {
-                throw new Error(`GALEC codegen widget does not support target "${target || '(missing)'}".`);
-            }
-            await ensureWasmSourceRootsLoaded(wasm, widget);
-            const files = await renderGalecAlgFiles(wasm, source, model, signal);
-            renderCodegenResult(files, target);
-        }
-
-        async function withWasm(action) {
-            if (widget.busy) {
-                return;
-            }
-            const run = new AbortController();
-            widget.busy = true;
-            generateAlgBtn.disabled = true;
-            resetBtn.disabled = true;
-            clearGeneratedEditors();
-            beginProgress('Generating GALEC .alg…');
-            let succeeded = false;
-            try {
-                const wasm = await loadWasm();
-                throwIfAborted(run.signal);
-                const source = editor.getValue();
-                const model = modelOverride || inferModelName(wasm, source);
-                if (!model) {
-                    throw new Error('No model/block/class found in this example.');
-                }
-                activateEditorLanguageServices(wasm);
-                await action(wasm, source, model, run.signal);
-                throwIfAborted(run.signal);
-                succeeded = true;
-            } catch (error) {
-                if (isAbortError(error)) {
-                    widget.setStatus('Stopped');
-                } else {
-                    showError(error);
-                }
-            } finally {
-                endProgress();
-                widget.busy = false;
-                generateAlgBtn.disabled = false;
-                resetBtn.disabled = false;
-                if (!succeeded && output.hidden) {
-                    widget.setStatus('Failed');
-                }
-            }
-        }
-
-        generateAlgBtn.addEventListener('click', () => {
-            void withWasm(runGalecCodegen);
-        });
-
-        resetBtn.addEventListener('click', () => {
-            clearGeneratedEditors();
-            editor.setValue(originalSource);
-            output.hidden = true;
-            output.replaceChildren();
-            widget.setStatus('');
-        });
-
-        editor.onFocus(() => {
-            if (!wasmRequested) {
-                loadWasm()
-                    .then(activateEditorLanguageServices)
-                    .catch(() => { /* surfaced via status */ });
-            } else if (wasmModulePromise) {
-                wasmModulePromise
-                    .then(activateEditorLanguageServices)
-                    .catch(() => { /* surfaced via status */ });
-            }
-        });
-
-        if (sourceUrl || scenarioUrl) {
-            void loadExternalSource();
-        }
-
-        return widget;
-    }
-
     function buildWidget(codeEl, monaco) {
         const pre = codeEl.parentElement;
         let originalSource = codeEl.textContent.replace(/\n$/, '');
@@ -2545,13 +2059,18 @@ self.onmessage = async (event) => {
         let sourceOnly = directiveSourceOnly;
         let scenarioText = '';
         let scenarioConfig = null;
+        let initialScenarioConfig;
         let scenarioDescriptor = null;
         const wantsRadialViz = /\bviz-radial\b/.test(codeEl.className || '');
-        const gpuDefault = /\bgpu\b/.test(codeEl.className || '');
+        const flags = new Set((codeEl.className || '').split(/\s+/));
+        const gpuDefault = flags.has('gpu');
+        const gpuAllowed = gpuDefault || flags.has('gpu-optional');
+        const liveAllowed = flags.has('live-inputs');
+        let gpuAvailable = false;
         const workspaceFocusPath = () =>
             repoExamplesRelativePath(scenarioUrl || sourceUrl);
-        const scenarioWorkspacePath = () =>
-            repoExamplesRelativePath(scenarioUrl) || 'rumoca-scenario.toml';
+        const inlinePath = 'rumoca-scenario.example-' + (widgets.length + 1) + '.toml';
+        const scenarioWorkspacePath = () => repoExamplesRelativePath(scenarioUrl) || inlinePath;
 
         function scenarioWorkspaceSources(text = scenarioText) {
             return JSON.stringify({ [scenarioWorkspacePath()]: text });
@@ -2694,20 +2213,19 @@ self.onmessage = async (event) => {
         gpuLabel.className = 'rumoca-live-gpu';
         const gpuCheck = document.createElement('input');
         gpuCheck.type = 'checkbox';
-        gpuCheck.checked = gpuDefault;
+        gpuCheck.disabled = true;
         gpuLabel.append(gpuCheck, document.createTextNode(' GPU'));
         gpuLabel.title = 'Run on WebGPU (wgsl-ode backend; experimental)';
         const liveLabel = document.createElement('label');
         liveLabel.className = 'rumoca-live-gpu';
         const liveCheck = document.createElement('input');
         liveCheck.type = 'checkbox';
-        liveCheck.checked = false;
+        liveCheck.disabled = true;
         liveLabel.append(liveCheck, document.createTextNode(' Interactive'));
         liveLabel.title = 'Keep registered input sliders live during WasmSimulationSession runs';
         const scenarioControlsPending = Boolean(scenarioUrl);
         solverLabel.hidden = scenarioControlsPending;
-        gpuLabel.hidden = scenarioControlsPending;
-        liveLabel.hidden = scenarioControlsPending;
+        gpuLabel.hidden = liveLabel.hidden = true;
         daeBtn.hidden = scenarioControlsPending;
         const status = document.createElement('span');
         status.className = 'rumoca-live-status';
@@ -2740,6 +2258,8 @@ self.onmessage = async (event) => {
         progress.className = 'rumoca-live-progress';
         progress.hidden = true;
         const progressFill = document.createElement('div');
+        progress.setAttribute('role', 'progressbar');
+        progress.setAttribute('aria-label', 'Example loading progress');
         progressFill.className = 'rumoca-live-progress-fill';
         progress.appendChild(progressFill);
 
@@ -2767,6 +2287,7 @@ self.onmessage = async (event) => {
             status.textContent = `Loading ${scenarioUrl || sourceUrl}…`;
         }
 
+        solverSelect.addEventListener('focus', refreshBdfAvailability);
         const lastRunMs = {};
         let progressTimer = null;
         // When a run reports its own phases (the GPU path), `phase`
@@ -2852,6 +2373,7 @@ self.onmessage = async (event) => {
             sourceRootCacheUrlPromise: null,
             sourceRootsSessionKey: null,
             workspaceSourceRootsPromise: null,
+            liveInputsEnabled() { return !liveCheck.disabled && liveCheck.checked; },
             scenarioSourceRootPaths() {
                 return normalizeStringArray(scenarioConfig?.source_roots);
             },
@@ -3019,10 +2541,6 @@ self.onmessage = async (event) => {
             return Boolean(scenarioConfig.input);
         }
 
-        function scenarioViewerMode() {
-            return trimMaybeString(scenarioConfig?.viewer?.mode).toLowerCase();
-        }
-
         function scenarioTask() {
             return trimMaybeString(scenarioConfig?.rumoca?.task).toLowerCase();
         }
@@ -3069,84 +2587,15 @@ self.onmessage = async (event) => {
             return '';
         }
 
-        async function startExternalInteractiveViewer({
-            external,
-            wasm,
-            THREE,
-            source,
-            model,
-            interactiveRuntime,
-            sourceRootCacheUrl,
-            scriptText,
-        }) {
-            const title = `${model} - Rumoca interactive viewer`;
-            if (!external || external.closed) {
-                throw new Error('The interactive viewer was closed before simulation startup completed.');
-            }
-            external.document.open();
-            external.document.write(`<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Rumoca interactive viewer</title>
-<style>
-html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #071825; color: #d8e6f3; font-family: system-ui, sans-serif; }
-#viewer { position: fixed; inset: 0; outline: none; }
-#status { position: fixed; top: calc(0.75rem + env(safe-area-inset-top, 0px)); left: calc(0.75rem + env(safe-area-inset-left, 0px)); z-index: 4; max-width: calc(100vw - 1.5rem); box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0.35rem 0.55rem; border-radius: 5px; background: rgba(5, 10, 16, 0.72); font: 12px monospace; }
-#viewer.has-touch-controls .rumoca-interactive-controls { top: calc(2.75rem + env(safe-area-inset-top, 0px)); flex-wrap: wrap; }
-.rumoca-interactive-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-.rumoca-interactive-flight-hud { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-.rumoca-interactive-controls { position: absolute; left: 0.75rem; right: 0.75rem; bottom: 0.75rem; z-index: 3; display: flex; gap: 0.4rem; pointer-events: auto; }
-.rumoca-interactive-controls button { border: 1px solid rgba(255,255,255,0.3); border-radius: 5px; background: rgba(5,10,16,0.78); color: #f4f7fb; font: 13px system-ui, sans-serif; min-height: 2.3em; padding: 0.45em 0.65em; touch-action: none; }
-.rumoca-interactive-controls.is-capturing .rumoca-interactive-capture-toggle { border-color: #7fc7ff; background: rgba(16,103,153,0.9); }
-</style>
-</head>
-<body>
-<div id="viewer" tabindex="0"></div>
-<div id="status">starting</div>
-</body>
-</html>`);
-            external.document.close();
-            external.document.title = title;
-            const host = external.document.getElementById('viewer');
-            const statusNode = external.document.getElementById('status');
-            const runner = await interactiveRuntime.createInteractiveSimulation({
-                wasm,
-                THREE,
-                source,
-                modelName: model,
-                config: scenarioConfig,
-                sourceRootCacheUrl,
-                container: host,
-                scriptText,
-                assetBaseUrl: scenarioAssetBaseUrl(),
-                onStatus: (text) => {
-                    widget.setStatus(text);
-                    statusNode.textContent = `${text || 'running'} · Esc releases capture · Q stops`;
-                },
-            });
-            external.addEventListener('beforeunload', () => {
-                if (widget.interactiveRunner?.runner === runner) {
-                    widget.interactiveRunner = null;
-                }
-                runner.dispose();
-            }, { once: true });
-            runner.start();
-            statusNode.textContent = 'running · Esc releases capture · Q stops';
-            return {
-                runner,
-                reset() {
-                    runner.reset();
-                    statusNode.textContent = 'reset · Esc releases capture · Q stops';
-                },
-                dispose() {
-                    runner.dispose();
-                    if (!external.closed) {
-                        external.close();
-                    }
-                },
-            };
+        function syncExecutionModes() {
+            const canSelect = gpuAvailable && !sourceLoading && !sourceOnly
+                && !isCodegenScenario() && !scenarioWantsInputRuntime(null);
+            const gpuEnabled = canSelect && gpuAllowed;
+            const liveEnabled = canSelect && liveAllowed;
+            gpuCheck.checked = gpuEnabled && (gpuCheck.disabled ? gpuDefault : gpuCheck.checked);
+            if (!liveEnabled) liveCheck.checked = false;
+            gpuLabel.hidden = gpuCheck.disabled = !gpuEnabled;
+            liveLabel.hidden = liveCheck.disabled = !liveEnabled;
         }
 
         function refreshExecutionAvailability(loading = false) {
@@ -3157,13 +2606,8 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             runBtn.title = codegen
                 ? 'Render the code generation target configured by this scenario'
                 : '';
-            if (codegen) {
-                gpuCheck.checked = false;
-                liveCheck.checked = false;
-            }
+            syncExecutionModes();
             solverLabel.hidden = codegen;
-            gpuLabel.hidden = codegen;
-            liveLabel.hidden = codegen;
             daeBtn.hidden = codegen;
             const unavailable = sourceOnly;
             runBtn.disabled = loading || unavailable;
@@ -3208,7 +2652,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 const shared = await loadVisualizationShared();
                 const wasm = await loadWasm();
                 const effectiveSourceRootPaths = await widget.sourceRootPaths(wasm);
-                const parameterMetadata = await loadScenarioParameterMetadata(wasm, effectiveSourceRootPaths);
                 const frame = document.createElement('iframe');
                 frame.className = 'rumoca-live-settings-frame';
                 frame.title = 'Rumoca Scenario Config';
@@ -3217,7 +2660,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                     config: scenarioConfig,
                     descriptor: scenarioDescriptor,
                     effectiveSourceRootPaths,
-                    parameterMetadata,
                 });
                 settingsPanel.replaceChildren(frame);
             } catch (error) {
@@ -3326,6 +2768,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 throw new Error(`${response.status} ${response.statusText}`);
             }
             await applyScenarioText((await response.text()).replace(/\n$/, ''));
+            initialScenarioConfig = scenarioConfig;
             sourceOnly = directiveSourceOnly;
             sourceUrl = new URL(trimMaybeString(scenarioConfig.model?.file), pageUrl(scenarioUrl)).href;
         }
@@ -3361,7 +2804,17 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 settingsBtn.disabled = false;
             }
         }
-        loadExternalSource();
+        if ((gpuAllowed || liveAllowed) && navigator.gpu) {
+            void guideGpuAvailable().then(available => {
+                gpuAvailable = available;
+                syncExecutionModes();
+            });
+        }
+        if (sourceLoading) {
+            progress.hidden = false;
+            progressFill.classList.toggle('rumoca-live-progress-indeterminate', true);
+            void loadExternalSource().finally(() => { progress.hidden = true; });
+        }
 
         // Editing intent: start the WASM download so diagnostics and
         // completion are ready by the time they are wanted.
@@ -3403,20 +2856,18 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             // Registered input tuners stay enabled in Interactive mode because
             // the WasmSimulationSession path reads their current values before each advance.
             for (const input of widget.tunerInputs) {
-                input.disabled = !(liveCheck.checked && input.dataset.rumocaLiveInput);
+                input.disabled = !(widget.liveInputsEnabled() && input.dataset.rumocaLiveInput);
             }
-            let started = null;
+            const started = beginProgress(key, busyLabel);
             let succeeded = false;
             try {
                 const wasm = await loadWasm();
                 throwIfAborted(run.signal);
-                started = beginProgress(key, busyLabel);
                 const source = editor.getValue();
                 const model = modelOverride || inferModelName(wasm, source);
                 if (!model) {
                     throw new Error('No model/block/class found in this example.');
                 }
-                activateEditorLanguageServices(wasm);
                 await action(wasm, source, model, run.signal);
                 throwIfAborted(run.signal);
                 succeeded = true;
@@ -3427,9 +2878,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                     showError(error);
                 }
             } finally {
-                if (started !== null) {
-                    endProgress(key, started, succeeded);
-                }
+                endProgress(key, started, succeeded);
                 if (widget.activeRun === run) {
                     widget.activeRun = null;
                     widget.busy = false;
@@ -3488,10 +2937,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             }
             const renderTarget = GALEC_CODEGEN_TARGETS.has(target) ? 'galec' : target;
             const sourceRootCacheUrl = await widget.sourceRootCacheUrl(wasm);
-            if (sourceRootCacheUrl && !GALEC_CODEGEN_TARGETS.has(renderTarget)) {
-                setPhase('Loading source-root cache', null);
-                await ensureWasmSourceRootsLoaded(wasm, widget);
-            }
             setPhase(`Rendering ${renderTarget}`, null);
             const files = await renderCodegenFiles(
                 wasm,
@@ -3679,58 +3124,18 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 return;
             }
             stopInteractiveRunner();
-            const externalRequested = scenarioWantsInputRuntime(null)
-                && scenarioViewerMode() === 'external_web';
-            let externalViewer = externalRequested ? window.open('', '_blank') : null;
-            if (externalRequested && !externalViewer) {
-                showError(new Error('External viewer window was blocked. Allow popups for this page and try again.'));
-                return;
-            }
-            if (externalViewer) {
-                externalViewer.document.title = 'Rumoca interactive viewer';
-                externalViewer.document.body.textContent = 'Preparing simulation…';
-            }
             return withWasm('simulate', 'Compiling & simulating…', async (wasm, source, model, signal) => {
             const sim = scenarioConfig?.sim || {};
             const solver = trimMaybeString(sim.solver).toLowerCase() || solverSelect.value || 'auto';
             const tEnd = Number.isFinite(sim.t_end) ? sim.t_end : 0;
             const dt = Number.isFinite(sim.dt) ? sim.dt : 0;
-            const sourceRootCacheUrl = await widget.sourceRootCacheUrl(wasm);
-            if (sourceRootCacheUrl) {
-                setPhase('Loading source-root cache', null);
-            }
-            await ensureWasmSourceRootsLoaded(wasm, widget);
-            throwIfAborted(signal);
             if (scenarioWantsInputRuntime(null)) {
-                const interactiveRuntime = await loadInteractiveRuntime();
-                const THREE = await loadThreeModule();
-                const scriptText = await scenarioInteractiveScript();
-                if (scenarioViewerMode() === 'external_web') {
-                    setPhase('Opening external interactive viewer', null);
-                    const runner = await startExternalInteractiveViewer({
-                        external: externalViewer,
-                        wasm,
-                        THREE,
-                        source,
-                        model,
-                        interactiveRuntime,
-                        sourceRootCacheUrl,
-                        scriptText,
-                    });
-                    if (signal.aborted) {
-                        runner?.dispose?.();
-                        throw makeAbortError();
-                    }
-                    widget.interactiveRunner = runner;
-                    externalViewer = null;
-                    output.replaceChildren(Object.assign(document.createElement('div'), {
-                        className: 'rumoca-live-note',
-                        textContent: 'External interactive viewer opened in a separate browser window. Press Esc there to release input capture; Q stops the simulation.',
-                    }));
-                    output.hidden = false;
-                    widget.setStatus('External interactive simulation running');
-                    return;
-                }
+                setPhase('Loading 3D viewer and model libraries', null);
+                const [interactiveRuntime, THREE, scriptText, sourceRootCacheUrl] = await Promise.all([
+                    loadInteractiveRuntime(), loadThreeModule(), scenarioInteractiveScript(),
+                    widget.sourceRootCacheUrl(wasm),
+                ]);
+                throwIfAborted(signal);
                 const shell = document.createElement('div');
                 shell.className = 'rumoca-live-interactive';
                 const host = document.createElement('div');
@@ -3749,11 +3154,16 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                     : '';
                 help.textContent = window.matchMedia?.('(pointer: coarse)').matches
                     ? 'Use the on-screen thumb sticks and buttons; they follow the gamepad bindings of this scenario.'
-                    : `Press Capture to enable mouse and configured keys${keyboardHelp ? ` (${keyboardHelp})` : ''}. Move to orbit/tilt, middle or right drag to pan, wheel to zoom, and Esc to release.`;
+                    : `Click the scene to use its mouse and keyboard controls${keyboardHelp ? ` (${keyboardHelp})` : ''}. Move to orbit/tilt, middle or right drag to pan, wheel to zoom, and click outside or press Esc to release.`;
                 shell.append(host, help);
                 output.replaceChildren(shell);
                 output.hidden = false;
-                setPhase('Compiling interactive simulation session', null);
+                setPhase('Loading model libraries', null);
+                const paintPhase = async (label) => {
+                    setPhase(label, null);
+                    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    throwIfAborted(signal);
+                };
                 const runner = await interactiveRuntime.createInteractiveSimulation({
                     wasm,
                     THREE,
@@ -3764,7 +3174,10 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                     container: host,
                     scriptText,
                     assetBaseUrl: scenarioAssetBaseUrl(),
-                    onStatus: (text) => widget.setStatus(text),
+                    prebuiltUrl: liveDirectives.prebuilt && source === originalSource
+                        && JSON.stringify(scenarioConfig) === JSON.stringify(initialScenarioConfig) ? scenarioRelativeUrl(liveDirectives.prebuilt) : '',
+                    onPreparePhase: paintPhase,
+                    onStatus: (text) => widget.busy ? setPhase(text, null) : widget.setStatus(text),
                 });
                 if (signal.aborted) {
                     runner?.dispose?.();
@@ -3775,7 +3188,10 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 widget.setStatus('Interactive simulation running');
                 return;
             }
-            if (liveCheck.checked) {
+            const sourceRootCacheUrl = await widget.sourceRootCacheUrl(wasm);
+            setPhase('Preparing solver and compiling model', null);
+            throwIfAborted(signal);
+            if (widget.liveInputsEnabled()) {
                 const liveSource = enableLiveInputModelSource(source);
                 if (typeof wasm.prepare_gpu_simulation !== 'function') {
                     throw new Error('Interactive timing metadata needs prepare_gpu_simulation in this WASM build.');
@@ -4007,7 +3423,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 widget.setStatus('Interactive simulation running');
                 return;
             }
-            if (gpuCheck.checked) {
+            if (!gpuCheck.disabled && gpuCheck.checked) {
                 const gpu = await loadGpuDriver();
                 if (!gpu || typeof gpu.probeGpu !== 'function') {
                     throw new Error(
@@ -4100,9 +3516,10 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             // t_end = 0 / dt = 0 defer to the model's experiment annotation,
             // falling back to runtime defaults. `solver` is "" (auto/annotation)
             // or "rk-like". Runs in a worker so the page stays live.
-            const args = { source, model, tEnd, dt, solver, sourceRootCacheUrl };
+            const args = { source, model, tEnd, dt, solver, sourceRootCacheUrl,
+                parameterOverrides: widget.scenarioParameterOverrides() };
             const raw = await runHeavy('simulate', args, async () => {
-                setPhase('Loading source-root cache', null);
+                setPhase('Compiling & simulating', null);
                 const runtime = await loadRuntimeDriver();
                 return JSON.stringify(await runtime.simulateModelWithRuntime({
                     wasm,
@@ -4118,7 +3535,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             }, signal);
             throwIfAborted(signal);
             await renderRunResult(JSON.parse(raw));
-            }).finally(() => externalViewer?.close());
+            });
         });
 
         stopBtn.addEventListener('click', () => {
@@ -4183,7 +3600,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             if (!widget.hideDefaultPlot) {
                 const plot = document.createElement('div');
                 plot.className = 'rumoca-live-plot';
-                renderPlot(plot, allData[0], pickPlotSeries(payload, widget.plotSeries));
+                renderPlot(plot, allData[0], pickPlotSeries(payload, widget.plotSeries), widget.plotXLabel);
                 views.push(plot);
             }
             output.replaceChildren(...views);
@@ -4220,7 +3637,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             if (sourceRootCacheUrl) {
                 setPhase('Loading source-root cache', null);
             }
-            await ensureWasmSourceRootsLoaded(wasm, widget);
             const text = await runHeavy('dae', { source, model, sourceRootCacheUrl }, async () => {
                 const runtime = await loadRuntimeDriver();
                 return runtime.renderDaeTextWithRuntime({
@@ -4262,7 +3678,9 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 
         settingsBtn.addEventListener('click', () => {
             settingsPanel.hidden = !settingsPanel.hidden;
-            if (!settingsPanel.hidden) {
+            settingsBtn.setAttribute('aria-expanded', String(!settingsPanel.hidden));
+            if (!settingsPanel.hidden && !settingsPanel.firstElementChild) {
+                settingsPanel.textContent = 'Loading scenario settings…';
                 void renderScenarioSettingsFrame().catch(showError);
             }
         });
@@ -4292,7 +3710,57 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
         return widget;
     }
 
+    // Fingerprinted archives share the browser's HTTP cache across guide pages.
+    // Warming the compressed bytes leaves parsing and WASM startup to the example.
+    async function warmGuideLibraries() {
+        const manifestUrl = sourceRootManifestUrl();
+        const response = await fetch(manifestUrl, { priority: 'low' });
+        if (!response.ok) return;
+        const manifest = await response.json();
+        const archives = new Set([manifest.cache, ...(manifest.roots || []).map(root => root.cache)]);
+        await Promise.all([...archives].filter(name => /^cache-[0-9a-f]{64}\.bin\.gz$/.test(name))
+            .map(async name => {
+                const archive = await fetch(new URL(name, manifestUrl), { cache: 'force-cache', priority: 'low' });
+                if (archive.ok) await archive.blob();
+            }));
+    }
+
+    function mountReadOnlyListings(listings) {
+        const mount = async (code) => {
+            const pre = code.parentElement;
+            try {
+                const monaco = await loadMonaco();
+                const host = document.createElement('div');
+                host.className = 'rumoca-live-editor-host rumoca-listing-editor';
+                pre.append(host);
+                createMonacoEditor(monaco, host, code.textContent.replace(/\n$/, ''), 'modelica', {
+                    readOnly: true,
+                });
+                pre.classList.add('rumoca-readonly-listing');
+            } catch (error) {
+                pre.querySelector('.rumoca-listing-editor')?.remove();
+                console.warn('Could not highlight Modelica listing:', error);
+            }
+        };
+        if (!('IntersectionObserver' in window)) {
+            listings.forEach(mount);
+            return;
+        }
+        const observer = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                if (entry.isIntersecting) {
+                    observer.unobserve(entry.target);
+                    void mount(entry.target);
+                }
+            }
+        }, { rootMargin: '240px' });
+        listings.forEach(code => observer.observe(code));
+    }
+
     async function init() {
+        const warm = () => warmGuideLibraries().catch(() => { /* retried on demand */ });
+        if (window.requestIdleCallback) window.requestIdleCallback(warm, { timeout: 3000 });
+        else window.setTimeout(warm, 1000);
         const liveBlocks = [...document.querySelectorAll('pre > code')].filter((code) => {
             const cls = code.className || '';
             const isInteractive = cls.includes('language-modelica') && /\binteractive\b/.test(cls);
@@ -4300,12 +3768,23 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
             const isViz = cls.includes('language-js') && /\brumoca-viz\b/.test(cls);
             return isInteractive || isCodegen || isViz;
         });
+        const live = new Set(liveBlocks);
+        const listings = [...document.querySelectorAll('pre > code.language-modelica')]
+            .filter(code => !live.has(code));
+        if (listings.length && !location.pathname.endsWith('/print.html')) {
+            mountReadOnlyListings(listings);
+        }
         if (liveBlocks.length === 0) {
             return;
         }
+        // Start the compiler alongside the editor so a reader's first run can
+        // use the same initialized modules as subsequent button presses.
+        void loadWasm().catch(() => {});
+        void loadSimWorker().catch(() => {});
         let monaco = null;
         try {
             monaco = await loadMonaco();
+            void loadWasm().then(registerLanguageServices).catch(() => {});
         } catch (error) {
             console.warn('rumoca-live: Monaco unavailable, using plain editors:', error);
         }
@@ -4320,9 +3799,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
                 } else {
                     console.warn('rumoca-live: viz script with no preceding interactive block');
                 }
-            } else if (/\b(?:codegen|galec-codegen)\b/.test(cls)) {
-                buildGalecCodegenWidget(code, monaco);
-                lastWidget = null;
             } else {
                 lastWidget = buildWidget(code, monaco);
             }

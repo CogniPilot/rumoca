@@ -39,36 +39,6 @@ function makeVehicleMarking(THREE) {
   return texture;
 }
 
-function makeBoosterSkin(THREE) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 1024;
-  const drawing = canvas.getContext("2d");
-  drawing.fillStyle = "#eceeeb";
-  drawing.fillRect(0, 0, canvas.width, canvas.height);
-  const soot = drawing.createLinearGradient(0, canvas.height, 0, 0);
-  soot.addColorStop(0, "rgba(22,27,28,0.92)");
-  soot.addColorStop(0.24, "rgba(48,53,52,0.78)");
-  soot.addColorStop(0.50, "rgba(85,88,84,0.28)");
-  soot.addColorStop(0.72, "rgba(105,106,100,0.04)");
-  soot.addColorStop(1, "rgba(255,255,255,0)");
-  drawing.fillStyle = soot;
-  drawing.fillRect(0, 0, canvas.width, canvas.height);
-  for (let index = 0; index < 520; index += 1) {
-    const x = (index * 137.3) % canvas.width;
-    const y = canvas.height - ((index * 73.7) % (canvas.height * 0.72));
-    const radius = 1 + ((index * 17) % 11);
-    const opacity = 0.025 + 0.07 * (1 - y / canvas.height);
-    drawing.fillStyle = `rgba(28,32,31,${Math.max(0.018, opacity)})`;
-    drawing.beginPath();
-    drawing.ellipse(x, y, radius * 0.45, radius * 2.1, 0.2, 0, Math.PI * 2);
-    drawing.fill();
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
 function createOcean(THREE) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -175,8 +145,27 @@ function addDroneShip(THREE, scene) {
   const whiteMaterial = new THREE.MeshStandardMaterial({ color: 0xe8ece9, roughness: 0.65 });
   const yellowMaterial = new THREE.MeshStandardMaterial({ color: 0xe6b82e, roughness: 0.68 });
 
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(92, 5.5, 54), hullMaterial);
-  hull.position.y = -3.1;
+  const profile = new THREE.Shape();
+  profile.moveTo(-46, -0.4);
+  profile.lineTo(46, -0.4);
+  profile.lineTo(41, -5.8);
+  profile.lineTo(-42, -5.8);
+  profile.closePath();
+  const hullGeometry = new THREE.ExtrudeGeometry(profile, {
+    depth: 53.4, bevelEnabled: true, bevelThickness: 0.3, bevelSize: 0.3, bevelSegments: 2,
+  });
+  hullGeometry.translate(0, 0, -26.7);
+  const hull = new THREE.Mesh(hullGeometry, hullMaterial);
+  if (typeof Image !== 'undefined') {
+    new THREE.TextureLoader().load('/assets/reusable_booster/marine-steel.webp', (map) => {
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(11, 6);
+      deckMaterial.color.set(0xffffff);
+      deckMaterial.map = map;
+      deckMaterial.needsUpdate = true;
+    });
+  }
   hull.castShadow = true;
   ship.add(hull);
   const deck = new THREE.Mesh(new THREE.BoxGeometry(88, 0.8, 50), deckMaterial);
@@ -244,6 +233,14 @@ function addDroneShip(THREE, scene) {
   mast.position.set(-36, 14.2, 0);
   ship.add(mast);
 
+  const fenders = new THREE.InstancedMesh(new THREE.TorusGeometry(0.8, 0.31, 8, 20),
+    new THREE.MeshStandardMaterial({ color: 0x171b1d, roughness: 0.93 }), 16);
+  const transform = new THREE.Matrix4();
+  for (let i = 0; i < 16; i++) {
+    transform.makeTranslation(-35 + (i % 8) * 10, -1.5, i < 8 ? -27.1 : 27.1);
+    fenders.setMatrixAt(i, transform);
+  }
+  ship.add(fenders);
   const windsock = addWindsock(THREE, ship, yellowMaterial);
   const windArrow = new THREE.ArrowHelper(
     new THREE.Vector3(1, 0, 0),
@@ -315,10 +312,17 @@ function makeBoosterMaterials(THREE) {
   const black = new THREE.MeshStandardMaterial({ color: 0x11171a, roughness: 0.55, metalness: 0.62 });
   const engineMetal = new THREE.MeshStandardMaterial({ color: 0x343b3e, roughness: 0.38, metalness: 0.85 });
   const bodySkin = new THREE.MeshStandardMaterial({
-    map: makeBoosterSkin(THREE),
+    color: 0xf1f2ef,
     roughness: 0.72,
     metalness: 0.08,
   });
+  if (typeof Image !== 'undefined') {
+    new THREE.TextureLoader().load('/assets/reusable_booster/skin.webp', map => {
+      map.colorSpace = THREE.SRGBColorSpace;
+      bodySkin.map = map;
+      bodySkin.needsUpdate = true;
+    });
+  }
   return { white, black, engineMetal, bodySkin };
 }
 
@@ -767,11 +771,7 @@ function addCrashEffect(THREE, scene) {
 function rebuildReferencePath(api, values) {
   const THREE = api.THREE;
   const s = api.state;
-  if (s.referenceLine) {
-    s.referenceLine.geometry.dispose();
-    s.referenceLine.parent.remove(s.referenceLine);
-  }
-  if (s.referenceNodes) s.referenceNodes.clear();
+
   const points = [];
   for (let index = 0; index <= 160; index += 1) {
     const time = values.duration * index / 160;
@@ -785,6 +785,12 @@ function rebuildReferencePath(api, values) {
       values.vf,
       values.af,
     )));
+  }
+  if (s.referenceLine) {
+    s.referenceLine.geometry.setFromPoints(points);
+    s.referenceLine.geometry.computeBoundingSphere();
+    s.referenceNodes.children.forEach((marker, index) => marker.position.copy(points[index * 16]));
+    return;
   }
   const material = new THREE.LineBasicMaterial({ color: 0xffc548, transparent: true, opacity: 0.95 });
   s.referenceLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), material);
@@ -1163,7 +1169,8 @@ function updateGuidanceAndTrails(api, time) {
   s.gpsMarker.scale.multiplyScalar(0.94);
   s.gpsMarker.scale.clampScalar(1.0, 1.45);
 
-  if (time + 0.1 < s.lastTrailTime) {
+  if (time < s.lastTrailTime) {
+    s.lastTrailTime = time;
     s.trailCount = 0;
     s.trailGeometry.setDrawRange(0, 0);
     s.estimateTrailGeometry.setDrawRange(0, 0);
@@ -1208,6 +1215,18 @@ function updateOceanAndCamera(api, time, crash) {
     const desiredTarget = crash
       ? s.desiredCameraTarget.copy(s.crashEffect.group.position)
       : s.desiredCameraTarget.set(tx * 0.48, Math.max(8, ty * 0.5), tz * 0.48);
+    const orbit = finiteSignal(api.getLocal("camera_orbit"));
+    const tilt = finiteSignal(api.getLocal("camera_tilt"));
+    const zoom = finiteSignal(api.getLocal("camera_zoom"));
+    const pan = finiteSignal(api.getLocal("camera_pan"));
+    if (orbit || tilt || zoom || pan) {
+      api.cam.angle -= orbit * cameraWallDt * 1.8;
+      api.cam.elev = Math.max(-0.15, Math.min(1.35, api.cam.elev - tilt * cameraWallDt));
+      api.cam.dist = Math.max(42, Math.min(900, api.cam.dist * Math.exp(zoom * cameraWallDt)));
+      s.cameraRight.set(1, 0, 0).applyQuaternion(api.camera.quaternion);
+      s.cameraPan.addScaledVector(s.cameraRight, pan * cameraWallDt * 20);
+      s.userCameraActive = true;
+    }
     const pointer = api.pointer;
     if (pointer.captured) {
       const hasCameraInput = Math.abs(pointer.dx) + Math.abs(pointer.dy)

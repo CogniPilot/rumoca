@@ -236,6 +236,9 @@ pub struct HttpConfig {
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct ViewerConfig {
+    /// Renderer forward axis ("z" by default, or "x" for an X-forward scene).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward_axis: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

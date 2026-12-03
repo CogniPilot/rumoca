@@ -1,7 +1,7 @@
-source_roots = ["../../../target/cmm/CMM-a642c381"]
+source_roots = ["../../../modelica/Rumoca"]
 
 [input]
-mode = "keyboard"
+mode = "auto"
 
 [input.keyboard.keys.Space]
 action = "toggle"
@@ -239,6 +239,7 @@ scene = "reusable_booster_scene.js"
 port = 8081
 
 [viewer]
+forward_axis = "x"
 mode = "external_web"
 status_title = "Reusable Booster Landing"
 
@@ -275,3 +276,53 @@ quaternion = [
     "q2",
     "q3",
 ]
+
+[locals.camera_orbit]
+type = "float"
+default = 0
+
+[input.gamepad.axes.camera_orbit]
+source = "RightStickX"
+write = "camera_orbit"
+
+[locals.camera_tilt]
+type = "float"
+default = 0
+
+[input.gamepad.axes.camera_tilt]
+source = "RightStickY"
+write = "camera_tilt"
+
+[locals.camera_pan]
+type = "float"
+default = 0
+
+[input.gamepad.axes.camera_pan]
+source = "LeftStickX"
+write = "camera_pan"
+
+[locals.camera_zoom]
+type = "float"
+default = 0
+
+[input.gamepad.axes.camera_zoom]
+source = "LeftStickY"
+write = "camera_zoom"
+
+[input.gamepad.buttons.launch]
+source = "Start"
+action = "toggle"
+state = "launch_command"
+debounce_ms = 500
+
+[input.gamepad.buttons.reset]
+source = "South"
+action = "signal"
+signal = "reset"
+
+[[viewer.camera]]
+name = "onboard"
+frame = "body"
+mount = [2.1, 0, 14]
+look = [0.25, 0, -1]
+up = [1, 0, 0]

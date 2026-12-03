@@ -3,3 +3,5 @@ SolverSettings
 boxQP
 frictionConeQP
 Internal
+haltonPoint
+boxMinimize

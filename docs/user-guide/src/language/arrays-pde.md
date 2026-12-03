@@ -478,7 +478,7 @@ freestream sweeps in from the inlet and far-field boundaries. This is the
 heaviest example in the book (about 2,700 integrated states on the default
 grid): expect the first run to take a while.
 
-```modelica,interactive,gpu
+```modelica,interactive,gpu,live-inputs
 model AirfoilFlow "2-D flow over a NACA 2412: artificial compressibility + penalization"
   parameter Integer NX = 30 "Cells along the channel";
   parameter Integer NY = 18 "Cells across the channel";
@@ -1240,6 +1240,77 @@ profile stays closed, pressure uses artificial compressibility plus damping,
 and central differencing limits how low the viscosity may go. Resolving
 boundary layers at flight Reynolds numbers needs orders of magnitude more
 cells and a more specialized incompressible-flow discretization.
+
+## Optimize a NACA section for a cruise mission
+
+Start with a thick section with 1.8% camber at mid-chord and 15.9% thickness. Can you reduce the thrust a **600 kg trainer** needs to hold **36 m/s** in level flight? Its rectangular wing has 12 m² of area and a 1.2 m chord. At sea-level density (1.225 kg/m³), it must carry a lift coefficient of 0.618. Every candidate is evaluated at the incidence that supplies that lift. Selecting a higher angle of attack alone cannot improve the score.
+
+| Design requirement | Assumption used in the search |
+|---|---|
+| Wing structure | Thickness 11–16% of chord, including an 11% minimum depth allowance |
+| Four-digit family | Camber 1–4% of chord, with its maximum at 30–55% chord |
+| Trim authority | Cruise quarter-chord moment coefficient within ±0.08 |
+| Clean approach | At 27 m/s and 9° section incidence, at least 5% more lift than the required 1.099 |
+| Aircraft drag estimate | Section profile drag plus induced drag at aspect ratio 8.33 and span efficiency 0.82, plus 0.015 for other parasite drag |
+
+Press **Simulate**, then **▶** below the shape to watch the optimizer move away from the dashed baseline. Scrub to compare any iteration. The clock counts design steps. You can edit the initial shape, minimum thickness, moment limit, or approach reserve and rerun from a feasible starting point.
+
+```modelica,interactive
+{{#include ../../../../examples/optimization/naca_cruise/NacaCruiseDesign.mo}}
+```
+
+```js,rumoca-viz
+api.plotSeries(["liftToDrag"], "Design iteration");
+const { canvas, ctx2d: ctx } = api.makeCanvas(640, 165);
+const fields = ["camber", "position", "thickness", "liftToDrag", "cruiseCm", "approachCl", "cruiseAlpha"];
+const [camber, position, thickness, ld, cm, slowCl, alpha] = fields.map(api.series);
+
+const { designFlow } = await import(new URL("../assets/naca-flow/view.js", document.baseURI));
+const drawFlow = designFlow(container, times.map((_,i) => [camber[i],position[i],thickness[i],alpha[i]]));
+
+function contour(m, p, t) {
+  const upper = [], lower = [];
+  for (let i = 0; i <= 100; i++) {
+    const x = (1 - Math.cos(Math.PI * i / 100)) / 2;
+    const k = m / (x < p ? p*p : (1-p)*(1-p));
+    const y = k * (x < p ? 2*p*x-x*x : 1-2*p+2*p*x-x*x);
+    const theta = Math.atan(2*k*(p-x));
+    const yt = 5*t*(0.2969*Math.sqrt(x)-0.126*x-0.3516*x*x+0.2843*x**3-0.1015*x**4);
+    upper.push([x-yt*Math.sin(theta), y+yt*Math.cos(theta)]);
+    lower.push([x+yt*Math.sin(theta), y-yt*Math.cos(theta)]);
+  }
+  ctx.beginPath();
+  [...upper, ...lower.reverse()].forEach(([x,y], i) => {
+    if (i === 0) ctx.moveTo(30+580*x, 98-580*y);
+    else ctx.lineTo(30+580*x, 98-580*y);
+  });
+  ctx.closePath();
+}
+
+api.addAnimation(times, i => {
+  drawFlow(i);
+  ctx.fillStyle = "#132b37";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  contour(camber[i], position[i], thickness[i]);
+  ctx.fillStyle = "#347e82"; ctx.fill();
+  ctx.strokeStyle = "#7ce8ce"; ctx.lineWidth = 2; ctx.stroke();
+  contour(camber[0], position[0], thickness[0]);
+  ctx.setLineDash([5,4]); ctx.strokeStyle = "#ffe1ab"; ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#f0f4f1"; ctx.font = "16px system-ui";
+  ctx.fillText("Step " + Math.floor(times[i]+0.00001) + "     Cruise L/D  " + ld[i].toFixed(2) + "     Starting L/D  " + ld[0].toFixed(2), 24, 26);
+  ctx.font = "14px system-ui";
+  ctx.fillText("Camber " + (100*camber[i]).toFixed(2) + "%     Position " + (100*position[i]).toFixed(1) + "%     Thickness " + (100*thickness[i]).toFixed(2) + "% chord", 24, 151);
+  return "Cruise α " + alpha[i].toFixed(2) + "° · Cm " + cm[i].toFixed(3) + " · approach Cl at 9° " + slowCl[i].toFixed(3);
+}, 6500);
+```
+
+The speed map and streamlines come from a separate steady solve at each distinct design and its trimmed incidence. A background worker marches the Re = 100 momentum and pressure equations on a 112 × 42 grid, using a Rumoca-compiled Modelica cell kernel. Each solve requires a maximum nondimensional residual below 0.001 at three consecutive checks. The colors use one scale across all designs. The small trailing-edge gap is closed in the flow mesh. This search uses a smooth local fit to **NeuralFoil** viscous polars at 2.92 million in cruise and 2.19 million on approach, with natural transition and Ncrit = 7. The forward pass evaluates the polynomial basis. A reverse pass seeded with one unit of L/D accumulates all three shape derivatives. The optimizer projects each trial into the geometry bounds and halves the step until L/D increases and both aerodynamic constraints pass. Once it stalls, subsequent frames hold the last accepted shape.
+
+With the default constraints, estimated cruise L/D rises from **15.50 to 16.19**. A direct NeuralFoil evaluation of the final section gives approximately 16.15 with the same aircraft drag assumptions. The final section has 2.77% camber at 30% chord and reaches the 11% thickness floor.
+
+The fit uses 216 training sections. On 96 separately sampled shapes, the largest absolute errors against NeuralFoil were 0.000124 in profile drag coefficient, 0.00030 in moment coefficient, 0.0019 in approach lift coefficient and 0.013° in cruise incidence. This is preliminary section selection. The approach check samples one incidence, and sizing a real airplane also requires stall, trim drag, structural loads and three-dimensional validation. [NeuralFoil model and validation](https://github.com/peterdsharpe/NeuralFoil) · [NASA induced drag equation](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/modern-drag-equation/)
+
+Continue to [four-seat aircraft cruise design](../cfd/aircraft-design.md) to study a finite wing, tail, fuselage and fixed powerplant.
 
 ## Scaling the Resolution
 

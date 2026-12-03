@@ -40,6 +40,46 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     velocity:=trailingVelocity(p,b,downstream,core)-trailingVelocity(p,a,downstream,core);
   end wakeVelocity;
 
+  function geometry "Quarter-chord bound segment and core radius used by the solver"
+    input Real corners[4,3];
+    output Real root[3],tip[3],core;
+  protected
+    Real chord[3],span[3];
+  algorithm
+    root:=0.75*corners[1,:]+0.25*corners[2,:];
+    tip:=0.75*corners[4,:]+0.25*corners[3,:];
+    chord:=0.5*(corners[2,:]-corners[1,:]+corners[3,:]-corners[4,:]);
+    span:=tip-root;
+    core:=max(0.002,0.04*min(sqrt(chord*chord),sqrt(span*span)));
+  end geometry;
+
+  function velocityAt "Velocity induced by the solved horseshoes in a uniform incident flow"
+    input Real p[3],incident[3],downstream[3],root[:,3],tip[size(root,1),3],core[size(root,1)],gamma[size(root,1)];
+    output Real velocity[3]=incident;
+  algorithm
+    for j in 1:size(root,1) loop
+      velocity:=velocity+gamma[j]*(boundVelocity(p,root[j,:],tip[j,:],core[j])
+        +wakeVelocity(p,root[j,:],tip[j,:],downstream,core[j]));
+    end for;
+  end velocityAt;
+
+  function streamline "Fixed-time midpoint integration through a steady horseshoe field"
+    input Real seed[3],incident[3],root[:,3],tip[size(root,1),3],core[size(root,1)],gamma[size(root,1)],dt;
+    input Integer steps(min=1);
+    output Real path[steps+1,3];
+  protected
+    Real direction[3],velocity[3],midpoint[3];
+  algorithm
+    assert(dt>0 and steps>0 and incident*incident>0,"Streamline requires positive step and incident speed");
+    direction:=incident/sqrt(incident*incident);
+    path[1,:]:=seed;
+    for i in 1:steps loop
+      velocity:=velocityAt(path[i,:],incident,direction,root,tip,core,gamma);
+      midpoint:=path[i,:]+0.5*dt*velocity;
+      path[i+1,:]:=path[i,:]+dt*velocityAt(midpoint,incident,direction,root,tip,core,gamma);
+    end for;
+  end streamline;
+
   function solveCirculation "Pivoted elimination of the normal-velocity constraints"
     input Real coefficients[:,:];
     input Real rhs[size(coefficients,1)];
@@ -96,6 +136,7 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
   protected
     Real root[size(corners,1),3],tip[size(corners,1),3],collocation[size(corners,1),3];
     Real normal[size(corners,1),3],core[size(corners,1)],center[3],span[3],chord[3],downstream[3],induced[3],diagonal;
+    Real a[3],b[3],radius;
     Real coefficients[size(corners,1),size(corners,1)],rhs[size(corners,1)],influence[size(corners,1)];
     Boolean active[size(corners,1)];
   algorithm
@@ -108,15 +149,14 @@ package VortexLattice "Steady horseshoe vortices on coupled lifting surfaces"
     end if;
     downstream:=downstream/sqrt(downstream*downstream);
     for i in 1:size(corners,1) loop
-      root[i,:]:=.75*corners[i,1,:]+.25*corners[i,2,:];
-      tip[i,:]:=.75*corners[i,4,:]+.25*corners[i,3,:];
+      (a,b,radius):=geometry(corners[i,:,:]);
+      root[i,:]:=a;tip[i,:]:=b;core[i]:=radius;
       collocation[i,:]:=.125*(corners[i,1,:]+corners[i,4,:])+.375*(corners[i,2,:]+corners[i,3,:]);
       chord:=.5*(corners[i,2,:]-corners[i,1,:]+corners[i,3,:]-corners[i,4,:]);
       span:=tip[i,:]-root[i,:];
       normal[i,:]:=cross(chord,span);
       active[i]:=activePanels[i] and normal[i,:]*normal[i,:]>1e-12;
       normal[i,:]:=normal[i,:]/max(1e-6,sqrt(normal[i,:]*normal[i,:]));
-      core[i]:=max(.002,.04*min(sqrt(chord*chord),sqrt(span*span)));
     end for;
     coefficients:=zeros(size(corners,1),size(corners,1));
     rhs:=zeros(size(corners,1));

@@ -80,6 +80,7 @@ export const patchWasmPackageJson = async (pkgDir, variant, runtimeFiles = []) =
   if (await exists(path.join(pkgDir, "rumoca_interactive.js"))) {
     pkg.exports["./interactive"] = { import: "./rumoca_interactive.js" };
     addFile("rumoca_interactive.js");
+    addFile("flight_view.js");
   }
   // Lazy diffsol (stiff/implicit) addon, exposed as `@cognipilot/rumoca/diffsol`
   // (only present in the full-web build). The driver is the entry point; it
