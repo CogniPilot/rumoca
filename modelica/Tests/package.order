@@ -92,4 +92,5 @@ WorldContactTests
 MeshContactTests
 MarinePhysicsTests
 MeshingTests
+PolyhedralFlowTests
 MeshingCacheTests

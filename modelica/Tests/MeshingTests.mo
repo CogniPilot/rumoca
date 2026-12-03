@@ -174,6 +174,7 @@ model MeshingTests "Verify conforming refinement, body patch extraction and wall
     v:=Meshing.cellVolumes(m,checkFacePyramids=true);
     assert(m.nFaces==7 and sum(m.neighbour)==2 and max(abs(v-fill(1/6,2)))<1e-12 and sum(m.patch)==9,
       "Imported tetrahedra must share one face and retain external patch IDs and volumes");
+    assert(abs(Tests.PolyhedralFlowTests.check()+0.05)<1e-12,"Sparse pressure and wall shear");
     passed:=true;
   end check;
 initial algorithm
