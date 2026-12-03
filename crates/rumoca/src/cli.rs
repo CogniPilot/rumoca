@@ -1434,6 +1434,7 @@ fn render_early_ir_as_modelica_flat(flat: &FlatModel, model: &str) -> Result<Str
         "flat_modelica.mo.jinja",
     )
     .ok_or_else(|| anyhow::anyhow!("missing built-in flat-modelica template"))?;
+    target_manifest::validate_builtin_flat_dump(flat, "flat-modelica")?;
     let model_identifier = model.replace('.', "_");
     render_flat_template_with_name(flat, template, &model_identifier).map_err(Into::into)
 }
@@ -1458,6 +1459,7 @@ fn render_ir_as_modelica(
     let template =
         rumoca_compile::codegen::templates::builtin_template_source(target, template_file)
             .ok_or_else(|| anyhow::anyhow!("missing built-in {target} template"))?;
+    target_manifest::validate_builtin_dump(result, target)?;
     let model_identifier = model.replace('.', "_");
     result
         .render_template_str_with_name_and_ir(template, &model_identifier, phase.into())

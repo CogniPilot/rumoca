@@ -140,6 +140,7 @@ mod external_call_diagnostics;
 mod fill_of_an_array;
 mod final_parameter_modifiers;
 mod fixed_array_element_initialization;
+mod flat_mo_dump_gate;
 mod floating_star_index_reduction;
 mod fluid_function_data;
 mod fmi_boolean_call_binding;

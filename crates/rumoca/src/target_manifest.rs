@@ -1126,6 +1126,7 @@ mod capability_gate;
 mod lane_validation;
 
 use capability_gate::{ValidatedTarget, validate_target_requirements};
+pub(crate) use capability_gate::{validate_builtin_dump, validate_builtin_flat_dump};
 
 #[cfg(all(test, feature = "fmu-packaging"))]
 mod prepared_package_tests;

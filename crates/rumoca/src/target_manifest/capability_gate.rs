@@ -7,8 +7,9 @@ use anyhow::{Context, Result};
 #[cfg(feature = "fmi")]
 use rumoca_compile::codegen::targets::validate_solve_target_capabilities;
 use rumoca_compile::codegen::targets::{
-    TargetCapabilities, TargetManifest, TargetTemplateIr, validate_dae_target_capabilities,
-    validate_flat_target_capabilities, validate_solve_target_capabilities_with_calls,
+    TargetBundle, TargetCapabilities, TargetManifest, TargetTemplateIr,
+    validate_dae_target_capabilities, validate_flat_target_capabilities,
+    validate_solve_target_capabilities_with_calls,
 };
 
 #[cfg(feature = "fmi")]
@@ -85,14 +86,47 @@ pub(super) fn validate_target_requirements(
         // render context still proves its own structured-family contract
         // (`rumoca::codegen::EC007`). The AST is source structure with no
         // lowering claim a capability column could describe.
-        TargetTemplateIr::Flat => {
-            if let Some(capabilities) = manifest.capabilities.as_ref() {
-                validate_flat_target_capabilities(&result.flat, manifest, capabilities)?;
-            }
-        }
+        TargetTemplateIr::Flat => validate_flat_requirements(&result.flat, manifest)?,
         TargetTemplateIr::Ast => {}
     }
     Ok(validated)
+}
+
+/// The capability gate of a Flat template, shared by a target render and the
+/// `--emit flat-mo` dump, which renders the built-in flat-modelica template:
+/// a section the template does not print must refuse, not vanish.
+fn validate_flat_requirements(
+    flat: &rumoca_compile::compile::FlatModel,
+    manifest: &TargetManifest,
+) -> Result<()> {
+    if let Some(capabilities) = manifest.capabilities.as_ref() {
+        validate_flat_target_capabilities(flat, manifest, capabilities)?;
+    }
+    Ok(())
+}
+
+/// The manifest of the built-in target `target`, whose template a dump renders.
+fn builtin_manifest(target: &str) -> Result<TargetManifest> {
+    TargetBundle::builtin(target)
+        .ok_or_else(|| anyhow::anyhow!("missing built-in {target} target"))?
+        .parse_manifest()
+}
+
+/// The capability gate of the built-in target `target` for a compiled model
+/// dumped through its template (`--emit flat-mo`, `--emit dae-mo`): the
+/// same check the target runs, so a dump refuses what its template does not
+/// print instead of printing a model with those sections missing.
+pub(crate) fn validate_builtin_dump(result: &CompilationResult, target: &str) -> Result<()> {
+    validate_target_requirements(result, &builtin_manifest(target)?).map(|_| ())
+}
+
+/// The capability gate of the built-in target `target` for a Flat model
+/// dumped through its template before the DAE exists.
+pub(crate) fn validate_builtin_flat_dump(
+    flat: &rumoca_compile::compile::FlatModel,
+    target: &str,
+) -> Result<()> {
+    validate_flat_requirements(flat, &builtin_manifest(target)?)
 }
 
 /// The `[capabilities]` table a DAE-derived target must declare before it may
