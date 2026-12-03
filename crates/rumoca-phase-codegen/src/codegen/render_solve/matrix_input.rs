@@ -1,30 +1,50 @@
 //! Emit MLIR views for operands identified by Solve IR.
-use rumoca_ir_solve::TensorInputKind;
+use rumoca_ir_solve::{MatrixInputView, TensorInputKind};
 use std::fmt::Write;
 
 pub(super) fn emit_matrix_view(
     out: &mut String,
     name: &str,
-    (kind, offset): (TensorInputKind, usize),
+    view: MatrixInputView,
     rows: usize,
     columns: usize,
 ) -> String {
-    let storage = match kind {
+    let offset = view.offset;
+    let storage = match view.input {
         TensorInputKind::Y => "y",
         TensorInputKind::P => "p",
     };
     let count = rows * columns;
     let flat = format!("memref<{count}xf64, strided<[1], offset: {offset}>>");
-    let matrix = if offset == 0 {
-        format!("memref<{rows}x{columns}xf64>")
+    let (outer, inner) = if view.transposed {
+        (columns, rows)
     } else {
-        format!("memref<{rows}x{columns}xf64, strided<[{columns}, 1], offset: {offset}>>")
+        (rows, columns)
+    };
+    let matrix = if offset == 0 {
+        format!("memref<{outer}x{inner}xf64>")
+    } else {
+        format!("memref<{outer}x{inner}xf64, strided<[{inner}, 1], offset: {offset}>>")
     };
     writeln!(out, "    %{name}_flat = memref.subview %{storage}[{offset}] [{count}] [1] : memref<?xf64> to {flat}").unwrap();
+    let dense_name = if view.transposed {
+        format!("{name}_storage")
+    } else {
+        name.to_owned()
+    };
     writeln!(
         out,
-        "    %{name} = memref.expand_shape %{name}_flat [[0, 1]] : {flat} into {matrix}"
+        "    %{dense_name} = memref.expand_shape %{name}_flat [[0, 1]] : {flat} into {matrix}"
     )
     .unwrap();
-    matrix
+    if !view.transposed {
+        return matrix;
+    }
+    let layout = format!("memref<{rows}x{columns}xf64, strided<[1, {rows}], offset: {offset}>>");
+    writeln!(
+        out,
+        "    %{name} = memref.transpose %{dense_name} (d0, d1) -> (d1, d0) : {matrix} to {layout}"
+    )
+    .unwrap();
+    layout
 }

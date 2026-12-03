@@ -1,5 +1,6 @@
 mod dispatch_geometry;
 mod matrix_inputs;
+pub use matrix_inputs::MatrixInputView;
 mod source_view;
 
 pub use dispatch_geometry::{

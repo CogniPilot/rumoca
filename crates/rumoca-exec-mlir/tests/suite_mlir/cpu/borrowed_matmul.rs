@@ -7,6 +7,11 @@ use rumoca_phase_codegen::{render_solve_template_with_name, templates};
 
 #[test]
 fn compiled_register_product_respects_explicit_output_placement() {
+    check_placed_product(false);
+    check_placed_product(true);
+}
+
+fn check_placed_product(transpose: bool) {
     use rumoca_ir_solve::{ScalarProgramBlock, TensorInputKind};
     let load = |dst_start, input| LinearOp::TensorLoad {
         dst_start,
@@ -16,13 +21,22 @@ fn compiled_register_product_respects_explicit_output_placement() {
         seed_start: None,
         lanes: 1,
     };
-    let program = vec![
-        load(0, TensorInputKind::P),
-        load(6, TensorInputKind::Y),
+    let mut program = vec![load(0, TensorInputKind::P), load(6, TensorInputKind::Y)];
+    if transpose {
+        program.push(LinearOp::TensorTranspose {
+            dst_start: 16,
+            src_start: 6,
+            rows: 3,
+            columns: 2,
+            element_width: 1,
+            lanes: 1,
+        });
+    }
+    program.extend([
         LinearOp::MatrixMultiply {
             dst_start: 12,
             lhs_start: 0,
-            rhs_start: 6,
+            rhs_start: if transpose { 16 } else { 6 },
             rows: 2,
             inner: 3,
             columns: 2,
@@ -33,7 +47,7 @@ fn compiled_register_product_respects_explicit_output_placement() {
             stride: 1,
             count: 4,
         },
-    ];
+    ]);
     let span = fixture_span("placed_product.mo");
     let rhs = ScalarProgramBlock::with_output_indices(vec![program], vec![span], vec![2, 3, 4, 5])
         .unwrap();
@@ -51,6 +65,13 @@ fn compiled_register_product_respects_explicit_output_placement() {
     )
     .unwrap();
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(&problem).unwrap();
+    let template = templates::builtin_target("mlir")
+        .unwrap()
+        .template_source("mlir.mlir.jinja")
+        .unwrap();
+    let rendered =
+        render_solve_template_with_name(&problem, &artifacts, template, "placed").unwrap();
+    assert_eq!(rendered.contains("memref.transpose"), transpose);
     let compiled = match compile_derivative_rhs(&problem, &artifacts, "placed") {
         Ok(compiled) => compiled,
         Err(MlirError::ToolNotFound { tool, .. }) => return support::missing_cpu_tool(tool),
@@ -65,7 +86,12 @@ fn compiled_register_product_respects_explicit_output_placement() {
             &mut out,
         )
         .unwrap();
-    assert_eq!(out, [0., 0., 7., -1., 16., -1.]);
+    let expected = if transpose {
+        [0., 0., 1., 2., 4., 8.]
+    } else {
+        [0., 0., 7., -1., 16., -1.]
+    };
+    assert_eq!(out, expected);
 }
 
 fn rhs_index(index: usize, swap: bool) -> usize {

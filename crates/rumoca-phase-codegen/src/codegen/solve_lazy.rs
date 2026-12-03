@@ -402,7 +402,7 @@ pub(in crate::codegen) fn compute_node_value(
 }
 
 #[derive(Debug)]
-pub(super) struct MatrixInputViews(pub(super) [(solve::TensorInputKind, usize); 2]);
+pub(super) struct MatrixInputViews(pub(super) [solve::MatrixInputView; 2]);
 impl Object for MatrixInputViews {}
 
 fn matmul_value(node: Arc<solve::ComputeNode>) -> Value {
@@ -442,7 +442,7 @@ fn matmul_value(node: Arc<solve::ComputeNode>) -> Value {
             };
             match k {
                 "input_views" => node
-                    .contiguous_matrix_inputs()
+                    .matrix_input_views()
                     .map(|views| Value::from_object(MatrixInputViews(views))),
                 "lhs_ops" => Some(raw_op_list_value(Arc::new(lhs_ops.clone()))),
                 "rhs_ops" => Some(raw_op_list_value(Arc::new(rhs_ops.clone()))),

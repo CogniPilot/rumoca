@@ -4,6 +4,14 @@ use crate::{
     StructuralPattern, TensorInputKind,
 };
 
+/// A checked matrix operand borrowed directly from the input buffer.
+#[derive(Debug, Clone, Copy)]
+pub struct MatrixInputView {
+    pub input: TensorInputKind,
+    pub offset: usize,
+    pub transposed: bool,
+}
+
 impl ScalarProgramBlock {
     /// Project a complete, directly stored matrix product onto its shaped node
     /// and contiguous output placement. A dense placement is block-local.
@@ -12,8 +20,7 @@ impl ScalarProgramBlock {
             return None;
         };
         let [
-            lhs,
-            rhs,
+            setup @ ..,
             LinearOp::MatrixMultiply {
                 dst_start,
                 lhs_start,
@@ -35,6 +42,15 @@ impl ScalarProgramBlock {
         if dst_start != start || rows.checked_mul(*columns)? != *count {
             return None;
         }
+        if !(2..=4).contains(&setup.len()) {
+            return None;
+        }
+        let left_len = if matches!(setup[1], LinearOp::TensorTranspose { .. }) {
+            2
+        } else {
+            1
+        };
+        let (lhs, rhs) = setup.split_at(left_len);
         let placement = self.program_contiguous_output_range(0)?;
         let span = self.program_span(0)?;
         let provenance =
@@ -42,8 +58,8 @@ impl ScalarProgramBlock {
         let node = ComputeNode::MatMul {
             lhs_start: *lhs_start,
             rhs_start: *rhs_start,
-            lhs_ops: vec![lhs.clone()],
-            rhs_ops: vec![rhs.clone()],
+            lhs_ops: lhs.to_vec(),
+            rhs_ops: rhs.to_vec(),
             m: *rows,
             k: *inner,
             n: *columns,
@@ -52,7 +68,7 @@ impl ScalarProgramBlock {
             metadata: Default::default(),
             span,
         };
-        node.contiguous_matrix_inputs()?;
+        node.matrix_input_views()?;
         Some((node, placement))
     }
 }
@@ -62,6 +78,16 @@ impl ComputeNode {
     /// Returns a fact only when the complete, disjoint register runs consist of
     /// ordered direct reads. The source and result dimensions belong to the node.
     pub fn contiguous_matrix_inputs(&self) -> Option<[(TensorInputKind, usize); 2]> {
+        let views = self.matrix_input_views()?;
+        views
+            .iter()
+            .all(|view| !view.transposed)
+            .then(|| views.map(|v| (v.input, v.offset)))
+    }
+
+    /// Borrow both operands when their setup only reads dense inputs and optionally
+    /// transposes them. A later setup must preserve the first product operand.
+    pub fn matrix_input_views(&self) -> Option<[MatrixInputView; 2]> {
         let Self::MatMul {
             lhs_ops,
             lhs_start,
@@ -77,16 +103,56 @@ impl ComputeNode {
         };
         let lhs_len = m.checked_mul(*k)?;
         let rhs_len = k.checked_mul(*n)?;
-        let a = *lhs_start as usize;
-        let b = *rhs_start as usize;
-        if a.checked_add(lhs_len)? > b && b.checked_add(rhs_len)? > a {
-            return None;
-        }
-        Some([
-            source_run(lhs_ops, *lhs_start, lhs_len)?,
-            source_run(rhs_ops, *rhs_start, rhs_len)?,
-        ])
+        let (lhs, _) = matrix_view(lhs_ops, *lhs_start, *m, *k)?;
+        let (rhs, rhs_source) = matrix_view(rhs_ops, *rhs_start, *k, *n)?;
+        disjoint(*lhs_start, lhs_len, *rhs_start, rhs_len)?;
+        disjoint(*lhs_start, lhs_len, rhs_source, rhs_len)?;
+        Some([lhs, rhs])
     }
+}
+
+fn disjoint(a: Reg, len_a: usize, b: Reg, len_b: usize) -> Option<()> {
+    let (a, b) = (a as usize, b as usize);
+    (a.checked_add(len_a)? <= b || b.checked_add(len_b)? <= a).then_some(())
+}
+
+fn matrix_view(
+    ops: &[LinearOp],
+    start: Reg,
+    rows: usize,
+    columns: usize,
+) -> Option<(MatrixInputView, Reg)> {
+    let count = rows.checked_mul(columns)?;
+    start.checked_add(Reg::try_from(count.checked_sub(1)?).ok()?)?;
+    let (loads, source, transposed) = match ops.split_last()? {
+        (
+            LinearOp::TensorTranspose {
+                dst_start,
+                src_start,
+                rows: r,
+                columns: c,
+                element_width: 1,
+                lanes: 1,
+            },
+            loads,
+        ) => {
+            if (*dst_start, *r, *c) != (start, rows, columns) {
+                return None;
+            }
+            disjoint(start, count, *src_start, count)?;
+            (loads, *src_start, true)
+        }
+        _ => (ops, start, false),
+    };
+    let (input, offset) = source_run(loads, source, count)?;
+    Some((
+        MatrixInputView {
+            input,
+            offset,
+            transposed,
+        },
+        source,
+    ))
 }
 
 fn input(op: &LinearOp) -> Option<(TensorInputKind, Reg, usize)> {
@@ -135,6 +201,43 @@ fn source_run(ops: &[LinearOp], start: Reg, count: usize) -> Option<(TensorInput
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transposed_view_checks_orientation_lanes_and_intermediate_storage() {
+        let load = LinearOp::TensorLoad {
+            dst_start: 3,
+            input: TensorInputKind::P,
+            input_start: 2,
+            count: 6,
+            lanes: 1,
+            seed_start: None,
+        };
+        let ops = |dst_start, rows, columns, lanes, element_width| {
+            [
+                load.clone(),
+                LinearOp::TensorTranspose {
+                    src_start: 3,
+                    dst_start,
+                    rows,
+                    columns,
+                    lanes,
+                    element_width,
+                },
+            ]
+        };
+        let (v, source) = matrix_view(&ops(9, 2, 3, 1, 1), 9, 2, 3).unwrap();
+        assert!(v.transposed);
+        assert_eq!((v.input, v.offset, source), (TensorInputKind::P, 2, 3));
+        for setup in [
+            ops(9, 3, 2, 1, 1),
+            ops(9, 2, 3, 2, 1),
+            ops(9, 2, 3, 1, 2),
+            ops(8, 2, 3, 1, 1),
+        ] {
+            assert!(matrix_view(&setup, 9, 2, 3).is_none());
+        }
+        assert!(matrix_view(&ops(8, 2, 3, 1, 1), 8, 2, 3).is_none());
+    }
 
     #[test]
     fn compact_load_requires_a_complete_single_lane_primal_run() {

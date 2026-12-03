@@ -713,7 +713,7 @@ pub(in crate::codegen) fn mlir_native_dense_node_supported(node: &solve::Compute
     match node {
         solve::ComputeNode::MatMul { lhs_pattern, .. }
             if matches!(lhs_pattern.view(), solve::StructuralPatternView::Full)
-                && node.contiguous_matrix_inputs().is_some() =>
+                && node.matrix_input_views().is_some() =>
         {
             true
         }
