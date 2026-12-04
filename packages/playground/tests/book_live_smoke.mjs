@@ -117,12 +117,18 @@ try {
   check(balloon, "HotAirBalloon exact visualization rendered its Three.js canvas");
 
   const playBalloon = page.getByRole("button", { name: "Play animation" });
-  const burner = page.locator(".rumoca-live-surface audio");
-  check(await burner.evaluate(audio => audio.paused), "burner is silent before playback");
+  // The scene has two audio loops: wind plays whenever the animation plays,
+  // the burner only while the flame is lit.
+  const sounds = page.locator(".rumoca-live-surface audio");
+  check(await sounds.count() >= 2, "balloon scene has its burner and wind loops");
+  check(await sounds.evaluateAll(all => all.every(audio => audio.paused)),
+    "balloon is silent before playback");
   await playBalloon.click();
-  await page.waitForFunction(() => document.querySelector(".rumoca-live-surface audio")?.currentTime > 0);
+  await page.waitForFunction(() =>
+    document.querySelector('.rumoca-live-surface audio[src$="/wind.ogg"]')?.currentTime > 0);
   await page.getByRole("button", { name: "Pause animation" }).click();
-  check(await burner.evaluate(audio => audio.paused), "pausing the animation silences the burner");
+  check(await sounds.evaluateAll(all => all.every(audio => audio.paused)),
+    "pausing the animation silences the balloon");
 
   // The inspector displays the actual checked DAE, including event owners.
   await page.locator(".rumoca-live button:has-text('Show DAE')").first().click();
