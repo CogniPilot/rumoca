@@ -18,7 +18,9 @@ fn kind_from_index(index: u8) -> EventIterationValueKind {
 
 fn typed_value(kind: EventIterationValueKind, numeric: i16, flag: bool) -> f64 {
     match kind {
-        EventIterationValueKind::Real => f64::from(numeric) / 4.0,
+        // A quarter step by an exact product: the same values as dividing by
+        // four, without a floating-point divider in the proof.
+        EventIterationValueKind::Real => f64::from(numeric) * 0.25,
         EventIterationValueKind::Integer => f64::from(numeric),
         EventIterationValueKind::Boolean => f64::from(flag),
         EventIterationValueKind::Enumeration => f64::from(numeric.unsigned_abs() % 8 + 1),
@@ -53,18 +55,18 @@ fn property_atomic_fixed_point_pre_advance(
         current[LANE_COUNT - 1] = f64::NAN;
     }
     let before = pre;
-    let mut ranges = pre
-        .iter_mut()
-        .enumerate()
-        .map(|(index, pre)| EventIterationRange {
+    // A fixed array, not a `Vec`: the kernel takes a slice, and the proof then
+    // carries no allocator model.
+    let mut lanes = pre.iter_mut();
+    let mut ranges: [EventIterationRange<'_>; LANE_COUNT] =
+        std::array::from_fn(|index| EventIterationRange {
             current: &current[index..index + 1],
-            pre: std::slice::from_mut(pre),
+            pre: std::slice::from_mut(lanes.next().expect("one pre lane per range")),
             value_kind: kind_from_index(kinds[index]),
             fixed_point: flags[LANE_COUNT * 2 + index],
-        })
-        .collect::<Vec<_>>();
+        });
+    drop(lanes);
     let result = advance_event_iteration_ranges(&mut ranges);
-    drop(ranges);
     #[cfg(kani)]
     kani::cover!(inject_invalid, "typed input rejection is reachable");
     if inject_invalid {
@@ -100,7 +102,7 @@ fn property_atomic_fixed_point_pre_advance(
 #[cfg(kani)]
 mod proof {
     #[kani::proof]
-    #[kani::unwind(16)]
+    #[kani::unwind(10)]
     fn atomic_fixed_point_pre_advance_is_typed_and_transactional() {
         super::property_atomic_fixed_point_pre_advance(
             kani::any(),
