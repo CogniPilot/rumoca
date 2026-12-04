@@ -8,3 +8,6 @@ SwimmerWake
 SurfaceSpray
 Current
 elevationAt
+SurfaceHullWake
+Seawater
+CurrentCondition

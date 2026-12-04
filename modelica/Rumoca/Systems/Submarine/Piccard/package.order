@@ -2,3 +2,5 @@ PiccardStationController
 PiccardStationHoldExample
 Plant
 System
+dryInertia
+Power
