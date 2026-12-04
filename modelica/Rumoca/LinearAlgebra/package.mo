@@ -1,6 +1,6 @@
 within Rumoca;
 package LinearAlgebra
-  "Dimension-generic numerical linear algebra for estimation and control"
+  "Dimension-generic numerical linear algebra including dense and banded positive-definite solves"
   annotation(Documentation(info = "<html>
     <h4>Choose an operation</h4>
 <p>Dimension-generic functions accept arrays whose extents follow their inputs.
