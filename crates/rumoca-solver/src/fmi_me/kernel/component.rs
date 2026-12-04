@@ -82,6 +82,7 @@ impl SolveMeKernel {
         if self.copy_cached_derivative_into(time, &self.states, derivatives) {
             return Ok(());
         }
+        let _span = tracing::debug_span!("me_derivatives").entered();
         let settle = self.numerics_settle();
         self.with_delay_evaluation_params(time, &self.states, |params| {
             self.state_derivatives_at_parameters(time, params, settle, derivatives)
@@ -93,6 +94,7 @@ impl SolveMeKernel {
     }
 
     pub(crate) fn event_indicators_into(&self, indicators: &mut [f64]) -> Result<(), MeError> {
+        let _span = tracing::debug_span!("me_indicators").entered();
         let indicator_count = self.indicator_plan.len();
         if indicators.len() != indicator_count {
             return Err(contract(format!(
@@ -753,6 +755,13 @@ impl SolveMeKernel {
         } = source
             .take()
             .expect("all fallible checks precede source transfer");
+        tracing::debug!(
+            target: "rumoca_solver::root_plan",
+            root = ?root_location,
+            roots = runtime.root_condition_count(),
+            indicators = indicator_plan.len(),
+            "component event-indicator table"
+        );
         Ok(Self {
             #[cfg(feature = "native-wasm")]
             native_transport,

@@ -26,6 +26,7 @@ mod recovery;
 mod selected_values;
 #[cfg(test)]
 mod verification;
+mod visible_values;
 
 use std::{
     cell::{Cell, RefCell},
@@ -44,6 +45,7 @@ pub use options::{MeAdvanceOutcome, MeOutputCursor, MeSessionOptions, MeSessionO
 use error::latched_failure;
 use options::trace_capacity;
 use selected_values::{TraceChannels, select_outputs};
+use visible_values::VisibleLayout;
 
 use super::{
     MeEventCause, MeExecutionBackend, MeInstanceConfig, MeModelSource, SolveMeKernel,
@@ -430,6 +432,9 @@ pub struct MeSimulationSession<'lease, 'plugin> {
     /// The exact yield a deferring session reported when its committed point
     /// ended within roundoff of it (issue #513): the caller sees its own time.
     snapped_yield: Option<f64>,
+    /// The order `visible_values` keys its entries in, kept so a caller can
+    /// read the same values without rebuilding every name on each step.
+    visible_layout: RefCell<Option<VisibleLayout>>,
     lease: PhantomData<&'lease ()>,
 }
 
@@ -527,8 +532,19 @@ impl MeSimulationSession<'_, '_> {
 
     /// Current visible values keyed by name, including host-applied inputs.
     pub fn visible_values(&self) -> Result<IndexMap<String, f64>, MeSessionError> {
-        let names = self.output_names()?;
-        let values = self.output_values()?;
+        self.visible_values_with_names()
+    }
+
+    fn visible_values_with_names(&self) -> Result<IndexMap<String, f64>, MeSessionError> {
+        let _span = tracing::debug_span!("me_visible_values").entered();
+        let names = {
+            let _span = tracing::debug_span!("me_output_names").entered();
+            self.output_names()?
+        };
+        let values = {
+            let _span = tracing::debug_span!("me_output_values").entered();
+            self.output_values()?
+        };
         if names.len() != values.len() {
             return Err(MeSessionError::Contract {
                 reason: format!(

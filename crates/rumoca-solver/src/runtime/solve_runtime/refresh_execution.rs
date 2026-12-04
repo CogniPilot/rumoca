@@ -317,6 +317,7 @@ impl ScalarExecutionView<'_> {
                 .all(|row| cache.values.get(row.target_index()).is_some())
         };
         if fully_cached {
+            let _span = tracing::debug_span!("me_static_refresh_hit").entered();
             let cache = self.scalar.static_refresh_cache.borrow();
             for row in rows.iter() {
                 solver_y[row.target_index()] =
