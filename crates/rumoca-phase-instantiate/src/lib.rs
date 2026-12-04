@@ -62,6 +62,7 @@ mod templates;
 mod traversal_adapter;
 mod type_lookup;
 mod type_overrides;
+mod written_levels;
 
 pub(crate) use entry::description_tokens_to_string;
 pub use entry::{
@@ -143,12 +144,18 @@ pub use inheritance::{
     type_names_match,
 };
 pub use templates::{ClassTemplate, ClassTemplateCache};
+pub use written_levels::StartSource;
+use written_levels::{WrittenValues, written_levels};
 
 /// Extracted attribute values from a component's modifications.
 #[derive(Debug, Clone, Default)]
 pub struct ExtractedAttributes {
     pub start: Option<ast::Expression>,
     pub start_is_explicit: bool,
+    /// Who wrote the start (MLS §8.6.2).
+    pub start_source: StartSource,
+    /// The level of the modifier that set the binding, when a modifier did.
+    pub binding_modifier_level: Option<u32>,
     pub fixed: Option<Vec<bool>>,
     pub min: Option<ast::Expression>,
     pub max: Option<ast::Expression>,
@@ -1229,6 +1236,15 @@ fn build_instance_data(
                 component_span,
             ))
         })?;
+    let (start_origin, binding_level) = written_levels(
+        &args.qualified_name,
+        component_span,
+        WrittenValues::of(
+            &args.attrs,
+            args.binding.as_ref(),
+            args.binding_from_modification,
+        ),
+    )?;
     let instance_data = ast::InstanceData {
         instance_id: args.instance_id,
         owner_class_id: args.owner_class_id,
@@ -1255,6 +1271,7 @@ fn build_instance_data(
         flow: args.flow,
         stream: args.stream,
         // Attributes
+        start_origin,
         start: args.attrs.start,
         fixed: args.attrs.fixed,
         min: args.attrs.min,
@@ -1265,6 +1282,7 @@ fn build_instance_data(
         display_unit: args.attrs.display_unit,
         description: description_tokens_to_string(&args.comp.description),
         state_select: args.attrs.state_select,
+        binding_level,
         binding: args.binding,
         binding_source: args.binding_source,
         binding_source_scope: args.binding_source_scope,
@@ -1496,6 +1514,7 @@ fn instantiate_component(
             comp,
             class_def,
         })?;
+    let binding_level_for_record_expansion = instance_data.binding_level;
 
     if binding_is_each {
         overlay
@@ -1539,6 +1558,7 @@ fn instantiate_component(
             binding_for_record_expansion: binding_for_record_expansion.as_ref(),
             binding_source_for_record_expansion: binding_source_for_record_expansion.as_ref(),
             binding_scope_for_record_expansion: binding_scope_for_record_expansion.as_ref(),
+            binding_level_for_record_expansion,
             binding_is_each,
             binding_from_modification,
             effective_components: scope.effective_components,
@@ -1736,6 +1756,7 @@ struct NestedComponentRequest<'a> {
     binding_for_record_expansion: Option<&'a ast::Expression>,
     binding_source_for_record_expansion: Option<&'a ast::Expression>,
     binding_scope_for_record_expansion: Option<&'a ast::QualifiedName>,
+    binding_level_for_record_expansion: Option<u32>,
     binding_is_each: bool,
     /// The binding is an enclosing modifier, not the declaration's own.
     binding_from_modification: bool,
@@ -1777,6 +1798,7 @@ fn instantiate_nested_component_if_needed(
                     value,
                     source: request.binding_source_for_record_expansion,
                     source_scope: request.binding_scope_for_record_expansion.cloned(),
+                    level: request.binding_level_for_record_expansion,
                     each: request.binding_is_each,
                 }
             }),

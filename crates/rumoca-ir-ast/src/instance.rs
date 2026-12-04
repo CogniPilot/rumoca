@@ -406,6 +406,13 @@ pub struct ModificationValue {
     /// MLS §7.2.4: component modifications are evaluated in the scope where the
     /// modification appears, which may differ from the modified component's scope.
     pub source_scope: Option<QualifiedName>,
+    /// The model component hierarchy level this modification was written on:
+    /// 1 for a modifier in the top-level model, one more for each component
+    /// level below it (MLS §8.6.2). Recorded when the modification enters the
+    /// environment and carried unchanged as it is shifted down to its target;
+    /// `None` for a value no level was recorded for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u32>,
     /// True if the modification has `each` prefix.
     pub each: bool,
     /// True if the modification has `final` prefix.
@@ -421,6 +428,7 @@ impl ModificationValue {
             value,
             source: None,
             source_scope: None,
+            level: None,
             each: false,
             final_: false,
         }
@@ -435,6 +443,7 @@ impl ModificationValue {
             value,
             source: None,
             source_scope: None,
+            level: None,
             each,
             final_,
         }
@@ -466,9 +475,17 @@ impl ModificationValue {
             value,
             source,
             source_scope,
+            level: None,
             each,
             final_,
         }
+    }
+
+    /// Record the hierarchy level this modification was written on.
+    #[must_use]
+    pub fn at_level(mut self, level: Option<u32>) -> Self {
+        self.level = level;
+        self
     }
 }
 
@@ -579,6 +596,11 @@ pub struct InstanceData {
     // Resolved attribute values (MLS §4.4)
     /// Start value attribute.
     pub start: Option<Expression>,
+    /// Where the start attribute was written (MLS §8.6.2): the level of the
+    /// modifier that set it, this component's own level for a start its
+    /// declaration writes, or the type. `None` when nothing writes a start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_origin: Option<rumoca_core::StartOrigin>,
     /// Fixed attribute, scalarized per component element (MLS §4.8, §4.8.6). A
     /// single value broadcasts over every element; an array carries one value
     /// per element.
@@ -602,6 +624,11 @@ pub struct InstanceData {
 
     /// Binding equation value (resolved).
     pub binding: Option<Expression>,
+    /// The hierarchy level the binding was set on (MLS §8.6.2): the level of the
+    /// modifier that set it, or this component's own level for a binding its
+    /// declaration writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_level: Option<u32>,
     /// Symbolic binding before evaluation for structural queries.
     ///
     /// Declarations and modifications retain their binding equation here when
@@ -690,6 +717,7 @@ impl Default for InstanceData {
             flow: false,
             stream: false,
             start: None,
+            start_origin: None,
             fixed: None,
             min: None,
             max: None,
@@ -700,6 +728,7 @@ impl Default for InstanceData {
             description: None,
             state_select: StateSelect::default(),
             binding: None,
+            binding_level: None,
             binding_source: None,
             binding_source_scope: None,
             attribute_source_scopes: IndexMap::default(),

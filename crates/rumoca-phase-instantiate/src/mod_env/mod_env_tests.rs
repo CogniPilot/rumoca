@@ -89,6 +89,7 @@ fn process_nested_test_modifications(
         effective_components: &effective_components,
         tree: &tree,
         source_scope,
+        level: None,
         imports: &[],
     };
     process_nested_modifications_recursive(ctx, prefix, modifications, &nested_ctx, flags, None)
@@ -111,6 +112,7 @@ fn local_modifier_replaces_unrelated_parent_final_key() {
             value: make_int_expr(5),
             source: Some(make_comp_ref_expr(&["outer_m"])),
             source_scope: None,
+            level: None,
             prefixes: ModifierPrefixes::default(),
         },
         &parent_snapshot,

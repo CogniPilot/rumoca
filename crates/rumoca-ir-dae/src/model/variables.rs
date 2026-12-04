@@ -294,6 +294,7 @@ fn erase_variable_attributes(attributes: VariableAttributes<'_>) -> VariableAttr
         component_ref: attributes.component_ref,
         binding: attributes.binding.map(ExprId::index),
         start: attributes.start.map(ExprId::index),
+        start_confidence: attributes.start_confidence,
         fixed: attributes.fixed,
         min: attributes.min.map(ExprId::index),
         max: attributes.max.map(ExprId::index),

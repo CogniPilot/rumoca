@@ -391,11 +391,11 @@ note = 'q*q = 4 from start = 3 gives 2 and from start = -3 gives -2; both are le
 
 [[statements]]
 id = 'FS-SIM-006'
-statement = 'Where one initialization equation cannot fix two guessed states, which state keeps its guess is not determined by the model.'
+statement = 'Where one initialization equation cannot fix two guessed states whose starts are equally confident, which state keeps its guess is not determined by the model.'
 tier = 'OracleImplied'
 oracle = 'OpenModelica (omc)'
 evidence = 'crates/rumoca-phase-solve/src/lower/initial_projection.rs — the module header, under the two choices this phase makes that the model does not'
-latitude_note = 'Nothing in §8.6 picks between them, because the model states nothing about it. omc warns that the initial conditions are not fully specified and keeps x, solving y = 5; this planner takes the first augmenting assignment in solver-slot order and keeps y, solving x = 2. Neither answer is more correct; the row exists so the choice cannot drift silently.'
+latitude_note = 'The normative §8.6 picks neither, and its non-normative §8.6.2 ranks starts only by the level they were set on, so two starts set side by side tie. omc warns that the initial conditions are not fully specified and keeps x, solving y = 5; this planner takes the first augmenting assignment in solver-slot order and keeps y, solving x = 2. Neither answer is more correct; the row exists so the choice cannot drift silently. Starts of different confidence are not this case: the planner keeps the more confident one (suite_core::initial_start_priority).'
 pin_kind = 'Test'
 pin_file = 'crates/rumoca-sim/src/solve_lowering/tests.rs'
 pin_anchor = 'an_under_determined_state_component_keeps_the_remaining_start_guesses'

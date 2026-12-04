@@ -319,7 +319,8 @@ fn projected_source_scoped_modifiers(
                 projection.original.source_scope.clone(),
                 projection.original.each,
                 projection.original.final_,
-            ),
+            )
+            .at_level(projection.original.level),
         ));
     }
     Ok(projected)
@@ -590,11 +591,10 @@ fn array_element_binding_modification(
         .transpose()?
         .or_else(|| Some(binding_expr.clone()));
     let source_scope = parent_mod.source_scope.clone().or(binding_source_scope);
-    Ok(ast::ModificationValue::with_source_scope(
-        binding_expr.clone(),
-        source,
-        source_scope,
-    ))
+    Ok(
+        ast::ModificationValue::with_source_scope(binding_expr.clone(), source, source_scope)
+            .at_level(parent_mod.level),
+    )
 }
 
 /// Pre-resolve non-`each` modifications that have array values.

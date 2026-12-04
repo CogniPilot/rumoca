@@ -28,6 +28,9 @@ pub(crate) struct RecordBindingProjection<'a> {
     pub(crate) value: &'a ast::Expression,
     pub(crate) source: Option<&'a ast::Expression>,
     pub(crate) source_scope: Option<ast::QualifiedName>,
+    /// The hierarchy level the record binding was set on (MLS §8.6.2); each
+    /// field binding projected from it was set on the same level.
+    pub(crate) level: Option<u32>,
     pub(crate) each: bool,
 }
 
@@ -89,6 +92,7 @@ pub(crate) fn propagate_record_binding_to_fields(
         value: &value,
         source: source.as_ref(),
         source_scope: binding.source_scope,
+        level: binding.level,
         each: binding.each,
     };
     let preserve_declared_defaults =
@@ -171,7 +175,8 @@ pub(crate) fn propagate_record_binding_to_fields(
                 binding.source_scope.clone(),
                 binding.each,
                 false,
-            ),
+            )
+            .at_level(binding.level),
         );
         projected_keys.insert(field_qn, ());
     }

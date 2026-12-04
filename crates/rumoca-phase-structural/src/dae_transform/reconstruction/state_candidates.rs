@@ -99,13 +99,18 @@ fn append_projection<'target>(
     let extent = u32::try_from(selected.len()).map_err(|_| invalid_projection(at))?;
     let value_type = target
         .types(|types| types.derived(dae::ValueType::array(dae::ScalarType::Real, [extent]), at))?;
+    // Each element holds the start of the declaration it was selected from, so
+    // it is exactly as confident as that start (MLS §8.6.2): the two are taken
+    // together, one pair per element.
+    let mut start_confidence = Vec::with_capacity(selected.len());
     let start = target.expressions(|expressions| {
-        let values = selected
-            .iter()
-            .map(|coordinate| {
-                project_start(source, expressions, source_expressions, *coordinate, at)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut values = Vec::with_capacity(selected.len());
+        for coordinate in selected {
+            let (value, confidence) =
+                project_start(source, expressions, source_expressions, *coordinate, at)?;
+            values.push(value);
+            start_confidence.push(confidence);
+        }
         expressions.at(at).array(values)
     })?;
     let state = target.variables(|variables| {
@@ -116,6 +121,7 @@ fn append_projection<'target>(
             dae::VariableAttributes {
                 start: Some(start),
                 fixed: Some(vec![false]),
+                start_confidence,
                 origin: dae::VariableOrigin::Generated,
                 ..Default::default()
             },
@@ -192,13 +198,18 @@ fn project<'target>(
     project_value(target, value, declaration.value_type(), scalar, at)
 }
 
+/// The start one selected coordinate carries, with how confident it is as a
+/// guess (MLS §8.6.2). Both come from the declaration the coordinate was
+/// selected from, and a declaration without a start gives zero and no
+/// confidence.
 fn project_start<'target>(
     source: dae::DaeView<'_>,
     target: &mut dae::Expressions<'_, 'target>,
     source_expressions: &[dae::ExprId<'target>],
     coordinate: SelectedCoordinate,
     at: dae::DaeProvenance,
-) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+) -> Result<(dae::ExprId<'target>, Option<rumoca_core::StartConfidence>), dae::DaeConstructionError>
+{
     let declaration = source
         .variable(
             source
@@ -207,16 +218,21 @@ fn project_start<'target>(
         )
         .expect("selected source declaration");
     let Some(start) = declaration.start() else {
-        return target.at(at).literal(dae::DaeLiteral::Real(0.0));
+        let zero = target.at(at).literal(dae::DaeLiteral::Real(0.0))?;
+        return Ok((zero, None));
     };
     let value_type = source.expression(start).expect("source start").value_type();
-    project_value(
+    let value = project_value(
         target,
         source_expressions[start.index() as usize],
         value_type,
         coordinate.scalar,
         at,
-    )
+    )?;
+    Ok((
+        value,
+        declaration.start_confidence(coordinate.scalar as usize),
+    ))
 }
 
 fn project_value<'target>(

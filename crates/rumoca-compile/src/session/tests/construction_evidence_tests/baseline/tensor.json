@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 58,
+    "schema_version": 59,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -89,6 +89,7 @@
             },
             "binding": null,
             "start": null,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -148,6 +149,7 @@
             },
             "binding": null,
             "start": 0,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
