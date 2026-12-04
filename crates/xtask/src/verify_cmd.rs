@@ -298,6 +298,12 @@ pub(crate) struct VerifyMslParityArgs {
     /// the command. Without it, an unmeasured cohort run is an error.
     #[arg(long)]
     allow_unmeasured_parity: bool,
+    /// Time rumoca only and leave the OMC reference and the trace comparison
+    /// to a later run over the merged results. The re-measure's focused runs
+    /// pass it: the refresh that follows them compares every re-measured model
+    /// once, so a focused OMC run would only be repeated there.
+    #[arg(long, requires = "allow_unmeasured_parity")]
+    no_omc_reference: bool,
     /// Hold a host-wide lock for the whole run, so two sweeps never overlap
     /// on one host
     #[arg(long)]
@@ -348,6 +354,9 @@ impl VerifyMslParityArgs {
         }
         if self.sim_match_exact {
             config.insert("sim_match_exact".into(), true.into());
+        }
+        if self.no_omc_reference {
+            config.insert("omc_reference".into(), false.into());
         }
         if let Some(value) = self.sim_limit {
             config.insert("sim_limit".into(), value.into());

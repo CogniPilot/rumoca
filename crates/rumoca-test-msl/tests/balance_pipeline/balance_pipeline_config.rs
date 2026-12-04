@@ -177,6 +177,10 @@ pub(crate) struct MslParityConfig {
     /// models rumoca already simulates. Needed by the long-budget event-cohort
     /// lane, where the point is to compare models that are *not* yet `sim_ok`.
     pub all_omc_targets: Option<bool>,
+    /// `false` leaves the OMC reference and the trace comparison to a later
+    /// run over the merged results (the re-measure's focused runs; see
+    /// `MslParityUnmeasuredReason::OmcReferenceDeferred`).
+    pub omc_reference: Option<bool>,
 }
 
 impl MslParityConfig {

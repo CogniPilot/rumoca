@@ -1557,6 +1557,11 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
+      # The re-measure reads this to stop starting re-measurements in time for
+      # the rest of the job (see `verify msl-remeasure --stop-starting-after`).
+      - name: Record the job start
+        run: echo "MSL_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
@@ -1773,7 +1778,10 @@ jobs:
               tested_main=(--tested-main-unavailable "$TESTED_MAIN_UNAVAILABLE_REASON")
             fi
           fi
-          cargo xtask verify msl-remeasure --results-dir target/msl/results --baseline target/msl/promoted/msl_quality_baseline.json "${tested_main[@]}" -- \
+          # Start no re-measurement after 45 of the job's 60 minutes: the refresh
+          # and the upload need the rest.
+          cargo xtask verify msl-remeasure --results-dir target/msl/results --baseline target/msl/promoted/msl_quality_baseline.json "${tested_main[@]}" \
+            --stop-starting-after "$(( MSL_JOB_STARTED + 45 * 60 ))" -- \
             --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
             --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
             --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \

@@ -159,6 +159,9 @@ pub(crate) fn ensure_required_msl_parity_references(summary: &MslSummary) -> Msl
     if summary.sim_attempted == 0 {
         return MslParityStageOutcome::DidNotRun(MslParityUnmeasuredReason::NoSimulationsAttempted);
     }
+    if parity_config().omc_reference == Some(false) {
+        return MslParityStageOutcome::DidNotRun(MslParityUnmeasuredReason::OmcReferenceDeferred);
+    }
     match run_msl_parity_reference_stage(summary) {
         Ok(()) => MslParityStageOutcome::Ran,
         Err(error) => MslParityStageOutcome::DidNotRun(reference_stage_failure(error)),

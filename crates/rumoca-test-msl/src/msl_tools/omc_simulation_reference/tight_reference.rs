@@ -29,6 +29,7 @@ use super::{
 use anyhow::Result;
 use rumoca_sim::sim_trace_compare::{SimTrace, load_trace_json, reference_excursion_channels};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -48,8 +49,14 @@ pub(super) enum TightReference {
     /// The tight rerun's trace (relative to the results directory), simulated
     /// at `tolerance`.
     Trace { file: String, tolerance: f64 },
-    /// The tight rerun produced no reference, and why.
-    Unavailable { reason: String },
+    /// The tight rerun produced no reference, and why. `attempted_in` is the CI
+    /// run, attempt and runner it was attempted in (null outside CI): a rerun is
+    /// not attempted again in the same one, since it would only repeat the cost.
+    Unavailable {
+        reason: String,
+        #[serde(default)]
+        attempted_in: Value,
+    },
 }
 
 /// The `fileNamePrefix` of a model's tight reference.
@@ -103,7 +110,7 @@ fn declared_tight_trace(paths: &MslPaths, result: &SimModelResult) -> Result<Pat
         .ok_or("the normal OMC run reported no tolerance to tighten")?;
     match &result.tight_reference {
         None => Err("no tight reference is declared".to_string()),
-        Some(TightReference::Unavailable { reason }) => {
+        Some(TightReference::Unavailable { reason, .. }) => {
             Err(format!("the tight rerun produced no reference: {reason}"))
         }
         Some(TightReference::Trace { file, tolerance }) => {
@@ -127,9 +134,22 @@ fn declared_tight_trace(paths: &MslPaths, result: &SimModelResult) -> Result<Pat
 
 /// The tight rerun's options for a model that needs one: a successful normal
 /// run that reported its tolerance, whose declared normal trace has an
-/// excursion channel, and that declares no usable tight reference yet.
-fn tight_rerun_options(paths: &MslPaths, model: &str, result: &SimModelResult) -> Option<String> {
+/// excursion channel, that declares no usable tight reference yet, and whose
+/// rerun was not already attempted in this CI run (`current`).
+fn tight_rerun_options(
+    paths: &MslPaths,
+    model: &str,
+    result: &SimModelResult,
+    current: &Value,
+) -> Option<String> {
     if result.status != "success" {
+        return None;
+    }
+    if let Some(TightReference::Unavailable { attempted_in, .. }) = &result.tight_reference
+        && !current.is_null()
+        && attempted_in == current
+    {
+        println!("OMC tight reference for {model} was already attempted in this run; not retried");
         return None;
     }
     let options = tight_simulate_options(result.omc_settings.as_ref()?)?;
@@ -153,6 +173,8 @@ fn tight_rerun_options(paths: &MslPaths, model: &str, result: &SimModelResult) -
 /// The tight reference run: one model simulated again with its tight options.
 struct TightSimulation<'a> {
     paths: &'a MslPaths,
+    /// The CI run this pass attempts its reruns in (see `TightReference`).
+    run: Value,
     options: HashMap<String, String>,
     tolerances: HashMap<String, f64>,
     sim_timeout: Duration,
@@ -173,25 +195,27 @@ impl SessionJob for TightSimulation<'_> {
                 let result = build_session_model_result(&outcome, 0.0);
                 (self.declare(model, &result), false)
             }
-            Err(error) => (
-                TightReference::Unavailable {
-                    reason: format!("{error:?}"),
-                },
-                true,
-            ),
+            Err(error) => (self.unavailable(format!("{error:?}")), true),
         }
     }
 
     fn spawn_failed(&self, error: String) -> TightReference {
-        TightReference::Unavailable { reason: error }
+        self.unavailable(error)
     }
 }
 
 impl TightSimulation<'_> {
     /// The declaration for a model's tight rerun `result`: its trace artifact,
     /// written from the result file that same request produced.
+    fn unavailable(&self, reason: String) -> TightReference {
+        TightReference::Unavailable {
+            reason,
+            attempted_in: self.run.clone(),
+        }
+    }
+
     fn declare(&self, model: &str, result: &SimModelResult) -> TightReference {
-        let unavailable = |reason: String| TightReference::Unavailable { reason };
+        let unavailable = |reason: String| self.unavailable(reason);
         if result.status != "success" {
             return unavailable(
                 result
@@ -230,11 +254,12 @@ fn tight_rerun_candidates(
     paths: &MslPaths,
     results: &BTreeMap<String, SimModelResult>,
     excepted: &BTreeMap<String, String>,
+    current: &Value,
 ) -> HashMap<String, String> {
     results
         .iter()
         .filter_map(|(model, result)| {
-            let options = tight_rerun_options(paths, model, result)?;
+            let options = tight_rerun_options(paths, model, result, current)?;
             if excepted.contains_key(model) {
                 println!(
                     "OMC tight reference skipped for {model}: its comparison is decided by a typed exception"
@@ -253,7 +278,8 @@ pub(super) fn simulate_tight_references(
     results: &mut BTreeMap<String, SimModelResult>,
     excepted: &BTreeMap<String, String>,
 ) -> Result<()> {
-    let options = tight_rerun_candidates(paths, results, excepted);
+    let run = super::output::run_provenance();
+    let options = tight_rerun_candidates(paths, results, excepted, &run);
     if options.is_empty() {
         return Ok(());
     }
@@ -272,6 +298,7 @@ pub(super) fn simulate_tight_references(
     let config = session_pool_config(args, workers, paths, models.len())?;
     let job = TightSimulation {
         paths,
+        run,
         options,
         tolerances,
         sim_timeout: Duration::from_secs(args.batch_timeout_seconds.max(1)),
@@ -281,7 +308,7 @@ pub(super) fn simulate_tight_references(
         declared.push((models[index].clone(), reference));
     });
     for (model, reference) in declared {
-        if let TightReference::Unavailable { reason } = &reference {
+        if let TightReference::Unavailable { reason, .. } = &reference {
             println!("OMC tight reference unavailable for {model}: {reason}");
         }
         if let Some(result) = results.get_mut(&model) {
@@ -415,15 +442,21 @@ mod tests {
         let paths = paths_in(temp.path());
         let event = cached_entry(&paths, "Event", true);
         assert!(event.result_file.is_none());
-        assert!(tight_rerun_options(&paths, "Event", &event).is_some());
+        assert!(tight_rerun_options(&paths, "Event", &event, &Value::Null).is_some());
         assert!(
-            tight_rerun_options(&paths, "Flat", &cached_entry(&paths, "Flat", false)).is_none()
+            tight_rerun_options(
+                &paths,
+                "Flat",
+                &cached_entry(&paths, "Flat", false),
+                &Value::Null
+            )
+            .is_none()
         );
         let failed = SimModelResult {
             status: "error".to_string(),
             ..cached_entry(&paths, "Failed", true)
         };
-        assert!(tight_rerun_options(&paths, "Failed", &failed).is_none());
+        assert!(tight_rerun_options(&paths, "Failed", &failed, &Value::Null).is_none());
     }
 
     /// A model whose comparison a typed exception decides gets no tight rerun,
@@ -442,13 +475,13 @@ mod tests {
             ("Flat".to_string(), cached_entry(&paths, "Flat", false)),
         ]);
         let excepted = BTreeMap::from([("Excepted".to_string(), "reference_failure".to_string())]);
-        let candidates = tight_rerun_candidates(&paths, &results, &excepted);
+        let candidates = tight_rerun_candidates(&paths, &results, &excepted, &Value::Null);
         assert_eq!(
             candidates.keys().collect::<Vec<_>>(),
             vec![&"Flagged".to_string()]
         );
         // Without the exception, the same reference is flagged.
-        let candidates = tight_rerun_candidates(&paths, &results, &BTreeMap::new());
+        let candidates = tight_rerun_candidates(&paths, &results, &BTreeMap::new(), &Value::Null);
         let mut flagged = candidates.keys().collect::<Vec<_>>();
         flagged.sort();
         assert_eq!(flagged, vec!["Excepted", "Flagged"]);
@@ -462,23 +495,50 @@ mod tests {
         let paths = paths_in(temp.path());
         let mut entry = cached_entry(&paths, "Event", true);
         declare(&paths, &mut entry, "Event", 1e-8, true);
-        assert_eq!(tight_rerun_options(&paths, "Event", &entry), None);
+        assert_eq!(
+            tight_rerun_options(&paths, "Event", &entry, &Value::Null),
+            None
+        );
 
         let mut other_tolerance = entry.clone();
         declare(&paths, &mut other_tolerance, "Event", 1e-7, false);
-        assert!(tight_rerun_options(&paths, "Event", &other_tolerance).is_some());
+        assert!(tight_rerun_options(&paths, "Event", &other_tolerance, &Value::Null).is_some());
 
         let mut missing_file = cached_entry(&paths, "Gone", true);
         declare(&paths, &mut missing_file, "Gone", 1e-8, false);
-        assert!(tight_rerun_options(&paths, "Gone", &missing_file).is_some());
+        assert!(tight_rerun_options(&paths, "Gone", &missing_file, &Value::Null).is_some());
 
         let unavailable = SimModelResult {
             tight_reference: Some(TightReference::Unavailable {
                 reason: "timed out".to_string(),
+                attempted_in: Value::Null,
             }),
             ..entry.clone()
         };
-        assert!(tight_rerun_options(&paths, "Event", &unavailable).is_some());
+        assert!(tight_rerun_options(&paths, "Event", &unavailable, &Value::Null).is_some());
+    }
+
+    /// A tight rerun that produced no reference is not attempted again in the
+    /// same CI run, attempt and runner; in another run, or outside CI, it is.
+    #[test]
+    fn an_unavailable_tight_reference_is_not_retried_in_the_same_run() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(temp.path());
+        let here = serde_json::json!({ "run_id": "7", "run_attempt": "1", "runner": "r" });
+        let attempted = SimModelResult {
+            tight_reference: Some(TightReference::Unavailable {
+                reason: "Timeout".to_string(),
+                attempted_in: here.clone(),
+            }),
+            ..cached_entry(&paths, "Event", true)
+        };
+        assert_eq!(
+            tight_rerun_options(&paths, "Event", &attempted, &here),
+            None
+        );
+        let elsewhere = serde_json::json!({ "run_id": "8", "run_attempt": "1", "runner": "r" });
+        assert!(tight_rerun_options(&paths, "Event", &attempted, &elsewhere).is_some());
+        assert!(tight_rerun_options(&paths, "Event", &attempted, &Value::Null).is_some());
     }
 
     /// A flagged reference is scored with its declared tight trace, and
@@ -503,6 +563,7 @@ mod tests {
         let unavailable = SimModelResult {
             tight_reference: Some(TightReference::Unavailable {
                 reason: "timed out".to_string(),
+                attempted_in: Value::Null,
             }),
             ..event.clone()
         };
@@ -523,6 +584,7 @@ mod tests {
     ) -> TightSimulation<'a> {
         TightSimulation {
             paths,
+            run: Value::Null,
             options: HashMap::from([(model.to_string(), ", tolerance=1e-8".to_string())]),
             tolerances: HashMap::from([(model.to_string(), 1e-8)]),
             sim_timeout,
@@ -577,7 +639,7 @@ mod tests {
         let (declared, poisoned) = job.run(&mut hung, "Event");
         assert!(poisoned);
         assert!(
-            matches!(&declared, TightReference::Unavailable { reason } if reason == "Timeout"),
+            matches!(&declared, TightReference::Unavailable { reason, .. } if reason == "Timeout"),
             "{declared:?}"
         );
         drop(hung);
@@ -591,7 +653,8 @@ mod tests {
         assert_eq!(
             job.declare("Event", &failed),
             TightReference::Unavailable {
-                reason: "division by zero".to_string()
+                reason: "division by zero".to_string(),
+                attempted_in: Value::Null,
             }
         );
         let untolerated = TightSimulation {
@@ -606,7 +669,8 @@ mod tests {
         assert_eq!(
             declared,
             TightReference::Unavailable {
-                reason: "no tight tolerance for the model".to_string()
+                reason: "no tight tolerance for the model".to_string(),
+                attempted_in: Value::Null,
             }
         );
         drop(session);
@@ -614,7 +678,8 @@ mod tests {
         assert_eq!(
             job.spawn_failed("no omc".to_string()),
             TightReference::Unavailable {
-                reason: "no omc".to_string()
+                reason: "no omc".to_string(),
+                attempted_in: Value::Null,
             }
         );
     }
@@ -641,7 +706,7 @@ mod tests {
         assert!(
             matches!(
                 &results["Event"].tight_reference,
-                Some(TightReference::Unavailable { reason })
+                Some(TightReference::Unavailable { reason, .. })
                     if reason.starts_with("omc session spawn failed")
             ),
             "{:?}",
@@ -665,6 +730,7 @@ mod tests {
         );
         let unavailable = entry(TightReference::Unavailable {
             reason: "timed out".to_string(),
+            attempted_in: Value::Null,
         });
         assert_eq!(
             super::super::super::common::declared_tight_trace_file(&unavailable),
