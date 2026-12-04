@@ -1024,7 +1024,21 @@ fn run_template_runtime_test(
     run_status(cmd)
 }
 
+/// The Cargo feature arguments a backend group's test build needs.
+///
+/// The Rust group expands `rumoca_macros::model!`, which runs this build's
+/// `rumoca` executable. Cargo builds a binary for integration tests only when
+/// its `required-features` are on, so that group also turns on every feature
+/// the `rumoca` binary requires (pinned by
+/// `rust_group_builds_the_rumoca_binary`).
 fn template_runtime_features(backend: TemplateRuntimeBackend) -> &'static [&'static str] {
+    if matches!(backend, TemplateRuntimeBackend::Rust) {
+        return &[
+            "--no-default-features",
+            "--features",
+            "template-runtime-tests,scheduled-sim,scenario-config,input-keyboard,transport-udp,transport-zenoh,viewer-web,process-control",
+        ];
+    }
     if matches!(
         backend,
         TemplateRuntimeBackend::Render
