@@ -45,6 +45,40 @@ impl<'dae> ContinuousRowIndex<'dae> {
         })
     }
 
+    /// The matched row of every algebraic scalar, compact family scalars
+    /// included at their own domain points.
+    pub(super) fn algebraic_sources(
+        &self,
+    ) -> impl Iterator<Item = rumoca_phase_structural::MatchedAlgebraicSource<'dae>> + '_ {
+        let rows = self.rows.iter().filter_map(|(unknown, row)| match unknown {
+            UnknownId::Algebraic { variable, scalar } => {
+                Some(rumoca_phase_structural::MatchedAlgebraicSource {
+                    variable: *variable,
+                    scalar: *scalar as usize,
+                    expression: row.expression,
+                    expression_scalar: row.scalar,
+                    domain_point: row.domain_point.clone(),
+                })
+            }
+            UnknownId::Derivative { .. } | UnknownId::Solver(_) | UnknownId::Unmatched { .. } => {
+                None
+            }
+        });
+        let compact = self.compact_families.iter().flat_map(move |recipe| {
+            (0..recipe.domain.scalar_count() as usize).filter_map(move |scalar| {
+                let source = self.algebraic_definition(recipe.variable, scalar)?;
+                Some(rumoca_phase_structural::MatchedAlgebraicSource {
+                    variable: recipe.variable,
+                    scalar,
+                    expression: source.expression,
+                    expression_scalar: source.scalar,
+                    domain_point: source.domain_point.clone(),
+                })
+            })
+        });
+        rows.chain(compact)
+    }
+
     pub(super) fn definition(
         &self,
         state: dae::StateId<'dae>,

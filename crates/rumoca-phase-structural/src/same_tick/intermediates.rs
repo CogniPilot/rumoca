@@ -19,9 +19,11 @@ fn intermediate_reads<'dae>(
     let reads = match &producer.read_context {
         SameTickReadContext::OrdinaryEvent(facts) => facts.dependencies(variable),
         SameTickReadContext::ClockPartition => match definition {
-            Some(definition) => {
+            Some(_) => {
                 let mut reads = BTreeSet::new();
-                collect_same_instant_reads(view, definition, &mut reads);
+                for value in definitions.definition_values(variable) {
+                    collect_same_instant_reads(view, value, &mut reads);
+                }
                 Some(reads)
             }
             None => definitions
