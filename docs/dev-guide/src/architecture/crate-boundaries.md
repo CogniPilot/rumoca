@@ -21,6 +21,7 @@ this page is the orientation map.
 | Interactive I/O | `rumoca-input`, `rumoca-input-keyboard`, `rumoca-input-gamepad`, `rumoca-signal-frame`, `rumoca-transport-udp`, `rumoca-transport-websocket`, `rumoca-web` | Devices, signals, transports, viewer |
 | Tools | `rumoca-tool-fmt`, `rumoca-tool-lint`, `rumoca-tool-lsp` | Formatter, linter, language server logic |
 | Bindings | `rumoca` (CLI), `rumoca-bind-wasm`, `rumoca-bind-python` | User-facing entry points |
+| Build-time | `rumoca-macros` | `model!` proc macro: runs a prebuilt `rumoca` executable; no workspace dependencies |
 | Testing/dev | `rumoca-test-msl`, `xtask` | MSL gates, developer CLI |
 
 ## The Rules That Matter Daily
