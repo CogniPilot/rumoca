@@ -139,6 +139,16 @@ impl BackendSimulationSession {
         self.session.visible_values().map_err(Into::into)
     }
 
+    pub(crate) fn visible_value_names(&self) -> Result<Vec<String>, SimError> {
+        self.session.visible_value_names().map_err(Into::into)
+    }
+
+    pub(crate) fn visible_value_vector(&self, values: &mut Vec<f64>) -> Result<u64, SimError> {
+        self.session
+            .visible_value_vector(values)
+            .map_err(Into::into)
+    }
+
     #[cfg(feature = "solver-rk45")]
     pub(crate) fn values_for(&self, names: &[String]) -> Result<IndexMap<String, f64>, SimError> {
         let visible = self.visible_values()?;

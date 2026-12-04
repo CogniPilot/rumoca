@@ -176,6 +176,11 @@ pub(super) fn root_condition_plan(model: &solve::SolveModel) -> Option<RootCondi
     }
     tracing::debug!(
         target: "rumoca_solver::root_plan",
+        interval_fixed_input_search = solve::RootSearchPlan::derive_with_interval_fixed_inputs(
+            &model.problem
+        )
+        .searched()
+        .count(),
         roots = entries.len(),
         evaluated = evaluated.iter().map(|(_, group)| group.len()).sum::<usize>(),
         search = search_rows.len(),

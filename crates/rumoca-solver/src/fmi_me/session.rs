@@ -26,6 +26,7 @@ mod recovery;
 mod selected_values;
 #[cfg(test)]
 mod verification;
+mod visible_values;
 
 use std::{
     cell::{Cell, RefCell},
@@ -44,6 +45,7 @@ pub use options::{MeAdvanceOutcome, MeOutputCursor, MeSessionOptions, MeSessionO
 use error::latched_failure;
 use options::trace_capacity;
 use selected_values::{TraceChannels, select_outputs};
+use visible_values::VisibleLayout;
 
 use super::{
     MeEventCause, MeExecutionBackend, MeInstanceConfig, MeModelSource, SolveMeKernel,
@@ -430,6 +432,12 @@ pub struct MeSimulationSession<'lease, 'plugin> {
     /// The exact yield a deferring session reported when its committed point
     /// ended within roundoff of it (issue #513): the caller sees its own time.
     snapped_yield: Option<f64>,
+    /// The order `visible_values` keys its entries in, kept so a caller can
+    /// read the same values without rebuilding every name on each step.
+    visible_layout: RefCell<Option<VisibleLayout>>,
+    /// Whether no event indicator can move between this session's own input
+    /// writes, derived on the first scan.
+    indicators_held: std::cell::OnceCell<bool>,
     lease: PhantomData<&'lease ()>,
 }
 
@@ -525,10 +533,35 @@ impl MeSimulationSession<'_, '_> {
         }
     }
 
+    /// Whether every event indicator is fixed while this session holds the
+    /// component's inputs, so that an accepted interval needs no root scan.
+    pub(super) fn indicators_held_between_input_writes(&self) -> Result<bool, MeSessionError> {
+        if let Some(held) = self.indicators_held.get() {
+            return Ok(*held);
+        }
+        let held = self
+            .host
+            .kernel
+            .borrow()?
+            .indicators_held_between_input_writes();
+        Ok(*self.indicators_held.get_or_init(|| held))
+    }
+
     /// Current visible values keyed by name, including host-applied inputs.
     pub fn visible_values(&self) -> Result<IndexMap<String, f64>, MeSessionError> {
-        let names = self.output_names()?;
-        let values = self.output_values()?;
+        self.visible_values_with_names()
+    }
+
+    fn visible_values_with_names(&self) -> Result<IndexMap<String, f64>, MeSessionError> {
+        let _span = tracing::debug_span!("me_visible_values").entered();
+        let names = {
+            let _span = tracing::debug_span!("me_output_names").entered();
+            self.output_names()?
+        };
+        let values = {
+            let _span = tracing::debug_span!("me_output_values").entered();
+            self.output_values()?
+        };
         if names.len() != values.len() {
             return Err(MeSessionError::Contract {
                 reason: format!(
@@ -1231,6 +1264,13 @@ impl MeSimulationSession<'_, '_> {
         step: &MeAcceptedStep,
         retained: &[f64],
     ) -> Result<Option<MeRootApplication>, MeSessionError> {
+        // Every input write ends the accepted interval and refreshes the
+        // retained indicators, so indicators that read only held values equal
+        // the retained ones everywhere in it: sampling cannot find a crossing.
+        if self.indicators_held_between_input_writes()? {
+            self.host.budget.check()?;
+            return Ok(None);
+        }
         self.host.settle_caught_excursion(|| {
             let policy = self.host.policy()?;
             scan_accepted_interval_with_workspace(

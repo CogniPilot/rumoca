@@ -884,6 +884,7 @@ impl SolveMeKernel {
     }
 
     pub(crate) fn observe(&self) -> Result<MeObservation, MeError> {
+        let _span = tracing::debug_span!("me_observe_coordinate").entered();
         self.require_active_lifecycle("observe")?;
         let (solver_y, parameters) = self.observation_coordinate()?;
         Ok(MeObservation {

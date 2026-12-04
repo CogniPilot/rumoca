@@ -42,6 +42,8 @@ impl MeComponentHost<'_> {
             scan_workspace: RefCell::new(RootScanWorkspace::default()),
             deferred: None,
             snapped_yield: None,
+            visible_layout: RefCell::new(None),
+            indicators_held: std::cell::OnceCell::new(),
             lease: PhantomData,
         };
         session.start_plugin()?;

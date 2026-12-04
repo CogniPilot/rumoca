@@ -268,6 +268,40 @@ impl SimulationSession {
         }
     }
 
+    /// The names of [`Self::state`]'s values, in their order.
+    pub fn visible_value_names(&self) -> Result<Vec<String>, SimulationDiagnosticError> {
+        match &self.inner {
+            #[cfg(feature = "solver-diffsol")]
+            SimulationSessionInner::Diffsol(session) => session
+                .visible_value_names()
+                .map_err(SimulationDiagnosticError::from),
+            #[cfg(feature = "solver-rk45")]
+            SimulationSessionInner::RkLike(session) => session
+                .visible_value_names()
+                .map_err(SimulationDiagnosticError::from),
+        }
+    }
+
+    /// [`Self::state`]'s values without their names, in the order of
+    /// [`Self::visible_value_names`]. The order changes only when the set of
+    /// written inputs does; the returned stamp changes exactly then, so a
+    /// caller keeps the names it read for one stamp and refills values.
+    pub fn visible_value_vector(
+        &self,
+        values: &mut Vec<f64>,
+    ) -> Result<u64, SimulationDiagnosticError> {
+        match &self.inner {
+            #[cfg(feature = "solver-diffsol")]
+            SimulationSessionInner::Diffsol(session) => session
+                .visible_value_vector(values)
+                .map_err(SimulationDiagnosticError::from),
+            #[cfg(feature = "solver-rk45")]
+            SimulationSessionInner::RkLike(session) => session
+                .visible_value_vector(values)
+                .map_err(SimulationDiagnosticError::from),
+        }
+    }
+
     pub fn input_names(&self) -> &[String] {
         match &self.inner {
             #[cfg(feature = "solver-diffsol")]

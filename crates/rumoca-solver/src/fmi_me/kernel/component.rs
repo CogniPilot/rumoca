@@ -82,6 +82,7 @@ impl SolveMeKernel {
         if self.copy_cached_derivative_into(time, &self.states, derivatives) {
             return Ok(());
         }
+        let _span = tracing::debug_span!("me_derivatives").entered();
         let settle = self.numerics_settle();
         self.with_delay_evaluation_params(time, &self.states, |params| {
             self.state_derivatives_at_parameters(time, params, settle, derivatives)
@@ -92,7 +93,36 @@ impl SolveMeKernel {
         Ok(())
     }
 
+    /// Whether every event indicator reads only values that stay fixed while a
+    /// host holds the inputs: no state, time, deadline or delayed value.
+    ///
+    /// This is a fact for a host that owns every input write. It requires the
+    /// `Static` role itself: with inputs treated as held, `time - u` would
+    /// classify as an announced time, but no schedule announces an input's
+    /// deadline.
+    pub(in crate::fmi_me) fn indicators_held_between_input_writes(&self) -> bool {
+        if self.has_native_resource()
+            || self.runtime.has_delay_channels()
+            || self.indicator_plan.reads_deadlines()
+        {
+            return false;
+        }
+        let plan = rumoca_ir_solve::RootSearchPlan::derive_with_interval_fixed_inputs(
+            &self.runtime.model().problem,
+        );
+        self.indicator_plan
+            .entries()
+            .iter()
+            .all(|entry| match entry.reading() {
+                rumoca_ir_solve::fmi::IndicatorReading::RootValue { index } => {
+                    plan.roles().get(index) == Some(&rumoca_ir_solve::RootSearchRole::Static)
+                }
+                rumoca_ir_solve::fmi::IndicatorReading::DeadlineDistance { .. } => false,
+            })
+    }
+
     pub(crate) fn event_indicators_into(&self, indicators: &mut [f64]) -> Result<(), MeError> {
+        let _span = tracing::debug_span!("me_indicators").entered();
         let indicator_count = self.indicator_plan.len();
         if indicators.len() != indicator_count {
             return Err(contract(format!(
@@ -753,6 +783,13 @@ impl SolveMeKernel {
         } = source
             .take()
             .expect("all fallible checks precede source transfer");
+        tracing::debug!(
+            target: "rumoca_solver::root_plan",
+            root = ?root_location,
+            roots = runtime.root_condition_count(),
+            indicators = indicator_plan.len(),
+            "component event-indicator table"
+        );
         Ok(Self {
             #[cfg(feature = "native-wasm")]
             native_transport,

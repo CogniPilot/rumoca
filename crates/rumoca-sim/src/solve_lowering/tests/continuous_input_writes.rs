@@ -22,6 +22,7 @@ enum Step {
 #[derive(Debug, PartialEq)]
 struct Run {
     reach: Vec<bool>,
+    skips_root_scans: bool,
     audits: Vec<InputWriteAudit>,
     trace: String,
     /// Changed batches as `[continuous, input event]`.
@@ -119,6 +120,7 @@ fn run(
     force_input_event(forced);
     let before = input_write_counts();
     let reach = session.input_event_reach().unwrap();
+    let skips_root_scans = session.skips_root_scans().unwrap();
     let mut audits = vec![session.input_write_audit().unwrap()];
     for step in script {
         match *step {
@@ -132,11 +134,32 @@ fn run(
                 .input_write_audit()
                 .unwrap_or_else(|error| panic!("{model} {solver_mode:?} after {step:?}: {error}")),
         );
+        // The name-free visible vector is the keyed view, value for value.
+        let keyed = session.visible_values().unwrap();
+        let mut vector = Vec::new();
+        session.visible_value_vector(&mut vector).unwrap();
+        assert_eq!(
+            session.visible_value_names().unwrap(),
+            keyed.keys().cloned().collect::<Vec<_>>(),
+            "{model} {solver_mode:?} after {step:?}: visible names"
+        );
+        assert_eq!(
+            vector
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            keyed
+                .values()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            "{model} {solver_mode:?} after {step:?}: visible values"
+        );
     }
     let after = input_write_counts();
     force_input_event(false);
     Run {
         reach,
+        skips_root_scans,
         audits,
         trace: format!("{:?}", session.finish()),
         writes: [after[0] - before[0], after[1] - before[1]],
@@ -462,6 +485,146 @@ fn a_stateless_model_writes_unreached_inputs_continuously() {
         {
             assert_eq!(reach, [true, true, false]);
             assert_eq!(writes, [3, 2], "{solver_mode:?} decoded={decoded}");
+        }
+    }
+}
+
+/// `a` reads only a parameter and an input; `b` reads only a parameter.
+const INPUT_STATIC: &str = "model InputStatic input Real u = 1; parameter Real k = 2; \
+    Real a; Real b; Real x(start=0, fixed=true); Boolean ra; Boolean rb; output Real y; \
+    equation a = k*u*u + sin(u); b = k*k + 1; der(x) = 1; ra = a > 10; rb = b > 1; \
+    y = a + x; end InputStatic;";
+
+#[test]
+fn an_input_static_value_is_cached_by_input_and_its_roots_stay_searched() {
+    let opts = SimOptions {
+        t_end: 1.0,
+        ..SimOptions::default()
+    };
+    let dae = compile(INPUT_STATIC, "InputStatic");
+    let lowered =
+        super::super::lower_correlated_for_simulation_with_overrides(&dae, &opts).unwrap();
+    let problem = &lowered.model().problem;
+    let a = (0..problem.solve_layout.solver_scalar_count())
+        .find(|index| problem.solver_name(*index).as_deref() == Some("a"))
+        .expect("`a` is a solver coordinate");
+    let plan = problem.continuous.refresh_owners.root();
+    assert!(
+        plan.static_causal_rows()
+            .iter()
+            .any(|row| row.target_index() == a),
+        "`a` reads only a parameter and an input, so its value is cached"
+    );
+    let layout = &problem.solve_layout;
+    let inputs = layout.parameter_count..layout.parameter_count + layout.input_scalar_names().len();
+    assert!(
+        !plan
+            .input_free_static_targets(&problem.continuous.implicit_rhs, &inputs)
+            .contains(a),
+        "`a` reads an input, so it is not fixed within an accepted interval"
+    );
+    let roots = &problem.events.root_conditions;
+    let roles = rumoca_ir_solve::RootSearchPlan::derive(problem);
+    for (ordinal, program) in roots.programs().iter().enumerate() {
+        let reads_a = program
+            .iter()
+            .any(|op| matches!(op, rumoca_ir_solve::LinearOp::LoadY { index, .. } if *index == a));
+        if reads_a {
+            assert_eq!(
+                roles.roles()[ordinal],
+                rumoca_ir_solve::RootSearchRole::Search,
+                "a root over an input-static value is searched"
+            );
+        }
+    }
+
+    let script = [
+        Step::Advance(0.1),
+        Step::Set(&[("u", 3.0)]),
+        Step::Advance(0.2),
+        Step::Set(&[("u", 3.0)]),
+        Step::Advance(0.25),
+        Step::Set(&[("u", -1.5)]),
+        Step::Advance(0.4),
+    ];
+    assert_paths_agree(INPUT_STATIC, "InputStatic", false, &script);
+    let continuous = run(
+        INPUT_STATIC,
+        "InputStatic",
+        SimSolverMode::RkLike,
+        false,
+        false,
+        &script,
+    );
+    let value = |audit: &InputWriteAudit, name: &str| {
+        audit
+            .visible
+            .iter()
+            .find(|(visible, _)| visible == name)
+            .map(|(_, bits)| f64::from_bits(*bits))
+            .unwrap_or_else(|| panic!("`{name}` is visible"))
+    };
+    for (after, u) in [(2, 3.0_f64), (4, 3.0), (6, -1.5)] {
+        let expected = 2.0 * u * u + u.sin();
+        assert_eq!(
+            value(&continuous.audits[after], "a").to_bits(),
+            expected.to_bits(),
+            "after step {after}: `a` follows the written input"
+        );
+    }
+}
+
+/// A root scan is skipped only when every indicator is fixed between input
+/// writes; an event located inside an interval must still be found.
+#[test]
+fn root_scans_are_skipped_only_when_held_inputs_fix_every_indicator() {
+    let script = [
+        Step::Advance(0.1),
+        Step::Set(&[("u", 0.35)]),
+        Step::Advance(0.3),
+        Step::Set(&[("u", 0.45)]),
+        Step::Advance(0.7),
+        Step::Set(&[("u", 0.2)]),
+        Step::Advance(0.9),
+    ];
+    for (body, held, expected_hits) in [
+        // Input only: crossings happen at writes, as input events.
+        (
+            "a = 2*u; when a > 0.8 then hits = pre(hits) + 1; end when;",
+            true,
+            1.0,
+        ),
+        // State: crosses inside an interval.
+        (
+            "a = 2*u; when x > 0.5 then hits = pre(hits) + 1; end when;",
+            false,
+            1.0,
+        ),
+        // Time against an input: no schedule announces it.
+        (
+            "a = 2*u; when time > u then hits = pre(hits) + 1; end when;",
+            false,
+            1.0,
+        ),
+        // One moving indicator keeps the whole scan.
+        (
+            "a = 2*u; when {a > 0.8, x > 0.5} then hits = pre(hits) + 1; end when;",
+            false,
+            2.0,
+        ),
+    ] {
+        let source = format!(
+            "model Held input Real u = 0.25; Real a; Real x(start=0, fixed=true); \
+             discrete Real hits(start=0, fixed=true); output Real y; \
+             equation der(x) = 1; y = x + a; {body} end Held;"
+        );
+        assert_paths_agree(&source, "Held", false, &script);
+        for mode in [SimSolverMode::RkLike, SimSolverMode::Bdf] {
+            let run = run(&source, "Held", mode, false, false, &script);
+            assert_eq!(run.skips_root_scans, held, "{mode:?}: {body}");
+            let hits = run.audits.last().unwrap().visible.iter();
+            let hits = hits.clone().find(|(name, _)| name == "hits").unwrap().1;
+            assert_eq!(f64::from_bits(hits), expected_hits, "{mode:?}: {body}");
         }
     }
 }
