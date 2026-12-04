@@ -498,16 +498,20 @@ fn scoped_lookup_real_param(ctx: &Context, name: &str, prefix: &ast::QualifiedNa
     lookup_real_exact_or_unindexed(ctx, name)
 }
 
+/// A Real read of an exact key or its unindexed forms. An Integer converts
+/// (MLS 3.7 §10.6.13); it has no Real copy to read.
 fn lookup_real_exact_or_unindexed(ctx: &Context, key: &str) -> Option<f64> {
-    if let Some(value) = ctx.real_parameter_values.get(key).copied() {
-        return Some(value);
-    }
-    for candidate in crate::path_utils::unindexed_lookup_variants(key) {
-        if let Some(value) = ctx.real_parameter_values.get(&candidate).copied() {
-            return Some(value);
-        }
-    }
-    None
+    let value = |key: &str| {
+        ctx.real_parameter_values
+            .get(key)
+            .copied()
+            .or_else(|| ctx.parameter_values.get(key).map(|value| *value as f64))
+    };
+    value(key).or_else(|| {
+        crate::path_utils::unindexed_lookup_variants(key)
+            .into_iter()
+            .find_map(|candidate| value(&candidate))
+    })
 }
 
 /// Evaluate an integer expression for comparison through the shared AST scalar
@@ -922,5 +926,15 @@ mod tests {
             try_eval_structural_boolean(&ctx, &expr, &ast::QualifiedName::new()),
             Some(false)
         );
+    }
+
+    /// A Real read converts an Integer (MLS 3.7 §10.6.13), which has no Real
+    /// copy.
+    #[test]
+    fn a_real_lookup_reads_an_integer() {
+        let mut ctx = Context::new();
+        ctx.parameter_values.insert("pipe.n".to_string(), 3);
+        assert_eq!(lookup_real_exact_or_unindexed(&ctx, "pipe.n"), Some(3.0));
+        assert_eq!(lookup_real_exact_or_unindexed(&ctx, "pipe[2].n"), Some(3.0));
     }
 }

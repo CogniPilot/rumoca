@@ -225,7 +225,7 @@ package LogLinear
     feedbackAccelerationWorld := LieGroups.SO3.Quat.rotate(
       quaternionWorldBody, feedbackAccelerationBody);
     feedbackAccelerationNorm :=
-      MathUtilities.norm3(feedbackAccelerationWorld);
+      MathUtilities.norm(feedbackAccelerationWorld);
     feedbackAccelerationLimit := translationalCorrectionFraction * gravity;
     if feedbackAccelerationNorm > feedbackAccelerationLimit then
       feedbackAccelerationWorld := feedbackAccelerationLimit
@@ -243,7 +243,7 @@ package LogLinear
     // correction. Adding the old LQR rotation rows as a second body-rate
     // command double-counted that correction and caused the unstable pole.
     result.angularVelocityCorrection := zeros(3);
-    result.thrust := MathUtilities.norm3(thrustVectorWorld);
+    result.thrust := MathUtilities.norm(thrustVectorWorld);
     thrustDirectionWorld := if result.thrust > 1.0e-3 then
         thrustVectorWorld / result.thrust
       else
@@ -257,7 +257,7 @@ package LogLinear
       0.0};
     headingBasisWorld := headingDirectionWorld;
     bodyYWorld := cross(thrustDirectionWorld, headingBasisWorld);
-    bodyYNorm := MathUtilities.norm3(bodyYWorld);
+    bodyYNorm := MathUtilities.norm(bodyYWorld);
     if bodyYNorm <= 1.0e-3 then
       headingBasisWorld := if abs(thrustDirectionWorld[1])
           <= abs(thrustDirectionWorld[2])
@@ -270,7 +270,7 @@ package LogLinear
         else
           worldZ;
       bodyYWorld := cross(thrustDirectionWorld, headingBasisWorld);
-      bodyYNorm := MathUtilities.norm3(bodyYWorld);
+      bodyYNorm := MathUtilities.norm(bodyYWorld);
     end if;
     assert(bodyYNorm > 1.0e-6,
       "Unable to construct a body frame from the thrust direction");

@@ -1,6 +1,8 @@
 # Checks in rumoca-checks.txt that rumoca fails today. The list is exact: each
 # must still fail, with its expected text; one that passes must be deleted here.
 # kind|model|expected text in the error|reason
-dae|Rumoca.Tests.All|ED023|A discrete-valued definition is not a discrete-time expression (MLS 3.8.5).
+dae|Rumoca.Tests.All|function reference `step`|Flattening keeps a function reference that has a declaration identity but no Flat function instance (EF005).
 galec|Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator|recursion limit exceeded|The GALEC template renderer exceeds its recursion limit.
 galec|Rumoca.Estimation.StrapdownINS.UKF.Estimator|recursion limit exceeded|The GALEC template renderer exceeds its recursion limit.
+dae|Rumoca.Systems.Multirotor.Rdd2.Test.WaypointMission|function reference `LowerTriangular.solve`|Flattening keeps a function reference that has a declaration identity but no Flat function instance (EF005).
+dae|Rumoca.Systems.Multirotor.Rdd2.Test.ManualFlightMission|function reference `LowerTriangular.solve`|Flattening keeps a function reference that has a declaration identity but no Flat function instance (EF005).

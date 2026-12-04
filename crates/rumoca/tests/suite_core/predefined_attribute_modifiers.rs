@@ -31,3 +31,48 @@ fn a_modifier_naming_no_attribute_of_real_is_refused() {
         "shape",
     );
 }
+
+#[test]
+fn a_modification_of_an_attribute_of_real_is_refused_by_its_element() {
+    let error = Compiler::new()
+        .model("B")
+        .compile_str(
+            "model B\n  Real x(start(y = 1));\nequation\n  x = time;\nend B;\n",
+            "B.mo",
+        )
+        .err()
+        .map(|error| format!("{error:?}"))
+        .expect("B must be refused");
+    assert!(
+        error.contains("Modified element start.y not found in class Real"),
+        "{error}"
+    );
+    assert!(!error.contains("missing structured identity"), "{error}");
+}
+
+#[test]
+fn a_modification_of_an_attribute_of_an_enumeration_is_refused_by_its_element() {
+    let error = Compiler::new()
+        .model("E")
+        .compile_str(
+            "model E\n  type Color = enumeration(red, green);\n  Color c(start(y = 1));\nequation\n  c = Color.red;\nend E;\n",
+            "E.mo",
+        )
+        .err()
+        .map(|error| format!("{error:?}"))
+        .expect("E must be refused");
+    assert!(
+        error.contains("Modified element start.y not found in class Color"),
+        "{error}"
+    );
+    assert!(!error.contains("missing structured identity"), "{error}");
+}
+
+#[test]
+fn a_modifier_naming_no_attribute_of_an_enumeration_is_refused() {
+    assert_unknown_modifier(
+        "model C\n  type Color = enumeration(red, green);\n  Color c(foo = 1);\nequation\n  c = Color.red;\nend C;\n",
+        "C",
+        "foo",
+    );
+}

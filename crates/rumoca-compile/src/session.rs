@@ -142,7 +142,7 @@ use strict_compile_diagnostics::{
     admit_root, class_name_span, class_primary_span, collect_parse_error_diagnostics,
     collect_parse_failures_for_files, collect_target_source_files, dae_phase_result_to_failures,
     default_tree_span, document_parse_diagnostics, phase_result_to_failures,
-    requested_missing_result_message, same_path,
+    requested_missing_result_message, same_path, with_parse_causes,
 };
 mod strict_compile_report;
 pub use strict_compile_report::{StrictCompilation, StrictCompileReport};

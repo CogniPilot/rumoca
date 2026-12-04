@@ -8,12 +8,9 @@ use crate::{CompilationResult, TemplateIr, error::CompilerError};
 use anyhow::{Context, Result, bail};
 #[cfg(feature = "scheduled-sim")]
 use rumoca_compile::codegen::targets::TargetFile;
-#[cfg(feature = "fmi")]
-use rumoca_compile::codegen::targets::validate_solve_target_capabilities;
 use rumoca_compile::codegen::targets::{
-    RenderedTargetFile, TargetBundle, TargetCapabilities, TargetManifest, TargetTemplateIr,
-    TargetTemplateSource, ensure_target_has_rendered_files, validate_dae_target_capabilities,
-    validate_flat_target_capabilities, validate_solve_target_capabilities_with_calls,
+    RenderedTargetFile, TargetBundle, TargetManifest, TargetTemplateIr, TargetTemplateSource,
+    ensure_target_has_rendered_files,
 };
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 use rumoca_compile::codegen::targets::{TargetArchiveFormat, TargetArchiveRoot, safe_target_join};
@@ -881,117 +878,6 @@ fn write_manifest_files(
     Ok(())
 }
 
-/// The capability proof for one target invocation.
-///
-/// An FMI target is proven on the checked component its renderer consumes:
-/// the Solve problem that passes the capability gate is the one that is
-/// rendered, and the model is lowered once per invocation.
-#[derive(Debug, Default)]
-struct ValidatedTarget {
-    #[cfg(feature = "fmi")]
-    fmi_component: Option<rumoca_ir_solve::fmi::FmiComponent>,
-}
-
-fn validate_target_requirements(
-    result: &CompilationResult,
-    manifest: &TargetManifest,
-) -> Result<ValidatedTarget> {
-    let validated = ValidatedTarget::default();
-    #[cfg(feature = "fmi")]
-    let mut validated = validated;
-    match manifest.ir {
-        TargetTemplateIr::Dae
-        | TargetTemplateIr::AlgorithmCode
-        | TargetTemplateIr::AlgorithmBlock => {
-            let capabilities = declared_capabilities(manifest)?;
-            validate_dae_target_capabilities(&result.dae, manifest, capabilities)?;
-        }
-        TargetTemplateIr::Solve | TargetTemplateIr::Fmi => {
-            let capabilities = declared_capabilities(manifest)?;
-            // Solve remains a projection of checked DAE semantics. Inspect the
-            // source artifact as well so a partial kernel cannot erase tables,
-            // randomness, events, or another target capability obligation.
-            validate_dae_target_capabilities(&result.dae, manifest, capabilities)?;
-            #[cfg(feature = "fmi")]
-            if manifest.ir == TargetTemplateIr::Fmi {
-                let component = rumoca_sim::lower_fmi_c_export_component_with_call_arithmetic(
-                    &result.dae,
-                    manifest.fmi_call_arithmetic(),
-                )
-                .map_err(|error| fmi_component_error(result, error))?;
-                validate_solve_target_capabilities(component.problem(), manifest, capabilities)?;
-                validated.fmi_component = Some(component);
-                return Ok(validated);
-            }
-            if lane_validation::initializes_lanes(manifest) {
-                lane_validation::validate(result, manifest, capabilities)?;
-                return Ok(validated);
-            }
-            // The renderer inlines pure calls from the owners lowered with
-            // the problem (`build_solve_template_renderer`), so the gate reads
-            // the same pair.
-            let solve = rumoca_sim::lower_solve_package(&result.dae)
-                .context("Lower Solve IR for target capability validation")?;
-            validate_solve_target_capabilities_with_calls(
-                &solve.problem,
-                Some(&solve.pure_calls),
-                manifest,
-                capabilities,
-            )?;
-            if manifest.ir == TargetTemplateIr::Solve && capabilities.scalar_fallback == Some(true)
-            {
-                result.require_scalar_target_projection()?;
-            }
-        }
-        // A Flat template that declares a `[capabilities]` table is held to
-        // it: `events` / `algorithms` declared unsupported refuse a model whose
-        // `when` chains or algorithm sections the template would otherwise
-        // drop silently. Undeclared Flat templates keep no obligation; the
-        // render context still proves its own structured-family contract
-        // (`rumoca::codegen::EC007`). The AST is source structure with no
-        // lowering claim a capability column could describe.
-        TargetTemplateIr::Flat => {
-            if let Some(capabilities) = manifest.capabilities.as_ref() {
-                validate_flat_target_capabilities(&result.flat, manifest, capabilities)?;
-            }
-        }
-        TargetTemplateIr::Ast => {}
-    }
-    Ok(validated)
-}
-
-/// The `[capabilities]` table a DAE-derived target must declare before it may
-/// render.
-///
-/// An absent table is a refusal, not a waiver. The entire DAE/Solve
-/// admissibility proof runs through this table: the compact-family gate, the
-/// residual-algebraic gate, the Phase-DAE temporal-operator invariant, and
-/// `SolveProblem::validate` itself. Reading "undeclared" as "unconstrained"
-/// therefore lets a target that states nothing render a model it cannot
-/// express and publish the bytes as if they had been checked.
-///
-/// `parse_target_manifest` refuses an undeclared `dae`, `fmi`, or
-/// `algorithm-code` manifest outright, and the DAE-only and LSP Solve render
-/// paths demand the table of their own callers, so this is the guard at the
-/// point of use rather than a second rule: it is what makes the refusal
-/// structural here instead of inherited from whoever produced the manifest.
-///
-/// The fault is in the target manifest, not in the model, so this diagnostic
-/// carries no source span: no span over the compiled Modelica points at the
-/// thing that has to change.
-fn declared_capabilities(manifest: &TargetManifest) -> Result<&TargetCapabilities> {
-    manifest.capabilities.as_ref().ok_or_else(|| {
-        anyhow::anyhow!(
-            "unsupported-feature:target-capabilities-undeclared: target '{}' consumes {:?} IR \
-             but declares no [capabilities] table, so nothing states which models it can \
-             render; add a [capabilities] table to target.toml declaring every column this \
-             target implements",
-            manifest.name.as_deref().unwrap_or("custom"),
-            manifest.ir,
-        )
-    })
-}
-
 #[cfg(feature = "scheduled-sim")]
 fn default_target_output_dir(manifest: &TargetManifest, model_identifier: &str) -> PathBuf {
     let _ = manifest;
@@ -1236,7 +1122,12 @@ fn print_target_completion_message(
     Ok(())
 }
 
+mod capability_gate;
 mod lane_validation;
+
+use capability_gate::{ValidatedTarget, validate_target_requirements};
+#[cfg(feature = "scheduled-sim")]
+pub(crate) use capability_gate::{validate_builtin_dump, validate_builtin_flat_dump};
 
 #[cfg(all(test, feature = "fmu-packaging"))]
 mod prepared_package_tests;

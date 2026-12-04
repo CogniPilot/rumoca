@@ -10,9 +10,17 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 struct Entry {
     page: String,
-    line: usize,
+    source_sha256: String,
     profile: String,
     argv: Vec<Vec<String>>,
+}
+
+impl Entry {
+    /// The page and the start of the content digest the example is
+    /// inventoried under.
+    fn location(&self) -> String {
+        format!("{} ({})", self.page, &self.source_sha256[..12])
+    }
 }
 
 fn repository_root() -> PathBuf {
@@ -96,7 +104,7 @@ fn cli_commands_use_declared_teaching_contexts() {
     let mut parsed = 0;
     for entry in &entries {
         let owner = execution_owner(entry);
-        eprintln!("{}:{}: {owner}", entry.page, entry.line);
+        eprintln!("{}: {owner}", entry.location());
         assert!(matches!(
             entry.profile.as_str(),
             "project-template-bash"
@@ -114,12 +122,7 @@ fn cli_commands_use_declared_teaching_contexts() {
                     "Clap displays help/version without dispatch"
                 );
             } else {
-                assert!(
-                    result.is_ok(),
-                    "{}:{} {argv:?}: {result:?}",
-                    entry.page,
-                    entry.line
-                );
+                assert!(result.is_ok(), "{} {argv:?}: {result:?}", entry.location());
             }
             parsed += 1;
         }
@@ -131,7 +134,7 @@ fn cli_commands_use_declared_teaching_contexts() {
 }
 
 fn execution_owner(entry: &Entry) -> &'static str {
-    assert!(reviewed(entry), "unhandled {}:{}", entry.page, entry.line);
+    assert!(reviewed(entry), "unhandled {}", entry.location());
     if teaching_projects::selected(entry) {
         return "actual disposable CLI teaching project";
     }

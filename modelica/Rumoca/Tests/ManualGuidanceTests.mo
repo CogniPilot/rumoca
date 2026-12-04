@@ -105,7 +105,7 @@ model ManualGuidanceTests
     source := {3.0, 4.0};
     limited := MathUtilities.limitNorm(source, 1.0);
     residual := abs(limited[1] * source[2] - limited[2] * source[1])
-      + abs(MathUtilities.norm2(limited) - 1.0);
+      + abs(MathUtilities.norm(limited) - 1.0);
   end limitNormDirectionResidual;
 
   function switchPosition "Band the switch quantizer reports"
@@ -207,9 +207,9 @@ model ManualGuidanceTests
         LieGroups.SE23.Quat.inverse(vehiclePose), leashedPose));
     // The leashed pose must lie at exactly the leash distance and on the same
     // ray of the error logarithm as the unleashed one.
-    residual := abs(MathUtilities.norm2(recovered[1:2]) - leash_m)
+    residual := abs(MathUtilities.norm(recovered[1:2]) - leash_m)
       + abs(recovered[1] * error[2] - recovered[2] * error[1])
-        / MathUtilities.norm2(error[1:2]);
+        / MathUtilities.norm(error[1:2]);
   end leashProjectionResidual;
 
   // THE ASSERTIONS LIVE IN THE EQUATION SECTION, NOT INSIDE A FUNCTION.

@@ -93,8 +93,8 @@ equation
   entered.navigation.velocityWorldEnu_m_s = {cruiseSpeed_m_s, 0.0, 0.0};
   entered.navigation.quaternionWorldBody = {1.0, 0.0, 0.0, 0.0};
 
-  heldOffset_m = MathUtilities.norm2(held.positionWorldEnu_m[1:2]);
-  heldSpeed_m_s = MathUtilities.norm2(held.velocityWorldEnu_m_s[1:2]);
+  heldOffset_m = MathUtilities.norm(held.positionWorldEnu_m[1:2]);
+  heldSpeed_m_s = MathUtilities.norm(held.velocityWorldEnu_m_s[1:2]);
   expectedTransformedPose =
     LieGroups.SE23.Quat.product(relativePose, held.extendedPose);
   equivarianceResidual = sqrt(
@@ -106,11 +106,11 @@ equation
       LieGroups.SE23.Quat.product(
         LieGroups.SE23.Quat.inverse(expectedTransformedPose),
         transformed.extendedPose)));
-  enteredPositionError_m = MathUtilities.norm3(
+  enteredPositionError_m = MathUtilities.norm(
     entered.positionWorldEnu_m - cruisePosition_m);
-  enteredSpeedError_m_s = MathUtilities.norm3(
+  enteredSpeedError_m_s = MathUtilities.norm(
     entered.velocityWorldEnu_m_s - {cruiseSpeed_m_s, 0.0, 0.0});
-  enteredOffset_m = MathUtilities.norm2(
+  enteredOffset_m = MathUtilities.norm(
     entered.positionWorldEnu_m[1:2] - cruisePosition_m[1:2]);
 
   // THE ASSERTIONS LIVE IN THE EQUATION SECTION. An assertion inside a

@@ -54,11 +54,11 @@ protected
   Real bodyUpWorld[3];
 
 equation
-  referenceOffset_m = MathUtilities.norm3(
+  referenceOffset_m = MathUtilities.norm(
     avionics.reference.position - avionics.navigation.positionWorldEnu_m);
-  referenceSpeed_m_s = MathUtilities.norm3(avionics.reference.velocity);
-  groundSpeed_m_s = MathUtilities.norm3(plant.truth.velocityWorldEnu_m_s);
-  holdDrift_m = MathUtilities.norm3(
+  referenceSpeed_m_s = MathUtilities.norm(avionics.reference.velocity);
+  groundSpeed_m_s = MathUtilities.norm(plant.truth.velocityWorldEnu_m_s);
+  holdDrift_m = MathUtilities.norm(
     plant.truth.positionWorldEnu_m - avionics.reference.position);
   bodyUpWorld = LieGroups.SO3.Quat.rotate(
     plant.truth.quaternionWorldBody, {0.0, 0.0, 1.0});

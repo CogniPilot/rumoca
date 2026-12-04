@@ -607,7 +607,7 @@ equation
   referencePositionWorldEnu_m = avionics.reference.position;
   referenceVelocityWorldEnu_m_s = avionics.reference.velocity;
   referenceYaw_rad = avionics.reference.yaw;
-  referenceTrackingError_m = MathUtilities.norm3(
+  referenceTrackingError_m = MathUtilities.norm(
     avionics.reference.position - plant.truth.positionWorldEnu_m);
   connect(avionics.motorCommands, plant.commands);
 
@@ -823,10 +823,10 @@ equation
   thrust_N = avionics.thrust_N;
   geodetic = Geodesy.localEnuToGeodetic(
     origin, position_m[1], position_m[2], position_m[3]);
-  navigationError_m = MathUtilities.norm3(
+  navigationError_m = MathUtilities.norm(
     avionics.navigation.positionWorldEnu_m
       - plant.truth.positionWorldEnu_m);
-  controllerEstimatorFeedbackError_m = MathUtilities.norm3(
+  controllerEstimatorFeedbackError_m = MathUtilities.norm(
     avionics.navigation.positionWorldEnu_m
       - estimator.estimate.positionWorldEnu_m);
   for i in 1:3 loop

@@ -147,9 +147,9 @@ model RotorVibrationHoverStudy
     der(referenceVelocity_m_s) = plant.truth.accelerationWorldEnu_m_s2
       + {0.0, 0.0, plant.gravity_m_s2};
     altitudeError_m = plant.truth.positionWorldEnu_m[3] - hoverAltitude_m;
-    sensedAngularVibration_rad_s = MathUtilities.norm3(
+    sensedAngularVibration_rad_s = MathUtilities.norm(
       plant.rotorVibrationAngularVelocityBodyFlu_rad_s);
-    sensedSpecificForceVibration_m_s2 = MathUtilities.norm3(
+    sensedSpecificForceVibration_m_s2 = MathUtilities.norm(
       plant.rotorVibrationSpecificForceBodyFlu_m_s2);
 
   algorithm
@@ -198,17 +198,17 @@ model RotorVibrationHoverStudy
         plant.imu.angularVelocityBodyFlu_rad_s;
       previousSpecificForceSample_m_s2 :=
         plant.imu.specificForceBodyFlu_m_s2;
-      zohAttitudeError_rad := MathUtilities.norm3(
+      zohAttitudeError_rad := MathUtilities.norm(
         LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
           LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
           zohDeltaQuaternion)));
-      fohAttitudeError_rad := MathUtilities.norm3(
+      fohAttitudeError_rad := MathUtilities.norm(
         LieGroups.SO3.Quat.log_map(LieGroups.SO3.Quat.product(
           LieGroups.SO3.Quat.inverse(plant.truth.quaternionWorldBody),
           fohDeltaQuaternion)));
-      zohVelocityError_m_s := MathUtilities.norm3(
+      zohVelocityError_m_s := MathUtilities.norm(
         zohDeltaVelocity_m_s - referenceVelocity_m_s);
-      fohVelocityError_m_s := MathUtilities.norm3(
+      fohVelocityError_m_s := MathUtilities.norm(
         fohDeltaVelocity_m_s - referenceVelocity_m_s);
     end when;
   end HoverCase;

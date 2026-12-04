@@ -566,6 +566,54 @@ pub(super) fn admit_root(
     }
 }
 
+/// A refused root together with every document that failed to parse and could
+/// have declared it: a class that a failed parse dropped is missing for that
+/// reason, so those parse failures come first and the refusal follows. A
+/// document declares classes under its `within` prefix or its own top-level
+/// classes, so one whose prefix and classes begin with another name cannot
+/// hold the root, and its parse error does not lead the refusal.
+pub(super) fn with_parse_causes(
+    mut failure: super::StrictTargetResolutionFailure,
+    documents: &IndexMap<String, Arc<Document>>,
+    model_name: &str,
+) -> super::StrictTargetResolutionFailure {
+    let source_map = failure.source_map.as_ref();
+    let root =
+        rumoca_core::split_first_top_level(model_name).map_or(model_name, |(first, _)| first);
+    let causes: IndexMap<String, Arc<Document>> = documents
+        .iter()
+        .filter(|(_, doc)| could_declare(doc, root))
+        .map(|(uri, doc)| (uri.clone(), Arc::clone(doc)))
+        .collect();
+    let mut failures: Vec<ModelFailureDiagnostic> = causes
+        .values()
+        .flat_map(|doc| collect_document_parse_failures(doc, source_map))
+        .collect();
+    if failures.is_empty() {
+        return failure;
+    }
+    failure
+        .diagnostics
+        .extend(collect_parse_error_diagnostics(&causes, source_map));
+    failures.append(&mut failure.failures);
+    failure.failures = failures;
+    failure
+}
+
+/// Whether `doc` could declare a class whose first name is `root`: its
+/// `within` prefix begins with it, or one of its top-level classes is it. A
+/// document whose parse recovered nothing is kept, since what it declares is
+/// not known.
+fn could_declare(doc: &Document, root: &str) -> bool {
+    let definition = doc.best_effort();
+    if let Some(within) = &definition.within
+        && let Some(first) = within.name.first()
+    {
+        return first.text.as_ref() == root;
+    }
+    definition.classes.is_empty() || definition.classes.contains_key(root)
+}
+
 /// Why the requested model has no result: its first failure. Every path that
 /// ends without a result records why (a refused or missing root is refused at
 /// admission, `admit_root`), so no cause is ever guessed.

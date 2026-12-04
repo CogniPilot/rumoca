@@ -121,6 +121,7 @@ fn simple_equation(lhs: &str, rhs: ast::Expression) -> ast::Equation {
 
 #[test]
 fn component_record_constant_alias_is_visible_under_source_type_name() {
+    let mut ctx = Context::new();
     let record_def = DefId::new(1);
     let mut constants = ClassDef {
         def_id: Some(record_def),
@@ -134,6 +135,12 @@ fn component_record_constant_alias_is_visible_under_source_type_name() {
             name: "CKTgmin".to_string(),
             name_token: token("CKTgmin"),
             type_name: ast::Name::from_string("Real"),
+            def_id: ctx.declared_for_test(
+                9004,
+                crate::pipeline::DeclaredType::Scalar(
+                    rumoca_eval_flat::constant::DeclaredScalar::Real,
+                ),
+            ),
             variability: Variability::Constant(Token::default()),
             binding: Some(real_expr("1e-12")),
             has_explicit_binding: true,
@@ -155,10 +162,10 @@ fn component_record_constant_alias_is_visible_under_source_type_name() {
         name_token: token("C"),
         type_name: ast::Name::from_string("SpiceConstants"),
         type_def_id: Some(record_def),
+        def_id: ctx.declared_for_test(9005, crate::pipeline::DeclaredType::Other),
         variability: Variability::Constant(Token::default()),
         ..Component::empty_with_span(test_span())
     };
-    let mut ctx = Context::new();
 
     inject_alias_component_package_constants(
         &tree,

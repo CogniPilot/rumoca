@@ -79,7 +79,7 @@ equation
   // No flatness attitude exists at zero specific thrust. Keep the existing
   // outer-loop fallback there; irrelevant mission inputs must not activate
   // the new reconstruction while flying in either manual attitude mode.
-  useRateFeedforward = mode >= 2 and MathUtilities.norm3(
+  useRateFeedforward = mode >= 2 and MathUtilities.norm(
     reference.accelerationWorld_m_s2 + {0.0, 0.0, positionGuidance.gravity})
       > 1.0e-3;
   flatTrajectory.acceleration = if useRateFeedforward then
@@ -103,7 +103,7 @@ equation
   // flatness singularity. The default matches the slower pilot yaw envelope.
   // Feedback retains its existing authority and is not clipped here.
   angularVelocityFeedforwardNorm_rad_s =
-    MathUtilities.norm3(angularVelocityFeedforwardRawFlu_rad_s);
+    MathUtilities.norm(angularVelocityFeedforwardRawFlu_rad_s);
   angularVelocityFeedforwardFlu_rad_s =
     if angularVelocityFeedforwardNorm_rad_s
         > max(0.0, maximumTrajectoryFeedforwardRate_rad_s) then

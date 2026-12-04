@@ -59,6 +59,10 @@ fn load_latest_msl_hotspot_summary(root: &Path) -> Result<MslHotspotSummary> {
         .with_context(|| format!("failed to parse {}", results_path.display()))
 }
 
+/// Coverage exemption: this runs the external `rumoca-msl-tools flamegraph`
+/// profiler on full-MSL results, which no workspace test can drive; the
+/// hotspot choice and summary loading it relies on are tested.
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub(super) fn run_msl_hotspot_flamegraphs(root: &Path) -> Result<()> {
     let summary = load_latest_msl_hotspot_summary(root).with_context(|| {
         format!(
@@ -90,6 +94,10 @@ pub(super) fn run_msl_hotspot_flamegraphs(root: &Path) -> Result<()> {
 /// Shell out to the moved `rumoca-msl-tools flamegraph` bin. The hotspot
 /// selection above stays light in `xtask`; only the compiler-linked flamegraph
 /// generation runs in `rumoca-test-msl`.
+///
+/// Coverage exemption: it launches that external profiler, which no workspace
+/// test can run.
+#[cfg_attr(coverage_nightly, coverage(off))]
 fn run_flamegraph(model: &str, mode: &str, source_root: &Path) -> Result<()> {
     run_forwarded_tool(
         "rumoca-test-msl",
@@ -106,4 +114,39 @@ fn run_flamegraph(model: &str, mode: &str, source_root: &Path) -> Result<()> {
             "99".to_string(),
         ],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_latest_results_are_read_from_the_msl_results_directory() {
+        let root = Path::new("/workspace");
+        assert_eq!(
+            latest_msl_results_path(root),
+            PathBuf::from("/workspace/target/msl/results/msl_results.json")
+        );
+    }
+
+    #[test]
+    fn a_results_summary_loads_its_model_timings_and_a_missing_one_names_the_file() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let missing = load_latest_msl_hotspot_summary(root.path()).unwrap_err();
+        assert!(
+            format!("{missing:#}").contains("msl_results.json"),
+            "{missing:#}"
+        );
+        let path = latest_msl_results_path(root.path());
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(
+            &path,
+            r#"{"model_results": [{"model_name": "A", "compile_seconds": 2.0, "sim_wall_seconds": 5.0},
+                {"model_name": "B", "compile_seconds": 3.0}]}"#,
+        )
+        .expect("write");
+        let summary = load_latest_msl_hotspot_summary(root.path()).expect("loads");
+        assert_eq!(hottest_compile_model(&summary), Some(("B", 3.0)));
+        assert_eq!(hottest_sim_model(&summary), Some(("A", 5.0)));
+    }
 }

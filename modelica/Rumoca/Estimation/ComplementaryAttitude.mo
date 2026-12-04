@@ -31,7 +31,7 @@ protected
 
 algorithm
   when sample(0.0, samplePeriod) then
-    accelNorm := MathUtilities.norm3(accel_m_s2);
+    accelNorm := MathUtilities.norm(accel_m_s2);
     accelValid := accelNorm >= accelMinG * gravity and
       accelNorm <= accelMaxG * gravity;
 
@@ -101,7 +101,7 @@ algorithm
         (pre(quaternion[1]) * correctedGyro[3] +
           pre(quaternion[2]) * correctedGyro[2] -
           pre(quaternion[3]) * correctedGyro[1]) * samplePeriod;
-      quaternionNorm := MathUtilities.norm4(unnormalizedQuaternion);
+      quaternionNorm := MathUtilities.norm(unnormalizedQuaternion);
       if quaternionNorm > 1.0e-3 then
         quaternion := unnormalizedQuaternion / quaternionNorm;
       else

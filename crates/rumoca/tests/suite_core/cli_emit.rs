@@ -25,6 +25,20 @@ equation
 end EmitFixture;
 ";
 
+/// The `when` in `FIXTURE` is refused by the Modelica dumps, whose template
+/// cannot print events yet (pinned in `flat_mo_dump_gate`), so the Modelica
+/// stages render this event-free model.
+const MODELICA_STAGES_FIXTURE: &str = "\
+model ModelicaStagesFixture
+  parameter Real g = 9.81;
+  Real x(start = 1);
+  Real v(start = 0);
+equation
+  der(x) = v;
+  der(v) = -g;
+end ModelicaStagesFixture;
+";
+
 const FLAT_ONLY_FIXTURE: &str = "\
 model FlatOnlyFixture
   Real x;
@@ -229,10 +243,8 @@ fn default_compile_reports_model_counts_balance_and_next_commands() {
 
 #[test]
 fn emit_modelica_stages_render() {
-    let (_dir, file) = fixture_file();
-    // Each Modelica-form stage renders non-empty source. (The `when` equation
-    // only survives literally in the pre-lowering AST; flat/dae lower it into
-    // discrete event handling, so it is not asserted here.)
+    let (_dir, file) = named_fixture_file("ModelicaStagesFixture", MODELICA_STAGES_FIXTURE);
+    // Each Modelica-form stage renders the model's equations.
     for emit in ["flat-mo", "dae-mo"] {
         let out = assert_emit_ok(&file, emit);
         assert!(

@@ -5,10 +5,16 @@ use super::user_guide_samples::finite_vector;
 use super::user_guide_sources::{GuideFence, guide_fences};
 use super::*;
 
+/// Named, complete guide models, with `{{#include}}` lines expanded the way
+/// mdBook renders the page (the reader runs the rendered text).
 fn inline_examples() -> Vec<GuideFence> {
     guide_fences()
         .into_iter()
         .filter(|fence| fence.model_name().is_some() && !fence.has_flag("fragment"))
+        .map(|mut fence| {
+            fence.source = fence.rendered_source();
+            fence
+        })
         .collect()
 }
 
@@ -58,7 +64,7 @@ fn user_guide_inline_models_compile_as_authored() {
     let examples = inline_examples();
     assert_eq!(
         examples.len(),
-        16,
+        19,
         "new inline models need runtime expectations"
     );
     let mut failures = Vec::new();
@@ -284,5 +290,104 @@ fn user_guide_thermostat_heats_and_cools_through_independent_hysteresis_cycles()
         maximum_switches > 20,
         "the authored horizon covers repeated cycles"
     );
+    clear_source_root_cache().unwrap();
+}
+
+fn inline_session(model: &str, dt: f64) -> WasmSimulationSession {
+    let example = inline_examples()
+        .into_iter()
+        .find(|example| example.model_name().as_deref() == Some(model))
+        .unwrap();
+    WasmSimulationSession::with_interactive_options(
+        &example.source,
+        model,
+        dt,
+        "rk-like",
+        1e-10,
+        1e-10,
+        "[]",
+    )
+    .unwrap()
+}
+
+fn assert_near(actual: Option<f64>, expected: f64, tolerance: f64, what: &str) {
+    let actual = actual.unwrap_or_else(|| panic!("{what}: no value"));
+    assert!(
+        (actual - expected).abs() <= tolerance,
+        "{what}: {actual} != {expected}"
+    );
+}
+
+/// CruiseFuel integrates a constant cruise: distance and fuel are linear in
+/// time, and the 9818 s horizon is the page's 300 nmi leg.
+#[test]
+fn user_guide_cruise_fuel_flies_the_300_nmi_leg_at_constant_burn() {
+    let _guard = session_test_guard();
+    clear_source_root_cache().unwrap();
+    let mut session = inline_session("CruiseFuel", 98.18);
+    let burn = 0.285 * 92.593;
+    for step in 0..=100_u32 {
+        let time = f64::from(step) * 98.18;
+        session.advance_to(time).unwrap();
+        let fuel = 108.0 - burn * time / 3600.0;
+        let at = format!("CruiseFuel@{time}");
+        assert_near(
+            session.get("distance").unwrap(),
+            56.59 * time / 1852.0,
+            1e-6,
+            &at,
+        );
+        assert_near(session.get("fuel").unwrap(), fuel, 1e-6, &at);
+        assert_near(session.get("reserveHours").unwrap(), fuel / burn, 1e-6, &at);
+    }
+    assert_near(session.get("distance").unwrap(), 300.0, 0.01, "300 nmi leg");
+    clear_source_root_cache().unwrap();
+}
+
+/// CabinCurrent turns the inlet bearing at 6 deg/s; the probe speed is the
+/// inlet speed times the length of the bearing's mix of the two unit
+/// responses.
+#[test]
+fn user_guide_cabin_current_sweeps_the_bearing_through_the_probe_responses() {
+    let _guard = session_test_guard();
+    clear_source_root_cache().unwrap();
+    let east = [0.7399690, -0.0439636, -0.0216626];
+    let north = [0.1550913, 0.9614259, -0.2017019];
+    let mut session = inline_session("CabinCurrent", 0.5);
+    for step in 0..=120_u32 {
+        let time = f64::from(step) * 0.5;
+        session.advance_to(time).unwrap();
+        let bearing = 78.69 + 6.0 * time;
+        let radians = bearing.to_radians();
+        let speed = 0.204
+            * (0..3)
+                .map(|i| (radians.sin() * east[i] + radians.cos() * north[i]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+        let at = format!("CabinCurrent@{time}");
+        assert_near(session.get("bearing").unwrap(), bearing, 1e-6, &at);
+        assert_near(session.get("localSpeed").unwrap(), speed, 1e-8, &at);
+    }
+    clear_source_root_cache().unwrap();
+}
+
+/// The page's numbers: the intermediate noise level is 0.75 and, at guidance
+/// 2, the first element after the guided step is 0.25 (velocity
+/// 2*conditioned - unconditioned over a time step of -0.25).
+#[test]
+fn user_guide_trellis_sampling_step_matches_the_page() {
+    let _guard = session_test_guard();
+    clear_source_root_cache().unwrap();
+    let mut session = inline_session("TrellisSamplingExample", 0.1);
+    session.advance_to(0.0).unwrap();
+    assert_near(session.get("midpoint").unwrap(), 0.75, 1e-12, "midpoint");
+    for (name, expected) in [
+        ("nextLatent[1,1]", 0.25),
+        ("nextLatent[1,2]", 0.75),
+        ("nextLatent[2,1]", 1.25),
+        ("nextLatent[2,2]", 1.75),
+    ] {
+        assert_near(session.get(name).unwrap(), expected, 1e-12, name);
+    }
     clear_source_root_cache().unwrap();
 }

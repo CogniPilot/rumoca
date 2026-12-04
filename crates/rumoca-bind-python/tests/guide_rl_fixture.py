@@ -22,14 +22,17 @@ def inventory():
 
 
 def span(entry):
+    """The example an entry names, found on its page by content, so prose
+    added above it does not move it."""
     page = ROOT / 'docs/user-guide/src' / entry['page']
     lines = page.read_text().splitlines()
-    start = entry['line'] - 1
     count = entry['source_line_count']
-    assert start >= 0 and count > 0 and start + count <= len(lines), entry
-    source = '\n'.join(lines[start:start + count]) + '\n'
-    assert digest(source) == entry['source_sha256'], entry
-    return source
+    assert count > 0, entry
+    for start in range(len(lines) - count + 1):
+        source = '\n'.join(lines[start:start + count]) + '\n'
+        if digest(source) == entry['source_sha256']:
+            return source
+    raise AssertionError(f'no example on the page has the inventoried content: {entry}')
 
 
 def included_source(entry):
@@ -39,9 +42,11 @@ def included_source(entry):
     target = (page.parent / raw[len('{{#include '):-2]).resolve()
     assert target.is_relative_to(ROOT / 'examples/reinforcement_learning'), target
     records = json.loads((FIXTURES / 'included-rl-sources.json').read_text())
-    record = next(r for r in records if r['page'] == entry['page'] and r['line'] == entry['line'])
+    record = next(
+        r for r in records
+        if r['page'] == entry['page'] and r['directive_sha256'] == entry['source_sha256']
+    )
     assert record['language'] == entry['language']
-    assert record['directive_sha256'] == digest(span(entry))
     assert target.relative_to(ROOT).as_posix() == record['path']
     source = target.read_text()
     assert digest(source) == record['source_sha256'], target

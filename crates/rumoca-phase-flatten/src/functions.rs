@@ -627,7 +627,9 @@ fn lookup_exposed_function_request_by_name<'tree>(
     else {
         return Ok(None);
     };
-    if resolved.class_def.def_id != Some(def_id)
+    let redeclared = extends_redeclared_function(tree, class_index, &request.name)
+        .is_some_and(|target| target.def_id == resolved.class_def.def_id);
+    if (resolved.class_def.def_id != Some(def_id) && !redeclared)
         || !is_callable_class_candidate(&resolved.class_def.class_type)
         || resolved.class_def.partial
     {
@@ -735,12 +737,39 @@ fn lookup_function_in_known_packages<'tree>(
     Ok(Some((qualified_name, flat_func)))
 }
 
+/// The function an extends clause of `func_name`'s package redeclares under
+/// its leaf (MLS §7.3: `extends Base(redeclare function f = g)` replaces the
+/// inherited f), also where the inherited element is indexed under the
+/// extending package's name.
+fn extends_redeclared_function<'a>(
+    tree: &'a ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'a>,
+    func_name: &str,
+) -> Option<&'a ast::ClassDef> {
+    let (package_name, function_leaf) = path_utils::scope_split(func_name)?;
+    let package_class = class_index.get_by_qualified_name(package_name)?;
+    crate::pipeline::extends_class_redeclare_target(
+        tree,
+        class_index,
+        package_class,
+        package_name,
+        function_leaf,
+    )
+    .filter(|target| is_callable_class_candidate(&target.class_type))
+}
+
 pub(crate) fn resolve_function_class_with_scope<'a>(
     tree: &'a ast::ClassTree,
     class_index: &ast::ClassDefIndex<'a>,
     func_name: &str,
     caller_scope: Option<&str>,
 ) -> Option<FunctionClassResolution<'a>> {
+    if let Some(class_def) = extends_redeclared_function(tree, class_index, func_name) {
+        return Some(FunctionClassResolution {
+            exposed_name: func_name.to_string(),
+            class_def,
+        });
+    }
     if let Some(class_def) = class_index.get_by_qualified_name(func_name)
         && is_callable_class_candidate(&class_def.class_type)
     {

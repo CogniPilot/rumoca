@@ -1,3 +1,5 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+
 mod benchmark_cmd;
 mod ci_cmd;
 mod completion_cmd;

@@ -11,13 +11,17 @@ import sys
 
 
 def read_span(root, entry):
+    """The example an entry names, found on its page by content, so prose
+    added above it does not move it."""
     page = root / "docs/user-guide/src" / entry["page"]
     lines = page.read_text(encoding="utf-8").splitlines()
-    start, count = entry["line"] - 1, entry["source_line_count"]
-    assert start >= 0 and count > 0 and start + count <= len(lines), entry
-    source = "\n".join(lines[start : start + count]) + "\n"
-    assert hashlib.sha256(source.encode()).hexdigest() == entry["source_sha256"], entry
-    return source
+    count = entry["source_line_count"]
+    assert count > 0, entry
+    for start in range(len(lines) - count + 1):
+        source = "\n".join(lines[start : start + count]) + "\n"
+        if hashlib.sha256(source.encode()).hexdigest() == entry["source_sha256"]:
+            return source
+    raise AssertionError(f"no example on the page has the inventoried content: {entry}")
 
 
 def commands(source):
@@ -46,7 +50,7 @@ def commands(source):
 def load_inventory(root):
     path = root / "crates/rumoca-bind-wasm/src/tests/fixtures/user_guide/non-modelica-inventory.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["schema"] == 2
+    assert data["schema"] == 3
     return data
 
 
@@ -62,7 +66,7 @@ def bash_executable(explicit_required):
 
 def check_syntax(source, entry, executable):
     command = [executable, "-n"]
-    location = f"{entry['page']}:{entry['line']}"
+    location = f"{entry['page']} ({entry['source_sha256'][:12]})"
     result = subprocess.run(command, input=source.encode("utf-8"), capture_output=True, timeout=10)
     if result.returncode:
         raise RuntimeError(

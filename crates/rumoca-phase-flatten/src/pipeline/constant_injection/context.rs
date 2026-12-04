@@ -115,9 +115,9 @@ pub(crate) struct Context {
     /// field reads and its record's whole value are both built from.
     pub(crate) extends_field_values:
         rustc_hash::FxHashMap<String, (rumoca_core::Expression, rumoca_core::Span)>,
-    /// The first extends modification of a record field that could not be
-    /// applied to the record's value (EF038), raised once extraction is done.
-    pub(crate) record_modification_refusal: Option<crate::FlattenError>,
+    /// The first constant that is refused rather than written (EF038, EF039),
+    /// raised once extraction is done.
+    pub(crate) constant_refusal: Option<crate::FlattenError>,
     /// Each record class's constructor inputs in order, from the one walk the
     /// constructor is built with.
     pub(crate) record_constructor_inputs:
@@ -125,6 +125,10 @@ pub(crate) struct Context {
     /// The records that declare their own constructors: a call of one is a
     /// call of a constructor function (MLS 3.7 §14.3), never its fields.
     pub(crate) declared_constructor_records: rustc_hash::FxHashSet<rumoca_core::DefId>,
+    /// The declared type of each component declaration, which decides the one
+    /// inventory a value of it is written to (MLS 3.7 §4.9).
+    pub(crate) declared_types:
+        rustc_hash::FxHashMap<rumoca_core::DefId, crate::pipeline::DeclaredType>,
     /// Parameter/constant variable keys materialized from the instantiated flat model.
     /// Injected class defaults must not overwrite these effective instance values.
     pub flat_parameter_constant_keys: rustc_hash::FxHashSet<String>,
@@ -226,6 +230,12 @@ pub(crate) struct RecordConstructorInput {
     /// `final` modification: MLS 3.7 §12.6 does not make it an input, so a
     /// positional call or one naming it cannot be bound here.
     pub(crate) final_: bool,
-    /// The field's declared default, when it lowers to a constant.
-    pub(crate) default: Option<rumoca_core::Expression>,
+    /// The field's declared type.
+    pub(crate) declared: crate::pipeline::DeclaredType,
+    /// The field's declared default as written. It is evaluated per call in
+    /// `scope`, so a default that reads another field (`y = 2*x`) reads that
+    /// call's value of it.
+    pub(crate) declared_default: Option<rumoca_ir_ast::Expression>,
+    /// The record class's qualified name, where its defaults' names resolve.
+    pub(crate) scope: String,
 }

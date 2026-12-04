@@ -536,6 +536,21 @@ pub enum FlattenError {
         #[label("modification of the record's field")]
         span: Span,
     },
+
+    /// A parameter or constant whose declared type could not be resolved, so
+    /// the one inventory its value belongs to is not known (MLS 3.7 §4.9).
+    #[error("the declared type of `{name}` could not be resolved")]
+    #[diagnostic(
+        code(rumoca::flatten::EF039),
+        help(
+            "a value is stored by its declaration's type, never by the spelling of its binding; this is a compiler gap, please report the declaration"
+        )
+    )]
+    UnresolvedDeclaredType {
+        name: String,
+        #[label("declaration of unresolved type")]
+        span: Span,
+    },
 }
 
 impl FlattenError {
@@ -604,6 +619,14 @@ impl FlattenError {
             field: field.into(),
             record: record.into(),
             reason: reason.into(),
+            span,
+        }
+    }
+
+    /// Create an UnresolvedDeclaredType error.
+    pub fn unresolved_declared_type(name: impl Into<String>, span: rumoca_core::Span) -> Self {
+        Self::UnresolvedDeclaredType {
+            name: name.into(),
             span,
         }
     }
@@ -894,6 +917,7 @@ impl PhaseError for FlattenError {
             | Self::UnsupportedExpandableConnectorAugmentation { span, .. }
             | Self::CyclicConstantBinding { span, .. }
             | Self::UnappliedRecordModification { span, .. }
+            | Self::UnresolvedDeclaredType { span, .. }
             | Self::InvalidConnectionGraph { span, .. }
             | Self::UnresolvedFlatReference { span, .. }
             | Self::MissingFlatVariableIdentity { span, .. } => std::slice::from_ref(span),

@@ -8,6 +8,7 @@ mod context_and_tests;
 mod context_import_shadowing;
 #[cfg(test)]
 mod context_tests;
+mod declared_type;
 mod dim_recovery;
 mod enum_dimensions;
 mod flatten_pipeline;
@@ -20,6 +21,7 @@ pub(crate) use component_alias_injection::*;
 pub(crate) use constant_injection::*;
 pub(crate) use constant_terminals::*;
 pub(crate) use context_and_tests::*;
+pub(crate) use declared_type::*;
 pub(crate) use dim_recovery::*;
 pub(crate) use flatten_pipeline::*;
 pub(crate) use function_overrides_and_dims::*;

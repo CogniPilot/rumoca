@@ -118,10 +118,17 @@ pub(crate) fn extract_extends_modification_constants(
     {
         let (values, refusals) = value_modifications(ctx, class_index, &ext_mod.expr);
         for refusal in refusals {
-            ctx.refuse_record_modification(refusal);
+            ctx.refuse_constant(refusal);
         }
         for expr in values {
-            record_extends_modification(tree, class_index, prefix, &expr, resolve_context, ctx);
+            record_extends_modification(
+                tree,
+                class_index,
+                (prefix, ext.base_def_id),
+                &expr,
+                resolve_context,
+                ctx,
+            );
         }
     }
 }
@@ -149,7 +156,7 @@ fn extract_inner_extends_modification_constants(
     {
         let (values, refusals) = value_modifications(ctx, class_index, &ext_mod.expr);
         for refusal in refusals {
-            ctx.refuse_record_modification(refusal);
+            ctx.refuse_constant(refusal);
         }
         for expr in values {
             let outer_modified = matches!(
@@ -161,7 +168,14 @@ fn extract_inner_extends_modification_constants(
                     )
             );
             if !outer_modified {
-                record_extends_modification(tree, class_index, prefix, &expr, resolve_context, ctx);
+                record_extends_modification(
+                    tree,
+                    class_index,
+                    (prefix, ext.base_def_id),
+                    &expr,
+                    resolve_context,
+                    ctx,
+                );
             }
         }
     }
@@ -318,20 +332,25 @@ fn field_of(
     joined
 }
 
-/// Record one value modification of an extends clause in `prefix`.
+/// Record one value modification of an extends clause of `base` in `prefix`.
 fn record_extends_modification(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
+    (prefix, base): (&str, Option<rumoca_core::DefId>),
     expr: &ast::Expression,
     resolve_context: &str,
     ctx: &mut Context,
 ) {
     // MLS 3.7 §7.2: the modification gives the inherited declaration its
     // value in `prefix`, the package that extends with it (FLAT-C02).
-    if let Some((def_id, value)) =
-        extract_extends_modification_value(tree, class_index, prefix, expr, resolve_context, ctx)
-        && let ast::Expression::Modification { target, .. } = expr
+    if let Some((def_id, value)) = extract_extends_modification_value(
+        tree,
+        class_index,
+        (prefix, base),
+        expr,
+        resolve_context,
+        ctx,
+    ) && let ast::Expression::Modification { target, .. } = expr
     {
         let full_name = make_prefixed_name(prefix, &target.to_string());
         if target.parts.len() > 1 {
@@ -379,7 +398,7 @@ pub(crate) fn merge_modified_fields(
             merged
         }
         Err(refusal) => {
-            ctx.refuse_record_modification(refusal);
+            ctx.refuse_constant(refusal);
             value
         }
     }
@@ -438,9 +457,25 @@ pub(crate) fn record_constructor_value(
 ) -> Result<rumoca_core::Expression, String> {
     match value {
         rumoca_core::Expression::FunctionCall {
+            name,
+            mut args,
             is_constructor: true,
-            ..
-        } => Ok(value),
+            span,
+        } => {
+            if let Some(inputs) = name
+                .target_def_id()
+                .and_then(|class| ctx.record_constructor_inputs.get(&class))
+                .cloned()
+            {
+                complete_omitted_inputs(ctx, &name, &inputs, &mut args, span)?;
+            }
+            Ok(rumoca_core::Expression::FunctionCall {
+                name,
+                args,
+                is_constructor: true,
+                span,
+            })
+        }
         rumoca_core::Expression::VarRef { ref name, .. } => {
             let reference = name.as_str().to_string();
             if followed.contains(&reference) {
@@ -472,7 +507,7 @@ pub(crate) fn record_constructor_value(
 /// constructor (MLS 3.7 §12.6) but is laid out as one, so an argument could
 /// bind the wrong field.
 pub(crate) fn positional_record_constructor(
-    ctx: &Context,
+    ctx: &mut Context,
     name: rumoca_core::Reference,
     args: Vec<rumoca_core::Expression>,
     span: rumoca_core::Span,
@@ -480,6 +515,7 @@ pub(crate) fn positional_record_constructor(
     let inputs = name
         .target_def_id()
         .and_then(|class| ctx.record_constructor_inputs.get(&class))
+        .cloned()
         .ok_or_else(|| "its value is not a record constructor".to_string())?;
     if let Some(input) = inputs.iter().find(|input| input.fixed) {
         return Err(format!(
@@ -509,42 +545,106 @@ pub(crate) fn positional_record_constructor(
             name.as_str()
         ));
     }
-    let named_arg = |field: &str, value| rumoca_core::Expression::FunctionCall {
-        name: rumoca_core::Reference::generated(format!("__rumoca_named_arg__.{field}")),
-        args: vec![value],
-        is_constructor: true,
-        span,
-    };
-    let given = args[positional..]
-        .iter()
-        .filter_map(named_field)
-        .collect::<Vec<_>>();
     let mut record = Vec::with_capacity(inputs.len());
     let mut args = args.into_iter();
     for (input, value) in inputs.iter().zip(args.by_ref().take(positional)) {
-        record.push(named_arg(&input.name, value));
+        record.push(named_argument(&input.name, value, span));
     }
     record.extend(args);
-    // An input given no argument takes its declared default; one without a
-    // default the record value cannot be built without.
-    for input in &inputs[positional..] {
-        if given.contains(&input.name) {
-            continue;
-        }
-        let default = input.default.clone().ok_or_else(|| {
-            format!(
-                "its field `{}` has no argument and no default that lowers to a constant",
-                input.name
-            )
-        })?;
-        record.push(named_arg(&input.name, default));
-    }
+    complete_omitted_inputs(ctx, &name, &inputs, &mut record, span)?;
     Ok(rumoca_core::Expression::FunctionCall {
         name,
         args: record,
         is_constructor: true,
         span,
     })
+}
+
+/// `field = value` as the named-argument form a record constructor call carries.
+fn named_argument(
+    field: &str,
+    value: rumoca_core::Expression,
+    span: rumoca_core::Span,
+) -> rumoca_core::Expression {
+    rumoca_core::Expression::FunctionCall {
+        name: rumoca_core::Reference::generated(format!("__rumoca_named_arg__.{field}")),
+        args: vec![value],
+        is_constructor: true,
+        span,
+    }
+}
+
+/// The field a named argument binds and its value.
+fn named_argument_value(arg: &rumoca_core::Expression) -> Option<(&str, &rumoca_core::Expression)> {
+    match arg {
+        rumoca_core::Expression::FunctionCall { name, args, .. } => {
+            let field = name.as_str().strip_prefix("__rumoca_named_arg__.")?;
+            Some((field, args.first()?))
+        }
+        _ => None,
+    }
+}
+
+/// Give each input of `inputs` that `record` (named arguments) does not bind
+/// its declared default, in declaration order (MLS 3.7 §12.6). The default is
+/// evaluated once, here, as in the record: its names resolve in the record's
+/// scope, and a name of another field reads the value this call binds to it
+/// (`y = 2*x`). An input whose default does not lower to a constant refuses
+/// the call.
+fn complete_omitted_inputs(
+    ctx: &mut Context,
+    name: &rumoca_core::Reference,
+    inputs: &[crate::pipeline::RecordConstructorInput],
+    record: &mut Vec<rumoca_core::Expression>,
+    span: rumoca_core::Span,
+) -> Result<(), String> {
+    for input in inputs {
+        if record
+            .iter()
+            .filter_map(named_argument_value)
+            .any(|(field, _)| field == input.name)
+        {
+            continue;
+        }
+        // A declared default is evaluated at this call only, so a default that
+        // reads another field always reads this call's value of it.
+        let default = default_at_call(ctx, input, record).ok_or_else(|| {
+            format!(
+                "its field `{}` has no argument and no default that lowers to a constant in `{}`",
+                input.name,
+                name.as_str()
+            )
+        })?;
+        record.push(named_argument(&input.name, default, span));
+    }
+    Ok(())
+}
+
+/// `input`'s declared default evaluated in its record's scope, with the fields
+/// `record` binds visible under that scope for the one evaluation.
+fn default_at_call(
+    ctx: &mut Context,
+    input: &crate::pipeline::RecordConstructorInput,
+    record: &[rumoca_core::Expression],
+) -> Option<rumoca_core::Expression> {
+    let declared = input.declared_default.as_ref()?;
+    let shadowed = record
+        .iter()
+        .filter_map(named_argument_value)
+        .map(|(field, value)| {
+            let key = format!("{}.{field}", input.scope);
+            let previous = ctx.constant_values.insert(key.clone(), value.clone());
+            (key, previous)
+        })
+        .collect::<Vec<_>>();
+    let value = crate::pipeline::try_eval_const_flat_expr_with_scope(declared, ctx, &input.scope);
+    for (key, previous) in shadowed.into_iter().rev() {
+        match previous {
+            Some(previous) => ctx.constant_values.insert(key, previous),
+            None => ctx.constant_values.remove(&key),
+        };
+    }
+    value
 }
 
 /// The component the declaration `declaration` names, from the class that
@@ -733,17 +833,24 @@ pub(crate) fn extract_extends_redeclare_package_constants(
     }
 }
 
-/// Walk an extends-modification expression and record scalar/dimension overrides.
+/// Walk an extends-modification expression and record scalar/dimension overrides
+/// in `prefix`. `base` is the type the clause extends.
 pub(crate) fn extract_extends_modification_expr(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
+    (prefix, base): (&str, Option<rumoca_core::DefId>),
     expr: &ast::Expression,
     resolve_context: &str,
     ctx: &mut Context,
 ) -> Option<(rumoca_core::DefId, rumoca_core::Expression)> {
-    let (def_id, value) =
-        extract_extends_modification_value(tree, class_index, prefix, expr, resolve_context, ctx)?;
+    let (def_id, value) = extract_extends_modification_value(
+        tree,
+        class_index,
+        (prefix, base),
+        expr,
+        resolve_context,
+        ctx,
+    )?;
     Some((def_id?, value))
 }
 
@@ -753,7 +860,7 @@ pub(crate) fn extract_extends_modification_expr(
 fn extract_extends_modification_value(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
-    prefix: &str,
+    (prefix, base): (&str, Option<rumoca_core::DefId>),
     expr: &ast::Expression,
     resolve_context: &str,
     ctx: &mut Context,
@@ -778,11 +885,11 @@ fn extract_extends_modification_value(
         // MLS §7.2: extends modifiers override inherited declarations.
         // Preserve explicitly modified keys from later default-constant extraction.
         ctx.modified_constant_keys.insert(full_name.clone());
+        let declared = extends_target_type(ctx, tree, class_index, target, base);
         extract_extends_numeric_modification(
             ctx,
-            prefix,
-            &target_name,
-            &full_name,
+            (prefix, &target_name, &full_name),
+            declared,
             &qualified_value,
         );
         extract_extends_constant_modification(
@@ -823,7 +930,7 @@ fn extract_extends_modification_value(
             && crate::pipeline::is_record_constructor_call(&qualified_value, ctx)
             && let ast::Expression::FunctionCall { comp, .. } = &qualified_value
         {
-            ctx.refuse_record_modification(FlattenError::unapplied_record_modification(
+            ctx.refuse_constant(FlattenError::unapplied_record_modification(
                 full_name.clone(),
                 full_name.clone(),
                 format!("its record value `{comp}(...)` does not lower to a record constructor"),
@@ -849,16 +956,16 @@ pub(crate) fn extract_class_occurrence_modifiers(
             .def_id
             .and_then(|def_id| tree.def_map.get(&def_id))
             .map_or(class_name, String::as_str);
-        for modification in class
+        for (base, modification) in class
             .extends
             .iter()
-            .flat_map(|extend| &extend.modifications)
-            .filter(|modification| !modification.redeclare)
+            .flat_map(|extend| extend.modifications.iter().map(|m| (extend.base_def_id, m)))
+            .filter(|(_, modification)| !modification.redeclare)
         {
             if let Some((declaration, value)) = extract_extends_modification_expr(
                 tree,
                 class_index,
-                prefix,
+                (prefix, base),
                 &modification.expr,
                 resolve_context,
                 ctx,
@@ -870,14 +977,54 @@ pub(crate) fn extract_class_occurrence_modifiers(
     }
 }
 
+/// The declared type of what an extends modification sets. A part with no
+/// declaration of its own is a member of the part before it or, for the first
+/// part, of the extended type `base`: a component of a class (`data.MM`), or
+/// an attribute of a predefined type (`type T = Real(min = 0)`, MLS 3.7 §4.9),
+/// which has that type (`min` and `max` name built-in functions too, so an
+/// attribute is told by its owner and not by its declaration).
+fn extends_target_type(
+    ctx: &Context,
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    target: &ast::ComponentReference,
+    base: Option<rumoca_core::DefId>,
+) -> DeclaredType {
+    let mut owner = base;
+    for part in &target.parts {
+        let name = part.ident.text.as_ref();
+        if let DeclaredType::Scalar(scalar) = ctx.declared_type(owner) {
+            return match name {
+                "min" | "max" | "start" | "nominal" => DeclaredType::Scalar(scalar),
+                "fixed" | "unbounded" => DeclaredType::Scalar(DeclaredScalar::Boolean),
+                _ => DeclaredType::Other,
+            };
+        }
+        if let Some(declaration) = part.def_id {
+            owner = Some(declaration);
+            continue;
+        }
+        owner = owner
+            .and_then(|owner| declaration_component(ctx, class_index, owner))
+            .and_then(|component| component.type_def_id)
+            .and_then(|class| class_index.get(class)?.scope_id)
+            .and_then(|scope| {
+                let name = rumoca_core::ComponentPath::from_flat_path(name);
+                tree.scope_tree.lookup_member(scope, &name)
+            });
+    }
+    ctx.declared_type(owner)
+}
+
 fn extract_extends_numeric_modification(
     ctx: &mut Context,
-    prefix: &str,
-    target_name: &str,
-    full_name: &str,
+    (prefix, target_name, full_name): (&str, &str, &str),
+    declared: DeclaredType,
     qualified_value: &ast::Expression,
 ) {
-    if let Some(val) = try_eval_const_integer_with_scope(qualified_value, ctx, prefix) {
+    if declared.is(DeclaredScalar::Integer)
+        && let Some(val) = try_eval_const_integer_with_scope(qualified_value, ctx, prefix)
+    {
         insert_with_prefix(
             &mut ctx.parameter_values,
             prefix,
@@ -886,7 +1033,9 @@ fn extract_extends_numeric_modification(
             val,
         );
     }
-    if let Some(val) = try_eval_const_boolean_with_scope(qualified_value, ctx, prefix) {
+    if declared.is(DeclaredScalar::Boolean)
+        && let Some(val) = try_eval_const_boolean_with_scope(qualified_value, ctx, prefix)
+    {
         insert_with_prefix(
             &mut ctx.boolean_parameter_values,
             prefix,
@@ -895,7 +1044,8 @@ fn extract_extends_numeric_modification(
             val,
         );
     }
-    if let Some(val) = try_eval_const_real_with_scope(qualified_value, ctx, prefix)
+    if declared.is(DeclaredScalar::Real)
+        && let Some(val) = try_eval_const_real_with_scope(qualified_value, ctx, prefix)
         && val.is_finite()
     {
         insert_with_prefix(

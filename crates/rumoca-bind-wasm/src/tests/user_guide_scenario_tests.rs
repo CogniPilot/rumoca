@@ -38,6 +38,7 @@ fn load_scenario_libraries(configs: &[(PathBuf, serde_json::Value)]) {
         "examples/reinforcement_learning/NeuralNetwork.mo",
         "examples/reinforcement_learning/cartpole/PolicySearch.mo",
         "examples/reinforcement_learning/cartpole/CartPole.mo",
+        "modelica/Rumoca",
         "target/msl/ModelicaStandardLibrary-4.1.0",
         "target/cmm/CMM-a642c381",
     ]
@@ -79,7 +80,7 @@ fn user_guide_scenarios_compile_the_authored_models_with_pinned_libraries() {
         .into_iter()
         .filter_map(|fence| fence.scenario_path())
         .collect();
-    assert_eq!(paths.len(), 17, "review new guide scenarios explicitly");
+    assert_eq!(paths.len(), 18, "review new guide scenarios explicitly");
     let configs: Vec<_> = paths
         .into_iter()
         .map(|path| {

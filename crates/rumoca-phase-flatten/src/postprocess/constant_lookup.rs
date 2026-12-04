@@ -483,7 +483,7 @@ pub(super) fn named_constructor_arg<'a>(
     None
 }
 
-pub(super) fn resolve_constant_field_access(
+pub(crate) fn resolve_constant_field_access(
     base_name: &str,
     field: &str,
     span: rumoca_core::Span,

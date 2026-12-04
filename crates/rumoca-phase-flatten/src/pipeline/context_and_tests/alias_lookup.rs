@@ -97,15 +97,7 @@ impl rumoca_core::EvalLookup for Context {
         }
 
         if crate::path_utils::is_nested_name(name) {
-            if let Some(value) = lookup_with_scope(name, scope, &self.parameter_values) {
-                return Some(value);
-            }
-            if let Some(value) = lookup_with_scope(name, scope, &self.real_parameter_values)
-                && value.is_finite()
-                && value.fract() == 0.0
-            {
-                return Some(value as i64);
-            }
+            return lookup_with_scope(name, scope, &self.parameter_values);
         }
         None
     }

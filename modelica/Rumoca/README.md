@@ -43,14 +43,14 @@ end Example;
 | `GeneralRelativity` | Metric curvature, stress-energy, weak-field perturbation theory, geodesics and field solvers in the (-+++) convention |
 | `Geodesy` | Local-frame and geodetic conversion helpers |
 | `LieGroups` | Lie group library for rigid body mechanics |
-| `FEA` | Static cantilever bending with distributed and tip loads |
+| `FEA` | Structural finite elements |
 | `LinearAlgebra` | Dimension-generic numerical linear algebra including dense and banded positive-definite solves |
 | `Marine` | Surface and submerged marine vehicle simulation |
 | `MathUtilities` | General scalar and array math utilities |
 | `Meshing` | Three-dimensional finite-volume meshes for closed triangulated solids |
 | `MultiBodyLie` | MSL MultiBody rewritten on articulated-body connectors (layout and names follow Modelica.Mechanics.MultiBody) |
 | `NeuralNetworks` | Shape-static neural-network inference primitives |
-| `Optimization` | Convex optimization primitives for contact and control |
+| `Optimization` | Constrained quadratic programs and gradient-based design search |
 | `Planning` | Path and trajectory planning algorithms |
 | `Polynomials` | Dimension-generic polynomial construction, analysis and cubic spline interpolation |
 | `RigidBody` | Reusable rigid-body dynamics |

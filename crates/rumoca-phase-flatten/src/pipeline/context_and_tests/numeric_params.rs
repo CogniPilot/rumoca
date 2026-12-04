@@ -65,6 +65,7 @@ impl Context {
                 .map(
                     |(name, component)| crate::pipeline::RecordConstructorInput {
                         name: name.to_string(),
+                        declared: self.declared_type(component.def_id),
                         final_: component.is_final
                             || final_modified.iter().any(|known| known == name),
                         fixed: component.is_final
@@ -72,11 +73,8 @@ impl Context {
                                 component.variability,
                                 rumoca_core::Variability::Constant(_)
                             ),
-                        default: component.binding.as_ref().and_then(|binding| {
-                            crate::pipeline::try_eval_const_flat_expr_with_scope(
-                                binding, self, &scope,
-                            )
-                        }),
+                        declared_default: component.binding.clone(),
+                        scope: scope.clone(),
                     },
                 )
                 .collect();
@@ -84,15 +82,16 @@ impl Context {
         }
     }
 
-    /// Keep the first refused extends modification of a record field (EF038).
-    pub(crate) fn refuse_record_modification(&mut self, refusal: crate::FlattenError) {
-        self.record_modification_refusal.get_or_insert(refusal);
+    /// Keep the first refused constant: an extends modification of a record
+    /// field that cannot be applied (EF038), or a declaration whose type could
+    /// not be resolved (EF039).
+    pub(crate) fn refuse_constant(&mut self, refusal: crate::FlattenError) {
+        self.constant_refusal.get_or_insert(refusal);
     }
 
-    /// Raise the refused extends modification of a record field, if any: a
-    /// field read and a whole read of the record would disagree (MLS 3.7 §7.2).
-    pub(crate) fn raise_record_modification_refusal(&mut self) -> Result<(), crate::FlattenError> {
-        self.record_modification_refusal.take().map_or(Ok(()), Err)
+    /// Raise the first refused constant, if any, once extraction is done.
+    pub(crate) fn raise_constant_refusal(&mut self) -> Result<(), crate::FlattenError> {
+        self.constant_refusal.take().map_or(Ok(()), Err)
     }
 
     /// Try to evaluate integer parameters in one pass.
@@ -114,7 +113,7 @@ impl Context {
                 binding_from_modification: false,
                 aggregate: false,
                 enumeration: false,
-                declared: super::param_binding::DeclaredType::Scalar(DeclaredScalar::Integer),
+                declared: DeclaredType::Scalar(DeclaredScalar::Integer),
             })
             .collect::<Vec<_>>();
         self.eval_integer_param_bindings(&params)
@@ -131,7 +130,7 @@ impl Context {
                 binding_from_modification: true,
                 aggregate: false,
                 enumeration: false,
-                declared: super::param_binding::DeclaredType::Scalar(DeclaredScalar::Integer),
+                declared: DeclaredType::Scalar(DeclaredScalar::Integer),
             })
             .collect::<Vec<_>>();
         self.eval_integer_param_bindings(&params)
@@ -155,7 +154,7 @@ impl Context {
                 binding_from_modification: false,
                 aggregate: false,
                 enumeration: false,
-                declared: super::param_binding::DeclaredType::Scalar(declared),
+                declared: DeclaredType::Scalar(declared),
             })
             .collect::<Vec<_>>();
         self.eval_real_params(&params);
@@ -164,23 +163,7 @@ impl Context {
     }
 
     pub(super) fn eval_integer_param_bindings(&mut self, params: &[ParamBinding<'_>]) -> bool {
-        // Keep seeded integer values consistent with already-evaluated reals.
-        // This prevents stale defaults from shadowing the evaluated binding for
-        // the same parameter name in structural integer contexts.
         let mut progress = false;
-        for (name, real_val) in &self.real_parameter_values {
-            if !real_val.is_finite() || real_val.fract() != 0.0 {
-                continue;
-            }
-            let int_val = *real_val as i64;
-            if let Some(existing) = self.parameter_values.get(name).copied()
-                && existing != int_val
-            {
-                self.parameter_values.insert(name.clone(), int_val);
-                progress = true;
-            }
-        }
-
         // Collect new values to avoid cloning HashMaps for borrow splitting.
         // Build one evaluator per pass (not per parameter). `ParamEvaluator`
         // owns the same constant evaluator used by the former fallback, plus
@@ -217,13 +200,6 @@ impl Context {
         for (name, val) in new_vals {
             if self.parameter_values.get(&name).copied() != Some(val) {
                 self.parameter_values.insert(name.clone(), val);
-                progress = true;
-            }
-            if let Some(real_val) = self.real_parameter_values.get_mut(&name)
-                && (real_val.fract() == 0.0)
-                && (*real_val as i64 != val)
-            {
-                *real_val = val as f64;
                 progress = true;
             }
         }
@@ -385,30 +361,10 @@ impl Context {
         eval_user_func_real(func_name, args, &int_ctx)
     }
 
-    fn integral_real_param(&self, name: &str) -> Option<i64> {
-        self.real_parameter_values.get(name).and_then(|val| {
-            if val.is_finite() && val.fract() == 0.0 {
-                Some(*val as i64)
-            } else {
-                None
-            }
-        })
-    }
-
     /// Look up an integer parameter value, resolving through aliases if needed.
     pub(crate) fn get_integer_param(&self, name: &str) -> Option<i64> {
         // Try direct lookup in integer parameters first
         if let Some(val) = self.parameter_values.get(name).copied() {
-            // A fully-evaluated real value is authoritative over the integer
-            // table, which can carry a stale declaration default seeded from an
-            // integer literal (MLS 7.2.4: modifiers override the declaration
-            // default). When such a real value exists, defer to it entirely: an
-            // integral real yields that integer, while a non-integral real means
-            // the quantity is a Real, not an Integer, so report no integer here
-            // rather than falling back to the stale table entry.
-            if self.real_parameter_values.contains_key(name) {
-                return self.integral_real_param(name);
-            }
             return Some(val);
         }
         // Try alias resolution for integers
@@ -416,9 +372,6 @@ impl Context {
         if resolved != name
             && let Some(val) = self.parameter_values.get(&resolved).copied()
         {
-            if self.real_parameter_values.contains_key(&resolved) {
-                return self.integral_real_param(&resolved);
-            }
             return Some(val);
         }
         None

@@ -1,5 +1,5 @@
 within Rumoca;
-package Polynomials "Dimension-generic polynomial construction and analysis"
+package Polynomials "Dimension-generic polynomial construction, analysis and cubic spline interpolation"
   annotation(Documentation(info = "<html>
     <h4>Endpoint-constrained trajectories</h4>
 <p><a href=\"modelica://Rumoca.Polynomials.hermiteCoefficients\">hermiteCoefficients</a>

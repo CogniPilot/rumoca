@@ -53,9 +53,8 @@ pub(super) fn execute(entries: &[Entry]) {
     for entry in entries.iter().filter(|entry| selected(entry)) {
         assert!(
             !entry.argv.is_empty(),
-            "teaching context contains no CLI command: {}:{}",
-            entry.page,
-            entry.line
+            "teaching context contains no CLI command: {}",
+            entry.location()
         );
         let dir = tempfile::tempdir().expect("disposable teaching project");
         fixtures(dir.path());
@@ -69,9 +68,8 @@ pub(super) fn execute(entries: &[Entry]) {
                 .expect("execute the original teaching-context argv");
             assert!(
                 output.status.success(),
-                "{}:{} {argv:?}\n{}\n{}",
-                entry.page,
-                entry.line,
+                "{} {argv:?}\n{}\n{}",
+                entry.location(),
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );

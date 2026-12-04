@@ -56,7 +56,7 @@ model PlanningTests "Dubins family, endpoint, optimality, invariance, and forwar
     assert(straightPath.feasible and abs(straightPath.length - 10.0) < tolerance,
       "Straight Dubins path had incorrect length");
     assert(Tests.Assertions.maxAbsVector(pose.position - {10.0, 0.0}) < tolerance and
-        abs(Planning.Dubins.wrapAngle(pose.heading)) < tolerance,
+        abs(MathUtilities.wrapAngle(pose.heading)) < tolerance,
       "Straight Dubins path did not reach its terminal pose");
     (offsetCoefficient, offsetAccepted) :=
       Planning.DubinsPolynomial.smoothOffsets(
@@ -98,7 +98,7 @@ model PlanningTests "Dubins family, endpoint, optimality, invariance, and forwar
       candidatePath.feasible := candidateResult.feasible;
       pose := Planning.Dubins.evaluate(candidatePath, 1.0);
       assert(Tests.Assertions.maxAbsVector(pose.position - goalPosition) < 2.0e-8 and
-          abs(Planning.Dubins.wrapAngle(pose.heading - goalHeading)) < 2.0e-8,
+          abs(MathUtilities.wrapAngle(pose.heading - goalHeading)) < 2.0e-8,
         "A Dubins family did not satisfy the terminal boundary conditions");
     end for;
 
@@ -126,7 +126,7 @@ model PlanningTests "Dubins family, endpoint, optimality, invariance, and forwar
     pose := Planning.Dubins.evaluate(plannedPath, 1.0);
     assert(Tests.Assertions.maxAbsVector(
         pose.position - plannedPath.goalPosition) < 2.0e-8 and
-        abs(Planning.Dubins.wrapAngle(
+        abs(MathUtilities.wrapAngle(
           pose.heading - plannedPath.goalHeading)) < 2.0e-8,
       "Selected Dubins path did not reach its goal");
 
@@ -225,9 +225,9 @@ model PlanningTests "Dubins family, endpoint, optimality, invariance, and forwar
         smoothStart.position - plannedPath.startPosition) < tolerance and
         Tests.Assertions.maxAbsVector(
           smoothGoal.position - plannedPath.goalPosition) < 2.0e-8 and
-        abs(Planning.Dubins.wrapAngle(
+        abs(MathUtilities.wrapAngle(
           smoothStart.heading - plannedPath.startHeading)) < tolerance and
-        abs(Planning.Dubins.wrapAngle(
+        abs(MathUtilities.wrapAngle(
           smoothGoal.heading - plannedPath.goalHeading)) < 2.0e-8 and
         abs(smoothStart.curvature) < 2.0e-8 and
         abs(smoothGoal.curvature) < 2.0e-8,

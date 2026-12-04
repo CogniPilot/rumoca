@@ -1,17 +1,22 @@
 use super::*;
 use crate::record_constant_arrays::try_extract_record_array_constructor_constant;
 use crate::source_spans::required_location_span;
+use rumoca_eval_flat::constant::DeclaredScalar;
 
 mod assertion_levels;
 mod component_binding_values;
 mod context;
 mod function_resolution;
+mod record_fields;
 mod structural_asserts;
 
 pub(crate) use assertion_levels::{predefined_assertion_levels, settle_assertion_levels};
 pub(crate) use component_binding_values::collect_component_binding_values;
 pub(crate) use context::{ConstantOccurrenceId, Context, RecordConstructorInput};
 pub(crate) use function_resolution::resolve_function_name;
+use record_fields::{
+    record_field_type, register_named_record_field_constant, register_record_value_fields,
+};
 pub(crate) use structural_asserts::fold_structural_initial_asserts;
 
 const NAMED_CONSTRUCTOR_ARG_PREFIX: &str = "__rumoca_named_arg__.";
@@ -432,7 +437,14 @@ pub(crate) fn extract_constants_from_class(class_def: &ClassDef, ctx: &mut Conte
         let Some(expr) = comp.binding.as_ref() else {
             continue;
         };
-        let type_name = comp.type_name.to_string();
+        let declared = ctx.declared_type(comp.def_id);
+        if declared == DeclaredType::Unknown {
+            ctx.refuse_constant(crate::FlattenError::unresolved_declared_type(
+                name.as_str(),
+                expr.span(),
+            ));
+            continue;
+        }
         if !ctx.constant_values.contains_key(name)
             && let Some(val) = try_extract_record_array_constructor_constant(expr, ctx, "", name)
         {
@@ -449,14 +461,14 @@ pub(crate) fn extract_constants_from_class(class_def: &ClassDef, ctx: &mut Conte
             ctx.constant_values.insert(name.clone(), val);
         }
         // Integer constants
-        if type_name == "Integer"
+        if declared == DeclaredType::Scalar(DeclaredScalar::Integer)
             && !ctx.parameter_values.contains_key(name)
             && let Some(val) = try_eval_const_integer_with_scope(expr, ctx, "")
         {
             ctx.parameter_values.insert(name.clone(), val);
         }
         // Boolean constants
-        if type_name == "Boolean"
+        if declared == DeclaredType::Scalar(DeclaredScalar::Boolean)
             && !ctx.boolean_parameter_values.contains_key(name)
             && let Some(val) = try_eval_const_boolean_with_scope(expr, ctx, "")
         {
@@ -794,11 +806,11 @@ pub(crate) fn try_extract_named_record_constructor_constant(
                         )
                     });
             if let Some(value) = value {
+                let declared = record_field_type(ctx, &constructor, &field_name);
                 register_named_record_field_constant(
                     ctx,
-                    full_name,
-                    &field_name,
-                    &field_full_name,
+                    (full_name, &field_name, &field_full_name),
+                    declared,
                     &value,
                 );
                 resolved.push((field_name, value));
@@ -940,7 +952,7 @@ pub(crate) fn refuse_record_call_binding_a_final_field(
         ),
         None => return false,
     };
-    ctx.refuse_record_modification(crate::FlattenError::unapplied_record_modification(
+    ctx.refuse_constant(crate::FlattenError::unapplied_record_modification(
         full_name,
         full_name,
         reason,
@@ -955,28 +967,6 @@ pub(crate) fn refuse_record_call_binding_a_final_field(
 pub(crate) fn is_record_constructor_call(expr: &ast::Expression, ctx: &Context) -> bool {
     matches!(expr, ast::Expression::FunctionCall { comp, .. }
         if comp.target_def_id().is_some_and(|class| ctx.record_constructor_inputs.contains_key(&class)))
-}
-
-/// Record each field of the named record constructor `record` under
-/// `full_name`, nested records included (`W0.i.x`).
-fn register_record_value_fields(
-    ctx: &mut Context,
-    full_name: &str,
-    record: &rumoca_core::Expression,
-) {
-    let rumoca_core::Expression::FunctionCall { args, .. } = record else {
-        return;
-    };
-    for arg in args {
-        if let rumoca_core::Expression::FunctionCall { name, args, .. } = arg
-            && let Some(field) = name.as_str().strip_prefix(NAMED_CONSTRUCTOR_ARG_PREFIX)
-            && let [value] = args.as_slice()
-        {
-            let field_full_name = format!("{full_name}.{field}");
-            register_named_record_field_constant(ctx, full_name, field, &field_full_name, value);
-            register_record_value_fields(ctx, &field_full_name, value);
-        }
-    }
 }
 
 fn named_record_constructor_arg(
@@ -1055,72 +1045,6 @@ fn single_target_field_name(target: &ast::ComponentReference) -> Option<String> 
         return None;
     };
     Some(single_part.ident.text.to_string())
-}
-
-fn register_named_record_field_constant(
-    ctx: &mut Context,
-    record_prefix: &str,
-    field_name: &str,
-    field_full_name: &str,
-    value: &rumoca_core::Expression,
-) {
-    insert_with_prefix(
-        &mut ctx.constant_values,
-        record_prefix,
-        field_name,
-        field_full_name,
-        value.clone(),
-    );
-    match value {
-        rumoca_core::Expression::Literal {
-            value: Literal::Integer(v),
-            ..
-        } => {
-            insert_with_prefix(
-                &mut ctx.parameter_values,
-                record_prefix,
-                field_name,
-                field_full_name,
-                *v,
-            );
-        }
-        rumoca_core::Expression::Literal {
-            value: Literal::Real(v),
-            ..
-        } if v.is_finite() => {
-            insert_with_prefix(
-                &mut ctx.real_parameter_values,
-                record_prefix,
-                field_name,
-                field_full_name,
-                *v,
-            );
-        }
-        rumoca_core::Expression::Literal {
-            value: Literal::Boolean(v),
-            ..
-        } => {
-            insert_with_prefix(
-                &mut ctx.boolean_parameter_values,
-                record_prefix,
-                field_name,
-                field_full_name,
-                *v,
-            );
-        }
-        rumoca_core::Expression::VarRef {
-            name, subscripts, ..
-        } if subscripts.is_empty() => {
-            insert_with_prefix(
-                &mut ctx.enum_parameter_values,
-                record_prefix,
-                field_name,
-                field_full_name,
-                name.as_str().to_string(),
-            );
-        }
-        _ => {}
-    }
 }
 
 pub(crate) fn try_eval_const_component_ref_expr(

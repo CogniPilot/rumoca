@@ -1129,7 +1129,7 @@ pub(crate) fn finalize_flat_model(
     // Inject and substitute only after both producers have run so final
     // executable call slots cannot reintroduce an unresolved constant.
     inject_referenced_qualified_class_constants(tree, class_index, model_name, flat, overlay, ctx)?;
-    ctx.raise_record_modification_refusal()?;
+    ctx.raise_constant_refusal()?;
     substitute_known_constants_in_flat(flat, ctx)?;
     resolve_nested_constructor_field_access_bindings(flat);
     crate::postprocess::freeze_current_discrete_selections(flat);

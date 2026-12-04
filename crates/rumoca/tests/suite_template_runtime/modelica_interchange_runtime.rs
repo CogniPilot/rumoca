@@ -100,3 +100,53 @@ fn targets_are_accepted_by_required_omc() {
         );
     }
 }
+
+/// The flat Modelica text `--emit flat-mo` prints for `model`, compiled from
+/// `source`.
+fn flat_modelica(model: &str, source: &str) -> String {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, &format!("{model}.mo"))
+        .unwrap_or_else(|error| panic!("{model} must compile: {error:#}\n{source}"));
+    let template = rumoca_compile::codegen::templates::builtin_template_source(
+        "flat-modelica",
+        "flat_modelica.mo.jinja",
+    )
+    .expect("the built-in flat-modelica template");
+    compiled
+        .render_template_str_with_name_and_ir(template, model, rumoca::TemplateIr::Flat)
+        .unwrap_or_else(|error| panic!("{model} must print as flat Modelica: {error:#}"))
+}
+
+/// String conversions and the event and clock operators print as the Modelica
+/// they are, and the printed text is a fixed point: compiled again, it prints
+/// the same flat model.
+#[test]
+fn flat_modelica_prints_string_conversions_and_clocked_operators_as_a_fixed_point() {
+    let cases = [
+        (
+            "Strings",
+            "model Strings\n  Real x(start = 1);\nequation\n  der(x) = -x;\n  assert(x > -1, \"x = \" + String(x, significantDigits = 3) + \", n = \" + String(1));\nend Strings;\n",
+            "String(",
+        ),
+        (
+            "Sampled",
+            "model Sampled\n  Boolean b;\nequation\n  b = sample(0, 0.1);\nend Sampled;\n",
+            "sample(",
+        ),
+        (
+            "Clocked",
+            "model Clocked\n  Real u = time;\n  Clock c = Clock(0.1);\n  Real y;\nequation\n  y = sample(u, c);\nend Clocked;\n",
+            "Clock(",
+        ),
+    ];
+    for (model, source, printed) in cases {
+        let first = flat_modelica(model, source);
+        assert!(
+            first.contains(printed),
+            "{model} must print {printed}:\n{first}"
+        );
+        let second = flat_modelica(model, &first);
+        assert_eq!(first, second, "{model} flat Modelica must be a fixed point");
+    }
+}

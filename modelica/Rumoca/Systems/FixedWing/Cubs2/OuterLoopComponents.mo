@@ -207,11 +207,11 @@ algorithm
         eulerRate_rad_s[axis] - pre(previousMeasurementEulerRate_rad_s[axis]);
     end for;
     sampleMotion_m :=
-      MathUtilities.norm3(measurementPositionDelta_m)
-      + attitudeFreshnessLength * MathUtilities.norm3(measurementEulerDelta_rad)
-      + dt * MathUtilities.norm3(measurementVelocityDelta_m_s)
+      MathUtilities.norm(measurementPositionDelta_m)
+      + attitudeFreshnessLength * MathUtilities.norm(measurementEulerDelta_rad)
+      + dt * MathUtilities.norm(measurementVelocityDelta_m_s)
       + dt * attitudeFreshnessLength
-        * MathUtilities.norm3(measurementEulerRateDelta_rad_s);
+        * MathUtilities.norm(measurementEulerRateDelta_rad_s);
     measurementWeight :=
       MathUtilities.clip(sampleMotion_m / freshnessDistance, 0.0, 1.0);
 
@@ -227,12 +227,12 @@ algorithm
     positionInnovation_m := position_m - predictedPosition_m;
     positionInnovationWeight := MathUtilities.clip(
       positionCorrectionSpeedLimit * dt
-        / max(MathUtilities.norm3(positionInnovation_m), 1.0e-12),
+        / max(MathUtilities.norm(positionInnovation_m), 1.0e-12),
       0.0,
       1.0);
     attitudeInnovationWeight := MathUtilities.clip(
       attitudeCorrectionRateLimit * dt
-        / max(MathUtilities.norm3(attitudeInnovation_rad), 1.0e-12),
+        / max(MathUtilities.norm(attitudeInnovation_rad), 1.0e-12),
       0.0,
       1.0);
 
@@ -254,7 +254,7 @@ algorithm
       pre(estimate.eulerRate_rad_s),
       filterSampleWeight * measurementWeight);
 
-    measuredSpeed := MathUtilities.norm3(estimate.velocity_m_s);
+    measuredSpeed := MathUtilities.norm(estimate.velocity_m_s);
     measuredFlightPathAngle := asin(MathUtilities.clip(
       estimate.velocity_m_s[3] / max(measuredSpeed, 1.0e-5), -1.0, 1.0));
     estimate.speed := measuredSpeed;
@@ -332,7 +332,7 @@ algorithm
 
     segmentVector := segmentEnd - segmentStart;
     horizontalSegmentVector := horizontalPart(segmentVector);
-    horizontalSegmentLength := max(MathUtilities.norm2(horizontalSegmentVector), 1e-6);
+    horizontalSegmentLength := max(MathUtilities.norm(horizontalSegmentVector), 1e-6);
     segmentHeading := atan2(horizontalSegmentVector[2], horizontalSegmentVector[1]);
     segmentUnit := horizontalSegmentVector / horizontalSegmentLength;
     crossTrackUnit := {-segmentUnit[2], segmentUnit[1]};

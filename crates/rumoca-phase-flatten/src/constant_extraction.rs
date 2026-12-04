@@ -1,5 +1,9 @@
 use super::*;
+use crate::pipeline::DeclaredType;
+use rumoca_eval_flat::constant::DeclaredScalar;
 
+#[cfg(test)]
+mod declared_writers_tests;
 mod extends_modifications;
 pub(crate) use extends_modifications::*;
 
@@ -1184,7 +1188,14 @@ fn extract_single_constant_with_prefix_and_function_scope(
         return;
     }
 
-    let type_name = comp.type_name.to_string();
+    let declared = ctx.declared_type(comp.def_id);
+    if declared == DeclaredType::Unknown {
+        ctx.refuse_constant(crate::FlattenError::unresolved_declared_type(
+            full,
+            expr.span(),
+        ));
+        return;
+    }
     let preserve_existing = ctx.flat_parameter_constant_keys.contains(full);
     if let Some(val) = try_extract_named_record_constructor_constant(expr, ctx, prefix, full)
         && (!preserve_existing || !ctx.constant_values.contains_key(full))
@@ -1200,7 +1211,7 @@ fn extract_single_constant_with_prefix_and_function_scope(
         insert_with_prefix(&mut ctx.constant_values, prefix, local, full, val);
     }
     // Integer constants
-    if type_name == "Integer"
+    if declared == DeclaredType::Scalar(DeclaredScalar::Integer)
         && let Some(val) = try_eval_const_integer_with_scope(expr, ctx, prefix)
         && (!preserve_existing || !ctx.parameter_values.contains_key(full))
     {
@@ -1208,14 +1219,15 @@ fn extract_single_constant_with_prefix_and_function_scope(
     }
     // Boolean constants (needed for evaluating conditional integer constants like
     // `nXi = if fixedX then 0 else nS - 1` in replaceable packages)
-    if type_name == "Boolean"
+    if declared == DeclaredType::Scalar(DeclaredScalar::Boolean)
         && let Some(val) = try_eval_const_boolean_with_scope(expr, ctx, prefix)
         && (!preserve_existing || !ctx.boolean_parameter_values.contains_key(full))
     {
         insert_with_prefix(&mut ctx.boolean_parameter_values, prefix, local, full, val);
     }
-    // Real constants (and constants of aliased Real-derived units).
-    if let Some(val) = try_eval_const_real_with_scope(expr, ctx, prefix)
+    // Real constants (and constants of Real-derived units).
+    if declared.is(DeclaredScalar::Real)
+        && let Some(val) = try_eval_const_real_with_scope(expr, ctx, prefix)
         && val.is_finite()
         && (!preserve_existing || !ctx.real_parameter_values.contains_key(full))
     {
