@@ -222,18 +222,38 @@ impl TightSimulation<'_> {
 /// simulated again at a tighter tolerance, after all of the shard's timed runs
 /// have finished, on the same session pool. Each rerun's outcome is declared in
 /// the model's entry: its trace, or why there is none.
+/// The flagged models and their tight rerun options. A model whose comparison
+/// a typed exception decides is never scored against its reference (the
+/// comparator exits it as policy-excluded before reading a trace), so it gets
+/// no tight rerun: one would only cost OMC time that no score reads.
+fn tight_rerun_candidates(
+    paths: &MslPaths,
+    results: &BTreeMap<String, SimModelResult>,
+    excepted: &BTreeMap<String, String>,
+) -> HashMap<String, String> {
+    results
+        .iter()
+        .filter_map(|(model, result)| {
+            let options = tight_rerun_options(paths, model, result)?;
+            if excepted.contains_key(model) {
+                println!(
+                    "OMC tight reference skipped for {model}: its comparison is decided by a typed exception"
+                );
+                return None;
+            }
+            Some((model.clone(), options))
+        })
+        .collect()
+}
+
 pub(super) fn simulate_tight_references(
     args: &Args,
     workers: usize,
     paths: &MslPaths,
     results: &mut BTreeMap<String, SimModelResult>,
+    excepted: &BTreeMap<String, String>,
 ) -> Result<()> {
-    let options = results
-        .iter()
-        .filter_map(|(model, result)| {
-            tight_rerun_options(paths, model, result).map(|options| (model.clone(), options))
-        })
-        .collect::<HashMap<_, _>>();
+    let options = tight_rerun_candidates(paths, results, excepted);
     if options.is_empty() {
         return Ok(());
     }
@@ -404,6 +424,34 @@ mod tests {
             ..cached_entry(&paths, "Failed", true)
         };
         assert!(tight_rerun_options(&paths, "Failed", &failed).is_none());
+    }
+
+    /// A model whose comparison a typed exception decides gets no tight rerun,
+    /// even when its reference has an excursion; a flagged model without one
+    /// still gets its rerun.
+    #[test]
+    fn an_excepted_model_gets_no_tight_rerun_and_a_flagged_one_still_does() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(temp.path());
+        let results = BTreeMap::from([
+            (
+                "Excepted".to_string(),
+                cached_entry(&paths, "Excepted", true),
+            ),
+            ("Flagged".to_string(), cached_entry(&paths, "Flagged", true)),
+            ("Flat".to_string(), cached_entry(&paths, "Flat", false)),
+        ]);
+        let excepted = BTreeMap::from([("Excepted".to_string(), "reference_failure".to_string())]);
+        let candidates = tight_rerun_candidates(&paths, &results, &excepted);
+        assert_eq!(
+            candidates.keys().collect::<Vec<_>>(),
+            vec![&"Flagged".to_string()]
+        );
+        // Without the exception, the same reference is flagged.
+        let candidates = tight_rerun_candidates(&paths, &results, &BTreeMap::new());
+        let mut flagged = candidates.keys().collect::<Vec<_>>();
+        flagged.sort();
+        assert_eq!(flagged, vec!["Excepted", "Flagged"]);
     }
 
     /// Only a declaration at the required tolerance whose trace exists is
@@ -587,6 +635,7 @@ mod tests {
             1,
             &paths,
             &mut results,
+            &BTreeMap::new(),
         )
         .expect("tight pass");
         assert!(

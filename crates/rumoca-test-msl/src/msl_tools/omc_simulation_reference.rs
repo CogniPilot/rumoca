@@ -421,11 +421,19 @@ pub fn run(args: Args) -> Result<()> {
         state.calibration_timings =
             Some(calibration::time_calibration_set(&args, workers, &paths)?);
     }
+    // The typed exceptions first: a model whose comparison one decides needs
+    // no tight reference.
+    let trace_exclusions = load_trace_exclusions(&args, &paths)?;
     // After every timed run, so no rerun overlaps one (see `tight_reference`).
-    tight_reference::simulate_tight_references(&args, workers, &paths, &mut state.all_results)?;
+    tight_reference::simulate_tight_references(
+        &args,
+        workers,
+        &paths,
+        &mut state.all_results,
+        &trace_exclusions,
+    )?;
     attach_rumoca_runtime(&rumoca_runtimes, &mut state.all_results);
     ensure_target_placeholders(&model_names, &rumoca_runtimes, &mut state.all_results);
-    let trace_exclusions = load_trace_exclusions(&args, &paths)?;
     let trace_report = quantify_trace_differences(&paths, &state.all_results, &trace_exclusions)?;
     let context = FinalizeContext {
         omc_version,
