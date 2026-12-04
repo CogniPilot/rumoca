@@ -66,7 +66,7 @@ fn history_range<'a>(
     params: &[f64],
 ) -> Result<Option<HistoryRange<'a>>, RuntimeSolveError> {
     let storage = &model.problem.solve_layout.variable_storage_runs[run.variable];
-    let fixed_point = event_iteration_run_clock(model, run)?.is_none();
+    let fixed_point = event_iteration_run_iterates(model, run)?;
     if storage.scalar_count == 0 {
         return Ok(None);
     }

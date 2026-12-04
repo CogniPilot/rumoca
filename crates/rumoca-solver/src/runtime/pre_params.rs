@@ -100,7 +100,7 @@ pub fn event_iteration_plan_settled(
         .iter()
         .enumerate()
     {
-        if event_iteration_run_clock(model, run)?.is_some() {
+        if !event_iteration_run_iterates(model, run)? {
             continue;
         }
         let storage = &model.problem.solve_layout.variable_storage_runs[run.variable];
@@ -138,6 +138,36 @@ pub fn event_iteration_plan_settled(
         }
     }
     Ok(true)
+}
+
+/// Whether one event-iteration run advances its `pre` lanes from pass to pass.
+///
+/// Only MLS §16 `previous()` history waits for its clock tick: its `pre`
+/// binding names the owning clock schedule. A `when sample(start, interval)`
+/// also gives its rows a clock owner, so they execute only on that tick, yet
+/// `sample()` is an ordinary time event (MLS §3.7.5) and the variables it
+/// assigns keep ordinary `pre()` history. Event iteration (MLS §8.6) must
+/// advance that history after every pass, or equations that read `pre()` of
+/// such a variable keep the value from before the event until the next one.
+fn event_iteration_run_iterates(
+    model: &solve::SolveModel,
+    run: &solve::EventIterationRun,
+) -> Result<bool, RuntimeSolveError> {
+    if event_iteration_run_clock(model, run)?.is_none() {
+        return Ok(true);
+    }
+    let binding = model
+        .problem
+        .solve_layout
+        .pre_param_bindings
+        .get(run.pre_binding_start)
+        .ok_or_else(|| {
+            RuntimeSolveError::solve_ir(format!(
+                "event-iteration run binding {} is out of bounds",
+                run.pre_binding_start
+            ))
+        })?;
+    Ok(binding.clock_schedule.is_none())
 }
 
 fn event_iteration_run_clock(
