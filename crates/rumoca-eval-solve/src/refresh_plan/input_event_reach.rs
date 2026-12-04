@@ -99,14 +99,23 @@ pub fn derive_input_event_reach(problem: &solve::SolveProblem) -> InputEventReac
     let input_scalars = problem.solve_layout.input_scalar_names().len();
     let owners = &problem.continuous.refresh_owners;
     if owners.has_compact_source_recipe() {
+        reach_fallback("compact source recipe");
         return InputEventReach::all(input_scalars);
     }
     match CanonicalScalarProgramCatalog::construct(&problem.continuous.implicit_rhs) {
         Ok(catalog) => {
             issue_input_event_reach(problem, &catalog, owners.algebraic(), catalog.positions())
         }
-        Err(_) => InputEventReach::all(input_scalars),
+        Err(_) => {
+            reach_fallback("no canonical scalar program catalog");
+            InputEventReach::all(input_scalars)
+        }
     }
+}
+
+/// Debug-only record of why an input reach failed closed.
+fn reach_fallback(reason: &str) {
+    tracing::debug!(target: "rumoca_eval_solve::input_event_reach", reason, "input event reach marks every input");
 }
 
 /// Issue the input reach of `problem` from the event-consumer list and the
@@ -126,9 +135,32 @@ fn issue_input_event_reach<A: RefreshProgramAccess + ?Sized>(
     let input_scalars = layout.input_scalar_names().len();
     match event_owner_parameter_reads(problem, implicit_block, algebraic, output_positions) {
         Ok(Some(reads)) => {
-            InputEventReach::from_parameter_reads(layout.parameter_count, input_scalars, reads)
+            let reach =
+                InputEventReach::from_parameter_reads(layout.parameter_count, input_scalars, reads);
+            if tracing::enabled!(target: "rumoca_eval_solve::input_event_reach", tracing::Level::DEBUG)
+            {
+                let reached: Vec<String> = layout
+                    .input_scalar_names()
+                    .iter()
+                    .enumerate()
+                    .filter(|(input, _)| reach.reaches(*input))
+                    .map(|(_, name)| name.to_string())
+                    .collect();
+                tracing::debug!(
+                    target: "rumoca_eval_solve::input_event_reach",
+                    inputs = input_scalars,
+                    reached = reached.len(),
+                    names = ?reached,
+                    "input event reach"
+                );
+            }
+            reach
         }
-        Ok(None) | Err(_) => InputEventReach::all(input_scalars),
+        Ok(None) => InputEventReach::all(input_scalars),
+        Err(error) => {
+            tracing::debug!(target: "rumoca_eval_solve::input_event_reach", %error, "input event reach marks every input");
+            InputEventReach::all(input_scalars)
+        }
     }
 }
 
@@ -144,12 +176,16 @@ fn event_owner_parameter_reads<A: RefreshProgramAccess + ?Sized>(
     // An event iteration settles a simultaneous block from its own warm start
     // and commits the result as the continuous-time seed, so with such a
     // block the settled coordinate itself is an operand every input reaches.
-    if !algebraic.causal_solution_certified
-        || algebraic
-            .value_stages
-            .iter()
-            .any(|stage| matches!(stage, solve::RefreshStage::ProjectionBlock { .. }))
+    if !algebraic.causal_solution_certified {
+        reach_fallback("uncertified causal solution");
+        return Ok(None);
+    }
+    if algebraic
+        .value_stages
+        .iter()
+        .any(|stage| matches!(stage, solve::RefreshStage::ProjectionBlock { .. }))
     {
+        reach_fallback("projection block");
         return Ok(None);
     }
     let state_count = problem.solve_layout.state_scalar_count();
@@ -157,16 +193,19 @@ fn event_owner_parameter_reads<A: RefreshProgramAccess + ?Sized>(
     extend_event_consumer_reads(&mut reads, problem, state_count, None)?;
     for clock_index in 0..problem.clocks.periodic_event_schedules.len() {
         let Some(clock) = problem.clocks.periodic_clock_id(clock_index) else {
+            reach_fallback("unidentified periodic clock");
             return Ok(None);
         };
         extend_event_consumer_reads(&mut reads, problem, state_count, Some(clock))?;
     }
     if !extend_instant_owner_reads(&mut reads, problem, state_count)? {
+        reach_fallback("pre copy of a solver coordinate");
         return Ok(None);
     }
     let (solver_reads, parameters, opaque) = reads.into_parts();
     // Reads without their parameter slots cannot bound the reach.
     let Some(mut parameters) = parameters.filter(|_| !opaque) else {
+        reach_fallback("opaque event-consumer reads");
         return Ok(None);
     };
     let span = implicit_block.first_span();
@@ -177,6 +216,7 @@ fn event_owner_parameter_reads<A: RefreshProgramAccess + ?Sized>(
     if (state_count..problem.solve_layout.solver_scalar_count()).any(|target| {
         !target_to_row.contains_key(&target) && !block_by_target.contains_key(&target)
     }) {
+        reach_fallback("non-state coordinate without algebraic definition");
         return Ok(None);
     }
     let (needed, needed_blocks) = collect_dependency_closure(
@@ -191,6 +231,7 @@ fn event_owner_parameter_reads<A: RefreshProgramAccess + ?Sized>(
     let mut programs = BTreeSet::new();
     for source in needed.iter().filter_map(|target| target_to_row.get(target)) {
         let Some(program) = implicit_block.source_index(*source) else {
+            reach_fallback("row without source program");
             return Ok(None);
         };
         programs.insert(program);
@@ -198,10 +239,12 @@ fn event_owner_parameter_reads<A: RefreshProgramAccess + ?Sized>(
     let blocks = algebraic.simultaneous_plan.blocks.scalar_blocks();
     for block_index in &needed_blocks {
         let Some(block) = blocks.get(*block_index) else {
+            reach_fallback("missing simultaneous block");
             return Ok(None);
         };
         for equation_index in &block.rows {
             let Some(position) = output_positions.get(equation_index) else {
+                reach_fallback("block row without output position");
                 return Ok(None);
             };
             programs.insert(position.program_index);
@@ -209,6 +252,7 @@ fn event_owner_parameter_reads<A: RefreshProgramAccess + ?Sized>(
     }
     for program_index in programs {
         let Some(program) = implicit_block.program(program_index) else {
+            reach_fallback("missing program");
             return Ok(None);
         };
         let span = implicit_block.program_span(program_index);

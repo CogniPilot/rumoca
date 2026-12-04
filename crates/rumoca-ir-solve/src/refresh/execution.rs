@@ -60,7 +60,7 @@ impl RefreshPlan {
         self.execution_order_refusal = self.staged_execution_refusal(lookup);
     }
 
-    fn causal_execution_refusal<'a>(
+    pub fn causal_execution_refusal<'a>(
         &self,
         lookup: impl FnMut(RefreshScalarProgramSource) -> Option<&'a [LinearOp]>,
     ) -> Option<RefreshExecutionRefusal> {

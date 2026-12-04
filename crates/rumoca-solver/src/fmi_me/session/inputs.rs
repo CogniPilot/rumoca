@@ -25,6 +25,7 @@ impl MeSimulationSession<'_, '_> {
     /// the plugin history restarts once, as after that event.
     pub fn set_inputs(&mut self, inputs: &[(&str, f64)]) -> Result<(), MeSessionError> {
         self.require_live()?;
+        let _span = tracing::debug_span!("me_set_inputs", width = inputs.len()).entered();
         let references = self.input_references(inputs)?;
         let values: Vec<f64> = inputs.iter().map(|(_, value)| *value).collect();
         let mut current = vec![0.0; references.len()];
@@ -47,19 +48,28 @@ impl MeSimulationSession<'_, '_> {
             .kernel
             .borrow()?
             .check_float64_inputs(&references, &values)?;
-        self.truncate_deferred_at_observation()?;
+        {
+            let _span = tracing::debug_span!("me_truncate_deferred").entered();
+            self.truncate_deferred_at_observation()?;
+        }
         self.clear_snapped_yield();
         let changed = references
             .iter()
             .zip(current.iter().zip(&values))
             .filter(|(_, (before, after))| before.to_bits() != after.to_bits())
             .map(|(reference, _)| reference);
-        let continuous = self
-            .host
-            .kernel
-            .borrow()?
-            .admits_continuous_input_write(changed, self.host.time);
-        if continuous && self.write_continuous_inputs(&references, &values)? {
+        let continuous = {
+            let _span = tracing::debug_span!("me_admits_continuous").entered();
+            self.host
+                .kernel
+                .borrow()?
+                .admits_continuous_input_write(changed, self.host.time)
+        };
+        let written = continuous && {
+            let _span = tracing::debug_span!("me_write_continuous").entered();
+            self.write_continuous_inputs(&references, &values)?
+        };
+        if written {
             #[cfg(any(test, feature = "input-write-audit"))]
             super::input_write_audit::count_input_write(true);
             self.record_inputs(inputs);
@@ -70,7 +80,11 @@ impl MeSimulationSession<'_, '_> {
         }
         #[cfg(any(test, feature = "input-write-audit"))]
         super::input_write_audit::count_input_write(false);
-        self.write_inputs(&references, &values)?;
+        {
+            let _span = tracing::debug_span!("me_input_event_write").entered();
+            self.write_inputs(&references, &values)?;
+        }
+        let _span = tracing::debug_span!("me_input_event_correlate").entered();
         let correlated = self.correlate_inputs(inputs);
         self.host
             .guard_mutation(MeSessionLoss::InputApplication, correlated)
