@@ -289,6 +289,37 @@ fn only_a_complete_direct_refresh_has_a_compact_rollback_set() {
     }
 }
 
+#[test]
+fn rollback_size_and_rescue_indices_require_an_owned_plan() {
+    let component = derivative_component(two_row_dynamic_plan());
+    let view = component.runtime_view();
+    let model = view.model();
+    let owners = &model.problem.continuous.refresh_owners;
+    let structural = &model.artifacts.continuous.structural;
+    let layout = model
+        .problem
+        .refresh_rollback(owners.derivative(), structural)
+        .unwrap();
+    assert_eq!(layout.scalar_count(), 2);
+    assert_eq!(layout.snapshot_index(0), Some(0));
+    assert_eq!(layout.snapshot_index(1), Some(1));
+    assert_eq!(layout.snapshot_index(2), None);
+    assert_eq!(
+        model
+            .problem
+            .refresh_rollback(owners.algebraic(), structural)
+            .unwrap()
+            .scalar_count(),
+        0
+    );
+    assert!(
+        model
+            .problem
+            .refresh_rollback(&owners.derivative().clone(), structural)
+            .is_none()
+    );
+}
+
 /// The two-row source of `two_output_source`, its second row reading the
 /// parameter `p[1]` in place of a constant.
 fn parameter_reading_source() -> ComputeBlock {

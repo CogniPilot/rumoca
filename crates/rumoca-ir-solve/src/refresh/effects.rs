@@ -28,6 +28,11 @@ impl RefreshRollback {
         &self.runs
     }
 
+    /// Exact storage required by the checked, disjoint write ranges.
+    pub fn scalar_count(&self) -> usize {
+        self.runs.iter().map(|run| run[1]).sum()
+    }
+
     /// The slot a seed rescue restores for this source coordinate.
     pub fn snapshot_index(&self, coordinate: usize) -> Option<usize> {
         let mut offset = 0;
