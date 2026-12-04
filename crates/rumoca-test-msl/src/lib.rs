@@ -3,6 +3,7 @@
 //! the `xtask` crate so that `xtask` stays dependency-light (parses args and
 //! shells out; see the `rumoca-msl-tools` / `rumoca-msl-profile` bins).
 
+pub mod host_profile;
 pub mod msl_flamegraph;
 pub mod msl_tools;
 pub mod proc;
