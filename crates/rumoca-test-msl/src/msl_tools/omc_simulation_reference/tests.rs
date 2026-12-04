@@ -173,6 +173,7 @@ fn select_models_preserves_generated_target_file_order() {
         trace_exclusions_file: None,
         rumoca_sim_ok_only: false,
         calibration_pass: false,
+        stop_starting_after: None,
     };
     let paths = MslPaths {
         repo_root: repo_root.clone(),
@@ -900,6 +901,7 @@ fn load_trace_exclusions_reads_each_entrys_own_reason() {
         trace_exclusions_file: Some(exclusions_file),
         rumoca_sim_ok_only: false,
         calibration_pass: false,
+        stop_starting_after: None,
     };
     let paths = MslPaths::current();
     let exclusions = load_trace_exclusions(&args, &paths).expect("load exclusions");
@@ -1277,6 +1279,7 @@ fn a_timed_run_reports_a_finished_run_and_a_timeout_that_poisons_the_session() {
         stop_time: 1.0,
         use_experiment: false,
         sim_timeout: Duration::from_secs(5),
+        stop_starting_after: None,
     };
     let impatient = TimedSimulation {
         sim_timeout: Duration::from_millis(200),
@@ -1381,4 +1384,77 @@ fn the_timing_window_ends_now_and_lasts_the_run() {
     let finished = window["finished_unix_seconds"].as_f64().expect("finish");
     assert!((finished - started - 12.5).abs() < 1e-6, "{window}");
     assert!(finished > 1.7e9, "{window}");
+}
+
+/// Past its deadline the timed run starts no OMC simulation: the model records
+/// why, the session is not poisoned, and `omc` is never asked.
+#[test]
+fn a_timed_run_past_its_deadline_starts_nothing_and_says_why() {
+    let late = TimedSimulation {
+        stop_time: 1.0,
+        use_experiment: false,
+        sim_timeout: Duration::from_secs(5),
+        stop_starting_after: Some(0),
+    };
+    let work = tempfile::tempdir().expect("work dir");
+    let (mut session, server) = omc_session::fake_session(work.path(), |_| None);
+    let (outcome, poisoned) = late.run(&mut session, "M");
+    assert!(!poisoned);
+    assert!(!outcome.timed_out);
+    assert_eq!(outcome.result.status, OMC_NOT_STARTED);
+    assert!(
+        outcome
+            .result
+            .error
+            .as_deref()
+            .is_some_and(|why| why.starts_with("not started: past the shard's OMC deadline by ")),
+        "{:?}",
+        outcome.result
+    );
+    drop(session);
+    let requests = server.join().expect("fake omc thread");
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.starts_with("simulate(")),
+        "{requests:?}"
+    );
+}
+
+#[test]
+fn the_deadline_counts_only_past_seconds() {
+    assert_eq!(seconds_past(None, 100), None);
+    assert_eq!(seconds_past(Some(100), 100), None);
+    assert_eq!(seconds_past(Some(100), 130), Some(30));
+}
+
+/// A model whose OMC run was never started (the shard ran out of time) is not
+/// evidence of an OMC failure: it neither adds an attempt nor resets the count,
+/// and it is never reused from the cache, however many attempts it carries.
+#[test]
+fn a_not_started_run_counts_no_attempt_and_is_never_reused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = fixture_paths(temp.path());
+    let model_name = "Modelica.Blocks.Examples.PID_Controller";
+
+    let prior = failure_result("error", "Simulation Failed", 1);
+    let mut skipped = failure_result(
+        OMC_NOT_STARTED,
+        "not started: past the shard's OMC deadline by 9 s",
+        0,
+    );
+    carry_failed_attempts(&mut skipped, Some(&prior));
+    assert_eq!(skipped.failed_attempts, 1);
+    let mut first = failure_result(OMC_NOT_STARTED, "not started", 0);
+    carry_failed_attempts(&mut first, None);
+    assert_eq!(first.failed_attempts, 0);
+
+    for attempts in [
+        0,
+        OMC_FAILURE_RETRY_ATTEMPTS,
+        OMC_TRANSIENT_FAILURE_RETRY_ATTEMPTS,
+    ] {
+        let cached = failure_result(OMC_NOT_STARTED, "not started", attempts);
+        assert!(!cached_omc_result_is_reusable(&paths, model_name, &cached));
+    }
 }

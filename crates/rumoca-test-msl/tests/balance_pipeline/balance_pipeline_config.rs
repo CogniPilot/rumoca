@@ -181,6 +181,9 @@ pub(crate) struct MslParityConfig {
     /// run over the merged results (the re-measure's focused runs; see
     /// `MslParityUnmeasuredReason::OmcReferenceDeferred`).
     pub omc_reference: Option<bool>,
+    /// No OMC simulation starts after this time (Unix seconds); passed to the
+    /// OMC tool as `--stop-starting-after`.
+    pub omc_stop_starting_after: Option<u64>,
 }
 
 impl MslParityConfig {

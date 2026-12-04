@@ -304,6 +304,10 @@ pub(crate) struct VerifyMslParityArgs {
     /// once, so a focused OMC run would only be repeated there.
     #[arg(long, requires = "allow_unmeasured_parity")]
     no_omc_reference: bool,
+    /// Start no OMC simulation after this time (Unix seconds); a model not
+    /// started records why. CI passes it to the refresh after a re-measure.
+    #[arg(long, value_name = "UNIX_SECS")]
+    omc_stop_starting_after: Option<u64>,
     /// Hold a host-wide lock for the whole run, so two sweeps never overlap
     /// on one host
     #[arg(long)]
@@ -357,6 +361,9 @@ impl VerifyMslParityArgs {
         }
         if self.no_omc_reference {
             config.insert("omc_reference".into(), false.into());
+        }
+        if let Some(deadline) = self.omc_stop_starting_after {
+            config.insert("omc_stop_starting_after".into(), deadline.into());
         }
         if let Some(value) = self.sim_limit {
             config.insert("sim_limit".into(), value.into());

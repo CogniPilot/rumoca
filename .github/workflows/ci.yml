@@ -1794,6 +1794,7 @@ jobs:
             cargo xtask verify msl-parity \
               --shard ${{ matrix.shard }}/4 \
               --refresh-parity \
+              --omc-stop-starting-after "$(( MSL_JOB_STARTED + 55 * 60 ))" \
               --promoted-asset target/msl/promoted/msl_quality_baseline.json \
               --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
               --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \

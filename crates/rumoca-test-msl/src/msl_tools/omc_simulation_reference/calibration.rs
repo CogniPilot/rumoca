@@ -74,6 +74,7 @@ pub(super) fn time_calibration_set(args: &Args, workers: usize, paths: &MslPaths
         stop_time: args.stop_time,
         use_experiment: args.use_experiment_stop_time,
         sim_timeout: Duration::from_secs(args.batch_timeout_seconds.max(1)),
+        stop_starting_after: args.stop_starting_after,
     };
     let start = Instant::now();
     let mut timings = serde_json::Map::new();

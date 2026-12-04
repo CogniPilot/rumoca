@@ -175,6 +175,8 @@ struct TightSimulation<'a> {
     paths: &'a MslPaths,
     /// The CI run this pass attempts its reruns in (see `TightReference`).
     run: Value,
+    /// No rerun starts after this time (see `Args::stop_starting_after`).
+    stop_starting_after: Option<u64>,
     options: HashMap<String, String>,
     tolerances: HashMap<String, f64>,
     sim_timeout: Duration,
@@ -184,6 +186,9 @@ impl SessionJob for TightSimulation<'_> {
     type Outcome = TightReference;
 
     fn run(&self, session: &mut OmcSession, model: &str) -> (TightReference, bool) {
+        if let Some(late) = super::seconds_past_now(self.stop_starting_after) {
+            return (self.unavailable(super::not_started_reason(late)), false);
+        }
         let options = self.options.get(model).map_or("", String::as_str);
         match session.simulate_with_options(
             model,
@@ -299,6 +304,7 @@ pub(super) fn simulate_tight_references(
     let job = TightSimulation {
         paths,
         run,
+        stop_starting_after: args.stop_starting_after,
         options,
         tolerances,
         sim_timeout: Duration::from_secs(args.batch_timeout_seconds.max(1)),
@@ -585,6 +591,7 @@ mod tests {
         TightSimulation {
             paths,
             run: Value::Null,
+            stop_starting_after: None,
             options: HashMap::from([(model.to_string(), ", tolerance=1e-8".to_string())]),
             tolerances: HashMap::from([(model.to_string(), 1e-8)]),
             sim_timeout,
