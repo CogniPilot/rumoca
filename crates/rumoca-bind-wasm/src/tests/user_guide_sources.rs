@@ -76,6 +76,34 @@ impl GuideFence {
         }
     }
 
+    /// The fence as mdBook renders it for the reader. A line
+    /// `{{#include path:start:end}}` becomes those lines of a `modelica/`
+    /// file (1-based and inclusive, an empty bound running to the file's
+    /// edge, `path:n` line n alone, `path` the whole file); other lines are
+    /// kept as written.
+    pub(super) fn rendered_source(&self) -> String {
+        let page_dir = self
+            .page
+            .parent()
+            .expect("guide page directory")
+            .strip_prefix(repository_root())
+            .expect("guide page inside the repository");
+        let at = format!("{}:{}", self.page.display(), self.line);
+        let mut rendered = String::new();
+        for line in self.source.lines() {
+            let included = line
+                .trim()
+                .strip_prefix("{{#include ")
+                .and_then(|rest| rest.strip_suffix("}}"))
+                .map(|spec| included_modelica_lines(page_dir, spec, &at));
+            for text in included.unwrap_or_else(|| vec![line.to_owned()]) {
+                rendered.push_str(&text);
+                rendered.push('\n');
+            }
+        }
+        rendered
+    }
+
     /// The repository path of the scenario a live cell runs: a staged
     /// repository example (`../repo-examples/...`), or a file beside the
     /// guide page, which the browser resolves relative to the page.
@@ -94,6 +122,62 @@ impl GuideFence {
             Some(page_dir.join(path.strip_prefix("./").unwrap_or(path)))
         })
     }
+}
+
+/// The lines an mdBook `{{#include path[:start[:end]]}}` inserts, for a path
+/// (relative to the page directory) inside `modelica/`.
+fn included_modelica_lines(page_dir: &Path, spec: &str, at: &str) -> Vec<String> {
+    let mut parts = spec.split(':');
+    let path = parts.next().expect("include path");
+    let bounds: Vec<_> = parts.collect();
+    let mut repository_path = PathBuf::new();
+    for component in page_dir.join(path).components() {
+        match component {
+            std::path::Component::ParentDir => {
+                assert!(repository_path.pop(), "{at}: {path} leaves the repository");
+            }
+            std::path::Component::Normal(name) => repository_path.push(name),
+            _ => panic!("{at}: unexpected include path {path}"),
+        }
+    }
+    assert!(
+        repository_path.starts_with("modelica"),
+        "{at}: inline includes come from modelica/, not {path}"
+    );
+    let text = std::fs::read_to_string(repository_root().join(&repository_path))
+        .unwrap_or_else(|error| panic!("{at}: {path}: {error}"));
+    let lines: Vec<_> = text.lines().collect();
+    let (first, last) = include_line_range(&bounds, lines.len(), &format!("{at}: {path}"));
+    lines[first - 1..last]
+        .iter()
+        .map(|line| (*line).to_owned())
+        .collect()
+}
+
+/// mdBook's 1-based inclusive line bounds: none for the whole file, `n` for
+/// line n alone, `start:end` with an empty bound running to the file's edge.
+fn include_line_range(bounds: &[&str], len: usize, at: &str) -> (usize, usize) {
+    let number = |bound: &str| -> Option<usize> {
+        (!bound.is_empty()).then(|| {
+            bound
+                .parse()
+                .unwrap_or_else(|_| panic!("{at}: line bound {bound}"))
+        })
+    };
+    let (first, last) = match bounds {
+        [] => (1, len),
+        [only] => {
+            let only = number(only).expect("a line number");
+            (only, only)
+        }
+        [start, end] => (number(start).unwrap_or(1), number(end).unwrap_or(len)),
+        _ => panic!("{at}: unsupported include bounds"),
+    };
+    assert!(
+        1 <= first && first <= last && last <= len,
+        "{at}: lines {first}..={last} of {len}"
+    );
+    (first, last)
 }
 
 pub(super) fn repository_root() -> PathBuf {
