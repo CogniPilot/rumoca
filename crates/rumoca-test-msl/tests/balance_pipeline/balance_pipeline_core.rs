@@ -930,6 +930,7 @@ fn prepare_model_worker_request(
         emit_json: false,
         nan_trace: false,
         emit_modelica: false,
+        timing_only: false,
         source_root_path: plan.source_root_path.to_path_buf(),
         output_dir: output_dir.clone(),
     };

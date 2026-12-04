@@ -11,6 +11,7 @@ mod diagnostic_codes;
 mod failure_classification;
 mod failure_row;
 mod memory_limit;
+pub mod subnormal_flush;
 pub use diagnostic_codes::{embedded_diagnostic_code, sim_error_diagnostic_code};
 pub use failure_classification::{
     ModelFailureBucket, ModelFailureClassification, ModelFailureOwner,
@@ -107,6 +108,11 @@ pub struct ModelWorkerRequest {
     /// (`<model>_<stage>.mo`) so transforms can be diffed stage-to-stage.
     #[serde(default)]
     pub emit_modelica: bool,
+    /// Time the simulation only: the run writes no trace and no IR artifact,
+    /// and its result carries its status, steps and timings. The only kind of
+    /// request a subnormal flush (`subnormal_flush`) is accepted for.
+    #[serde(default)]
+    pub timing_only: bool,
     pub source_root_path: PathBuf,
     pub output_dir: PathBuf,
 }

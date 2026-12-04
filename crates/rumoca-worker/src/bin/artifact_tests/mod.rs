@@ -51,7 +51,7 @@ fn structural_artifact_records_the_dae_that_produced_solve() {
     );
     assert_eq!(state_names(&compiled.dae), ["x", "v"]);
     let directory = ArtifactDirectory::new("structural-artifact");
-    let mut request = tests::simulation_request("SelectedDerivative");
+    let mut request = worker_tests::simulation_request("SelectedDerivative");
     request.output_dir = directory.0.clone();
     request.emit_json = true;
     request.emit_modelica = true;
@@ -91,7 +91,7 @@ fn failed_reduction_does_not_publish_an_input_dae_as_structural_output() {
         "Underdetermined",
     );
     let directory = ArtifactDirectory::new("failed-structural-artifact");
-    let mut request = tests::simulation_request("Underdetermined");
+    let mut request = worker_tests::simulation_request("Underdetermined");
     request.output_dir = directory.0.clone();
     request.emit_json = true;
     request.emit_modelica = true;
@@ -120,4 +120,34 @@ fn failed_reduction_does_not_publish_an_input_dae_as_structural_output() {
         assert!(!directory.0.join(output).exists(), "published {output}");
     }
     assert_eq!(fs::read_to_string(foreign).unwrap(), "keep");
+}
+
+/// A timing-only request simulates and records its steps and timings, but
+/// writes no trace; the same request without the flag writes one.
+#[test]
+fn a_timing_only_request_writes_no_trace() {
+    let source = "model Decay\n  Real x(start = 1, fixed = true);\nequation\n  der(x) = -x;\n  annotation(experiment(StopTime = 1));\nend Decay;\n";
+    for timing_only in [false, true] {
+        let directory = ArtifactDirectory::new(&format!("timing-only-{timing_only}"));
+        let mut session = Session::default();
+        session.add_document("decay.mo", source).unwrap();
+        let mut request = super::worker_tests::simulation_request("Decay");
+        request.output_dir = directory.0.clone();
+        request.explicit_sim_target = true;
+        request.timing_only = timing_only;
+        let row = run_model_request(&mut session, &request, false);
+        assert_eq!(row.sim_status.as_deref(), Some("sim_ok"), "{row:?}");
+        let steps = row
+            .sim_settings
+            .as_ref()
+            .map(|settings| settings.steps)
+            .expect("the run records its settings");
+        assert!(steps > 0, "{steps}");
+        assert!(row.sim_run_seconds.is_some());
+        assert_eq!(row.sim_trace_file.is_some(), !timing_only, "{row:?}");
+        assert_eq!(
+            artifact_path(&request, "sim-trace.json").is_file(),
+            !timing_only
+        );
+    }
 }
