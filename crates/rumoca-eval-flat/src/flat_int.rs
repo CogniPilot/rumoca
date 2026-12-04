@@ -79,7 +79,7 @@ impl crate::constant::EvalEnvironment for StructuralBindings<'_> {
         let variable = self.flat.variables.get(name.var_name())?;
         if name
             .instance_id()
-            .is_some_and(|identity| identity != variable.instance_id)
+            .is_some_and(|identity| !names_variable(self.flat, identity, variable))
         {
             return None;
         }
@@ -104,6 +104,45 @@ impl crate::constant::EvalEnvironment for StructuralBindings<'_> {
     fn deferred_parameter(&self, _name: &str) -> Option<crate::constant::DeferredParameterSource> {
         None
     }
+}
+
+/// The Real value of a translation-time flat expression, such as a declared
+/// `min` or `max` attribute written over parameters (MLS 3.7 §4.8), by the
+/// same parameter/constant bindings as [`try_eval_flat_expr_i64`]. An Integer
+/// result converts to Real; any other value, or a binding chain that reaches a
+/// parameter without an evaluable binding, gives `None`.
+pub fn try_eval_flat_expr_f64(
+    expr: &rumoca_core::Expression,
+    flat: &flat::Model,
+    depth: u8,
+) -> Option<f64> {
+    if depth > MAX_EVAL_DEPTH {
+        return None;
+    }
+    let environment = StructuralBindings { flat, depth };
+    match crate::constant::eval_expr(expr, &environment).ok()? {
+        crate::constant::Value::Real(value) => Some(value),
+        crate::constant::Value::Integer(value) => Some(value as f64),
+        _ => None,
+    }
+}
+
+/// Whether a reference carrying `identity` names `variable`. A reference is
+/// stamped either with the occurrence it names or with the class occurrence
+/// it was written in (its instance scope, as for a binding or an attribute
+/// modifier, MLS 3.7 §7.2). A scope names the variable when it is the class
+/// occurrence that declares it; any other scope is a different occurrence.
+fn names_variable(
+    flat: &flat::Model,
+    identity: rumoca_core::InstanceId,
+    variable: &flat::Variable,
+) -> bool {
+    identity == variable.instance_id
+        || flat
+            .instance_relations
+            .get(&variable.instance_id)
+            .and_then(|relation| relation.owner)
+            == Some(identity)
 }
 
 /// Evaluate `size(array, dim)` from literal array shape or variable dimensions.

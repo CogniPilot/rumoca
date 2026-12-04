@@ -66,6 +66,47 @@ fn modifier_binding_scope(
         })
 }
 
+/// The class occurrence an attribute modifier of this component was written
+/// in (MLS 3.7 §7.2: a modification's expression is resolved where the
+/// modification is written, so `port_a(m_flow(min = if allowFlowReversal
+/// ...))` in a two-port reads the two-port's `allowFlowReversal`). `None`
+/// for an attribute written in the component's own declaration, or in a
+/// class that has no instantiated occurrence (a short type definition such as
+/// `type T = Real(min = 0)`), whose names were already resolved to constants;
+/// those keep the declaring class's scope.
+fn attribute_source_scope(
+    instance_data: &rumoca_ir_ast::InstanceData,
+    attribute: &str,
+    scope_index: &OverlayScopeIndex<'_>,
+) -> Option<rumoca_core::InstanceId> {
+    let scope = instance_data.attribute_source_scopes.get(attribute)?;
+    scope_index.class_occurrence(scope)
+}
+
+/// Stamp each attribute expression of `flat_var` with the class occurrence its
+/// modifier was written in, else the declaring class.
+fn attach_attribute_scopes(
+    flat_var: &mut rumoca_ir_flat::Variable,
+    instance_data: &rumoca_ir_ast::InstanceData,
+    scope_index: &OverlayScopeIndex<'_>,
+    declaration_scope: rumoca_core::InstanceId,
+) -> Result<(), FlattenError> {
+    for (attribute, expression) in [
+        ("start", &mut flat_var.start),
+        ("min", &mut flat_var.min),
+        ("max", &mut flat_var.max),
+        ("nominal", &mut flat_var.nominal),
+    ] {
+        let Some(expression) = expression.as_mut() else {
+            continue;
+        };
+        let scope = attribute_source_scope(instance_data, attribute, scope_index)
+            .unwrap_or(declaration_scope);
+        attach_reference_scope(expression, scope)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn process_component_instance(
     request: ComponentInstanceProcess<'_, '_>,
 ) -> Result<(), FlattenError> {
@@ -130,17 +171,12 @@ pub(crate) fn process_component_instance(
     if let Some(expression) = flat_var.binding.as_mut() {
         attach_reference_scope(expression, binding_scope)?;
     }
-    for expression in [
-        &mut flat_var.start,
-        &mut flat_var.min,
-        &mut flat_var.max,
-        &mut flat_var.nominal,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        attach_reference_scope(expression, declaration_scope)?;
-    }
+    attach_attribute_scopes(
+        &mut flat_var,
+        request.instance_data,
+        request.scope_index,
+        declaration_scope,
+    )?;
     let instance_scope = request.instance_data.qualified_name.to_component_path();
     let (override_packages, override_functions) =
         override_context_for_component_path(&instance_scope, request.component_override_map);
