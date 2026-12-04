@@ -26,7 +26,7 @@ use crate::{EvalSolveError, to_scalar_program_block};
 /// reads are produced before it. Value dependencies are execution reads too,
 /// so the issued order stays a valid one; blocks keep their issued order unless
 /// a read moves them. Blocks whose execution reads close a cycle are solved as
-/// one coupled block (see [`merge_execution_cycles`]), so an order exists.
+/// one coupled block (see `merge_execution_cycles`), so an order exists.
 ///
 /// A declaration run moves as one native store. Its source, storage and lane
 /// order stay bound together. A cycle through a run remains subject to the
