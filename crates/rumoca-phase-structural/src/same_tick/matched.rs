@@ -8,9 +8,10 @@
 //! (SPEC_0046 SDO-001/SDO-002), so such a coordinate must never be assumed
 //! current at tick entry.
 //!
-//! This module admits a matched row as an exact definition when the row states
-//! the matched scalar explicitly (`x = value`, with `value` not reading `x`),
-//! at the row's own domain point. Every other matched coordinate is recorded as
+//! This module admits a coordinate's matched rows as its exact definition when
+//! every scalar has one row that states it explicitly (`x = value`, with
+//! `value` not reading `x`), each at the row's own domain point. Every other
+//! matched coordinate is recorded as
 //! opaque with the reads of its rows, so a producer that reaches it fails
 //! construction with [`SameTickOrderError::UnrefreshableRead`] instead of
 //! observing a stale value. Admitted definitions that read one another form an
@@ -50,14 +51,7 @@ pub(super) fn admit_matched_algebraic<'dae>(
         }
     }
     for (variable, rows) in rows {
-        let scalar_coordinate = view
-            .variable(dae::VariableId::from(rows[0].variable))
-            .is_some_and(|node| node.scalar_count() == 1);
-        let definition = match rows.as_slice() {
-            [row] if scalar_coordinate && row.scalar == 0 => explicit_definition(view, row),
-            _ => None,
-        };
-        match definition {
+        match explicit_coordinate_definition(view, &rows) {
             Some(definition) => {
                 exact.insert(variable, definition);
             }
@@ -73,20 +67,51 @@ pub(super) fn admit_matched_algebraic<'dae>(
     Ok(())
 }
 
-/// The exact definition a matched row states for its scalar, if explicit.
-fn explicit_definition<'dae>(
+/// The exact definition of a coordinate whose every scalar has exactly one
+/// explicit matched row: a plain definition for a scalar coordinate, one
+/// element definition per scalar for an array.
+fn explicit_coordinate_definition<'dae>(
+    view: dae::DaeView<'dae>,
+    rows: &[MatchedAlgebraicSource<'dae>],
+) -> Option<ExactDefinition<'dae>> {
+    let variable = rows.first()?.variable;
+    let scalars = view
+        .variable(dae::VariableId::from(variable))?
+        .scalar_count();
+    let mut elements = vec![None; scalars];
+    for row in rows {
+        let slot = elements.get_mut(row.scalar)?;
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(explicit_element(view, row)?);
+    }
+    let elements = elements.into_iter().collect::<Option<Vec<_>>>()?;
+    let first = *elements.first()?;
+    Some(ExactDefinition {
+        value: first.value,
+        domain: first.domain,
+        point: first.point,
+        elements: (scalars > 1).then(|| elements.into()),
+    })
+}
+
+/// The definition one matched row states for its scalar, if explicit: one
+/// side is exactly that scalar and the other does not read its coordinate.
+fn explicit_element<'dae>(
     view: dae::DaeView<'dae>,
     row: &MatchedAlgebraicSource<'dae>,
-) -> Option<ExactDefinition<'dae>> {
+) -> Option<ElementDefinition<'dae>> {
     let residual = scalar_component(view, row.expression, row.expression_scalar)?;
     let (lhs, rhs) = equation_sides(view, residual)?;
     let (domain, binders) = match &row.domain_point {
         Some((domain, binders)) => (Some(*domain), binders.as_slice()),
         None => (None, &[][..]),
     };
-    let value = if denotes(view, lhs, row.variable, domain, binders) {
+    let target = (row.variable, row.scalar);
+    let value = if selected_scalar(view, lhs, domain, binders) == Some(target) {
         rhs
-    } else if denotes(view, rhs, row.variable, domain, binders) {
+    } else if selected_scalar(view, rhs, domain, binders) == Some(target) {
         lhs
     } else {
         return None;
@@ -100,7 +125,7 @@ fn explicit_definition<'dae>(
         Some(domain) => domain_ordinal(view, domain, binders)?,
         None => 0,
     };
-    Some(ExactDefinition {
+    Some(ElementDefinition {
         value,
         domain,
         point,
@@ -133,48 +158,70 @@ fn scalar_component<'dae>(
     None
 }
 
-/// Whether a row side is exactly the scalar coordinate `variable` at the
-/// row's domain point: the coordinate itself, or a list of coordinates indexed
-/// by integer subscripts of the domain binders.
-fn denotes<'dae>(
+/// The algebraic scalar a row side is exactly, at the row's domain point:
+/// a coordinate, or one reached by integer subscripts of the domain binders
+/// through lists of coordinates (`{a, b}[k]`) and array coordinates
+/// (`x[k]`, `{p.x, q.x}[k][m]`). Returns the coordinate and its row-major
+/// scalar.
+fn selected_scalar<'dae>(
     view: dae::DaeView<'dae>,
     side: dae::ExprId<'dae>,
-    variable: dae::AlgebraicId<'dae>,
     domain: Option<dae::DomainId<'dae>>,
     binders: &[i64],
-) -> bool {
-    let mut selected = side;
-    if let Some(dae::ExpressionOperation::Index { base, subscripts }) =
-        view.expression(side).map(|node| node.operation())
-    {
-        selected = base;
-        for subscript in subscripts.iter() {
-            let dae::SubscriptView::Index { expression, .. } = subscript else {
-                return false;
-            };
-            let Some(position) = binder_integer(view, domain, expression, binders) else {
-                return false;
-            };
-            let Some(dae::ExpressionOperation::Array(elements)) =
-                view.expression(selected).map(|node| node.operation())
-            else {
-                return false;
-            };
-            let Some(element) = position
-                .checked_sub(1)
-                .and_then(|index| usize::try_from(index).ok())
-                .and_then(|index| elements.get(index))
-            else {
-                return false;
-            };
-            selected = element;
-        }
+) -> Option<(dae::AlgebraicId<'dae>, usize)> {
+    let (variable, subscripts) = selection(view, side, domain, binders)?;
+    let dimensions = view
+        .variable(dae::VariableId::from(variable))?
+        .value_type()
+        .dimensions();
+    if subscripts.len() != dimensions.len() {
+        return None;
     }
-    matches!(
-        view.expression(selected).map(|node| node.operation()),
-        Some(dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(target)))
-            if target == variable
-    )
+    subscripts
+        .iter()
+        .zip(dimensions)
+        .try_fold(0usize, |flat, (&subscript, &extent)| {
+            let index = usize::try_from(subscript.checked_sub(1)?).ok()?;
+            let extent = usize::try_from(extent).ok()?;
+            (index < extent).then(|| flat * extent + index)
+        })
+        .map(|flat| (variable, flat))
+}
+
+/// The coordinate an expression selects and the subscripts applied to it.
+fn selection<'dae>(
+    view: dae::DaeView<'dae>,
+    expression: dae::ExprId<'dae>,
+    domain: Option<dae::DomainId<'dae>>,
+    binders: &[i64],
+) -> Option<(dae::AlgebraicId<'dae>, Vec<i64>)> {
+    match view.expression(expression)?.operation() {
+        dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable)) => {
+            Some((variable, Vec::new()))
+        }
+        dae::ExpressionOperation::Index { base, subscripts } => {
+            let mut indices = subscripts
+                .iter()
+                .map(|subscript| match subscript {
+                    dae::SubscriptView::Index { expression, .. } => {
+                        binder_integer(view, domain, expression, binders)
+                    }
+                    _ => None,
+                })
+                .collect::<Option<std::collections::VecDeque<_>>>()?;
+            let mut base = base;
+            while let Some(dae::ExpressionOperation::Array(elements)) =
+                view.expression(base).map(|node| node.operation())
+            {
+                let index = indices.pop_front()?;
+                base = elements.get(usize::try_from(index.checked_sub(1)?).ok()?)?;
+            }
+            let (variable, mut applied) = selection(view, base, domain, binders)?;
+            applied.extend(indices);
+            Some((variable, applied))
+        }
+        _ => None,
+    }
 }
 
 /// An integer subscript built from literals and the domain's own binders.

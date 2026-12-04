@@ -106,3 +106,74 @@ fn loop_bound_readers_see_this_ticks_value() {
         }
     }
 }
+
+/// Arrays a `for` loop defines element by element: `lifted[b]` from a row
+/// holding a comprehension, and `source[s].arriving[m]` bound in a nested
+/// loop. A sampled clause reading them sees this tick's values, element by
+/// element, as OpenModelica does.
+#[test]
+fn loop_defined_arrays_read_this_ticks_values() {
+    let dae = compile(
+        concat!(
+            "model ArrayRows\n",
+            "  model Machine\n",
+            "    discrete Real state(start=0, fixed=true);\n",
+            "    Real working = if state > 0.5 then 1 else 0;\n",
+            "  algorithm\n",
+            "    when sample(1, 1) then\n",
+            "      state := 1;\n",
+            "    end when;\n",
+            "  end Machine;\n",
+            "  model Source\n",
+            "    input Real arriving[2];\n",
+            "    discrete Real count(start=0, fixed=true);\n",
+            "  algorithm\n",
+            "    when sample(1, 1) then\n",
+            "      count := pre(count) + (if arriving[1] + arriving[2] > 1.5 then 1 else 0);\n",
+            "    end when;\n",
+            "  end Source;\n",
+            "  Machine machine[2];\n",
+            "  Real lifted[2];\n",
+            "  Real table[2, 2];\n",
+            "  Source source[2];\n",
+            "  discrete Real liftedCount(start=0, fixed=true);\n",
+            "equation\n",
+            "  for b in 1:2 loop\n",
+            "    lifted[b] = sum(machine[m].working * (if m == b then 1 else 0) for m in 1:2);\n",
+            "  end for;\n",
+            "  for s in 1:2 loop\n",
+            "    for m in 1:2 loop\n",
+            "      table[s, m] = machine[m].working;\n",
+            "      source[s].arriving[m] = table[s, m];\n",
+            "    end for;\n",
+            "  end for;\n",
+            "algorithm\n",
+            "  when sample(1, 1) then\n",
+            "    liftedCount := pre(liftedCount) + (if lifted[1] + lifted[2] > 1.5 then 1 else 0);\n",
+            "  end when;\n",
+            "end ArrayRows;\n",
+        ),
+        "ArrayRows",
+    );
+    let result = simulate_dae(
+        &dae,
+        &SimOptions {
+            t_end: 3.5,
+            dt: Some(0.5),
+            max_wall_seconds: Some(10.0),
+            ..SimOptions::default()
+        },
+    )
+    .expect("the loop-defined arrays should simulate");
+    for name in ["liftedCount", "source[1].count", "source[2].count"] {
+        let count = column(&result, name);
+        for (k, time) in result.times.iter().enumerate() {
+            assert!(
+                (count[k] - time.floor()).abs() < 1e-12,
+                "{name} at t={time} is {} but {} ticks saw both machines working: {count:?}",
+                count[k],
+                time.floor()
+            );
+        }
+    }
+}

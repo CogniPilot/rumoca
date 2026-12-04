@@ -40,14 +40,13 @@ impl<'dae> DefinitionOwner<'dae> {
         &self,
         view: dae::DaeView<'dae>,
         variable: u32,
-        definition: dae::ExprId<'dae>,
     ) -> Result<(bool, bool), rumoca_phase_structural::SameTickOrderError> {
         if let Some(facts) = self.facts.borrow().get(&variable) {
             return facts.clone();
         }
         let facts = self
             .definitions
-            .read_closure(view, &[definition], &[])
+            .read_closure(view, &self.definitions.definition_values(variable), &[])
             .map(|reads| {
                 (
                     !reads.is_disjoint(&self.targets),
@@ -102,7 +101,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let Some(definition) = owner.definitions.definition(variable) else {
             return Ok(None);
         };
-        if !owner.facts(self.view, variable, definition)?.0 {
+        if !owner.facts(self.view, variable)?.0 {
             return Ok(None);
         }
         Ok(Some((variable, definition)))
@@ -119,39 +118,53 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         Ok(())
     }
 
-    pub(super) fn current_definition_is_acyclic(
-        &self,
+    pub(super) fn current_definition_is_acyclic(&self, variable: u32) -> bool {
+        self.same_tick_definitions
+            .as_ref()
+            .is_some_and(|owner| owner.facts(self.view, variable).is_ok_and(|facts| facts.1))
+    }
+
+    /// Whether one expression is this coordinate's whole definition, so an
+    /// analysis of that expression covers every scalar of the coordinate.
+    pub(super) fn current_definition_is_uniform(&self, variable: u32) -> bool {
+        self.same_tick_definitions
+            .as_ref()
+            .is_some_and(|owner| owner.definitions.definition_values(variable).len() == 1)
+    }
+
+    /// The value of scalar `scalar` of a coordinate's exact definition.
+    fn current_definition_scalar(
+        &mut self,
         variable: u32,
-        definition: dae::ExprId<'dae>,
-    ) -> bool {
-        self.same_tick_definitions.as_ref().is_some_and(|owner| {
-            owner
-                .facts(self.view, variable, definition)
-                .is_ok_and(|facts| facts.1)
-        })
+        scalar: usize,
+        span: Span,
+    ) -> Result<solve::Reg, LowerError> {
+        let definition = self
+            .same_tick_definitions
+            .as_ref()
+            .and_then(|owner| owner.definitions.scalar_definition(variable, scalar))
+            .ok_or_else(|| LowerError::contract("current definition has no such scalar", span))?;
+        match definition.domain {
+            Some(domain) => {
+                let body = scalar_count(self.view, definition.value);
+                self.comprehension(
+                    domain,
+                    definition.value,
+                    definition.point * body + definition.expression_scalar,
+                )
+            }
+            None => self.expression(definition.value, definition.expression_scalar),
+        }
     }
 
     pub(super) fn current_definition_value(
         &mut self,
-        (variable, definition): (u32, dae::ExprId<'dae>),
+        (variable, _): (u32, dae::ExprId<'dae>),
         scalar: usize,
         span: Span,
     ) -> Result<solve::Reg, LowerError> {
         self.begin_current_definition(variable, span)?;
-        let value = match self
-            .same_tick_definitions
-            .as_ref()
-            .and_then(|owner| owner.definitions.definition_domain(self.view, variable))
-        {
-            Some(domain) => {
-                let point = self
-                    .same_tick_definitions
-                    .as_ref()
-                    .map_or(0, |owner| owner.definitions.definition_point(variable));
-                self.comprehension(domain, definition, point + scalar)
-            }
-            None => self.expression(definition, scalar),
-        };
+        let value = self.current_definition_scalar(variable, scalar, span);
         self.active_current_definitions.pop();
         value
     }
@@ -165,32 +178,25 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             return Ok(None);
         };
         self.begin_current_definition(variable, span)?;
-        let value = if let Some(domain) = self
-            .same_tick_definitions
-            .as_ref()
-            .and_then(|owner| owner.definitions.definition_domain(self.view, variable))
-        {
-            let definitions = &self
+        let split = self.same_tick_definitions.as_ref().is_some_and(|owner| {
+            owner
+                .definitions
+                .definition_domain(self.view, variable)
+                .is_some()
+        }) || !self.current_definition_is_uniform(variable);
+        let value = if split {
+            let scalars = self
                 .same_tick_definitions
                 .as_ref()
-                .expect("a definition domain comes from the same-tick definitions")
-                .definitions;
-            let point = definitions.definition_point(variable);
-            let listed_scalars = definitions
-                .variable_id(variable)
+                .and_then(|owner| owner.definitions.variable_id(variable))
                 .and_then(|id| self.view.variable(id))
-                .map(|node| node.scalar_count());
-            self.view
-                .domain(domain)
-                .ok_or_else(|| LowerError::contract("missing current definition domain", span))
-                .and_then(|definition_domain| {
-                    // A whole-array family covers its variable exactly; a
-                    // listed element covers only its own scalars.
-                    let count = listed_scalars.unwrap_or(definition_domain.scalar_count() as usize);
-                    (point..point + count)
-                        .map(|scalar| self.comprehension(domain, definition, scalar))
-                        .collect::<Result<Vec<_>, _>>()
-                })
+                .map(|node| node.scalar_count())
+                .ok_or_else(|| {
+                    LowerError::contract("current definition variable resolves", span)
+                })?;
+            (0..scalars)
+                .map(|scalar| self.current_definition_scalar(variable, scalar, span))
+                .collect::<Result<Vec<_>, _>>()
                 .and_then(|values| self.pack_registers(&values, span))
         } else {
             self.pack_expression(definition)

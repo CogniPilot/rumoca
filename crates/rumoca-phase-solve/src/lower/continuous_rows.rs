@@ -45,8 +45,8 @@ impl<'dae> ContinuousRowIndex<'dae> {
         })
     }
 
-    /// The matched row of every algebraic scalar. A compact family names its
-    /// variable once, through its first scalar, with the family body.
+    /// The matched row of every algebraic scalar, compact family scalars
+    /// included at their own domain points.
     pub(super) fn algebraic_sources(
         &self,
     ) -> impl Iterator<Item = rumoca_phase_structural::MatchedAlgebraicSource<'dae>> + '_ {
@@ -64,13 +64,16 @@ impl<'dae> ContinuousRowIndex<'dae> {
                 None
             }
         });
-        let compact = self.compact_families.iter().filter_map(|recipe| {
-            Some(rumoca_phase_structural::MatchedAlgebraicSource {
-                variable: recipe.variable,
-                scalar: 0,
-                expression: recipe.family.bodies().get(0)?,
-                expression_scalar: 0,
-                domain_point: None,
+        let compact = self.compact_families.iter().flat_map(move |recipe| {
+            (0..recipe.domain.scalar_count() as usize).filter_map(move |scalar| {
+                let source = self.algebraic_definition(recipe.variable, scalar)?;
+                Some(rumoca_phase_structural::MatchedAlgebraicSource {
+                    variable: recipe.variable,
+                    scalar,
+                    expression: source.expression,
+                    expression_scalar: source.scalar,
+                    domain_point: source.domain_point.clone(),
+                })
             })
         });
         rows.chain(compact)

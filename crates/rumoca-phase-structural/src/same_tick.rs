@@ -252,15 +252,37 @@ struct WriterAccumulator<'dae> {
     reads: OwnerReadViews,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ExactDefinition<'dae> {
+    /// The coordinate's value, or its first scalar's when `elements` is set.
     value: dae::ExprId<'dae>,
     /// Structured domain whose binders `value` reads, if any.
     domain: Option<dae::DomainId<'dae>>,
     /// Row-major point of `domain` at which `value` gives the coordinate's
-    /// first scalar: 0 for a whole-array family, the row's own point for a
-    /// matched element of a `for` family.
+    /// first scalar; scalar `i` is `value` at point `point + i`.
     point: usize,
+    /// One definition per scalar, when the scalars come from separate rows
+    /// (the matched rows of an array a `for` loop defines element by element).
+    elements: Option<std::rc::Rc<[ElementDefinition<'dae>]>>,
+}
+
+/// The definition of one scalar of a coordinate.
+#[derive(Clone, Copy)]
+struct ElementDefinition<'dae> {
+    value: dae::ExprId<'dae>,
+    domain: Option<dae::DomainId<'dae>>,
+    point: usize,
+}
+
+/// How to evaluate one scalar of an exact definition: `value`'s component
+/// `expression_scalar`, with the binders of `domain` set to its row-major
+/// point `point` when a domain is present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScalarDefinition<'dae> {
+    pub value: dae::ExprId<'dae>,
+    pub domain: Option<dae::DomainId<'dae>>,
+    pub point: usize,
+    pub expression_scalar: usize,
 }
 
 /// Executable read facts for the two existing semantic boundaries.
@@ -335,9 +357,15 @@ impl<'dae> SameTickDefinitions<'dae> {
                 *slot = Some(id);
             }
         }
+        let algebraic = algebraic.into_iter().collect::<Vec<_>>();
+        // The structural matching, when supplied, decides which family solves
+        // each algebraic scalar: a family's shape-derived claim must agree
+        // with it, so an alias row such as `p[k].x = q[k]` cannot claim `q`
+        // when the matching solves `q` elsewhere.
+        let matching = (!algebraic.is_empty()).then(|| FamilyMatching::new(&algebraic));
         let mut writers = Writers::new();
         let mut refresh_on_tick = BTreeSet::new();
-        collect_continuous_writers(view, &derivative_sources, &mut writers)?;
+        collect_continuous_writers(view, &derivative_sources, matching.as_ref(), &mut writers)?;
         collect_discrete_real_writers(
             view,
             plan,
@@ -373,6 +401,7 @@ impl<'dae> SameTickDefinitions<'dae> {
                         value: definition,
                         domain: None,
                         point: 0,
+                        elements: None,
                     },
                 );
             }
@@ -421,15 +450,51 @@ impl<'dae> SameTickDefinitions<'dae> {
             .and_then(|definition| definition.domain)
     }
 
-    /// Row-major point of [`Self::definition_domain`] at which the definition
-    /// gives this coordinate's first scalar; scalar `i` of the coordinate is
-    /// the definition at point `definition_point + i`.
+    /// Every value expression of this coordinate's exact definition: one, or
+    /// one per scalar when its scalars come from separate rows.
     #[must_use]
-    pub fn definition_point(&self, variable: u32) -> usize {
-        self.exact
-            .get(&variable)
-            .filter(|definition| definition.domain.is_some())
-            .map_or(0, |definition| definition.point)
+    pub fn definition_values(&self, variable: u32) -> Vec<dae::ExprId<'dae>> {
+        match self.exact.get(&variable) {
+            Some(ExactDefinition {
+                elements: Some(elements),
+                ..
+            }) => elements.iter().map(|element| element.value).collect(),
+            Some(definition) => vec![definition.value],
+            None => Vec::new(),
+        }
+    }
+
+    /// How to evaluate scalar `scalar` of this coordinate's exact definition.
+    #[must_use]
+    pub fn scalar_definition(
+        &self,
+        variable: u32,
+        scalar: usize,
+    ) -> Option<ScalarDefinition<'dae>> {
+        let definition = self.exact.get(&variable)?;
+        if let Some(elements) = &definition.elements {
+            let element = elements.get(scalar)?;
+            return Some(ScalarDefinition {
+                value: element.value,
+                domain: element.domain,
+                point: element.point,
+                expression_scalar: 0,
+            });
+        }
+        Some(match definition.domain {
+            Some(domain) => ScalarDefinition {
+                value: definition.value,
+                domain: Some(domain),
+                point: definition.point + scalar,
+                expression_scalar: 0,
+            },
+            None => ScalarDefinition {
+                value: definition.value,
+                domain: None,
+                point: 0,
+                expression_scalar: scalar,
+            },
+        })
     }
 
     /// The branded identity of one variable index (no linear rescan).
@@ -455,8 +520,9 @@ fn record_definition<'dae>(
 ) -> Result<(), SameTickOrderError> {
     let entry = writers.entry(target).or_default();
     entry.count += 1;
+    let value = definition.value;
     entry.definition = (entry.count == 1).then_some(definition);
-    collect_writer_reads(view, definition.value, sources, &mut entry.reads)?;
+    collect_writer_reads(view, value, sources, &mut entry.reads)?;
     Ok(())
 }
 
@@ -482,12 +548,49 @@ fn record_opaque_writer<'dae>(writers: &mut Writers<'dae>, target: u32, reads: &
         .extend(reads.clock_partition.iter().copied());
 }
 
+/// The family bodies the structural matching assigns to each algebraic
+/// coordinate's scalars.
+struct FamilyMatching<'dae> {
+    rows: BTreeMap<u32, Vec<dae::ExprId<'dae>>>,
+}
+
+impl<'dae> FamilyMatching<'dae> {
+    fn new(matched: &[MatchedAlgebraicSource<'dae>]) -> Self {
+        let mut rows = BTreeMap::<u32, Vec<dae::ExprId<'dae>>>::new();
+        for source in matched {
+            rows.entry(dae::VariableId::from(source.variable).index())
+                .or_default()
+                .push(source.expression);
+        }
+        Self { rows }
+    }
+
+    /// Whether the matching solves every scalar of `target` from `family`.
+    fn solves(
+        &self,
+        target: dae::AlgebraicId<'dae>,
+        family: dae::StructuredFamilyView<'dae>,
+    ) -> bool {
+        self.solves_variable(dae::VariableId::from(target).index(), family)
+    }
+
+    fn solves_variable(&self, target: u32, family: dae::StructuredFamilyView<'dae>) -> bool {
+        self.rows.get(&target).is_some_and(|rows| {
+            rows.iter()
+                .all(|row| family.bodies().iter().any(|body| body == *row))
+        })
+    }
+}
+
 /// Continuous residual owners contribute a definition only in the exact
 /// `algebraic - value` shape. A whole-alias pair (`x - y = 0`) is left to
-/// [`CausalDefinitions`], which owns its orientation proof.
+/// [`CausalDefinitions`], which owns its orientation proof. A structured family's
+/// shape-derived claim stands only where a supplied structural matching solves
+/// the claimed coordinate from that family.
 fn collect_continuous_writers<'dae>(
     view: dae::DaeView<'dae>,
     sources: &DerivativeSources<'dae>,
+    matching: Option<&FamilyMatching<'dae>>,
     writers: &mut Writers<'dae>,
 ) -> Result<(), SameTickOrderError> {
     let derivative_rows = reads::complete_derivative_residuals(view, sources);
@@ -497,6 +600,9 @@ fn collect_continuous_writers<'dae>(
             dae::ContinuousOwnerView::Structured { family, .. } => {
                 if let Some((target, value)) =
                     crate::causal_definitions::families::family_element_definition(view, family)
+                        .filter(|(target, _)| {
+                            matching.is_none_or(|matching| matching.solves(*target, family))
+                        })
                 {
                     let target = dae::VariableId::from(target).index();
                     record_definition(
@@ -508,6 +614,7 @@ fn collect_continuous_writers<'dae>(
                             value,
                             domain: Some(family.domain()),
                             point: 0,
+                            elements: None,
                         },
                     )?;
                     continue;
@@ -517,6 +624,13 @@ fn collect_continuous_writers<'dae>(
                 else {
                     continue;
                 };
+                if let Some(matching) = matching
+                    && let Some((target, _)) =
+                        single_coordinate_definition(view, body, CoordinateKinds::Algebraic)
+                    && !matching.solves_variable(target, family)
+                {
+                    continue;
+                }
                 body
             }
         };
@@ -535,6 +649,7 @@ fn collect_continuous_writers<'dae>(
                     value,
                     domain: None,
                     point: 0,
+                    elements: None,
                 },
             )?;
         }
@@ -592,6 +707,7 @@ fn collect_discrete_real_writers<'dae>(
                     value,
                     domain: None,
                     point: 0,
+                    elements: None,
                 },
             )?;
             refresh_on_tick.insert(target);
@@ -674,6 +790,7 @@ fn record_discrete_value_writer<'dae>(
                 value,
                 domain: None,
                 point: 0,
+                elements: None,
             },
         )?;
         refresh_on_tick.insert(variable);

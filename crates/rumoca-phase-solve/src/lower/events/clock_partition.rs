@@ -192,18 +192,22 @@ fn issue_intermediate_definition<'dae>(
         .variable(issue.variable)
         .expect("checked intermediate variable resolves")
         .scalar_count();
-    let first_point = discrete
-        .same_tick_definitions
-        .definition_point(issue.variable.index());
     for scalar in 0..scalar_count {
-        let domain_point = discrete
+        let definition = discrete
             .same_tick_definitions
-            .definition_domain(view, issue.variable.index())
+            .scalar_definition(issue.variable.index(), scalar)
+            .ok_or_else(|| {
+                LowerError::contract(
+                    "issued intermediate definition has no such scalar",
+                    definition_span,
+                )
+            })?;
+        let domain_point = definition
+            .domain
             .map(|domain| {
-                intermediate_definition_point(view, domain, first_point + scalar, definition_span)
+                intermediate_definition_point(view, domain, definition.point, definition_span)
             })
             .transpose()?;
-        let definition_scalar = if domain_point.is_some() { 0 } else { scalar };
         let compiler = layout.scalar_compiler(
             view,
             domain_point
@@ -224,11 +228,11 @@ fn issue_intermediate_definition<'dae>(
                                 .collect(),
                         ),
                     ),
-                    issue.definition,
-                    definition_scalar,
+                    definition.value,
+                    definition.expression_scalar,
                 )?
             } else {
-                compiler.program(issue.definition, definition_scalar)?
+                compiler.program(definition.value, definition.expression_scalar)?
             };
         let target = variable_scalar_slot(layout, issue.variable.index(), scalar, definition_span)?;
         let row = discrete.clock_partition_intermediate_targets.len();
