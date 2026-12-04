@@ -86,6 +86,7 @@ mod cli_sim_serve_stdio;
 mod cli_sim_stop_time;
 mod cli_target_acceptance;
 mod cli_trajectory_inspect;
+mod clipped_feedback;
 mod clock_trigger_initial_tick;
 mod clocked_coincident_exchange;
 mod clocked_partition_semantics;

@@ -12,6 +12,7 @@ use crate::layout::{LoweredLayout, StorageClass, lower_layout_with_call_arithmet
 
 mod algebraic_family;
 pub(crate) mod algorithm_block;
+mod clipped_feedback;
 mod matched_projection;
 mod matching_rows;
 use matched_projection::{MatchedBlockView, MatchedProjection};
@@ -122,16 +123,27 @@ pub(crate) fn lower_solve_problem(
         clocks: clocks.partition,
     };
     solve::validate_problem_call_references(&problem, &pure_calls)?;
+    crate::proven_tearing::retear_unproven_blocks(&mut problem).map_err(eval_error)?;
+    clipped_feedback::reduce(
+        view,
+        &lowered.variables,
+        &mut problem.continuous.implicit_rhs,
+        &mut problem.continuous.algebraic_projection_plan,
+        &mut problem.continuous.implicit_row_targets,
+    )?;
     problem.continuous.refresh_owners =
-        crate::continuous_refresh_owners(&mut problem, primary, &pure_calls, profile).map_err(
-            |error| match error.source_span() {
-                Some(span) => LowerError::contract(error.to_string(), span),
-                None => LowerError::unspanned_non_computable(error.to_string()),
-            },
-        )?;
+        crate::continuous_refresh_owners(&mut problem, primary, &pure_calls, profile)
+            .map_err(eval_error)?;
     solve::issue_native_assignment_schedule_with_calls(&mut problem, &pure_calls);
     solve::validate_problem_pure_call_sites(&problem, &pure_calls)?;
     Ok((problem, pure_calls))
+}
+
+fn eval_error(error: rumoca_eval_solve::EvalSolveError) -> LowerError {
+    match error.source_span() {
+        Some(span) => LowerError::contract(error.to_string(), span),
+        None => LowerError::unspanned_non_computable(error.to_string()),
+    }
 }
 
 struct StructuralMatching<'dae> {
