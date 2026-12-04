@@ -152,13 +152,14 @@ fn native_range_c_preserves_strided_descending_and_irregular_first_faults() {
 }
 
 #[test]
-fn cuda_direct_algebraic_schedule_preserves_the_first_fault() {
+fn direct_algebraic_schedules_preserve_the_first_fault() {
     let source = render(3, &[7, 5, 3], true, 33);
     assert!(source.contains("count == 33"));
     assert!(source.contains("rmc_asg_block_0_1"));
     assert_eq!(source.matches("result = rmc_asg_p0(m);").count(), 1);
     assert_eq!(source.matches("result = rmc_asg_p1(m);").count(), 32);
     run_c(&source);
+    run_c(&source.replace("#define RMC_CUDA_NUMERIC_LANE 1", "#define __wasm__ 1"));
 }
 
 fn run_c(source: &str) {
