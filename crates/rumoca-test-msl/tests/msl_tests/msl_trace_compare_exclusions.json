@@ -293,6 +293,21 @@
       "retired_by": "event_instant_alignment"
     },
     {
+      "model_name": "Modelica.Fluid.Examples.PumpingSystem",
+      "kind": "reference_failure",
+      "reason": "Only pumps.mb_flow and pipe.flowModel.rhos_act[1] are non-high (215 of 217 channels high, all 217 high at initial conditions). No trustworthy reference exists for either. pumps.mb_flow is the pump's stored-mass rate, about zero for nearly incompressible water apart from brief spikes; with the same OMC model at 1e-10 as the converged reference, the default OMC trace differs by a mean 2.7e-5 kg/s (max 9.8e-3) on a 1.1e-6 p95-p05 range, while the unchanged Rumoca trace differs by a mean 3.0e-8 and Rumoca at 1e-10 by 3.2e-9. pipe.flowModel.rhos_act[1] is noEvent(if m_flows[1] > 0 then rhos[1] else rhos[2]) (Modelica.Fluid.Pipes, Pipes.mo:1026): while the pump is off the pipe flow is zero, and the selection flips between the two end densities (998.435 and 998.212 kg/m3) on the sign of numerical noise in both tools; OMC at its default tolerance and OMC at 1e-10 differ by a mean 9.0e-3 (max 0.22), so no tolerance resolves this observable. This is not strict-high credit.",
+      "evidence": {
+        "facts": [
+          "CI run 47313139403 at 0267ce76c: 215 high and 2 deviating channels (pumps.mb_flow, pipe.flowModel.rhos_act[1]); tested main 6e895982c had 214/0/3, the third (portInDensities[2]) fixed by c98293f6a",
+          "217/217 channels high at initial conditions",
+          "pumps.mb_flow against OMC at 1e-10 over t in [0, 2000]: default OMC mean 2.7e-5, max 9.8e-3; Rumoca default mean 3.0e-8; Rumoca at 1e-10 mean 3.2e-9; p95-p05 reference range 1.1e-6",
+          "pipe.flowModel.rhos_act[1] = noEvent(if m_flows[1] > 0 then rhos[1] else rhos[2]) (Pipes.mo:1026); all 232 samples differing by more than 0.01 lie where pumps.m_flow = 0 and the value flips between 998.435 and 998.212",
+          "pipe.flowModel.rhos_act[1]: OMC default vs OMC 1e-10 mean 9.0e-3, max 0.22; Rumoca at 1e-10 vs OMC at 1e-10 mean 1.0e-2, max 0.22"
+        ],
+        "artifact": "msl:Modelica.Fluid.Examples.PumpingSystem"
+      }
+    },
+    {
       "model_name": "Modelica.Fluid.Examples.TraceSubstances.RoomCO2WithControls",
       "kind": "reference_failure",
       "reason": "The OMC a96aa1a-cmake reference carries isolated single-sample spikes in the duct and volume energy-balance terms (Hb_flows, Hb_flow) while every flow, enthalpy flow and temperature they are computed from agrees with the Rumoca trace, so the near band reflects reference noise, not a model difference. Retire this exception once an OMC reference shows smooth balance terms for this model.",
