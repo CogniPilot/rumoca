@@ -2784,7 +2784,8 @@ typedef struct { unsigned char kind; size_t first; size_t count; size_t block; s
     for (size_t j=0, offset=0; j<nruns; offset+=runs[j++][1])
         rmc_copy_doubles(m->y+runs[j][0], incoming+offset, runs[j][1]);
 }
-{{ q }} {{ prefix }}Status rmc_refresh(ModelInstance* m, const RmcStep* steps, size_t nsteps, const size_t* complete, size_t ncomplete, double* incoming, const size_t (*runs)[2], size_t nruns) {
+{{ q }} {{ prefix }}Status rmc_refresh(ModelInstance* m, const RmcStep* steps, size_t nsteps, const size_t* complete, size_t ncomplete, double* incoming, const size_t (*runs)[2], size_t nruns, size_t backup) {
+    (void)backup;
     /* A faulted instance runs no step, logs nothing more and opens no frame. */
     if (RMC_FAULTED(m)) return {{ prefix }}Error;
     if (refresh_parameters(m) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -2792,8 +2793,6 @@ typedef struct { unsigned char kind; size_t first; size_t count; size_t block; s
     /* The incoming coordinate lives in the arena, below every frame the
        steps open, so no caller holds a Y-sized stack array. */
     RMC_MARK;
-    size_t backup = 0;
-    for (size_t j = 0; j < nruns; ++j) backup += runs[j][1];
     incoming = rmc_dalloc_raw(m, backup);
     if (!incoming) { (void)rmc_exhausted(m); return {{ prefix }}Error; }
 {%- endif %}
@@ -2899,13 +2898,8 @@ fail:
 {%- if not arena %}
     double incoming[{{ plan.backup_size }}];
 {%- endif %}
-{%- else %}
-    static const size_t runs[][2] = { { 0, Y_LEN } };
-{%- if not arena %}
-    double incoming[Y_LEN];
 {%- endif %}
-{%- endif %}
-    return rmc_refresh(m, rmc_steps_{{ name }}, {{ plan.steps|length }}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena %}NULL{% else %}incoming{% endif %}, runs, sizeof(runs)/sizeof(runs[0]));
+    return rmc_refresh(m, rmc_steps_{{ name }}, {{ plan.steps|length }}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena or not plan.backup_size %}NULL{% else %}incoming{% endif %}, {% if plan.backup_size %}runs, sizeof(runs)/sizeof(runs[0]){% else %}NULL, 0{% endif %}, {{ plan.backup_size }});
 {%- else %}
     if (RMC_FAULTED(m)) return {{ prefix }}Error;
     return refresh_parameters(m);
