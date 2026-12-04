@@ -87,7 +87,7 @@ def inventory(root, mode):
         if mode == "syntax":
             check_syntax(source, entry, executable)
         result.append({**entry, "source": source, "argv": commands(source)})
-    assert len(result) == 72, len(result)
+    assert len(result) == 73, len(result)
     return result
 
 
