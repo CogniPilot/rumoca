@@ -81,6 +81,7 @@ impl GuideFence {
     /// file (1-based and inclusive, an empty bound running to the file's
     /// edge, `path:n` line n alone, `path` the whole file); other lines are
     /// kept as written.
+    #[cfg(feature = "sim-rk45")] // only the inline tests render
     pub(super) fn rendered_source(&self) -> String {
         let page_dir = self
             .page
@@ -126,6 +127,7 @@ impl GuideFence {
 
 /// The lines an mdBook `{{#include path[:start[:end]]}}` inserts, for a path
 /// (relative to the page directory) inside `modelica/`.
+#[cfg(feature = "sim-rk45")] // only the inline tests render
 fn included_modelica_lines(page_dir: &Path, spec: &str, at: &str) -> Vec<String> {
     let mut parts = spec.split(':');
     let path = parts.next().expect("include path");
@@ -156,6 +158,7 @@ fn included_modelica_lines(page_dir: &Path, spec: &str, at: &str) -> Vec<String>
 
 /// mdBook's 1-based inclusive line bounds: none for the whole file, `n` for
 /// line n alone, `start:end` with an empty bound running to the file's edge.
+#[cfg(feature = "sim-rk45")] // only the inline tests render
 fn include_line_range(bounds: &[&str], len: usize, at: &str) -> (usize, usize) {
     let number = |bound: &str| -> Option<usize> {
         (!bound.is_empty()).then(|| {
