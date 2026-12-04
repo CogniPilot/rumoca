@@ -47,8 +47,10 @@ use crate::CausalDefinitions;
 
 mod event_reads;
 mod intermediates;
+mod matched;
 pub use event_reads::{EventReadCollector, EventReadFacts, SameTickReadContext};
 use intermediates::{IntermediateKey, IntermediateNode, discover_intermediates};
+pub use matched::MatchedAlgebraicSource;
 
 /// One clocked producer described by the Solve construction.
 ///
@@ -253,7 +255,12 @@ struct WriterAccumulator<'dae> {
 #[derive(Clone, Copy)]
 struct ExactDefinition<'dae> {
     value: dae::ExprId<'dae>,
-    family: Option<dae::ContinuousFamilyId<'dae>>,
+    /// Structured domain whose binders `value` reads, if any.
+    domain: Option<dae::DomainId<'dae>>,
+    /// Row-major point of `domain` at which `value` gives the coordinate's
+    /// first scalar: 0 for a whole-array family, the row's own point for a
+    /// matched element of a `for` family.
+    point: usize,
 }
 
 /// Executable read facts for the two existing semantic boundaries.
@@ -303,6 +310,20 @@ impl<'dae> SameTickDefinitions<'dae> {
         plan: &crate::CausalDiscretePlan<'dae>,
         sources: impl IntoIterator<Item = MatchedDerivativeSource<'dae>>,
     ) -> Result<Self, SameTickOrderError> {
+        Self::derive_with_matched_sources(view, plan, sources, std::iter::empty())
+    }
+
+    /// Extend the derivation with every structurally matched row: derivative
+    /// rows as in [`Self::derive_with_derivative_sources`], and the matched row
+    /// of each algebraic scalar, so a coordinate no shape-driven rule
+    /// recognises is defined exactly from its explicit row or recorded as
+    /// opaque, never assumed current at tick entry (SPEC_0046 SDO-001).
+    pub fn derive_with_matched_sources(
+        view: dae::DaeView<'dae>,
+        plan: &crate::CausalDiscretePlan<'dae>,
+        sources: impl IntoIterator<Item = MatchedDerivativeSource<'dae>>,
+        algebraic: impl IntoIterator<Item = MatchedAlgebraicSource<'dae>>,
+    ) -> Result<Self, SameTickOrderError> {
         let derivative_sources = sources
             .into_iter()
             .map(|source| ((source.state.index(), source.state_scalar), source))
@@ -350,11 +371,19 @@ impl<'dae> SameTickDefinitions<'dae> {
                     id.index(),
                     ExactDefinition {
                         value: definition,
-                        family: None,
+                        domain: None,
+                        point: 0,
                     },
                 );
             }
         }
+        matched::admit_matched_algebraic(
+            view,
+            &derivative_sources,
+            algebraic,
+            &mut exact,
+            &mut opaque,
+        )?;
         refresh_on_tick.retain(|variable| exact.contains_key(variable));
         let selected_variables = (0..view.discrete_value_owner_count())
             .filter_map(|index| view.discrete_value_owner_id(index))
@@ -384,14 +413,23 @@ impl<'dae> SameTickDefinitions<'dae> {
     #[must_use]
     pub fn definition_domain(
         &self,
-        view: dae::DaeView<'dae>,
+        _view: dae::DaeView<'dae>,
         variable: u32,
     ) -> Option<dae::DomainId<'dae>> {
         self.exact
             .get(&variable)
-            .and_then(|definition| definition.family)
-            .and_then(|family| view.continuous_family(family.index() as usize))
-            .map(|family| family.domain())
+            .and_then(|definition| definition.domain)
+    }
+
+    /// Row-major point of [`Self::definition_domain`] at which the definition
+    /// gives this coordinate's first scalar; scalar `i` of the coordinate is
+    /// the definition at point `definition_point + i`.
+    #[must_use]
+    pub fn definition_point(&self, variable: u32) -> usize {
+        self.exact
+            .get(&variable)
+            .filter(|definition| definition.domain.is_some())
+            .map_or(0, |definition| definition.point)
     }
 
     /// The branded identity of one variable index (no linear rescan).
@@ -456,7 +494,7 @@ fn collect_continuous_writers<'dae>(
     for owner in view.continuous_owners() {
         let residual = match owner {
             dae::ContinuousOwnerView::Residual { equation, .. } => equation.residual(),
-            dae::ContinuousOwnerView::Structured { id, family } => {
+            dae::ContinuousOwnerView::Structured { family, .. } => {
                 if let Some((target, value)) =
                     crate::causal_definitions::families::family_element_definition(view, family)
                 {
@@ -468,7 +506,8 @@ fn collect_continuous_writers<'dae>(
                         target,
                         ExactDefinition {
                             value,
-                            family: Some(id),
+                            domain: Some(family.domain()),
+                            point: 0,
                         },
                     )?;
                     continue;
@@ -494,7 +533,8 @@ fn collect_continuous_writers<'dae>(
                 target,
                 ExactDefinition {
                     value,
-                    family: None,
+                    domain: None,
+                    point: 0,
                 },
             )?;
         }
@@ -550,7 +590,8 @@ fn collect_discrete_real_writers<'dae>(
                 target,
                 ExactDefinition {
                     value,
-                    family: None,
+                    domain: None,
+                    point: 0,
                 },
             )?;
             refresh_on_tick.insert(target);
@@ -631,7 +672,8 @@ fn record_discrete_value_writer<'dae>(
             variable,
             ExactDefinition {
                 value,
-                family: None,
+                domain: None,
+                point: 0,
             },
         )?;
         refresh_on_tick.insert(variable);

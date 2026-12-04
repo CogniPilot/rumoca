@@ -143,7 +143,13 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             .as_ref()
             .and_then(|owner| owner.definitions.definition_domain(self.view, variable))
         {
-            Some(domain) => self.comprehension(domain, definition, scalar),
+            Some(domain) => {
+                let point = self
+                    .same_tick_definitions
+                    .as_ref()
+                    .map_or(0, |owner| owner.definitions.definition_point(variable));
+                self.comprehension(domain, definition, point + scalar)
+            }
             None => self.expression(definition, scalar),
         };
         self.active_current_definitions.pop();
@@ -164,12 +170,25 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             .as_ref()
             .and_then(|owner| owner.definitions.definition_domain(self.view, variable))
         {
+            let definitions = &self
+                .same_tick_definitions
+                .as_ref()
+                .expect("a definition domain comes from the same-tick definitions")
+                .definitions;
+            let point = definitions.definition_point(variable);
+            let listed_scalars = definitions
+                .variable_id(variable)
+                .and_then(|id| self.view.variable(id))
+                .map(|node| node.scalar_count());
             self.view
                 .domain(domain)
                 .ok_or_else(|| LowerError::contract("missing current definition domain", span))
                 .and_then(|definition_domain| {
-                    (0..definition_domain.scalar_count())
-                        .map(|scalar| self.comprehension(domain, definition, scalar as usize))
+                    // A whole-array family covers its variable exactly; a
+                    // listed element covers only its own scalars.
+                    let count = listed_scalars.unwrap_or(definition_domain.scalar_count() as usize);
+                    (point..point + count)
+                        .map(|scalar| self.comprehension(domain, definition, scalar))
                         .collect::<Result<Vec<_>, _>>()
                 })
                 .and_then(|values| self.pack_registers(&values, span))

@@ -470,10 +470,11 @@ impl<'dae> DiscreteRows<'dae> {
         Ok(Self {
             transaction_owners,
             same_tick_definitions: std::rc::Rc::new(
-                rumoca_phase_structural::SameTickDefinitions::derive_with_derivative_sources(
+                rumoca_phase_structural::SameTickDefinitions::derive_with_matched_sources(
                     view,
                     &plan,
                     derivatives.derivative_sources(),
+                    derivatives.algebraic_sources(),
                 )?,
             ),
             event_iteration_owners: vec![None; view.variable_count()],

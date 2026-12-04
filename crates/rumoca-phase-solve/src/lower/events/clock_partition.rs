@@ -192,11 +192,16 @@ fn issue_intermediate_definition<'dae>(
         .variable(issue.variable)
         .expect("checked intermediate variable resolves")
         .scalar_count();
+    let first_point = discrete
+        .same_tick_definitions
+        .definition_point(issue.variable.index());
     for scalar in 0..scalar_count {
         let domain_point = discrete
             .same_tick_definitions
             .definition_domain(view, issue.variable.index())
-            .map(|domain| intermediate_definition_point(view, domain, scalar, definition_span))
+            .map(|domain| {
+                intermediate_definition_point(view, domain, first_point + scalar, definition_span)
+            })
             .transpose()?;
         let definition_scalar = if domain_point.is_some() { 0 } else { scalar };
         let compiler = layout.scalar_compiler(
