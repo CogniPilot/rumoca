@@ -103,7 +103,28 @@ model MarinePhysicsTests "Check Fourier surface sampling, hydrostatic current an
     assert(abs(contact[1]+.05)<1e-10 and contact[2]>.999,"Overlapping boxes return signed depth and outward normal");
     passed:=true;
   end check;
+  function checkStationLoads "Water velocity is sampled in world coordinates and loads act in body coordinates"
+    output Boolean passed;
+  protected
+    constant Real arms[2,3]=[0,1,0;0,-1,0];
+    constant Real worldToBody[3,3]=[0,1,0;-1,0,0;0,0,1];
+    constant Real uniform[2,4]=[1,2,3,0;1,2,3,0];
+    // Only the port-side patch has a valid sample. Its +2 world Y maps to +2 body X.
+    constant Real gradient[2,4]=[1,2,5,0;0,10,10,10];
+    Real wrench[6],moment[3];
+  algorithm
+    wrench:=Marine.Hydrodynamics.stationDrag(arms,uniform,uniform[1,:],worldToBody,
+      {1,0,0},{0,0,1},1,{3,1,1},2);
+    assert(max(abs(wrench))<1e-12,"Uniform flow is already included in the lumped drag");
+    wrench:=Marine.Hydrodynamics.stationDrag(arms,gradient,uniform[1,:],worldToBody,
+      zeros(3),zeros(3),.5,{3,1,1},2);
+    assert(max(abs(wrench-{4,0,0,0,0,-4}))<1e-12,"Missing patches retain their area share");
+    moment:=Marine.Hydrodynamics.ductRotationMoment(zeros(3),{0,0,1},arms,1000,.02);
+    assert(max(abs(moment-{0,0,-20}))<1e-12,"Opposing ducts damp positive yaw");
+    passed:=true;
+  end checkStationLoads;
 initial algorithm
+    assert(checkStationLoads(),"Hull station and duct load conventions");
     assert(check(),"Marine physics invariants");
     assert(checkDvl(),"DVL keyframe geometry and correspondence gates");
     assert(checkStayPanelContact(),"Finite forestay contact and balanced reaction");
