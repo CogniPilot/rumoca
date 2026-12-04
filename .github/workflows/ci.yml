@@ -398,6 +398,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
           printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
 
+      - name: Record the runner CPU
+        run: bash .github/scripts/record-runner-cpu.sh
+
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v22
         with:
@@ -464,6 +467,9 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
           printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Record the runner CPU
+        run: bash .github/scripts/record-runner-cpu.sh
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v22
@@ -1563,6 +1569,9 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
           printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Record the runner CPU
+        run: bash .github/scripts/record-runner-cpu.sh
 
       - name: Reclaim runner disk
         # Hosted runners ship toolchains this job never uses; three jobs ran out of disk on 2026-11-02.
