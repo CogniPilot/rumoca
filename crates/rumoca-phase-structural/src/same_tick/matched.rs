@@ -224,42 +224,19 @@ fn selection<'dae>(
     }
 }
 
-/// An integer subscript built from literals and the domain's own binders.
+/// An integer subscript proved at the row's domain point: literals, the
+/// domain's binders, constants and structural parameters, as the projection
+/// proves them. Runtime parameters and dynamic values decline.
 fn binder_integer<'dae>(
     view: dae::DaeView<'dae>,
     domain: Option<dae::DomainId<'dae>>,
     expression: dae::ExprId<'dae>,
     binders: &[i64],
 ) -> Option<i64> {
-    match view.expression(expression)?.operation() {
-        dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(value)) => Some(*value),
-        dae::ExpressionOperation::Coordinate(dae::CoordinateView::Binder(binder))
-            if Some(binder.domain()) == domain =>
-        {
-            binders
-                .get(usize::try_from(binder.ordinal()).ok()?)
-                .copied()
-        }
-        dae::ExpressionOperation::Unary {
-            operator: dae::UnaryOperator::Plus,
-            operand,
-        } => binder_integer(view, domain, operand, binders),
-        dae::ExpressionOperation::Unary {
-            operator: dae::UnaryOperator::Negate,
-            operand,
-        } => binder_integer(view, domain, operand, binders)?.checked_neg(),
-        dae::ExpressionOperation::Binary { operator, lhs, rhs } => {
-            let lhs = binder_integer(view, domain, lhs, binders)?;
-            let rhs = binder_integer(view, domain, rhs, binders)?;
-            match operator {
-                dae::BinaryOperator::Add => lhs.checked_add(rhs),
-                dae::BinaryOperator::Subtract => lhs.checked_sub(rhs),
-                dae::BinaryOperator::Multiply => lhs.checked_mul(rhs),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+    let points = domain
+        .map(|domain| vec![(domain, binders.to_vec())])
+        .unwrap_or_default();
+    rumoca_eval_dae::FunctionCallContext::integer_at_domain_point(view, expression, &points)
 }
 
 /// Row-major ordinal of a binder tuple in its structured domain.

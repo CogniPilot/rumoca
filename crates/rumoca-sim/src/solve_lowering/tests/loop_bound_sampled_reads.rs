@@ -132,14 +132,23 @@ fn loop_defined_arrays_read_this_ticks_values() {
             "      count := pre(count) + (if arriving[1] + arriving[2] > 1.5 then 1 else 0);\n",
             "    end when;\n",
             "  end Source;\n",
-            "  Machine machine[2];\n",
+            "  constant Integer machines = 2;\n",
+            "  Machine machine[machines];\n",
             "  Real lifted[2];\n",
+            "  Real offer[machines + 2];\n",
             "  Real table[2, 2];\n",
             "  Source source[2];\n",
             "  discrete Real liftedCount(start=0, fixed=true);\n",
+            "  discrete Real offerCount(start=0, fixed=true);\n",
             "equation\n",
             "  for b in 1:2 loop\n",
             "    lifted[b] = sum(machine[m].working * (if m == b then 1 else 0) for m in 1:2);\n",
+            "  end for;\n",
+            "  for m in 1:machines loop\n",
+            "    offer[m] = machine[m].working;\n",
+            "  end for;\n",
+            "  for p in 1:2 loop\n",
+            "    offer[machines + p] = 1 - machine[p].working;\n",
             "  end for;\n",
             "  for s in 1:2 loop\n",
             "    for m in 1:2 loop\n",
@@ -150,6 +159,7 @@ fn loop_defined_arrays_read_this_ticks_values() {
             "algorithm\n",
             "  when sample(1, 1) then\n",
             "    liftedCount := pre(liftedCount) + (if lifted[1] + lifted[2] > 1.5 then 1 else 0);\n",
+            "    offerCount := pre(offerCount) + (if offer[1] + offer[2] - offer[3] - offer[4] > 1.5 then 1 else 0);\n",
             "  end when;\n",
             "end ArrayRows;\n",
         ),
@@ -165,7 +175,12 @@ fn loop_defined_arrays_read_this_ticks_values() {
         },
     )
     .expect("the loop-defined arrays should simulate");
-    for name in ["liftedCount", "source[1].count", "source[2].count"] {
+    for name in [
+        "liftedCount",
+        "offerCount",
+        "source[1].count",
+        "source[2].count",
+    ] {
         let count = column(&result, name);
         for (k, time) in result.times.iter().enumerate() {
             assert!(
