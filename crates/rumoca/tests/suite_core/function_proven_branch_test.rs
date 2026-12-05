@@ -763,3 +763,37 @@ fn a_dead_arm_literal_mismatch_beside_an_input_extent_is_still_rejected() {
         "unexpected diagnostic: {rendered}"
     );
 }
+
+/// The dependence on an input is followed through a local's binding: `w`'s
+/// extent reads `n`, and `n = m - 1` reads the input. The `m == 1` arm, dead
+/// for `m = 3`, assigns `fill(0, 0)` to `w[2]` under the specialization's
+/// values only, so the function is accepted and the executed arm's value is
+/// computed.
+#[test]
+fn a_dead_arm_extent_that_reaches_the_input_through_a_local_is_exempt() {
+    let source = r#"
+within;
+function vialocal
+  input Integer m;
+  output Real y;
+protected
+  Integer n = m - 1;
+  Integer w[n];
+algorithm
+  if m == 1 then
+    w := fill(0, 0);
+    y := 0;
+  else
+    w := fill(1, m - 1);
+    y := sum(w);
+  end if;
+end vialocal;
+model ViaLocal
+  Real a;
+equation
+  a = vialocal(3);
+end ViaLocal;
+"#;
+    let report = evaluate(source, "ViaLocal", "ViaLocal.mo");
+    close(algebraic(&report, "a"), 2.0, "a");
+}

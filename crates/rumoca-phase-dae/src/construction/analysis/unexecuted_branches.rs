@@ -44,7 +44,7 @@ use super::*;
 ///   `fill(0, 0)` to `ind[nBase*(integer(m/nBase)-1)]` in the arm that runs for
 ///   `m = 1`, where the two agree, and that arm is dead for `m = 3`. Whether an
 ///   extent depends on an input is followed through declaration bindings of
-///   locals and outputs; an extent the analysis cannot place (a subscripted
+///   locals and outputs, in declaration order; an extent the analysis cannot place (a subscripted
 ///   target, a variable assigned only in the body) is compared as before.
 ///   Ranks are always compared, and so are extents fixed by the function text
 ///   alone. Executed statements are checked with the specialization's values
@@ -95,17 +95,15 @@ fn input_dependent_extents(function: &rumoca_core::Function) -> HashMap<VarName,
         .iter()
         .map(|input| VarName::new(&input.name))
         .collect();
-    loop {
-        let before = dependent.len();
-        for param in function.locals.iter().chain(&function.outputs) {
-            if let Some(binding) = &param.default
-                && reads_any(binding, &dependent)
-            {
-                dependent.insert(VarName::new(&param.name));
-            }
-        }
-        if dependent.len() == before {
-            break;
+    // One pass in declaration order: a binding that reads a later declaration
+    // is not value-proven by the function shape proof, so nothing this pass
+    // misses can reach an assignment check. Missing a dependence only keeps
+    // the comparison as before.
+    for param in function.locals.iter().chain(&function.outputs) {
+        if let Some(binding) = &param.default
+            && reads_any(binding, &dependent)
+        {
+            dependent.insert(VarName::new(&param.name));
         }
     }
     let inputs: HashSet<&str> = function
