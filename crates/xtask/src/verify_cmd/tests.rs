@@ -708,6 +708,13 @@ fn shards_and_the_merge_in_ci_require_the_run_s_pinned_asset() {
             ..judged.clone()
         };
         super::msl_quality_baseline::require_pinned_asset_in_ci(&pinned, true).unwrap();
+        // The nightly lane judges against the checked-in baseline and reads
+        // no promoted asset, so it has none to pin.
+        let checked_in = VerifyMslParityArgs {
+            no_remote_quality_baseline: true,
+            ..judged.clone()
+        };
+        super::msl_quality_baseline::require_pinned_asset_in_ci(&checked_in, true).unwrap();
     }
     super::msl_quality_baseline::require_pinned_asset_in_ci(&VerifyMslParityArgs::default(), true)
         .unwrap();
