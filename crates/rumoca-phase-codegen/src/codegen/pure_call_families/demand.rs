@@ -60,7 +60,7 @@ impl Demand {
 }
 
 struct ScalarDemands<'a> {
-    values: BTreeSet<(usize, bool, Vec<bool>)>,
+    values: BTreeSet<(usize, bool, bool, Vec<bool>)>,
     bound: BTreeSet<(Demand, bool)>,
     symbols: &'a [u32],
     fixed: &'a BTreeMap<usize, bool>,
@@ -77,7 +77,14 @@ impl SolveVisitor for ScalarDemands<'_> {
         self.values.extend(
             solve::ScalarCallDemand::in_program(ops)
                 .into_values()
-                .map(|call| (call.owner.index() as usize, call.directional, call.reads)),
+                .map(|call| {
+                    (
+                        call.owner.index() as usize,
+                        call.directional,
+                        call.observation,
+                        call.reads,
+                    )
+                }),
         );
         for call in solve::ScalarBooleanCall::in_program(ops).into_values() {
             let Some(&family) = self.symbols.get(call.owner().index() as usize) else {
@@ -123,33 +130,32 @@ impl PureCallFamilies {
     pub(super) fn link_demands(
         &mut self,
         table: &solve::SolvePureCallTable,
-        scalar: impl IntoIterator<Item = (usize, bool, Vec<bool>)>,
+        scalar: impl IntoIterator<Item = (usize, bool, bool, Vec<bool>)>,
         bound: BTreeSet<(Demand, bool)>,
     ) -> Result<(), CodegenError> {
         let linker = program::Linker {
             table,
             symbols: &self.symbols,
         };
-        let mut scalar = scalar
-            .into_iter()
-            .map(|(owner, directional, reads)| {
-                Ok(Demand {
-                    family: linker.family(owner)?,
-                    directional,
-                    reads,
-                    constant_booleans: Vec::new(),
-                })
-            })
-            .collect::<Result<BTreeSet<_>, CodegenError>>()?;
+        let mut entries = bound;
+        for (owner, directional, observation, reads) in scalar {
+            let demand = Demand {
+                family: linker.family(owner)?,
+                directional,
+                reads,
+                constant_booleans: Vec::new(),
+            };
+            entries.insert((demand, observation));
+        }
+        let mut scalar = BTreeSet::new();
         let mut observations = BTreeSet::new();
-        for (demand, observation) in bound {
-            if !linker.admits_bound_inputs(&demand) {
-                continue;
-            }
-            if observation {
-                observations.insert(demand);
-            } else {
-                scalar.insert(demand);
+        for (demand, observation) in entries {
+            if linker.admits_bound_inputs(&demand) {
+                if observation {
+                    observations.insert(demand);
+                } else {
+                    scalar.insert(demand);
+                }
             }
         }
         let mut pending = scalar.clone();
