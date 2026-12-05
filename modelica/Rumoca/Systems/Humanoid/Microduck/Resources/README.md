@@ -4,4 +4,4 @@ Pollen Robotics publishes the detailed body used in Ocean Web. Open the simulato
 
 Pollen Robotics licenses the original robot description under Apache-2.0 and the body meshes under CC BY-NC-SA 4.0. The GLB is a conversion of those meshes. The catalog thumbnail is a schematic drawn from the joint origins in the robot description. [Pollen's model license notice](https://github.com/pollen-robotics/microduck_rl/blob/develop/LICENSE-MODELS.md) · [Mesh license terms](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
-Equipping roller skates plays [Rise03](Audio/skate-level-up.mp3) by WobbleBoxx Workshop. The bundled MP3 was encoded from the original AIFF. [Original sound pack](https://opengameart.org/content/level-up-power-up-coin-get-13-sounds) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+Equipping roller skates plays [Rise03](Audio/skate-level-up.mp3). Removing them plays [Downer01](Audio/skate-level-down.mp3). Both cues are by WobbleBoxx Workshop and were encoded from AIFF to MP3. [Original sound pack](https://opengameart.org/content/level-up-power-up-coin-get-13-sounds) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
