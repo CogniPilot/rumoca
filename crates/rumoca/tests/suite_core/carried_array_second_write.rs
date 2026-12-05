@@ -36,6 +36,8 @@ fn source(row_body: &str, result: &str) -> String {
   protected
     Real A[n, n];
     Real LU[n, n];
+    Real upper;
+    Real whole;
   algorithm
     for i in 1:n loop
       for j in 1:n loop
@@ -43,6 +45,16 @@ fn source(row_body: &str, result: &str) -> String {
       end for;
     end for;
     LU := eliminate(A);
+    upper := 0.0;
+    whole := 0.0;
+    for i in 1:n loop
+      for j in 1:n loop
+        whole := whole + LU[i, j] * (i * n + j);
+        if j >= i then
+          upper := upper + LU[i, j] * (i * n + j);
+        end if;
+      end for;
+    end for;
     s := {result};
   end work;
   Real s = work(20, time);
@@ -102,6 +114,10 @@ fn compiled(row_body: &str, result: &str) -> (u64, f64) {
         report.issued_carry_disagreements, 0,
         "every issued in-place carry is placed in place"
     );
+    assert_eq!(
+        report.issued_carry_off_path, 0,
+        "every fold with an issued in-place carry runs in place"
+    );
     let largest = report
         .entries
         .iter()
@@ -145,15 +161,16 @@ fn a_second_write_to_the_carried_array_keeps_the_update_in_place() {
             "a second write {name} the inner loop copies the whole array ({copied} cells) in a loop"
         );
     }
-    // Exact values: every form reaches the same last pivot, and both
-    // placements of the multiplier store the same factor.
-    let (_, pivot) = compiled(SINGLE, "LU[n, n]");
+    // Exact checksums, each entry weighted by its position: every form
+    // leaves the same upper triangle (the eliminated rows), and both
+    // placements of the multiplier leave the same whole matrix.
+    let (_, upper) = compiled(SINGLE, "upper");
     for body in [BEFORE, AFTER] {
-        assert_eq!(compiled(body, "LU[n, n]").1, pivot, "the last pivot");
+        assert_eq!(compiled(body, "upper").1, upper, "the upper triangle");
     }
     assert_eq!(
-        compiled(BEFORE, "LU[n, 1]").1,
-        compiled(AFTER, "LU[n, 1]").1,
-        "the stored multiplier"
+        compiled(BEFORE, "whole").1,
+        compiled(AFTER, "whole").1,
+        "the whole factored matrix"
     );
 }
