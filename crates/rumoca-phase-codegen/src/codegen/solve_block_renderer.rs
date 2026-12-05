@@ -157,18 +157,22 @@ pub(super) fn solve_block_value(
     collect_literals(&json, &mut literals);
     mark_aliased_loads(&mut json);
     pass_through::mark_pass_through(&mut json);
-    for owner in ["/startup", "/recalibrate", "/do_step"] {
-        if let Some(program) = json.pointer_mut(owner) {
-            allocate_pools(program);
+    for (owner, program) in [
+        ("/startup", block.startup().program()),
+        ("/recalibrate", block.recalibrate().program()),
+        ("/do_step", block.do_step().program()),
+    ] {
+        if let Some(owner) = json.pointer_mut(owner) {
+            place_pools(owner, program)?;
         }
     }
     if let Some(owners) = json
         .pointer_mut("/functions/owners")
         .and_then(serde_json::Value::as_array_mut)
     {
-        for owner in owners {
+        for (owner, issued) in owners.iter_mut().zip(block.functions().owners()) {
             if let Some(body) = owner.get_mut("body") {
-                allocate_pools(body);
+                place_pools(body, issued.body())?;
             }
         }
     }
@@ -286,211 +290,43 @@ fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>)
     }
 }
 
-/// One array register's storage demand within an owner: the program it
-/// belongs to (a JSON pointer below the owner), its id, its live interval in
-/// the owner's depth-first operation order, and its storage key.
-struct Demand {
-    program: String,
-    register: usize,
-    first: usize,
-    last: usize,
-    key: serde_json::Value,
-}
-
-/// Share instance-scratch storage between array registers of one owner
-/// whose live intervals do not overlap, as `pool_of[register] = k` on each
-/// (nested) program and a `pools` list on the owner. Every operation is
-/// numbered depth-first; a register's interval spans its definition to its
-/// last reference, and every register an operation with nested programs
-/// references (captures, carried values, destinations) counts as referenced
-/// for that operation's whole span, so a value a region or loop reads stays
-/// live throughout it. Intervals are inclusive and only strictly disjoint
-/// ones share, so no operation ever reads and writes one storage.
-/// Registers already served elsewhere (read in place, forwarded, updated in
-/// place, unread constants) get no storage, and scalars are C locals.
-fn allocate_pools(owner: &mut serde_json::Value) {
-    let mut demands = Vec::new();
-    let mut clock = 0usize;
-    collect_demands(owner, String::new(), &mut clock, &mut demands);
-    demands.sort_by_key(|demand| (demand.first, demand.last));
-    let mut pools: Vec<(serde_json::Value, usize)> = Vec::new();
-    let mut placed = Vec::new();
-    for demand in &demands {
-        let pool = pools
+/// Copy an owner's issued pools (Solve IR's `TypedProgram::frame_layout`) onto
+/// its serialized form, where the templates read them: `pools` on the owner
+/// and `pool_of` on the owner and on every program nested in it. Nothing is
+/// decided here.
+fn place_pools(owner: &mut serde_json::Value, program: &TypedProgram) -> Result<(), CodegenError> {
+    let issued = program.frame_layout().map_err(CodegenError::template)?;
+    let form = |error: serde_json::Error| CodegenError::template(format!("frame pools: {error}"));
+    for pooled in issued.programs() {
+        let pointer: String = pooled
+            .path()
             .iter()
-            .position(|(key, end)| *key == demand.key && *end < demand.first)
-            .unwrap_or_else(|| {
-                pools.push((demand.key.clone(), 0));
-                pools.len() - 1
-            });
-        pools[pool].1 = demand.last;
-        placed.push((demand.program.clone(), demand.register, pool));
-    }
-    for (program, register, pool) in placed {
-        if let Some(entry) = owner
-            .pointer_mut(&format!("{program}/pool_of"))
-            .and_then(serde_json::Value::as_array_mut)
-            .and_then(|table| table.get_mut(register))
-        {
-            *entry = serde_json::Value::from(pool);
-        }
+            .map(|step| {
+                format!(
+                    "/operations/{}/operation/{}/body",
+                    step.operation(),
+                    step.region().field()
+                )
+            })
+            .collect();
+        let nested = owner
+            .pointer_mut(&pointer)
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or_else(|| {
+                CodegenError::template(format!("frame pools: no program at {pointer}"))
+            })?;
+        nested.insert(
+            "pool_of".to_owned(),
+            serde_json::to_value(pooled.pool_of()).map_err(form)?,
+        );
     }
     if let Some(fields) = owner.as_object_mut() {
         fields.insert(
             "pools".to_owned(),
-            serde_json::Value::Array(pools.into_iter().map(|(key, _)| key).collect()),
+            serde_json::to_value(issued.pools()).map_err(form)?,
         );
     }
-}
-
-fn collect_demands(
-    program: &mut serde_json::Value,
-    path: String,
-    clock: &mut usize,
-    demands: &mut Vec<Demand>,
-) {
-    let Some(register_types) = program
-        .get("register_types")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-    else {
-        return;
-    };
-    let served = |table: &str, register: usize| {
-        program
-            .get(table)
-            .and_then(|table| table.get(register))
-            .is_some_and(|entry| !entry.is_null() && *entry != false)
-    };
-    let pooled: Vec<bool> = register_types
-        .iter()
-        .enumerate()
-        .map(|(register, value_type)| {
-            value_type["scalar_count"].as_u64().unwrap_or(0) > 1
-                && !["alias_of", "forward_to", "same_as"]
-                    .iter()
-                    .any(|table| served(table, register))
-                && program["unread"].get(register) != Some(&serde_json::Value::from("dead"))
-        })
-        .collect();
-    // Reference intervals, with each in-place update's destination folded into
-    // the aggregate whose storage it names.
-    let mut root: Vec<usize> = (0..register_types.len()).collect();
-    if let Some(shared) = program.get("same_as").and_then(serde_json::Value::as_array) {
-        for (register, aggregate) in shared.iter().enumerate() {
-            if let Some(aggregate) = aggregate.as_u64().and_then(|id| usize::try_from(id).ok()) {
-                root[register] = aggregate;
-            }
-        }
-    }
-    let resolve = |mut register: usize| {
-        while root[register] != register {
-            register = root[register];
-        }
-        register
-    };
-    let mut interval: Vec<Option<(usize, usize)>> = vec![None; register_types.len()];
-    if let Some(operations) = program
-        .get_mut("operations")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for (index, issued) in operations.iter_mut().enumerate() {
-            let start = *clock;
-            *clock += 1;
-            let operation = &mut issued["operation"];
-            let mut programs = Vec::new();
-            find_programs(
-                operation,
-                format!("{path}/operations/{index}/operation"),
-                &mut programs,
-            );
-            for (pointer, child) in programs {
-                collect_demands(child, pointer, clock, demands);
-            }
-            let end = (*clock).max(start + 1) - 1;
-            let mut referenced = Vec::new();
-            op_registers(operation, &mut referenced);
-            for register in referenced.into_iter().filter(|id| *id < root.len()) {
-                let register = resolve(register);
-                let slot = &mut interval[register];
-                *slot = Some(match *slot {
-                    None => (start, end),
-                    Some((first, last)) => (first.min(start), last.max(end)),
-                });
-            }
-        }
-    }
-    for (register, span) in interval.iter().enumerate() {
-        if let (true, Some((first, last))) = (pooled[register], span) {
-            demands.push(Demand {
-                program: path.clone(),
-                register,
-                first: *first,
-                last: *last,
-                key: serde_json::json!({
-                    "scalar": register_types[register]["scalar"],
-                    "scalar_count": register_types[register]["scalar_count"],
-                }),
-            });
-        }
-    }
-    if let Some(fields) = program.as_object_mut() {
-        fields.insert(
-            "pool_of".to_owned(),
-            serde_json::Value::Array(vec![serde_json::Value::Null; register_types.len()]),
-        );
-    }
-}
-
-/// The nested programs of an operation, with their JSON pointers.
-fn find_programs<'v>(
-    value: &'v mut serde_json::Value,
-    path: String,
-    found: &mut Vec<(String, &'v mut serde_json::Value)>,
-) {
-    if value.get("operations").is_some() {
-        found.push((path, value));
-        return;
-    }
-    match value {
-        serde_json::Value::Object(fields) => {
-            for (key, field) in fields.iter_mut() {
-                let pointer = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-                find_programs(field, pointer, found);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for (index, item) in items.iter_mut().enumerate() {
-                find_programs(item, format!("{path}/{index}"), found);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Every number an operation names outside its slot, owner and placement,
-/// nested programs excluded: its registers, read or written (over-reporting
-/// only lengthens intervals).
-fn op_registers(value: &serde_json::Value, registers: &mut Vec<usize>) {
-    match value {
-        serde_json::Value::Number(number) => {
-            registers.extend(number.as_u64().and_then(|id| usize::try_from(id).ok()));
-        }
-        serde_json::Value::Array(items) => {
-            items.iter().for_each(|item| op_registers(item, registers))
-        }
-        serde_json::Value::Object(fields) => {
-            if fields.contains_key("operations") {
-                return;
-            }
-            for (key, field) in fields {
-                if !matches!(key.as_str(), "slot" | "owner" | "static_offset") {
-                    op_registers(field, registers);
-                }
-            }
-        }
-        _ => {}
-    }
+    Ok(())
 }
 
 /// Every `real32`/`real64` constant kind in the serialized programs.
