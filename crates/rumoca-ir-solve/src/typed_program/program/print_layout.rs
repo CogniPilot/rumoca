@@ -16,7 +16,9 @@ use super::{
 };
 use crate::{SolveArithmeticProfile, SolveScalarType};
 
+mod constant_tables;
 mod storage;
+use constant_tables::ConstantTables;
 use storage::{StorageInputs, StorageLayout};
 
 /// Everything a C printer reads beside the program: the loads read in place,
@@ -31,6 +33,7 @@ pub(super) struct PrintLayout {
     static_offsets: Box<[Option<u64>]>,
     else_chains: Box<[Option<SolveElseLink>]>,
     storage_layout: StorageLayout,
+    constant_tables: ConstantTables,
 }
 
 /// Why a [`PrintLayout`] could not be built: a form its storage decisions
@@ -65,6 +68,7 @@ impl PrintLayout {
             static_offsets,
             else_chains,
             storage_layout,
+            constant_tables: ConstantTables::of(program),
         })
     }
 }
@@ -132,7 +136,7 @@ impl<T: Serialize> Serialize for PrintLayoutTable<'_, T> {
 
 impl Serialize for TypedProgram {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        /// The serialized form: the program, its derived plans, and the four
+        /// The serialized form: the program, its derived plans, and the
         /// print-layout tables under the names a printer reads.
         #[derive(Serialize)]
         #[serde(rename = "TypedProgram")]
@@ -154,6 +158,8 @@ impl Serialize for TypedProgram {
             else_chains: PrintLayoutTable<'a, Box<[Option<SolveElseLink>]>>,
             #[serde(serialize_with = "storage_plan::derived")]
             storage_layout: PrintLayoutTable<'a, StorageLayout>,
+            #[serde(serialize_with = "storage_plan::derived")]
+            constant_tables: PrintLayoutTable<'a, ConstantTables>,
         }
         Form {
             arithmetic: &self.arithmetic,
@@ -167,6 +173,7 @@ impl Serialize for TypedProgram {
             static_offsets: PrintLayoutTable::new(self, |layout| &layout.static_offsets),
             else_chains: PrintLayoutTable::new(self, |layout| &layout.else_chains),
             storage_layout: PrintLayoutTable::new(self, |layout| &layout.storage_layout),
+            constant_tables: PrintLayoutTable::new(self, |layout| &layout.constant_tables),
         }
         .serialize(serializer)
     }

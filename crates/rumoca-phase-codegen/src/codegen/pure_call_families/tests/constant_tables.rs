@@ -1,0 +1,94 @@
+use super::*;
+
+fn lookup_table(update: bool) -> solve::SolvePureCallTable {
+    let profile = profile();
+    let index = solve::SolveValueType::scalar(solve::SolveScalarType::integer(profile));
+    let scalar = solve::SolveValueType::scalar(solve::SolveScalarType::real(profile));
+    solve::SolvePureCallTable::construct(profile, |table| {
+        table.add_owner(
+            identity(1900),
+            vec![index],
+            vec![solve::SolvePureCallOutput::result(scalar)],
+            span(1900),
+            |builder, inputs, outputs| {
+                let index = builder.load(inputs[0], span(1901))?;
+                let numbers = [-0.0, f64::from_bits(1)]
+                    .into_iter()
+                    .chain((1..=13).map(f64::from));
+                let mut constants = numbers
+                    .map(|value| {
+                        builder.constant(solve::SolveValue::real(profile, value), span(1902))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let integer = builder
+                    .constant(solve::SolveValue::integer(profile, 14).unwrap(), span(1902))?;
+                constants.push(builder.convert(
+                    solve::SolveConversionOperator::IntegerToReal,
+                    integer,
+                    span(1902),
+                )?);
+                let mut aggregate =
+                    builder.construct_aggregate(&constants, vec![16], span(1903))?;
+                if update {
+                    aggregate =
+                        builder.update_element(aggregate, constants[0], &[index], span(1904))?;
+                }
+                let value = builder.project_element_dynamic(aggregate, &[index], span(1905))?;
+                // Preserve a scalar reader outside the literal constructor.
+                let result = builder.binary(
+                    solve::SolveBinaryOperator::Multiply,
+                    value,
+                    constants[2],
+                    span(1906),
+                )?;
+                builder.store(outputs[0], result, span(1907))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+fn render(table: &solve::SolvePureCallTable) -> String {
+    let families = PureCallFamilies::new(table).unwrap();
+    let mut environment = super::super::super::create_environment();
+    environment
+        .add_template(
+            "constant_tables",
+            r#"{% from "fmi-typed-functions.jinja" import functions %}{{ functions(table) }}"#,
+        )
+        .unwrap();
+    environment
+        .get_template("constant_tables")
+        .unwrap()
+        .render(minijinja::context! { table => families.owners_value() })
+        .unwrap()
+}
+
+#[test]
+fn a_read_only_table_is_static_and_keeps_exact_bits() {
+    let source = render(&lookup_table(false));
+    assert!(source.contains("static const double"), "{source}");
+    assert!(source.contains("-0x0.0000000000000p-1022"), "{source}");
+    assert!(source.contains("0x0.0000000000001p-1022"), "{source}");
+    assert!(!source.contains("INT64_C(14)"), "{source}");
+    assert!(source.contains("0x1.c000000000000p3"), "{source}");
+    assert!(
+        !source.contains("rumoca_real64(UINT64_C(9223372036854775808))"),
+        "{source}"
+    );
+    assert!(
+        source.contains("rumoca_real64(UINT64_C(4607182418800017408))"),
+        "{source}"
+    );
+}
+
+#[test]
+fn a_table_consumed_by_an_update_keeps_owned_storage() {
+    let source = render(&lookup_table(true));
+    assert!(!source.contains("static const double"), "{source}");
+    assert!(
+        source.contains("rumoca_real64(UINT64_C(9223372036854775808))"),
+        "{source}"
+    );
+}

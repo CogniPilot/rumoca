@@ -15,6 +15,16 @@
     through unconverted (nonempty; an empty type keeps its one-element local). -#}
 {%- macro direct(ty) -%}{% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" and ty.scalar_count > 0 %}1{% endif %}{%- endmacro %}
 
+{%- macro constant_table(id, ty, values) -%}
+static const {{ ctype(ty) }} r{{ id }}[{{ values|length }}]={
+{% for value in values -%}
+{% if value.kind == "integer" %}{{ integer(value.bits) }}
+{%- elif value.kind == "boolean" %}{{ "true" if value.bits else "false" }}
+{%- else %}{{ value.bits|c_hex_real(value.kind == "real32") }}{% endif %},
+{% endfor -%}
+}; (void)r{{ id }};
+{% endmacro %}
+
 {#- A device build (C++) takes no address of a compound literal: its argument
     arrays are named. -#}
 {%- macro register_pointers(registers, unused) -%}
@@ -268,6 +278,8 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set row_kernels = products.kernels|default({}) -%}
 {#- Edit regions publish deltas and may omit their source registers entirely. -#}
 {% set homes = [] if carries else program.storage.aliases.homes|default([]) -%}
+{% set static_tables = {} if carries or device else program.constant_tables.values|default({}) -%}
+{% set unused_literals = { } if carries or device else program.constant_tables.omitted_registers|default({}) -%}
 {% for issued in program.operations -%}
 {% set op = issued.operation -%}
 {% set child = name ~ "_region_" ~ loop.index0 -%}
@@ -331,7 +343,10 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% for ty in program.register_types -%}
 {% set id = loop.index0 -%}
 {% set root = register_root(homes, id) -%}
-{% if id in patches.direct_registers -%}
+{% if id|string in static_tables -%}
+{{ constant_table(id, ty, static_tables[id|string]) -}}
+{% elif id|string in unused_literals -%}
+{% elif id in patches.direct_registers -%}
 {% for carry in direct_carries if id in carry.change.registers -%}
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)out[{{ carry.output }}]; (void)r{{ id }};
 {% endfor -%}
@@ -346,7 +361,7 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) %}{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
+{% for issued in program.operations %}{% set op = issued.operation %}{% if issued.omitted|default(false) or (op.destination is defined and (op.destination|string in static_tables or op.destination|string in unused_literals)) %}{% elif op.operation == "load" and op.destination in alias.ids %}const {{ ctype(program.register_types[op.destination]) }}* r{{ op.destination }} = s{{ op.slot }}; (void)r{{ op.destination }};
 {% elif loop.index0 not in edited_stores -%}
 {% set read = patches.reads|selectattr("operation", "equalto", loop.index0)|first|default(none) -%}
 {% if read -%}

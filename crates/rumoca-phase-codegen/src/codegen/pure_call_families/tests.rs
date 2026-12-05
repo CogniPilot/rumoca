@@ -1,4 +1,5 @@
 mod assertion_carrier;
+mod constant_tables;
 #[cfg(target_os = "linux")]
 mod fold_edit;
 #[cfg(target_os = "linux")]
