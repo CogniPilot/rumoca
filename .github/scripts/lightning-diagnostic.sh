@@ -5,9 +5,8 @@
 # run on an Intel Xeon 6975P-C, so the time is either not subnormal
 # arithmetic or not on the thread the flush covers. This runs the model's
 # focused re-measure plain and flushed, sampling every rumoca-worker thread's
-# CPU time, and where perf can be installed counts cycles and instructions
-# over the whole run and profiles it, with the JIT's functions named. It
-# never fails the job.
+# CPU time, and records perf counters and a profile of the run where perf
+# can be installed. It never fails the job.
 set -uo pipefail
 MODEL=Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine
 OUT=target/msl/lightning-diagnostic
@@ -48,45 +47,9 @@ sample_threads() {
   done
 }
 
-# From the worker's Sim 'started' event to its 'completed' event (or its
-# exit), count cycles and instructions over the whole run, and profile its
-# first 30 s. PERF_BUILDID_DIR (set in run) makes cranelift-jit write
-# /tmp/perf-<pid>.map, so the profile names the JIT-compiled functions.
+# Profile only once the worker reports its Sim stage started, so the windows
+# cover the run and not compile, build or IC; give up after 400 s.
 profile_run() {
-  local label=$1
-  local waited=0
-  local progress="$OUT/$label/model_worker/*/progress.jsonl"
-  until grep -qs '"phase":"Sim","event":"started"' $progress; do
-    sleep 2
-    waited=$((waited + 2))
-    [ "$waited" -lt 400 ] || return 0
-  done
-  echo "Sim started after ${waited} s; profiling" > "$OUT/perf-start-$label.txt"
-  local pid
-  pid=$(worker_pids | head -1)
-  [ -n "$pid" ] || return 0
-  # perf stat counts the worker for as long as its command runs: a wait for
-  # the Sim 'completed' event or the worker's exit.
-  local until_done="$OUT/until-sim-done-$label.sh"
-  cat > "$until_done" << WAIT
-#!/usr/bin/env bash
-until grep -qs '"phase":"Sim","event":"completed"' $progress || ! kill -0 $pid 2> /dev/null; do
-  sleep 1
-done
-WAIT
-  chmod +x "$until_done"
-  sudo perf stat -e task-clock,cycles,instructions,branch-misses,context-switches \
-    -p "$pid" -o "$OUT/perf-stat-$label.txt" -- "$until_done" &
-  local stat=$!
-  sudo perf record -F 499 -g -p "$pid" -o "$OUT/perf-$label.data" -- sleep 30 > /dev/null 2>&1
-  wait "$stat"
-  sudo perf report -i "$OUT/perf-$label.data" --force --stdio --no-children --sort comm,dso,symbol 2> /dev/null \
-    | grep -v '^#' | grep -v '^$' | head -60 > "$OUT/perf-report-$label.txt"
-  ls /tmp/perf-*.map > /dev/null 2>&1 \
-    && echo "perf maps: $(cat /tmp/perf-*.map | wc -l) JIT functions" >> "$OUT/perf-start-$label.txt"
-}
-
-run() {
   local label=$1
   local waited=0
   until grep -qs '"phase":"Sim","event":"started"' "$OUT/$label"/model_worker/*/progress.jsonl; do
@@ -110,8 +73,6 @@ run() {
 run() {
   local label=$1
   shift
-  export PERF_BUILDID_DIR="$OUT/buildid"
-  mkdir -p "$PERF_BUILDID_DIR"
   sample_threads > "$OUT/threads-$label.log" &
   local sampler=$!
   local profiler=""
