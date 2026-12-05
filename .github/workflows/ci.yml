@@ -1578,19 +1578,6 @@ jobs:
       - name: Record the runner CPU
         run: bash .github/scripts/record-runner-cpu.sh
 
-      # Diagnostic: the cost of subnormal arithmetic on this runner, to size a
-      # speed reading that includes it. The change that adds that reading to the
-      # MSL speed gauge replaces this step. Never fails the job.
-      - name: Measure the runner's subnormal cost
-        continue-on-error: true
-        timeout-minutes: 5
-        run: |
-          for flags in "-O2" "-O2 -fno-tree-vectorize"; do
-            echo "== gcc $flags"
-            gcc $flags -fopt-info-vec-optimized -o "$RUNNER_TEMP/subnormal-cost" .github/scripts/subnormal-cost.c
-            "$RUNNER_TEMP/subnormal-cost"
-          done
-
       - name: Reclaim runner disk
         # Hosted runners ship toolchains this job never uses; three jobs ran out of disk on 2026-11-02.
         shell: bash
