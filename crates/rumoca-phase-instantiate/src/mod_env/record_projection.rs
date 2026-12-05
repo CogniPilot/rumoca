@@ -30,7 +30,7 @@ pub(crate) struct RecordBindingProjection<'a> {
     pub(crate) source_scope: Option<ast::QualifiedName>,
     /// The hierarchy level the record binding was set on (MLS §8.6.2); each
     /// field binding projected from it was set on the same level.
-    pub(crate) level: Option<u32>,
+    pub(crate) level: u32,
     pub(crate) each: bool,
 }
 
@@ -175,8 +175,8 @@ pub(crate) fn propagate_record_binding_to_fields(
                 binding.source_scope.clone(),
                 binding.each,
                 false,
-            )
-            .at_level(binding.level),
+                binding.level,
+            ),
         );
         projected_keys.insert(field_qn, ());
     }

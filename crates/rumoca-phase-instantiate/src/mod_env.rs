@@ -54,7 +54,7 @@ struct ScopedInsertContext<'a> {
     shifted_parent_keys: &'a IndexMap<ast::QualifiedName, ()>,
     source_scope: Option<ast::QualifiedName>,
     /// The hierarchy level these modifications are written on (MLS §8.6.2).
-    level: Option<u32>,
+    level: u32,
     /// Import aliases of the class that wrote these modifications (MLS §13.2).
     imports: &'a [(String, String)],
 }
@@ -82,7 +82,7 @@ struct NestedModificationContext<'a> {
     effective_components: &'a IndexMap<String, ast::Component>,
     tree: &'a ast::ClassTree,
     source_scope: Option<ast::QualifiedName>,
-    level: Option<u32>,
+    level: u32,
     /// Import aliases of the class that wrote these modifications (MLS §13.2).
     imports: &'a [(String, String)],
 }
@@ -98,7 +98,7 @@ struct ScopedModifierBinding {
     value: ast::Expression,
     source: Option<ast::Expression>,
     source_scope: Option<ast::QualifiedName>,
-    level: Option<u32>,
+    level: u32,
     prefixes: ModifierPrefixes,
 }
 
@@ -298,11 +298,7 @@ fn inherited_modifier_source_metadata(
     expr: &ast::Expression,
     mod_env: &ast::ModificationEnvironment,
     enclosing_components: &IndexMap<String, ast::Component>,
-) -> Option<(
-    Option<ast::Expression>,
-    Option<ast::QualifiedName>,
-    Option<u32>,
-)> {
+) -> Option<(Option<ast::Expression>, Option<ast::QualifiedName>, u32)> {
     // A resolved reference to an enclosing declaration is a parameter
     // dependency. Its own lexical expression and scope remain authoritative.
     if let ast::Expression::ComponentReference(reference) = expr
@@ -506,8 +502,8 @@ fn preserve_redeclare_class_modifier(
             resolved_class_mod,
             None,
             eval_ctx.insert_ctx.source_scope.clone(),
-        )
-        .at_level(eval_ctx.insert_ctx.level),
+            eval_ctx.insert_ctx.level,
+        ),
     );
 }
 
@@ -576,8 +572,8 @@ fn insert_scoped_modifier_binding(
             source_scope,
             prefixes.each,
             prefixes.final_,
-        )
-        .at_level(level),
+            level,
+        ),
     );
     Ok(())
 }
@@ -700,8 +696,8 @@ fn enclosing_modifier_scope(ctx: &InstantiateContext) -> ast::QualifiedName {
 /// The hierarchy level of the class that writes the current component's
 /// modifiers (MLS §8.6.2): 1 for the top-level model, one more per component
 /// level, which is the length of the component's own path.
-fn modifier_level(ctx: &InstantiateContext) -> Option<u32> {
-    u32::try_from(ctx.current_path().parts.len()).ok()
+fn modifier_level(ctx: &InstantiateContext) -> u32 {
+    u32::try_from(ctx.current_path().parts.len()).unwrap_or(u32::MAX)
 }
 
 fn collect_structural_integer_fields_from_sibling_reference(
@@ -1203,8 +1199,8 @@ fn nested_modifier_binding(
         nested_ctx.source_scope.clone(),
         prefixes.each,
         prefixes.final_,
-    )
-    .at_level(nested_ctx.level))
+        nested_ctx.level,
+    ))
 }
 
 fn preserves_source_scoped_attribute(attr_name: &str) -> bool {

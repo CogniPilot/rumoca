@@ -408,11 +408,10 @@ pub struct ModificationValue {
     pub source_scope: Option<QualifiedName>,
     /// The model component hierarchy level this modification was written on:
     /// 1 for a modifier in the top-level model, one more for each component
-    /// level below it (MLS §8.6.2). Recorded when the modification enters the
-    /// environment and carried unchanged as it is shifted down to its target;
-    /// `None` for a value no level was recorded for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub level: Option<u32>,
+    /// level below it (MLS §8.6.2). Every constructor takes it, so a
+    /// modification cannot enter the environment without one, and it is carried
+    /// unchanged as the modification is shifted down to its target.
+    pub level: u32,
     /// True if the modification has `each` prefix.
     pub each: bool,
     /// True if the modification has `final` prefix.
@@ -420,15 +419,16 @@ pub struct ModificationValue {
 }
 
 impl ModificationValue {
-    /// Create a simple modification value without `each` or `final` prefixes.
+    /// Create a simple modification value without `each` or `final` prefixes,
+    /// written on hierarchy level `level`.
     ///
     /// This is the common case for most modifications.
-    pub fn simple(value: Expression) -> Self {
+    pub fn simple(value: Expression, level: u32) -> Self {
         Self {
             value,
             source: None,
             source_scope: None,
-            level: None,
+            level,
             each: false,
             final_: false,
         }
@@ -438,20 +438,20 @@ impl ModificationValue {
     ///
     /// MLS §7.2.5: `each` applies modification to array elements.
     /// MLS §7.2.6: `final` prevents further modification.
-    pub fn with_prefixes(value: Expression, each: bool, final_: bool) -> Self {
+    pub fn with_prefixes(value: Expression, each: bool, final_: bool, level: u32) -> Self {
         Self {
             value,
             source: None,
             source_scope: None,
-            level: None,
+            level,
             each,
             final_,
         }
     }
 
     /// Create a modification value with an explicit symbolic source expression.
-    pub fn with_source(value: Expression, source: Option<Expression>) -> Self {
-        Self::with_source_scope(value, source, None)
+    pub fn with_source(value: Expression, source: Option<Expression>, level: u32) -> Self {
+        Self::with_source_scope(value, source, None, level)
     }
 
     /// Create a modification value with source expression and lexical source scope.
@@ -459,8 +459,9 @@ impl ModificationValue {
         value: Expression,
         source: Option<Expression>,
         source_scope: Option<QualifiedName>,
+        level: u32,
     ) -> Self {
-        Self::with_source_scope_and_prefixes(value, source, source_scope, false, false)
+        Self::with_source_scope_and_prefixes(value, source, source_scope, false, false, level)
     }
 
     /// Create a modification value with source metadata and modifier prefixes.
@@ -470,22 +471,16 @@ impl ModificationValue {
         source_scope: Option<QualifiedName>,
         each: bool,
         final_: bool,
+        level: u32,
     ) -> Self {
         Self {
             value,
             source,
             source_scope,
-            level: None,
+            level,
             each,
             final_,
         }
-    }
-
-    /// Record the hierarchy level this modification was written on.
-    #[must_use]
-    pub fn at_level(mut self, level: Option<u32>) -> Self {
-        self.level = level;
-        self
     }
 }
 
@@ -1308,7 +1303,7 @@ mod tests {
     fn test_mod_env_add_and_get() {
         let mut env = ModificationEnvironment::new();
         let path = QualifiedName::from_dotted("x.start");
-        let value = ModificationValue::simple(test_expr("value_1"));
+        let value = ModificationValue::simple(test_expr("value_1"), 1);
 
         env.add(path.clone(), value);
 
@@ -1324,11 +1319,11 @@ mod tests {
         let path = QualifiedName::from_dotted("x.start");
 
         // First add (simulating outer modification)
-        let outer_value = ModificationValue::simple(test_expr("outer_10"));
+        let outer_value = ModificationValue::simple(test_expr("outer_10"), 1);
         env.add(path.clone(), outer_value);
 
         // Second add (simulating inner modification) - should NOT overwrite
-        let inner_value = ModificationValue::simple(test_expr("inner_5"));
+        let inner_value = ModificationValue::simple(test_expr("inner_5"), 1);
         env.add(path.clone(), inner_value);
 
         // Should still have the outer value
@@ -1342,7 +1337,7 @@ mod tests {
 
         // Add x.start modification
         let path = QualifiedName::from_ident("x").child("start");
-        let value = ModificationValue::simple(test_expr("start_42"));
+        let value = ModificationValue::simple(test_expr("start_42"), 1);
         env.add(path, value);
 
         // Look up via get_attr
@@ -1362,15 +1357,15 @@ mod tests {
         // Add modifications for different components
         env.add(
             QualifiedName::from_dotted("comp1.x.start"),
-            ModificationValue::simple(test_expr("c1_x")),
+            ModificationValue::simple(test_expr("c1_x"), 1),
         );
         env.add(
             QualifiedName::from_dotted("comp1.y.start"),
-            ModificationValue::simple(test_expr("c1_y")),
+            ModificationValue::simple(test_expr("c1_y"), 1),
         );
         env.add(
             QualifiedName::from_dotted("comp2.x.start"),
-            ModificationValue::simple(test_expr("c2_x")),
+            ModificationValue::simple(test_expr("c2_x"), 1),
         );
 
         assert_eq!(env.active.len(), 3);
@@ -1390,9 +1385,12 @@ mod tests {
 
     #[test]
     fn test_modification_value_simple() {
-        let value = ModificationValue::simple(Expression::Empty {
-            span: rumoca_core::Span::DUMMY,
-        });
+        let value = ModificationValue::simple(
+            Expression::Empty {
+                span: rumoca_core::Span::DUMMY,
+            },
+            1,
+        );
         assert!(!value.each);
         assert!(!value.final_);
         assert!(matches!(value.value, Expression::Empty { .. }));

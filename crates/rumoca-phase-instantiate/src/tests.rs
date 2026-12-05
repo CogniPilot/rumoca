@@ -241,7 +241,7 @@ fn test_extract_attributes_preserves_local_fixed_with_outer_start() {
     let mut mod_env = ast::ModificationEnvironment::new();
     mod_env.add(
         ast::QualifiedName::from_dotted("x.start"),
-        ast::ModificationValue::simple(make_int_expr(2)),
+        ast::ModificationValue::simple(make_int_expr(2), 1),
     );
 
     let tree = ast::ClassTree::default();
@@ -262,7 +262,7 @@ fn test_extract_attributes_does_not_default_an_unresolved_outer_fixed() {
     let mut mod_env = ast::ModificationEnvironment::new();
     mod_env.add(
         ast::QualifiedName::from_dotted("x.fixed"),
-        ast::ModificationValue::simple(make_comp_ref_expr(&["unsettled"])),
+        ast::ModificationValue::simple(make_comp_ref_expr(&["unsettled"]), 1),
     );
     let tree = ast::ClassTree::default();
     let effective_components = IndexMap::default();
@@ -310,7 +310,7 @@ fn test_extract_attributes_outer_state_select_overrides_local() {
     let mut mod_env = ast::ModificationEnvironment::new();
     mod_env.add(
         ast::QualifiedName::from_dotted("x.stateSelect"),
-        ast::ModificationValue::simple(make_comp_ref_expr(&["StateSelect", "never"])),
+        ast::ModificationValue::simple(make_comp_ref_expr(&["StateSelect", "never"]), 1),
     );
 
     let tree = ast::ClassTree::default();
@@ -338,6 +338,7 @@ fn test_extract_attributes_evaluates_outer_state_select_in_modifier_source_scope
             state_select_expr,
             None,
             Some(ast::QualifiedName::from_dotted("Medium")),
+            1,
         ),
     );
 
@@ -507,7 +508,7 @@ fn test_validate_final_type_attribute_rejects_outer_override() {
     let mut mod_env = ast::ModificationEnvironment::new();
     mod_env.add(
         ast::QualifiedName::from_dotted("x.unit"),
-        ast::ModificationValue::simple(make_string_expr_with_span("kV", test_span())),
+        ast::ModificationValue::simple(make_string_expr_with_span("kV", test_span()), 1),
     );
 
     let err = validate_final_type_attribute_overrides(&tree, Some(&voltage), &comp, &mod_env)
@@ -559,7 +560,7 @@ fn test_validate_final_type_attribute_requires_override_span() {
     let mut mod_env = ast::ModificationEnvironment::new();
     mod_env.add(
         ast::QualifiedName::from_dotted("x.unit"),
-        ast::ModificationValue::simple(make_string_expr("kV")),
+        ast::ModificationValue::simple(make_string_expr("kV"), 1),
     );
 
     let err = validate_final_type_attribute_overrides(&tree, Some(&voltage), &comp, &mod_env)
@@ -995,15 +996,15 @@ fn test_extract_int_params_record_alias_prefers_rebound_field_values() {
     let mut mod_env = ast::ModificationEnvironment::new();
     mod_env.add(
         ast::QualifiedName::from_dotted("cellData.nRC"),
-        ast::ModificationValue::simple(make_int_expr(1)),
+        ast::ModificationValue::simple(make_int_expr(1), 1),
     );
     mod_env.add(
         ast::QualifiedName::from_dotted("cellData2.nRC"),
-        ast::ModificationValue::simple(make_int_expr(2)),
+        ast::ModificationValue::simple(make_int_expr(2), 1),
     );
     mod_env.add(
         ast::QualifiedName::from_ident("cellData"),
-        ast::ModificationValue::simple(make_comp_ref_expr(&["cellData2"])),
+        ast::ModificationValue::simple(make_comp_ref_expr(&["cellData2"]), 1),
     );
 
     let effective_components = IndexMap::default();
@@ -1534,7 +1535,7 @@ fn input_default_start_does_not_issue_authored_presence() {
         let mut modifications = ast::ModificationEnvironment::new();
         modifications.add(
             ast::QualifiedName::from_dotted("u.start"),
-            ast::ModificationValue::simple(default.clone()),
+            ast::ModificationValue::simple(default.clone(), 1),
         );
         let eval = make_eval_ctx(&tree, &modifications, &effective);
         let inherited =

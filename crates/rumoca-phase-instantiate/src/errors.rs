@@ -32,7 +32,6 @@
 //! | EI035 | UnsupportedFixedAttribute | §8.6 |
 //! | EI036 | UnboundFinalRecordField | §12.6 |
 //! | EI037 | RecordConstructorArguments | §12.6 |
-//! | EI038 | MissingModifierLevel | compiler modifier-level invariant |
 //! | EI098 | MissingSourceContext | compiler provenance invariant |
 //!
 //! Uses miette for rich diagnostic output with error codes and help text.
@@ -436,24 +435,6 @@ pub enum InstantiateError {
         span: Span,
     },
 
-    /// A modifier reached a component without the model component hierarchy
-    /// level it was written on. Every modifier is stamped with that level when
-    /// it enters the modification environment, so this names an insertion path
-    /// that did not stamp it rather than a defect of the model.
-    #[error("the `{attribute}` of `{name}` comes from a modifier with no recorded hierarchy level")]
-    #[diagnostic(
-        code(rumoca::instantiate::EI038),
-        help(
-            "this is a compiler defect, not a model error: the confidence of a start value (MLS §8.6.2) needs the level every modifier was written on"
-        )
-    )]
-    MissingModifierLevel {
-        name: String,
-        attribute: String,
-        #[label("modified component")]
-        span: Span,
-    },
-
     /// Required source provenance was missing from instantiation metadata.
     #[error("missing source context: {reason}")]
     #[diagnostic(code(rumoca::instantiate::EI098))]
@@ -482,13 +463,6 @@ impl InstantiateError {
         }
     );
     error_constructor!(invalid_mod_path, InvalidModPath { path: String });
-    error_constructor!(
-        missing_modifier_level,
-        MissingModifierLevel {
-            name: String,
-            attribute: String
-        }
-    );
     error_constructor!(
         mod_type_mismatch,
         ModTypeMismatch {
@@ -636,8 +610,7 @@ impl PhaseError for InstantiateError {
             | Self::UnsupportedFixedAttribute { span, .. }
             | Self::UnboundFinalRecordField { span, .. }
             | Self::RecordConstructorArguments { span, .. }
-            | Self::MissingResolvedIdentity { span, .. }
-            | Self::MissingModifierLevel { span, .. } => std::slice::from_ref(span),
+            | Self::MissingResolvedIdentity { span, .. } => std::slice::from_ref(span),
             Self::ModelNotFound(_) | Self::MissingSourceContext { .. } => &[],
         };
         miette_phase_error_to_diagnostic(self, source_spans)

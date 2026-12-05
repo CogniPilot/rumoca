@@ -54,6 +54,9 @@ const LIBRARY: &str = "package P
   model UseM2Default \"left at its class defaults, the two starts tie and the first slot is solved\"
     M2 m;
   end UseM2Default;
+  model UseM2Array \"an array of components bound from the top keeps that level in each element\"
+    M2 m[2](xStart = {3.0, 3.5});
+  end UseM2Array;
   model UseM3 \"the parameter chain counts before the start's own level\"
     MLocal mx;
     MLocalWrapped my(xStart = 3.0);
@@ -124,6 +127,22 @@ const LIBRARY: &str = "package P
   model UseRecordDefault \"and a field left at the record's own default has the record's depth\"
     RecordStart m;
   end UseRecordDefault;
+  model RecordArrayStart
+    parameter Data d[2];
+    Real x(start = d[1].T0);
+    Real y(start = 5.0);
+  initial equation
+    x = y;
+  equation
+    der(x) = 0;
+    der(y) = 0;
+  end RecordArrayStart;
+  model UseRecordArray \"an element of a record array bound from the top has the level of that binding\"
+    RecordArrayStart m(d = {Data(T0 = 3.0), Data(T0 = 3.5)});
+  end UseRecordArray;
+  model UseRecordArrayDefault \"and left at its default it has the depth of its own declaration\"
+    RecordArrayStart m;
+  end UseRecordArrayDefault;
   model Vessel
     parameter Real T_start = 300.0;
     Real T(start = T_start);
@@ -257,10 +276,30 @@ fn a_start_from_the_type_ranks_between_a_written_start_and_none() {
 }
 
 #[test]
+fn an_array_of_components_bound_from_the_top_keeps_the_level_in_each_element() {
+    assert_eq!(
+        initial_values("UseM2Array", &["m[1].x", "m[1].y", "m[2].x", "m[2].y"]),
+        [3.0, 3.0, 3.5, 3.5]
+    );
+}
+
+#[test]
 fn a_record_field_has_the_level_its_record_was_bound_on() {
     assert_eq!(initial_values("UseRecord", &["m.x", "m.y"]), [3.0, 3.0]);
     assert_eq!(
         initial_values("UseRecordDefault", &["m.x", "m.y"]),
+        [5.0, 5.0]
+    );
+}
+
+#[test]
+fn an_element_of_a_bound_record_array_has_the_level_of_the_array_binding() {
+    assert_eq!(
+        initial_values("UseRecordArray", &["m.x", "m.y"]),
+        [3.0, 3.0]
+    );
+    assert_eq!(
+        initial_values("UseRecordArrayDefault", &["m.x", "m.y"]),
         [5.0, 5.0]
     );
 }

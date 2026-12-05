@@ -234,13 +234,13 @@ fn instantiate_array_element(
         .scalar_comp
         .binding
         .as_ref()
-        .filter(|_| plan.mod_env_binding.is_some())
-        .map(|binding| {
+        .zip(plan.mod_env_binding.as_ref())
+        .map(|(binding, parent_mod)| {
             array_element_binding_modification(
                 scope,
                 binding,
                 idx,
-                plan.mod_env_binding.as_ref(),
+                parent_mod,
                 plan.binding_source_scope.clone(),
             )
         })
@@ -319,8 +319,8 @@ fn projected_source_scoped_modifiers(
                 projection.original.source_scope.clone(),
                 projection.original.each,
                 projection.original.final_,
-            )
-            .at_level(projection.original.level),
+                projection.original.level,
+            ),
         ));
     }
     Ok(projected)
@@ -568,20 +568,19 @@ fn indexed_array_component_start(
     )
 }
 
+/// The binding one array element takes from the modifier `parent_mod` that
+/// binds the whole array: the element of its value and of its written source,
+/// in the scope and on the hierarchy level that modifier was written.
+///
+/// An array bound only by its own declaration needs no such entry: nothing
+/// in the environment would shadow the indexed binding of its elements.
 fn array_element_binding_modification(
     scope: &ArrayExpansionScope<'_>,
     binding_expr: &ast::Expression,
     idx: &[i64],
-    parent_mod: Option<&ast::ModificationValue>,
+    parent_mod: &ast::ModificationValue,
     binding_source_scope: Option<ast::QualifiedName>,
 ) -> InstantiateResult<ast::ModificationValue> {
-    let Some(parent_mod) = parent_mod else {
-        return Ok(ast::ModificationValue::with_source_scope(
-            binding_expr.clone(),
-            Some(binding_expr.clone()),
-            binding_source_scope,
-        ));
-    };
     let source = parent_mod
         .source
         .as_ref()
@@ -591,10 +590,12 @@ fn array_element_binding_modification(
         .transpose()?
         .or_else(|| Some(binding_expr.clone()));
     let source_scope = parent_mod.source_scope.clone().or(binding_source_scope);
-    Ok(
-        ast::ModificationValue::with_source_scope(binding_expr.clone(), source, source_scope)
-            .at_level(parent_mod.level),
-    )
+    Ok(ast::ModificationValue::with_source_scope(
+        binding_expr.clone(),
+        source,
+        source_scope,
+        parent_mod.level,
+    ))
 }
 
 /// Pre-resolve non-`each` modifications that have array values.

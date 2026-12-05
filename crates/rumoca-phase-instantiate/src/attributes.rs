@@ -32,7 +32,7 @@ pub(super) fn extract_component_attrs_and_binding(
         .flatten();
     let binding_source = binding_modification.and_then(|value| value.source.clone());
     let binding_is_each = binding_modification.is_some_and(|value| value.each);
-    attrs.binding_modifier_level = binding_modification.and_then(|value| value.level);
+    attrs.binding_modifier_level = binding_modification.map(|value| value.level);
 
     // MLS §4.4.4: declaration binding may provide a default start for
     // parameter/constant declarations when no explicit start is present.
@@ -498,7 +498,6 @@ pub(super) fn extract_attributes(
     let mut source_scopes = IndexMap::default();
     let start_path = ast::QualifiedName::from_ident(comp_name).child("start");
     let start_modification = mod_env.get(&start_path);
-    let start_modifier_level = start_modification.and_then(|value| value.level);
     let start_from_mod_env = start_modification.map(|value| {
         if let Some(scope) = value.source_scope.clone() {
             source_scopes.insert("start".to_string(), scope);
@@ -528,11 +527,9 @@ pub(super) fn extract_attributes(
     let has_outer_state_select = outer_state_select.is_some();
     let mut attrs = ExtractedAttributes {
         start_is_explicit: start_from_mod_env.is_some(),
-        start_source: if start_from_mod_env.is_some() {
-            StartSource::Modifier(start_modifier_level)
-        } else {
-            StartSource::Unwritten
-        },
+        start_source: start_modification.map_or(StartSource::Unwritten, |value| {
+            StartSource::Modifier(value.level)
+        }),
         binding_modifier_level: None,
         start: start_from_mod_env,
         fixed: extract_fixed_attribute(comp, comp_name, eval_ctx, imports)?,

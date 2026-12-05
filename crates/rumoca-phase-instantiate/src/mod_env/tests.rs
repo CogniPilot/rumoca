@@ -243,6 +243,7 @@ fn test_declaration_binding_preserves_component_reference_identity() {
             make_comp_ref_expr(&["length"]),
             Some(make_comp_ref_expr(&["length"])),
             Some(ast::QualifiedName::from_ident("pipe")),
+            1,
         ),
     );
 
@@ -337,21 +338,21 @@ fn test_insert_scoped_modifier_binding_reorders_non_shifted_parent_key() {
 
     ctx.mod_env_mut().add(
         key.clone(),
-        ast::ModificationValue::simple(make_int_expr(1)),
+        ast::ModificationValue::simple(make_int_expr(1), 1),
     );
     ctx.mod_env_mut().add(
         sibling.clone(),
-        ast::ModificationValue::simple(make_int_expr(2)),
+        ast::ModificationValue::simple(make_int_expr(2), 1),
     );
 
     let mut parent_snapshot = IndexMap::default();
     parent_snapshot.insert(
         key.clone(),
-        ast::ModificationValue::simple(make_int_expr(1)),
+        ast::ModificationValue::simple(make_int_expr(1), 1),
     );
     parent_snapshot.insert(
         sibling.clone(),
-        ast::ModificationValue::simple(make_int_expr(2)),
+        ast::ModificationValue::simple(make_int_expr(2), 1),
     );
 
     insert_scoped_modifier_binding(
@@ -361,7 +362,7 @@ fn test_insert_scoped_modifier_binding_reorders_non_shifted_parent_key() {
             value: make_int_expr(9),
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             prefixes: ModifierPrefixes::default(),
         },
         &parent_snapshot,
@@ -388,21 +389,21 @@ fn test_insert_scoped_modifier_binding_keeps_shifted_parent_key_position() {
 
     ctx.mod_env_mut().add(
         key.clone(),
-        ast::ModificationValue::simple(make_int_expr(1)),
+        ast::ModificationValue::simple(make_int_expr(1), 1),
     );
     ctx.mod_env_mut().add(
         sibling.clone(),
-        ast::ModificationValue::simple(make_int_expr(2)),
+        ast::ModificationValue::simple(make_int_expr(2), 1),
     );
 
     let mut parent_snapshot = IndexMap::default();
     parent_snapshot.insert(
         key.clone(),
-        ast::ModificationValue::simple(make_int_expr(1)),
+        ast::ModificationValue::simple(make_int_expr(1), 1),
     );
     parent_snapshot.insert(
         sibling.clone(),
-        ast::ModificationValue::simple(make_int_expr(2)),
+        ast::ModificationValue::simple(make_int_expr(2), 1),
     );
 
     let mut shifted_parent_keys = IndexMap::default();
@@ -415,7 +416,7 @@ fn test_insert_scoped_modifier_binding_keeps_shifted_parent_key_position() {
             value: make_int_expr(11),
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             prefixes: ModifierPrefixes::default(),
         },
         &parent_snapshot,
@@ -441,13 +442,13 @@ fn test_insert_scoped_modifier_binding_keeps_shifted_final_parent_key() {
     let key = ast::QualifiedName::from_ident("R");
     ctx.mod_env_mut().add(
         key.clone(),
-        ast::ModificationValue::with_prefixes(make_int_expr(10), false, true),
+        ast::ModificationValue::with_prefixes(make_int_expr(10), false, true, 1),
     );
 
     let mut parent_snapshot = IndexMap::default();
     parent_snapshot.insert(
         key.clone(),
-        ast::ModificationValue::with_prefixes(make_int_expr(10), false, true),
+        ast::ModificationValue::with_prefixes(make_int_expr(10), false, true, 1),
     );
 
     let mut shifted_parent_keys = IndexMap::default();
@@ -460,7 +461,7 @@ fn test_insert_scoped_modifier_binding_keeps_shifted_final_parent_key() {
             value: make_int_expr(20),
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             prefixes: ModifierPrefixes::default(),
         },
         &parent_snapshot,
@@ -523,7 +524,7 @@ fn test_apply_component_modifier_rejects_inherited_final_component() {
             parent_snapshot: &parent_snapshot,
             shifted_parent_keys: &shifted_parent_keys,
             source_scope: None,
-            level: None,
+            level: 1,
             imports: &[],
         },
     };
@@ -570,7 +571,7 @@ fn test_apply_component_modifier_requires_span_for_final_modifier_error() {
             parent_snapshot: &parent_snapshot,
             shifted_parent_keys: &shifted_parent_keys,
             source_scope: None,
-            level: None,
+            level: 1,
             imports: &[],
         },
     };
@@ -596,7 +597,12 @@ fn test_insert_scoped_modifier_binding_reports_final_collision_at_source() {
     let key = ast::QualifiedName::from_ident("k");
     ctx.mod_env_mut().add(
         key.clone(),
-        ast::ModificationValue::with_prefixes(make_int_expr_with_span(1, test_span()), false, true),
+        ast::ModificationValue::with_prefixes(
+            make_int_expr_with_span(1, test_span()),
+            false,
+            true,
+            1,
+        ),
     );
 
     let err = insert_scoped_modifier_binding(
@@ -606,7 +612,7 @@ fn test_insert_scoped_modifier_binding_reports_final_collision_at_source() {
             value: make_int_expr_with_span(2, test_span()),
             source: Some(make_int_expr_with_span(3, test_span())),
             source_scope: None,
-            level: None,
+            level: 1,
             prefixes: ModifierPrefixes::default(),
         },
         &IndexMap::default(),
@@ -623,7 +629,12 @@ fn test_insert_scoped_modifier_binding_requires_span_for_final_collision() {
     let key = ast::QualifiedName::from_ident("k");
     ctx.mod_env_mut().add(
         key.clone(),
-        ast::ModificationValue::with_prefixes(make_int_expr_with_span(1, test_span()), false, true),
+        ast::ModificationValue::with_prefixes(
+            make_int_expr_with_span(1, test_span()),
+            false,
+            true,
+            1,
+        ),
     );
 
     let err = insert_scoped_modifier_binding(
@@ -633,7 +644,7 @@ fn test_insert_scoped_modifier_binding_requires_span_for_final_collision() {
             value: make_int_expr(2),
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             prefixes: ModifierPrefixes::default(),
         },
         &IndexMap::default(),
@@ -660,6 +671,7 @@ fn test_forwarded_modifier_keeps_forwarded_source_scope() {
             forwarded_value.clone(),
             Some(forwarded_value.clone()),
             forwarded_scope.clone(),
+            1,
         ),
     );
 
@@ -669,7 +681,7 @@ fn test_forwarded_modifier_keeps_forwarded_source_scope() {
         parent_snapshot: &parent_snapshot,
         shifted_parent_keys: &shifted_parent_keys,
         source_scope: Some(ast::QualifiedName::from_ident("aimc")),
-        level: None,
+        level: 1,
         imports: &[],
     };
 
@@ -715,6 +727,7 @@ fn test_sibling_modifier_reference_keeps_local_source_scope() {
             make_comp_ref_expr(&["length"]),
             Some(make_comp_ref_expr(&["length"])),
             Some(ast::QualifiedName::from_ident("pipe")),
+            1,
         ),
     );
 
@@ -725,7 +738,7 @@ fn test_sibling_modifier_reference_keeps_local_source_scope() {
         parent_snapshot: &parent_snapshot,
         shifted_parent_keys: &shifted_parent_keys,
         source_scope: local_scope.clone(),
-        level: None,
+        level: 1,
         imports: &[],
     };
 
@@ -767,6 +780,7 @@ fn test_modifier_with_same_resolved_value_keeps_existing_source_scope() {
             forwarded_value.clone(),
             Some(forwarded_value.clone()),
             forwarded_scope.clone(),
+            1,
         ),
     );
 
@@ -776,7 +790,7 @@ fn test_modifier_with_same_resolved_value_keeps_existing_source_scope() {
         parent_snapshot: &parent_snapshot,
         shifted_parent_keys: &shifted_parent_keys,
         source_scope: Some(ast::QualifiedName::from_ident("aimc")),
-        level: None,
+        level: 1,
         imports: &[],
     };
 
@@ -822,7 +836,7 @@ fn test_propagate_record_binding_overrides_non_targeted_field_values() {
     let mut ctx = InstantiateContext::new();
     ctx.mod_env_mut().add(
         ast::QualifiedName::from_ident("phase"),
-        ast::ModificationValue::simple(make_int_expr(7)),
+        ast::ModificationValue::simple(make_int_expr(7), 1),
     );
 
     let binding_expr = make_comp_ref_expr(&["state_in"]);
@@ -834,7 +848,7 @@ fn test_propagate_record_binding_overrides_non_targeted_field_values() {
             value: &binding_expr,
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             each: false,
         },
         &nested_record,
@@ -892,7 +906,7 @@ fn test_record_projection_preserves_written_source_and_exact_field_identity() {
             value: &resolved,
             source: Some(&written),
             source_scope: Some(source_scope.clone()),
-            level: None,
+            level: 1,
             each: false,
         },
         &core_parameters,
@@ -967,7 +981,7 @@ fn test_propagate_record_binding_preserves_each_prefix_for_fields() {
             value: &make_comp_ref_expr(&["R"]),
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             each: true,
         },
         &nested_record,
@@ -1009,7 +1023,7 @@ fn test_propagate_record_binding_does_not_treat_start_as_field_default() {
             value: &binding_expr,
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             each: false,
         },
         &nested_record,
@@ -1052,7 +1066,7 @@ fn test_propagate_record_binding_preserves_targeted_field_modifiers() {
     let phase_qn = ast::QualifiedName::from_ident("phase");
     ctx.mod_env_mut().add(
         phase_qn.clone(),
-        ast::ModificationValue::simple(make_int_expr(42)),
+        ast::ModificationValue::simple(make_int_expr(42), 1),
     );
 
     let mut targeted_keys: IndexMap<ast::QualifiedName, ()> = IndexMap::default();
@@ -1065,7 +1079,7 @@ fn test_propagate_record_binding_preserves_targeted_field_modifiers() {
             value: &binding_expr,
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             each: true,
         },
         &nested_record,
@@ -1117,7 +1131,7 @@ fn test_propagate_record_binding_projects_if_expression_branches_per_field() {
             value: &binding_expr,
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             each: false,
         },
         &nested_record,
@@ -1195,7 +1209,7 @@ fn test_record_alias_from_outer_scope_projects_declared_default_field() {
             value: &binding_expr,
             source: None,
             source_scope: Some(ast::QualifiedName::new()),
-            level: None,
+            level: 1,
             each: false,
         },
         &nested_record,
@@ -1264,7 +1278,7 @@ fn test_propagate_record_binding_preserves_matching_default_record_constructor()
             value: &binding_expr,
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             each: false,
         },
         &nested_record,
@@ -1320,7 +1334,7 @@ fn test_propagate_record_binding_projects_subtype_default_record_constructor_fie
             value: &binding_expr,
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             each: false,
         },
         &nested_record,
@@ -1408,7 +1422,7 @@ fn test_propagate_record_binding_projects_through_unique_constructor_record_fiel
             value: &binding_expr,
             source: None,
             source_scope: Some(ast::QualifiedName::from_ident("Pkg")),
-            level: None,
+            level: 1,
             each: false,
         },
         &inner_record,
@@ -1468,7 +1482,7 @@ fn test_propagate_record_binding_skips_non_record_classes() {
             value: &binding_expr,
             source: None,
             source_scope: None,
-            level: None,
+            level: 1,
             each: false,
         },
         &nested_block,

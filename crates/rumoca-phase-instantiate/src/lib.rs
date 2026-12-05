@@ -1238,13 +1238,8 @@ fn build_instance_data(
         })?;
     let (start_origin, binding_level) = written_levels(
         &args.qualified_name,
-        component_span,
-        WrittenValues::of(
-            &args.attrs,
-            args.binding.as_ref(),
-            args.binding_from_modification,
-        ),
-    )?;
+        WrittenValues::of(&args.attrs, args.binding.as_ref()),
+    );
     let instance_data = ast::InstanceData {
         instance_id: args.instance_id,
         owner_class_id: args.owner_class_id,
@@ -1793,15 +1788,18 @@ fn instantiate_nested_component_if_needed(
             causality: request.causality,
             flow: request.flow,
             stream: request.stream,
-            record_binding: request.binding_for_record_expansion.map(|value| {
-                RecordBindingProjection {
+            // A record binding and the level it was set on come as one pair:
+            // an instance has a binding level exactly when it has a binding.
+            record_binding: request
+                .binding_for_record_expansion
+                .zip(request.binding_level_for_record_expansion)
+                .map(|(value, level)| RecordBindingProjection {
                     value,
                     source: request.binding_source_for_record_expansion,
                     source_scope: request.binding_scope_for_record_expansion.cloned(),
-                    level: request.binding_level_for_record_expansion,
+                    level,
                     each: request.binding_is_each,
-                }
-            }),
+                }),
             record_binding_from_modification: request.binding_from_modification,
             effective_components: request.effective_components,
             nested_types: request.nested_types,

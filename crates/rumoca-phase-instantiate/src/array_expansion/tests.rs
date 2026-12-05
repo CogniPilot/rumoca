@@ -138,13 +138,14 @@ fn test_array_element_binding_preserves_modifier_source_scope() {
         source.clone(),
         Some(source),
         Some(ast::QualifiedName::from_dotted("outerScope")),
+        2,
     );
 
     let value = array_element_binding_modification(
         &scope,
         &make_comp_ref_expr(&["resolved", "x"]),
         &[2],
-        Some(&parent_mod),
+        &parent_mod,
         Some(ast::QualifiedName::from_dotted("declarationScope")),
     )
     .expect("array element binding modification should succeed");
@@ -152,6 +153,10 @@ fn test_array_element_binding_preserves_modifier_source_scope() {
     assert_eq!(
         value.source_scope.map(|scope| scope.to_flat_string()),
         Some("outerScope".to_string())
+    );
+    assert_eq!(
+        value.level, 2,
+        "the element binding keeps its parent modifier's level"
     );
     let ast::Expression::ArrayIndex { base, .. } =
         value.source.expect("indexed source should be preserved")
@@ -162,40 +167,6 @@ fn test_array_element_binding_preserves_modifier_source_scope() {
         panic!("expected component reference base");
     };
     assert_eq!(source_ref.parts[0].ident.text.as_ref(), "outer");
-}
-
-#[test]
-fn test_array_element_binding_preserves_declaration_source_scope() {
-    let tree = ast::ClassTree::new();
-    let effective_components = IndexMap::default();
-    let type_overrides = TypeOverrideMap::new();
-    let imports = Vec::new();
-    let scope = ArrayExpansionScope {
-        tree: &tree,
-        effective_components: &effective_components,
-        type_overrides: &type_overrides,
-        owner_class_id: rumoca_core::InstanceId::new(1),
-        imports: crate::ComponentImports {
-            qualification: &imports,
-            attributes: &[],
-        },
-    };
-    let binding = make_comp_ref_expr(&["plug", "pin"]);
-
-    let value = array_element_binding_modification(
-        &scope,
-        &binding,
-        &[1],
-        None,
-        Some(ast::QualifiedName::from_dotted("Model.Source")),
-    )
-    .expect("array element binding modification should succeed");
-
-    assert_eq!(
-        value.source_scope.map(|scope| scope.to_flat_string()),
-        Some("Model.Source".to_string())
-    );
-    assert_eq!(value.source, Some(binding));
 }
 
 fn real_lit_value(expr: &ast::Expression) -> f64 {
