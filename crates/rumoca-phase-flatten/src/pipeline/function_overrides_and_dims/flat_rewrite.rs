@@ -709,13 +709,23 @@ impl FunctionSelfPackageRewriter<'_> {
         name: &rumoca_core::Reference,
         span: rumoca_core::Span,
     ) -> Option<rumoca_core::Reference> {
-        let (resolved_name, target_def_id) = resolve_function_in_package_chain_exposed(
+        let Some((resolved_name, target_def_id)) = resolve_function_in_package_chain_exposed(
             self.ctx.tree,
             self.ctx.class_index,
             &self.ctx.package,
             name.last_segment(),
-        )
-        .filter(|(resolved_name, _)| resolved_name != name.as_str())?;
+        ) else {
+            // The package chain holds no such function. Through an inherited
+            // nested package the base name would then be kept, so the
+            // function is refused like any other callee that is not selected.
+            if self.ctx.outer.is_some() && self.unselected.is_none() {
+                self.unselected = Some((name.as_str().to_string(), span));
+            }
+            return None;
+        };
+        if resolved_name == name.as_str() {
+            return None;
+        }
         if let Some(outer) = &self.ctx.outer {
             let selected = self.inherited_nested_member(name, outer, &resolved_name, target_def_id);
             if selected.is_none() && self.unselected.is_none() {
