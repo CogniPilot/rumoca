@@ -21,7 +21,10 @@ pub(super) fn reduce<'d>(
 ) -> Result<(), LowerError> {
     // Apply the algebraic identity to the final matched coordinates, after
     // coefficient proofs have selected the causal steps for this block.
-    let candidates = plan.blocks.explicit_blocks().filter(|b| eligible(b));
+    let candidates = plan
+        .blocks
+        .explicit_blocks()
+        .filter(|b| eligible_tearing(b).is_some());
     let needed: HashSet<_> = candidates.flat_map(|b| b.rows.iter().copied()).collect();
     if needed.is_empty() {
         return Ok(());
@@ -34,9 +37,9 @@ pub(super) fn reduce<'d>(
         let ProjectionStage::Explicit(block) = stage else {
             continue;
         };
-        if !eligible(block) {
+        let Some(tear) = eligible_tearing(block) else {
             continue;
-        }
+        };
         let program = |row: &usize| {
             let &(n, i) = locations.get(row)?;
             let ComputeNode::ScalarPrograms(b) = &rhs.nodes[n] else {
@@ -44,7 +47,6 @@ pub(super) fn reduce<'d>(
             };
             b.program(i)
         };
-        let tear = block.tearing.as_ref().unwrap();
         if let Some(ops) =
             substitution::reduce(block, tear, program, &|expr| bounds.get(&expr).copied())
         {
@@ -140,13 +142,17 @@ fn scalar_rows(
     locations
 }
 
-fn eligible(b: &AlgebraicProjectionBlock) -> bool {
-    b.alternate_charts.is_empty()
-        && b.tearing.as_ref().is_some_and(|t| {
-            t.tear_y_indices.len() == 1
-                && t.residual_rows.len() == 1
-                && t.causal_steps.len() + 1 == b.rows.len()
-        })
+// The tearing of a block this reduction applies to: one tear variable, one
+// residual row, and a causal step for every other row.
+fn eligible_tearing(b: &AlgebraicProjectionBlock) -> Option<&solve::BlockTearing> {
+    if !b.alternate_charts.is_empty() {
+        return None;
+    }
+    b.tearing.as_ref().filter(|t| {
+        t.tear_y_indices.len() == 1
+            && t.residual_rows.len() == 1
+            && t.causal_steps.len() + 1 == b.rows.len()
+    })
 }
 
 // Only unconditional numeric declaration bounds are evidence. A default
