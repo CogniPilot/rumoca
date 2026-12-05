@@ -7,7 +7,9 @@ package Vision "Calibrated visual acquisition, matching and registration"
     features; <a href=\"modelica://Rumoca.Vision.Matching\">Matching</a> supplies
     descriptors and tracking;
     <a href=\"modelica://Rumoca.Vision.Registration\">Registration</a> estimates
-    calibrated point alignment; and
+    calibrated point alignment;
+    <a href=\"modelica://Rumoca.Vision.AprilTags\">AprilTags</a> finds markers
+    and estimates their camera-relative pose; and
     <a href=\"modelica://Rumoca.Vision.Sensors\">Sensors</a> supplies camera profiles.
     Use <a href=\"modelica://Rumoca.Vision.normalizeImage\">normalizeImage</a> for
     per-channel image preprocessing and
