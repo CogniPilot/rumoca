@@ -21,7 +21,8 @@ mod frame;
 mod storage;
 use constant_tables::ConstantTables;
 pub use frame::{
-    SolveFrameLayout, SolveFramePool, SolvePooledProgram, SolveRegionField, SolveRegionStep,
+    SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
+    SolveRegionField, SolveRegionStep,
 };
 use storage::{StorageInputs, StorageLayout};
 
