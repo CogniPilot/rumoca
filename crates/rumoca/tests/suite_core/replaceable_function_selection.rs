@@ -133,3 +133,117 @@ fn an_inherited_function_called_as_a_tuple_calls_the_redeclared_function() {
 fn the_redeclared_function_called_through_its_package() {
     assert_values(HEUN, "P.Direct", &[("y[1]", -1.0), ("y[2]", -2.0)]);
 }
+
+/// A sibling function passed as a function argument (MLS §12.4.2) inside the
+/// method package must be the sibling the extending package exposes, whose
+/// call of `f` runs the redeclared function, never the base default.
+const VALUES: &str = "package P
+  partial function Shape
+    input Real x[:];
+    output Real y[size(x, 1)];
+  end Shape;
+  function apply
+    input Shape g;
+    input Real x[:];
+    output Real y[size(x, 1)];
+  algorithm
+    y := g(x);
+  end apply;
+  package Method
+    replaceable function f
+      input Real x[:];
+      output Real dx[size(x, 1)];
+    algorithm
+      dx := 0.0 * x;
+    end f;
+    function sibling
+      extends Shape;
+    algorithm
+      y := f(x);
+    end sibling;
+    function passes
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := apply(sibling, x);
+    end passes;
+  end Method;
+  function decay
+    input Real x[:];
+    output Real dx[size(x, 1)];
+  algorithm
+    dx := -x;
+  end decay;
+  package Decay
+    extends Method(redeclare function f = decay);
+  end Decay;
+  model Passed
+    Real y[2] = Decay.passes({1.0, 2.0});
+  end Passed;
+end P;
+";
+
+#[test]
+fn a_sibling_passed_as_a_function_argument_calls_the_redeclared_function() {
+    assert_values(VALUES, "P.Passed", &[("y[1]", -1.0), ("y[2]", -2.0)]);
+}
+
+/// The same value use where no package redeclares the partial `f`: there is
+/// no function to select, so the model is refused and the refusal names `f`.
+const UNREDECLARED: &str = "package P
+  partial function Shape
+    input Real x[:];
+    output Real y[size(x, 1)];
+  end Shape;
+  function apply
+    input Shape g;
+    input Real x[:];
+    output Real y[size(x, 1)];
+  algorithm
+    y := g(x);
+  end apply;
+  package Method
+    replaceable partial function f = Shape;
+    function sibling
+      extends Shape;
+    algorithm
+      y := f(x);
+    end sibling;
+    function passes
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := apply(sibling, x);
+    end passes;
+  end Method;
+  package Bare
+    extends Method;
+  end Bare;
+  model Passed
+    Real y[2] = Bare.passes({1.0, 2.0});
+  end Passed;
+end P;
+";
+
+#[test]
+fn a_sibling_value_whose_f_is_never_redeclared_is_refused_by_name() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("P.mo");
+    std::fs::write(&file, UNREDECLARED).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .env_remove("MODELICAPATH")
+        .arg("sim")
+        .arg(&file)
+        .args(["--model", "P.Passed", "--t-end", "0", "--output"])
+        .arg(dir.path().join("result.csv"))
+        .arg("--cache-dir")
+        .arg(dir.path().join("cache"))
+        .output()
+        .unwrap_or_else(|err| panic!("run rumoca sim: {err}"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "P.Passed ran: {output:?}");
+    assert!(
+        stderr.contains(".f`"),
+        "the refusal does not name f: {stderr}"
+    );
+}
