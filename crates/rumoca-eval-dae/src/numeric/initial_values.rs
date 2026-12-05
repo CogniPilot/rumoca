@@ -12,6 +12,9 @@ pub struct NumericInitialValues<T = f64> {
     /// How many cells hold no value, when known: kept by the operations that
     /// write cells into a counted value, so whether a value is fully assigned
     /// need not be found by scanning it. `None` means not counted yet.
+    ///
+    /// A known count is the true count. Every operation that changes the
+    /// cells of a value keeps the count exact or sets it to `None`.
     absent: Option<usize>,
 }
 impl<T> Default for NumericInitialValues<T> {
@@ -269,6 +272,9 @@ impl<T: Copy> NumericInitialValues<T> {
             }
         }
         self.runs = changed;
+        // The overrides may write or replace unassigned cells; the count is
+        // taken again when it is next needed.
+        self.absent = None;
     }
 }
 
