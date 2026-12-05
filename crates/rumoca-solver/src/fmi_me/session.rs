@@ -747,15 +747,24 @@ impl MeSimulationSession<'_, '_> {
     }
 
     fn truncate_at(&mut self, time: f64, states: &[f64]) -> Result<(), MeSessionError> {
-        self.host.adopt_projected_point(time, states)?;
+        {
+            let _span = tracing::debug_span!("me_adopt_projected_point").entered();
+            self.host.adopt_projected_point(time, states)?;
+        }
         let point = self.host.checked_point()?;
         self.run_observed_lifecycle(
             super::numerical_observation::LifecycleCall::TruncateReset,
             |backend| backend.truncate_reset(&point),
         )?;
         self.host.retained_interval = None;
-        let completed = self.host.completed_integrator_step()?;
-        self.host.refresh_retained_indicators()?;
+        let completed = {
+            let _span = tracing::debug_span!("me_completed_integrator_step").entered();
+            self.host.completed_integrator_step()?
+        };
+        {
+            let _span = tracing::debug_span!("me_refresh_indicators").entered();
+            self.host.refresh_retained_indicators()?;
+        }
         if completed.terminate_simulation {
             self.host.terminate_at_current_point(
                 "the component requested termination at a truncated live observation",
@@ -834,13 +843,17 @@ impl MeSimulationSession<'_, '_> {
         let point = self.host.checked_point()?;
         let handle = self.host.derivatives.issue_handle();
         self.record_current_numerical_policy();
-        self.run_observed_lifecycle(
-            super::numerical_observation::LifecycleCall::Initialize,
-            |backend| backend.initialize(&point, handle),
-        )?;
+        {
+            let _span = tracing::debug_span!("me_restart_plugin").entered();
+            self.run_observed_lifecycle(
+                super::numerical_observation::LifecycleCall::Initialize,
+                |backend| backend.initialize(&point, handle),
+            )?;
+        }
         // A restarted plugin holds no accepted interval, so no left limit can
         // be sampled from one until the next accepted step.
         self.host.retained_interval = None;
+        let _span = tracing::debug_span!("me_refresh_indicators").entered();
         self.host.refresh_retained_indicators()
     }
 
@@ -1491,14 +1504,18 @@ impl MeSimulationSession<'_, '_> {
             self.host.terminate_component(Some(termination))?;
             return Ok(());
         }
-        self.host
-            .kernel
-            .borrow_mut()?
-            .enter_continuous_time_mode()?;
+        {
+            let _span = tracing::debug_span!("me_enter_continuous_time_mode").entered();
+            self.host
+                .kernel
+                .borrow_mut()?
+                .enter_continuous_time_mode()?;
+        }
         // The boundary is set before the refresh: the retained indicators
         // refreshed there are the lower side of the next scan, which judges
         // against this boundary, not against the instant just settled.
         self.host.next_event_time = discrete.next_event_time;
+        let _span = tracing::debug_span!("me_refresh_after_event").entered();
         self.refresh_after_event(
             discrete.values_of_continuous_states_changed,
             discrete.nominals_of_continuous_states_changed,
