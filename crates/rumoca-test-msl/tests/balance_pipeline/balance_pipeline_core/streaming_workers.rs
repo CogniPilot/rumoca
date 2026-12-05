@@ -166,6 +166,7 @@ pub(super) fn run_model_worker_queue(queue: ModelWorkerQueue<'_>) {
                 startup_timeout_secs,
                 queue.cpu_core_id,
                 model_worker_memory_limit_mb(),
+                flush_subnormals_timing_only(),
             ) {
                 Ok(spawned) => worker = Some(spawned),
                 Err(error) => {

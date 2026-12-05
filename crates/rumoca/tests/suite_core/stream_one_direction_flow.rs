@@ -73,3 +73,55 @@ fn a_receive_only_connector_drops_out_of_the_mixing_enthalpy() {
     assert_eq!(last("pipe.b.h_outflow"), 290.0);
     assert_eq!(last("pipe.a.h_outflow"), 300.0);
 }
+
+/// The same tank with its one-way port written as `Modelica.Fluid` declares
+/// it, `m_flow(min = if allowFlowReversal then -inf else 0)`: the attribute
+/// is read by its parameter value. With `allowFlowReversal = false` the port
+/// cannot supply the set, as above; with `true` it does, and
+/// `inStream(pipe.b.h_outflow)` is the tank's 100, so `pipe.a.h_outflow = 110`.
+/// OpenModelica gives the same values (Modelica.Fluid.Examples.PumpingSystem's
+/// `reservoir.portInDensities[2]` behind `userValve`).
+#[test]
+fn a_parameter_written_one_way_attribute_is_read_by_its_value() {
+    for (allow_flow_reversal, expected_a) in [(false, 300.0), (true, 110.0)] {
+        let source = SOURCE
+            .replace(
+                "    Port port(m_flow(min = 0));",
+                "    parameter Boolean allowFlowReversal = true;\n    Port port(m_flow(min = if allowFlowReversal then -1e60 else 0));",
+            )
+            .replace(
+                "  Tank tank;",
+                &format!("  Tank tank(allowFlowReversal = {allow_flow_reversal});"),
+            );
+        let compiled = Compiler::new()
+            .model("StreamMin")
+            .compile_str(&source, "StreamMin.mo")
+            .unwrap_or_else(|error| panic!("StreamMin compiles: {error:?}"));
+        let result = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 1.0,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("StreamMin simulates: {error}"));
+        let last = |name: &str| {
+            let index = result
+                .names
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("{name} is recorded"));
+            *result.data[index].last().expect("samples")
+        };
+        assert_eq!(
+            last("pipe.b.h_outflow"),
+            290.0,
+            "allowFlowReversal = {allow_flow_reversal}"
+        );
+        assert_eq!(
+            last("pipe.a.h_outflow"),
+            expected_a,
+            "allowFlowReversal = {allow_flow_reversal}"
+        );
+    }
+}

@@ -16,28 +16,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rumoca_ir_solve::{
-    ComputeNode, ImplicitRowTargets, IndexIntervals, ProjectionBlocks, ProjectionStage,
-    ScalarProgramBlock, ScalarSlot, SolveProblem, StructuralPattern,
+    AlgebraicProjectionBlock, ComputeNode, ImplicitRowTargets, IndexIntervals, ProjectionBlocks,
+    ProjectionStage, ScalarProgramBlock, ScalarSlot, SolveProblem, StructuralPattern,
 };
 
 use crate::{EvalSolveError, to_scalar_program_block};
 
 /// Reorder the algebraic projection blocks so the targets a block's execution
-/// reads are produced before it, wherever such an order exists. Value
-/// dependencies are execution reads too, so the issued order stays a valid
-/// one; blocks keep their issued order unless a read moves them, and a read
-/// that closes a cycle keeps the issued order and its refusal.
+/// reads are produced before it. Value dependencies are execution reads too,
+/// so the issued order stays a valid one; blocks keep their issued order unless
+/// a read moves them. Blocks whose execution reads close a cycle are solved as
+/// one coupled block (see `merge_execution_cycles`), so an order exists.
 ///
 /// A declaration run moves as one native store. Its source, storage and lane
 /// order stay bound together. A cycle through a run remains subject to the
 /// refresh owner’s execution-order check.
+///
+/// Returns the rows of each coupled block a merged cycle created, so the
+/// caller can tear exactly those blocks.
 pub fn order_algebraic_projection_by_execution_reads(
     problem: &mut SolveProblem,
-) -> Result<(), EvalSolveError> {
+) -> Result<Vec<Vec<usize>>, EvalSolveError> {
     let plan = &problem.continuous.algebraic_projection_plan.blocks;
     let stages = plan.stages();
     if stages.len() < 2 {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let rhs = &problem.continuous.implicit_rhs;
     let scalarized;
@@ -49,11 +52,23 @@ pub fn order_algebraic_projection_by_execution_reads(
         }
     };
     let reads = program_reads(stages, source)?;
-    let Some(order) = execution_order(stages, |row| {
+    let read = |row| {
         let (program, offset) = source.output_position(row)?;
         reads.get(program)?.at(offset)
-    }) else {
-        return Ok(());
+    };
+    let merged = merge_execution_cycles(stages, read);
+    let (stages, coupled_rows) = match &merged {
+        Some(merged) => (merged.stages.as_slice(), merged.coupled_rows.clone()),
+        None => (stages, Vec::new()),
+    };
+    let order = match execution_order(stages, read) {
+        Some(order) => order,
+        // No merged stage needs to move: every read outside a cycle the merge
+        // left is already produced earlier, so the merged stages keep their
+        // issued order. A cycle alone never gives `None`, since its waiting
+        // stages keep their place while every other producer is hoisted.
+        None if merged.is_some() => (0..stages.len()).collect(),
+        None => return Ok(Vec::new()),
     };
     let shared_targets = problem
         .continuous
@@ -69,7 +84,7 @@ pub fn order_algebraic_projection_by_execution_reads(
         problem.continuous.implicit_row_targets = ImplicitRowTargets::from_projection(&reordered);
     }
     problem.continuous.algebraic_projection_plan.blocks = reordered;
-    Ok(())
+    Ok(coupled_rows)
 }
 
 /// A native store executes all lanes together. Explicit row assignments own
@@ -184,10 +199,11 @@ fn include_read_producers(
     }
 }
 
-fn execution_order<'a>(
+/// For each stage, the other stages that produce a target its execution reads.
+fn stage_needs<'a>(
     stages: &[ProjectionStage],
     reads: impl Fn(usize) -> Option<&'a IndexIntervals>,
-) -> Option<Vec<usize>> {
+) -> Option<Vec<BTreeSet<usize>>> {
     let producers = producer_intervals(stages)?;
     let mut needs = Vec::with_capacity(stages.len());
     for (owner, stage) in stages.iter().enumerate() {
@@ -214,6 +230,14 @@ fn execution_order<'a>(
         needed.remove(&owner);
         needs.push(needed);
     }
+    Some(needs)
+}
+
+fn execution_order<'a>(
+    stages: &[ProjectionStage],
+    reads: impl Fn(usize) -> Option<&'a IndexIntervals>,
+) -> Option<Vec<usize>> {
+    let needs = stage_needs(stages, reads)?;
     if needs
         .iter()
         .enumerate()
@@ -256,4 +280,258 @@ fn ready_producer(block: usize, needs: &[BTreeSet<usize>], placed: &[bool]) -> O
         pending.extend(unmet.by_ref().filter(|&&producer| reached.insert(producer)));
     }
     ready
+}
+
+/// The most declaration-run lanes one execution-read cycle may split.
+///
+/// Every split lane inherits its store's whole read set, so the split lanes of
+/// one cycle can all need each other: n lanes can add n² edges to the
+/// execution-read graph, whether they come from one run or many. Capping the
+/// cycle's total at 64 bounds that at 4,096 edges per cycle. The runs that
+/// close a cycle through a record-returning call are a record's fields
+/// (Modelica.Fluid's RoomCO2 models: one run of 2 lanes per cycle), while a
+/// fold over a carried array runs to hundreds or thousands of lanes
+/// (rumoca-bind-wasm's fold_carry tests: 720 to 12,000), where splitting made
+/// the pass quadratic and such a cycle keeps its issued order instead.
+const MAX_SPLIT_LANES_PER_CYCLE: usize = 64;
+
+/// Solve each execution-read cycle of stages as one coupled block.
+///
+/// A cycle exists only in execution reads: one row of a record-returning call
+/// executes the whole call (Modelica.Media `setState_phX` reads `p`, `h` and
+/// `Xi` to give `X`), while the block that produces `h` reads that row's
+/// target. No order of the stages produces every read first, so the staged
+/// refresh would be refused and every refresh would project block by block.
+/// Solving the cycle's stages simultaneously is exact: it is the same system
+/// of rows over the same targets, with Newton over their union instead of a
+/// sequence that cannot be ordered. Stages outside a cycle are unchanged.
+///
+/// A declaration run in a cycle executes as one native store, so every lane
+/// reads what the whole store reads ([`program_reads`]). Splitting the run
+/// into one singleton stage per row therefore does not break the cycle; it
+/// lets the lanes the cycle reads join its coupled block, where a run as one
+/// stage could not. Each split lane inherits the whole read set, so the split
+/// lanes of a cycle can all need each other, up to n² edges for n lanes: a
+/// cycle's runs are split only when they hold at most
+/// [`MAX_SPLIT_LANES_PER_CYCLE`] lanes together, and a cycle with more keeps
+/// its issued order and refusal. A cycle with a stage carrying alternate
+/// charts keeps the issued order and its refusal too, since its charts
+/// re-partition only its own targets. Returns `None` when no cycle is merged.
+fn merge_execution_cycles<'a>(
+    stages: &[ProjectionStage],
+    reads: impl Fn(usize) -> Option<&'a IndexIntervals> + Copy,
+) -> Option<MergedStages> {
+    let needs = stage_needs(stages, reads)?;
+    let cycles = execution_cycles(&needs);
+    if cycles.is_empty() {
+        return None;
+    }
+    let run_lanes = |index: usize| match &stages[index] {
+        ProjectionStage::SingletonDeclarationRun { storage, .. } => Some(storage.scalar_count),
+        ProjectionStage::Explicit(_) => None,
+    };
+    // A cycle's runs are split only when their lanes together are few; a
+    // cycle with more keeps its issued order and refusal, its runs unsplit.
+    let splittable = |cycle: &BTreeSet<usize>| {
+        cycle
+            .iter()
+            .filter_map(|&index| run_lanes(index))
+            .sum::<usize>()
+            <= MAX_SPLIT_LANES_PER_CYCLE
+    };
+    let in_cycle_run = |index: usize| {
+        run_lanes(index).is_some()
+            && cycles
+                .iter()
+                .any(|cycle| cycle.contains(&index) && splittable(cycle))
+    };
+    let (stages, split) = if (0..stages.len()).any(in_cycle_run) {
+        let mut split = Vec::with_capacity(stages.len());
+        for (index, stage) in stages.iter().enumerate() {
+            match (in_cycle_run(index), split_run(stage)) {
+                (true, Some(singletons)) => split.extend(singletons),
+                _ => split.push(stage.clone()),
+            }
+        }
+        (split, true)
+    } else {
+        (stages.to_vec(), false)
+    };
+    let needs = stage_needs(&stages, reads)?;
+    let cycles = execution_cycles(&needs);
+    let mergeable = |cycle: &BTreeSet<usize>| {
+        cycle.iter().all(|&index| match &stages[index] {
+            ProjectionStage::Explicit(block) => block.alternate_charts.is_empty(),
+            ProjectionStage::SingletonDeclarationRun { .. } => false,
+        })
+    };
+    let cycles = cycles.into_iter().filter(mergeable).collect::<Vec<_>>();
+    if cycles.is_empty() {
+        return split.then_some(MergedStages {
+            stages,
+            coupled_rows: Vec::new(),
+        });
+    }
+    let mut merged = MergedStages {
+        stages: Vec::with_capacity(stages.len()),
+        coupled_rows: Vec::with_capacity(cycles.len()),
+    };
+    for (index, stage) in stages.iter().enumerate() {
+        match cycles.iter().find(|cycle| cycle.contains(&index)) {
+            Some(cycle) if cycle.first() == Some(&index) => {
+                let block = coupled_block(&stages, cycle);
+                merged.coupled_rows.push(block.rows.clone());
+                merged.stages.push(ProjectionStage::Explicit(block));
+            }
+            Some(_) => {}
+            None => merged.stages.push(stage.clone()),
+        }
+    }
+    Some(merged)
+}
+
+/// The stages after merging execution-read cycles, and the rows of each
+/// coupled block the merge created (the blocks Solve then tears).
+struct MergedStages {
+    stages: Vec<ProjectionStage>,
+    coupled_rows: Vec<Vec<usize>>,
+}
+
+/// The cycles (strongly connected sets of two or more stages) of the
+/// execution-read graph, each as its stage indices, by an iterative Tarjan
+/// search so a long chain of stages cannot exhaust the stack.
+fn execution_cycles(needs: &[BTreeSet<usize>]) -> Vec<BTreeSet<usize>> {
+    let mut search = CycleSearch::new(needs);
+    for root in 0..needs.len() {
+        if search.index[root] == CycleSearch::UNSEEN {
+            search.run(root);
+        }
+    }
+    search.cycles
+}
+
+struct CycleSearch<'a> {
+    needs: &'a [BTreeSet<usize>],
+    index: Vec<usize>,
+    low: Vec<usize>,
+    on_stack: Vec<bool>,
+    stack: Vec<usize>,
+    next: usize,
+    cycles: Vec<BTreeSet<usize>>,
+}
+
+impl<'a> CycleSearch<'a> {
+    const UNSEEN: usize = usize::MAX;
+
+    fn new(needs: &'a [BTreeSet<usize>]) -> Self {
+        Self {
+            needs,
+            index: vec![Self::UNSEEN; needs.len()],
+            low: vec![0; needs.len()],
+            on_stack: vec![false; needs.len()],
+            stack: Vec::new(),
+            next: 0,
+            cycles: Vec::new(),
+        }
+    }
+
+    fn open(&mut self, stage: usize) {
+        self.index[stage] = self.next;
+        self.low[stage] = self.next;
+        self.next += 1;
+        self.stack.push(stage);
+        self.on_stack[stage] = true;
+    }
+
+    fn run(&mut self, root: usize) {
+        self.open(root);
+        let mut frames = vec![(root, self.needs[root].iter())];
+        while let Some((stage, producers)) = frames.last_mut() {
+            let stage = *stage;
+            match producers.next() {
+                Some(&producer) if self.index[producer] == Self::UNSEEN => {
+                    self.open(producer);
+                    frames.push((producer, self.needs[producer].iter()));
+                }
+                Some(&producer) if self.on_stack[producer] => {
+                    self.low[stage] = self.low[stage].min(self.index[producer]);
+                }
+                Some(_) => {}
+                None => {
+                    frames.pop();
+                    self.finish(stage, frames.last().map(|(parent, _)| *parent));
+                }
+            }
+        }
+    }
+
+    /// Every producer of `stage` is explored: pass its low link to the stage
+    /// that reached it, and close its set if it roots one.
+    fn finish(&mut self, stage: usize, parent: Option<usize>) {
+        if let Some(parent) = parent {
+            self.low[parent] = self.low[parent].min(self.low[stage]);
+        }
+        self.close(stage);
+    }
+
+    /// A stage whose low link is its own index roots one strongly connected
+    /// set: everything above it on the stack.
+    fn close(&mut self, stage: usize) {
+        if self.low[stage] != self.index[stage] {
+            return;
+        }
+        let mut cycle = BTreeSet::new();
+        while let Some(member) = self.stack.pop() {
+            self.on_stack[member] = false;
+            cycle.insert(member);
+            if member == stage {
+                break;
+            }
+        }
+        if cycle.len() > 1 {
+            self.cycles.push(cycle);
+        }
+    }
+}
+
+/// One singleton stage per row of a declaration run over `y` storage.
+fn split_run(stage: &ProjectionStage) -> Option<Vec<ProjectionStage>> {
+    let ProjectionStage::SingletonDeclarationRun {
+        first_row, storage, ..
+    } = stage
+    else {
+        return None;
+    };
+    let ScalarSlot::Y { index, .. } = storage.base else {
+        return None;
+    };
+    (0..storage.scalar_count)
+        .map(|lane| {
+            Some(ProjectionStage::Explicit(AlgebraicProjectionBlock {
+                rows: vec![first_row.checked_add(lane)?],
+                y_indices: vec![index.checked_add(lane)?],
+                tearing: None,
+                alternate_charts: Vec::new(),
+            }))
+        })
+        .collect()
+}
+
+/// The coupled block of one cycle: its stages' rows and targets in issued
+/// order, solved by Newton over every unknown (no tearing).
+fn coupled_block(stages: &[ProjectionStage], cycle: &BTreeSet<usize>) -> AlgebraicProjectionBlock {
+    let mut rows = Vec::new();
+    let mut y_indices = Vec::new();
+    for &index in cycle {
+        if let ProjectionStage::Explicit(block) = &stages[index] {
+            rows.extend_from_slice(&block.rows);
+            y_indices.extend_from_slice(&block.y_indices);
+        }
+    }
+    AlgebraicProjectionBlock {
+        rows,
+        y_indices,
+        tearing: None,
+        alternate_charts: Vec::new(),
+    }
 }

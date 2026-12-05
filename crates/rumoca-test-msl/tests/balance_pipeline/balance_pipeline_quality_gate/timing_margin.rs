@@ -82,6 +82,15 @@ impl PhaseBudgets {
         self.simulation_seconds
     }
 
+    /// These budgets with the simulation run's multiplied by `factor`: a
+    /// model's budget on a CPU class its class entry covers (rule B).
+    pub(super) fn with_simulation_factor(self, factor: f64) -> Self {
+        Self {
+            simulation_seconds: self.simulation_seconds * factor,
+            ..self
+        }
+    }
+
     pub(super) fn configured() -> Result<Self, String> {
         Self::new(model_attempt_timeout_secs(), sim_timeout_secs())
     }

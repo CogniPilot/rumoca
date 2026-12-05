@@ -537,6 +537,12 @@ struct MslPhaseTimings {
     flatten_eval_fallback_calls: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     process_peak_rss_mb: Option<usize>,
+    /// The runner's CPU model (see `rumoca_test_msl::host_profile`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runner_cpu: Option<String>,
+    /// What the runner charges for a subnormal multiply over a normal one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subnormal_multiply_ratio: Option<f64>,
     render_and_write_seconds: f64,
     summarize_seconds: f64,
     core_pipeline_seconds: f64,

@@ -191,7 +191,12 @@ export function readReviewedStageDrops(root = process.cwd()) {
   assert.deepEqual(Object.keys(list).sort(), ['schema_version', 'stage_drops'], STAGE_DROPS_FILE + ': unexpected fields');
   assert.equal(list.schema_version, 1, STAGE_DROPS_FILE + ': unsupported schema');
   for (const [model, entry] of Object.entries(list.stage_drops)) {
-    assert.deepEqual(Object.keys(entry).sort(), ['cause', 'phase'], STAGE_DROPS_FILE + ': ' + model + ': unexpected fields');
+    // runner_class (optional, Sim only) tells the Rust gate's stale rule that
+    // the outcome depends on the runner's CPU class; this check does not use it.
+    const { runner_class: runnerClass, ...required } = entry;
+    assert.deepEqual(Object.keys(required).sort(), ['cause', 'phase'], STAGE_DROPS_FILE + ': ' + model + ': unexpected fields');
+    assert.ok(runnerClass === undefined || (typeof runnerClass === 'boolean' && (!runnerClass || entry.phase === 'Sim')),
+      STAGE_DROPS_FILE + ': ' + model + ': runner_class is a boolean of a Sim entry');
     assert.ok(Object.hasOwn(KILL_LOSSES, entry.phase), STAGE_DROPS_FILE + ': ' + model + ': stage is not reviewable');
     assert.ok(typeof entry.cause === 'string' && entry.cause.trim(), STAGE_DROPS_FILE + ': ' + model + ': no cause');
   }

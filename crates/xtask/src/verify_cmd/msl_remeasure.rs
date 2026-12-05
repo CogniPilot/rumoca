@@ -24,6 +24,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod flushed_control;
+
 /// The file a shard's re-measurements are recorded in.
 pub(crate) const REMEASURED_FILE: &str = "msl_remeasured.json";
 /// The largest factor a stage budget is raised by.
@@ -64,6 +66,12 @@ pub(crate) struct VerifyMslRemeasureArgs {
     /// Re-measure at most this many models; the rest stay inconclusive
     #[arg(long, default_value_t = 4)]
     max_models: usize,
+    /// Start no re-measurement after this time (Unix seconds); the models left
+    /// stay inconclusive and say why. CI passes the shard job's start plus the
+    /// share of its hour the re-measure may use, so a slow tail is named in
+    /// the record instead of being cancelled with the job.
+    #[arg(long, value_name = "UNIX_SECS")]
+    stop_starting_after: Option<u64>,
     /// Arguments every focused re-run of `verify msl-parity` takes (budget
     /// profile, prebuilt binaries), after `--`
     #[arg(last = true)]
@@ -256,6 +264,8 @@ pub(crate) fn candidates(
                 stage,
                 factor,
                 speed,
+                control: None,
+                control_missing: None,
             },
         });
     }
@@ -281,6 +291,26 @@ fn replace_row(results: &mut Value, model: &str, row: Value) -> Result<()> {
 /// rumoca trace copied into the shard, or why it produced none.
 /// `focused_parity` runs the given `xtask` arguments (a focused
 /// `verify msl-parity`) and says how the run exited.
+/// Why the `index`th chosen re-measurement is not started at `now`: over the
+/// cap, or past the time after which none starts.
+fn not_started(
+    index: usize,
+    max_models: usize,
+    stop_starting_after: Option<u64>,
+    now: u64,
+) -> Option<String> {
+    if index >= max_models {
+        return Some(format!("over the cap of {max_models} re-measurements"));
+    }
+    match stop_starting_after {
+        Some(deadline) if now > deadline => Some(format!(
+            "past the shard's re-measure deadline by {} s",
+            now - deadline
+        )),
+        _ => None,
+    }
+}
+
 fn remeasure_one(
     candidate: &Candidate,
     dir: &Path,
@@ -301,6 +331,7 @@ fn remeasure_one(
             raised.as_str(),
             "--no-remote-quality-baseline",
             "--allow-unmeasured-parity",
+            "--no-omc-reference",
         ]
         .into_iter()
         .map(OsString::from),
@@ -439,6 +470,7 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
         })
         .transpose()?;
     let (chosen, mut skipped) = candidates(&results, &old, gauge.as_ref());
+    let controls = flushed_control::Controls::new(&results, args);
     let mut remeasured = Map::new();
     let mut focused_parity = |focused: &[OsString]| -> Result<String> {
         let status = Command::new(std::env::current_exe().context("locate xtask")?)
@@ -447,11 +479,12 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
         Ok(status.to_string())
     };
     for (index, candidate) in chosen.iter().enumerate() {
-        if index >= args.max_models {
-            skipped.push(format!(
-                "{}: over the cap of {} re-measurements; re-run the shard job",
-                candidate.model, args.max_models
-            ));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .context("read the clock")?
+            .as_secs();
+        if let Some(why) = not_started(index, args.max_models, args.stop_starting_after, now) {
+            skipped.push(format!("{}: {why}; re-run the shard job", candidate.model));
             continue;
         }
         let dir = args.results_dir.join("remeasure").join(index.to_string());
@@ -470,11 +503,10 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
             &mut focused_parity,
         )? {
             Some(row) => {
+                let measured =
+                    controls.remeasurement(candidate, index, &row, &mut focused_parity)?;
                 replace_row(&mut results, &candidate.model, row)?;
-                remeasured.insert(
-                    candidate.model.clone(),
-                    serde_json::to_value(&candidate.remeasurement)?,
-                );
+                remeasured.insert(candidate.model.clone(), serde_json::to_value(&measured)?);
             }
             None => skipped.push(format!(
                 "{}: the re-measurement produced no result; re-run the shard job",
@@ -861,6 +893,8 @@ mod tests {
                 stage: "Sim".to_string(),
                 factor: 2.46,
                 speed: Some(2.46),
+                control: None,
+                control_missing: None,
             },
         }
     }
@@ -918,9 +952,26 @@ mod tests {
                 "Sim=2.46",
                 "--no-remote-quality-baseline",
                 "--allow-unmeasured-parity",
+                "--no-omc-reference",
                 "--budget-profile",
                 "ci",
             ]
+        );
+    }
+
+    /// A re-measurement starts only under the cap and before the deadline;
+    /// either refusal names itself.
+    #[test]
+    fn a_re_measurement_starts_only_under_the_cap_and_before_the_deadline() {
+        assert_eq!(not_started(0, 4, None, 1_000), None);
+        assert_eq!(not_started(3, 4, Some(1_000), 1_000), None);
+        assert_eq!(
+            not_started(4, 4, None, 0).as_deref(),
+            Some("over the cap of 4 re-measurements")
+        );
+        assert_eq!(
+            not_started(0, 4, Some(1_000), 1_090).as_deref(),
+            Some("past the shard's re-measure deadline by 90 s")
         );
     }
 

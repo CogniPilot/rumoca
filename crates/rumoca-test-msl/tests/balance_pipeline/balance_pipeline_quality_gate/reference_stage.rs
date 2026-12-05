@@ -62,6 +62,10 @@ fn run_simulation_parity_reference_command(
     if parity_config().shard_count.is_some() || !should_skip_msl_quality_gate() {
         args.push("--calibration-pass".to_string());
     }
+    if let Some(deadline) = parity_config().omc_stop_starting_after {
+        args.push("--stop-starting-after".to_string());
+        args.push(deadline.to_string());
+    }
     // The tool reuses cached OMC results by default (keyed on OMC + MSL source).
     // On a parity cache miss we want a fresh OMC run, so force it; on a cache hit
     // (`resume`) we let the default cache reuse stand.
@@ -158,6 +162,9 @@ pub(super) fn finish_simulation_parity_reference(active: &Path, cache: &Path) ->
 pub(crate) fn ensure_required_msl_parity_references(summary: &MslSummary) -> MslParityStageOutcome {
     if summary.sim_attempted == 0 {
         return MslParityStageOutcome::DidNotRun(MslParityUnmeasuredReason::NoSimulationsAttempted);
+    }
+    if parity_config().omc_reference == Some(false) {
+        return MslParityStageOutcome::DidNotRun(MslParityUnmeasuredReason::OmcReferenceDeferred);
     }
     match run_msl_parity_reference_stage(summary) {
         Ok(()) => MslParityStageOutcome::Ran,
