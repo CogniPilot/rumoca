@@ -16,6 +16,12 @@ impl ProgramLowerer<'_, '_> {
         if let Some(cache) = self.scalar_forwarding.as_mut() {
             cache.prepare(operation.operation(), original);
         }
+        self.issued_fold_carry =
+            if matches!(operation.operation(), solve::SolveOperation::Fold { .. }) {
+                original.print_plan().fold_carry_registers(ordinal)
+            } else {
+                Vec::new()
+            };
         if program.is_none() {
             return self.lower_operation(operation.operation(), bindings);
         }

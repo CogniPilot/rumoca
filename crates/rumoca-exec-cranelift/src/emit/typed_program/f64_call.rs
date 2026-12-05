@@ -323,6 +323,7 @@ impl TableCompiler {
             bound_bodies: &mut self.bound_bodies,
             input_placement: Some(placement),
             output_placement: None,
+            issued_fold_carry: Vec::new(),
         };
         lowerer.lower(owner.body())?;
         status::succeed(&mut builder);

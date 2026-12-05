@@ -275,6 +275,22 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// For the fold at `operation`, each whole-carry output this plan edits
+    /// in place (a Direct fold edit), with the transition-body registers that
+    /// keep that carry's storage. A target that runs a fold's transition on
+    /// the carry's own cells places these registers there; an empty result
+    /// issues no in-place carry for that fold.
+    #[must_use]
+    pub fn fold_carry_registers(&self, operation: usize) -> Vec<(usize, Vec<usize>)> {
+        self.fold_edits
+            .get(&operation)
+            .into_iter()
+            .flatten()
+            .filter_map(fold_edit::FoldEdit::direct_carry)
+            .map(|(output, registers)| (output, registers.to_vec()))
+            .collect()
+    }
+
     pub(super) fn of(
         slots: &[SolveSlot],
         register_types: &[SolveValueType],

@@ -68,6 +68,7 @@ impl ProgramLowerer<'_, '_> {
             operation: std::ptr::null(),
             input_placement: Some(inputs),
             output_placement: if direct { Some(outputs) } else { None },
+            issued_fold_carry: Vec::new(),
             table,
             inline_depth: self.inline_depth + 1,
             bound_bodies: self.bound_bodies,
