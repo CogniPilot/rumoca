@@ -12,6 +12,7 @@ mod selected_program;
 pub use checked_observation::{CompiledEventObservation, compile_event_observation};
 pub mod compiler_cache;
 mod emit;
+pub mod fp_env;
 pub use emit::typed_program::{CompiledCheckedF64Call, CompiledF64Call};
 pub use model_jacobian::CompiledModelStateJacobian;
 mod expansion;

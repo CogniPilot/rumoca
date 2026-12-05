@@ -5227,6 +5227,7 @@ dependencies = [
  "rumoca-compile",
  "rumoca-core",
  "rumoca-eval-solve",
+ "rumoca-exec-cranelift",
  "rumoca-phase-solve",
  "rumoca-phase-structural",
  "rumoca-sim",

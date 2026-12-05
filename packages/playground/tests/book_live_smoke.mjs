@@ -185,7 +185,7 @@ try {
   });
   await page.waitForSelector(".rumoca-live", { timeout: 30000 });
   const arrayWidgets = await page.locator(".rumoca-live").count();
-  check(arrayWidgets >= 3, `arrays-pde.html has ${arrayWidgets} widgets (>=3)`);
+  check(arrayWidgets >= 4, `arrays-pde.html has ${arrayWidgets} widgets (>=4)`);
   const vizEditors = await page.locator(".rumoca-live-viz").count();
   check(vizEditors >= 2, `arrays-pde.html has ${vizEditors} editable viz scripts (>=2)`);
 
@@ -212,12 +212,14 @@ try {
   }
 
   // Each widget has separate GPU and Interactive checkboxes. A checkbox's
-  // position is not a widget identity; use the exact three authored models.
-  check(arrayWidgets === 3, "exact Turkey, Wave2D and AirfoilFlow widget roster");
+  // position is not a widget identity; use the exact four authored models.
+  check(arrayWidgets === 4, "exact Turkey, Wave2D, AirfoilFlow and NacaCruiseDesign widget roster");
   const models = await page.evaluate(() => window.monaco.editor.getModels()
     .map((model) => model.getValue()).filter((source) => source.includes("model ")));
   check(models.some((source) => source.includes("model Wave2D")), "authored Wave2D source present");
+  check(models.some((source) => source.includes("model Turkey")), "authored Turkey source present");
   check(models.some((source) => source.includes("model AirfoilFlow")), "authored AirfoilFlow source present");
+  check(models.some((source) => source.includes("model NacaCruiseDesign")), "included NacaCruiseDesign source present");
   const admission = await hardwareWebGpuAdmission(page);
   if (admission.admitted) {
     await browserFailures.admitGpu(page);

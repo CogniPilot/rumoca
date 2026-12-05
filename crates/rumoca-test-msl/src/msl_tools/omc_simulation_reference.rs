@@ -118,6 +118,12 @@ pub struct Args {
     /// B). Full and sharded runs pass it; focused runs need not.
     #[arg(long, default_value_t = false)]
     calibration_pass: bool,
+    /// Start no OMC simulation after this time (Unix seconds): a model not
+    /// started records why and stays without a reference, so the job finishes
+    /// and uploads instead of being cancelled. CI passes it to the refresh
+    /// after a re-measure.
+    #[arg(long, value_name = "UNIX_SECS")]
+    stop_starting_after: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -418,14 +424,26 @@ pub fn run(args: Args) -> Result<()> {
     run_session_pending(&args, workers, &paths, &mut state, cache_valid)?;
     ensure_omc_trace_artifacts(&paths, &mut state.all_results);
     if args.calibration_pass {
-        state.calibration_timings =
-            Some(calibration::time_calibration_set(&args, workers, &paths)?);
+        state.calibration_timings = Some(calibration::calibration_section(
+            &omc_ref_json,
+            cache_valid,
+            &output::run_provenance(),
+            || calibration::time_calibration_set(&args, workers, &paths),
+        )?);
     }
+    // The typed exceptions first: a model whose comparison one decides needs
+    // no tight reference.
+    let trace_exclusions = load_trace_exclusions(&args, &paths)?;
     // After every timed run, so no rerun overlaps one (see `tight_reference`).
-    tight_reference::simulate_tight_references(&args, workers, &paths, &mut state.all_results)?;
+    tight_reference::simulate_tight_references(
+        &args,
+        workers,
+        &paths,
+        &mut state.all_results,
+        &trace_exclusions,
+    )?;
     attach_rumoca_runtime(&rumoca_runtimes, &mut state.all_results);
     ensure_target_placeholders(&model_names, &rumoca_runtimes, &mut state.all_results);
-    let trace_exclusions = load_trace_exclusions(&args, &paths)?;
     let trace_report = quantify_trace_differences(&paths, &state.all_results, &trace_exclusions)?;
     let context = FinalizeContext {
         omc_version,
@@ -739,12 +757,54 @@ struct TimedSimulation {
     stop_time: f64,
     use_experiment: bool,
     sim_timeout: Duration,
+    stop_starting_after: Option<u64>,
+}
+
+/// How many seconds `now` is past `deadline` (Unix seconds), when it is.
+fn seconds_past(deadline: Option<u64>, now: u64) -> Option<u64> {
+    deadline
+        .filter(|deadline| now > *deadline)
+        .map(|deadline| now - deadline)
+}
+
+/// Seconds past `deadline` on the clock now.
+fn seconds_past_now(deadline: Option<u64>) -> Option<u64> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    seconds_past(deadline, now)
+}
+
+/// Why a model's OMC run was not started.
+fn not_started_reason(late: u64) -> String {
+    format!("not started: past the shard's OMC deadline by {late} s")
+}
+
+/// The status of a model whose OMC run was never started. It is not a failure:
+/// it counts no attempt, is never reused from the cache, and leaves the model
+/// without a reference (the comparator files it as a missing OMC trace).
+pub(super) const OMC_NOT_STARTED: &str = "not_started";
+
+fn not_started_result(reason: String) -> SimModelResult {
+    SimModelResult {
+        status: OMC_NOT_STARTED.to_string(),
+        error: Some(reason),
+        ..empty_omc_result()
+    }
 }
 
 impl SessionJob for TimedSimulation {
     type Outcome = TimedOutcome;
 
     fn run(&self, session: &mut OmcSession, model: &str) -> (TimedOutcome, bool) {
+        if let Some(late) = seconds_past_now(self.stop_starting_after) {
+            let outcome = TimedOutcome {
+                result: not_started_result(not_started_reason(late)),
+                elapsed_seconds: 0.0,
+                timed_out: false,
+            };
+            return (outcome, false);
+        }
         let start = Instant::now();
         let sim =
             session.simulate_model(model, self.stop_time, self.use_experiment, self.sim_timeout);
@@ -856,6 +916,7 @@ fn run_session_pending(
         stop_time: args.stop_time,
         use_experiment: args.use_experiment_stop_time,
         sim_timeout: Duration::from_secs(args.batch_timeout_seconds.max(1)),
+        stop_starting_after: args.stop_starting_after,
     };
 
     // Each timing collected here carries the context it was taken under, so a

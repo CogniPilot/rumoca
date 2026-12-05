@@ -391,6 +391,8 @@ mod tests {
                     stage: "Sim".to_string(),
                     factor: 3.0,
                     speed: Some(1.0),
+                    control: None,
+                    control_missing: None,
                 }),
                 speed: Some(1.0),
                 ..StageSeconds::default()

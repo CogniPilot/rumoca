@@ -142,6 +142,10 @@ pub(crate) struct MslParityConfig {
     /// stage's budget is multiplied by `factor`; every other stage keeps its
     /// own.
     pub(crate) raised_stage: Option<RaisedStage>,
+    /// Time each model with subnormal values flushed to zero, as timing-only
+    /// worker requests that write no trace: the speed gauge's control run
+    /// (`verify msl-remeasure`). Its rows are timings, never results.
+    pub(crate) flush_subnormals_timing_only: Option<bool>,
     /// Re-run a shard's comparator tail on its results after `verify
     /// msl-remeasure` patched them (`test_msl_refresh_shard_parity`).
     pub(crate) refresh_parity: Option<bool>,
@@ -177,6 +181,13 @@ pub(crate) struct MslParityConfig {
     /// models rumoca already simulates. Needed by the long-budget event-cohort
     /// lane, where the point is to compare models that are *not* yet `sim_ok`.
     pub all_omc_targets: Option<bool>,
+    /// `false` leaves the OMC reference and the trace comparison to a later
+    /// run over the merged results (the re-measure's focused runs; see
+    /// `MslParityUnmeasuredReason::OmcReferenceDeferred`).
+    pub omc_reference: Option<bool>,
+    /// No OMC simulation starts after this time (Unix seconds); passed to the
+    /// OMC tool as `--stop-starting-after`.
+    pub omc_stop_starting_after: Option<u64>,
 }
 
 impl MslParityConfig {
@@ -346,6 +357,11 @@ impl TryFrom<RaisedStageWire> for RaisedStage {
             factor: wire.factor,
         })
     }
+}
+
+/// Whether this run is the speed gauge's subnormal-flushed timing control.
+pub(crate) fn flush_subnormals_timing_only() -> bool {
+    parity_config().flush_subnormals_timing_only == Some(true)
 }
 
 pub(crate) fn quality_baseline_file_override() -> Option<PathBuf> {

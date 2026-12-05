@@ -63,6 +63,13 @@ pub(super) fn omc_result_is_failure(result: &SimModelResult) -> bool {
 /// The counter must persist into the cached JSON or the retry loop never
 /// terminates: each run would see `failed_attempts == 0` and re-run forever.
 pub(super) fn carry_failed_attempts(fresh: &mut SimModelResult, prior: Option<&SimModelResult>) {
+    if fresh.status == super::OMC_NOT_STARTED {
+        // A run that never started reproduced nothing: the count stands as it was.
+        fresh.failed_attempts = prior
+            .filter(|prior| omc_result_is_failure(prior))
+            .map_or(0, |prior| prior.failed_attempts);
+        return;
+    }
     if !omc_result_is_failure(fresh) {
         fresh.failed_attempts = 0;
         return;

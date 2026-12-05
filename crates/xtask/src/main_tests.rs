@@ -372,6 +372,23 @@ fn verify_msl_parity_requires_an_explicit_opt_out_to_accept_unmeasured_parity() 
     }
 }
 
+/// A run that leaves the OMC reference to a later run measures no parity by
+/// design, so it must also accept an unmeasured result.
+#[test]
+fn no_omc_reference_requires_accepting_unmeasured_parity() {
+    assert!(Cli::try_parse_from(["xtask", "verify", "msl-parity", "--no-omc-reference"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "xtask",
+            "verify",
+            "msl-parity",
+            "--no-omc-reference",
+            "--allow-unmeasured-parity",
+        ])
+        .is_ok()
+    );
+}
+
 #[test]
 fn cli_parses_verify_msl_hotspots_job() {
     let cli = Cli::try_parse_from(["xtask", "verify", "msl-hotspots"])
