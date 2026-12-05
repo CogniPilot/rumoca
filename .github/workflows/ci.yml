@@ -1806,20 +1806,6 @@ jobs:
               --budget-profile ci
           fi
 
-      # Temporary diagnostic, for one run: where LightningSegmentedTransmissionLine's
-      # Sim time goes on this runner (.github/scripts/lightning-diagnostic.sh). The
-      # change after the run that reports it removes this step and the script.
-      # Never fails the job, and is skipped late in the shard's hour.
-      - name: Diagnose LightningSegmentedTransmissionLine's Sim time
-        continue-on-error: true
-        timeout-minutes: 12
-        run: |
-          if (( $(date +%s) > MSL_JOB_STARTED + 40 * 60 )); then
-            echo "lightning-diagnostic: skipped, past 40 minutes of the shard's hour"
-            exit 0
-          fi
-          bash .github/scripts/lightning-diagnostic.sh
-
       - name: Upload shard results
         if: ${{ always() }}
         uses: actions/upload-artifact@v6
