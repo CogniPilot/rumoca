@@ -30,6 +30,10 @@ pub struct ExpansionReport {
     /// A refused admission probe is retained as a known outcome, not lost work.
     pub complete: bool,
     pub unattributed_copy_sites: u64,
+    /// Folds whose issued in-place carry (the print plan's fold edit) the
+    /// placement check refused, so the fold kept a copying layout. Each one
+    /// is a disagreement between the plan and the target: a defect.
+    pub issued_carry_disagreements: u64,
 }
 
 impl ExpansionReport {
@@ -297,6 +301,15 @@ pub(crate) fn moved(cells: u64, method: &'static str, function: usize) {
         } else {
             ledger.report.complete = false;
             ledger.report.unattributed_copy_sites += 1;
+        }
+    });
+}
+
+/// Record one fold whose issued in-place carry the placement check refused.
+pub(crate) fn issued_carry_disagreement() {
+    LEDGER.with(|cell| {
+        if let Some(ledger) = cell.borrow_mut().as_mut() {
+            ledger.report.issued_carry_disagreements += 1;
         }
     });
 }

@@ -747,6 +747,7 @@ impl TableCompiler {
                 }),
                 input_placement: None,
                 output_placement: None,
+                issued_fold_carry: Vec::new(),
                 // Admission probes compile each owner without inlining, so a
                 // declined callee declines its callers by name; the defined
                 // forms of admitted owners then only inline admitted callees.
@@ -969,6 +970,10 @@ struct ProgramLowerer<'a, 'b> {
     input_placement: Option<Vec<placement::PlacedSlot>>,
     /// Output slots placed on enclosing cells instead of `output`.
     output_placement: Option<Vec<placement::PlacedSlot>>,
+    /// For the fold being lowered: the carried outputs the issued print plan
+    /// edits in place, with the transition registers that keep each carry's
+    /// storage ([`solve::SolvePrintPlan::fold_carry_registers`]).
+    issued_fold_carry: Vec<(usize, Vec<usize>)>,
 }
 
 impl ProgramLowerer<'_, '_> {

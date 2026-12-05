@@ -20,6 +20,14 @@ struct FoldFrames {
     predicate: Option<Value>,
 }
 
+/// A fold's transition, its optional early exit, and the print plan's issued
+/// in-place carries for it ([`solve::SolvePrintPlan::fold_carry_registers`]).
+type FoldRegions<'a> = (
+    &'a solve::SolveProgramRegion,
+    Option<&'a solve::SolveProgramRegion>,
+    &'a [(usize, Vec<usize>)],
+);
+
 impl ProgramLowerer<'_, '_> {
     pub(super) fn lower_conditional(
         &mut self,
@@ -150,13 +158,14 @@ impl ProgramLowerer<'_, '_> {
             Option<&solve::SolveProgramRegion>,
         ),
     ) -> Result<(), CompileError> {
+        let issued = std::mem::take(&mut self.issued_fold_carry);
         if self.lower_fold_in_place(
             domain,
             initial,
             captures,
             state_captures,
             destinations,
-            (transition, continuation),
+            (transition, continuation, &issued),
         )? {
             return Ok(());
         }
@@ -265,10 +274,7 @@ impl ProgramLowerer<'_, '_> {
         captures: &[solve::SolveRegisterId],
         state_captures: &[solve::SolveAssignedStateId],
         destinations: &[solve::SolveRegisterId],
-        (transition, continuation): (
-            &solve::SolveProgramRegion,
-            Option<&solve::SolveProgramRegion>,
-        ),
+        (transition, continuation, issued): FoldRegions<'_>,
     ) -> Result<bool, CompileError> {
         if self.observation.is_some()
             || !state_captures.is_empty()
@@ -306,14 +312,27 @@ impl ProgramLowerer<'_, '_> {
                 outputs[ordinal] = inputs[ordinal].clone();
             }
         }
-        let (layout, safe) = placed_layout(
-            transition,
-            &placement::slot_cells(&inputs),
-            &placement::slot_cells(&outputs),
-        )?;
+        let (input_cells, output_cells) = (
+            placement::slot_cells(&inputs),
+            placement::slot_cells(&outputs),
+        );
+        let (layout, safe) = placed_layout(transition, &input_cells, &output_cells)?;
         if !safe {
             return Ok(false);
         }
+        // The print plan's issued in-place carry: its traced registers keep
+        // the carry's storage. A layout the placement check refuses keeps the
+        // copying layout above, counted as a disagreement (one of the two is
+        // wrong), never silently.
+        let layout =
+            match traced_layout(transition, input_count, issued, &input_cells, &output_cells)? {
+                Some(traced) => traced,
+                None if issued.is_empty() => layout,
+                None => {
+                    crate::expansion::issued_carry_disagreement();
+                    layout
+                }
+            };
         self.pack_unshared(initial, &shared, frame, true)?;
         self.emit_in_place_fold_loop(
             domain,
@@ -712,6 +731,7 @@ impl ProgramLowerer<'_, '_> {
             operation: std::ptr::null(),
             input_placement,
             output_placement,
+            issued_fold_carry: Vec::new(),
             table: self.table,
             inline_depth: self.inline_depth,
             bound_bodies: self.bound_bodies,
@@ -915,6 +935,39 @@ fn placed_layout(
     let plain = ProgramLayout::region(region)?;
     let safe = placement::placement_is_safe(shape, &plain, inputs, outputs)?;
     Ok((plain, safe))
+}
+
+/// The transition layout with every register the issued fold edit traces
+/// placed on its carry's output slot, if the placement check admits it.
+/// `None` when nothing is issued or the traced placement is refused.
+fn traced_layout(
+    region: &solve::SolveProgramRegion,
+    input_count: usize,
+    issued: &[(usize, Vec<usize>)],
+    inputs: &[PhysicalCells],
+    outputs: &[PhysicalCells],
+) -> Result<Option<ProgramLayout>, CompileError> {
+    if issued.is_empty() {
+        return Ok(None);
+    }
+    let shape = placement::Shape::of(region);
+    let mut traced = ProgramLayout::region(region)?;
+    for (output, registers) in issued {
+        let Some(target) = traced.slots.get(input_count + output).cloned() else {
+            return Ok(None);
+        };
+        for register in registers {
+            let Some(location) = traced.registers.get_mut(*register) else {
+                return Ok(None);
+            };
+            if location.value_type != target.value_type {
+                return Ok(None);
+            }
+            *location = target.clone();
+        }
+    }
+    placement::relocate_updates_onto_placed(shape, &mut traced, inputs, outputs);
+    Ok(placement::placement_is_safe(shape, &traced, inputs, outputs)?.then_some(traced))
 }
 
 /// Region slots `slots` left on their own cells of frame `root`.

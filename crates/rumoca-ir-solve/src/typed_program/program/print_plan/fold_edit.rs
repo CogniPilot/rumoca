@@ -35,6 +35,17 @@ enum Change {
     Direct(direct::Trace),
 }
 
+impl FoldEdit {
+    /// For a whole-carry Direct edit: the carried output and the transition
+    /// registers that keep that carry's storage.
+    pub(super) fn direct_carry(&self) -> Option<(usize, &[usize])> {
+        match &self.change {
+            Change::Direct(trace) => Some((self.output, trace.registers())),
+            Change::Unchanged | Change::Updates(_) | Change::Branch { .. } => None,
+        }
+    }
+}
+
 pub(super) fn plan(op: &SolveOperation) -> Option<Vec<FoldEdit>> {
     let SolveOperation::Fold { transition, .. } = op else {
         return None;
