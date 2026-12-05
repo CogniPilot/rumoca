@@ -233,6 +233,14 @@ read it at every version, not only while a boundary is crossed:
 - The list is a burn-down list. An entry whose model now finishes its Sim
   stage within half its budget is refused as stale until the entry is
   deleted.
+- `"runner_class": true` (optional, `Sim` entries only) says that whether the
+  model completes depends on the runner's CPU class, not its speed: with the
+  same work it completes on one class and is killed on another. The speed
+  gauge reads OMC, which does not see such a cliff, so a run on the class that
+  completes would otherwise make the entry stale and fail the gate there. The
+  stale rule skips the entry; everything else about it is unchanged (only a
+  final `Sim` kill of that model is accepted). Such an entry does not expire
+  by itself: delete it by hand when its cause is fixed.
 Do not promote focused subsets or one-off explicit target files as the baseline.
 Promotion requires a full-run snapshot with non-empty `omc_version` metadata.
 

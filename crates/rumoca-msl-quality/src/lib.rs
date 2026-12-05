@@ -656,7 +656,9 @@ pub enum Verdict {
 /// time divided by its runner's speed. The entry must then be deleted, so an
 /// exception cannot outlive the fix it waited for. A model that completes
 /// above the margin keeps its entry (it may flip around its budget), as does
-/// one whose speed was not measured; an entry for another stage is not judged.
+/// one whose speed was not measured; an entry for another stage is not judged,
+/// nor one whose outcome depends on the runner's CPU class (a run on the class
+/// that completes says nothing about the class that is killed).
 pub fn stale_stage_drops(
     reviewed: &ReviewedChanges,
     after: &ModelStates,
@@ -666,7 +668,7 @@ pub fn stale_stage_drops(
     reviewed
         .stage_drops
         .iter()
-        .filter(|(_, drop)| drop.phase == "Sim")
+        .filter(|(_, drop)| drop.phase == "Sim" && !drop.runner_class)
         .filter_map(|(model, _)| {
             let state = after.get(model)?;
             let timing = &state.stage_seconds;

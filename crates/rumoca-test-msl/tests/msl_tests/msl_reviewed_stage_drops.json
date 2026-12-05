@@ -1,4 +1,10 @@
 {
   "schema_version": 1,
-  "stage_drops": {}
+  "stage_drops": {
+    "Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine": {
+      "phase": "Sim",
+      "cause": "about five times slower per step on one CI runner CPU class, with the same steps and output as on the other, where it completes",
+      "runner_class": true
+    }
+  }
 }
