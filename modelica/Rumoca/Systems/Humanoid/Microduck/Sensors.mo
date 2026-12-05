@@ -1,5 +1,5 @@
 within Rumoca.Systems.Humanoid.Microduck;
-package Sensors "Inertial processing; RGB and ToF are rendered by Three.js"
+package Sensors "Inertial processing; head range and microphone processing are in Perception"
   function specificForce "Accelerometer at an offset: acceleration minus gravity"
     input Real worldToBody[3,3];
     input Real originAcceleration[3](each unit = "m/s2") "World coordinates";

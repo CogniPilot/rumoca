@@ -104,6 +104,13 @@ and markers. The ONR Tumblehome preview depicts the six buoyancy strips
 from Plant.mo using their half-beams, lengths and displacement volumes.
 https://github.com/pollen-robotics/microduck_rl
 
+The Microduck Perception microphone frame function adapts Pollen Robotics'
+Apache-2.0 ambient sound sentry (pet-detect/src/worker.rs). The range frame
+follows the head tofd distance and status convention. Singalong uses the
+Krumhansl–Kessler major/minor key profiles.
+https://github.com/pollen-robotics/microduck/tree/600d1236da80cde78352cdf07cb6efb3da3f2020
+https://doi.org/10.1037/0033-295X.89.4.334
+
 World catalog previews
 ----------------------
 Worlds/Ocean shows the CogniPilot/ocean_web harbor chart island. The

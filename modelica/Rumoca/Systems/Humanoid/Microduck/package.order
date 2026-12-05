@@ -2,6 +2,11 @@ Mechanics
 Components
 MatchedMechanics
 Sensors
+Perception
+Singalong
+MicrophoneTick
+RangeTick
+SingalongTick
 Vision
 Robot
 Stand
