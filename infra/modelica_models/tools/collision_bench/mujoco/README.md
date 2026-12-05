@@ -26,3 +26,47 @@ margin exceeds its centre distance, so separated pairs also return a distance.
 Timing includes those per-query data writes, collision dispatch and storing
 the result. Parsing, model and data allocation, forward kinematics and output
 occur outside the timer. This measures primitive narrow-phase queries.
+
+## Mechanical step parity
+
+`DampedContactProbe` compares a single 5 ms mechanical step with the official
+MuJoCo 3.11.0 WebAssembly runtime. It uses a sphere and plane, one slide joint,
+implicit joint damping, armature, and a single frictionless contact. Each case
+gives both implementations the same state and compares the normal force and
+the next position and velocity.
+
+`CoupledContactProbe` compares the Newton solve on a two-DOF body with two
+simultaneous contacts and pyramidal friction. Both solvers receive the same
+mass, constraint rows, regularization, reference acceleration and free
+acceleration. The comparison supplies those quantities from MuJoCo so it
+isolates the numerical contact solve. A complete MicroDuck comparison also
+requires matching articulated state updates, collision and constraint assembly,
+joint limits and the controller.
+
+Build the fixture from the Rumoca repository root, then run it with an
+installed `@mujoco/mujoco` 3.11.0 package, a MicroDuck Web checkout that
+provides `buildFmu` and `openFmuSession`, and `@bytecodealliance/jco-transpile`.
+The comparison was developed against MicroDuck Web revision
+`f567b8c452d5c759436a568ffad5632dc1046916` and jco-transpile 0.23.0.
+
+```sh
+fixture=infra/modelica_models/tools/collision_bench/mujoco
+rumoca compile "$fixture/DampedContactProbe.mo" --source-root modelica \
+  --target fmi-ls-wasm -o /tmp/rumoca-mechanical-step
+rumoca compile "$fixture/CoupledContactProbe.mo" --source-root modelica \
+  --target fmi-ls-wasm -o /tmp/rumoca-coupled-contact
+node "$fixture/compare-integration.mjs" \
+  /tmp/rumoca-mechanical-step/DampedContactProbe.fmu \
+  "$MUJOCO_PACKAGE" "$MICRODUCK_WEB" "$JCO_MODULE" \
+  /tmp/rumoca-coupled-contact/CoupledContactProbe.fmu
+```
+
+`MUJOCO_PACKAGE` is the installed package directory. `JCO_MODULE` is the path
+to jco-transpile's `dist/index.js`.
+
+The Modelica implementation and fixtures are original Rumoca contributions
+under Apache-2.0. They use the equations in the [MuJoCo computation reference](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html).
+The comparison loads independently installed copies of the [Apache-2.0 MuJoCo engine](https://github.com/google-deepmind/mujoco/blob/3.11.0/LICENSE)
+and [MicroDuck Web tooling](https://github.com/CogniPilot/microduck_web/tree/f567b8c452d5c759436a568ffad5632dc1046916).
+The fixture constructs its own shapes and uses no Pollen Robotics meshes or
+other model assets.

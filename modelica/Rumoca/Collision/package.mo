@@ -1,5 +1,24 @@
 within Rumoca;
 package Collision "Rigid-shape queries and balanced contact wrenches"
+  function normalConstraintForce "Solve a single frictionless, regularized contact constraint"
+    input Real freeAcceleration(unit = "m/s2") "Relative normal acceleration without the contact";
+    input Real referenceAcceleration(unit = "m/s2") "Requested relative normal acceleration";
+    input Real inverseMass(unit = "1/kg") "Normal constraint-space inverse inertia";
+    input Real regularization(unit = "1/kg") "Nonnegative diagonal regularization";
+    output Real force(unit = "N") "Nonnegative normal contact force";
+  algorithm
+    assert(inverseMass >= 0 and regularization >= 0 and inverseMass + regularization > 0,
+      "normalConstraintForce requires positive regularized inverse inertia");
+    force := max(0, (referenceAcceleration - freeAcceleration) / (inverseMass + regularization));
+    annotation(Documentation(info="<html>
+<p>Minimizes the regularized quadratic acceleration objective over a single
+nonnegative normal force. The caller supplies the contact reference acceleration
+and regularization. See the frictionless case of
+<a href='https://mujoco.readthedocs.io/en/3.11.0/computation/index.html#constraint-solver'>MuJoCo's constraint solver</a>.
+Interacting contacts and friction require a coupled solve.</p>
+</html>"));
+  end normalConstraintForce;
+
   type ShapeKind = enumeration(
     Plane "Half-space below the plane through the shape origin with normal along the shape z axis",
     Sphere "Sphere about the shape origin; size = {radius, 0, 0}",
