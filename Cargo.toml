@@ -183,6 +183,11 @@ sigpipe = "0.1"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
 self_cell = "1.2.2"
+# The maintained 0.13.2 fork with Rumoca's numerical corrections. A direct git
+# dependency, not a [patch]: a patch applies only inside this workspace, so
+# a crate depending on Rumoca through git built the uncorrected registry crate.
+# Provenance: docs/dev-guide/src/runtime/diffsol-maintenance.md.
+diffsol = { git = "https://github.com/CogniPilot/diffsol", rev = "80ffcb582680128916e8e2deedb3ac8eacfe5e61" }
 bincode = "1.3"
 rmp-serde = "=1.3.0"
 serde_bytes = "=0.11.19"
@@ -316,7 +321,3 @@ opt-level = 3
 [profile.dev.package.scnr2]
 opt-level = 3
 
-[patch.crates-io]
-# Keep the numerical corrections in the maintained 0.13.2 fork.
-# Provenance: docs/dev-guide/src/runtime/diffsol-maintenance.md.
-diffsol = { git = "https://github.com/CogniPilot/diffsol", rev = "80ffcb582680128916e8e2deedb3ac8eacfe5e61" }

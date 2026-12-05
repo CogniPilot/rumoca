@@ -132,6 +132,26 @@ fn run(
                 .input_write_audit()
                 .unwrap_or_else(|error| panic!("{model} {solver_mode:?} after {step:?}: {error}")),
         );
+        // The name-free visible vector is the keyed view, value for value.
+        let keyed = session.visible_values().unwrap();
+        let mut vector = Vec::new();
+        session.visible_value_vector(&mut vector).unwrap();
+        assert_eq!(
+            session.visible_value_names().unwrap(),
+            keyed.keys().cloned().collect::<Vec<_>>(),
+            "{model} {solver_mode:?} after {step:?}: visible names"
+        );
+        assert_eq!(
+            vector
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            keyed
+                .values()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            "{model} {solver_mode:?} after {step:?}: visible values"
+        );
     }
     let after = input_write_counts();
     force_input_event(false);
@@ -463,5 +483,90 @@ fn a_stateless_model_writes_unreached_inputs_continuously() {
             assert_eq!(reach, [true, true, false]);
             assert_eq!(writes, [3, 2], "{solver_mode:?} decoded={decoded}");
         }
+    }
+}
+
+/// `a` reads only a parameter and an input; `b` reads only a parameter.
+const INPUT_STATIC: &str = "model InputStatic input Real u = 1; parameter Real k = 2; \
+    Real a; Real b; Real x(start=0, fixed=true); Boolean ra; Boolean rb; output Real y; \
+    equation a = k*u*u + sin(u); b = k*k + 1; der(x) = 1; ra = a > 10; rb = b > 1; \
+    y = a + x; end InputStatic;";
+
+#[test]
+fn an_input_static_value_is_cached_by_input_and_its_roots_stay_searched() {
+    let opts = SimOptions {
+        t_end: 1.0,
+        ..SimOptions::default()
+    };
+    let dae = compile(INPUT_STATIC, "InputStatic");
+    let lowered =
+        super::super::lower_correlated_for_simulation_with_overrides(&dae, &opts).unwrap();
+    let problem = &lowered.model().problem;
+    let a = (0..problem.solve_layout.solver_scalar_count())
+        .find(|index| problem.solver_name(*index).as_deref() == Some("a"))
+        .expect("`a` is a solver coordinate");
+    let plan = problem.continuous.refresh_owners.root();
+    assert!(
+        plan.static_causal_rows()
+            .iter()
+            .any(|row| row.target_index() == a),
+        "`a` reads only a parameter and an input, so its value is cached"
+    );
+    let layout = &problem.solve_layout;
+    let inputs = layout.parameter_count..layout.parameter_count + layout.input_scalar_names().len();
+    assert!(
+        !plan
+            .input_free_static_targets(&problem.continuous.implicit_rhs, &inputs)
+            .contains(a),
+        "`a` reads an input, so it is not fixed within an accepted interval"
+    );
+    let roots = &problem.events.root_conditions;
+    let roles = rumoca_ir_solve::RootSearchPlan::derive(problem);
+    for (ordinal, program) in roots.programs().iter().enumerate() {
+        let reads_a = program
+            .iter()
+            .any(|op| matches!(op, rumoca_ir_solve::LinearOp::LoadY { index, .. } if *index == a));
+        if reads_a {
+            assert_eq!(
+                roles.roles()[ordinal],
+                rumoca_ir_solve::RootSearchRole::Search,
+                "a root over an input-static value is searched"
+            );
+        }
+    }
+
+    let script = [
+        Step::Advance(0.1),
+        Step::Set(&[("u", 3.0)]),
+        Step::Advance(0.2),
+        Step::Set(&[("u", 3.0)]),
+        Step::Advance(0.25),
+        Step::Set(&[("u", -1.5)]),
+        Step::Advance(0.4),
+    ];
+    assert_paths_agree(INPUT_STATIC, "InputStatic", false, &script);
+    let continuous = run(
+        INPUT_STATIC,
+        "InputStatic",
+        SimSolverMode::RkLike,
+        false,
+        false,
+        &script,
+    );
+    let value = |audit: &InputWriteAudit, name: &str| {
+        audit
+            .visible
+            .iter()
+            .find(|(visible, _)| visible == name)
+            .map(|(_, bits)| f64::from_bits(*bits))
+            .unwrap_or_else(|| panic!("`{name}` is visible"))
+    };
+    for (after, u) in [(2, 3.0_f64), (4, 3.0), (6, -1.5)] {
+        let expected = 2.0 * u * u + u.sin();
+        assert_eq!(
+            value(&continuous.audits[after], "a").to_bits(),
+            expected.to_bits(),
+            "after step {after}: `a` follows the written input"
+        );
     }
 }

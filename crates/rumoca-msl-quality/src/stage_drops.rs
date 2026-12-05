@@ -12,7 +12,8 @@
 //! or PR, a short plain-text cause, or one of [`LEGITIMATE_CAUSES`] for a
 //! cause rumoca cannot fix. An entry whose model completes well inside its
 //! budget is refused as stale ([`crate::stale_stage_drops`]) until it is
-//! deleted.
+//! deleted, unless the entry says the outcome depends on the runner's CPU
+//! class ([`ReviewedStageDrop::runner_class`]).
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -40,6 +41,17 @@ pub const REVIEWABLE_KILL_PHASES: [&str; 4] = ["Solve", "SimBuild", "IC", "Sim"]
 pub struct ReviewedStageDrop {
     pub phase: String,
     pub cause: String,
+    /// Whether the model completes this stage depends on the runner's CPU
+    /// class, not its speed: it completes on one class and is killed on
+    /// another, with the same work. A completed run then does not show the
+    /// drop is no longer needed, so [`crate::stale_stage_drops`] does not
+    /// judge the entry, and it is deleted by hand once the cause is fixed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub runner_class: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Reviewed stage drops by model name.
@@ -74,6 +86,12 @@ fn check_entry(drop: &ReviewedStageDrop) -> Result<(), String> {
     if !REVIEWABLE_KILL_PHASES.contains(&drop.phase.as_str()) {
         return Err(format!(
             "stage {:?} is not one of {REVIEWABLE_KILL_PHASES:?}",
+            drop.phase
+        ));
+    }
+    if drop.runner_class && drop.phase != "Sim" {
+        return Err(format!(
+            "runner_class is judged for the Sim stage only, not {:?}",
             drop.phase
         ));
     }
@@ -129,11 +147,40 @@ mod tests {
         serde_json::json!({ "schema_version": 1, "stage_drops": { "M": entry } }).to_string()
     }
 
+    /// The checked-in list holds exactly one entry: the Sim stage of the one
+    /// model whose outcome depends on the runner's CPU class. Every other
+    /// model, and every other stage of that model, is still judged.
     #[test]
-    fn the_checked_in_list_parses() {
+    fn the_checked_in_list_holds_one_runner_class_sim_drop() {
         let text =
             include_str!("../../rumoca-test-msl/tests/msl_tests/msl_reviewed_stage_drops.json");
-        parse_reviewed_stage_drops(text).expect("the checked-in standing list parses");
+        let list = parse_reviewed_stage_drops(text).expect("the checked-in standing list parses");
+        let models: Vec<&str> = list.keys().map(String::as_str).collect();
+        assert_eq!(
+            models,
+            ["Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine"]
+        );
+        let drop = &list[models[0]];
+        assert_eq!(drop.phase, "Sim");
+        assert!(drop.runner_class);
+    }
+
+    #[test]
+    fn runner_class_is_a_boolean_of_a_sim_entry() {
+        let entry = |phase: &str, runner_class: serde_json::Value| {
+            parse_reviewed_stage_drops(&file(serde_json::json!({
+                "phase": phase, "cause": "#1", "runner_class": runner_class
+            })))
+        };
+        assert!(entry("Sim", true.into()).unwrap()["M"].runner_class);
+        assert!(!entry("Sim", false.into()).unwrap()["M"].runner_class);
+        let absent =
+            parse_reviewed_stage_drops(&file(serde_json::json!({ "phase": "Sim", "cause": "#1" })));
+        assert!(!absent.unwrap()["M"].runner_class);
+        assert!(entry("Sim", "yes".into()).is_err());
+        let other_stage = entry("IC", true.into()).unwrap_err();
+        assert!(other_stage.contains("Sim stage only"), "{other_stage}");
+        entry("IC", false.into()).unwrap();
     }
 
     #[test]

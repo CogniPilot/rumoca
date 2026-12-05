@@ -11,6 +11,7 @@ mod diagnostic_codes;
 mod failure_classification;
 mod failure_row;
 mod memory_limit;
+pub mod subnormal_flush;
 pub use diagnostic_codes::{embedded_diagnostic_code, sim_error_diagnostic_code};
 pub use failure_classification::{
     ModelFailureBucket, ModelFailureClassification, ModelFailureOwner,
@@ -107,6 +108,11 @@ pub struct ModelWorkerRequest {
     /// (`<model>_<stage>.mo`) so transforms can be diffed stage-to-stage.
     #[serde(default)]
     pub emit_modelica: bool,
+    /// Time the simulation only: the run writes no trace and no IR artifact,
+    /// and its result carries its status, steps and timings. The only kind of
+    /// request a subnormal flush (`subnormal_flush`) is accepted for.
+    #[serde(default)]
+    pub timing_only: bool,
     pub source_root_path: PathBuf,
     pub output_dir: PathBuf,
 }
@@ -336,23 +342,47 @@ pub struct ModelWorkerDaemon {
     memory_limit_mb: usize,
 }
 
+/// The daemon's command line. With `flush_subnormals`, the worker runs its
+/// timing-only requests with subnormals flushed and refuses every other
+/// request (`subnormal_flush`).
+fn daemon_command(
+    worker_exe: &Path,
+    source_root_path: &Path,
+    cpu_core_id: Option<usize>,
+    memory_limit_mb: usize,
+    flush_subnormals: bool,
+) -> Command {
+    let mut command = Command::new(worker_exe);
+    command.arg("--source-root-path").arg(source_root_path);
+    command.arg("--jobs").arg("1");
+    command
+        .arg("--memory-limit-mb")
+        .arg(memory_limit_mb.to_string());
+    if let Some(cpu_core_id) = cpu_core_id {
+        command.arg("--cpu-core-id").arg(cpu_core_id.to_string());
+    }
+    if flush_subnormals {
+        command.arg("--flush-subnormals");
+    }
+    command
+}
+
 impl ModelWorkerDaemon {
     pub fn spawn(
         source_root_path: &Path,
         timeout_secs: f64,
         cpu_core_id: Option<usize>,
         memory_limit_mb: usize,
+        flush_subnormals: bool,
     ) -> Result<Self, String> {
         let worker_exe = resolve_model_worker_exe()?;
-        let mut command = Command::new(worker_exe);
-        command.arg("--source-root-path").arg(source_root_path);
-        command.arg("--jobs").arg("1");
-        command
-            .arg("--memory-limit-mb")
-            .arg(memory_limit_mb.to_string());
-        if let Some(cpu_core_id) = cpu_core_id {
-            command.arg("--cpu-core-id").arg(cpu_core_id.to_string());
-        }
+        let mut command = daemon_command(
+            worker_exe,
+            source_root_path,
+            cpu_core_id,
+            memory_limit_mb,
+            flush_subnormals,
+        );
         let mut child = command
             .env("RAYON_NUM_THREADS", "1")
             .env("MIMALLOC_ARENA_EAGER_COMMIT", "0")
@@ -1272,6 +1302,25 @@ mod tests {
             14.0
         );
         assert_eq!(timeouts.timeout_secs_for(None), 10.0);
+    }
+
+    /// The daemon is started with the subnormal flush only when asked.
+    #[test]
+    fn the_daemon_is_started_with_the_flush_only_when_asked() {
+        let args = |flush| {
+            daemon_command(Path::new("w"), Path::new("root"), None, 512, flush)
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(!args(false).iter().any(|arg| arg == "--flush-subnormals"));
+        assert_eq!(
+            args(true)
+                .iter()
+                .filter(|arg| *arg == "--flush-subnormals")
+                .count(),
+            1
+        );
     }
 
     #[test]

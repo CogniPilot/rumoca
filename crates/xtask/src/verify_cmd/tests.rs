@@ -52,6 +52,35 @@ fn canonical_parity_steps_use_the_ci_measurement_budgets() {
     }
 }
 
+/// The subnormal-flushed timing control reaches the harness config only when
+/// asked, and never with a merge or a comparator refresh.
+#[test]
+fn the_flushed_timing_control_reaches_the_harness_only_when_asked() {
+    use clap::Parser;
+
+    let parse = |extra: &[&str]| {
+        let mut argv = vec!["xtask", "verify", "msl-parity", "--sim-match", "Modelica.A"];
+        argv.extend(extra);
+        crate::Cli::try_parse_from(argv).map(|parsed| {
+            let crate::Commands::Verify(super::VerifyArgs {
+                command: super::VerifyCommand::MslParity(args),
+            }) = parsed.command
+            else {
+                panic!("msl-parity parses as msl-parity");
+            };
+            args.to_parity_config_json()
+        })
+    };
+    let plain = parse(&[]).expect("plain run");
+    assert!(plain.get("flush_subnormals_timing_only").is_none());
+    let flushed = parse(&["--flush-subnormals-timing-only"]).expect("control run");
+    assert_eq!(
+        flushed.get("flush_subnormals_timing_only"),
+        Some(&serde_json::json!(true))
+    );
+    assert!(parse(&["--flush-subnormals-timing-only", "--refresh-parity"]).is_err());
+}
+
 #[test]
 fn parity_config_lock_serializes_fixed_path_harness_configuration() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -679,6 +708,13 @@ fn shards_and_the_merge_in_ci_require_the_run_s_pinned_asset() {
             ..judged.clone()
         };
         super::msl_quality_baseline::require_pinned_asset_in_ci(&pinned, true).unwrap();
+        // The nightly lane judges against the checked-in baseline and reads
+        // no promoted asset, so it has none to pin.
+        let checked_in = VerifyMslParityArgs {
+            no_remote_quality_baseline: true,
+            ..judged.clone()
+        };
+        super::msl_quality_baseline::require_pinned_asset_in_ci(&checked_in, true).unwrap();
     }
     super::msl_quality_baseline::require_pinned_asset_in_ci(&VerifyMslParityArgs::default(), true)
         .unwrap();

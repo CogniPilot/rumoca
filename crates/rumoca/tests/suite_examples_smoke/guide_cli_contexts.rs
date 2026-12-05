@@ -58,7 +58,10 @@ fn reviewed(entry: &Entry) -> bool {
     matches!(
         (entry.page.as_str(), entry.profile.as_str()),
         (
-            "codegen/custom-targets.md" | "language/support-status.md" | "simulation/inspect.md",
+            "codegen/custom-targets.md"
+                | "codegen/optimal-control.md"
+                | "language/support-status.md"
+                | "simulation/inspect.md",
             "project-template-bash"
         ) | (
             "codegen/targets.md"
@@ -95,7 +98,7 @@ fn reviewed(entry: &Entry) -> bool {
 
 #[test]
 fn bash_sources_have_valid_syntax() {
-    assert_eq!(entries("syntax").len(), 72);
+    assert_eq!(entries("syntax").len(), 73);
 }
 
 #[test]
@@ -127,10 +130,10 @@ fn cli_commands_use_declared_teaching_contexts() {
             parsed += 1;
         }
     }
-    assert_eq!(parsed, 81, "review changes to the original CLI argv roster");
+    assert_eq!(parsed, 82, "review changes to the original CLI argv roster");
     teaching_projects::execute(&entries);
     teaching_projects::first_model();
-    eprintln!("72 reviewed bash spans; {parsed} original CLI argv parsed");
+    eprintln!("73 reviewed bash spans; {parsed} original CLI argv parsed");
 }
 
 fn execution_owner(entry: &Entry) -> &'static str {

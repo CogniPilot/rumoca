@@ -307,6 +307,42 @@ fn artifact_trimmer_covers_exactly_the_pinned_targets() {
     );
 }
 
+/// The Rust group's `model!` test runs the `rumoca` executable at
+/// `CARGO_BIN_EXE_rumoca`, which Cargo builds only when the binary's
+/// `required-features` are on; without them the path names no file.
+#[test]
+fn rust_group_builds_the_rumoca_binary() {
+    let features: BTreeSet<&str> =
+        super::template_runtime_features(super::TemplateRuntimeBackend::Rust)
+            .iter()
+            .flat_map(|argument| argument.split(','))
+            .collect();
+    let manifest_path = rumoca_manifest_path();
+    let manifest: toml::Value = toml::from_str(
+        &fs::read_to_string(&manifest_path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display())),
+    )
+    .unwrap_or_else(|err| panic!("parse {}: {err}", manifest_path.display()));
+    let binary = manifest
+        .get("bin")
+        .and_then(toml::Value::as_array)
+        .and_then(|bins| {
+            bins.iter()
+                .find(|bin| bin.get("name").and_then(toml::Value::as_str) == Some("rumoca"))
+        })
+        .unwrap_or_else(|| panic!("{} declares the rumoca [[bin]]", manifest_path.display()));
+    let required = required_features(binary, "rumoca");
+    assert!(!required.is_empty(), "the rumoca binary requires features");
+    let missing: Vec<&String> = required
+        .iter()
+        .filter(|feature| !features.contains(feature.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "the Rust template runtime group must build the rumoca binary; missing {missing:?}"
+    );
+}
+
 /// The Cuda group's NVCC build of the shared projection kernel sits behind
 /// `fmu-packaging` (it lowers the FMI C component), so the group builds with
 /// that feature; without it the test is not compiled and its filter runs none.

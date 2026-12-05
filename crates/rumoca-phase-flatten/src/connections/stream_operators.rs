@@ -327,19 +327,30 @@ fn stream_variable<'a>(model: &'a flat::Model, stream: &VarName) -> Option<&'a f
 /// positive. A declared `min >= 0` (inside) or `max <= 0` (outside) proves the
 /// flow never takes that direction, so the connector's term vanishes from
 /// every peer's mix; a set whose peers all vanish leaves `inStream` of a member
-/// equal to the member's own value, as for an unconnected connector.
+/// equal to the member's own value, as for an unconnected connector. The
+/// attribute is a parameter expression, read by its value
+/// (`min = if allowFlowReversal then -inf else 0` with `allowFlowReversal =
+/// false` is `0`); one without an evaluable value proves nothing.
 fn can_supply_the_set(model: &flat::Model, flow: &VarName, role: ConnectorRole) -> bool {
     let Some(variable) = model.variables.get(flow) else {
         return true;
     };
     match role {
         ConnectorRole::Inside => {
-            !literal_value(variable.min.as_ref()).is_some_and(|min| min >= 0.0)
+            !attribute_value(model, variable.min.as_ref()).is_some_and(|min| min >= 0.0)
         }
         ConnectorRole::Outside => {
-            !literal_value(variable.max.as_ref()).is_some_and(|max| max <= 0.0)
+            !attribute_value(model, variable.max.as_ref()).is_some_and(|max| max <= 0.0)
         }
     }
+}
+
+/// The value of a declared flow attribute: a signed literal, or an expression
+/// over parameters and constants with evaluable bindings.
+fn attribute_value(model: &flat::Model, expression: Option<&Expression>) -> Option<f64> {
+    let expression = expression?;
+    literal_value(Some(expression))
+        .or_else(|| rumoca_eval_flat::flat_int::try_eval_flat_expr_f64(expression, model, 0))
 }
 
 /// The value of a numeric literal attribute, signed.

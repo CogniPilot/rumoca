@@ -304,7 +304,8 @@ pub(crate) fn continuous_refresh_owners(
     use rumoca_eval_solve::refresh_plan::{
         build_continuous_refresh_owners_from_with_calls, build_continuous_refresh_owners_with_calls,
     };
-    rumoca_eval_solve::order_algebraic_projection_by_execution_reads(problem)?;
+    let coupled_rows = rumoca_eval_solve::order_algebraic_projection_by_execution_reads(problem)?;
+    proven_tearing::tear_merged_blocks(problem, &coupled_rows)?;
     let Some(primary) = primary else {
         return build_continuous_refresh_owners_with_calls(problem, calls, profile);
     };

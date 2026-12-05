@@ -391,12 +391,17 @@ mod tests {
                     stage: "Sim".to_string(),
                     factor: 3.0,
                     speed: Some(1.0),
+                    control: None,
+                    control_missing: None,
                 }),
                 speed: Some(1.0),
                 ..StageSeconds::default()
             },
         };
-        files.write("current.json", &snapshot(Some(json!({ "M": killed }))));
+        files.write(
+            "current.json",
+            &snapshot(Some(json!({ "M": killed.clone() }))),
+        );
         let unlisted = files.verdict().unwrap().unwrap();
         assert_eq!(unlisted.regressions.len(), 1, "{:?}", unlisted.regressions);
         let list = files.0.join(REVIEWED_STAGE_DROPS_FILE);
@@ -420,6 +425,27 @@ mod tests {
         // is not stale.
         let short = files.verdict_with_sim_budget(12.0).unwrap().unwrap();
         assert!(short.regressions.is_empty(), "{:?}", short.regressions);
+        // An entry whose outcome depends on the runner's CPU class: the same
+        // fast run does not make it stale, and the kill is still accepted.
+        fs::write(
+            &list,
+            r##"{ "schema_version": 1, "stage_drops": {
+                "M": { "phase": "Sim", "cause": "#1", "runner_class": true } } }"##,
+        )
+        .unwrap();
+        let on_the_fast_class = files.verdict().unwrap().unwrap();
+        assert!(
+            on_the_fast_class.regressions.is_empty(),
+            "{:?}",
+            on_the_fast_class.regressions
+        );
+        files.write("current.json", &snapshot(Some(json!({ "M": killed }))));
+        let on_the_slow_class = files.verdict().unwrap().unwrap();
+        assert!(
+            on_the_slow_class.regressions.is_empty(),
+            "{:?}",
+            on_the_slow_class.regressions
+        );
     }
 
     #[test]

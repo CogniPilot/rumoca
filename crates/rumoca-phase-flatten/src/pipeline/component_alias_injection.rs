@@ -606,7 +606,6 @@ fn inject_scan_class_static_constants(
         inject_nested_class_constants(
             tree,
             class_index,
-            comp_scope,
             &nested_scope,
             nested_class,
             scan_context,

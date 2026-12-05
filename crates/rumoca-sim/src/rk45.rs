@@ -332,6 +332,16 @@ impl SimulationSession {
         })
     }
 
+    /// The names of [`Self::state`]'s values, in their order.
+    pub fn visible_value_names(&self) -> Result<Vec<String>, SimError> {
+        self.inner.visible_value_names()
+    }
+
+    /// [`Self::state`]'s values without their names, in the same order.
+    pub fn visible_value_vector(&self, values: &mut Vec<f64>) -> Result<u64, SimError> {
+        self.inner.visible_value_vector(values)
+    }
+
     pub fn values_for(&self, names: &[String]) -> Result<IndexMap<String, f64>, SimError> {
         self.inner.values_for(names)
     }

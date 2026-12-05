@@ -104,6 +104,9 @@ pub(crate) enum MslParityUnmeasuredReason {
     BandTableInconsistent { detail: String },
     /// The run attempted no simulations, so there is nothing to compare.
     NoSimulationsAttempted,
+    /// The run times rumoca only; a later run over the merged results builds
+    /// the OMC reference and compares (`omc_reference = false`).
+    OmcReferenceDeferred,
 }
 
 impl MslParityUnmeasuredReason {
@@ -129,6 +132,10 @@ impl MslParityUnmeasuredReason {
                 format!("the per-model band table disagrees with the OMC reference: {detail}")
             }
             Self::NoSimulationsAttempted => "the run attempted no simulations".to_string(),
+            Self::OmcReferenceDeferred => {
+                "the OMC reference and comparison are left to the run over the merged results"
+                    .to_string()
+            }
         }
     }
 }

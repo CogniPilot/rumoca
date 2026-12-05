@@ -234,3 +234,58 @@ fn a_nested_class_is_forwarded_only_by_a_redeclaration() {
         assert_redeclared_output(&compiled, expected);
     }
 }
+
+const ATTRIBUTE_SCOPE: &str = r#"
+model AttributeScope
+  connector Port
+    flow Real m_flow;
+    Real p;
+  end Port;
+  model TwoPort
+    parameter Boolean allowFlowReversal = true;
+    Port a(m_flow(min = if allowFlowReversal then -1e60 else 0));
+  equation
+    a.p = 1;
+  end TwoPort;
+  TwoPort v(allowFlowReversal = false);
+end AttributeScope;
+"#;
+
+/// An attribute modifier is also read where it is written: `a(m_flow(min =
+/// if allowFlowReversal ...))` in `TwoPort` names the two-port's parameter,
+/// so the reference carries the two-port's class occurrence (or the
+/// parameter's own occurrence), never the port's class, from which the name
+/// does not resolve (MLS 3.7 §7.2; the `Modelica.Fluid` valves' one-way
+/// ports).
+#[test]
+fn an_attribute_modifier_reference_is_scoped_where_it_is_written() {
+    let compiled = Compiler::new()
+        .model("AttributeScope")
+        .compile_str(ATTRIBUTE_SCOPE, "AttributeScope.mo")
+        .unwrap_or_else(|error| panic!("AttributeScope compiles: {error:?}"));
+    let flat = &compiled.flat;
+    let allow = &flat.variables[&VarName::new("v.allowFlowReversal")];
+    let declaring = flat.instance_relations[&allow.instance_id]
+        .owner
+        .expect("the parameter has a declaring class occurrence");
+    let flow = &flat.variables[&VarName::new("v.a.m_flow")];
+    let Some(Expression::If { branches, .. }) = flow.min.as_ref() else {
+        panic!("min is the written if-expression: {:?}", flow.min);
+    };
+    let Expression::VarRef { name, .. } = &branches[0].0 else {
+        panic!(
+            "the condition is the parameter reference: {:?}",
+            branches[0].0
+        );
+    };
+    assert_eq!(name.as_str(), "v.allowFlowReversal");
+    let port_class = flat.instance_relations[&flow.instance_id]
+        .owner
+        .expect("the port variable has its class occurrence");
+    let identity = name.instance_id().expect("the reference is stamped");
+    assert!(
+        identity == declaring || identity == allow.instance_id,
+        "the reference names the two-port's parameter: {identity:?}"
+    );
+    assert_ne!(identity, port_class, "not the port's own class scope");
+}

@@ -112,6 +112,24 @@ pub(super) fn capture_process_peak_rss(timings: &mut MslPhaseTimings) {
     if let Some(peak_mb) = timings.process_peak_rss_mb {
         println!("Process peak RSS: {peak_mb} MB");
     }
+    capture_host_profile(timings);
+}
+
+/// The runner's CPU model and its subnormal multiply cost, for the speed gauge,
+/// measured once per process: both capture points pass through here.
+fn capture_host_profile(timings: &mut MslPhaseTimings) {
+    if timings.subnormal_multiply_ratio.is_some() {
+        return;
+    }
+    timings.runner_cpu = rumoca_test_msl::host_profile::runner_cpu_model();
+    timings.subnormal_multiply_ratio = rumoca_test_msl::host_profile::subnormal_multiply_ratio();
+    println!(
+        "Runner: {} | subnormal multiply cost x{}",
+        timings.runner_cpu.as_deref().unwrap_or("unknown"),
+        timings
+            .subnormal_multiply_ratio
+            .map_or_else(|| "?".to_string(), |ratio| format!("{ratio:.1}"))
+    );
 }
 
 fn build_summary_from_counters(

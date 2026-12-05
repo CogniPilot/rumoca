@@ -62,6 +62,7 @@ pub fn run(args: Args) -> Result<()> {
         emit_json: args.json,
         nan_trace: args.nan_trace,
         emit_modelica: true,
+        timing_only: false,
         source_root_path: paths.msl_dir.clone(),
         output_dir: output_dir.clone(),
     };

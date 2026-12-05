@@ -309,6 +309,9 @@ test('the standing list is read from the checked-in file and refused when malfor
   const repoRoot = new URL('../..', import.meta.url).pathname;
   const checkedIn = readReviewedStageDrops(repoRoot);
   assert.ok(Object.values(checkedIn).every(entry => entry.cause.trim()));
+  // One entry: the Sim stage of the model whose outcome depends on the runner's CPU class.
+  assert.deepEqual(Object.entries(checkedIn).map(([model, entry]) => [model, entry.phase, entry.runner_class]),
+    [['Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine', 'Sim', true]]);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'msl-stage-drops-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   assert.deepEqual(readReviewedStageDrops(root), {});
@@ -320,7 +323,8 @@ test('the standing list is read from the checked-in file and refused when malfor
   write(entry({ phase: 'Sim', cause: '#1' }));
   assert.deepEqual(readReviewedStageDrops(root), { M: { phase: 'Sim', cause: '#1' } });
   for (const [fields, why] of [[{ phase: 'Sim', cause: ' ' }, /no cause/], [{ phase: 'Sim' }, /unexpected fields/],
-    [{ phase: 'Flatten', cause: '#1' }, /not reviewable/], [{ phase: 'Sim', cause: '#1', reason: 'x' }, /unexpected fields/]]) {
+    [{ phase: 'Flatten', cause: '#1' }, /not reviewable/], [{ phase: 'Sim', cause: '#1', reason: 'x' }, /unexpected fields/],
+    [{ phase: 'Sim', cause: '#1', runner_class: 'yes' }, /runner_class/], [{ phase: 'IC', cause: '#1', runner_class: true }, /runner_class/]]) {
     write(entry(fields));
     assert.throws(() => readReviewedStageDrops(root), why);
   }
