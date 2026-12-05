@@ -309,6 +309,95 @@ fn a_run_in_a_cycle_is_split_into_its_rows() {
     );
 }
 
+/// A run of `lanes` lanes at targets 20.. and rows 1.., beside a singleton
+/// at target 3 (row 0) that reads lane 0, where the run's store reads 3 and
+/// every one of its own lanes, as a fold over a carried array does.
+fn singleton_and_self_reading_run(
+    lanes: usize,
+) -> (Vec<ProjectionStage>, IndexIntervals, IndexIntervals) {
+    let mut stages: Vec<_> = singletons(&[3])
+        .into_iter()
+        .map(ProjectionStage::Explicit)
+        .collect();
+    stages.push(ProjectionStage::SingletonDeclarationRun {
+        source: RefreshScalarProgramSource::checked(0, 0).unwrap(),
+        first_row: 1,
+        declaration: 0,
+        storage: SolveVariableStorageRun {
+            base: ScalarSlot::Y {
+                index: 20,
+                byte_offset: 160,
+            },
+            scalar_count: lanes,
+            role: SolveVariableStorageRole::Algebraic,
+            value_kind: SolveVariableValueKind::Real,
+        },
+    });
+    let whole = IndexIntervals::of((20..20 + lanes).chain([3]));
+    (stages, IndexIntervals::of([20]), whole)
+}
+
+/// A cycle through a run longer than [`MAX_SPLIT_LANES_PER_CYCLE`] is not split, and
+/// the cycle keeps its issued order: nothing is merged. One lane shorter, the
+/// same cycle is split and merged.
+#[test]
+fn a_run_longer_than_the_split_bound_keeps_its_cycle_in_order() {
+    for (lanes, merged) in [
+        (MAX_SPLIT_LANES_PER_CYCLE + 1, false),
+        (MAX_SPLIT_LANES_PER_CYCLE, true),
+    ] {
+        let (stages, first, whole) = singleton_and_self_reading_run(lanes);
+        let reads = |row: usize| Some(if row == 0 { &first } else { &whole });
+        assert_eq!(
+            merge_execution_cycles(&stages, reads).is_some(),
+            merged,
+            "{lanes} lanes"
+        );
+    }
+}
+
+/// The bound is on a cycle's lanes, not each run's: three runs of 30 lanes
+/// in one cycle (90 lanes together) are not split, and nothing is merged,
+/// though each run alone is under the bound.
+#[test]
+fn several_short_runs_over_the_bound_together_keep_their_cycle_in_order() {
+    let run = |first_row: usize, base: usize| ProjectionStage::SingletonDeclarationRun {
+        source: RefreshScalarProgramSource::checked(0, 0).unwrap(),
+        first_row,
+        declaration: 0,
+        storage: SolveVariableStorageRun {
+            base: ScalarSlot::Y {
+                index: base,
+                byte_offset: base * 8,
+            },
+            scalar_count: 30,
+            role: SolveVariableStorageRole::Algebraic,
+            value_kind: SolveVariableValueKind::Real,
+        },
+    };
+    let mut stages: Vec<_> = singletons(&[3])
+        .into_iter()
+        .map(ProjectionStage::Explicit)
+        .collect();
+    stages.extend([run(1, 100), run(31, 200), run(61, 300)]);
+    // Row 0 (target 3) reads the first run; every run's store reads 3 and all
+    // three runs' lanes.
+    let first = IndexIntervals::of([100]);
+    let whole = IndexIntervals::of((100..130).chain(200..230).chain(300..330).chain([3]));
+    let reads = |row: usize| Some(if row == 0 { &first } else { &whole });
+    const { assert!(30 <= MAX_SPLIT_LANES_PER_CYCLE && 90 > MAX_SPLIT_LANES_PER_CYCLE) };
+    assert!(merge_execution_cycles(&stages, reads).is_none());
+}
+
+/// A fold-length run (12,000 lanes, as rumoca-bind-wasm's fold_carry tests)
+/// in a cycle stays one stage, so the pass stays linear in its length.
+#[test]
+fn a_fold_length_run_in_a_cycle_stays_one_stage() {
+    let (stages, first, whole) = singleton_and_self_reading_run(12_000);
+    let reads = |row: usize| Some(if row == 0 { &first } else { &whole });
+    assert!(merge_execution_cycles(&stages, reads).is_none());
+}
+
 /// The projection problem of singleton stages `targets`, where row `i` reads
 /// `reads[i]` (a sum of the loads, so each one reaches the output) and the
 /// stages in `charted` carry an alternate chart.

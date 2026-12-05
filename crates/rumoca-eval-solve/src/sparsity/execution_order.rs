@@ -282,6 +282,19 @@ fn ready_producer(block: usize, needs: &[BTreeSet<usize>], placed: &[bool]) -> O
     ready
 }
 
+/// The most declaration-run lanes one execution-read cycle may split.
+///
+/// Every split lane inherits its store's whole read set, so the split lanes of
+/// one cycle can all need each other: n lanes can add n² edges to the
+/// execution-read graph, whether they come from one run or many. Capping the
+/// cycle's total at 64 bounds that at 4,096 edges per cycle. The runs that
+/// close a cycle through a record-returning call are a record's fields
+/// (Modelica.Fluid's RoomCO2 models: one run of 2 lanes per cycle), while a
+/// fold over a carried array runs to hundreds or thousands of lanes
+/// (rumoca-bind-wasm's fold_carry tests: 720 to 12,000), where splitting made
+/// the pass quadratic and such a cycle keeps its issued order instead.
+const MAX_SPLIT_LANES_PER_CYCLE: usize = 64;
+
 /// Solve each execution-read cycle of stages as one coupled block.
 ///
 /// A cycle exists only in execution reads: one row of a record-returning call
@@ -293,10 +306,16 @@ fn ready_producer(block: usize, needs: &[BTreeSet<usize>], placed: &[bool]) -> O
 /// of rows over the same targets, with Newton over their union instead of a
 /// sequence that cannot be ordered. Stages outside a cycle are unchanged.
 ///
-/// A declaration run in a cycle executes as one native store, but its rows
-/// are independent singletons, so it is first split into one singleton stage
-/// per row; that alone can break the cycle. A cycle with a stage carrying
-/// alternate charts keeps the issued order and its refusal, since its charts
+/// A declaration run in a cycle executes as one native store, so every lane
+/// reads what the whole store reads ([`program_reads`]). Splitting the run
+/// into one singleton stage per row therefore does not break the cycle; it
+/// lets the lanes the cycle reads join its coupled block, where a run as one
+/// stage could not. Each split lane inherits the whole read set, so the split
+/// lanes of a cycle can all need each other, up to n² edges for n lanes: a
+/// cycle's runs are split only when they hold at most
+/// [`MAX_SPLIT_LANES_PER_CYCLE`] lanes together, and a cycle with more keeps
+/// its issued order and refusal. A cycle with a stage carrying alternate
+/// charts keeps the issued order and its refusal too, since its charts
 /// re-partition only its own targets. Returns `None` when no cycle is merged.
 fn merge_execution_cycles<'a>(
     stages: &[ProjectionStage],
@@ -307,11 +326,24 @@ fn merge_execution_cycles<'a>(
     if cycles.is_empty() {
         return None;
     }
+    let run_lanes = |index: usize| match &stages[index] {
+        ProjectionStage::SingletonDeclarationRun { storage, .. } => Some(storage.scalar_count),
+        ProjectionStage::Explicit(_) => None,
+    };
+    // A cycle's runs are split only when their lanes together are few; a
+    // cycle with more keeps its issued order and refusal, its runs unsplit.
+    let splittable = |cycle: &BTreeSet<usize>| {
+        cycle
+            .iter()
+            .filter_map(|&index| run_lanes(index))
+            .sum::<usize>()
+            <= MAX_SPLIT_LANES_PER_CYCLE
+    };
     let in_cycle_run = |index: usize| {
-        matches!(
-            stages[index],
-            ProjectionStage::SingletonDeclarationRun { .. }
-        ) && cycles.iter().any(|cycle| cycle.contains(&index))
+        run_lanes(index).is_some()
+            && cycles
+                .iter()
+                .any(|cycle| cycle.contains(&index) && splittable(cycle))
     };
     let (stages, split) = if (0..stages.len()).any(in_cycle_run) {
         let mut split = Vec::with_capacity(stages.len());
