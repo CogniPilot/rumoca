@@ -449,6 +449,67 @@ mod tests {
     }
 
     #[test]
+    fn a_runner_class_entry_excuses_nothing_but_a_final_sim_kill() {
+        use rumoca_msl_quality::stage_drops::REVIEWED_STAGE_DROPS_FILE;
+        use rumoca_msl_quality::{CompilePhase, Remeasurement, UnscoredCause};
+        let files = Files::new("runner-class-scope");
+        files.write(
+            "baseline.json",
+            &snapshot(Some(json!({ "M": simulated(1.0e-3) }))),
+        );
+        let list = files.0.join(REVIEWED_STAGE_DROPS_FILE);
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(
+            &list,
+            r##"{ "schema_version": 1, "stage_drops": {
+                "M": { "phase": "Sim", "cause": "#1", "runner_class": true } } }"##,
+        )
+        .unwrap();
+        let dropped = |stage: ModelStage, outcome: &str, killed_in: Option<&str>| ModelState {
+            stage,
+            outcome: Some(outcome.to_string()),
+            trace: TraceState::Unscored(UnscoredCause::NotSimulated),
+            compared_channels: 0,
+            trace_violation_mass: None,
+            mean_channel_bounded_l1: None,
+            certified: false,
+            certified_at: None,
+            ranked_mean_channel_bounded_l1: None,
+            ranked_trace_violation_mass: None,
+            roster: false,
+            stage_seconds: StageSeconds {
+                timeout_phase: killed_in.map(str::to_string),
+                remeasured: killed_in.map(|stage| Remeasurement {
+                    stage: stage.to_string(),
+                    factor: 3.0,
+                    speed: Some(1.0),
+                    control: None,
+                    control_missing: None,
+                }),
+                speed: Some(1.0),
+                ..StageSeconds::default()
+            },
+        };
+        let regressions = |state: ModelState| {
+            files.write("current.json", &snapshot(Some(json!({ "M": state }))));
+            files.verdict().unwrap().unwrap().regressions
+        };
+        // The entry's own case: a final kill in the Sim stage.
+        let sim_kill = dropped(ModelStage::Initialized, "sim_timeout", Some("Sim"));
+        assert!(regressions(sim_kill).is_empty());
+        // A final kill of the same model in another stage is a regression.
+        let ic_kill = dropped(ModelStage::Compiled, "ic_timeout", Some("IC"));
+        assert_eq!(regressions(ic_kill).len(), 1);
+        // So is a compile failure, which no watchdog killed.
+        let compile_failure = dropped(
+            ModelStage::FailedAt(CompilePhase::Flatten),
+            "flatten_error",
+            None,
+        );
+        assert_eq!(regressions(compile_failure).len(), 1);
+    }
+
+    #[test]
     fn the_first_crossing_judges_against_the_evidence_its_boundary_pins() {
         let files = Files::new("evidence");
         let evidence = json!({

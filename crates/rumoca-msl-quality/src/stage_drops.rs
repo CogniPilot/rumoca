@@ -147,22 +147,30 @@ mod tests {
         serde_json::json!({ "schema_version": 1, "stage_drops": { "M": entry } }).to_string()
     }
 
-    /// The checked-in list holds exactly one entry: the Sim stage of the one
-    /// model whose outcome depends on the runner's CPU class. Every other
-    /// model, and every other stage of that model, is still judged.
+    /// The checked-in list holds exactly two entries: the Sim stage of the one
+    /// model whose outcome depends on the runner's CPU class, and the
+    /// SimBuild stage of the one model whose build now exceeds its budget
+    /// (judged by hand, since a SimBuild entry is never stale). Every other
+    /// model, and every other stage of these two, is still judged.
     #[test]
-    fn the_checked_in_list_holds_one_runner_class_sim_drop() {
+    fn the_checked_in_list_holds_one_runner_class_sim_drop_and_one_simbuild_drop() {
         let text =
             include_str!("../../rumoca-test-msl/tests/msl_tests/msl_reviewed_stage_drops.json");
         let list = parse_reviewed_stage_drops(text).expect("the checked-in standing list parses");
         let models: Vec<&str> = list.keys().map(String::as_str).collect();
         assert_eq!(
             models,
-            ["Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine"]
+            [
+                "Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine",
+                "Modelica.Fluid.Examples.HeatExchanger.HeatExchangerSimulation",
+            ]
         );
-        let drop = &list[models[0]];
-        assert_eq!(drop.phase, "Sim");
-        assert!(drop.runner_class);
+        let lightning = &list[models[0]];
+        assert_eq!(lightning.phase, "Sim");
+        assert!(lightning.runner_class);
+        let heat_exchanger = &list[models[1]];
+        assert_eq!(heat_exchanger.phase, "SimBuild");
+        assert!(!heat_exchanger.runner_class);
     }
 
     #[test]

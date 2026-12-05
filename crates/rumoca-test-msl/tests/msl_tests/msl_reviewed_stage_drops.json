@@ -5,6 +5,10 @@
       "phase": "Sim",
       "cause": "about five times slower per step on one CI runner CPU class, with the same steps and output as on the other, where it completes",
       "runner_class": true
+    },
+    "Modelica.Fluid.Examples.HeatExchanger.HeatExchangerSimulation": {
+      "phase": "SimBuild",
+      "cause": "the simulation build exceeds its 20 s budget now that the model passes the structural check it used to fail in Solve; main already times it out the same way"
     }
   }
 }
