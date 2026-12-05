@@ -59,7 +59,10 @@ fn simulate(source: &str, model: &str) -> SimResult {
 /// (ED001, 0 equations for 1 unknown).
 #[test]
 fn a_redeclared_package_s_constants_replace_its_declaration_s() {
-    let simulation = simulate(A_MIXTURE_REDECLARED_OVER_A_PURE_SUBSTANCE, "RedeclaredMixture");
+    let simulation = simulate(
+        A_MIXTURE_REDECLARED_OVER_A_PURE_SUBSTANCE,
+        "RedeclaredMixture",
+    );
     let column = simulation
         .names
         .iter()
