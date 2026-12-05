@@ -20,24 +20,25 @@ impl ScalarCallDemand {
         // the ordinary return leaves of the original function. Preserve all
         // assertion predicates and captures, including forwarded assertions.
         for (index, op) in ops.iter().enumerate() {
-            if let LinearOp::PureCallObservation { site, .. } = op {
-                let value = site.value_site();
-                let reads: Vec<_> = value
-                    .outputs()
-                    .iter()
-                    .map(|output| output.kind() != SolvePureCallOutputKind::Result)
-                    .collect();
-                if reads.contains(&false) {
-                    calls.insert(
-                        index,
-                        Self {
-                            owner: value.owner(),
-                            directional: false,
-                            observation: true,
-                            reads,
-                        },
-                    );
-                }
+            let LinearOp::PureCallObservation { site, .. } = op else {
+                continue;
+            };
+            let value = site.value_site();
+            let reads: Vec<_> = value
+                .outputs()
+                .iter()
+                .map(|output| output.kind() != SolvePureCallOutputKind::Result)
+                .collect();
+            if reads.contains(&false) {
+                calls.insert(
+                    index,
+                    Self {
+                        owner: value.owner(),
+                        directional: false,
+                        observation: true,
+                        reads,
+                    },
+                );
             }
         }
         calls
