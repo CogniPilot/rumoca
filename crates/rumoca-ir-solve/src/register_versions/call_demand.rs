@@ -9,11 +9,41 @@ use std::ops::Range;
 pub struct ScalarCallDemand {
     pub owner: SolvePureCallOwnerId,
     pub directional: bool,
+    pub observation: bool,
     pub reads: Vec<bool>,
 }
 
 impl ScalarCallDemand {
     pub fn in_program(ops: &[LinearOp]) -> BTreeMap<usize, Self> {
+        let mut calls = Self::value_calls(ops);
+        // Observation registers contain compact predicates. They never name
+        // the ordinary return leaves of the original function. Preserve all
+        // assertion predicates and captures, including forwarded assertions.
+        for (index, op) in ops.iter().enumerate() {
+            if let LinearOp::PureCallObservation { site, .. } = op {
+                let value = site.value_site();
+                let reads: Vec<_> = value
+                    .outputs()
+                    .iter()
+                    .map(|output| output.kind() != SolvePureCallOutputKind::Result)
+                    .collect();
+                if reads.contains(&false) {
+                    calls.insert(
+                        index,
+                        Self {
+                            owner: value.owner(),
+                            directional: false,
+                            observation: true,
+                            reads,
+                        },
+                    );
+                }
+            }
+        }
+        calls
+    }
+
+    fn value_calls(ops: &[LinearOp]) -> BTreeMap<usize, Self> {
         let mut calls = BTreeMap::new();
         let mut leaves = BTreeMap::new();
         for (index, op) in ops.iter().enumerate() {
@@ -39,6 +69,7 @@ impl ScalarCallDemand {
                 Self {
                     owner,
                     directional,
+                    observation: false,
                     reads,
                 },
             );

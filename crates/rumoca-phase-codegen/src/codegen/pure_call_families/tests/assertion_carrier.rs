@@ -306,10 +306,10 @@ int main(void) {
     assert(rumoca_scalar_pure_0(input, output, &observer)==2);
     assert(logs==1 && model.assertion_failed && output[0]==91.0);
     model.assertion_failed=false; context.mode=0; context.predicates=&predicate;
-    assert(rumoca_scalar_observe_0(input, &predicate, &observer)==2);
+    assert(rumoca_scalar_observe_0_reads_1_2(input, &predicate, &observer)==2);
     assert(logs==1 && !model.assertion_failed && predicate==0.0);
     valid=1.0;
-    assert(rumoca_scalar_observe_0(input, &predicate, &observer)==1);
+    assert(rumoca_scalar_observe_0_reads_1_2(input, &predicate, &observer)==1);
     assert(logs==1 && !model.assertion_failed);
 {% else %}
     context.mode=2;
@@ -326,7 +326,7 @@ int main(void) {
     rmc_finish_assertion_observation(&context, status);
     assert(status==0 && logs==1 && !context.notices);
     context.mode=0; context.predicates=&predicate;
-    assert(rumoca_scalar_observe_0(input, &predicate, &observer)==0);
+    assert(rumoca_scalar_observe_0_reads_1_2(input, &predicate, &observer)==0);
     assert(logs==1 && predicate==0.0 && !model.assertion_failed);
 {% endif %}
     return 0;
@@ -345,8 +345,9 @@ fn compiled_c_warning_reports_only_successful_observations_once() {
 
 fn formatted_control(level: solve::SolveAssertionLevel) {
     let table = fault_table_at_level(level);
-    let families = PureCallFamilies::new(&table).unwrap();
     let problem = observation_problem(&table);
+    let families =
+        PureCallFamilies::for_model(&table, &problem, &solve::SolveArtifacts::default()).unwrap();
     solve::validate_problem_pure_call_sites(&problem, &table).unwrap();
     let observations =
         super::super::super::fmi_c_assertions::observations(&problem, &table).unwrap();
