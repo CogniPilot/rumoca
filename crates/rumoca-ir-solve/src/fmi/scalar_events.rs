@@ -310,9 +310,11 @@ fn validate_scalar_discrete_rows(
     Ok(())
 }
 
-/// The pre-binding lanes the event iteration compares pass to pass. A
-/// clock-owned run advances its history on its tick when the event commits
-/// and takes no part in the pass-to-pass fixed point.
+/// The pre-binding lanes the event iteration compares pass to pass. A run
+/// whose `pre` binding holds MLS §16 `previous()` history advances it on its
+/// clock tick when the event commits and takes no part in the pass-to-pass
+/// fixed point. A run that a `when sample(...)` gates has a clock owner for
+/// scheduling only: its history is ordinary `pre()` (MLS §3.7.5) and iterates.
 fn iteration_lanes(
     discrete: &crate::DiscreteSolveSystem,
     layout: &crate::SolveLayout,
@@ -320,7 +322,14 @@ fn iteration_lanes(
 ) -> Result<Vec<usize>, &'static str> {
     let mut iteration_lanes = Vec::new();
     for run in &discrete.event_iteration_plan.runs {
-        if discrete.event_iteration_run_clock(run)?.is_some() {
+        if discrete.event_iteration_run_clock(run)?.is_some()
+            && layout
+                .pre_param_bindings
+                .get(run.pre_binding_start)
+                .ok_or("an event iteration run names a pre binding outside the layout")?
+                .clock_schedule
+                .is_some()
+        {
             continue;
         }
         let storage = layout
