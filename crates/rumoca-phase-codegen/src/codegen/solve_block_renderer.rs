@@ -10,6 +10,8 @@
 #[cfg(test)]
 mod call_level_tests;
 #[cfg(test)]
+mod frame_member_tests;
+#[cfg(test)]
 mod nan_payload_tests;
 mod pass_through;
 
@@ -163,7 +165,7 @@ pub(super) fn solve_block_value(
         ("/do_step", block.do_step().program()),
     ] {
         if let Some(owner) = json.pointer_mut(owner) {
-            place_pools(owner, program)?;
+            place_frame(owner, program)?;
         }
     }
     if let Some(owners) = json
@@ -172,7 +174,7 @@ pub(super) fn solve_block_value(
     {
         for (owner, issued) in owners.iter_mut().zip(block.functions().owners()) {
             if let Some(body) = owner.get_mut("body") {
-                place_pools(body, issued.body())?;
+                place_frame(body, issued.body())?;
             }
         }
     }
@@ -290,13 +292,13 @@ fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>)
     }
 }
 
-/// Copy an owner's issued pools (Solve IR's `TypedProgram::frame_layout`) onto
-/// its serialized form, where the templates read them: `pools` on the owner
-/// and `pool_of` on the owner and on every program nested in it. Nothing is
-/// decided here.
-fn place_pools(owner: &mut serde_json::Value, program: &TypedProgram) -> Result<(), CodegenError> {
+/// Copy an owner's issued frame (Solve IR's `TypedProgram::frame_layout`) onto
+/// its serialized form, where the templates read it: `pools` and
+/// `frame_members` on the owner, and `pool_of` on the owner and on every
+/// program nested in it. Nothing is decided here.
+fn place_frame(owner: &mut serde_json::Value, program: &TypedProgram) -> Result<(), CodegenError> {
     let issued = program.frame_layout().map_err(CodegenError::template)?;
-    let form = |error: serde_json::Error| CodegenError::template(format!("frame pools: {error}"));
+    let form = |error: serde_json::Error| CodegenError::template(format!("frame layout: {error}"));
     for pooled in issued.programs() {
         let pointer: String = pooled
             .path()
@@ -324,6 +326,10 @@ fn place_pools(owner: &mut serde_json::Value, program: &TypedProgram) -> Result<
         fields.insert(
             "pools".to_owned(),
             serde_json::to_value(issued.pools()).map_err(form)?,
+        );
+        fields.insert(
+            "frame_members".to_owned(),
+            serde_json::to_value(issued.members()).map_err(form)?,
         );
     }
     Ok(())

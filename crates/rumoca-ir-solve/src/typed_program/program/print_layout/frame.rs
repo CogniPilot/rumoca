@@ -13,10 +13,13 @@ use serde::Serialize;
 use super::super::TypedProgram;
 use crate::SolveScalarType;
 
+mod members;
 mod pools;
 
+pub use members::{SolveFrameMember, SolveFrameMemberKind};
+
 /// The place of a nested program in the operation that holds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SolveRegionField {
     /// The true arm of a conditional.
@@ -56,7 +59,7 @@ impl SolveRegionField {
 
 /// One step from a program into a program nested in it: the region `region`
 /// of the program's operation `operation`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct SolveRegionStep {
     operation: usize,
     region: SolveRegionField,
@@ -122,6 +125,7 @@ impl SolvePooledProgram {
 pub struct SolveFrameLayout {
     pools: Box<[SolveFramePool]>,
     programs: Box<[SolvePooledProgram]>,
+    members: Box<[SolveFrameMember]>,
 }
 
 impl SolveFrameLayout {
@@ -135,6 +139,12 @@ impl SolveFrameLayout {
     #[must_use]
     pub const fn programs(&self) -> &[SolvePooledProgram] {
         &self.programs
+    }
+
+    /// The members a printer declares in the frame, in declaration order.
+    #[must_use]
+    pub const fn members(&self) -> &[SolveFrameMember] {
+        &self.members
     }
 }
 
@@ -150,6 +160,11 @@ impl TypedProgram {
     pub fn frame_layout(&self) -> Result<SolveFrameLayout, String> {
         let owner = serde_json::to_value(self).map_err(|error| format!("frame pools: {error}"))?;
         let pools::Allocation { pools, programs } = pools::allocate(&owner)?;
-        Ok(SolveFrameLayout { pools, programs })
+        let members = members::of(self, &programs)?;
+        Ok(SolveFrameLayout {
+            pools,
+            programs,
+            members,
+        })
     }
 }
