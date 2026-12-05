@@ -237,15 +237,15 @@ impl FmiEventIndicatorInventory {
         if static_assertions::validate(model).is_ok() {
             return Self::resolved(model, Vec::new());
         }
+        let layout = &model.problem.solve_layout;
+        let inputs =
+            layout.parameter_count..layout.parameter_count + layout.input_scalar_names().len();
         let static_y = model
             .problem
             .continuous
             .refresh_owners
             .root()
-            .static_causal_rows()
-            .iter()
-            .map(|row| row.target_index());
-        let static_y = crate::IndexIntervals::of(static_y);
+            .input_free_static_targets(&model.problem.continuous.implicit_rhs, &inputs);
         let scheduled = model
             .problem
             .events
