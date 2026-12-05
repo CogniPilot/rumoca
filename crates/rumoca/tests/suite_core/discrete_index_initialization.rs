@@ -109,6 +109,15 @@ package Called
     i = checked(2.5);
     r = 1.0*i;
   end Faulting;
+  model FromParameter
+    constant Real v[3] = {10.0, 20.0, 30.0};
+    parameter Real a = 2.5;
+    Integer i;
+    Real r;
+  equation
+    i = pick1(a);
+    r = v[i];
+  end FromParameter;
   model TupleCall
     Integer i;
     Real y;
@@ -312,5 +321,28 @@ fn a_seeded_call_that_asserts_reports_the_callee_message() {
             message.contains("checked needs a below 2"),
             "({execution_policy:?}) {message}"
         );
+    }
+}
+
+/// The seeded call reads a parameter: its read set is the parameter's slot,
+/// so the run's value (`a = 1.0` selects index 1), not the declared default,
+/// decides the seed.
+#[test]
+fn a_seeded_call_reads_the_run_parameter() {
+    let compiled = Compiler::new()
+        .model("Called.FromParameter")
+        .compile_str(CALLED, "Called.mo")
+        .unwrap_or_else(|error| panic!("Called.FromParameter compiles: {error:?}"));
+    for (a, i, r) in [(None, 3.0, 30.0), (Some(1.0), 1.0, 10.0)] {
+        let options = SimOptions {
+            t_end: 0.01,
+            dt: Some(0.01),
+            param_overrides: a.map(|a| ("a".into(), a)).into_iter().collect(),
+            ..SimOptions::default()
+        };
+        let result = simulate_dae_with_diagnostics(&compiled.dae, &options)
+            .unwrap_or_else(|error| panic!("a = {a:?} initializes: {error}"));
+        assert_eq!(initial_value(&result, "i"), i, "i at t = 0 for a = {a:?}");
+        assert_eq!(initial_value(&result, "r"), r, "r at t = 0 for a = {a:?}");
     }
 }
