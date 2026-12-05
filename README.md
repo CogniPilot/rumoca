@@ -70,6 +70,8 @@ We publish a growing collection of reusable models as the **Rumoca Modelica Libr
 
 Browse the systems and worlds, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/). For a description of each package, see the [package guide](modelica/Rumoca/README.md#packages).
 
+The tag36h11 codebook in `Rumoca.Vision.AprilTags` uses the University of Michigan APRIL Robotics Lab family data under its BSD license. [Codebook and license](modelica/Rumoca/Vision/AprilTags/Tag36h11.mo)
+
 ## Working with models
 
 | Task | Where to start |
