@@ -177,3 +177,24 @@ pub fn structural_integer_value(var: &flat::Variable, flat: &flat::Model) -> Opt
         _ => None,
     }
 }
+
+/// The elements of a one-dimensional Integer `constant`/`parameter` whose
+/// binding is structurally constant, under the same rules as
+/// [`structural_integer_value`]: `final parameter Integer idx[:] = f(m)` with
+/// `f` and `m` evaluable at translation. `None` for any other variable, and for
+/// a binding with a non-Integer element.
+pub fn structural_integer_vector(var: &flat::Variable, flat: &flat::Model) -> Option<Vec<i64>> {
+    if var.dims.len() != 1 {
+        return None;
+    }
+    match (StructuralBindings { flat, depth: 0 }).value(var)? {
+        crate::constant::Value::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                crate::constant::Value::Integer(value) => Some(*value),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    }
+}
