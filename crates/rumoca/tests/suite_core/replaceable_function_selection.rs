@@ -550,3 +550,81 @@ fn a_nested_redeclaration_whose_f_is_never_redeclared_is_refused_by_name() {
         "the refusal does not name f: {stderr}"
     );
 }
+
+/// A replaceable package between the method package and the nested one
+/// (`Method.Deep.Inner2`, with `Deep` replaceable and never redeclared). The
+/// nested function is selected through the extending package all the same.
+/// Each part of the selected name carries its own class, which the selection
+/// proof checks part by part.
+const REPLACEABLE_MIDDLE: &str = r#"package R
+  partial function Shape
+    input Real x[:];
+    output Real y[size(x, 1)];
+  end Shape;
+  partial package Holder
+    replaceable function h = Shape;
+    function run
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := h(x);
+    end run;
+  end Holder;
+  package Method
+    replaceable function f
+      input Real x[:];
+      output Real dx[size(x, 1)];
+    algorithm
+      dx := 0.0 * x;
+    end f;
+    function sibling
+      extends Shape;
+    algorithm
+      y := f(x);
+    end sibling;
+    replaceable package Deep "a replaceable package between Method and the nested package"
+      package Inner2
+        extends Holder(redeclare function h = sibling);
+      end Inner2;
+    end Deep;
+    function deep
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := Deep.Inner2.run(x);
+    end deep;
+  end Method;
+  function decay
+    input Real x[:];
+    output Real dx[size(x, 1)];
+  algorithm
+    dx := -x;
+  end decay;
+  package Decay
+    extends Method(redeclare function f = decay);
+  end Decay;
+  model ReplaceableMiddle "the nested function called from a function of the extending package"
+    Real y[2] = Decay.deep({1.0, 2.0});
+  end ReplaceableMiddle;
+  model ReplaceableMiddleDirect "the nested function called from the model"
+    Real y[2] = Decay.Deep.Inner2.run({1.0, 2.0});
+  end ReplaceableMiddleDirect;
+  model BaseMiddle
+    Real y[2] = Method.deep({1.0, 2.0});
+  end BaseMiddle;
+end R;
+"#;
+
+#[test]
+fn a_replaceable_package_between_the_packages_keeps_the_redeclared_function() {
+    assert_values(
+        REPLACEABLE_MIDDLE,
+        "R.ReplaceableMiddle",
+        &[("y[1]", -1.0), ("y[2]", -2.0)],
+    );
+    assert_values(
+        REPLACEABLE_MIDDLE,
+        "R.BaseMiddle",
+        &[("y[1]", 0.0), ("y[2]", 0.0)],
+    );
+}

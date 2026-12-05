@@ -498,6 +498,10 @@ pub(super) fn rewrite_function_self_package_calls(
         package,
         outer,
     };
+    let mut rewriter = FunctionSelfPackageRewriter {
+        ctx: &ctx,
+        unselected: None,
+    };
     for param in function
         .inputs
         .iter_mut()
@@ -505,14 +509,20 @@ pub(super) fn rewrite_function_self_package_calls(
         .chain(function.locals.iter_mut())
     {
         if let Some(default_expr) = &mut param.default {
-            *default_expr =
-                FunctionSelfPackageRewriter { ctx: &ctx }.rewrite_expression(default_expr);
+            *default_expr = rewriter.rewrite_expression(default_expr);
         }
     }
     for stmt in &mut function.body {
-        *stmt = FunctionSelfPackageRewriter { ctx: &ctx }.rewrite_statement(stmt);
+        *stmt = rewriter.rewrite_statement(stmt);
     }
-    Ok(())
+    match rewriter.unselected {
+        Some((callee, span)) => Err(FlattenError::missing_function_selection_identity(
+            callee,
+            "the function is reached through an inherited nested package, and no member of the inheriting package could be selected for it",
+            span,
+        )),
+        None => Ok(()),
+    }
 }
 
 pub(super) struct FunctionSelfPackageRewriteContext<'a> {
@@ -583,6 +593,11 @@ fn inherited_nested_package_exposure(
 
 pub(super) struct FunctionSelfPackageRewriter<'a> {
     ctx: &'a FunctionSelfPackageRewriteContext<'a>,
+    /// The first callee reached through an inherited nested package that
+    /// could not be selected through the inheriting package. Keeping its base
+    /// name would call the base package's function, so the function is
+    /// refused instead.
+    unselected: Option<(String, rumoca_core::Span)>,
 }
 
 impl ExpressionRewriter for FunctionSelfPackageRewriter<'_> {
@@ -598,7 +613,9 @@ impl ExpressionRewriter for FunctionSelfPackageRewriter<'_> {
             && self.names_function(name)
         {
             return Expression::VarRef {
-                name: self.exposed_callee(name).unwrap_or_else(|| name.clone()),
+                name: self
+                    .exposed_callee(name, *span)
+                    .unwrap_or_else(|| name.clone()),
                 subscripts: Vec::new(),
                 span: *span,
             };
@@ -615,7 +632,8 @@ impl ExpressionRewriter for FunctionSelfPackageRewriter<'_> {
         let name = if *is_constructor {
             name.clone()
         } else {
-            self.exposed_callee(name).unwrap_or_else(|| name.clone())
+            self.exposed_callee(name, *span)
+                .unwrap_or_else(|| name.clone())
         };
         Expression::FunctionCall {
             name,
@@ -638,9 +656,13 @@ impl FunctionSelfPackageRewriter<'_> {
     /// The callee this package exposes for `name`, when `name` is a member of
     /// the package chain the function was inherited through: an expression
     /// call and a call statement (a tuple call) select it alike.
-    fn exposed_callee(&self, name: &rumoca_core::Reference) -> Option<rumoca_core::Reference> {
+    fn exposed_callee(
+        &mut self,
+        name: &rumoca_core::Reference,
+        span: rumoca_core::Span,
+    ) -> Option<rumoca_core::Reference> {
         if self.unqualified_inherited_member(name) {
-            return self.exposed_member(name);
+            return self.exposed_member(name, span);
         }
         if !self.reference_belongs_to_override_tree(name) {
             return None;
@@ -651,7 +673,7 @@ impl FunctionSelfPackageRewriter<'_> {
         if !self.reference_is_direct_override_member(name) {
             return None;
         }
-        self.exposed_member(name)
+        self.exposed_member(name, span)
     }
 
     /// A callee written without a package prefix (a call statement keeps its
@@ -682,7 +704,11 @@ impl FunctionSelfPackageRewriter<'_> {
     }
 
     /// `name`'s leaf as this package exposes it, when that differs from `name`.
-    fn exposed_member(&self, name: &rumoca_core::Reference) -> Option<rumoca_core::Reference> {
+    fn exposed_member(
+        &mut self,
+        name: &rumoca_core::Reference,
+        span: rumoca_core::Span,
+    ) -> Option<rumoca_core::Reference> {
         let (resolved_name, target_def_id) = resolve_function_in_package_chain_exposed(
             self.ctx.tree,
             self.ctx.class_index,
@@ -691,7 +717,11 @@ impl FunctionSelfPackageRewriter<'_> {
         )
         .filter(|(resolved_name, _)| resolved_name != name.as_str())?;
         if let Some(outer) = &self.ctx.outer {
-            return self.inherited_nested_member(name, outer, &resolved_name, target_def_id);
+            let selected = self.inherited_nested_member(name, outer, &resolved_name, target_def_id);
+            if selected.is_none() && self.unselected.is_none() {
+                self.unselected = Some((name.as_str().to_string(), span));
+            }
+            return selected;
         }
         Some(retarget_exposed_function_reference(
             name,
@@ -735,7 +765,7 @@ impl FunctionSelfPackageRewriter<'_> {
             ));
         }
         if package_chain_contains_def_id(tree, class_index, &self.ctx.package, owner) {
-            return self.nested_exposed_reference(name, outer, resolved_name, owner, target_def_id);
+            return self.nested_exposed_reference(name, outer, resolved_name, target_def_id);
         }
         let owner_name = class_index.qualified_name(owner)?;
         Some(retarget_exposed_function_reference(
@@ -756,7 +786,6 @@ impl FunctionSelfPackageRewriter<'_> {
         name: &rumoca_core::Reference,
         outer: &OverrideTarget,
         resolved_name: &str,
-        owner: rumoca_core::DefId,
         target_def_id: rumoca_core::DefId,
     ) -> Option<rumoca_core::Reference> {
         let class_index = self.ctx.class_index;
@@ -774,13 +803,15 @@ impl FunctionSelfPackageRewriter<'_> {
             .map(|def_id| Some(part(class_index.local_name(def_id)?, def_id)))
             .collect::<Option<Vec<_>>>()?;
         // The nested packages are the classes below the one `outer` inherits
-        // them from; an inherited package keeps its declared name.
+        // them from; an inherited package keeps its declared name. Each part
+        // names its own class: the selection proof checks every prefix part
+        // by its DefId (non-replaceable, or a selected alias).
         let nested = class_index.def_ancestry(self.ctx.package.def_id);
         let declared_in = nested.iter().rposition(|def_id| {
             package_chain_contains_def_id(self.ctx.tree, class_index, outer, *def_id)
         })?;
         for def_id in &nested[declared_in + 1..] {
-            parts.push(part(class_index.local_name(*def_id)?, owner));
+            parts.push(part(class_index.local_name(*def_id)?, *def_id));
         }
         let mut leaf = source_leaf.clone();
         leaf.ident = leaf_segment(resolved_name).to_string();
@@ -921,7 +952,7 @@ impl StatementRewriter for FunctionSelfPackageRewriter<'_> {
             return rewritten;
         };
         rumoca_core::Statement::FunctionCall {
-            comp: self.exposed_callee(&comp).unwrap_or(comp),
+            comp: self.exposed_callee(&comp, span).unwrap_or(comp),
             args,
             outputs,
             span,
