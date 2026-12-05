@@ -202,6 +202,29 @@ fn carried(before: ModelState, after: ModelState) -> ModelState {
     carry_decisions(&before, &after).remove("M").unwrap()
 }
 
+/// A re-measurement's control is its flushed run, or why it has none, or
+/// none at all when none was attempted; a recorded run wins over a reason.
+#[test]
+fn a_re_measurement_names_its_control_or_why_it_has_none() {
+    use class_cost::FlushedControl;
+    let flushed = FlushedControl {
+        steps: 10,
+        run_seconds: 2.0,
+    };
+    let mut remeasured = Remeasurement {
+        stage: "Sim".to_string(),
+        factor: 3.0,
+        speed: None,
+        control: None,
+        control_missing: None,
+    };
+    assert_eq!(remeasured.control(), None);
+    remeasured.control_missing = Some("the deadline passed".to_string());
+    assert_eq!(remeasured.control(), Some(Err("the deadline passed")));
+    remeasured.control = Some(flushed.clone());
+    assert_eq!(remeasured.control(), Some(Ok(&flushed)));
+}
+
 // The hosted runner classes sit at about 1.0, 1.44 and 2.6 of the frame
 // (rumoca's 3aeedb55 promotion certified SMEE_Rectifier and RoomCO2 at 2.55).
 
@@ -313,6 +336,8 @@ fn a_re_measured_run_is_decided_at_the_speed_it_was_certified_at() {
         stage: "Sim".to_string(),
         factor: 2.5,
         speed: Some(2.5),
+        control: None,
+        control_missing: None,
     });
     let before = before.decided_by_own_run();
     assert_eq!(before.certified_at, Some(1.0));
@@ -942,6 +967,8 @@ fn a_kill_is_inconclusive_until_re_measured_and_final_after() {
         stage: "Sim".to_string(),
         factor: 2.46,
         speed: Some(2.46),
+        control: None,
+        control_missing: None,
     });
     assert_eq!(
         one(simulated_before.clone(), killed.clone()),
@@ -968,6 +995,8 @@ fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage()
         stage: "Sim".to_string(),
         factor: 3.0,
         speed: Some(1.0),
+        control: None,
+        control_missing: None,
     });
     let mut reviewed = ReviewedChanges::default();
     reviewed.stage_drops.insert(
@@ -975,6 +1004,7 @@ fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage()
         ReviewedStageDrop {
             phase: "Sim".to_string(),
             cause: "a known slowdown with an owned fix".to_string(),
+            runner_class: false,
         },
     );
     let judged = |before: &ModelState, after: &ModelState| {
@@ -1011,6 +1041,8 @@ fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage()
         stage: "IC".to_string(),
         factor: 3.0,
         speed: Some(1.0),
+        control: None,
+        control_missing: None,
     });
     assert_eq!(
         judged(&before, &elsewhere),
@@ -1034,6 +1066,7 @@ fn a_reviewed_stage_drop_is_stale_once_its_model_runs_well_inside_the_budget() {
     let entry = |phase: &str| ReviewedStageDrop {
         phase: phase.to_string(),
         cause: "a known slowdown with an owned fix".to_string(),
+        runner_class: false,
     };
     reviewed.stage_drops.insert("M".to_string(), entry("Sim"));
     let completed = |run: f64, speed: Option<f64>| {
@@ -1057,4 +1090,15 @@ fn a_reviewed_stage_drop_is_stale_once_its_model_runs_well_inside_the_budget() {
     // An entry for another stage is not judged by the Sim budget.
     reviewed.stage_drops.insert("M".to_string(), entry("IC"));
     assert!(stale_stage_drops(&reviewed, &completed(10.0, Some(1.0)), 45.0, 0.5).is_empty());
+    // An outcome that depends on the runner's CPU class: the run that used 0.2
+    // of its budget ran on the class that completes, and says nothing about
+    // the class that is killed, so the entry is not stale.
+    reviewed.stage_drops.insert(
+        "M".to_string(),
+        ReviewedStageDrop {
+            runner_class: true,
+            ..entry("Sim")
+        },
+    );
+    assert!(stale_stage_drops(&reviewed, &completed(18.0, Some(2.0)), 45.0, 0.5).is_empty());
 }

@@ -34,7 +34,9 @@ impl<'dae> CoordinateReads<'dae> for ScalarCompiler<'_, 'dae> {
     fn read(&self, coordinate: dae::CoordinateView<'dae>) -> CoordinateRead<'dae> {
         match self.current_definition(coordinate) {
             Ok(Some((variable, definition))) => {
-                if self.current_definition_is_acyclic(variable, definition) {
+                if self.current_definition_is_acyclic(variable)
+                    && self.current_definition_is_uniform(variable)
+                {
                     CoordinateRead::Defined(definition)
                 } else {
                     CoordinateRead::Unproven
@@ -86,7 +88,9 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         }
         match self.node(expression).operation() {
             dae::ExpressionOperation::Coordinate(coordinate) => {
-                if let Ok(Some((_, definition))) = self.current_definition(coordinate) {
+                if let Ok(Some((variable, definition))) = self.current_definition(coordinate)
+                    && self.current_definition_is_uniform(variable)
+                {
                     self.mark_evaluated(definition, memo);
                 }
             }

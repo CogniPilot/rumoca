@@ -1188,14 +1188,17 @@ fn fetch_msl_quality_baseline_asset(root: &Path, get: AssetGet) -> Result<Fetche
 /// In CI a shard and the merge judge against the promoted asset their run
 /// fetched once (`--promoted-asset`), never one each of them downloads: a
 /// promotion landing mid-run would otherwise split the run across two
-/// baselines.
+/// baselines. A run on the checked-in baseline
+/// (`--no-remote-quality-baseline`) reads no promoted asset, so it has none
+/// to pin.
 pub(super) fn require_pinned_asset_in_ci(
     args: &super::VerifyMslParityArgs,
     in_ci: bool,
 ) -> Result<()> {
     let judged = args.shard.is_some() || args.merge_shards.is_some();
+    let reads_promoted = !args.no_remote_quality_baseline;
     ensure!(
-        !(in_ci && judged && args.promoted_asset.is_none()),
+        !(in_ci && judged && reads_promoted && args.promoted_asset.is_none()),
         "in CI a shard and the merge judge against the promoted asset their run fetched \
          once: pass it with --promoted-asset"
     );

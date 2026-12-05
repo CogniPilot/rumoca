@@ -24,6 +24,7 @@ pub(super) fn test_args() -> Args {
         trace_exclusions_file: None,
         rumoca_sim_ok_only: false,
         calibration_pass: false,
+        stop_starting_after: None,
     }
 }
 

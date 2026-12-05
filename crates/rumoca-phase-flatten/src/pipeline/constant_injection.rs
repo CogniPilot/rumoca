@@ -101,13 +101,16 @@ pub(crate) fn apply_extends_constants_for_scope(
 pub(crate) fn inject_nested_class_constants(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
-    comp_scope: &str,
     nested_scope: &str,
     nested_class: &ClassDef,
     resolve_context: &str,
     ctx: &mut Context,
 ) {
-    // `<comp>.<alias>.<const>`
+    // `<comp>.<Nested>.<const>` only. MLS §5.3: the elements of a nested class
+    // are not elements of the enclosing class, so they are never recorded as
+    // `<comp>.<const>`; that key belongs to the component's own element of the
+    // same name (a nested `constant Integer from[3]` must not size the
+    // enclosing class's scalar `Real from`).
     extract_constants_from_class_with_prefix_and_imports(
         tree,
         class_index,
@@ -116,29 +119,11 @@ pub(crate) fn inject_nested_class_constants(
         resolve_context,
         ctx,
     );
-    // `<comp>.<const>`
-    extract_constants_from_class_with_prefix_and_imports(
-        tree,
-        class_index,
-        comp_scope,
-        nested_class,
-        resolve_context,
-        ctx,
-    );
-
     for ext in &nested_class.extends {
         apply_extends_constants_for_scope(
             tree,
             class_index,
             nested_scope,
-            (nested_class, ext),
-            resolve_context,
-            ctx,
-        );
-        apply_extends_constants_for_scope(
-            tree,
-            class_index,
-            comp_scope,
             (nested_class, ext),
             resolve_context,
             ctx,

@@ -19,6 +19,7 @@ fn profile_owner(profile: &Value, language: &str, page: &str) -> Result<&'static
         ("bash", "executable-benchmark") => "neural-benchmark",
         ("bash", "environment-setup") => "package-install",
         ("toml", "configuration-context") => "guide-toml",
+        ("toml", "cargo-manifest") => "guide-cargo",
         ("js", "executable-visualizer") => "book-browser",
         ("rust", "executable-context") => "opt-rhs",
         ("python", "executable-context") if page == "simulation/stdio-session.md" => "cli-stdio",
@@ -110,6 +111,20 @@ fn require_browser_owner() {
     );
 }
 
+/// A guide config-fragment owner: `test` in the config fragment tests, which
+/// the playground gate runs.
+fn require_config_fragment_owner(test: &str) {
+    require_source(
+        "crates/rumoca-bind-wasm/src/tests/user_guide_config_fragment_tests.rs",
+        test,
+    );
+    require_source(
+        "crates/rumoca-bind-wasm/src/tests.rs",
+        "mod user_guide_config_fragment_tests;",
+    );
+    require_source(".github/workflows/ci.yml", "cargo xtask playground test");
+}
+
 fn require_execution_owner(owner: &str) {
     match owner {
         "neural-benchmark" => require_neural_benchmark(),
@@ -142,17 +157,12 @@ fn require_execution_owner(owner: &str) {
             );
             require_source(".github/workflows/ci.yml", "cargo xtask verify examples");
         }
-        "guide-toml" => {
-            require_source(
-                "crates/rumoca-bind-wasm/src/tests/user_guide_config_fragment_tests.rs",
-                "fn user_guide_toml_fragments_parse_in_their_documented_configuration_context(",
-            );
-            require_source(
-                "crates/rumoca-bind-wasm/src/tests.rs",
-                "mod user_guide_config_fragment_tests;",
-            );
-            require_source(".github/workflows/ci.yml", "cargo xtask playground test");
-        }
+        "guide-toml" => require_config_fragment_owner(
+            "fn user_guide_toml_fragments_parse_in_their_documented_configuration_context(",
+        ),
+        "guide-cargo" => require_config_fragment_owner(
+            "fn user_guide_cargo_excerpts_name_a_workspace_crate_from_this_repository(",
+        ),
         "opt-rhs" => {
             require_source(
                 "crates/rumoca-opt/src/tests.rs",
@@ -251,7 +261,7 @@ fn user_guide_other_language_inventory_rejects_unclassified_or_changed_examples(
         .into_iter()
         .filter(|fence| fence.language != "modelica")
         .collect();
-    assert_eq!(fences.len(), 132, "review newly added guide contexts");
+    assert_eq!(fences.len(), 135, "review newly added guide contexts");
     assert_eq!(
         entries.len(),
         fences.len(),

@@ -271,6 +271,11 @@ pub(crate) struct VerifyMslParityArgs {
     /// its own. Used by `verify msl-remeasure` on a killed stage.
     #[arg(long, value_name = "PHASE=FACTOR", value_parser = msl_remeasure::parse_raised_stage)]
     raise_stage: Option<String>,
+    /// Time each simulated model with subnormal values flushed to zero, as
+    /// timing-only worker requests that write no trace: the speed gauge's
+    /// control run, used by `verify msl-remeasure`. Its rows are timings only.
+    #[arg(long, conflicts_with_all = ["merge_shards", "refresh_parity"])]
+    flush_subnormals_timing_only: bool,
     /// Re-run a shard's comparator tail over results `verify msl-remeasure`
     /// patched, so every file the merge reads agrees with them.
     #[arg(long, conflicts_with = "merge_shards")]
@@ -298,6 +303,16 @@ pub(crate) struct VerifyMslParityArgs {
     /// the command. Without it, an unmeasured cohort run is an error.
     #[arg(long)]
     allow_unmeasured_parity: bool,
+    /// Time rumoca only and leave the OMC reference and the trace comparison
+    /// to a later run over the merged results. The re-measure's focused runs
+    /// pass it: the refresh that follows them compares every re-measured model
+    /// once, so a focused OMC run would only be repeated there.
+    #[arg(long, requires = "allow_unmeasured_parity")]
+    no_omc_reference: bool,
+    /// Start no OMC simulation after this time (Unix seconds); a model not
+    /// started records why. CI passes it to the refresh after a re-measure.
+    #[arg(long, value_name = "UNIX_SECS")]
+    omc_stop_starting_after: Option<u64>,
     /// Hold a host-wide lock for the whole run, so two sweeps never overlap
     /// on one host
     #[arg(long)]
@@ -349,6 +364,12 @@ impl VerifyMslParityArgs {
         if self.sim_match_exact {
             config.insert("sim_match_exact".into(), true.into());
         }
+        if self.no_omc_reference {
+            config.insert("omc_reference".into(), false.into());
+        }
+        if let Some(deadline) = self.omc_stop_starting_after {
+            config.insert("omc_stop_starting_after".into(), deadline.into());
+        }
         if let Some(value) = self.sim_limit {
             config.insert("sim_limit".into(), value.into());
         }
@@ -388,6 +409,9 @@ impl VerifyMslParityArgs {
         }
         if self.refresh_parity {
             config.insert("refresh_parity".into(), true.into());
+        }
+        if self.flush_subnormals_timing_only {
+            config.insert("flush_subnormals_timing_only".into(), true.into());
         }
         if let Some((phase, factor)) = self
             .raise_stage
@@ -1024,7 +1048,21 @@ fn run_template_runtime_test(
     run_status(cmd)
 }
 
+/// The Cargo feature arguments a backend group's test build needs.
+///
+/// The Rust group expands `rumoca_macros::model!`, which runs this build's
+/// `rumoca` executable. Cargo builds a binary for integration tests only when
+/// its `required-features` are on, so that group also turns on every feature
+/// the `rumoca` binary requires (pinned by
+/// `rust_group_builds_the_rumoca_binary`).
 fn template_runtime_features(backend: TemplateRuntimeBackend) -> &'static [&'static str] {
+    if matches!(backend, TemplateRuntimeBackend::Rust) {
+        return &[
+            "--no-default-features",
+            "--features",
+            "template-runtime-tests,scheduled-sim,scenario-config,input-keyboard,transport-udp,transport-zenoh,viewer-web,process-control",
+        ];
+    }
     if matches!(
         backend,
         TemplateRuntimeBackend::Render

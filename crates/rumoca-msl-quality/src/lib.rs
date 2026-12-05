@@ -9,6 +9,7 @@
 //! This crate depends on no workspace crate, so xtask can share the rules
 //! without building the compiler.
 
+pub mod class_cost;
 pub mod ranking;
 pub mod snapshot;
 pub mod speed;
@@ -275,6 +276,27 @@ pub struct Remeasurement {
     /// crossing): the factor is then the cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
+    /// For a Sim stage on a runner that charges for subnormal arithmetic, the
+    /// same model timed again with subnormals flushed in its simulation run,
+    /// writing no trace: the control the stage is judged by ([`class_cost`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<class_cost::FlushedControl>,
+    /// Why such a stage has no control (the run failed, or the deadline
+    /// passed): the stage is then inconclusive, never a pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_missing: Option<String>,
+}
+
+impl Remeasurement {
+    /// The stage's same-run control: the flushed run, why it has none, or
+    /// `None` when none was attempted (the runner does not charge).
+    pub fn control(&self) -> Option<class_cost::Control<'_>> {
+        match (&self.control, &self.control_missing) {
+            (Some(control), _) => Some(Ok(control)),
+            (None, Some(why)) => Some(Err(why.as_str())),
+            (None, None) => None,
+        }
+    }
 }
 
 /// Elapsed time of each watchdog stage, the times its budgets are judged on.
@@ -634,7 +656,9 @@ pub enum Verdict {
 /// time divided by its runner's speed. The entry must then be deleted, so an
 /// exception cannot outlive the fix it waited for. A model that completes
 /// above the margin keeps its entry (it may flip around its budget), as does
-/// one whose speed was not measured; an entry for another stage is not judged.
+/// one whose speed was not measured; an entry for another stage is not judged,
+/// nor one whose outcome depends on the runner's CPU class (a run on the class
+/// that completes says nothing about the class that is killed).
 pub fn stale_stage_drops(
     reviewed: &ReviewedChanges,
     after: &ModelStates,
@@ -644,7 +668,7 @@ pub fn stale_stage_drops(
     reviewed
         .stage_drops
         .iter()
-        .filter(|(_, drop)| drop.phase == "Sim")
+        .filter(|(_, drop)| drop.phase == "Sim" && !drop.runner_class)
         .filter_map(|(model, _)| {
             let state = after.get(model)?;
             let timing = &state.stage_seconds;

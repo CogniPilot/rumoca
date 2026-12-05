@@ -93,3 +93,56 @@ fn fixed_shape_is_available_without_nonparameter_array_values_and_binding_cycles
         .insert(VarName::new("k"), parameter("k", reference("k")));
     assert_eq!(try_eval_flat_expr_i64(&reference("k"), &model, 0), None);
 }
+
+/// A reference stamped with its instance scope reads a parameter declared in
+/// that scope (an attribute modifier written in a two-port reads the
+/// two-port's `allowFlowReversal`); one stamped with an unrelated occurrence,
+/// such as the port's own class, does not (MLS 3.7 §7.2).
+#[test]
+fn a_reference_scoped_to_the_declaring_class_reads_the_parameter() {
+    let mut model = flat::Model::default();
+    let declaring_class = InstanceId::new(22);
+    let port_class = InstanceId::new(26);
+    let mut allow = parameter("v.allowFlowReversal", literal(Literal::Boolean(false)));
+    allow.instance_id = InstanceId::new(24);
+    model.variables.insert(allow.name.clone(), allow);
+    for (identity, owner, kind) in [
+        (
+            InstanceId::new(24),
+            declaring_class,
+            flat::InstanceKind::Materialized,
+        ),
+        (port_class, InstanceId::new(25), flat::InstanceKind::Class),
+    ] {
+        model.instance_relations.insert(
+            identity,
+            flat::InstanceRelation {
+                owner: Some(owner),
+                declaration: None,
+                indices: Box::default(),
+                kind,
+            },
+        );
+    }
+    let bound = |scope: InstanceId| Expression::If {
+        branches: vec![(
+            Expression::VarRef {
+                name: Reference::new("v.allowFlowReversal").with_instance_id(scope),
+                subscripts: Vec::new(),
+                span: span(),
+            },
+            literal(Literal::Real(-1e60)),
+        )],
+        else_branch: Box::new(literal(Literal::Integer(0))),
+        span: span(),
+    };
+    assert_eq!(
+        try_eval_flat_expr_f64(&bound(declaring_class), &model, 0),
+        Some(0.0)
+    );
+    assert_eq!(
+        try_eval_flat_expr_f64(&bound(InstanceId::new(24)), &model, 0),
+        Some(0.0)
+    );
+    assert_eq!(try_eval_flat_expr_f64(&bound(port_class), &model, 0), None);
+}
