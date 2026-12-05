@@ -567,6 +567,7 @@ fn compile_flag_separation_is_enforced() {
         "dae-mo",
         "dae-json",
         "solve-json",
+        "provenance-json",
     ] {
         assert!(
             Cli::try_parse_from(["rumoca", "compile", "m.mo", "--emit", value]).is_ok(),

@@ -652,6 +652,7 @@ impl<'dae> VariableView<'dae> {
         fn unit -> Option<&'dae str> = |view| view.attributes().unit.as_deref();
         fn display_unit -> Option<&'dae str> =
             |view| view.attributes().display_unit.as_deref();
+        fn physical -> &'dae PhysicalAttributes = |view| &view.attributes().physical;
         fn state_select -> StateSelect = |view| view.attributes().state_select;
         fn description -> Option<&'dae str> =
             |view| view.attributes().description.as_deref();

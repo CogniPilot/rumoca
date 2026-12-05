@@ -200,7 +200,9 @@ pub(crate) use construction_checks::{
 /// 57 names a declaration by its content-derived identity, the same in every
 /// session, and an equation's occurrence by its declaring class instead of a
 /// scope id.
-pub const DAE_SCHEMA_VERSION: u16 = 57;
+/// 58 carries each variable's declared physical attributes (flow/stream
+/// prefixes, `quantity`, declared type name).
+pub const DAE_SCHEMA_VERSION: u16 = 58;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -257,6 +259,7 @@ pub(crate) struct VariableAttributesWire {
     state_select: StateSelect,
     description: Option<String>,
     enumeration: Option<rumoca_core::EnumerationDeclaration>,
+    physical: PhysicalAttributes,
     pub(crate) causality: VariableCausality,
     declared_causality: DeclaredCausality,
     is_tunable: bool,
@@ -353,6 +356,21 @@ pub enum VariableOrigin {
     Generated,
 }
 
+/// Declared physical attributes of a variable: the connector prefixes
+/// (MLS §9.3: `flow`, `stream`), the `quantity` attribute (MLS §4.9.1), and
+/// the name of the declared type before short-class aliases are resolved
+/// (e.g. `Modelica.Units.SI.Force`).
+///
+/// Descriptive metadata for consumers such as energy or passivity analysis;
+/// no checked owner reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhysicalAttributes {
+    pub flow: bool,
+    pub stream: bool,
+    pub quantity: Option<String>,
+    pub type_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct VariableAttributes<'dae> {
     pub component_ref: Option<ComponentReference>,
@@ -368,6 +386,8 @@ pub struct VariableAttributes<'dae> {
     pub display_unit: Option<String>,
     pub state_select: StateSelect,
     pub description: Option<String>,
+    /// Declared physical attributes of the source declaration.
+    pub physical: PhysicalAttributes,
     /// The declaration of the enumeration type of an enumeration variable
     /// (MLS §4.9.5), so a consumer that exposes the variable names its
     /// literals.

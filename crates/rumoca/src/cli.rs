@@ -433,13 +433,17 @@ pub enum EmitTarget {
     DaeJson,
     #[value(name = "solve-json")]
     SolveJson,
+    /// Class provenance of every class-typed component instance, as JSON
+    /// (computed on request after the compile).
+    #[value(name = "provenance-json")]
+    ProvenanceJson,
 }
 
 impl EmitTarget {
     fn phase(self) -> CompilePhase {
         match self {
             Self::AstJson => CompilePhase::Ast,
-            Self::FlatMo | Self::FlatJson => CompilePhase::Flat,
+            Self::FlatMo | Self::FlatJson | Self::ProvenanceJson => CompilePhase::Flat,
             Self::DaeMo | Self::DaeJson => CompilePhase::Dae,
             Self::SolveJson => CompilePhase::Solve,
         }
@@ -448,7 +452,7 @@ impl EmitTarget {
     fn is_json(self) -> bool {
         matches!(
             self,
-            Self::AstJson | Self::FlatJson | Self::DaeJson | Self::SolveJson
+            Self::AstJson | Self::FlatJson | Self::DaeJson | Self::SolveJson | Self::ProvenanceJson
         )
     }
 }
@@ -1207,6 +1211,14 @@ fn run_compile(args: CompileArgs) -> Result<()> {
         return crate::standard_modelica::run(&args.input.model_file, args.output.as_deref());
     }
     invalidate_previous_compile_output(&args)?;
+    if args.emit == Some(EmitTarget::ProvenanceJson) {
+        let (result, model) = compile_with_inferred_model(&args.input, args.diagnostics.verbose)?;
+        let records =
+            rumoca_compile::compile::component_provenance(result.resolved.inner(), &model)
+                .map_err(anyhow::Error::msg)?;
+        let rendered = serde_json::to_string_pretty(&records)?;
+        return write_ir_dump(&rendered, CompilePhase::Flat, true, args.output);
+    }
     if let Some(emit) = args.emit
         && matches!(emit.phase(), CompilePhase::Ast | CompilePhase::Flat)
     {

@@ -7,10 +7,10 @@ use std::process::Command;
 use crate::{CompilationResult, TemplateIr, error::CompilerError};
 use anyhow::{Context, Result, bail};
 #[cfg(feature = "scheduled-sim")]
-use rumoca_compile::codegen::targets::TargetFile;
+use rumoca_compile::codegen::targets::EachOutputPattern;
 use rumoca_compile::codegen::targets::{
-    RenderedTargetFile, TargetBundle, TargetManifest, TargetTemplateIr, TargetTemplateSource,
-    ensure_target_has_rendered_files,
+    RenderedTargetFile, TargetBundle, TargetFile, TargetManifest, TargetTemplateIr,
+    TargetTemplateSource, bind_template, ensure_target_has_rendered_files, target_file_bindings,
 };
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 use rumoca_compile::codegen::targets::{TargetArchiveFormat, TargetArchiveRoot, safe_target_join};
@@ -112,10 +112,60 @@ pub(crate) fn invalidate_target_output(
     }
 
     for file in &manifest.files {
+        if let Some(each) = file.each {
+            let pattern = EachOutputPattern::of(&file.path, each)?;
+            invalidate_each_outputs(&out_dir, &pattern, &identity.artifact_stem)?;
+            continue;
+        }
         let path = render_builtin_output_path(&file.path, &identity.artifact_stem)?;
         invalidate_output_file(&safe_target_join(&out_dir, path.trim())?)?;
     }
     Ok(())
+}
+
+/// Remove the files a previous compile rendered for a per-item (`each`)
+/// entry: those below its directory whose relative path matches its pattern.
+#[cfg(feature = "scheduled-sim")]
+fn invalidate_each_outputs(
+    out_dir: &Path,
+    pattern: &EachOutputPattern,
+    model_identifier: &str,
+) -> Result<()> {
+    let dir = render_builtin_output_path(&pattern.dir, model_identifier)?;
+    let dir = safe_target_join(out_dir, dir.trim())?;
+    let mut pending = vec![dir.clone()];
+    while let Some(current) = pending.pop() {
+        let entries = match std::fs::read_dir(&current) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("Read output directory '{}'", current.display()));
+            }
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                pending.push(path);
+            } else if each_output_matches(&dir, &path, pattern) {
+                invalidate_output_file(&path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "scheduled-sim")]
+fn each_output_matches(dir: &Path, path: &Path, pattern: &EachOutputPattern) -> bool {
+    let Ok(relative) = path.strip_prefix(dir) else {
+        return false;
+    };
+    let parts: Option<Vec<&str>> = relative
+        .components()
+        .map(|part| part.as_os_str().to_str())
+        .collect();
+    parts.is_some_and(|parts| pattern.matches(&parts.join("/")))
 }
 
 #[cfg(feature = "scheduled-sim")]
@@ -628,19 +678,42 @@ fn render_manifest_files(
 ) -> Result<Vec<RenderedTargetFile>> {
     let mut files = Vec::with_capacity(manifest.files.len());
     for file in &manifest.files {
-        let path = renderer
-            .render(result, &file.path, model_identifier)
-            .with_context(|| format!("Render target output path '{}'", file.path))?;
         let template = bundle.template_source(&file.template)?;
-        let content =
-            render_manifest_template(result, renderer, template.as_ref(), model_identifier)
-                .with_context(|| format!("Render target template '{}'", file.template))?;
-        files.push(RenderedTargetFile {
-            path: path.trim().to_string(),
-            content,
-        });
+        for binding in manifest_file_bindings(result, renderer, file, model_identifier)? {
+            let path = renderer
+                .render(
+                    result,
+                    &bind_template(&binding, &file.path),
+                    model_identifier,
+                )
+                .with_context(|| format!("Render target output path '{}'", file.path))?;
+            let content = render_manifest_template(
+                result,
+                renderer,
+                &bind_template(&binding, template.as_ref()),
+                model_identifier,
+            )
+            .with_context(|| format!("Render target template '{}'", file.template))?;
+            files.push(RenderedTargetFile {
+                path: path.trim().to_string(),
+                content,
+            });
+        }
     }
     Ok(files)
+}
+
+/// The item bindings one `[[files]]` entry renders with (a single empty one
+/// unless the entry declares `each`).
+fn manifest_file_bindings(
+    result: &CompilationResult,
+    renderer: &ManifestRenderer,
+    file: &TargetFile,
+    model_identifier: &str,
+) -> Result<Vec<String>> {
+    target_file_bindings(file, |count| {
+        renderer.render(result, count, model_identifier)
+    })
 }
 
 fn raw_template_target(target: &str) -> bool {
@@ -831,6 +904,12 @@ fn validate_manifest_package_policy(manifest: &TargetManifest) -> Result<()> {
         .as_ref()
         .context("target has no package declaration")?;
     for file in &manifest.files {
+        if file.each.is_some() {
+            bail!(
+                "[package] targets do not support per-item `each` files (file '{}')",
+                file.path
+            );
+        }
         if file.mode.is_some() {
             bail!(
                 "[package] targets do not support per-file `mode` (file '{}'): \
@@ -861,11 +940,21 @@ fn write_manifest_files(
 ) -> Result<()> {
     // Render every file before writing any, so a template that refuses
     // leaves no partial artifact behind (#483).
-    let rendered = manifest
-        .files
-        .iter()
-        .map(|file| render_manifest_file(result, renderer, bundle, file, out_dir, model_identifier))
-        .collect::<Result<Vec<_>>>()?;
+    let mut rendered = Vec::with_capacity(manifest.files.len());
+    for file in &manifest.files {
+        for binding in manifest_file_bindings(result, renderer, file, model_identifier)? {
+            rendered.push(render_manifest_file(
+                result,
+                renderer,
+                bundle,
+                file,
+                &binding,
+                out_dir,
+                model_identifier,
+            )?);
+        }
+    }
+    ensure_distinct_output_paths(rendered.iter().map(|(_, path, _)| path))?;
     std::fs::create_dir_all(out_dir)?;
     for (file, output_path, content) in rendered {
         if let Some(parent) = output_path.parent() {
@@ -876,6 +965,18 @@ fn write_manifest_files(
         eprintln!("  wrote {}", output_path.display());
     }
     Ok(())
+}
+
+/// Two rendered files with one output path would overwrite each other (two
+/// `each` items whose names render alike), so they are refused.
+#[cfg(feature = "scheduled-sim")]
+fn ensure_distinct_output_paths<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Result<()> {
+    let mut paths: Vec<_> = paths.collect();
+    paths.sort();
+    match paths.windows(2).find(|pair| pair[0] == pair[1]) {
+        Some(pair) => bail!("two target files render to '{}'", pair[0].display()),
+        None => Ok(()),
+    }
 }
 
 #[cfg(feature = "scheduled-sim")]
@@ -891,16 +992,26 @@ fn render_manifest_file<'f>(
     renderer: &ManifestRenderer,
     bundle: &TargetBundle,
     file: &'f TargetFile,
+    binding: &str,
     out_dir: &Path,
     model_identifier: &str,
 ) -> Result<(&'f TargetFile, PathBuf, String)> {
     let rendered_rel_path = renderer
-        .render(result, &file.path, model_identifier)
+        .render(
+            result,
+            &bind_template(binding, &file.path),
+            model_identifier,
+        )
         .with_context(|| format!("Render target output path '{}'", file.path))?;
     let output_path = safe_target_join(out_dir, rendered_rel_path.trim())?;
     let template = bundle.template_source(&file.template)?;
-    let rendered = render_manifest_template(result, renderer, template.as_ref(), model_identifier)
-        .with_context(|| format!("Render target template '{}'", file.template))?;
+    let rendered = render_manifest_template(
+        result,
+        renderer,
+        &bind_template(binding, template.as_ref()),
+        model_identifier,
+    )
+    .with_context(|| format!("Render target template '{}'", file.template))?;
     Ok((file, output_path, rendered))
 }
 
@@ -1159,732 +1270,4 @@ mod deployment_admission_tests {
 }
 
 #[cfg(all(test, feature = "scheduled-sim"))]
-mod tests {
-    #[cfg(feature = "fmi")]
-    mod fmi_diagnostics;
-
-    use rumoca_compile::codegen::targets::validate_solve_tensor_inventory;
-
-    use super::*;
-    use crate::Compiler;
-
-    fn parse_manifest(source: &str) -> TargetManifest {
-        rumoca_compile::codegen::targets::parse_target_manifest(source)
-            .expect("target manifest should parse")
-    }
-
-    fn solve_manifest(capabilities: &str) -> TargetManifest {
-        parse_manifest(&format!(
-            r#"
-version = 1
-ir = "solve"
-name = "test-solve-target"
-
-{capabilities}
-
-[[files]]
-path = "model.out"
-template = "model.out.jinja"
-"#
-        ))
-    }
-
-    fn compile_tensor_target_demo() -> CompilationResult {
-        let source = r#"
-model TensorTargetDemo
-  Real omega[2](start={0, 0});
-  parameter Real J[2,2] = [2, 0; 0, 4];
-  parameter Real tau[2] = {8, 20};
-equation
-  J * der(omega) = tau;
-end TensorTargetDemo;
-"#;
-
-        Compiler::new()
-            .model("TensorTargetDemo")
-            .compile_str(source, "TensorTargetDemo.mo")
-            .expect("tensor target demo should compile")
-    }
-
-    fn compile_matmul_derivative_target_demo() -> CompilationResult {
-        let source = r#"
-model MatMulDerivativeTargetDemo
-  Real x[2](start={1, 2});
-  parameter Real A[2,2] = [1, 0; 0, 2];
-equation
-  der(x) = A * x;
-end MatMulDerivativeTargetDemo;
-"#;
-
-        Compiler::new()
-            .model("MatMulDerivativeTargetDemo")
-            .compile_str(source, "MatMulDerivativeTargetDemo.mo")
-            .expect("MatMul derivative target demo should compile")
-    }
-
-    fn compile_scalar_cuda_smoke_demo() -> CompilationResult {
-        let source = r#"
-model ScalarCudaSmoke
-  Real x(start=1);
-equation
-  der(x) = -2 * x;
-end ScalarCudaSmoke;
-"#;
-
-        Compiler::new()
-            .model("ScalarCudaSmoke")
-            .compile_str(source, "ScalarCudaSmoke.mo")
-            .expect("scalar CUDA smoke demo should compile")
-    }
-
-    fn compile_clocked_target_demo() -> CompilationResult {
-        let source = r#"
-model ClockedTargetDemo
-  discrete Real y(start=0, fixed=true);
-equation
-  when sample(0, 0.1) then
-    y = pre(y) + 1;
-  end when;
-end ClockedTargetDemo;
-"#;
-
-        Compiler::new()
-            .model("ClockedTargetDemo")
-            .compile_str(source, "ClockedTargetDemo.mo")
-            .expect("clocked target demo should compile")
-    }
-
-    /// A model whose delay history the generated FMI C does not implement.
-    ///
-    /// Both built-in FMI targets declare `runtime_events = false`, so this is
-    /// the shape their capability gate exists to stop (SPEC_0044 §8, dated
-    /// disposition 2026-08-18).
-    fn compile_delayed_target_demo() -> CompilationResult {
-        let source = r#"
-model FmiDelayedDecay
-  Real x(start = 1.0);
-equation
-  der(x) = -delay(x, 0.5);
-end FmiDelayedDecay;
-"#;
-
-        Compiler::new()
-            .model("FmiDelayedDecay")
-            .compile_str(source, "FmiDelayedDecay.mo")
-            .expect("delayed target demo should compile")
-    }
-
-    /// A model with one state event and its relation memory.
-    #[cfg(feature = "fmi")]
-    fn compile_switched_target_demo() -> CompilationResult {
-        let source = r#"
-model FmiSwitchedDecay
-  Real x(start = 1.0);
-equation
-  der(x) = if x > 0.5 then -1.0 else 1.0;
-end FmiSwitchedDecay;
-"#;
-
-        Compiler::new()
-            .model("FmiSwitchedDecay")
-            .compile_str(source, "FmiSwitchedDecay.mo")
-            .expect("switched target demo should compile")
-    }
-
-    /// A model whose time event lies outside the generated FMI C profile.
-    #[cfg(feature = "fmu-packaging")]
-    fn compile_time_event_target_demo() -> CompilationResult {
-        let source = r#"
-model FmiDynamicTimeEvent
-  Real deadline(start = 1.0, fixed = true);
-  Integer n(start = 0, fixed = true);
-equation
-  when time > 0.3 then
-    deadline = time + 1.0;
-  end when;
-  when time >= pre(deadline) then
-    n = pre(n) + 1;
-  end when;
-end FmiDynamicTimeEvent;
-"#;
-
-        Compiler::new()
-            .model("FmiDynamicTimeEvent")
-            .compile_str(source, "FmiDynamicTimeEvent.mo")
-            .expect("time-event target demo should compile")
-    }
-
-    #[cfg(feature = "fmi")]
-    fn compile_undelayed_target_demo() -> CompilationResult {
-        let source = r#"
-model FmiUndelayedDecay
-  output Real x(start = 1.0);
-equation
-  der(x) = -x;
-end FmiUndelayedDecay;
-"#;
-
-        Compiler::new()
-            .model("FmiUndelayedDecay")
-            .compile_str(source, "FmiUndelayedDecay.mo")
-            .expect("undelayed target demo should compile")
-    }
-
-    fn command_available(command: &str) -> bool {
-        Command::new(command).arg("--version").output().is_ok()
-    }
-
-    /// The in-memory render entry point rejects a delayed model at the
-    /// capability gate, before a renderer for it exists.
-    ///
-    /// The gate's typed feature id is what proves the ordering: the checked FMI
-    /// component of such a model has no event-free type-state either, so if the
-    /// renderer had been resolved first the failure would carry that narrowing
-    /// rejection instead.
-    #[test]
-    fn fmi_targets_reject_a_delayed_model_before_constructing_a_renderer() {
-        assert_gate_refuses_first(
-            &compile_delayed_target_demo(),
-            "FmiDelayedDecay",
-            "unsupported-feature:runtime_events",
-        );
-    }
-
-    /// ME-EVENT-002: a state event with relation memory is admitted to the
-    /// scalar event profile, and the component renders its indicator table.
-    #[cfg(feature = "fmi")]
-    #[test]
-    fn fmi_targets_render_state_events_in_the_scalar_event_profile() {
-        let result = compile_switched_target_demo();
-        for target in ["fmi2", "fmi3"] {
-            let files = match render_target_files(&result, "FmiSwitchedDecay", target, None) {
-                Ok(files) => files,
-                Err(error) => panic!("{target}: {error:#}"),
-            };
-            let Some(model) = files.iter().find(|file| file.path.ends_with("model.c")) else {
-                panic!("{target} renders model.c");
-            };
-            assert!(model.content.contains("rmc_event_indicators"), "{target}");
-        }
-    }
-
-    /// Both FMI targets must refuse `model` with exactly `feature`, and must do
-    /// it at the manifest capability gate rather than at the checked
-    /// component's narrowing, whose refusals all name a semantic event class.
-    fn assert_gate_refuses_first(result: &CompilationResult, model: &str, feature: &str) {
-        for target in ["fmi2", "fmi3"] {
-            let error = render_target_files(result, model, target, None)
-                .expect_err("an FMI target must reject a model outside its capabilities");
-            let message = format!("{error:#}");
-            assert!(message.contains(feature), "{target}: {message}");
-            assert!(
-                !message.contains("semantic events"),
-                "{target} must fail the capability gate before the component is narrowed: {message}"
-            );
-        }
-    }
-
-    /// The same rejection on the packaging entry point, with nothing written.
-    #[cfg(feature = "fmu-packaging")]
-    #[test]
-    fn native_and_prepared_packages_refuse_per_file_modes_before_writes() {
-        let result = compile_undelayed_target_demo();
-        for target in ["fmi3", "fmi-ls-wasm"] {
-            let (bundle, mut manifest, identity, renderer) =
-                resolve_packaged_context(&result, "FmiUndelayedDecay", target).unwrap();
-            manifest.files[0].mode = Some("644".into());
-            let error = prepare_manifest_package(
-                &result,
-                &bundle,
-                &manifest,
-                &identity.artifact_stem,
-                &renderer,
-            )
-            .err()
-            .expect("prepared package must reject per-file modes");
-            assert!(error.to_string().contains("do not support per-file `mode`"));
-            let work = tempfile::tempdir().unwrap();
-            let error = compile_manifest_package(
-                &result,
-                &renderer,
-                &bundle,
-                &manifest,
-                work.path(),
-                &identity.artifact_stem,
-            )
-            .unwrap_err();
-            assert!(error.to_string().contains("do not support per-file `mode`"));
-            assert_eq!(std::fs::read_dir(work.path()).unwrap().count(), 0);
-        }
-    }
-
-    #[cfg(feature = "fmu-packaging")]
-    #[test]
-    fn fmi_packaging_rejects_a_delayed_model_before_writing_any_output() {
-        let result = compile_delayed_target_demo();
-
-        for target in ["fmi2", "fmi3"] {
-            let out_dir = tempfile::tempdir().expect("temp output dir");
-            let error = compile_packaged_target(
-                &result,
-                "FmiDelayedDecay",
-                target,
-                out_dir.path().to_path_buf(),
-            )
-            .expect_err("an FMI package must reject a delay-bearing model");
-            let message = format!("{error:#}");
-            assert!(
-                message.contains("unsupported-feature:runtime_events"),
-                "{target}: {message}"
-            );
-            assert_eq!(
-                std::fs::read_dir(out_dir.path())
-                    .expect("read temp output dir")
-                    .count(),
-                0,
-                "{target} must reject a delay-bearing model before writing any artifact"
-            );
-        }
-    }
-
-    #[cfg(feature = "fmu-packaging")]
-    #[test]
-    fn fmi_packaging_rejects_out_of_profile_events_before_writing_any_output() {
-        let result = compile_time_event_target_demo();
-        for target in ["fmi2", "fmi3"] {
-            let out_dir = tempfile::tempdir().expect("temp output dir");
-            let error = compile_packaged_target(
-                &result,
-                "FmiDynamicTimeEvent",
-                target,
-                out_dir.path().to_path_buf(),
-            )
-            .expect_err("an FMI package must reject events outside its C profile");
-            assert!(
-                error
-                    .downcast_ref::<rumoca_ir_solve::fmi::FmiCCodegenError>()
-                    .is_some(),
-                "{target}: {error:#}"
-            );
-            assert!(
-                format!("{error:#}")
-                    .contains("the C profile cannot execute dynamic or scheduled-root time events"),
-                "{target}: {error:#}"
-            );
-            assert_eq!(
-                std::fs::read_dir(out_dir.path())
-                    .expect("read temp output dir")
-                    .count(),
-                0,
-                "{target} must reject an out-of-profile event before writing any artifact"
-            );
-        }
-    }
-
-    /// The positive control for both cases above: an event-free model still
-    /// renders both descriptions through the same public entry point.
-    #[cfg(feature = "fmi")]
-    #[test]
-    fn fmi_targets_render_an_event_free_model_through_the_same_entry_point() {
-        let result = compile_undelayed_target_demo();
-
-        for target in ["fmi2", "fmi3"] {
-            let files = render_target_files(&result, "FmiUndelayedDecay", target, None)
-                .map_err(|error| format!("{target}: {error:#}"))
-                .expect("an FMI target renders an event-free model");
-            let description = files
-                .iter()
-                .find(|file| file.path == "modelDescription.xml")
-                .ok_or(target)
-                .expect("an FMI target renders a model description");
-            assert!(
-                description.content.contains("name=\"x\"")
-                    || description.content.contains("name=\"x[1]\""),
-                "{target}: {}",
-                description.content
-            );
-            assert!(
-                !description
-                    .content
-                    .contains(rumoca_ir_solve::fmi::MAX_STEP_DURATION_NAME),
-                "{target} must not name a local an event-free component never publishes: {}",
-                description.content
-            );
-        }
-    }
-
-    /// The FMI capability gate proves the checked component the renderer then
-    /// consumes: the validated Solve problem is the lowering of the DAE, and
-    /// the renderer has no path that lowers the model a second time.
-    #[cfg(feature = "fmi")]
-    #[test]
-    fn fmi_target_validation_hands_its_component_to_the_renderer() {
-        let result = compile_undelayed_target_demo();
-        let identity = TargetModelIdentity::new("FmiUndelayedDecay");
-        let independent =
-            rumoca_sim::lower_solve_problem(&result.dae).expect("undelayed demo lowers");
-        for target in ["fmi2", "fmi3"] {
-            let (_, manifest) = resolve_manifest_target(target, None).expect("FMI manifest");
-            let validated =
-                validate_target_requirements(&result, &manifest).expect("FMI gate admits demo");
-            let component = validated
-                .fmi_component
-                .as_ref()
-                .expect("an FMI gate carries the component it validated");
-            // Compare canonical source data, independently of derived cache warmth.
-            assert_eq!(
-                serde_json::to_value(component.problem())
-                    .expect("the validated Solve problem serializes"),
-                serde_json::to_value(&independent)
-                    .expect("the independent Solve problem serializes"),
-                "{target}: the validated problem must be the DAE's Solve lowering"
-            );
-            resolve_manifest_renderer(
-                &result,
-                &manifest,
-                &identity,
-                EmissionPolicy::reviewable(),
-                validated,
-            )
-            .expect("the renderer consumes the validated component");
-
-            let unvalidated = resolve_manifest_renderer(
-                &result,
-                &manifest,
-                &identity,
-                EmissionPolicy::reviewable(),
-                ValidatedTarget::default(),
-            );
-            assert!(
-                unvalidated.is_err(),
-                "{target}: an FMI renderer must not lower a component of its own"
-            );
-        }
-    }
-
-    #[test]
-    fn target_model_identity_keeps_semantics_separate_from_artifact_paths() {
-        let identity = TargetModelIdentity::new("Package.Controller");
-
-        assert_eq!(identity.semantic_name, "Package.Controller");
-        assert_eq!(identity.artifact_stem, "Package_Controller");
-    }
-
-    #[test]
-    fn solve_target_capabilities_allow_scalar_tensor_fallback() {
-        let result = compile_tensor_target_demo();
-        let manifest = solve_manifest(
-            r#"
-[capabilities]
-scalar_fallback = true
-
-[capabilities.tensor]
-linsolve = "scalar"
-"#,
-        );
-
-        validate_target_requirements(&result, &manifest)
-            .expect("scalar tensor fallback target should accept LinSolve Solve IR");
-    }
-
-    #[test]
-    fn solve_target_capabilities_reject_clocked_model_before_rendering() {
-        let result = compile_clocked_target_demo();
-        let manifest = solve_manifest(
-            r#"
-[capabilities]
-events = false
-runtime_events = false
-clocks = false
-"#,
-        );
-
-        let error = validate_target_requirements(&result, &manifest)
-            .expect_err("an event-free Solve target must reject a clocked model");
-        assert!(
-            error.to_string().contains("unsupported-feature:events"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn solve_target_capabilities_reject_missing_native_tensor_without_fallback() {
-        let result = compile_tensor_target_demo();
-        let manifest = solve_manifest(
-            r#"
-[capabilities]
-scalar_fallback = false
-
-[capabilities.tensor]
-matmul = "native"
-"#,
-        );
-
-        let err = validate_target_requirements(&result, &manifest)
-            .expect_err("LinSolve without native support or scalar fallback should fail");
-        let message = err.to_string();
-        assert!(message.contains("tensor.linsolve"), "{message}");
-        assert!(message.contains("scalar fallback is disabled"), "{message}");
-    }
-
-    #[test]
-    fn solve_target_capabilities_fail_closed_for_map_and_affine_stencil() {
-        let manifest = solve_manifest(
-            r#"
-[capabilities]
-scalar_fallback = false
-"#,
-        );
-        let capabilities = manifest.capabilities.as_ref().expect("capabilities");
-        let cases = [
-            (
-                rumoca_ir_solve::ComputeNodeCounts {
-                    map: 1,
-                    ..Default::default()
-                },
-                "tensor.elementwise",
-            ),
-            (
-                rumoca_ir_solve::ComputeNodeCounts {
-                    affine_stencil: 1,
-                    ..Default::default()
-                },
-                "tensor.stencil",
-            ),
-        ];
-
-        for (inventory, expected_feature) in cases {
-            let error = validate_solve_tensor_inventory(&manifest, capabilities, inventory, false)
-                .expect_err("undeclared native tensor node must be rejected");
-            let message = error.to_string();
-            assert!(
-                message.contains(&format!("unsupported-feature:{expected_feature}")),
-                "{message}"
-            );
-            assert!(message.contains("scalar fallback is disabled"), "{message}");
-        }
-    }
-
-    #[test]
-    fn solve_target_capabilities_accept_declared_native_map_and_affine_stencil() {
-        let manifest = solve_manifest(
-            r#"
-[capabilities]
-scalar_fallback = false
-
-[capabilities.tensor]
-elementwise = "native"
-stencil = "native"
-"#,
-        );
-        let capabilities = manifest.capabilities.as_ref().expect("capabilities");
-        let inventory = rumoca_ir_solve::ComputeNodeCounts {
-            map: 1,
-            affine_stencil: 1,
-            ..Default::default()
-        };
-
-        validate_solve_tensor_inventory(&manifest, capabilities, inventory, false)
-            .expect("declared native Map and AffineStencil support should be accepted");
-    }
-
-    #[test]
-    fn rust_fixed_ode_builtin_target_accepts_scalarized_matmul() {
-        let result = compile_matmul_derivative_target_demo();
-        let bundle =
-            TargetBundle::load("rust-fixed-ode").expect("load built-in rust-fixed-ode target");
-        let manifest = bundle
-            .parse_manifest()
-            .expect("parse rust-fixed-ode manifest");
-        let out_dir = tempfile::tempdir().expect("temp output dir");
-
-        compile_manifest_target(
-            &result,
-            "MatMulDerivativeTargetDemo",
-            &bundle,
-            &manifest,
-            Some(out_dir.path().to_path_buf()),
-            EmissionPolicy::reviewable(),
-        )
-        .expect("rust-fixed-ode should render scalarized MatMul derivative sources");
-
-        let generated = std::fs::read_to_string(
-            out_dir
-                .path()
-                .join("MatMulDerivativeTargetDemo_fixed_ode.rs"),
-        )
-        .expect("read generated fixed Rust source");
-        assert!(generated.contains("pub type State = [Scalar; Y_LEN];"));
-        assert!(generated.contains("pub fn derivative_rhs_into"));
-        assert!(!generated.contains("Vec<"));
-    }
-
-    #[test]
-    fn rust_fixed_ode_builtin_target_rejects_linsolve_before_writing_source() {
-        let result = compile_tensor_target_demo();
-        let bundle =
-            TargetBundle::load("rust-fixed-ode").expect("load built-in rust-fixed-ode target");
-        let manifest = bundle
-            .parse_manifest()
-            .expect("parse rust-fixed-ode manifest");
-        let out_dir = tempfile::tempdir().expect("temp output dir");
-
-        let err = compile_manifest_target(
-            &result,
-            "TensorTargetDemo",
-            &bundle,
-            &manifest,
-            Some(out_dir.path().to_path_buf()),
-            EmissionPolicy::reviewable(),
-        )
-        .expect_err("rust-fixed-ode must reject LinSolve before writing source");
-        let message = format!("{err:#}");
-        assert!(
-            message.contains("unsupported-feature:tensor.linsolve"),
-            "{message}"
-        );
-        assert!(
-            !out_dir
-                .path()
-                .join("TensorTargetDemo_fixed_ode.rs")
-                .exists(),
-            "target validation must fail before rendering an uncompilable source file"
-        );
-    }
-
-    #[test]
-    fn solve_target_capabilities_reject_tensor_ir_when_fallback_disabled_without_tensor_table() {
-        let result = compile_tensor_target_demo();
-        let manifest = solve_manifest(
-            r#"
-[capabilities]
-scalar_fallback = false
-"#,
-        );
-
-        let err = validate_target_requirements(&result, &manifest)
-            .expect_err("tensor Solve IR should require native support or scalar fallback");
-        let message = err.to_string();
-        assert!(message.contains("tensor.linsolve"), "{message}");
-        assert!(message.contains("scalar fallback is disabled"), "{message}");
-    }
-
-    #[test]
-    fn cuda_ode_builtin_target_generates_level_one_scalar_matmul_skeleton() {
-        let result = compile_matmul_derivative_target_demo();
-        let bundle = TargetBundle::load("cuda-ode").expect("load built-in cuda-ode target");
-        let manifest = bundle.parse_manifest().expect("parse cuda-ode manifest");
-        let out_dir = tempfile::tempdir().expect("temp output dir");
-
-        compile_manifest_target(
-            &result,
-            "MatMulDerivativeTargetDemo",
-            &bundle,
-            &manifest,
-            Some(out_dir.path().to_path_buf()),
-            EmissionPolicy::reviewable(),
-        )
-        .expect("cuda-ode target should render its declared scalar MatMul fallback");
-
-        let generated =
-            std::fs::read_to_string(out_dir.path().join("MatMulDerivativeTargetDemo_ode.cu"))
-                .expect("read generated CUDA C source");
-        assert!(generated.contains("MatMulDerivativeTargetDemo_derivative_rhs_batch"));
-        assert!(generated.contains("Readiness level 1"));
-        assert!(
-            generated.contains("MatMul"),
-            "tensor inventory should be visible in generated source: {generated}"
-        );
-    }
-
-    #[test]
-    fn cuda_ode_builtin_target_rejects_linsolve_before_writing_source() {
-        let result = compile_tensor_target_demo();
-        let bundle = TargetBundle::load("cuda-ode").expect("load built-in cuda-ode target");
-        let manifest = bundle.parse_manifest().expect("parse cuda-ode manifest");
-        let out_dir = tempfile::tempdir().expect("temp output dir");
-        let source = out_dir.path().join("TensorTargetDemo_ode.cu");
-
-        let error = compile_manifest_target(
-            &result,
-            "TensorTargetDemo",
-            &bundle,
-            &manifest,
-            Some(out_dir.path().to_path_buf()),
-            EmissionPolicy::reviewable(),
-        )
-        .expect_err("cuda-ode must reject LinSolve without a device linear-solve ABI");
-        let message = format!("{error:#}");
-        assert!(
-            message.contains("unsupported-feature:tensor.linsolve"),
-            "{message}"
-        );
-        assert!(
-            message.contains("target declares tensor.linsolve unsupported"),
-            "{message}"
-        );
-        assert!(
-            !source.exists(),
-            "capability validation must reject LinSolve before writing {}",
-            source.display()
-        );
-    }
-
-    #[test]
-    fn cuda_ode_builtin_target_nvcc_smoke_for_scalar_model_when_available() {
-        if !command_available("nvcc") {
-            eprintln!("skipping cuda-ode NVCC smoke: nvcc is not installed");
-            return;
-        }
-
-        let result = compile_scalar_cuda_smoke_demo();
-        let bundle = TargetBundle::load("cuda-ode").expect("load built-in cuda-ode target");
-        let manifest = bundle.parse_manifest().expect("parse cuda-ode manifest");
-        let out_dir = tempfile::tempdir().expect("temp output dir");
-
-        compile_manifest_target(
-            &result,
-            "ScalarCudaSmoke",
-            &bundle,
-            &manifest,
-            Some(out_dir.path().to_path_buf()),
-            EmissionPolicy::reviewable(),
-        )
-        .expect("cuda-ode target should render scalar smoke source");
-
-        let source = out_dir.path().join("ScalarCudaSmoke_ode.cu");
-        let object = out_dir.path().join("ScalarCudaSmoke_solve.o");
-        let output = Command::new("nvcc")
-            .arg("-c")
-            .arg(&source)
-            .arg("-o")
-            .arg(&object)
-            .output()
-            .expect("run nvcc");
-        assert!(
-            output.status.success(),
-            "nvcc failed for {}:\nstdout:\n{}\nstderr:\n{}",
-            source.display(),
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    /// The shared GALEC C templates interpolate the conformance header
-    /// inside C block comments (one ` * <line>` per `lines` entry, the
-    /// `summary` spliced into an existing comment line): every entry must
-    /// stay a single comment-safe line or the emitted sources would break
-    /// under `cc -Wall -Werror`. The claim text itself is pinned end-to-end
-    /// by the CLI honesty test
-    /// (`export_self_describes_as_not_an_efmi_production_code_container`).
-    #[test]
-    fn embedded_c_galec_conformance_header_is_c_comment_safe() {
-        let source = rumoca_phase_codegen::templates::builtin_template_source(
-            "embedded-c-galec",
-            "model.h.jinja",
-        )
-        .expect("embedded C header template");
-        assert!(source.contains("GALEC-derived embedded C export"));
-        assert!(source.contains("Target syntax and layout are owned by this template"));
-    }
-}
+mod tests;

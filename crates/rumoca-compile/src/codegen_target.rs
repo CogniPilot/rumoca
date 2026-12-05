@@ -1,4 +1,5 @@
 mod feature_analysis;
+mod file_each;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +19,7 @@ use feature_analysis::{
     dae_has_unlowered_source_temporal_operators, dae_uses_external_tables, dae_uses_random,
     solve_requires_residual_equations,
 };
+pub use file_each::{EachOutputPattern, TargetFileEach, bind_template, target_file_bindings};
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -257,6 +259,9 @@ pub struct TargetFile {
     /// entry fails loudly at render — declaration and use cannot drift.
     #[serde(default)]
     pub checksums: Vec<ChecksumNeed>,
+    /// Render this entry once per item of a template-context collection
+    /// instead of once ([`TargetFileEach`]); `ir = "dae"` targets only.
+    pub each: Option<TargetFileEach>,
 }
 
 /// One consumer-declared checksum edge: "embed the producer `of`'s SHA-1
@@ -786,15 +791,20 @@ pub fn render_dae_target_files(
     validate_dae_target_capabilities(dae, manifest, capabilities)?;
     let mut files = Vec::with_capacity(manifest.files.len());
     for file in &manifest.files {
-        let path = render_dae_target_str(dae, &file.path, model_name)
-            .with_context(|| format!("Render target output path '{}'", file.path))?;
         let template = source.template_source(&file.template)?;
-        let content = render_dae_target_str(dae, template.as_ref(), model_name)
-            .with_context(|| format!("Render target template '{}'", file.template))?;
-        files.push(RenderedTargetFile {
-            path: path.trim().to_string(),
-            content,
-        });
+        let bindings =
+            target_file_bindings(file, |count| render_dae_target_str(dae, count, model_name))?;
+        for binding in bindings {
+            let path = render_dae_target_str(dae, &bind_template(&binding, &file.path), model_name)
+                .with_context(|| format!("Render target output path '{}'", file.path))?;
+            let content =
+                render_dae_target_str(dae, &bind_template(&binding, template.as_ref()), model_name)
+                    .with_context(|| format!("Render target template '{}'", file.template))?;
+            files.push(RenderedTargetFile {
+                path: path.trim().to_string(),
+                content,
+            });
+        }
     }
     Ok(files)
 }
@@ -1294,6 +1304,15 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
         }
     }
     for file in &manifest.files {
+        if file.each.is_some() && manifest.ir != TargetTemplateIr::Dae {
+            bail!(
+                "[[files]] `each` (file '{}') is only valid for ir = \"dae\" targets",
+                file.path
+            );
+        }
+        if let Some(each) = file.each {
+            EachOutputPattern::of(&file.path, each)?;
+        }
         if let Some(mode) = file.mode.as_deref() {
             u32::from_str_radix(mode.trim_start_matches("0o"), 8)
                 .with_context(|| format!("Parse target file mode '{mode}'"))?;

@@ -113,6 +113,8 @@ mod phase_run;
 use phase_run::{PhaseInstruments, run_model_phase, run_phase};
 pub(crate) mod recompute_log;
 use recompute_log::{RecomputePhase, RecomputeUnit, in_current_capture};
+mod component_provenance;
+pub use component_provenance::component_provenance;
 mod compile_support;
 use compile_support::{
     CompilePolicies, PolicyWarnings, compile_model_dae_internal,

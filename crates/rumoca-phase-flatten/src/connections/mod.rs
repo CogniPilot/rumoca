@@ -486,6 +486,16 @@ impl UnionFind {
         }
     }
 
+    /// Number of variables seen so far (a mark for [`Self::vars_since`]).
+    fn len(&self) -> usize {
+        self.parent.len()
+    }
+
+    /// Variables first seen after `mark`, in insertion order.
+    fn vars_since(&self, mark: usize) -> impl Iterator<Item = &rumoca_core::VarName> {
+        self.var_to_idx.keys().skip(mark)
+    }
+
     /// Find the representative (root) of a variable's set with path compression.
     fn find_idx(&mut self, mut idx: usize) -> usize {
         // Find root
@@ -1617,6 +1627,7 @@ fn build_connection_sets(
         let mut flow_pairs: Vec<(rumoca_core::VarName, rumoca_core::VarName)> = Vec::new();
         let mut stream_uf = UnionFind::new();
         for conn in scope_conns {
+            let marks = (flow_pairs.len(), potential_uf.len(), stream_uf.len());
             process_connection(
                 conn,
                 flat,
@@ -1626,6 +1637,12 @@ fn build_connection_sets(
                 &mut stream_uf,
                 prefix_children,
             )?;
+            let members = flow_pairs[marks.0..]
+                .iter()
+                .flat_map(|(a, b)| [a, b])
+                .chain(potential_uf.vars_since(marks.1))
+                .chain(stream_uf.vars_since(marks.2));
+            record_member_spans(&mut var_first_span, members, conn.span);
         }
 
         let mut scope_uf = UnionFind::new();
@@ -1670,6 +1687,20 @@ fn build_connection_sets(
     }
 
     Ok((result, stream_sets))
+}
+
+/// The members a `connect` paired (e.g. `a.f` of `connect(a, b)`) take its
+/// span unless an earlier `connect` gave them one, so their set's equations
+/// point at a `connect` rather than at a member declaration inside the
+/// connector class.
+fn record_member_spans<'a>(
+    var_first_span: &mut FxHashMap<rumoca_core::VarName, rumoca_core::Span>,
+    members: impl Iterator<Item = &'a rumoca_core::VarName>,
+    span: rumoca_core::Span,
+) {
+    for var in members {
+        var_first_span.entry(var.clone()).or_insert(span);
+    }
 }
 
 fn representative_connection_span(

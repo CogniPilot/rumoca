@@ -39,6 +39,7 @@
 mod array_expansion;
 mod attributes;
 mod component_loop;
+mod component_provenance;
 mod component_redeclarations;
 mod conditional_components;
 mod connections;
@@ -130,6 +131,7 @@ use type_overrides::{
     resolve_dynamic_statement_targets, resolve_post_materialization_component_targets,
 };
 
+pub use component_provenance::component_provenance;
 pub use connections::{ConnectionParams, extract_connections, filter_out_connections};
 pub use errors::{InstantiateError, InstantiateResult, InstantiateWarning, InstantiationOutcome};
 pub use inheritance::resolve_effective_components_for_eval;
