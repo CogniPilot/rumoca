@@ -18,7 +18,7 @@ void __cyg_profile_func_enter(void* function, void* caller) {
     if (function == (void*)settle_public_values) ++counts.settle;
     if (function == (void*)refresh_algebraics) ++counts.refresh;
     if (function == (void*)rumoca_scalar_pure_0) ++counts.ordinary;
-    if (function == (void*)rumoca_scalar_observe_0) ++counts.observation;
+    if (function == (void*)rumoca_scalar_observe_0_reads_2) ++counts.observation;
 }
 void __cyg_profile_func_exit(void* function, void* caller) { (void)function; (void)caller; }
 static void logger(fmi3InstanceEnvironment env, fmi3Status status, const char* category, const char* message) {

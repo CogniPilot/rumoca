@@ -2575,10 +2575,10 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 {%- set algebraic_steps = me.algebraic.steps if me.algebraic is defined else [] %}
 {%- set refresh_steps = derivative_steps + algebraic_steps %}
 {%- if not device and refresh_steps %}
-/* Keep dispatch out of the hot refresh schedules in the numeric CUDA lane.
+/* Keep dispatch out of the hot refresh schedules in WebAssembly and the numeric CUDA lane.
    Keep direct sequences in bounded functions so backends can compile them
    individually. Other schedules use the same shared dispatcher below. */
-#if defined(RMC_CUDA_NUMERIC_LANE)
+#if defined(__wasm__) || defined(RMC_CUDA_NUMERIC_LANE)
 {%- for step in refresh_steps if step[0] == 0 and step[2] >= 32 %}
 {%- set first = step[1] %}
 {%- for chunk in me.assign.sequence[first:first + step[2]]|batch(24) %}
@@ -2605,7 +2605,7 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 /* One issued schedule, in order; the first non-zero program result stops it. */
 {{ api }} int rmc_assign(ModelInstance* m, size_t first, size_t count) {
 {%- if not device and refresh_steps %}
-#if defined(RMC_CUDA_NUMERIC_LANE)
+#if defined(__wasm__) || defined(RMC_CUDA_NUMERIC_LANE)
 {%- for step in refresh_steps if step[0] == 0 and step[2] >= 32 %}
     if (first == {{ step[1] }} && count == {{ step[2] }}) return rmc_asg_schedule_{{ step[1] }}(m);
 {%- endfor %}
