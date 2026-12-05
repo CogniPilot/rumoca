@@ -577,4 +577,64 @@ fn a_constant_elimination_checks_the_elements_it_writes_not_the_whole_array() {
          an element write must not check the whole array",
         work.cells_checked
     );
+    eprintln!(
+        "constant evaluation scanned {} cells for absence for n = {n}",
+        work.cells_scanned_for_absence
+    );
+    assert!(
+        work.cells_scanned_for_absence <= 20 * n * n * n,
+        "constant evaluation scanned {} cells for absence for an n = {n} elimination; \
+         an element write must not scan the whole array",
+        work.cells_scanned_for_absence
+    );
+}
+
+const UNASSIGNED_CELLS: &str = "
+model UnassignedCells
+  function filledOneByOne \"an unassigned local array, filled element by element\"
+    input Integer n;
+    output Real y;
+  protected
+    Real a[n];
+  algorithm
+    for i in 1:n loop
+      a[i] := i;
+    end for;
+    y := sum(a);
+  end filledOneByOne;
+  Real filled = filledOneByOne(4);
+end UnassignedCells;";
+
+/// The count of unassigned cells a value carries follows each write: an
+/// array filled element by element is fully assigned when the last element
+/// is written. (Writing an unassigned value into an element is refused at
+/// translation, so evaluation never sees it.)
+#[test]
+fn an_array_update_keeps_its_count_of_unassigned_cells() {
+    let compiled = Compiler::new()
+        .model("UnassignedCells")
+        .compile_str(UNASSIGNED_CELLS, "UnassignedCells.mo")
+        .expect("the unassigned-cell model compiles");
+    let filled = compiled.dae.inspect(|view| {
+        let calls = (0..view.expression_count())
+            .map(|index| view.expression_id(index).unwrap())
+            .filter(|id| {
+                let expression = view.expression(*id).unwrap();
+                expression.function_scope().is_none()
+                    && matches!(
+                        expression.operation(),
+                        rumoca_ir_dae::ExpressionOperation::Call { .. }
+                    )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1, "one model-level call");
+        rumoca_eval_dae::NumericEvaluator::new(view)
+            .expression(calls[0])
+            .map_err(|error| error.to_string())
+    });
+    assert_eq!(
+        filled,
+        Ok(vec![10.0]),
+        "an array filled element by element is fully assigned"
+    );
 }

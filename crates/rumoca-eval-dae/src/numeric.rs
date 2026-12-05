@@ -104,6 +104,8 @@ impl NumericEvaluationError {
 pub struct NumericWork {
     /// Cells the finiteness checks of the expression path visited.
     pub cells_checked: u64,
+    /// Cells visited to find whether a value holds an unassigned element.
+    pub cells_scanned_for_absence: u64,
 }
 
 pub struct NumericEvaluator<'dae, F = fn(dae::VariableView<'dae>, usize) -> Option<f64>> {
@@ -221,6 +223,10 @@ where
     }
 
     /// Evaluate static-parameter coordinates while retaining source-issued runs.
+    ///
+    /// Every value this returns has passed its finiteness checks and scalar
+    /// conversion, or was admitted absent; `hands_on_checked_value` relies on
+    /// that, so a new early return must keep it.
     fn source_values(
         &mut self,
         id: dae::ExprId<'dae>,
@@ -326,7 +332,7 @@ where
                 base,
                 value,
                 subscripts,
-            } => self.array_update(base, value, subscripts, span)?,
+            } => return self.array_update(base, value, subscripts, span),
             dae::ExpressionOperation::Builtin { builtin, arguments } => {
                 return self.builtin(builtin, arguments, node.value_type().dimensions(), span);
             }

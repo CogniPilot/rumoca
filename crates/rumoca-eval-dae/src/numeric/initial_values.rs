@@ -9,12 +9,17 @@ use std::sync::Arc;
 pub struct NumericInitialValues<T = f64> {
     runs: Vec<Run<T>>,
     count: usize,
+    /// How many cells hold no value, when known: kept by the operations that
+    /// write cells into a counted value, so whether a value is fully assigned
+    /// need not be found by scanning it. `None` means not counted yet.
+    absent: Option<usize>,
 }
 impl<T> Default for NumericInitialValues<T> {
     fn default() -> Self {
         Self {
             runs: Vec::new(),
             count: 0,
+            absent: Some(0),
         }
     }
 }
@@ -64,12 +69,47 @@ impl NumericInitialValues<super::Scalar> {
         }
         Ok(self.numerical_values())
     }
+
+    /// The number of unassigned cells, when it is known without a scan.
+    pub(super) fn known_absent_cells(&self) -> Option<usize> {
+        self.absent
+    }
+
+    /// Count the unassigned cells once, so later writes keep the count.
+    pub(super) fn count_absent_cells(&mut self) -> usize {
+        let absent = self
+            .runs()
+            .map(|run| match run {
+                NumericInitialRun::Repeat { value, count } => {
+                    if matches!(value, super::Scalar::Absent) {
+                        count
+                    } else {
+                        0
+                    }
+                }
+                NumericInitialRun::Literal(values) => values
+                    .iter()
+                    .filter(|value| matches!(value, super::Scalar::Absent))
+                    .count(),
+            })
+            .sum();
+        self.absent = Some(absent);
+        absent
+    }
+
+    /// A literal value whose count of unassigned cells is already known.
+    pub(super) fn literal_with_absent_cells(values: Vec<super::Scalar>, absent: usize) -> Self {
+        let mut literal = Self::literal(values);
+        literal.absent = Some(absent);
+        literal
+    }
 }
 
 impl<T: Copy> NumericInitialValues<T> {
     pub(super) fn map<U: Copy>(&self, mut convert: impl FnMut(T) -> U) -> NumericInitialValues<U> {
         NumericInitialValues {
             count: self.count,
+            absent: None,
             runs: self
                 .runs
                 .iter()
@@ -92,6 +132,10 @@ impl<T: Copy> NumericInitialValues<T> {
     }
     pub(super) fn append(&mut self, mut other: Self) {
         self.count += other.count;
+        self.absent = self
+            .absent
+            .zip(other.absent)
+            .map(|(left, right)| left + right);
         self.runs.append(&mut other.runs);
     }
     pub(super) fn slice(&self, start: usize, count: usize) -> Option<Self> {
@@ -102,6 +146,7 @@ impl<T: Copy> NumericInitialValues<T> {
         let mut result = Self {
             count: 0,
             runs: Vec::new(),
+            absent: None,
         };
         let mut base = 0;
         for run in &self.runs {
@@ -128,7 +173,11 @@ impl<T: Copy> NumericInitialValues<T> {
         } else {
             vec![Run::Literal(values.into())]
         };
-        Self { runs, count }
+        Self {
+            runs,
+            count,
+            absent: None,
+        }
     }
 
     pub(super) fn repeat(value: T, count: usize) -> Self {
@@ -137,7 +186,11 @@ impl<T: Copy> NumericInitialValues<T> {
         } else {
             vec![Run::Repeat { value, count }]
         };
-        Self { runs, count }
+        Self {
+            runs,
+            count,
+            absent: None,
+        }
     }
 
     pub fn len(&self) -> usize {
