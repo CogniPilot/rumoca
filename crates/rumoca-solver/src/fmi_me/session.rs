@@ -435,6 +435,9 @@ pub struct MeSimulationSession<'lease, 'plugin> {
     /// The order `visible_values` keys its entries in, kept so a caller can
     /// read the same values without rebuilding every name on each step.
     visible_layout: RefCell<Option<VisibleLayout>>,
+    /// Whether no event indicator can move between this session's own input
+    /// writes, derived on the first scan.
+    indicators_held: std::cell::OnceCell<bool>,
     lease: PhantomData<&'lease ()>,
 }
 
@@ -528,6 +531,20 @@ impl MeSimulationSession<'_, '_> {
             Some((time, states)) => self.host.observe_off_point(time, states),
             None => Ok(self.host.observe_current()?),
         }
+    }
+
+    /// Whether every event indicator is fixed while this session holds the
+    /// component's inputs, so that an accepted interval needs no root scan.
+    pub(super) fn indicators_held_between_input_writes(&self) -> Result<bool, MeSessionError> {
+        if let Some(held) = self.indicators_held.get() {
+            return Ok(*held);
+        }
+        let held = self
+            .host
+            .kernel
+            .borrow()?
+            .indicators_held_between_input_writes();
+        Ok(*self.indicators_held.get_or_init(|| held))
     }
 
     /// Current visible values keyed by name, including host-applied inputs.
@@ -1260,6 +1277,13 @@ impl MeSimulationSession<'_, '_> {
         step: &MeAcceptedStep,
         retained: &[f64],
     ) -> Result<Option<MeRootApplication>, MeSessionError> {
+        // Every input write ends the accepted interval and refreshes the
+        // retained indicators, so indicators that read only held values equal
+        // the retained ones everywhere in it: sampling cannot find a crossing.
+        if self.indicators_held_between_input_writes()? {
+            self.host.budget.check()?;
+            return Ok(None);
+        }
         self.host.settle_caught_excursion(|| {
             let policy = self.host.policy()?;
             scan_accepted_interval_with_workspace(
