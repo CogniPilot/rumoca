@@ -38,7 +38,7 @@ static void log_warning(ModelInstance* m, const char* message) { if (m->callback
 {%- endif %}
 {{ assertions(solve, fmi, fmi_assertion_messages, fmi_assertion_message_rows, "fmi2", fmi_assertion_observations) }}
 {{ refresh_values(solve, me_refresh, "fmi2") }}
-{{ assertion_lifecycle("fmi2", fmi.scalar_events, fmi.accepted_assertions) }}
+{{ assertion_lifecycle("fmi2", fmi.scalar_events, fmi.accepted_assertions, fmi.retain_trial_static_refresh) }}
 {%- if fmi.scalar_events %}
 {{ scalar_events(solve, fmi, "fmi2") }}
 {%- endif %}
@@ -77,9 +77,13 @@ static fmi2Status evaluate_derivatives(ModelInstance* m) {
     return fmi2OK;
 }
 {%- else %}
-
+{%- if fmi.retain_trial_static_refresh %}
+static fmi2Status rmc_trial_derivatives(ModelInstance* m, bool static_ready) {
+    if (settle_derivative_values(m, static_ready) != fmi2OK) return fmi2Error;
+{%- else %}
 static fmi2Status evaluate_derivatives(ModelInstance* m) {
     if (settle_derivative_values(m) != fmi2OK) return fmi2Error;
+{%- endif %}
 {%- set plan = solve_blocks.continuous.derivative_rhs.scalar_plan %}
 {%- for program in plan.programs %}
     {
@@ -95,6 +99,11 @@ static fmi2Status evaluate_derivatives(ModelInstance* m) {
     }
     return fmi2OK;
 }
+{%- if fmi.retain_trial_static_refresh %}
+static fmi2Status evaluate_derivatives(ModelInstance* m) {
+    return rmc_trial_derivatives(m, false);
+}
+{%- endif %}
 {%- endif %}
 
 {{ cs_integrator_function(fmi, solve, me_refresh, "fmi2") }}

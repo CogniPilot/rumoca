@@ -468,6 +468,13 @@ impl FmiCCodegenView {
             "reuse_interval_history",
             &(no_assertion_memories && self.problem().solve_layout.repeatable_parameter_history()),
         )?;
+        entries.serialize_entry(
+            "retain_trial_static_refresh",
+            &(self.fixed_step.is_none()
+                && self
+                    .problem()
+                    .retains_static_trial_refresh(&self.artifacts().continuous.structural)),
+        )?;
         entries.serialize_entry("history_runs", &self.problem().solve_layout.history_runs())?;
         entries.serialize_entry("update_order", &self.update_order)?;
         entries.serialize_entry("binding_execution", self.binding_execution.programs())?;
@@ -484,7 +491,7 @@ impl FmiCCodegenView {
 
 impl Serialize for FmiCCodegenView {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_map(Some(21))?;
+        let mut entries = serializer.serialize_map(Some(22))?;
         self.serialize_entries(&mut entries)?;
         entries.end()
     }

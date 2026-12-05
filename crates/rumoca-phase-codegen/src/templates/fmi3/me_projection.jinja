@@ -2883,7 +2883,7 @@ fail:
 {%- endif %}
 {%- endmacro %}
 
-{%- macro refresh_function(name, plan, prefix, arena=false, device=false) %}{%- set q = device_qualifier(device) %}
+{%- macro refresh_function(name, plan, prefix, arena=false, device=false, retain_static=false) %}{%- set q = device_qualifier(device) %}
 {%- if plan.steps|length > 0 %}
 {{ q }} const RmcStep rmc_steps_{{ name }}[{{ plan.steps|length }}] = {
 {%- for step in plan.steps %}
@@ -2891,7 +2891,11 @@ fail:
 {%- endfor %}
 };
 {%- endif %}
+{%- if retain_static %}
+static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t first) {
+{%- else %}
 {{ q }} {{ prefix }}Status ({{ name }})(ModelInstance* m) {
+{%- endif %}
 {%- if plan.steps|length > 0 %}
 {%- if plan.backup_size > 0 %}
     static const size_t runs[][2] = { {% for run in plan.backup_runs %}{ {{ run[0] }}, {{ run[1] }} }, {% endfor %} };
@@ -2899,12 +2903,17 @@ fail:
     double incoming[{{ plan.backup_size }}];
 {%- endif %}
 {%- endif %}
-    return rmc_refresh(m, rmc_steps_{{ name }}, {{ plan.steps|length }}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena or not plan.backup_size %}NULL{% else %}incoming{% endif %}, {% if plan.backup_size %}runs, sizeof(runs)/sizeof(runs[0]){% else %}NULL, 0{% endif %}, {{ plan.backup_size }});
+    return rmc_refresh(m, rmc_steps_{{ name }}{% if retain_static %} + first{% endif %}, {{ plan.steps|length }}{% if retain_static %} - first{% endif %}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena or not plan.backup_size %}NULL{% else %}incoming{% endif %}, {% if plan.backup_size %}runs, sizeof(runs)/sizeof(runs[0]){% else %}NULL, 0{% endif %}, {{ plan.backup_size }});
 {%- else %}
     if (RMC_FAULTED(m)) return {{ prefix }}Error;
     return refresh_parameters(m);
 {%- endif %}
 }
+{%- if retain_static %}
+{{ q }} {{ prefix }}Status ({{ name }})(ModelInstance* m) {
+    return rmc_refresh_trial_derivative(m, 0);
+}
+{%- endif %}
 {%- endmacro %}
 
 {#- One binding execution: its whole program into `binding_output`, then the
@@ -3003,14 +3012,14 @@ fail:
 
 {%- macro refresh_values(solve, me, prefix) %}
 {{- binding_updates(solve, fmi, prefix) }}
-{{ refresh_entries(solve, me, prefix) }}
+{{ refresh_entries(solve, me, prefix, retain_static=fmi.retain_trial_static_refresh) }}
 {%- endmacro %}
 
 {#- The kernel's entries over the refresh plans: the generic kernel, the staged
     refresh, the committed seed, the initialization and the chart decisions.
     The C components call it after their parameter refresh (refresh_values);
     a device build (`device`) calls it after its own `refresh_parameters`. -#}
-{%- macro refresh_entries(solve, me, prefix, device=false) %}
+{%- macro refresh_entries(solve, me, prefix, device=false, retain_static=false) %}
 {{- report_kernel(me, device=device) }}
 {{ projection_kernel(me, device=device) }}
 {{ refresh_kernel(me, prefix, device=device) }}
@@ -3023,7 +3032,7 @@ fail:
 {{ chart_dispatch("refresh_derivative_values" ~ plan_suffix, me, prefix, device=device) }}
 {{ chart_dispatch("refresh_algebraics" ~ plan_suffix, me, prefix, device=device) }}
 {%- else %}
-{{ refresh_function("refresh_derivative_values" ~ plan_suffix, me.derivative, prefix, me.kernel, device=device) }}
+{{ refresh_function("refresh_derivative_values" ~ plan_suffix, me.derivative, prefix, me.kernel, device=device, retain_static=retain_static) }}
 {{ refresh_function("refresh_algebraics" ~ plan_suffix, me.algebraic, prefix, me.kernel, device=device) }}
 {%- endif %}
 {{ committed_seed(me, prefix, device=device) }}

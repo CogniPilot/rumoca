@@ -171,6 +171,54 @@ impl SolveProblem {
         })
     }
 
+    /// The first derivative stage has only held-parameter dependencies and its
+    /// outputs survive every subsequent assignment and integrator state write.
+    /// Valid inside one trial sequence before any event or history commit.
+    pub(crate) fn retains_static_trial_refresh(
+        &self,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> bool {
+        let owners = &self.continuous.refresh_owners;
+        let plan = owners.derivative();
+        if !plan.causal_solution_certified
+            || self.solve_layout.state_scalar_count() == 0
+            || self
+                .continuous
+                .reduced_chart_set
+                .charts
+                .iter()
+                .any(|chart| chart.plan.is_some())
+        {
+            return false;
+        }
+        let Ok(steps) = owners.staged_refresh_steps(plan, plan.stage_schedule(structural)) else {
+            return false;
+        };
+        let Some((StagedRefreshStep::Assignments(prefix), suffix)) = steps.split_first() else {
+            return false;
+        };
+        if prefix.sequence_id() != plan.static_causal_sequence {
+            return false;
+        }
+        let targets = plan
+            .static_causal_rows()
+            .iter()
+            .map(|row| row.target_index())
+            .collect::<BTreeSet<_>>();
+        !targets.is_empty()
+            && targets
+                .first()
+                .is_some_and(|&first| first >= self.solve_layout.state_scalar_count())
+            && suffix.iter().all(|step| {
+                matches!(step, StagedRefreshStep::Assignments(schedule)
+                if schedule.sequence_id() == plan.dynamic_causal_sequence)
+            })
+            && plan
+                .dynamic_causal_rows()
+                .iter()
+                .all(|row| !targets.contains(&row.target_index()))
+    }
+
     /// The integrator has settled this chart and subsequently advanced only pre() lanes.
     /// The caller must invalidate the settled state at an event, input write or new time/state.
     pub fn projection_valid_after_history_copy(

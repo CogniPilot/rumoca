@@ -876,7 +876,7 @@ static {{ prefix }}Status update_assertion_memory(ModelInstance* m) {
 }
 {%- endmacro %}
 
-{%- macro assertion_lifecycle(prefix, scalar_events=none, accepted=false) %}
+{%- macro assertion_lifecycle(prefix, scalar_events=none, accepted=false, retain_static=false) %}
 static {{ prefix }}Status settle_values(ModelInstance* m) {
     if (m->assertion_failed) return {{ prefix }}Error;
     if (refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -895,9 +895,13 @@ static {{ prefix }}Status settle_public_values(ModelInstance* m) {
     return {{ prefix }}OK;
 {%- endif %}
 }
-static {{ prefix }}Status settle_derivative_values(ModelInstance* m) {
+static {{ prefix }}Status settle_derivative_values(ModelInstance* m{% if retain_static %}, bool static_ready{% endif %}) {
     if (m->assertion_failed) return {{ prefix }}Error;
+{%- if retain_static %}
+    if ((static_ready ? rmc_refresh_trial_derivative(m, 1) : refresh_derivative_values(m)) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- else %}
     if (refresh_derivative_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
     return m->assertions_initialized ? check_assertions(m) : {{ prefix }}OK;
 }
 {%- if not scalar_events %}
@@ -1240,7 +1244,13 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             }
             m->time = s >= 4 && last ? end : t + c[s] * h;
             m->rmc_nonfinite = false;
+{%- if fmi.retain_trial_static_refresh %}
+            /* The initial stage already populated Solve IR's held-parameter
+               prefix. Only the states and time can change during these trials. */
+            if (rmc_trial_derivatives(m, true) != {{ prefix }}OK) {
+{%- else %}
             if (evaluate_derivatives(m) != {{ prefix }}OK) {
+{%- endif %}
                 if (!m->rmc_nonfinite || m->assertion_failed) { RMC_LOG(m, "Co-Simulation stage evaluation failed"); return {{ prefix }}Error; }
                 stage_rejected = true;
                 break;

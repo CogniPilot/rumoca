@@ -125,6 +125,15 @@ obligation:
 
 The shared C Co-Simulation executor also accepts this target-level option.
 
+During an adaptive Co-Simulation interval, Solve IR can admit retention of
+the derivative refresh's first parameter-static schedule. The first derivative
+at the interval start executes the full schedule. Later stages can omit the
+static prefix only when the refresh is certified causal, the later assignments
+have disjoint targets, and none of the static targets are integrator states.
+The interval holds parameters fixed. Event commits, history writes, public
+derivative observations and new intervals use their full schedules. The
+optimization does not change the refresh rollback footprint.
+
 The Heun lookahead at a scheduled event may resume from the last substep
 whose time and coordinate the extended interval would reproduce. The
 generated executor uses this checkpoint only with stable parameter history
