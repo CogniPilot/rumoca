@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const benchmark = args.at(-1) === '--time';
+if (benchmark) args.pop();
+const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive] = args;
 assert(jcoModule, 'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu]');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
@@ -16,7 +19,9 @@ const { buildFmu, writeBuildFiles } = await import(pathToFileURL(resolve(microdu
 const { loadFmuIndex, openFmuSession } = await import(pathToFileURL(resolve(microduckWeb, 'site/fmu-session.js')));
 
 const source = `<mujoco>
-  <option timestep="0.005" gravity="0 0 -9.81" integrator="Euler" solver="Newton"/>
+  <option timestep="0.005" gravity="0 0 -9.81" integrator="Euler" solver="Newton">
+    <flag warmstart="disable"/>
+  </option>
   <default><geom condim="1" solref="0.02 1" solimp="0.95 0.95 0.001"/></default>
   <worldbody>
     <geom type="plane" size="0 0 0.1"/>
@@ -74,6 +79,23 @@ try {
   }
   const [forceN, positionM, velocityMPerS] = maximumError;
   console.log(JSON.stringify({ cases: scenarios.length, maximumError: { forceN, positionM, velocityMPerS } }));
+  if (benchmark) {
+    const packets = scenarios.map(({ q, v }) => Float64Array.of(q, v));
+    const qpos = state.qpos, qvel = state.qvel;
+    function rumoca(index) {
+      solver.write_bound(input, packets[index]);
+      const result = solver.read_bound(output);
+      return result[0] + result[1] + result[2];
+    }
+    function mujoco(index) {
+      const packet = packets[index];
+      qpos[0] = packet[0];
+      qvel[0] = packet[1];
+      mu.mj_step(model, state);
+      return (state.nefc ? state.efc_force[0] : 0) + qpos[0] + qvel[0];
+    }
+    console.log(JSON.stringify(benchmarkPair('one damped mechanical step with input/output', packets.length, rumoca, mujoco)));
+  }
   if (coupledArchive) {
     await compareCoupledContacts(coupledArchive, join(directory, 'coupled'));
   }
@@ -82,6 +104,31 @@ try {
   state.delete();
   model.delete();
   await rm(directory, { recursive: true, force: true });
+}
+
+function benchmarkPair(workload, cases, rumoca, mujoco) {
+  const rounds = 9, repetitions = 30_000, warmup = 5_000;
+  const samples = { rumoca: [], mujoco: [] };
+  function run(advance, count) {
+    let digest = 0;
+    const start = performance.now();
+    for (let i = 0; i < count; i++) digest += advance(i % cases);
+    return { digest, microseconds: 1000 * (performance.now() - start) / count };
+  }
+  run(rumoca, warmup);
+  run(mujoco, warmup);
+  for (let round = 0; round < rounds; round++) {
+    const [left, right] = round % 2 ?
+      [run(mujoco, repetitions), run(rumoca, repetitions)].reverse() :
+      [run(rumoca, repetitions), run(mujoco, repetitions)];
+    assert(Math.abs(left.digest - right.digest) <= 1e-7 * Math.max(1, Math.abs(right.digest)),
+      'Timed implementations disagree on the output checksum');
+    samples.rumoca.push(left.microseconds);
+    samples.mujoco.push(right.microseconds);
+  }
+  const median = values => [...values].sort((a, b) => a - b)[(rounds - 1) / 2];
+  const ratios = samples.rumoca.map((duration, round) => duration / samples.mujoco[round]);
+  return { workload, rounds, repetitions, microsecondsPerStep: samples, medianRumocaToMujoco: median(ratios) };
 }
 
 async function compareCoupledContacts(file, destination) {

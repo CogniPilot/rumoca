@@ -64,6 +64,21 @@ node "$fixture/compare-integration.mjs" \
 `MUJOCO_PACKAGE` is the installed package directory. `JCO_MODULE` is the path
 to jco-transpile's `dist/index.js`.
 
+Append `--time` to time the one-degree-of-freedom mechanical step after verifying
+numerical parity. Both implementations receive the same sequence of positions and
+velocities and return the contact force and next state. The first pass warms up
+each engine. Nine paired rounds alternate which engine runs first, with 30,000
+steps per engine per round and a checksum of every timed output. The report
+includes raw round timings and the median paired Rumoca-to-MuJoCo time ratio.
+Setup, loading and initialization run outside the timer.
+
+The timing includes the Rumoca FMI input/output and the MuJoCo JavaScript
+input/output calls. MuJoCo warm-starting is disabled for the independent cases.
+Use this measurement to compare the two single-step interfaces. Whole-robot
+timings also need matched geometry, contact parameters, joint dynamics,
+substeps and policy updates, with pose and contact differences reported alongside
+wall-clock time.
+
 The Modelica implementation and fixtures are original Rumoca contributions
 under Apache-2.0. They use the equations in the [MuJoCo computation reference](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html).
 The comparison loads independently installed copies of the [Apache-2.0 MuJoCo engine](https://github.com/google-deepmind/mujoco/blob/3.11.0/LICENSE)
