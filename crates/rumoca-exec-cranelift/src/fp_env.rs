@@ -72,10 +72,13 @@ mod mxcsr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::hint::black_box;
 
-    fn subnormal_product() -> f64 {
-        black_box(f64::MIN_POSITIVE * 1e-3) * black_box(0.5)
+    /// Off x86_64 there is no flush: the control run that would need one is
+    /// refused as unavailable before it starts.
+    #[cfg(not(target_arch = "x86_64"))]
+    #[test]
+    fn there_is_no_flush_off_x86_64() {
+        assert!(FlushGuard::engage().is_none());
     }
 
     /// The guard flushes subnormals while it lives and restores the thread's
@@ -83,6 +86,8 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn the_guard_flushes_while_held_and_restores_on_drop_and_on_panic() {
+        let subnormal_product =
+            || std::hint::black_box(f64::MIN_POSITIVE * 1e-3) * std::hint::black_box(0.5);
         assert!(subnormal_product().is_subnormal());
         let before = mxcsr::update(|value| value);
         {
