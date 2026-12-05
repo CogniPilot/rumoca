@@ -2,6 +2,7 @@ mod domain_point_scope;
 mod function_states;
 mod invariant_guards;
 pub use invariant_guards::invariant_boolean_guards;
+mod array_update;
 mod linear_solve;
 mod native_calls;
 mod scalar;
@@ -97,6 +98,14 @@ impl NumericEvaluationError {
 /// evaluator never invents a runtime value. The optional override function is
 /// applied at the variable boundary, so dependents observe the same overridden
 /// values as the runtime layout.
+/// Work an evaluator has done, counted in stored scalar cells, so a cost can
+/// be checked by count rather than by time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NumericWork {
+    /// Cells the finiteness checks of the expression path visited.
+    pub cells_checked: u64,
+}
+
 pub struct NumericEvaluator<'dae, F = fn(dae::VariableView<'dae>, usize) -> Option<f64>> {
     view: dae::DaeView<'dae>,
     values: Vec<Option<SourceValues>>,
@@ -113,6 +122,7 @@ pub struct NumericEvaluator<'dae, F = fn(dae::VariableView<'dae>, usize) -> Opti
     /// The operand a `PassAssigned` is forwarding: its value or absence is
     /// read without the presence check, exactly once.
     forwarding: Option<u32>,
+    work: NumericWork,
 }
 
 impl<'dae> NumericEvaluator<'dae> {
@@ -193,7 +203,13 @@ where
             input_policy,
             input_initializations: vec![None; view.variable_count()],
             forwarding: None,
+            work: NumericWork::default(),
         }
+    }
+
+    /// The work this evaluator has done so far.
+    pub fn work(&self) -> NumericWork {
+        self.work
     }
 
     /// Evaluate an expression whose only coordinates are static parameters.
@@ -235,11 +251,13 @@ where
             }
             return Ok(value);
         }
-        require_finite(&value, span)?;
-        if node.value_type().scalar_type() == dae::ScalarType::Real {
-            value = value.map(|value| Scalar::Real(value.real()));
+        if !self.hands_on_checked_value(node, operation) {
+            self.check_finite(&value, span)?;
+            if node.value_type().scalar_type() == dae::ScalarType::Real {
+                value = value.map(|value| Scalar::Real(value.real()));
+            }
+            self.check_finite(&value, span)?;
         }
-        require_finite(&value, span)?;
         if cacheable {
             self.cache_expression(id, value.clone(), context_independent);
         }
@@ -1283,44 +1301,6 @@ where
                 })
             })
             .collect()
-    }
-
-    fn array_update(
-        &mut self,
-        base: dae::ExprId<'dae>,
-        value: dae::ExprId<'dae>,
-        subscripts: dae::SubscriptsView<'dae>,
-        span: Span,
-    ) -> Result<Vec<Scalar>, NumericEvaluationError> {
-        let base_node = self
-            .view
-            .expression(base)
-            .expect("checked array-update base resolves");
-        let targets = self.selected_scalar_slots(base_node, subscripts, span)?;
-        let updated = self.source_expression(value)?;
-        if updated.len() != targets.len() {
-            return Err(failure(
-                NumericEvaluationErrorKind::ShapeMismatch,
-                format!(
-                    "array update selects {} values but received {}",
-                    targets.len(),
-                    updated.len()
-                ),
-                span,
-            ));
-        }
-        let mut result = self.source_expression(base)?;
-        for (flat, value) in targets.into_iter().zip(updated) {
-            let target = result.get_mut(flat).ok_or_else(|| {
-                failure(
-                    NumericEvaluationErrorKind::OutOfBounds,
-                    "checked array update did not resolve",
-                    span,
-                )
-            })?;
-            *target = value;
-        }
-        Ok(result)
     }
 
     /// Positions, in the flattened value vector, that a subscript selects.
