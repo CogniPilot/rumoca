@@ -142,6 +142,10 @@ pub(crate) struct MslParityConfig {
     /// stage's budget is multiplied by `factor`; every other stage keeps its
     /// own.
     pub(crate) raised_stage: Option<RaisedStage>,
+    /// Time each model with subnormal values flushed to zero, as timing-only
+    /// worker requests that write no trace: the speed gauge's control run
+    /// (`verify msl-remeasure`). Its rows are timings, never results.
+    pub(crate) flush_subnormals_timing_only: Option<bool>,
     /// Re-run a shard's comparator tail on its results after `verify
     /// msl-remeasure` patched them (`test_msl_refresh_shard_parity`).
     pub(crate) refresh_parity: Option<bool>,
@@ -353,6 +357,11 @@ impl TryFrom<RaisedStageWire> for RaisedStage {
             factor: wire.factor,
         })
     }
+}
+
+/// Whether this run is the speed gauge's subnormal-flushed timing control.
+pub(crate) fn flush_subnormals_timing_only() -> bool {
+    parity_config().flush_subnormals_timing_only == Some(true)
 }
 
 pub(crate) fn quality_baseline_file_override() -> Option<PathBuf> {

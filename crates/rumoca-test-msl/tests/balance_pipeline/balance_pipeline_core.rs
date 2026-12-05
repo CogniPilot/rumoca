@@ -759,6 +759,7 @@ fn run_compile_model_in_process_worker(
             plan.startup_timeout_secs,
             plan.cpu_core_id,
             model_worker_memory_limit_mb(),
+            flush_subnormals_timing_only(),
         ) {
             Ok(spawned) => *worker = Some(spawned),
             Err(error) => {
@@ -930,7 +931,7 @@ fn prepare_model_worker_request(
         emit_json: false,
         nan_trace: false,
         emit_modelica: false,
-        timing_only: false,
+        timing_only: flush_subnormals_timing_only(),
         source_root_path: plan.source_root_path.to_path_buf(),
         output_dir: output_dir.clone(),
     };

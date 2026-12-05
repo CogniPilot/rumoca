@@ -271,6 +271,11 @@ pub(crate) struct VerifyMslParityArgs {
     /// its own. Used by `verify msl-remeasure` on a killed stage.
     #[arg(long, value_name = "PHASE=FACTOR", value_parser = msl_remeasure::parse_raised_stage)]
     raise_stage: Option<String>,
+    /// Time each simulated model with subnormal values flushed to zero, as
+    /// timing-only worker requests that write no trace: the speed gauge's
+    /// control run, used by `verify msl-remeasure`. Its rows are timings only.
+    #[arg(long, conflicts_with_all = ["merge_shards", "refresh_parity"])]
+    flush_subnormals_timing_only: bool,
     /// Re-run a shard's comparator tail over results `verify msl-remeasure`
     /// patched, so every file the merge reads agrees with them.
     #[arg(long, conflicts_with = "merge_shards")]
@@ -404,6 +409,9 @@ impl VerifyMslParityArgs {
         }
         if self.refresh_parity {
             config.insert("refresh_parity".into(), true.into());
+        }
+        if self.flush_subnormals_timing_only {
+            config.insert("flush_subnormals_timing_only".into(), true.into());
         }
         if let Some((phase, factor)) = self
             .raise_stage

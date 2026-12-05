@@ -1110,6 +1110,17 @@ fn write_pretty_json_file(path: &Path, payload: &Value) -> Result<(), String> {
     fs::write(path, json).map_err(|e| format!("merge-shards: cannot write {}: {e}", path.display()))
 }
 
+/// A shard's runner class from its own timings (`runner_cpu` and
+/// `subnormal_multiply_ratio`), as rule B's class term reads it; none when
+/// the shard did not record both.
+fn shard_runner_class(timings: &Value) -> Option<Value> {
+    let cpu = timings.get("runner_cpu").and_then(Value::as_str)?;
+    let r_s = timings
+        .get("subnormal_multiply_ratio")
+        .and_then(Value::as_f64)?;
+    Some(serde_json::json!({ "cpu": cpu, "r_s": r_s }))
+}
+
 /// Every shard's `msl_remeasured.json` models, merged (a model is on one
 /// shard).
 fn merged_remeasurements(shard_dirs: &[PathBuf]) -> Result<Value, String> {
@@ -1202,12 +1213,16 @@ fn merge_shard_parity_artifacts(dir: &Path, results_dir: &Path) -> Result<(), St
     let mut merged_omc = merge_omc_reference_payloads(&omc_payloads, omc_models, &trace_summary)?;
     let result_payloads = load_shard_json_payloads(&shard_dirs, "msl_results.json")?;
     let mut shards = Vec::with_capacity(shard_dirs.len());
+    let mut runners = serde_json::Map::new();
     for ((shard_dir, omc), results) in shard_dirs.iter().zip(&omc_payloads).zip(&result_payloads) {
+        let shard = shard_index(shard_dir)?;
+        let timings = results.get("timings");
+        if let Some(runner) = timings.and_then(shard_runner_class) {
+            runners.insert(shard.to_string(), runner);
+        }
         shards.push((
-            shard_index(shard_dir)?,
-            results
-                .get("timings")
-                .and_then(|timings| timings.get("window")),
+            shard,
+            timings.and_then(|timings| timings.get("window")),
             omc.get("timing_window"),
         ));
     }
@@ -1220,6 +1235,7 @@ fn merge_shard_parity_artifacts(dir: &Path, results_dir: &Path) -> Result<(), St
             "calibration_by_shard".to_string(),
             Value::Object(calibration),
         );
+        root.insert("runner_by_shard".to_string(), Value::Object(runners));
         root.insert(
             "remeasured".to_string(),
             merged_remeasurements(&shard_dirs)?,
@@ -1671,6 +1687,26 @@ fn merged_runtime_stats_count_exactly_the_models_with_a_runtime_ratio() {
             "{bucket}"
         );
     }
+}
+
+/// A shard's runner class is taken from its own timings, and only when it
+/// recorded both its CPU and its subnormal multiply cost.
+#[test]
+fn a_shard_runner_class_needs_its_cpu_and_its_multiply_cost() {
+    let timings = json!({
+        "runner_cpu": "Intel(R) Xeon(R) 6975P-C",
+        "subnormal_multiply_ratio": 245.0,
+        "window": {},
+    });
+    assert_eq!(
+        shard_runner_class(&timings),
+        Some(json!({ "cpu": "Intel(R) Xeon(R) 6975P-C", "r_s": 245.0 }))
+    );
+    assert_eq!(shard_runner_class(&json!({ "runner_cpu": "x" })), None);
+    assert_eq!(
+        shard_runner_class(&json!({ "subnormal_multiply_ratio": 1.0 })),
+        None
+    );
 }
 
 #[test]

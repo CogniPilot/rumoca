@@ -15,9 +15,13 @@
 //! references share it.
 
 use super::*;
+use rumoca_msl_quality::class_cost::SimVerdict;
 use rumoca_msl_quality::snapshot::carried_states;
 use rumoca_msl_quality::speed::{SpeedGauge, calibration_timings, frame_references};
 use rumoca_msl_quality::{BandLabel, ModelStates, Remeasurement, TraceState, stage_at_kill};
+
+mod class_terms;
+use class_terms::ShardRunners;
 
 /// Each OMC model's shard in a (merged) reference file (0 when unsharded).
 pub(super) fn model_shards(reference: &serde_json::Value) -> BTreeMap<String, u32> {
@@ -61,13 +65,17 @@ pub(super) fn apply_remeasurements(
 /// stage counts as killed again (a stage drop); with no trusted speed it
 /// cannot conclude (inconclusive). The shard-side factor only bounds wall time,
 /// so a raised budget, the cap before the first frame included, never passes a
-/// slowdown by itself.
+/// slowdown by itself. A Sim stage over its budget on a CPU class that charges
+/// for subnormal arithmetic is judged on its charge-free time, by the same
+/// run's flushed control ([`ShardRunners::judge_sim`]); without a control that
+/// decides it, it is inconclusive, never a pass.
 pub(super) fn judge_remeasured_stages(
     states: &mut ModelStates,
     results: &[MslModelResult],
     gauge: Result<&SpeedGauge, &str>,
     shards: &BTreeMap<String, u32>,
     budgets: PhaseBudgets,
+    runners: &ShardRunners,
 ) {
     let results = results
         .iter()
@@ -75,13 +83,12 @@ pub(super) fn judge_remeasured_stages(
         .collect::<HashMap<_, _>>();
     for (model, state) in states.iter_mut() {
         let timing = &state.stage_seconds;
-        let (Some(remeasured), None) = (&timing.remeasured, &timing.timeout_phase) else {
+        let (Some(remeasured), None) = (timing.remeasured.clone(), &timing.timeout_phase) else {
             continue;
         };
         let stage = remeasured.stage.clone();
-        let measured = results
-            .get(model.as_str())
-            .and_then(|result| budgets.stage_time_and_budget(result, &stage));
+        let result = results.get(model.as_str()).copied();
+        let measured = result.and_then(|result| budgets.stage_time_and_budget(result, &stage));
         // An unknown stage has no time or budget: judged below, never skipped.
         let speed = match (gauge, shards.get(model)) {
             (Err(why), _) => Err(format!("{why}; re-run the shard jobs")),
@@ -90,17 +97,30 @@ pub(super) fn judge_remeasured_stages(
                 .map_err(|why| format!("{why}; re-run the shard job")),
             (Ok(_), None) => Err(format!("{model} has no OMC timing to place it on a shard")),
         };
-        let verdict = match (measured, speed) {
-            (Some((seconds, budget)), Ok(speed))
+        let verdict = match (measured, speed, result) {
+            (Some(measured), Ok(speed), Some(result)) if stage == "Sim" => {
+                match runners.judge_sim(
+                    shards.get(model).copied(),
+                    result,
+                    measured,
+                    speed,
+                    remeasured.control(),
+                ) {
+                    SimVerdict::Fits => continue,
+                    SimVerdict::Over => None,
+                    SimVerdict::Inconclusive(why) => Some(why),
+                }
+            }
+            (Some((seconds, budget)), Ok(speed), _)
                 if seconds / speed <= budget && stage_at_kill(&stage).is_some() =>
             {
                 continue;
             }
-            (Some(_), Ok(_)) => None,
-            (None, _) => Some(format!(
+            (Some(_), Ok(_), _) => None,
+            (None, _, _) => Some(format!(
                 "{model}'s re-measured {stage} time was not recorded"
             )),
-            (_, Err(why)) => Some(why),
+            (_, Err(why), _) => Some(why),
         };
         // A stage name this rule does not know (a renamed worker phase) is
         // never exempt: the model is held at the stage before compiling ends.
@@ -127,6 +147,7 @@ pub(super) fn normalize_certification(
     gauge: Result<&SpeedGauge, &str>,
     shards: &BTreeMap<String, u32>,
     budgets: PhaseBudgets,
+    runners: &ShardRunners,
 ) {
     let results = results
         .iter()
@@ -150,9 +171,21 @@ pub(super) fn normalize_certification(
         match speed {
             Ok(speed) => {
                 state.stage_seconds.speed = Some(speed);
+                let result = results.get(model.as_str()).copied();
+                // A Sim stage judged on its charge-free time (its run's
+                // control held on a charging class) is certified on it too:
+                // its Sim budget is scaled by the slowdown the control shows.
+                let slowdown = result.and_then(|result| {
+                    runners.class_slowdown(
+                        shards.get(model).copied(),
+                        result,
+                        state.stage_seconds.remeasured.as_ref(),
+                    )
+                });
+                let budgets =
+                    slowdown.map_or(budgets, |slowdown| budgets.with_simulation_factor(slowdown));
                 state.certified = strict_high
-                    && results
-                        .get(model.as_str())
+                    && result
                         .and_then(|result| budgets.worst_share_at(result, speed))
                         .is_some_and(|worst| worst.budget_share <= CERTIFICATION_TIMING_MARGIN);
             }
@@ -293,12 +326,14 @@ pub(super) fn insert_normalized_certification(
         .as_ref()
         .map(|references| SpeedGauge::new(&timings, references));
     let shards = model_shards(&reference);
+    let runners = ShardRunners::read(&reference)?;
     judge_remeasured_stages(
         &mut states,
         &summary.model_results,
         gauge.as_ref().map_err(|why| why.as_str()),
         &shards,
         budgets,
+        &runners,
     );
     normalize_certification(
         &mut states,
@@ -306,6 +341,7 @@ pub(super) fn insert_normalized_certification(
         gauge.as_ref().map_err(|why| why.as_str()),
         &model_shards(&reference),
         budgets,
+        &runners,
     );
     // Decided against the baseline the per-model gate and the promotion judge
     // against.
@@ -456,7 +492,14 @@ mod tests {
     ) {
         let shards = shards.iter().map(|(m, s)| (m.to_string(), *s)).collect();
         let gauge = SpeedGauge::new(timings, references);
-        normalize_certification(states, results, Ok(&gauge), &shards, budgets());
+        normalize_certification(
+            states,
+            results,
+            Ok(&gauge),
+            &shards,
+            budgets(),
+            &ShardRunners::default(),
+        );
     }
 
     #[test]
@@ -769,6 +812,7 @@ mod tests {
             Err(&why),
             &shards,
             budgets(),
+            &ShardRunners::default(),
         );
         let state = &states["M"];
         assert!(!state.certified);
@@ -805,6 +849,8 @@ mod tests {
             stage: "Sim".to_string(),
             factor: 3.0,
             speed: None,
+            control: None,
+            control_missing: None,
         });
         (state, result("M", run_seconds))
     }
@@ -813,7 +859,14 @@ mod tests {
         let (state, result) = remeasured_sim(run_seconds);
         let mut states = ModelStates::from([("M".to_string(), state)]);
         let shards = BTreeMap::from([("M".to_string(), 1)]);
-        judge_remeasured_stages(&mut states, &[result], gauge, &shards, budgets());
+        judge_remeasured_stages(
+            &mut states,
+            &[result],
+            gauge,
+            &shards,
+            budgets(),
+            &ShardRunners::default(),
+        );
         states.remove("M").unwrap()
     }
 
@@ -856,6 +909,133 @@ mod tests {
         assert_eq!(judge(untrusted), Transition::Inconclusive("watchdog kill"));
     }
 
+    /// Shard 1 on a runner that charges x245 for a subnormal multiply, or on
+    /// one that does not.
+    fn runners(r_s: f64) -> ShardRunners {
+        ShardRunners::read(&serde_json::json!({
+            "runner_by_shard": { "1": { "cpu": "Intel(R) Xeon(R) 6975P-C", "r_s": r_s } }
+        }))
+        .unwrap()
+    }
+
+    /// Lightning on the Xeon at k = 1: its killed Sim re-measured at 109 s in
+    /// 68,244 steps, with the run's flushed control (or why it has none),
+    /// judged and certified as the merge does, then its transition from a
+    /// certification decided in the frame.
+    fn lightning_on_the_xeon(
+        control: Result<rumoca_msl_quality::class_cost::FlushedControl, &str>,
+        runners: &ShardRunners,
+    ) -> (rumoca_msl_quality::Transition, Option<String>) {
+        use rumoca_msl_quality::{ReviewedChanges, transitions};
+        let timings = calibrated(1, 1.0);
+        let references = bootstrap_references(&timings).unwrap();
+        let gauge = SpeedGauge::new(&timings, &references);
+        let (mut state, mut result) = remeasured_sim(109.0);
+        let remeasured = state.stage_seconds.remeasured.as_mut().unwrap();
+        match control {
+            Ok(control) => remeasured.control = Some(control),
+            Err(why) => remeasured.control_missing = Some(why.to_string()),
+        }
+        result.sim_settings = Some(rumoca_worker::WorkerSimSettings {
+            execution: None,
+            requested_solver: "auto".to_string(),
+            integrator: "bdf".to_string(),
+            rtol: 1e-6,
+            atol: 1e-6,
+            output_intervals: None,
+            output_points: 27,
+            steps: 68_244,
+            events: 0,
+        });
+        let mut states = ModelStates::from([("M".to_string(), state)]);
+        let shards = BTreeMap::from([("M".to_string(), 1)]);
+        let results = [result];
+        judge_remeasured_stages(
+            &mut states,
+            &results,
+            Ok(&gauge),
+            &shards,
+            budgets(),
+            runners,
+        );
+        normalize_certification(
+            &mut states,
+            &results,
+            Ok(&gauge),
+            &shards,
+            budgets(),
+            runners,
+        );
+        let mut before = strict_high();
+        before.certified_at = Some(1.0);
+        let before = ModelStates::from([("M".to_string(), before)]);
+        let transition = transitions(&before, &states, &ReviewedChanges::default())
+            .remove("M")
+            .unwrap();
+        (
+            transition,
+            states["M"].stage_seconds.timing_inconclusive.clone(),
+        )
+    }
+
+    fn flushed(steps: u64, run_seconds: f64) -> rumoca_msl_quality::class_cost::FlushedControl {
+        rumoca_msl_quality::class_cost::FlushedControl { steps, run_seconds }
+    }
+
+    /// A charging class's control that holds passes the stage and keeps its
+    /// certification: both read the Sim stage on its charge-free time.
+    #[test]
+    fn a_holding_control_passes_and_certifies_on_the_charge_free_time() {
+        use rumoca_msl_quality::Transition;
+        assert_eq!(
+            lightning_on_the_xeon(Ok(flushed(67_526, 20.0)), &runners(245.0)).0,
+            Transition::Unchanged
+        );
+    }
+
+    /// A slowdown of rumoca shows in the flushed time too: the stage drops.
+    #[test]
+    fn a_slowdown_in_the_flushed_time_drops_the_stage() {
+        use rumoca_msl_quality::Transition;
+        assert!(matches!(
+            lightning_on_the_xeon(Ok(flushed(67_526, 60.0)), &runners(245.0)).0,
+            Transition::Regressed(Regression::StageDropped { .. })
+        ));
+    }
+
+    /// A control outside the step band, or none at all, decides nothing: the
+    /// stage is inconclusive, never a pass.
+    #[test]
+    fn a_control_that_cannot_decide_leaves_the_stage_inconclusive() {
+        use rumoca_msl_quality::Transition;
+        for (control, named) in [
+            (Ok(flushed(64_000, 20.0)), "outside the 5% band"),
+            (
+                Err("the deadline passed"),
+                "did not run: the deadline passed",
+            ),
+        ] {
+            let (transition, why) = lightning_on_the_xeon(control, &runners(245.0));
+            assert_eq!(transition, Transition::Inconclusive("watchdog kill"));
+            // The state names why, so the reason reaches the output.
+            let why = why.expect("an inconclusive stage says why");
+            assert!(why.contains(named), "{why}");
+        }
+    }
+
+    /// On a class that does not charge, or with no recorded class, the stage
+    /// is judged as before, whatever a control says.
+    #[test]
+    fn a_class_that_does_not_charge_is_judged_as_before() {
+        use rumoca_msl_quality::Transition;
+        for runners in [runners(1.0), ShardRunners::default()] {
+            assert!(matches!(
+                lightning_on_the_xeon(Ok(flushed(67_526, 20.0)), &runners).0,
+                Transition::Regressed(Regression::StageDropped { .. })
+            ));
+        }
+    }
+
     #[test]
     fn an_unknown_re_measured_stage_is_never_exempt() {
         use rumoca_msl_quality::{ReviewedChanges, Transition, transitions};
@@ -866,7 +1046,14 @@ mod tests {
         state.stage_seconds.remeasured.as_mut().unwrap().stage = "Simulate".to_string();
         let mut states = ModelStates::from([("M".to_string(), state)]);
         let shards = BTreeMap::from([("M".to_string(), 1)]);
-        judge_remeasured_stages(&mut states, &[result], Ok(&gauge), &shards, budgets());
+        judge_remeasured_stages(
+            &mut states,
+            &[result],
+            Ok(&gauge),
+            &shards,
+            budgets(),
+            &ShardRunners::default(),
+        );
         let why = states["M"]
             .stage_seconds
             .timing_inconclusive

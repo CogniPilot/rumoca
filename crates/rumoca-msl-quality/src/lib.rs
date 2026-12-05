@@ -9,6 +9,7 @@
 //! This crate depends on no workspace crate, so xtask can share the rules
 //! without building the compiler.
 
+pub mod class_cost;
 pub mod ranking;
 pub mod snapshot;
 pub mod speed;
@@ -275,6 +276,27 @@ pub struct Remeasurement {
     /// crossing): the factor is then the cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
+    /// For a Sim stage on a runner that charges for subnormal arithmetic, the
+    /// same model timed again with subnormals flushed in its simulation run,
+    /// writing no trace: the control the stage is judged by ([`class_cost`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<class_cost::FlushedControl>,
+    /// Why such a stage has no control (the run failed, or the deadline
+    /// passed): the stage is then inconclusive, never a pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_missing: Option<String>,
+}
+
+impl Remeasurement {
+    /// The stage's same-run control: the flushed run, why it has none, or
+    /// `None` when none was attempted (the runner does not charge).
+    pub fn control(&self) -> Option<class_cost::Control<'_>> {
+        match (&self.control, &self.control_missing) {
+            (Some(control), _) => Some(Ok(control)),
+            (None, Some(why)) => Some(Err(why.as_str())),
+            (None, None) => None,
+        }
+    }
 }
 
 /// Elapsed time of each watchdog stage, the times its budgets are judged on.

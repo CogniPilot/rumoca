@@ -24,6 +24,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod flushed_control;
+
 /// The file a shard's re-measurements are recorded in.
 pub(crate) const REMEASURED_FILE: &str = "msl_remeasured.json";
 /// The largest factor a stage budget is raised by.
@@ -262,6 +264,8 @@ pub(crate) fn candidates(
                 stage,
                 factor,
                 speed,
+                control: None,
+                control_missing: None,
             },
         });
     }
@@ -466,6 +470,7 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
         })
         .transpose()?;
     let (chosen, mut skipped) = candidates(&results, &old, gauge.as_ref());
+    let controls = flushed_control::Controls::new(&results, args);
     let mut remeasured = Map::new();
     let mut focused_parity = |focused: &[OsString]| -> Result<String> {
         let status = Command::new(std::env::current_exe().context("locate xtask")?)
@@ -498,11 +503,10 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
             &mut focused_parity,
         )? {
             Some(row) => {
+                let measured =
+                    controls.remeasurement(candidate, index, &row, &mut focused_parity)?;
                 replace_row(&mut results, &candidate.model, row)?;
-                remeasured.insert(
-                    candidate.model.clone(),
-                    serde_json::to_value(&candidate.remeasurement)?,
-                );
+                remeasured.insert(candidate.model.clone(), serde_json::to_value(&measured)?);
             }
             None => skipped.push(format!(
                 "{}: the re-measurement produced no result; re-run the shard job",
@@ -889,6 +893,8 @@ mod tests {
                 stage: "Sim".to_string(),
                 factor: 2.46,
                 speed: Some(2.46),
+                control: None,
+                control_missing: None,
             },
         }
     }

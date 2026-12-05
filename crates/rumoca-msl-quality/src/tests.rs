@@ -313,6 +313,8 @@ fn a_re_measured_run_is_decided_at_the_speed_it_was_certified_at() {
         stage: "Sim".to_string(),
         factor: 2.5,
         speed: Some(2.5),
+        control: None,
+        control_missing: None,
     });
     let before = before.decided_by_own_run();
     assert_eq!(before.certified_at, Some(1.0));
@@ -942,6 +944,8 @@ fn a_kill_is_inconclusive_until_re_measured_and_final_after() {
         stage: "Sim".to_string(),
         factor: 2.46,
         speed: Some(2.46),
+        control: None,
+        control_missing: None,
     });
     assert_eq!(
         one(simulated_before.clone(), killed.clone()),
@@ -968,6 +972,8 @@ fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage()
         stage: "Sim".to_string(),
         factor: 3.0,
         speed: Some(1.0),
+        control: None,
+        control_missing: None,
     });
     let mut reviewed = ReviewedChanges::default();
     reviewed.stage_drops.insert(
@@ -1011,6 +1017,8 @@ fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage()
         stage: "IC".to_string(),
         factor: 3.0,
         speed: Some(1.0),
+        control: None,
+        control_missing: None,
     });
     assert_eq!(
         judged(&before, &elsewhere),
