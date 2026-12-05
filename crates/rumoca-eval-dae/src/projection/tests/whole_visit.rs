@@ -182,3 +182,54 @@ fn a_later_address_fault_keeps_the_original_error_and_no_function_summary() {
         ));
     });
 }
+
+#[test]
+fn indexed_literal_tensor_projects_the_index_without_visiting_each_element() {
+    let mut sources = SourceMap::new();
+    let source = sources.add("literal_lookup.mo", "Integer i; Real y = table[i];");
+    let at = provenance(source, 0, 10);
+    let model = dae::Dae::construct(sources, |model| {
+        let integer = model
+            .types(|types| types.derived(dae::ValueType::scalar(dae::ScalarType::Integer), at))?;
+        let index = model.variables(|variables| {
+            variables.input(
+                VarName::new("i"),
+                integer,
+                dae::InputVariability::Discrete,
+                at,
+                Default::default(),
+            )
+        })?;
+        model.expressions(|expressions| {
+            let value = expressions.at(at).literal(dae::DaeLiteral::Real(1.0))?;
+            let table = expressions.at(at).array(vec![value; 2_048])?;
+            let expression = expressions
+                .at(at)
+                .coordinate(dae::CoordinateInput::Input(index))?;
+            expressions.at(at).index(
+                table,
+                [dae::Subscript::Index {
+                    expression,
+                    provenance: at,
+                }],
+            )?;
+            Ok(())
+        })
+    })
+    .unwrap();
+
+    model.inspect(|view| {
+        let last = view.expression_id(view.expression_count() - 1).unwrap();
+        let mut cache = ScalarCoordinateProjectionCache::default();
+        let mut selected = Vec::new();
+        for_each_scalar_coordinate_cached(view, last, 0, None, &mut cache, |coordinate, scalar| {
+            selected.push((coordinate, scalar));
+        })
+        .unwrap();
+        assert!(matches!(
+            selected.as_slice(),
+            [(dae::CoordinateView::Input(_), 0)]
+        ));
+        assert_eq!(cache.all_scalar_entries, 1, "only the index is walked");
+    });
+}
