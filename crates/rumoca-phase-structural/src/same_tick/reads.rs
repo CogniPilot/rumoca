@@ -142,9 +142,18 @@ pub(super) fn expression_read_seeds<'dae>(
                 continue;
             }
             if let Some((variable, definition)) =
-                record_projected_read(&mut reads, definitions, coordinate, parent)
+                record_projected_read(&mut reads, definitions, coordinate, parent, scalar)
             {
-                pending.push((definition, scalar, point.clone(), Some(variable)));
+                let point = match definition_point(view, &definition)? {
+                    Some(point) => Some(point),
+                    None => point.clone(),
+                };
+                pending.push((
+                    definition.value,
+                    definition.expression_scalar,
+                    point,
+                    Some(variable),
+                ));
             }
         }
         for derivative in derivatives {
@@ -169,19 +178,46 @@ pub(super) fn expression_read_seeds<'dae>(
     Ok(reads)
 }
 
+/// The binder tuple at which one scalar definition is evaluated, if any.
+fn definition_point<'dae>(
+    view: dae::DaeView<'dae>,
+    definition: &ScalarDefinition<'dae>,
+) -> Result<Option<(dae::DomainId<'dae>, Vec<i64>)>, SameTickOrderError> {
+    let Some(domain) = definition.domain else {
+        return Ok(None);
+    };
+    view.domain(domain)
+        .and_then(|node| {
+            node.structured()
+                .index_tuple_at(definition.point)
+                .ok()
+                .flatten()
+        })
+        .map(|tuple| Some((domain, tuple)))
+        .ok_or(SameTickOrderError::UnsupportedDerivativeValue {
+            span: view
+                .expression(definition.value)
+                .expect("checked expression resolves")
+                .provenance()
+                .span(),
+        })
+}
+
 fn record_projected_read<'dae>(
     reads: &mut ReadSeeds,
     definitions: Option<&SameTickDefinitions<'dae>>,
     coordinate: dae::CoordinateView<'dae>,
     parent: Option<u32>,
-) -> Option<(u32, dae::ExprId<'dae>)> {
+    scalar: usize,
+) -> Option<(u32, ScalarDefinition<'dae>)> {
     let variable = current_variable(dae::ExpressionOperation::Coordinate(coordinate))?.index();
     reads.variables.insert(variable);
     if let Some(parent) = parent {
         reads.aliases.entry(parent).or_default().insert(variable);
     }
     if let dae::CoordinateView::Algebraic(_) = coordinate
-        && let Some(definition) = definitions.and_then(|owner| owner.definition(variable))
+        && let Some(definition) =
+            definitions.and_then(|owner| owner.scalar_definition(variable, scalar))
     {
         reads.aliases.entry(variable).or_default();
         return Some((variable, definition));
@@ -440,6 +476,20 @@ impl<'dae> SameTickDefinitions<'dae> {
         self.visit_read_seed_closure(view, ReadSeeds::raw(seeds), role, visit)
     }
 
+    /// Read seeds of every value of a coordinate's exact definition.
+    fn definition_seeds(
+        &self,
+        view: dae::DaeView<'dae>,
+        variable: u32,
+        role: ReadRole,
+    ) -> Result<ReadSeeds, SameTickOrderError> {
+        let mut seeds = ReadSeeds::default();
+        for value in self.definition_values(variable) {
+            seeds.merge(self.expression_seeds_with_role(view, value, role)?);
+        }
+        Ok(seeds)
+    }
+
     pub(super) fn visit_read_seed_closure(
         &self,
         view: dae::DaeView<'dae>,
@@ -463,8 +513,8 @@ impl<'dae> SameTickDefinitions<'dae> {
             if let Some(reads) = projected {
                 visit(variable, &reads);
                 pending.extend(reads);
-            } else if let Some(definition) = self.definition(variable) {
-                let next = self.expression_seeds_with_role(view, definition, role)?;
+            } else if self.definition(variable).is_some() {
+                let next = self.definition_seeds(view, variable, role)?;
                 visit(variable, &next.variables);
                 pending.extend(seeds.merge(next));
             } else if let Some(reads) = self.opaque.get(&variable) {
