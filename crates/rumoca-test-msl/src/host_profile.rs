@@ -109,6 +109,14 @@ mod tests {
         }
     }
 
+    /// On Linux the runner's CPU model is read from this host's /proc/cpuinfo.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_host_names_its_cpu() {
+        let model = runner_cpu_model().expect("/proc/cpuinfo names a model");
+        assert!(!model.is_empty());
+    }
+
     #[test]
     fn this_host_gives_a_reading() {
         let ratio = subnormal_multiply_ratio().expect("a reading");

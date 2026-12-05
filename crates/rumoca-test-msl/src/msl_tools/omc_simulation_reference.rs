@@ -425,11 +425,10 @@ pub fn run(args: Args) -> Result<()> {
     ensure_omc_trace_artifacts(&paths, &mut state.all_results);
     if args.calibration_pass {
         state.calibration_timings = Some(calibration::calibration_section(
-            &args,
-            workers,
-            &paths,
             &omc_ref_json,
             cache_valid,
+            &output::run_provenance(),
+            || calibration::time_calibration_set(&args, workers, &paths),
         )?);
     }
     // The typed exceptions first: a model whose comparison one decides needs

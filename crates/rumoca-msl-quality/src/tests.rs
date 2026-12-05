@@ -202,6 +202,29 @@ fn carried(before: ModelState, after: ModelState) -> ModelState {
     carry_decisions(&before, &after).remove("M").unwrap()
 }
 
+/// A re-measurement's control is its flushed run, or why it has none, or
+/// none at all when none was attempted; a recorded run wins over a reason.
+#[test]
+fn a_re_measurement_names_its_control_or_why_it_has_none() {
+    use class_cost::FlushedControl;
+    let flushed = FlushedControl {
+        steps: 10,
+        run_seconds: 2.0,
+    };
+    let mut remeasured = Remeasurement {
+        stage: "Sim".to_string(),
+        factor: 3.0,
+        speed: None,
+        control: None,
+        control_missing: None,
+    };
+    assert_eq!(remeasured.control(), None);
+    remeasured.control_missing = Some("the deadline passed".to_string());
+    assert_eq!(remeasured.control(), Some(Err("the deadline passed")));
+    remeasured.control = Some(flushed.clone());
+    assert_eq!(remeasured.control(), Some(Ok(&flushed)));
+}
+
 // The hosted runner classes sit at about 1.0, 1.44 and 2.6 of the frame
 // (rumoca's 3aeedb55 promotion certified SMEE_Rectifier and RoomCO2 at 2.55).
 

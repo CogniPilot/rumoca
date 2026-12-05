@@ -37,20 +37,19 @@ pub(super) fn reusable_calibration(cached: &Value, current: &Value) -> Option<Va
 }
 
 /// The calibration section this run records: the timings this runner took
-/// earlier in this same CI run, when the valid cached reference at
-/// `omc_ref_json` holds them, or else a fresh pass.
+/// earlier in this same CI run (`current_run`), when the valid cached
+/// reference at `omc_ref_json` holds them, or else a fresh pass (`time_fresh`).
 pub(super) fn calibration_section(
-    args: &Args,
-    workers: usize,
-    paths: &MslPaths,
     omc_ref_json: &Path,
     cache_valid: bool,
+    current_run: &Value,
+    time_fresh: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
     let reused = cache_valid
         .then(|| std::fs::read_to_string(omc_ref_json).ok())
         .flatten()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|cached| reusable_calibration(&cached, &output::run_provenance()));
+        .and_then(|cached| reusable_calibration(&cached, current_run));
     match reused {
         Some(section) => {
             println!(
@@ -58,7 +57,7 @@ pub(super) fn calibration_section(
             );
             Ok(section)
         }
-        None => time_calibration_set(args, workers, paths),
+        None => time_fresh(),
     }
 }
 
@@ -106,6 +105,38 @@ mod tests {
 
     fn cached_with_run(run: Value) -> Value {
         json!({ "calibration_timings": { "context": { "run": run }, "models": {} } })
+    }
+
+    /// The section is read from a valid cache when this run took it, and
+    /// timed afresh otherwise: an invalid cache, a missing file or another
+    /// run's section.
+    #[test]
+    fn the_section_is_reused_from_this_run_or_timed_afresh() {
+        let dir = std::env::temp_dir().join(format!("msl-calibration-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("omc_simulation_reference.json");
+        let here = json!({ "run_id": "1", "run_attempt": "1", "runner": "r1" });
+        std::fs::write(&file, cached_with_run(here.clone()).to_string()).unwrap();
+        let fresh = || Ok(json!("fresh"));
+        assert_eq!(
+            calibration_section(&file, true, &here, fresh).unwrap(),
+            cached_with_run(here.clone())["calibration_timings"]
+        );
+        assert_eq!(
+            calibration_section(&file, false, &here, fresh).unwrap(),
+            json!("fresh")
+        );
+        let elsewhere = json!({ "run_id": "2", "run_attempt": "1", "runner": "r1" });
+        assert_eq!(
+            calibration_section(&file, true, &elsewhere, fresh).unwrap(),
+            json!("fresh")
+        );
+        let missing = dir.join("missing.json");
+        assert_eq!(
+            calibration_section(&missing, true, &here, fresh).unwrap(),
+            json!("fresh")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

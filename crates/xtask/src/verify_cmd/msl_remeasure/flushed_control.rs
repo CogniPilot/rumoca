@@ -188,6 +188,98 @@ mod tests {
         ));
     }
 
+    fn args(results_dir: &Path, extra: &[&str]) -> VerifyMslRemeasureArgs {
+        use clap::Parser;
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: VerifyMslRemeasureArgs,
+        }
+        let dir = results_dir.to_string_lossy().into_owned();
+        let argv = ["remeasure", "--results-dir", dir.as_str()]
+            .into_iter()
+            .chain(extra.iter().copied());
+        Cli::try_parse_from(argv).unwrap().args
+    }
+
+    fn killed_sim() -> Candidate {
+        Candidate {
+            model: "Killed".to_string(),
+            remeasurement: Remeasurement {
+                stage: "Sim".to_string(),
+                factor: 3.0,
+                speed: Some(1.0),
+                control: None,
+                control_missing: None,
+            },
+        }
+    }
+
+    fn charging_results() -> Value {
+        json!({ "timings": {
+            "runner_cpu": "Intel(R) Xeon(R) 6975P-C",
+            "subnormal_multiply_ratio": 245.0,
+        } })
+    }
+
+    /// The shard's re-measurement takes its control only where it wants one,
+    /// records why there is none past the deadline, and otherwise records
+    /// the flushed run.
+    #[test]
+    fn a_re_measurement_takes_its_control_only_where_it_wants_one() {
+        let shard = tempfile::tempdir().unwrap();
+        let ok_row = json!({ "model_name": "Killed", "sim_status": "sim_ok" });
+        let calls = std::cell::Cell::new(0);
+        let mut focused_parity = |focused: &[OsString]| -> Result<String> {
+            calls.set(calls.get() + 1);
+            let dir = PathBuf::from(&focused[3]);
+            let row = json!({
+                "model_name": "Killed",
+                "sim_status": "sim_ok",
+                "sim_run_seconds": 20.0,
+                "sim_settings": { "steps": 67_526 },
+            });
+            fs::write(
+                dir.join("msl_results.json"),
+                json!({ "model_results": [row] }).to_string(),
+            )?;
+            Ok("exit status: 0".to_string())
+        };
+        // A runner that does not charge: nothing is run.
+        let quiet = args(shard.path(), &[]);
+        let not_charging = json!({ "timings": { "runner_cpu": "AMD EPYC 7763", "subnormal_multiply_ratio": 1.0 } });
+        let measured = Controls::new(&not_charging, &quiet)
+            .remeasurement(&killed_sim(), 0, &ok_row, &mut focused_parity)
+            .unwrap();
+        assert_eq!(measured, killed_sim().remeasurement);
+        // Past the shard's deadline: no run, and the reason is recorded.
+        let late = args(shard.path(), &["--stop-starting-after", "0"]);
+        let measured = Controls::new(&charging_results(), &late)
+            .remeasurement(&killed_sim(), 1, &ok_row, &mut focused_parity)
+            .unwrap();
+        assert!(
+            measured.control_missing.as_deref().is_some_and(
+                |why| why.starts_with("not started: past the shard's re-measure deadline")
+            ),
+            "{measured:?}"
+        );
+        assert_eq!(calls.get(), 0);
+        // Otherwise the flushed run is taken and recorded.
+        let on_time = args(shard.path(), &[]);
+        let measured = Controls::new(&charging_results(), &on_time)
+            .remeasurement(&killed_sim(), 2, &ok_row, &mut focused_parity)
+            .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            measured.control,
+            Some(FlushedControl {
+                steps: 67_526,
+                run_seconds: 20.0
+            })
+        );
+        assert!(shard.path().join("remeasure/2-flushed").is_dir());
+    }
+
     /// The control runs the model alone, flushed and timing-only, at the
     /// re-measure's raised budget, and takes its steps and Sim time.
     #[test]
