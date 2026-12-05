@@ -1006,7 +1006,7 @@ fn run_simulation_pipeline(
         // initialization before it fold and compute with subnormals as the
         // plain run does, so the two differ only in the run's arithmetic.
         let _flush = flush_subnormals
-            .then(rumoca_worker::subnormal_flush::FlushGuard::engage)
+            .then(rumoca_exec_cranelift::fp_env::FlushGuard::engage)
             .flatten();
         run_prepared_simulation(&build.prepared)
     }));

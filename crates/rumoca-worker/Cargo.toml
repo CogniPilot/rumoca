@@ -30,6 +30,12 @@ rumoca-sim = { workspace = true, features = ["solver-diffsol", "report"] }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 
+# The subnormal-flush guard of the speed gauge's control run lives at the
+# execution boundary (`rumoca_exec_cranelift::fp_env`), the crate the
+# architecture review allows its one `unsafe` in.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rumoca-exec-cranelift = { workspace = true }
+
 [dev-dependencies]
 rumoca-solver = { workspace = true }
 
