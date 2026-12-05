@@ -338,3 +338,215 @@ fn a_partially_applied_sibling_calls_the_redeclared_function() {
         &[("y[1]", -2.0), ("y[2]", -4.0)],
     );
 }
+
+/// A nested package of the method package redeclares its own function to a
+/// sibling (`Inner extends Holder(redeclare function h = sibling)`). Reached
+/// through an extending package, that sibling is the extending package's
+/// member, so its call of `f` runs the function that package redeclares,
+/// never the base default.
+const NESTED: &str = "package P
+  partial function Shape
+    input Real x[:];
+    output Real y[size(x, 1)];
+  end Shape;
+  partial package Holder
+    replaceable function h = Shape;
+    function run
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := h(x);
+    end run;
+  end Holder;
+  function twice
+    extends Shape;
+  algorithm
+    y := 2.0 * x;
+  end twice;
+  package Method
+    replaceable function f
+      input Real x[:];
+      output Real dx[size(x, 1)];
+    algorithm
+      dx := 0.0 * x;
+    end f;
+    function sibling
+      extends Shape;
+    algorithm
+      y := f(x);
+    end sibling;
+    package Inner
+      extends Holder(redeclare function h = sibling);
+    end Inner;
+    package Outside
+      extends Holder(redeclare function h = twice);
+    end Outside;
+    package Deep
+      package Inner2
+        extends Holder(redeclare function h = sibling);
+      end Inner2;
+    end Deep;
+    function nested
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := Inner.run(x);
+    end nested;
+    function outside
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := Outside.run(x);
+    end outside;
+    function deep
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := Deep.Inner2.run(x);
+    end deep;
+  end Method;
+  function decay
+    input Real x[:];
+    output Real dx[size(x, 1)];
+  algorithm
+    dx := -x;
+  end decay;
+  function grow
+    input Real x[:];
+    output Real dx[size(x, 1)];
+  algorithm
+    dx := 3.0 * x;
+  end grow;
+  package Decay
+    extends Method(redeclare function f = decay);
+  end Decay;
+  package Grow
+    extends Decay(redeclare function f = grow);
+  end Grow;
+  model Nested
+    Real y[2] = Decay.nested({1.0, 2.0});
+  end Nested;
+  model Direct
+    Real y[2] = Decay.Inner.run({1.0, 2.0});
+  end Direct;
+  model RedeclaredAgain
+    Real y[2] = Grow.nested({1.0, 2.0});
+  end RedeclaredAgain;
+  model OutsideTarget
+    Real y[2] = Decay.outside({1.0, 2.0});
+  end OutsideTarget;
+  model TwoLevels
+    Real y[2] = Decay.deep({1.0, 2.0});
+  end TwoLevels;
+  model Base
+    Real y[2] = Method.nested({1.0, 2.0});
+  end Base;
+  model BaseDirect
+    Real y[2] = Method.Inner.run({1.0, 2.0});
+  end BaseDirect;
+end P;
+";
+
+#[test]
+fn a_sibling_named_in_a_nested_redeclaration_calls_the_redeclared_function() {
+    assert_values(NESTED, "P.Nested", &[("y[1]", -1.0), ("y[2]", -2.0)]);
+}
+
+/// The nested package's own function, called from a model through the
+/// extending package.
+#[test]
+fn a_nested_package_function_called_through_the_extending_package() {
+    assert_values(NESTED, "P.Direct", &[("y[1]", -1.0), ("y[2]", -2.0)]);
+}
+
+/// A package that extends the extending package and redeclares `f` again
+/// decides what the nested redeclaration's sibling calls.
+#[test]
+fn a_nested_redeclaration_follows_the_last_redeclaration() {
+    assert_values(NESTED, "P.RedeclaredAgain", &[("y[1]", 3.0), ("y[2]", 6.0)]);
+}
+
+/// A nested redeclaration that names a function outside the method package
+/// names the same function through every extending package.
+#[test]
+fn a_nested_redeclaration_of_an_outside_function_keeps_that_function() {
+    assert_values(NESTED, "P.OutsideTarget", &[("y[1]", 2.0), ("y[2]", 4.0)]);
+}
+
+/// The same through a nested package of a nested package.
+#[test]
+fn a_redeclaration_two_nested_packages_down_calls_the_redeclared_function() {
+    assert_values(NESTED, "P.TwoLevels", &[("y[1]", -1.0), ("y[2]", -2.0)]);
+}
+
+/// The method package used on its own still runs its own default `f`.
+#[test]
+fn the_nested_redeclaration_in_the_base_package_keeps_the_base_function() {
+    assert_values(NESTED, "P.Base", &[("y[1]", 0.0), ("y[2]", 0.0)]);
+    assert_values(NESTED, "P.BaseDirect", &[("y[1]", 0.0), ("y[2]", 0.0)]);
+}
+
+/// The nested form where no package redeclares the partial `f`: there is no
+/// function to select, so the model is refused and the refusal names `f`.
+const NESTED_UNREDECLARED: &str = "package P
+  partial function Shape
+    input Real x[:];
+    output Real y[size(x, 1)];
+  end Shape;
+  partial package Holder
+    replaceable function h = Shape;
+    function run
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := h(x);
+    end run;
+  end Holder;
+  package Method
+    replaceable partial function f = Shape;
+    function sibling
+      extends Shape;
+    algorithm
+      y := f(x);
+    end sibling;
+    package Inner
+      extends Holder(redeclare function h = sibling);
+    end Inner;
+    function nested
+      input Real x[:];
+      output Real y[size(x, 1)];
+    algorithm
+      y := Inner.run(x);
+    end nested;
+  end Method;
+  package Bare
+    extends Method;
+  end Bare;
+  model Nested
+    Real y[2] = Bare.nested({1.0, 2.0});
+  end Nested;
+end P;
+";
+
+#[test]
+fn a_nested_redeclaration_whose_f_is_never_redeclared_is_refused_by_name() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("P.mo");
+    std::fs::write(&file, NESTED_UNREDECLARED).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .env_remove("MODELICAPATH")
+        .arg("sim")
+        .arg(&file)
+        .args(["--model", "P.Nested", "--t-end", "0", "--output"])
+        .arg(dir.path().join("result.csv"))
+        .arg("--cache-dir")
+        .arg(dir.path().join("cache"))
+        .output()
+        .unwrap_or_else(|err| panic!("run rumoca sim: {err}"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "P.Nested ran: {output:?}");
+    assert!(
+        stderr.contains(".f`"),
+        "the refusal does not name f: {stderr}"
+    );
+}

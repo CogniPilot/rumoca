@@ -931,16 +931,22 @@ fn resolve_function_in_package_chain_class<'a>(
                 package_class
             } else {
                 let (owner_scope, exposed_package) = path_utils::scope_split(package_name)?;
-                let owner = class_index.get_by_qualified_name(owner_scope)?;
-                let target = crate::pipeline::extends_class_redeclare_target(
-                    tree,
-                    class_index,
-                    owner,
-                    owner_scope,
-                    exposed_package,
-                )?;
-                let target_name = target.def_id.and_then(|def_id| tree.def_map.get(&def_id))?;
-                return resolve_inner(tree, class_index, target_name, function_leaf, visited);
+                let redeclared = class_index
+                    .get_by_qualified_name(owner_scope)
+                    .and_then(|owner| {
+                        crate::pipeline::extends_class_redeclare_target(
+                            tree,
+                            class_index,
+                            owner,
+                            owner_scope,
+                            exposed_package,
+                        )
+                    })
+                    .and_then(|target| target.def_id)
+                    .and_then(|def_id| tree.def_map.get(&def_id).cloned());
+                let target_name =
+                    redeclared.or_else(|| lexical_package_name(tree, class_index, package_name))?;
+                return resolve_inner(tree, class_index, &target_name, function_leaf, visited);
             };
         if let Some(target) = crate::pipeline::extends_class_redeclare_target(
             tree,
@@ -978,6 +984,80 @@ fn resolve_function_in_package_chain_class<'a>(
 
     let mut visited = HashSet::new();
     resolve_inner(tree, class_index, package_name, function_leaf, &mut visited)
+}
+
+/// The qualified name of the package a scope names, where the scope may reach
+/// it through packages that only inherit it: `P.Decay.Deep.Inner` is
+/// `P.Method.Deep.Inner` when `Decay extends Method`.
+pub(crate) fn lexical_package_name(
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    scope: &str,
+) -> Option<String> {
+    if class_index.get_by_qualified_name(scope).is_some() {
+        return Some(scope.to_string());
+    }
+    let (owner_scope, member) = path_utils::scope_split(scope)?;
+    let owner_name = lexical_package_name(tree, class_index, owner_scope)?;
+    let owner = class_index.get_by_qualified_name(&owner_name)?;
+    let direct = format!("{owner_name}.{member}");
+    if class_index
+        .get_by_qualified_name(&direct)
+        .is_some_and(|class_def| class_def.class_type == rumoca_core::ClassType::Package)
+    {
+        return Some(direct);
+    }
+    inherited_nested_package_name(
+        tree,
+        class_index,
+        owner,
+        &owner_name,
+        member,
+        &mut HashSet::new(),
+    )
+}
+
+/// The qualified name of the package `member` that `owner` inherits from one
+/// of its bases. An inherited class is a member of the extending class
+/// (MLS §7.1), so `P.Decay.Inner` names `P.Method.Inner` when `Decay extends
+/// Method` and declares no `Inner` of its own.
+fn inherited_nested_package_name(
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    owner: &ast::ClassDef,
+    owner_scope: &str,
+    member: &str,
+    visited: &mut HashSet<String>,
+) -> Option<String> {
+    if !visited.insert(owner_scope.to_string()) {
+        return None;
+    }
+    for ext in &owner.extends {
+        let base_name = ext.base_name.to_string();
+        let Some(base) = ext
+            .base_def_id
+            .and_then(|def_id| tree.def_map.get(&def_id).cloned())
+            .or_else(|| {
+                crate::resolve_class_in_scope_indexed(class_index, &base_name, owner_scope).1
+            })
+        else {
+            continue;
+        };
+        let direct = format!("{base}.{member}");
+        if class_index
+            .get_by_qualified_name(&direct)
+            .is_some_and(|class_def| class_def.class_type == rumoca_core::ClassType::Package)
+        {
+            return Some(direct);
+        }
+        if let Some(base_class) = class_index.get_by_qualified_name(&base)
+            && let Some(found) =
+                inherited_nested_package_name(tree, class_index, base_class, &base, member, visited)
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn resolve_function_in_caller_packages(

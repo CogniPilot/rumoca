@@ -481,17 +481,22 @@ pub(super) fn rewrite_function_self_package_calls(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
-    let Some(package) = function_package_override_chain(function.name.as_str(), tree, class_index)?
-        .into_iter()
-        .next()
-    else {
-        return Ok(());
+    let chain = function_package_override_chain(function.name.as_str(), tree, class_index)?;
+    let (package, outer) = match chain.into_iter().next() {
+        Some(package) => (package, None),
+        None => {
+            match inherited_nested_package_exposure(function.name.as_str(), tree, class_index) {
+                Some((package, outer)) => (package, Some(outer)),
+                None => return Ok(()),
+            }
+        }
     };
     let ctx = FunctionSelfPackageRewriteContext {
         tree,
         class_index,
         caller_scope: format!("{}.{}", package.name, leaf_segment(function.name.as_str())),
         package,
+        outer,
     };
     for param in function
         .inputs
@@ -514,7 +519,66 @@ pub(super) struct FunctionSelfPackageRewriteContext<'a> {
     tree: &'a ClassTree,
     class_index: &'a rumoca_ir_ast::ClassDefIndex<'a>,
     package: OverrideTarget,
+    /// The package that inherits `package`, when the function is exposed
+    /// through a nested package its exposing package inherits (`P.Decay.Inner`
+    /// with `Decay extends Method` and `Inner` written in `Method`).
+    outer: Option<OverrideTarget>,
     caller_scope: String,
+}
+
+/// `name` with its last part renamed to `leaf`: a redeclared function is
+/// called under the name of the function that replaces it.
+fn reference_with_leaf(
+    name: &rumoca_core::Reference,
+    leaf: &str,
+) -> Option<rumoca_core::Reference> {
+    let component_ref = name.component_ref()?;
+    let mut parts = component_ref.parts().to_vec();
+    parts.last_mut()?.ident = leaf.to_string();
+    let renamed = component_ref.with_replaced_parts(parts).ok()?;
+    let var_name = renamed.to_var_name().as_str().to_string();
+    Some(
+        name.with_rewritten_component_reference(var_name, renamed)
+            .without_resolved_function(),
+    )
+}
+
+/// The exposure of a function named through a nested package that the package
+/// before it inherits: the nested package under its exposed name, and the
+/// package that inherits it.
+fn inherited_nested_package_exposure(
+    function_name: &str,
+    tree: &ClassTree,
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+) -> Option<(OverrideTarget, OverrideTarget)> {
+    let exposed_scope = enclosing_scope(function_name)?;
+    // The inheriting package is the nearest enclosing scope that names a
+    // class; the scopes between it and the function are inherited packages.
+    let mut outer_scope = enclosing_scope(exposed_scope)?;
+    while class_index.get_by_qualified_name(outer_scope).is_none() {
+        outer_scope = enclosing_scope(outer_scope)?;
+    }
+    let outer_class = class_index.get_by_qualified_name(outer_scope)?;
+    if outer_class.class_type != rumoca_core::ClassType::Package {
+        return None;
+    }
+    let lexical_name = crate::functions::lexical_package_name(tree, class_index, exposed_scope)?;
+    let nested_class = class_index.get_by_qualified_name(&lexical_name)?;
+    let target = |name: &str, class_def: &rumoca_ir_ast::ClassDef| {
+        Some(OverrideTarget {
+            alias: leaf_segment(name).to_string(),
+            name: name.to_string(),
+            def_id: class_def.def_id?,
+            class_type: class_def.class_type.clone(),
+            active: false,
+            modifier_args: Vec::new(),
+            function_slot: FunctionSlot::Unrelated,
+        })
+    };
+    Some((
+        target(exposed_scope, nested_class)?,
+        target(outer_scope, outer_class)?,
+    ))
 }
 
 pub(super) struct FunctionSelfPackageRewriter<'a> {
@@ -626,6 +690,9 @@ impl FunctionSelfPackageRewriter<'_> {
             name.last_segment(),
         )
         .filter(|(resolved_name, _)| resolved_name != name.as_str())?;
+        if let Some(outer) = &self.ctx.outer {
+            return self.inherited_nested_member(name, outer, &resolved_name, target_def_id);
+        }
         Some(retarget_exposed_function_reference(
             name,
             resolved_name,
@@ -634,6 +701,96 @@ impl FunctionSelfPackageRewriter<'_> {
             target_def_id,
             self.ctx.class_index,
         ))
+    }
+
+    /// The function a member of an inherited nested package names, seen
+    /// through the package `outer` that inherits it.
+    ///
+    /// A redeclaration written in the nested package names its target in the
+    /// scope of the package that declares the nested one (MLS §7.3). Where
+    /// that target is a member of `outer`'s own chain, it is `outer`'s member,
+    /// with `outer`'s redeclarations. A member of the nested package's chain
+    /// stays under the nested package's exposed name. Any other function is
+    /// the same function everywhere and keeps its own name.
+    fn inherited_nested_member(
+        &self,
+        name: &rumoca_core::Reference,
+        outer: &OverrideTarget,
+        resolved_name: &str,
+        target_def_id: rumoca_core::DefId,
+    ) -> Option<rumoca_core::Reference> {
+        let (tree, class_index) = (self.ctx.tree, self.ctx.class_index);
+        let owner = class_index.parent_def_id(target_def_id)?;
+        let leaf = class_index.local_name(target_def_id)?;
+        if package_chain_contains_def_id(tree, class_index, outer, owner) {
+            let (outer_name, outer_target) =
+                resolve_function_in_package_chain_exposed(tree, class_index, outer, leaf)?;
+            return Some(retarget_exposed_function_reference(
+                &reference_with_leaf(name, leaf)?,
+                outer_name,
+                &outer.name,
+                outer.def_id,
+                outer_target,
+                class_index,
+            ));
+        }
+        if package_chain_contains_def_id(tree, class_index, &self.ctx.package, owner) {
+            return self.nested_exposed_reference(name, outer, resolved_name, owner, target_def_id);
+        }
+        let owner_name = class_index.qualified_name(owner)?;
+        Some(retarget_exposed_function_reference(
+            &reference_with_leaf(name, leaf)?,
+            format!("{owner_name}.{leaf}"),
+            owner_name,
+            owner,
+            target_def_id,
+            class_index,
+        ))
+    }
+
+    /// `name` as the member `resolved_name` of the inherited nested package:
+    /// the inheriting package's own path, then the nested packages by their
+    /// exposed names, then the member.
+    fn nested_exposed_reference(
+        &self,
+        name: &rumoca_core::Reference,
+        outer: &OverrideTarget,
+        resolved_name: &str,
+        owner: rumoca_core::DefId,
+        target_def_id: rumoca_core::DefId,
+    ) -> Option<rumoca_core::Reference> {
+        let class_index = self.ctx.class_index;
+        let component_ref = name.component_ref()?;
+        let source_leaf = component_ref.parts().last()?;
+        let part = |ident: &str, def_id| rumoca_core::ComponentRefPart {
+            ident: ident.to_string(),
+            span: source_leaf.span,
+            subs: Vec::new(),
+            def_id,
+        };
+        let mut parts = class_index
+            .def_ancestry(outer.def_id)
+            .into_iter()
+            .map(|def_id| Some(part(class_index.local_name(def_id)?, def_id)))
+            .collect::<Option<Vec<_>>>()?;
+        // The nested packages are the classes below the one `outer` inherits
+        // them from; an inherited package keeps its declared name.
+        let nested = class_index.def_ancestry(self.ctx.package.def_id);
+        let declared_in = nested.iter().rposition(|def_id| {
+            package_chain_contains_def_id(self.ctx.tree, class_index, outer, *def_id)
+        })?;
+        for def_id in &nested[declared_in + 1..] {
+            parts.push(part(class_index.local_name(*def_id)?, owner));
+        }
+        let mut leaf = source_leaf.clone();
+        leaf.ident = leaf_segment(resolved_name).to_string();
+        leaf.def_id = target_def_id;
+        parts.push(leaf);
+        let rewritten = component_ref.with_replaced_parts(parts).ok()?;
+        (rewritten.to_var_name().as_str() == resolved_name).then(|| {
+            name.with_rewritten_component_reference(resolved_name.to_string(), rewritten)
+                .without_resolved_function()
+        })
     }
 
     fn reference_belongs_to_override_tree(&self, name: &rumoca_core::Reference) -> bool {

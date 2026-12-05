@@ -73,7 +73,24 @@ pub(super) fn package_chain_contains_def_id(
 ) -> bool {
     let mut chain = Vec::new();
     let mut visited = FxHashSet::default();
-    collect_package_chain(tree, class_index, &package.name, &mut chain, &mut visited);
+    // An inherited nested package is exposed under a name that names no class
+    // (`P.Decay.Inner` for `P.Method.Inner`); its chain starts at its own class.
+    match class_index.get_by_qualified_name(&package.name) {
+        Some(class_def) => {
+            collect_package_chain_from_class(tree, class_index, class_def, &mut chain, &mut visited)
+        }
+        None => {
+            if let Some(class_def) = class_index.get(package.def_id) {
+                collect_package_chain_from_class(
+                    tree,
+                    class_index,
+                    class_def,
+                    &mut chain,
+                    &mut visited,
+                );
+            }
+        }
+    }
     chain.contains(&query_def_id)
 }
 
