@@ -34,6 +34,12 @@ pub struct ExpansionReport {
     /// placement check refused, so the fold kept a copying layout. Each one
     /// is a disagreement between the plan and the target: a defect.
     pub issued_carry_disagreements: u64,
+    /// Folds with an issued in-place carry that left the in-place path before
+    /// the traced layout was tried (the plain layout was unsafe, or the fold
+    /// captures state or has slots the in-place loop does not take), so they
+    /// copy the carry. Not a defect by itself, but the place a missed in-place
+    /// carry would hide.
+    pub issued_carry_off_path: u64,
 }
 
 impl ExpansionReport {
@@ -310,6 +316,15 @@ pub(crate) fn issued_carry_disagreement() {
     LEDGER.with(|cell| {
         if let Some(ledger) = cell.borrow_mut().as_mut() {
             ledger.report.issued_carry_disagreements += 1;
+        }
+    });
+}
+
+/// Record one fold with an issued in-place carry that did not run in place.
+pub(crate) fn issued_carry_off_path() {
+    LEDGER.with(|cell| {
+        if let Some(ledger) = cell.borrow_mut().as_mut() {
+            ledger.report.issued_carry_off_path += 1;
         }
     });
 }

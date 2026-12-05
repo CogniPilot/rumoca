@@ -169,6 +169,9 @@ impl ProgramLowerer<'_, '_> {
         )? {
             return Ok(());
         }
+        if !issued.is_empty() {
+            crate::expansion::issued_carry_off_path();
+        }
         let FoldFrames {
             carried_cells,
             capture_cells,
