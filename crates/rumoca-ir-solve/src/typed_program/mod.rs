@@ -68,6 +68,9 @@ pub use program::{
     SolveUnaryToken, TypedProgram, TypedProgramBuilder, index_forms, invariant_guard,
     promoted_concatenate_dimensions,
 };
+pub use program::{
+    SolveFrameLayout, SolveFramePool, SolvePooledProgram, SolveRegionField, SolveRegionStep,
+};
 pub use types::{
     SolveArithmeticProfile, SolveIntegerDomain, SolveRealFormat, SolveScalarType,
     SolveTypeConstructionError, SolveValue, SolveValueKind, SolveValueType,

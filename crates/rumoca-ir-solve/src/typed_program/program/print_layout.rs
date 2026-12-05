@@ -17,8 +17,12 @@ use super::{
 use crate::{SolveArithmeticProfile, SolveScalarType};
 
 mod constant_tables;
+mod frame;
 mod storage;
 use constant_tables::ConstantTables;
+pub use frame::{
+    SolveFrameLayout, SolveFramePool, SolvePooledProgram, SolveRegionField, SolveRegionStep,
+};
 use storage::{StorageInputs, StorageLayout};
 
 /// Everything a C printer reads beside the program: the loads read in place,
