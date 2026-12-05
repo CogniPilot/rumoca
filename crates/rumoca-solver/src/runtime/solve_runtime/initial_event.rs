@@ -155,6 +155,58 @@ impl ScalarExecutionView<'_> {
         )
     }
 
+    /// The values the initialization projection last read, kept only when its
+    /// plan holds discretes.
+    ///
+    /// MLS §8.6: the initial equations hold together with the equations of a
+    /// `when initial()`. The projection before the initial event boundary held
+    /// every discrete its rows read at the value it had then; a `when` body
+    /// that runs at the boundary, while `initial()` is true, may set one
+    /// (`u0 = level`).
+    fn initialization_projection_inputs(
+        &self,
+        p: &[f64],
+    ) -> Result<Option<Vec<f64>>, RuntimeSolveError> {
+        let holds_discretes = self
+            .model
+            .problem
+            .initialization
+            .projection_plan()
+            .iterates_discretes;
+        holds_discretes
+            .then(|| copy_runtime_values(p, "initialization projection inputs"))
+            .transpose()
+    }
+
+    /// Project the initialization unknowns again when the values they were
+    /// last projected from moved while `initial()` is true, so that a
+    /// `fixed = false` parameter or a free state an initial equation defines
+    /// from such a discrete (`p0 = u0 + ..`) follows it. Returns whether the
+    /// projection changed a value.
+    fn reproject_after_an_initial_when(
+        &self,
+        projected_from: &mut Option<Vec<f64>>,
+        y: &mut [f64],
+        p: &mut [f64],
+        t: f64,
+        tol: f64,
+        max_iters: usize,
+    ) -> Result<bool, RuntimeSolveError> {
+        let Some(from) = projected_from.as_mut() else {
+            return Ok(false);
+        };
+        if !self.initial_event_flag(p) || !crate::runtime_values_changed(from, p, tol) {
+            return Ok(false);
+        }
+        let before_y = copy_runtime_values(y, "initialization projection y")?;
+        from.copy_from_slice(p);
+        self.project_initial_variables(y, p, t, tol, max_iters)?;
+        let reprojected = crate::runtime_values_changed(&before_y, y, tol)
+            || crate::runtime_values_changed(from, p, tol);
+        from.copy_from_slice(p);
+        Ok(reprojected)
+    }
+
     pub fn apply_projected_initial_event_boundary<P>(
         &self,
         input: ProjectedInitialEventInput<'_>,
@@ -197,35 +249,10 @@ impl ScalarExecutionView<'_> {
         // the start point is committed below, the same refresh reads the
         // committed history, so the first event iteration of the transient
         // analysis sees the initialization value.
-        // MLS §8.6: the initial equations hold together with the equations of
-        // a `when initial()`. The projection before this boundary held every
-        // discrete its rows read at the value it had then; a `when` body that
-        // runs here, while `initial()` is true, may set one (`u0 = level`), so
-        // a `fixed = false` parameter or a free state an initial equation
-        // defines from it (`p0 = u0 + ..`) is projected again from the values
-        // this pass left, whenever they moved since the last projection.
-        let holds_discretes = self
-            .model
-            .problem
-            .initialization
-            .projection_plan()
-            .iterates_discretes;
-        let mut projected_from = holds_discretes
-            .then(|| copy_runtime_values(p, "initialization projection inputs"))
-            .transpose()?;
+        let mut projected_from = self.initialization_projection_inputs(p)?;
         let mut project_algebraics = |y: &mut [f64], p: &mut [f64], t: f64| {
-            let mut reprojected = false;
-            if let Some(from) = projected_from.as_mut()
-                && self.initial_event_flag(p)
-                && crate::runtime_values_changed(from, p, tol)
-            {
-                let before_y = copy_runtime_values(y, "initialization projection y")?;
-                from.copy_from_slice(p);
-                self.project_initial_variables(y, p, t, tol, max_iters)?;
-                reprojected = crate::runtime_values_changed(&before_y, y, tol)
-                    || crate::runtime_values_changed(from, p, tol);
-                from.copy_from_slice(p);
-            }
+            let reprojected =
+                self.reproject_after_an_initial_when(&mut projected_from, y, p, t, tol, max_iters)?;
             let projected = project_algebraics(y, p, t)?;
             Ok(self.refresh_initial_delay_identity(t, y, p, tol)? | projected | reprojected)
         };
