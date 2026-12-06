@@ -127,6 +127,8 @@ pub(crate) struct RecompileContext {
     pub(crate) source: String,
     pub(crate) filename: String,
     pub(crate) roots: Vec<String>,
+    /// Whether the session put rumoca's embedded numerics on the path.
+    pub(crate) numerics: bool,
 }
 
 #[pyclass(module = "rumoca", unsendable)]
@@ -708,7 +710,10 @@ impl Model {
         overrides: &[(String, StructuralOverride)],
     ) -> ApiResult<Model> {
         let ctx = &self.recompile;
-        let mut session = CompileSession::new(SessionConfig::default());
+        let mut session = CompileSession::new(SessionConfig {
+            user_numerics: ctx.numerics,
+            ..SessionConfig::default()
+        });
         session.set_structural_overrides(overrides);
         let (result, name) = crate::compile_source_in_session(
             &mut session,

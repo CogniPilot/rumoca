@@ -312,6 +312,10 @@ pub struct ModelOptions {
     /// depend on the branch; that is not checked.
     #[arg(long)]
     pub retain_parameter_guards: bool,
+
+    /// Put rumoca's embedded numerics packages (`Rumoca.*`) on the model's path.
+    #[arg(long)]
+    pub numerics: bool,
 }
 
 /// `compile`/`check` model input: the required model-file positional plus the
@@ -1134,6 +1138,7 @@ fn run_configured_simulation(args: SimCommandArgs) -> Result<()> {
                     .map(|path| path.to_string_lossy().to_string())
                     .collect(),
                 retain_parameter_guards: false,
+                numerics: false,
             },
         };
         init_debug_tracing(&args.diagnostics)?;
@@ -1723,6 +1728,7 @@ fn compile_with_inferred_model(
         .model(&model)
         .verbose(verbose)
         .retain_parameter_guards(args.options.retain_parameter_guards)
+        .numerics(args.options.numerics)
         .source_roots(&source_roots);
     let result = compiler.compile_file(&args.model_file)?;
     Ok((result, model))
@@ -1751,6 +1757,7 @@ fn compile_early_ir_with_inferred_model(
                 .model(&model)
                 .verbose(verbose)
                 .retain_parameter_guards(args.options.retain_parameter_guards)
+                .numerics(args.options.numerics)
                 .source_roots(&source_roots);
             let flat = compiler.compile_file_flat(&args.model_file)?;
             Ok(EarlyIrArtifact::Flat {
@@ -1776,6 +1783,7 @@ pub(crate) fn compile_dae_with_inferred_model(
         .model(&model)
         .verbose(verbose)
         .retain_parameter_guards(args.options.retain_parameter_guards)
+        .numerics(args.options.numerics)
         .source_roots(&source_roots);
     let result = compiler.compile_file_dae(&args.model_file)?;
     Ok((result, model))
