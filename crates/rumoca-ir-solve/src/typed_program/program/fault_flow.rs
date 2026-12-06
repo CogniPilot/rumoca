@@ -12,8 +12,9 @@
 
 use super::{
     LaneExactness, SolveAssertionMessage, SolveBinaryOperator, SolveFiniteCheck, SolveOperation,
-    SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlot, SolveSpannedOperation,
-    SolveStorageClass, SolveTensorViewAxis, SolveUnaryOperator, SolveValueType,
+    SolveProgramRegion, SolveRegisterId, SolveScalarType, SolveSlot, SolveSlotAccess,
+    SolveSpannedOperation, SolveStorageClass, SolveTensorViewAxis, SolveUnaryOperator,
+    SolveValueType,
 };
 use crate::SolveValueKind;
 use crate::fault::{FaultClass, FaultKind};
@@ -135,6 +136,40 @@ impl<'a> SolveIntegerIntervals<'a> {
         self.flow.intervals.iter().copied()
     }
 
+    /// The zero-based axes guaranteed inside the tensor by this entered
+    /// region. Each dynamic subscript is a one-based Modelica coordinate.
+    #[must_use]
+    pub fn proven_subscript_axes(self, program: &super::TypedProgram, index: usize) -> Vec<usize> {
+        use SolveOperation as O;
+        let Some(operation) = program.operations().get(index) else {
+            return vec![];
+        };
+        match operation.operation() {
+            O::ProjectElementDynamic {
+                aggregate, indices, ..
+            }
+            | O::UpdateElement {
+                aggregate, indices, ..
+            }
+            | O::SelectElement {
+                aggregate, indices, ..
+            } => {
+                let extents = program.register_types()[aggregate.index()].dimensions();
+                indices
+                    .iter()
+                    .zip(extents)
+                    .enumerate()
+                    .filter_map(|(axis, (&register, &extent))| {
+                        self.register(register)
+                            .is_some_and(|bound| bound.within(1, i64::from(extent)))
+                            .then_some(axis)
+                    })
+                    .collect()
+            }
+            _ => vec![],
+        }
+    }
+
     /// The intervals of region body `index` of operation `operation`, under
     /// the intervals of its captures and binders. A map has region 0; a fold
     /// its transition 0 and its predicate 1; a conditional or an assigned
@@ -156,6 +191,7 @@ fn slot_intervals(slots: &[SolveSlot], inputs: &[Interval]) -> Vec<Interval> {
             (slot.storage() == SolveStorageClass::Input)
                 .then(|| next.next().flatten())
                 .flatten()
+                .filter(|_| slot.access() == SolveSlotAccess::ReadOnly)
         })
         .collect()
 }

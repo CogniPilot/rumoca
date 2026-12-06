@@ -144,12 +144,13 @@ for (size_t k=1; k<{{ count }}; ++k) {
 {% endif -%}
 {% elif op.operation in ["project_element", "project_element_dynamic", "update_element"] -%}
 {% set shape = program.register_types[op.aggregate].dimensions -%}
+{% set proven = op.proven_subscript_axes|default([]) -%}
 { size_t index=0;
 {% for index in op.indices -%}
 {% if op.operation == "project_element" -%}
 index=index*{{ shape[loop.index0] }}+{{ index }};
 {% else -%}
-{{ bounds(index, shape[loop.index0]) -}}
+{% if loop.index0 not in proven %}{{ bounds(index, shape[loop.index0]) }}{% endif -%}
 index=index*{{ shape[loop.index0] }}+(size_t)(r{{ index }}[0]-1);
 {% endif -%}
 {% endfor -%}
@@ -221,9 +222,12 @@ for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {
 {#- Dynamic one-based element read that yields the fallback instead of
     failing when any coordinate is out of range. -#}
 {% set shape = program.register_types[op.aggregate].dimensions -%}
-{ size_t index=0; int in_range=1;
+{% set proven = op.proven_subscript_axes|default([]) -%}
+{ size_t index=0; {{ "const " if proven|length == op.indices|length else "" }}int in_range=1;
 {% for index in op.indices -%}
+{% if loop.index0 not in proven -%}
 if (r{{ index }}[0]<1 || r{{ index }}[0]>{{ shape[loop.index0] }}) in_range=0;
+{% endif -%}
 index=index*{{ shape[loop.index0] }}+(in_range ? (size_t)(r{{ index }}[0]-1) : 0);
 {% endfor -%}
 {{ dst }}[0]=in_range ? r{{ op.aggregate }}[index] : r{{ op.out_of_range }}[0];

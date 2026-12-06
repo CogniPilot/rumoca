@@ -86,6 +86,7 @@ fn scatter_updates_only_the_carried_array_after_a_successful_pass() {
             .render(minijinja::context! { table => families.owners_value() })
             .unwrap();
         assert_eq!(source.contains("delta->index=index"), !capture);
+        assert_eq!(source.contains("]>4) return 1;"), last > 4, "{source}",);
         source.push_str(&format!(
             r#"
 int main(void) {{
