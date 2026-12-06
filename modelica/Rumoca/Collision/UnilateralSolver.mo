@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// The scaled Newton termination follows MuJoCo 3.11.0's engine_solver.c.
+// Copyright 2021 DeepMind Technologies Limited
+// https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_solver.c
 within Rumoca.Collision;
 package UnilateralSolver "Newton solve for coupled contact and dry friction rows"
   function solve "Solve generalized acceleration with regularized constraint forces"
@@ -14,9 +17,11 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     input Real warmAcceleration[size(free, 1)] = free
       "Previous constrained acceleration, checked against the unconstrained start";
     input Real lineSearchTolerance = 1e-26 "Solver tolerance times the line search tolerance";
+    input Real scaledTolerance = 0 "Positive to use inertia-scaled primal Newton termination";
     output Real acceleration[size(free, 1)];
     output Real force[size(reference, 1)] "Unilateral or bounded dry friction multipliers";
     output Boolean converged;
+    output Integer steps "Accepted Newton steps";
   protected
     Real residual[size(reference, 1)];
     Real gradient[size(free, 1)];
@@ -25,6 +30,11 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     Real warmResidual[size(reference, 1)];
     Real massCorrection[size(free, 1)];
     Real inertiaTrace;
+    Real scale;
+    Real scaledGradient;
+    Real improvement;
+    Real decrement;
+    Real alpha;
     Boolean quadratic[size(reference, 1)];
     Boolean rowQuadratic;
     Boolean factorChanged;
@@ -35,6 +45,7 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
   algorithm
     assert(maxIterations > 0 and tolerance > 0 and lineSearchTolerance >= 0,
       "The Newton iteration count and tolerance must be positive and the line search tolerance nonnegative");
+    assert(scaledTolerance >= 0, "The scaled Newton tolerance must be nonnegative");
     for i in 1:size(reference, 1) loop
       assert(regularization[i] > 0, "Constraint regularization must be positive");
       assert(frictionLimit[i] >= 0, "Dry friction limits must be nonnegative");
@@ -54,11 +65,28 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     massCorrection := mass * (acceleration - free);
     (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     inertiaTrace := sum(mass[i,i] for i in 1:size(mass, 1));
+    scale := 0;
+    steps := 0;
+    improvement := 0;
+    converged := false;
+    if scaledTolerance > 0 then
+      scale := 1 / inertiaTrace;
+      scaledGradient := scale * sqrt(gradient * gradient);
+      if scaledGradient < scaledTolerance then
+        // The zero-step certificate uses the inertia as its preconditioner.
+        direction := solveFactored(factorPositiveDefinite(mass), gradient);
+        if max(0, 0.5 * scale * (gradient * direction)) < scaledTolerance then
+          converged := true;
+          return;
+        end if;
+      end if;
+    end if;
     quadratic := fill(false, size(reference, 1));
     rowChange := fill(0, size(reference, 1));
     upper := zeros(size(free, 1), size(free, 1));
-    for iteration in 1:maxIterations loop
-      if not (max(abs(gradient)) > tolerance) then
+    for iteration in 0:maxIterations loop
+      if scaledTolerance == 0 and
+         (iteration == maxIterations or not (max(abs(gradient)) > tolerance)) then
         break;
       end if;
       factorChanged := false;
@@ -70,7 +98,7 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
       end for;
       // Mass, row Jacobians and regularization stay fixed throughout one
       // solve. A row changes the Hessian only at a quadratic boundary.
-      factorValid := iteration > 1;
+      factorValid := iteration > 0;
       if factorValid and factorChanged then
         (upper, factorValid) := updateNewtonFactor(upper, jacobian, regularization, rowChange);
       end if;
@@ -78,9 +106,29 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
         upper := factorNewtonMatrix(mass, jacobian, regularization, quadratic);
       end if;
       direction := solveFactored(upper, -gradient);
-      (acceleration, residual, massCorrection) := newtonStep(
+      if scaledTolerance > 0 then
+        scaledGradient := scale * sqrt(gradient * gradient);
+        decrement := max(0, -0.5 * scale * (gradient * direction));
+        converged := if iteration == 0 then
+            scaledGradient < scaledTolerance and decrement < scaledTolerance
+          else
+            (improvement > 0 and improvement < scaledTolerance) or
+            scaledGradient < scaledTolerance or decrement < scaledTolerance;
+        if converged or iteration == maxIterations then
+          return;
+        end if;
+      end if;
+      (acceleration, residual, massCorrection, alpha, improvement) := newtonStep(
         mass, jacobian, regularization, frictionLimit, acceleration, direction, residual,
         massCorrection, lineSearchTolerance * inertiaTrace);
+      if scaledTolerance > 0 then
+        if alpha == 0 then
+          converged := true;
+          return;
+        end if;
+        improvement := scale * improvement;
+      end if;
+      steps := steps + 1;
       (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     end for;
     // Check the returned state directly so rounding in the incremental
@@ -116,9 +164,11 @@ cost terms.</p>
     input Real free[size(mass, 1)];
     input Real frictionLimit[size(jacobian, 1)];
     input Real warmAcceleration[size(mass, 1)];
+    input Real scaledTolerance = 0;
     output Real acceleration[size(free, 1)];
     output Real force[size(reference, 1)];
     output Boolean converged;
+    output Integer steps[2] "Accepted Newton steps in each block";
   protected
     Integer dofs = size(mass, 1);
     Integer rows = size(jacobian, 1);
@@ -131,6 +181,8 @@ cost terms.</p>
     Real secondForce[secondRowCapacity];
     Boolean firstConverged;
     Boolean secondConverged;
+    Integer firstSteps;
+    Integer secondSteps;
   algorithm
     assert(split > 0 and split < dofs and secondRowCapacity > 0,
       "Contact block dimensions must allow both blocks and a nonempty row buffer");
@@ -153,18 +205,19 @@ cost terms.</p>
       end for;
     end if;
     if not separate then
-      (acceleration, force, converged) := solve(mass, jacobian, regularization, reference, free,
-        frictionLimit=frictionLimit, warmAcceleration=warmAcceleration);
+      (acceleration, force, converged, firstSteps) := solve(mass, jacobian, regularization, reference, free,
+        frictionLimit=frictionLimit, warmAcceleration=warmAcceleration, scaledTolerance=scaledTolerance);
+      steps := {firstSteps, 0};
       return;
     end if;
 
-    (firstAcceleration, force, firstConverged) := solve(
+    (firstAcceleration, force, firstConverged, firstSteps) := solve(
       mass[1:split, 1:split], jacobian[:, 1:split], regularization,
       {if inSecondBlock[row] then 0 else reference[row] for row in 1:rows},
       free[1:split], frictionLimit={if inSecondBlock[row] then 0 else frictionLimit[row] for row in 1:rows},
-      warmAcceleration=warmAcceleration[1:split]);
+      warmAcceleration=warmAcceleration[1:split], scaledTolerance=scaledTolerance);
     if secondCount > 0 then
-      (secondAcceleration, secondForce, secondConverged) := solve(
+      (secondAcceleration, secondForce, secondConverged, secondSteps) := solve(
         mass[split+1:dofs, split+1:dofs],
         {{if i <= secondCount then jacobian[secondRows[i], j] else 0
           for j in split+1:dofs} for i in 1:secondRowCapacity},
@@ -172,16 +225,18 @@ cost terms.</p>
         {if i <= secondCount then reference[secondRows[i]] else 0 for i in 1:secondRowCapacity},
         free[split+1:dofs],
         frictionLimit={if i <= secondCount then frictionLimit[secondRows[i]] else 0 for i in 1:secondRowCapacity},
-        warmAcceleration=warmAcceleration[split+1:dofs]);
+        warmAcceleration=warmAcceleration[split+1:dofs], scaledTolerance=scaledTolerance);
       for i in 1:secondCount loop
         force[secondRows[i]] := secondForce[i];
       end for;
     else
       secondAcceleration := free[split+1:dofs];
       secondConverged := true;
+      secondSteps := 0;
     end if;
     acceleration := cat(1, firstAcceleration, secondAcceleration);
     converged := firstConverged and secondConverged;
+    steps := {firstSteps, secondSteps};
   end solveTwoBlocks;
 
 protected
@@ -347,12 +402,12 @@ protected
     output Real candidate[size(acceleration, 1)];
     output Real nextResidual[size(residual, 1)];
     output Real nextMassCorrection[size(mass, 1)];
+    output Real alpha;
+    output Real improvement;
   protected
     Real rowDirection[size(jacobian, 1)];
     Real massDirection[size(mass, 1)];
     Real curvature;
-    Real alpha;
-    Real improvement;
     Real directionNorm;
   algorithm
     directionNorm := sqrt(direction * direction);
@@ -360,6 +415,8 @@ protected
       candidate := acceleration;
       nextResidual := residual;
       nextMassCorrection := massCorrection;
+      alpha := 0;
+      improvement := 0;
       return;
     end if;
     rowDirection := jacobian * direction;

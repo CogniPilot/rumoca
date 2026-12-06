@@ -2,6 +2,7 @@
 model ArticulatedContactProbe
   constant Integer dofs = 26;
   constant Integer rows = 48;
+  constant Real scaledTolerance = 0;
   input Real mass[dofs, dofs] = identity(dofs);
   input Real jacobian[rows, dofs] = zeros(rows, dofs);
   input Real regularization[rows] = ones(rows);
@@ -13,6 +14,7 @@ model ArticulatedContactProbe
   output Real acceleration[dofs];
   output Real force[rows];
   output Boolean converged;
+  output Real solverSteps[2] "Accepted Newton steps per supplied block";
 protected
   function solveRows
     input Real mass[:, size(mass, 1)];
@@ -22,19 +24,24 @@ protected
     input Real free[size(mass, 1)];
     input Real frictionLimit[size(jacobian, 1)];
     input Real warmAcceleration[size(mass, 1)];
+    input Real scaledTolerance;
     output Real acceleration[size(mass, 1)];
     output Real force[size(jacobian, 1)];
     output Real convergence;
+    output Real solverSteps[2];
   protected
     Boolean converged;
+    Integer steps[2];
   algorithm
-    (acceleration, force, converged) := Rumoca.Collision.UnilateralSolver.solveTwoBlocks(
-      20, 10, mass, jacobian, regularization, reference, free, frictionLimit, warmAcceleration);
+    (acceleration, force, converged, steps) := Rumoca.Collision.UnilateralSolver.solveTwoBlocks(
+      20, 10, mass, jacobian, regularization, reference, free, frictionLimit, warmAcceleration,
+      scaledTolerance);
     convergence := if converged then 1 else 0;
+    solverSteps := steps;
   end solveRows;
   Real convergence;
 equation
-  (acceleration, force, convergence) = solveRows(mass, jacobian, regularization, reference, free,
-    frictionLimit, if useWarmStart then warmAcceleration else free);
+  (acceleration, force, convergence, solverSteps) = solveRows(mass, jacobian, regularization, reference, free,
+    frictionLimit, if useWarmStart then warmAcceleration else free, scaledTolerance);
   converged = convergence > 0.5;
 end ArticulatedContactProbe;
