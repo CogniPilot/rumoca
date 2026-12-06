@@ -123,6 +123,17 @@ obligation:
 | ME-DEP-001 | Deployment admission consumes `FmiCodegenView` into one private `FmiDeploymentView` retaining its exact model, metadata, indicator inventory, root-location and CS-step owners plus checked declared capabilities. It checks independent Float64 time, unique accessor kinds and coverage of every published variable without applying C event/recursion/storage restrictions. The C backend consumes that product and retains its capabilities through its existing execution-profile checks; no raw constructor, owned-root escape or second capability checker exists. Deployment admission alone is not execution admission or an FMU. | `rumoca-ir-solve::fmi::deployment` | Exact retained-owner controls; missing/duplicate accessor refusals; a source component rejected by C still reaches neutral deployment admission; unchanged C rendering/capability refusals. fixed-canary qualification remains pending |
 | ME-BATCH-001 | A generated typed numeric getter validates every reference, kind, buffer and flattened count before executing the first public observation. One successful complete public observation (ME-EVENT-002/006 and ME-PROJ-001/005) supplies consecutive ordinary time/Y/P copies within that synchronous request: these copies perform no setters, time advance, event commit, callbacks or model evaluation. This follows the linked kernel's single atomic observation coordinate, not a claim that arbitrary repeated numerical refreshes are bit-identical. Request-local readiness expires on return and is invalidated before a derivative/indicator reference executes its distinct settling/evaluation; any following ordinary reference requires a new complete public observation. No failed observation issues readiness. Empty requests retain their existing no-observation outcome, including after a latched fatal assertion; malformed requests refuse without mutation. Reuse MUST NOT add an instance cache, dirty bit, owner-only memo or weaken source-positioned assertion and full-input failure semantics (SPEC_0036). | `rumoca-phase-codegen` shared FMI 3 numeric getter over the checked component inventory | Independent generated-C batched/separate/duplicate/empty controls; legal input mutation; mixed derivative/indicator/ordinary ordering; scalar-event first-fault/rollback; fatal no-publication/replay; malformed sentinel buffers and unchanged instance storage |
 
+For ordinary FMI 3 public reads, Solve may prove that the successful exact
+algebraic refresh already evaluated the one invocation covered by all ordinary
+error-assertion actions. The observation must name that same issued pure-call
+owner and consume the same direct parameter ranges or bit-identical literal
+arguments according to the register-version proof. The admitted schedule has
+no residual fallback, and its assignment only writes solver coordinates. The
+ordinary getter uses that execution to satisfy the error-assertion observation.
+Failure still follows the original refresh rollback and diagnostic path.
+Accepted-point, event and warning checks keep their own execution boundaries.
+The proof adds no retained runtime state across retries or public requests.
+
 The shared C Co-Simulation executor also accepts this target-level option.
 
 During an adaptive Co-Simulation interval, Solve IR can admit retention of

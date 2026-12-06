@@ -876,7 +876,7 @@ static {{ prefix }}Status update_assertion_memory(ModelInstance* m) {
 }
 {%- endmacro %}
 
-{%- macro assertion_lifecycle(prefix, scalar_events=none, accepted=false, retain_static=false) %}
+{%- macro assertion_lifecycle(prefix, scalar_events=none, accepted=false, retain_static=false, refresh_discharges_assertions=false) %}
 static {{ prefix }}Status settle_values(ModelInstance* m) {
     if (m->assertion_failed) return {{ prefix }}Error;
     if (refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -888,7 +888,12 @@ static {{ prefix }}Status rmc_observe(ModelInstance* m);
 /* The values a public read observes: settled, then the rows a public
    observation recomputes. */
 static {{ prefix }}Status settle_public_values(ModelInstance* m) {
+{%- if refresh_discharges_assertions %}
+    /* The exact refresh has already checked the same error-only call. */
+    if (m->assertion_failed || refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- else %}
     if (settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
 {%- if scalar_events %}
     return rmc_observe(m);
 {%- else %}

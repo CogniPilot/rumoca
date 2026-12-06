@@ -490,6 +490,11 @@ impl FmiCCodegenView {
             "accepted_assertions",
             &self.discrete_order.accepted_actions.contains(&true),
         )?;
+        entries.serialize_entry(
+            "refresh_discharges_assertions",
+            &crate::assertion_observation::RefreshAssertionDischarge::derive(self.model())
+                .is_some(),
+        )?;
         Ok(())
     }
 }
