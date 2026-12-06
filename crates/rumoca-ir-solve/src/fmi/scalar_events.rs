@@ -312,9 +312,19 @@ fn repeatable_guarded_rhs(problem: &SolveProblem) -> bool {
             _ => None,
         })
         .collect::<Option<Vec<_>>>();
-    let Some(writes) = writes else {
+    let Some(mut writes) = writes else {
         return false;
     };
+    writes.sort_unstable_by_key(|range| range.start);
+    if writes.windows(2).any(|pair| pair[0].end > pair[1].start)
+        || problem
+            .clocks
+            .activation_parameter_indices
+            .iter()
+            .any(|lane| writes.iter().any(|range| range.contains(lane)))
+    {
+        return false;
+    }
 
     struct GuardedReads<'a>(&'a [Range<usize>]);
 

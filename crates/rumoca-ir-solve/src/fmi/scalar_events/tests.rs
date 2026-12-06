@@ -229,4 +229,11 @@ fn a_guarded_rhs_reuses_only_reads_held_through_the_settle_loop() {
     assert!(super::repeatable_guarded_rhs(&problem));
     problem.discrete.guarded_assignments[0] = guarded_hold(LinearOp::LoadP { dst: 0, index: 1 });
     assert!(!super::repeatable_guarded_rhs(&problem));
+
+    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadP { dst: 0, index: 0 }, 3);
+    assert!(!super::repeatable_guarded_rhs(&problem));
+
+    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadP { dst: 0, index: 0 }, 2);
+    problem.clocks.activation_parameter_indices = vec![2];
+    assert!(!super::repeatable_guarded_rhs(&problem));
 }
