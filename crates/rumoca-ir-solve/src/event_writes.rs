@@ -93,21 +93,22 @@ impl SolveProblem {
             }
         }
         for update in &discrete.structured_updates {
+            let ScalarSlot::P { index, .. } = update.target.base else {
+                continue;
+            };
             let domain = match discrete.structured_rhs.nodes.get(update.node_index)? {
                 ComputeNode::Map { domain, .. } | ComputeNode::AffineStencil { domain, .. } => {
                     domain
                 }
                 _ => return None,
             };
-            if let ScalarSlot::P { index, .. } = update.target.base {
-                let span = update.target.map.output_span(domain).ok()?;
-                let start = index.checked_add(span.start)?;
-                let end = index.checked_add(span.end)?;
-                if end > self.layout.p_scalars() {
-                    return None;
-                }
-                writes.parameters.extend(start..end);
+            let span = update.target.map.output_span(domain).ok()?;
+            let start = index.checked_add(span.start)?;
+            let end = index.checked_add(span.end)?;
+            if end > self.layout.p_scalars() {
+                return None;
             }
+            writes.parameters.extend(start..end);
         }
         writes.opaque = false;
         Some(self.event_iteration_parameters_with_writes(writes))
