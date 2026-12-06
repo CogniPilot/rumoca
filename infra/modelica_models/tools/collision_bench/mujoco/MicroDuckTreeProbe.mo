@@ -73,14 +73,9 @@ model MicroDuckTreeProbe "Assemble unconstrained dynamics in the MuJoCo velocity
     Real massRight[dofs,dofs];
     Real correctedBias[dofs];
   algorithm
-    bodyPosition := zeros(bodies, 3);
-    bodyRotation := zeros(bodies, 3, 3);
-    bodyPosition[1,:] := trunkPosition;
-    bodyRotation[1,:,:] := Quat.to_DCM(trunkOrientation);
+    (bodyPosition, bodyRotation) := Tree.revoluteTreePose(parent, mountPosition, mount,
+      axis, jointPosition - referencePosition, trunkPosition, Quat.to_DCM(trunkOrientation));
     for i in 1:hinges loop
-      bodyPosition[i + 1,:] := bodyPosition[parent[i + 1],:] + bodyRotation[parent[i + 1],:,:] * mountPosition[i,:];
-      bodyRotation[i + 1,:,:] := bodyRotation[parent[i + 1],:,:] * mount[i,:,:] *
-        Tree.axisRotation(axis[i,:], jointPosition[i] - referencePosition[i]);
       jointAxis[i,:] := bodyRotation[i + 1,:,:] * axis[i,:];
     end for;
     worldToTrunk := transpose(bodyRotation[1,:,:]);

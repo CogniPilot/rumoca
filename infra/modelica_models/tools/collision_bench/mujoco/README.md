@@ -454,6 +454,25 @@ advance the state, including collision detection and row assembly. The
 full feedback times also include observations, ONNX execution, and servo
 commands.
 
+To include the world transforms Ocean Web consumes, build the pose fixtures
+with the same FMI 3 LS-Wasm compile command. The comparison workflow exposes
+these choices under **Body pose readback for both engines**.
+
+- `--rig-control-interval=MicroDuckPoseIntervalProbe.fmu` publishes all
+  15 body transforms together with the integrated state every 20 ms of
+  simulation time. Use this in place of the normal control interval flag.
+- `--control-interval=MicroDuckControlIntervalProbe.fmu --sampled-rig=MicroDuckRigPose.fmu --rig-sim-hz=1.5`
+  publishes 45 poses in 30 simulated seconds. This corresponds to a 30 Hz
+  display at 20× real time. Both engines advance all 6,000 physics steps
+  and evaluate the policy 1,500 times in that interval.
+
+Both timings include packing the final world position and orientation of
+each link. The untimed correctness pass independently recomputes those
+transforms with MuJoCo from the same generalized coordinates. The reported
+pose error isolates forward kinematics. Trajectory agreement between the
+two engines is checked separately. The benchmark ends at pose publication,
+before GPU rendering.
+
 Add `--feedback-seconds=30` for sustained timing on the same capture.
 The duration must cover the recorded command sequence and be a multiple
 of the 20 ms policy period. Both engines still check the original 2.8 s

@@ -10,6 +10,14 @@ on:
         description: Extend each motion to 30 simulated seconds and check trajectory agreement
         type: boolean
         default: false
+      pose_output:
+        description: Body pose readback for both engines
+        type: choice
+        options:
+          - state-only
+          - every-policy-tick
+          - 30-fps-at-20x
+        default: state-only
       require_faster:
         description: Require Rumoca to beat MuJoCo on every motion
         type: boolean
@@ -54,6 +62,7 @@ jobs:
           REQUIRE_FASTER: ${{ inputs.require_faster }}
           WARM_START: ${{ inputs.warm_start }}
           SUSTAINED: ${{ inputs.sustained }}
+          POSE_OUTPUT: ${{ inputs.pose_output }}
         run: |
           nix develop .#ci-microduck-benchmark --command bash <<'BENCHMARK'
           set -euo pipefail
@@ -72,10 +81,22 @@ jobs:
           npm run build --prefix "$pollen/app"
           npm install --prefix "$deps" --no-save \
             @mujoco/mujoco@3.11.0 @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
+          interval_models=(MicroDuckControlIntervalProbe)
+          interval_flags=(--control-interval="$bench/fmu/MicroDuckControlIntervalProbe.fmu")
+          case "$POSE_OUTPUT" in
+            every-policy-tick)
+              interval_models=(MicroDuckPoseIntervalProbe)
+              interval_flags=(--rig-control-interval="$bench/fmu/MicroDuckPoseIntervalProbe.fmu")
+              ;;
+            30-fps-at-20x)
+              interval_models+=(MicroDuckRigPose)
+              interval_flags+=(--sampled-rig="$bench/fmu/MicroDuckRigPose.fmu" --rig-sim-hz=1.5)
+              ;;
+          esac
           for model in DampedContactProbe CoupledContactProbe ArticulatedContactProbe ArticulatedStepProbe \
             MicroDuckTreeProbe MicroDuckConstraintSystemProbe MicroDuckFreeMotionProbe MicroDuckConstraintAssemblyProbe \
             MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckPackedGroundConstraintProbe \
-            MicroDuckPrimalStepProbe MicroDuckGroundStepProbe MicroDuckControlIntervalProbe MicroDuckArenaPolicyProbe; do
+            MicroDuckPrimalStepProbe MicroDuckGroundStepProbe "${interval_models[@]}" MicroDuckArenaPolicyProbe; do
             "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" \
               --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
           done
@@ -111,7 +132,7 @@ jobs:
             --floor-manifolds="$bench/fmu/MicroDuckPackedGroundProbe.fmu" \
             --ground-rows="$bench/fmu/MicroDuckPackedGroundConstraintProbe.fmu" \
             --ground-and-step="$bench/fmu/MicroDuckGroundStepProbe.fmu" \
-            --control-interval="$bench/fmu/MicroDuckControlIntervalProbe.fmu" \
+            "${interval_flags[@]}" \
             --arena-policy="$bench/fmu/MicroDuckArenaPolicyProbe.fmu" \
             --walking-onnx="$pollen/app/public/policies/BEST_alpha_walking.onnx" \
             --sitstand-onnx="$pollen/app/public/policies/BEST_alpha_sitstand.onnx" \

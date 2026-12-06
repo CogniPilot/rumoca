@@ -21,11 +21,23 @@ const fusedRowsArchive = valueFlag('fused-rows');
 const floorArchive = valueFlag('floor-manifolds');
 const groundRowsArchive = valueFlag('ground-rows');
 const groundStepArchive = valueFlag('ground-and-step');
-const intervalArchive = valueFlag('control-interval');
+const stateIntervalArchive = valueFlag('control-interval');
+const rigIntervalArchive = valueFlag('rig-control-interval');
+const sampledRigArchive = valueFlag('sampled-rig');
+const rigRateFlag = valueFlag('rig-sim-hz');
+const rigHz = Number(rigRateFlag);
+assert(!sampledRigArchive || stateIntervalArchive, 'Use --sampled-rig with --control-interval');
+assert(Boolean(sampledRigArchive) === (rigRateFlag !== null) &&
+  (!sampledRigArchive || (Number.isFinite(rigHz) && rigHz > 0)),
+  'Specify --sampled-rig and a positive --rig-sim-hz together');
+assert(!(stateIntervalArchive && rigIntervalArchive), 'Choose one control interval FMU');
+const intervalArchive = stateIntervalArchive ?? rigIntervalArchive;
 const policyArchive = valueFlag('arena-policy');
 const walkingOnnx = valueFlag('walking-onnx');
 const sittingOnnx = valueFlag('sitstand-onnx');
 const pairedMujoco = valueFlag('paired-mujoco');
+const publishRig = Boolean(rigIntervalArchive || sampledRigArchive);
+assert(!publishRig || pairedMujoco, 'Rig publication requires --paired-mujoco to validate the body transforms');
 const durationFlag = valueFlag('feedback-seconds');
 const feedbackSeconds = Number(durationFlag);
 assert(!args.some(argument => argument === '--feedback-seconds' || argument.startsWith('--feedback-seconds=')),
@@ -691,9 +703,9 @@ async function comparePartitionedPlant() {
   function fixed(component, names, values) {
     component.write_bound(component.bind_inputs(JSON.stringify(names)), Float64Array.from(values));
   }
-  function stage(component, inputs, outputs) {
+  function stage(component, inputs, outputs, extraNames = []) {
     const input = component.bind_inputs(JSON.stringify(inputs.flatMap(field => indexed(...field))));
-    const output = component.bind_outputs(JSON.stringify(outputs.flatMap(field => indexed(...field))));
+    const output = component.bind_outputs(JSON.stringify(outputs.flatMap(field => indexed(...field)).concat(extraNames)));
     const buffer = new Float64Array(inputs.reduce((size, [, ...shape]) =>
       size + shape.reduce((product, count) => product * count, 1), 0));
     return (...blocks) => {
@@ -718,7 +730,12 @@ async function comparePartitionedPlant() {
     const step = await openStage(sparseStepArchive, 'partitioned-step');
     const groundStep = groundStepArchive ? await openStage(groundStepArchive, 'ground-and-step') : null;
     const intervalPlant = intervalArchive ? await openStage(intervalArchive, 'control-interval') : null;
+    const posePlant = sampledRigArchive ? await openStage(sampledRigArchive, 'sampled-rig') : null;
     const geometry = robotGeometry();
+    if (posePlant) {
+      const poseFields = geometry.filter(([name]) => ['mountPosition','mountOrientation','axis','referencePosition'].includes(name));
+      fixed(posePlant, poseFields.flatMap(field => indexed(...field)), poseFields.flatMap(([name]) => bodyParameters[name]));
+    }
     for (const component of [tree, fused, fusedRows, intervalPlant].filter(Boolean)) {
       fixed(component, geometry.flatMap(field => indexed(...field)),
         geometry.flatMap(([name]) => bodyParameters[name]));
@@ -838,10 +855,20 @@ async function comparePartitionedPlant() {
 
     const intervalOutputs = [['acceleration', dofs], ['positionNext', nq], ['velocityNext', dofs],
       ['force', rows], ['convergence']];
+    const rigNames = [];
+    if (publishRig) {
+      const origins = indexed('rigPosition', robotBodies, 3);
+      const rotations = indexed('rigRotation', robotBodies, 3, 3);
+      for (let body = 0; body < robotBodies; body++) {
+        rigNames.push(...origins.slice(3*body,3*body+3), ...rotations.slice(9*body,9*body+9));
+      }
+    }
+    const samplePose = posePlant ? stage(posePlant, [['position', 7 + hinges]], [], rigNames) : null;
+    const stateOutputCount = 2*dofs + nq + rows + 1;
     const advancePlant = intervalPlant ? stage(intervalPlant, [
       ...motionState, ['planeOrigin', 3], ['planeNormal', 3], ['margin'],
       ...(exerciseWarmStart ? [['warmAcceleration', dofs]] : []),
-    ], intervalOutputs) : null;
+    ], intervalOutputs, rigIntervalArchive ? rigNames : []) : null;
     const advanceGroundStep = groundStep ? stage(groundStep, [
       ['massMatrix', dofs, dofs], ['freeAcceleration', dofs], ['bodyOrigin', bodies, 3], ...worldPose.slice(1),
       ['position', nq], ['velocity', dofs], ['planeOrigin', 3], ['planeNormal', 3], ['margin'],
@@ -876,7 +903,9 @@ async function comparePartitionedPlant() {
     function advance(packet, source, reference) {
       const start = performance.now();
       if (source === 'control-interval') {
-        const actual = advancePlant(packet.state, packet.effort, floorPose, packet.warm);
+        const result = advancePlant(packet.state, packet.effort, floorPose, packet.warm);
+        const actual = rigIntervalArchive ? result.subarray(0,stateOutputCount) : result;
+        if (rigIntervalArchive) packet.rig = result.subarray(stateOutputCount);
         times[3] += performance.now() - start;
         if (reference) verifyStep(reference, actual);
         return actual;
@@ -1019,6 +1048,12 @@ async function comparePartitionedPlant() {
           'Expected each reference motion to contain policy steps');
         assert(!pairedWarmStart || exerciseWarmStart, 'Warm paired replay needs a recorded acceleration seed for every frame');
         const controlPeriod = 4 * timestep;
+        assert(!sampledRigArchive || rigHz * controlPeriod <= 1, 'Pose sampling exceeds the policy rate');
+        // Both engines publish on identical integrated ticks, independent of timing noise.
+        function publishAfterTick(tick) {
+          if (!sampledRigArchive) return publishRig;
+          return Math.floor((tick + 1) * controlPeriod * rigHz) > Math.floor(tick * controlPeriod * rigHz);
+        }
         const extendedTicks = Math.round(feedbackSeconds / controlPeriod);
         if (durationFlag !== null) {
           assert(Number.isSafeInteger(extendedTicks) && Math.abs(extendedTicks * controlPeriod - feedbackSeconds) <= 1e-9,
@@ -1029,7 +1064,7 @@ async function comparePartitionedPlant() {
         const bytes = await readFile(pairedMujoco);
         assert.equal(createHash('sha256').update(bytes).digest('hex'), modelSha256, 'MuJoCo model does not match the capture');
         const vfs = new mu.MjVFS();
-        let referenceModel, referenceData;
+        let referenceModel, referenceData, poseData;
         try {
           vfs.addBuffer('reference.mjb', bytes);
           referenceModel = mu.MjModel.from_binary_path('reference.mjb', vfs);
@@ -1065,6 +1100,20 @@ async function comparePartitionedPlant() {
             setWarmStart(replaySolver, enabled);
           }
           referenceData = new mu.MjData(referenceModel);
+          // Match the body order consumed by Ocean Web's MicroDuck renderer.
+          const rigBodies = publishRig ? ['trunk_base','yaw2roll','hip_l','upper_leg_left','leg',
+            'ankle_left','neck','neck_pitch','yaw_roll_motion','jaw_soft','bearing_roll','hip_l_2',
+            'upper_leg_right','leg_2','ankle_right'].map(name => referenceModel.body(name).id) : [];
+          if (publishRig) poseData = new mu.MjData(referenceModel);
+          function readMujocoRig(data, out) {
+            // mj_step advances qpos after computing kinematics. Publish the integrated pose.
+            mu.mj_kinematics(referenceModel,data);
+            const position = data.xpos, rotation = data.xmat;
+            for (const [i, body] of rigBodies.entries()) {
+              out.set(position.subarray(3*body,3*body+3),12*i);
+              out.set(rotation.subarray(9*body,9*body+9),12*i+3);
+            }
+          }
           if (scaledTolerance > 0) {
             if (intervalPlant) fixed(intervalPlant, ['substeps'], [1]);
             const steps = replaySolver.bind_outputs(JSON.stringify(indexed('solverSteps', 2)));
@@ -1093,10 +1142,26 @@ async function comparePartitionedPlant() {
             assert(i >= 0, `Missing initial state for ${trajectory.task}`);
             const recordedTicks = trajectory.policyInputs.length;
             const timedTicks = durationFlag === null ? recordedTicks : extendedTicks;
+            const expectedRig = new Float64Array(rigBodies.length * 12);
+            let maxBodyPositionError = 0, maxRotationEntryError = 0, checkedPoses = 0;
+            function checkRig(position, rig) {
+              checkedPoses++;
+              poseData.qpos.set(position);
+              readMujocoRig(poseData,expectedRig);
+              assert.equal(rig.length, expectedRig.length);
+              for (let k=0; k<rig.length; k++) {
+                const delta=Math.abs(rig[k]-expectedRig[k]);
+                if (k%12<3) maxBodyPositionError=Math.max(maxBodyPositionError,delta);
+                else maxRotationEntryError=Math.max(maxRotationEntryError,delta);
+              }
+              assert(maxBodyPositionError<=1e-12 && maxRotationEntryError<=1e-12,
+                `Final body pose differs from forward kinematics at ${trajectory.task}`);
+            }
             function rumocaTrial() {
               const interval = { ...packets[i], effort: new Float64Array(hinges+dofs) };
               return {
                 state: () => [interval.state.subarray(0,nq),interval.velocity],
+                rig: () => samplePose ? samplePose(interval.state.subarray(0, 7 + hinges)) : interval.rig,
                 step(control,tick) {
                   interval.effort.set(control);
                   advanceInterval(interval,trajectory.task,tick);
@@ -1104,6 +1169,7 @@ async function comparePartitionedPlant() {
               };
             }
             function mujocoTrial() {
+              const rig = publishRig ? new Float64Array(rigBodies.length * 12) : null;
               mu.mj_resetData(referenceModel,referenceData);
               referenceData.qpos.set(frames[i].position);
               referenceData.qvel.set(frames[i].velocity);
@@ -1111,13 +1177,14 @@ async function comparePartitionedPlant() {
               mu.mj_forward(referenceModel,referenceData);
               return {
                 state: () => [referenceData.qpos,referenceData.qvel],
+                rig: () => { readMujocoRig(referenceData, rig); return rig; },
                 step(control) {
                   referenceData.ctrl.set(control);
                   for (let substep=0; substep<4; substep++) mu.mj_step(referenceModel,referenceData);
                 },
               };
             }
-            async function run(makeTrial, ticks, capture = false) {
+            async function run(makeTrial, ticks, capture = false, verifyRig = false) {
               const driver = makeTrial();
               const states = capture ? [] : null;
               let previous = zeroAction;
@@ -1131,7 +1198,9 @@ async function comparePartitionedPlant() {
                 const control = servoCommand(previous);
                 const beforePhysics = performance.now();
                 driver.step(control,tick);
+                const rig = publishAfterTick(tick) ? driver.rig() : null;
                 physicsMs += performance.now() - beforePhysics;
+                if (verifyRig && rig) checkRig(driver.state()[0],rig);
                 if (states) {
                   const [nextPosition, nextVelocity] = driver.state();
                   states.push([...nextPosition, ...nextVelocity]);
@@ -1155,7 +1224,8 @@ async function comparePartitionedPlant() {
             }
             const capture = durationFlag !== null;
             const reference = await run(mujocoTrial, timedTicks, capture);
-            const candidate = await run(rumocaTrial, timedTicks, capture);
+            const candidate = await run(rumocaTrial, timedTicks, capture, publishRig);
+            if (publishRig) assert(checkedPoses > 0, 'No poses sampled in the timed interval');
             maximumError = {};
             const recordedReference = reference.states?.[recordedTicks - 1] ?? reference.endpoint;
             const recordedCandidate = candidate.states?.[recordedTicks - 1] ?? candidate.endpoint;
@@ -1223,6 +1293,9 @@ async function comparePartitionedPlant() {
                 },
               },
               mujoco:summarize(samples.mujoco), speedup, maximumError, samples,
+              ...(publishRig && { rig: { checkedTicks:checkedPoses, bodies:rigBodies.length,
+                samplesPerSimulatedSecond: sampledRigArchive ? rigHz : 1 / controlPeriod,
+                maxPositionEntryErrorMeters:maxBodyPositionError, maxRotationEntryError } }),
               ...(recordedColdMaximumError && { recordedColdMaximumError }),
               ...(extendedFeedback && { extendedFeedback }),
             }));
@@ -1236,6 +1309,7 @@ async function comparePartitionedPlant() {
               `Rumoca must lead in paired physics and feedback time for every motion. Slower motions: ${slowerMotions.join(', ')}`);
           }
         } finally {
+          poseData?.delete();
           referenceData?.delete();
           referenceModel?.delete();
           vfs.delete();

@@ -321,6 +321,33 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       end for;
     end solveSPD;
 
+    function revoluteTreePose "Body origins and rotations in world coordinates for a free-root revolute tree"
+      input Integer parent[:] "Body 1 is the root; each other parent precedes its children";
+      input Real offset[size(parent,1)-1,3](each unit="m") "Joint origin in its parent body";
+      input Real mount[size(parent,1)-1,3,3] "Joint mount to parent body rotation";
+      input Real axis[size(parent,1)-1,3] "Unit hinge axes in the mount frames";
+      input Real angle[size(parent,1)-1](each unit="rad");
+      input Real rootPosition[3](each unit="m");
+      input Real rootRotation[3,3] "Root body to world rotation";
+      output Real position[size(parent,1),3](each unit="m");
+      output Real rotation[size(parent,1),3,3] "Body to world rotations";
+    protected
+      Integer p;
+    algorithm
+      assert(size(parent,1) >= 1, "Expected a root body");
+      assert(parent[1] == 0, "The root must have parent zero");
+      position := zeros(size(parent,1),3);
+      rotation := zeros(size(parent,1),3,3);
+      position[1,:] := rootPosition;
+      rotation[1,:,:] := rootRotation;
+      for i in 2:size(parent,1) loop
+        p := parent[i];
+        assert(p > 0 and p < i, "Body data must be a parent-first tree");
+        position[i,:] := position[p,:] + rotation[p,:,:] * offset[i-1,:];
+        rotation[i,:,:] := rotation[p,:,:] * mount[i-1,:,:] * axisRotation(axis[i-1,:], angle[i-1]);
+      end for;
+    end revoluteTreePose;
+
     function floatingTreeMassBias "CRBA mass and RNEA bias for a free root and revolute tree"
       input Integer parent[:] "Root is body 1 with parent 0; every other parent precedes its child";
       input Real offset[size(parent, 1) - 1, 3](each unit = "m") "Parent-frame vector to each joint origin [m]";
