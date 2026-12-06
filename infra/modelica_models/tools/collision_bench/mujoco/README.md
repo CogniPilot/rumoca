@@ -489,7 +489,36 @@ The [MicroDuck engine comparison workflow](../../../../../.github/workflows/micr
 builds the FMI 3 LS-Wasm fixtures and the pinned Pollen simulator on one
 runner, captures the arena and policy inputs, and uploads the timing
 report. Run the workflow in report mode while tuning performance. Enable
-`require_faster` to enforce the speed test.
+`require_faster` to enforce the speed test. The workflow defaults to
+matched warm starts. Clear `warm_start` to time cold starts, or select
+`sustained` to run the 30-second trajectory check in the same job.
+
+### Matched MicroDuck feedback benchmark, December 2026
+
+On an AMD Ryzen 9 5950X, Rumoca and MuJoCo each ran in WebAssembly on
+the same logical CPU with the live, single-threaded Pollen ONNX policy.
+The table gives simulated seconds per wall-clock second for a 2.8-second
+motion without rendering. The four rounds ran cold, warm, warm, cold.
+Each cell uses the median wall time of 12 trials, alternating engines
+within each round. Both solvers accepted exactly 512 cold Newton steps
+and 301 warm Newton steps over the same 105 captured states.
+
+| Motion | Rumoca cold | MuJoCo cold | Rumoca warm | MuJoCo warm |
+| --- | ---: | ---: | ---: | ---: |
+| Standing | 19.68× | 27.74× | 24.79× | 30.09× |
+| Walking | 29.15× | 35.66× | 26.85× | 33.31× |
+| Sitting | 25.62× | 33.84× | 28.75× | 33.92× |
+
+A separate six-trial, 30-second warm run on the same machine reached
+23.33× standing and 27.85× sitting while passing the full trajectory
+checks. MuJoCo reached 31.73× and 39.00×, respectively. Walking failed
+the trajectory check with 1.41 m between the final trunk positions.
+In the reference arena the feet can contact the heightfield, and the
+jaw reaches the top edge of a finite wall. The integrated Rumoca fixture
+currently supplies an infinite floor. These results cover the headless
+arena plant. The Ocean Web worker uses a separate plant.
+
+### Earlier partitioned-plant timing
 
 | Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
 | --- | ---: | ---: | ---: | ---: |

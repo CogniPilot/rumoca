@@ -2,6 +2,14 @@ name: MicroDuck engine comparison
 on:
   workflow_dispatch:
     inputs:
+      warm_start:
+        description: Use the previous acceleration to initialize both Newton solvers
+        type: boolean
+        default: true
+      sustained:
+        description: Extend each motion to 30 simulated seconds and check trajectory agreement
+        type: boolean
+        default: false
       require_faster:
         description: Require Rumoca to beat MuJoCo on every motion
         type: boolean
@@ -44,6 +52,8 @@ jobs:
       - name: Run the paired MicroDuck replay
         env:
           REQUIRE_FASTER: ${{ inputs.require_faster }}
+          WARM_START: ${{ inputs.warm_start }}
+          SUSTAINED: ${{ inputs.sustained }}
         run: |
           nix develop .#ci-microduck-benchmark --command bash <<'BENCHMARK'
           set -euo pipefail
@@ -81,6 +91,12 @@ jobs:
           wait "$server" || true
           trap - EXIT
           flags=()
+          if [[ "$WARM_START" = true ]]; then
+            flags+=(--paired-warm-start)
+          fi
+          if [[ "$SUSTAINED" = true ]]; then
+            flags+=(--feedback-seconds=30)
+          fi
           if [[ "$REQUIRE_FASTER" = true ]]; then
             flags+=(--require-faster)
           fi
