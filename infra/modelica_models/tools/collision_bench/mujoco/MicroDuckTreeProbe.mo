@@ -30,12 +30,12 @@ protected
   Real inertiaRotation[bodies,3,3];
   Real spatialInertia[bodies,6,6];
   Real worldToTrunk[3,3];
-  Real basisChange[dofs,dofs];
   Real localVelocity[dofs];
-  Real basisDerivative[dofs];
+  Real linearBasisDerivative[3];
   Real localMass[dofs,dofs];
   Real localBias[dofs];
-  Real unusedAcceleration[dofs];
+  Real massRight[dofs,dofs];
+  Real correctedBias[dofs];
 equation
   for i in 1:hinges loop
     mount[i,:,:] = Quat.to_DCM(mountOrientation[i,:]);
@@ -54,16 +54,20 @@ equation
   worldToTrunk = transpose(bodyRotation[1,:,:]);
   // MuJoCo orders world linear and body angular velocities first. The
   // floating-tree kernel orders body angular and body linear velocities first.
-  basisChange[1:6,1:6] = [zeros(3,3), identity(3); worldToTrunk, zeros(3,3)];
-  basisChange[1:6,7:dofs] = zeros(6,hinges);
-  basisChange[7:dofs,1:6] = zeros(hinges,6);
-  basisChange[7:dofs,7:dofs] = identity(hinges);
-  localVelocity = basisChange * velocity;
+  localVelocity = cat(1, velocity[4:6], worldToTrunk * velocity[1:3], velocity[7:dofs]);
   // The derivative of the rotating linear-velocity basis contributes to bias.
-  basisDerivative = cat(1, zeros(3), -cross(localVelocity[1:3], localVelocity[4:6]), zeros(hinges));
-  (localMass, localBias, unusedAcceleration) = Tree.floatingTreeDynamics(parent, mountPosition,
+  linearBasisDerivative = -cross(localVelocity[1:3], localVelocity[4:6]);
+  (localMass, localBias) = Tree.floatingTreeMassBias(parent, mountPosition,
     mount, axis, jointPosition - referencePosition, localVelocity, spatialInertia,
-    armature, worldToTrunk * gravity, zeros(dofs));
-  massMatrix = transpose(basisChange) * localMass * basisChange;
-  bias = transpose(basisChange) * (localBias + localMass * basisDerivative);
+    armature, worldToTrunk * gravity);
+  // Only the three linear coordinates rotate. The other coordinates move
+  // directly to their new positions in the basis.
+  massRight[:,1:3] = localMass[:,4:6] * worldToTrunk;
+  massRight[:,4:6] = localMass[:,1:3];
+  massRight[:,7:dofs] = localMass[:,7:dofs];
+  massMatrix[1:3,:] = transpose(worldToTrunk) * massRight[4:6,:];
+  massMatrix[4:6,:] = massRight[1:3,:];
+  massMatrix[7:dofs,:] = massRight[7:dofs,:];
+  correctedBias = localBias + localMass[:,4:6] * linearBasisDerivative;
+  bias = cat(1, transpose(worldToTrunk) * correctedBias[4:6], correctedBias[1:3], correctedBias[7:dofs]);
 end MicroDuckTreeProbe;

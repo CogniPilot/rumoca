@@ -321,7 +321,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       end for;
     end solveSPD;
 
-    function floatingTreeDynamics "CRBA mass and RNEA bias for a free root and revolute tree"
+    function floatingTreeMassBias "CRBA mass and RNEA bias for a free root and revolute tree"
       input Integer parent[:] "Root is body 1 with parent 0; every other parent precedes its child";
       input Real offset[size(parent, 1) - 1, 3](each unit = "m") "Parent-frame vector to each joint origin [m]";
       input Real fixedRotation[size(parent, 1) - 1, 3, 3] "Joint-mount frame -> parent-body rotation";
@@ -331,10 +331,8 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real inertia[size(parent, 1), 6, 6] "Body spatial inertias about their frame origins";
       input Real armature[size(parent, 1) - 1](each unit = "kg.m2") "Reflected joint inertias, nonnegative";
       input Real gravityBody[3](each unit = "m/s2") "World gravity resolved in root-body coordinates";
-      input Real effort[size(parent, 1) + 5] "Root-body {torque; force}, then shaft torques BEFORE armature";
       output Real massMatrix[size(parent, 1) + 5, size(parent, 1) + 5];
       output Real bias[size(parent, 1) + 5] "Coriolis, centrifugal and gravity efforts";
-      output Real acceleration[size(parent, 1) + 5] "Body-coordinate derivative of root {w; v}, then joint accelerations";
     protected
       Integer n = size(parent, 1);
       Real transform[size(parent, 1), 6, 6];
@@ -416,6 +414,25 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
           end if;
         end for;
       end for;
+    end floatingTreeMassBias;
+
+    function floatingTreeDynamics "Free acceleration, mass and bias for a floating revolute tree"
+      input Integer parent[:] "Root is body 1 with parent 0; every other parent precedes its child";
+      input Real offset[size(parent, 1) - 1, 3](each unit = "m");
+      input Real fixedRotation[size(parent, 1) - 1, 3, 3];
+      input Real axis[size(parent, 1) - 1, 3];
+      input Real angle[size(parent, 1) - 1](each unit = "rad");
+      input Real speed[size(parent, 1) + 5];
+      input Real inertia[size(parent, 1), 6, 6];
+      input Real armature[size(parent, 1) - 1](each unit = "kg.m2");
+      input Real gravityBody[3](each unit = "m/s2");
+      input Real effort[size(parent, 1) + 5] "Root-body {torque; force}, then shaft torques BEFORE armature";
+      output Real massMatrix[size(parent, 1) + 5, size(parent, 1) + 5];
+      output Real bias[size(parent, 1) + 5] "Coriolis, centrifugal and gravity efforts";
+      output Real acceleration[size(parent, 1) + 5] "Body-coordinate derivative of root {w; v}, then joint accelerations";
+    algorithm
+      (massMatrix, bias) := floatingTreeMassBias(parent, offset, fixedRotation, axis, angle, speed,
+        inertia, armature, gravityBody);
       acceleration := solveSPD(massMatrix, effort - bias);
       annotation(Documentation(info = "<html><p>Free-root tree dynamics by the composite rigid-body and recursive Newton-Euler algorithms (Featherstone, <i>Rigid Body Dynamics Algorithms</i>, 2008). It reuses this package's spatial transforms and cross products; it does not change the component dynamics or select an integrator.</p><p>Body 1 is free, and each following body has one revolute joint. The generalized ordering is root angular velocity, root linear velocity, then joints in body order. Root velocities and their coordinate derivatives are resolved in the root body. Thus world linear acceleration is <code>transpose(T)*(acceleration[4:6] + cross(w,v))</code>, where T maps world to root coordinates. Fixed rotations map the joint-mount frame to the parent body; offsets are resolved in the parent body. Spatial inertia is about each body's frame origin, as returned by <a href=\"modelica://Rumoca.MultiBodyLie.Math.spatialInertia\">spatialInertia</a>.</p><p>The first six effort entries are a wrench at the root origin. Joint effort is applied shaft torque before reflected armature acceleration, not the component's net <code>tau</code>. Other body loads and contacts are absent. Inputs require a topologically ordered tree, valid rotations and positive-definite physical inertia; no regularization or invented inertia is supplied. The dense mass output is intended for subsequent contact construction, not as a replacement for the existing articulated-body component pass.</p></html>"));
     end floatingTreeDynamics;

@@ -124,8 +124,6 @@ protected
     output Real candidate[size(acceleration, 1)];
   protected
     Real hessian[size(mass, 1), size(mass, 2)];
-    Real rhs[size(mass, 1), 1];
-    Real update[size(mass, 1), 1];
     Real direction[size(mass, 1)];
     Real rowDirection[size(jacobian, 1)];
     Real linearTerm;
@@ -136,7 +134,6 @@ protected
     Integer count;
     Integer left;
     Integer right;
-    Boolean solved;
   algorithm
     hessian := mass;
     columns := fill(0, size(mass, 1));
@@ -165,17 +162,71 @@ protected
         end for;
       end if;
     end for;
-    rhs := zeros(size(mass, 1), 1);
-    rhs[:, 1] := -gradient;
-    (update, solved) := Rumoca.LinearAlgebra.solveSPD(hessian, rhs);
-    assert(solved, "Unilateral constraint Newton system requires positive-definite mass");
-    direction := update[:, 1];
+    direction := solvePositiveDefinite(hessian, -gradient);
     rowDirection := jacobian * direction;
     linearTerm := gradient * direction;
     curvature := direction * (mass * direction);
     alpha := lineMinimum(linearTerm, curvature, residual, rowDirection, regularization, transition);
     candidate := acceleration + alpha * direction;
   end newtonStep;
+
+  function solvePositiveDefinite "Solve the dense Newton matrix with one right-hand side"
+    input Real matrix[:, size(matrix, 1)];
+    input Real rhs[size(matrix, 1)];
+    output Real solution[size(rhs, 1)];
+  protected
+    Real lower[size(rhs, 1), size(rhs, 1)];
+    Real forward[size(rhs, 1)];
+    Real value;
+    Real scale;
+    Real workingEpsilon;
+    Real one;
+    Real floor;
+  algorithm
+    lower := zeros(size(rhs, 1), size(rhs, 1));
+    forward := zeros(size(rhs, 1));
+    solution := zeros(size(rhs, 1));
+    scale := 1.0e-30;
+    for i in 1:size(rhs, 1) loop
+      scale := max(scale, abs(matrix[i,i]));
+    end for;
+    one := scale / scale;
+    workingEpsilon := 1;
+    for bit in 1:60 loop
+      if one + 0.5 * workingEpsilon > one then
+        workingEpsilon := 0.5 * workingEpsilon;
+      end if;
+    end for;
+    floor := size(rhs, 1) * workingEpsilon * scale;
+    // With one right-hand side, substitute as each Cholesky row finishes.
+    // This avoids packing and transposing the factor for triangular solves.
+    for i in 1:size(rhs, 1) loop
+      for j in 1:i loop
+        value := 0.5 * (matrix[i,j] + matrix[j,i]);
+        for k in 1:j-1 loop
+          value := value - lower[i,k] * lower[j,k];
+        end for;
+        if i == j then
+          assert(value > floor, "Unilateral constraint Newton system requires positive-definite mass");
+          lower[i,i] := sqrt(value);
+        else
+          lower[i,j] := value / lower[j,j];
+        end if;
+      end for;
+      value := rhs[i];
+      for k in 1:i-1 loop
+        value := value - lower[i,k] * forward[k];
+      end for;
+      forward[i] := value / lower[i,i];
+    end for;
+    for i in size(rhs, 1):-1:1 loop
+      value := forward[i];
+      for k in i+1:size(rhs, 1) loop
+        value := value - lower[k,i] * solution[k];
+      end for;
+      solution[i] := value / lower[i,i];
+    end for;
+  end solvePositiveDefinite;
 
   function lineMinimum "Minimize the convex piecewise quadratic cost along a Newton direction"
     input Real linearTerm;

@@ -219,3 +219,20 @@ In six alternating trials, the warm replay measured 0.836 ms per step
 with separate inertial and free-motion components and 0.793 ms with
 the fused component. Both paths matched the same 105 reference states
 with a maximum next-velocity error of `3.78e-15`.
+
+The tree replay computes mass and bias without computing the unused free
+acceleration. Its change of velocity basis rotates the three linear
+coordinates and permutes the others. In eight alternating pairs, these
+changes reduced the median fused-motion stage from 0.123 ms to 0.108 ms.
+The largest difference between the two fused builds was `2.85e-14`
+across the mass, motion, and body-pose outputs.
+
+Solving the Newton matrix directly with one right-hand side reduced the
+median warm constraint-and-integration fixture time from 0.582 ms to
+0.432 ms across six alternating pairs. Both builds matched the reference
+acceleration within `2.10e-13` across all 105 states.
+
+With the fused inertial component and the direct Newton solve together,
+the median warm replay was 0.663 ms per 5 ms step on the same machine.
+The constraint solve and integration took 0.392 ms of that replay.
+The largest next-velocity error was `3.78e-15` against MuJoCo.
