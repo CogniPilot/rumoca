@@ -3,6 +3,8 @@
 {%- set cs_integrate = cs_integrator(fmi) %}
 {%- from "fmi-me-projection.jinja" import refresh_values, workspace_fields, workspace_reset, keep_storage %}
 {%- from "fmi-scalar-events.jinja" import scalar_events, event_reset, cs_events, initial_mode %}
+{%- from "fmi-state-serialization.jinja" import enabled as state_codec_enabled, codec as state_codec %}
+{%- set portable_state = state_codec_enabled(fmi, me_refresh) == "yes" %}
 #include "model.h"
 {% if fmi_constant_parameters|default([])|length > 0 -%}
 #ifdef RMC_CUDA_NUMERIC_LANE
@@ -323,13 +325,17 @@ FMI_EXPORT fmi3Status fmi3SetClock(fmi3Instance i,const fmi3ValueReference vr[],
 
 FMI_EXPORT fmi3Status fmi3GetNumberOfVariableDependencies(fmi3Instance i,fmi3ValueReference vr,size_t* count){(void)i;(void)vr;(void)count;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3GetVariableDependencies(fmi3Instance i,fmi3ValueReference dependent,size_t dependentElements[],fmi3ValueReference independents[],size_t independentElements[],fmi3DependencyKind kinds[],size_t count){(void)i;(void)dependent;(void)dependentElements;(void)independents;(void)independentElements;(void)kinds;(void)count;return fmi3Error;}
-/* An FMU state is a copy of the instance: values, parameters, texts, the
-   refresh policy, and the active reduced chart with any latched basis change.
-   Restoration preserves the lifecycle, interface, logging environment, and
-   lane reports (ME-PROJ-003). Heap builds keep the instance's own factor
-   buffers. Inline builds copy factor data and keys together (ME-PROJ-001). */
+{%- if portable_state %}
+{{ state_codec(solve, fmi, me_refresh, artifact.identities.fmu) }}
+{%- endif %}
+/* A native state copy retains values, parameters, text, refresh policy, and
+   the active reduced chart with any latched basis change. The receiver owns
+   its interface, logging environment, and lane reports (ME-PROJ-003).
+   The serializable Co-Simulation profile restores the captured lifecycle.
+   For other profiles the receiver keeps its lifecycle and heap factor buffers;
+   inline builds copy factor data and keys together (ME-PROJ-001). */
 FMI_EXPORT fmi3Status fmi3GetFMUState(fmi3Instance i, fmi3FMUState* state) {
-    ModelInstance* m = i; if (!m || !state) return fmi3Error;
+    ModelInstance* m = i; if (!m || !state{% if portable_state %} || !rmc_state_valid(m){% endif %}) return fmi3Error;
     ModelInstance* saved = *state ? (ModelInstance*)*state : malloc(sizeof(ModelInstance));
     if (!saved) return fmi3Error;
     if (*state) rmc_release_text(saved);
@@ -338,8 +344,8 @@ FMI_EXPORT fmi3Status fmi3GetFMUState(fmi3Instance i, fmi3FMUState* state) {
     *state = saved; return fmi3OK;
 }
 FMI_EXPORT fmi3Status fmi3SetFMUState(fmi3Instance i, fmi3FMUState state) {
-    ModelInstance* m = i; const ModelInstance* saved = state; if (!m || !saved) return fmi3Error;
-    enum ModelState mode = m->state; enum InterfaceType type = m->type; fmi3InstanceEnvironment environment = m->environment; fmi3LogMessageCallback logger = m->logger;{% if me_refresh.keep.doubles > 0 %}
+    ModelInstance* m = i; const ModelInstance* saved = state; if (!m || !saved{% if portable_state %} || m->type != INTERFACE_CS || !rmc_state_valid(saved){% endif %}) return fmi3Error;
+    enum ModelState mode = {% if portable_state %}saved{% else %}m{% endif %}->state; enum InterfaceType type = m->type; fmi3InstanceEnvironment environment = m->environment; fmi3LogMessageCallback logger = m->logger;{% if me_refresh.keep.doubles > 0 %}
 #if !defined(RMC_INLINE_KEEP)
     double* keep_d = m->rmc_keep_d; size_t* keep_s = m->rmc_keep_s;
 #endif
@@ -368,9 +374,11 @@ FMI_EXPORT fmi3Status fmi3FreeFMUState(fmi3Instance i, fmi3FMUState* state) {
     if (*state) { rmc_release_text(*state); free(*state); *state = NULL; }
     return fmi3OK;
 }
+{%- if not portable_state %}
 FMI_EXPORT fmi3Status fmi3SerializedFMUStateSize(fmi3Instance i,fmi3FMUState state,size_t* size){(void)i;(void)state;(void)size;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3SerializeFMUState(fmi3Instance i,fmi3FMUState state,fmi3Byte bytes[],size_t size){(void)i;(void)state;(void)bytes;(void)size;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3DeserializeFMUState(fmi3Instance i,const fmi3Byte bytes[],size_t size,fmi3FMUState* state){(void)i;(void)bytes;(void)size;(void)state;return fmi3Error;}
+{%- endif %}
 /* Derivative failures retain private numerical/output transactions while
    ending this instance's active simulation. Recovery requires standard Reset
    or a supported saved-state restoration; other instances are unaffected. */

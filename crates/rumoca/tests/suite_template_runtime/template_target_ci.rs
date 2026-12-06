@@ -836,6 +836,7 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "fmi-c-kernel.jinja <- fmi3/scalar_kernel.jinja".to_string(),
             "fmi-me-projection.jinja <- fmi3/me_projection.jinja".to_string(),
             "fmi-scalar-events.jinja <- fmi3/scalar_events.jinja".to_string(),
+            "fmi-state-serialization.jinja <- fmi3/state_serialization.jinja".to_string(),
             "fmi-total-tangent.jinja <- fmi3/total_tangent.jinja".to_string(),
             "fmi-typed-arithmetic.jinja <- fmi3/typed_arithmetic.jinja".to_string(),
             "fmi-typed-functions.jinja <- fmi3/typed_functions.jinja".to_string(),

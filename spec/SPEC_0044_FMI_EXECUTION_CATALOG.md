@@ -220,6 +220,17 @@ cannot declare Co-Simulation, and an FMU cannot claim clocks, native arrays,
 intermediate update, FMU-state serialization, or directional derivatives that
 it does not implement. Negative capability tests are mandatory.
 
+The generated numeric FMI-LS-Wasm Co-Simulation profile declares both state
+capabilities when its persistent values, event histories and solver continuation
+fit the serialized state layout. The artifact identity and wire version bind
+the image to the originating artifact. Decode and structural checks finish
+before installing values or a lifecycle mode. The receiving instance retains its
+host callbacks and allocates its own temporary solver workspace. Profiles with
+owned String values, retained heap factors or reduced charts do not declare
+serialization through this codec. A continued periodic-event trajectory must
+match an uninterrupted instance bit for bit after cross-instance transfer, and
+refused bytes must preserve the entire previous image.
+
 ### 3. FMI-LS-DAE Layered Profile
 
 | Rule | Owner/Where | Brief Justification |

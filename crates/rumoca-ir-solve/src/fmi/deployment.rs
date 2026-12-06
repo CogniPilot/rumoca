@@ -21,6 +21,8 @@ pub struct FmiDeploymentCapabilities {
     pub interfaces: FmiInterfaceProfile,
     pub variable_kinds: Vec<SolveVariableValueKind>,
     pub fmu_state: bool,
+    #[serde(default)]
+    pub serialize_fmu_state: bool,
 }
 
 impl Default for FmiDeploymentCapabilities {
@@ -30,6 +32,7 @@ impl Default for FmiDeploymentCapabilities {
             interfaces: FmiInterfaceProfile::ModelExchangeAndCoSimulation,
             variable_kinds: vec![Real, Integer, Boolean, Enumeration, String],
             fmu_state: true,
+            serialize_fmu_state: false,
         }
     }
 }
@@ -71,6 +74,17 @@ impl FmiCodegenView {
 
 impl FmiDeploymentCapabilities {
     pub(super) fn admit(self, metadata: &FmiMetadata) -> Result<Self, FmiDeploymentError> {
+        if self.serialize_fmu_state
+            && (!self.fmu_state
+                || self.interfaces != FmiInterfaceProfile::CoSimulation
+                || self
+                    .variable_kinds
+                    .contains(&SolveVariableValueKind::String))
+        {
+            return Err(FmiDeploymentError(
+                "state serialization requires the numeric Co-Simulation state profile",
+            ));
+        }
         if !metadata.publication_defaults_complete {
             return Err(FmiDeploymentError(
                 "public FMI inputs need complete checked instantiation defaults",
@@ -165,6 +179,7 @@ mod tests {
             interfaces: FmiInterfaceProfile::CoSimulation,
             variable_kinds: vec![SolveVariableValueKind::Real],
             fmu_state: false,
+            serialize_fmu_state: false,
         };
         let view = view.try_deployment(requested).unwrap();
         assert_eq!(std::ptr::from_ref(view.component().problem()), kernel);
@@ -193,6 +208,26 @@ mod tests {
         };
         assert!(component().try_deployment(requested.clone()).is_err());
         requested.variable_kinds = vec![SolveVariableValueKind::Real; 2];
+        assert!(component().try_deployment(requested).is_err());
+    }
+
+    #[test]
+    fn serialized_state_requires_numeric_co_simulation_and_state_access() {
+        let mut requested = FmiDeploymentCapabilities {
+            interfaces: FmiInterfaceProfile::CoSimulation,
+            variable_kinds: vec![SolveVariableValueKind::Real],
+            fmu_state: false,
+            serialize_fmu_state: true,
+        };
+        assert!(component().try_deployment(requested.clone()).is_err());
+        requested.fmu_state = true;
+        assert!(component().try_deployment(requested.clone()).is_ok());
+        requested
+            .variable_kinds
+            .push(SolveVariableValueKind::String);
+        assert!(component().try_deployment(requested.clone()).is_err());
+        requested.variable_kinds.pop();
+        requested.interfaces = FmiInterfaceProfile::ModelExchangeAndCoSimulation;
         assert!(component().try_deployment(requested).is_err());
     }
 }
