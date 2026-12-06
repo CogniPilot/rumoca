@@ -309,11 +309,14 @@ test('the standing list is read from the checked-in file and refused when malfor
   const repoRoot = new URL('../..', import.meta.url).pathname;
   const checkedIn = readReviewedStageDrops(repoRoot);
   assert.ok(Object.values(checkedIn).every(entry => entry.cause.trim()));
-  // Two entries: the Sim stage of the model whose outcome depends on the runner's CPU class, and the
-  // SimBuild stage of the model whose build now exceeds its budget.
+  // Three entries: the Sim stage of the model whose outcome depends on the runner's CPU class, the
+  // SimBuild stage of the model whose build now exceeds its budget, and the Solve stage of the model
+  // whose lowering runs at the edge of its budget.
   assert.deepEqual(Object.entries(checkedIn).map(([model, entry]) => [model, entry.phase, entry.runner_class]),
     [['Modelica.Electrical.Analog.Examples.Lines.LightningSegmentedTransmissionLine', 'Sim', true],
-      ['Modelica.Fluid.Examples.HeatExchanger.HeatExchangerSimulation', 'SimBuild', undefined]]);
+      ['Modelica.Fluid.Examples.HeatExchanger.HeatExchangerSimulation', 'SimBuild', undefined],
+      ['Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage',
+        'Solve', undefined]]);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'msl-stage-drops-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   assert.deepEqual(readReviewedStageDrops(root), {});
