@@ -762,14 +762,7 @@ impl SolveMeKernel {
             config.start_time,
             config.stop_time,
         );
-        // The Solve IR resolved the indicator table against the model's root
-        // and delay rows; this runtime's root vector must be that vector.
-        if runtime.root_condition_count() != indicator_plan.root_value_count() {
-            return Err(contract(
-                "the runtime root-condition vector differs from the resolved indicator table",
-            ));
-        }
-        let scratch = reserve_indicator_scratch(indicator_plan)?;
+        let scratch = reserve_indicator_scratch(indicator_plan, runtime.root_condition_count())?;
         let reduced_charts = dynamic_chart::build_reduced_charts(&runtime, state_count)
             .map_err(|error| contract(error.to_string()))?;
         #[cfg(feature = "native-wasm")]
