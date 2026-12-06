@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Systems.Humanoid.Microduck;
-partial model PartialArticulatedPlant "Calibration, controls and sampled state of the 15-hinge robot"
+partial model PartialArticulatedPlant "Physical parameters, controls and sampled state of the 15-hinge robot"
   import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
-  parameter A.Geometry rig = A.geometry() "Native MicroDuck calibration";
-  final parameter A.ReferenceInertia referenceInertia = A.referenceInertia(rig);
+  parameter A.Geometry rig = A.geometry() "Body and joint parameters of this MicroDuck";
+  final parameter A.ReferenceInertia referenceInertia = A.referenceInertia(rig)
+    "Contact and joint weights evaluated at zero hinge angles for this rig";
   parameter Real bodyInverseWeight[A.bodies] = referenceInertia.body[:,1]
     "Mean linear inverse inertia at each body centre of mass in the reference pose";
   parameter Real frictionCoefficient(min=0) = 1;

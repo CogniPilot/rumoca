@@ -40,13 +40,13 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
   constant Real beakInHead[3](each unit="m") = {0.0135,0.0224086,-0.0983}
     "Legacy rope grasp point on the upper beak";
 
-  record Geometry
+  record Geometry "Body-frame mass properties and joint geometry for one hardware configuration"
     Real jawLength(unit="m");
     Real mountPosition[hinges,3];
     Real mountRotation[hinges,3,3];
     Real axis[hinges,3];
     Real armature[hinges];
-    Real spatialInertia[bodies,6,6];
+    Real spatialInertia[bodies,6,6] "Rigid-link spatial inertia about each link origin, expressed in its own frame";
   end Geometry;
 
   function geometry "Build the calibrated plant from the authored rigid-body and joint data"
