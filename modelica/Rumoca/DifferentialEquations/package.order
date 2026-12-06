@@ -1,9 +1,13 @@
 RightHandSide
 AcceptedStep
+EmbeddedTrial
+adaptiveEmbeddedStep
 rk4MeanSlope
 rk4Stage
 rk4Dense
 rk4Step
 dormandPrinceTrial
 dormandPrinceStep
+bogackiShampineTrial
+bogackiShampineStep
 interpolateStep

@@ -1,12 +1,6 @@
 within Rumoca.DifferentialEquations;
 function dormandPrinceTrial "Dormand-Prince 5(4) endpoint, embedded error, and Shampine quartic extension"
-  input RightHandSide f;
-  input Real t;
-  input Real x[:];
-  input Real h;
-  output Real xNext[size(x, 1)];
-  output Real error[size(x, 1)] "Fifth-order estimate minus fourth-order estimate";
-  output Real dense[size(x, 1), 4] "Coefficients for interpolateStep";
+  extends EmbeddedTrial;
 protected
   Real k1[size(x, 1)];
   Real k2[size(x, 1)];

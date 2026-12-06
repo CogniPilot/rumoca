@@ -27,6 +27,13 @@ model DifferentialEquationTests "Explicit integrators on nonautonomous and decay
   Real dp[2];
   Real embeddedError[2];
   Real dpDense[2, 4];
+  Real bs[2];
+  Real bsError[2];
+  Real bsDense[2,4];
+  Real bsMiddle[2];
+  Real bsBounded[1];
+  Real bsTime;
+  Boolean bsAccepted;
   Real middle[2];
   Real rkMiddle[2];
   Real adaptive[2];
@@ -49,6 +56,10 @@ model DifferentialEquationTests "Explicit integrators on nonautonomous and decay
 equation
   (rk, rkDense) = DE.rk4Step(polynomial, 1, {1, 0.25}, 0.5);
   (dp, embeddedError, dpDense) = DE.dormandPrinceTrial(polynomial, 1, {1, 0.25}, 0.5);
+  (bs,bsError,bsDense) = DE.bogackiShampineTrial(polynomial,1,{1,0.25},0.5);
+  bsMiddle = DE.interpolateStep({1,0.25},0.5,bsDense,0.4);
+  (bsBounded,bsTime,,,bsAccepted) = CS.proposeStep(
+      function decay(),function DE.bogackiShampineStep(),0,{2},0.2,0.05,{1e-4},1e-6);
   middle = DE.interpolateStep({1, 0.25}, 0.5, dpDense, 0.4);
   rkMiddle = DE.interpolateStep({1, 0.25}, 0.5, rkDense, 0.4);
   (adaptive, accepted, nextStep, adaptiveDense) = DE.dormandPrinceStep(
@@ -65,6 +76,11 @@ equation
   assert(max(abs(dp - rk)) < 1e-12 and max(abs(embeddedError)) < 1e-12, "Embedded pair endpoint");
   assert(abs(middle[1] - 1.2^3) < 1e-12 and abs(middle[2] - 1.2^4/4) < 1e-12,
       "Shampine quartic extension at interior time");
+  assert(abs(bs[1] - 1.5^3) < 1e-12 and abs(bsError[1] + 1/64) < 1e-12
+      and abs(bsMiddle[1] - 1.2^3) < 1e-12,
+      "Bogacki-Shampine third-order endpoint, second-order estimate and cubic extension");
+  assert(bsAccepted and bsTime == 0.05 and abs(bsBounded[1] - 2*(1 - 0.05 + 0.05^2/2 - 0.05^3/6)) < 1e-12,
+      "The Bogacki-Shampine method composes with the Co-Simulation boundary");
   assert(accepted > 0 and accepted < 1 and nextStep > 0, "Retry from the initial point");
   assert(abs(adaptive[1] - exp(-accepted)) < 1e-10
       and abs(adaptive[2] - 100*exp(-accepted)) < 1e-8, "Accepted trajectory after rejection");
