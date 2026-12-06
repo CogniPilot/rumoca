@@ -33,6 +33,8 @@ protected
     input Real frictionImpedanceRatio;
     input Boolean finiteArena = false;
     input Real terrain[65, 65] = zeros(65, 65);
+    input Boolean wallManifolds = false;
+    input MicroDuckFiniteArena.PolygonTopology topology = MicroDuckFiniteArena.PolygonTopology();
     output Real jacobian[rowCapacity, dofs];
     output Real reference[rowCapacity];
     output Real regularization[rowCapacity];
@@ -101,7 +103,7 @@ protected
     if finiteArena then
       (finitePoint, finiteNormal, finiteGap, finiteBody, finiteCount) := MicroDuckFiniteArena.contacts(
         vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
-        bodyOrigin, bodyRotation, terrain, contactSlots);
+        bodyOrigin, bodyRotation, terrain, contactSlots, wallManifolds, topology);
       assert(count + finiteCount <= contactSlots, "Arena contact capacity exceeded");
       for i in 1:contactSlots loop
         if i > finiteCount then

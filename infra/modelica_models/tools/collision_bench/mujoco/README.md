@@ -514,6 +514,8 @@ MuJoCo's CCD. The arena ball uses its existing plane contact. The full
 trajectory gate also applies to this diagnostic comparison. With
 `--clocked-plant`, both Rumoca entry points use the same geometry and the
 replay checks their states, contact forces and Newton iterations.
+Add `--wall-manifolds` to supply the original convex mesh polygons from
+the same MJB, so the finite wall queries can produce multiple witnesses.
 
 Use `--min-feedback-realtime=20` to check a machine against a 20× real-time
 target. Each of standing, walking and sitting must meet the target with

@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package MicroDuckFiniteArena "Finite static geometry in the pinned Pollen benchmark"
+  constant Integer polygonCount = 10829;
+  constant Integer polygonVertexCount = 33858;
+
+  record PolygonTopology "Packed convex mesh faces in the same mesh order as the plane hulls"
+    Real meshFirstPolygon[11] = zeros(11);
+    Real polygonFirstVertex[polygonCount + 1] = zeros(polygonCount + 1);
+    Real polygonVertex[polygonVertexCount] = zeros(polygonVertexCount);
+    Real polygonNormal[polygonCount, 3] = zeros(polygonCount, 3);
+  end PolygonTopology;
+
   function contacts
     input Real vertices[:, 3];
     input Real edgeStart[size(vertices, 1) + 1];
@@ -13,6 +23,8 @@ package MicroDuckFiniteArena "Finite static geometry in the pinned Pollen benchm
     input Real bodyRotation[size(bodyOrigin, 1), 3, 3];
     input Real terrain[65, 65];
     input Integer capacity;
+    input Boolean wallManifolds;
+    input PolygonTopology topology;
     output Real point[capacity, 3];
     output Real normal[capacity, 3];
     output Real gap[capacity];
@@ -37,6 +49,11 @@ package MicroDuckFiniteArena "Finite static geometry in the pinned Pollen benchm
     Real witnessB[3];
     Real axis[3];
     Real distance;
+    Real boxFeature[3, 3];
+    Real meshFeature[3, 3];
+    Real wallPoints[4, 3];
+    Real wallNormal[3];
+    Integer wallCount;
     Real fieldPoint[capacity, 3];
     Real fieldNormal[capacity, 3];
     Real fieldGap[capacity];
@@ -98,16 +115,30 @@ package MicroDuckFiniteArena "Finite static geometry in the pinned Pollen benchm
               end for;
             else
               wallVertices := Rumoca.Collision.ConvexPolytope.boxVertices(zeros(3), identity(3), upper[geom,:]);
-              (distance, witnessA, witnessB, axis, converged) := Rumoca.Collision.ConvexPolytope.contact(
-                wallVertices, hull, -relative, tolerance = 1e-10, maxIterations = 96);
+              (distance, witnessA, witnessB, axis, converged, boxFeature, meshFeature) :=
+                Rumoca.Collision.ConvexPolytope.signedDistanceWithFeatures(wallVertices, hull, -relative,
+                  tolerance = 1e-10, maxIterations = 96, requireSeparationDistance = false);
               assert(converged, "Finite wall query did not converge");
               if distance < 0 then
-                count := count + 1;
-                assert(count <= capacity, "Finite wall contact query exceeded its capacity");
-                point[count,:] := origin[geom,:] + 0.5 * (witnessA + witnessB);
-                normal[count,:] := -axis;
-                gap[count] := distance;
-                contactBody[count] := body;
+                wallPoints := zeros(4, 3);
+                wallPoints[1,:] := 0.5 * (witnessA + witnessB);
+                wallNormal := -axis;
+                wallCount := 1;
+                if wallManifolds then
+                  (wallPoints, wallNormal, wallCount) := clipWall(topology, mesh, meshRotation, wallVertices,
+                    hull, boxFeature, meshFeature, wallPoints[1,:], wallNormal, distance);
+                end if;
+                assert(count + wallCount <= capacity, "Finite wall contact query exceeded its capacity");
+                for i in 1:4 loop
+                  if i > wallCount then
+                    break;
+                  end if;
+                  count := count + 1;
+                  point[count,:] := origin[geom,:] + wallPoints[i,:];
+                  normal[count,:] := wallNormal;
+                  gap[count] := distance;
+                  contactBody[count] := body;
+                end for;
               end if;
             end if;
           end if;
@@ -115,4 +146,58 @@ package MicroDuckFiniteArena "Finite static geometry in the pinned Pollen benchm
       end for;
     end for;
   end contacts;
+
+protected
+  function clipWall
+    input PolygonTopology topology;
+    input Integer mesh;
+    input Real meshRotation[3, 3];
+    input Real wallVertices[8, 3];
+    input Real hull[:, 3];
+    input Real wallFeature[3, 3];
+    input Real hullFeature[3, 3];
+    input Real midpoint[3];
+    input Real penetrationNormal[3];
+    input Real gap;
+    output Real points[4, 3];
+    output Real normal[3];
+    output Integer count;
+  protected
+    constant Integer maxFaces = 2432;
+    constant Integer maxFaceVertices = 59;
+    Integer faceVertices[maxFaces, maxFaceVertices];
+    Integer faceSize[maxFaces];
+    Real faceNormals[maxFaces, 3];
+    Integer faceStart;
+    Integer faceEnd;
+    Integer polygon;
+    Integer beginVertex;
+  algorithm
+    faceStart := integer(topology.meshFirstPolygon[mesh]);
+    faceEnd := integer(topology.meshFirstPolygon[mesh + 1]);
+    assert(faceStart >= 1 and faceEnd > faceStart and faceEnd <= polygonCount + 1 and faceEnd - faceStart <= maxFaces,
+      "Finite wall mesh polygon range must fit the manifold buffer");
+    faceVertices := fill(0, maxFaces, maxFaceVertices);
+    faceSize := fill(0, maxFaces);
+    faceNormals := zeros(maxFaces, 3);
+    for i in 1:maxFaces loop
+      polygon := faceStart + i - 1;
+      if polygon >= faceEnd then
+        break;
+      end if;
+      beginVertex := integer(topology.polygonFirstVertex[polygon]);
+      faceSize[i] := integer(topology.polygonFirstVertex[polygon + 1]) - beginVertex;
+      assert(faceSize[i] >= 3 and faceSize[i] <= maxFaceVertices, "Finite wall polygon must fit the manifold buffer");
+      faceNormals[i,:] := meshRotation * topology.polygonNormal[polygon,:];
+      for j in 1:maxFaceVertices loop
+        if j > faceSize[i] then
+          break;
+        end if;
+        faceVertices[i,j] := integer(topology.polygonVertex[beginVertex + j - 1]);
+      end for;
+    end for;
+    (points, normal, count) := Rumoca.Collision.ConvexManifold.boxHullFromFeatures(
+      wallVertices, identity(3), hull, faceVertices, faceSize, faceNormals,
+      wallFeature, hullFeature, midpoint, penetrationNormal, gap);
+  end clipWall;
 end MicroDuckFiniteArena;

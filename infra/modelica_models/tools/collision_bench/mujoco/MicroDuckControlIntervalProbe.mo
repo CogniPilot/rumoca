@@ -22,5 +22,6 @@ equation
       servoGear, servoGain, servoBias, servoControlRange, servoForceRange, vertices, edgeStart,
       neighbor, firstVertex, bodyIndex, meshMount, meshOrientation, meshRadius, planeOrigin,
       planeNormal, margin, ballRadius, bodyInverseWeight, dryFriction, jointInverseWeight,
-      jointReference, jointImpedance, frictionImpedanceRatio, useWarmStart, warmAcceleration, finiteArena, terrain);
+      jointReference, jointImpedance, frictionImpedanceRatio, useWarmStart, warmAcceleration,
+      finiteArena, terrain, wallManifolds, wallTopology);
 end MicroDuckControlIntervalProbe;

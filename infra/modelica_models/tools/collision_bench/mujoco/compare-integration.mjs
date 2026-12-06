@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { groundGeometryBindings } from './pack-ground-geometry.mjs';
+import { groundGeometryBindings, wallTopologyBindings } from './pack-ground-geometry.mjs';
 
 const args = process.argv.slice(2);
 function valueFlag(name) {
@@ -60,6 +60,9 @@ if (pairedWarmStart) args.splice(warmStartIndex, 1);
 const finiteArenaIndex = args.indexOf('--finite-arena');
 const finiteArena = finiteArenaIndex >= 0;
 if (finiteArena) args.splice(finiteArenaIndex, 1);
+const wallManifoldIndex = args.indexOf('--wall-manifolds');
+const wallManifolds = wallManifoldIndex >= 0;
+if (wallManifolds) args.splice(wallManifoldIndex, 1);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -80,6 +83,7 @@ assert(!pairedMujoco || policyArchive, 'Use --paired-mujoco alongside the arena 
 assert(!requireFaster || pairedMujoco, 'Use --require-faster with the paired MuJoCo replay');
 assert(!pairedWarmStart || pairedMujoco, 'Use --paired-warm-start with the paired MuJoCo replay');
 assert(!finiteArena || (pairedMujoco && intervalArchive), 'Use --finite-arena with --paired-mujoco and --control-interval');
+assert(!wallManifolds || finiteArena, 'Use --wall-manifolds with --finite-arena');
 
 const feedbackPositionTolerance = 2e-3;
 const feedbackVelocityTolerance = 2e-2;
@@ -1150,6 +1154,12 @@ async function comparePartitionedPlant() {
               [1.5, 1.5, 0.0001, 0.1]);
             configure([intervalPlant], indexed('terrain', 65, 65), referenceModel.hfield_data.slice(start, start + 65 * 65));
             configure([intervalPlant], ['finiteArena'], [1]);
+            if (wallManifolds) {
+              for (const [name, shape, values] of wallTopologyBindings(referenceModel, groundGeometry.meshes)) {
+                configure([intervalPlant], indexed(name, ...shape), values);
+              }
+              configure([intervalPlant], ['wallManifolds'], [1]);
+            }
           }
           configureWarmStart(pairedWarmStart);
           const median = values => values.toSorted((a,b)=>a-b).slice(2,4).reduce((sum,value)=>sum+value,0)/2;
