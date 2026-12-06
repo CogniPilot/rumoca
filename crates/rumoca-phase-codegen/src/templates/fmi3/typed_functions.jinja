@@ -286,14 +286,12 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% if issued.omitted|default(false) -%}
 {% elif op.operation == "check_assertion" and op.message.kind == "captures" -%}
 {{ definition(op.message.program.body, child ~ "_message", prefix, assertion_outputs, source_predicate_outputs, device) -}}
-{% elif op.operation == "assigned_conditional" -%}
-{{ definition(op.program.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device) -}}
-{{ definition(op.program.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device) -}}
-{% elif op.operation == "conditional" -%}
+{% elif op.operation in ["conditional", "assigned_conditional"] -%}
+{% set conditional = op.program if op.operation == "assigned_conditional" else op -%}
 {% set branch = branches|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
 {% set direct = patches.direct_branches|selectattr("operation", "equalto", loop.index0)|list -%}
-{{ definition(op.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list) -}}
-{{ definition(op.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list) -}}
+{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list) -}}
+{{ definition(conditional.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% elif op.operation == "fold" -%}

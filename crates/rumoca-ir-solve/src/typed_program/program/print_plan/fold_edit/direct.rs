@@ -59,41 +59,59 @@ pub(super) fn trace(
                     .position(|candidate| *candidate == result)?;
                 initial[carry]
             }
-            SolveOperation::Conditional {
-                destinations,
-                captures,
-                if_true,
-                if_false,
-                ..
-            } => {
-                let output = destinations
-                    .iter()
-                    .position(|&candidate| candidate == result)?;
-                let (yes_input, yes) = arm(if_true.body(), output, captures)?;
-                let (no_input, no) = arm(if_false.body(), output, captures)?;
-                if yes_input != no_input {
-                    return None;
-                }
-                trace.conditionals.push(Conditional {
-                    operation: producer,
-                    yes,
-                    no,
-                });
-                repeated_capture = true;
-                yes_input
-            }
             SolveOperation::Load { slot, .. } => {
                 let argument = input(program, result)?;
                 return (!trace.registers.is_empty()
                     && slot_reads_finished(program, *slot, result, consumer))
                 .then_some((argument, trace));
             }
-            _ => return None,
+            _ => {
+                let (source, branch) = conditional(operation, producer, result)?;
+                trace.conditionals.push(branch);
+                repeated_capture = true;
+                source
+            }
         };
         trace.registers.push(result.index());
         result = previous;
         consumer = producer;
     }
+}
+
+fn conditional(
+    op: &SolveOperation,
+    operation: usize,
+    result: SolveRegisterId,
+) -> Option<(SolveRegisterId, Conditional)> {
+    let (destinations, captures, yes, no) = match op {
+        SolveOperation::Conditional {
+            destinations,
+            captures,
+            if_true,
+            if_false,
+            ..
+        } => (
+            destinations.as_ref(),
+            captures.as_ref(),
+            if_true.as_ref(),
+            if_false.as_ref(),
+        ),
+        SolveOperation::AssignedConditional { program } => (
+            program.destinations(),
+            program.captures(),
+            program.if_true(),
+            program.if_false(),
+        ),
+        _ => return None,
+    };
+    // Assigned states have a separate interface. Only the ordinary result
+    // traces to private carry storage; state checks and publications still run.
+    let output = destinations
+        .iter()
+        .position(|&candidate| candidate == result)?;
+    let (source, yes) = arm(yes.body(), output, captures)?;
+    let (other, no) = arm(no.body(), output, captures)?;
+    (source == other).then_some((source, Conditional { operation, yes, no }))
 }
 
 fn arm(

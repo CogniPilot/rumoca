@@ -68,7 +68,49 @@ fn forward_both<'p>(
     b.store(outputs[2], a0, span(32))
 }
 
-fn owner_for_case(table: &mut Builder, case: Case) -> Owner {
+fn branch<'p>(
+    b: &mut solve::TypedProgramBuilder<'p>,
+    active: solve::ProgramRegister<'p>,
+    args: &[solve::ProgramRegister<'p>],
+    types: Vec<solve::SolveValueType>,
+    case: Case,
+    assigned: bool,
+) -> Result<Vec<solve::ProgramRegister<'p>>, solve::SolveProgramConstructionError> {
+    let duplicate = case == Case::ReadDuplicateAfterWrite;
+    let swap = case == Case::SwapOnFalse;
+    if !assigned {
+        return b.conditional(
+            active,
+            args,
+            types,
+            span(26),
+            |b, inputs, outputs| edit_both(b, inputs, outputs, duplicate),
+            |b, inputs, outputs| forward_both(b, inputs, outputs, swap),
+        );
+    }
+    let tag = b.present_assigned_state(active, span(26))?;
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let (mut next, tags) = b.conditional_assigned(
+        active,
+        (args, &[tag]),
+        (types, vec![boolean]),
+        span(26),
+        |b, inputs, tags, outputs| {
+            edit_both(b, inputs, outputs, duplicate)?;
+            b.store_assigned_state(0, tags[0], span(26))
+        },
+        |b, inputs, tags, outputs| {
+            forward_both(b, inputs, outputs, swap)?;
+            b.store_assigned_state(0, tags[0], span(26))
+        },
+    )?;
+    let present = b.assigned_state_is_present(tags[0], span(26))?;
+    let absent = b.constant(solve::SolveValue::real(profile(), -1.0), span(26))?;
+    next[2] = b.select(present, next[2], absent, span(26))?;
+    Ok(next)
+}
+
+fn owner_for_case(table: &mut Builder, case: Case, assigned: bool) -> Owner {
     let real = solve::SolveScalarType::real(profile());
     let vector = solve::SolveValueType::tensor(real, vec![4]).unwrap();
     let scalar = solve::SolveValueType::scalar(real);
@@ -104,18 +146,8 @@ fn owner_for_case(table: &mut Builder, case: Case) -> Owner {
                     let two = integer(b, 2)?;
                     let active =
                         b.compare(solve::SolveCompareOperator::NotEqual, index, two, span(25))?;
-                    let next = b.conditional(
-                        active,
-                        &[a, other, index, fault, a, other],
-                        types,
-                        span(26),
-                        |b, inputs, outputs| {
-                            edit_both(b, inputs, outputs, case == Case::ReadDuplicateAfterWrite)
-                        },
-                        |b, inputs, outputs| {
-                            forward_both(b, inputs, outputs, case == Case::SwapOnFalse)
-                        },
-                    )?;
+                    let args = &[a, other, index, fault, a, other];
+                    let next = branch(b, active, args, types, case, assigned)?;
                     let mut observation = next[2];
                     if case == Case::ReadOldAfterBranch {
                         let old_a = b.project_element(a, vec![0], span(33))?;
@@ -141,6 +173,12 @@ fn owner_for_case(table: &mut Builder, case: Case) -> Owner {
 
 #[test]
 fn conditional_fold_carries_reuse_only_matching_consumed_captures() {
+    for assigned in [false, true] {
+        check_conditional_fold(assigned);
+    }
+}
+
+fn check_conditional_fold(assigned: bool) {
     let table = solve::SolvePureCallTable::construct(profile(), |table| {
         for case in [
             Case::Normal,
@@ -148,7 +186,7 @@ fn conditional_fold_carries_reuse_only_matching_consumed_captures() {
             Case::SwapOnFalse,
             Case::ReadDuplicateAfterWrite,
         ] {
-            owner_for_case(table, case)?;
+            owner_for_case(table, case, assigned)?;
         }
         Ok(())
     })
