@@ -1,5 +1,53 @@
 within Rumoca.Tests;
 package CollisionTests "Collision scene tables, the plane-sphere pair and the shared contact force law"
+  model RegularizedContactBalance "Compare the contact equations and portable Newton solver"
+    parameter Real mass[4, 4] = diagonal({2, 3, 1, 4});
+    parameter Real jacobian[3, 4] = {{1, 0.5, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+    parameter Real reference[3] = {0.4, 1, 0};
+    parameter Real regularization[3] = {0.2, 0.4, 0.5};
+    parameter Real frictionLimit[3] = {0, 0, 0.3};
+    Real freeAcceleration[4] = {-2, 5 / 3, time - 1, 0.25};
+    Rumoca.Collision.RegularizedContactProblem problem(
+      final dofs = 4, final rows = 3, mass = mass, jacobian = jacobian,
+      reference = reference, regularization = regularization,
+      frictionLimit = frictionLimit, freeAcceleration = freeAcceleration);
+    Real acceleration[4];
+    Real force[3];
+    Real convergence;
+    Real friction = noEvent(max(-0.3, min(0.3, (1 - time) / 1.5)));
+  protected
+    function portableSolution
+      input Real mass[4, 4];
+      input Real jacobian[3, 4];
+      input Real reference[3];
+      input Real regularization[3];
+      input Real frictionLimit[3];
+      input Real freeAcceleration[4];
+      output Real acceleration[4];
+      output Real force[3];
+      output Real convergence;
+    protected
+      Boolean converged;
+    algorithm
+      (acceleration, force, converged) := Rumoca.Collision.UnilateralSolver.solve(
+        mass, jacobian, regularization, reference, freeAcceleration,
+        frictionLimit = frictionLimit, scaledTolerance = 1e-13);
+      convergence := if converged then 1 else 0;
+    end portableSolution;
+  equation
+    (acceleration, force, convergence) = portableSolution(
+      mass, jacobian, reference, regularization, frictionLimit, freeAcceleration);
+    assert(convergence > 0.5, "The portable contact solver must converge");
+    assert(max(abs(problem.acceleration - {-1, 2, time - 1 + friction, 0.25})) < 1e-8,
+      "The contact equations must give the analytical acceleration");
+    assert(max(abs(problem.force - {2, 0, friction})) < 1e-8,
+      "The contact equations must give the analytical constraint forces");
+    assert(max(abs(problem.acceleration - acceleration)) < 1e-8 and
+      max(abs(problem.force - force)) < 1e-8,
+      "The portable contact solver must agree with the contact equations");
+    annotation(experiment(StopTime = 2, Interval = 0.05));
+  end RegularizedContactBalance;
+
   model PlaneSphereAgainstGroundWrench "The plane-sphere pair with the shared force law gives the force and torque of Contact.groundWrench"
     import Rumoca.MultiBodyLie.Collision;
     parameter Real r0[3](each unit="m")={0.4,-0.3,-0.02} "Origin of the owning frame, world";
