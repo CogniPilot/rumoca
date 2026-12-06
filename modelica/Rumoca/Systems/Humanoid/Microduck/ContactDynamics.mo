@@ -121,7 +121,53 @@ package ContactDynamics "Articulated physics driven by contact points and loads 
     end for;
   end solve;
 
-  function advance "Integrate one physics step using the world contacts and net unconstrained effort at its start"
+  function constrainedAcceleration "Evaluate the constrained dynamics at the supplied state and trial duration"
+    input Real point[:,3] "Contact locations in world coordinates";
+    input Real normal[size(point,1),3] "Unit normals pointing from the surface toward the robot";
+    input Real gap[size(point,1)] "Signed contact distances, negative on penetration";
+    input Integer body[size(point,1)] "One-based robot body owning each contact";
+    input Integer contactCount "Number of active entries at the start of the arrays";
+    input Real step(unit="s");
+    input Real frictionCoefficient;
+    input Real bodyInverseWeight[A.bodies];
+    input Real jointDryFriction[A.dofs];
+    input Real jointInverseWeight[A.dofs];
+    input Boolean useJointLimits;
+    input Real q[A.positions];
+    input Real v[A.dofs];
+    input Real warm[A.dofs];
+    input Boolean useWarmStart;
+    input Real bodyPosition[A.bodies,3];
+    input Real bodyRotation[A.bodies,3,3];
+    input Real jointAxis[A.hinges,3];
+    input Real mass[A.dofs,A.dofs];
+    input Real freeEffort[A.dofs] "Actuation plus applied world effort minus bias";
+    input Boolean useSparseInertia;
+    output Real acceleration[A.dofs];
+    output Real soleForce[2];
+    output Boolean converged;
+    output Boolean inertiaFactored;
+    output Real packedMass[A.inertiaEntries];
+  protected
+    Real freeAcceleration[A.dofs];
+  algorithm
+    if useSparseInertia then
+      packedMass := Inertia.packLower(mass,A.inertiaRowStart,A.inertiaColumn);
+      (freeAcceleration,inertiaFactored) := Inertia.solve(packedMass,freeEffort,A.inertiaRowStart,A.inertiaColumn);
+    else
+      packedMass := zeros(A.inertiaEntries);
+      inertiaFactored := false;
+    end if;
+    if not inertiaFactored then
+      freeAcceleration := Tree.solveSPD(mass,freeEffort);
+    end if;
+    (acceleration,soleForce,converged) := solve(point,normal,gap,body,contactCount,step,
+      frictionCoefficient,bodyInverseWeight,jointDryFriction,jointInverseWeight,useJointLimits,
+      q[8:A.positions],bodyPosition,bodyRotation,jointAxis,v,mass,freeAcceleration,
+      if useWarmStart then warm else freeAcceleration);
+  end constrainedAcceleration;
+
+  function advance "Advance the sampled reference plant for one supplied timestep"
     input Real point[:,3] "Contact locations in world coordinates";
     input Real normal[size(point,1),3] "Unit normals pointing from the surface toward the robot";
     input Real gap[size(point,1)] "Signed contact distances, negative on penetration";
@@ -151,23 +197,12 @@ package ContactDynamics "Articulated physics driven by contact points and loads 
     output Boolean converged;
   protected
     Real packedMass[A.inertiaEntries];
-    Real freeAcceleration[A.dofs];
     Boolean inertiaFactored;
   algorithm
-    if useSparseInertia then
-      packedMass := Inertia.packLower(mass,A.inertiaRowStart,A.inertiaColumn);
-      (freeAcceleration,inertiaFactored) := Inertia.solve(packedMass,freeEffort,A.inertiaRowStart,A.inertiaColumn);
-    else
-      packedMass := zeros(A.inertiaEntries);
-      inertiaFactored := false;
-    end if;
-    if not inertiaFactored then
-      freeAcceleration := Tree.solveSPD(mass,freeEffort);
-    end if;
-    (acceleration,soleForce,converged) := solve(point,normal,gap,body,contactCount,step,
-      frictionCoefficient,bodyInverseWeight,jointDryFriction,jointInverseWeight,useJointLimits,
-      q[8:A.positions],bodyPosition,bodyRotation,jointAxis,v,mass,freeAcceleration,
-      if useWarmStart then warm else freeAcceleration);
+    (acceleration,soleForce,converged,inertiaFactored,packedMass) := constrainedAcceleration(
+      point,normal,gap,body,contactCount,step,frictionCoefficient,bodyInverseWeight,
+      jointDryFriction,jointInverseWeight,useJointLimits,q,v,warm,useWarmStart,bodyPosition,
+      bodyRotation,jointAxis,mass,freeEffort,useSparseInertia);
     (position,velocity) := A.integrate(mass,q,v,acceleration,damping,step,inertiaFactored,packedMass);
   end advance;
 end ContactDynamics;
