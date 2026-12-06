@@ -37,10 +37,11 @@ static void emit(const char* name) {
 }
 static void expect_counts(uint64_t n) {
 #ifdef INSTRUMENTED
-    if (counts.settle != n || counts.refresh != n || counts.ordinary != n || counts.observation != n)
-        fprintf(stderr, "expected %" PRIu64 ", actual settle=%" PRIu64 " refresh=%" PRIu64 " ordinary=%" PRIu64 " observation=%" PRIu64 "\n", n, counts.settle, counts.refresh, counts.ordinary, counts.observation);
+    /* The exact assignment checks the authored assertion while it computes the values. */
+    if (counts.settle != n || counts.refresh != n || counts.ordinary != n || counts.observation != 0)
+        fprintf(stderr, "expected %" PRIu64 " value evaluations and no redundant assertion observations, actual settle=%" PRIu64 " refresh=%" PRIu64 " ordinary=%" PRIu64 " observation=%" PRIu64 "\n", n, counts.settle, counts.refresh, counts.ordinary, counts.observation);
     assert(counts.settle == n && counts.refresh == n);
-    assert(counts.ordinary == n && counts.observation == n);
+    assert(counts.ordinary == n && counts.observation == 0);
 #else
     (void)n;
 #endif
