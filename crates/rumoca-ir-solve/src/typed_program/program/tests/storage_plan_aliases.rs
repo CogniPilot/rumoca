@@ -187,7 +187,7 @@ fn one_pass() -> StructuredIndexDomain {
 /// A fold whose entry value is read once, by the fold, at its last read,
 /// leaves its result in that value's cells; an entry the fold also captures
 /// is read twice and keeps its own.
-fn fold_program(capture_entry: bool) -> TypedProgram {
+fn fold_program(capture_entry: bool, publish_fold: bool) -> TypedProgram {
     TypedProgram::construct(profile(), |builder| {
         let input = slot(
             builder,
@@ -215,6 +215,9 @@ fn fold_program(capture_entry: bool) -> TypedProgram {
                 region.store(outputs[0], next, span(7))
             },
         )?[0];
+        if publish_fold {
+            return builder.store(output, result, span(8));
+        }
         // Read after the fold, so the result is not the output's final store.
         let doubled = builder.binary(SolveBinaryOperator::Add, result, result, span(8))?;
         builder.store(output, doubled, span(9))
@@ -224,12 +227,26 @@ fn fold_program(capture_entry: bool) -> TypedProgram {
 
 #[test]
 fn a_consumed_fold_entry_lends_its_cells_to_the_result() {
-    let consumed = fold_program(false);
+    let consumed = fold_program(false, false);
     let homes = consumed.storage_plan().aliases().registers();
     assert_eq!(homes[2], SolveRegisterHome::Register { register: 1 });
     assert_resolved(homes);
-    let captured = fold_program(true);
+    let captured = fold_program(true, false);
     let homes = captured.storage_plan().aliases().registers();
     assert_eq!(homes[2], SolveRegisterHome::Own, "the entry is read twice");
+    assert_resolved(homes);
+}
+
+#[test]
+fn a_final_fold_reuses_its_private_entry_without_rewriting_a_capture() {
+    let consumed = fold_program(false, true);
+    let homes = consumed.storage_plan().aliases().registers();
+    assert_eq!(homes[2], SolveRegisterHome::Register { register: 1 });
+    assert_resolved(homes);
+    let printed = serde_json::to_value(consumed.print_plan()).unwrap();
+    assert_eq!(printed["tensor_publications"][0]["source"], 2);
+    let captured = fold_program(true, true);
+    let homes = captured.storage_plan().aliases().registers();
+    assert_eq!(homes[2], SolveRegisterHome::OutputSlot { slot: 1 });
     assert_resolved(homes);
 }

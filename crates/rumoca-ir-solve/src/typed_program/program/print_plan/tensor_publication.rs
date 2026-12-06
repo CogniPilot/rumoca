@@ -51,6 +51,18 @@ pub(super) fn plan(
         }
     }
     let uses = RegisterUses::new(storage.registers().len(), operations);
+    let homes = storage.aliases().registers();
+    let mut last_write = vec![None; homes.len()];
+    for (index, issued) in operations.iter().enumerate() {
+        issued.operation().visit_output_registers(|register| {
+            let root = match homes[register.index()] {
+                SolveRegisterHome::Own => register.index(),
+                SolveRegisterHome::Register { register } => register,
+                _ => return,
+            };
+            last_write[root] = Some(index);
+        });
+    }
     slots
         .iter()
         .enumerate()
@@ -60,19 +72,25 @@ pub(super) fn plan(
             let SlotWrites::Once { store, source } = slots_written[slot] else {
                 return None;
             };
-            if declaration.value_type().scalar_count() <= 1
-                || storage.aliases().registers()[source.index()]
-                    != (SolveRegisterHome::OutputSlot { slot })
-            {
+            if declaration.value_type().scalar_count() <= 1 {
                 return None;
             }
             let producer = uses.producer(source, store)?;
-            let private_outputs_only = match (
-                operations[producer].operation(),
-                &storage.registers()[source.index()],
-            ) {
-                // These producers issue an owned result. The checked
-                // output home prevents a later ordinary write to it.
+            let producer_op = operations[producer].operation();
+            let stable = match homes[source.index()] {
+                SolveRegisterHome::OutputSlot { slot: owned } => owned == slot,
+                SolveRegisterHome::Register { register } => {
+                    matches!(producer_op, SolveOperation::Fold { .. })
+                        && last_write[register] == Some(producer)
+                }
+                _ => false,
+            };
+            if !stable {
+                return None;
+            }
+            let private_outputs_only = match (producer_op, &storage.registers()[source.index()]) {
+                // These producers issue an owned result which stays stable
+                // until publication, including a consumed fold carry.
                 (
                     SolveOperation::Call { .. }
                     | SolveOperation::Conditional { .. }
