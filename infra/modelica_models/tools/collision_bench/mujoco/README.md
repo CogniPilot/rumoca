@@ -102,8 +102,15 @@ quaternion updates for the floating MicroDuck and arena ball.
 The optional `MicroDuckTreeProbe` builds the robot's mass matrix and bias
 forces from the recorded masses, inertias, hinge frames, and poses using
 MultiBodyLie. It compares the 20 robot velocity coordinates with the
-corresponding block in MuJoCo. Constraint discovery and row construction
-remain outside this comparison.
+corresponding block in MuJoCo.
+
+`MicroDuckConstraintSystemProbe` assembles the point-contact and dry-friction
+rows from captured contact manifolds, body poses, and joint kinematics. It
+rebuilds the Jacobian, the compliance and damping terms, and the
+regularization before advancing the state. Both implementations use the
+captured mass and free acceleration for this replay. The fixture covers
+pyramidal contact and dry joint friction. A full comparison still needs
+collision detection, joint limits, and controller execution in the timed loop.
 
 Install Playwright and its Chromium browser for the capture, then run the
 following alongside the two fixtures above. The capture saves only numerical
@@ -117,6 +124,8 @@ rumoca compile "$fixture/ArticulatedStepProbe.mo" --source-root modelica \
   --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-articulated-step
 rumoca compile "$fixture/MicroDuckTreeProbe.mo" --source-root modelica \
   --target fmi-ls-wasm -o /tmp/rumoca-articulated-tree
+rumoca compile "$fixture/MicroDuckConstraintSystemProbe.mo" --source-root modelica \
+  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-constraint-system
 node "$fixture/compare-integration.mjs" \
   /tmp/rumoca-mechanical-step/DampedContactProbe.fmu \
   "$MUJOCO_PACKAGE" "$MICRODUCK_WEB" "$JCO_MODULE" \
@@ -124,14 +133,14 @@ node "$fixture/compare-integration.mjs" \
   /tmp/rumoca-articulated-contact/ArticulatedContactProbe.fmu \
   /tmp/microduck-constraints.json \
   /tmp/rumoca-articulated-step/ArticulatedStepProbe.fmu \
-  /tmp/rumoca-articulated-tree/MicroDuckTreeProbe.fmu --time
+  /tmp/rumoca-articulated-tree/MicroDuckTreeProbe.fmu \
+  /tmp/rumoca-constraint-system/MicroDuckConstraintSystemProbe.fmu --time
 ```
 
-The articulated timings measure Rumoca's constraint solve and optional state
-update, including FMI I/O for preassembled constraints. The MuJoCo capture
-uses its full forward pass to assemble those constraints and supplies
-reference outputs for accuracy. A paired whole-robot performance comparison
-also requires matching collision generation, constraint assembly and control.
+The articulated timings measure Rumoca's constraint solve, optional state
+update, and optional row assembly, including FMI I/O. The MuJoCo capture
+supplies reference values for accuracy. The scalar probe supplies paired
+engine timings.
 
 On the Ryzen 9 5950X test machine, three alternating runs per build on the
 same logical CPU measured a mean of 1.21 ms for the bisection version of the
@@ -141,3 +150,9 @@ All 105 articulated snapshots matched with a maximum acceleration error of
 bias assembly took about 0.09 ms including FMI I/O. In Chromium, the Ocean Web
 position-servo boardwalk worker averaged 20.4 ms per 20 ms control tick with
 its adaptive-contact plant.
+
+The combined constraint and integration replay matched 4,126 rows across
+the 105 snapshots. The largest differences were `5.56e-17` for the
+Jacobian, `5.60e-13` for constraint forces, and `2.16e-14` for next
+velocity. The fixture averaged 1.22 ms per 5 ms step with FMI input/output
+and diagnostic readback on the same machine.

@@ -33,6 +33,28 @@ async function collect() {
     };
   }
 
+  function captureContactPoints(model, data) {
+    const active = [];
+    for (let i = 0; i < data.ncon; i++) {
+      const point = data.contact.get(i);
+      if (point.efc_address < 0) continue;
+      active.push({
+        bodyA: model.geom_bodyid[point.geom1] + 1,
+        bodyB: model.geom_bodyid[point.geom2] + 1,
+        dimension: point.dim,
+        address: point.efc_address,
+        position: Array.from(point.pos),
+        frame: Array.from(point.frame),
+        friction: Array.from(point.friction),
+        distance: point.dist,
+        margin: point.includemargin,
+        solref: Array.from(point.solref),
+        solimp: Array.from(point.solimp),
+      });
+    }
+    return active;
+  }
+
   const { data, model, mujoco, sessions, ort, lastAction, buildObs } = window.rl;
   const { nv, nq } = model;
   const freeJoints = Array.from(model.jnt_type, (kind, joint) =>
@@ -42,6 +64,18 @@ async function collect() {
   }
   const damping = Array.from(model.dof_damping);
   const bodyParameters = captureBodyParameters(model);
+  const contactTopology = {
+    parent: Array.from(model.body_parentid, (parent, body) => body === 0 ? 0 : parent + 1),
+    firstDof: Array.from(model.body_dofadr, address => address + 1),
+    dofCount: Array.from(model.body_dofnum),
+    joint: Array.from(model.body_jntadr, address => address + 1),
+    inverseWeight: Array.from(model.body_invweight0),
+    frictionImpedanceRatio: model.opt.impratio,
+    dryFriction: Array.from(model.dof_frictionloss),
+    jointWeight: Array.from(model.dof_invweight0),
+    jointSolverReference: Array.from(model.dof_solref),
+    jointSolverImpedance: Array.from(model.dof_solimp),
+  };
   const key = model.key('STAND');
   const home = Float32Array.from(key.ctrl).slice(0, 14);
   const denseMass = new mujoco.DoubleBuffer(nv * nv);
@@ -80,6 +114,14 @@ async function collect() {
             position: take(data.qpos, nq),
             velocity: take(data.qvel, nv),
             bias: take(data.qfrc_bias, nv),
+            contacts: captureContactPoints(model, data),
+            bodyPosition: take(data.xpos, 3 * model.nbody),
+            bodyRotation: take(data.xmat, 9 * model.nbody),
+            jointAnchor: take(data.xanchor, 3 * model.njnt),
+            jointAxis: take(data.xaxis, 3 * model.njnt),
+            rowCoefficients: take(data.efc_KBIP, 4 * n),
+            rowVelocity: take(data.efc_vel, n),
+            diagonalApproximation: take(data.efc_diagA, n),
           };
         }
         for (let substep = 0; substep < 4; substep++) {
@@ -95,7 +137,8 @@ async function collect() {
   } finally {
     denseMass.delete();
   }
-  return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping, bodyParameters, frames };
+  return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping,
+    bodyParameters, contactTopology, frames };
 }
 
 async function main() {

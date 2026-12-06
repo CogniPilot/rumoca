@@ -8,9 +8,10 @@ import { pathToFileURL } from 'node:url';
 const args = process.argv.slice(2);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
-const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive, trace, stepArchive, treeArchive] = args;
+const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
+  trace, stepArchive, treeArchive, contactSystemArchive] = args;
 assert(jcoModule && Boolean(articulatedArchive) === Boolean(trace),
-  'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu [TREE.fmu]]]] [--time]');
+  'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu [TREE.fmu [CONTACT-SYSTEM.fmu]]]]] [--time]');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -109,6 +110,9 @@ try {
   if (treeArchive) {
     await compareArticulatedTree(treeArchive, join(directory, 'tree'));
   }
+  if (contactSystemArchive) {
+    await compareContactSystem(contactSystemArchive, join(directory, 'contact-system'));
+  }
 } finally {
   solver?.free();
   state.delete();
@@ -141,10 +145,13 @@ function benchmarkPair(workload, cases, rumoca, mujoco) {
   return { workload, rounds, repetitions, microsecondsPerStep: samples, medianRumocaToMujoco: median(ratios) };
 }
 
-function indexed(name, length, columns = 0) {
-  return Array.from({ length }, (_, row) => columns
-    ? Array.from({ length: columns }, (_, column) => `${name}[${row + 1},${column + 1}]`)
-    : [`${name}[${row + 1}]`]).flat();
+function indexed(name, ...shape) {
+  if (!shape.length) return [name];
+  let indices = [[]];
+  for (const length of shape) {
+    indices = indices.flatMap(prefix => Array.from({ length }, (_, i) => [...prefix, i + 1]));
+  }
+  return indices.map(index => `${name}[${index.join(',')}]`);
 }
 
 function constraintProbe(component, dofs, rows, positions = 0) {
@@ -361,6 +368,102 @@ async function compareArticulatedTree(file, destination) {
       }
     }
     console.log(JSON.stringify({ massAndBiasCases: frames.length, dofs, maximumError }));
+  } finally {
+    component.free();
+  }
+}
+
+async function compareContactSystem(file, destination) {
+  const { frames, contactTopology, nv, nq, damping, mujocoVersion, timestep } = JSON.parse(await readFile(trace, 'utf8'));
+  const bodies = 17, joints = 16, capacity = 48, slots = 7;
+  assert.equal(mujocoVersion, spec.version);
+  assert.equal(timestep, 0.005);
+  assert.equal(nv, 26);
+  assert.equal(nq, 28);
+  assert.deepEqual(contactTopology.parent, [0,1,2,3,4,5,6,2,8,9,10,2,12,13,14,15,1]);
+  assert.deepEqual(contactTopology.firstDof, [0,1,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]);
+  assert.deepEqual(contactTopology.dofCount, [0,6,1,1,1,1,1,1,1,1,1,1,1,1,1,1,6]);
+  assert.deepEqual(contactTopology.joint, Array.from({ length: bodies }, (_, i) => i));
+
+  const component = await openProbe(file, destination);
+  try {
+    const fixed = component.bind_inputs(JSON.stringify([
+      ...indexed('damping', nv), ...indexed('bodyInverseWeight', bodies), ...indexed('dryFriction', nv),
+      ...indexed('jointInverseWeight', nv), ...indexed('jointReference', nv, 2), ...indexed('jointImpedance', nv, 5),
+      'frictionImpedanceRatio',
+    ]));
+    const state = component.bind_inputs(JSON.stringify([
+      ...indexed('mass', nv, nv), ...indexed('free', nv), ...indexed('position', nq), ...indexed('velocity', nv),
+      ...indexed('bodyPosition', bodies, 3), ...indexed('bodyRotation', bodies, 3, 3),
+      ...indexed('jointAnchor', joints, 3), ...indexed('jointAxis', joints, 3),
+      'contactCount', ...indexed('bodyPair', slots, 2), ...indexed('contactDimension', slots),
+      ...indexed('point', slots, 3), ...indexed('basis', slots, 3, 3), ...indexed('friction', slots, 5),
+      ...indexed('gap', slots), ...indexed('contactReference', slots, 2), ...indexed('contactImpedance', slots, 5),
+    ]));
+    const outputs = component.bind_outputs(JSON.stringify([
+      'rowCount', 'converged', ...indexed('jacobian', capacity, nv), ...indexed('reference', capacity),
+      ...indexed('regularization', capacity), ...indexed('frictionLimit', capacity), ...indexed('acceleration', nv),
+      ...indexed('force', capacity), ...indexed('positionNext', nq), ...indexed('velocityNext', nv),
+    ]));
+    component.write_bound(fixed, Float64Array.from([
+      ...damping, ...contactTopology.inverseWeight.filter((_, i) => i % 2 === 0), ...contactTopology.dryFriction,
+      ...contactTopology.jointWeight, ...contactTopology.jointSolverReference, ...contactTopology.jointSolverImpedance,
+      contactTopology.frictionImpedanceRatio,
+    ]));
+    const error = { jacobian: 0, reference: 0, regularization: 0, frictionLimit: 0,
+      acceleration: 0, force: 0, positionNext: 0, velocityNext: 0 };
+    let totalRows = 0;
+    const packets = [];
+    for (const frame of frames) {
+      assert(frame.contacts.length <= slots, 'Trace exceeds the contact fixture capacity');
+      assert(frame.rowKind.every(kind => kind === 1 || kind === 6), 'Trace contains unsupported row types');
+      const contactArray = (width, select) => [
+        ...frame.contacts.flatMap(select),
+        ...Array((slots - frame.contacts.length) * width).fill(0),
+      ];
+      const packet = Float64Array.from([
+        ...frame.mass, ...frame.free, ...frame.position, ...frame.velocity, ...frame.bodyPosition,
+        ...frame.bodyRotation, ...frame.jointAnchor, ...frame.jointAxis, frame.contacts.length,
+        ...contactArray(2, item => [item.bodyA, item.bodyB]), ...contactArray(1, item => [item.dimension]),
+        ...contactArray(3, item => item.position), ...contactArray(9, item => item.frame),
+        ...contactArray(5, item => item.friction), ...contactArray(1, item => [item.distance - item.margin]),
+        ...contactArray(2, item => item.solref), ...contactArray(5, item => item.solimp),
+      ]);
+      packets.push(packet);
+      component.write_bound(state, packet);
+      const actual = component.read_bound(outputs);
+      const rowCount = frame.rowKind.length;
+      assert.equal(actual[0], rowCount, `Row count differs at tick ${frame.tick}`);
+      assert.equal(actual[1], 1, `Constraint solve did not converge at tick ${frame.tick}`);
+      totalRows += rowCount;
+      let offset = 2;
+      for (const [name, paddedSize, tolerance] of [
+        ['jacobian', capacity * nv, 1e-12], ['reference', capacity, 1e-10],
+        ['regularization', capacity, 1e-10], ['frictionLimit', capacity, 1e-12],
+        ['acceleration', nv, 1e-7], ['force', capacity, 1e-7],
+        ['positionNext', nq, 1e-10], ['velocityNext', nv, 1e-9],
+      ]) {
+        let difference = 0;
+        for (const [i, expected] of frame[name].entries()) {
+          difference = Math.max(difference, Math.abs(actual[offset + i] - expected));
+        }
+        assert(difference <= tolerance, `${name} differs by ${difference} at ${frame.task} tick ${frame.tick}`);
+        error[name] = Math.max(error[name], difference);
+        offset += paddedSize;
+      }
+    }
+    console.log(JSON.stringify({ contactSystemCases: frames.length, assembledRows: totalRows, maximumError: error }));
+    if (benchmark) {
+      const start = performance.now(), rounds = 20;
+      for (let round = 0; round < rounds; round++) {
+        for (const packet of packets) {
+          component.write_bound(state, packet);
+          component.read_bound(outputs);
+        }
+      }
+      console.log(JSON.stringify({ workload: 'assemble constraints and advance the articulated state with FMI input/output',
+        solves: rounds * frames.length, microsecondsPerSolve: 1000 * (performance.now() - start) / (rounds * frames.length) }));
+    }
   } finally {
     component.free();
   }
