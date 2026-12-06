@@ -6,6 +6,33 @@ const { strict: assert } = require('node:assert');
 const reference = 'https://pollen-robotics-microduck-simulator.hf.space/';
 
 async function collect() {
+  function captureBodyParameters(model) {
+    const root = model.body('trunk_base').id;
+    const bodies = Array.from(model.body_rootid, (id, body) => id === root ? body : -1).filter(body => body >= 0);
+    const slice = (values, item, width) => Array.from(values.subarray(item * width, (item + 1) * width));
+    const hinges = bodies.slice(1).map(body => {
+      const joint = model.body_jntadr[body];
+      if (model.body_jntnum[body] !== 1 || model.jnt_type[joint] !== 3
+        || slice(model.jnt_pos, joint, 3).some(value => value !== 0)) {
+        throw new Error('Expected one hinge at each articulated body origin');
+      }
+      return joint;
+    });
+    return {
+      parent: bodies.map(body => bodies.indexOf(model.body_parentid[body]) + 1),
+      mountPosition: bodies.slice(1).flatMap(body => slice(model.body_pos, body, 3)),
+      mountOrientation: bodies.slice(1).flatMap(body => slice(model.body_quat, body, 4)),
+      axis: hinges.flatMap(joint => slice(model.jnt_axis, joint, 3)),
+      referencePosition: hinges.map(joint => model.qpos0[model.jnt_qposadr[joint]]),
+      armature: hinges.map(joint => model.dof_armature[model.jnt_dofadr[joint]]),
+      mass: bodies.map(body => model.body_mass[body]),
+      centerOfMass: bodies.flatMap(body => slice(model.body_ipos, body, 3)),
+      principalAxes: bodies.flatMap(body => slice(model.body_iquat, body, 4)),
+      principalInertia: bodies.flatMap(body => slice(model.body_inertia, body, 3)),
+      gravity: Array.from(model.opt.gravity),
+    };
+  }
+
   const { data, model, mujoco, sessions, ort, lastAction, buildObs } = window.rl;
   const { nv, nq } = model;
   const freeJoints = Array.from(model.jnt_type, (kind, joint) =>
@@ -14,6 +41,7 @@ async function collect() {
     throw new Error('The articulated step probe expects linear joint damping');
   }
   const damping = Array.from(model.dof_damping);
+  const bodyParameters = captureBodyParameters(model);
   const key = model.key('STAND');
   const home = Float32Array.from(key.ctrl).slice(0, 14);
   const denseMass = new mujoco.DoubleBuffer(nv * nv);
@@ -51,6 +79,7 @@ async function collect() {
             force: take(data.efc_force, n),
             position: take(data.qpos, nq),
             velocity: take(data.qvel, nv),
+            bias: take(data.qfrc_bias, nv),
           };
         }
         for (let substep = 0; substep < 4; substep++) {
@@ -66,7 +95,7 @@ async function collect() {
   } finally {
     denseMass.delete();
   }
-  return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping, frames };
+  return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping, bodyParameters, frames };
 }
 
 async function main() {

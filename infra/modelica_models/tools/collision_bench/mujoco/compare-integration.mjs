@@ -8,9 +8,9 @@ import { pathToFileURL } from 'node:url';
 const args = process.argv.slice(2);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
-const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive, trace, stepArchive] = args;
+const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive, trace, stepArchive, treeArchive] = args;
 assert(jcoModule && Boolean(articulatedArchive) === Boolean(trace),
-  'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu]]] [--time]');
+  'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu [TREE.fmu]]]] [--time]');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -106,6 +106,9 @@ try {
   if (stepArchive) {
     await compareArticulatedContacts(stepArchive, join(directory, 'step'), true);
   }
+  if (treeArchive) {
+    await compareArticulatedTree(treeArchive, join(directory, 'tree'));
+  }
 } finally {
   solver?.free();
   state.delete();
@@ -138,12 +141,15 @@ function benchmarkPair(workload, cases, rumoca, mujoco) {
   return { workload, rounds, repetitions, microsecondsPerStep: samples, medianRumocaToMujoco: median(ratios) };
 }
 
+function indexed(name, length, columns = 0) {
+  return Array.from({ length }, (_, row) => columns
+    ? Array.from({ length: columns }, (_, column) => `${name}[${row + 1},${column + 1}]`)
+    : [`${name}[${row + 1}]`]).flat();
+}
+
 function constraintProbe(component, dofs, rows, positions = 0) {
-  const indexed = (name, length) => Array.from({ length }, (_, i) => `${name}[${i + 1}]`);
-  const matrix = (name, rowCount, columnCount) => Array.from({ length: rowCount }, (_, row) =>
-    Array.from({ length: columnCount }, (_, column) => `${name}[${row + 1},${column + 1}]`)).flat();
   const inputs = component.bind_inputs(JSON.stringify([
-    ...matrix('mass', dofs, dofs), ...matrix('jacobian', rows, dofs),
+    ...indexed('mass', dofs, dofs), ...indexed('jacobian', rows, dofs),
     ...indexed('regularization', rows), ...indexed('reference', rows),
     ...indexed('free', dofs), ...indexed('frictionLimit', rows),
     ...(positions ? [...indexed('position', positions), ...indexed('velocity', dofs), ...indexed('damping', dofs)] : []),
@@ -312,6 +318,49 @@ async function compareArticulatedContacts(file, destination, includeStep = false
         : 'articulated constraint solve with FMI input/output',
         solves: rounds * frames.length, rumocaMicrosecondsPerSolve: 1000 * (performance.now() - start) / (rounds * frames.length) }));
     }
+  } finally {
+    component.free();
+  }
+}
+
+async function compareArticulatedTree(file, destination) {
+  const { mujocoVersion, nv: referenceDofs, bodyParameters, frames } = JSON.parse(await readFile(trace, 'utf8'));
+  const dofs = 20;
+  assert.equal(mujocoVersion, spec.version, 'The trace was captured with a different MuJoCo runtime');
+  assert.deepEqual(bodyParameters.parent, [0, 1, 2, 3, 4, 5, 1, 7, 8, 9, 1, 11, 12, 13, 14],
+    'The recorded articulated tree has a different topology');
+  assert(frames.length > 0, 'The articulated tree trace is empty');
+  const geometryFields = [
+    ['mountPosition', 14, 3], ['mountOrientation', 14, 4], ['axis', 14, 3],
+    ['referencePosition', 14], ['armature', 14], ['mass', 15], ['centerOfMass', 15, 3],
+    ['principalAxes', 15, 4], ['principalInertia', 15, 3], ['gravity', 3],
+  ];
+  const component = await openProbe(file, destination);
+  try {
+    const geometry = component.bind_inputs(JSON.stringify(geometryFields.flatMap(field => indexed(...field))));
+    component.write_bound(geometry, Float64Array.from(geometryFields.flatMap(([name]) => bodyParameters[name])));
+    const state = component.bind_inputs(JSON.stringify([
+      ...indexed('trunkOrientation', 4), ...indexed('jointPosition', 14), ...indexed('velocity', dofs),
+    ]));
+    const outputs = component.bind_outputs(JSON.stringify([...indexed('massMatrix', dofs, dofs), ...indexed('bias', dofs)]));
+    const maximumError = { mass: 0, bias: 0 };
+    for (const frame of frames) {
+      component.write_bound(state, Float64Array.from([
+        ...frame.position.slice(3, 7), ...frame.position.slice(7, 21), ...frame.velocity.slice(0, dofs),
+      ]));
+      const actual = component.read_bound(outputs);
+      for (let row = 0; row < dofs; row++) {
+        const bias = Math.abs(actual[dofs * dofs + row] - frame.bias[row]);
+        assert(bias < 1e-9, `Bias differs at ${frame.task} tick ${frame.tick}, row ${row}`);
+        maximumError.bias = Math.max(maximumError.bias, bias);
+        for (let column = 0; column < dofs; column++) {
+          const mass = Math.abs(actual[row * dofs + column] - frame.mass[row * referenceDofs + column]);
+          assert(mass < 1e-10, `Mass differs at ${frame.task} tick ${frame.tick}, row ${row}, column ${column}`);
+          maximumError.mass = Math.max(maximumError.mass, mass);
+        }
+      }
+    }
+    console.log(JSON.stringify({ massAndBiasCases: frames.length, dofs, maximumError }));
   } finally {
     component.free();
   }

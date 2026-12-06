@@ -99,6 +99,12 @@ mass and assembled constraint terms. The optional `ArticulatedStepProbe`
 also advances the state by 5 ms using implicit joint damping and the
 quaternion updates for the floating MicroDuck and arena ball.
 
+The optional `MicroDuckTreeProbe` builds the robot's mass matrix and bias
+forces from the recorded masses, inertias, hinge frames, and poses using
+MultiBodyLie. It compares the 20 robot velocity coordinates with the
+corresponding block in MuJoCo. Constraint discovery and row construction
+remain outside this comparison.
+
 Install Playwright and its Chromium browser for the capture, then run the
 following alongside the two fixtures above. The capture saves only numerical
 solver inputs and outputs.
@@ -109,13 +115,16 @@ rumoca compile "$fixture/ArticulatedContactProbe.mo" --source-root modelica \
   --target fmi-ls-wasm -o /tmp/rumoca-articulated-contact
 rumoca compile "$fixture/ArticulatedStepProbe.mo" --source-root modelica \
   --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-articulated-step
+rumoca compile "$fixture/MicroDuckTreeProbe.mo" --source-root modelica \
+  --target fmi-ls-wasm -o /tmp/rumoca-articulated-tree
 node "$fixture/compare-integration.mjs" \
   /tmp/rumoca-mechanical-step/DampedContactProbe.fmu \
   "$MUJOCO_PACKAGE" "$MICRODUCK_WEB" "$JCO_MODULE" \
   /tmp/rumoca-coupled-contact/CoupledContactProbe.fmu \
   /tmp/rumoca-articulated-contact/ArticulatedContactProbe.fmu \
   /tmp/microduck-constraints.json \
-  /tmp/rumoca-articulated-step/ArticulatedStepProbe.fmu --time
+  /tmp/rumoca-articulated-step/ArticulatedStepProbe.fmu \
+  /tmp/rumoca-articulated-tree/MicroDuckTreeProbe.fmu --time
 ```
 
 The articulated timings measure Rumoca's constraint solve and optional state
