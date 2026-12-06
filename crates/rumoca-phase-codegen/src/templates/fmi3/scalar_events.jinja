@@ -1343,10 +1343,16 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     if (integrated != {{ prefix }}OK) return integrated == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
     if (rmc_domains_changed(m, z_high, &changed{% if share_endpoint %}, *history_ready{% endif %}) != {{ prefix }}OK) return {{ prefix }}Error;
     *advanced = h;
+{%- if skip_history and fmi.constant_interval_observations %}
+    /* A prior scan fixed the history, and this endpoint completed the direct
+       projection. Before applying the scheduled event the same observations
+       hold just past its time, so apply the event at the settled endpoint. */
+    bool held_at_endpoint = *history_ready && m->rmc_algebraic_direct && !m->parameters_dirty;
+{%- endif %}
 {%- if skip_history %}
     *history_ready = !changed && !ends_at_time_event;
 {%- endif %}
-    if (!changed && ends_at_time_event && RMC_EVENT_INDICATORS != 0 && m->rmc_domain_valid) {
+    if (!changed && ends_at_time_event && RMC_EVENT_INDICATORS != 0 && m->rmc_domain_valid{% if skip_history and fmi.constant_interval_observations %} && !held_at_endpoint{% endif %}) {
         double substep = m->rmc_cs_substep;
 {%- if skip_history and fmi.accepted_assertions %}
         double settled_time = m->time;
