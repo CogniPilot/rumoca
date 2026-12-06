@@ -15,6 +15,8 @@ mod constant_values;
 pub(super) use constant_values::rebuild_literal_expressions;
 mod inert_states;
 pub(super) use inert_states::rebuild_inert_states;
+mod input_derivatives;
+pub(super) use input_derivatives::rebuild_input_derivatives;
 mod evaluable_parameters;
 pub(super) use evaluable_parameters::rebuild_folded_parameters;
 mod inline_calls;
@@ -403,6 +405,8 @@ struct RebuildRequest<'a> {
     literal_expressions: &'a [Option<std::sync::Arc<super::evaluable_parameters::FoldedValue>>],
     /// STRUCT-T04: states declared algebraic whose derivative reads rebuild as zero.
     inert_states: &'a [u32],
+    /// Inputs that get a derivative input `der(u)`.
+    input_derivatives: &'a [u32],
     source_functions_only: bool,
 }
 
@@ -430,6 +434,9 @@ impl RebuildRequest<'_> {
         let mut variables = reserve_variables(source, target, types, &demoted, self.promoted)?;
         for &state in self.inert_states {
             variables[state as usize].inert_derivative = true;
+        }
+        for &input in self.input_derivatives {
+            input_derivatives::declare_derivative_input(source, target, types, input)?;
         }
         super::derivative_aliases::reserve_aliases(
             source,

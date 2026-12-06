@@ -79,6 +79,8 @@ pub(super) struct DifferentiationFacts {
     /// functions that preserve that constancy. The time derivative of such a
     /// coordinate is zero.
     pub(super) invariance: crate::time_invariant::TimeInvariance,
+    /// Per variable ordinal: the derivative input `der(u)` of an input `u`.
+    pub(super) input_derivatives: Vec<Option<u32>>,
 }
 
 #[cfg(test)]
@@ -108,6 +110,7 @@ impl DifferentiationFacts {
             component_definitions: vec![None; view.variable_count()],
             auxiliary_blocks: vec![None; view.variable_count()],
             invariance: crate::time_invariant::TimeInvariance::derive_with_causal(view, &causal),
+            input_derivatives: super::input_derivatives::derivative_inputs(view),
         };
         alternative_definitions::complete(view, &mut facts);
         facts.complete_reconstruction_facts(view);
@@ -116,6 +119,17 @@ impl DifferentiationFacts {
             facts.auxiliary_blocks[variable as usize] = Some(block);
         }
         facts
+    }
+
+    /// The input holding the `order`-th derivative of the input `input`, if
+    /// the chain of derivative inputs reaches that far.
+    pub(super) fn input_derivative(&self, input: u32, order: u8) -> Option<u32> {
+        (0..order).try_fold(input, |input, _| {
+            self.input_derivatives
+                .get(input as usize)
+                .copied()
+                .flatten()
+        })
     }
 
     /// Preserve each admitted witness while extending both aggregate and
@@ -1495,6 +1509,7 @@ fn is_differentiable_coordinate<'dae>(
 ) -> bool {
     match coordinate {
         dae::CoordinateView::Parameter(_) | dae::CoordinateView::Time => true,
+        dae::CoordinateView::Input(input) => facts.input_derivative(input.index(), 1).is_some(),
         dae::CoordinateView::State(state) => state != demoted,
         dae::CoordinateView::Algebraic(algebraic) => {
             if let Some(block) = &facts.auxiliary_blocks[algebraic.index() as usize] {
