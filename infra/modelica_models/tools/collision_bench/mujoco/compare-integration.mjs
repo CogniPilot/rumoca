@@ -1199,6 +1199,7 @@ async function comparePartitionedPlant() {
             const advanceReseeded = stage(intervalPlant, intervalInputs,
               [...stateFields, ['contactCounts', 2], ['convergence']]);
             const nativeData = new mu.MjData(referenceModel);
+            const nativeOutput = new Float64Array(2 * dofs + nq + 2);
             function advanceNative(sample) {
               nativeData.time = sample.time;
               nativeData.qpos.set(sample.state.subarray(0, nq));
@@ -1206,6 +1207,12 @@ async function comparePartitionedPlant() {
               nativeData.ctrl.set(sample.effort.subarray(0, hinges));
               nativeData.qacc_warmstart.set(sample.warm);
               mu.mj_step(referenceModel, nativeData);
+              nativeOutput.set(nativeData.qacc);
+              nativeOutput.set(nativeData.qpos, dofs);
+              nativeOutput.set(nativeData.qvel, dofs + nq);
+              nativeOutput[2 * dofs + nq] = nativeData.ncon;
+              nativeOutput[2 * dofs + nq + 1] = nativeData.nefc;
+              return nativeOutput;
             }
             function advanceRumoca(sample) {
               return advanceReseeded(sample.state, sample.effort, floorPose, sample.warm);
@@ -1219,25 +1226,28 @@ async function comparePartitionedPlant() {
             fixed(intervalPlant, ['substeps'], [1]);
             try {
               for (const [index, sample] of samples.entries()) {
-                advanceNative(sample);
-                assert.deepEqual(nativeData.qpos, sample.positionNext, `MuJoCo reseeded position at step ${index + 1}`);
-                assert.deepEqual(nativeData.qvel, sample.velocityNext, `MuJoCo reseeded velocity at step ${index + 1}`);
+                const native = advanceNative(sample);
+                const nativePosition = native.subarray(dofs, dofs + nq);
+                const nativeVelocity = native.subarray(dofs + nq, 2 * dofs + nq);
+                const [nativeContacts, nativeRows] = native.subarray(2 * dofs + nq);
+                assert.deepEqual(nativePosition, sample.positionNext, `MuJoCo reseeded position at step ${index + 1}`);
+                assert.deepEqual(nativeVelocity, sample.velocityNext, `MuJoCo reseeded velocity at step ${index + 1}`);
                 const actual = advanceRumoca(sample);
                 assert.equal(actual.at(-1), 1, `Reseeded constraint solve did not converge at step ${index + 1}`);
-                recordError('acceleration', nativeData.qacc, actual, 0);
-                recordError('position', nativeData.qpos, actual, dofs);
-                recordError('velocity', nativeData.qvel, actual, dofs + nq);
+                recordError('acceleration', native.subarray(0, dofs), actual, 0);
+                recordError('position', nativePosition, actual, dofs);
+                recordError('velocity', nativeVelocity, actual, dofs + nq);
                 const [contacts, constraintRows] = actual.subarray(2 * dofs + nq);
                 assert(Number.isSafeInteger(contacts) && contacts >= 0);
                 assert(Number.isSafeInteger(constraintRows) && constraintRows >= 0);
-                peakContacts.mujoco = Math.max(peakContacts.mujoco, nativeData.ncon);
+                peakContacts.mujoco = Math.max(peakContacts.mujoco, nativeContacts);
                 peakContacts.rumoca = Math.max(peakContacts.rumoca, contacts);
-                peakConstraintRows.mujoco = Math.max(peakConstraintRows.mujoco, nativeData.nefc);
+                peakConstraintRows.mujoco = Math.max(peakConstraintRows.mujoco, nativeRows);
                 peakConstraintRows.rumoca = Math.max(peakConstraintRows.rumoca, constraintRows);
-                contactCountMismatches += Number(contacts !== nativeData.ncon);
-                constraintRowCountMismatches += Number(constraintRows !== nativeData.nefc);
-                if (!firstCountMismatch && (contacts !== nativeData.ncon || constraintRows !== nativeData.nefc)) {
-                  firstCountMismatch = { step: index + 1, mujoco: { contacts: nativeData.ncon, rows: nativeData.nefc },
+                contactCountMismatches += Number(contacts !== nativeContacts);
+                constraintRowCountMismatches += Number(constraintRows !== nativeRows);
+                if (!firstCountMismatch && (contacts !== nativeContacts || constraintRows !== nativeRows)) {
+                  firstCountMismatch = { step: index + 1, mujoco: { contacts: nativeContacts, rows: nativeRows },
                     rumoca: { contacts, rows: constraintRows } };
                 }
               }

@@ -525,6 +525,9 @@ acceleration. It checks peak position, velocity and acceleration errors and
 reports peak contacts, peak active constraint rows, and contact and row
 count mismatches. The pinned walk reaches eight contacts and 52 rows. The
 arena fixture sizes its buffers to fit that peak and asserts on overflow.
+The reference reports the ball touching the floor at zero gap on the
+first step and assigns it no constraint row. Rumoca starts counting that
+contact when the ball penetrates the floor.
 
 The reseeded timing reports six alternating runs of the one-step physics
 calls, including host state transfer and output reads. It excludes ONNX,
