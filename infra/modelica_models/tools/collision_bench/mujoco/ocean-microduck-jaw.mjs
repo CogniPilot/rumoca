@@ -3,6 +3,66 @@ import assert from 'node:assert/strict';
 
 const jawJoint = 10;
 export const viewerBodies = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16];
+const axes = [0, 1, 2];
+
+function verifyInertiaTensor(tensor, [w, x, y, z], diagonal) {
+  const rotation = [
+    [1 - 2*(y*y + z*z), 2*(x*y - w*z), 2*(x*z + w*y)],
+    [2*(x*y + w*z), 1 - 2*(x*x + z*z), 2*(y*z - w*x)],
+    [2*(x*z - w*y), 2*(y*z + w*x), 1 - 2*(x*x + y*y)],
+  ];
+  const entry = (i, j) => axes.reduce((sum, k) => sum + rotation[i][k]*diagonal[k]*rotation[j][k], 0);
+  const actual = [entry(0, 0), entry(1, 1), entry(2, 2), entry(0, 1), entry(0, 2), entry(1, 2)];
+  const scale = Math.max(...tensor.map(Math.abs));
+  assert(Math.max(...actual.map((value, i) => Math.abs(value - tensor[i]))) <= 16 * Number.EPSILON * scale,
+    'Principal inertia must reconstruct the supplied tensor');
+}
+
+export function principalInertia([xx, yy, zz, xy, xz, yz]) {
+  // Resolve Jacobi rotations to the tensor's scale before writing MJCF.
+  // MuJoCo's fullinertia conversion stops once the rotation cosine is close to 1.
+  const tensor = [xx, yy, zz, xy, xz, yz];
+  const scale = Math.max(...tensor.map(Math.abs));
+  assert(Number.isFinite(scale) && scale > 0, 'Expected finite nonzero inertia');
+  const matrix = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
+  const pairs = [[0, 1, 3], [0, 2, 2], [1, 2, 1]];
+  let quaternion = [1, 0, 0, 0];
+  for (let iteration = 0; iteration < 24; iteration++) {
+    const magnitude = ([i, j]) => Math.abs(matrix[i][j]);
+    const [p, q, axis] = pairs.reduce((largest, pair) => magnitude(pair) > magnitude(largest) ? pair : largest);
+    const offDiagonal = matrix[p][q];
+    if (Math.abs(offDiagonal) <= Number.EPSILON * scale) break;
+    const tau = (matrix[q][q] - matrix[p][p]) / (2 * offDiagonal);
+    const tangent = (tau < 0 ? -1 : 1) / (Math.abs(tau) + Math.hypot(1, tau));
+    const cosine = 1 / Math.hypot(1, tangent);
+    const sine = tangent * cosine;
+    const r = 3 - p - q;
+    const pr = matrix[p][r];
+    const qr = matrix[q][r];
+    matrix[p][r] = matrix[r][p] = cosine * pr - sine * qr;
+    matrix[q][r] = matrix[r][q] = sine * pr + cosine * qr;
+    matrix[p][p] -= tangent * offDiagonal;
+    matrix[q][q] += tangent * offDiagonal;
+    matrix[p][q] = matrix[q][p] = 0;
+
+    // The half-angle sine retains small rotations when the cosine rounds to 1.
+    const scalar = Math.sqrt((1 + cosine) / 2);
+    const increment = [scalar, 0, 0, 0];
+    increment[axis] = (axis === 2 ? 1 : -1) * sine / (2 * scalar);
+    const [w, x, y, z] = quaternion;
+    const [u, i, j, k] = increment;
+    quaternion = [
+      w*u - x*i - y*j - z*k, w*i + x*u + y*k - z*j,
+      w*j - x*k + y*u + z*i, w*k + x*j - y*i + z*u,
+    ];
+  }
+  const norm = Math.hypot(...quaternion);
+  const quat = quaternion.map(value => value / norm);
+  const diaginertia = axes.map(i => matrix[i][i]);
+  assert(diaginertia.every(value => value > 0), 'Expected a positive definite inertia tensor');
+  verifyInertiaTensor(tensor, quat, diaginertia);
+  return {quat, diaginertia};
+}
 
 function inertiaAtCenter(rig, body) {
   const spatial = rig.slice(36 * (body - 1), 36 * body);
@@ -13,10 +73,8 @@ function inertiaAtCenter(rig, body) {
   const inertia = (row, col) => spatial[6 * row + col] - mass * (
     Number(row === col) * squaredDistance - center[row] * center[col]
   );
-  return {
-    mass, center,
-    tensor: [inertia(0, 0), inertia(1, 1), inertia(2, 2), inertia(0, 1), inertia(0, 2), inertia(1, 2)],
-  };
+  const tensor = [inertia(0, 0), inertia(1, 1), inertia(2, 2), inertia(0, 1), inertia(0, 2), inertia(1, 2)];
+  return {mass, center, tensor, principal: principalInertia(tensor)};
 }
 
 export function jawCalibration({position, rotation, axis, armature, spatial, range, gravity}) {
@@ -49,7 +107,7 @@ export function attachOceanJaw({xml, jaw, deckOnly}) {
     return node;
   };
   const append = (parent, name, fields) => parent.appendChild(update(doc.createElement(name), fields));
-  const inertiaFields = ({mass, center, tensor}) => ({mass, pos: center, fullinertia: tensor});
+  const inertiaFields = ({mass, center, principal}) => ({mass, pos: center, ...principal});
   const product = ([w, x, y, z], [a, b, c, d]) => [
     w * a - x * b - y * c - z * d, w * b + x * a + y * d - z * c,
     w * c - x * d + y * a + z * b, w * d + x * c - y * b + z * a,
@@ -62,7 +120,9 @@ export function attachOceanJaw({xml, jaw, deckOnly}) {
     pos: product(product(inverse, [0, ...delta]), jaw.rotation).slice(1),
     quat: product(inverse, attribute('quat')),
   });
-  update(head.querySelector('inertial'), inertiaFields(jaw.head));
+  const headInertia = head.querySelector('inertial');
+  headInertia.removeAttribute('fullinertia');
+  update(headInertia, inertiaFields(jaw.head));
   const body = append(head, 'body', {name: 'ocean_jaw', pos: jaw.position, quat: jaw.rotation});
   append(body, 'joint', {
     name: jointName, type: 'hinge', class: 'chosen_actuator', axis: jaw.axis,
@@ -112,7 +172,12 @@ export function verifyOceanRobot(model, pinned, jaw) {
     'ls_iterations', 'ls_tolerance', 'timestep', 'integrator']) {
     assert.equal(model.opt[field], pinned.opt[field], field);
   }
-  assert.equal(model.body_mass[jawJoint + 1], jaw.inertia.mass);
+  for (const [id, expected] of [[jawJoint, jaw.head], [jawJoint + 1, jaw.inertia]]) {
+    assert.equal(model.body_mass[id], expected.mass);
+    assert.deepEqual(Array.from(model.body_ipos.slice(3 * id, 3 * (id + 1))), expected.center);
+    verifyInertiaTensor(expected.tensor, model.body_iquat.slice(4 * id, 4 * id + 4),
+      model.body_inertia.slice(3 * id, 3 * id + 3));
+  }
   assert.equal(model.dof_armature[jawJoint + 5], jaw.armature);
   assert.deepEqual(Array.from(model.jnt_axis.slice(3 * jawJoint, 3 * (jawJoint + 1))), jaw.axis);
 }
