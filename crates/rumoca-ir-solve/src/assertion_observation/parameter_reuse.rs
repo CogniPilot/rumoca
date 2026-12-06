@@ -222,6 +222,17 @@ impl ParameterAssertionReuse {
             .is_ok()
     }
 
+    /// The successful root projection and the action program that certifies it.
+    #[must_use]
+    pub fn successful_root_projection(&self, program: usize) -> Option<(usize, &[f64])> {
+        let index = self
+            .roots
+            .binary_search_by_key(&program, |root| root.program())
+            .ok()?;
+        let root = &self.roots[index];
+        Some((root.action_program(), root.output_values()))
+    }
+
     /// A closed adapter owns every external mutation, including reinstating
     /// snapshots. It can consume this proof for checked input runs excluded
     /// from the complete model write set. Exact keys remain available for

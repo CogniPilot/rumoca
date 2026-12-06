@@ -261,6 +261,10 @@ impl SolveMeKernel {
         settled_guess: &mut Option<SettledIndicatorCoordinate>,
         indicators: &mut [f64],
     ) -> Result<(), MeError> {
+        let execution = self.runtime.scalar_instance_execution(
+            &self.parameter_observations,
+            self.parameter_observation_stamp(),
+        )?;
         // Solve retains relation roots that are useful during initialization
         // and event iteration but are not continuously monitored FMI
         // indicators. The checked root plan keeps the complete positional
@@ -270,11 +274,9 @@ impl SolveMeKernel {
         match settled_guess {
             Some(coordinate)
                 if coordinate.kind == SettledCoordinateKind::Algebraic
-                    && self
-                        .runtime
-                        .algebraic_settled_coordinate_can_refresh_roots()? =>
+                    && execution.algebraic_settled_coordinate_can_refresh_roots() =>
             {
-                self.runtime
+                execution
                     .eval_root_search_conditions_after_algebraic_settle_into(
                         time,
                         params,
@@ -288,11 +290,9 @@ impl SolveMeKernel {
             }
             Some(coordinate)
                 if coordinate.kind == SettledCoordinateKind::Derivative
-                    && self
-                        .runtime
-                        .derivative_settled_coordinate_can_refresh_roots()? =>
+                    && execution.derivative_settled_coordinate_can_refresh_roots() =>
             {
-                self.runtime
+                execution
                     .eval_root_search_conditions_after_derivative_settle_into(
                         time,
                         params,
@@ -305,7 +305,7 @@ impl SolveMeKernel {
                 Ok(())
             }
             Some(coordinate) => {
-                self.runtime
+                execution
                     .eval_root_search_conditions_with_guess_into(
                         time,
                         &self.states,
@@ -319,7 +319,7 @@ impl SolveMeKernel {
                 Ok(())
             }
             None => {
-                self.runtime
+                execution
                     .eval_root_search_conditions_into(
                         time,
                         &self.states,
@@ -1440,7 +1440,13 @@ impl SolveMeKernel {
         let policy = self.algebraic_projection_policy();
         let tol = policy.tolerance;
         let settle = policy.settle;
-        let outcome = runtime.apply_projected_event_update(
+        // This component's projection can only read P. The shared proof
+        // excludes the event iteration's storage targets from the tracked runs.
+        let execution = runtime.scalar_instance_execution(
+            &self.parameter_observations,
+            self.parameter_observation_stamp(),
+        )?;
+        let outcome = execution.apply_projected_event_update(
             ProjectedEventUpdateInput {
                 y: &mut solver_y,
                 p: &mut self.params,

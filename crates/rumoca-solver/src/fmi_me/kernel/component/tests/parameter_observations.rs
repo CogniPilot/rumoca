@@ -239,3 +239,131 @@ fn owned_parameter_observations_follow_same_time_writes_and_restore() {
         Some(true),
     );
 }
+
+fn add_calibration_root(model: &mut SolveModel) {
+    let events = &mut model.problem.events;
+    let action = &events.action_conditions.programs()[0];
+    let span = events.actions[0].span;
+    events.root_conditions = ScalarProgramBlock::with_program_spans(
+        vec![vec![
+            action[0].clone(),
+            action[1].clone(),
+            LinearOp::Const { dst: 2, value: 1.0 },
+            LinearOp::Const {
+                dst: 3,
+                value: -1.0,
+            },
+            LinearOp::Select {
+                dst: 4,
+                cond: 1,
+                if_true: 2,
+                if_false: 3,
+            },
+            LinearOp::StoreOutput { src: 4 },
+        ]],
+        vec![span],
+    )
+    .unwrap();
+    events.root_relation_memory_targets = vec![None];
+}
+
+#[test]
+fn owned_event_actions_supply_the_root_projection_until_the_next_write() {
+    let mut model = parameter_observation_fixture();
+    add_calibration_root(&mut model);
+    let mut kernel = initialized_parameter_observation_kernel(&model);
+    let entry = MeEventEntry {
+        cause: MeEventCause::InputEvent,
+        event_time: 0.0,
+        horizon: 0.0,
+    };
+    let stamp = kernel.parameter_observation_stamp();
+    assert_eq!(
+        kernel.parameter_observations.test_passed(stamp, 0),
+        Some(false)
+    );
+    kernel.enter_event_mode(entry).unwrap();
+    kernel.update_discrete_states().unwrap();
+    kernel.enter_continuous_time_mode().unwrap();
+    let stamp = kernel.parameter_observation_stamp();
+    // The ordinary native event action, without a public output check, owns the receipt.
+    assert_eq!(
+        kernel.parameter_observations.test_passed(stamp, 0),
+        Some(true)
+    );
+    assert_eq!(
+        kernel.parameter_observations.test_root_outputs(stamp, 0),
+        Some(&[1.0][..])
+    );
+    assert_eq!(
+        kernel
+            .runtime
+            .eval_root_conditions_from_solver_y(0.0, &[], &[-1.0, 0.0])
+            .unwrap(),
+        [-1.0],
+    );
+    let execution = kernel
+        .runtime
+        .scalar_instance_execution(&kernel.parameter_observations, stamp)
+        .unwrap();
+    assert_eq!(
+        execution
+            .eval_root_conditions_from_solver_y(0.0, &[], &kernel.params)
+            .unwrap(),
+        [1.0]
+    );
+    let calibration = MeValueRef {
+        backing: MeFloat64Backing::InputParameter(0),
+        instance_brand: Rc::clone(&kernel.instance_brand),
+    };
+    kernel.enter_event_mode(entry).unwrap();
+    kernel.set_float64(&[calibration], &[-1.0]).unwrap();
+    assert_eq!(
+        kernel.parameter_observations.test_root_outputs(stamp, 0),
+        None
+    );
+    let error = kernel.update_discrete_states().unwrap_err();
+    assert!(error.to_string().contains("invalid calibration"));
+}
+
+#[test]
+fn a_raw_event_projection_checks_parameter_changes_made_by_its_callback() {
+    let kernel = initialized_parameter_observation_kernel(&parameter_observation_fixture());
+    let observation = kernel.observe().unwrap();
+    kernel.report_warnings(&observation).unwrap();
+    let stamp = observation.parameter_stamp;
+    assert_eq!(
+        kernel.parameter_observations.test_passed(stamp, 0),
+        Some(true)
+    );
+
+    let pre = kernel.params.clone();
+    let mut params = pre.clone();
+    let outcome = kernel
+        .runtime
+        .apply_projected_event_update(
+            ProjectedEventUpdateInput {
+                y: &mut [],
+                p: &mut params,
+                t: 0.0,
+                tol: kernel.tolerance,
+                event_pre_y: &[],
+                event_pre_p: &pre,
+                max_iters: 1,
+                row_filter: EventUpdateRowFilter::Hold,
+                root_relation_overrides: &mut Vec::new(),
+            },
+            |_, values| {
+                values[0] = -1.0;
+                Ok(false)
+            },
+        )
+        .unwrap();
+    assert!(
+        matches!(outcome, EventActionOutcome::AssertionFailed { message, .. } if message == "invalid calibration")
+    );
+    assert_eq!(
+        kernel.parameter_observations.test_passed(stamp, 0),
+        Some(true)
+    );
+}

@@ -185,7 +185,7 @@ impl ScalarExecutionView<'_> {
             event_observations: observations.as_ref(),
             ..self.row_eval_context()
         };
-        self.eval_program_selection(rows, selection, point, out, context, None)
+        self.eval_program_selection(rows, selection, point, out, context)
     }
 
     pub(super) fn eval_selected_outputs_with_context(
@@ -195,10 +195,9 @@ impl ScalarExecutionView<'_> {
         point: RowEvalPoint<'_>,
         out: &mut [f64],
         context: RowEvalContext<'_>,
-        owned_checks: Option<OwnedParameterChecks<'_>>,
     ) -> Result<(), RuntimeSolveError> {
         let selection = ProgramSelection::of(rows.block, output_indices)?;
-        self.eval_program_selection(rows, &selection, point, out, context, owned_checks)
+        self.eval_program_selection(rows, &selection, point, out, context)
     }
 
     /// The outputs `selection` names, program by program, into `out`.
@@ -209,20 +208,16 @@ impl ScalarExecutionView<'_> {
         point: RowEvalPoint<'_>,
         out: &mut [f64],
         context: RowEvalContext<'_>,
-        owned_checks: Option<OwnedParameterChecks<'_>>,
     ) -> Result<(), RuntimeSolveError> {
         let receipts = &self.scalar.parameter_assertion_receipts;
         let actions = std::ptr::eq(rows.block, &self.scalar.event_action_conditions);
-        let owned_checks = owned_checks.filter(|_| actions);
+        let owned_checks = self.owned_parameter_checks.filter(|_| actions);
         let reuse = actions && !receipts.borrow().is_empty();
         let reuse_roots = std::ptr::eq(rows.block, &self.scalar.root_condition_rows)
             && !receipts.borrow().is_empty();
         let mut values = Vec::new();
         for (program, selected) in &selection.groups {
-            if reuse_roots
-                && let Some(roots) = receipts.borrow_mut().root_outputs(*program, point.p)
-            {
-                copy_interpreted_program_outputs(roots, *program, selected, out)?;
+            if reuse_roots && self.project_checked_root_program(*program, selected, point.p, out)? {
                 continue;
             }
             let owned = owned_checks.and_then(|checks| checks.passed(*program));
@@ -249,6 +244,27 @@ impl ScalarExecutionView<'_> {
             }
         }
         Ok(())
+    }
+
+    fn project_checked_root_program(
+        &self,
+        program: usize,
+        selected: &[(usize, usize)],
+        parameters: &[f64],
+        out: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        if let Some(checks) = &self.owned_parameter_checks
+            && let Some(roots) = checks.root_outputs(program)
+        {
+            copy_interpreted_program_outputs(roots, program, selected, out)?;
+            return Ok(true);
+        }
+        let mut receipts = self.scalar.parameter_assertion_receipts.borrow_mut();
+        let Some(roots) = receipts.root_outputs(program, parameters) else {
+            return Ok(false);
+        };
+        copy_interpreted_program_outputs(roots, program, selected, out)?;
+        Ok(true)
     }
 
     fn eval_selected_program(

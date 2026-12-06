@@ -42,8 +42,8 @@ use crate::runtime::solve_ops::{
 };
 use crate::runtime::solve_runtime::{
     AlgebraicLinearization, AlgebraicSettle, EventUpdateRowFilter, InitialEventObservation,
-    OwnedParameterObservations, ProjectedEventUpdateInput, ProjectedInitialEventInput,
-    SolveRuntime, SolveRuntimeSnapshot,
+    OwnedParameterObservations, ParameterObservationStamp, ProjectedEventUpdateInput,
+    ProjectedInitialEventInput, SolveRuntime, SolveRuntimeSnapshot,
 };
 use crate::runtime::time::time_match_with_tol;
 use crate::solver::{SimTermination, SimVariableMeta};
@@ -889,22 +889,26 @@ impl SolveMeKernel {
         let _span = tracing::debug_span!("me_observe_coordinate").entered();
         self.require_active_lifecycle("observe")?;
         let (solver_y, parameters) = self.observation_coordinate()?;
-        let parameter_stamp = if !self.initial_event_pending
-            && matches!(
-                self.lifecycle.state(),
-                MeState::EventMode | MeState::ContinuousTimeMode
-            ) {
-            self.parameter_observations.stamp()
-        } else {
-            None
-        };
         Ok(MeObservation {
             time: self.time,
             solver_y,
             parameters,
             instance_brand: Rc::clone(&self.instance_brand),
-            parameter_stamp,
+            parameter_stamp: self.parameter_observation_stamp(),
         })
+    }
+
+    fn parameter_observation_stamp(&self) -> Option<ParameterObservationStamp> {
+        if !self.initial_event_pending
+            && matches!(
+                self.lifecycle.state(),
+                MeState::EventMode | MeState::ContinuousTimeMode
+            )
+        {
+            self.parameter_observations.stamp()
+        } else {
+            None
+        }
     }
 
     #[cfg(test)]
@@ -1724,7 +1728,7 @@ fn project_algebraics(
 fn project_event_algebraics(
     runtime: &SolveRuntime,
     y: &mut [f64],
-    p: &mut [f64],
+    p: &[f64],
     t: f64,
     policy: MeAlgebraicProjectionPolicy,
 ) -> Result<bool, crate::runtime::solve_ops::RuntimeSolveError> {

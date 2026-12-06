@@ -15,6 +15,7 @@ pub(super) enum RuntimeExecutionInventory {
 pub struct ScalarExecutionView<'runtime> {
     pub(super) runtime: &'runtime SolveRuntime,
     pub(super) scalar: &'runtime ScalarExecutionInventory,
+    pub(super) owned_parameter_checks: Option<OwnedParameterChecks<'runtime>>,
 }
 
 impl std::ops::Deref for ScalarExecutionView<'_> {
@@ -32,6 +33,7 @@ impl SolveRuntime {
             RuntimeExecutionInventory::Scalar(scalar) => Ok(ScalarExecutionView {
                 runtime: self,
                 scalar,
+                owned_parameter_checks: None,
             }),
             #[cfg(feature = "native-wasm")]
             RuntimeExecutionInventory::Native(_) => Err(RuntimeSolveError::UnsupportedModel {
@@ -40,11 +42,25 @@ impl SolveRuntime {
         }
     }
 
+    /// Admit observations of the canonical coordinate of a closed component.
+    /// Raw evaluations retain the exact-key view. In particular, raw event
+    /// projections can supply a closure that changes the parameter slice.
+    pub(crate) fn scalar_instance_execution<'a>(
+        &'a self,
+        observations: &'a OwnedParameterObservations,
+        stamp: Option<ParameterObservationStamp>,
+    ) -> Result<ScalarExecutionView<'a>, RuntimeSolveError> {
+        let mut execution = self.scalar_execution()?;
+        execution.owned_parameter_checks = observations.checks(stamp);
+        Ok(execution)
+    }
+
     pub(crate) fn observes_scalar_accepted_step_assertions(&self) -> bool {
         match &self.execution {
             RuntimeExecutionInventory::Scalar(scalar) => ScalarExecutionView {
                 runtime: self,
                 scalar,
+                owned_parameter_checks: None,
             }
             .has_unclocked_error_assertions(),
             // The admitted native value schedule owns native assigned-read assertions.

@@ -79,9 +79,24 @@ impl OwnedParameterObservations {
     ) -> Option<bool> {
         self.checks(stamp)?.passed(program)
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_root_outputs(
+        &self,
+        stamp: Option<ParameterObservationStamp>,
+        program: usize,
+    ) -> Option<&[f64]> {
+        let checks = self.checks(stamp)?;
+        checks.root_outputs(program)
+    }
 }
 
-impl OwnedParameterChecks<'_> {
+impl<'a> OwnedParameterChecks<'a> {
+    pub(super) fn root_outputs(&self, program: usize) -> Option<&'a [f64]> {
+        let (action, values) = self.plan.successful_root_projection(program)?;
+        (self.passed(action) == Some(true)).then_some(values)
+    }
+
     pub(super) fn passed(&self, program: usize) -> Option<bool> {
         self.plan
             .can_track_external_writes(program)
