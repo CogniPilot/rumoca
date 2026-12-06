@@ -518,6 +518,23 @@ jaw reaches the top edge of a finite wall. The integrated Rumoca fixture
 currently supplies an infinite floor. These results cover the headless
 arena plant. The Ocean Web worker uses a separate plant.
 
+The same 30-second warm comparison also ran in a dedicated module worker
+in headless Chromium 157.0.8103.78 on the 5950X. Both engines and live
+ONNX inference ran in that worker. The browser and its child processes
+shared one logical CPU. Six alternating trials per engine gave these
+median simulated seconds per wall-clock second.
+
+| Motion | Rumoca | MuJoCo | Trajectory agreement over all 1,500 policy ticks |
+| --- | ---: | ---: | --- |
+| Standing | 29.52× | 42.21× | Passed |
+| Walking | 36.45× | 45.05× | Failed, 1.41 m final trunk separation |
+| Sitting | 37.57× | 46.97× | Passed |
+
+Chromium reproduced the same final trunk separation as Node for all
+three motions. This isolates browser worker execution of the arena FMU
+and policy. Ocean Web rendering, world interactions and its current
+MicroDuck plant require a separate end-to-end measurement.
+
 ### Earlier partitioned-plant timing
 
 | Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
