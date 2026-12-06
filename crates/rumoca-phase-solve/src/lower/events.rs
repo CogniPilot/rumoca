@@ -16,6 +16,7 @@ use super::{
 use crate::LowerError;
 
 mod clock_partition;
+mod clocked_tuple_groups;
 mod compiler_context;
 mod condition_memory;
 mod integrator_history;
@@ -1673,14 +1674,18 @@ fn lower_guarded_targets<'dae>(
     }
     let exchange =
         SameTickExchange::derive(view, layout, clocks, &rows.same_tick_definitions, targets)?;
-    let order = exchange.producer_order();
+    let mut order = exchange.producer_order();
+    if role == solve::DiscreteRowRole::Equation {
+        clocked_tuple_groups::group_pure_call_projections(
+            view, clocks, rows, targets, &exchange, &mut order,
+        );
+    }
     apply_permutation(targets, &order);
     let definition_owner = guarded_definition_owner(rows, targets);
     let mut first = 0;
     while first < targets.len() {
         let clock = targets[first].clock;
         let event_clock = targets[first].event_clock;
-        let pre_mode = targets[first].pre_mode;
         let mut end = first + 1;
         // Family fusion is restored: a fused program is one entry read, so two
         // clock-owned targets may share it only when neither can observe the
@@ -1691,15 +1696,7 @@ fn lower_guarded_targets<'dae>(
         // entry read too, so a member that observes another is issued as its
         // own program after that producer.
         while end < targets.len()
-            && targets[end].clock == clock
-            && targets[end].event_clock == event_clock
-            && targets[end].pre_mode == pre_mode
-            && is_ordinary_target(clocks, targets[end].variable)
-                == is_ordinary_target(clocks, targets[first].variable)
-            // A transaction claims one complete guarded producer program.
-            && rows.transaction_owners[targets[first].variable.index() as usize]
-                == rows.transaction_owners[targets[end].variable.index() as usize]
-            && same_guarded_control(&targets[first], &targets[end])
+            && same_guarded_group(clocks, rows, &targets[first], &targets[end])
             && exchange.fusable_with_range(&order, first, end)
         {
             end += 1;
@@ -1818,6 +1815,22 @@ fn same_guarded_control<'dae>(lhs: &GuardedTarget<'dae>, rhs: &GuardedTarget<'da
             .iter()
             .zip(rhs)
             .all(|(lhs, rhs)| lhs.0 == rhs.0 && lhs.1 == rhs.1 && lhs.3 == rhs.3)
+}
+
+fn same_guarded_group<'dae>(
+    clocks: &LoweredClocks<'dae>,
+    rows: &DiscreteRows<'dae>,
+    lhs: &GuardedTarget<'dae>,
+    rhs: &GuardedTarget<'dae>,
+) -> bool {
+    lhs.clock == rhs.clock
+        && lhs.event_clock == rhs.event_clock
+        && lhs.pre_mode == rhs.pre_mode
+        && is_ordinary_target(clocks, lhs.variable) == is_ordinary_target(clocks, rhs.variable)
+        // A transaction claims one complete guarded producer program.
+        && rows.transaction_owners[lhs.variable.index() as usize]
+            == rows.transaction_owners[rhs.variable.index() as usize]
+        && same_guarded_control(lhs, rhs)
 }
 
 /// Reorder `items` so position `k` holds the element formerly at `order[k]`.

@@ -30,7 +30,7 @@ Composition of the shipped binaries:
 
 | License | Crates |
 |---|---|
-| Apache License 2.0 | 497 |
+| Apache License 2.0 | 498 |
 | MIT License | 115 |
 | ISC License | 28 |
 | Unicode License v3 | 19 |
@@ -76,6 +76,12 @@ Rumoca makes no modifications to `option-ext`. Combining it with Apache-2.0
 code is expressly permitted by MPL-2.0 section 3.3.
 
 ## Other third-party content
+
+### Modelica library
+
+The library includes collision and articulated dynamics routines adapted from
+MuJoCo 3.11.0 under Apache-2.0. The [library notices](../../NOTICE) record
+their attribution and the sources of other library components.
 
 ### Vendored specification schemas
 
@@ -9324,6 +9330,7 @@ Used by:
 - [rumoca-ir-flat 0.11.0](https://github.com/CogniPilot/rumoca)
 - [rumoca-ir-galec 0.11.0](https://github.com/CogniPilot/rumoca)
 - [rumoca-ir-solve 0.11.0](https://github.com/CogniPilot/rumoca)
+- [rumoca-macros 0.11.0](https://github.com/CogniPilot/rumoca)
 - [rumoca-opt 0.11.0](https://github.com/CogniPilot/rumoca)
 - [rumoca-phase-autodiff 0.11.0](https://github.com/CogniPilot/rumoca)
 - [rumoca-phase-codegen 0.11.0](https://github.com/CogniPilot/rumoca)

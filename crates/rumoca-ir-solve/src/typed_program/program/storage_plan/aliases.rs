@@ -6,6 +6,7 @@
 //!   loads or stores that slot between its definition and that store;
 //! - the cells of the aggregate a functional update consumes, or of the
 //!   entry value a fold consumes, when both live in the body's own cells.
+//!   A fold result's planned output home can also yield to a private carry.
 //!
 //! The rules are applied in that order, each reading the locations the
 //! earlier ones left, exactly as the in-process compiled target applied them
@@ -217,7 +218,7 @@ fn alias_consumed_functional_updates(
             _ => continue,
         };
         if last_read_at(last_reads, aggregate, index) {
-            take_own_cells(register_types, homes, aggregate, destination);
+            take_own_cells(register_types, homes, aggregate, destination, false);
         }
     }
 }
@@ -247,23 +248,35 @@ fn alias_consumed_fold_carries(
                 .filter(|register| *register == entry)
                 .count();
             if reads == 1 && last_read_at(last_reads, *entry, index) {
-                take_own_cells(register_types, homes, *entry, *destination);
+                // A final output may also use a consumed private carry.
+                // Its Store still publishes the result at the normal point.
+                take_own_cells(register_types, homes, *entry, *destination, true);
             }
         }
     }
 }
 
-/// `destination` takes `source`'s cells when both are the body's own and of
-/// one type.
+/// `destination` takes `source`'s private cells when both have the same
+/// type. A fold can retain those cells instead of its final output home.
 fn take_own_cells(
     register_types: &[SolveValueType],
     homes: &mut [SolveRegisterHome],
     source: SolveRegisterId,
     destination: SolveRegisterId,
+    fold_result: bool,
 ) {
-    let (Some(root), Some(_)) = (own_root(homes, source), own_root(homes, destination)) else {
+    let Some(root) = own_root(homes, source) else {
         return;
     };
+    if own_root(homes, destination).is_none()
+        && !(fold_result
+            && matches!(
+                homes[destination.index()],
+                SolveRegisterHome::OutputSlot { .. }
+            ))
+    {
+        return;
+    }
     let same_type = register_types.get(source.index()).is_some()
         && register_types.get(source.index()) == register_types.get(destination.index());
     if same_type && let Some(home) = homes.get_mut(destination.index()) {

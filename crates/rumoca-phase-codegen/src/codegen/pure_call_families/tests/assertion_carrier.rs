@@ -527,6 +527,7 @@ fn forwarding_helper_is_absent_when_no_call_forwards_assertions() {
 fn forwarding_helper_is_emitted_and_compiles_when_a_call_forwards_assertions() {
     let source = render_unit(&forwarding_table(), "int main(void) { return 0; }");
     assert!(source.contains("static inline int rmc_forward_assertion"));
+    assert!(source.contains("static const RmcAssertionForwarding bindings[]="));
     assert!(
         source.contains("rmc_forward_assertion, ") || source.contains(", rmc_forward_assertion")
     );
@@ -552,7 +553,7 @@ fn observer_helper_is_emitted_and_called_when_a_body_checks_an_assertion() {
 }
 
 #[test]
-fn cuda_observer_remaps_nested_assertions_and_keeps_first_fault() {
+fn generated_observers_remap_nested_assertions_and_keep_the_first_fault() {
     let driver = r#"
 #include <assert.h>
 int rmc_model_assertion(void* context, size_t predicate, const void* const captures[], size_t count) {
@@ -582,6 +583,7 @@ int main(void) {
 }
 "#;
     let source = render_unit(&forwarding_table(), driver);
+    compile_and_execute(&source);
     compile_and_execute_with_flags(&source, &["-DRMC_CUDA_NUMERIC_LANE"]);
 }
 

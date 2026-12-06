@@ -115,7 +115,7 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {% set input = borrowed[loop.index0]|default(none) -%}
 {% set source = passed[loop.index0]|default(none) -%}
 {% set shared = fmi_constant_parameter_index(input.start, input.count) if input and input.source == "P" and fmi_constant_parameter_index is defined else none -%}
-{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% elif source and source.parameters is defined %}&m->p[{{ source.parameters }}],{% elif source and source.zeros is defined %}rmc_call_zeros,{% else %}&r[{{ start }}],{% endif -%}
+{% if shared is not none %}&rmc_constant_parameters[{{ shared }}],{% elif input %}&m->{{ input.source|lower }}[{{ input.start }}],{% elif source and source.parameters is defined %}&m->p[{{ source.parameters }}],{% elif source and source.coordinates is defined %}&m->y[{{ source.coordinates }}],{% elif source and source.zeros is defined %}rmc_call_zeros,{% else %}&r[{{ start }}],{% endif -%}
 {% else %}NULL{% endfor -%}
 {%- endmacro %}
 
@@ -756,14 +756,68 @@ RMC_API void rmc_finish_assertion_observation(RmcModelAssertionContext* context,
 {%- endfor %}
 {%- endmacro %}
 
+{%- macro assertion_receipts(reuse) %}
+{%- for receipt in reuse %}
+static bool rmc_assertion_receipt_{{ receipt.program }}(ModelInstance* m) {
+{%- if receipt.owned_epoch %}
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    return m->rmc_assertion_receipts[{{ loop.index0 }}];
+#else
+{%- endif %}
+    bool same_point = m->rmc_assertion_receipts[{{ loop.index0 }}]
+{%- for run in receipt.runs %}
+        && memcmp(m->p + {{ run.parameter_start }}, m->rmc_assertion_snapshot + {{ run.snapshot_start }}, {{ run.count }} * sizeof(double)) == 0
+{%- endfor %};
+    m->rmc_assertion_receipts[{{ loop.index0 }}] = same_point;
+    return same_point;
+{%- if receipt.owned_epoch %}
+#endif
+{%- endif %}
+}
+static void rmc_record_assertion_receipt_{{ receipt.program }}(ModelInstance* m) {
+{%- if receipt.owned_epoch %}
+#if !defined(RMC_OWNED_ASSERTION_EPOCHS)
+{%- endif %}
+{%- for run in receipt.runs %}
+    memcpy(m->rmc_assertion_snapshot + {{ run.snapshot_start }}, m->p + {{ run.parameter_start }}, {{ run.count }} * sizeof(double));
+{%- endfor %}
+{%- if receipt.owned_epoch %}
+#endif
+{%- endif %}
+    m->rmc_assertion_receipts[{{ loop.index0 }}] = true;
+}
+{%- endfor %}
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+static inline void rmc_assertion_parameter_write(ModelInstance* m, size_t base, size_t count) {
+{%- for receipt in reuse %}
+{%- if receipt.owned_epoch %}
+    if ({% for run in receipt.runs %}(base < {{ run.parameter_start + run.count }} && base + count > {{ run.parameter_start }}){% if not loop.last %} || {% endif %}{% endfor %}) {
+        m->rmc_assertion_receipts[{{ loop.index0 }}] = false;
+        m->rmc_assertion_entry_stale = true;
+    }
+{%- endif %}
+{%- endfor %}
+}
+#define RMC_ASSERTION_PARAMETER_WRITE(m, base, count) rmc_assertion_parameter_write(m, base, count)
+#else
+#define RMC_ASSERTION_PARAMETER_WRITE(m, base, count) ((void)0)
+#endif
+{%- endmacro %}
+
 {%- macro assertions(solve, fmi, messages, rows, prefix, observed_actions) %}
+{%- set covered = fmi.covered_public_assertion_programs|default([]) %}
+{%- set reuse = (fmi.parameter_assertion_reuse|default({})).programs|default([]) %}
+{%- set clock_covered = fmi.scalar_events.covered_clock_assertion_programs if fmi.scalar_events else [] %}
 {%- if fmi.assertions and solve.events.actions|length > 0 %}
 {{ message_support(rows, prefix, observed_actions|length > 0) }}
 {%- endif %}
 {{ observers(observed_actions) }}
+{{ assertion_receipts(reuse) }}
 {%- if fmi.accepted_assertions %}
-static {{ prefix }}Status rmc_check_error_assertions(ModelInstance* m, bool event_commit, bool ordinary, bool accepted) {
+static {{ prefix }}Status rmc_check_error_assertions(ModelInstance* m, bool event_commit, bool ordinary, bool accepted{% if covered %}, bool assignments_checked{% endif %}) {
     (void)ordinary;
+{%- elif covered %}
+static {{ prefix }}Status rmc_check_ordinary_assertions(ModelInstance* m, bool event_commit, bool assignments_checked) {
 {%- else %}
 static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
 {%- endif %}
@@ -773,13 +827,20 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
     if (m->assertion_failed) return {{ prefix }}Error;
     double actions[{{ solve.events.actions|length }}] = {0}; (void)actions;
 {%- for program in solve.events.action_plan.programs %}
+{%- if loop.index0 not in clock_covered %}
 {%- set clock_lane = fmi.scalar_events.action_clock_lanes[loop.index0] if fmi.scalar_events else none %}
-    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif %}{
+{%- set receipt = reuse | selectattr("program", "equalto", loop.index0) | first | default(none) %}
+    {% if loop.index0 in covered %}if (!assignments_checked) {% endif -%}
+    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif -%}
+    {% if receipt %}if (!rmc_assertion_receipt_{{ receipt.program }}(m)) {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "actions", prefix ~ "Error") }}
 {%- endfor %}
+{% if receipt %}    if (!m->assertion_failed{% for action in receipt.action_indices %} && actions[{{ action }}] == 0.0{% endfor %}) rmc_record_assertion_receipt_{{ receipt.program }}(m);
+{%- endif %}
     }
+{%- endif %}
 {%- endfor %}
 {%- if fmi.accepted_assertions %}
     if (ordinary) {
@@ -811,20 +872,32 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
 }
 {%- if fmi.accepted_assertions %}
 static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
-    return rmc_check_error_assertions(m, event_commit, true, false);
+    return rmc_check_error_assertions(m, event_commit, true, false{% if covered %}, false{% endif %});
 }
 /* Assertions whose condition changes under noEvent are checked at accepted
    points (MLS §8.3.7). */
 static {{ prefix }}Status check_accepted_assertions_at(ModelInstance* m, bool event_commit) {
-    return rmc_check_error_assertions(m, event_commit, false, true);
+    return rmc_check_error_assertions(m, event_commit, false, true{% if covered %}, false{% endif %});
 }
 {%- if fmi.scalar_events %}
-/* Both groups read the event-entry coordinate and clock activation. The
-   checked error-action program stages one tuple for the two tests. */
+/* The two groups observe the settled event coordinate with the entry
+   condition memories. Checked clock invocations report their assertions
+   through the guarded value call at the active tick. */
 static {{ prefix }}Status check_event_assertions(ModelInstance* m) {
-    return rmc_check_error_assertions(m, true, true, true);
+    return rmc_check_error_assertions(m, true, true, true{% if covered %}, false{% endif %});
 }
 {%- endif %}
+{%- elif covered %}
+static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
+    return rmc_check_ordinary_assertions(m, event_commit, false);
+}
+{%- endif %}
+{%- if covered %}
+/* Only public values may reuse error-action programs fulfilled by this refresh. */
+static {{ prefix }}Status check_public_assertions(ModelInstance* m) {
+    const bool assignments_checked = {{ "m->rmc_algebraic_direct" if fmi.covered_assertions_require_direct_completion else "true" }};
+    return {% if fmi.accepted_assertions %}rmc_check_error_assertions(m, false, true, false, assignments_checked){% else %}rmc_check_ordinary_assertions(m, false, assignments_checked){% endif %};
+}
 {%- endif %}
 /* MLS §8.3.7 warning-level assertions (SPEC_0008 WX001): evaluated only at
    an accepted point, never aborting, each site logged once at the importer's
@@ -837,7 +910,9 @@ static {{ prefix }}Status report_warnings_at(ModelInstance* m, bool event_commit
     double actions[{{ solve.events.actions|length }}] = {0}; (void)actions;
 {%- for program in solve.events.action_plan.programs %}
 {%- set clock_lane = fmi.scalar_events.action_clock_lanes[loop.index0] if fmi.scalar_events else none %}
-    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif %}{
+{%- set receipt = reuse | selectattr("program", "equalto", loop.index0) | first | default(none) %}
+    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif -%}
+    {% if receipt %}if (!rmc_assertion_receipt_{{ receipt.program }}(m)) {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "actions", prefix ~ "Error", observation_mode=2) }}
@@ -876,7 +951,9 @@ static {{ prefix }}Status update_assertion_memory(ModelInstance* m) {
 }
 {%- endmacro %}
 
-{%- macro assertion_lifecycle(prefix, scalar_events=none, accepted=false) %}
+{%- macro assertion_lifecycle(prefix, fmi, retain_static=false) %}
+{%- set scalar_events = fmi.scalar_events %}
+{%- set accepted = fmi.accepted_assertions %}
 static {{ prefix }}Status settle_values(ModelInstance* m) {
     if (m->assertion_failed) return {{ prefix }}Error;
     if (refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -888,16 +965,25 @@ static {{ prefix }}Status rmc_observe(ModelInstance* m);
 /* The values a public read observes: settled, then the rows a public
    observation recomputes. */
 static {{ prefix }}Status settle_public_values(ModelInstance* m) {
+{%- if fmi.covered_public_assertion_programs|default([]) %}
+    if (m->assertion_failed || refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
+    if (m->assertions_initialized && check_public_assertions(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- else %}
     if (settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
 {%- if scalar_events %}
     return rmc_observe(m);
 {%- else %}
     return {{ prefix }}OK;
 {%- endif %}
 }
-static {{ prefix }}Status settle_derivative_values(ModelInstance* m) {
+static {{ prefix }}Status settle_derivative_values(ModelInstance* m{% if retain_static %}, bool static_ready{% endif %}) {
     if (m->assertion_failed) return {{ prefix }}Error;
+{%- if retain_static %}
+    if ((static_ready ? rmc_refresh_trial_derivative(m, 1) : refresh_derivative_values(m)) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- else %}
     if (refresh_derivative_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
     return m->assertions_initialized ? check_assertions(m) : {{ prefix }}OK;
 }
 {%- if not scalar_events %}
@@ -911,7 +997,15 @@ static {{ prefix }}Status initialize_assertions(ModelInstance* m) {
     return report_warnings(m);
 }
 {%- endif %}
-static {{ prefix }}Status settle_assertion_event(ModelInstance* m, bool update_history) {
+static {{ prefix }}Status settle_assertion_event(ModelInstance* m, bool update_history, bool derivative_at_endpoint) {
+#ifdef RMC_DOPRI_ENDPOINT_REMAINDER
+    if (derivative_at_endpoint && RMC_DOPRI_ENDPOINT_REMAINDER(m)) {
+        if (m->assertion_failed || rmc_endpoint_remainder(m) != {{ prefix }}OK ||
+            (m->assertions_initialized && check_assertions(m) != {{ prefix }}OK)) return {{ prefix }}Error;
+    } else
+#else
+    (void)derivative_at_endpoint;
+#endif
     if (settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- if accepted and not scalar_events %}
     if (m->assertions_initialized && check_accepted_assertions_at(m, false) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -1157,7 +1251,7 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
         start = next;
     }
     m->time = end;
-    const {{ prefix }}Status settled = settle_assertion_event(m, update_history);
+    const {{ prefix }}Status settled = settle_assertion_event(m, update_history, false);
     if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
     return settled;
 }
@@ -1210,6 +1304,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
     double t = start;
     double h = m->rmc_cs_substep > 0.0 ? fmin(m->rmc_cs_substep, step) : step;
     bool start_derivative = false;
+    bool derivative_at_endpoint = false;
     /* Whether the latest attempt was rejected for a non-finite trial stage, so
        a step that runs out of retries says why. */
     bool retrying_nonfinite = false;
@@ -1240,7 +1335,13 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             }
             m->time = s >= 4 && last ? end : t + c[s] * h;
             m->rmc_nonfinite = false;
+{%- if fmi.retain_trial_static_refresh %}
+            /* The initial stage already populated Solve IR's held-parameter
+               prefix. Only the states and time can change during these trials. */
+            if (rmc_trial_derivatives(m, true) != {{ prefix }}OK) {
+{%- else %}
             if (evaluate_derivatives(m) != {{ prefix }}OK) {
+{%- endif %}
                 if (!m->rmc_nonfinite || m->assertion_failed) { RMC_LOG(m, "Co-Simulation stage evaluation failed"); return {{ prefix }}Error; }
                 stage_rejected = true;
                 break;
@@ -1268,6 +1369,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             /* First same as last: the seventh stage is the derivative at the
                accepted state. */
             for (size_t i = 0; i < n; ++i) k[0][i] = k[6][i];
+            derivative_at_endpoint = last;
             if (!last) m->rmc_cs_substep = h * factor;
             t = last ? end : t + h;
 {%- if fmi.accepted_assertions and not fmi.scalar_events %}
@@ -1281,7 +1383,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
         h *= factor;
     }
     m->time = end;
-    const {{ prefix }}Status settled = settle_assertion_event(m, update_history);
+    const {{ prefix }}Status settled = settle_assertion_event(m, update_history, derivative_at_endpoint);
     if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
     return settled;
 }
@@ -1290,6 +1392,33 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
 {#- Instance storage of the warning sites already reported. -#}
 {%- macro warning_fields(solve, fmi) -%}
 {%- if fmi.assertions and (solve.events.actions | selectattr("kind", "equalto", "Warning") | list | length > 0) %} bool rmc_warned[{{ solve.events.actions|length }}];{% endif -%}
+{%- endmacro %}
+
+{%- macro assertion_receipt_fields(fmi) -%}
+{%- set reuse = fmi.parameter_assertion_reuse|default({}) -%}
+{%- if reuse.programs|default([]) %} bool rmc_assertion_receipts[{{ reuse.programs|length }}]; double rmc_assertion_snapshot[{{ reuse.snapshot_cells }}];{% endif -%}
+{%- if reuse.programs|default([]) | selectattr("owned_epoch") | list %} bool rmc_assertion_entry_stale;{% endif -%}
+{%- endmacro %}
+
+{%- macro assertion_epoch_api(fmi) %}
+{%- set programs = (fmi.parameter_assertion_reuse|default({})).programs|default([]) %}
+{%- if programs | selectattr("owned_epoch") | list %}
+#if !defined(RMC_CUDA_NUMERIC_LANE) && !defined(RMC_LANE_STATUS)
+#define RMC_OWNED_ASSERTION_EPOCHS
+static inline void rmc_restore_assertion_epoch(ModelInstance* m) {
+{%- for receipt in programs %}
+{%- if receipt.owned_epoch %}
+    m->rmc_assertion_receipts[{{ loop.index0 }}] = false;
+{%- endif %}
+{%- endfor %}
+}
+#endif
+{%- endif %}
+{%- endmacro %}
+
+{%- macro reset_assertion_receipts(fmi) -%}
+{%- if (fmi.parameter_assertion_reuse|default({})).programs|default([]) %} memset(m->rmc_assertion_receipts, 0, sizeof(m->rmc_assertion_receipts));{% endif -%}
+{%- if (fmi.parameter_assertion_reuse|default({})).programs|default([]) | selectattr("owned_epoch") | list %} m->rmc_assertion_entry_stale = false;{% endif -%}
 {%- endmacro %}
 
 

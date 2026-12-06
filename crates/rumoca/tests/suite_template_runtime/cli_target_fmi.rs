@@ -34,6 +34,7 @@ mod integer_quotients;
 mod lane_status_harness;
 mod lifecycle;
 mod mass_matrix;
+mod parameter_observation;
 mod projection;
 mod real_extrema;
 mod refresh_sensitivity;

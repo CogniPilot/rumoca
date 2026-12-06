@@ -1,0 +1,252 @@
+name: MicroDuck engine comparison
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: MicroDuck comparison to run
+        type: choice
+        options:
+          - arena
+          - boardwalk-diagnostic
+          - boardwalk-parity
+          - boardwalk-faster
+        default: arena
+      sparse_inertia:
+        description: Use the boardwalk plant’s sparse tree inertia factorization
+        type: boolean
+        default: true
+      warm_start:
+        description: Use the previous acceleration to initialize both Newton solvers
+        type: boolean
+        default: true
+      sustained:
+        description: Extend each motion to 30 simulated seconds and check trajectory agreement
+        type: boolean
+        default: false
+      pose_output:
+        description: Body pose readback for both engines
+        type: choice
+        options:
+          - state-only
+          - every-policy-tick
+          - 30-fps-at-20x
+        default: state-only
+      clocked_plant:
+        description: Drive the arena through FMI doStep and check each result against the four-step kernel
+        type: boolean
+        default: false
+      require_faster:
+        description: Require Rumoca to beat MuJoCo on every motion
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: microduck-benchmark-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  compare:
+    # Arm the check only after a reviewed commit passes boardwalk-faster.
+    if: github.event_name == 'workflow_dispatch' || vars.MICRODUCK_SPEED_BASELINE_SHA != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      POLLEN_REVISION: efedf47f4d4ae52d17ad2e108a5b8795d41537a3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: CogniPilot/microduck_web
+          ref: f567b8c452d5c759436a568ffad5632dc1046916
+          path: .deps/microduck_web
+          persist-credentials: false
+      - name: Check out the winning MicroDuck revision
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ vars.MICRODUCK_SPEED_BASELINE_SHA }}
+          path: .deps/winning-rumoca
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+      - uses: DeterminateSystems/magic-nix-cache-action@v14
+        with:
+          use-flakehub: false
+          diagnostic-endpoint: ''
+      - name: Build Rumoca
+        run: |
+          compiler=$(nix build --no-link --print-out-paths .#rumoca)
+          echo "RUMOCA_BIN=$compiler/bin/rumoca" >> "$GITHUB_ENV"
+      - name: Build the pinned winning compiler
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASELINE_SHA: ${{ vars.MICRODUCK_SPEED_BASELINE_SHA }}
+        run: |
+          test "$(git -C .deps/winning-rumoca rev-parse HEAD)" = "$BASELINE_SHA"
+          compiler=$(nix build --no-link --print-out-paths ./.deps/winning-rumoca#rumoca)
+          echo "BASELINE_BIN=$compiler/bin/rumoca" >> "$GITHUB_ENV"
+          echo "MicroDuck baseline commit: $BASELINE_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the paired MicroDuck replay
+        env:
+          BENCHMARK_SUITE: ${{ inputs.suite || 'boardwalk-faster' }}
+          SPARSE_INERTIA: ${{ github.event_name != 'workflow_dispatch' || inputs.sparse_inertia }}
+          CLOCKED_PLANT: ${{ inputs.clocked_plant }}
+          REQUIRE_FASTER: ${{ inputs.require_faster }}
+          WARM_START: ${{ inputs.warm_start }}
+          SUSTAINED: ${{ inputs.sustained }}
+          POSE_OUTPUT: ${{ inputs.pose_output }}
+        run: |
+          nix develop .#ci-microduck-benchmark --command bash <<'BENCHMARK'
+          set -euo pipefail
+          fixture=infra/modelica_models/tools/collision_bench/mujoco
+          bench="$RUNNER_TEMP/microduck-benchmark"
+          pollen="$bench/pollen"
+          deps="$bench/deps"
+          mkdir -p "$bench"
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE=$(command -v chromium)
+          git init "$pollen"
+          git -C "$pollen" remote add origin https://huggingface.co/spaces/pollen-robotics/microduck-simulator
+          git -C "$pollen" lfs install --local
+          git -C "$pollen" fetch --depth 1 origin "$POLLEN_REVISION"
+          GIT_LFS_SKIP_SMUDGE=1 git -C "$pollen" checkout --detach FETCH_HEAD
+          git -C "$pollen" lfs pull
+          npm ci --prefix "$pollen/app"
+          npm run build --prefix "$pollen/app"
+          npm install --prefix "$deps" --no-save \
+            @mujoco/mujoco@3.11.0 @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
+          reference=http://127.0.0.1:4873/
+          node "$pollen/app/node_modules/vite/bin/vite.js" preview "$pollen/app" \
+            --host 127.0.0.1 --port 4873 --strictPort > "$bench/pollen.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 "$reference" > /dev/null
+          NODE_PATH="$deps/node_modules" node "$fixture/capture-pollen-constraints.cjs" "$bench/reference.json" \
+            --feedback --model-binary="$bench/reference.mjb" --reference="$reference"
+          kill "$server"
+          wait "$server" || true
+          trap - EXIT
+          if [[ "$BENCHMARK_SUITE" == boardwalk-* ]]; then
+            node --test "$fixture/ocean-boardwalk-gate.test.mjs"
+            msl="$bench/msl"
+            web=.deps/microduck_web
+            world=modelica/Rumoca/Worlds/Ocean
+            raw=https://raw.githubusercontent.com/CogniPilot/ocean_web/82a929b913b6f5538ced096d5da0ccd8c28f29d0
+            curl --fail --silent --show-error --location "$raw/viewer/assets/island/boardwalk.glb" -o "$bench/boardwalk.glb"
+            curl --fail --silent --show-error --location \
+              https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip \
+              -o "$bench/msl.zip"
+            (
+              cd "$bench"
+              sha256sum --check <<'HASHES'
+          0254e32e6282c79125f817d12057d63d837bf354a79b04d6b916c079836527b6  boardwalk.glb
+          5409cfa17797c52d866dc9d2675badc1378b4bbf88066e60899a489cb1cb8a2d  msl.zip
+          HASHES
+            )
+            unzip -q "$bench/msl.zip" -d "$msl"
+            for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
+              "$RUMOCA_BIN" compile "$world/$model.mo" --model "Rumoca.Worlds.Ocean.$model" \
+                --source-root modelica --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
+            done
+            "$RUMOCA_BIN" compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
+              --source-root modelica --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
+            cpus=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
+            cpu=${cpus%%[,-]*}
+            solver_flags=(--solid-planks --constraint-dry-friction --constraint-joint-limits)
+            if [[ -n "${BASELINE_BIN:-}" ]]; then
+              baseline=.deps/winning-rumoca/modelica
+              for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
+                "$BASELINE_BIN" compile "$baseline/Rumoca/Worlds/Ocean/$model.mo" --model "Rumoca.Worlds.Ocean.$model" \
+                  --source-root "$baseline" --source-root "$msl" --target fmi-ls-wasm -o "$bench/baseline"
+              done
+              solver_flags+=(--baseline-system "$bench/baseline/Rumoca_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu"
+                --baseline-signals "$bench/baseline/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu")
+            fi
+            if [[ "$SPARSE_INERTIA" = true ]]; then
+              solver_flags+=(--sparse-inertia)
+            fi
+            NODE_PATH="$deps/node_modules" taskset -c "$cpu" node "$fixture/compare-ocean-boardwalk.mjs" \
+              --glb "$bench/boardwalk.glb" --pollen-mjlab "$pollen/app/public/robot/mjlab" \
+              --reference "$bench/reference.mjb" --mujoco "$deps/node_modules/@mujoco/mujoco" \
+              --microduck-web "$web" --jco "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" \
+              --system "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
+              --signals "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu" \
+              --single-step "$bench/fmu/MicroDuckSolidBoardwalkOneStep.fmu" \
+              --ort "$web/site/vendor/onnxruntime-1.31.1" --policy "$web/site/policies/velstand.onnx" \
+              --output "$bench/boardwalk" --gate "${BENCHMARK_SUITE#boardwalk-}" "${solver_flags[@]}"
+            exit
+          fi
+          interval_models=(MicroDuckControlIntervalProbe)
+          interval_flags=(--control-interval="$bench/fmu/MicroDuckControlIntervalProbe.fmu")
+          case "$POSE_OUTPUT" in
+            every-policy-tick)
+              if [[ "$CLOCKED_PLANT" = true ]]; then
+                interval_models+=(MicroDuckRigPose)
+                interval_flags+=(--sampled-rig="$bench/fmu/MicroDuckRigPose.fmu" --rig-sim-hz=50)
+              else
+                interval_models=(MicroDuckPoseIntervalProbe)
+                interval_flags=(--rig-control-interval="$bench/fmu/MicroDuckPoseIntervalProbe.fmu")
+              fi
+              ;;
+            30-fps-at-20x)
+              interval_models+=(MicroDuckRigPose)
+              interval_flags+=(--sampled-rig="$bench/fmu/MicroDuckRigPose.fmu" --rig-sim-hz=1.5)
+              ;;
+          esac
+          if [[ "$CLOCKED_PLANT" = true ]]; then
+            interval_models+=(MicroDuckClockedPlant)
+            interval_flags+=(--clocked-plant="$bench/fmu/MicroDuckClockedPlant.fmu")
+          fi
+          for model in DampedContactProbe CoupledContactProbe ArticulatedContactProbe ArticulatedStepProbe \
+            MicroDuckTreeProbe MicroDuckConstraintSystemProbe MicroDuckFreeMotionProbe MicroDuckConstraintAssemblyProbe \
+            MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckPackedGroundConstraintProbe \
+            MicroDuckPrimalStepProbe MicroDuckGroundStepProbe "${interval_models[@]}" MicroDuckArenaPolicyProbe; do
+            "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" \
+              --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
+          done
+          flags=()
+          if [[ "$WARM_START" = true ]]; then
+            flags+=(--paired-warm-start)
+          fi
+          if [[ "$SUSTAINED" = true ]]; then
+            flags+=(--feedback-seconds=30)
+          fi
+          if [[ "$REQUIRE_FASTER" = true ]]; then
+            flags+=(--require-faster)
+          fi
+          node "$fixture/compare-integration.mjs" \
+            "$bench/fmu/DampedContactProbe.fmu" "$deps/node_modules/@mujoco/mujoco" \
+            .deps/microduck_web "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" \
+            "$bench/fmu/CoupledContactProbe.fmu" "$bench/fmu/ArticulatedContactProbe.fmu" \
+            "$bench/reference.json" "$bench/fmu/ArticulatedStepProbe.fmu" "$bench/fmu/MicroDuckTreeProbe.fmu" \
+            "$bench/fmu/MicroDuckConstraintSystemProbe.fmu" "$bench/fmu/MicroDuckFreeMotionProbe.fmu" \
+            "$bench/fmu/MicroDuckConstraintAssemblyProbe.fmu" "$bench/fmu/MicroDuckPrimalStepProbe.fmu" \
+            --fused-motion="$bench/fmu/MicroDuckInertiaMotionProbe.fmu" \
+            --floor-manifolds="$bench/fmu/MicroDuckPackedGroundProbe.fmu" \
+            --ground-rows="$bench/fmu/MicroDuckPackedGroundConstraintProbe.fmu" \
+            --ground-and-step="$bench/fmu/MicroDuckGroundStepProbe.fmu" \
+            "${interval_flags[@]}" \
+            --arena-policy="$bench/fmu/MicroDuckArenaPolicyProbe.fmu" \
+            --walking-onnx="$pollen/app/public/policies/BEST_alpha_walking.onnx" \
+            --sitstand-onnx="$pollen/app/public/policies/BEST_alpha_sitstand.onnx" \
+            --paired-mujoco="$bench/reference.mjb" "${flags[@]}" | tee "$bench/report.jsonl"
+          BENCHMARK
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: microduck-comparison
+          path: |
+            ${{ runner.temp }}/microduck-benchmark/report.jsonl
+            ${{ runner.temp }}/microduck-benchmark/boardwalk/report.json
+            ${{ runner.temp }}/microduck-benchmark/pollen.log
+          if-no-files-found: ignore

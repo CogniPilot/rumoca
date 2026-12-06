@@ -89,6 +89,50 @@ end Beside;
     assert_eq!(last[0], last[1], "{rows:?}");
 }
 
+/// A constant child input is live at the initial tick. Raw host writes can
+/// touch its slot as well as real inputs between ticks.
+#[test]
+fn rust_fixed_ode_seeds_and_restores_literal_clock_inputs() {
+    let source = r#"
+model Ticker
+  input Boolean enabled;
+  discrete output Real total(start=1, fixed=true);
+equation
+  when sample(0, 0.02) then
+    total = pre(total) + (if enabled then 1 else 0);
+  end when;
+end Ticker;
+model ClockFixture
+  Ticker ticker(enabled=true);
+  Real x(start=0, fixed=true);
+equation
+  der(x) = ticker.total;
+end ClockFixture;
+"#;
+    let result = compiled("ClockFixture", source);
+    let problem = rumoca_phase_solve::lower_solve_problem(&result.dae).unwrap();
+    let literals = problem.seeded_clock_literals().unwrap().unwrap();
+    assert_eq!(
+        literals.len(),
+        1,
+        "the fixture must exercise the shared clock proof"
+    );
+    let body = format!(
+        r#"
+    let total = slot(P_SLOTS, "ticker.total").unwrap();
+    sim.initialize().unwrap();
+    assert_eq!(sim.p()[total], 2.0);
+    sim.p_mut()[{}] = 0.0;
+    sim.do_step_to(0.02).unwrap();
+    assert_eq!(sim.p()[total], 3.0);
+    sim.do_step_to(0.04).unwrap();
+    assert_eq!(sim.p()[total], 4.0);
+    "#,
+        literals[0].target
+    );
+    run_body_from(&result, "ClockFixture", 0.0, &body);
+}
+
 /// A clocked `reinit` reading its own state applies once per tick.
 #[test]
 fn rust_fixed_ode_events_apply_a_clocked_reinit_once_per_tick() {

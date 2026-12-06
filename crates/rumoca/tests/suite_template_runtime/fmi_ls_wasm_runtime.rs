@@ -210,11 +210,14 @@ fn validate_deployment_metadata(root: &Path) {
     }
     let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
     assert!(xml.contains("<CoSimulation "));
+    assert_eq!(
+        xml.contains("canGetAndSetFMUState=\"true\""),
+        xml.contains("canSerializeFMUState=\"true\""),
+        "WIT state access must be backed by the serialization capability"
+    );
     for absent in [
         "<ModelExchange",
         "<ScheduledExecution",
-        "canGetAndSetFMUState=\"true\"",
-        "canSerializeFMUState=\"true\"",
         "providesDirectionalDerivatives=\"true\"",
         "providesAdjointDerivatives=\"true\"",
         "hasEventMode=\"true\"",
@@ -774,6 +777,87 @@ end SampledOutput;
             assert!((row[2] - (row[0] - 0.05)).abs() < 1.0e-8);
         }
     }
+}
+
+#[test]
+fn fmi_ls_wasm_clocked_call_checks_the_rhs_that_executed() {
+    if !wasm_prerequisites("FMI-LS-Wasm sampled RHS assertion check") {
+        return;
+    }
+    let model = "ClockedRhsAssertion";
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model ClockedRhsAssertion
+  function advance
+    input Real previous;
+    output Real next;
+  algorithm
+    assert(noEvent(previous < 2), "sampled RHS input exhausted");
+    next := previous + 1;
+  end advance;
+  discrete output Real counter(start=0, fixed=true);
+equation
+  when sample(0.02, 0.02) then
+    counter = advance(pre(counter));
+  end when;
+end ClockedRhsAssertion;
+"#,
+            "ClockedRhsAssertion.mo",
+        )
+        .unwrap();
+    let work = tempdir().unwrap();
+    let (crate_root, package_root, component) = prepare_build_publish(work.path(), &result, model);
+    let host = host_dir(work.path(), &crate_root);
+    let references = value_reference_map(&package_root);
+    let output = run_host(
+        &host,
+        work.path(),
+        &[
+            "trace",
+            &component.to_string_lossy(),
+            &instantiation_token(&package_root),
+            "0",
+            "0.05",
+            "0.01",
+            &references["counter"].to_string(),
+        ],
+    );
+    let observed = parse_trace(&output)
+        .iter()
+        .map(|row| row[1])
+        .collect::<Vec<_>>();
+    assert_eq!(observed, [0., 0., 1., 1., 2., 2.]);
+}
+
+#[test]
+fn fmi_ls_wasm_transfers_numeric_state_and_committed_event_clocks() {
+    if !wasm_prerequisites("FMI-LS-Wasm serialized continuation") {
+        return;
+    }
+    let model = "FmiStateTransfer";
+    let original = include_str!("../fixtures/FmiStateTransfer.mo");
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(original, "FmiStateTransfer.mo")
+        .expect("compile sampled continuation fixture");
+    let work = tempdir().expect("state transfer work directory");
+    let (crate_root, package_root, component) = prepare_build_publish(work.path(), &result, model);
+    let xml = fs::read_to_string(package_root.join("modelDescription.xml")).unwrap();
+    assert!(xml.contains("canSerializeFMUState=\"true\""));
+    let host = host_dir(work.path(), &crate_root);
+    let references = value_reference_map(&package_root);
+    let references = ["command", "x", "held", "count"].map(|name| references[name].to_string());
+    let component = component.to_str().unwrap();
+    let token = instantiation_token(&package_root);
+    let mut args = vec!["state-transfer", component, &token];
+    args.extend(references.iter().map(String::as_str));
+    let status = run_host(&host, work.path(), &args);
+    assert!(
+        status.contains("OK"),
+        "serialized continuation verification: {status}"
+    );
 }
 
 /// A generic step that takes its right-hand side runs in

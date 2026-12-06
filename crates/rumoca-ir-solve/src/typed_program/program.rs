@@ -20,6 +20,7 @@ mod pass_flow;
 mod print_layout;
 pub(crate) mod print_plan;
 mod read_flow;
+mod register_uses;
 mod storage_class;
 mod storage_plan;
 mod tensor;
@@ -624,6 +625,7 @@ impl TypedProgram {
         let storage = SolveStoragePlan::host(
             &slots,
             &register_types,
+            &assigned_states.types,
             &operations,
             read_flow.register_last_reads(),
         );

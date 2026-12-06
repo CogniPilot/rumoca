@@ -1,9 +1,11 @@
 //! Execute generated C with an incoming array that is also a read-only capture.
 use super::*;
+mod assigned_payloads;
 mod direct;
 mod limits;
 mod matrix_rows;
 mod projection;
+mod tensor_publication;
 
 /// The array the fold body edits: the read-only capture, or the carried one.
 fn edited_array<T>(use_capture: bool, original: T, old: T) -> T {
@@ -75,7 +77,11 @@ typedef struct ModelInstance ModelInstance;
 #[test]
 fn scatter_updates_only_the_carried_array_after_a_successful_pass() {
     for (capture, last) in [(false, 4), (true, 4), (false, 5)] {
-        let families = PureCallFamilies::new(&scatter(capture, last)).unwrap();
+        let table = scatter(capture, last);
+        let mut families = PureCallFamilies::new(&table).unwrap();
+        families
+            .link_demands(&table, [], Default::default())
+            .unwrap();
         let mut env = super::super::super::create_environment();
         env.add_template("fold_test", EMIT).unwrap();
         let mut source = env
@@ -84,6 +90,7 @@ fn scatter_updates_only_the_carried_array_after_a_successful_pass() {
             .render(minijinja::context! { table => families.owners_value() })
             .unwrap();
         assert_eq!(source.contains("delta->index=index"), !capture);
+        assert_eq!(source.contains("]>4) return 1;"), last > 4, "{source}",);
         source.push_str(&format!(
             r#"
 int main(void) {{

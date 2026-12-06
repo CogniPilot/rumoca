@@ -15,6 +15,14 @@ pub(super) enum RuntimeExecutionInventory {
 pub struct ScalarExecutionView<'runtime> {
     pub(super) runtime: &'runtime SolveRuntime,
     pub(super) scalar: &'runtime ScalarExecutionInventory,
+    pub(super) instance_parameter_access: InstanceParameterAccess<'runtime>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum InstanceParameterAccess<'a> {
+    Raw,
+    Observe(OwnedParameterChecks<'a>),
+    WriteBindings(&'a BindingCommitWatch<'a>),
 }
 
 impl std::ops::Deref for ScalarExecutionView<'_> {
@@ -32,6 +40,7 @@ impl SolveRuntime {
             RuntimeExecutionInventory::Scalar(scalar) => Ok(ScalarExecutionView {
                 runtime: self,
                 scalar,
+                instance_parameter_access: InstanceParameterAccess::Raw,
             }),
             #[cfg(feature = "native-wasm")]
             RuntimeExecutionInventory::Native(_) => Err(RuntimeSolveError::UnsupportedModel {
@@ -40,11 +49,39 @@ impl SolveRuntime {
         }
     }
 
+    /// Admit observations of the canonical coordinate of a closed component.
+    /// Raw evaluations retain the exact-key view. In particular, raw event
+    /// projections can supply a closure that changes the parameter slice.
+    pub(crate) fn scalar_instance_execution<'a>(
+        &'a self,
+        observations: &'a OwnedParameterObservations,
+        stamp: Option<ParameterObservationStamp>,
+    ) -> Result<ScalarExecutionView<'a>, RuntimeSolveError> {
+        let mut execution = self.scalar_execution()?;
+        if let Some(checks) = observations.checks(stamp) {
+            execution.instance_parameter_access = InstanceParameterAccess::Observe(checks);
+        }
+        Ok(execution)
+    }
+
+    /// Only the canonical initialization pass can observe committed writes.
+    /// The read receipt is withheld until this view returns and its writer is
+    /// reconciled by the component.
+    pub(crate) fn scalar_instance_binding_execution<'a>(
+        &'a self,
+        watch: &'a BindingCommitWatch<'a>,
+    ) -> Result<ScalarExecutionView<'a>, RuntimeSolveError> {
+        let mut execution = self.scalar_execution()?;
+        execution.instance_parameter_access = InstanceParameterAccess::WriteBindings(watch);
+        Ok(execution)
+    }
+
     pub(crate) fn observes_scalar_accepted_step_assertions(&self) -> bool {
         match &self.execution {
             RuntimeExecutionInventory::Scalar(scalar) => ScalarExecutionView {
                 runtime: self,
                 scalar,
+                instance_parameter_access: InstanceParameterAccess::Raw,
             }
             .has_unclocked_error_assertions(),
             // The admitted native value schedule owns native assigned-read assertions.

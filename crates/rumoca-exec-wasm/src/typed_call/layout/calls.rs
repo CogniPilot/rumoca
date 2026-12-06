@@ -58,7 +58,14 @@ impl FramePlan {
             };
             let buffer = match self.register_hints.get(&destination.index()) {
                 Some((_, hint)) => hint.buffer,
-                None => self.recycled_register(sizes[ordinal])?,
+                None => self
+                    .private_assigned_output_buffer(
+                        program,
+                        *destination,
+                        callee,
+                        callee.output_slots[ordinal],
+                    )
+                    .map_or_else(|| self.recycled_register(sizes[ordinal]), Ok)?,
             };
             built.insert(ordinal, buffer);
             buffers.push(DestBuffer {
@@ -97,6 +104,29 @@ impl FramePlan {
             }
         }
         Ok(Some(PlacedResults { start, buffers }))
+    }
+
+    /// The shared receipt can route a result into an assigned payload when
+    /// this call's ABI guarantees that it builds into the supplied buffer.
+    fn private_assigned_output_buffer(
+        &mut self,
+        program: &solve::TypedProgram,
+        destination: solve::SolveRegisterId,
+        callee: &Self,
+        slot: usize,
+    ) -> Option<CellRange> {
+        callee
+            .output_aliases
+            .get(&slot)
+            .filter(|aliases| aliases.is_empty())?;
+        let (_, output) = program
+            .storage_plan()
+            .private_assigned_publications()
+            .find(|&(register, _)| register == destination.index())?;
+        self.assigned_payloads_built_in_place[output] = true;
+        Some(super::super::assigned_state::payload(
+            self.assigned_outputs[output],
+        ))
     }
 
     /// The ranges of the arguments the by-reference output `slot` of `callee`

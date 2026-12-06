@@ -1,8 +1,10 @@
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
-{%- from "fmi-c-kernel.jinja" import scalar_op, assertions, assertion_lifecycle, value_array, initial_values, rmc_kind, text_fields, text_table, cs_integrator, cs_integrator_function, integer_publication %}
+{%- from "fmi-c-kernel.jinja" import scalar_op, assertions, reset_assertion_receipts, assertion_lifecycle, value_array, initial_values, rmc_kind, text_fields, text_table, cs_integrator, cs_integrator_function, integer_publication %}
 {%- set cs_integrate = cs_integrator(fmi) %}
 {%- from "fmi-me-projection.jinja" import refresh_values, workspace_fields, workspace_reset, keep_storage %}
 {%- from "fmi-scalar-events.jinja" import scalar_events, event_reset, cs_events, initial_mode %}
+{%- from "fmi-state-serialization.jinja" import enabled as state_codec_enabled, codec as state_codec %}
+{%- set portable_state = state_codec_enabled(fmi, me_refresh) == "yes" %}
 #include "model.h"
 {% if fmi_constant_parameters|default([])|length > 0 -%}
 #ifdef RMC_CUDA_NUMERIC_LANE
@@ -29,7 +31,7 @@ static inline void rmc_instance_free(const ModelInstance* m, void* data) {
 static void initialize_values(ModelInstance* m) {
 {{- initial_values("m->y", fmi.initial_y, "initial_y") }}
 {{- initial_values("m->p", fmi.initial_parameters, "initial_p") }}
-    m->assertions_initialized=false; m->assertion_failed=false; m->parameters_dirty=true; m->tolerance=0.0; m->rmc_cs_substep=0.0; rmc_release_text(m);{% if fmi.assertions and (solve.events.actions | selectattr("kind", "equalto", "Warning") | list | length > 0) %} memset(m->rmc_warned, 0, sizeof(m->rmc_warned));{% endif %}{{ workspace_reset(me_refresh) }}{{ event_reset(fmi) }}
+    m->assertions_initialized=false; m->assertion_failed=false; m->parameters_dirty=true; m->tolerance=0.0; m->rmc_cs_substep=0.0; rmc_release_text(m);{% if fmi.assertions and (solve.events.actions | selectattr("kind", "equalto", "Warning") | list | length > 0) %} memset(m->rmc_warned, 0, sizeof(m->rmc_warned));{% endif %}{{ reset_assertion_receipts(fmi) }}{{ workspace_reset(me_refresh) }}{{ event_reset(fmi) }}
     m->time = 0.0;
 }
 #ifdef RMC_CUDA_NUMERIC_LANE
@@ -51,7 +53,7 @@ static void log_warning(ModelInstance* m, const char* message) { RMC_EMIT_LOG(m,
 {%- endif %}
 {{ assertions(solve, fmi, fmi_assertion_messages, fmi_assertion_message_rows, "fmi3", fmi_assertion_observations) }}
 {{ refresh_values(solve, me_refresh, "fmi3") }}
-{{ assertion_lifecycle("fmi3", fmi.scalar_events, fmi.accepted_assertions) }}
+{{ assertion_lifecycle("fmi3", fmi, fmi.retain_trial_static_refresh) }}
 {%- if fmi.scalar_events %}
 {{ scalar_events(solve, fmi, "fmi3") }}
 {%- endif %}
@@ -92,8 +94,13 @@ static fmi3Status evaluate_derivatives(ModelInstance* m) {
     return fmi3OK;
 }
 {%- else %}
+{%- if fmi.retain_trial_static_refresh %}
+static fmi3Status rmc_trial_derivatives(ModelInstance* m, bool static_ready) {
+    if (settle_derivative_values(m, static_ready) != fmi3OK) return fmi3Error;
+{%- else %}
 static fmi3Status evaluate_derivatives(ModelInstance* m) {
     if (settle_derivative_values(m) != fmi3OK) return fmi3Error;
+{%- endif %}
 {% set plan = solve_blocks.continuous.derivative_rhs.scalar_plan %}
 {% for program in plan.programs %}{% for op in program.ops %}
 {% if loop.first %}    {
@@ -108,6 +115,11 @@ static fmi3Status evaluate_derivatives(ModelInstance* m) {
     }
     return fmi3OK;
 }
+{%- if fmi.retain_trial_static_refresh %}
+static fmi3Status evaluate_derivatives(ModelInstance* m) {
+    return rmc_trial_derivatives(m, false);
+}
+{%- endif %}
 {%- endif %}
 {{ cs_integrator_function(fmi, solve, me_refresh, "fmi3") }}
 {%- if fmi.scalar_events %}
@@ -232,6 +244,7 @@ FMI_EXPORT fmi3Status fmi3Set##Name(fmi3Instance i, const fmi3ValueReference vr[
     for (size_t k = 0; k < nvr; ++k) { \
         const RmcValueReference* ref = &rmc_value_references[vr[k]]; double* target = ref->column == RMC_COLUMN_Y ? m->y : m->p; \
         for (size_t j = 0; j < ref->count; ++j) { Type value = values[cursor++]; target[ref->base + j] = STORE; } \
+        if (ref->column == RMC_COLUMN_P) RMC_ASSERTION_PARAMETER_WRITE(m, ref->base, ref->count); \
         if (ref->marks_parameters) m->parameters_dirty = true; \
     } \
     return fmi3OK; \
@@ -281,7 +294,7 @@ FMI_EXPORT fmi3Status fmi3SetDebugLogging(fmi3Instance i, fmi3Boolean loggingOn,
 FMI_EXPORT fmi3Status fmi3EnterInitializationMode(fmi3Instance i, fmi3Boolean td, fmi3Float64 tol, fmi3Float64 start, fmi3Boolean sd, fmi3Float64 stop) { ModelInstance* m=i; if (!m || m->state != MODEL_INSTANTIATED || !isfinite(start) || (td && (!isfinite(tol) || tol < 0.0)) || (sd && (!isfinite(stop) || stop < start))) return fmi3Error; m->time=start; m->tolerance=td ? tol : 0.0; {% if fmi.scalar_events %}m->rmc_scan = sd ? rmc_scan_resolution(stop - start) : 0.0; {% endif %}{{ initial_mode(solve, true) }}m->state=MODEL_INITIALIZATION; return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3ExitInitializationMode(fmi3Instance i) { ModelInstance* m=i; if (!m || m->state != MODEL_INITIALIZATION || {% if me_refresh.init.rows > 0 %}rmc_initialize(m, m->tolerance) != fmi3OK || {% else %}rmc_apply_updates(m, true) < 0 || {% endif %}{% if fmi.scalar_events %}rmc_events_initialize(m){% else %}initialize_assertions(m){% endif %} != fmi3OK || evaluate_derivatives(m) != fmi3OK{% if fmi.scalar_events %} || (m->type != INTERFACE_ME && rmc_cs_start(m) != fmi3OK){% endif %}) return fmi3Error;{% if not fmi.scalar_events %} {{ initial_mode(solve, false) }}{% endif %} m->state=m->type==INTERFACE_ME?MODEL_EVENT:MODEL_STEP; return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3EnterEventMode(fmi3Instance i) { ModelInstance* m=i; if (!m || m->type != INTERFACE_ME || (m->state != MODEL_EVENT && m->state != MODEL_CONTINUOUS)) return fmi3Error; rmc_seed_suspend(m); m->state=MODEL_EVENT; return fmi3OK; }
-FMI_EXPORT fmi3Status fmi3UpdateDiscreteStates(fmi3Instance i, fmi3Boolean* need, fmi3Boolean* terminate, fmi3Boolean* nominalsChanged, fmi3Boolean* valuesChanged, fmi3Boolean* nextDefined, fmi3Float64* nextTime) { ModelInstance* m=i; if (!m || m->state != MODEL_EVENT || !need || !terminate || !nominalsChanged || !valuesChanged || !nextDefined || !nextTime) return fmi3Error; {% if fmi.scalar_events %}bool reinit = false; if (rmc_events_update(m, &reinit) != fmi3OK) return fmi3Error; {% endif %}{% if me_refresh.switching %}bool changed = false, nominals = false; if (m->rmc_chart_pending ? rmc_chart_transfer(m, &changed, &nominals) != fmi3OK : settle_assertion_event(m, true) != fmi3OK) return fmi3Error; *need=0; *terminate=0; *nominalsChanged=nominals; *valuesChanged=changed; {% else %}{% if not fmi.scalar_events %}if (settle_assertion_event(m, true) != fmi3OK) return fmi3Error; {% endif %}*need=0; *terminate=0; *nominalsChanged=0; *valuesChanged=0; {% endif %}{% if fmi.scalar_events %}if (reinit) *valuesChanged=fmi3True; {% endif %}*nextDefined=0; *nextTime=0.0; {% if fmi.scalar_events %}{ double next = 0.0; RmcNext found = rmc_next_event(m, &next); if (found == RMC_EVENT_UNRESOLVED) return fmi3Error; if (found == RMC_EVENT) { *nextDefined=fmi3True; *nextTime=next; } } {% endif %}return fmi3OK; }
+FMI_EXPORT fmi3Status fmi3UpdateDiscreteStates(fmi3Instance i, fmi3Boolean* need, fmi3Boolean* terminate, fmi3Boolean* nominalsChanged, fmi3Boolean* valuesChanged, fmi3Boolean* nextDefined, fmi3Float64* nextTime) { ModelInstance* m=i; if (!m || m->state != MODEL_EVENT || !need || !terminate || !nominalsChanged || !valuesChanged || !nextDefined || !nextTime) return fmi3Error; {% if fmi.scalar_events %}bool reinit = false; if (rmc_events_update(m, &reinit) != fmi3OK) return fmi3Error; {% endif %}{% if me_refresh.switching %}bool changed = false, nominals = false; if (m->rmc_chart_pending ? rmc_chart_transfer(m, &changed, &nominals) != fmi3OK : settle_assertion_event(m, true, false) != fmi3OK) return fmi3Error; *need=0; *terminate=0; *nominalsChanged=nominals; *valuesChanged=changed; {% else %}{% if not fmi.scalar_events %}if (settle_assertion_event(m, true, false) != fmi3OK) return fmi3Error; {% endif %}*need=0; *terminate=0; *nominalsChanged=0; *valuesChanged=0; {% endif %}{% if fmi.scalar_events %}if (reinit) *valuesChanged=fmi3True; {% endif %}*nextDefined=0; *nextTime=0.0; {% if fmi.scalar_events %}{ double next = 0.0; RmcNext found = rmc_next_event(m, &next); if (found == RMC_EVENT_UNRESOLVED) return fmi3Error; if (found == RMC_EVENT) { *nextDefined=fmi3True; *nextTime=next; } } {% endif %}return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3EnterContinuousTimeMode(fmi3Instance i) { ModelInstance* m=i; if (!m || m->type != INTERFACE_ME || m->state != MODEL_EVENT{% if fmi.scalar_events %} || rmc_events_continuous(m) != fmi3OK{% endif %}) return fmi3Error; rmc_seed_commit(m); m->state=MODEL_CONTINUOUS; return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3Terminate(fmi3Instance i) { ModelInstance* m=i; if (!m || (m->state != MODEL_EVENT && m->state != MODEL_CONTINUOUS && m->state != MODEL_STEP)) return fmi3Error; m->state=MODEL_TERMINATED; return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3Reset(fmi3Instance i) { ModelInstance* m=i; if (!m) return fmi3Error; initialize_values(m); m->state=MODEL_INSTANTIATED; return fmi3OK; }
@@ -313,13 +326,17 @@ FMI_EXPORT fmi3Status fmi3SetClock(fmi3Instance i,const fmi3ValueReference vr[],
 
 FMI_EXPORT fmi3Status fmi3GetNumberOfVariableDependencies(fmi3Instance i,fmi3ValueReference vr,size_t* count){(void)i;(void)vr;(void)count;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3GetVariableDependencies(fmi3Instance i,fmi3ValueReference dependent,size_t dependentElements[],fmi3ValueReference independents[],size_t independentElements[],fmi3DependencyKind kinds[],size_t count){(void)i;(void)dependent;(void)dependentElements;(void)independents;(void)independentElements;(void)kinds;(void)count;return fmi3Error;}
-/* An FMU state is a copy of the instance: values, parameters, texts, the
-   refresh policy, and the active reduced chart with any latched basis change.
-   Restoration preserves the lifecycle, interface, logging environment, and
-   lane reports (ME-PROJ-003). Heap builds keep the instance's own factor
-   buffers. Inline builds copy factor data and keys together (ME-PROJ-001). */
+{%- if portable_state %}
+{{ state_codec(solve, fmi, me_refresh, artifact.identities.fmu) }}
+{%- endif %}
+/* A native state copy retains values, parameters, text, refresh policy, and
+   the active reduced chart with any latched basis change. The receiver owns
+   its interface, logging environment, and lane reports (ME-PROJ-003).
+   The serializable Co-Simulation profile restores the captured lifecycle.
+   For other profiles the receiver keeps its lifecycle and heap factor buffers;
+   inline builds copy factor data and keys together (ME-PROJ-001). */
 FMI_EXPORT fmi3Status fmi3GetFMUState(fmi3Instance i, fmi3FMUState* state) {
-    ModelInstance* m = i; if (!m || !state) return fmi3Error;
+    ModelInstance* m = i; if (!m || !state{% if portable_state %} || !rmc_state_valid(m){% endif %}) return fmi3Error;
     ModelInstance* saved = *state ? (ModelInstance*)*state : malloc(sizeof(ModelInstance));
     if (!saved) return fmi3Error;
     if (*state) rmc_release_text(saved);
@@ -328,8 +345,8 @@ FMI_EXPORT fmi3Status fmi3GetFMUState(fmi3Instance i, fmi3FMUState* state) {
     *state = saved; return fmi3OK;
 }
 FMI_EXPORT fmi3Status fmi3SetFMUState(fmi3Instance i, fmi3FMUState state) {
-    ModelInstance* m = i; const ModelInstance* saved = state; if (!m || !saved) return fmi3Error;
-    enum ModelState mode = m->state; enum InterfaceType type = m->type; fmi3InstanceEnvironment environment = m->environment; fmi3LogMessageCallback logger = m->logger;{% if me_refresh.keep.doubles > 0 %}
+    ModelInstance* m = i; const ModelInstance* saved = state; if (!m || !saved{% if portable_state %} || m->type != INTERFACE_CS || !rmc_state_valid(saved){% endif %}) return fmi3Error;
+    enum ModelState mode = {% if portable_state %}saved{% else %}m{% endif %}->state; enum InterfaceType type = m->type; fmi3InstanceEnvironment environment = m->environment; fmi3LogMessageCallback logger = m->logger;{% if me_refresh.keep.doubles > 0 %}
 #if !defined(RMC_INLINE_KEEP)
     double* keep_d = m->rmc_keep_d; size_t* keep_s = m->rmc_keep_s;
 #endif
@@ -358,9 +375,11 @@ FMI_EXPORT fmi3Status fmi3FreeFMUState(fmi3Instance i, fmi3FMUState* state) {
     if (*state) { rmc_release_text(*state); free(*state); *state = NULL; }
     return fmi3OK;
 }
+{%- if not portable_state %}
 FMI_EXPORT fmi3Status fmi3SerializedFMUStateSize(fmi3Instance i,fmi3FMUState state,size_t* size){(void)i;(void)state;(void)size;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3SerializeFMUState(fmi3Instance i,fmi3FMUState state,fmi3Byte bytes[],size_t size){(void)i;(void)state;(void)bytes;(void)size;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3DeserializeFMUState(fmi3Instance i,const fmi3Byte bytes[],size_t size,fmi3FMUState* state){(void)i;(void)bytes;(void)size;(void)state;return fmi3Error;}
+{%- endif %}
 /* Derivative failures retain private numerical/output transactions while
    ending this instance's active simulation. Recovery requires standard Reset
    or a supported saved-state restoration; other instances are unaffected. */

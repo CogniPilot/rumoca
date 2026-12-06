@@ -10,6 +10,7 @@ mod guarded_assignment;
 mod jacobian_order;
 mod jacobian_outputs;
 mod model_views;
+mod seeded_clock_intermediates;
 mod variable_storage;
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub use event_transaction::*;
 pub use guarded_assignment::{GuardedAssignmentProgram, GuardedAssignmentTargetRange};
 pub use jacobian_order::{StoredStateJacobianOrderError, StoredStateJacobianOutputOrder};
 pub use jacobian_outputs::*;
+pub use seeded_clock_intermediates::SeededClockLiteral;
 pub use variable_storage::{
     SolveLayout, SolveVariableDeclaration, SolveVariableDeclarationError, SolveVariableStorageRole,
     SolveVariableStorageRun, SolveVariableTimeDomain, SolveVariableValueKind,

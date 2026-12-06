@@ -262,7 +262,7 @@ fn mark_aliased_loads(json: &mut serde_json::Value) {
 }
 
 /// Copy each operation's issued `static_offset` (Solve IR's
-/// `print_layout::static_offsets`: a constant-index element access whose bounds
+/// `SolveStoragePlan::element_offsets`: a constant-index element access whose bounds
 /// check cannot fail, so the C indexes directly) onto that operation, where the
 /// templates read it. Nothing is decided here.
 fn mark_static_offsets(program: &mut serde_json::Map<String, serde_json::Value>) {

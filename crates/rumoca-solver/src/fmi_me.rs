@@ -884,8 +884,9 @@ pub struct MeCompletedIntegratorStep {
 pub struct MeObservation {
     pub(crate) time: f64,
     pub(crate) solver_y: Vec<f64>,
-    pub(crate) parameters: Vec<f64>,
-    pub(crate) instance_brand: Rc<()>,
+    parameters: Vec<f64>,
+    instance_brand: Rc<()>,
+    parameter_stamp: Option<crate::runtime::solve_runtime::ParameterObservationStamp>,
 }
 
 impl MeObservation {

@@ -261,6 +261,10 @@ impl SolveMeKernel {
         settled_guess: &mut Option<SettledIndicatorCoordinate>,
         indicators: &mut [f64],
     ) -> Result<(), MeError> {
+        let execution = self.runtime.scalar_instance_execution(
+            &self.parameter_observations,
+            self.parameter_observation_stamp(),
+        )?;
         // Solve retains relation roots that are useful during initialization
         // and event iteration but are not continuously monitored FMI
         // indicators. The checked root plan keeps the complete positional
@@ -270,11 +274,9 @@ impl SolveMeKernel {
         match settled_guess {
             Some(coordinate)
                 if coordinate.kind == SettledCoordinateKind::Algebraic
-                    && self
-                        .runtime
-                        .algebraic_settled_coordinate_can_refresh_roots()? =>
+                    && execution.algebraic_settled_coordinate_can_refresh_roots() =>
             {
-                self.runtime
+                execution
                     .eval_root_search_conditions_after_algebraic_settle_into(
                         time,
                         params,
@@ -288,11 +290,9 @@ impl SolveMeKernel {
             }
             Some(coordinate)
                 if coordinate.kind == SettledCoordinateKind::Derivative
-                    && self
-                        .runtime
-                        .derivative_settled_coordinate_can_refresh_roots()? =>
+                    && execution.derivative_settled_coordinate_can_refresh_roots() =>
             {
-                self.runtime
+                execution
                     .eval_root_search_conditions_after_derivative_settle_into(
                         time,
                         params,
@@ -305,7 +305,7 @@ impl SolveMeKernel {
                 Ok(())
             }
             Some(coordinate) => {
-                self.runtime
+                execution
                     .eval_root_search_conditions_with_guess_into(
                         time,
                         &self.states,
@@ -319,7 +319,7 @@ impl SolveMeKernel {
                 Ok(())
             }
             None => {
-                self.runtime
+                execution
                     .eval_root_search_conditions_into(
                         time,
                         &self.states,
@@ -762,19 +762,18 @@ impl SolveMeKernel {
             config.start_time,
             config.stop_time,
         );
-        // The Solve IR resolved the indicator table against the model's root
-        // and delay rows; this runtime's root vector must be that vector.
-        if runtime.root_condition_count() != indicator_plan.root_value_count() {
-            return Err(contract(
-                "the runtime root-condition vector differs from the resolved indicator table",
-            ));
-        }
-        let scratch = reserve_indicator_scratch(indicator_plan)?;
+        let scratch = reserve_indicator_scratch(indicator_plan, runtime.root_condition_count())?;
         let reduced_charts = dynamic_chart::build_reduced_charts(&runtime, state_count)
             .map_err(|error| contract(error.to_string()))?;
         #[cfg(feature = "native-wasm")]
         let native_transport =
             Self::finalize_native_transport(&runtime, &initial_y, &params, adoption)?;
+        #[cfg(feature = "native-wasm")]
+        let closed_parameters = native_transport.is_none();
+        #[cfg(not(feature = "native-wasm"))]
+        let closed_parameters = true;
+        let parameter_observations =
+            OwnedParameterObservations::new(runtime.model(), closed_parameters);
         let ResolvedInstanceFacts {
             root_location,
             indicator_plan,
@@ -820,6 +819,7 @@ impl SolveMeKernel {
             event_anchor_time: config.start_time,
             states,
             params,
+            parameter_observations,
             state_count,
             stop_schedule,
             pending_event_entry: None,
@@ -1292,13 +1292,7 @@ impl SolveMeKernel {
         let seed_starts = self.runtime.initial_seed_pre_starts(&self.params)?;
         let policy = self.algebraic_projection_policy();
         let settle = policy.settle;
-        self.runtime.settle_initialization_system(
-            &mut solver_y,
-            &mut self.params,
-            self.time,
-            self.tolerance,
-            settle.max_iters,
-        )?;
+        self.settle_initialization_observing_binding_commits(&mut solver_y, settle.max_iters)?;
         project_algebraics(
             &self.runtime,
             &mut solver_y,
@@ -1321,6 +1315,28 @@ impl SolveMeKernel {
             .keep_initial_seed_pre_params(&mut self.params, &seed_starts)?;
         self.retain_settled_initialization(solver_y);
         Ok(())
+    }
+
+    fn settle_initialization_observing_binding_commits(
+        &mut self,
+        solver_y: &mut [f64],
+        max_iters: usize,
+    ) -> Result<(), MeError> {
+        let watch = self.parameter_observations.watch_binding_commits();
+        let execution = self.runtime.scalar_instance_binding_execution(&watch)?;
+        let result = execution.settle_initialization_system(
+            solver_y,
+            &mut self.params,
+            self.time,
+            self.tolerance,
+            max_iters,
+        );
+        // An error can leave earlier publications committed. Clear any old
+        // observations before returning the result of this initialization.
+        if watch.tracked_values_changed() {
+            self.parameter_observations.invalidate();
+        }
+        Ok(result?)
     }
 
     fn retain_settled_initialization(&mut self, solver_y: Vec<f64>) {
@@ -1440,7 +1456,13 @@ impl SolveMeKernel {
         let policy = self.algebraic_projection_policy();
         let tol = policy.tolerance;
         let settle = policy.settle;
-        let outcome = runtime.apply_projected_event_update(
+        // This component's projection can only read P. The shared proof
+        // excludes the event iteration's storage targets from the tracked runs.
+        let execution = runtime.scalar_instance_execution(
+            &self.parameter_observations,
+            self.parameter_observation_stamp(),
+        )?;
+        let outcome = execution.apply_projected_event_update(
             ProjectedEventUpdateInput {
                 y: &mut solver_y,
                 p: &mut self.params,

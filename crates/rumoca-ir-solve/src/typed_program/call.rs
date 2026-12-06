@@ -1,5 +1,6 @@
 mod articulated;
 mod assertion_flow;
+mod static_assertions;
 pub use articulated::ArticulatedJointReduction;
 mod boolean_link;
 mod bound_body;
@@ -941,6 +942,14 @@ impl SolvePureCallTableBuilder {
         self.arithmetic
     }
 
+    /// A call's assertion observations always succeed for every typed input.
+    /// The proof follows checked effects as well as predicate publications.
+    /// An incomplete proof leaves the original invocation in the schedule.
+    #[must_use]
+    pub fn assertions_always_pass(&self, site: &SolvePureCallSite) -> bool {
+        static_assertions::always_pass(&self.owners, &self.groups, site)
+    }
+
     #[must_use]
     pub fn finish(self) -> SolvePureCallTable {
         SolvePureCallTable {
@@ -1485,6 +1494,7 @@ mod tests {
     mod reduction_extrema;
     mod scalar_boundary;
     mod shared_values;
+    mod static_assertions;
     mod table_sharing;
     mod value_projections;
     mod views;

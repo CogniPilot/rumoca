@@ -12,7 +12,7 @@ enum Snapshot {
     DuringFold,
 }
 
-fn domain(lower: i64, upper: i64) -> rumoca_core::StructuredIndexDomain {
+pub(super) fn domain(lower: i64, upper: i64) -> rumoca_core::StructuredIndexDomain {
     rumoca_core::StructuredIndexDomain {
         binders: vec![rumoca_core::StructuredIndexBinder {
             provenance: rumoca_core::IndexBinderProvenance::Generated,

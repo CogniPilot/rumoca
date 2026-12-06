@@ -36,6 +36,22 @@ fn message_owner() -> SolvePureCallTable {
 }
 
 #[test]
+fn a_successful_warning_call_still_requires_reexecution_with_a_logger() {
+    let table = message_owner();
+    let call = crate::LinearOp::PureCall {
+        dst_start: 0,
+        input_starts: Box::default(),
+        site: table.owners()[0].call_site(),
+    };
+    assert!(crate::linear_op::program_effects::program_is_repeatable(
+        std::slice::from_ref(&call)
+    ));
+    assert!(!crate::linear_op::program_effects::success_can_be_reused(
+        &[call]
+    ));
+}
+
+#[test]
 fn assertion_roles_survive_wire_and_directional_pairing() {
     let table = message_owner();
     let encoded = serde_json::to_value(&table).unwrap();

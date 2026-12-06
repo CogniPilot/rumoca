@@ -123,7 +123,27 @@ obligation:
 | ME-DEP-001 | Deployment admission consumes `FmiCodegenView` into one private `FmiDeploymentView` retaining its exact model, metadata, indicator inventory, root-location and CS-step owners plus checked declared capabilities. It checks independent Float64 time, unique accessor kinds and coverage of every published variable without applying C event/recursion/storage restrictions. The C backend consumes that product and retains its capabilities through its existing execution-profile checks; no raw constructor, owned-root escape or second capability checker exists. Deployment admission alone is not execution admission or an FMU. | `rumoca-ir-solve::fmi::deployment` | Exact retained-owner controls; missing/duplicate accessor refusals; a source component rejected by C still reaches neutral deployment admission; unchanged C rendering/capability refusals. fixed-canary qualification remains pending |
 | ME-BATCH-001 | A generated typed numeric getter validates every reference, kind, buffer and flattened count before executing the first public observation. One successful complete public observation (ME-EVENT-002/006 and ME-PROJ-001/005) supplies consecutive ordinary time/Y/P copies within that synchronous request: these copies perform no setters, time advance, event commit, callbacks or model evaluation. This follows the linked kernel's single atomic observation coordinate, not a claim that arbitrary repeated numerical refreshes are bit-identical. Request-local readiness expires on return and is invalidated before a derivative/indicator reference executes its distinct settling/evaluation; any following ordinary reference requires a new complete public observation. No failed observation issues readiness. Empty requests retain their existing no-observation outcome, including after a latched fatal assertion; malformed requests refuse without mutation. Reuse MUST NOT add an instance cache, dirty bit, owner-only memo or weaken source-positioned assertion and full-input failure semantics (SPEC_0036). | `rumoca-phase-codegen` shared FMI 3 numeric getter over the checked component inventory | Independent generated-C batched/separate/duplicate/empty controls; legal input mutation; mixed derivative/indicator/ordinary ordering; scalar-event first-fault/rollback; fatal no-publication/replay; malformed sentinel buffers and unchanged instance storage |
 
+For ordinary FMI 3 public reads, Solve may prove that the successful exact
+algebraic refresh already evaluated the one invocation covered by all ordinary
+error-assertion actions. The observation must name that same issued pure-call
+owner and consume the same direct parameter ranges or bit-identical literal
+arguments according to the register-version proof. The admitted schedule has
+no residual fallback, and its assignment only writes solver coordinates. The
+ordinary getter uses that execution to satisfy the error-assertion observation.
+Failure still follows the original refresh rollback and diagnostic path.
+Accepted-point, event and warning checks keep their own execution boundaries.
+The proof adds no retained runtime state across retries or public requests.
+
 The shared C Co-Simulation executor also accepts this target-level option.
+
+During an adaptive Co-Simulation interval, Solve IR can admit retention of
+the derivative refresh's first parameter-static schedule. The first derivative
+at the interval start executes the full schedule. Later stages can omit the
+static prefix only when the refresh is certified causal, the later assignments
+have disjoint targets, and none of the static targets are integrator states.
+The interval holds parameters fixed. Event commits, history writes, public
+derivative observations and new intervals use their full schedules. The
+optimization does not change the refresh rollback footprint.
 
 The Heun lookahead at a scheduled event may resume from the last substep
 whose time and coordinate the extended interval would reproduce. The
@@ -199,6 +219,17 @@ Capabilities absent from an artifact are tested as absent. An ME-only component
 cannot declare Co-Simulation, and an FMU cannot claim clocks, native arrays,
 intermediate update, FMU-state serialization, or directional derivatives that
 it does not implement. Negative capability tests are mandatory.
+
+The generated numeric FMI-LS-Wasm Co-Simulation profile declares both state
+capabilities when its persistent values, event histories and solver continuation
+fit the serialized state layout. The artifact identity and wire version bind
+the image to the originating artifact. Decode and structural checks finish
+before installing values or a lifecycle mode. The receiving instance retains its
+host callbacks and allocates its own temporary solver workspace. Profiles with
+owned String values, retained heap factors or reduced charts do not declare
+serialization through this codec. A continued periodic-event trajectory must
+match an uninterrupted instance bit for bit after cross-instance transfer, and
+refused bytes must preserve the entire previous image.
 
 ### 3. FMI-LS-DAE Layered Profile
 

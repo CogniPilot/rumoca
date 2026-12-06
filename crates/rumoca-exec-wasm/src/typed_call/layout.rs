@@ -191,6 +191,7 @@ pub(super) struct FramePlan {
     pub assigned_states: Vec<CellRange>,
     pub assigned_inputs: Vec<CellRange>,
     pub assigned_outputs: Vec<CellRange>,
+    pub(super) assigned_payloads_built_in_place: Vec<bool>,
     pub input_cells: Vec<InputCell>,
     pub input_bytes: u32,
     pub output_bytes: u32,
@@ -446,6 +447,7 @@ impl FramePlan {
             assigned_states: Vec::new(),
             assigned_inputs: Vec::new(),
             assigned_outputs: Vec::new(),
+            assigned_payloads_built_in_place: Vec::new(),
             input_cells: Vec::new(),
             input_bytes: 0,
             output_bytes: 0,
@@ -813,6 +815,7 @@ impl FramePlan {
                 .ok_or(TypedCallCompileError::SizeLimit)?;
             let range = self.keep(count)?;
             self.assigned_outputs.push(range);
+            self.assigned_payloads_built_in_place.push(false);
         }
         Ok(())
     }

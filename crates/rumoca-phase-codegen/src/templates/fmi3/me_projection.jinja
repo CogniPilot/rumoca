@@ -2626,7 +2626,7 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
     projects the block, and continues, running the complete plan only when
     that projection fails; a failed pure call restores the incoming coordinate
     and reports an error. -#}
-{%- macro refresh_kernel(me, prefix, device=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
+{%- macro refresh_kernel(me, prefix, device=false, observation_receipt=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
 {%- if me.kernel or me.assign.plan.programs|length > 0 %}
 /* Checks of the generated tables themselves, which abort a debug build
    (RMC_DEBUG) and compile to nothing otherwise, so a release FMU never
@@ -2784,8 +2784,11 @@ typedef struct { unsigned char kind; size_t first; size_t count; size_t block; s
     for (size_t j=0, offset=0; j<nruns; offset+=runs[j++][1])
         rmc_copy_doubles(m->y+runs[j][0], incoming+offset, runs[j][1]);
 }
-{{ q }} {{ prefix }}Status rmc_refresh(ModelInstance* m, const RmcStep* steps, size_t nsteps, const size_t* complete, size_t ncomplete, double* incoming, const size_t (*runs)[2], size_t nruns, size_t backup) {
+{{ q }} {{ prefix }}Status rmc_refresh(ModelInstance* m, const RmcStep* steps, size_t nsteps, const size_t* complete, size_t ncomplete, double* incoming, const size_t (*runs)[2], size_t nruns, size_t backup{% if observation_receipt %}, bool* direct_complete{% endif %}) {
     (void)backup;
+{%- if observation_receipt %}
+    if (direct_complete) *direct_complete = false;
+{%- endif %}
     /* A faulted instance runs no step, logs nothing more and opens no frame. */
     if (RMC_FAULTED(m)) return {{ prefix }}Error;
     if (refresh_parameters(m) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -2850,6 +2853,9 @@ typedef struct { unsigned char kind; size_t first; size_t count; size_t block; s
     rmc_fb_end(m, RMC_FB_PLAN);
 {%- endif %}
     if (m->rmc_fatal) goto fail;
+{%- if observation_receipt %}
+    if (direct_complete) *direct_complete = true;
+{%- endif %}
     {% if me.kernel %}RMC_RELEASE; {% endif %}return {{ prefix }}OK;
 {%- if assigns %}
 failure:
@@ -2883,7 +2889,7 @@ fail:
 {%- endif %}
 {%- endmacro %}
 
-{%- macro refresh_function(name, plan, prefix, arena=false, device=false) %}{%- set q = device_qualifier(device) %}
+{%- macro refresh_function(name, plan, prefix, arena=false, device=false, retain_static=false, observation_receipt=false, publish_receipt=false) %}{%- set q = device_qualifier(device) %}
 {%- if plan.steps|length > 0 %}
 {{ q }} const RmcStep rmc_steps_{{ name }}[{{ plan.steps|length }}] = {
 {%- for step in plan.steps %}
@@ -2891,7 +2897,11 @@ fail:
 {%- endfor %}
 };
 {%- endif %}
+{%- if retain_static %}
+static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t first) {
+{%- else %}
 {{ q }} {{ prefix }}Status ({{ name }})(ModelInstance* m) {
+{%- endif %}
 {%- if plan.steps|length > 0 %}
 {%- if plan.backup_size > 0 %}
     static const size_t runs[][2] = { {% for run in plan.backup_runs %}{ {{ run[0] }}, {{ run[1] }} }, {% endfor %} };
@@ -2899,17 +2909,22 @@ fail:
     double incoming[{{ plan.backup_size }}];
 {%- endif %}
 {%- endif %}
-    return rmc_refresh(m, rmc_steps_{{ name }}, {{ plan.steps|length }}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena or not plan.backup_size %}NULL{% else %}incoming{% endif %}, {% if plan.backup_size %}runs, sizeof(runs)/sizeof(runs[0]){% else %}NULL, 0{% endif %}, {{ plan.backup_size }});
+    return rmc_refresh(m, rmc_steps_{{ name }}{% if retain_static %} + first{% endif %}, {{ plan.steps|length }}{% if retain_static %} - first{% endif %}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena or not plan.backup_size %}NULL{% else %}incoming{% endif %}, {% if plan.backup_size %}runs, sizeof(runs)/sizeof(runs[0]){% else %}NULL, 0{% endif %}, {{ plan.backup_size }}{% if observation_receipt %}, {{ "&m->rmc_algebraic_direct" if publish_receipt else "NULL" }}{% endif %});
 {%- else %}
     if (RMC_FAULTED(m)) return {{ prefix }}Error;
     return refresh_parameters(m);
 {%- endif %}
 }
+{%- if retain_static %}
+{{ q }} {{ prefix }}Status ({{ name }})(ModelInstance* m) {
+    return rmc_refresh_trial_derivative(m, 0);
+}
+{%- endif %}
 {%- endmacro %}
 
 {#- One binding execution: its whole program into `binding_output`, then the
     rows it commits. `local` declares the output array in the block. -#}
-{%- macro binding_program(execution, program, targets, local, device=false) %}
+{%- macro binding_program(execution, program, targets, local, device=false, binding_writes=[]) %}
     {% if execution.initialization_only %}if (initializing) {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- if local %}
@@ -2919,6 +2934,17 @@ fail:
 {{ scalar_op(op, "binding_output", "-1", device=device) }}
 {%- endfor %}
 {%- for row in execution.parameter_rows + execution.quotient_seed_rows %}{% set target = targets[row] %}
+{%- set write = binding_writes | selectattr("parameter", "equalto", target.P.index) | first | default(none) %}
+{%- if write %}
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    if (memcmp(&m->p[{{ target.P.index }}], &binding_output[{{ row }}], sizeof(double)) != 0) {
+        m->rmc_assertion_entry_stale = true;
+{%- for receipt in write.receipts %}
+        m->rmc_assertion_receipts[{{ receipt }}] = false;
+{%- endfor %}
+    }
+#endif
+{%- endif %}
     m->p[{{ target.P.index }}] = binding_output[{{ row }}];
 {%- endfor %}
 {%- if execution.state_start_rows|length > 0 %}
@@ -2979,8 +3005,9 @@ fail:
     double* binding_output = m->rmc_bind_output;
     if (rmc_binding_runs(m, initializing, binding_output) != 0) return -1;
 {%- else %}
+{%- set binding_writes = (fmi.parameter_assertion_reuse|default({})).binding_writes|default([]) %}
 {%- for execution in fmi.binding_execution %}
-{{- binding_program(execution, solve.initialization.update_plan.programs[execution.program_index], targets, true, device) }}
+{{- binding_program(execution, solve.initialization.update_plan.programs[execution.program_index], targets, true, device, binding_writes) }}
 {%- endfor %}
 {%- endif %}
     if (update_discrete_equations(m) != {{ prefix }}OK) return -1;
@@ -3003,17 +3030,29 @@ fail:
 
 {%- macro refresh_values(solve, me, prefix) %}
 {{- binding_updates(solve, fmi, prefix) }}
-{{ refresh_entries(solve, me, prefix) }}
+{{ refresh_entries(solve, me, prefix, retain_static=fmi.retain_trial_static_refresh, observation_receipt=fmi.track_algebraic_refresh_completion) }}
+{%- if fmi.reuse_public_observation_refresh %}
+/* Only the successful assignment execution issued the reusable coordinate.
+   Preserve the plan accounting for the equivalent no-rescue replay. */
+static {{ prefix }}Status rmc_refresh_after_observation(ModelInstance* m) {
+    if (!m->rmc_algebraic_direct || m->parameters_dirty || RMC_FAULTED(m)) return refresh_algebraics(m);
+{%- if me.algebraic.complete %}
+    rmc_fb_begin(m, RMC_FB_PLAN);
+    rmc_fb_end(m, RMC_FB_PLAN);
+{%- endif %}
+    return {{ prefix }}OK;
+}
+{%- endif %}
 {%- endmacro %}
 
 {#- The kernel's entries over the refresh plans: the generic kernel, the staged
     refresh, the committed seed, the initialization and the chart decisions.
     The C components call it after their parameter refresh (refresh_values);
     a device build (`device`) calls it after its own `refresh_parameters`. -#}
-{%- macro refresh_entries(solve, me, prefix, device=false) %}
+{%- macro refresh_entries(solve, me, prefix, device=false, retain_static=false, observation_receipt=false) %}
 {{- report_kernel(me, device=device) }}
 {{ projection_kernel(me, device=device) }}
-{{ refresh_kernel(me, prefix, device=device) }}
+{{ refresh_kernel(me, prefix, device=device, observation_receipt=observation_receipt) }}
 {%- set plan_suffix = "_plan" if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" else "" %}
 {%- if me.switching %}
 {%- for chart in me.charts %}
@@ -3023,8 +3062,12 @@ fail:
 {{ chart_dispatch("refresh_derivative_values" ~ plan_suffix, me, prefix, device=device) }}
 {{ chart_dispatch("refresh_algebraics" ~ plan_suffix, me, prefix, device=device) }}
 {%- else %}
-{{ refresh_function("refresh_derivative_values" ~ plan_suffix, me.derivative, prefix, me.kernel, device=device) }}
-{{ refresh_function("refresh_algebraics" ~ plan_suffix, me.algebraic, prefix, me.kernel, device=device) }}
+{{ refresh_function("refresh_derivative_values" ~ plan_suffix, me.derivative, prefix, me.kernel, device=device, retain_static=retain_static, observation_receipt=observation_receipt) }}
+{{ refresh_function("refresh_algebraics" ~ plan_suffix, me.algebraic, prefix, me.kernel, device=device, observation_receipt=observation_receipt, publish_receipt=observation_receipt) }}
+{%- if not device and me.derivative_remainder %}
+#define RMC_DOPRI_ENDPOINT_REMAINDER(m) {% if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %}(!(m)->rmc_seeding){% else %}true{% endif %}
+{{ refresh_function("rmc_endpoint_remainder", me.derivative_remainder, prefix, me.kernel, device=device, observation_receipt=observation_receipt) }}
+{%- endif %}
 {%- endif %}
 {{ committed_seed(me, prefix, device=device) }}
 {{ initialization_kernel(me, prefix, device=device) }}
@@ -3383,6 +3426,9 @@ RMC_COLD {{ q }} int rmc_init_settled(ModelInstance* m, double* out) {
     int result = rmc_init_settle_view(m);
     if (result == 0 && rmc_init_residual(m, out) != 0) result = -1;
     memcpy(m->y, y, Y_LEN * sizeof(double)); memcpy(m->p, p, P_LEN * sizeof(double)); m->parameters_dirty = dirty;
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    rmc_restore_assertion_epoch(m);
+#endif
     RMC_RELEASE; return result;
 }
 {%- else %}
@@ -3594,6 +3640,9 @@ RMC_COLD {{ q }} int rmc_init_jacobian(ModelInstance* m, const RmcInitBlock* b, 
         for (size_t row = 0; row < n; ++row) jac[row * n + col] = residual[rmc_init_pool[b->rows + row]];
     }
     memcpy(m->y, y, Y_LEN * sizeof(double)); memcpy(m->p, p, P_LEN * sizeof(double)); m->parameters_dirty = dirty;
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    rmc_restore_assertion_epoch(m);
+#endif
     RMC_RELEASE; return result;
 }
 {%- else %}

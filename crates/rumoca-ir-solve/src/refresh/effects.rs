@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use super::{ExactRefreshAssignmentSchedule, RefreshPlan, StagedRefreshStep};
-use crate::{ContinuousStructuralArtifacts, PreParamSource, SolveLayout, SolveProblem};
+use crate::{ContinuousStructuralArtifacts, PreParamSource, ScalarSlot, SolveLayout, SolveProblem};
 
 /// Solver coordinates an assignment-only refresh can write, grouped into contiguous ranges.
 pub struct DirectRefreshEffects {
@@ -49,6 +49,45 @@ impl RefreshRollback {
 }
 
 impl SolveProblem {
+    /// Assignment-only algebraic remainder at the unchanged coordinate of a
+    /// successful causal derivative evaluation. Reject any predecessor whose
+    /// successful execution could have observable effects if repeated.
+    pub fn accepted_endpoint_remainder(
+        &self,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> Option<Vec<StagedRefreshStep<'_>>> {
+        let owners = &self.continuous.refresh_owners;
+        let remainder = owners.algebraic_remainder_steps(structural)?;
+        let derivative = owners.derivative();
+        let before = owners
+            .staged_refresh_steps(derivative, derivative.stage_schedule(structural))
+            .ok()?;
+        for step in before {
+            let StagedRefreshStep::Assignments(schedule) = step else {
+                return None;
+            };
+            for &id in schedule.program_ids() {
+                let assignment = owners.exact_assignment_program(id)?;
+                self.admit_endpoint_assignment(assignment)?;
+            }
+        }
+        Some(remainder)
+    }
+
+    fn admit_endpoint_assignment(
+        &self,
+        assignment: &super::ExactRefreshAssignmentProgram,
+    ) -> Option<()> {
+        for (lane, &target) in assignment.target_indices().iter().enumerate() {
+            if assignment.assignment_y_dependencies(lane)?.contains(target) {
+                return None;
+            }
+        }
+        let program = assignment.bind_source(&self.continuous.implicit_rhs).ok()?;
+        crate::linear_op::program_effects::success_can_be_reused(program.source_prefix().ok()?)
+            .then_some(())
+    }
+
     /// Whether `program`'s source reads no history destination; `None` when
     /// the program is not bound to this problem's source.
     fn reads_no_history(
@@ -75,12 +114,19 @@ impl SolveProblem {
         structural: &ContinuousStructuralArtifacts,
     ) -> Option<RefreshRollback> {
         let owners = &self.continuous.refresh_owners;
-        if !std::ptr::eq(plan, owners.algebraic()) && !std::ptr::eq(plan, owners.derivative()) {
-            return None;
-        }
-        let steps = owners
-            .staged_refresh_steps(plan, plan.stage_schedule(structural))
-            .ok()?;
+        let steps =
+            if std::ptr::eq(plan, owners.algebraic()) || std::ptr::eq(plan, owners.derivative()) {
+                owners
+                    .staged_refresh_steps(plan, plan.stage_schedule(structural))
+                    .ok()?
+            } else if owners
+                .algebraic_after_derivative()
+                .is_some_and(|r| std::ptr::eq(plan, r.remainder()))
+            {
+                owners.algebraic_remainder_steps(structural)?
+            } else {
+                return None;
+            };
         let blocks = self
             .continuous
             .algebraic_projection_plan
@@ -169,6 +215,127 @@ impl SolveProblem {
             runs: contiguous_runs(targets),
             history_independent,
         })
+    }
+
+    /// The exact assignment route of a successful algebraic refresh can be
+    /// reused after the public observation rows write disjoint parameters.
+    /// The executor must still repeat a refresh whose direct route did not
+    /// finish, including one that returned successfully through projection.
+    pub(crate) fn reuses_public_observation_refresh(
+        &self,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> bool {
+        if self.discrete.observation_refresh_reads_y
+            || self
+                .continuous
+                .reduced_chart_set
+                .charts
+                .iter()
+                .any(|chart| chart.plan.is_some())
+        {
+            return false;
+        }
+        let Some(writes) = self
+            .discrete
+            .observation_refresh
+            .iter()
+            .enumerate()
+            .filter(|&(_, selected)| *selected)
+            .map(|(row, _)| match self.discrete.update_targets.get(row) {
+                Some(ScalarSlot::P { index, .. }) => Some(*index),
+                _ => None,
+            })
+            .collect::<Option<BTreeSet<_>>>()
+        else {
+            return false;
+        };
+        if writes.is_empty() {
+            return false;
+        }
+
+        let owners = &self.continuous.refresh_owners;
+        let plan = owners.algebraic();
+        let Ok(steps) = owners.staged_refresh_steps(plan, plan.stage_schedule(structural)) else {
+            return false;
+        };
+        let state_count = self.solve_layout.state_scalar_count();
+        let checks_assignment = |&id| {
+            let Some(assignment) = owners.exact_assignment_program(id) else {
+                return false;
+            };
+            if assignment
+                .target_indices()
+                .iter()
+                .any(|&index| index < state_count)
+            {
+                return false;
+            }
+            assignment
+                .bind_source(&self.continuous.implicit_rhs)
+                .ok()
+                .and_then(|bound| bound.source_prefix().ok())
+                .is_some_and(|prefix| {
+                    crate::linear_op::program_effects::success_can_be_reused(prefix)
+                        && crate::program_parameter_indices(prefix)
+                            .iter()
+                            .all(|index| !writes.contains(index))
+                })
+        };
+        owners.assignments_replay_settled_coordinate(&steps)
+            && steps.iter().all(|step| {
+                let StagedRefreshStep::Assignments(schedule) = step else {
+                    return false;
+                };
+                schedule.program_ids().iter().all(checks_assignment)
+            })
+    }
+
+    /// The first derivative stage has only held-parameter dependencies and its
+    /// outputs survive every subsequent assignment and integrator state write.
+    /// Valid inside one trial sequence before any event or history commit.
+    pub(crate) fn retains_static_trial_refresh(
+        &self,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> bool {
+        let owners = &self.continuous.refresh_owners;
+        let plan = owners.derivative();
+        if !plan.causal_solution_certified
+            || self.solve_layout.state_scalar_count() == 0
+            || self
+                .continuous
+                .reduced_chart_set
+                .charts
+                .iter()
+                .any(|chart| chart.plan.is_some())
+        {
+            return false;
+        }
+        let Ok(steps) = owners.staged_refresh_steps(plan, plan.stage_schedule(structural)) else {
+            return false;
+        };
+        let Some((StagedRefreshStep::Assignments(prefix), suffix)) = steps.split_first() else {
+            return false;
+        };
+        if prefix.sequence_id() != plan.static_causal_sequence {
+            return false;
+        }
+        let targets = plan
+            .static_causal_rows()
+            .iter()
+            .map(|row| row.target_index())
+            .collect::<BTreeSet<_>>();
+        !targets.is_empty()
+            && targets
+                .first()
+                .is_some_and(|&first| first >= self.solve_layout.state_scalar_count())
+            && suffix.iter().all(|step| {
+                matches!(step, StagedRefreshStep::Assignments(schedule)
+                if schedule.sequence_id() == plan.dynamic_causal_sequence)
+            })
+            && plan
+                .dynamic_causal_rows()
+                .iter()
+                .all(|row| !targets.contains(&row.target_index()))
     }
 
     /// The integrator has settled this chart and subsequently advanced only pre() lanes.

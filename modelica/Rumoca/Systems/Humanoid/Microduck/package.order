@@ -1,6 +1,11 @@
 Mechanics
 Components
 MatchedMechanics
+ArticulatedMechanics
+ContactDynamics
+SceneQuery
+PartialArticulatedPlant
+ArticulatedPlant
 Sensors
 Perception
 Singalong
@@ -13,4 +18,5 @@ Stand
 JawLocked
 RollerSkates
 PolicyInterface
+WalkingSignals
 System

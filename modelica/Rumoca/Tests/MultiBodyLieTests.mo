@@ -91,6 +91,58 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     end for;
   end FloatingTree;
 
+  model SparseTreeInertia "A branching inertia factor can solve more than one generalized effort"
+    import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+    import Integrator = Rumoca.MultiBodyLie.Integration;
+    constant Integer parent[5] = {0,1,2,1,4};
+    constant Integer rowStart[6] = Inertia.rowStarts(parent);
+    constant Integer columns[11] = Inertia.columnIndices(parent,11,rowStart);
+    parameter Real mass[5,5] = [10,1,1,1,1; 1,6,1,0,0; 1,1,5,0,0; 1,0,0,6,1; 1,0,0,1,5];
+    parameter Real rhs[5] = {1,2,3,4,5};
+    Real errors[4];
+  protected
+    function check
+      input Real mass[5,5];
+      input Real rhs[5];
+      input Integer rowStart[6];
+      input Integer columns[11];
+      output Real errors[4];
+    protected
+      Real packed[11];
+      Real factor[11];
+      Real inverseDiagonal[5];
+      Real invalidFactor[11];
+      Real invalidInverse[5];
+      Boolean accepted;
+      Boolean invalidAccepted;
+      Real secondRhs[5];
+      Real first[5];
+      Real second[5];
+      Real sparseStep[5];
+      Real denseStep[5];
+      Real fallbackStep[5];
+    algorithm
+      packed := Inertia.packLower(mass,rowStart,columns);
+      (factor,inverseDiagonal,accepted) := Inertia.factor(packed,rowStart,columns);
+      (invalidFactor,invalidInverse,invalidAccepted) := Inertia.factor(-packed,rowStart,columns);
+      secondRhs := cat(1,{5},rhs[1:4]);
+      first := Inertia.solveFactored(factor,rhs,inverseDiagonal,rowStart,columns);
+      second := Inertia.solveFactored(factor,secondRhs,inverseDiagonal,rowStart,columns);
+      sparseStep := Integrator.dampedTreeVelocity(mass,packed,rowStart,columns,zeros(5),rhs,ones(5),0.01);
+      denseStep := Integrator.dampedVelocity(mass,zeros(5),rhs,ones(5),0.01);
+      fallbackStep := Integrator.dampedTreeVelocity(mass,-packed,rowStart,columns,zeros(5),rhs,ones(5),0.01);
+      errors := {if accepted and not invalidAccepted then 0 else 1,
+        max(max(abs(mass*first-rhs)),max(abs(mass*second-secondRhs))),
+        max(abs(sparseStep-denseStep)),max(abs(fallbackStep-denseStep))};
+    end check;
+  equation
+    errors = check(mass,rhs,rowStart,columns);
+    assert(errors[1] < 0.5, "Sparse inertia must reject nonpositive pivots");
+    assert(errors[2] < 1e-12, "A branched sparse factor must solve both efforts");
+    assert(errors[3] < 1e-12 and errors[4] < 1e-14,
+      "Tree damping must solve the same implicit equation and fall back on a rejected pivot");
+  end SparseTreeInertia;
+
   model GroundSphere "Hunt-Crossley normal force, regularized friction and torque of one sphere"
     parameter Real k(unit = "N/m")=1e4;
     parameter Real d(unit = "s/m")=0.5;
@@ -134,6 +186,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     FreeFall none(gravityType=MultiBodyLie.Types.GravityTypes.NoGravity);
     HalfTurnResidue residue;
     FloatingTree tree;
+    SparseTreeInertia sparseInertia;
     GroundSphere sphere;
     annotation(experiment(StartTime=0,StopTime=0.1,Interval=0.002,Tolerance=1e-8));
   end Suite;

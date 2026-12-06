@@ -272,6 +272,11 @@ impl FmiCCodegenView {
         self
     }
 
+    /// Whether the last trial derivative is evaluated at the accepted state.
+    pub fn has_endpoint_derivative(&self) -> bool {
+        self.co_simulation().has_endpoint_derivative()
+    }
+
     fn co_simulation(&self) -> super::CoSimulationStepPlan {
         if let Some(step) = self.fixed_step {
             return super::CoSimulationStepPlan::fixed_step(step);
@@ -440,7 +445,8 @@ impl FmiCCodegenView {
                 Profile::StaticAssertions(_) | Profile::ScalarEvents(..)
             ),
         )?;
-        entries.serialize_entry("event_indicator_roots", &self.event_indicator_roots())?;
+        let indicator_roots = self.event_indicator_roots();
+        entries.serialize_entry("event_indicator_roots", &indicator_roots)?;
         entries.serialize_entry("co_simulation", &self.co_simulation())?;
         entries.serialize_entry(
             "root_location",
@@ -457,6 +463,13 @@ impl FmiCCodegenView {
             },
         )?;
         let no_assertion_memories = self.discrete_order.memories.is_empty();
+        let held_interval = no_assertion_memories
+            && matches!(self.profile, Profile::ScalarEvents(..))
+            && !indicator_roots.is_empty()
+            && self
+                .problem()
+                .has_constant_interval_observations(&self.artifacts().continuous.structural);
+        entries.serialize_entry("constant_interval_observations", &held_interval)?;
         entries.serialize_entry(
             "reuse_scan_projection",
             &(no_assertion_memories
@@ -468,6 +481,13 @@ impl FmiCCodegenView {
             "reuse_interval_history",
             &(no_assertion_memories && self.problem().solve_layout.repeatable_parameter_history()),
         )?;
+        entries.serialize_entry(
+            "retain_trial_static_refresh",
+            &(self.fixed_step.is_none()
+                && self
+                    .problem()
+                    .retains_static_trial_refresh(&self.artifacts().continuous.structural)),
+        )?;
         entries.serialize_entry("history_runs", &self.problem().solve_layout.history_runs())?;
         entries.serialize_entry("update_order", &self.update_order)?;
         entries.serialize_entry("binding_execution", self.binding_execution.programs())?;
@@ -478,13 +498,48 @@ impl FmiCCodegenView {
             "accepted_assertions",
             &self.discrete_order.accepted_actions.contains(&true),
         )?;
+        self.serialize_assertion_refresh(entries, held_interval)
+    }
+
+    fn serialize_assertion_refresh<M: SerializeMap>(
+        &self,
+        entries: &mut M,
+        held_interval: bool,
+    ) -> Result<(), M::Error> {
+        let parameter_reuse =
+            crate::ParameterAssertionReuse::derive_for_observed_binding_commits(self.model());
+        entries.serialize_entry("parameter_assertion_reuse", &parameter_reuse)?;
+        let discharged =
+            crate::assertion_observation::RefreshAssertionDischarge::derive(self.model());
+        let needs_direct_completion = discharged
+            .as_ref()
+            .is_some_and(|proof| proof.requires_direct_completion());
+        let reuse_public_refresh = matches!(self.profile, Profile::ScalarEvents(..))
+            && self
+                .problem()
+                .reuses_public_observation_refresh(&self.artifacts().continuous.structural);
+        entries.serialize_entry(
+            "covered_public_assertion_programs",
+            &discharged
+                .as_ref()
+                .map_or(&[][..], |proof| proof.programs()),
+        )?;
+        entries.serialize_entry(
+            "covered_assertions_require_direct_completion",
+            &needs_direct_completion,
+        )?;
+        entries.serialize_entry("reuse_public_observation_refresh", &reuse_public_refresh)?;
+        entries.serialize_entry(
+            "track_algebraic_refresh_completion",
+            &(reuse_public_refresh || needs_direct_completion || held_interval),
+        )?;
         Ok(())
     }
 }
 
 impl Serialize for FmiCCodegenView {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_map(Some(21))?;
+        let mut entries = serializer.serialize_map(Some(25))?;
         self.serialize_entries(&mut entries)?;
         entries.end()
     }
