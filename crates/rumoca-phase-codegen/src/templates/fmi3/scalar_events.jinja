@@ -677,11 +677,15 @@ static bool rmc_lanes_settled(const ModelInstance* m) {
 
 /* The discrete settle pass, as the schedule lists its steps (ME-EVENT-006). */
 static {{ prefix }}Status rmc_discrete_settle(ModelInstance* m, bool* changed_any) {
+{%- if ev.repeatable_guarded_rhs %}
+    /* Pending parameter bindings could change what the guarded owners read. */
+    bool repeatable_guards = !m->parameters_dirty;
+{%- endif %}
     for (size_t pass = 0; pass < {{ schedule.fixed_point_cap }}; ++pass) {
         bool pass_changed = false;
 {%- for step in schedule.settle_pass %}
 {%- if step == "DiscreteOwners" %}
-        if (rmc_discrete_owners(m, &pass_changed, false, true) != {{ prefix }}OK) return {{ prefix }}Error;
+        if (rmc_discrete_owners(m, &pass_changed, false, {{ "!repeatable_guards || pass == 0" if ev.repeatable_guarded_rhs else "true" }}) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif step == "RuntimeAssignments" %}
         if (rmc_runtime_assignments(m, &pass_changed) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif step == "SettledIfUnchanged" %}

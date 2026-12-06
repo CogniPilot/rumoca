@@ -18,10 +18,12 @@ mod surface;
 mod tests;
 
 use serde::Serialize;
+use std::ops::Range;
 
 use crate::{
-    DiscreteEventPreMode, DiscreteRowRole, PreParamSource, RootSearchPlan, RootSearchRole,
-    RootZeroDomain, ScalarSlot, SolveEventActionKind, SolveModel, SolveProblem,
+    BinaryOp, DiscreteEventPreMode, DiscreteRowRole, LinearOp, LinearOpSliceKind, PreParamSource,
+    RootSearchPlan, RootSearchRole, RootZeroDomain, ScalarSlot, SolveEventActionKind, SolveModel,
+    SolveProblem, SolveVisitor, TensorInputKind, UnaryOp,
 };
 
 /// The Solve IR facts the generated component reads to execute events.
@@ -94,9 +96,9 @@ pub struct ScalarEventProfile {
     /// Compiler certificate that one ordered clocked pass is the complete
     /// event iteration for this model. False keeps the standard fixed point.
     single_pass: bool,
-    /// The same issued partition is acyclic, so one discrete settle pass is
-    /// the complete fixed point; false keeps the standard settle loop.
-    single_settle: bool,
+    /// The clocked RHS reads the same coordinate on each inner settle pass.
+    /// Keep settling derived equations without reevaluating the guarded RHS.
+    repeatable_guarded_rhs: bool,
 }
 
 impl ScalarEventProfile {
@@ -286,10 +288,156 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
         condition_memories: events.condition_memory_parameter_indices.clone(),
         schedule: discrete.event_iteration_plan.schedule.clone(),
         single_pass: problem.single_pass_clock_partition(),
-        single_settle: problem.single_pass_clock_partition(),
+        repeatable_guarded_rhs: repeatable_guarded_rhs(problem),
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
             .map_err(|_| "a root condition's coordinate reads cannot be derived")?,
     })
+}
+
+/// Within the settle loop, time, clock activation and `pre` are held fixed.
+/// A single checked partition has no unclocked assignment or relation owner.
+/// Its scalar guards can share their first result across repeated passes when
+/// they cannot read a parameter that any guarded owner writes or the solver
+/// coordinates that algebraic projection refreshes.
+fn repeatable_guarded_rhs(problem: &SolveProblem) -> bool {
+    let guards = &problem.discrete.guarded_assignments;
+    if guards.is_empty() || !problem.single_pass_clock_partition() {
+        return false;
+    }
+    let writes = guards
+        .iter()
+        .flat_map(|program| program.target_ranges())
+        .map(|range| match range.base() {
+            ScalarSlot::P { index, .. } => index.checked_add(range.count()).map(|end| index..end),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(writes) = writes else {
+        return false;
+    };
+
+    struct GuardedReads<'a>(&'a [Range<usize>]);
+
+    impl SolveVisitor for GuardedReads<'_> {
+        type Error = ();
+
+        fn visit_linear_op_slice(
+            &mut self,
+            kind: LinearOpSliceKind,
+            operations: &[LinearOp],
+        ) -> Result<(), Self::Error> {
+            for operation in operations {
+                let LinearOp::FunctionConditional { program, .. } = operation else {
+                    crate::visitor::walk_linear_op_slice(
+                        self,
+                        kind,
+                        std::slice::from_ref(operation),
+                    )?;
+                    continue;
+                };
+                let mut reaches_fallback = true;
+                for arm in &program.arms {
+                    self.visit_linear_op_slice(kind, &arm.condition)?;
+                    let decision = constant_boolean(&arm.condition);
+                    if decision != Some(false) {
+                        self.visit_linear_op_slice(kind, &arm.result)?;
+                    }
+                    if decision == Some(true) {
+                        reaches_fallback = false;
+                        break;
+                    }
+                }
+                if reaches_fallback {
+                    self.visit_linear_op_slice(kind, &program.fallback)?;
+                }
+            }
+            Ok(())
+        }
+
+        fn visit_linear_op(
+            &mut self,
+            _: LinearOpSliceKind,
+            _: usize,
+            operation: &LinearOp,
+        ) -> Result<(), Self::Error> {
+            if matches!(
+                operation,
+                LinearOp::LoadY { .. }
+                    | LinearOp::TensorLoad {
+                        input: TensorInputKind::Y,
+                        ..
+                    }
+            ) {
+                return Err(());
+            }
+            let read = crate::parameter_reads::parameter_read_range(operation);
+            if read.is_some_and(|read| {
+                self.0
+                    .iter()
+                    .any(|write| read.start < write.end && write.start < read.end)
+            }) {
+                return Err(());
+            }
+            Ok(())
+        }
+    }
+
+    let mut reads = GuardedReads(&writes);
+    guards.iter().enumerate().all(|(program, guard)| {
+        crate::linear_op::program_effects::success_can_be_reused(guard.program())
+            && reads
+                .visit_linear_op_slice(
+                    LinearOpSliceKind::GuardedAssignmentProgram {
+                        program_index: program,
+                        span: guard.span(),
+                    },
+                    guard.program(),
+                )
+                .is_ok()
+    })
+}
+
+/// A literal Boolean condition in its own register frame. Other operators,
+/// inputs, or captures leave the branch decision to the runtime.
+fn constant_boolean(operations: &[LinearOp]) -> Option<bool> {
+    let (LinearOp::StoreOutput { src }, calculation) = operations.split_last()? else {
+        return None;
+    };
+    let mut registers: Vec<bool> = Vec::with_capacity(calculation.len());
+    for op in calculation {
+        let (dst, value) = match *op {
+            LinearOp::Const { dst, value } => (dst, value != 0.0),
+            LinearOp::Unary {
+                dst,
+                op: UnaryOp::Not,
+                arg,
+            } => (dst, !*registers.get(arg as usize)?),
+            LinearOp::Binary {
+                dst,
+                op: BinaryOp::And,
+                lhs,
+                rhs,
+            } => (
+                dst,
+                *registers.get(lhs as usize)? && *registers.get(rhs as usize)?,
+            ),
+            LinearOp::Binary {
+                dst,
+                op: BinaryOp::Or,
+                lhs,
+                rhs,
+            } => (
+                dst,
+                *registers.get(lhs as usize)? || *registers.get(rhs as usize)?,
+            ),
+            _ => return None,
+        };
+        if dst as usize != registers.len() {
+            return None;
+        }
+        registers.push(value);
+    }
+    registers.get(*src as usize).copied()
 }
 
 fn validate_scalar_discrete_rows(
