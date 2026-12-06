@@ -50,11 +50,11 @@ export function verifyParity(initial, probes, closedLoop, sharedPositionTargets,
 function pairedConfidence(ratios) {
   const comparable = ratios.filter(ratio => ratio !== 1).length;
   const faster = ratios.filter(ratio => ratio < 1).length;
-  let probability = 2 ** -comparable;
-  let p = probability;
+  let logProbability = -comparable;
+  let p = 2 ** logProbability;
   for (let i = 1; i <= comparable - faster; i++) {
-    probability *= (comparable - i + 1) / i;
-    p += probability;
+    logProbability += Math.log2((comparable - i + 1) / i);
+    p += 2 ** logProbability;
   }
   return {faster, comparable, pValue: Math.min(1, p)};
 }

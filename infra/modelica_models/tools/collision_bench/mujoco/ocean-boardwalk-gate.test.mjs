@@ -58,3 +58,10 @@ test('retains the winning build on paired physics and complete control ticks', (
     assert.equal(verifyRetainedSpeed(Array(8).fill(pair(broken, slow))).status, 'invalid-timing');
   }
 });
+
+test('large samples retain the binomial tail when every physics trial loses', () => {
+  const samples = Array(1100).fill(loss);
+  assert.equal(verifySpeed(check(), samples).status, 'failed');
+  const sameConfiguration = Array(1100).fill({candidate: slow, baseline: quick});
+  assert.equal(verifyRetainedSpeed(sameConfiguration).status, 'regressed');
+});
