@@ -62,6 +62,14 @@ impl Known {
             _ => Self::Unknown,
         }
     }
+
+    fn common(first: Self, second: Self) -> Self {
+        if first == second {
+            first
+        } else {
+            Self::Unknown
+        }
+    }
 }
 
 struct Proof<'table> {
@@ -223,13 +231,7 @@ impl Proof<'_> {
                     true_values
                         .into_iter()
                         .zip(false_values)
-                        .map(|(first, second)| {
-                            if first == second {
-                                first
-                            } else {
-                                Known::Unknown
-                            }
-                        })
+                        .map(|(first, second)| Known::common(first, second))
                         .collect(),
                 )
             }
