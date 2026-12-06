@@ -521,8 +521,8 @@ fn refuse_unsupported_owners(
         return Err("the C profile cannot execute delays or terminal events");
     }
     if discrete.clock_owners.iter().any(Option::is_some)
-        || (!discrete.clock_partition_intermediates.is_empty()
-            && !(seeds_before_initial_event && clock_intermediates::already_seeded(problem)?))
+        || !(discrete.clock_partition_intermediates.is_empty()
+            || seeds_before_initial_event && clock_intermediates::already_seeded(problem)?)
     {
         return Err("the C profile executes clocks only through guarded assignments");
     }
