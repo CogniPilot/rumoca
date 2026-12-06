@@ -97,7 +97,30 @@ int64_t b0[1]={ {{ integer(binder.lower) }} };
 {% set tests = {"less":"<", "less_equal":"<=", "greater":">", "greater_equal":">="} -%}
 for (; {% if limit.guard is not none %}r{{ limit.guard }}[0] && {% endif %}b0[0] {{ "<" if binder.step > 0 else ">" }} {{ integer(limit.end) }} && b0[0] {{ tests[limit.comparison] }} fold_bound; b0[0] += {{ integer(binder.step) }}) {
 {% endmacro %}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none) -%}
+{%- macro assigned_operation(x, program, state_borrows, state_projections) -%}
+{% if x.state == "absent" %}present{{ x.destination }}=false;
+{% elif x.state == "present" -%}
+present{{ x.destination }}=true;
+{% if x.destination in state_borrows %}v{{ x.destination }}=r{{ x.source }};
+{% else %}{{ copy("v" ~ x.destination,"r" ~ x.source) }}{% endif -%}
+{% elif x.state == "input" -%}
+{% set address = "in[" ~ input_count(program) ~ "+2*" ~ x.input -%}
+present{{ x.destination }}=*(const bool*){{ address }}];
+{% if x.destination in state_borrows %}v{{ x.destination }}=(const {{ ctype(program.assigned_states.types[x.destination]) }}*){{ address }}+1];
+{% else %}if(present{{ x.destination }}) {{ copy("v" ~ x.destination, address ~ "+1]") }}{% endif -%}
+{% elif x.state == "output" -%}
+{% set ty = program.assigned_states.types[x.source] -%}
+*(bool*)out[{{ output_count(program) }}+2*{{ x.output }}]=present{{ x.source }};
+if(present{{ x.source }}) memcpy(RMC_TYPED_OUTPUT(out[{{ output_count(program) }}+2*{{ x.output }}+1], {{ ctype(ty) }}),v{{ x.source }},{{ ty.scalar_count if ty.scalar_count else 1 }}*sizeof(v{{ x.source }}[0]));
+{% elif x.state == "is_present" %}r{{ x.destination }}[0]=present{{ x.source }};
+{% elif x.state == "all_present" %}r{{ x.destination }}[0]=true{% for i in x.sources %} && present{{ i }}{% endfor %};
+{% elif x.state == "project_checked" -%}
+if(!present{{ x.source }})return 1;
+{% if x.destination in state_projections %}const {{ ctype(program.register_types[x.destination]) }}* r{{ x.destination }}=v{{ x.source }}; (void)r{{ x.destination }};
+{% else %}{{ copy("r" ~ x.destination,"v" ~ x.source) }}{% endif -%}
+{% else %}{{ fail("unsupported assigned operation") }}{% endif -%}
+{%- endmacro -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[]) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -105,15 +128,7 @@ if (r{{ op.condition }}[0]) status={{ region_name }}_true(call_in,call_out,obser
 else status={{ region_name }}_false(call_in,call_out,observer);
 if (status) return status; }
 {% elif op.operation == "assigned_state" -%}
-{% set x = op.state_operation -%}
-{% if x.state == "absent" %}present{{ x.destination }}=false;
-{% elif x.state == "present" %}present{{ x.destination }}=true; {{ copy("v" ~ x.destination,"r" ~ x.source) }}
-{% elif x.state == "input" %}present{{ x.destination }}=*(const bool*)in[{{ input_count(program) }}+2*{{ x.input }}]; if(present{{ x.destination }}) {{ copy("v" ~ x.destination, "in[" ~ input_count(program) ~ "+2*" ~ x.input ~ "+1]") }}
-{% elif x.state == "output" %}*(bool*)out[{{ output_count(program) }}+2*{{ x.output }}]=present{{ x.source }}; if(present{{ x.source }}) memcpy(RMC_TYPED_OUTPUT(out[{{ output_count(program) }}+2*{{ x.output }}+1], {{ ctype(program.assigned_states.types[x.source]) }}),v{{ x.source }},sizeof(v{{ x.source }}));
-{% elif x.state == "is_present" %}r{{ x.destination }}[0]=present{{ x.source }};
-{% elif x.state == "all_present" %}r{{ x.destination }}[0]=true{% for i in x.sources %} && present{{ i }}{% endfor %};
-{% elif x.state == "project_checked" %}if(!present{{ x.source }})return 1; {{ copy("r" ~ x.destination,"v" ~ x.source) }}
-{% else %}{{ fail("unsupported assigned operation") }}{% endif -%}
+{{ assigned_operation(op.state_operation, program, state_borrows, state_projections) -}}
 {% elif op.operation == "assigned_conditional" -%}
 {% set c=op.program -%}
 {% if device -%}
@@ -257,6 +272,9 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
 {% set patches = namespace(writes=branches, reads=[], direct_registers=[], direct_branches=[]) -%}
 {% set direct_carries = carries|selectattr("change.kind", "equalto", "direct")|list -%}
+{% set states = program.print.assigned_payloads|default({}) -%}
+{% set state_borrows = states.inputs|default([]) + ([] if direct_carries else states.snapshots|default([])) -%}
+{% set state_projections = [] if direct_carries else states.projections|default([]) -%}
 {% for carry in direct_carries -%}
 {% set patches.direct_registers = patches.direct_registers + carry.change.registers -%}
 {% set patches.direct_branches = patches.direct_branches + carry.change.conditionals -%}
@@ -337,7 +355,11 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {% set op = issued.operation -%}
 {% if op.operation == "load" and op.slot in input.pointers and written.ids|select("equalto", op.destination)|list|length == 1 %}{% set alias.ids = alias.ids + [op.destination] %}{% endif -%}
 {% endfor -%}
-{% for ty in program.assigned_states.types|default([]) %}bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }}; {{ declaration("v" ~ loop.index0, ty) }}{% endfor %}
+{% for ty in program.assigned_states.types|default([]) -%}
+bool present{{ loop.index0 }}=false; (void)present{{ loop.index0 }};
+{% if loop.index0 in state_borrows %}const {{ ctype(ty) }}* v{{ loop.index0 }}=NULL; (void)v{{ loop.index0 }};
+{% else %}{{ declaration("v" ~ loop.index0, ty) }}{% endif -%}
+{% endfor -%}
 {% for ty in program.register_types -%}
 {% set id = loop.index0 -%}
 {% set root = register_root(homes, id) -%}
@@ -349,7 +371,7 @@ memcpy(s{{ slot.id }}, in[{{ input.index }}], sizeof(s{{ slot.id }}));
 {{ ctype(ty) }}* r{{ id }}=({{ ctype(ty) }}*)out[{{ carry.output }}]; (void)r{{ id }};
 {% endfor -%}
 {% elif root != id|string %}{{ "\n" }}#define r{{ id }} r{{ root }}
-{% elif id not in alias.ids and id not in edited_results and id not in converted_fills and id|string not in projections -%}
+{% elif id not in alias.ids and id not in edited_results and id not in converted_fills and id|string not in projections and id not in state_projections -%}
 {% if id in row_registers %}
 #ifndef RMC_CUDA_NUMERIC_LANE
 {% endif -%}
@@ -377,7 +399,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% elif row_omitted %}
 #ifndef RMC_CUDA_NUMERIC_LANE
 {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers, limits[loop.index0|string]|default(none)) -}}
+{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers, limits[loop.index0|string]|default(none), state_borrows, state_projections) -}}
 {% if row_kernel or row_omitted %}
 #endif
 {% endif -%}

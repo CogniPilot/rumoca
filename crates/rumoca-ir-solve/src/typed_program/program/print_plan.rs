@@ -7,6 +7,7 @@
 //! again. An operation whose printing has not moved here yet is a `Legacy`
 //! item naming the audit ledger row that owns its remaining printer decision.
 
+mod assigned_payloads;
 mod fold_edit;
 mod fold_limit;
 mod matrix_rows;
@@ -256,6 +257,8 @@ pub struct SolvePrintPlan {
     fold_limits: BTreeMap<usize, fold_limit::FoldLimit>,
     #[serde(skip_serializing_if = "matrix_rows::MatrixRows::is_empty")]
     matrix_rows: matrix_rows::MatrixRows,
+    #[serde(skip_serializing_if = "assigned_payloads::AssignedPayloadBorrows::is_empty")]
+    assigned_payloads: assigned_payloads::AssignedPayloadBorrows,
 }
 
 impl super::TypedProgram {
@@ -271,6 +274,7 @@ impl SolvePrintPlan {
     pub(super) fn of(
         slots: &[SolveSlot],
         register_types: &[SolveValueType],
+        assigned_state_types: &[SolveValueType],
         operations: &[SolveSpannedOperation],
         storage: &SolveStoragePlan,
     ) -> Self {
@@ -356,6 +360,12 @@ impl SolvePrintPlan {
                 .filter_map(|(i, op)| Some((i, fold_limit::FoldLimit::of(op.operation())?)))
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
+            assigned_payloads: assigned_payloads::AssignedPayloadBorrows::of(
+                register_types,
+                assigned_state_types,
+                operations,
+                storage,
+            ),
         }
     }
 

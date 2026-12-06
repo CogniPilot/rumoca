@@ -627,7 +627,13 @@ impl TypedProgram {
             &operations,
             read_flow.register_last_reads(),
         );
-        let print = SolvePrintPlan::of(&slots, &register_types, &operations, &storage);
+        let print = SolvePrintPlan::of(
+            &slots,
+            &register_types,
+            &assigned_states.types,
+            &operations,
+            &storage,
+        );
         let mut program = Self {
             arithmetic,
             slots: slots.into_boxed_slice(),
