@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -18,6 +19,9 @@ function archiveFlag(name) {
 const fusedArchive = archiveFlag('fused-motion');
 const fusedRowsArchive = archiveFlag('fused-rows');
 const floorArchive = archiveFlag('floor-manifolds');
+const policyArchive = archiveFlag('arena-policy');
+const walkingOnnx = archiveFlag('walking-onnx');
+const sittingOnnx = archiveFlag('sitstand-onnx');
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -29,6 +33,8 @@ assert([motionArchive, assemblyArchive, sparseStepArchive].every(file => Boolean
 assert(!(fusedArchive || fusedRowsArchive || floorArchive) || motionArchive,
   'Use --fused-motion, --fused-rows and --floor-manifolds alongside the separate FMUs');
 assert(!floorArchive || fusedArchive, 'Use --floor-manifolds alongside --fused-motion');
+assert(!policyArchive || (floorArchive && walkingOnnx && sittingOnnx),
+  'Use --arena-policy alongside --floor-manifolds, --walking-onnx and --sitstand-onnx');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -72,6 +78,40 @@ async function openProbe(file, destination) {
   const fetch = async url => new Response(await readFile(new URL(url)));
   const index = await loadFmuIndex(base, indexSha256, { fetch });
   return openFmuSession({ index, base, fetch });
+}
+
+async function openArenaPolicies(files) {
+  const runtime = resolve(microduckWeb, 'site/vendor/onnxruntime-1.31.1');
+  const ort = await import(pathToFileURL(join(runtime, 'ort.js')));
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.wasmPaths = { mjs: pathToFileURL(join(runtime, 'ort-wasm-simd-threaded.js')).href };
+  ort.env.wasm.wasmBinary = await readFile(join(runtime, 'ort-wasm-simd-threaded.wasm'));
+  const sessions = [];
+  try {
+    for (const [name, path] of [['BEST_alpha_walking.onnx',walkingOnnx], ['BEST_alpha_sitstand.onnx',sittingOnnx]]) {
+      const bytes = await readFile(path);
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      assert.equal(hash, files[name], `ONNX bytes differ from the reference capture for ${name}`);
+      sessions.push(await ort.InferenceSession.create(bytes, {executionProviders:['wasm']}));
+    }
+    const tensor = new ort.Tensor('float32', new Float32Array(61), [1,61]);
+    return {
+      async infer(values, sit) {
+        tensor.data.set(values);
+        const session = sessions[Number(sit)];
+        const result = await session.run({[session.inputNames[0]]:tensor});
+        const action = result[session.outputNames[0]].data;
+        assert(action?.length === 14 && action.every(Number.isFinite), 'Invalid Pollen policy action');
+        return action;
+      },
+      async close() {
+        await Promise.all(sessions.map(session => session.release()));
+      },
+    };
+  } catch (error) {
+    await Promise.all(sessions.map(session => session.release()));
+    throw error;
+  }
 }
 
 let solver;
@@ -530,13 +570,15 @@ async function compareContactSystem(file, destination) {
 }
 
 async function comparePartitionedPlant() {
-  const { frames, contactTopology, nv: dofs, nq, damping, bodyParameters, servo, arenaBall, groundGeometry, trajectories, timestep } =
+  const { frames, contactTopology, nv: dofs, nq, damping, bodyParameters, servo, arenaBall, groundGeometry,
+    trajectories, timestep, policy } =
     JSON.parse(await readFile(trace, 'utf8'));
   const robotDofs = 20, hinges = 14, robotBodies = 15, bodies = 17, slots = 7, rows = 48;
   assert.equal(dofs, 26);
   assert.equal(nq, 28);
   assert.equal(servo.length, hinges);
   const sessions = [];
+  let policies;
   async function openStage(file, label) {
     const component = await openProbe(file, join(directory, label));
     sessions.push(component);
@@ -746,6 +788,59 @@ async function comparePartitionedPlant() {
       }
       return actual;
     }
+    if (policyArchive) {
+      assert(policy?.files && trajectories?.every(trajectory => trajectory.policyInputs && trajectory.policyActions),
+        'Capture the reference with --feedback for a policy evaluation');
+      const policyStage = await openStage(policyArchive, 'arena-policy');
+      fixed(policyStage, indexed('home', hinges), policy.home);
+      fixed(policyStage, indexed('gyroMount', 4), policy.gyroMount);
+      const observe = stage(policyStage, [
+        ['position', nq], ['velocity', dofs], ['previousAction', hinges], ['command', 13],
+      ], [['observation', 61]]);
+      const servoCommand = stage(policyStage, [['action', hinges]], [['servoCommand', hinges]]);
+      policies = await openArenaPolicies(policy.files);
+      const records = Object.fromEntries(trajectories.map(trajectory => [trajectory.task, trajectory]));
+      const zeroAction = new Float64Array(hinges);
+      const sitPolicy = (task, tick) => task === 'sit' && tick >= 30;
+      maximumError = {};
+      for (const frame of frames) {
+        const trajectory = records[frame.task], tick = frame.tick;
+        const reference = { ...frame, observation: trajectory.policyInputs[tick], action: trajectory.policyActions[tick] };
+        const previous = tick ? trajectory.policyActions[tick-1] : zeroAction;
+        const features = Float32Array.from(observe(frame.position, frame.velocity, previous, reference.observation.slice(48)));
+        verify(reference, features, 0, 'observation', 2e-6);
+        const action = await policies.infer(features, sitPolicy(frame.task, tick));
+        verify(reference, action, 0, 'action', 3e-6);
+        verify(reference, servoCommand(action), 0, 'control', 4e-6);
+      }
+      console.log(JSON.stringify({ policyCases: frames.length, maximumError }));
+      for (const trajectory of trajectories) {
+        const i = frames.findIndex(frame => frame.task === trajectory.task && frame.tick === 0);
+        assert(i >= 0, `Missing initial state for ${trajectory.task}`);
+        const interval = { ...packets[i], effort: new Float64Array(hinges + dofs) };
+        let actual, previous = zeroAction;
+        let policyMilliseconds = 0;
+        const start = performance.now();
+        for (const [tick, target] of trajectory.policyInputs.entries()) {
+          const policyStart = performance.now();
+          const observation = observe(interval.state.subarray(0,nq), interval.velocity, previous, target.slice(48));
+          previous = await policies.infer(observation, sitPolicy(trajectory.task, tick));
+          interval.effort.set(servoCommand(previous));
+          policyMilliseconds += performance.now() - policyStart;
+          actual = advanceInterval(interval, trajectory.task, tick);
+        }
+        const wallMilliseconds = performance.now() - start;
+        const physicsSteps = 4 * trajectory.policyInputs.length;
+        maximumError = {};
+        const end = { ...trajectory, tick: trajectory.policyInputs.length };
+        verify(end, actual, dofs, 'position', 2e-3);
+        verify(end, actual, dofs + nq, 'velocity', 2e-2);
+        console.log(JSON.stringify({
+          feedbackReplay: trajectory.task, physicsSteps, wallMilliseconds, policyMilliseconds,
+          realtimeFactor: physicsSteps * timestep * 1000 / wallMilliseconds, maximumError,
+        }));
+      }
+    }
     if (floorStage && frames.every(frame => frame.intervalPositionNext && frame.intervalVelocityNext)) {
       assert(packets.every(packet => packet.effort.subarray(hinges).every(value => value === 0)),
         'The continuous replay expects servo commands without additional joint effort');
@@ -816,6 +911,7 @@ async function comparePartitionedPlant() {
       }
     }
   } finally {
+    await policies?.close();
     for (const component of sessions.reverse()) component.free();
   }
 }

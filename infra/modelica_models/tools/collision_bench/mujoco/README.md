@@ -243,6 +243,12 @@ constraint-and-integration fixture in 11 of 12 alternating comparisons.
 The median paired improvement was 8.6%, with the same acceleration error
 of `2.10e-13` across the reference states.
 
+The Newton iteration now carries the contact and inertia products along
+the search direction and recomputes them at the accepted acceleration.
+In twelve alternating same-CPU comparisons, this reduced the median
+constraint-and-integration fixture time from 0.310 ms to 0.300 ms with
+the same peak error on the reference states.
+
 The `MicroDuckRowsAndMotionProbe` fixture also evaluates row assembly in
 the same component. It calls the row assembler directly so its discrete
 input values are available in the same evaluation as the pose. Compile it
@@ -302,3 +308,29 @@ state into the next substep. It reproduces 105 four-substep intervals and
 three uninterrupted 560-step trajectories. After 2.8 simulated seconds,
 the largest final-coordinate difference across the three trajectories
 was `3.91e-10` in position and `5.93e-9` in velocity.
+
+## Closed-loop Pollen policy
+
+Capture with `--feedback` to retain the reference gyro, observations, and
+policy actions. The capture synchronizes the gyro and pose at each
+control boundary and records the hashes of the loaded ONNX weights.
+Build the Modelica observation and servo-command component with
+
+```sh
+rumoca compile "$fixture/MicroDuckArenaPolicyProbe.mo" --source-root modelica \
+  --target fmi-ls-wasm -o /tmp/rumoca-arena-policy
+```
+
+Add `--arena-policy=/tmp/rumoca-arena-policy/MicroDuckArenaPolicyProbe.fmu`,
+`--walking-onnx=PATH`, and `--sitstand-onnx=PATH` to the floor replay
+command. The host validates both ONNX files against the reference
+capture. The walking and standing cases use Pollen's arena walking
+policy. The sitting case switches to the sit/stand policy at tick 30.
+
+The observation, action, and servo command matched exactly at the 105
+sampled states. In the continuously fed-back sequences, the largest
+final-coordinate difference over the three 560-step runs was
+`5.14e-7` in position and `1.76e-5` in velocity. One headless run
+with the incremental Newton solver measured 4.26×, 5.46× and 5.74×
+realtime for standing, walking and sitting on this computer, including
+policy inference.

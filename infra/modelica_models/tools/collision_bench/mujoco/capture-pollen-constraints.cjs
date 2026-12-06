@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 const { chromium } = require('playwright');
+const { createHash } = require('node:crypto');
 const { writeFile } = require('node:fs/promises');
 const { strict: assert } = require('node:assert');
 
 const reference = 'https://pollen-robotics-microduck-simulator.hf.space/';
 
-async function collect() {
+async function collect({feedback}) {
   function captureBodyParameters(model) {
     const root = model.body('trunk_base').id;
     const bodies = Array.from(model.body_rootid, (id, body) => id === root ? body : -1).filter(body => body >= 0);
@@ -150,24 +151,38 @@ async function collect() {
   };
   const key = model.key('STAND');
   const home = Float32Array.from(key.ctrl).slice(0, 14);
+  const gyro = model.sensor('imu_ang_vel');
+  const gyroSite = model.sensor_objid[gyro.id];
+  const gyroMount = Array.from(model.site_quat.subarray(4 * gyroSite, 4 * gyroSite + 4));
+  if (feedback && model.site_bodyid[gyroSite] !== model.body('trunk_base').id) {
+    throw new Error('The Pollen policy gyro must be mounted on the trunk');
+  }
   const denseMass = new mujoco.DoubleBuffer(nv * nv);
   const frames = [];
   const trajectories = [];
   try {
     for (const task of ['stand', 'walk', 'sit']) {
       const controls = [];
+      const policyInputs = [];
+      const policyActions = [];
       mujoco.mj_resetDataKeyframe(model, data, key.id);
       lastAction.fill(0);
       mujoco.mj_forward(model, data);
       for (let tick = 0; tick < 140; tick++) {
+        // Synchronize the gyro and the pose at the same control boundary.
+        if (feedback) mujoco.mj_forward(model, data);
         const obs = Float32Array.from(buildObs());
-        obs.fill(0, 48);
+        if (!feedback) obs.fill(0, 48);
         const sit = task === 'sit' && tick >= 30;
         obs[48] = task === 'walk' ? 0.25 : Number(sit && tick < 100);
         const policy = sit ? sessions.sitstand : sessions.walk;
         const features = new ort.Tensor('float32', obs, [1, 61]);
         const prediction = await policy.run({ [policy.inputNames[0]]: features });
         lastAction.set(prediction[policy.outputNames[0]].data);
+        if (feedback) {
+          policyInputs.push(Array.from(obs));
+          policyActions.push(Array.from(lastAction));
+        }
         for (let joint = 0; joint < 14; joint++) data.ctrl[joint] = home[joint] + lastAction[joint];
         controls.push(Array.from(data.ctrl));
         let frame;
@@ -223,21 +238,31 @@ async function collect() {
           frames.push(frame);
         }
       }
-      trajectories.push({task, controls, position: Array.from(data.qpos), velocity: Array.from(data.qvel)});
+      trajectories.push({task, controls, position: Array.from(data.qpos), velocity: Array.from(data.qvel),
+        ...(feedback ? {policyInputs, policyActions} : {})});
     }
   } finally {
     denseMass.delete();
   }
   return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping,
-    bodyParameters, contactTopology, servo, arenaBall, groundGeometry, frames, trajectories };
+    bodyParameters, contactTopology, servo, arenaBall, groundGeometry, frames, trajectories,
+    ...(feedback ? {policy: {home: Array.from(home), gyroMount}} : {}) };
 }
 
 async function main() {
   const destination = process.argv[2];
-  assert(destination, 'Usage: node capture-pollen-constraints.cjs OUTPUT.json');
+  const feedback = process.argv.includes('--feedback');
+  assert(destination, 'Usage: node capture-pollen-constraints.cjs OUTPUT.json [--feedback]');
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
   try {
     const page = await browser.newPage();
+    const policyFiles = new Map();
+    if (feedback) page.on('response', response => {
+      const file = new URL(response.url()).pathname.split('/').at(-1);
+      if (response.ok() && file.endsWith('.onnx') && !policyFiles.has(file)) {
+        policyFiles.set(file, response.body().then(bytes => createHash('sha256').update(bytes).digest('hex')));
+      }
+    });
     await page.addInitScript(() => {
       const schedule = window.requestAnimationFrame.bind(window);
       window.requestAnimationFrame = callback => schedule(now => {
@@ -265,7 +290,9 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 100));
       return window.rl.data.time === before;
     });
-    const capture = await page.evaluate(collect);
+    const capture = await page.evaluate(collect, {feedback});
+    if (feedback) capture.policy.files = Object.fromEntries(await Promise.all(
+      [...policyFiles].map(async ([file, hash]) => [file, await hash])));
     assert.equal(capture.frames.length, 105);
     assert.deepEqual(capture.freeJoints, [[0, 0], [21, 20]], 'Unexpected MuJoCo joint layout');
     const rows = new Set(capture.frames.flatMap(frame => frame.rowKind));

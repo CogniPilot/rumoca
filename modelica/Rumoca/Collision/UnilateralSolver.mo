@@ -22,6 +22,7 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     Real transition[size(reference, 1)];
     Real warmCorrection[size(free, 1)];
     Real warmResidual[size(reference, 1)];
+    Real massCorrection[size(free, 1)];
   algorithm
     assert(maxIterations > 0 and tolerance > 0, "The Newton iteration controls must be positive");
     for i in 1:size(reference, 1) loop
@@ -40,15 +41,21 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
         residual := warmResidual;
       end if;
     end if;
-    (force, gradient) := evaluate(mass, jacobian, regularization, transition, acceleration - free, residual);
+    massCorrection := mass * (acceleration - free);
+    (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     for iteration in 1:maxIterations loop
       if not (max(abs(gradient)) > tolerance) then
         break;
       end if;
-      acceleration := newtonStep(mass, jacobian, regularization, transition, acceleration, gradient, residual);
-      residual := jacobian * acceleration - reference;
-      (force, gradient) := evaluate(mass, jacobian, regularization, transition, acceleration - free, residual);
+      (acceleration, residual, massCorrection) := newtonStep(
+        mass, jacobian, regularization, transition, acceleration, gradient, residual, massCorrection);
+      (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     end for;
+    // Check the returned state directly so rounding in the incremental
+    // products cannot hide a failure to reach the requested tolerance.
+    residual := jacobian * acceleration - reference;
+    massCorrection := mass * (acceleration - free);
+    (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     converged := max(abs(gradient)) <= tolerance;
     annotation(Documentation(info="<html>
 <p>Minimizes the generalized inertia-weighted departure from free acceleration
@@ -97,20 +104,19 @@ protected
   end penaltyDifference;
 
   function evaluate
-    input Real mass[:, size(mass, 1)];
-    input Real jacobian[:, size(mass, 1)];
+    input Real jacobian[:, :];
     input Real regularization[size(jacobian, 1)];
     input Real transition[size(jacobian, 1)];
-    input Real correction[size(mass, 1)];
+    input Real massCorrection[size(jacobian, 2)];
     input Real residual[size(jacobian, 1)];
     output Real force[size(residual, 1)];
-    output Real gradient[size(correction, 1)];
+    output Real gradient[size(massCorrection, 1)];
   algorithm
     for i in 1:size(residual, 1) loop
       force[i] := if transition[i] > 0 then -projectedResidual(residual[i], transition[i]) / regularization[i]
         else max(0, -residual[i] / regularization[i]);
     end for;
-    gradient := mass * correction - transpose(jacobian) * force;
+    gradient := massCorrection - transpose(jacobian) * force;
   end evaluate;
 
   function newtonStep
@@ -121,11 +127,15 @@ protected
     input Real acceleration[size(mass, 1)];
     input Real gradient[size(mass, 1)];
     input Real residual[size(jacobian, 1)];
+    input Real massCorrection[size(mass, 1)];
     output Real candidate[size(acceleration, 1)];
+    output Real nextResidual[size(residual, 1)];
+    output Real nextMassCorrection[size(mass, 1)];
   protected
     Real hessian[size(mass, 1), size(mass, 2)];
     Real direction[size(mass, 1)];
     Real rowDirection[size(jacobian, 1)];
+    Real massDirection[size(mass, 1)];
     Real linearTerm;
     Real curvature;
     Real alpha;
@@ -164,10 +174,13 @@ protected
     end for;
     direction := solvePositiveDefinite(hessian, -gradient);
     rowDirection := jacobian * direction;
+    massDirection := mass * direction;
     linearTerm := gradient * direction;
-    curvature := direction * (mass * direction);
+    curvature := direction * massDirection;
     alpha := lineMinimum(linearTerm, curvature, residual, rowDirection, regularization, transition);
     candidate := acceleration + alpha * direction;
+    nextResidual := residual + alpha * rowDirection;
+    nextMassCorrection := massCorrection + alpha * massDirection;
   end newtonStep;
 
   function solvePositiveDefinite "Solve the dense Newton matrix with one right-hand side"
