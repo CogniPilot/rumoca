@@ -146,3 +146,41 @@ fn a_reference_scoped_to_the_declaring_class_reads_the_parameter() {
     );
     assert_eq!(try_eval_flat_expr_f64(&bound(port_class), &model, 0), None);
 }
+
+/// A vector declared Real is not read as an Integer vector, even when its
+/// binding is Integer literals; one declared Integer, or of a type not yet
+/// resolved, is.
+#[test]
+fn an_integer_vector_is_one_declared_integer() {
+    let mut model = flat::Model::default();
+    let real = rumoca_core::TypeId::new(0);
+    let integer = rumoca_core::TypeId::new(1);
+    model.predefined_types.real = real;
+    model.predefined_types.integer = integer;
+    let (real_vector, integer_vector) =
+        (rumoca_core::TypeId::new(10), rumoca_core::TypeId::new(11));
+    for (id, canonical) in [(real_vector, real), (integer_vector, integer)] {
+        let effective = rumoca_core::EffectiveType::new(canonical, canonical, [2]).unwrap();
+        model.effective_types.insert(id, effective);
+    }
+    let binding = Expression::Array {
+        elements: vec![literal(Literal::Integer(2)), literal(Literal::Integer(3))],
+        kind: rumoca_core::ArrayConstructor::Array,
+        span: span(),
+    };
+    let vector = |name: &str, type_id| flat::Variable {
+        dims: vec![2],
+        type_id,
+        ..parameter(name, binding.clone())
+    };
+    let cases = [
+        ("idx", Some(integer_vector), Some(vec![2, 3])),
+        ("unresolved", None, Some(vec![2, 3])),
+        ("table", Some(real_vector), None),
+    ];
+    for (name, type_id, expected) in cases {
+        let var = vector(name, type_id.unwrap_or(rumoca_core::TypeId::UNKNOWN));
+        model.variables.insert(var.name.clone(), var.clone());
+        assert_eq!(structural_integer_vector(&var, &model), expected, "{name}");
+    }
+}
