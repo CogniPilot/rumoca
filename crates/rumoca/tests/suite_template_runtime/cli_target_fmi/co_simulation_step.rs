@@ -29,7 +29,13 @@ fn fixed_target(work: &Path, step: f64) -> PathBuf {
 }
 
 #[test]
-fn modelica_solver_trials_leave_only_the_physical_event_indicator() {
+fn modelica_solver_trials_preserve_hybrid_fmi_lifecycle() {
+    for solver in ["dormandPrinceStep", "bogackiShampineStep"] {
+        check_modelica_solver_lifecycle(solver);
+    }
+}
+
+fn check_modelica_solver_lifecycle(solver: &str) {
     // Supply the documentation-only base of Rumoca.Simulation without loading the MSL.
     const SOURCE: &str = r#"
 package Modelica
@@ -65,7 +71,7 @@ equation
     reinit(x, 0.01);
   end when;
   (prediction,reached,,,) = Fmi.CoSimulation.proposeStep(
-    function derivative(rate=rate), function Solver.dormandPrinceStep(),
+    function derivative(rate=rate), function Solver.@SOLVER@(),
     0, {x}, 0.01, 0.01, {1e-9}, 1e-6);
 end FmiHybridCompositionProbe;
 "#;
@@ -75,13 +81,109 @@ end FmiHybridCompositionProbe;
     let compiled = rumoca::Compiler::new()
         .source_root(library.to_str().unwrap())
         .model(model)
-        .compile_str(SOURCE, "FmiHybridCompositionProbe.mo")
+        .compile_str(
+            &SOURCE.replace("@SOLVER@", solver),
+            "FmiHybridCompositionProbe.mo",
+        )
         .unwrap();
     rumoca::compile_packaged_target(&compiled, model, "fmi3", work.path().to_path_buf())
         .expect("package the hybrid Modelica solver probe");
-    let xml = fs::read_to_string(work.path().join(model).join("modelDescription.xml")).unwrap();
+    let root = work.path().join(model);
+    let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
     assert_eq!(xml.matches("<EventIndicator ").count(), 1);
+    let mut driver_source = HYBRID_LIFECYCLE_DRIVER
+        .replace(
+            "@IDENTIFIER@",
+            lifecycle::attribute(&xml, "modelIdentifier"),
+        )
+        .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"));
+    for (marker, name) in [
+        ("@ROOTS@", "roots"),
+        ("@TIMED@", "timed"),
+        ("@STATE@", "x"),
+        ("@PREDICTION@", "prediction"),
+        ("@REACHED@", "reached"),
+    ] {
+        let declared = xml.split_once(&format!("name=\"{name}\"")).unwrap().1;
+        driver_source =
+            driver_source.replace(marker, lifecycle::attribute(declared, "valueReference"));
+    }
+    let driver = root.join("driver.c");
+    fs::write(&driver, driver_source).unwrap();
+    run_fmi_driver(&root, &driver, solver);
 }
+
+const HYBRID_LIFECYCLE_DRIVER: &str = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <assert.h>
+#include <math.h>
+
+static void check_state(fmi3Instance m, fmi3Int64 count, double x, double rate) {
+    const fmi3ValueReference ints[] = {@TIMED@, @ROOTS@};
+    const fmi3ValueReference reals[] = {@STATE@, @PREDICTION@, @REACHED@};
+    fmi3Int64 counts[2];
+    double values[3];
+    assert(fmi3GetInt64(m, ints, 2, counts, 2) == fmi3OK);
+    assert(fmi3GetFloat64(m, reals, 3, values, 3) == fmi3OK);
+    assert(counts[0] == count && counts[1] == count);
+    assert(fabs(values[0] - x) < 2e-6);
+    assert(fabs(values[1] - (x + .01 * rate)) < 2e-6 && values[2] == .01);
+}
+
+static void settle(fmi3Instance m, double expected_time) {
+    fmi3Boolean update, terminate, nominals, values, scheduled;
+    double next;
+    unsigned rounds = 0;
+    do {
+        assert(++rounds < 12);
+        assert(fmi3UpdateDiscreteStates(m, &update, &terminate, &nominals, &values,
+                                        &scheduled, &next) == fmi3OK && !terminate);
+    } while (update);
+    assert(scheduled && next == expected_time);
+    assert(fmi3EnterContinuousTimeMode(m) == fmi3OK);
+}
+
+int main(void) {
+    fmi3Instance me = fmi3InstantiateModelExchange("me", "@TOKEN@", NULL, false, false, NULL, NULL);
+    assert(me && fmi3EnterInitializationMode(me, false, 0, 0, false, 0) == fmi3OK);
+    assert(fmi3ExitInitializationMode(me) == fmi3OK);
+    settle(me, .05);
+    check_state(me, 0, 0, 1);
+    size_t indicators;
+    double derivative;
+    const double root = .05;
+    fmi3Boolean event, terminate;
+    assert(fmi3GetNumberOfEventIndicators(me, &indicators) == fmi3OK && indicators == 1);
+    assert(fmi3GetContinuousStateDerivatives(me, &derivative, 1) == fmi3OK && derivative == 1);
+    assert(fmi3SetTime(me, root) == fmi3OK && fmi3SetContinuousStates(me, &root, 1) == fmi3OK);
+    assert(fmi3CompletedIntegratorStep(me, false, &event, &terminate) == fmi3OK && event && !terminate);
+    assert(fmi3EnterEventMode(me) == fmi3OK);
+    settle(me, .1);
+    check_state(me, 1, .01, 2);
+    fmi3FreeInstance(me);
+
+    fmi3Instance cs = fmi3InstantiateCoSimulation("cs", "@TOKEN@", NULL, false, false,
+        false, false, NULL, 0, NULL, NULL, NULL);
+    assert(cs && fmi3EnterInitializationMode(cs, false, 0, 0, false, 0) == fmi3OK);
+    assert(fmi3ExitInitializationMode(cs) == fmi3OK);
+    fmi3FMUState saved = NULL;
+    assert(fmi3GetFMUState(cs, &saved) == fmi3OK);
+    for (int pass = 0; pass < 2; ++pass) {
+        fmi3Boolean early;
+        double last;
+        check_state(cs, 0, 0, 1);
+        assert(fmi3DoStep(cs, 0, .065, false, &event, &terminate, &early, &last) == fmi3OK);
+        assert(!event && !terminate && !early && last == .065);
+        check_state(cs, 1, .04, 2);
+        if (pass == 0) {
+            assert(fmi3SetFMUState(cs, saved) == fmi3OK);
+        }
+    }
+    assert(fmi3FreeFMUState(cs, &saved) == fmi3OK);
+    fmi3FreeInstance(cs);
+}
+"#;
 
 #[test]
 fn fixed_co_simulation_bounds_substeps_and_stops_at_events() {
@@ -132,7 +234,7 @@ fn fixed_co_simulation_bounds_substeps_and_stops_at_events() {
                 .replace("@EXPECTED@", &format!("{expected:.17e}")),
         )
         .unwrap();
-        run_fixed_driver(&root, &driver, model);
+        run_fmi_driver(&root, &driver, model);
     }
 }
 
@@ -190,10 +292,10 @@ end ClockLookahead;
             .replace("@THRESHOLD@", reference("crossing")),
     )
     .unwrap();
-    run_fixed_driver(&root, &driver, "ClockLookahead");
+    run_fmi_driver(&root, &driver, "ClockLookahead");
 }
 
-fn run_fixed_driver(root: &Path, driver: &Path, model: &str) {
+fn run_fmi_driver(root: &Path, driver: &Path, model: &str) {
     let binary = root.join("driver");
     let headers =
         workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
@@ -205,11 +307,11 @@ fn run_fixed_driver(root: &Path, driver: &Path, model: &str) {
             .arg(driver)
             .args(["-lm", "-o"])
             .arg(&binary),
-        &format!("build fixed-step {model} driver"),
+        &format!("build {model} FMI driver"),
     );
     checked_output(
         &mut Command::new(binary),
-        &format!("execute fixed-step {model} driver"),
+        &format!("execute {model} FMI driver"),
     );
 }
 
