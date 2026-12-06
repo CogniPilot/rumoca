@@ -6,6 +6,9 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
+const fusedFlag = '--fused-motion=';
+const fusedIndex = args.findIndex(argument => argument.startsWith(fusedFlag));
+const fusedArchive = fusedIndex < 0 ? null : args.splice(fusedIndex, 1)[0].slice(fusedFlag.length);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -14,6 +17,8 @@ assert(jcoModule && Boolean(articulatedArchive) === Boolean(trace),
   'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu [TREE.fmu [CONTACT-SYSTEM.fmu [FREE-MOTION.fmu ASSEMBLY.fmu SPARSE-STEP.fmu]]]]]] [--time]');
 assert([motionArchive, assemblyArchive, sparseStepArchive].every(file => Boolean(file) === Boolean(motionArchive)),
   'Provide the free-motion, assembly and step FMUs together for a partitioned plant');
+assert(fusedIndex < 0 || (fusedArchive && motionArchive),
+  'Use --fused-motion=FUSED.fmu alongside the separate tree and free-motion FMUs');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -545,23 +550,31 @@ async function comparePartitionedPlant() {
   try {
     const tree = await openStage(treeArchive, 'partitioned-tree');
     const motion = await openStage(motionArchive, 'partitioned-motion');
+    const fused = fusedArchive ? await openStage(fusedArchive, 'fused-motion') : null;
     const assembly = await openStage(assemblyArchive, 'partitioned-assembly');
     const step = await openStage(sparseStepArchive, 'partitioned-step');
     const geometry = robotGeometry();
-    fixed(tree, geometry.flatMap(field => indexed(...field)),
-      geometry.flatMap(([name]) => bodyParameters[name]));
+    for (const component of fused ? [tree, fused] : [tree]) {
+      fixed(component, geometry.flatMap(field => indexed(...field)),
+        geometry.flatMap(([name]) => bodyParameters[name]));
+    }
     const servoFields = [
       ['dof'], ['gear'], ['gain'], ['bias', 3], ['controlRange', 2], ['forceRange', 2],
     ];
-    fixed(motion, [
+    const motionParameters = [
       'ballMass', ...indexed('ballInertia', 3), ...indexed('ballPrincipalAxes', 4),
-      ...indexed('gravity', 3), ...indexed('damping', dofs),
+      ...indexed('damping', dofs),
       ...servoFields.flatMap(([name, ...shape]) => indexed(
         'servo' + name[0].toUpperCase() + name.slice(1), hinges, ...shape)),
-    ], [
-      arenaBall.mass, ...arenaBall.inertia, ...arenaBall.principalAxes, ...bodyParameters.gravity, ...damping,
+    ];
+    const motionValues = [
+      arenaBall.mass, ...arenaBall.inertia, ...arenaBall.principalAxes, ...damping,
       ...servoFields.flatMap(([name]) => servo.flatMap(servo => servo[name])),
-    ]);
+    ];
+    for (const component of fused ? [motion, fused] : [motion]) {
+      fixed(component, motionParameters, motionValues);
+    }
+    fixed(motion, indexed('gravity', 3), bodyParameters.gravity);
     const settings = contactSettings(dofs, bodies, contactTopology, damping);
     fixed(assembly, settings.fields.slice(dofs), settings.values.slice(dofs));
     fixed(step, indexed('damping', dofs), damping);
@@ -576,11 +589,16 @@ async function comparePartitionedPlant() {
     const advanceTree = stage(tree, [
       ['trunkPosition', 3], ['trunkOrientation', 4], ['jointPosition', hinges], ['velocity', robotDofs],
     ], [['massMatrix', robotDofs, robotDofs], ['bias', robotDofs], ...robotPose]);
+    const motionState = [['position', nq], ['velocity', dofs], ['control', hinges], ['nonServoEffort', dofs]];
+    const motionOutputs = [
+      ['massMatrix', dofs, dofs], ['freeAcceleration', dofs], ...worldPose, ['bias', dofs], ['actuatorEffort', dofs],
+    ];
     const advanceMotion = stage(motion, [
       ['robotMassMatrix', robotDofs, robotDofs], ['robotBias', robotDofs],
       ['robotPosition', robotBodies, 3], ['robotRotation', robotBodies, 3, 3], ['robotJointAxis', hinges, 3],
-      ['position', nq], ['velocity', dofs], ['control', hinges], ['nonServoEffort', dofs],
-    ], [['massMatrix', dofs, dofs], ['freeAcceleration', dofs], ...worldPose, ['bias', dofs], ['actuatorEffort', dofs]]);
+      ...motionState,
+    ], motionOutputs);
+    const advanceFused = fused ? stage(fused, motionState, motionOutputs) : null;
     const constraintFields = [
       ['jacobian', rows, dofs], ['reference', rows], ['regularization', rows], ['frictionLimit', rows],
     ];
@@ -611,11 +629,12 @@ async function comparePartitionedPlant() {
     }
     const labels = ['inertial tree', 'free motion', 'row assembly', 'constraint solve and integration'];
     const times = new Float64Array(labels.length);
-    function advance(packet, reference) {
+    function advance(packet, source, reference) {
       const start = performance.now();
-      const robot = advanceTree(packet.tree);
-      const treeTime = performance.now();
-      const free = advanceMotion(robot, packet.state, packet.effort);
+      const robot = source === 'fused' ? null : advanceTree(packet.tree);
+      const treeTime = robot ? performance.now() : start;
+      const free = robot ? advanceMotion(robot, packet.state, packet.effort)
+        : advanceFused(packet.state, packet.effort);
       const motionTime = performance.now();
       const constraints = advanceAssembly(free.subarray(inertiaEnd, geometryEnd), packet.velocity, packet.contacts);
       const assemblyTime = performance.now();
@@ -637,39 +656,42 @@ async function comparePartitionedPlant() {
         assert.equal(actual.at(-1), 1, `Constraint solve did not converge at tick ${reference.tick}`);
       }
     }
-    const modes = exerciseWarmStart ? [false, true] : [false];
-    for (const warmStart of modes) {
+    const modes = [{source: 'split', warmStart: false}];
+    if (exerciseWarmStart) modes.push({source: 'split', warmStart: true});
+    if (fused) modes.push({source: 'fused', warmStart: exerciseWarmStart});
+    for (const { source, warmStart } of modes) {
       if (exerciseWarmStart) fixed(step, ['useWarmStart'], [Number(warmStart)]);
       maximumError = {};
-      frames.forEach((frame, i) => advance(packets[i], frame));
-      console.log(JSON.stringify({ partitionedPlantCases: frames.length, warmStart, maximumError }));
+      frames.forEach((frame, i) => advance(packets[i], source, frame));
+      console.log(JSON.stringify({ partitionedPlantCases: frames.length, source, warmStart, maximumError }));
     }
     if (benchmark) {
       const solves = 10 * frames.length;
-      const samples = modes.map(() => []);
-      function timePass(warmStart) {
+      const samples = new Map(modes.map(mode => [mode, []]));
+      function timePass({ source, warmStart }) {
         if (exerciseWarmStart) fixed(step, ['useWarmStart'], [Number(warmStart)]);
         times.fill(0);
-        for (let i = 0; i < solves; i++) advance(packets[i % frames.length]);
+        for (let i = 0; i < solves; i++) advance(packets[i % frames.length], source);
         const stages = labels.map((_, index) => times[index] * 1000 / solves);
         return { total: stages.reduce((sum, time) => sum + time, 0), stages };
       }
       modes.forEach(timePass);
       for (let round = 0; round < 6; round++) {
         const order = round % 2 ? [...modes].reverse() : modes;
-        for (const warmStart of order) samples[Number(warmStart)].push(timePass(warmStart));
+        for (const mode of order) samples.get(mode).push(timePass(mode));
       }
-      for (const [mode, trials] of samples.entries()) {
+      for (const [{ source, warmStart }, trials] of samples) {
         const median = values => {
           const ordered = [...values].sort((left, right) => left - right);
           return (ordered[2] + ordered[3]) / 2;
         };
+        const stageNames = source === 'fused' ? [null, 'inertial tree and free motion', ...labels.slice(2)] : labels;
         console.log(JSON.stringify({
           workload: 'partitioned articulated plant with recorded contact manifolds',
-          warmStart: Boolean(mode), solvesPerTrial: solves, trials: trials.map(trial => trial.total),
+          source, warmStart, solvesPerTrial: solves, trials: trials.map(trial => trial.total),
           medianMicrosecondsPerStep: median(trials.map(trial => trial.total)),
-          medianStages: Object.fromEntries(labels.map((label, index) =>
-            [label, median(trials.map(trial => trial.stages[index]))])),
+          medianStages: Object.fromEntries(stageNames.flatMap((label, index) =>
+            label ? [[label, median(trials.map(trial => trial.stages[index]))]] : [])),
         }));
       }
     }

@@ -204,3 +204,18 @@ the previous acceleration. The reference snapshots use cold MuJoCo
 solves. The warm candidate is accepted only when it lowers the same
 objective used by the cold solve. The largest warm acceleration error
 against MuJoCo was `2.10e-13`.
+
+To measure the effect of combining the inertial tree and free-motion
+stages, build the fused fixture and add
+`--fused-motion=/tmp/rumoca-fused-motion/MicroDuckInertiaMotionProbe.fmu`
+to the same comparison command.
+
+```sh
+rumoca compile "$fixture/MicroDuckInertiaMotionProbe.mo" --source-root modelica \
+  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-fused-motion
+```
+
+In six alternating trials, the warm replay measured 0.836 ms per step
+with separate inertial and free-motion components and 0.793 ms with
+the fused component. Both paths matched the same 105 reference states
+with a maximum next-velocity error of `3.78e-15`.
