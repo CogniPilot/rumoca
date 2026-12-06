@@ -25,6 +25,7 @@ function configuration() {
     warmup: {type: 'string', default: '50'},
     pairs: {type: 'string', default: '8'},
     gate: {type: 'string', default: 'diagnostic'},
+    'compare-system': {type: 'string'},
     'deck-only': {type: 'boolean'},
     hulls: {type: 'string'},
     'solid-planks': {type: 'boolean'},
@@ -45,6 +46,10 @@ function configuration() {
   }
   assert(values.ticks > values.warmup && values.pairs > 0);
   assert(['diagnostic', 'parity', 'faster'].includes(values.gate), 'Use --gate diagnostic, parity, or faster');
+  if (values['compare-system']) {
+    assert.equal(values.gate, 'diagnostic', 'Use --gate diagnostic to compare two Rumoca builds');
+    values['compare-system'] = resolve(values['compare-system']);
+  }
   if (values.gate !== 'diagnostic') assert(values.ticks >= verificationTicks && !values['deck-only']);
   if (values.gate === 'faster') assert(values.pairs >= 8 && values.warmup >= 50);
   return values;
@@ -93,13 +98,13 @@ async function fmiLoader(config) {
   const {openFmuSession} = await import(pathToFileURL(join(config['microduck-web'], 'site/fmu-session.js')));
   const built = new Map();
   async function stage(archive, label) {
-    const folder = join(config.output, label);
     if (!built.has(archive)) {
+      const folder = join(config.output, label);
       const {index, files} = await buildFmu(await readFile(archive), {jco: config.jco});
       await writeBuildFiles(folder, files);
-      built.set(archive, index);
+      built.set(archive, {index, folder});
     }
-    return {index: built.get(archive), folder};
+    return built.get(archive);
   }
   async function open(archive, label, parameters = {}, plantPrefix = null, effective = {}) {
     const {index, folder} = await stage(archive, label);
@@ -522,10 +527,11 @@ function walkCoverage(position, ticks, warm) {
 }
 
 async function countTiming(engines, signals, policy, config, reference) {
+  const [first, second] = Object.keys(engines);
   const samples = [];
   for (let pair = 0; pair < config.pairs; pair++) {
     const values = {};
-    for (const engine of pair % 2 ? ['mujoco', 'rumoca'] : ['rumoca', 'mujoco']) {
+    for (const engine of pair % 2 ? [second, first] : [first, second]) {
       const trial = await runClosedLoop(engines[engine], signals, policy, config);
       trial.rows.forEach((row, i) => {
         const {solver, ...expected} = reference[engine].rows[i];
@@ -537,9 +543,27 @@ async function countTiming(engines, signals, policy, config, reference) {
   }
   return {node: process.version, tickSeconds, stepSeconds, policySha256, warmupTicks: config.warmup,
     measuredTicks: config.ticks - config.warmup, pairs: config.pairs, samples,
-    rumoca: medianTimes(samples.map(pair => pair.rumoca)),
-    mujoco: medianTimes(samples.map(pair => pair.mujoco)),
-    pairedPhysicsRatio: median(samples.map(({rumoca, mujoco}) => rumoca.physicsMs / mujoco.physicsMs))};
+    [first]: medianTimes(samples.map(pair => pair[first])),
+    [second]: medianTimes(samples.map(pair => pair[second])),
+    pairedPhysicsRatio: median(samples.map(pair => pair[first].physicsMs / pair[second].physicsMs))};
+}
+
+async function compareSystemBuilds(config, openFmi, hulls, settings, calibration, systemEngine, signals, policy, reference) {
+  const archive = config['compare-system'];
+  const effective = {};
+  const variant = await openFmi(archive, 'variant', hulls, 'plant.', effective);
+  try {
+    assert.deepEqual(effective, settings, 'Both builds must enable the same solver settings');
+    assert.deepEqual(initialCalibration(variant), calibration, 'Both builds must initialize the same physical system');
+    const engines = {system: systemEngine, variant: modelicaEngine(variant, calibration)};
+    const walk = await runClosedLoop(engines.variant, signals, policy, config, true);
+    assert.deepEqual(walk.rows, reference.rows, 'The variant must reproduce every state and solver output');
+    assert.deepEqual(walk.commands, reference.commands, 'The variant must reproduce every command');
+    const timing = await countTiming(engines, signals, policy, config, {system: reference, variant: walk});
+    return {sha256: sha256(await readFile(archive)), timing};
+  } finally {
+    variant.free();
+  }
 }
 
 async function main() {
@@ -646,6 +670,10 @@ async function main() {
       mujoco: nativeSummary(mj, model, warm.mujoco.rows)},
       gate: config.gate, parity, speed, timing,
     };
+    if (config['compare-system']) {
+      report.variantComparison = await compareSystemBuilds(config, openFmi, hulls, settings, calibration,
+        engines.rumoca, commonSignals, policy, warm.rumoca);
+    }
     await writeFile(join(config.output, 'report.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report));
     if (config.gate !== 'diagnostic' && parity.status !== 'passed' ||

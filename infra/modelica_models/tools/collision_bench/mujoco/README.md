@@ -772,6 +772,15 @@ FMI `doStep` or four `mj_step` calls. Observation, inference, servo command and
 position/velocity/acceleration readback are timed separately. Both implementations
 run under the same Node Wasm engine on one pinned logical CPU.
 
+To compare two Rumoca builds of the same plant, add `--compare-system VARIANT.fmu`
+and use `--gate diagnostic`. The benchmark checks the initialized rig, solver
+settings, and every walking state, sole force and motor command before timing
+the builds in alternating order. In `variantComparison.timing`,
+`pairedPhysicsRatio` is the physics time for `--system` divided by the time for
+`--compare-system`. For a parameter-cost comparison, use the tunable plant as
+`--system` and the same plant compiled with `annotation(Evaluate=true)` on its
+rig parameter as the variant. Both use the same packed boardwalk geometry.
+
 Choose a boardwalk suite in the [MicroDuck engine comparison workflow](../../../../../.github/workflows/microduck-benchmark.yml)
 or pass its corresponding `--gate` value locally.
 
