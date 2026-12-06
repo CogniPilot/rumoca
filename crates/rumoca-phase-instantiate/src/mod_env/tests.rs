@@ -1460,3 +1460,63 @@ fn test_propagate_record_binding_skips_non_record_classes() {
         "non-record class modifiers must not synthesize per-field record bindings"
     );
 }
+
+/// Record binding projection applies to a record and to a connector that only
+/// specializes one (MLS §9.1 `connector ComplexOutput = output Complex`, its
+/// chained aliases and the equivalent long form), not to a connector that adds
+/// a variable of its own or one that is not built on a record.
+#[test]
+fn record_binding_projection_applies_to_records_and_record_connectors_only() {
+    use rumoca_core::ClassType;
+    let class = |name: &str, id: u64, class_type: ClassType, bases: &[u64]| {
+        let mut class = ast::ClassDef {
+            name: make_token(name),
+            class_type,
+            def_id: Some(rumoca_core::DefId::new(id)),
+            ..Default::default()
+        };
+        class.extends = bases
+            .iter()
+            .map(|base| ast::Extend {
+                base_def_id: Some(rumoca_core::DefId::new(*base)),
+                ..Default::default()
+            })
+            .collect();
+        class
+    };
+    let mut tagged = class("Tagged", 903, ClassType::Connector, &[900]);
+    tagged
+        .components
+        .insert("tag".to_string(), resolved_component(910));
+    let mut pin = class("Pin", 904, ClassType::Connector, &[]);
+    pin.components
+        .insert("v".to_string(), resolved_component(911));
+    let classes = [
+        class("Pair", 900, ClassType::Record, &[]),
+        class("PairOutput", 901, ClassType::Connector, &[900]),
+        class("PairAlias", 902, ClassType::Connector, &[901]),
+        tagged,
+        pin,
+        class("PairBlock", 905, ClassType::Block, &[900]),
+    ];
+    let mut tree = ast::ClassTree::default();
+    for class in &classes {
+        let name = class.name.text.to_string();
+        let id = class.def_id.expect("test class identity");
+        tree.definitions.classes.insert(name.clone(), class.clone());
+        tree.def_map.insert(id, name.clone());
+        tree.name_map.insert(name, id);
+    }
+    let projects = |name: &str| {
+        super::record_projection::is_record_typed(&tree, &tree.definitions.classes[name], 0)
+    };
+    assert!(projects("Pair"));
+    assert!(projects("PairOutput"));
+    assert!(projects("PairAlias"));
+    assert!(
+        !projects("Tagged"),
+        "a connector with a variable of its own"
+    );
+    assert!(!projects("Pin"), "a connector not built on a record");
+    assert!(!projects("PairBlock"), "a block is not a connector");
+}

@@ -35,7 +35,7 @@ pub(crate) struct RecordBindingProjection<'a> {
 /// (a short class such as `connector ComplexOutput = output Complex`): it
 /// declares no components or equations of its own, and every base is itself
 /// record-typed.
-fn is_record_typed(tree: &ast::ClassTree, class: &ast::ClassDef, depth: usize) -> bool {
+pub(super) fn is_record_typed(tree: &ast::ClassTree, class: &ast::ClassDef, depth: usize) -> bool {
     match class.class_type {
         rumoca_core::ClassType::Record => true,
         rumoca_core::ClassType::Connector if depth < 16 => {

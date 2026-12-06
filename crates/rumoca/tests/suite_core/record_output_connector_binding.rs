@@ -85,3 +85,50 @@ fn a_record_output_connector_takes_a_constructor_binding() {
     assert_eq!(value(&values, "y.re"), 5.0);
     assert_eq!(value(&values, "y.im"), 6.0);
 }
+
+const INPUT_MODEL: &str = r#"
+within;
+package RecordInput
+  record Pair
+    Real re;
+    Real im;
+  end Pair;
+  connector PairInput = input Pair;
+  model Holder "an input connector bound at its declaration, inside a component"
+    PairInput u[2] = {Pair(time + 1, 2), Pair(3, time + 4)};
+    Real s = u[1].re + u[2].im;
+  end Holder;
+  model Outer
+    Holder h;
+  end Outer;
+end RecordInput;
+"#;
+
+/// An input connector of the same shape, inside a component so that its fields
+/// are unknowns, takes its binding exactly once: the model balances and every
+/// field has its value.
+#[test]
+fn a_record_input_connector_inside_a_component_takes_its_binding_once() {
+    let compiled = Compiler::new()
+        .model("RecordInput.Outer")
+        .compile_str(INPUT_MODEL, "RecordInput.mo")
+        .unwrap_or_else(|error| panic!("Outer compiles: {error:?}"));
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0)
+        .unwrap_or_else(|error| panic!("Outer evaluates: {error:?}"));
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    let values: Vec<(String, f64)> = probe
+        .report
+        .solver_y
+        .iter()
+        .map(|slot| (slot.name.replace(' ', ""), slot.value))
+        .collect();
+    for (name, expected) in [
+        ("h.u[1].re", 1.0),
+        ("h.u[1].im", 2.0),
+        ("h.u[2].re", 3.0),
+        ("h.u[2].im", 4.0),
+        ("h.s", 5.0),
+    ] {
+        assert_eq!(value(&values, name), expected, "{name}");
+    }
+}
