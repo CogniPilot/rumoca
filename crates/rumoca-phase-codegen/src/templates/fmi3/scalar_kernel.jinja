@@ -826,8 +826,9 @@ static {{ prefix }}Status check_accepted_assertions_at(ModelInstance* m, bool ev
     return rmc_check_error_assertions(m, event_commit, false, true{% if covered %}, false{% endif %});
 }
 {%- if fmi.scalar_events %}
-/* Both groups read the event-entry coordinate and clock activation. The
-   checked error-action program stages one tuple for the two tests. */
+/* The two groups observe the settled event coordinate with the entry
+   condition memories. Checked clock invocations report their assertions
+   through the guarded value call at the active tick. */
 static {{ prefix }}Status check_event_assertions(ModelInstance* m) {
     return rmc_check_error_assertions(m, true, true, true{% if covered %}, false{% endif %});
 }

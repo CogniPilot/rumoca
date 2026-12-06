@@ -2,6 +2,11 @@
 //! guarded value call. A separate post-settlement observation could instead
 //! see next-tick `pre` values. Discharge only the observation of the same
 //! checked invocation, for the clock and argument program that execute it.
+//!
+//! The checked iteration schedule reaches discrete owners before testing
+//! convergence, so a successful event always executed an active unconditional
+//! guarded value call. That invocation supplies the assertion outcome for
+//! the arguments it actually consumed.
 
 use crate::{LinearOp, Reg, SolveEventActionKind, SolveProblem, SolvePureCallSite, UnaryOp};
 
@@ -9,6 +14,9 @@ use super::{constant_boolean, evaluate_boolean};
 
 pub(super) fn covered_programs(problem: &SolveProblem) -> Vec<usize> {
     let [clock_activation] = problem.clocks.activation_parameter_indices.as_slice() else {
+        return Vec::new();
+    };
+    let Some(clock) = problem.clocks.periodic_clock_id(0) else {
         return Vec::new();
     };
     let events = &problem.events;
@@ -20,10 +28,14 @@ pub(super) fn covered_programs(problem: &SolveProblem) -> Vec<usize> {
     {
         return Vec::new();
     }
+    if !problem.event_clock_lanes_are_exclusive() {
+        return Vec::new();
+    }
     let guards = problem
         .discrete
         .guarded_assignments
         .iter()
+        .filter(|guard| guard.clock_owner() == Some(clock))
         .filter_map(|guard| {
             let [
                 LinearOp::FunctionConditional { program, .. },
@@ -57,7 +69,7 @@ pub(super) fn covered_programs(problem: &SolveProblem) -> Vec<usize> {
                         .output_index_at(ordinal)
                         .and_then(|index| events.actions.get(index))
                         .is_some_and(|action| {
-                            action.clock_owner == problem.clocks.periodic_clock_id(0)
+                            action.clock_owner == Some(clock)
                                 && action
                                     .assertion_projection
                                     .as_ref()

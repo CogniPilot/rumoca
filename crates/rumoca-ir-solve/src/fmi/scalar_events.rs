@@ -293,11 +293,7 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
         schedule: discrete.event_iteration_plan.schedule.clone(),
         single_pass: problem.single_pass_clock_partition(),
         repeatable_guarded_rhs,
-        covered_clock_assertion_programs: if repeatable_guarded_rhs {
-            clock_assertions::covered_programs(problem)
-        } else {
-            Vec::new()
-        },
+        covered_clock_assertion_programs: clock_assertions::covered_programs(problem),
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
             .map_err(|_| "a root condition's coordinate reads cannot be derived")?,
     })

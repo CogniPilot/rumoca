@@ -34,6 +34,14 @@ impl EventWrites {
 /// Every storage index some event owner of `problem` writes.
 #[must_use]
 pub fn event_writes(problem: &SolveProblem) -> EventWrites {
+    let mut writes = equation_event_writes(problem);
+    writes
+        .parameters
+        .extend(&problem.clocks.activation_parameter_indices);
+    writes
+}
+
+fn equation_event_writes(problem: &SolveProblem) -> EventWrites {
     let discrete = &problem.discrete;
     let events = &problem.events;
     let mut writes = EventWrites {
@@ -57,7 +65,6 @@ pub fn event_writes(problem: &SolveProblem) -> EventWrites {
     let indices = events
         .condition_memory_parameter_indices
         .iter()
-        .chain(&problem.clocks.activation_parameter_indices)
         .copied()
         .chain(
             problem
@@ -76,7 +83,20 @@ impl SolveProblem {
     /// An opaque owner requires comparing the full parameter storage.
     #[must_use]
     pub fn event_iteration_parameters(&self) -> BTreeSet<usize> {
-        let writes = event_writes(self);
+        self.event_iteration_parameters_with_writes(event_writes(self))
+    }
+
+    /// An active clock is held for the whole pass only if no equation,
+    /// binding update, or other event memory can overwrite its lane.
+    pub(crate) fn event_clock_lanes_are_exclusive(&self) -> bool {
+        let written = self.event_iteration_parameters_with_writes(equation_event_writes(self));
+        self.clocks
+            .activation_parameter_indices
+            .iter()
+            .all(|lane| !written.contains(lane))
+    }
+
+    fn event_iteration_parameters_with_writes(&self, writes: EventWrites) -> BTreeSet<usize> {
         if writes.opaque {
             return (0..self.layout.p_scalars()).collect();
         }

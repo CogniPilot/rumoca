@@ -118,3 +118,52 @@ fn a_possible_assertion_inside_a_discarded_result_loop_is_observable() {
             .any(|fold| fold.contains("rmc_observe_assertion(observer"))
     );
 }
+
+#[test]
+fn fmi3_reuses_an_unconditional_clock_call_for_its_assertion() {
+    const SOURCE: &str = r#"
+model ClockedAssertionAtInvocation
+  function advance
+    input Real x[2];
+    output Real y[2];
+  algorithm
+    assert(x[1] < 1, "clocked advance rejected " + String(x[1]));
+    y := x + {1,0};
+  end advance;
+  input Real signal = 1;
+  output Real count;
+  output Boolean positive = signal > 0;
+  discrete Real q[2](start={0,0}, each fixed=true);
+equation
+  count = q[1];
+  when sample(0.25,0.25) then
+    q = @EXPRESSION@;
+  end when;
+end ClockedAssertionAtInvocation;
+"#;
+    let call = "advance(pre(q) + {0,signal})";
+    for (expression, retained) in [
+        (call.to_owned(), false),
+        (format!("{call} + {{0,1}}"), true),
+    ] {
+        let model = "ClockedAssertionAtInvocation";
+        let source = SOURCE.replace("@EXPRESSION@", &expression);
+        let compiled = rumoca::Compiler::new()
+            .model(model)
+            .compile_str(&source, "ClockedAssertionAtInvocation.mo")
+            .unwrap();
+        let files = rumoca::render_target_files(&compiled, model, "fmi3", None).unwrap();
+        let implementation = &files
+            .iter()
+            .find(|file| file.path == "sources/model.c")
+            .unwrap()
+            .content;
+        assert!(implementation.contains("int status=rumoca_scalar_pure_"));
+        assert!(implementation.contains("clocked advance rejected "));
+        assert_eq!(
+            implementation.contains("int status=rumoca_scalar_observe_"),
+            retained,
+            "{expression}"
+        );
+    }
+}
