@@ -68,18 +68,15 @@ impl Resolver<'_, '_, '_> {
         // actual of unknown shape beside a vector one, is not expanded on a
         // guess: either could make each element call read the wrong value.
         let refusal = if extents.contains(&Extent::Higher) {
-            Some("an actual of two or more dimensions for a scalar formal (MLS §12.4.6)")
+            Some("an actual has two or more dimensions for a scalar formal")
         } else if vectorized && extents.contains(&Extent::Unknown) {
-            Some(
-                "an actual whose shape is not known at translation beside a vectorized one \
-                 (MLS §12.4.6)",
-            )
+            Some("an actual's shape is not known at translation beside a vectorized one")
         } else {
             None
         };
         if let Some(reason) = refusal {
             self.error
-                .get_or_insert(FlattenError::invalid_function_call_args(
+                .get_or_insert(FlattenError::unsupported_vectorized_call(
                     name.as_str(),
                     reason,
                     span,
@@ -98,10 +95,9 @@ impl Resolver<'_, '_, '_> {
             .collect();
         let Some(&length) = lengths.first() else {
             self.error
-                .get_or_insert(FlattenError::invalid_function_call_args(
+                .get_or_insert(FlattenError::unsupported_vectorized_call(
                     name.as_str(),
-                    "a vectorized record-returning call whose length is not known at translation \
-                 (MLS §12.4.6)",
+                    "its length is not known at translation",
                     span,
                 ));
             return None;
