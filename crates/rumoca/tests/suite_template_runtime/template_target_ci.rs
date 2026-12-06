@@ -253,6 +253,7 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
             "fmi3:me_projection.jinja".to_string(),
             "fmi3:scalar_events.jinja".to_string(),
             "fmi3:scalar_kernel.jinja".to_string(),
+            "fmi3:state_serialization.jinja".to_string(),
             "fmi3:total_tangent.jinja".to_string(),
             "fmi3:typed_arithmetic.jinja".to_string(),
             "fmi3:typed_functions.jinja".to_string(),
