@@ -253,11 +253,42 @@ impl OmcSession {
 impl Drop for OmcSession {
     fn drop(&mut self) {
         // Best-effort graceful quit, then ensure the process group is gone
-        // (omc + any simulation executables it spawned).
-        let _ = self.eval("quit()", Duration::from_millis(500));
+        // (omc + any simulation executables it spawned). A process that
+        // answered the quit is given a moment to exit by itself first, so
+        // its exit handlers finish before the group is killed; a coverage
+        // build writes its profile there, and a kill in the middle of that
+        // write leaves a corrupt profile.
+        if self.eval("quit()", Duration::from_millis(500)).is_ok() {
+            wait_for_exit_without_reaping(&self.child, QUIT_EXIT_GRACE);
+        }
         self.kill();
     }
 }
+
+/// How long a process that answered `quit()` gets to exit by itself.
+const QUIT_EXIT_GRACE: Duration = Duration::from_secs(2);
+
+/// Wait up to `grace` for `child` to exit, leaving it unreaped so its process
+/// id (and with it the process group id) cannot be reused before the group is
+/// killed.
+#[cfg(target_os = "linux")]
+fn wait_for_exit_without_reaping(child: &Child, grace: Duration) {
+    use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
+    let Ok(pid) = i32::try_from(child.id()) else {
+        return;
+    };
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        match waitid(Id::Pid(nix::unistd::Pid::from_raw(pid)), flags) {
+            Ok(WaitStatus::StillAlive) => std::thread::sleep(Duration::from_millis(10)),
+            _ => return,
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait_for_exit_without_reaping(_child: &Child, _grace: Duration) {}
 
 /// The owned child is also the process-group leader, including during startup.
 fn kill_omc_process(child: &mut Child) {
@@ -583,6 +614,48 @@ mod tests {
             ]
         );
         assert_eq!(requests.last().map(String::as_str), Some("quit()"));
+    }
+
+    /// A child that is already exiting is waited for and left unreaped: it
+    /// ends by itself with its own exit status, and is reaped only afterwards.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_that_exits_by_itself_is_waited_for_and_left_unreaped() {
+        let mut child = Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--list", "--exact", "no test has this name"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("short-lived child");
+        wait_for_exit_without_reaping(&child, Duration::from_secs(30));
+        let status = child
+            .try_wait()
+            .expect("the child is still ours to reap")
+            .expect("the child had exited");
+        assert!(status.success(), "{status:?}");
+    }
+
+    /// A child that keeps running is waited for at most the grace period and
+    /// is still running afterwards, for the group kill to end.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_that_keeps_running_is_waited_for_at_most_the_grace() {
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("long-running child");
+        let start = Instant::now();
+        wait_for_exit_without_reaping(&child, Duration::from_millis(200));
+        let waited = start.elapsed();
+        let still_running = child.try_wait().expect("poll the child").is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(still_running);
+        assert!(
+            waited >= Duration::from_millis(200) && waited < Duration::from_secs(5),
+            "{waited:?}"
+        );
     }
 
     /// A request `omc` never answers times out within its budget, which tells

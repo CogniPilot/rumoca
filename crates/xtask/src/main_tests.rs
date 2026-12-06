@@ -1223,3 +1223,21 @@ fn generic_argument_lists_are_stripped_but_qualified_paths_are_kept() {
     assert_eq!(strip_generic_args("a::g::<fn() -> u8>"), "a::g");
     assert_eq!(strip_generic_args("<a::Thing>::m"), "<a::Thing>::m");
 }
+
+/// The coverage preflight either finds both LLVM tools and returns the path of
+/// llvm-profdata, or names the rustup component to install.
+#[test]
+fn the_coverage_preflight_returns_llvm_profdata_or_names_the_component() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    match super::ensure_llvm_tools_preview_available(root) {
+        Ok(llvm_profdata) => {
+            assert!(llvm_profdata.is_file(), "{}", llvm_profdata.display());
+            let name = llvm_profdata.file_name().and_then(|name| name.to_str());
+            assert_eq!(name, Some(super::exe_name("llvm-profdata").as_str()));
+        }
+        Err(error) => {
+            let message = format!("{error:#}");
+            assert!(message.contains("llvm-tools-preview"), "{message}");
+        }
+    }
+}
