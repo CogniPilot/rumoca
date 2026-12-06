@@ -132,3 +132,12 @@ update, including FMI I/O for preassembled constraints. The MuJoCo capture
 uses its full forward pass to assemble those constraints and supplies
 reference outputs for accuracy. A paired whole-robot performance comparison
 also requires matching collision generation, constraint assembly and control.
+
+On the Ryzen 9 5950X test machine, three alternating runs per build on the
+same logical CPU measured a mean of 1.21 ms for the bisection version of the
+assembled-constraint solve and 1.06 ms for safeguarded Newton line search.
+All 105 articulated snapshots matched with a maximum acceleration error of
+`2.88e-13` and a maximum next-velocity error of `2.23e-15`. The mass and
+bias assembly took about 0.09 ms including FMI I/O. In Chromium, the Ocean Web
+position-servo boardwalk worker averaged 20.4 ms per 20 ms control tick with
+its adaptive-contact plant.
