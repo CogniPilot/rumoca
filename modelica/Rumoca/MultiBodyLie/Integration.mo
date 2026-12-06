@@ -27,6 +27,34 @@ package Integration "Discrete updates for mechanical systems"
     velocityNext := velocity + increment[:, 1];
   end dampedVelocity;
 
+  function dampedTreeVelocity
+    "Advance an ancestry-pattern rigid tree with implicit joint damping"
+    input Real mass[:,size(mass,1)] "Generalized mass matrix for dense fallback";
+    input Real packedMass[:];
+    input Integer rowStart[size(mass,1)+1];
+    input Integer column[size(packedMass,1)];
+    input Real velocity[size(mass,1)];
+    input Real force[size(mass,1)];
+    input Real damping[size(mass,1)];
+    input Real step(unit="s");
+    output Real velocityNext[size(velocity,1)];
+  protected
+    Real effectiveMass[size(packedMass,1)];
+    Real increment[size(velocity,1)];
+    Boolean solved;
+    Integer diagonal;
+  algorithm
+    assert(step > 0, "dampedTreeVelocity requires a positive step");
+    effectiveMass := packedMass;
+    for i in 1:size(velocity,1) loop
+      assert(damping[i] >= 0, "dampedTreeVelocity requires nonnegative joint damping");
+      diagonal := rowStart[i+1]-1;
+      effectiveMass[diagonal] := effectiveMass[diagonal]+step*damping[i];
+    end for;
+    (increment,solved) := TreeInertia.solve(effectiveMass,step*force,rowStart,column);
+    velocityNext := if solved then velocity+increment else dampedVelocity(mass,velocity,force,damping,step);
+  end dampedTreeVelocity;
+
   function bodyAngularStep
     "Advance a scalar-first orientation using angular velocity in body coordinates"
     input Real orientation[4] "Unit quaternion mapping body coordinates to world coordinates";

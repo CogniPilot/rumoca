@@ -4,6 +4,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
   import Tree = Rumoca.MultiBodyLie.Math;
   import Frames = Rumoca.MultiBodyLie.Frames;
   import Integrator = Rumoca.MultiBodyLie.Integration;
+  import Inertia = Rumoca.MultiBodyLie.TreeInertia;
   import Quat = Rumoca.LieGroups.SO3.Quat;
   import Contact = Rumoca.Collision.PyramidalContact;
 
@@ -15,6 +16,10 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
   constant Integer jawJoint = 10;
   constant Integer jawBody = jawJoint + 1;
   constant Integer parent[bodies] = {0,1,2,3,4,5,1,7,8,9,10,1,12,13,14,15};
+  constant Integer inertiaEntries = 156 "Six floating coordinates and three five-hinge ancestor chains";
+  constant Integer inertiaParent[dofs] = Inertia.coordinateParents(parent);
+  constant Integer inertiaRowStart[dofs+1] = Inertia.rowStarts(inertiaParent);
+  constant Integer inertiaColumn[inertiaEntries] = Inertia.columnIndices(inertiaParent,inertiaEntries,inertiaRowStart);
   constant Integer viewerBody[15] = {1,2,3,4,5,6,7,8,9,10,12,13,14,15,16};
   constant Integer firstDof[bodies] = {1,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21};
   constant Integer dofCount[bodies] = {6,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
@@ -292,10 +297,15 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     input Real acceleration[dofs];
     input Real jointDamping[dofs];
     input Real step(unit="s");
+    input Boolean useSparseInertia = false;
+    input Real packedMass[inertiaEntries] = zeros(inertiaEntries);
     output Real positionNext[positions];
     output Real velocityNext[dofs];
   algorithm
-    velocityNext := Integrator.dampedVelocity(mass, velocity, mass * acceleration, jointDamping, step);
+    velocityNext := if useSparseInertia then
+      Integrator.dampedTreeVelocity(mass,packedMass,inertiaRowStart,inertiaColumn,
+        velocity,mass*acceleration,jointDamping,step)
+      else Integrator.dampedVelocity(mass,velocity,mass*acceleration,jointDamping,step);
     positionNext[1:3] := position[1:3] + step * velocityNext[1:3];
     positionNext[4:7] := Integrator.bodyAngularStep(position[4:7], velocityNext[4:6], step);
     positionNext[8:positions] := position[8:positions] + step * velocityNext[7:dofs];

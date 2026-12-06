@@ -8,6 +8,7 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   import MeshPlane = Rumoca.Collision.MeshPlane;
   import Surface = Rumoca.Collision.TriangulatedDeck;
   import Tree = Rumoca.MultiBodyLie.Math;
+  import Inertia = Rumoca.MultiBodyLie.TreeInertia;
   import Loads = Rumoca.Worlds.Ocean.MicroDuckLoads;
 
   parameter A.Geometry rig = A.geometry() "Native MicroDuck calibration";
@@ -37,6 +38,7 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   parameter Real initialVelocity[A.dofs] = zeros(A.dofs);
   parameter Real initialAcceleration[A.dofs] = zeros(A.dofs);
   parameter Boolean useWarmStart = true;
+  parameter Boolean useSparseInertia = false "Choose leaf-first sparse factorization for rigid inertia";
 
   input Real action[A.hinges] = A.closedAction "Normalized servos, including the jaw at index 10";
   input Boolean usePolicyPosition = true;
@@ -212,6 +214,7 @@ protected
     input Real waterHeight;
     input Real waterVelocity[3];
     input Real externalEffort[A.dofs];
+    input Boolean useSparseInertia = false;
     output Real position[A.positions];
     output Real velocity[A.dofs];
     output Real acceleration[A.dofs];
@@ -223,7 +226,10 @@ protected
     Real bias[A.dofs];
     Real servo[A.dofs];
     Real environment[A.dofs];
+    Real packedMass[A.inertiaEntries];
+    Real freeEffort[A.dofs];
     Real freeAcceleration[A.dofs];
+    Boolean inertiaFactored;
     Real bodyPosition[A.bodies,3];
     Real bodyRotation[A.bodies,3,3];
     Real jointAxis[A.hinges,3];
@@ -248,13 +254,23 @@ protected
         (environment,,,,,,,,) := Loads.evaluate(rig.jawLength, bodyPosition, bodyRotation, jointAxis,
           velocity, gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, false);
       end if;
-      freeAcceleration := Tree.solveSPD(mass, servo + externalEffort + environment - bias);
+      freeEffort := servo + externalEffort + environment - bias;
+      if useSparseInertia then
+        packedMass := Inertia.packLower(mass,A.inertiaRowStart,A.inertiaColumn);
+        (freeAcceleration,inertiaFactored) := Inertia.solve(packedMass,freeEffort,A.inertiaRowStart,A.inertiaColumn);
+      else
+        packedMass := zeros(A.inertiaEntries);
+        inertiaFactored := false;
+      end if;
+      if not inertiaFactored then
+        freeAcceleration := Tree.solveSPD(mass,freeEffort);
+      end if;
       (acceleration,contactCount,soleForce,solved) := solveBoardwalk(
         vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
         origin, margin, frictionCoefficient, bodyInverseWeight, bodyPosition, bodyRotation, jointAxis,
         velocity, mass, freeAcceleration, if useWarmStart then acceleration else freeAcceleration);
       converged := converged and solved;
-      (position,velocity) := A.integrate(mass, position, velocity, acceleration, damping, step);
+      (position,velocity) := A.integrate(mass,position,velocity,acceleration,damping,step,inertiaFactored,packedMass);
     end for;
   end tick;
 initial equation
@@ -273,6 +289,6 @@ equation
       if pre(stepped) then pre(q) else initialPosition, if pre(stepped) then pre(v) else initialVelocity,
       if pre(stepped) then pre(a) else initialAcceleration, useWarmStart,
       action, usePolicyPosition, policyPosition, gravity,
-      gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, externalEffort);
+      gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, externalEffort, useSparseInertia);
   end when;
 end MicroDuckBoardwalkPlant;
