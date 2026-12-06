@@ -31,6 +31,16 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
     "Pollen rest contact weights; the jaw starts with the imported head weight";
   parameter Real boardwalkOrigin[3] = Deck.origin "Deck frame origin in plant ENU";
   parameter Real frictionCoefficient(min=0) = 1;
+  parameter Boolean useConstraintDryFriction = false
+    "Use Pollen's bounded joint-friction rows in place of the continuous servo approximation";
+  parameter Real jointInverseWeight[A.dofs](each min=0) = {
+    1.5899659386404472, 1.5899659386404472, 1.5899659386404472,
+    516.4905960640652, 516.4905960640652, 516.4905960640652,
+    515.0928634195279, 485.61585384709747, 497.76530320316203, 530.2586025088485,
+    551.6563956842822, 468.3334151988438, 500.5105718679403, 491.0817449927864,
+    515.3383181388892, 555.0795867405658, 515.0894069656865, 485.5885177026782,
+    497.7377656547471, 530.2556551452632, 551.6565826524401}
+    "Rest-position inverse inertia diagonal of the pinned rig, including the Ocean jaw";
   parameter Real margin(min=0,unit="m") = 0;
   parameter Integer physicsStepsPerTick(min=1,max=4) = 4;
   parameter Real initialPosition[A.positions] =
@@ -60,6 +70,9 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
 protected
   constant Real step(unit="s") = 0.005;
   final parameter Real period(unit="s") = physicsStepsPerTick * step;
+  final parameter Real jointDryFriction[A.dofs] = if useConstraintDryFriction then
+    cat(1, zeros(6), fill(A.pollenDryFriction, A.jawJoint - 1), {0.0},
+      fill(A.pollenDryFriction, A.hinges - A.jawJoint)) else zeros(A.dofs);
   discrete Boolean stepped(start=false,fixed=true);
   discrete Real q[A.positions](each start=0,each fixed=true);
   discrete Real v[A.dofs](each start=0,each fixed=true);
@@ -78,6 +91,8 @@ protected
     input Real margin;
     input Real frictionCoefficient;
     input Real bodyInverseWeight[A.bodies];
+    input Real jointDryFriction[A.dofs];
+    input Real jointInverseWeight[A.dofs];
     input Real bodyPosition[A.bodies,3];
     input Real bodyRotation[A.bodies,3,3];
     input Real jointAxis[A.hinges,3];
@@ -91,7 +106,7 @@ protected
     output Boolean converged;
   protected
     Integer slots = 3 * size(firstVertex,1);
-    Integer rows = 4 * slots;
+    Integer rows = 4 * slots + A.dofs;
     // Slot one is the fixed world body. The native tree remains rooted at its trunk.
     constant Integer parent[A.bodies+1] = {0,1,2,3,4,5,6,2,8,9,10,11,2,13,14,15,16};
     constant Integer firstDof[A.bodies+1] = {0,1,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21};
@@ -124,7 +139,7 @@ protected
       Deck.cellPlanes);
     assert(complete, "Boardwalk contact capacity exhausted");
     soleForce := zeros(2);
-    if contactCount == 0 then
+    if contactCount == 0 and max(jointDryFriction) == 0 then
       acceleration := freeAcceleration;
       converged := true;
       return;
@@ -143,7 +158,7 @@ protected
       rows, parent, firstDof, dofCount, joint,
       cat(1,zeros(1,3),bodyPosition), cat(1,{identity(3)},bodyRotation),
       cat(1,{0.0},bodyInverseWeight), bodyPosition[2:A.bodies,:], jointAxis,
-      velocity, zeros(A.dofs), ones(A.dofs), {{0.02,1} for i in 1:A.dofs},
+      velocity, jointDryFriction, jointInverseWeight, {{0.02,1} for i in 1:A.dofs},
       {{0.9,0.95,0.001,0.5,2} for i in 1:A.dofs}, contactCount, pair,
       fill(if rowsPerPoint == 4 then 3 else 1, slots),
       point, basis, {{frictionCoefficient,frictionCoefficient,0,0,0} for i in 1:slots}, gap,
@@ -166,12 +181,12 @@ protected
         mass, jacobian, diagonal, reference, freeAcceleration,
         1e-10, 24, frictionLimit, warmAcceleration, 1e-26, 1e-13);
     end if;
+    first := integer(rowCount) - rowsPerPoint * contactCount + 1;
     for i in 1:slots loop
       if i > contactCount then
         break;
       end if;
       if body[i] == 6 or body[i] == 16 then
-        first := rowsPerPoint * (i - 1) + 1;
         vertical := 0;
         for offset in 0:3 loop
           if offset >= rowsPerPoint then
@@ -182,6 +197,7 @@ protected
         foot := if body[i] == 6 then 1 else 2;
         soleForce[foot] := soleForce[foot] + vertical;
       end if;
+      first := first + rowsPerPoint;
     end for;
   end solveBoardwalk;
 
@@ -200,6 +216,9 @@ protected
     input Real margin;
     input Real frictionCoefficient;
     input Real bodyInverseWeight[A.bodies];
+    input Boolean useConstraintDryFriction;
+    input Real jointDryFriction[A.dofs];
+    input Real jointInverseWeight[A.dofs];
     input Real q[A.positions];
     input Real v[A.dofs];
     input Real warm[A.dofs];
@@ -248,7 +267,8 @@ protected
         break;
       end if;
       (mass,bias,servo,bodyPosition,bodyRotation,jointAxis,damping) := A.motionSystem(
-        rig, position, velocity, action, usePolicyPosition, policyPosition, gravity);
+        rig, position, velocity, action, usePolicyPosition, policyPosition, gravity,
+        smoothDryFriction = not useConstraintDryFriction);
       environment := zeros(A.dofs);
       if gripActive > 0.5 or waterHeight - position[3] + 0.09 > 0 then
         (environment,,,,,,,,) := Loads.evaluate(rig.jawLength, bodyPosition, bodyRotation, jointAxis,
@@ -267,7 +287,8 @@ protected
       end if;
       (acceleration,contactCount,soleForce,solved) := solveBoardwalk(
         vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
-        origin, margin, frictionCoefficient, bodyInverseWeight, bodyPosition, bodyRotation, jointAxis,
+        origin, margin, frictionCoefficient, bodyInverseWeight, jointDryFriction, jointInverseWeight,
+        bodyPosition, bodyRotation, jointAxis,
         velocity, mass, freeAcceleration, if useWarmStart then acceleration else freeAcceleration);
       converged := converged and solved;
       (position,velocity) := A.integrate(mass,position,velocity,acceleration,damping,step,inertiaFactored,packedMass);
@@ -286,6 +307,7 @@ equation
     (q,v,a,contactCount,soleForce,solverConverged) = tick(physicsStepsPerTick,
       rig, vertices, edgeStart, neighbor, firstVertex, bodyIndex, meshMount, meshOrientation,
       meshRadius, boardwalkOrigin, margin, frictionCoefficient, bodyInverseWeight,
+      useConstraintDryFriction, jointDryFriction, jointInverseWeight,
       if pre(stepped) then pre(q) else initialPosition, if pre(stepped) then pre(v) else initialVelocity,
       if pre(stepped) then pre(a) else initialAcceleration, useWarmStart,
       action, usePolicyPosition, policyPosition, gravity,

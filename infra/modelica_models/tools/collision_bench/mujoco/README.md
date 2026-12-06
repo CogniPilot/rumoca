@@ -770,6 +770,17 @@ When replaying the same Rumoca position commands, MuJoCo fell at 1.64 s.
 Restricting MuJoCo to deck contacts produced the same trajectory comparison
 on this walk.
 
+`MicroDuckBoardwalkJointStictionProbe.mo` isolates the first 5 ms of that
+comparison. At the initial pose there are zero geometric contacts, but MuJoCo
+has 14 bounded dry-friction rows. Set `plant.useConstraintDryFriction=true`
+in a comparison component to use those rows in place of the smooth servo law.
+Compile the probe as an FMI 3 LS Wasm component and check the first velocity
+against the recorded MuJoCo endpoint.
+
+```sh
+node check-ocean-boardwalk-joint-stiction.mjs PROBE.fmu MICRODUCK_WEB JCO_MODULE
+```
+
 ### Ocean MicroDuck water and rope loads
 
 Compile `MicroDuckOceanLoadsProbe.mo` as FMI 3 LS Wasm with the Rumoca

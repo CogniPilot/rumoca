@@ -34,6 +34,8 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     2.9670597283903595,0.4363323129985815,0.6108652381980153,0.43633231299858416,0.38397243543875426,
     1.570796326794853,1.5707963267948593,1.5707963267948903};
   constant Real closedAction[hinges] = {0,0,0,0,0,0,0,0,0,-1,0,0,0,0,0};
+  constant Real pollenDryFriction(unit="N.m") = 0.0048
+    "Friction loss of the pinned Pollen chosen_actuator joints";
   constant Real jawDisplayOffset(unit="rad") = -0.08726646259971647;
   constant Real beakInHead[3](each unit="m") = {0.0135,0.0224086,-0.0983}
     "Legacy rope grasp point on the upper beak";
@@ -137,6 +139,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     input Real action[hinges];
     input Boolean usePolicyPosition;
     input Real policyPosition[hinges] "Native hinge targets from the external policy";
+    input Boolean smoothDryFriction = true "Apply the continuous friction approximation in the servo";
     output Real target[hinges] "Native targets before control limits and the viewer offset";
     output Real motorTorque[hinges] "Motor and passive friction, measured before end-stop reaction";
     output Real effort[hinges] "Total generalized joint torque";
@@ -144,7 +147,6 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
   protected
     constant Real kp(unit="N.m/rad") = 0.55;
     constant Real viscous(unit="N.m.s/rad") = 0.053;
-    constant Real friction(unit="N.m") = 0.0048;
     constant Real frictionSpeed(unit="rad/s") = 0.005;
     constant Real torqueLimit(unit="N.m") = 0.96;
     constant Real stopStiffness(unit="N.m/rad") = 100;
@@ -157,7 +159,8 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
       centre := if i == jawJoint then maximum[i] / 2 else home[i];
       target[i] := if usePolicyPosition and i <> jawJoint then policyPosition[i] else
         max(minimum[i], min(maximum[i], centre + 0.5 * (maximum[i] - minimum[i]) * max(-1, min(1, action[i]))));
-      frictionTorque := (if i == jawJoint then 0 else friction * tanh(velocity[i] / frictionSpeed)) + viscous * velocity[i];
+      frictionTorque := (if smoothDryFriction and i <> jawJoint then
+        pollenDryFriction * tanh(velocity[i] / frictionSpeed) else 0) + viscous * velocity[i];
       motorTorque[i] := max(-torqueLimit, min(torqueLimit, kp * (max(-10, min(10, target[i])) - position[i]))) - frictionTorque;
       stop := if armature[i] <= 0 then 0 else
         if position[i] > maximum[i] then -max(0, stopStiffness * (position[i] - maximum[i]) + stopDamping * velocity[i]) else
@@ -225,6 +228,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     input Boolean usePolicyPosition;
     input Real policyPosition[hinges];
     input Real gravity[3];
+    input Boolean smoothDryFriction = true;
     output Real mass[dofs,dofs];
     output Real bias[dofs];
     output Real servo[dofs] "Servo efforts in the generalized basis";
@@ -256,7 +260,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     correctedBias := localBias - localMass[:,4:6] * cross(localVelocity[1:3], localVelocity[4:6]);
     bias := cat(1, bodyRotation[1,:,:] * correctedBias[4:6], correctedBias[1:3], correctedBias[7:dofs]);
     (,,effort,damping) := servoEffort(rig.armature, position[8:positions], velocity[7:dofs],
-      action, usePolicyPosition, policyPosition);
+      action, usePolicyPosition, policyPosition, smoothDryFriction);
     servo := cat(1, zeros(6), effort);
     jointDamping := cat(1, zeros(6), damping);
   end motionSystem;
