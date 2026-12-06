@@ -680,23 +680,7 @@ end RefreshAssertion;
         let case_root = work.path().join(case);
         let fmu = build_named_fmu(&case_root, &compiled, "fmi3", "RefreshAssertion");
         let code = fs::read_to_string(fmu.root.join("sources/model.c")).unwrap();
-        let public_read = code
-            .split_once("Status settle_public_values(")
-            .unwrap()
-            .1
-            .split_once("\n}")
-            .unwrap()
-            .0;
-        assert_eq!(
-            public_read.contains("check_public_assertions(m)"),
-            covered_programs != 0,
-            "{case} public read: {public_read}"
-        );
-        assert_eq!(
-            code.matches("if (!assignments_checked)").count(),
-            covered_programs,
-            "{case}"
-        );
+        assert_public_refresh_coverage(&code, covered_programs, case);
         let xml = fs::read_to_string(fmu.root.join("modelDescription.xml")).unwrap();
         let reference = |name| {
             let variable = xml.split_once(&format!("name=\"{name}\"")).unwrap().1;
@@ -733,6 +717,26 @@ end RefreshAssertion;
         );
         checked_output(&mut Command::new(binary), case);
     }
+}
+
+fn assert_public_refresh_coverage(code: &str, covered_programs: usize, case: &str) {
+    let public_read = code
+        .split_once("Status settle_public_values(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    assert_eq!(
+        public_read.contains("check_public_assertions(m)"),
+        covered_programs != 0,
+        "{case} public read: {public_read}"
+    );
+    assert_eq!(
+        code.matches("if (!assignments_checked)").count(),
+        covered_programs,
+        "{case}"
+    );
 }
 
 const REFRESH_ASSERTION_DRIVER: &str = r#"
