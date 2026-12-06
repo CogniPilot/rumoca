@@ -4,6 +4,83 @@
 
 use rumoca::Compiler;
 
+const SAMPLED_INPUT_ALIAS: &str = r#"
+  model SampledChild
+    input Boolean enabled;
+    discrete output Real total(start=1, fixed=true);
+    function advanceTick
+      input Real before;
+      input Boolean enabled;
+      output Real after;
+    algorithm
+      after := before + (if enabled then 1 else 0);
+    end advanceTick;
+  equation
+    when sample(0.02, 0.02) then
+      total = advanceTick(pre(total), enabled);
+    end when;
+  end SampledChild;
+
+  model SampledStage
+    input Boolean enabled;
+    SampledChild child(enabled=enabled);
+    output Real total = child.total;
+  end SampledStage;
+
+  model NestedSampledInput
+    input Boolean requested = false;
+    SampledStage stage(enabled=requested);
+    output Real total = stage.total;
+  end NestedSampledInput;
+"#;
+
+fn nested_input_source(source: &str) -> rumoca::CompilationResult {
+    Compiler::new()
+        .model("NestedSampledInput")
+        .compile_str(source, "nested_sampled_input.mo")
+        .expect("the nested sampled source elaborates")
+}
+
+#[test]
+fn nested_sampled_input_reads_the_current_external_value() {
+    let compiled = nested_input_source(SAMPLED_INPUT_ALIAS);
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    assert!(problem.discrete.clock_partition_intermediates.is_empty());
+    rumoca_ir_solve::fmi::scalar_event_profile(&problem)
+        .expect("the scalar target admits the tick");
+
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.1,
+            dt: Some(0.01),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(session.state().unwrap().values["total"], 1.0);
+    for (input, before, after, time) in [
+        (1.0, 1.0, 2.0, 0.02),
+        (0.0, 2.0, 2.0, 0.04),
+        (1.0, 2.0, 3.0, 0.06),
+    ] {
+        session.set_input("requested", input).unwrap();
+        assert_eq!(session.state().unwrap().values["total"], before);
+        session.advance_to(time).unwrap();
+        assert_eq!(session.state().unwrap().values["total"], after);
+    }
+}
+
+#[test]
+fn a_computed_discrete_input_still_requires_its_tick_refresh() {
+    let compiled = nested_input_source(
+        &SAMPLED_INPUT_ALIAS.replace("child(enabled=enabled)", "child(enabled=not enabled)"),
+    );
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    assert!(!problem.discrete.clock_partition_intermediates.is_empty());
+    assert!(rumoca_ir_solve::fmi::scalar_event_profile(&problem).is_err());
+}
+
 pub(super) const REFINE_FUNCTION: &str = r#"
   function refine
     input Real x;

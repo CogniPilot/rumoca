@@ -509,6 +509,50 @@ impl<'dae> SameTickDefinitions<'dae> {
     pub fn refreshes_on_tick(&self, variable: u32) -> bool {
         self.refresh_on_tick.contains(&variable)
     }
+
+    /// MLS §8.5 and Appendix B.1c: at a current event read, an exact scalar
+    /// alias of an importer input has the input's current value. A pure
+    /// copy chain needs neither temporary tick storage nor another producer.
+    /// This proof excludes history, selected elements, casts and expressions
+    /// that can fault or emit a warning.
+    pub fn scalar_event_input_alias(
+        &self,
+        view: dae::DaeView<'dae>,
+        mut variable: u32,
+    ) -> Option<dae::ExprId<'dae>> {
+        let declaration = view.variable(self.variable_id(variable)?)?;
+        let value_type = declaration.value_type();
+        if !matches!(
+            declaration.identity(),
+            dae::VariableIdentity::DiscreteValue(_)
+        ) || !value_type.is_scalar()
+        {
+            return None;
+        }
+        let mut visited = BTreeSet::new();
+        while self.refreshes_on_tick(variable) && visited.insert(variable) {
+            let definition = self.exact.get(&variable)?;
+            let value = view.expression(definition.value)?;
+            if definition.domain.is_some()
+                || definition.elements.is_some()
+                || value.value_type() != value_type
+            {
+                return None;
+            }
+            match value.operation() {
+                dae::ExpressionOperation::Coordinate(dae::CoordinateView::Input(_)) => {
+                    return Some(definition.value);
+                }
+                dae::ExpressionOperation::Coordinate(dae::CoordinateView::DiscreteValue(
+                    source,
+                )) => {
+                    variable = source.index();
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
 }
 
 fn record_definition<'dae>(
