@@ -38,6 +38,63 @@ model MicroDuckFreeMotionProbe "Apply actuator and inertial forces before contac
   output Real bodyRotation[bodies,3,3];
   output Real jointAnchor[bodies-1,3];
   output Real jointAxis[bodies-1,3];
+
+  function freeMotion
+    input Real robotMassMatrix[robotDofs,robotDofs];
+    input Real robotBias[robotDofs];
+    input Real robotPosition[robotBodies,3];
+    input Real robotRotation[robotBodies,3,3];
+    input Real robotJointAxis[hinges,3];
+    input Real gravity[3];
+    input Real ballMass;
+    input Real ballTensor[3,3];
+
+    input Real position[positions];
+    input Real velocity[dofs];
+    input Real damping[dofs];
+    input Real nonServoEffort[dofs];
+    input Real control[hinges];
+    input Integer servoDof[hinges];
+    input Real servoGear[hinges];
+    input Real servoGain[hinges];
+    input Real servoBias[hinges,3];
+    input Real servoControlRange[hinges,2];
+    input Real servoForceRange[hinges,2];
+
+    output Real massMatrix[dofs,dofs];
+    output Real bias[dofs];
+    output Real actuatorEffort[dofs];
+    output Real freeAcceleration[dofs];
+    output Real bodyPosition[bodies,3];
+    output Real bodyRotation[bodies,3,3];
+    output Real jointAnchor[bodies-1,3];
+    output Real jointAxis[bodies-1,3];
+  protected
+    Real netEffort[dofs];
+  algorithm
+    massMatrix := [robotMassMatrix, zeros(robotDofs,6);
+      zeros(3,robotDofs), ballMass * identity(3), zeros(3,3);
+      zeros(3,robotDofs), zeros(3,3), ballTensor];
+    bias := cat(1, robotBias, -ballMass * gravity, cross(velocity[24:26], ballTensor * velocity[24:26]));
+    actuatorEffort := servoEffort(position, velocity, control, servoDof, servoGear, servoGain,
+      servoBias, servoControlRange, servoForceRange);
+    netEffort := actuatorEffort + nonServoEffort - damping .* velocity - bias;
+    freeAcceleration := cat(1, inverseInertia(robotMassMatrix, netEffort[1:robotDofs]),
+      netEffort[21:23] / ballMass, inverseInertia(ballTensor, netEffort[24:26]));
+
+    bodyPosition[1,:] := zeros(3);
+    bodyPosition[2:16,:] := robotPosition;
+    bodyPosition[17,:] := position[22:24];
+    bodyRotation[1,:,:] := identity(3);
+    for body in 1:robotBodies, row in 1:3, column in 1:3 loop
+      bodyRotation[body + 1,row,column] := robotRotation[body,row,column];
+    end for;
+    bodyRotation[17,:,:] := Quat.to_DCM(position[25:28]);
+    jointAnchor := bodyPosition[2:17,:];
+    jointAxis[1,:] := zeros(3);
+    jointAxis[2:15,:] := robotJointAxis;
+    jointAxis[16,:] := zeros(3);
+  end freeMotion;
 protected
   function servoEffort
     input Real position[:];
@@ -82,31 +139,10 @@ protected
   end inverseInertia;
 
   Real ballAxes[3,3];
-  Real ballTensor[3,3];
-  Real netEffort[dofs];
 equation
   ballAxes = Quat.to_DCM(ballPrincipalAxes);
-  ballTensor = ballAxes * diagonal(ballInertia) * transpose(ballAxes);
-  massMatrix = [robotMassMatrix, zeros(robotDofs,6);
-    zeros(3,robotDofs), ballMass * identity(3), zeros(3,3);
-    zeros(3,robotDofs), zeros(3,3), ballTensor];
-  bias = cat(1, robotBias, -ballMass * gravity, cross(velocity[24:26], ballTensor * velocity[24:26]));
-  actuatorEffort = servoEffort(position, velocity, control, servoDof, servoGear, servoGain,
-    servoBias, servoControlRange, servoForceRange);
-  netEffort = actuatorEffort + nonServoEffort - damping .* velocity - bias;
-  freeAcceleration = cat(1, inverseInertia(robotMassMatrix, netEffort[1:robotDofs]),
-    netEffort[21:23] / ballMass, inverseInertia(ballTensor, netEffort[24:26]));
-
-  bodyPosition[1,:] = zeros(3);
-  bodyPosition[2:16,:] = robotPosition;
-  bodyPosition[17,:] = position[22:24];
-  bodyRotation[1,:,:] = identity(3);
-  for body in 1:robotBodies, row in 1:3, column in 1:3 loop
-    bodyRotation[body + 1,row,column] = robotRotation[body,row,column];
-  end for;
-  bodyRotation[17,:,:] = Quat.to_DCM(position[25:28]);
-  jointAnchor = bodyPosition[2:17,:];
-  jointAxis[1,:] = zeros(3);
-  jointAxis[2:15,:] = robotJointAxis;
-  jointAxis[16,:] = zeros(3);
+  (massMatrix, bias, actuatorEffort, freeAcceleration, bodyPosition, bodyRotation, jointAnchor, jointAxis) =
+    freeMotion(robotMassMatrix, robotBias, robotPosition, robotRotation, robotJointAxis, gravity,
+      ballMass, ballAxes * diagonal(ballInertia) * transpose(ballAxes), position, velocity, damping,
+      nonServoEffort, control, servoDof, servoGear, servoGain, servoBias, servoControlRange, servoForceRange);
 end MicroDuckFreeMotionProbe;

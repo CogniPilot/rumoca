@@ -17,7 +17,7 @@ model MicroDuckGroundStepProbe "Generate contacts, solve constrained motion and 
   output Real force[rowCapacity];
   output Real convergence;
   output Real solverSteps[2];
-protected
+
   function advance
     input Real vertices[vertexCount, 3];
     input Real edgeStart[vertexCount + 1];

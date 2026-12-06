@@ -349,8 +349,27 @@ alongside `--fused-motion`. The first FMU computes inertia, free acceleration
 and body poses. The second generates the contact manifolds, assembles the
 constraint rows, solves for acceleration and integrates the state. The
 48-by-26 Jacobian stays inside that FMU. Both layouts call the same Modelica
-contact law and solver. The paired CI replay checks the Newton iterations of
-the active solver and includes both session transfers in its physics time.
+contact law and solver. The two-stage replay includes both session transfers in its physics time.
+
+The paired CI benchmark uses `MicroDuckControlIntervalProbe`. The same
+tree, actuator, ground-contact and integration functions run four times
+within one FMI call per 50 Hz control update. Joint mount and body inertia
+frames are prepared once per control interval. Every 5 ms step recomputes
+the current body poses, contacts, forces and accelerations and checks
+Newton convergence. To run this layout locally, build the interval FMU
+and add `--control-interval=/tmp/rumoca-interval/MicroDuckControlIntervalProbe.fmu`
+to the comparison command.
+
+```sh
+rumoca compile "$fixture/MicroDuckControlIntervalProbe.mo" --model MicroDuckControlIntervalProbe \
+  --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-interval
+```
+
+Before timing, the harness switches the same FMU to one substep and checks
+the next state, forces and per-island Newton iteration counts against the
+reference. It restores four substeps for the feedback and recorded-control
+runs. The feedback times include observations, policy inference, servo
+commands, FMI transfers and all four physics steps.
 
 The capture also stores the servo commands for the complete standing,
 walking, and sitting sequences. The ground replay feeds each computed
@@ -426,6 +445,11 @@ Each full feedback replay advances 2.8 simulated seconds. Physics
 includes the host interface and all work to advance the state, including
 collision detection and row assembly. The full feedback times also
 include observations, ONNX execution, and servo commands.
+
+Use `--min-feedback-realtime=20` to check a machine against a 20× real-time
+target. Each of standing, walking and sitting must meet the target with
+the live policy. The harness prints the median for each motion before
+reporting any that fell below the target.
 
 Pass `--require-faster` to use the paired replay as a performance test. It
 requires every motion to pass the trajectory checks and show a median

@@ -65,7 +65,7 @@ jobs:
           for model in DampedContactProbe CoupledContactProbe ArticulatedContactProbe ArticulatedStepProbe \
             MicroDuckTreeProbe MicroDuckConstraintSystemProbe MicroDuckFreeMotionProbe MicroDuckConstraintAssemblyProbe \
             MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckPackedGroundConstraintProbe \
-            MicroDuckPrimalStepProbe MicroDuckGroundStepProbe MicroDuckArenaPolicyProbe; do
+            MicroDuckPrimalStepProbe MicroDuckGroundStepProbe MicroDuckControlIntervalProbe MicroDuckArenaPolicyProbe; do
             "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" \
               --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
           done
@@ -95,6 +95,7 @@ jobs:
             --floor-manifolds="$bench/fmu/MicroDuckPackedGroundProbe.fmu" \
             --ground-rows="$bench/fmu/MicroDuckPackedGroundConstraintProbe.fmu" \
             --ground-and-step="$bench/fmu/MicroDuckGroundStepProbe.fmu" \
+            --control-interval="$bench/fmu/MicroDuckControlIntervalProbe.fmu" \
             --arena-policy="$bench/fmu/MicroDuckArenaPolicyProbe.fmu" \
             --walking-onnx="$pollen/app/public/policies/BEST_alpha_walking.onnx" \
             --sitstand-onnx="$pollen/app/public/policies/BEST_alpha_sitstand.onnx" \
