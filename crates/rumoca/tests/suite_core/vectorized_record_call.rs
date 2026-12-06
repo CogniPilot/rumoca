@@ -169,16 +169,23 @@ fn a_vectorized_record_call_of_unknown_length_is_refused_by_name() {
         .compile_str(MODEL, "Vectorized.mo")
         .expect_err("an unresolved vectorized length is refused");
     let message = format!("{error:?}");
-    assert!(
-        message.contains("vectorized record-returning call whose length is not known"),
-        "{message}"
-    );
+    assert_unsupported(&message, "its length is not known at translation");
 }
 
 #[test]
 fn a_vector_product_actual_is_the_scalar_product() {
     // {0, time, 1}*{1, 1, 1} = time + 1, the same angle for every element.
     check("ScalarProductActual", [polar(2.0, 1.0); 3]);
+}
+
+/// A refused call is reported as unsupported (EF040): each refused form is
+/// valid Modelica this compiler does not expand, not an invalid call.
+#[track_caller]
+fn assert_unsupported(message: &str, reason: &str) {
+    assert!(message.contains("EF040"), "{message}");
+    assert!(message.contains("is not supported"), "{message}");
+    assert!(!message.contains("EF016"), "{message}");
+    assert!(message.contains(reason), "{message}");
 }
 
 fn refusal(model: &str) -> String {
@@ -192,18 +199,17 @@ fn refusal(model: &str) -> String {
 #[test]
 fn an_actual_of_unknown_shape_beside_a_vector_is_refused_by_name() {
     let message = refusal("UnknownBesideVector");
-    assert!(
-        message
-            .contains("an actual whose shape is not known at translation beside a vectorized one"),
-        "{message}"
+    assert_unsupported(
+        &message,
+        "an actual's shape is not known at translation beside a vectorized one",
     );
 }
 
 #[test]
 fn a_matrix_actual_for_a_scalar_formal_is_refused() {
     let message = refusal("MatrixActual");
-    assert!(
-        message.contains("an actual of two or more dimensions for a scalar formal"),
-        "{message}"
+    assert_unsupported(
+        &message,
+        "an actual has two or more dimensions for a scalar formal",
     );
 }
