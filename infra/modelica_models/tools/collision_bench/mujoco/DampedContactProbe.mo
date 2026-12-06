@@ -15,18 +15,20 @@ model DampedContactProbe
 protected
   Real mass;
   Real freeForce;
-  Real referenceAcceleration;
+  Real referenceAcceleration[1];
+  Real contactImpedance;
   Real regularization;
   Real q[1];
   Real v[1];
 equation
   mass = bodyMass + armature;
   freeForce = -bodyMass * gravity - damping * velocity;
-  referenceAcceleration = -2 * velocity / (impedance * timeConstant)
-    - impedance * position / (impedance * timeConstant)^2;
-  regularization = (1 - impedance) / (impedance * bodyMass);
+  (referenceAcceleration, contactImpedance) = Rumoca.Collision.PyramidalContact.referenceAcceleration(
+    position, {velocity}, {timeConstant, 1}, {impedance, impedance, 0, 0.5, 2}, h);
+  regularization = Rumoca.Collision.PyramidalContact.regularization(
+    1 / bodyMass, 0, 1, impedance=contactImpedance);
   normalForce = if noEvent(position < 0) then Rumoca.Collision.normalConstraintForce(
-    freeForce / mass, referenceAcceleration, 1 / mass, regularization) else 0;
+    freeForce / mass, referenceAcceleration[1], 1 / mass, regularization) else 0;
   (q, v) = Rumoca.MultiBodyLie.Integration.dampedEuler([mass], {position}, {velocity},
     {freeForce + normalForce}, {damping}, h);
   positionNext = q[1];
