@@ -16,11 +16,15 @@ model MicroDuckTreeProbe "Assemble unconstrained dynamics in the MuJoCo velocity
   input Real principalAxes[bodies,4] = {{1,0,0,0} for i in 1:bodies};
   input Real principalInertia[bodies,3] = ones(bodies,3);
   input Real gravity[3] = {0,0,-9.81};
+  input Real trunkPosition[3] = zeros(3);
   input Real trunkOrientation[4] = {1,0,0,0};
   input Real jointPosition[hinges] = zeros(hinges);
   input Real velocity[dofs] = zeros(dofs);
   output Real massMatrix[dofs,dofs];
   output Real bias[dofs];
+  output Real bodyPosition[bodies,3];
+  output Real bodyRotation[bodies,3,3];
+  output Real jointAxis[hinges,3];
 protected
   Real mount[hinges,3,3];
   Real inertiaRotation[bodies,3,3];
@@ -35,13 +39,19 @@ protected
 equation
   for i in 1:hinges loop
     mount[i,:,:] = Quat.to_DCM(mountOrientation[i,:]);
+    bodyPosition[i + 1,:] = bodyPosition[parent[i + 1],:] + bodyRotation[parent[i + 1],:,:] * mountPosition[i,:];
+    bodyRotation[i + 1,:,:] = bodyRotation[parent[i + 1],:,:] * mount[i,:,:] *
+      Tree.axisRotation(axis[i,:], jointPosition[i] - referencePosition[i]);
+    jointAxis[i,:] = bodyRotation[i + 1,:,:] * axis[i,:];
   end for;
   for i in 1:bodies loop
     inertiaRotation[i,:,:] = Quat.to_DCM(principalAxes[i,:]);
     spatialInertia[i,:,:] = Tree.spatialInertia(mass[i], centerOfMass[i,:],
       inertiaRotation[i,:,:] * diagonal(principalInertia[i,:]) * transpose(inertiaRotation[i,:,:]));
   end for;
-  worldToTrunk = transpose(Quat.to_DCM(trunkOrientation));
+  bodyPosition[1,:] = trunkPosition;
+  bodyRotation[1,:,:] = Quat.to_DCM(trunkOrientation);
+  worldToTrunk = transpose(bodyRotation[1,:,:]);
   // MuJoCo orders world linear and body angular velocities first. The
   // floating-tree kernel orders body angular and body linear velocities first.
   basisChange[1:6,1:6] = [zeros(3,3), identity(3); worldToTrunk, zeros(3,3)];

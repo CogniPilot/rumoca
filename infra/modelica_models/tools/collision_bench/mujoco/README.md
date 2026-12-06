@@ -161,3 +161,46 @@ Assembling only the nonzero Hessian entries reduced the articulated solve
 from 0.940 ms to 0.525 ms across three alternating pairs pinned to one
 logical CPU. Both builds used the same FMI fixture and matched the
 reference force and acceleration errors above.
+
+## Replay from joint state and servo commands
+
+The staged replay runs the inertial tree, free motion, row assembly, and
+constrained step as four FMI-LS-Wasm components in sequence. The free-motion
+component computes the servo forces and free acceleration and adds the arena
+ball's inertia. The host transfers arrays between components. The only
+per-frame dynamics inputs beyond state, control, and the recorded non-servo
+effort are the contact manifolds and, for the warm pass, the previous
+substep's acceleration.
+
+Build the free-motion and assembly fixtures alongside the existing tree
+and step fixtures. Append all three archives below after the contact
+system archive in the comparison command, before `--time`.
+
+```sh
+rumoca compile "$fixture/MicroDuckFreeMotionProbe.mo" --source-root modelica \
+  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-free-motion
+rumoca compile "$fixture/MicroDuckConstraintAssemblyProbe.mo" --source-root modelica \
+  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-constraint-assembly
+```
+
+```text
+/tmp/rumoca-free-motion/MicroDuckFreeMotionProbe.fmu
+/tmp/rumoca-constraint-assembly/MicroDuckConstraintAssemblyProbe.fmu
+/tmp/rumoca-articulated-step/ArticulatedStepProbe.fmu
+```
+
+Six alternating replay trials pinned to one logical CPU of the Ryzen 9
+5950X measured a median of 0.976 ms per 5 ms step cold and 0.872 ms with
+warm starts. The warm-run stage medians, including host transfers and
+diagnostic readback, were 0.084 ms for the inertial tree, 0.113 ms for
+free motion, 0.140 ms for row assembly, and 0.536 ms for the solve and
+integration. Across the 105 warm snapshots, the maximum acceleration error
+was `8.67e-13` and the maximum next-velocity error was `3.78e-15`.
+Collision detection and policy inference are outside these timings.
+
+In the isolated constraint-solve fixture, the median of six alternating
+trials was about 0.543 ms for the original cold solver and 0.500 ms using
+the previous acceleration. The reference snapshots use cold MuJoCo
+solves. The warm candidate is accepted only when it lowers the same
+objective used by the cold solve. The largest warm acceleration error
+against MuJoCo was `2.10e-13`.

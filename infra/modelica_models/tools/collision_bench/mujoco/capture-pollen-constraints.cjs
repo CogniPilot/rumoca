@@ -55,6 +55,29 @@ async function collect() {
     return active;
   }
 
+  function captureActuators(model) {
+    return Array.from({ length: model.nu }, (_, actuator) => {
+      const joint = model.actuator_trnid[2 * actuator];
+      const dof = model.jnt_dofadr[joint];
+      const controlRange = Array.from(model.actuator_ctrlrange.subarray(2 * actuator, 2 * actuator + 2));
+      const forceRange = Array.from(model.actuator_forcerange.subarray(2 * actuator, 2 * actuator + 2));
+      // Joint transmission, fixed gain, affine bias and no activation dynamics.
+      if (model.actuator_trntype[actuator] !== 0 || model.actuator_dyntype[actuator] !== 0 ||
+          model.actuator_gaintype[actuator] !== 0 || model.actuator_biastype[actuator] !== 1 ||
+          !(controlRange[0] < controlRange[1]) || !(forceRange[0] < forceRange[1]) || dof < 6 || dof >= 20) {
+        throw new Error('Expected a limited hinge position servo with affine bias');
+      }
+      return {
+        dof: dof + 1,
+        gear: model.actuator_gear[6 * actuator],
+        gain: model.actuator_gainprm[10 * actuator],
+        bias: Array.from(model.actuator_biasprm.subarray(10 * actuator, 10 * actuator + 3)),
+        controlRange,
+        forceRange,
+      };
+    });
+  }
+
   const { data, model, mujoco, sessions, ort, lastAction, buildObs } = window.rl;
   const { nv, nq } = model;
   const freeJoints = Array.from(model.jnt_type, (kind, joint) =>
@@ -64,6 +87,18 @@ async function collect() {
   }
   const damping = Array.from(model.dof_damping);
   const bodyParameters = captureBodyParameters(model);
+  const servo = captureActuators(model);
+  const ball = model.body_jntadr[model.nbody - 1];
+  const ballBody = model.jnt_bodyid[ball];
+  if (model.jnt_type[ball] !== 0 || model.jnt_qposadr[ball] !== 21 || model.jnt_dofadr[ball] !== 20 ||
+      model.body_ipos.subarray(3 * ballBody, 3 * ballBody + 3).some(value => value !== 0)) {
+    throw new Error('Expected the arena ball to have a centered floating joint');
+  }
+  const arenaBall = {
+    mass: model.body_mass[ballBody],
+    inertia: Array.from(model.body_inertia.subarray(3 * ballBody, 3 * ballBody + 3)),
+    principalAxes: Array.from(model.body_iquat.subarray(4 * ballBody, 4 * ballBody + 4)),
+  };
   const contactTopology = {
     parent: Array.from(model.body_parentid, (parent, body) => body === 0 ? 0 : parent + 1),
     firstDof: Array.from(model.body_dofadr, address => address + 1),
@@ -100,6 +135,9 @@ async function collect() {
           mujoco.mj_forward(model, data);
           const n = data.nefc;
           const take = (array, size) => Array.from(array.subarray(0, size));
+          if (data.xfrc_applied.some(value => value !== 0)) {
+            throw new Error('The replay requires zero external body wrenches');
+          }
           mujoco.mj_fullM(model, data, denseMass);
           frame = { task, tick,
             mass: Array.from(denseMass.GetView()),
@@ -109,11 +147,16 @@ async function collect() {
             frictionLimit: take(data.efc_frictionloss, n),
             rowKind: take(data.efc_type, n),
             free: take(data.qacc_smooth, nv),
+            warmAcceleration: take(data.qacc_warmstart, nv),
             acceleration: take(data.qacc, nv),
             force: take(data.efc_force, n),
             position: take(data.qpos, nq),
             velocity: take(data.qvel, nv),
             bias: take(data.qfrc_bias, nv),
+            control: take(data.ctrl, model.nu),
+            actuatorEffort: take(data.qfrc_actuator, nv),
+            nonServoEffort: Array.from({ length: nv }, (_, i) =>
+              data.qfrc_applied[i] + data.qfrc_passive[i] - data.qfrc_damper[i]),
             contacts: captureContactPoints(model, data),
             bodyPosition: take(data.xpos, 3 * model.nbody),
             bodyRotation: take(data.xmat, 9 * model.nbody),
@@ -138,7 +181,7 @@ async function collect() {
     denseMass.delete();
   }
   return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping,
-    bodyParameters, contactTopology, frames };
+    bodyParameters, contactTopology, servo, arenaBall, frames };
 }
 
 async function main() {

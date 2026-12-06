@@ -11,6 +11,8 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     input Integer maxIterations = 24 "Maximum Newton steps";
     input Real frictionLimit[size(reference, 1)] = zeros(size(reference, 1))
       "Maximum dry friction magnitude, or zero for a unilateral row";
+    input Real warmAcceleration[size(free, 1)] = free
+      "Previous constrained acceleration, checked against the unconstrained start";
     output Real acceleration[size(free, 1)];
     output Real force[size(reference, 1)] "Unilateral or bounded dry friction multipliers";
     output Boolean converged;
@@ -18,6 +20,8 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     Real residual[size(reference, 1)];
     Real gradient[size(free, 1)];
     Real transition[size(reference, 1)];
+    Real warmCorrection[size(free, 1)];
+    Real warmResidual[size(reference, 1)];
   algorithm
     assert(maxIterations > 0 and tolerance > 0, "The Newton iteration controls must be positive");
     for i in 1:size(reference, 1) loop
@@ -27,6 +31,15 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     transition := regularization .* frictionLimit;
     acceleration := free;
     residual := jacobian * acceleration - reference;
+    warmCorrection := warmAcceleration - free;
+    if max(abs(warmCorrection)) > 0 then
+      warmResidual := jacobian * warmAcceleration - reference;
+      if 0.5 * (warmCorrection * (mass * warmCorrection)) +
+        penaltyDifference(warmResidual, residual, regularization, transition) < 0 then
+        acceleration := warmAcceleration;
+        residual := warmResidual;
+      end if;
+    end if;
     (force, gradient) := evaluate(mass, jacobian, regularization, transition, acceleration - free, residual);
     for iteration in 1:maxIterations loop
       if not (max(abs(gradient)) > tolerance) then
@@ -62,6 +75,26 @@ protected
   algorithm
     projected := if transition > 0 then max(-transition, min(transition, residual)) else min(0, residual);
   end projectedResidual;
+
+  function penaltyDifference
+    input Real candidate[:];
+    input Real current[size(candidate, 1)];
+    input Real regularization[size(candidate, 1)];
+    input Real transition[size(candidate, 1)];
+    output Real difference;
+  protected
+    Real candidateProjection;
+    Real currentProjection;
+  algorithm
+    difference := 0;
+    for i in 1:size(candidate, 1) loop
+      candidateProjection := projectedResidual(candidate[i], transition[i]);
+      currentProjection := projectedResidual(current[i], transition[i]);
+      difference := difference + 0.5 * (
+        candidateProjection * (2 * candidate[i] - candidateProjection) -
+        currentProjection * (2 * current[i] - currentProjection)) / regularization[i];
+    end for;
+  end penaltyDifference;
 
   function evaluate
     input Real mass[:, size(mass, 1)];

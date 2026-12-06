@@ -9,9 +9,11 @@ const args = process.argv.slice(2);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
-  trace, stepArchive, treeArchive, contactSystemArchive] = args;
+  trace, stepArchive, treeArchive, contactSystemArchive, motionArchive, assemblyArchive, sparseStepArchive] = args;
 assert(jcoModule && Boolean(articulatedArchive) === Boolean(trace),
-  'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu [TREE.fmu [CONTACT-SYSTEM.fmu]]]]] [--time]');
+  'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu [TREE.fmu [CONTACT-SYSTEM.fmu [FREE-MOTION.fmu ASSEMBLY.fmu SPARSE-STEP.fmu]]]]]] [--time]');
+assert([motionArchive, assemblyArchive, sparseStepArchive].every(file => Boolean(file) === Boolean(motionArchive)),
+  'Provide the free-motion, assembly and step FMUs together for a partitioned plant');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -112,6 +114,9 @@ try {
   }
   if (contactSystemArchive) {
     await compareContactSystem(contactSystemArchive, join(directory, 'contact-system'));
+  }
+  if (motionArchive) {
+    await comparePartitionedPlant();
   }
 } finally {
   solver?.free();
@@ -330,6 +335,14 @@ async function compareArticulatedContacts(file, destination, includeStep = false
   }
 }
 
+function robotGeometry() {
+  return [
+    ['mountPosition', 14, 3], ['mountOrientation', 14, 4], ['axis', 14, 3],
+    ['referencePosition', 14], ['armature', 14], ['mass', 15], ['centerOfMass', 15, 3],
+    ['principalAxes', 15, 4], ['principalInertia', 15, 3], ['gravity', 3],
+  ];
+}
+
 async function compareArticulatedTree(file, destination) {
   const { mujocoVersion, nv: referenceDofs, bodyParameters, frames } = JSON.parse(await readFile(trace, 'utf8'));
   const dofs = 20;
@@ -337,23 +350,24 @@ async function compareArticulatedTree(file, destination) {
   assert.deepEqual(bodyParameters.parent, [0, 1, 2, 3, 4, 5, 1, 7, 8, 9, 1, 11, 12, 13, 14],
     'The recorded articulated tree has a different topology');
   assert(frames.length > 0, 'The articulated tree trace is empty');
-  const geometryFields = [
-    ['mountPosition', 14, 3], ['mountOrientation', 14, 4], ['axis', 14, 3],
-    ['referencePosition', 14], ['armature', 14], ['mass', 15], ['centerOfMass', 15, 3],
-    ['principalAxes', 15, 4], ['principalInertia', 15, 3], ['gravity', 3],
-  ];
+  const geometryFields = robotGeometry();
   const component = await openProbe(file, destination);
   try {
     const geometry = component.bind_inputs(JSON.stringify(geometryFields.flatMap(field => indexed(...field))));
     component.write_bound(geometry, Float64Array.from(geometryFields.flatMap(([name]) => bodyParameters[name])));
+    const checkKinematics = frames.every(frame => frame.bodyPosition && frame.bodyRotation && frame.jointAxis);
     const state = component.bind_inputs(JSON.stringify([
+      ...indexed('trunkPosition', 3),
       ...indexed('trunkOrientation', 4), ...indexed('jointPosition', 14), ...indexed('velocity', dofs),
     ]));
-    const outputs = component.bind_outputs(JSON.stringify([...indexed('massMatrix', dofs, dofs), ...indexed('bias', dofs)]));
-    const maximumError = { mass: 0, bias: 0 };
+    const outputs = component.bind_outputs(JSON.stringify([
+      ...indexed('massMatrix', dofs, dofs), ...indexed('bias', dofs),
+      ...indexed('bodyPosition', 15, 3), ...indexed('bodyRotation', 15, 3, 3), ...indexed('jointAxis', 14, 3),
+    ]));
+    const maximumError = { mass: 0, bias: 0, kinematics: 0 };
     for (const frame of frames) {
       component.write_bound(state, Float64Array.from([
-        ...frame.position.slice(3, 7), ...frame.position.slice(7, 21), ...frame.velocity.slice(0, dofs),
+        ...frame.position.slice(0, 21), ...frame.velocity.slice(0, dofs),
       ]));
       const actual = component.read_bound(outputs);
       for (let row = 0; row < dofs; row++) {
@@ -366,11 +380,57 @@ async function compareArticulatedTree(file, destination) {
           maximumError.mass = Math.max(maximumError.mass, mass);
         }
       }
+      if (checkKinematics) {
+        const expected = [
+          ...frame.bodyPosition.slice(3, 48), ...frame.bodyRotation.slice(9, 144), ...frame.jointAxis.slice(3, 45),
+        ];
+        const offset = dofs * dofs + dofs;
+        const error = Math.max(...expected.map((value, i) => Math.abs(actual[offset + i] - value)));
+        assert(error < 1e-10, `Kinematics differ by ${error} at ${frame.task} tick ${frame.tick}`);
+        maximumError.kinematics = Math.max(maximumError.kinematics, error);
+      }
     }
     console.log(JSON.stringify({ massAndBiasCases: frames.length, dofs, maximumError }));
   } finally {
     component.free();
   }
+}
+
+function contactSettings(dofs, bodies, settings, damping) {
+  return {
+    fields: [
+      ...indexed('damping', dofs), ...indexed('bodyInverseWeight', bodies), ...indexed('dryFriction', dofs),
+      ...indexed('jointInverseWeight', dofs), ...indexed('jointReference', dofs, 2), ...indexed('jointImpedance', dofs, 5),
+      'frictionImpedanceRatio',
+    ],
+    values: [
+      ...damping, ...settings.inverseWeight.filter((_, i) => i % 2 === 0), ...settings.dryFriction,
+      ...settings.jointWeight, ...settings.jointSolverReference, ...settings.jointSolverImpedance,
+      settings.frictionImpedanceRatio,
+    ],
+  };
+}
+
+function contactInputNames(slots) {
+  return [
+    'contactCount', ...indexed('bodyPair', slots, 2), ...indexed('contactDimension', slots),
+    ...indexed('point', slots, 3), ...indexed('basis', slots, 3, 3), ...indexed('friction', slots, 5),
+    ...indexed('gap', slots), ...indexed('contactReference', slots, 2), ...indexed('contactImpedance', slots, 5),
+  ];
+}
+
+function contactPacket(frame, slots) {
+  assert(frame.contacts.length <= slots, 'Trace exceeds the contact fixture capacity');
+  assert(frame.rowKind.every(kind => kind === 1 || kind === 6), 'Trace contains unsupported row types');
+  const values = (width, select) => [
+    ...frame.contacts.flatMap(select),
+    ...Array((slots - frame.contacts.length) * width).fill(0),
+  ];
+  return [
+    frame.contacts.length, ...values(2, item => [item.bodyA, item.bodyB]), ...values(1, item => [item.dimension]),
+    ...values(3, item => item.position), ...values(9, item => item.frame), ...values(5, item => item.friction),
+    ...values(1, item => [item.distance - item.margin]), ...values(2, item => item.solref), ...values(5, item => item.solimp),
+  ];
 }
 
 async function compareContactSystem(file, destination) {
@@ -387,47 +447,28 @@ async function compareContactSystem(file, destination) {
 
   const component = await openProbe(file, destination);
   try {
-    const fixed = component.bind_inputs(JSON.stringify([
-      ...indexed('damping', nv), ...indexed('bodyInverseWeight', bodies), ...indexed('dryFriction', nv),
-      ...indexed('jointInverseWeight', nv), ...indexed('jointReference', nv, 2), ...indexed('jointImpedance', nv, 5),
-      'frictionImpedanceRatio',
-    ]));
+    const settings = contactSettings(nv, bodies, contactTopology, damping);
+    const fixed = component.bind_inputs(JSON.stringify(settings.fields));
     const state = component.bind_inputs(JSON.stringify([
       ...indexed('mass', nv, nv), ...indexed('free', nv), ...indexed('position', nq), ...indexed('velocity', nv),
       ...indexed('bodyPosition', bodies, 3), ...indexed('bodyRotation', bodies, 3, 3),
       ...indexed('jointAnchor', joints, 3), ...indexed('jointAxis', joints, 3),
-      'contactCount', ...indexed('bodyPair', slots, 2), ...indexed('contactDimension', slots),
-      ...indexed('point', slots, 3), ...indexed('basis', slots, 3, 3), ...indexed('friction', slots, 5),
-      ...indexed('gap', slots), ...indexed('contactReference', slots, 2), ...indexed('contactImpedance', slots, 5),
+      ...contactInputNames(slots),
     ]));
     const outputs = component.bind_outputs(JSON.stringify([
       'rowCount', 'converged', ...indexed('jacobian', capacity, nv), ...indexed('reference', capacity),
       ...indexed('regularization', capacity), ...indexed('frictionLimit', capacity), ...indexed('acceleration', nv),
       ...indexed('force', capacity), ...indexed('positionNext', nq), ...indexed('velocityNext', nv),
     ]));
-    component.write_bound(fixed, Float64Array.from([
-      ...damping, ...contactTopology.inverseWeight.filter((_, i) => i % 2 === 0), ...contactTopology.dryFriction,
-      ...contactTopology.jointWeight, ...contactTopology.jointSolverReference, ...contactTopology.jointSolverImpedance,
-      contactTopology.frictionImpedanceRatio,
-    ]));
+    component.write_bound(fixed, Float64Array.from(settings.values));
     const error = { jacobian: 0, reference: 0, regularization: 0, frictionLimit: 0,
       acceleration: 0, force: 0, positionNext: 0, velocityNext: 0 };
     let totalRows = 0;
     const packets = [];
     for (const frame of frames) {
-      assert(frame.contacts.length <= slots, 'Trace exceeds the contact fixture capacity');
-      assert(frame.rowKind.every(kind => kind === 1 || kind === 6), 'Trace contains unsupported row types');
-      const contactArray = (width, select) => [
-        ...frame.contacts.flatMap(select),
-        ...Array((slots - frame.contacts.length) * width).fill(0),
-      ];
       const packet = Float64Array.from([
         ...frame.mass, ...frame.free, ...frame.position, ...frame.velocity, ...frame.bodyPosition,
-        ...frame.bodyRotation, ...frame.jointAnchor, ...frame.jointAxis, frame.contacts.length,
-        ...contactArray(2, item => [item.bodyA, item.bodyB]), ...contactArray(1, item => [item.dimension]),
-        ...contactArray(3, item => item.position), ...contactArray(9, item => item.frame),
-        ...contactArray(5, item => item.friction), ...contactArray(1, item => [item.distance - item.margin]),
-        ...contactArray(2, item => item.solref), ...contactArray(5, item => item.solimp),
+        ...frame.bodyRotation, ...frame.jointAnchor, ...frame.jointAxis, ...contactPacket(frame, slots),
       ]);
       packets.push(packet);
       component.write_bound(state, packet);
@@ -466,5 +507,173 @@ async function compareContactSystem(file, destination) {
     }
   } finally {
     component.free();
+  }
+}
+
+async function comparePartitionedPlant() {
+  const { frames, contactTopology, nv: dofs, nq, damping, bodyParameters, servo, arenaBall } =
+    JSON.parse(await readFile(trace, 'utf8'));
+  const robotDofs = 20, hinges = 14, robotBodies = 15, bodies = 17, slots = 7, rows = 48;
+  assert.equal(dofs, 26);
+  assert.equal(nq, 28);
+  assert.equal(servo.length, hinges);
+  const sessions = [];
+  async function openStage(file, label) {
+    const component = await openProbe(file, join(directory, label));
+    sessions.push(component);
+    return component;
+  }
+  function fixed(component, names, values) {
+    component.write_bound(component.bind_inputs(JSON.stringify(names)), Float64Array.from(values));
+  }
+  function stage(component, inputs, outputs) {
+    const input = component.bind_inputs(JSON.stringify(inputs.flatMap(field => indexed(...field))));
+    const output = component.bind_outputs(JSON.stringify(outputs.flatMap(field => indexed(...field))));
+    const buffer = new Float64Array(inputs.reduce((size, [, ...shape]) =>
+      size + shape.reduce((product, count) => product * count, 1), 0));
+    return (...blocks) => {
+      let offset = 0;
+      for (const block of blocks) {
+        buffer.set(block, offset);
+        offset += block.length;
+      }
+      component.write_bound(input, buffer);
+      return component.read_bound(output);
+    };
+  }
+
+  try {
+    const tree = await openStage(treeArchive, 'partitioned-tree');
+    const motion = await openStage(motionArchive, 'partitioned-motion');
+    const assembly = await openStage(assemblyArchive, 'partitioned-assembly');
+    const step = await openStage(sparseStepArchive, 'partitioned-step');
+    const geometry = robotGeometry();
+    fixed(tree, geometry.flatMap(field => indexed(...field)),
+      geometry.flatMap(([name]) => bodyParameters[name]));
+    const servoFields = [
+      ['dof'], ['gear'], ['gain'], ['bias', 3], ['controlRange', 2], ['forceRange', 2],
+    ];
+    fixed(motion, [
+      'ballMass', ...indexed('ballInertia', 3), ...indexed('ballPrincipalAxes', 4),
+      ...indexed('gravity', 3), ...indexed('damping', dofs),
+      ...servoFields.flatMap(([name, ...shape]) => indexed(
+        'servo' + name[0].toUpperCase() + name.slice(1), hinges, ...shape)),
+    ], [
+      arenaBall.mass, ...arenaBall.inertia, ...arenaBall.principalAxes, ...bodyParameters.gravity, ...damping,
+      ...servoFields.flatMap(([name]) => servo.flatMap(servo => servo[name])),
+    ]);
+    const settings = contactSettings(dofs, bodies, contactTopology, damping);
+    fixed(assembly, settings.fields.slice(dofs), settings.values.slice(dofs));
+    fixed(step, indexed('damping', dofs), damping);
+
+    const robotPose = [
+      ['bodyPosition', robotBodies, 3], ['bodyRotation', robotBodies, 3, 3], ['jointAxis', hinges, 3],
+    ];
+    const worldPose = [
+      ['bodyPosition', bodies, 3], ['bodyRotation', bodies, 3, 3],
+      ['jointAnchor', bodies - 1, 3], ['jointAxis', bodies - 1, 3],
+    ];
+    const advanceTree = stage(tree, [
+      ['trunkPosition', 3], ['trunkOrientation', 4], ['jointPosition', hinges], ['velocity', robotDofs],
+    ], [['massMatrix', robotDofs, robotDofs], ['bias', robotDofs], ...robotPose]);
+    const advanceMotion = stage(motion, [
+      ['robotMassMatrix', robotDofs, robotDofs], ['robotBias', robotDofs],
+      ['robotPosition', robotBodies, 3], ['robotRotation', robotBodies, 3, 3], ['robotJointAxis', hinges, 3],
+      ['position', nq], ['velocity', dofs], ['control', hinges], ['nonServoEffort', dofs],
+    ], [['massMatrix', dofs, dofs], ['freeAcceleration', dofs], ...worldPose, ['bias', dofs], ['actuatorEffort', dofs]]);
+    const constraintFields = [
+      ['jacobian', rows, dofs], ['reference', rows], ['regularization', rows], ['frictionLimit', rows],
+    ];
+    const advanceAssembly = stage(assembly, [
+      ...worldPose, ['velocity', dofs], ...contactInputNames(slots).map(name => [name]),
+    ], constraintFields);
+    const exerciseWarmStart = frames.every(frame => frame.warmAcceleration?.length === dofs);
+    const advanceStep = stage(step, [
+      ['mass', dofs, dofs], ['free', dofs], ['position', nq], ['velocity', dofs], ...constraintFields,
+      ...(exerciseWarmStart ? [['warmAcceleration', dofs]] : []),
+    ], [['acceleration', dofs], ['positionNext', nq], ['velocityNext', dofs], ['force', rows], ['converged']]);
+
+    const inertiaEnd = dofs * dofs + dofs;
+    const geometryEnd = inertiaEnd + bodies * 12 + (bodies - 1) * 6;
+    const packets = frames.map(frame => ({
+      tree: Float64Array.from([...frame.position.slice(0, 21), ...frame.velocity.slice(0, robotDofs)]),
+      state: Float64Array.from([...frame.position, ...frame.velocity]),
+      velocity: Float64Array.from(frame.velocity),
+      effort: Float64Array.from([...frame.control, ...frame.nonServoEffort]),
+      contacts: Float64Array.from(contactPacket(frame, slots)),
+      warm: Float64Array.from(exerciseWarmStart ? frame.warmAcceleration : []),
+    }));
+    let maximumError;
+    function verify(frame, values, offset, reference, tolerance) {
+      const error = Math.max(...frame[reference].map((value, i) => Math.abs(values[offset + i] - value)));
+      assert(error <= tolerance, `${reference} differs by ${error} at ${frame.task} tick ${frame.tick}`);
+      maximumError[reference] = Math.max(maximumError[reference] ?? 0, error);
+    }
+    const labels = ['inertial tree', 'free motion', 'row assembly', 'constraint solve and integration'];
+    const times = new Float64Array(labels.length);
+    function advance(packet, reference) {
+      const start = performance.now();
+      const robot = advanceTree(packet.tree);
+      const treeTime = performance.now();
+      const free = advanceMotion(robot, packet.state, packet.effort);
+      const motionTime = performance.now();
+      const constraints = advanceAssembly(free.subarray(inertiaEnd, geometryEnd), packet.velocity, packet.contacts);
+      const assemblyTime = performance.now();
+      const actual = advanceStep(free.subarray(0, inertiaEnd), packet.state, constraints, packet.warm);
+      times[0] += treeTime - start;
+      times[1] += motionTime - treeTime;
+      times[2] += assemblyTime - motionTime;
+      times[3] += performance.now() - assemblyTime;
+      if (reference) {
+        verify(reference, free, 0, 'mass', 1e-10);
+        verify(reference, free, dofs * dofs, 'free', 1e-9);
+        verify(reference, free, geometryEnd, 'bias', 1e-9);
+        verify(reference, free, geometryEnd + dofs, 'actuatorEffort', 1e-11);
+        verify(reference, constraints, 0, 'jacobian', 1e-12);
+        verify(reference, actual, 0, 'acceleration', 1e-7);
+        verify(reference, actual, dofs, 'positionNext', 1e-10);
+        verify(reference, actual, dofs + nq, 'velocityNext', 1e-9);
+        verify(reference, actual, 2 * dofs + nq, 'force', 1e-7);
+        assert.equal(actual.at(-1), 1, `Constraint solve did not converge at tick ${reference.tick}`);
+      }
+    }
+    const modes = exerciseWarmStart ? [false, true] : [false];
+    for (const warmStart of modes) {
+      if (exerciseWarmStart) fixed(step, ['useWarmStart'], [Number(warmStart)]);
+      maximumError = {};
+      frames.forEach((frame, i) => advance(packets[i], frame));
+      console.log(JSON.stringify({ partitionedPlantCases: frames.length, warmStart, maximumError }));
+    }
+    if (benchmark) {
+      const solves = 10 * frames.length;
+      const samples = modes.map(() => []);
+      function timePass(warmStart) {
+        if (exerciseWarmStart) fixed(step, ['useWarmStart'], [Number(warmStart)]);
+        times.fill(0);
+        for (let i = 0; i < solves; i++) advance(packets[i % frames.length]);
+        const stages = labels.map((_, index) => times[index] * 1000 / solves);
+        return { total: stages.reduce((sum, time) => sum + time, 0), stages };
+      }
+      modes.forEach(timePass);
+      for (let round = 0; round < 6; round++) {
+        const order = round % 2 ? [...modes].reverse() : modes;
+        for (const warmStart of order) samples[Number(warmStart)].push(timePass(warmStart));
+      }
+      for (const [mode, trials] of samples.entries()) {
+        const median = values => {
+          const ordered = [...values].sort((left, right) => left - right);
+          return (ordered[2] + ordered[3]) / 2;
+        };
+        console.log(JSON.stringify({
+          workload: 'partitioned articulated plant with recorded contact manifolds',
+          warmStart: Boolean(mode), solvesPerTrial: solves, trials: trials.map(trial => trial.total),
+          medianMicrosecondsPerStep: median(trials.map(trial => trial.total)),
+          medianStages: Object.fromEntries(labels.map((label, index) =>
+            [label, median(trials.map(trial => trial.stages[index]))])),
+        }));
+      }
+    }
+  } finally {
+    for (const component of sessions.reverse()) component.free();
   }
 }
