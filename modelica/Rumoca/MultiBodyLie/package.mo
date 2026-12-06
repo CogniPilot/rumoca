@@ -300,24 +300,28 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       output Real x[size(A, 1)];
     protected
       Integer n = size(A, 1);
-      Real L[size(A, 1), size(A, 1)];
-      Real column[size(A, 1)], y[size(A, 1)], diagonal;
+      Real transposedLower[size(A, 1), size(A, 1)];
+      Real dotProducts[size(A, 1)], column[size(A, 1)], y[size(A, 1)], diagonal;
     algorithm
-      // Factor complete columns so a compiler can update L once per column.
-      // Its unwritten columns remain zero, allowing full-length dot products.
-      L := zeros(n,n);
+      // Store each factor column in a contiguous row. Only completed columns
+      // contribute to the dot product, in the original increasing order.
+      transposedLower := zeros(n,n);
       for j in 1:n loop
-        column := A[:,j] - L * L[j,:];
+        dotProducts := zeros(n);
+        for k in 1:j-1 loop
+          dotProducts := dotProducts + transposedLower[k,:] * transposedLower[k,j];
+        end for;
+        column := A[:,j] - dotProducts;
         diagonal := sqrt(column[j]);
-        L[:,j] := {if i >= j then column[i] / diagonal else 0 for i in 1:n};
+        transposedLower[j,:] := {if i >= j then column[i] / diagonal else 0 for i in 1:n};
       end for;
       y := zeros(n);
       for i in 1:n loop
-        y[i] := (b[i] - L[i,:] * y) / L[i,i];
+        y[i] := (b[i] - transposedLower[:,i] * y) / transposedLower[i,i];
       end for;
       x := zeros(n);
       for i in n:-1:1 loop
-        x[i] := (y[i] - L[:,i] * x) / L[i,i];
+        x[i] := (y[i] - transposedLower[i,:] * x) / transposedLower[i,i];
       end for;
     end solveSPD;
 

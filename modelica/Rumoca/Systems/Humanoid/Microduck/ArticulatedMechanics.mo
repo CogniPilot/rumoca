@@ -245,12 +245,8 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     (localMass, localBias) := Tree.floatingTreeMassBias(parent, rig.mountPosition,
       rig.mountRotation, rig.axis, position[8:positions], localVelocity, rig.spatialInertia,
       rig.armature, worldToRoot * gravity, true, jointRotations);
-    rightMass[:,1:3] := localMass[:,4:6] * worldToRoot;
-    rightMass[:,4:6] := localMass[:,1:3];
-    rightMass[:,7:dofs] := localMass[:,7:dofs];
-    mass[1:3,:] := bodyRotation[1,:,:] * rightMass[4:6,:];
-    mass[4:6,:] := rightMass[1:3,:];
-    mass[7:dofs,:] := rightMass[7:dofs,:];
+    rightMass := cat(2, localMass[:,4:6] * worldToRoot, localMass[:,1:3], localMass[:,7:dofs]);
+    mass := cat(1, bodyRotation[1,:,:] * rightMass[4:6,:], rightMass[1:3,:], rightMass[7:dofs,:]);
     // Account for the time derivative of world-linear coordinates rotating into the trunk frame.
     correctedBias := localBias - localMass[:,4:6] * cross(localVelocity[1:3], localVelocity[4:6]);
     bias := cat(1, bodyRotation[1,:,:] * correctedBias[4:6], correctedBias[1:3], correctedBias[7:dofs]);
