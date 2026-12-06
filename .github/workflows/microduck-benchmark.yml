@@ -60,16 +60,22 @@ jobs:
           git -C "$pollen" lfs pull
           npm ci --prefix "$pollen/app"
           npm run build --prefix "$pollen/app"
-          npm install --prefix "$deps" --no-save +            @mujoco/mujoco@3.11.0 @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
-          for model in DampedContactProbe CoupledContactProbe ArticulatedContactProbe ArticulatedStepProbe +            MicroDuckTreeProbe MicroDuckConstraintSystemProbe MicroDuckFreeMotionProbe MicroDuckConstraintAssemblyProbe +            MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckArenaPolicyProbe; do
-            "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" +              --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
+          npm install --prefix "$deps" --no-save \
+            @mujoco/mujoco@3.11.0 @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
+          for model in DampedContactProbe CoupledContactProbe ArticulatedContactProbe ArticulatedStepProbe \
+            MicroDuckTreeProbe MicroDuckConstraintSystemProbe MicroDuckFreeMotionProbe MicroDuckConstraintAssemblyProbe \
+            MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckArenaPolicyProbe; do
+            "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" \
+              --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
           done
           reference=http://127.0.0.1:4873/
-          node "$pollen/app/node_modules/vite/bin/vite.js" preview "$pollen/app" +            --host 127.0.0.1 --port 4873 --strictPort > "$bench/pollen.log" 2>&1 &
+          node "$pollen/app/node_modules/vite/bin/vite.js" preview "$pollen/app" \
+            --host 127.0.0.1 --port 4873 --strictPort > "$bench/pollen.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 "$reference" > /dev/null
-          NODE_PATH="$deps/node_modules" node "$fixture/capture-pollen-constraints.cjs" "$bench/reference.json" +            --feedback --model-binary="$bench/reference.mjb" --reference="$reference"
+          NODE_PATH="$deps/node_modules" node "$fixture/capture-pollen-constraints.cjs" "$bench/reference.json" \
+            --feedback --model-binary="$bench/reference.mjb" --reference="$reference"
           kill "$server"
           wait "$server" || true
           trap - EXIT
@@ -77,7 +83,19 @@ jobs:
           if [[ "$REQUIRE_FASTER" = true ]]; then
             flags+=(--require-faster)
           fi
-          node "$fixture/compare-integration.mjs" +            "$bench/fmu/DampedContactProbe.fmu" "$deps/node_modules/@mujoco/mujoco" +            .deps/microduck_web "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" +            "$bench/fmu/CoupledContactProbe.fmu" "$bench/fmu/ArticulatedContactProbe.fmu" +            "$bench/reference.json" "$bench/fmu/ArticulatedStepProbe.fmu" "$bench/fmu/MicroDuckTreeProbe.fmu" +            "$bench/fmu/MicroDuckConstraintSystemProbe.fmu" "$bench/fmu/MicroDuckFreeMotionProbe.fmu" +            "$bench/fmu/MicroDuckConstraintAssemblyProbe.fmu" "$bench/fmu/ArticulatedStepProbe.fmu" +            --fused-motion="$bench/fmu/MicroDuckInertiaMotionProbe.fmu" +            --floor-manifolds="$bench/fmu/MicroDuckPackedGroundProbe.fmu" +            --arena-policy="$bench/fmu/MicroDuckArenaPolicyProbe.fmu" +            --walking-onnx="$pollen/app/public/policies/BEST_alpha_walking.onnx" +            --sitstand-onnx="$pollen/app/public/policies/BEST_alpha_sitstand.onnx" +            --paired-mujoco="$bench/reference.mjb" "${flags[@]}" | tee "$bench/report.jsonl"
+          node "$fixture/compare-integration.mjs" \
+            "$bench/fmu/DampedContactProbe.fmu" "$deps/node_modules/@mujoco/mujoco" \
+            .deps/microduck_web "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" \
+            "$bench/fmu/CoupledContactProbe.fmu" "$bench/fmu/ArticulatedContactProbe.fmu" \
+            "$bench/reference.json" "$bench/fmu/ArticulatedStepProbe.fmu" "$bench/fmu/MicroDuckTreeProbe.fmu" \
+            "$bench/fmu/MicroDuckConstraintSystemProbe.fmu" "$bench/fmu/MicroDuckFreeMotionProbe.fmu" \
+            "$bench/fmu/MicroDuckConstraintAssemblyProbe.fmu" "$bench/fmu/ArticulatedStepProbe.fmu" \
+            --fused-motion="$bench/fmu/MicroDuckInertiaMotionProbe.fmu" \
+            --floor-manifolds="$bench/fmu/MicroDuckPackedGroundProbe.fmu" \
+            --arena-policy="$bench/fmu/MicroDuckArenaPolicyProbe.fmu" \
+            --walking-onnx="$pollen/app/public/policies/BEST_alpha_walking.onnx" \
+            --sitstand-onnx="$pollen/app/public/policies/BEST_alpha_sitstand.onnx" \
+            --paired-mujoco="$bench/reference.mjb" "${flags[@]}" | tee "$bench/report.jsonl"
           BENCHMARK
       - uses: actions/upload-artifact@v7
         if: always()
