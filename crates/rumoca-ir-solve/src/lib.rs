@@ -25,6 +25,7 @@ mod chart_delta;
 mod compact_pattern;
 #[cfg(test)]
 mod compute_block_tests;
+mod conditional_regions;
 mod continuous_wire;
 mod deferred_stores;
 mod event_iteration;
@@ -100,6 +101,7 @@ pub use certificate::{
 };
 pub use chart_delta::{ChartDeltaError, ChartPlanDelta};
 pub use compact_pattern::CompactPatternLayout;
+pub use conditional_regions::ConditionalRegionCatalog;
 pub use deferred_stores::{DeferredStores, HeldItem, HeldStore};
 pub use event_writes::{EventWrites, event_writes};
 pub use exact_initial_values::{

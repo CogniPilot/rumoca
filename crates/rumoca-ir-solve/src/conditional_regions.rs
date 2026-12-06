@@ -1,0 +1,239 @@
+//! Shared executable bodies of conditionals with a closed capture frame.
+
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
+
+use crate::linear_op::OperationIdentity;
+use crate::{DiscreteSolveSystem, FunctionConditionalProgram, LinearOp, Reg};
+
+/// A retained occurrence. The body content is interned separately, so a deeply
+/// nested conditional is compared using its already established child identities.
+#[derive(Debug)]
+struct Occurrence(Arc<FunctionConditionalProgram>);
+
+impl PartialEq for Occurrence {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Occurrence {}
+
+impl Hash for Occurrence {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::ptr::hash(Arc::as_ptr(&self.0), state);
+    }
+}
+
+/// Exact body identity derived from the discrete pass. A call supplies its own
+/// captures and result slots. Sharing a body neither caches its result nor
+/// changes which branches execute or how an execution fault is reported.
+#[derive(Debug, Default)]
+pub struct ConditionalRegionCatalog {
+    occurrences: HashMap<Occurrence, Option<usize>>,
+    bodies: Vec<Arc<FunctionConditionalProgram>>,
+}
+
+impl ConditionalRegionCatalog {
+    pub fn derive(discrete: &DiscreteSolveSystem) -> Self {
+        let programs = discrete.rhs.programs().iter().map(Vec::as_slice).chain(
+            discrete
+                .guarded_assignments
+                .iter()
+                .map(|owner| owner.program()),
+        );
+        Self::derive_programs(programs)
+    }
+
+    fn derive_programs<'a>(programs: impl Iterator<Item = &'a [LinearOp]>) -> Self {
+        let mut catalog = Self::default();
+        let mut interned = HashMap::new();
+        for op in programs.flatten() {
+            if let LinearOp::FunctionConditional { program, .. } = op {
+                catalog.intern(program, &mut interned);
+            }
+        }
+        catalog
+    }
+
+    /// Callees precede their users. Identifier order is source traversal order.
+    pub fn bodies(&self) -> &[Arc<FunctionConditionalProgram>] {
+        &self.bodies
+    }
+
+    pub fn region_id(&self, program: &Arc<FunctionConditionalProgram>) -> Option<usize> {
+        self.occurrences
+            .get(&Occurrence(Arc::clone(program)))
+            .copied()
+            .flatten()
+    }
+
+    fn intern(
+        &mut self,
+        program: &Arc<FunctionConditionalProgram>,
+        interned: &mut HashMap<BodyKey, usize>,
+    ) -> Option<usize> {
+        let occurrence = Occurrence(Arc::clone(program));
+        if let Some(existing) = self.occurrences.get(&occurrence) {
+            return *existing;
+        }
+        let id = self
+            .body_key(program, interned)
+            .map(|key| match interned.entry(key) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => {
+                    let id = self.bodies.len();
+                    self.bodies.push(Arc::clone(program));
+                    *entry.insert(id)
+                }
+            });
+        self.occurrences.insert(occurrence, id);
+        id
+    }
+
+    fn body_key(
+        &mut self,
+        program: &FunctionConditionalProgram,
+        interned: &mut HashMap<BodyKey, usize>,
+    ) -> Option<BodyKey> {
+        let mut regions = Vec::with_capacity(program.arms.len() * 2 + 1);
+        for arm in program.arms.iter() {
+            regions.push(self.region_key(
+                arm.condition_register_count,
+                &arm.condition,
+                interned,
+            )?);
+            regions.push(self.region_key(arm.result_register_count, &arm.result, interned)?);
+        }
+        regions.push(self.region_key(
+            program.fallback_register_count,
+            &program.fallback,
+            interned,
+        )?);
+        Some(BodyKey {
+            capture_count: program.capture_count,
+            target_widths: program.target_widths.clone(),
+            result_count: program.result_count,
+            regions,
+        })
+    }
+
+    fn region_key(
+        &mut self,
+        register_count: usize,
+        ops: &[LinearOp],
+        interned: &mut HashMap<BodyKey, usize>,
+    ) -> Option<RegionKey> {
+        let mut steps = Vec::new();
+        let mut ordinary_begin = 0;
+        for (index, op) in ops.iter().enumerate() {
+            if let LinearOp::FunctionConditional {
+                program,
+                dst_start,
+                capture_start,
+            } = op
+            {
+                append_ordinary(&mut steps, &ops[ordinary_begin..index])?;
+                steps.push(RegionStep::Conditional {
+                    region: self.intern(program, interned)?,
+                    dst_start: *dst_start,
+                    capture_start: *capture_start,
+                });
+                ordinary_begin = index + 1;
+            } else if !closed_in_conditional(op) {
+                return None;
+            }
+        }
+        append_ordinary(&mut steps, &ops[ordinary_begin..])?;
+        Some(RegionKey {
+            register_count,
+            steps,
+        })
+    }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct BodyKey {
+    capture_count: usize,
+    target_widths: Box<[usize]>,
+    result_count: usize,
+    regions: Vec<RegionKey>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct RegionKey {
+    register_count: usize,
+    steps: Vec<RegionStep>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum RegionStep {
+    Ordinary(OperationIdentity),
+    Conditional {
+        region: usize,
+        dst_start: Reg,
+        capture_start: Reg,
+    },
+}
+
+fn append_ordinary(steps: &mut Vec<RegionStep>, ops: &[LinearOp]) -> Option<()> {
+    if !ops.is_empty() {
+        steps.push(RegionStep::Ordinary(OperationIdentity::new(ops)?));
+    }
+    Some(())
+}
+
+// Admit the closed scalar and tensor operations. Loops and an AD seed frame
+// have separate register/argument conventions and keep their own emission.
+fn closed_in_conditional(op: &LinearOp) -> bool {
+    use LinearOp::*;
+    match op {
+        Const { .. }
+        | LoadTime { .. }
+        | LoadY { .. }
+        | LoadP { .. }
+        | LoadIndexedP { .. }
+        | LoadIndexedRegister { .. }
+        | Move { .. }
+        | LoadFunctionConditionalCapture { .. }
+        | LoadFunctionConditionalCaptureRange { .. }
+        | Unary { .. }
+        | Binary { .. }
+        | Compare { .. }
+        | Select { .. }
+        | LinearSolveComponent { .. }
+        | DotProduct { .. }
+        | MatrixMultiply { .. }
+        | TensorBinary { .. }
+        | TensorIntegerPower { .. }
+        | TensorCross { .. }
+        | TensorTranspose { .. }
+        | TensorConcatenate { .. }
+        | TensorUpdate { .. }
+        | TensorFill { .. }
+        | TensorIdentity { .. }
+        | TableBounds { .. }
+        | TableLookup { .. }
+        | TableLookupSlope { .. }
+        | TableNextEvent { .. }
+        | RandomInitialState { .. }
+        | RandomResult { .. }
+        | RandomState { .. }
+        | ImpureRandomInit { .. }
+        | ImpureRandom { .. }
+        | ImpureRandomInteger { .. }
+        | PureCall { .. }
+        | PureCallDirectional { .. }
+        | PureCallObservation { .. }
+        | StoreOutput { .. }
+        | StoreOutputRange { .. } => true,
+        TensorLoad { seed_start, .. } => seed_start.is_none(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;

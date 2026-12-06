@@ -119,7 +119,37 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {% else %}NULL{% endfor -%}
 {%- endmacro %}
 
-{%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false, lane_seed_slots=none) %}
+{%- macro conditional_body(op, error_status, observation_mode=1, device=false, lane_seed_slots=none, outline=none) %}
+        double fc_out[{{ op.result_count if op.result_count > 0 else 1 }}];
+        int fc_taken = 0;
+        (void)fc_captures;
+{%- for arm in op.arms %}
+        if (!fc_taken) {
+            double fc_cond[1];
+            {
+                double r[{{ arm.condition.register_count if arm.condition.register_count > 0 else 1 }}];
+{%- for region_op in arm.condition.ops %}
+{{ scalar_op(region_op, "fc_cond", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots, outline=outline) }}
+{%- endfor %}
+            }
+            if (fc_cond[0] != 0.0) {
+                double r[{{ arm.result.register_count if arm.result.register_count > 0 else 1 }}];
+                fc_taken = 1;
+{%- for region_op in arm.result.ops %}
+{{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots, outline=outline) }}
+{%- endfor %}
+            }
+        }
+{%- endfor %}
+        if (!fc_taken) {
+            double r[{{ op.fallback.register_count if op.fallback.register_count > 0 else 1 }}];
+{%- for region_op in op.fallback.ops %}
+{{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots, outline=outline) }}
+{%- endfor %}
+        }
+{%- endmacro %}
+
+{%- macro scalar_op(op, output="m->derivative", error_status="fmi3Error", targets=none, observation_mode=1, device=false, lane_seed_slots=none, outline=none) %}
 {%- if op.passed_away is defined and op.passed_away %}
 {#- A pure call reads this range where its values already are. #}
 {%- elif op.kind == "Const" %}    r[{{ op.dst }}] = {{ scalar_const(op) }};
@@ -326,38 +356,18 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {#- A checked function conditional runs each condition region in order and
     only the selected result region, each in its own register file; the
     captures are the enclosing registers the regions read. #}
-{%- elif op.kind == "FunctionConditional" %}    {
+{%- elif op.kind == "FunctionConditional" %}
+{%- set region = (outline[op.conditional_region] | default(none)) if outline is not none else none %}
+{%- if region is not none %}    {
+        if (rmc_event_conditional_{{ region }}(m, r + {{ op.capture_start }}, r + {{ op.dst }}) != 0) return {{ error_status }};
+    }
+{%- else %}    {
         double *const fc_outer = r;
         const double *const fc_captures = r + {{ op.capture_start }};
-        double fc_out[{{ op.result_count if op.result_count > 0 else 1 }}];
-        int fc_taken = 0;
-        (void)fc_captures;
-{%- for arm in op.arms %}
-        if (!fc_taken) {
-            double fc_cond[1];
-            {
-                double r[{{ arm.condition.register_count if arm.condition.register_count > 0 else 1 }}];
-{%- for region_op in arm.condition.ops %}
-{{ scalar_op(region_op, "fc_cond", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots) }}
-{%- endfor %}
-            }
-            if (fc_cond[0] != 0.0) {
-                double r[{{ arm.result.register_count if arm.result.register_count > 0 else 1 }}];
-                fc_taken = 1;
-{%- for region_op in arm.result.ops %}
-{{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots) }}
-{%- endfor %}
-            }
-        }
-{%- endfor %}
-        if (!fc_taken) {
-            double r[{{ op.fallback.register_count if op.fallback.register_count > 0 else 1 }}];
-{%- for region_op in op.fallback.ops %}
-{{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots) }}
-{%- endfor %}
-        }
+{{ conditional_body(op, error_status, observation_mode, device, lane_seed_slots, outline) }}
         for (size_t k=0; k<{{ op.result_count }}; ++k) fc_outer[{{ op.dst }}+k] = fc_out[k];
     }
+{%- endif %}
 {#- Function folds follow `eval_function_fold`: the carried tuple starts from
     its seed, every point of the rectangular row-major domain runs the update
     region in its own register file and writes the complete next tuple, and

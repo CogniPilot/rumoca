@@ -156,6 +156,14 @@ Proposed direct-native guest extensions (not yet implemented or qualified):
 | ME-LSW-006b | The pinned `wit-bindgen` 0.43.0 canonical export macro is the fixed leaf's generated ABI boundary. Its export names, unsafe ABI functions and blocks receive an allowance only inside a dedicated module containing that generated export invocation and its type imports. The handwritten adapter and retained resource keep the ordinary unsafe-code policy. Adapter implementation types are crate-visible, not additional public constructors or admission capabilities | `rumoca-runtime-fmi-ls` generated WIT export module | Actual WASIP2 complete-world trait/export compilation under workspace unsafe-code and unreachable-public-item lints; no crate-wide allowance or handwritten unsafe operations |
 
 
+The scalar event profile may outline a checked discrete RHS or guarded
+assignment conditional with a closed capture frame. Solve derives body identities from the checked region
+operations, literal bits, call issuers, ordered arms, and nested body
+identities. An outlined call evaluates its own captures, executes its selected
+arm, and publishes its own result only after successful execution. Reusing
+the body does not reuse its value or change the event schedule. A region that
+requires another execution frame retains its original rendering.
+
 ME-EVENT-002 distinguishes the hidden initialization-mode lane from authored
 `initial()` event logic. C admission uses the canonical Solve-model visitor
 and parameter-read footprints to prove that every mode read belongs to a

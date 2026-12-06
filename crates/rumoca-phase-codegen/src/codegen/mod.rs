@@ -48,6 +48,7 @@ pub use wgsl_assignment::render_wgsl_value_function;
 #[cfg(test)]
 mod solve_render_fixture_tests;
 pub use native_fmi_renderer::NativeFmiTemplateRenderer;
+mod event_conditional_regions;
 #[cfg(test)]
 mod native_range_render_tests;
 #[cfg(test)]
