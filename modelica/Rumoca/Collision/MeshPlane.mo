@@ -71,11 +71,32 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
     output Real gap[3](each unit = "m");
     output Real count "Contact count in the same evaluation as the witness coordinates";
   protected
+    Integer vertex;
+  algorithm
+    (point, gap, count, vertex) := contactsWithSupport(vertices, edgeStart, neighbor,
+      firstVertex, meshOrigin, meshRotation, meshRadius, planeOrigin, planeNormal, margin);
+  end contacts;
+
+  function contactsWithSupport "Also return the original support vertex for a finite plane clip"
+    input Real vertices[:, 3];
+    input Real edgeStart[size(vertices, 1) + 1];
+    input Real neighbor[:];
+    input Integer firstVertex;
+    input Real meshOrigin[3];
+    input Real meshRotation[3, 3];
+    input Real meshRadius(unit = "m");
+    input Real planeOrigin[3];
+    input Real planeNormal[3] "Unit outward normal in world coordinates";
+    input Real margin(unit = "m") = 0;
+    output Real point[3, 3];
+    output Real gap[3](each unit = "m");
+    output Real count;
+    output Integer vertex "Zero if the broad phase did not query a support vertex";
+  protected
     Real centerGap;
     Real direction[3];
     Real best;
     Real witness[3];
-    Integer vertex;
     Integer prior;
     Integer edge;
     Integer limit;
@@ -84,6 +105,7 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
     point := zeros(3, 3);
     gap := zeros(3);
     count := 0;
+    vertex := 0;
     centerGap := planeNormal * (meshOrigin - planeOrigin);
     if centerGap - meshRadius > margin then
       return;
@@ -116,7 +138,7 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
       edge := edge + 1;
     end while;
     count := active;
-  end contacts;
+  end contactsWithSupport;
 
   function contactBatch "Contact manifolds for convex meshes sharing an infinite plane"
     input Real vertices[:, 3] "Packed convex hull vertices";

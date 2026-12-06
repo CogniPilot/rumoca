@@ -276,6 +276,7 @@ protected
     Real planeGap;
     Real upSupport;
     Integer unused;
+    Integer penetratingSupport;
     Real projected[3];
   algorithm
     point := zeros(3,3);
@@ -292,7 +293,7 @@ protected
         return;
       end if;
     end if;
-    (possiblePoint,possibleGap,possibleCount) := MeshPlane.contacts(vertices,edgeStart,neighbor,
+    (possiblePoint,possibleGap,possibleCount,penetratingSupport) := MeshPlane.contactsWithSupport(vertices,edgeStart,neighbor,
       first,center,rotation,radius,triangle[1,:],n,margin);
     for i in 1:3 loop
       if i>possibleCount then
@@ -310,7 +311,7 @@ protected
     // deck edge even when its endpoints project to opposite sides.
     if count==0 and possibleCount>0 then
       (point,gap,count) := edgeWitnesses(vertices,edgeStart,neighbor,first,last,
-        center,rotation,radius,triangle,n,planeGap,margin);
+        center,rotation,radius,triangle,n,planeGap,margin,penetratingSupport);
     end if;
   end facetContacts;
 
@@ -327,19 +328,69 @@ protected
     input Real n[3];
     input Real planeGap;
     input Real margin;
+    input Integer penetratingSupport;
     output Real point[3,3];
     output Real gap[3];
     output Integer count;
   protected
     Real side[3];
+    Real sideDirection[3];
     Real projection;
     Real offset;
     Integer support;
+  algorithm
+    point := zeros(3,3);
+    gap := zeros(3);
+    count := 0;
+    for k in 1:3 loop
+      side := cross(n,triangle[mod(k,3)+1,:]-triangle[k,:]);
+      offset := side*(center-triangle[k,:]);
+      sideDirection := transpose(rotation)*side;
+      // The known hull vertex certifies intersection of this halfspace
+      // when it lies inside. Search for the extremum only on the other sides.
+      if offset+sideDirection*vertices[penetratingSupport,:] < 0 then
+        (support,projection) := MeshPlane.supportVertex(vertices,edgeStart,neighbor,first,sideDirection);
+        if offset+projection < -1e-12*(1+abs(offset)+abs(projection)) then
+          return;
+        end if;
+      end if;
+    end for;
+
+    // Keep traversal storage local to a hull. Use a smaller fixed workspace
+    // for common hull sizes and the complete packed capacity for larger hulls.
+    if min(size(vertices,1),2048) >= last - first + 1 then
+      (point,gap,count) := clipPenetratingEdges(vertices,edgeStart,neighbor,first,last,
+        center,rotation,radius,triangle,n,planeGap,margin,penetratingSupport,min(size(vertices,1),2048));
+    else
+      (point,gap,count) := clipPenetratingEdges(vertices,edgeStart,neighbor,first,last,
+        center,rotation,radius,triangle,n,planeGap,margin,penetratingSupport,size(vertices,1));
+    end if;
+  end edgeWitnesses;
+
+  function clipPenetratingEdges
+    input Real vertices[:,3];
+    input Real edgeStart[size(vertices,1)+1];
+    input Real neighbor[:];
+    input Integer first;
+    input Integer last;
+    input Real center[3];
+    input Real rotation[3,3];
+    input Real radius;
+    input Real triangle[3,3];
+    input Real n[3];
+    input Real planeGap;
+    input Real margin;
+    input Integer penetratingSupport;
+    input Integer capacity;
+    output Real point[3,3];
+    output Real gap[3];
+    output Integer count;
+  protected
     Real localNormal[3];
     Real capMargin;
-    Boolean cap[size(vertices,1)];
-    Boolean starts[size(vertices,1)];
-    Integer queue[size(vertices,1)];
+    Boolean cap[capacity];
+    Boolean starts[capacity];
+    Integer queue[capacity];
     Integer filled;
     Integer read;
     Integer beginVertex;
@@ -360,27 +411,17 @@ protected
     point := zeros(3,3);
     gap := zeros(3);
     count := 0;
-    for k in 1:3 loop
-      side := cross(n,triangle[mod(k,3)+1,:]-triangle[k,:]);
-      offset := side*(center-triangle[k,:]);
-      (support,projection) := MeshPlane.supportVertex(vertices,edgeStart,neighbor,first,transpose(rotation)*side);
-      if offset+projection < -1e-12*(1+abs(offset)+abs(projection)) then
-        return;
-      end if;
-    end for;
-
     // The sublevel set of a linear coordinate on a convex hull is connected
     // in its edge graph. Expand from minimum signed distance and visit only
     // the edges with at least one endpoint in the penetrating cap. The guard
     // includes roundoff from transforming a vertex before the final gap test.
     localNormal := transpose(rotation)*n;
     capMargin := margin+1e-12*(1+abs(planeGap)+radius);
-    (support,projection) := MeshPlane.supportVertex(vertices,edgeStart,neighbor,first,-localNormal);
-    cap := fill(false,size(vertices,1));
-    starts := fill(false,size(vertices,1));
-    queue := fill(0,size(vertices,1));
-    queue[1] := support;
-    cap[support] := true;
+    cap := fill(false,capacity);
+    starts := fill(false,capacity);
+    queue := fill(0,capacity);
+    queue[1] := penetratingSupport;
+    cap[penetratingSupport-first+1] := true;
     read := 1;
     filled := 1;
     beginVertex := last;
@@ -391,13 +432,13 @@ protected
       while edge<integer(edgeStart[i+1]) loop
         j := integer(neighbor[edge]);
         start := min(i,j);
-        starts[start] := true;
+        starts[start-first+1] := true;
         beginVertex := min(beginVertex,start);
         endVertex := max(endVertex,start);
-        if not cap[j] and planeGap+localNormal*vertices[j,:]<=capMargin then
+        if not cap[j-first+1] and planeGap+localNormal*vertices[j,:]<=capMargin then
           filled := filled+1;
           queue[filled] := j;
-          cap[j] := true;
+          cap[j-first+1] := true;
         end if;
         edge := edge+1;
       end while;
@@ -410,13 +451,13 @@ protected
     normals := zeros(3,3);
     i := beginVertex;
     while i<=endVertex loop
-      if starts[i] then
+      if starts[i-first+1] then
         a := center+rotation*vertices[i,:];
         ga := n*(a-triangle[1,:]);
         edge := integer(edgeStart[i]);
         while edge<integer(edgeStart[i+1]) loop
           j := integer(neighbor[edge]);
-          if j>i and (cap[i] or cap[j]) then
+          if j>i and (cap[i-first+1] or cap[j-first+1]) then
             b := center+rotation*vertices[j,:];
             gb := n*(b-triangle[1,:]);
             if min(ga,gb)<=margin then
@@ -432,7 +473,7 @@ protected
       end if;
       i := i+1;
     end while;
-  end edgeWitnesses;
+  end clipPenetratingEdges;
 
   function clipEdge "Intersect a hull edge with the facet's normal extrusion"
     input Real a[3];
