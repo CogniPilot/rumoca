@@ -11,6 +11,7 @@ mod assigned_payloads;
 mod fold_edit;
 mod fold_limit;
 mod matrix_rows;
+mod region_dispatch;
 mod register_uses;
 mod scalar;
 mod span;
@@ -258,6 +259,8 @@ pub struct SolvePrintPlan {
     fold_limits: BTreeMap<usize, fold_limit::FoldLimit>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     static_axis_ends: BTreeMap<usize, Vec<Option<i64>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    assigned_dispatches: BTreeMap<usize, region_dispatch::AssignedDispatch>,
     #[serde(skip_serializing_if = "matrix_rows::MatrixRows::is_empty")]
     matrix_rows: matrix_rows::MatrixRows,
     #[serde(skip_serializing_if = "assigned_payloads::AssignedPayloadBorrows::is_empty")]
@@ -368,6 +371,13 @@ impl SolvePrintPlan {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, op)| Some((i, fold_limit::static_axis_ends(op.operation())?)))
+                .collect(),
+            assigned_dispatches: operations
+                .iter()
+                .enumerate()
+                .filter_map(|(i, op)| {
+                    Some((i, region_dispatch::AssignedDispatch::of(op.operation())?))
+                })
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
             assigned_payloads: assigned_payloads::AssignedPayloadBorrows::of(
