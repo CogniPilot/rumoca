@@ -122,3 +122,31 @@ fn user_guide_cargo_excerpts_name_a_workspace_crate_from_this_repository() {
         );
     }
 }
+
+/// A target.toml `[[files]]` excerpt is checked by the target manifest front
+/// door, inside the smallest manifest the page describes it in: an
+/// `ir = "dae"` target, the only IR whose entries may take `each`.
+#[test]
+fn user_guide_target_manifest_excerpts_parse_as_a_dae_target() {
+    use rumoca_compile::codegen::targets::{TargetFileEach, parse_target_manifest};
+    let fences = toml_fences_with_profile("target-manifest-toml");
+    assert_eq!(fences.len(), 1, "review new target manifest excerpts");
+    for fence in fences {
+        let location = format!("{}:{}", fence.page.display(), fence.line);
+        assert!(
+            fence.source.starts_with("[[files]]\n"),
+            "{location}: a [[files]] entry"
+        );
+        let manifest = parse_target_manifest(&format!(
+            "version = 1\nir = \"dae\"\n\n[capabilities]\n\n{}",
+            fence.source
+        ))
+        .unwrap_or_else(|error| panic!("{location}: {error:#}"));
+        assert_eq!(manifest.files.len(), 1, "{location}");
+        assert_eq!(
+            manifest.files[0].each,
+            Some(TargetFileEach::Function),
+            "{location}"
+        );
+    }
+}

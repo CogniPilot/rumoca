@@ -26,6 +26,11 @@
       "owner": "guide-cargo",
       "scope": "Cargo.toml dependency excerpt: one [dependencies] line naming a workspace crate by its package name, from github.com/CogniPilot/rumoca at a pinned rev. Not a Rumoca configuration; not built by the guide tests."
     },
+    "target-manifest-toml": {
+      "classification": "target-manifest",
+      "owner": "guide-target-manifest",
+      "scope": "target.toml [[files]] excerpt: parsed by the target manifest front door inside the minimal ir = \"dae\" manifest the page describes. Not a scenario configuration; not rendered by the guide tests."
+    },
     "environment-setup-bash": {
       "classification": "environment-setup",
       "owner": "package-install",
@@ -112,6 +117,7 @@
     {"page": "codegen/custom-targets.md", "language": "bash", "source_sha256": "db957192b6486608de09294de51045874aadb92c62e72dcd0e326e0fe7a780fb", "profile": "project-template-bash", "source_line_count": 1},
     {"page": "codegen/custom-targets.md", "language": "bash", "source_sha256": "5f0cab1aae832750e073ce61cbbcc9cfc4bfee80dfca3021c66eb54641668950", "profile": "project-template-bash", "source_line_count": 1},
     {"page": "codegen/custom-targets.md", "language": "bash", "source_sha256": "717d74d4fe3d8c459fd1b767a017e00e0ce46d35e197f922760be09dec916f31", "profile": "project-template-bash", "source_line_count": 1},
+    {"page": "codegen/custom-targets.md", "language": "toml", "source_sha256": "c05708d431cad6ec8ba2bf4022c6963602d5c5ef4a27288a4c8abfc084160112", "profile": "target-manifest-toml", "source_line_count": 4},
     {"page": "codegen/galec-efmi.md", "language": "bash", "source_sha256": "ae8b1743725700cdfdd6db216d45ed93a2d7b038007d095e6dc7271335011005", "profile": "project-template-bash", "source_line_count": 3},
     {"page": "codegen/galec-efmi.md", "language": "text", "source_sha256": "84d08ced2a57bbc2ee4ba5d0420e6758f61d400e982538f62a0a61928e10e0b4", "profile": "explanatory-output-text", "source_line_count": 7},
     {"page": "codegen/galec-efmi.md", "language": "bash", "source_sha256": "a1eed5a3a3dfd4166c43082e1cea8611e701d114beb916b993ab4c320488d394", "profile": "executable-command-bash", "source_line_count": 5},
