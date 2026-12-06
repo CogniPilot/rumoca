@@ -111,12 +111,20 @@ protected
     input Real residual[size(jacobian, 1)];
     output Real force[size(residual, 1)];
     output Real gradient[size(massCorrection, 1)];
+  protected
+    Real generalizedForce;
   algorithm
     for i in 1:size(residual, 1) loop
       force[i] := if transition[i] > 0 then -projectedResidual(residual[i], transition[i]) / regularization[i]
         else max(0, -residual[i] / regularization[i]);
     end for;
-    gradient := massCorrection - transpose(jacobian) * force;
+    for column in 1:size(jacobian, 2) loop
+      generalizedForce := 0;
+      for row in 1:size(jacobian, 1) loop
+        generalizedForce := generalizedForce + jacobian[row, column] * force[row];
+      end for;
+      gradient[column] := massCorrection[column] - generalizedForce;
+    end for;
   end evaluate;
 
   function newtonStep
