@@ -10,7 +10,7 @@
 
 use crate::{LinearOp, Reg, SolveEventActionKind, SolveProblem, SolvePureCallSite, UnaryOp};
 
-use super::{constant_boolean, evaluate_boolean};
+use super::{constant_boolean, guard_truth_table};
 
 pub(super) fn covered_programs(problem: &SolveProblem) -> Vec<usize> {
     let [clock_activation] = problem.clocks.activation_parameter_indices.as_slice() else {
@@ -147,8 +147,7 @@ fn clock_observation(ops: &[LinearOp], lane: usize) -> Option<(Invocation<'_>, &
     };
     if program.capture_count != 1
         || dst != src
-        || evaluate_boolean(activation, *capture_start, Some((lane, true))) != Some(true)
-        || evaluate_boolean(activation, *capture_start, Some((lane, false))) != Some(false)
+        || guard_truth_table(activation, *capture_start, Some(lane)) != Some([false, true])
     {
         return None;
     }

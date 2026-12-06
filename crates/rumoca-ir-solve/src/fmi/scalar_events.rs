@@ -349,42 +349,41 @@ fn constant_boolean(operations: &[LinearOp]) -> Option<bool> {
     let (LinearOp::StoreOutput { src }, calculation) = operations.split_last()? else {
         return None;
     };
-    evaluate_boolean(calculation, *src, None)
+    let [inactive, active] = guard_truth_table(calculation, *src, None)?;
+    (inactive == active).then_some(inactive)
 }
 
-fn evaluate_boolean(
+/// Construct the complete Boolean function of one clock lane. Each register
+/// holds the guard's truth values for an inactive and an active clock.
+fn guard_truth_table(
     calculation: &[LinearOp],
     output: crate::Reg,
-    clock: Option<(usize, bool)>,
-) -> Option<bool> {
-    let mut registers: Vec<bool> = Vec::with_capacity(calculation.len());
+    clock_lane: Option<usize>,
+) -> Option<[bool; 2]> {
+    let mut registers: Vec<[bool; 2]> = Vec::with_capacity(calculation.len());
     for op in calculation {
         let (dst, value) = match *op {
-            LinearOp::Const { dst, value } => (dst, value != 0.0),
-            LinearOp::LoadP { dst, index } => (dst, clock.filter(|(lane, _)| *lane == index)?.1),
+            LinearOp::Const { dst, value } => (dst, [value != 0.0; 2]),
+            LinearOp::LoadP { dst, index } if Some(index) == clock_lane => (dst, [false, true]),
             LinearOp::Unary {
                 dst,
                 op: UnaryOp::Not,
                 arg,
-            } => (dst, !*registers.get(arg as usize)?),
+            } => (dst, registers.get(arg as usize)?.map(|value| !value)),
             LinearOp::Binary {
                 dst,
-                op: BinaryOp::And,
+                op: op @ (BinaryOp::And | BinaryOp::Or),
                 lhs,
                 rhs,
-            } => (
-                dst,
-                *registers.get(lhs as usize)? && *registers.get(rhs as usize)?,
-            ),
-            LinearOp::Binary {
-                dst,
-                op: BinaryOp::Or,
-                lhs,
-                rhs,
-            } => (
-                dst,
-                *registers.get(lhs as usize)? || *registers.get(rhs as usize)?,
-            ),
+            } => {
+                let lhs = registers.get(lhs as usize)?;
+                let rhs = registers.get(rhs as usize)?;
+                let table = std::array::from_fn(|i| match op {
+                    BinaryOp::And => lhs[i] && rhs[i],
+                    _ => lhs[i] || rhs[i],
+                });
+                (dst, table)
+            }
             _ => return None,
         };
         if dst as usize != registers.len() {

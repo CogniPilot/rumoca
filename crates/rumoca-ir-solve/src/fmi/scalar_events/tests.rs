@@ -3,6 +3,43 @@ use crate::{
     SolveVariableValueKind as Kind, VarLayout,
 };
 
+#[test]
+fn clock_guard_proof_distinguishes_identity_negation_and_constants() {
+    use crate::{BinaryOp, LinearOp, UnaryOp};
+
+    let guard = [
+        LinearOp::LoadP { dst: 0, index: 2 },
+        LinearOp::Unary {
+            dst: 1,
+            op: UnaryOp::Not,
+            arg: 0,
+        },
+        LinearOp::Binary {
+            dst: 2,
+            op: BinaryOp::Or,
+            lhs: 0,
+            rhs: 1,
+        },
+        LinearOp::Binary {
+            dst: 3,
+            op: BinaryOp::And,
+            lhs: 0,
+            rhs: 1,
+        },
+    ];
+    for (output, table) in [[false, true], [true, false], [true, true], [false, false]]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            super::guard_truth_table(&guard, output as crate::Reg, Some(2)),
+            Some(table)
+        );
+    }
+    assert_eq!(super::guard_truth_table(&guard, 0, Some(1)), None);
+    assert_eq!(super::guard_truth_table(&guard, 0, None), None);
+}
+
 fn input(base: usize, count: usize, kind: Kind) -> SolveVariableStorageRun {
     SolveVariableStorageRun {
         base: ScalarSlot::P {
