@@ -253,25 +253,77 @@ mod tests {
     fn a_reader_follows_its_tool_exit_status() {
         let dir = tempfile::tempdir().expect("temporary directory");
         let profile = dir.path().join("a.profraw");
-        let tool = |name: &str, body: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write a tool");
-            let mut permissions = std::fs::metadata(&path).expect("tool").permissions();
-            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-            std::fs::set_permissions(&path, permissions).expect("make it runnable");
-            path
-        };
-        let accepts = tool("accepts", "exit 0");
-        let rejects = tool("rejects", "printf '\\n  bad header\\nmore\\n' >&2; exit 1");
-        let silent = tool("silent", "exit 1");
-        assert_eq!(llvm_profdata_reader(accepts)(&profile), Ok(()));
+        let accepts = stand_in_tool(dir.path(), "accepts", "exit 0");
+        let rejects = stand_in_tool(
+            dir.path(),
+            "rejects",
+            "printf '\\n  bad header\\nmore\\n' >&2; exit 1",
+        );
+        let silent = stand_in_tool(dir.path(), "silent", "exit 1");
+        assert_eq!(read_retrying_busy(accepts, &profile), Ok(()));
         assert_eq!(
-            llvm_profdata_reader(rejects)(&profile),
+            read_retrying_busy(rejects, &profile),
             Err("bad header".to_string())
         );
         assert_eq!(
-            llvm_profdata_reader(silent)(&profile),
+            read_retrying_busy(silent, &profile),
             Err("unreadable".to_string())
         );
+    }
+
+    /// A tool another handle still has open for writing cannot be run
+    /// (ETXTBSY); the rows retry exactly that error until the handle closes.
+    /// Linux only: macOS runs a file that is open for writing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tool_still_open_for_writing_is_run_once_it_is_closed() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let profile = dir.path().join("a.profraw");
+        let accepts = stand_in_tool(dir.path(), "accepts", "exit 0");
+        let writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&accepts)
+            .expect("open the tool for writing");
+        let busy = llvm_profdata_reader(accepts.clone())(&profile).expect_err("busy");
+        assert!(busy.contains(TEXT_FILE_BUSY), "{busy}");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(writer);
+        });
+        assert_eq!(read_retrying_busy(accepts, &profile), Ok(()));
+        release.join().expect("release the tool");
+    }
+
+    /// ETXTBSY as `std::io::Error` prints it on Linux.
+    #[cfg(unix)]
+    const TEXT_FILE_BUSY: &str = "os error 26";
+
+    /// Writes an executable shell script named `name` under `dir`.
+    #[cfg(unix)]
+    fn stand_in_tool(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write a tool");
+        let mut permissions = std::fs::metadata(&path).expect("tool").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&path, permissions).expect("make it runnable");
+        path
+    }
+
+    /// Reads `profile` with `tool`, retrying only ETXTBSY for up to 2 s. A test
+    /// thread that forks while a tool is open for writing holds that handle in
+    /// its child until the child execs, so a freshly written tool can be busy
+    /// for a moment in a multithreaded test binary.
+    #[cfg(unix)]
+    fn read_retrying_busy(tool: PathBuf, profile: &Path) -> Result<(), String> {
+        let read = llvm_profdata_reader(tool);
+        for _ in 0..200 {
+            match read(profile) {
+                Err(error) if error.contains(TEXT_FILE_BUSY) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                result => return result,
+            }
+        }
+        read(profile)
     }
 }
