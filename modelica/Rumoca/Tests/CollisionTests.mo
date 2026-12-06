@@ -27,6 +27,28 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       assert(max(abs(normal - expectedNormal)) < 1e-10, "Convex normal must point from B to A");
       passed := true;
     end check;
+    function checkContactCertificate
+      output Boolean passed;
+    protected
+      Real gap;
+      Real pointA[3];
+      Real pointB[3];
+      Real normal[3];
+      Boolean converged;
+      Real boxA[8, 3];
+      Real boxB[8, 3];
+    algorithm
+      boxA := ConvexPolytope.boxVertices(zeros(3), identity(3), fill(0.5, 3));
+      boxB := ConvexPolytope.boxVertices({1.5, 1.7, 0.2}, identity(3), fill(0.5, 3));
+      (gap, pointA, pointB, normal, converged) := ConvexPolytope.contact(boxA, boxB, {-1.5, -1.7, -0.2});
+      assert(converged and gap > 0 and gap <= sqrt(0.5^2 + 0.7^2) + 1e-12,
+        "Contact query must certify separation with a conservative bound");
+      boxB := ConvexPolytope.boxVertices({0.75, 0, 0}, identity(3), fill(0.5, 3));
+      (gap, pointA, pointB, normal, converged) := ConvexPolytope.contact(boxA, boxB, {-0.75, 0, 0});
+      assert(converged and abs(gap + 0.25) < 1e-10 and max(abs(pointA - pointB - gap * normal)) < 1e-10,
+        "Contact query must retain penetration depth and both witnesses");
+      passed := true;
+    end checkContactCertificate;
   initial algorithm
     assert(check({1.5, 0.3, 0.2}, identity(3), fill(0.5, 3), 0.5, {-1, 0, 0}),
       "Separated axis-aligned boxes");
@@ -34,6 +56,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       "Penetrating axis-aligned boxes");
     assert(check({0.6, 0.6, 0.1}, rotation, {0.2, 0.2, 0.25}, 0.2 * c - 0.2, {-c, -c, 0}),
       "Rotated boxes contacting across a corner");
+    assert(checkContactCertificate(), "Contact-only query certificates");
   end FiniteConvexGap;
 
   model FiniteFeatureClip "Clip an edge and a face against a finite reference face"

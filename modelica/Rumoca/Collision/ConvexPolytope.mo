@@ -74,12 +74,33 @@ for its use with the convex distance simplex.</p>
 </html>"));
   end signedDistance;
 
+  function contact "Find penetration witnesses, or certify that the shapes are separated"
+    input Real verticesA[:, 3];
+    input Real verticesB[:, 3];
+    input Real centerDifference[3];
+    input Real tolerance = 1e-12;
+    input Integer maxIterations = 35;
+    output Real gap "Signed penetration, or a positive lower bound on separation";
+    output Real pointA[3] "Contact witness when gap is negative";
+    output Real pointB[3] "Contact witness when gap is negative";
+    output Real normal[3] "Normal from B to A, or a separating direction";
+    output Boolean converged;
+  protected
+    Real featureA[3, 3];
+    Real featureB[3, 3];
+  algorithm
+    (gap, pointA, pointB, normal, converged, featureA, featureB) :=
+      signedDistanceWithFeatures(verticesA, verticesB, centerDifference, tolerance, maxIterations,
+        requireSeparationDistance = false);
+  end contact;
+
   function signedDistanceWithFeatures "Also return the two supporting features for manifold clipping"
     input Real verticesA[:, 3];
     input Real verticesB[:, 3];
     input Real centerDifference[3];
     input Real tolerance = 1e-12;
     input Integer maxIterations = 35;
+    input Boolean requireSeparationDistance = true "Compute an exact closest pair when the hulls are separated";
     output Real gap;
     output Real pointA[3];
     output Real pointB[3];
@@ -93,7 +114,7 @@ for its use with the convex distance simplex.</p>
     Integer count;
   algorithm
     (gap, pointA, pointB, converged, simplexA, simplexB, count, normal) :=
-      gjk(verticesA, verticesB, centerDifference, tolerance, maxIterations);
+      gjk(verticesA, verticesB, centerDifference, tolerance, maxIterations, requireSeparationDistance);
     featureA := zeros(3, 3);
     featureB := zeros(3, 3);
     if converged and gap == 0 and count > 1 then
@@ -232,6 +253,7 @@ protected
     input Real centerDifference[3];
     input Real tolerance;
     input Integer maxIterations;
+    input Boolean requireSeparationDistance = true;
     output Real gap;
     output Real pointA[3];
     output Real pointB[3];
@@ -246,6 +268,7 @@ protected
     Real points[4, 3];
     Real weights[4];
     Real lastGap;
+    Real separatingProjection;
     Integer indexA;
     Integer indexB;
     Integer nextCount;
@@ -268,6 +291,15 @@ protected
       indexB := supportVertex(verticesB, nearest, indexB);
       support := verticesA[indexA,:] - verticesB[indexB,:];
       lastGap := sqrt(nearest * nearest);
+      separatingProjection := nearest * support;
+      if not requireSeparationDistance and separatingProjection > tolerance * lastGap then
+        gap := separatingProjection / lastGap;
+        normal := nearest / lastGap;
+        pointA := zeros(3);
+        pointB := zeros(3);
+        converged := true;
+        return;
+      end if;
       // The support plane supplies a lower bound on the true distance.
       if count > 0 and nearest * (nearest - support) <= tolerance * lastGap then
         converged := true;
