@@ -79,7 +79,9 @@ fn scatter_updates_only_the_carried_array_after_a_successful_pass() {
     for (capture, last) in [(false, 4), (true, 4), (false, 5)] {
         let table = scatter(capture, last);
         let mut families = PureCallFamilies::new(&table).unwrap();
-        families.link_demands(&table, [], Default::default()).unwrap();
+        families
+            .link_demands(&table, [], Default::default())
+            .unwrap();
         let mut env = super::super::super::create_environment();
         env.add_template("fold_test", EMIT).unwrap();
         let mut source = env
