@@ -39,7 +39,7 @@ function connectedSolids({points, indices}) {
 
 // Keep the robot inertials, constraints and actuators exactly as supplied by Pollen.
 // Reference capture uses the same visual-mesh removal. Only the external scene changes.
-function sceneXml({source, solids}) {
+function sceneXml({source, solids, includeBall}) {
   const doc = new DOMParser().parseFromString(source, 'application/xml');
   if (doc.querySelector('parsererror')) throw Error('Invalid Pollen MJCF');
   const tree = doc.documentElement;
@@ -67,10 +67,12 @@ function sceneXml({source, solids}) {
     add(asset, 'mesh', {name, vertex: vertices.flatMap(v => v.map((x,j) => x-center[j])).join(' ')});
     add(world, 'geom', {name, type: 'mesh', mesh: name, pos: center.join(' ')});
   });
-  const ball = add(world, 'body', {name: 'ball', pos: '50 0 0.05'});
-  add(ball, 'freejoint', {name: 'ball_freejoint'});
-  add(ball, 'geom', {name: 'ball_geom', type: 'sphere', size: .05, mass: .03,
-    friction: '0.4 0.01 0.003', solref: '0.03 0.4', condim: 6});
+  if (includeBall) {
+    const ball = add(world, 'body', {name: 'ball', pos: '50 0 0.05'});
+    add(ball, 'freejoint', {name: 'ball_freejoint'});
+    add(ball, 'geom', {name: 'ball_geom', type: 'sphere', size: .05, mass: .03,
+      friction: '0.4 0.01 0.003', solref: '0.03 0.4', condim: 6});
+  }
   return {xml: new XMLSerializer().serializeToString(doc), files};
 }
 
@@ -85,10 +87,9 @@ function verifyPlant(model, reference) {
     'ls_tolerance','timestep','integrator']) assert.equal(model.opt[key], reference.opt[key], key);
 }
 
-async function main() {
-  const [glb, robot, mujoco, pinned, output] = process.argv.slice(2);
-  assert(output, 'Usage: node build-boardwalk-reference.cjs BOARDWALK.glb POLLEN_MJLAB MUJOCO_PACKAGE REFERENCE.mjb OUTPUT.mjb');
+async function buildBoardwalkReference({glb, robot, mujoco, pinned, output, jaw, deckOnly = false}) {
   const {loadBoardwalk} = await import('./extract-ocean-boardwalk.mjs');
+  const {attachOceanJaw, verifyOceanRobot} = await import('./ocean-microduck-jaw.mjs');
   const {mesh} = await loadBoardwalk(glb);
   const walk = connectedSolids(mesh('Walkable planks'));
   const bridge = connectedSolids(mesh('Helipad footbridge')).filter(vertices =>
@@ -100,7 +101,10 @@ async function main() {
   let scene;
   try {
     const page = await browser.newPage();
-    scene = await page.evaluate(sceneXml, {source: await readFile(join(robot, 'robot_allcollisions.xml'), 'utf8'), solids});
+    scene = await page.evaluate(sceneXml, {
+      source: await readFile(join(robot, 'robot_allcollisions.xml'), 'utf8'), solids, includeBall: !jaw,
+    });
+    if (jaw) scene.xml = await page.evaluate(attachOceanJaw, {xml: scene.xml, jaw, deckOnly});
   } finally {await browser.close();}
   const {default: loadMujoco} = await import(pathToFileURL(resolve(mujoco, 'mujoco.js')));
   const mj = await loadMujoco();
@@ -111,10 +115,20 @@ async function main() {
     vfs.addBuffer('reference.mjb', await readFile(pinned));
     reference = mj.MjModel.from_binary_path('reference.mjb', vfs);
     model = mj.MjModel.from_xml_string(scene.xml, vfs);
-    verifyPlant(model, reference);
+    if (jaw) verifyOceanRobot(model, reference, jaw);
+    else verifyPlant(model, reference);
     mj.mj_saveModel(model, '/deck.mjb', null);
     await writeFile(output, mj.FS.readFile('/deck.mjb'));
-    console.log(JSON.stringify({planks:walk.length, bridgePieces:bridge.length, geometries:model.ngeom, nq:model.nq, nv:model.nv}));
+    return {planks:walk.length, bridgePieces:bridge.length, geometries:model.ngeom, nq:model.nq, nv:model.nv, nu:model.nu};
   } finally {model?.delete();reference?.delete();vfs.delete();}
 }
-main().catch(error => {console.error(error);process.exitCode = 1;});
+
+module.exports = {buildBoardwalkReference};
+
+if (require.main === module) {
+  const [glb, robot, mujoco, pinned, output] = process.argv.slice(2);
+  assert(output, 'Usage: node build-boardwalk-reference.cjs BOARDWALK.glb POLLEN_MJLAB MUJOCO_PACKAGE REFERENCE.mjb OUTPUT.mjb');
+  buildBoardwalkReference({glb, robot, mujoco, pinned, output})
+    .then(result => console.log(JSON.stringify(result)))
+    .catch(error => {console.error(error);process.exitCode = 1;});
+}

@@ -656,7 +656,8 @@ the same revision locally. With the pinned simulator running at `POLLEN_URL`
 and Playwright on `NODE_PATH`, run these commands from this directory.
 
 ```sh
-node capture-pollen-constraints.cjs reference.json --reference="$POLLEN_URL"
+node capture-pollen-constraints.cjs reference.json --reference="$POLLEN_URL" \
+  --model-binary=reference.mjb
 node pack-ocean-microduck-hulls.mjs reference.json MicroDuckBoardwalkHulls.json
 ```
 
@@ -682,6 +683,92 @@ The reference uses closed convex solids for the 184 planks and 12
 footbridge components. Contact along those sidewalls may differ from
 the one-sided Modelica surface, even with the same deck layout and
 top vertex positions.
+
+### Fifteen-hinge closed-loop boardwalk comparison
+
+This benchmark compares the Ocean Web plant with a MuJoCo model whose fifteenth
+hinge uses the moving jaw's axis, mount, inertia and limits read from the Ocean
+FMU. It attaches the original Pollen lower-jaw hull in that frame while
+preserving its closed position. The remaining Pollen inertias, actuator
+settings, and collision hulls come from the pinned MJCF and are checked against
+the captured Pollen model. The executable sources and model assets come from
+independent installations and checkouts. [Pollen Robotics simulator source](https://huggingface.co/spaces/pollen-robotics/microduck-simulator/tree/efedf47f4d4ae52d17ad2e108a5b8795d41537a3) · [MuJoCo 3.11.0 solver](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html#constraint-solver)
+
+Both implementations start from the same state on the authored deck. The
+benchmark uses four 5 ms physics steps per 20 ms position command, the same
+single-threaded `velstand.onnx` policy, and zero water or grip load. Each
+closed-loop controller receives the state of its own engine. The run also
+replays the exact FMI position commands through MuJoCo and reports that mismatch
+separately. The initial geometry and a structurally exported 5 ms step are
+checked before interpreting trajectory error.
+
+The contact witnesses, native joint friction and limit handling differ between
+the two engines. The resulting time ratios describe this workload with those
+differences. The `--deck-only` option restricts MuJoCo contact pairs to the
+boardwalk and the ten Pollen ground-contact hulls. The normal run preserves the
+Pollen collision mask. [MuJoCo contact and friction computation](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html)
+
+From the repository root, build the three FMI 3 LS Wasm exports. `MSL` is the
+root of the Modelica Standard Library source tree.
+
+```sh
+fixture=infra/modelica_models/tools/collision_bench/mujoco
+world=modelica/Rumoca/Worlds/Ocean
+exports=/tmp/rumoca-ocean-boardwalk-fmu
+
+rumoca compile "$world/MicroDuckBoardwalkSystem.mo" \
+  --model Rumoca.Worlds.Ocean.MicroDuckBoardwalkSystem \
+  --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+rumoca compile "$world/MicroDuckWalkingSignals.mo" \
+  --model Rumoca.Worlds.Ocean.MicroDuckWalkingSignals \
+  --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+rumoca compile "$fixture/MicroDuckBoardwalkOneStep.mo" --model MicroDuckBoardwalkOneStep \
+  --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+
+taskset -c "$CPU" node "$fixture/compare-ocean-boardwalk.mjs" \
+  --glb "$BOARDWALK_GLB" --pollen-mjlab "$POLLEN_MJLAB" --reference "$POLLEN_REFERENCE_MJB" \
+  --mujoco "$MUJOCO_PACKAGE" --microduck-web "$MICRODUCK_WEB" --jco "$JCO_MODULE" \
+  --system "$exports/Rumoca_Worlds_Ocean_MicroDuckBoardwalkSystem.fmu" \
+  --signals "$exports/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu" \
+  --single-step "$exports/MicroDuckBoardwalkOneStep.fmu" --hulls "$BOARDWALK_HULLS_JSON" \
+  --ort "$ORT_WASM_DIRECTORY" --policy "$VELSTAND_ONNX" --output /tmp/rumoca-boardwalk-comparison
+```
+
+Supply the captured 14-hinge Pollen MJB and hull JSON from the workflow above.
+Use Playwright and Chromium, MuJoCo Wasm 3.11.0, Node 24, jco-transpile 0.23.0,
+and the ONNX Runtime Web 1.31.1 directory containing `ort.js` and the SIMD WASM
+files. The script verifies the pinned ONNX hash. The boardwalk asset used for
+the reported run has SHA-256
+`0254e32e6282c79125f817d12057d63d837bf354a79b04d6b916c079836527b6`.
+
+`report.json` records pose and contact discrepancies, eight alternating timing
+pairs, and their medians. Each pair runs 279 control ticks per engine and
+measures ticks 51–279 after a separate untimed walk. Physics timing covers the
+FMI `doStep` or four `mj_step` calls. Observation, inference, servo command and
+position/velocity/acceleration readback are timed separately. Both implementations
+run under the same Node Wasm engine on one pinned logical CPU.
+
+On an AMD Ryzen 9 5950X with Node 24.22.3, the deployed Ocean FMU ran at
+**20.95× realtime** and the MuJoCo workload ran at **32.91× realtime**.
+The deployed FMU has SHA-256
+`2f22c65528f91cd7726dbde08294af7f025e7abe3601d5a0e400513fdc316da8`.
+
+| Median per 20 ms control tick | Rumoca | MuJoCo |
+| --- | ---: | ---: |
+| Observe | 0.083 ms | 0.093 ms |
+| Infer | 0.107 ms | 0.107 ms |
+| Command | 0.104 ms | 0.063 ms |
+| Step physics | 0.545 ms | 0.319 ms |
+| Read back state | 0.119 ms | 0.016 ms |
+| Total | 0.955 ms | 0.608 ms |
+
+Both closed-loop runs stayed upright over 5.58 s. The largest trunk position
+difference was 32.90 mm, and the largest hinge position difference was 0.537 rad.
+The first 5 ms physics step had no terrain contact in either engine and separated
+the trunk positions by 1.15 μm. Contact counts differed by the first 20 ms tick.
+When replaying the same Rumoca position commands, MuJoCo fell at 1.64 s.
+Restricting MuJoCo to deck contacts produced the same trajectory comparison
+on this walk.
 
 ### Ocean MicroDuck water and rope loads
 
