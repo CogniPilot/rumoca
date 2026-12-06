@@ -16,7 +16,7 @@ model ArticulatedContactProbe
   output Boolean converged;
   output Real convergence "Numeric convergence flag for a single FMI read with the step results";
   output Real solverSteps[2] "Accepted Newton steps per supplied block";
-protected
+
   function solveRows
     input Real mass[:, size(mass, 1)];
     input Real jacobian[:, size(mass, 1)];

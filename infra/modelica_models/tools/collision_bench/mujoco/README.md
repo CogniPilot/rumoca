@@ -337,6 +337,21 @@ of `1.59e-13` in that warm-start run. The combined ground contact and
 assembly stage took 146 µs per step, down from 285 µs. The whole physics
 step fell from 799 to 653 µs across six trials.
 
+For the two-stage replay, build the combined ground and integration fixture.
+
+```sh
+rumoca compile "$fixture/MicroDuckGroundStepProbe.mo" --model MicroDuckGroundStepProbe \
+  --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-ground-step
+```
+
+Pass `--ground-and-step=/tmp/rumoca-ground-step/MicroDuckGroundStepProbe.fmu`
+alongside `--fused-motion`. The first FMU computes inertia, free acceleration
+and body poses. The second generates the contact manifolds, assembles the
+constraint rows, solves for acceleration and integrates the state. The
+48-by-26 Jacobian stays inside that FMU. Both layouts call the same Modelica
+contact law and solver. The paired CI replay checks the Newton iterations of
+the active solver and includes both session transfers in its physics time.
+
 The capture also stores the servo commands for the complete standing,
 walking, and sitting sequences. The ground replay feeds each computed
 state into the next substep. It reproduces 105 four-substep intervals and
