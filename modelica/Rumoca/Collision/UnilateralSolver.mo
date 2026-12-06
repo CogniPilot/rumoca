@@ -2,6 +2,8 @@
 // The scaled Newton termination follows MuJoCo 3.11.0's engine_solver.c.
 // Copyright 2021 DeepMind Technologies Limited
 // https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_solver.c
+// Initial acceleration selection follows the full-system primal comparison in engine_forward.c.
+// https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_forward.c#L880-L945
 within Rumoca.Collision;
 package UnilateralSolver "Newton solve for coupled contact and dry friction rows"
   function solve "Solve generalized acceleration with regularized constraint forces"
@@ -48,11 +50,40 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     output Boolean converged;
     output Integer steps "Accepted Newton steps";
   protected
+    Boolean warmSelected;
+  algorithm
+    assert(maxIterations > 0 and tolerance > 0 and lineSearchTolerance >= 0,
+      "The Newton iteration count and tolerance must be positive and the line search tolerance nonnegative");
+    assert(scaledTolerance >= 0, "The scaled Newton tolerance must be nonnegative");
+    warmSelected := useWarmAcceleration(mass, jacobian, regularization, reference,
+      free, frictionLimit, warmAcceleration);
+    (acceleration, force, converged, steps) := solveFromAcceleration(
+      mass, jacobian, regularization, reference, free, tolerance, maxIterations,
+      frictionLimit, if warmSelected then warmAcceleration else free,
+      lineSearchTolerance, scaledTolerance);
+  end solveWithStatistics;
+
+protected
+  function solveFromAcceleration "Run Newton from a selected acceleration"
+    input Real mass[:, size(mass, 1)];
+    input Real jacobian[:, size(mass, 1)];
+    input Real regularization[size(jacobian, 1)];
+    input Real reference[size(jacobian, 1)];
+    input Real free[size(mass, 1)];
+    input Real tolerance = 1e-10;
+    input Integer maxIterations = 24;
+    input Real frictionLimit[size(reference, 1)] = zeros(size(reference, 1));
+    input Real initialAcceleration[size(free, 1)] = free;
+    input Real lineSearchTolerance = 1e-26;
+    input Real scaledTolerance = 0;
+    output Real acceleration[size(free, 1)];
+    output Real force[size(reference, 1)];
+    output Boolean converged;
+    output Integer steps;
+  protected
     Real residual[size(reference, 1)];
     Real gradient[size(free, 1)];
     Real transition[size(reference, 1)];
-    Real warmCorrection[size(free, 1)];
-    Real warmResidual[size(reference, 1)];
     Real massCorrection[size(free, 1)];
     Real inertiaTrace;
     Real scale;
@@ -68,25 +99,9 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     Real upper[size(free, 1), size(free, 1)];
     Real direction[size(free, 1)];
   algorithm
-    assert(maxIterations > 0 and tolerance > 0 and lineSearchTolerance >= 0,
-      "The Newton iteration count and tolerance must be positive and the line search tolerance nonnegative");
-    assert(scaledTolerance >= 0, "The scaled Newton tolerance must be nonnegative");
-    for i in 1:size(reference, 1) loop
-      assert(regularization[i] > 0, "Constraint regularization must be positive");
-      assert(frictionLimit[i] >= 0, "Dry friction limits must be nonnegative");
-    end for;
     transition := regularization .* frictionLimit;
-    acceleration := free;
+    acceleration := initialAcceleration;
     residual := jacobian * acceleration - reference;
-    warmCorrection := warmAcceleration - free;
-    if max(abs(warmCorrection)) > 0 then
-      warmResidual := jacobian * warmAcceleration - reference;
-      if 0.5 * (warmCorrection * (mass * warmCorrection)) +
-        penaltyDifference(warmResidual, residual, regularization, transition) < 0 then
-        acceleration := warmAcceleration;
-        residual := warmResidual;
-      end if;
-    end if;
     massCorrection := mass * (acceleration - free);
     (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     inertiaTrace := sum(mass[i,i] for i in 1:size(mass, 1));
@@ -177,8 +192,9 @@ The caller supplies the assembled rows and maps the resulting multipliers to
 physical contact wrenches. Equality rows and elliptic cones require different
 cost terms.</p>
 </html>"));
-  end solveWithStatistics;
+  end solveFromAcceleration;
 
+public
   function solveTwoBlocks "Use two inertia blocks when all constraints respect their boundary"
     input Integer split "Number of coordinates in the first block";
     input Integer secondRowCapacity "Maximum constraint rows to pack for the second block";
@@ -223,6 +239,9 @@ cost terms.</p>
     Boolean inSecondBlock[rows];
     Integer secondCount;
     Boolean separate;
+    Boolean firstHasRows;
+    Boolean warmSelected;
+    Real firstInitialAcceleration[split];
     Real firstAcceleration[split];
     Real secondAcceleration[dofs - split];
     Real secondForce[secondRowCapacity];
@@ -233,10 +252,12 @@ cost terms.</p>
   algorithm
     assert(split > 0 and split < dofs and secondRowCapacity > 0,
       "Contact block dimensions must allow both blocks and a nonempty row buffer");
+    assert(scaledTolerance >= 0, "The scaled Newton tolerance must be nonnegative");
     separate := max(abs(mass[1:split, split+1:dofs])) == 0 and
       max(abs(mass[split+1:dofs, 1:split])) == 0;
     secondRows := fill(1, secondRowCapacity);
     secondCount := 0;
+    firstHasRows := false;
     inSecondBlock := fill(false, rows);
     if separate then
       for row in 1:rows loop
@@ -248,23 +269,31 @@ cost terms.</p>
           secondCount := secondCount + 1;
           secondRows[secondCount] := row;
           inSecondBlock[row] := true;
+        elseif not firstHasRows then
+          firstHasRows := max(abs(jacobian[row, 1:split])) > 0;
         end if;
       end for;
     end if;
+    // Choose the warm seed for the full system before dispatching islands.
+    warmSelected := useWarmAcceleration(mass, jacobian, regularization, reference,
+      free, frictionLimit, warmAcceleration);
     if not separate then
-      (acceleration, force, converged, firstSteps) := solveWithStatistics(mass, jacobian, regularization, reference, free,
-        frictionLimit=frictionLimit, warmAcceleration=warmAcceleration, scaledTolerance=scaledTolerance);
+      (acceleration, force, converged, firstSteps) := solveFromAcceleration(
+        mass, jacobian, regularization, reference, free, frictionLimit=frictionLimit,
+        initialAcceleration=if warmSelected then warmAcceleration else free, scaledTolerance=scaledTolerance);
       steps := {firstSteps, 0};
       return;
     end if;
 
-    (firstAcceleration, force, firstConverged, firstSteps) := solveWithStatistics(
+    // An unconstrained block starts at the free acceleration.
+    firstInitialAcceleration := if warmSelected and firstHasRows then warmAcceleration[1:split] else free[1:split];
+    (firstAcceleration, force, firstConverged, firstSteps) := solveFromAcceleration(
       mass[1:split, 1:split], jacobian[:, 1:split], regularization,
       {if inSecondBlock[row] then 0 else reference[row] for row in 1:rows},
       free[1:split], frictionLimit={if inSecondBlock[row] then 0 else frictionLimit[row] for row in 1:rows},
-      warmAcceleration=warmAcceleration[1:split], scaledTolerance=scaledTolerance);
+      initialAcceleration=firstInitialAcceleration, scaledTolerance=scaledTolerance);
     if secondCount > 0 then
-      (secondAcceleration, secondForce, secondConverged, secondSteps) := solveWithStatistics(
+      (secondAcceleration, secondForce, secondConverged, secondSteps) := solveFromAcceleration(
         mass[split+1:dofs, split+1:dofs],
         {{if i <= secondCount then jacobian[secondRows[i], j] else 0
           for j in split+1:dofs} for i in 1:secondRowCapacity},
@@ -272,7 +301,8 @@ cost terms.</p>
         {if i <= secondCount then reference[secondRows[i]] else 0 for i in 1:secondRowCapacity},
         free[split+1:dofs],
         frictionLimit={if i <= secondCount then frictionLimit[secondRows[i]] else 0 for i in 1:secondRowCapacity},
-        warmAcceleration=warmAcceleration[split+1:dofs], scaledTolerance=scaledTolerance);
+        initialAcceleration=if warmSelected then warmAcceleration[split+1:dofs] else free[split+1:dofs],
+        scaledTolerance=scaledTolerance);
       for i in 1:secondCount loop
         force[secondRows[i]] := secondForce[i];
       end for;
@@ -287,6 +317,31 @@ cost terms.</p>
   end solveTwoBlocksWithStatistics;
 
 protected
+  function useWarmAcceleration
+    input Real mass[:, size(mass, 1)];
+    input Real jacobian[:, size(mass, 1)];
+    input Real regularization[size(jacobian, 1)];
+    input Real reference[size(jacobian, 1)];
+    input Real free[size(mass, 1)];
+    input Real frictionLimit[size(reference, 1)];
+    input Real warmAcceleration[size(free, 1)];
+    output Boolean selected;
+  protected
+    Real correction[size(free, 1)];
+  algorithm
+    for i in 1:size(reference, 1) loop
+      assert(regularization[i] > 0, "Constraint regularization must be positive");
+      assert(frictionLimit[i] >= 0, "Dry friction limits must be nonnegative");
+    end for;
+    selected := false;
+    correction := warmAcceleration - free;
+    if max(abs(correction)) > 0 then
+      selected := 0.5 * (correction * (mass * correction)) + penaltyDifference(
+        jacobian * warmAcceleration - reference, jacobian * free - reference,
+        regularization, regularization .* frictionLimit) <= 0;
+    end if;
+  end useWarmAcceleration;
+
   function projectedResidual
     input Real residual;
     input Real transition "Positive for a dry friction row";

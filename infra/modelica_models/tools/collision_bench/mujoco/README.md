@@ -437,8 +437,15 @@ if a downdate loses a positive pivot. The benchmark uses MuJoCo's
 inertia-scaled primal Newton stopping criteria at `1e-13`. Before
 measuring throughput, the comparator checks the accepted Newton step
 counts for both bodies at every captured state. The 105-frame capture
-matched all 512 accepted steps.
+matched all 512 cold-start steps and all 301 steps when both engines
+received the same captured warm acceleration. The warm-start cost
+comparison includes the full system before dispatching independent islands.
 [MuJoCo 3.11.0 solver implementation](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_solver.c)
+
+Paired timing uses cold starts by default. Add `--paired-warm-start` to
+enable warm starts in both engines. That run still checks the original
+cold capture before validating the live warm trajectory against MuJoCo
+with the same initialization.
 
 Medians across six alternating trials on one logical CPU are below.
 Each default feedback replay advances the 2.8 simulated seconds in the

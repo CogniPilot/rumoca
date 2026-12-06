@@ -39,6 +39,9 @@ assert(realtimeFlag === null || (Number.isFinite(minimumRealtime) && minimumReal
 const speedGateIndex = args.indexOf('--require-faster');
 const requireFaster = speedGateIndex >= 0;
 if (requireFaster) args.splice(speedGateIndex, 1);
+const warmStartIndex = args.indexOf('--paired-warm-start');
+const pairedWarmStart = warmStartIndex >= 0;
+if (pairedWarmStart) args.splice(warmStartIndex, 1);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -57,6 +60,7 @@ assert(!policyArchive || ((floorArchive || groundRowsArchive || groundStepArchiv
   'Use --arena-policy alongside a ground collision FMU, --walking-onnx and --sitstand-onnx');
 assert(!pairedMujoco || policyArchive, 'Use --paired-mujoco alongside the arena policy benchmark');
 assert(!requireFaster || pairedMujoco, 'Use --require-faster with the paired MuJoCo replay');
+assert(!pairedWarmStart || pairedMujoco, 'Use --paired-warm-start with the paired MuJoCo replay');
 
 const feedbackPositionTolerance = 2e-3;
 const feedbackVelocityTolerance = 2e-2;
@@ -300,6 +304,36 @@ function constraintProbe(component, dofs, rows, positions = 0) {
   };
 }
 
+function verifyCoupledWarmStart(component, probe, dofs, rows) {
+  const mass = Array.from({ length: dofs * dofs }, (_, i) => Number(i % (dofs + 1) === 0));
+  const jacobian = new Float64Array(rows * dofs);
+  jacobian[0] = 1;
+  jacobian[dofs + 20] = 1;
+  const packet = probe.packet({
+    mass, jacobian, regularization: new Float64Array(rows).fill(1),
+    reference: [2, 2], free: new Float64Array(dofs), frictionLimit: [],
+  });
+  const warmEnabled = component.bind_inputs(JSON.stringify(['useWarmStart']));
+  const warmInput = component.bind_inputs(JSON.stringify(indexed('warmAcceleration', dofs)));
+  const steps = component.bind_outputs(JSON.stringify(indexed('solverSteps', 2)));
+  const seed = new Float64Array(dofs);
+  seed[0] = 1;
+  component.write_bound(warmEnabled, Float64Array.of(1));
+  // The first island is at its minimum. The second can make the whole
+  // vector worse than free, even though the first would keep its seed.
+  for (const [secondSeed, expectedSteps] of [[4, [1, 1]], [2.1, [0, 1]]]) {
+    seed[20] = secondSeed;
+    component.write_bound(warmInput, seed);
+    const result = probe.solve(packet);
+    assert.deepEqual(Array.from(component.read_bound(steps)), expectedSteps,
+      `Full-system warm start with second-island seed ${secondSeed}`);
+    assert(Math.abs(result[0] - 1) < 1e-12 && Math.abs(result[20] - 1) < 1e-12);
+    assert.equal(result[dofs + rows], 1, 'The mixed warm-start solve did not converge');
+  }
+  component.write_bound(warmEnabled, Float64Array.of(0));
+  console.log(JSON.stringify({ coupledWarmStartCases: 2 }));
+}
+
 async function compareCoupledContacts(file, destination) {
   const contactModel = mu.MjModel.from_xml_string(`<mujoco>
     <option timestep="0.005" integrator="Euler" solver="Newton" cone="pyramidal"
@@ -391,6 +425,7 @@ async function compareArticulatedContacts(file, destination, includeStep = false
   const component = await openProbe(file, destination);
   try {
     const probe = constraintProbe(component, dofs, rows, includeStep ? nq : 0);
+    if (!includeStep) verifyCoupledWarmStart(component, probe, dofs, rows);
     const maximumError = { acceleration: 0, constraintForce: 0 };
     if (includeStep) Object.assign(maximumError, { nextPosition: 0, nextVelocity: 0 });
     const packets = [];
@@ -614,7 +649,7 @@ async function compareContactSystem(file, destination) {
   }
 }
 
-function verifyNewtonIterations(model, data, frames, solveFrame) {
+function verifyNewtonIterations(model, data, frames, solveFrame, warmStart) {
   let acceptedSteps = 0;
   for (const [index, frame] of frames.entries()) {
     mu.mj_resetData(model, data);
@@ -622,6 +657,7 @@ function verifyNewtonIterations(model, data, frames, solveFrame) {
     data.qvel.set(frame.velocity);
     data.ctrl.set(frame.control);
     data.qfrc_applied.set(frame.nonServoEffort);
+    if (warmStart) data.qacc_warmstart.set(frame.warmAcceleration);
     mu.mj_forward(model, data);
     const duckIsland = data.dof_island[0];
     const ballIsland = data.dof_island[20];
@@ -630,10 +666,11 @@ function verifyNewtonIterations(model, data, frames, solveFrame) {
       ballIsland < 0 || ballIsland === duckIsland ? 0 : data.solver_niter[ballIsland],
     ];
     const steps = solveFrame(index);
-    assert.deepEqual(Array.from(steps), expected, `Newton iterations at ${frame.task} tick ${frame.tick}`);
+    assert.deepEqual(Array.from(steps), expected,
+      `Newton iterations at ${frame.task} tick ${frame.tick} with warmStart=${warmStart}`);
     acceptedSteps += expected[0] + expected[1];
   }
-  console.log(JSON.stringify({ newtonIterationCases: frames.length, acceptedSteps }));
+  console.log(JSON.stringify({ newtonIterationCases: frames.length, acceptedSteps, warmStart }));
 }
 
 async function comparePartitionedPlant() {
@@ -980,6 +1017,7 @@ async function comparePartitionedPlant() {
           'The paired MicroDuck comparison needs all three reference motions');
         assert(trajectories.every(trajectory => trajectory.policyInputs.length > 0),
           'Expected each reference motion to contain policy steps');
+        assert(!pairedWarmStart || exerciseWarmStart, 'Warm paired replay needs a recorded acceleration seed for every frame');
         const controlPeriod = 4 * timestep;
         const extendedTicks = Math.round(feedbackSeconds / controlPeriod);
         if (durationFlag !== null) {
@@ -1006,13 +1044,14 @@ async function comparePartitionedPlant() {
           assert.equal(opt.ls_iterations, 56);
           assert.equal(opt.tolerance, 1e-13);
           assert.equal(opt.ls_tolerance, 1e-13);
-          assert(opt.disableflags & enumValue(mu.mjtDisableBit.mjDSBL_WARMSTART), 'Reference must use cold starts');
+          const disableWarmStart = enumValue(mu.mjtDisableBit.mjDSBL_WARMSTART);
+          assert(opt.disableflags & disableWarmStart, 'Reference capture must use cold starts');
           const scaledTolerance = JSON.parse(replaySolver.variable_names()).includes('scaledTolerance')
             ? replaySolver.read_values(JSON.stringify(['scaledTolerance']))[0] : 0;
           if (scaledTolerance > 0) assert.equal(scaledTolerance, opt.tolerance);
           console.log(JSON.stringify({
             pairedSettings: {
-              solver:'dense Newton', integrator:'Euler', cone:'pyramidal', timestep, warmStart:false,
+              solver:'dense Newton', integrator:'Euler', cone:'pyramidal', timestep, warmStart:pairedWarmStart,
               iterations:opt.iterations, lineIterations:opt.ls_iterations,
               mujocoTolerance:opt.tolerance, mujocoLineTolerance:opt.ls_tolerance,
               mujocoLineSearchArgument:opt.tolerance * opt.ls_tolerance,
@@ -1021,21 +1060,34 @@ async function comparePartitionedPlant() {
               rumocaLineSearchScale:'trace of the supplied mass block',
             },
           }));
-          setWarmStart(replaySolver, false);
+          function configureWarmStart(enabled) {
+            opt.disableflags = enabled ? opt.disableflags & ~disableWarmStart : opt.disableflags | disableWarmStart;
+            setWarmStart(replaySolver, enabled);
+          }
           referenceData = new mu.MjData(referenceModel);
           if (scaledTolerance > 0) {
             if (intervalPlant) fixed(intervalPlant, ['substeps'], [1]);
             const steps = replaySolver.bind_outputs(JSON.stringify(indexed('solverSteps', 2)));
-            verifyNewtonIterations(referenceModel, referenceData, frames, index => {
-              advance(packets[index], replaySource);
-              return replaySolver.read_bound(steps);
-            });
+            for (const warmStart of exerciseWarmStart ? [false, true] : [false]) {
+              configureWarmStart(warmStart);
+              verifyNewtonIterations(referenceModel, referenceData, frames, index => {
+                advance(packets[index], replaySource);
+                return replaySolver.read_bound(steps);
+              }, warmStart);
+            }
             if (intervalPlant) fixed(intervalPlant, ['substeps'], [4]);
           }
+          configureWarmStart(pairedWarmStart);
           const median = values => values.toSorted((a,b)=>a-b).slice(2,4).reduce((sum,value)=>sum+value,0)/2;
           const slowerMotions = [];
           const belowRealtimeTarget = [];
           const divergentMotions = [];
+          function verifyRecordedFeedback(end, reference, candidate) {
+            verify(end, reference, 0, 'position', 1e-7);
+            verify(end, reference, nq, 'velocity', 1e-6);
+            verify(end, candidate, 0, 'position', feedbackPositionTolerance);
+            verify(end, candidate, nq, 'velocity', feedbackVelocityTolerance);
+          }
           for (const trajectory of trajectories) {
             const i = frames.findIndex(frame => frame.task === trajectory.task && frame.tick === 0);
             assert(i >= 0, `Missing initial state for ${trajectory.task}`);
@@ -1055,6 +1107,7 @@ async function comparePartitionedPlant() {
               mu.mj_resetData(referenceModel,referenceData);
               referenceData.qpos.set(frames[i].position);
               referenceData.qvel.set(frames[i].velocity);
+              if (pairedWarmStart) referenceData.qacc_warmstart.set(packets[i].warm);
               mu.mj_forward(referenceModel,referenceData);
               return {
                 state: () => [referenceData.qpos,referenceData.qvel],
@@ -1089,17 +1142,30 @@ async function comparePartitionedPlant() {
               const endpoint = [...position,...velocity];
               return { physicsMs,totalMs,endpoint,states, stages: makeTrial === rumocaTrial ? times.slice() : null };
             }
+            const end = { ...trajectory,tick:recordedTicks };
+            let recordedColdMaximumError;
+            if (pairedWarmStart) {
+              configureWarmStart(false);
+              const coldReference = await run(mujocoTrial, recordedTicks);
+              const coldCandidate = await run(rumocaTrial, recordedTicks);
+              maximumError = {};
+              verifyRecordedFeedback(end, coldReference.endpoint, coldCandidate.endpoint);
+              recordedColdMaximumError = maximumError;
+              configureWarmStart(true);
+            }
             const capture = durationFlag !== null;
             const reference = await run(mujocoTrial, timedTicks, capture);
             const candidate = await run(rumocaTrial, timedTicks, capture);
             maximumError = {};
-            const end = { ...trajectory,tick:recordedTicks };
             const recordedReference = reference.states?.[recordedTicks - 1] ?? reference.endpoint;
             const recordedCandidate = candidate.states?.[recordedTicks - 1] ?? candidate.endpoint;
-            verify(end, recordedReference, 0, 'position', 1e-7);
-            verify(end, recordedReference, nq, 'velocity', 1e-6);
-            verify(end, recordedCandidate, 0, 'position', feedbackPositionTolerance);
-            verify(end, recordedCandidate, nq, 'velocity', feedbackVelocityTolerance);
+            if (pairedWarmStart) {
+              const warmEnd = { ...end, position: recordedReference.slice(0, nq), velocity: recordedReference.slice(nq) };
+              verify(warmEnd, recordedCandidate, 0, 'position', feedbackPositionTolerance);
+              verify(warmEnd, recordedCandidate, nq, 'velocity', feedbackVelocityTolerance);
+            } else {
+              verifyRecordedFeedback(end, recordedReference, recordedCandidate);
+            }
             const expectedEndpoints = { mujoco: reference.endpoint, rumoca: candidate.endpoint };
             let extendedFeedback;
             if (capture) {
@@ -1141,7 +1207,7 @@ async function comparePartitionedPlant() {
               belowRealtimeTarget.push(`${trajectory.task} ${rumoca.feedbackRealtimeFactor.toFixed(2)}×`);
             }
             console.log(JSON.stringify({
-              pairedFeedback:trajectory.task, physicsSteps, repetitions:6, warmStart:false,
+              pairedFeedback:trajectory.task, physicsSteps, repetitions:6, warmStart:pairedWarmStart,
               rumoca:{
                 ...rumoca,
                 medianStageMicrosecondsPerStep: intervalPlant ? {
@@ -1157,6 +1223,7 @@ async function comparePartitionedPlant() {
                 },
               },
               mujoco:summarize(samples.mujoco), speedup, maximumError, samples,
+              ...(recordedColdMaximumError && { recordedColdMaximumError }),
               ...(extendedFeedback && { extendedFeedback }),
             }));
           }
