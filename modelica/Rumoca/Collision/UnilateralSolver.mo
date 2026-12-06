@@ -79,6 +79,84 @@ cost terms.</p>
 </html>"));
   end solve;
 
+  function solveTwoBlocks "Use two supplied inertia blocks when all constraints respect their boundary"
+    input Integer split "Number of coordinates in the first block";
+    input Integer secondRowCapacity "Maximum constraint rows to pack for the second block";
+    input Real mass[:, size(mass, 1)];
+    input Real jacobian[:, size(mass, 1)];
+    input Real regularization[size(jacobian, 1)];
+    input Real reference[size(jacobian, 1)];
+    input Real free[size(mass, 1)];
+    input Real frictionLimit[size(jacobian, 1)];
+    input Real warmAcceleration[size(mass, 1)];
+    output Real acceleration[size(free, 1)];
+    output Real force[size(reference, 1)];
+    output Boolean converged;
+  protected
+    Integer dofs = size(mass, 1);
+    Integer rows = size(jacobian, 1);
+    Integer secondRows[secondRowCapacity];
+    Boolean inSecondBlock[rows];
+    Integer secondCount;
+    Boolean separate;
+    Real firstAcceleration[split];
+    Real secondAcceleration[dofs - split];
+    Real secondForce[secondRowCapacity];
+    Boolean firstConverged;
+    Boolean secondConverged;
+  algorithm
+    assert(split > 0 and split < dofs and secondRowCapacity > 0,
+      "Contact block dimensions must allow both blocks and a nonempty row buffer");
+    separate := max(abs(mass[1:split, split+1:dofs])) == 0 and
+      max(abs(mass[split+1:dofs, 1:split])) == 0;
+    secondRows := fill(1, secondRowCapacity);
+    secondCount := 0;
+    inSecondBlock := fill(false, rows);
+    if separate then
+      for row in 1:rows loop
+        if max(abs(jacobian[row, split+1:dofs])) > 0 then
+          if secondCount == secondRowCapacity or max(abs(jacobian[row, 1:split])) > 0 then
+            separate := false;
+            break;
+          end if;
+          secondCount := secondCount + 1;
+          secondRows[secondCount] := row;
+          inSecondBlock[row] := true;
+        end if;
+      end for;
+    end if;
+    if not separate then
+      (acceleration, force, converged) := solve(mass, jacobian, regularization, reference, free,
+        frictionLimit=frictionLimit, warmAcceleration=warmAcceleration);
+      return;
+    end if;
+
+    (firstAcceleration, force, firstConverged) := solve(
+      mass[1:split, 1:split], jacobian[:, 1:split], regularization,
+      {if inSecondBlock[row] then 0 else reference[row] for row in 1:rows},
+      free[1:split], frictionLimit={if inSecondBlock[row] then 0 else frictionLimit[row] for row in 1:rows},
+      warmAcceleration=warmAcceleration[1:split]);
+    if secondCount > 0 then
+      (secondAcceleration, secondForce, secondConverged) := solve(
+        mass[split+1:dofs, split+1:dofs],
+        {{if i <= secondCount then jacobian[secondRows[i], j] else 0
+          for j in split+1:dofs} for i in 1:secondRowCapacity},
+        {if i <= secondCount then regularization[secondRows[i]] else 1 for i in 1:secondRowCapacity},
+        {if i <= secondCount then reference[secondRows[i]] else 0 for i in 1:secondRowCapacity},
+        free[split+1:dofs],
+        frictionLimit={if i <= secondCount then frictionLimit[secondRows[i]] else 0 for i in 1:secondRowCapacity},
+        warmAcceleration=warmAcceleration[split+1:dofs]);
+      for i in 1:secondCount loop
+        force[secondRows[i]] := secondForce[i];
+      end for;
+    else
+      secondAcceleration := free[split+1:dofs];
+      secondConverged := true;
+    end if;
+    acceleration := cat(1, firstAcceleration, secondAcceleration);
+    converged := firstConverged and secondConverged;
+  end solveTwoBlocks;
+
 protected
   function projectedResidual
     input Real residual;

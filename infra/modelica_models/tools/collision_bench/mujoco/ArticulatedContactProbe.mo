@@ -28,9 +28,8 @@ protected
   protected
     Boolean converged;
   algorithm
-    (acceleration, force, converged) := Rumoca.Collision.UnilateralSolver.solve(
-      mass, jacobian, regularization, reference, free, frictionLimit=frictionLimit,
-      warmAcceleration=warmAcceleration);
+    (acceleration, force, converged) := Rumoca.Collision.UnilateralSolver.solveTwoBlocks(
+      20, 10, mass, jacobian, regularization, reference, free, frictionLimit, warmAcceleration);
     convergence := if converged then 1 else 0;
   end solveRows;
   Real convergence;

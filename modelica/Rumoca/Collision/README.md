@@ -24,6 +24,7 @@ The assembly evaluates eligible pairs once and applies equal and opposite forces
 
 - `MeshPlane.contacts` finds up to three contact witnesses for one convex hull against a plane. `MeshPlane.contactBatch` transforms attached meshes into world coordinates and evaluates them against a common plane using packed vertex and adjacency tables. A conservative radius rejects separated meshes before the support search.
 - `PyramidalContact.assemble` builds the normal, pyramidal friction and bounded joint-friction rows from contact witnesses and articulated body kinematics. `UnilateralSolver.solve` computes their coupled generalized acceleration and individual reaction forces.
+- `UnilateralSolver.solveTwoBlocks` accepts a partition of the inertia matrix supplied by the caller. It solves the blocks independently when the inertia and each constraint respect that partition. Coupling or an exhausted row buffer selects the full solve.
 - `PrimalLineSearch.minimize` uses the MuJoCo 3.11 bracketed Newton search for the unilateral and dry-friction objective. It uses precomputed quadratic coefficients and evaluates cost changes from the start of the search.
 
 The [MicroDuck arena replay](../../../infra/modelica_models/tools/collision_bench/mujoco/README.md) checks these library calls against MuJoCo with Pollen's recorded geometry, and times them through FMI 3 LS Wasm.

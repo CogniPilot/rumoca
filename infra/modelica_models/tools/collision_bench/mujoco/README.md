@@ -374,9 +374,12 @@ and 56 line evaluations. Both pass the product `1e-13 * 1e-13` to the
 bracketed Newton line search. The absolute slope threshold multiplies
 that product by the direction norm and the inertia trace of the block
 being solved. MuJoCo computes islands of its constraint graph and updates
-the Cholesky factor when a row changes state. Rumoca solves the supplied
-mass block with an absolute gradient tolerance of `1e-10` and refactors
-the Newton matrix each iteration. Endpoint checks cover these settings.
+the Cholesky factor when a row changes state. The Rumoca fixture supplies
+the duck's 20 coordinates and the ball's 6 coordinates as a candidate
+partition. The shared solver checks inertia and constraint coupling before
+using it. Rumoca uses an absolute gradient tolerance of `1e-10` and
+refactors the Newton matrix each iteration. Endpoint checks cover these
+settings.
 [MuJoCo 3.11.0 solver implementation](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_solver.c)
 
 Medians across six alternating trials on one logical CPU are below.
@@ -400,9 +403,9 @@ report. Run the workflow in report mode while tuning performance. Enable
 
 | Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
 | --- | ---: | ---: | ---: | ---: |
-| Standing | 1,122 µs | 113 µs | 682.6 ms | 96.4 ms |
-| Walking | 837 µs | 89 µs | 515.9 ms | 81.4 ms |
-| Sitting | 1,280 µs | 129 µs | 783.8 ms | 112.2 ms |
+| Standing | 1,176 µs | 121 µs | 714.9 ms | 99.0 ms |
+| Walking | 807 µs | 73 µs | 492.7 ms | 68.0 ms |
+| Sitting | 877 µs | 88 µs | 538.2 ms | 77.2 ms |
 
 The 105-frame constraint replay used two MuJoCo islands in 102 frames.
 Across 12 alternating pairs on one logical CPU, the isolated Rumoca
@@ -410,3 +413,8 @@ constraint and integration step took 15.9% longer at the median after
 adopting the MuJoCo line search. The largest absolute difference from
 the reference across the checked acceleration, force and state outputs
 was 3.6e-13.
+
+With the bracketed search in both builds, providing the two-block
+partition reduced the isolated step time by 6.5% at the median of
+12 alternating pairs on one logical CPU. The largest absolute difference
+from the reference across the checked outputs was 3.2e-13.
