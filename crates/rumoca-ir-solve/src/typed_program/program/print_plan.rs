@@ -11,6 +11,7 @@ mod fold_edit;
 mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;
+mod region_link;
 mod scalar;
 mod span;
 mod tensor;
@@ -263,6 +264,9 @@ pub struct SolvePrintPlan {
     matrix_rows: matrix_rows::MatrixRows,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tensor_publications: Vec<tensor_publication::TensorPublication>,
+    /// How each structured operation's nested regions are reached.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    region_links: BTreeMap<usize, region_link::RegionLink>,
 }
 
 impl super::TypedProgram {
@@ -358,6 +362,11 @@ impl SolvePrintPlan {
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
             tensor_publications: tensor_publication::plan(slots, operations, storage),
+            region_links: operations
+                .iter()
+                .enumerate()
+                .filter_map(|(i, op)| Some((i, region_link::RegionLink::of(op.operation())?)))
+                .collect(),
         }
     }
 
