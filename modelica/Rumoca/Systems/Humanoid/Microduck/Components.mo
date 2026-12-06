@@ -74,13 +74,13 @@ package Components "Editable component defaults for the Microduck assembly"
   model LeftFoot "Rigid body of the left foot: mass, centre of mass and inertia"
     extends MB.Parts.Body(
       m=0.0300246*1^3,
-      r_CM={-0.00615742,-0.0137483,-0.0156585}*1,
+      r_CM={-0.00615738,-0.0137483,-0.0156586}*1,
       I_11=5.91525e-06*1^5,
       I_22=1.11534e-05*1^5,
-      I_33=7.74016e-06*1^5,
-      I_21=-2.05354e-07*1^5,
-      I_31=8.218e-08*1^5,
-      I_32=5.6722e-08*1^5,
+      I_33=7.74015e-06*1^5,
+      I_21=-2.0535e-07*1^5,
+      I_31=8.2152e-08*1^5,
+      I_32=5.6714e-08*1^5,
       animation=false
     );
   end LeftFoot;
@@ -206,9 +206,9 @@ package Components "Editable component defaults for the Microduck assembly"
       r_CM={0.00615539,-0.0137482,-0.0156566}*1,
       I_11=5.91534e-06*1^5,
       I_22=1.11534e-05*1^5,
-      I_33=7.74015e-06*1^5,
+      I_33=7.74016e-06*1^5,
       I_21=2.04877e-07*1^5,
-      I_31=-8.2467e-08*1^5,
+      I_31=-8.247e-08*1^5,
       I_32=5.7017e-08*1^5,
       animation=false
     );

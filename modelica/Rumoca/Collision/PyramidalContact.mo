@@ -49,6 +49,57 @@ package PyramidalContact "Constraint rows for point contacts between articulated
     end for;
   end pointJacobians;
 
+  function restInverseWeights "Constraint weights of a floating hinge tree at its reference configuration"
+    input Real inverseMass[:,size(inverseMass,1)];
+    input Integer parent[:];
+    input Integer firstDof[size(parent,1)];
+    input Integer dofCount[size(parent,1)];
+    input Integer joint[size(parent,1)];
+    input Real bodyPosition[size(parent,1),3];
+    input Real bodyRotation[size(parent,1),3,3];
+    input Real worldCom[size(parent,1),3];
+    input Real jointAnchor[:,3];
+    input Real jointAxis[size(jointAnchor,1),3];
+    output Real bodyWeight[size(parent,1),2] "Mean linear and angular inverse inertia at each centre of mass";
+    output Real jointWeight[size(inverseMass,1)];
+  protected
+    Real linear[3,size(inverseMass,1)];
+    Real angular[3,size(inverseMass,1)];
+    Integer start;
+    Real meanInverse;
+  algorithm
+    // MuJoCo 3.11.0, set0 in engine_setconst.c (Apache-2.0).
+    // Copyright 2021 DeepMind Technologies Limited.
+    for i in 1:size(inverseMass,1) loop
+      jointWeight[i] := inverseMass[i,i];
+    end for;
+    bodyWeight := zeros(size(parent,1),2);
+    for body in 1:size(parent,1) loop
+      (linear,angular) := pointJacobians(body,size(inverseMass,1),parent,firstDof,dofCount,
+        joint,bodyPosition,bodyRotation,jointAnchor,jointAxis,worldCom[body,:]);
+      for axis in 1:3 loop
+        bodyWeight[body,1] := bodyWeight[body,1] + linear[axis,:]*(inverseMass*linear[axis,:])/3;
+        bodyWeight[body,2] := bodyWeight[body,2] + angular[axis,:]*(inverseMass*angular[axis,:])/3;
+      end for;
+      if dofCount[body] == 6 then
+        start := firstDof[body];
+        for groupIndex in 0:1 loop
+          meanInverse := sum(inverseMass[start+3*groupIndex+k,start+3*groupIndex+k] for k in 0:2)/3;
+          for k in 0:2 loop
+            jointWeight[start+3*groupIndex+k] := meanInverse;
+          end for;
+        end for;
+      end if;
+    end for;
+    annotation(Documentation(info="<html><p>For each linear and angular
+    centre-of-mass Jacobian J, the body weight is one third of the trace
+    of J M<sup>-1</sup> J<sup>T</sup>. Scalar joint weights use the corresponding
+    diagonal of the inverse mass matrix. The three translations and the
+    three rotations of a floating joint each share their group mean.
+    Evaluate these weights with the mass matrix and body frames at the same
+    reference pose. See <a href='https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_setconst.c'>MuJoCo's reference-configuration calculation</a>.</p></html>"));
+  end restInverseWeights;
+
   function rows
     "Project relative point and angular velocities onto the edges of a friction pyramid"
     input Real linear[3, :] "Relative linear Jacobian, second body minus first";

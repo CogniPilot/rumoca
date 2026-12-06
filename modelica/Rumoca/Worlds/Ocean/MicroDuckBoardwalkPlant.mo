@@ -23,26 +23,17 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   parameter Real meshMount[meshCount,3] = zeros(meshCount,3);
   parameter Real meshOrientation[meshCount,4] = {{1,0,0,0} for i in 1:meshCount};
   parameter Real meshRadius[meshCount] = zeros(meshCount);
-  parameter Real bodyInverseWeight[A.bodies] = {
-    1.7166183518651634, 2.0466402362813696, 2.3582725048649373, 3.236073062818606,
-    4.400809353513161, 5.9489548121428575, 1.7749981248181426, 2.146452447777334,
-    2.688832085466768, 2.7552140116166406, 2.7552140116166406, 2.045608981111514,
-    2.3564991148002705, 3.2334144164730403, 4.399164514011062, 5.9476546426865236}
-    "Pollen rest contact weights; the jaw starts with the imported head weight";
+  final parameter A.ReferenceInertia referenceInertia = A.referenceInertia(rig);
+  parameter Real bodyInverseWeight[A.bodies] = referenceInertia.body[:,1]
+    "Mean linear inverse inertia at each body centre of mass in the reference pose";
   parameter Real boardwalkOrigin[3] = Deck.origin "Deck frame origin in plant ENU";
   parameter Real frictionCoefficient(min=0) = 1;
   parameter Boolean useConstraintDryFriction = false
     "Use Pollen's bounded joint-friction rows in place of the continuous servo approximation";
   parameter Boolean useConstraintJointLimits = useConstraintDryFriction
     "Assemble the Pollen hinge stops in the coupled contact solve";
-  parameter Real jointInverseWeight[A.dofs](each min=0) = {
-    1.5899659386404472, 1.5899659386404472, 1.5899659386404472,
-    516.4905960640652, 516.4905960640652, 516.4905960640652,
-    515.0928634195279, 485.61585384709747, 497.76530320316203, 530.2586025088485,
-    551.6563956842822, 468.3334151988438, 500.5105718679403, 491.0817449927864,
-    515.3383181388892, 555.0795867405658, 515.0894069656865, 485.5885177026782,
-    497.7377656547471, 530.2556551452632, 551.6565826524401}
-    "Rest-position inverse inertia diagonal of the pinned rig, including the Ocean jaw";
+  parameter Real jointInverseWeight[A.dofs](each min=0) = referenceInertia.coordinate
+    "Inverse inertia used for scalar joint constraints in the reference pose";
   parameter Real margin(min=0,unit="m") = 0;
   parameter Integer physicsStepsPerTick(min=1,max=4) = 4;
   parameter Real initialPosition[A.positions] =

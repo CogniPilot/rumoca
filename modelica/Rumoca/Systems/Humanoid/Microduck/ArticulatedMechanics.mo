@@ -88,7 +88,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
       0.0486,head.m,jawMass,0.0230406,0.00618934,0.0482067,0.0215844,0.0300251};
     centre := {{-0.0226332,-2.70828e-5,0.00280064},{-8.8e-11,0.00099414,0.0168917},
       {0.014815,1.6179e-8,-0.00829992},{0.006766,0.0228838,0.0134531},
-      {-1.52e-10,0.0318937,-0.00953505},{-0.00615742,-0.0137483,-0.0156585},
+      {-1.52e-10,0.0318937,-0.00953505},{-0.00615738,-0.0137483,-0.0156586},
       {0,-0.025,0.0141665},{-6.533e-9,0.0116641,-0.0145},{-0.000166657,-0.00500964,0.0178065},
       head.c,{jawLength / 2,0,0},{-8.8e-11,0.00099414,0.0168917},{0.014815,1.6212e-8,-0.00829992},
       {-0.006766,0.0228838,0.0134531},{-0.0318937,-1.52e-10,-0.00953505},{0.00615539,-0.0137482,-0.0156566}};
@@ -99,7 +99,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
       {8.60626e-7,1.15753e-6,6.51588e-7,1e-12,3.89882e-7,-1e-12},
       {1.68753e-5,1.03691e-5,1.98269e-5,-4.41852e-6,2.27982e-7,3.89298e-7},
       {5.25056e-6,2.15507e-6,4.33925e-6,-1e-12,0,7.65005e-7},
-      {5.91525e-6,1.11534e-5,7.74016e-6,-2.05354e-7,8.218e-8,5.6722e-8},
+      {5.91525e-6,1.11534e-5,7.74015e-6,-2.0535e-7,8.2152e-8,5.6714e-8},
       {1.72925e-5,3.12694e-6,1.63707e-5,0,0,0},
       {1.09186e-6,9.66855e-7,5.12111e-7,0,0,0},
       {6.97903e-6,8.10293e-6,9.57884e-6,3.21657e-7,-3.4797e-8,3.4295e-7},
@@ -109,7 +109,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
       {8.60626e-7,1.15753e-6,6.51588e-7,1e-12,3.89882e-7,-1e-12},
       {1.68753e-5,1.03691e-5,1.98269e-5,4.41852e-6,-2.27982e-7,3.89298e-7},
       {2.15507e-6,5.25056e-6,4.33925e-6,1e-12,-7.65005e-7,0},
-      {5.91534e-6,1.11534e-5,7.74015e-6,2.04877e-7,-8.2467e-8,5.7017e-8}};
+      {5.91534e-6,1.11534e-5,7.74016e-6,2.04877e-7,-8.247e-8,5.7017e-8}};
     for i in 1:bodies loop
       value.spatialInertia[i,:,:] := Tree.spatialInertia(mass[i] * scale[i]^3,
         centre[i,:] * scale[i], Mechanics.tensor(inertia[i,:] * scale[i]^5));
@@ -266,6 +266,43 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     servo := cat(1, zeros(6), effort);
     jointDamping := cat(1, zeros(6), damping);
   end motionSystem;
+
+  record ReferenceInertia
+    Real body[bodies,2];
+    Real coordinate[dofs];
+  end ReferenceInertia;
+
+  function referenceInertia "Compute fixed constraint weights from the rig at zero joint angles"
+    input Geometry rig;
+    output ReferenceInertia weights;
+  protected
+    Real mass[dofs,dofs];
+    Real bodyPosition[bodies,3];
+    Real bodyRotation[bodies,3,3];
+    Real jointAxis[hinges,3];
+    Real worldCom[bodies,3];
+    Real lower[inertiaEntries];
+    Real inverseDiagonal[dofs];
+    Boolean ok;
+    Real inverseMass[dofs,dofs];
+    Real unit[dofs];
+  algorithm
+    (mass,,,bodyPosition,bodyRotation,jointAxis,) := motionSystem(rig,
+      cat(1,zeros(3),{1.0,0,0,0},zeros(hinges)),zeros(dofs),closedAction,true,home,zeros(3));
+    for i in 1:bodies loop
+      worldCom[i,:] := bodyPosition[i,:] + bodyRotation[i,:,:] *
+        ({rig.spatialInertia[i,3,5],rig.spatialInertia[i,1,6],rig.spatialInertia[i,2,4]}/rig.spatialInertia[i,4,4]);
+    end for;
+    (lower,inverseDiagonal,ok) := Inertia.factor(Inertia.packLower(mass,inertiaRowStart,inertiaColumn),
+      inertiaRowStart,inertiaColumn);
+    assert(ok,"Reference configuration needs positive-definite inertia");
+    for i in 1:dofs loop
+      unit := {if k == i then 1.0 else 0.0 for k in 1:dofs};
+      inverseMass[:,i] := Inertia.solveFactored(lower,unit,inverseDiagonal,inertiaRowStart,inertiaColumn);
+    end for;
+    (weights.body,weights.coordinate) := Contact.restInverseWeights(inverseMass,parent,firstDof,dofCount,
+      bodyJoint,bodyPosition,bodyRotation,worldCom,bodyPosition[2:bodies,:],jointAxis);
+  end referenceInertia;
 
   function beakPoints "Upper grasp point and independent lower jaw tip, both in world coordinates"
     input Geometry rig;

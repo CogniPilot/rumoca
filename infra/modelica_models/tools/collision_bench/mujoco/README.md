@@ -830,6 +830,11 @@ check exercises lower, upper, jaw, and simultaneous opposite-limb stops. Each
 case starts from the same airborne pose and compares all 21 generalized
 velocities at the first 5 ms endpoint.
 
+The check also compares all 32 body and 21 joint reference weights at hip
+widths of 35 and 45 mm. Both engines recompute weights after changing the
+rig. The articulated model uses the foot centres of mass and inertia tensors
+from the [pinned Pollen robot](https://huggingface.co/spaces/pollen-robotics/microduck-simulator/blob/efedf47f4d4ae52d17ad2e108a5b8795d41537a3/app/public/robot/mjlab/robot_allcollisions.xml).
+
 ```console
 node check-ocean-joint-limits.mjs PROBE.fmu MICRODUCK_WEB JCO_MODULE MUJOCO_DIR BOARDWALK.mjb
 ```

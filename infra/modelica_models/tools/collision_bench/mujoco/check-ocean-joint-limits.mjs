@@ -17,6 +17,23 @@ const model = mj.MjModel.from_binary_path('boardwalk.mjb', vfs);
 const staging = await mkdtemp(join(tmpdir(), 'rumoca-hinge-stop-'));
 const names = (label, count) => Array.from({length: count}, (_, i) => label + '[' + (i + 1) + ']');
 const parameters = (label, values) => Object.fromEntries(names(label, values.length).map((k, i) => [k, values[i]]));
+
+function checkReferenceWeights(plant, hipWidth) {
+  // The floating joint and each hinge identify the calibrated robot bodies in order.
+  const bodies = Array.from(model.jnt_bodyid);
+  for (const [output, expected] of [
+    ['linearWeight', bodies.map(i => model.body_invweight0[2 * i])],
+    ['angularWeight', bodies.map(i => model.body_invweight0[2 * i + 1])],
+    ['coordinateWeight', model.dof_invweight0],
+  ]) {
+    const actual = plant.read_bound(plant.bind_outputs(JSON.stringify(names(output, expected.length))));
+    const maxRelativeError = Math.max(...expected.map((v, i) => Math.abs(actual[i] - v) / v));
+    const result = {hipWidth, output, maxRelativeError};
+    assert(maxRelativeError < 1e-8, JSON.stringify(result));
+    console.log(JSON.stringify(result));
+  }
+}
+
 try {
   const {index, files} = await buildFmu(await readFile(archive), {jco: resolve(jco)});
   await writeBuildFiles(staging, files);
@@ -28,6 +45,7 @@ try {
   let q0;
   try {
     q0 = initial.read_bound(initial.bind_outputs(JSON.stringify(names('position', model.nq))));
+    checkReferenceWeights(initial, 0.035);
   } finally {
     initial.free();
   }
@@ -64,6 +82,21 @@ try {
       plant?.free();
       data.delete();
     }
+  }
+  const hipWidth = 0.045;
+  const wider = await session({hipWidth});
+  const data = new mj.MjData(model);
+  try {
+    for (const [hip, sign] of [['left_hip_yaw', 1], ['right_hip_yaw', -1]]) {
+      const joint = mj.mj_name2id(model, mj.mjtObj.mjOBJ_JOINT.value, hip);
+      assert(joint >= 0);
+      model.body_pos[3 * model.jnt_bodyid[joint] + 1] = sign * hipWidth / 2;
+    }
+    mj.mj_setConst(model, data);
+    checkReferenceWeights(wider, hipWidth);
+  } finally {
+    data.delete();
+    wider.free();
   }
 } finally {
   model.delete();
