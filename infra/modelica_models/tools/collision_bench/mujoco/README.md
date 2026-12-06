@@ -155,4 +155,9 @@ The combined constraint and integration replay matched 4,126 rows across
 the 105 snapshots. The largest differences were `5.56e-17` for the
 Jacobian, `5.60e-13` for constraint forces, and `2.16e-14` for next
 velocity. The fixture averaged 1.22 ms per 5 ms step with FMI input/output
-and diagnostic readback on the same machine.
+and diagnostic readback before the sparse Hessian change.
+
+Assembling only the nonzero Hessian entries reduced the articulated solve
+from 0.940 ms to 0.525 ms across three alternating pairs pinned to one
+logical CPU. Both builds used the same FMI fixture and matched the
+reference force and acceleration errors above.

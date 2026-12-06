@@ -29,11 +29,12 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     residual := jacobian * acceleration - reference;
     (force, gradient) := evaluate(mass, jacobian, regularization, transition, acceleration - free, residual);
     for iteration in 1:maxIterations loop
-      if max(abs(gradient)) > tolerance then
-        acceleration := newtonStep(mass, jacobian, regularization, transition, acceleration, gradient, residual);
-        residual := jacobian * acceleration - reference;
-        (force, gradient) := evaluate(mass, jacobian, regularization, transition, acceleration - free, residual);
+      if not (max(abs(gradient)) > tolerance) then
+        break;
       end if;
+      acceleration := newtonStep(mass, jacobian, regularization, transition, acceleration, gradient, residual);
+      residual := jacobian * acceleration - reference;
+      (force, gradient) := evaluate(mass, jacobian, regularization, transition, acceleration - free, residual);
     end for;
     converged := max(abs(gradient)) <= tolerance;
     annotation(Documentation(info="<html>
@@ -97,12 +98,38 @@ protected
     Real linearTerm;
     Real curvature;
     Real alpha;
+    Real updateEntry;
+    Integer columns[size(mass, 1)];
+    Integer count;
+    Integer left;
+    Integer right;
     Boolean solved;
   algorithm
     hessian := mass;
+    columns := fill(0, size(mass, 1));
     for row in 1:size(residual, 1) loop
       if (if transition[row] > 0 then abs(residual[row]) < transition[row] else residual[row] < 0) then
-        hessian := hessian + outerProduct(jacobian[row, :], jacobian[row, :]) / regularization[row];
+        // A dry friction row touches one coordinate, while a contact row only
+        // touches its two ancestor chains. Accumulate the same rank-one term
+        // using their nonzero columns and leave unrelated entries alone.
+        count := 0;
+        for column in 1:size(mass, 1) loop
+          if jacobian[row, column] <> 0 then
+            count := count + 1;
+            columns[count] := column;
+          end if;
+        end for;
+        for i in 1:count loop
+          left := columns[i];
+          for j in 1:i loop
+            right := columns[j];
+            updateEntry := jacobian[row, left] * jacobian[row, right] / regularization[row];
+            hessian[left, right] := hessian[left, right] + updateEntry;
+            if left <> right then
+              hessian[right, left] := hessian[right, left] + updateEntry;
+            end if;
+          end for;
+        end for;
       end if;
     end for;
     rhs := zeros(size(mass, 1), 1);
