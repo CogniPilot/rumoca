@@ -51,7 +51,7 @@ static void log_warning(ModelInstance* m, const char* message) { RMC_EMIT_LOG(m,
 {%- endif %}
 {{ assertions(solve, fmi, fmi_assertion_messages, fmi_assertion_message_rows, "fmi3", fmi_assertion_observations) }}
 {{ refresh_values(solve, me_refresh, "fmi3") }}
-{{ assertion_lifecycle("fmi3", fmi.scalar_events, fmi.accepted_assertions, fmi.retain_trial_static_refresh, fmi.refresh_discharges_assertions) }}
+{{ assertion_lifecycle("fmi3", fmi, fmi.retain_trial_static_refresh) }}
 {%- if fmi.scalar_events %}
 {{ scalar_events(solve, fmi, "fmi3") }}
 {%- endif %}

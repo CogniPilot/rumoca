@@ -757,13 +757,16 @@ RMC_API void rmc_finish_assertion_observation(RmcModelAssertionContext* context,
 {%- endmacro %}
 
 {%- macro assertions(solve, fmi, messages, rows, prefix, observed_actions) %}
+{%- set covered = fmi.covered_public_assertion_programs|default([]) %}
 {%- if fmi.assertions and solve.events.actions|length > 0 %}
 {{ message_support(rows, prefix, observed_actions|length > 0) }}
 {%- endif %}
 {{ observers(observed_actions) }}
 {%- if fmi.accepted_assertions %}
-static {{ prefix }}Status rmc_check_error_assertions(ModelInstance* m, bool event_commit, bool ordinary, bool accepted) {
+static {{ prefix }}Status rmc_check_error_assertions(ModelInstance* m, bool event_commit, bool ordinary, bool accepted{% if covered %}, bool assignments_checked{% endif %}) {
     (void)ordinary;
+{%- elif covered %}
+static {{ prefix }}Status rmc_check_ordinary_assertions(ModelInstance* m, bool event_commit, bool assignments_checked) {
 {%- else %}
 static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
 {%- endif %}
@@ -774,6 +777,7 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
     double actions[{{ solve.events.actions|length }}] = {0}; (void)actions;
 {%- for program in solve.events.action_plan.programs %}
 {%- set clock_lane = fmi.scalar_events.action_clock_lanes[loop.index0] if fmi.scalar_events else none %}
+    {% if loop.index0 in covered %}if (!assignments_checked) {% endif -%}
     {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
@@ -811,20 +815,31 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
 }
 {%- if fmi.accepted_assertions %}
 static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
-    return rmc_check_error_assertions(m, event_commit, true, false);
+    return rmc_check_error_assertions(m, event_commit, true, false{% if covered %}, false{% endif %});
 }
 /* Assertions whose condition changes under noEvent are checked at accepted
    points (MLS §8.3.7). */
 static {{ prefix }}Status check_accepted_assertions_at(ModelInstance* m, bool event_commit) {
-    return rmc_check_error_assertions(m, event_commit, false, true);
+    return rmc_check_error_assertions(m, event_commit, false, true{% if covered %}, false{% endif %});
 }
 {%- if fmi.scalar_events %}
 /* Both groups read the event-entry coordinate and clock activation. The
    checked error-action program stages one tuple for the two tests. */
 static {{ prefix }}Status check_event_assertions(ModelInstance* m) {
-    return rmc_check_error_assertions(m, true, true, true);
+    return rmc_check_error_assertions(m, true, true, true{% if covered %}, false{% endif %});
 }
 {%- endif %}
+{%- elif covered %}
+static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commit) {
+    return rmc_check_ordinary_assertions(m, event_commit, false);
+}
+{%- endif %}
+{%- if covered %}
+/* Only public values may reuse error-action programs fulfilled by this refresh. */
+static {{ prefix }}Status check_public_assertions(ModelInstance* m) {
+    const bool assignments_checked = {{ "m->rmc_algebraic_direct" if fmi.covered_assertions_require_direct_completion else "true" }};
+    return {% if fmi.accepted_assertions %}rmc_check_error_assertions(m, false, true, false, assignments_checked){% else %}rmc_check_ordinary_assertions(m, false, assignments_checked){% endif %};
+}
 {%- endif %}
 /* MLS §8.3.7 warning-level assertions (SPEC_0008 WX001): evaluated only at
    an accepted point, never aborting, each site logged once at the importer's
@@ -876,7 +891,9 @@ static {{ prefix }}Status update_assertion_memory(ModelInstance* m) {
 }
 {%- endmacro %}
 
-{%- macro assertion_lifecycle(prefix, scalar_events=none, accepted=false, retain_static=false, refresh_discharges_assertions=false) %}
+{%- macro assertion_lifecycle(prefix, fmi, retain_static=false) %}
+{%- set scalar_events = fmi.scalar_events %}
+{%- set accepted = fmi.accepted_assertions %}
 static {{ prefix }}Status settle_values(ModelInstance* m) {
     if (m->assertion_failed) return {{ prefix }}Error;
     if (refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -888,9 +905,9 @@ static {{ prefix }}Status rmc_observe(ModelInstance* m);
 /* The values a public read observes: settled, then the rows a public
    observation recomputes. */
 static {{ prefix }}Status settle_public_values(ModelInstance* m) {
-{%- if refresh_discharges_assertions %}
-    /* The exact refresh has already checked the same error-only call. */
+{%- if fmi.covered_public_assertion_programs|default([]) %}
     if (m->assertion_failed || refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
+    if (m->assertions_initialized && check_public_assertions(m) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}
     if (settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- endif %}

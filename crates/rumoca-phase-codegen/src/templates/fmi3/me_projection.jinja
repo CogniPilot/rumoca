@@ -2909,7 +2909,7 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
     double incoming[{{ plan.backup_size }}];
 {%- endif %}
 {%- endif %}
-    return rmc_refresh(m, rmc_steps_{{ name }}{% if retain_static %} + first{% endif %}, {{ plan.steps|length }}{% if retain_static %} - first{% endif %}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena or not plan.backup_size %}NULL{% else %}incoming{% endif %}, {% if plan.backup_size %}runs, sizeof(runs)/sizeof(runs[0]){% else %}NULL, 0{% endif %}, {{ plan.backup_size }}{% if observation_receipt %}, {{ "&m->rmc_observation_direct" if publish_receipt else "NULL" }}{% endif %});
+    return rmc_refresh(m, rmc_steps_{{ name }}{% if retain_static %} + first{% endif %}, {{ plan.steps|length }}{% if retain_static %} - first{% endif %}, {% if plan.complete %}RMC_P({{ plan.complete[0] }}), {{ plan.complete[1] }}{% else %}NULL, 0{% endif %}, {% if arena or not plan.backup_size %}NULL{% else %}incoming{% endif %}, {% if plan.backup_size %}runs, sizeof(runs)/sizeof(runs[0]){% else %}NULL, 0{% endif %}, {{ plan.backup_size }}{% if observation_receipt %}, {{ "&m->rmc_algebraic_direct" if publish_receipt else "NULL" }}{% endif %});
 {%- else %}
     if (RMC_FAULTED(m)) return {{ prefix }}Error;
     return refresh_parameters(m);
@@ -3018,12 +3018,12 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
 
 {%- macro refresh_values(solve, me, prefix) %}
 {{- binding_updates(solve, fmi, prefix) }}
-{{ refresh_entries(solve, me, prefix, retain_static=fmi.retain_trial_static_refresh, observation_receipt=fmi.reuse_public_observation_refresh) }}
+{{ refresh_entries(solve, me, prefix, retain_static=fmi.retain_trial_static_refresh, observation_receipt=fmi.track_algebraic_refresh_completion) }}
 {%- if fmi.reuse_public_observation_refresh %}
 /* Only the successful assignment execution issued the reusable coordinate.
    Preserve the plan accounting for the equivalent no-rescue replay. */
 static {{ prefix }}Status rmc_refresh_after_observation(ModelInstance* m) {
-    if (!m->rmc_observation_direct || m->parameters_dirty || RMC_FAULTED(m)) return refresh_algebraics(m);
+    if (!m->rmc_algebraic_direct || m->parameters_dirty || RMC_FAULTED(m)) return refresh_algebraics(m);
 {%- if me.algebraic.complete %}
     rmc_fb_begin(m, RMC_FB_PLAN);
     rmc_fb_end(m, RMC_FB_PLAN);

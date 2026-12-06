@@ -490,17 +490,29 @@ impl FmiCCodegenView {
             "accepted_assertions",
             &self.discrete_order.accepted_actions.contains(&true),
         )?;
+        let discharged =
+            crate::assertion_observation::RefreshAssertionDischarge::derive(self.model());
+        let needs_direct_completion = discharged
+            .as_ref()
+            .is_some_and(|proof| proof.requires_direct_completion());
+        let reuse_public_refresh = matches!(self.profile, Profile::ScalarEvents(..))
+            && self
+                .problem()
+                .reuses_public_observation_refresh(&self.artifacts().continuous.structural);
         entries.serialize_entry(
-            "refresh_discharges_assertions",
-            &crate::assertion_observation::RefreshAssertionDischarge::derive(self.model())
-                .is_some(),
+            "covered_public_assertion_programs",
+            &discharged
+                .as_ref()
+                .map_or(&[][..], |proof| proof.programs()),
         )?;
         entries.serialize_entry(
-            "reuse_public_observation_refresh",
-            &(matches!(self.profile, Profile::ScalarEvents(..))
-                && self
-                    .problem()
-                    .reuses_public_observation_refresh(&self.artifacts().continuous.structural)),
+            "covered_assertions_require_direct_completion",
+            &needs_direct_completion,
+        )?;
+        entries.serialize_entry("reuse_public_observation_refresh", &reuse_public_refresh)?;
+        entries.serialize_entry(
+            "track_algebraic_refresh_completion",
+            &(reuse_public_refresh || needs_direct_completion),
         )?;
         Ok(())
     }
@@ -508,7 +520,7 @@ impl FmiCCodegenView {
 
 impl Serialize for FmiCCodegenView {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_map(Some(23))?;
+        let mut entries = serializer.serialize_map(Some(25))?;
         self.serialize_entries(&mut entries)?;
         entries.end()
     }

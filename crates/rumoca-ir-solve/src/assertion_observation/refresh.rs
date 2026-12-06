@@ -7,11 +7,12 @@ use crate::{
     SolvePureCallSite, StagedRefreshStep, TensorInputKind, UnaryOp,
 };
 
-/// All ordinary error actions are already checked by a successful exact
-/// algebraic refresh at the same parameter coordinates.
+/// Individual public error-action programs already checked by the exact
+/// algebraic assignments at the same parameter coordinates.
 #[derive(Debug)]
 pub(crate) struct RefreshAssertionDischarge {
-    _checked: (),
+    programs: Vec<usize>,
+    requires_direct_completion: bool,
 }
 
 impl RefreshAssertionDischarge {
@@ -26,62 +27,85 @@ impl RefreshAssertionDischarge {
             .charts
             .iter()
             .any(|chart| chart.plan.is_some())
-            || events.actions.is_empty()
-            || events.actions.iter().any(|action| {
-                action.clock_owner.is_some() || action.kind != SolveEventActionKind::Assert
-            })
         {
             return None;
         }
 
-        let [action_program] = events.action_conditions.programs() else {
-            return None;
-        };
-        let observation = invocation(action_program, true)?;
-        if !table.matches_site(observation.site)
-            || observation
-                .site
-                .outputs()
-                .iter()
-                .any(|output| output.assertion_level() == Some(SolveAssertionLevel::Warning))
-            || events.actions.iter().any(|action| {
-                action
-                    .assertion_projection
-                    .as_ref()
-                    .is_none_or(|projection| projection.site() != observation.site)
+        let actions = &events.action_conditions;
+        let mut candidates = actions
+            .programs()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, program)| {
+                let observation = observation_invocation(program)?;
+                let outputs = actions.program_output_ordinals(index)?;
+                (table.matches_site(observation.site)
+                    && !outputs.is_empty()
+                    && observation.site.outputs().iter().all(|output| {
+                        output.assertion_level() != Some(SolveAssertionLevel::Warning)
+                    })
+                    && outputs.into_iter().all(|ordinal| {
+                        actions
+                            .output_index_at(ordinal)
+                            .and_then(|output| events.actions.get(output))
+                            .is_some_and(|action| {
+                                action.clock_owner.is_none()
+                                    && action.kind == SolveEventActionKind::Assert
+                                    && action.assertion_projection.as_ref().is_some_and(
+                                        |projection| projection.site() == observation.site,
+                                    )
+                            })
+                    }))
+                .then_some((index, observation))
             })
-        {
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
             return None;
         }
 
-        // No residual fallback can complete this refresh without the call.
         // Each exact assignment only commits solver Y whereas the admitted
-        // input coordinates are all P. Parameter refresh precedes the steps.
+        // input coordinates are all P. Parameter refresh precedes the steps,
+        // and no projected block can run between them.
         let owners = &continuous.refresh_owners;
         let plan = owners.algebraic();
-        if !plan.causal_solution_certified {
-            return None;
-        }
         let steps = owners
             .staged_refresh_steps(
                 plan,
                 plan.stage_schedule(&model.artifacts.continuous.structural),
             )
             .ok()?;
-        let [StagedRefreshStep::Assignments(schedule)] = steps.as_slice() else {
-            return None;
-        };
-        let shared = schedule
-            .shared_segments(&continuous.implicit_rhs, owners)
-            .ok()?;
-        let [segment] = shared.segments().segments() else {
-            return None;
-        };
-        let value = invocation(segment.ops(), false)?;
-        (table.matches_site(value.site)
-            && value.site == observation.site
-            && value.arguments == observation.arguments)
-            .then_some(Self { _checked: () })
+        let mut programs = Vec::new();
+        for step in steps {
+            let StagedRefreshStep::Assignments(schedule) = step else {
+                return None;
+            };
+            let shared = schedule
+                .shared_segments(&continuous.implicit_rhs, owners)
+                .ok()?;
+            for segment in shared.segments().segments() {
+                candidates.retain(|(index, observation)| {
+                    if contains_value_invocation(segment.ops(), observation) {
+                        programs.push(*index);
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+        }
+        programs.sort_unstable();
+        (!programs.is_empty()).then_some(Self {
+            programs,
+            requires_direct_completion: !plan.causal_solution_certified,
+        })
+    }
+
+    pub(crate) fn programs(&self) -> &[usize] {
+        &self.programs
+    }
+
+    pub(crate) fn requires_direct_completion(&self) -> bool {
+        self.requires_direct_completion
     }
 }
 
@@ -96,16 +120,13 @@ struct Invocation<'a> {
     arguments: Vec<Argument>,
 }
 
-fn invocation(operations: &[LinearOp], observe: bool) -> Option<Invocation<'_>> {
+fn observation_invocation(operations: &[LinearOp]) -> Option<Invocation<'_>> {
     let mut invocation = None;
     for (index, operation) in operations.iter().enumerate() {
         let (starts, site) = match operation {
             LinearOp::PureCallObservation {
                 input_starts, site, ..
-            } if observe => (input_starts, site.value_site()),
-            LinearOp::PureCall {
-                input_starts, site, ..
-            } if !observe => (input_starts, site),
+            } => (input_starts, site.value_site()),
             LinearOp::LoadP { .. }
             | LinearOp::Const { .. }
             | LinearOp::TensorLoad {
@@ -129,20 +150,51 @@ fn invocation(operations: &[LinearOp], observe: bool) -> Option<Invocation<'_>> 
     }
     let (index, starts, site) = invocation?;
     let versions = RegisterVersionProgram::derive(operations)?;
-    let arguments = starts
+    let arguments = arguments(operations, &versions, index, starts, site)?;
+    Some(Invocation { site, arguments })
+}
+
+fn contains_value_invocation(operations: &[LinearOp], observation: &Invocation<'_>) -> bool {
+    let mut versions = None;
+    operations.iter().enumerate().any(|(index, op)| {
+        let LinearOp::PureCall {
+            input_starts, site, ..
+        } = op
+        else {
+            return false;
+        };
+        site == observation.site
+            && versions
+                .get_or_insert_with(|| RegisterVersionProgram::derive(operations))
+                .as_ref()
+                .and_then(|flow| arguments(operations, flow, index, input_starts, site))
+                .is_some_and(|value| value == observation.arguments)
+    })
+}
+
+fn arguments(
+    operations: &[LinearOp],
+    versions: &RegisterVersionProgram,
+    index: usize,
+    starts: &[Reg],
+    site: &SolvePureCallSite,
+) -> Option<Vec<Argument>> {
+    if starts.len() != site.inputs().len() {
+        return None;
+    }
+    starts
         .iter()
         .zip(site.inputs())
         .map(|(&start, ty)| {
             direct_argument(
                 operations,
-                &versions,
+                versions,
                 index,
                 start,
                 ty.scalar_count() as usize,
             )
         })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Invocation { site, arguments })
+        .collect()
 }
 
 fn direct_argument(

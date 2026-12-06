@@ -650,23 +650,25 @@ equation
 end RefreshAssertion;
 "#;
     let cases = [
-        ("covered", "", "", ""),
-        ("distinct", "", "output Real w;", "w = reciprocal(z);"),
+        ("covered", "", "", "", 1),
+        ("distinct", "", "output Real w;", "w = reciprocal(z);", 2),
         (
             "independent",
             "",
             "",
             r#"assert(z >= 0, "Independent assertion");"#,
+            1,
         ),
         (
             "warning",
             r#"assert(x >= 1, "Low input warning", AssertionLevel.warning);"#,
             "",
             "",
+            0,
         ),
     ];
     let work = tempdir().unwrap();
-    for (case, function_assertion, declaration, equation) in cases {
+    for (case, function_assertion, declaration, equation, covered_programs) in cases {
         let source = SOURCE
             .replace("@FUNCTION_ASSERTION@", function_assertion)
             .replace("@DECLARATION@", declaration)
@@ -686,9 +688,14 @@ end RefreshAssertion;
             .unwrap()
             .0;
         assert_eq!(
-            public_read.contains("refresh_algebraics(m)"),
-            case == "covered",
+            public_read.contains("check_public_assertions(m)"),
+            covered_programs != 0,
             "{case} public read: {public_read}"
+        );
+        assert_eq!(
+            code.matches("if (!assignments_checked)").count(),
+            covered_programs,
+            "{case}"
         );
         let xml = fs::read_to_string(fmu.root.join("modelDescription.xml")).unwrap();
         let reference = |name| {
