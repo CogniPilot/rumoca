@@ -445,7 +445,8 @@ impl FmiCCodegenView {
                 Profile::StaticAssertions(_) | Profile::ScalarEvents(..)
             ),
         )?;
-        entries.serialize_entry("event_indicator_roots", &self.event_indicator_roots())?;
+        let indicator_roots = self.event_indicator_roots();
+        entries.serialize_entry("event_indicator_roots", &indicator_roots)?;
         entries.serialize_entry("co_simulation", &self.co_simulation())?;
         entries.serialize_entry(
             "root_location",
@@ -462,6 +463,13 @@ impl FmiCCodegenView {
             },
         )?;
         let no_assertion_memories = self.discrete_order.memories.is_empty();
+        let held_interval = no_assertion_memories
+            && matches!(self.profile, Profile::ScalarEvents(..))
+            && !indicator_roots.is_empty()
+            && self
+                .problem()
+                .has_constant_interval_observations(&self.artifacts().continuous.structural);
+        entries.serialize_entry("constant_interval_observations", &held_interval)?;
         entries.serialize_entry(
             "reuse_scan_projection",
             &(no_assertion_memories
@@ -512,7 +520,7 @@ impl FmiCCodegenView {
         entries.serialize_entry("reuse_public_observation_refresh", &reuse_public_refresh)?;
         entries.serialize_entry(
             "track_algebraic_refresh_completion",
-            &(reuse_public_refresh || needs_direct_completion),
+            &(reuse_public_refresh || needs_direct_completion || held_interval),
         )?;
         Ok(())
     }

@@ -1414,6 +1414,11 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
         /* Indicators bound the scan; a component without any integrates a
            whole interval. */
         double scan = RMC_EVENT_INDICATORS == 0 ? INFINITY : rmc_scan_now(m);
+{%- if skip_history and fmi.constant_interval_observations %}
+        /* The first scan accepted the direct projection at the current inputs
+           and committed history. The next scheduled event bounds its validity. */
+        if (history_ready && m->rmc_algebraic_direct) scan = INFINITY;
+{%- endif %}
         double h = fmin(end - t, scan), advanced = 0.0, event = 0.0;
         /* A time event inside the interval ends it exactly at the event, and
            an event at the interval's end is handled at the end. */
