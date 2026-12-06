@@ -40,6 +40,10 @@ pub const FMI3_TIME_VALUE_REFERENCE: u32 = 0;
 mod articulated_bindings;
 pub use articulated_bindings::{FmiArticulatedReduction, FmiFactorChannel};
 mod co_simulation;
+mod dae_dependencies;
+mod dae_mode;
+pub use dae_dependencies::{FmiDaeDependencies, FmiDaeReads};
+pub use dae_mode::{FmiDaeMode, FmiDaeModeError, FmiDaeModeOutcome, FmiDaeResidual};
 mod deployment;
 mod derivative_operation;
 mod event_free;
@@ -481,6 +485,9 @@ pub struct FmiComponent {
     root_location: RootLocationPlan,
     co_simulation: CoSimulationStepPlan,
     model: Arc<SolveModel>,
+    /// The fmi-ls-dae DAE mode lowered from the same prepared DAE, or why
+    /// there is none.
+    dae_mode: Arc<FmiDaeModeOutcome>,
 }
 
 impl FmiComponent {
@@ -517,7 +524,40 @@ impl FmiComponent {
             root_location: RootLocationPlan::STANDARD,
             co_simulation: CoSimulationStepPlan::STANDARD,
             model: Arc::new(model),
+            dae_mode: Arc::new(Err(FmiDaeModeError::new(
+                "the DAE mode was not requested when the component was lowered",
+            ))),
         })
+    }
+
+    /// Attach the DAE mode that the lowering of this component's prepared
+    /// DAE issued, or the reason it could not.
+    #[must_use]
+    pub fn with_dae_mode(mut self, dae_mode: FmiDaeModeOutcome) -> Self {
+        let projected = self
+            .problem()
+            .initialization
+            .projection_unknowns()
+            .iter()
+            .filter_map(|slot| match slot {
+                crate::ScalarSlot::Y { index, .. } => Some(*index),
+                _ => None,
+            })
+            .collect();
+        let layout = &self.problem().layout;
+        let host = dae_mode::FmiDaeModeHost {
+            variables: &self.metadata.variables,
+            projected: &projected,
+            layout: (layout.y_scalars(), layout.p_scalars()),
+        };
+        let resolved = dae_mode.and_then(|mode| mode.resolve(&host));
+        self.dae_mode = Arc::new(resolved);
+        self
+    }
+
+    /// The fmi-ls-dae DAE mode, or why the component has none.
+    pub fn dae_mode(&self) -> Result<&FmiDaeMode, &FmiDaeModeError> {
+        self.dae_mode.as_ref().as_ref()
     }
 
     #[must_use]
@@ -623,6 +663,7 @@ impl FmiComponent {
             root_location: self.root_location,
             co_simulation: self.co_simulation,
             model: self.model,
+            dae_mode: self.dae_mode,
         }
     }
 }
@@ -718,6 +759,7 @@ pub struct FmiCodegenView {
     root_location: RootLocationPlan,
     co_simulation: CoSimulationStepPlan,
     model: Arc<SolveModel>,
+    dae_mode: Arc<FmiDaeModeOutcome>,
 }
 
 impl FmiCodegenView {

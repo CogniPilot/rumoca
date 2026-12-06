@@ -26,6 +26,7 @@ mod continuous_tensor;
 mod dae_faults;
 use continuous_rows::{ContinuousRowIndex, index_continuous_rows};
 mod events;
+mod fmi_dae_mode;
 mod implicit_derivative;
 mod initial_discrete;
 mod initial_given_states;
@@ -161,6 +162,46 @@ struct StructuralMatching<'dae> {
 struct AlgebraicBlockMatch<'dae> {
     matches: Vec<(usize, UnknownId<'dae>)>,
     tearing: Option<structural::TearingResult>,
+}
+
+/// The fmi-ls-dae DAE mode of the primary `problem` lowered from `prepared`
+/// for the scalar profile. Only an fmi-ls-dae export asks for it: the layout,
+/// the matching and the row index are derived again from the same prepared
+/// system, and the residual owners are compiled here, not with every model.
+pub(crate) fn lower_fmi_dae_mode(
+    prepared: structural::PreparedSystem<'_, '_>,
+    problem: &solve::SolveProblem,
+    call_arithmetic: solve::SolveArithmeticProfile,
+) -> solve::fmi::FmiDaeModeOutcome {
+    let structural::PreparedSystem {
+        view,
+        manifold,
+        structural,
+        ..
+    } = prepared;
+    let failed = |error: LowerError| solve::fmi::FmiDaeModeError::new(error.to_string());
+    let profile = crate::RefreshProfile::Scalar;
+    let mut lowered = lower_layout_with_call_arithmetic(view, call_arithmetic).map_err(failed)?;
+    lowered.refresh_profile = profile;
+    lowered.assertion_roots = crate::layout::AssertionRoots::of_product(
+        profile,
+        lowered.solve_layout.state_scalar_count(),
+    );
+    let structural = structural_matching(view, &lowered, structural.as_ref()).map_err(failed)?;
+    let derivatives = index_continuous_rows(
+        view,
+        &structural.rows,
+        &structural.algebraic_blocks,
+        &lowered,
+    )
+    .map_err(failed)?;
+    // What each state derivative reads, for the dependencies of the DAE mode.
+    let derivative_reads =
+        rumoca_eval_solve::to_scalar_program_block(&problem.continuous.derivative_rhs)
+            .ok()
+            .and_then(|block| solve::fmi::FmiDaeReads::of_block(&block));
+    fmi_dae_mode::lower_fmi_dae_mode(view, &lowered, &structural.rows, &derivatives, manifold)
+        .map(|mode| mode.with_derivative_reads(derivative_reads))
 }
 
 fn structural_matching<'dae>(
