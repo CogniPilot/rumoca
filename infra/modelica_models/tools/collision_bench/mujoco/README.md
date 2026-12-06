@@ -263,9 +263,20 @@ rumoca compile "$fixture/MeshPlaneProbe.mo" --source-root modelica \
   --target fmi-ls-wasm -o /tmp/rumoca-plane-mesh
 node "$fixture/compare-plane-mesh.mjs" /tmp/rumoca-plane-mesh/MeshPlaneProbe.fmu \
   /tmp/microduck-constraints.json "$MICRODUCK_WEB" "$JCO_MODULE"
+
+rumoca compile "$fixture/MicroDuckPackedGroundProbe.mo" --source-root modelica \
+  --target fmi-ls-wasm -o /tmp/rumoca-packed-ground
+node "$fixture/compare-packed-plane-mesh.mjs" \
+  /tmp/rumoca-packed-ground/MicroDuckPackedGroundProbe.fmu \
+  /tmp/microduck-constraints.json "$MICRODUCK_WEB" "$JCO_MODULE"
 ```
 
 All 409 mesh-to-plane contacts agreed across 105 reference poses. The
 largest difference was 7.81e-18 m in contact gap and 1.12e-16 m in a
-witness coordinate. The timed fixture runs ten separate FMI sessions
-per pose. Those calls took about 1.44 ms per pose on the test machine.
+witness coordinate. The packed fixture submits the body poses to one
+FMI session and shares a single graph across the meshes. Six alternating
+same-CPU runs measured median times of 1.18 ms with separate sessions and
+0.363 ms with packed integer graph inputs. The final packed fixture stores
+exact integer indices in Float64 arrays and decodes entries as it traverses
+the graph. It measured 0.108 ms per pose and retained the same numerical
+agreement.

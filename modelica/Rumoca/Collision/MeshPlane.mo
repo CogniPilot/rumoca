@@ -5,8 +5,8 @@ within Rumoca.Collision;
 package MeshPlane "Contact manifold for a convex hull and an infinite plane"
   function contacts
     input Real vertices[:, 3] "Convex hull vertices in their original graph order";
-    input Integer edgeStart[size(vertices, 1) + 1] "One-based offsets into the adjacency list";
-    input Integer neighbor[:] "One-based neighboring vertices, in stable graph order";
+    input Real edgeStart[size(vertices, 1) + 1] "Exactly represented one-based integer offsets into the adjacency list";
+    input Real neighbor[:] "Exactly represented one-based integer neighbors, in stable graph order";
     input Integer firstVertex;
     input Real meshOrigin[3] "World position of the mesh frame";
     input Real meshRotation[3, 3] "Mesh-to-world rotation";
@@ -28,6 +28,7 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
     Integer edge;
     Integer limit;
     Integer active;
+    Integer adjacent;
   algorithm
     point := zeros(3, 3);
     gap := zeros(3);
@@ -42,12 +43,15 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
     prior := 0;
     while prior <> vertex loop
       prior := vertex;
-      edge := edgeStart[prior];
-      limit := edgeStart[prior + 1];
+      // Decode only entries visited by the support search. Passing the static
+      // tables as Float64 also avoids converting every entry at the FMI boundary.
+      edge := integer(edgeStart[prior]);
+      limit := integer(edgeStart[prior + 1]);
       while edge < limit loop
-        projection := direction * vertices[neighbor[edge], :];
+        adjacent := integer(neighbor[edge]);
+        projection := direction * vertices[adjacent, :];
         if projection > best then
-          vertex := neighbor[edge];
+          vertex := adjacent;
           best := projection;
         end if;
         edge := edge + 1;
@@ -64,10 +68,10 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
 
     // Adjacent hull vertices can support two more contacts. Keep their order
     // and the spacing criterion relative to the first contact.
-    edge := edgeStart[vertex];
-    limit := edgeStart[vertex + 1];
+    edge := integer(edgeStart[vertex]);
+    limit := integer(edgeStart[vertex + 1]);
     while edge < limit and active < 3 loop
-      prior := neighbor[edge];
+      prior := integer(neighbor[edge]);
       if direction * vertices[prior, :] > centerGap - margin then
         witness := meshOrigin + meshRotation * vertices[prior, :];
         if sqrt((witness - point[1, :]) * (witness - point[1, :])) >= 0.3 * meshRadius then

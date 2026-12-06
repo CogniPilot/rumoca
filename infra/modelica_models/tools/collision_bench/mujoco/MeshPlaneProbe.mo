@@ -3,8 +3,8 @@ model MeshPlaneProbe
   constant Integer vertexSlots=1343;
   constant Integer edgeSlots=8046;
   input Real vertices[vertexSlots,3]=zeros(vertexSlots,3);
-  input Integer edgeStart[vertexSlots+1]=fill(1,vertexSlots+1);
-  input Integer neighbor[edgeSlots]=fill(1,edgeSlots);
+  input Real edgeStart[vertexSlots+1]=fill(1.0,vertexSlots+1);
+  input Real neighbor[edgeSlots]=fill(1.0,edgeSlots);
   input Real bodyOrigin[3]=zeros(3);
   input Real bodyRotation[3,3]=identity(3);
   input Real mountPosition[3]=zeros(3);
