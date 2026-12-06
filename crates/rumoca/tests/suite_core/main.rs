@@ -387,6 +387,7 @@ mod sign_integer_result;
 mod stage_past_root_surface;
 mod state_coordinate_sources;
 mod state_select_priorities;
+mod structural_zero_products;
 mod structured_discrete_replay;
 mod structured_initialization_family;
 mod supplied_derivative_record_fields;
