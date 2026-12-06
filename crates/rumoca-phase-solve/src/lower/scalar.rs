@@ -1449,7 +1449,12 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 )
             }
             dae::ExpressionOperation::Conditional(operands) => {
-                self.conditional(operands, scalar, node.provenance().span())
+                self.conditional(
+                    operands,
+                    scalar,
+                    node.provenance().span(),
+                    node.function_scope().is_some() || !self.project_current_definitions,
+                )
             }
             dae::ExpressionOperation::Array(elements) => {
                 let (element, element_scalar) = self.select_array(elements, scalar);

@@ -267,3 +267,73 @@ end SampleWindow;";
         1
     );
 }
+
+#[test]
+fn eager_event_branches_reuse_same_tick_definitions() {
+    use rumoca_ir_solve::LinearOp;
+
+    const DEPTH: usize = 11;
+    let names: Vec<_> = (0..=DEPTH).map(|level| format!("s{level}")).collect();
+    let equations: String = (1..=DEPTH)
+        .map(|level| {
+            format!(
+                "  s{level} = noEvent(if q > {} then 2*s{} else s{}/2);\n",
+                level as f64 - 0.5,
+                level - 1,
+                level - 1,
+            )
+        })
+        .collect();
+    let source = format!(
+        "model SharedTick
+  input Real q = 4;
+  discrete Real u(start=0,fixed=true);
+  Real {};
+  discrete output Real y(start=0,fixed=true);
+equation
+  s0 = u;
+{equations}
+  when sample(.125,.125) then
+    u = pre(u) + 1;
+    y = s{DEPTH};
+  end when;
+end SharedTick;",
+        names.join(",")
+    );
+    let compiled = Compiler::new()
+        .model("SharedTick")
+        .compile_str(&source, "SharedTick.mo")
+        .expect("the event model elaborates");
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    fn count_selections(ops: &[LinearOp]) -> usize {
+        ops.iter()
+            .map(|op| match op {
+                LinearOp::Select { .. } => 1,
+                LinearOp::FunctionConditional { program, .. } => {
+                    count_selections(&program.fallback)
+                        + program
+                            .arms
+                            .iter()
+                            .map(|arm| {
+                                count_selections(&arm.condition) + count_selections(&arm.result)
+                            })
+                            .sum::<usize>()
+                }
+                _ => 0,
+            })
+            .sum()
+    }
+    let selections = problem
+        .discrete
+        .guarded_assignments
+        .iter()
+        .map(|schedule| count_selections(schedule.program()))
+        .sum::<usize>();
+    assert_eq!(
+        selections, DEPTH,
+        "one eager selection per shared definition"
+    );
+    let result = simulate("SharedTick", &source, &[]);
+    let column = result.names.iter().position(|name| name == "y").unwrap();
+    assert_eq!(result.data[column].last(), Some(&1.0));
+}
