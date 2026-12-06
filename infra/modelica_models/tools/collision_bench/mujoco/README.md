@@ -828,7 +828,15 @@ Restricting MuJoCo to deck contacts produced the same trajectory comparison
 on this walk.
 
 `MicroDuckBoardwalkJointStictionProbe.mo` isolates the first 5 ms of that
-comparison. At the initial pose there are zero geometric contacts, but MuJoCo
+comparison using `Rumoca.Systems.Humanoid.Microduck.ArticulatedPlant`. This
+robot accepts contacts from its environment at each 5 ms physics step. Supply
+the world-space point, unit normal from the surface toward the robot, signed
+distance (negative for overlap), and one-based robot body index for each
+active contact. The environment may also supply gravity and generalized loads.
+The Ocean adapter uses the same `ContactDynamics.advance` after querying its
+planks, water and rope at each substep of the policy clock.
+
+At the initial pose there are zero geometric contacts, but MuJoCo
 has 14 bounded dry-friction rows. Set `plant.useConstraintDryFriction=true`
 in a comparison component to use those rows in place of the smooth servo law.
 Compile the probe as an FMI 3 LS Wasm component and check the first velocity

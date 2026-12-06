@@ -62,7 +62,7 @@ try {
         data.qpos[model.jnt_qposadr[joint]] = model.jnt_range[2 * joint + side] + 0.008 * sign;
         data.qvel[model.jnt_dofadr[joint]] = 0.25 * sign;
       }
-      plant = await session({...parameters('boardwalkOrigin', [0, 0, 0]),
+      plant = await session({
         ...parameters('initialPosition', data.qpos), ...parameters('initialVelocity', data.qvel)});
       const input = plant.bind_inputs(JSON.stringify([...names('policyPosition', model.nu), 'action[10]']));
       plant.write_bound(input, Float64Array.of(...data.ctrl, -1));

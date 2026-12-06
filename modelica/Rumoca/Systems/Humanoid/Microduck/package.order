@@ -2,6 +2,9 @@ Mechanics
 Components
 MatchedMechanics
 ArticulatedMechanics
+ContactDynamics
+PartialArticulatedPlant
+ArticulatedPlant
 Sensors
 Perception
 Singalong

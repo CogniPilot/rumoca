@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Systems.Humanoid.Microduck;
-package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge MicroDuck"
+package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge MicroDuck"
   import Tree = Rumoca.MultiBodyLie.Math;
   import Frames = Rumoca.MultiBodyLie.Frames;
   import Integrator = Rumoca.MultiBodyLie.Integration;
@@ -132,7 +132,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     value.armature := fill(0.0018, hinges);
   end geometry;
 
-  function servoEffort "Ocean's browser position servos, passive joint friction and unilateral end stops"
+  function servoEffort "Position servos, passive joint friction and unilateral end stops"
     input Real armature[hinges];
     input Real position[hinges] "Native hinge angles";
     input Real velocity[hinges];

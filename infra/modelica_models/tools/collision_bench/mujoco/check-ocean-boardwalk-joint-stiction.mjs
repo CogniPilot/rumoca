@@ -52,7 +52,21 @@ try {
   assert.equal(contactCount, 0, 'The fixture must have zero geometric contacts');
   assert.equal(converged, 1, 'The bounded dry-friction solve must converge');
   assert(velocityError < 5e-8, `First-step velocity error ${velocityError} exceeds the pinned reference tolerance`);
-  console.log(JSON.stringify({velocityError, contactCount, converged: true}));
+  // Change the scene on the same robot. A stationary support under the left
+  // sole should develop a normal reaction, then disappear on the release tick.
+  const world = simulation.bind_inputs(JSON.stringify([
+    'activeContacts', 'contactBody[1]', 'contactPoint[1,2]', 'contactPoint[1,3]',
+    'contactNormal[1,3]', 'contactGap[1]',
+  ]));
+  const reaction = simulation.bind_outputs(JSON.stringify(['soleForce[1]', 'soleForce[2]', 'contactCount', 'solverConverged']));
+  simulation.write_bound(world, Float64Array.of(1, 6, 0.018, -0.12, 1, -0.002));
+  simulation.advance_to(0.010);
+  const [left, right, supported, supportConverged] = simulation.read_bound(reaction);
+  assert(left > 0 && right === 0 && supported === 1 && supportConverged === 1, 'Expected a left-sole reaction');
+  simulation.write_bound(world, Float64Array.of(0, 6, 0.018, -0.12, 1, -0.002));
+  simulation.advance_to(0.015);
+  assert.deepEqual(Array.from(simulation.read_bound(reaction)), [0, 0, 0, 1]);
+  console.log(JSON.stringify({velocityError, contactCount, converged: true, supportForce: left}));
 } finally {
   simulation?.free();
   await rm(staging, {recursive: true, force: true});
