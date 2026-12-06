@@ -15,7 +15,9 @@ enum Extent {
     Scalar,
     /// A one-dimensional array, with its length when it resolves here.
     Vector(Option<usize>),
-    /// Anything this pass does not classify; never vectorized on.
+    /// An array of two or more dimensions.
+    Higher,
+    /// Anything this pass does not classify.
     Unknown,
 }
 
@@ -59,10 +61,32 @@ impl Resolver<'_, '_, '_> {
             return None;
         }
         let extents: Vec<Extent> = args.iter().map(|arg| self.actual_extent(arg)).collect();
-        if !extents
+        let vectorized = extents
             .iter()
-            .any(|extent| matches!(extent, Extent::Vector(_)))
-        {
+            .any(|extent| matches!(extent, Extent::Vector(_)));
+        // A scalar formal given an array of two or more dimensions, or an
+        // actual of unknown shape beside a vector one, is not expanded on a
+        // guess: either could make each element call read the wrong value.
+        let refusal = if extents.contains(&Extent::Higher) {
+            Some("an actual of two or more dimensions for a scalar formal (MLS §12.4.6)")
+        } else if vectorized && extents.contains(&Extent::Unknown) {
+            Some(
+                "an actual whose shape is not known at translation beside a vectorized one \
+                 (MLS §12.4.6)",
+            )
+        } else {
+            None
+        };
+        if let Some(reason) = refusal {
+            self.error
+                .get_or_insert(FlattenError::invalid_function_call_args(
+                    name.as_str(),
+                    reason,
+                    span,
+                ));
+            return None;
+        }
+        if !vectorized {
             return None;
         }
         let lengths: Vec<usize> = extents
@@ -147,7 +171,22 @@ impl Resolver<'_, '_, '_> {
                 elements,
                 kind: rumoca_core::ArrayConstructor::Array,
                 ..
-            } => Extent::Vector(Some(elements.len())),
+            } => {
+                let inner: Vec<Extent> = elements
+                    .iter()
+                    .map(|element| self.actual_extent(element))
+                    .collect();
+                if inner.iter().all(|extent| *extent == Extent::Scalar) {
+                    Extent::Vector(Some(elements.len()))
+                } else if inner
+                    .iter()
+                    .any(|extent| matches!(extent, Extent::Vector(_) | Extent::Higher))
+                {
+                    Extent::Higher
+                } else {
+                    Extent::Unknown
+                }
+            }
             Expression::BuiltinCall {
                 function: BuiltinFunction::Fill,
                 args,
@@ -157,6 +196,7 @@ impl Resolver<'_, '_, '_> {
                     self.integer(count)
                         .and_then(|count| usize::try_from(count).ok()),
                 ),
+                [_, _, _, ..] => Extent::Higher,
                 _ => Extent::Unknown,
             },
             Expression::BuiltinCall { function, args, .. }
@@ -171,9 +211,12 @@ impl Resolver<'_, '_, '_> {
                 subscripts.as_slice(),
             ) {
                 (Some([]), []) => Extent::Scalar,
+                // The built-in `time` (MLS §3.6.7) is no declared variable.
+                (None, []) if name.as_str() == "time" => Extent::Scalar,
                 (Some([length]), []) => {
                     Extent::Vector(usize::try_from(*length).ok().filter(|_| *length >= 0))
                 }
+                (Some([_, _, ..]), []) => Extent::Higher,
                 (Some(dims), subscripts)
                     if subscripts.len() == dims.len()
                         && subscripts
@@ -189,18 +232,9 @@ impl Resolver<'_, '_, '_> {
                 rhs,
                 ..
             } => self.actual_extent(rhs),
-            Expression::Binary {
-                op: OpBinary::Add | OpBinary::Sub | OpBinary::Mul | OpBinary::Div,
-                lhs,
-                rhs,
-                ..
-            } => match (self.actual_extent(lhs), self.actual_extent(rhs)) {
-                (Extent::Scalar, Extent::Scalar) => Extent::Scalar,
-                (Extent::Vector(left), Extent::Vector(right)) => Extent::Vector(left.or(right)),
-                (Extent::Vector(length), Extent::Scalar)
-                | (Extent::Scalar, Extent::Vector(length)) => Extent::Vector(length),
-                _ => Extent::Unknown,
-            },
+            Expression::Binary { op, lhs, rhs, .. } => {
+                binary_extent(op, self.actual_extent(lhs), self.actual_extent(rhs))
+            }
             Expression::FunctionCall { name, .. } => self.call_result_extent(name),
             _ => Extent::Unknown,
         }
@@ -308,5 +342,37 @@ impl Resolver<'_, '_, '_> {
                 span,
             },
         }
+    }
+}
+
+/// The extent of `lhs op rhs` for one-dimensional operands (MLS §10.6):
+/// `+` and `-` take two vectors or two scalars; the element-wise operators
+/// also take a scalar beside a vector; `*` scales a vector by a scalar, and
+/// between two vectors it is the scalar product; `/` divides a vector by a
+/// scalar. Anything else is not classified.
+fn binary_extent(op: &OpBinary, lhs: Extent, rhs: Extent) -> Extent {
+    use Extent::{Scalar, Unknown, Vector};
+    let elementwise = matches!(
+        op,
+        OpBinary::AddElem | OpBinary::SubElem | OpBinary::MulElem | OpBinary::DivElem
+    );
+    let arithmetic = elementwise
+        || matches!(
+            op,
+            OpBinary::Add | OpBinary::Sub | OpBinary::Mul | OpBinary::Div
+        );
+    match (lhs, rhs) {
+        (Scalar, Scalar) if arithmetic => Scalar,
+        (Vector(left), Vector(right))
+            if elementwise || matches!(op, OpBinary::Add | OpBinary::Sub) =>
+        {
+            Vector(left.or(right))
+        }
+        (Vector(_), Vector(_)) if matches!(op, OpBinary::Mul) => Scalar,
+        (Vector(length), Scalar) if elementwise || matches!(op, OpBinary::Mul | OpBinary::Div) => {
+            Vector(length)
+        }
+        (Scalar, Vector(length)) if elementwise || matches!(op, OpBinary::Mul) => Vector(length),
+        _ => Unknown,
     }
 }
