@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 57,
+    "schema_version": 59,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -89,6 +89,7 @@
             },
             "binding": null,
             "start": null,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -98,6 +99,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Real"
+            },
             "causality": "input",
             "declared_causality": "input",
             "is_tunable": false,
@@ -142,6 +149,7 @@
             },
             "binding": null,
             "start": 0,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -151,6 +159,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Real"
+            },
             "causality": "output",
             "declared_causality": "output",
             "is_tunable": false,

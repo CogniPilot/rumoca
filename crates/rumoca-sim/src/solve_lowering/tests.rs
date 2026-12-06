@@ -1385,8 +1385,9 @@ fn a_steady_state_initial_equation_solves_the_state_it_constrains() {
 /// still planned around them, so one row still determines one state instead of the
 /// whole system reverting to a residual nothing can satisfy.
 ///
-/// *Which* state keeps its guess is a choice no part of MLS §8.6 makes, and it
-/// diverges from OpenModelica; `rumoca_phase_solve`'s `initial_projection` module
+/// The two starts here are set side by side, so they are equally confident (MLS
+/// 3.7 §8.6.2) and *which* state keeps its guess is a choice the model does not
+/// make. It diverges from OpenModelica; `rumoca_phase_solve`'s `initial_projection` module
 /// header records the divergence and why neither answer is more correct. The
 /// assertions below pin *this* choice so it stays a recorded fact rather than
 /// silent drift.

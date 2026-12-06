@@ -40,6 +40,10 @@ fn a_flushing_daemon_refuses_a_request_that_is_not_timing_only() {
             .arg("--source-root-path")
             .arg(&root)
             .arg("--flush-subnormals")
+            // No memory limit: enforcing one is supported on Linux only, and
+            // elsewhere the worker refuses to start under its default limit.
+            .arg("--memory-limit-mb")
+            .arg("0")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -65,7 +69,10 @@ fn a_flushing_daemon_refuses_a_request_that_is_not_timing_only() {
             Err(_) => panic!("no control message from the worker in time"),
         }
     };
-    assert!(matches!(next(), ModelWorkerControlMessage::Ready { .. }));
+    match next() {
+        ModelWorkerControlMessage::Ready { .. } => {}
+        other => panic!("expected Ready first, got {other:?}"),
+    }
     let request = ModelWorkerRequest {
         protocol_version: MODEL_WORKER_PROTOCOL_VERSION,
         model_name: "P.M".to_string(),

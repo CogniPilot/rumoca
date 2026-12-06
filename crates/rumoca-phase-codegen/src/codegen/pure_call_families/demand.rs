@@ -150,12 +150,13 @@ impl PureCallFamilies {
         let mut scalar = BTreeSet::new();
         let mut observations = BTreeSet::new();
         for (demand, observation) in entries {
-            if linker.admits_bound_inputs(&demand) {
-                if observation {
-                    observations.insert(demand);
-                } else {
-                    scalar.insert(demand);
-                }
+            if !linker.admits_bound_inputs(&demand) {
+                continue;
+            }
+            if observation {
+                observations.insert(demand);
+            } else {
+                scalar.insert(demand);
             }
         }
         let mut pending = scalar.clone();

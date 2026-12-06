@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 57,
+    "schema_version": 59,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -118,6 +118,7 @@
             },
             "binding": 0,
             "start": 1,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -127,6 +128,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Integer"
+            },
             "causality": "parameter",
             "declared_causality": "none",
             "is_tunable": false,
@@ -171,6 +178,7 @@
             },
             "binding": 2,
             "start": 3,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -180,6 +188,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Boolean"
+            },
             "causality": "parameter",
             "declared_causality": "none",
             "is_tunable": false,
@@ -224,6 +238,7 @@
             },
             "binding": null,
             "start": null,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -233,6 +248,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Real"
+            },
             "causality": "input",
             "declared_causality": "input",
             "is_tunable": false,
@@ -277,6 +298,7 @@
             },
             "binding": null,
             "start": 4,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -286,6 +308,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Real"
+            },
             "causality": "output",
             "declared_causality": "output",
             "is_tunable": false,

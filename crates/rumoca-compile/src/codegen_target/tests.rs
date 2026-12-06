@@ -12,6 +12,7 @@ use rumoca_ir_dae::{
 use std::path::Path;
 
 mod bulk_owner_union;
+mod each_files;
 mod projection_refusals;
 
 fn dae_with_placeholder_family() -> Dae {

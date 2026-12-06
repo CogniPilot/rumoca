@@ -433,13 +433,17 @@ pub enum EmitTarget {
     DaeJson,
     #[value(name = "solve-json")]
     SolveJson,
+    /// Class provenance of every class-typed component instance, as JSON
+    /// (computed on request after the compile).
+    #[value(name = "provenance-json")]
+    ProvenanceJson,
 }
 
 impl EmitTarget {
     fn phase(self) -> CompilePhase {
         match self {
             Self::AstJson => CompilePhase::Ast,
-            Self::FlatMo | Self::FlatJson => CompilePhase::Flat,
+            Self::FlatMo | Self::FlatJson | Self::ProvenanceJson => CompilePhase::Flat,
             Self::DaeMo | Self::DaeJson => CompilePhase::Dae,
             Self::SolveJson => CompilePhase::Solve,
         }
@@ -448,7 +452,7 @@ impl EmitTarget {
     fn is_json(self) -> bool {
         matches!(
             self,
-            Self::AstJson | Self::FlatJson | Self::DaeJson | Self::SolveJson
+            Self::AstJson | Self::FlatJson | Self::DaeJson | Self::SolveJson | Self::ProvenanceJson
         )
     }
 }
@@ -1207,6 +1211,14 @@ fn run_compile(args: CompileArgs) -> Result<()> {
         return crate::standard_modelica::run(&args.input.model_file, args.output.as_deref());
     }
     invalidate_previous_compile_output(&args)?;
+    if args.emit == Some(EmitTarget::ProvenanceJson) {
+        let (result, model) = compile_with_inferred_model(&args.input, args.diagnostics.verbose)?;
+        let records =
+            rumoca_compile::compile::component_provenance(result.resolved.inner(), &model)
+                .map_err(anyhow::Error::msg)?;
+        let rendered = serde_json::to_string_pretty(&records)?;
+        return write_ir_dump(&rendered, CompilePhase::Flat, true, args.output);
+    }
     if let Some(emit) = args.emit
         && matches!(emit.phase(), CompilePhase::Ast | CompilePhase::Flat)
     {
@@ -1504,6 +1516,7 @@ fn run_direct_simulation(args: SimCommandArgs) -> Result<()> {
         let workspace_root = discover_workspace_root_for_model_file(&input.model_file);
         return run_sim_inspection(&args, kind, &result, &model, workspace_root.as_deref());
     }
+    let result = simulation_input(result);
     let workspace_root = discover_workspace_root_for_model_file(&input.model_file);
     let solver = simulate_solver_or_auto(args.solver, result.experiment_solver.as_deref())?;
     if args.serve_stdio {
@@ -1749,6 +1762,17 @@ pub(crate) fn compile_dae_with_inferred_model(
         .source_roots(&source_roots);
     let result = compiler.compile_file_dae(&args.model_file)?;
     Ok((result, model))
+}
+
+/// `result` for a caller that only simulates it: the flat model is released.
+///
+/// Simulation reads the DAE and the experiment annotations of a compile
+/// result, never its flat model, which holds every scalarized equation and so
+/// grows with the model. Released before preparation, it no longer stays
+/// alive beside the solve IR and the compiled code through the whole run.
+pub(crate) fn simulation_input(mut result: DaeCompilationResult) -> DaeCompilationResult {
+    result.flat = std::sync::Arc::default();
+    result
 }
 
 /// In-memory counterpart to [`compile_with_inferred_model`]: compile `source`

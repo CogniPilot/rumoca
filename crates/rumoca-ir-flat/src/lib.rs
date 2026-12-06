@@ -127,6 +127,11 @@ pub struct Model {
     /// Keys match `variables` and values preserve resolved type identity for rendering.
     #[serde(default)]
     pub variable_type_names: VarNameIndexMap<String>,
+    /// The class each variable was declared with, before resolving short-class
+    /// aliases (e.g. `Modelica.Units.SI.Force` where `variable_type_names`
+    /// holds `Real`); absent for a built-in type. Descriptive metadata.
+    #[serde(default)]
+    pub variable_declared_type_names: VarNameIndexMap<String>,
     /// Flat-output `final` qualifier flags keyed by variable name (MLS §7.2.6).
     ///
     /// When present and true, codegen should emit `final` before the declaration prefix.
@@ -790,6 +795,10 @@ pub struct Variable {
     // Resolved attributes
     /// Start value attribute.
     pub start: Option<Expression>,
+    /// Where the start was written (MLS §8.6.2); `None` when the declaration
+    /// writes no start and `start` holds only a default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_origin: Option<rumoca_core::StartOrigin>,
     /// Fixed attribute, scalarized per array element (MLS §4.8, §4.8.6). A
     /// single value broadcasts over every element; an array carries one value
     /// per element.
@@ -813,6 +822,9 @@ pub struct Variable {
 
     /// Binding equation value.
     pub binding: Option<Expression>,
+    /// The model component hierarchy level the binding was set on (MLS §8.6.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_level: Option<u32>,
     /// True if binding came from a modification rather than declaration.
     pub binding_from_modification: bool,
     /// True if this parameter has annotation(Evaluate=true) or is declared final.
@@ -967,6 +979,7 @@ impl Variable {
             dims: Vec::new(),
             connected: false,
             start: None,
+            start_origin: None,
             fixed: None,
             min: None,
             max: None,
@@ -977,6 +990,7 @@ impl Variable {
             description: None,
             state_select: StateSelect::default(),
             binding: None,
+            binding_level: None,
             binding_from_modification: false,
             evaluate: false,
             evaluate_refused: false,

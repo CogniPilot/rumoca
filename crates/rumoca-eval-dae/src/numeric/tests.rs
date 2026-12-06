@@ -1382,3 +1382,59 @@ fn construct_sum3_function<'dae>(
     })
     .map(|(function, ())| function)
 }
+
+/// An array update hands on its base without converting it again, so the
+/// elements it writes must take the array's scalar type where they land: an
+/// Integer written into a Real matrix is a Real element.
+#[test]
+fn an_integer_written_into_a_real_array_is_a_real_element() {
+    let text = "matrix[2, 1] := 7";
+    let mut source_map = SourceMap::new();
+    let source = source_map.add("array_update_type.mo", text);
+    let at = DaeProvenance::source(Span::from_offsets(source, 0, text.len())).unwrap();
+    let dae = Dae::construct(source_map, |dae| {
+        dae.expressions(|expressions| {
+            let values = real_literals(expressions, at, 1..=4)?;
+            let rows = values
+                .chunks_exact(2)
+                .map(|row| expressions.at(at).array(row.iter().copied()))
+                .collect::<Result<Vec<_>, _>>()?;
+            let matrix = expressions.at(at).array(rows)?;
+            let one = expressions.at(at).literal(DaeLiteral::Integer(1))?;
+            let two = expressions.at(at).literal(DaeLiteral::Integer(2))?;
+            let seven = expressions.at(at).literal(DaeLiteral::Integer(7))?;
+            expressions.at(at).array_update(
+                matrix,
+                seven,
+                [
+                    Subscript::Index {
+                        expression: two,
+                        provenance: at,
+                    },
+                    Subscript::Index {
+                        expression: one,
+                        provenance: at,
+                    },
+                ],
+            )?;
+            Ok(())
+        })
+    })
+    .unwrap();
+
+    dae.inspect(|view| {
+        let update = view.expression_id(view.expression_count() - 1).unwrap();
+        let values = NumericEvaluator::new(view)
+            .exact_expression_values(update)
+            .unwrap()
+            .materialize();
+        assert_eq!(values.len(), 4);
+        assert!(
+            values
+                .iter()
+                .all(|value| matches!(value, super::Scalar::Real(_))),
+            "every element of a Real array is Real: {values:?}"
+        );
+        assert!(matches!(values[2], super::Scalar::Real(value) if value == 7.0));
+    });
+}

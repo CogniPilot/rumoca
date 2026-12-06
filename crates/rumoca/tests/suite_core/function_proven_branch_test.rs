@@ -604,3 +604,196 @@ end PartialNodePositions;
         "the loop's element coverage must stay exact: {rendered}"
     );
 }
+
+/// MSL `Polyphase.Functions.indexNonPositiveSequence`, with a base-system count
+/// of the same form. Its result's extent reads the input `m`, and the arm that
+/// runs for `m = 1` assigns `fill(0, 0)`. For `m = 3` that arm is dead, and
+/// under `m = 3` it would read as shape [0] into [2]; the extent depends on the
+/// input, so the dead arm owes no agreement the specialization's values decide.
+const NON_POSITIVE_SEQUENCE_MODEL: &str = r#"
+within;
+function bases
+  input Integer m;
+  output Integer n;
+algorithm
+  n := if mod(m, 2) == 0 and m > 2 then 2 else 1;
+end bases;
+function nonPositive
+  input Integer m = 3;
+  output Integer ind[bases(m)*(integer(m/bases(m)) - 1)];
+protected
+  Integer nBase = bases(m);
+  Integer mBase = integer(m/nBase);
+algorithm
+  if mBase == 1 then
+    ind := fill(0, 0);
+  elseif mBase == 2 then
+    for k in 1:nBase loop
+      ind[k] := 2 + 2*(k - 1);
+    end for;
+  else
+    for k in 1:nBase loop
+      ind[(mBase - 1)*(k - 1) + 1:(mBase - 1)*k] := (2:mBase) + mBase*(k - 1)*ones(mBase - 1);
+    end for;
+  end if;
+end nonPositive;
+model NonPositiveSequence
+  Real three[2];
+  Real four[2];
+  Real one[0];
+equation
+  three = nonPositive(3);
+  four = nonPositive(4);
+  one = nonPositive(1);
+end NonPositiveSequence;
+"#;
+
+/// A dead arm's mismatch in an extent that depends on an input is not
+/// reported, and each specialization still computes its own result: the
+/// `else` arm for `m = 3`, the `mBase == 2` arm for `m = 4`, and the
+/// `mBase == 1` arm, where `fill(0, 0)` is the live assignment, for `m = 1`.
+#[test]
+fn a_dead_arm_mismatch_only_the_specialization_decides_is_accepted() {
+    let report = evaluate(
+        NON_POSITIVE_SEQUENCE_MODEL,
+        "NonPositiveSequence",
+        "NonPositiveSequence.mo",
+    );
+    close(algebraic(&report, "three[1]"), 2.0, "three[1]");
+    close(algebraic(&report, "three[2]"), 3.0, "three[2]");
+    close(algebraic(&report, "four[1]"), 2.0, "four[1]");
+    close(algebraic(&report, "four[2]"), 4.0, "four[2]");
+}
+
+/// The exemption is for unexecuted arms only: the same kind of mismatch in the
+/// arm the specialization executes is still rejected.
+#[test]
+fn an_executed_arm_shape_error_in_an_input_extent_is_still_rejected() {
+    let source = r#"
+within;
+function livebad
+  input Integer m;
+  output Real y[m];
+algorithm
+  if m == 3 then
+    y := {1.0, 2.0};
+  else
+    y := fill(0.0, m);
+  end if;
+end livebad;
+model LiveArmShapeError
+  Real a[3];
+equation
+  a = livebad(3);
+end LiveArmShapeError;
+"#;
+    let error = Compiler::new()
+        .model("LiveArmShapeError")
+        .compile_str(source, "LiveArmShapeError.mo")
+        .expect_err("the executed arm assigns two values to three");
+    let rendered = format!("{error:?}");
+    // The pre-fold assignment check rejects it on the selected arm with the
+    // specialization's values.
+    assert!(
+        rendered.contains("`livebad` assigns a value of shape [2] to a target of shape [3]"),
+        "unexpected diagnostic: {rendered}"
+    );
+}
+
+/// An extent the function text fixes is still compared in a dead arm.
+#[test]
+fn a_dead_arm_mismatch_in_literal_extents_is_still_rejected() {
+    let source = r#"
+within;
+function deadliteral
+  input Integer m;
+  output Real y;
+protected
+  Real a[2];
+algorithm
+  if m == 3 then
+    y := 1.0;
+  else
+    a := {1.0, 2.0, 3.0};
+    y := a[1];
+  end if;
+end deadliteral;
+model DeadArmLiteralError
+  Real b;
+equation
+  b = deadliteral(3);
+end DeadArmLiteralError;
+"#;
+    let error = Compiler::new()
+        .model("DeadArmLiteralError")
+        .compile_str(source, "DeadArmLiteralError.mo")
+        .expect_err("a literal extent disagrees in every specialization");
+    let rendered = format!("{error:?}");
+    assert!(
+        rendered.contains("assigns a value of shape [3] to a target of shape [2]"),
+        "unexpected diagnostic: {rendered}"
+    );
+}
+
+/// Beside an input-dependent extent, a dead arm's mismatch in an extent the
+/// function text fixes is still rejected: the arm is the one the MSL shape
+/// above leaves dead, and `w` is declared with a literal extent.
+#[test]
+fn a_dead_arm_literal_mismatch_beside_an_input_extent_is_still_rejected() {
+    let source = NON_POSITIVE_SEQUENCE_MODEL
+        .replace(
+            "  Integer mBase = integer(m/nBase);\nalgorithm",
+            "  Integer mBase = integer(m/nBase);\n  Integer w[2];\nalgorithm",
+        )
+        .replace(
+            "    ind := fill(0, 0);\n",
+            "    ind := fill(0, 0);\n    w := {1, 2, 3};\n",
+        );
+    assert_ne!(
+        source, NON_POSITIVE_SEQUENCE_MODEL,
+        "the literal mismatch was written"
+    );
+    let error = Compiler::new()
+        .model("NonPositiveSequence")
+        .compile_str(&source, "NonPositiveSequence.mo")
+        .expect_err("w's extent is fixed by the function text");
+    let rendered = format!("{error:?}");
+    assert!(
+        rendered.contains("assigns a value of shape [3] to a target of shape [2]"),
+        "unexpected diagnostic: {rendered}"
+    );
+}
+
+/// The dependence on an input is followed through a local's binding: `w`'s
+/// extent reads `n`, and `n = m - 1` reads the input. The `m == 1` arm, dead
+/// for `m = 3`, assigns `fill(0, 0)` to `w[2]` under the specialization's
+/// values only, so the function is accepted and the executed arm's value is
+/// computed.
+#[test]
+fn a_dead_arm_extent_that_reaches_the_input_through_a_local_is_exempt() {
+    let source = r#"
+within;
+function vialocal
+  input Integer m;
+  output Real y;
+protected
+  Integer n = m - 1;
+  Integer w[n];
+algorithm
+  if m == 1 then
+    w := fill(0, 0);
+    y := 0;
+  else
+    w := fill(1, m - 1);
+    y := sum(w);
+  end if;
+end vialocal;
+model ViaLocal
+  Real a;
+equation
+  a = vialocal(3);
+end ViaLocal;
+"#;
+    let report = evaluate(source, "ViaLocal", "ViaLocal.mo");
+    close(algebraic(&report, "a"), 2.0, "a");
+}

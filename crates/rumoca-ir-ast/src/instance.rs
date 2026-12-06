@@ -406,6 +406,12 @@ pub struct ModificationValue {
     /// MLS §7.2.4: component modifications are evaluated in the scope where the
     /// modification appears, which may differ from the modified component's scope.
     pub source_scope: Option<QualifiedName>,
+    /// The model component hierarchy level this modification was written on:
+    /// 1 for a modifier in the top-level model, one more for each component
+    /// level below it (MLS §8.6.2). Every constructor takes it, so a
+    /// modification cannot enter the environment without one, and it is carried
+    /// unchanged as the modification is shifted down to its target.
+    pub level: u32,
     /// True if the modification has `each` prefix.
     pub each: bool,
     /// True if the modification has `final` prefix.
@@ -413,14 +419,16 @@ pub struct ModificationValue {
 }
 
 impl ModificationValue {
-    /// Create a simple modification value without `each` or `final` prefixes.
+    /// Create a simple modification value without `each` or `final` prefixes,
+    /// written on hierarchy level `level`.
     ///
     /// This is the common case for most modifications.
-    pub fn simple(value: Expression) -> Self {
+    pub fn simple(value: Expression, level: u32) -> Self {
         Self {
             value,
             source: None,
             source_scope: None,
+            level,
             each: false,
             final_: false,
         }
@@ -430,19 +438,20 @@ impl ModificationValue {
     ///
     /// MLS §7.2.5: `each` applies modification to array elements.
     /// MLS §7.2.6: `final` prevents further modification.
-    pub fn with_prefixes(value: Expression, each: bool, final_: bool) -> Self {
+    pub fn with_prefixes(value: Expression, each: bool, final_: bool, level: u32) -> Self {
         Self {
             value,
             source: None,
             source_scope: None,
+            level,
             each,
             final_,
         }
     }
 
     /// Create a modification value with an explicit symbolic source expression.
-    pub fn with_source(value: Expression, source: Option<Expression>) -> Self {
-        Self::with_source_scope(value, source, None)
+    pub fn with_source(value: Expression, source: Option<Expression>, level: u32) -> Self {
+        Self::with_source_scope(value, source, None, level)
     }
 
     /// Create a modification value with source expression and lexical source scope.
@@ -450,8 +459,9 @@ impl ModificationValue {
         value: Expression,
         source: Option<Expression>,
         source_scope: Option<QualifiedName>,
+        level: u32,
     ) -> Self {
-        Self::with_source_scope_and_prefixes(value, source, source_scope, false, false)
+        Self::with_source_scope_and_prefixes(value, source, source_scope, false, false, level)
     }
 
     /// Create a modification value with source metadata and modifier prefixes.
@@ -461,11 +471,13 @@ impl ModificationValue {
         source_scope: Option<QualifiedName>,
         each: bool,
         final_: bool,
+        level: u32,
     ) -> Self {
         Self {
             value,
             source,
             source_scope,
+            level,
             each,
             final_,
         }
@@ -579,6 +591,11 @@ pub struct InstanceData {
     // Resolved attribute values (MLS §4.4)
     /// Start value attribute.
     pub start: Option<Expression>,
+    /// Where the start attribute was written (MLS §8.6.2): the level of the
+    /// modifier that set it, this component's own level for a start its
+    /// declaration writes, or the type. `None` when nothing writes a start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_origin: Option<rumoca_core::StartOrigin>,
     /// Fixed attribute, scalarized per component element (MLS §4.8, §4.8.6). A
     /// single value broadcasts over every element; an array carries one value
     /// per element.
@@ -602,6 +619,11 @@ pub struct InstanceData {
 
     /// Binding equation value (resolved).
     pub binding: Option<Expression>,
+    /// The hierarchy level the binding was set on (MLS §8.6.2): the level of the
+    /// modifier that set it, or this component's own level for a binding its
+    /// declaration writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_level: Option<u32>,
     /// Symbolic binding before evaluation for structural queries.
     ///
     /// Declarations and modifications retain their binding equation here when
@@ -690,6 +712,7 @@ impl Default for InstanceData {
             flow: false,
             stream: false,
             start: None,
+            start_origin: None,
             fixed: None,
             min: None,
             max: None,
@@ -700,6 +723,7 @@ impl Default for InstanceData {
             description: None,
             state_select: StateSelect::default(),
             binding: None,
+            binding_level: None,
             binding_source: None,
             binding_source_scope: None,
             attribute_source_scopes: IndexMap::default(),
@@ -1279,7 +1303,7 @@ mod tests {
     fn test_mod_env_add_and_get() {
         let mut env = ModificationEnvironment::new();
         let path = QualifiedName::from_dotted("x.start");
-        let value = ModificationValue::simple(test_expr("value_1"));
+        let value = ModificationValue::simple(test_expr("value_1"), 1);
 
         env.add(path.clone(), value);
 
@@ -1295,11 +1319,11 @@ mod tests {
         let path = QualifiedName::from_dotted("x.start");
 
         // First add (simulating outer modification)
-        let outer_value = ModificationValue::simple(test_expr("outer_10"));
+        let outer_value = ModificationValue::simple(test_expr("outer_10"), 1);
         env.add(path.clone(), outer_value);
 
         // Second add (simulating inner modification) - should NOT overwrite
-        let inner_value = ModificationValue::simple(test_expr("inner_5"));
+        let inner_value = ModificationValue::simple(test_expr("inner_5"), 1);
         env.add(path.clone(), inner_value);
 
         // Should still have the outer value
@@ -1313,7 +1337,7 @@ mod tests {
 
         // Add x.start modification
         let path = QualifiedName::from_ident("x").child("start");
-        let value = ModificationValue::simple(test_expr("start_42"));
+        let value = ModificationValue::simple(test_expr("start_42"), 1);
         env.add(path, value);
 
         // Look up via get_attr
@@ -1333,15 +1357,15 @@ mod tests {
         // Add modifications for different components
         env.add(
             QualifiedName::from_dotted("comp1.x.start"),
-            ModificationValue::simple(test_expr("c1_x")),
+            ModificationValue::simple(test_expr("c1_x"), 1),
         );
         env.add(
             QualifiedName::from_dotted("comp1.y.start"),
-            ModificationValue::simple(test_expr("c1_y")),
+            ModificationValue::simple(test_expr("c1_y"), 1),
         );
         env.add(
             QualifiedName::from_dotted("comp2.x.start"),
-            ModificationValue::simple(test_expr("c2_x")),
+            ModificationValue::simple(test_expr("c2_x"), 1),
         );
 
         assert_eq!(env.active.len(), 3);
@@ -1361,9 +1385,12 @@ mod tests {
 
     #[test]
     fn test_modification_value_simple() {
-        let value = ModificationValue::simple(Expression::Empty {
-            span: rumoca_core::Span::DUMMY,
-        });
+        let value = ModificationValue::simple(
+            Expression::Empty {
+                span: rumoca_core::Span::DUMMY,
+            },
+            1,
+        );
         assert!(!value.each);
         assert!(!value.final_);
         assert!(matches!(value.value, Expression::Empty { .. }));

@@ -9,7 +9,7 @@ use rumoca_sim::{BuildSimulationTimings, SimOptions, SimSolverMode};
 
 use crate::cli::{
     DiagnosticsArgs, ModelInputArgs, ModelOptions, SimulateSolverMode,
-    compile_dae_with_inferred_model, init_debug_tracing,
+    compile_dae_with_inferred_model, init_debug_tracing, simulation_input,
 };
 #[cfg(feature = "scheduled-sim")]
 use crate::cli::{configured_model_name, resolve_path};
@@ -237,6 +237,7 @@ fn run_sim_bench_measured(args: SimBenchArgs) -> Result<()> {
     let compile_start = Instant::now();
     let (result, model) = compile_dae_with_inferred_model(&bench.input, args.diagnostics.verbose)?;
     let compile_elapsed = compile_start.elapsed();
+    let result = simulation_input(result);
 
     let (t_start, t_end) = bench.window.resolve(&result);
     let (solver_mode, solver_label) = bench.solver.resolve(&result)?;

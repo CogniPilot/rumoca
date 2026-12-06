@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 57,
+    "schema_version": 59,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -129,6 +129,7 @@
             },
             "binding": null,
             "start": 0,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -138,6 +139,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Real"
+            },
             "causality": "input",
             "declared_causality": "input",
             "is_tunable": false,
@@ -192,6 +199,7 @@
             },
             "binding": null,
             "start": 1,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -201,6 +209,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Integer"
+            },
             "causality": "input",
             "declared_causality": "input",
             "is_tunable": false,
@@ -255,6 +269,7 @@
             },
             "binding": null,
             "start": 2,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -264,6 +279,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Boolean"
+            },
             "causality": "input",
             "declared_causality": "input",
             "is_tunable": false,
@@ -318,6 +339,7 @@
             },
             "binding": null,
             "start": 3,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -327,6 +349,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Real"
+            },
             "causality": "output",
             "declared_causality": "output",
             "is_tunable": false,
@@ -381,6 +409,7 @@
             },
             "binding": null,
             "start": 4,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -390,6 +419,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Integer"
+            },
             "causality": "output",
             "declared_causality": "output",
             "is_tunable": false,
@@ -444,6 +479,7 @@
             },
             "binding": null,
             "start": 5,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -453,6 +489,12 @@
             "state_select": "Default",
             "description": null,
             "enumeration": null,
+            "physical": {
+              "flow": false,
+              "stream": false,
+              "quantity": null,
+              "type_name": "Boolean"
+            },
             "causality": "output",
             "declared_causality": "output",
             "is_tunable": false,

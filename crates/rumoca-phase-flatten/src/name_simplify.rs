@@ -261,6 +261,10 @@ fn remap_variables(
         std::mem::take(&mut flat.variable_type_names),
         ctx.rename_map,
     );
+    flat.variable_declared_type_names = remap_index_map_keys(
+        std::mem::take(&mut flat.variable_declared_type_names),
+        ctx.rename_map,
+    );
     flat.variable_final_flags = remap_index_map_keys(
         std::mem::take(&mut flat.variable_final_flags),
         ctx.rename_map,

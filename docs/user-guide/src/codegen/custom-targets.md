@@ -45,6 +45,29 @@ retains the original residual's output indices, including derivative-row
 holes. Test `is not none` before rendering it: unsupported scalar programs
 yield `none`. The original `residual` and `implicit_rhs` remain available.
 
+### One file per function (`each`)
+
+An `ir = "dae"` target can render one `[[files]]` entry once per Modelica
+function, with the function bound to `function` in both the output path and
+the template:
+
+```toml
+[[files]]
+path = "fn/{{ function.name | sanitize }}.txt"
+template = "function.jinja"
+each = "function"
+```
+
+The items are `dae.functions`, in their context order. A function shared by
+several models then renders to the same file text for each of them.
+
+An `each` path is a fixed directory (which may use `model_name`), then a part
+naming the item (it may span directories, as in one module per qualified
+name), then a fixed, non-empty suffix such as `.txt`. Before a built-in target
+compiles, the files below that directory whose relative path matches are
+removed, so no file of a function the model no longer has survives. Two items whose paths render alike are refused rather than
+overwritten. `[package]` targets do not accept `each`.
+
 ### Fixed substeps for FMI Co-Simulation
 
 An FMI target using the shared FMI 2 or FMI 3 C kernel can select
@@ -57,6 +80,26 @@ Choose and validate the duration against the model's stability and accuracy
 requirements. Heun does not estimate local integration error. The built-in
 manifests use adaptive Dormand–Prince by default. Model Exchange uses the
 importer's solver.
+
+## Physical Attributes and Connection Provenance
+
+`variable.attributes.physical` carries declaration facts that a physical
+analysis (energy, passivity, unit checks) needs and that the DAE equations
+alone do not show:
+
+- `flow`, `stream` — the connector prefixes (MLS §9.3);
+- `quantity`, `display_unit` — the predefined-type attributes (MLS §4.9.1);
+- `type_name` — the declared class, e.g. `Modelica.Units.SI.Force`; absent
+  for a built-in type such as `Real`.
+
+Equations that connections generate carry the origin
+`{"generated": "connection_equation"}` (potential equalities) or
+`{"generated": "flow_balance_equation"}` (flow sums) in their `provenance`.
+Their span lies in the `connect(...)` that produced them (at its first
+endpoint), including for members of a connector-level `connect(a, b)`, so the
+equations of one `connect` share a span. Pair a flow balance with its
+potentials through the members' `component_reference` (the same connector
+instance) and `physical.flow`.
 
 ## Design Rule: Language Knowledge Lives in Targets
 

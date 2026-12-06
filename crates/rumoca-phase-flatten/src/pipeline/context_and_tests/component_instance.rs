@@ -108,7 +108,7 @@ fn attach_attribute_scopes(
 }
 
 pub(crate) fn process_component_instance(
-    request: ComponentInstanceProcess<'_, '_>,
+    mut request: ComponentInstanceProcess<'_, '_>,
 ) -> Result<(), FlattenError> {
     // Skip if this is an empty path (root)
     let var_name = qualified_to_var_name(&request.instance_data.qualified_name);
@@ -193,14 +193,7 @@ pub(crate) fn process_component_instance(
     .with_component_member_scope(request.component_members)
     .with_component_overrides(request.component_override_map);
     rewrite_function_overrides_in_flat_variable(&mut flat_var, &rewrite_ctx)?;
-    request.flat.variable_type_names.insert(
-        var_name.clone(),
-        variables::flat_output_type_name(
-            request.instance_data,
-            request.canonical_type_id,
-            request.tree,
-        )?,
-    );
+    record_type_names(&mut request, &var_name)?;
     if request.instance_data.is_final {
         request
             .flat
@@ -209,5 +202,29 @@ pub(crate) fn process_component_instance(
     }
     request.flat.add_variable(var_name, flat_var);
 
+    Ok(())
+}
+
+/// The output type name of a component's flat variable and, when the
+/// declaration names a class, that declared class before short-class aliases
+/// are resolved.
+fn record_type_names(
+    request: &mut ComponentInstanceProcess<'_, '_>,
+    var_name: &rumoca_core::VarName,
+) -> Result<(), FlattenError> {
+    if let Some(type_name) = variables::declared_type_name(request.instance_data, request.tree) {
+        request
+            .flat
+            .variable_declared_type_names
+            .insert(var_name.clone(), type_name);
+    }
+    request.flat.variable_type_names.insert(
+        var_name.clone(),
+        variables::flat_output_type_name(
+            request.instance_data,
+            request.canonical_type_id,
+            request.tree,
+        )?,
+    );
     Ok(())
 }

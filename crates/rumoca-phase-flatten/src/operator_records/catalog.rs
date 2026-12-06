@@ -198,14 +198,7 @@ impl<'tree> OperatorCatalog<'tree> {
 
     fn declaration(&self, def_id: DefId) -> Option<&'tree ast::Component> {
         self.declarations
-            .get_or_init(|| {
-                self.classes
-                    .def_ids()
-                    .filter_map(|class| self.classes.get(class))
-                    .flat_map(|class| class.components.values())
-                    .filter_map(|component| Some((component.def_id?, component)))
-                    .collect()
-            })
+            .get_or_init(|| self.classes.component_declarations())
             .get(&def_id)
             .copied()
     }

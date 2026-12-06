@@ -51,6 +51,7 @@ pub mod linear_solve;
 mod modelica_builtins;
 pub mod native_body;
 mod source_map;
+mod start_confidence;
 mod statement_rewriter;
 mod structured_domain;
 mod subscript;
@@ -73,6 +74,7 @@ pub use generated_function_locals::{
 pub use ir_primitives::*;
 pub use modelica_builtins::*;
 pub use source_map::{SourceMap, placeholder_source_name, source_id_for_name};
+pub use start_confidence::{StartConfidence, StartOrigin};
 pub use statement_rewriter::{FallibleStatementRewriter, StatementRewriter};
 pub use structured_domain::{
     AffineForm, ArrayAccess, ComprehensionScalarView, ComprehensionTemplate, IndexAxis, IndexBox,

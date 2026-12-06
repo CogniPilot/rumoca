@@ -692,7 +692,7 @@ fn evaluate_component_condition_unknown_modifier_blocks_declaration_default() {
     let mut mod_env = ast::ModificationEnvironment::new();
     mod_env.add(
         ast::QualifiedName::from_ident("condition"),
-        ast::ModificationValue::simple(ast::Expression::ComponentReference(cref("start"))),
+        ast::ModificationValue::simple(ast::Expression::ComponentReference(cref("start")), 1),
     );
 
     let condition = ast::Expression::ComponentReference(cref("condition"));
@@ -956,7 +956,7 @@ fn evaluate_array_dimensions_reads_record_field_from_class_modification() {
     };
     mod_env.add(
         ast::QualifiedName::from_ident("stackData"),
-        ast::ModificationValue::simple(stack_data_mod),
+        ast::ModificationValue::simple(stack_data_mod, 1),
     );
 
     let dims = evaluate_array_dimensions(

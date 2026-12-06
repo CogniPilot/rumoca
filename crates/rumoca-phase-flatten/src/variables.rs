@@ -143,6 +143,18 @@ fn resolve_flat_output_type_name(tree: &ast::ClassTree, mut type_id: TypeId) -> 
     None
 }
 
+/// The class a component was declared with, before resolving short-class
+/// aliases (e.g. `Modelica.Units.SI.Force`); `None` for a type with no class
+/// declaration (the built-in `Real`).
+pub(crate) fn declared_type_name(
+    instance: &ast::InstanceData,
+    tree: &ast::ClassTree,
+) -> Option<String> {
+    instance
+        .type_def_id
+        .and_then(|def_id| tree.def_map.get(&def_id).cloned())
+}
+
 pub(crate) fn flat_output_type_name(
     instance: &ast::InstanceData,
     canonical_type_id: TypeId,
@@ -236,6 +248,7 @@ pub(crate) fn create_flat_variable(
         dims: instance.dims.clone(),
         connected: false, // Will be set during connection processing
         start: attrs.start,
+        start_origin: instance.start_origin,
         fixed: instance.fixed.clone(),
         min: attrs.min,
         max: attrs.max,
@@ -246,6 +259,7 @@ pub(crate) fn create_flat_variable(
         description: instance.description.clone(),
         state_select: instance.state_select,
         binding,
+        binding_level: instance.binding_level,
         binding_from_modification: instance.binding_from_modification,
         evaluate: instance.evaluate,
         evaluate_refused: instance.evaluate_refused,

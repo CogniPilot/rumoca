@@ -564,6 +564,29 @@ def test_subscripted_lookup_falls_back_to_base() -> None:
     assert "x" in m.states
 
 
+def test_provenance_reports_class_and_parameters() -> None:
+    src = """
+package L
+  block B
+    parameter Real limit;
+    parameter String id;
+  end B;
+end L;
+model P
+  parameter Real m = 2;
+  L.B b(limit = 0.12/m, id = "R-1");
+  Real x(start = 0, fixed = true);
+equation
+  der(x) = -x;
+end P;
+"""
+    m = _loads(src, model="P")
+    (b,) = [c for c in m.provenance() if c["path"] == "b"]
+    assert b["class_name"] == "L.B" and b["extends"] == [] and not b["redeclared"], b
+    assert [p["name"] for p in b["parameters"]] == ["limit", "id"], b
+    assert [mod["name"] for mod in b["modifiers"]] == ["limit", "id"], b
+
+
 def main() -> None:
     test_public_namespace_is_clean()
     test_no_removed_attributes()
@@ -587,6 +610,7 @@ def main() -> None:
     test_structure_blt()
     test_errors_teach_did_you_mean()
     test_subscripted_lookup_falls_back_to_base()
+    test_provenance_reports_class_and_parameters()
     print("api_test: OK")
 
 

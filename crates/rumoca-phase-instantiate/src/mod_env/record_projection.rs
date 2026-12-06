@@ -28,7 +28,31 @@ pub(crate) struct RecordBindingProjection<'a> {
     pub(crate) value: &'a ast::Expression,
     pub(crate) source: Option<&'a ast::Expression>,
     pub(crate) source_scope: Option<ast::QualifiedName>,
+    /// The hierarchy level the record binding was set on (MLS §8.6.2); each
+    /// field binding projected from it was set on the same level.
+    pub(crate) level: u32,
     pub(crate) each: bool,
+}
+
+/// Whether `class` is a record, or a connector that only specializes a record
+/// (a short class such as `connector ComplexOutput = output Complex`): it
+/// declares no components or equations of its own, and every base is itself
+/// record-typed.
+pub(super) fn is_record_typed(tree: &ast::ClassTree, class: &ast::ClassDef, depth: usize) -> bool {
+    match class.class_type {
+        rumoca_core::ClassType::Record => true,
+        rumoca_core::ClassType::Connector if depth < 16 => {
+            !class.extends.is_empty()
+                && class.components.is_empty()
+                && class.equations.is_empty()
+                && class.extends.iter().all(|base| {
+                    base.base_def_id
+                        .and_then(|id| tree.get_class_by_def_id(id))
+                        .is_some_and(|base| is_record_typed(tree, base, depth + 1))
+                })
+        }
+        _ => false,
+    }
 }
 
 /// Propagate a record binding to scalar field bindings.
@@ -42,10 +66,12 @@ pub(crate) fn propagate_record_binding_to_fields(
     nested_class: &ast::ClassDef,
     targeted_keys: &IndexMap<ast::QualifiedName, ()>,
 ) -> InstantiateResult<IndexMap<ast::QualifiedName, ()>> {
-    // MLS §7.2 record binding projection applies only to record components.
-    // For non-record classes (model/block/connector), class modifications must
-    // remain component modifiers and must not synthesize per-field bindings.
-    if nested_class.class_type != rumoca_core::ClassType::Record {
+    // MLS §7.2 record binding projection applies only to record components,
+    // including a connector that is a short class of a record (MLS §9.1:
+    // `connector ComplexOutput = output Complex`). For other classes
+    // (model/block/connector), class modifications must remain component
+    // modifiers and must not synthesize per-field bindings.
+    if !is_record_typed(tree, nested_class, 0) {
         return Ok(IndexMap::default());
     }
 
@@ -66,6 +92,7 @@ pub(crate) fn propagate_record_binding_to_fields(
         value: &value,
         source: source.as_ref(),
         source_scope: binding.source_scope,
+        level: binding.level,
         each: binding.each,
     };
     let preserve_declared_defaults =
@@ -148,6 +175,7 @@ pub(crate) fn propagate_record_binding_to_fields(
                 binding.source_scope.clone(),
                 binding.each,
                 false,
+                binding.level,
             ),
         );
         projected_keys.insert(field_qn, ());

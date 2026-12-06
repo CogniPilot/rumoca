@@ -129,6 +129,7 @@ const EMIT_SURFACES: &[(&str, CheckedView)] = &[
     ("dae-mo", CheckedView::CheckedDaeProjection),
     ("dae-json", CheckedView::SelfDescribing),
     ("solve-json", CheckedView::SelfDescribing),
+    ("provenance-json", CheckedView::SelfDescribing),
 ];
 
 /// Registry names with no row, and rows naming nothing in the registry.

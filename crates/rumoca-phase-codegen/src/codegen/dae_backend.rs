@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 // 8: carries both ordered conditional statements and retained external-table
 // descriptors; versions 7 published either one alone.
 // 9: retains checked scalar selections on discrete-value targets.
-pub(super) const TEMPLATE_SCHEMA_VERSION: u16 = 9;
+// 10: carries each variable's declared physical attributes (`physical`).
+pub(super) const TEMPLATE_SCHEMA_VERSION: u16 = 10;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum DaeBackendError {
@@ -145,6 +146,7 @@ fn project_variables(view: dae::DaeView<'_>) -> Result<Vec<Value>, DaeBackendErr
                 "unit": variable.unit(),
                 "state_select": variable.state_select(),
                 "description": variable.description(),
+                "physical": physical_json(variable),
                 "causality": variable.causality(),
                 "tunable": variable.is_tunable(),
                 "origin": variable.origin(),
@@ -152,6 +154,19 @@ fn project_variables(view: dae::DaeView<'_>) -> Result<Vec<Value>, DaeBackendErr
         }));
     }
     Ok(projected)
+}
+
+/// Declared physical attributes of a variable (connector prefixes, physical
+/// quantity, declared type name, display unit) for physical analyses.
+fn physical_json(variable: dae::VariableView<'_>) -> Value {
+    let physical = variable.physical();
+    json!({
+        "flow": physical.flow,
+        "stream": physical.stream,
+        "quantity": physical.quantity,
+        "display_unit": variable.display_unit(),
+        "type_name": physical.type_name,
+    })
 }
 
 /// An attribute that carries no numeric values; an absent optional, not an error.

@@ -64,7 +64,10 @@ section of the scenario, not CLI flags.
 
 - **`--emit <stage>-mo|<stage>-json`** dumps an intermediate representation.
   Stages are `ast`, `flat`, `dae`, `solve` (`solve` has no Modelica form, so
-  only `solve-json` exists).
+  only `solve-json` exists). `--emit provenance-json` writes, after the
+  compile, the class provenance of every class-typed component instance: its
+  instantiated and declared class, the class's file and bases, whether a
+  redeclaration changed it, its declaration's modifiers and its parameters.
 - **`--target <id|dir|file.jinja>`** runs code generation: a built-in target
   id (see `rumoca targets`), a directory containing `target.toml`, or a raw
   Jinja template.

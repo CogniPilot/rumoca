@@ -174,18 +174,30 @@ where
     /// one) passes it on; every other operation is a use, which fails as MLS
     /// §12.4.4 requires.
     pub(super) fn admit_absent(
-        &self,
+        &mut self,
         value: &SourceValues,
         operation: dae::ExpressionOperation<'dae>,
         forwarded: bool,
         span: Span,
     ) -> Result<bool, NumericEvaluationError> {
-        let absent = value.runs().any(|run| match run {
-            NumericInitialRun::Repeat { value, .. } => matches!(value, Scalar::Absent),
-            NumericInitialRun::Literal(values) => {
-                values.iter().any(|value| matches!(value, Scalar::Absent))
+        let absent = match value.known_absent_cells() {
+            Some(absent) => absent > 0,
+            None => {
+                self.work.cells_scanned_for_absence += value
+                    .runs()
+                    .map(|run| match run {
+                        NumericInitialRun::Repeat { .. } => 1,
+                        NumericInitialRun::Literal(values) => values.len() as u64,
+                    })
+                    .sum::<u64>();
+                value.runs().any(|run| match run {
+                    NumericInitialRun::Repeat { value, .. } => matches!(value, Scalar::Absent),
+                    NumericInitialRun::Literal(values) => {
+                        values.iter().any(|value| matches!(value, Scalar::Absent))
+                    }
+                })
             }
-        });
+        };
         if !absent {
             return Ok(false);
         }

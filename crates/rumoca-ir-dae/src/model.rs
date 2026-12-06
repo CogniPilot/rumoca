@@ -200,7 +200,12 @@ pub(crate) use construction_checks::{
 /// 57 names a declaration by its content-derived identity, the same in every
 /// session, and an equation's occurrence by its declaring class instead of a
 /// scope id.
-pub const DAE_SCHEMA_VERSION: u16 = 57;
+/// 58 carries each variable's declared physical attributes (flow/stream
+/// prefixes, `quantity`, declared type name).
+/// 59 records how confident each variable's `start` is as a guess (MLS §8.6.2),
+/// which decides the states an under-determined initialization leaves at their
+/// start; a dump without it would initialize differently.
+pub const DAE_SCHEMA_VERSION: u16 = 59;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -248,6 +253,7 @@ pub(crate) struct VariableAttributesWire {
     component_ref: Option<ComponentReference>,
     binding: Option<u32>,
     start: Option<u32>,
+    start_confidence: Vec<Option<rumoca_core::StartConfidence>>,
     fixed: Option<Vec<bool>>,
     min: Option<u32>,
     max: Option<u32>,
@@ -257,6 +263,7 @@ pub(crate) struct VariableAttributesWire {
     state_select: StateSelect,
     description: Option<String>,
     enumeration: Option<rumoca_core::EnumerationDeclaration>,
+    physical: PhysicalAttributes,
     pub(crate) causality: VariableCausality,
     declared_causality: DeclaredCausality,
     is_tunable: bool,
@@ -353,11 +360,32 @@ pub enum VariableOrigin {
     Generated,
 }
 
+/// Declared physical attributes of a variable: the connector prefixes
+/// (MLS §9.3: `flow`, `stream`), the `quantity` attribute (MLS §4.9.1), and
+/// the name of the declared type before short-class aliases are resolved
+/// (e.g. `Modelica.Units.SI.Force`).
+///
+/// Descriptive metadata for consumers such as energy or passivity analysis;
+/// no checked owner reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhysicalAttributes {
+    pub flow: bool,
+    pub stream: bool,
+    pub quantity: Option<String>,
+    pub type_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct VariableAttributes<'dae> {
     pub component_ref: Option<ComponentReference>,
     pub binding: Option<ExprId<'dae>>,
     pub start: Option<ExprId<'dae>>,
+    /// How confident the `start` is as a guess (MLS §8.6.2), scalarized as
+    /// `fixed` is: empty when nothing writes a start, so a default stands in
+    /// for one; a single value broadcasts over every element; otherwise one
+    /// value per element, which a generated coordinate vector needs because
+    /// each of its elements carries the start of a different declaration.
+    pub start_confidence: Vec<Option<rumoca_core::StartConfidence>>,
     pub fixed: Option<Vec<bool>>,
     pub min: Option<ExprId<'dae>>,
     pub max: Option<ExprId<'dae>>,
@@ -368,6 +396,8 @@ pub struct VariableAttributes<'dae> {
     pub display_unit: Option<String>,
     pub state_select: StateSelect,
     pub description: Option<String>,
+    /// Declared physical attributes of the source declaration.
+    pub physical: PhysicalAttributes,
     /// The declaration of the enumeration type of an enumeration variable
     /// (MLS §4.9.5), so a consumer that exposes the variable names its
     /// literals.

@@ -989,7 +989,7 @@ fn dae_template_context_exposes_checked_semantic_schema() {
 
     // Pin the private `dae_backend::TEMPLATE_SCHEMA_VERSION` so a changed
     // semantic projection requires an explicit review of this consumer.
-    assert_eq!(rendered, "rumoca.checked-dae-template:9");
+    assert_eq!(rendered, "rumoca.checked-dae-template:10");
 }
 
 #[test]

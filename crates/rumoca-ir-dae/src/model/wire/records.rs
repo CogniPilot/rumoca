@@ -56,6 +56,8 @@ pub(super) struct VariableAttributesInput {
     pub(super) component_ref: Option<rumoca_core::ComponentReference>,
     pub(super) binding: Option<u32>,
     pub(super) start: Option<u32>,
+    #[serde(default)]
+    pub(super) start_confidence: Vec<Option<rumoca_core::StartConfidence>>,
     pub(super) fixed: Option<Vec<bool>>,
     pub(super) min: Option<u32>,
     pub(super) max: Option<u32>,
@@ -65,6 +67,7 @@ pub(super) struct VariableAttributesInput {
     pub(super) state_select: rumoca_core::StateSelect,
     pub(super) description: Option<String>,
     pub(super) enumeration: Option<rumoca_core::EnumerationDeclaration>,
+    pub(super) physical: PhysicalAttributes,
     pub(super) causality: VariableCausality,
     pub(super) declared_causality: DeclaredCausality,
     pub(super) is_tunable: bool,

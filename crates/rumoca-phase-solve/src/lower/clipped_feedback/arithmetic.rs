@@ -123,31 +123,43 @@ impl Arithmetic {
     }
 
     pub(super) fn sign(&self, root: Reg, bounds: &impl Fn(Expr) -> Option<(bool, bool)>) -> Sign {
-        let mut signs: Vec<Sign> = Vec::with_capacity(root as usize + 1);
-        for (n, expr) in self.nodes[..=root as usize].iter().enumerate() {
-            let unknown = || Sign {
-                negative: false,
-                strict: false,
-                odd: BTreeSet::from([n as Reg]),
-            };
-            let sign = match *expr {
-                Expr::Number(bits) => {
-                    let x = f64::from_bits(bits);
-                    Sign::known(x < 0., x != 0.)
-                }
-                Expr::Y(_) | Expr::P(_) => bounds(*expr)
-                    .map(|(neg, strict)| Sign::known(neg, strict))
-                    .unwrap_or_else(unknown),
-                Expr::Unary(UnaryOp::Neg, a) => signs[a as usize].clone().negate(),
-                Expr::Binary(op, a, b) => {
-                    let (x, y) = (&signs[a as usize], &signs[b as usize]);
-                    Sign::binary(op, x, y, self.literal(a) == Some(0.), unknown)
-                }
-                _ => unknown(),
-            };
+        // Every operand comes before its node, so the signs of the nodes below
+        // the root are all that the root's own sign reads.
+        let root = root as usize;
+        let mut signs: Vec<Sign> = Vec::with_capacity(root);
+        for n in 0..root {
+            let sign = self.node_sign(n, &signs, bounds);
             signs.push(sign);
         }
-        signs.pop().unwrap()
+        self.node_sign(root, &signs, bounds)
+    }
+
+    fn node_sign(
+        &self,
+        n: usize,
+        signs: &[Sign],
+        bounds: &impl Fn(Expr) -> Option<(bool, bool)>,
+    ) -> Sign {
+        let unknown = || Sign {
+            negative: false,
+            strict: false,
+            odd: BTreeSet::from([n as Reg]),
+        };
+        match self.nodes[n] {
+            Expr::Number(bits) => {
+                let x = f64::from_bits(bits);
+                Sign::known(x < 0., x != 0.)
+            }
+            expr @ (Expr::Y(_) | Expr::P(_)) => bounds(expr)
+                .map(|(neg, strict)| Sign::known(neg, strict))
+                .unwrap_or_else(unknown),
+            Expr::Unary(UnaryOp::Neg, a) => signs[a as usize].clone().negate(),
+            Expr::Binary(op, a, b) => {
+                let (x, y) = (&signs[a as usize], &signs[b as usize]);
+                Sign::binary(op, x, y, self.literal(a) == Some(0.), unknown)
+            }
+            _ => unknown(),
+        }
     }
 }
 

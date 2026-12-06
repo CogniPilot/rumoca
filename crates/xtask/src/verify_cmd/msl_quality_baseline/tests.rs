@@ -5,10 +5,11 @@ use super::{
     PartialClassificationMigration, PromotedBaselineBridge, RuntimeRatioStats, StateSelectionStats,
     TraceAccuracyStats, choose_baseline, ensure_initialization_not_lost, load_baseline_header,
     per_model_migration::ensure_trace_error_not_raised, require_promoted_asset,
-    reviewed_affected_partial_models, reviewed_partial_model_names, validate_context_migration,
-    validate_metric_schema_migration, validate_partial_classification_migration,
-    validate_promoted_baseline_bridge,
+    reviewed_affected_partial_models, reviewed_partial_model_names, reviewed_solve_timeouts,
+    validate_context_migration, validate_metric_schema_migration,
+    validate_partial_classification_migration, validate_promoted_baseline_bridge,
 };
+use rumoca_msl_quality::stage_drops::{ReviewedStageDrop, ReviewedStageDrops};
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
@@ -1092,4 +1093,141 @@ fn the_released_v14_asset_crosses_into_the_checked_v15_baseline() {
         .expect_err("a model that was high and is now a deviation")
         .to_string();
     assert!(error.contains(REVIEWED_ADDITION), "{error}");
+}
+
+const HEAT_EXCHANGER: &str = "Modelica.Fluid.Examples.HeatExchanger.HeatExchangerSimulation";
+
+/// A side whose one listed model is compiled, with `outcome`, and was killed
+/// in `timeout_phase`, if any.
+fn with_state(
+    mut side: MslQualityBaselineHeader,
+    model: &str,
+    outcome: &str,
+    timeout_phase: Option<&str>,
+) -> MslQualityBaselineHeader {
+    let mut states = stages(&[(model, "compiled", Some(outcome))]);
+    states
+        .get_mut(model)
+        .expect("model state")
+        .stage_seconds
+        .timeout_phase = timeout_phase.map(str::to_string);
+    side.model_states = Some(states);
+    side
+}
+
+fn killed(
+    side: MslQualityBaselineHeader,
+    model: &str,
+    phase: Option<&str>,
+) -> MslQualityBaselineHeader {
+    with_state(side, model, "sim_timeout", phase)
+}
+
+/// The promoted side, where the model failed its structural check in Solve.
+fn failed_in_solve(model: &str) -> MslQualityBaselineHeader {
+    with_state(promoted_v3("a96aa1a-cmake"), model, "EL005", None)
+}
+
+fn drops(entries: &[(&str, &str)]) -> ReviewedStageDrops {
+    entries
+        .iter()
+        .map(|(model, phase)| {
+            (
+                (*model).to_string(),
+                ReviewedStageDrop {
+                    phase: (*phase).to_string(),
+                    cause: "a short cause".to_string(),
+                    runner_class: false,
+                },
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_reviewed_solve_or_simbuild_timeout_lowers_the_solve_floor_by_one() {
+    let promoted = failed_in_solve("M");
+    let killed_in_simbuild = killed(header("a96aa1a-cmake"), "M", Some("SimBuild"));
+    let simbuild = drops(&[("M", "SimBuild")]);
+    assert_eq!(
+        reviewed_solve_timeouts(&promoted, &killed_in_simbuild, &simbuild),
+        1
+    );
+    let killed_in_solve = killed(header("a96aa1a-cmake"), "M", Some("Solve"));
+    assert_eq!(
+        reviewed_solve_timeouts(&promoted, &killed_in_solve, &drops(&[("M", "Solve")])),
+        1
+    );
+}
+
+#[test]
+fn a_reviewed_entry_excuses_no_solve_unless_its_model_timed_out_in_its_stage() {
+    let promoted = failed_in_solve("M");
+    let entry = drops(&[("M", "SimBuild")]);
+    // Killed in another stage, not killed, absent, or no states at all.
+    let in_ic = killed(header("a96aa1a-cmake"), "M", Some("IC"));
+    assert_eq!(reviewed_solve_timeouts(&promoted, &in_ic, &entry), 0);
+    let not_killed = killed(header("a96aa1a-cmake"), "M", None);
+    assert_eq!(reviewed_solve_timeouts(&promoted, &not_killed, &entry), 0);
+    let other_model = killed(header("a96aa1a-cmake"), "N", Some("SimBuild"));
+    assert_eq!(reviewed_solve_timeouts(&promoted, &other_model, &entry), 0);
+    assert_eq!(
+        reviewed_solve_timeouts(&promoted, &header("a96aa1a-cmake"), &entry),
+        0
+    );
+    // An entry for IC or Sim never lowers the solve floor.
+    let killed_in_sim = killed(header("a96aa1a-cmake"), "M", Some("Sim"));
+    assert_eq!(
+        reviewed_solve_timeouts(&promoted, &killed_in_sim, &drops(&[("M", "Sim")])),
+        0
+    );
+}
+
+#[test]
+fn a_reviewed_timeout_excuses_nothing_the_promoted_side_did_not_count() {
+    let entry = drops(&[("M", "SimBuild")]);
+    let after = killed(header("a96aa1a-cmake"), "M", Some("SimBuild"));
+    // Killed in SimBuild on both sides: the promoted count never had it.
+    let both = killed(promoted_v3("a96aa1a-cmake"), "M", Some("SimBuild"));
+    assert_eq!(reviewed_solve_timeouts(&both, &after, &entry), 0);
+    // No promoted state for the model, or no promoted states at all.
+    let other = failed_in_solve("N");
+    assert_eq!(reviewed_solve_timeouts(&other, &after, &entry), 0);
+    assert_eq!(
+        reviewed_solve_timeouts(&promoted_v3("a96aa1a-cmake"), &after, &entry),
+        0
+    );
+
+    let mut promoted = killed(
+        promoted_v3("a96aa1a-cmake"),
+        HEAT_EXCHANGER,
+        Some("SimBuild"),
+    );
+    let checked_in = killed(header("a96aa1a-cmake"), HEAT_EXCHANGER, Some("SimBuild"));
+    promoted.solve_models = checked_in.solve_models + 1;
+    let error = choose_baseline(&promoted, &checked_in)
+        .expect_err("a model killed in SimBuild on both sides excuses no drop");
+    assert!(error.to_string().contains("solve models"), "{error}");
+}
+
+#[test]
+fn the_listed_heat_exchanger_simbuild_kill_lowers_the_migration_solve_floor_by_one() {
+    let mut promoted = failed_in_solve(HEAT_EXCHANGER);
+    let checked_in = killed(header("a96aa1a-cmake"), HEAT_EXCHANGER, Some("SimBuild"));
+    promoted.solve_models = checked_in.solve_models + 1;
+    assert_eq!(
+        choose_baseline(&promoted, &checked_in)
+            .expect("the listed SimBuild kill excuses one solve"),
+        BaselineChoice::CheckedInMigration
+    );
+
+    promoted.solve_models = checked_in.solve_models + 2;
+    let error = choose_baseline(&promoted, &checked_in).expect_err("only one solve is excused");
+    assert!(error.to_string().contains("solve models"), "{error}");
+
+    promoted.solve_models = checked_in.solve_models + 1;
+    let compiled = killed(header("a96aa1a-cmake"), HEAT_EXCHANGER, None);
+    let error =
+        choose_baseline(&promoted, &compiled).expect_err("not killed, so nothing is excused");
+    assert!(error.to_string().contains("solve models"), "{error}");
 }

@@ -18,13 +18,14 @@ use std::path::{Path, PathBuf};
 use super::VerifyMslParityArgs;
 use per_model_migration::{ensure_initialization_not_lost, with_old_side_states};
 use reference_boundary::{ReferenceBoundaryMigration, validate_reference_boundary_migration};
+use rumoca_msl_quality::stage_drops::{ReviewedStageDrops, parse_reviewed_stage_drops};
 
 const MSL_QUALITY_BASELINE_ASSET_URL: &str = "https://github.com/CogniPilot/rumoca/releases/download/msl-quality-baseline/msl_quality_baseline.json";
 pub(super) const MSL_QUALITY_BASELINE_FALLBACK_REL: &str =
     "crates/rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json";
-const MSL_QUALITY_GATE_VERSION: u64 = 16;
+const MSL_QUALITY_GATE_VERSION: u64 = 17;
 /// The reviewed boundary just behind the checked-in one.
-const PREVIOUS_REFERENCE_BOUNDARY_VERSION: u64 = 15;
+const PREVIOUS_REFERENCE_BOUNDARY_VERSION: u64 = 16;
 /// The version of the promoted release asset, the oldest reviewed boundary a
 /// promoted source may carry; every reviewed boundary from it up to
 /// [`PREVIOUS_REFERENCE_BOUNDARY_VERSION`] resolves to its checked-in migration.
@@ -667,7 +668,13 @@ fn validate_migration_metric_integrity(
         ),
         (
             "solve models",
-            promoted.solve_models,
+            promoted
+                .solve_models
+                .saturating_sub(reviewed_solve_timeouts(
+                    promoted,
+                    checked_in,
+                    &reviewed_stage_drops()?,
+                )),
             checked_in.solve_models,
         ),
         (
@@ -867,6 +874,58 @@ fn validate_cohort_metric_integrity(
         verdict.regressions.join("; ")
     );
     Ok(())
+}
+
+/// The standing list of reviewed stage drops, as checked in.
+const REVIEWED_STAGE_DROPS: &str =
+    include_str!("../../../rumoca-test-msl/tests/msl_tests/msl_reviewed_stage_drops.json");
+
+fn reviewed_stage_drops() -> Result<ReviewedStageDrops> {
+    parse_reviewed_stage_drops(REVIEWED_STAGE_DROPS).map_err(anyhow::Error::msg)
+}
+
+/// How many models a migration's solve-models floor is lowered by: the models
+/// on the standing list of reviewed stage drops whose entry is for Solve or
+/// SimBuild, whose state in the checked-in snapshot is a timeout in that same
+/// stage, and whose state on the promoted side exists and is not.
+///
+/// The solve count takes a model as solved when its row has an IR-Solve
+/// record, so a model that failed its structural check in Solve, with zero
+/// solve seconds, counted as solved, and the same model killed in SimBuild
+/// once it passes that check does not. Each such reviewed model lowers the
+/// floor by one and excuses nothing else. A model the promoted side did not
+/// count (no promoted state, or the same timeout there) lowered nothing, so
+/// it excuses nothing; without promoted states nothing is excused. An entry
+/// whose model is not timed out in its own stage, an entry for another stage,
+/// and every other count are compared as before. No re-measurement is asked
+/// for: the SimBuild kill this rule was written for is recorded without one.
+///
+/// `promoted` is the header [`choose_baseline`] is given, after
+/// [`with_old_side_states`] has filled an older asset's states.
+fn reviewed_solve_timeouts(
+    promoted: &MslQualityBaselineHeader,
+    checked_in: &MslQualityBaselineHeader,
+    reviewed: &ReviewedStageDrops,
+) -> usize {
+    let (Some(before), Some(after)) = (
+        promoted.model_states.as_ref(),
+        checked_in.model_states.as_ref(),
+    ) else {
+        return 0;
+    };
+    let timed_out_in = |states: &rumoca_msl_quality::ModelStates, model: &str, stage: &str| {
+        states
+            .get(model)
+            .map(|state| state.stage_seconds.timeout_phase.as_deref() == Some(stage))
+    };
+    reviewed
+        .iter()
+        .filter(|(_, drop)| matches!(drop.phase.as_str(), "Solve" | "SimBuild"))
+        .filter(|(model, drop)| {
+            timed_out_in(after, model, &drop.phase) == Some(true)
+                && timed_out_in(before, model, &drop.phase) == Some(false)
+        })
+        .count()
 }
 
 fn ensure_not_lowered(label: &str, promoted: usize, checked_in: usize) -> Result<()> {
