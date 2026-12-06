@@ -36,6 +36,37 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       "Rotated boxes contacting across a corner");
   end FiniteConvexGap;
 
+  model FiniteFeatureClip "Clip an edge and a face against a finite reference face"
+    Real elapsed(start = 0, fixed = true);
+    function check
+      output Boolean passed;
+    protected
+      constant Real square[4, 3] = [-1, -1, 0; 1, -1, 0; 1, 1, 0; -1, 1, 0];
+      Real a[4, 3];
+      Real b[4, 3];
+      Integer count;
+    algorithm
+      (a, b, count) := Rumoca.Collision.ConvexManifold.clip(
+        square, 4, [-2, 0.2, -0.25; 2, 0.2, -0.25], 2, {0, 0, 1}, 0.25);
+      assert(count == 2 and abs(min(b[1:2,1]) + 1) < 1e-12 and abs(max(b[1:2,1]) - 1) < 1e-12,
+        "Clip the segment to the two finite-face intersections");
+      assert(max(abs(a[1:2,3])) < 1e-12 and max(abs(b[1:2,3] .+ 0.25)) < 1e-12,
+        "Pair each incident vertex with its reference witness");
+      (a, b, count) := Rumoca.Collision.ConvexManifold.clip(
+        square, 4, [0, -0.4, -0.25; 2, -0.4, -0.25; 2, 0.4, -0.25; 0, 0.4, -0.25],
+        4, {0, 0, 1}, 0.25);
+      assert(count == 4 and abs(min(b[:,1])) < 1e-12 and abs(max(b[:,1]) - 1) < 1e-12 and
+        abs(min(b[:,2]) + 0.4) < 1e-12 and abs(max(b[:,2]) - 0.4) < 1e-12,
+        "Clip the incident polygon to the finite overlap");
+      passed := true;
+    end check;
+  initial algorithm
+    assert(check(), "Finite contact feature clipping");
+  equation
+    der(elapsed) = 1;
+    annotation(experiment(StopTime = 0.01, Interval = 0.01));
+  end FiniteFeatureClip;
+
   model RegularizedContactBalance "Compare the contact equations and portable Newton solver"
     parameter Real mass[4, 4] = diagonal({2, 3, 1, 4});
     parameter Real jacobian[3, 4] = {{1, 0.5, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
