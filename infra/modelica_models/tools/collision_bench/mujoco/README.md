@@ -79,13 +79,16 @@ timings also need matched geometry, contact parameters, joint dynamics,
 substeps and policy updates, with pose and contact differences reported alongside
 wall-clock time.
 
-The Modelica implementation and fixtures are original Rumoca contributions
-under Apache-2.0. The comparison uses the contact formulation described in
-the MuJoCo papers and checks implementation details against release 3.11.0.
-The comparison loads independently installed copies of the [Apache-2.0 MuJoCo engine](https://github.com/google-deepmind/mujoco/blob/3.11.0/LICENSE)
-and [MicroDuck Web tooling](https://github.com/CogniPilot/microduck_web/tree/f567b8c452d5c759436a568ffad5632dc1046916).
-The fixture constructs its own shapes and uses no Pollen Robotics meshes or
-other model assets.
+The Rumoca Modelica code is distributed under Apache-2.0. The papers below
+describe the mathematical methods. Several routines also adapt MuJoCo 3.11.0
+source, including its contact manifold recovery and primal line search.
+The affected files retain their attribution. [Rumoca library notices](../../../../../NOTICE)
+
+The primitive fixtures construct their own shapes. The MicroDuck comparisons
+load the Pollen model assets and policy from the external inputs documented
+below. The reference engine and Web tooling are also installed separately.
+[MuJoCo license](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/LICENSE)
+· [MicroDuck Web tooling](https://github.com/CogniPilot/microduck_web/tree/f567b8c452d5c759436a568ffad5632dc1046916)
 
 - Todorov, Erez, and Tassa (IROS 2012) present the original MuJoCo engine,
   including its articulated dynamics and contact algorithms.

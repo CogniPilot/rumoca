@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Grid culling and prism construction adapted to Modelica from MuJoCo 3.11.0, engine_collision_convex.c.
+// Copyright 2021 DeepMind Technologies Limited
 within Rumoca.Collision;
 package HeightField "Contact between a convex hull and a finite triangulated heightfield"
   function contacts "Evaluate only the heightfield prisms in the hull's local bounds"

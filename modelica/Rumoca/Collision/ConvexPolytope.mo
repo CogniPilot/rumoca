@@ -40,9 +40,7 @@ using the same simplex weights. The support search accepts points in any
 order and also handles lower-dimensional hulls.</p>
 <p><a href='https://doi.org/10.1109/56.2083'>Gilbert, Johnson, and Keerthi (1988)</a>
 describes the method. The simplex projections use signed areas and volumes
-as in <a href='https://doi.org/10.1145/3072959.3083724'>Montanari, Petrinic, and Barbieri (2017)</a>.
-<a href='https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_collision_gjk.c'>MuJoCo 3.11.0</a>
-also uses this combination for finite convex shapes.</p>
+as in <a href='https://doi.org/10.1145/3072959.3083724'>Montanari, Petrinic, and Barbieri (2017)</a>.</p>
 </html>"));
   end distance;
 
@@ -68,9 +66,7 @@ also uses this combination for finite convex shapes.</p>
 to the query tolerance. This query returns one witness pair.
 The iteration limit can be increased for poorly conditioned hulls.</p>
 <p>See <a href='https://graphics.stanford.edu/courses/cs468-01-fall/Papers/van-den-bergen.pdf'>van den Bergen (2001)</a>
-for the expanding polytope algorithm and
-<a href='https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_collision_gjk.c'>MuJoCo 3.11.0</a>
-for its use with the convex distance simplex.</p>
+for the expanding polytope algorithm used to recover penetration witnesses.</p>
 </html>"));
   end signedDistance;
 

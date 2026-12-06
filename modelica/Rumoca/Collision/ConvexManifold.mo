@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Convex mesh feature recovery follows MuJoCo, Copyright 2021 DeepMind Technologies Limited.
+// Convex mesh feature recovery adapted to Modelica from MuJoCo 3.11.0, engine_collision_gjk.c.
+// Copyright 2024 DeepMind Technologies Limited
 within Rumoca.Collision;
 package ConvexManifold "Clip incident contact features against a finite reference polygon"
   function clip "Return up to four witness pairs from an incident polygon or edge"

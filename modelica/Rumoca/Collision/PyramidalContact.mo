@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Reference weights and scalar joint-limit rows adapted to Modelica from MuJoCo 3.11.0.
+// Copyright 2021 DeepMind Technologies Limited
 within Rumoca.Collision;
 package PyramidalContact "Constraint rows for point contacts between articulated bodies"
   function pointJacobians
