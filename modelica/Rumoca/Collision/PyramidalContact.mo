@@ -181,6 +181,13 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
     input Real contactImpedance[size(bodyPair, 1), 5];
     input Real frictionImpedanceRatio;
     input Real step(unit = "s");
+    input Integer limitDof[:] = fill(1,0) "Velocity coordinate of each limited hinge or slide";
+    input Real limitPosition[size(limitDof,1)] = zeros(size(limitDof,1));
+    input Real limitRange[size(limitDof,1),2] = zeros(size(limitDof,1),2);
+    input Real limitMargin[size(limitDof,1)] = zeros(size(limitDof,1));
+    input Real limitReference[size(limitDof,1),2] = {{0.02,1} for i in 1:size(limitDof,1)};
+    input Real limitImpedance[size(limitDof,1),5] = {{0.9,0.95,0.001,0.5,2} for i in 1:size(limitDof,1)};
+    input Boolean enableJointLimits = true;
     output Real jacobian[rowCapacity, size(velocity, 1)];
     output Real reference[rowCapacity];
     output Real diagonal[rowCapacity] "Constraint regularization, including safe padding";
@@ -193,7 +200,10 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
     Integer used;
     Integer activeRows;
     Real impedance;
-    Real dryReference[1];
+    Real coordinateReference[1];
+    Real distance;
+    Real direction;
+    Integer dof;
     Real linearA[3, size(velocity, 1)];
     Real angularA[3, size(velocity, 1)];
     Real relativeLinear[3, size(velocity, 1)];
@@ -213,13 +223,35 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
       if dryFriction[index] > 0 then
         activeRows := activeRows + 1;
         assert(activeRows <= rowCapacity, "Dry friction rows exceed the constraint capacity");
-        (dryReference, impedance) := referenceAcceleration(
+        (coordinateReference, impedance) := referenceAcceleration(
           0, {velocity[index]}, jointReference[index, :], jointImpedance[index, :], step);
         jacobian[activeRows, index] := 1;
-        reference[activeRows] := dryReference[1];
+        reference[activeRows] := coordinateReference[1];
         diagonal[activeRows] := max(1e-15, jointInverseWeight[index] * (1 - impedance) / impedance);
         limit[activeRows] := dryFriction[index];
       end if;
+    end for;
+    // Scalar joint limits, after dry friction and before contact rows.
+    // MuJoCo 3.11.0, engine_core_constraint.c, mj_instantiateLimit (Apache-2.0).
+    // Copyright 2021 DeepMind Technologies Limited.
+    for index in 1:(if enableJointLimits then size(limitDof,1) else 0) loop
+      dof := limitDof[index];
+      assert(dof >= 1 and dof <= dofs, "Joint limit coordinate out of bounds");
+      assert(limitRange[index,1] <= limitRange[index,2] and limitMargin[index] >= 0,
+        "Invalid joint limits or margin");
+      for side in 1:2 loop
+        direction := if side == 1 then 1 else -1;
+        distance := direction * (limitPosition[index] - limitRange[index,side]);
+        if distance < limitMargin[index] then
+          activeRows := activeRows + 1;
+          assert(activeRows <= rowCapacity, "Joint limit rows exceed the constraint capacity");
+          (coordinateReference, impedance) := referenceAcceleration(distance-limitMargin[index],
+            {direction*velocity[dof]}, limitReference[index,:], limitImpedance[index,:], step);
+          jacobian[activeRows,dof] := direction;
+          reference[activeRows] := coordinateReference[1];
+          diagonal[activeRows] := max(1e-15, jointInverseWeight[dof]*(1-impedance)/impedance);
+        end if;
+      end for;
     end for;
     for index in 1:contactCount loop
       first := bodyPair[index, 1];

@@ -781,6 +781,16 @@ against the recorded MuJoCo endpoint.
 node check-ocean-boardwalk-joint-stiction.mjs PROBE.fmu MICRODUCK_WEB JCO_MODULE
 ```
 
+The same probe enables constraint-based hinge stops. With the pinned
+15-hinge `boardwalk.mjb` built by the whole-walk comparison, the following
+check exercises lower, upper, jaw, and simultaneous opposite-limb stops. Each
+case starts from the same airborne pose and compares all 21 generalized
+velocities at the first 5 ms endpoint.
+
+```console
+node check-ocean-joint-limits.mjs PROBE.fmu MICRODUCK_WEB JCO_MODULE MUJOCO_DIR BOARDWALK.mjb
+```
+
 ### Ocean MicroDuck water and rope loads
 
 Compile `MicroDuckOceanLoadsProbe.mo` as FMI 3 LS Wasm with the Rumoca

@@ -33,6 +33,8 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   parameter Real frictionCoefficient(min=0) = 1;
   parameter Boolean useConstraintDryFriction = false
     "Use Pollen's bounded joint-friction rows in place of the continuous servo approximation";
+  parameter Boolean useConstraintJointLimits = useConstraintDryFriction
+    "Assemble the Pollen hinge stops in the coupled contact solve";
   parameter Real jointInverseWeight[A.dofs](each min=0) = {
     1.5899659386404472, 1.5899659386404472, 1.5899659386404472,
     516.4905960640652, 516.4905960640652, 516.4905960640652,
@@ -93,6 +95,8 @@ protected
     input Real bodyInverseWeight[A.bodies];
     input Real jointDryFriction[A.dofs];
     input Real jointInverseWeight[A.dofs];
+    input Boolean useJointLimits;
+    input Real hingePosition[A.hinges];
     input Real bodyPosition[A.bodies,3];
     input Real bodyRotation[A.bodies,3,3];
     input Real jointAxis[A.hinges,3];
@@ -106,7 +110,7 @@ protected
     output Boolean converged;
   protected
     Integer slots = 3 * size(firstVertex,1);
-    Integer rows = 4 * slots + A.dofs;
+    Integer rows = 4 * slots + A.dofs + A.hinges;
     // Slot one is the fixed world body. The native tree remains rooted at its trunk.
     constant Integer parent[A.bodies+1] = {0,1,2,3,4,5,6,2,8,9,10,11,2,13,14,15,16};
     constant Integer firstDof[A.bodies+1] = {0,1,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21};
@@ -139,7 +143,7 @@ protected
       Deck.cellPlanes);
     assert(complete, "Boardwalk contact capacity exhausted");
     soleForce := zeros(2);
-    if contactCount == 0 and max(jointDryFriction) == 0 then
+    if contactCount == 0 and max(jointDryFriction) == 0 and not useJointLimits then
       acceleration := freeAcceleration;
       converged := true;
       return;
@@ -162,7 +166,9 @@ protected
       {{0.9,0.95,0.001,0.5,2} for i in 1:A.dofs}, contactCount, pair,
       fill(if rowsPerPoint == 4 then 3 else 1, slots),
       point, basis, {{frictionCoefficient,frictionCoefficient,0,0,0} for i in 1:slots}, gap,
-      {{0.02,1} for i in 1:slots}, {{0.9,0.95,0.001,0.5,2} for i in 1:slots}, 1, step);
+      {{0.02,1} for i in 1:slots}, {{0.9,0.95,0.001,0.5,2} for i in 1:slots}, 1, step,
+      limitDof=7:A.dofs, limitPosition=hingePosition,
+      limitRange={{A.minimum[i],A.maximum[i]} for i in 1:A.hinges}, enableJointLimits=useJointLimits);
     forces := zeros(rows);
     // Zero rows contribute neither inertia nor force. Solve the smallest fixed
     // block that contains all witnesses and retain full capacity for a fall.
@@ -217,6 +223,7 @@ protected
     input Real frictionCoefficient;
     input Real bodyInverseWeight[A.bodies];
     input Boolean useConstraintDryFriction;
+    input Boolean useConstraintJointLimits;
     input Real jointDryFriction[A.dofs];
     input Real jointInverseWeight[A.dofs];
     input Real q[A.positions];
@@ -268,7 +275,7 @@ protected
       end if;
       (mass,bias,servo,bodyPosition,bodyRotation,jointAxis,damping) := A.motionSystem(
         rig, position, velocity, action, usePolicyPosition, policyPosition, gravity,
-        smoothDryFriction = not useConstraintDryFriction);
+        smoothDryFriction = not useConstraintDryFriction, penaltyStops = not useConstraintJointLimits);
       environment := zeros(A.dofs);
       if gripActive > 0.5 or waterHeight - position[3] + 0.09 > 0 then
         (environment,,,,,,,,) := Loads.evaluate(rig.jawLength, bodyPosition, bodyRotation, jointAxis,
@@ -288,7 +295,7 @@ protected
       (acceleration,contactCount,soleForce,solved) := solveBoardwalk(
         vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
         origin, margin, frictionCoefficient, bodyInverseWeight, jointDryFriction, jointInverseWeight,
-        bodyPosition, bodyRotation, jointAxis,
+        useConstraintJointLimits, position[8:A.positions], bodyPosition, bodyRotation, jointAxis,
         velocity, mass, freeAcceleration, if useWarmStart then acceleration else freeAcceleration);
       converged := converged and solved;
       (position,velocity) := A.integrate(mass,position,velocity,acceleration,damping,step,inertiaFactored,packedMass);
@@ -307,7 +314,7 @@ equation
     (q,v,a,contactCount,soleForce,solverConverged) = tick(physicsStepsPerTick,
       rig, vertices, edgeStart, neighbor, firstVertex, bodyIndex, meshMount, meshOrientation,
       meshRadius, boardwalkOrigin, margin, frictionCoefficient, bodyInverseWeight,
-      useConstraintDryFriction, jointDryFriction, jointInverseWeight,
+      useConstraintDryFriction, useConstraintJointLimits, jointDryFriction, jointInverseWeight,
       if pre(stepped) then pre(q) else initialPosition, if pre(stepped) then pre(v) else initialVelocity,
       if pre(stepped) then pre(a) else initialAcceleration, useWarmStart,
       action, usePolicyPosition, policyPosition, gravity,

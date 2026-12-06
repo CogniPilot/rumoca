@@ -140,6 +140,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     input Boolean usePolicyPosition;
     input Real policyPosition[hinges] "Native hinge targets from the external policy";
     input Boolean smoothDryFriction = true "Apply the continuous friction approximation in the servo";
+    input Boolean penaltyStops = true "Disable when joint limits are enforced by constraint rows";
     output Real target[hinges] "Native targets before control limits and the viewer offset";
     output Real motorTorque[hinges] "Motor and passive friction, measured before end-stop reaction";
     output Real effort[hinges] "Total generalized joint torque";
@@ -162,7 +163,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
       frictionTorque := (if smoothDryFriction and i <> jawJoint then
         pollenDryFriction * tanh(velocity[i] / frictionSpeed) else 0) + viscous * velocity[i];
       motorTorque[i] := max(-torqueLimit, min(torqueLimit, kp * (max(-10, min(10, target[i])) - position[i]))) - frictionTorque;
-      stop := if armature[i] <= 0 then 0 else
+      stop := if not penaltyStops or armature[i] <= 0 then 0 else
         if position[i] > maximum[i] then -max(0, stopStiffness * (position[i] - maximum[i]) + stopDamping * velocity[i]) else
         if position[i] < minimum[i] then max(0, stopStiffness * (minimum[i] - position[i]) - stopDamping * velocity[i]) else 0;
       effort[i] := motorTorque[i] + stop;
@@ -229,6 +230,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     input Real policyPosition[hinges];
     input Real gravity[3];
     input Boolean smoothDryFriction = true;
+    input Boolean penaltyStops = true;
     output Real mass[dofs,dofs];
     output Real bias[dofs];
     output Real servo[dofs] "Servo efforts in the generalized basis";
@@ -260,7 +262,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     correctedBias := localBias - localMass[:,4:6] * cross(localVelocity[1:3], localVelocity[4:6]);
     bias := cat(1, bodyRotation[1,:,:] * correctedBias[4:6], correctedBias[1:3], correctedBias[7:dofs]);
     (,,effort,damping) := servoEffort(rig.armature, position[8:positions], velocity[7:dofs],
-      action, usePolicyPosition, policyPosition, smoothDryFriction);
+      action, usePolicyPosition, policyPosition, smoothDryFriction, penaltyStops);
     servo := cat(1, zeros(6), effort);
     jointDamping := cat(1, zeros(6), damping);
   end motionSystem;
