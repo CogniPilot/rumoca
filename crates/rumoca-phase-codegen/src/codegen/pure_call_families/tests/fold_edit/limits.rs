@@ -115,39 +115,7 @@ fn static_axis_uses_the_signed_binder_only_when_its_last_increment_fits() {
             .into_iter()
             .enumerate()
         {
-            let domain = rumoca_core::StructuredIndexDomain {
-                binders: vec![rumoca_core::StructuredIndexBinder {
-                    provenance: rumoca_core::IndexBinderProvenance::Generated,
-                    id: 0,
-                    display_name: "i".into(),
-                    lower,
-                    upper,
-                    step,
-                }],
-            };
-            let at = span(1683);
-            let real = solve::SolveValueType::scalar(solve::SolveScalarType::real(profile()));
-            table.add_owner(
-                identity(1683 + index as u64),
-                vec![],
-                vec![solve::SolvePureCallOutput::result(real)],
-                at,
-                |b, _, outputs| {
-                    let zero = b.constant(solve::SolveValue::real(profile(), 0.0), at)?;
-                    let values =
-                        b.fold(domain, &[zero], &[], at, |r, carried, _, binders, out| {
-                            let total = r.load(carried[0], at)?;
-                            let pass = r.load(binders[0], at)?;
-                            let pass =
-                                r.convert(solve::SolveConversionOperator::IntegerToReal, pass, at)?;
-                            let ten = r.constant(solve::SolveValue::real(profile(), 10.0), at)?;
-                            let shifted = r.binary(Binary::Multiply, total, ten, at)?;
-                            let next = r.binary(Binary::Add, shifted, pass, at)?;
-                            r.store(out[0], next, at)
-                        })?;
-                    b.store(outputs[0], values[0], at)
-                },
-            )?;
+            static_bound_fold(table, 1683 + index as u64, (lower, step, upper))?;
         }
         Ok(())
     })
@@ -177,4 +145,42 @@ int main(void) {
         &source,
         &["-O2", "-Wrestrict"],
     );
+}
+
+fn static_bound_fold(
+    table: &mut Builder,
+    key: u64,
+    (lower, step, upper): (i64, i64, i64),
+) -> Owner {
+    let domain = rumoca_core::StructuredIndexDomain {
+        binders: vec![rumoca_core::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "i".into(),
+            lower,
+            upper,
+            step,
+        }],
+    };
+    let at = span(1683);
+    let real = solve::SolveValueType::scalar(solve::SolveScalarType::real(profile()));
+    table.add_owner(
+        identity(key),
+        vec![],
+        vec![solve::SolvePureCallOutput::result(real)],
+        at,
+        |b, _, outputs| {
+            let zero = b.constant(solve::SolveValue::real(profile(), 0.0), at)?;
+            let values = b.fold(domain, &[zero], &[], at, |r, carried, _, binders, out| {
+                let total = r.load(carried[0], at)?;
+                let pass = r.load(binders[0], at)?;
+                let pass = r.convert(solve::SolveConversionOperator::IntegerToReal, pass, at)?;
+                let ten = r.constant(solve::SolveValue::real(profile(), 10.0), at)?;
+                let shifted = r.binary(Binary::Multiply, total, ten, at)?;
+                let next = r.binary(Binary::Add, shifted, pass, at)?;
+                r.store(out[0], next, at)
+            })?;
+            b.store(outputs[0], values[0], at)
+        },
+    )
 }

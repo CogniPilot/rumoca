@@ -1,8 +1,7 @@
 use super::*;
 
-#[test]
-fn tensor_publication_stays_after_the_last_assertion_and_respects_caller_aliases() {
-    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+fn publication_table() -> solve::SolvePureCallTable {
+    solve::SolvePureCallTable::construct(profile(), |table| {
         let negate = negation(table, 1659, 1)?;
         let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
         table.add_owner(
@@ -55,7 +54,12 @@ fn tensor_publication_stays_after_the_last_assertion_and_respects_caller_aliases
         )?;
         Ok(())
     })
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn tensor_publication_stays_after_the_last_assertion_and_respects_caller_aliases() {
+    let table = publication_table();
     let families = PureCallFamilies::new(&table).unwrap();
     let mut env = crate::codegen::create_environment();
     env.add_template("tensor_publication", EMIT).unwrap();
