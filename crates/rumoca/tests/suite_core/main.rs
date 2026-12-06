@@ -396,6 +396,7 @@ mod record_connector_equation_test;
 mod record_constant_members;
 mod record_equation_discrete_fields;
 mod record_function_binding;
+mod record_output_connector_binding;
 mod record_output_dependencies;
 mod reverse_vjp_test;
 mod runtime_index_derivative;
