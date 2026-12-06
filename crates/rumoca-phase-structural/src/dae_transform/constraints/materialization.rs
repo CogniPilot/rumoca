@@ -176,6 +176,13 @@ fn can_materialize_holonomic_value_in_context<'dae>(
             view, anchors, element, visited, context, states,
         );
     }
+    // A value the differentiability walk reads as zero materializes as zero:
+    // both checks of one holonomic proof read the expression through the same
+    // predicate, so a product with a zero factor never asks for its other
+    // factor's value (`i * 0` needs no anchor for `i`).
+    if anchors.facts.expression_is_zero(view, expression, context) {
+        return true;
+    }
     let index = expression.index() as usize;
     if context.is_empty() {
         match visited[index] {
