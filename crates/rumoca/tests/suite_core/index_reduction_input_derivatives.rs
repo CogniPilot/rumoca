@@ -56,3 +56,44 @@ fn a_level_fixed_by_an_input_is_not_a_state() {
         }
     }
 }
+
+/// The formal-derivative recovery differentiates `Q[1] = qin`, and `qin` has
+/// no derivative input (the reduction of the level constraint does not read
+/// it). The input stays undifferentiable there: the model is refused, not
+/// differentiated through a derivative input that does not exist.
+#[test]
+fn an_input_without_a_derivative_input_stays_undifferentiable() {
+    let source = r#"
+model PartlyDifferentiatedChannel
+  parameter Integer n = 3;
+  Real H[n](each start = 1);
+  Real A[n];
+  Real Q[n + 1](each start = 0);
+  input Real qin = 1;
+  input Real Hset = 2;
+equation
+  A = (0.5 * H .+ 3) .* H;
+  for i in 1:n loop
+    der(A[i]) = Q[i] - Q[i + 1];
+  end for;
+  for i in 2:n loop
+    der(Q[i]) = H[i - 1] - H[i] - Q[i];
+  end for;
+  Q[1] = qin;
+  H[n] = Hset;
+end PartlyDifferentiatedChannel;
+"#;
+    let compiled = Compiler::new()
+        .model("PartlyDifferentiatedChannel")
+        .compile_str(source, "partly_differentiated_channel.mo")
+        .unwrap();
+    let error = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.1,
+            ..Default::default()
+        },
+    )
+    .expect_err("an array of which only some elements are differentiated stays singular");
+    assert!(error.to_string().contains("singular"), "{error}");
+}
