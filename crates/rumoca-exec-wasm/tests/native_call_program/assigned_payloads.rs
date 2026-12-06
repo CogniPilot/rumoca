@@ -10,6 +10,7 @@ fn fixture(
     solve::NativeRefreshAssignmentSchedule,
     solve::VarLayout,
     solve::SolvePureCallTable,
+    solve::SolvePureCallSite,
 ) {
     let arithmetic = profile();
     let real = solve::SolveScalarType::real(arithmetic);
@@ -116,7 +117,7 @@ fn fixture(
             solve::LinearOp::PureCall {
                 dst_start: result,
                 input_starts: vec![width, command].into(),
-                site,
+                site: site.clone(),
             },
             solve::LinearOp::TensorBinary {
                 dst_start: residual,
@@ -147,13 +148,13 @@ fn fixture(
         &layout,
     )
     .unwrap();
-    (owners, layout, table.finish())
+    (owners, layout, table.finish(), site)
 }
 
 #[test]
 fn assigned_payload_call_preserves_borrowed_results_late_faults_and_recovery() {
     for returns_input in [false, true] {
-        let (schedule, layout, table) = fixture(returns_input);
+        let (schedule, layout, table, _) = fixture(returns_input);
         let compiled =
             compile_native_assignment_schedule_with_calls_wasm(&schedule, &layout, &table).unwrap();
         let assigned_arm = compiled
@@ -197,5 +198,70 @@ fn assigned_payload_call_preserves_borrowed_results_late_faults_and_recovery() {
         assert_eq!(runner.run(&inputs), (0, original));
         inputs[WIDTH] = 2.0;
         assert_eq!(runner.run(&inputs), (0, result));
+    }
+}
+
+#[test]
+fn cranelift_assigned_payload_call_omits_only_the_certified_tensor_copy() {
+    use rumoca_eval_solve::PureCallInvocation;
+    use rumoca_exec_cranelift::{CompileError, NativeSourceFault, record_expansion_report};
+
+    for returns_input in [false, true] {
+        let (_, _, table, site) = fixture(returns_input);
+        let (native, expansion) =
+            record_expansion_report(|| rumoca_exec_cranelift::compile_pure_call_table(&table));
+        let native = native.unwrap();
+        let invocation = PureCallInvocation::Primal(&site);
+        assert!(native.executes(invocation));
+        assert!(expansion.complete);
+        for (span, payload_copied) in [(span(5114), false), (span(5119), true)] {
+            let mut stores = expansion
+                .entries
+                .iter()
+                .filter(|entry| entry.phase == "definition" && entry.span == Some(span))
+                .peekable();
+            assert!(stores.peek().is_some(), "missing native store at {span:?}");
+            assert!(stores.all(|entry| {
+                entry.copies.iter().any(|copy| copy.cells == WIDTH as u64) == payload_copied
+            }));
+        }
+
+        let original = (1..=WIDTH).map(|i| i as f64).collect::<Vec<_>>();
+        let result = if returns_input {
+            original.clone()
+        } else {
+            original.iter().map(|value| -value).collect()
+        };
+        let mut input = original.clone();
+        input.push(0.0);
+        let mut output = vec![0.0; WIDTH + 1];
+        let (mut input_cells, mut output_cells) = (Vec::new(), Vec::new());
+        let marker = -93.0;
+        for (control, expected) in [(2.0, Some(&result)), (1e25, None), (-1.0, Some(&original))] {
+            input[WIDTH] = control;
+            output.fill(marker);
+            let status = native.call_scalar_payload(
+                invocation,
+                &input,
+                &mut output,
+                &mut input_cells,
+                &mut output_cells,
+            );
+            if let Some(expected) = expected {
+                status.unwrap();
+                assert_eq!(&output[..WIDTH], expected);
+                assert_eq!(output[WIDTH], 1.0);
+            } else {
+                assert!(matches!(
+                    status,
+                    Err(CompileError::SourceOperation {
+                        kind: NativeSourceFault::IntegerConversion,
+                        span: Some(provenance),
+                        ..
+                    }) if provenance == span(5116)
+                ));
+                assert_eq!(output, vec![marker; WIDTH + 1]);
+            }
+        }
     }
 }
