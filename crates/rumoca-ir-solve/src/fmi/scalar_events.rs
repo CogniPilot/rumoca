@@ -225,22 +225,7 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
         .collect::<Result<Vec<_>, _>>()?;
     validate_scalar_discrete_rows(discrete, problem.initialization.update_targets())?;
     let layout = &problem.solve_layout;
-    let pre_bindings = layout
-        .pre_param_bindings
-        .iter()
-        .map(|binding| match binding.source {
-            PreParamSource::Y { index } => PreLane {
-                dest: binding.dest_p_index,
-                column: "y",
-                source: index,
-            },
-            PreParamSource::P { index } => PreLane {
-                dest: binding.dest_p_index,
-                column: "p",
-                source: index,
-            },
-        })
-        .collect::<Vec<_>>();
+    let pre_bindings = pre_lanes(layout);
     let pre_destinations: std::collections::HashSet<_> =
         pre_bindings.iter().map(|lane| lane.dest).collect();
     let pre_commit_needs_snapshot = pre_bindings
@@ -305,6 +290,24 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
             .map_err(|_| "a root condition's coordinate reads cannot be derived")?,
     })
+}
+
+fn pre_lanes(layout: &crate::SolveLayout) -> Vec<PreLane> {
+    layout
+        .pre_param_bindings
+        .iter()
+        .map(|binding| {
+            let (column, source) = match binding.source {
+                PreParamSource::Y { index } => ("y", index),
+                PreParamSource::P { index } => ("p", index),
+            };
+            PreLane {
+                dest: binding.dest_p_index,
+                column,
+                source,
+            }
+        })
+        .collect()
 }
 
 /// Within the settle loop, time, clock activation and `pre` are held fixed.

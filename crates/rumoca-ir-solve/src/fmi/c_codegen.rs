@@ -498,6 +498,14 @@ impl FmiCCodegenView {
             "accepted_assertions",
             &self.discrete_order.accepted_actions.contains(&true),
         )?;
+        self.serialize_assertion_refresh(entries, held_interval)
+    }
+
+    fn serialize_assertion_refresh<M: SerializeMap>(
+        &self,
+        entries: &mut M,
+        held_interval: bool,
+    ) -> Result<(), M::Error> {
         let discharged =
             crate::assertion_observation::RefreshAssertionDischarge::derive(self.model());
         let needs_direct_completion = discharged

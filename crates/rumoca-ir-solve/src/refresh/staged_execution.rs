@@ -182,27 +182,31 @@ impl ContinuousRefreshOwners {
         let mut available = std::collections::BTreeSet::new();
         let mut settled = super::SettledIntervals::default();
         let mut observed = std::collections::BTreeSet::new();
+        let mut record = |id| {
+            let program = self.exact_assignment_program(id)?;
+            if !super::exact_assignment_program_is_causal(
+                program,
+                &targets,
+                &mut available,
+                &mut settled,
+            ) {
+                return None;
+            }
+            observed.extend(
+                program
+                    .row_owners()
+                    .iter()
+                    .copied()
+                    .zip(program.target_indices().iter().copied()),
+            );
+            Some(())
+        };
         for step in before.iter().chain(&after) {
             let StagedRefreshStep::Assignments(schedule) = step else {
                 return None;
             };
             for id in schedule.program_ids() {
-                let program = self.exact_assignment_program(*id)?;
-                if !super::exact_assignment_program_is_causal(
-                    program,
-                    &targets,
-                    &mut available,
-                    &mut settled,
-                ) {
-                    return None;
-                }
-                observed.extend(
-                    program
-                        .row_owners()
-                        .iter()
-                        .copied()
-                        .zip(program.target_indices().iter().copied()),
-                );
+                record(*id)?;
             }
         }
         (observed == inventory && available == targets).then_some(after)
@@ -219,16 +223,13 @@ impl ContinuousRefreshOwners {
             };
             for id in schedule.program_ids() {
                 let program = self.exact_assignment_program(*id)?;
-                for pair in program
+                let all_new = program
                     .row_owners()
                     .iter()
                     .copied()
                     .zip(program.target_indices().iter().copied())
-                {
-                    if !expected.insert(pair) {
-                        return None;
-                    }
-                }
+                    .all(|pair| expected.insert(pair));
+                all_new.then_some(())?;
             }
         }
         Some(expected)
@@ -246,15 +247,12 @@ impl ContinuousRefreshOwners {
         let targets = inventory.iter().map(|&(_, index)| index).collect();
         let mut available = std::collections::BTreeSet::new();
         let mut settled = super::SettledIntervals::default();
-        for step in steps {
-            let StagedRefreshStep::Assignments(schedule) = step else {
+        let mut settles = |&id| {
+            let Some(program) = self.exact_assignment_program(id) else {
                 return false;
             };
-            for &id in schedule.program_ids() {
-                let Some(program) = self.exact_assignment_program(id) else {
-                    return false;
-                };
-                if program
+            let reads_own_target =
+                program
                     .target_indices()
                     .iter()
                     .enumerate()
@@ -262,16 +260,21 @@ impl ContinuousRefreshOwners {
                         program
                             .assignment_y_dependencies(lane)
                             .is_none_or(|reads| reads.contains(target))
-                    })
-                    || !super::exact_assignment_program_is_causal(
-                        program,
-                        &targets,
-                        &mut available,
-                        &mut settled,
-                    )
-                {
-                    return false;
-                }
+                    });
+            !reads_own_target
+                && super::exact_assignment_program_is_causal(
+                    program,
+                    &targets,
+                    &mut available,
+                    &mut settled,
+                )
+        };
+        for step in steps {
+            let StagedRefreshStep::Assignments(schedule) = step else {
+                return false;
+            };
+            if !schedule.program_ids().iter().all(&mut settles) {
+                return false;
             }
         }
         !available.is_empty() && available == targets

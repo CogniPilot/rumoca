@@ -68,20 +68,24 @@ impl SolveProblem {
             };
             for &id in schedule.program_ids() {
                 let assignment = owners.exact_assignment_program(id)?;
-                for (lane, &target) in assignment.target_indices().iter().enumerate() {
-                    if assignment.assignment_y_dependencies(lane)?.contains(target) {
-                        return None;
-                    }
-                }
-                let program = assignment.bind_source(&self.continuous.implicit_rhs).ok()?;
-                if !crate::linear_op::program_effects::success_can_be_reused(
-                    program.source_prefix().ok()?,
-                ) {
-                    return None;
-                }
+                self.admit_endpoint_assignment(assignment)?;
             }
         }
         Some(remainder)
+    }
+
+    fn admit_endpoint_assignment(
+        &self,
+        assignment: &super::ExactRefreshAssignmentProgram,
+    ) -> Option<()> {
+        for (lane, &target) in assignment.target_indices().iter().enumerate() {
+            if assignment.assignment_y_dependencies(lane)?.contains(target) {
+                return None;
+            }
+        }
+        let program = assignment.bind_source(&self.continuous.implicit_rhs).ok()?;
+        crate::linear_op::program_effects::success_can_be_reused(program.source_prefix().ok()?)
+            .then_some(())
     }
 
     /// Whether `program`'s source reads no history destination; `None` when
@@ -255,33 +259,34 @@ impl SolveProblem {
             return false;
         };
         let state_count = self.solve_layout.state_scalar_count();
+        let checks_assignment = |&id| {
+            let Some(assignment) = owners.exact_assignment_program(id) else {
+                return false;
+            };
+            if assignment
+                .target_indices()
+                .iter()
+                .any(|&index| index < state_count)
+            {
+                return false;
+            }
+            assignment
+                .bind_source(&self.continuous.implicit_rhs)
+                .ok()
+                .and_then(|bound| bound.source_prefix().ok())
+                .is_some_and(|prefix| {
+                    crate::linear_op::program_effects::success_can_be_reused(prefix)
+                        && crate::program_parameter_indices(prefix)
+                            .iter()
+                            .all(|index| !writes.contains(index))
+                })
+        };
         owners.assignments_replay_settled_coordinate(&steps)
             && steps.iter().all(|step| {
                 let StagedRefreshStep::Assignments(schedule) = step else {
                     return false;
                 };
-                schedule.program_ids().iter().all(|&id| {
-                    let Some(assignment) = owners.exact_assignment_program(id) else {
-                        return false;
-                    };
-                    if assignment
-                        .target_indices()
-                        .iter()
-                        .any(|&index| index < state_count)
-                    {
-                        return false;
-                    }
-                    assignment
-                        .bind_source(&self.continuous.implicit_rhs)
-                        .ok()
-                        .and_then(|bound| bound.source_prefix().ok())
-                        .is_some_and(|prefix| {
-                            crate::linear_op::program_effects::success_can_be_reused(prefix)
-                                && crate::program_parameter_indices(prefix)
-                                    .iter()
-                                    .all(|index| !writes.contains(index))
-                        })
-                })
+                schedule.program_ids().iter().all(checks_assignment)
             })
     }
 

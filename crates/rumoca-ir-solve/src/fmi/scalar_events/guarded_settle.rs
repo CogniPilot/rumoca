@@ -157,6 +157,24 @@ impl GuardedReads {
         }
         Some(reads)
     }
+
+    fn visit_conditional(
+        &mut self,
+        kind: LinearOpSliceKind,
+        program: &crate::FunctionConditionalProgram,
+    ) -> Result<(), ()> {
+        for arm in &program.arms {
+            self.visit_linear_op_slice(kind, &arm.condition)?;
+            let decision = super::constant_boolean(&arm.condition);
+            if decision != Some(false) {
+                self.visit_linear_op_slice(kind, &arm.result)?;
+            }
+            if decision == Some(true) {
+                return Ok(());
+            }
+        }
+        self.visit_linear_op_slice(kind, &program.fallback)
+    }
 }
 
 impl SolveVisitor for GuardedReads {
@@ -169,21 +187,7 @@ impl SolveVisitor for GuardedReads {
     ) -> Result<(), Self::Error> {
         for operation in operations {
             if let LinearOp::FunctionConditional { program, .. } = operation {
-                let mut reaches_fallback = true;
-                for arm in &program.arms {
-                    self.visit_linear_op_slice(kind, &arm.condition)?;
-                    let decision = super::constant_boolean(&arm.condition);
-                    if decision != Some(false) {
-                        self.visit_linear_op_slice(kind, &arm.result)?;
-                    }
-                    if decision == Some(true) {
-                        reaches_fallback = false;
-                        break;
-                    }
-                }
-                if reaches_fallback {
-                    self.visit_linear_op_slice(kind, &program.fallback)?;
-                }
+                self.visit_conditional(kind, program)?;
             } else {
                 crate::visitor::walk_linear_op_slice(self, kind, std::slice::from_ref(operation))?;
             }

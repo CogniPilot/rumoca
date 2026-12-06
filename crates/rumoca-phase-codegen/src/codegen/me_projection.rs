@@ -592,11 +592,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
     }
     // A settled initialization linearizes the primary chart's complete
     // algebraic plan.
-    let settled_init = problem
-        .initialization
-        .residual()
-        .len()
-        .is_ok_and(|rows| rows > 0);
+    let settled_init = has_initialization_residual(problem);
     let mut seed_blocks = Vec::new();
     let charts = systems
         .iter()
@@ -633,12 +629,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
     } = tables;
     let keep = place_retained(&mut records);
     let lane_max = records.iter().map(BlockRecord::lane_max).max().unwrap_or(0);
-    let (block_doubles, block_sizes) = records
-        .iter()
-        .map(|record| record.workspace(seed_len))
-        .fold((1, 1), |(doubles, sizes), (d, s)| {
-            (doubles.max(d), sizes.max(s))
-        });
+    let (block_doubles, block_sizes) = block_workspace(&records, seed_len);
     let (init, init_doubles) =
         initial::initialization_value(problem, artifacts, (&mut table, &seed_blocks, seed_len))?;
     let init_sizes = init.get_attr("sizes")?.as_usize().unwrap_or(0);
@@ -675,6 +666,23 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         seed_rule => seed_rule(component),
         state_manifold => certifies_state_manifold(component),
     })
+}
+
+fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {
+    records
+        .iter()
+        .map(|record| record.workspace(seed_len))
+        .fold((1, 1), |(doubles, sizes), (d, s)| {
+            (doubles.max(d), sizes.max(s))
+        })
+}
+
+fn has_initialization_residual(problem: &solve::SolveProblem) -> bool {
+    problem
+        .initialization
+        .residual()
+        .len()
+        .is_ok_and(|rows| rows > 0)
 }
 
 /// Whether the target's `rmc_initialize` certifies the settled states on the

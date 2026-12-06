@@ -3,8 +3,9 @@
 //! dynamic model values beyond the successful evaluation.
 
 use crate::{
-    LinearOp, Reg, RegisterVersionProgram, SolveAssertionLevel, SolveEventActionKind, SolveModel,
-    SolvePureCallSite, StagedRefreshStep, TensorInputKind, UnaryOp,
+    LinearOp, Reg, RegisterVersionProgram, SolveAssertionLevel, SolveEventAction,
+    SolveEventActionKind, SolveModel, SolvePureCallSite, StagedRefreshStep, TensorInputKind,
+    UnaryOp,
 };
 
 /// Individual public error-action programs already checked by the exact
@@ -48,13 +49,7 @@ impl RefreshAssertionDischarge {
                         actions
                             .output_index_at(ordinal)
                             .and_then(|output| events.actions.get(output))
-                            .is_some_and(|action| {
-                                action.clock_owner.is_none()
-                                    && action.kind == SolveEventActionKind::Assert
-                                    && action.assertion_projection.as_ref().is_some_and(
-                                        |projection| projection.site() == observation.site,
-                                    )
-                            })
+                            .is_some_and(|action| public_error_action(action, observation.site))
                     }))
                 .then_some((index, observation))
             })
@@ -83,14 +78,7 @@ impl RefreshAssertionDischarge {
                 .shared_segments(&continuous.implicit_rhs, owners)
                 .ok()?;
             for segment in shared.segments().segments() {
-                candidates.retain(|(index, observation)| {
-                    if contains_value_invocation(segment.ops(), observation) {
-                        programs.push(*index);
-                        false
-                    } else {
-                        true
-                    }
-                });
+                record_discharged(segment.ops(), &mut candidates, &mut programs);
             }
         }
         programs.sort_unstable();
@@ -107,6 +95,29 @@ impl RefreshAssertionDischarge {
     pub(crate) fn requires_direct_completion(&self) -> bool {
         self.requires_direct_completion
     }
+}
+
+fn public_error_action(action: &SolveEventAction, site: &SolvePureCallSite) -> bool {
+    action.clock_owner.is_none()
+        && action.kind == SolveEventActionKind::Assert
+        && action
+            .assertion_projection
+            .as_ref()
+            .is_some_and(|projection| projection.site() == site)
+}
+
+fn record_discharged(
+    operations: &[LinearOp],
+    candidates: &mut Vec<(usize, Invocation<'_>)>,
+    programs: &mut Vec<usize>,
+) {
+    candidates.retain(|(index, observation)| {
+        let covered = contains_value_invocation(operations, observation);
+        if covered {
+            programs.push(*index);
+        }
+        !covered
+    });
 }
 
 #[derive(Debug, PartialEq, Eq)]

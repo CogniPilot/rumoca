@@ -127,6 +127,20 @@ impl<'program> Branches<'program> {
             _ => return None,
         })
     }
+
+    fn observes(&self, destination: SolveRegisterId) -> bool {
+        self.condition == destination
+            || self
+                .captures
+                .iter()
+                .enumerate()
+                .any(|(capture, &register)| {
+                    register == destination
+                        && self.arms.iter().any(|arm| {
+                            observes_argument(arm, &RegisterUses::for_program(arm), capture)
+                        })
+                })
+    }
 }
 
 fn arm(
@@ -164,19 +178,7 @@ fn observes_argument(program: &TypedProgram, uses: &RegisterUses, argument: usiz
             SolveSlotPlacement::Argument { argument: input } if input == argument
         ) && uses.readers(*destination).iter().any(|&reader| {
             let op = program.operations()[reader].operation();
-            Branches::of(op).is_none_or(|branch| {
-                branch.condition == *destination
-                    || branch
-                        .captures
-                        .iter()
-                        .enumerate()
-                        .any(|(capture, &register)| {
-                            register == *destination
-                                && branch.arms.iter().any(|arm| {
-                                    observes_argument(arm, &RegisterUses::for_program(arm), capture)
-                                })
-                        })
-            })
+            Branches::of(op).is_none_or(|branch| branch.observes(*destination))
         })
     })
 }

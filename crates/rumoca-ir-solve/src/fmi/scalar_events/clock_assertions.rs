@@ -65,23 +65,29 @@ pub(super) fn covered_programs(problem: &SolveProblem) -> Vec<usize> {
             let ordinals = actions.program_output_ordinals(index)?;
             (!ordinals.is_empty()
                 && ordinals.into_iter().all(|ordinal| {
-                    actions
+                    let action = actions
                         .output_index_at(ordinal)
-                        .and_then(|index| events.actions.get(index))
-                        .is_some_and(|action| {
-                            action.clock_owner == Some(clock)
-                                && action
-                                    .assertion_projection
-                                    .as_ref()
-                                    .is_some_and(|projection| {
-                                        projection.site() == call.site
-                                            && predicates.contains(&projection.predicate_output())
-                                    })
-                        })
+                        .and_then(|index| events.actions.get(index));
+                    action.is_some_and(|a| matches_clock_assertion(a, clock, call.site, predicates))
                 }))
             .then_some(index)
         })
         .collect()
+}
+
+fn matches_clock_assertion(
+    action: &crate::SolveEventAction,
+    clock: crate::PeriodicClockId,
+    site: &SolvePureCallSite,
+    predicates: &[usize],
+) -> bool {
+    action.clock_owner == Some(clock)
+        && action
+            .assertion_projection
+            .as_ref()
+            .is_some_and(|projection| {
+                projection.site() == site && predicates.contains(&projection.predicate_output())
+            })
 }
 
 #[derive(PartialEq)]
