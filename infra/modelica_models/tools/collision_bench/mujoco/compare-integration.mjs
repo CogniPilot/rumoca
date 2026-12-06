@@ -138,8 +138,8 @@ async function compareCoupledContacts(file, destination) {
     <default><geom condim="3" friction="0.7 0.005 0.0001" solref="0.02 1" solimp="0.95 0.95 0.001"/></default>
     <worldbody><geom type="plane" size="0 0 0.1"/>
       <body pos="0 0 0.05">
-        <joint type="slide" axis="0 0 1" armature="0.3"/>
-        <joint type="slide" axis="1 0 0" armature="0.1"/>
+        <joint type="slide" axis="0 0 1" armature="0.3" frictionloss="0.06"/>
+        <joint type="slide" axis="1 0 0" armature="0.1" frictionloss="0.03"/>
         <geom type="sphere" pos="-0.20 0 0" size="0.05" mass="0.85"/>
         <geom type="sphere" pos="0.20 0 0" size="0.05" mass="0.85"/>
       </body>
@@ -151,16 +151,21 @@ async function compareCoupledContacts(file, destination) {
   try {
     component = await openProbe(file, destination);
     const indexed = (name, count) => Array.from({ length: count }, (_, i) => `${name}[${i + 1}]`);
-    const rows = Array.from({ length: 8 }, (_, i) => [`jacobian[${i + 1},1]`, `jacobian[${i + 1},2]`]).flat();
+    const rowCount = 10;
+    const dofs = 2;
+    const rows = Array.from({ length: rowCount }, (_, i) => [`jacobian[${i + 1},1]`, `jacobian[${i + 1},2]`]).flat();
     const inputs = component.bind_inputs(JSON.stringify([
       'mass[1,1]', 'mass[1,2]', 'mass[2,1]', 'mass[2,2]', ...rows,
-      ...indexed('regularization', 8), ...indexed('reference', 8), ...indexed('free', 2),
+      ...indexed('regularization', rowCount), ...indexed('reference', rowCount),
+      ...indexed('free', dofs), ...indexed('frictionLimit', rowCount),
     ]));
     const outputs = component.bind_outputs(JSON.stringify([
-      ...indexed('acceleration', 2), ...indexed('force', 8), 'converged',
+      ...indexed('acceleration', dofs), ...indexed('force', rowCount), 'converged',
     ]));
     const cases = [
       { height: 0.005, normal: 0.1, lateral: 0.2 },
+      { height: 0.005, normal: -0.1, lateral: -0.2 },
+      { height: 0.005, normal: 0, lateral: 0.00001 },
       { height: -0.003, normal: -0.15, lateral: 0 },
       { height: -0.001, normal: 0, lateral: 0.05 },
       { height: -0.002, normal: -0.1, lateral: 0.7 },
@@ -168,35 +173,48 @@ async function compareCoupledContacts(file, destination) {
       { height: -0.001, normal: 0.7, lateral: 0 },
     ];
     const error = [0, 0];
+    const frictionModes = new Set();
+    const jacobianOffset = dofs * dofs;
+    const regularizationOffset = jacobianOffset + rowCount * dofs;
+    const referenceOffset = regularizationOffset + rowCount;
+    const freeOffset = referenceOffset + rowCount;
+    const frictionOffset = freeOffset + dofs;
     for (const { height, normal, lateral } of cases) {
       mu.mj_resetData(contactModel, contactState);
       contactState.qpos[0] = height;
       contactState.qvel.set([normal, lateral]);
       mu.mj_forward(contactModel, contactState);
       const n = contactState.nefc;
-      assert(n === 0 || n === 8, `Expected zero or eight contact rows, found ${n}`);
+      assert(n === dofs || n === rowCount, `Expected only dry friction and contact rows, found ${n}`);
       // The contact geometry and constraint coefficients come from the same
       // MuJoCo state. This comparison isolates the numerical contact solve.
-      const packet = new Float64Array(38);
+      const packet = new Float64Array(frictionOffset + rowCount);
       mu.mj_fullM(contactModel, contactState, mass);
       packet.set(mass.GetView());
-      packet.fill(1, 20, 28);
-      if (n > 0) {
-        packet.set(contactState.efc_J.subarray(0, n * 2), 4);
-        packet.set(contactState.efc_R.subarray(0, n), 20);
-        packet.set(contactState.efc_aref.subarray(0, n), 28);
-      }
-      packet.set(contactState.qacc_smooth, 36);
+      packet.fill(1, regularizationOffset, referenceOffset);
+      packet.set(contactState.efc_J.subarray(0, n * dofs), jacobianOffset);
+      packet.set(contactState.efc_R.subarray(0, n), regularizationOffset);
+      packet.set(contactState.efc_aref.subarray(0, n), referenceOffset);
+      packet.set(contactState.qacc_smooth, freeOffset);
+      packet.set(contactState.efc_frictionloss.subarray(0, n), frictionOffset);
       component.write_bound(inputs, packet);
       const result = component.read_bound(outputs);
-      assert.equal(result[10], 1, `Newton solver failed at ${height}, ${normal}, ${lateral}`);
-      for (let i = 0; i < 10; i++) {
-        const expected = i < 2 ? contactState.qacc[i] : (i - 2 < n ? contactState.efc_force[i - 2] : 0);
+      assert.equal(result[dofs + rowCount], 1, `Newton solver failed at ${height}, ${normal}, ${lateral}`);
+      for (let row = 0; row < dofs; row++) {
+        const limit = contactState.efc_frictionloss[row];
+        const force = contactState.efc_force[row];
+        assert(limit > 0, 'Expected dry friction rows before contact rows');
+        if (Math.abs(force) < limit - 1e-10) frictionModes.add('interior');
+        else frictionModes.add(force < 0 ? 'lower limit' : 'upper limit');
+      }
+      for (let i = 0; i < dofs + rowCount; i++) {
+        const expected = i < dofs ? contactState.qacc[i] : (i - dofs < n ? contactState.efc_force[i - dofs] : 0);
         const delta = Math.abs(result[i] - expected);
-        error[i < 2 ? 0 : 1] = Math.max(error[i < 2 ? 0 : 1], delta);
+        error[i < dofs ? 0 : 1] = Math.max(error[i < dofs ? 0 : 1], delta);
         assert(delta < 1e-7, `${height}, ${normal}, ${lateral}, output ${i}: ${result[i]} differs from ${expected}`);
       }
     }
+    assert.deepEqual(frictionModes, new Set(['interior', 'lower limit', 'upper limit']));
     console.log(JSON.stringify({ coupledCases: cases.length, maximumError: { acceleration: error[0], forceN: error[1] } }));
   } finally {
     component?.free();

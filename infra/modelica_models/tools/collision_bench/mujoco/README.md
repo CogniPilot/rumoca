@@ -36,12 +36,12 @@ gives both implementations the same state and compares the normal force and
 the next position and velocity.
 
 `CoupledContactProbe` compares the Newton solve on a two-DOF body with two
-simultaneous contacts and pyramidal friction. Both solvers receive the same
-mass, constraint rows, regularization, reference acceleration and free
-acceleration. The comparison supplies those quantities from MuJoCo so it
-isolates the numerical contact solve. A complete MicroDuck comparison also
-requires matching articulated state updates, collision and constraint assembly,
-joint limits and the controller.
+simultaneous contacts, pyramidal contact friction, and load-independent joint
+friction. The replay covers both dry friction bounds and the quadratic region
+between them. Both solvers receive the mass, constraint rows, regularization,
+reference acceleration, free acceleration and friction limits assembled by
+MuJoCo. A complete MicroDuck comparison also requires matching articulated
+state updates, collision and constraint assembly, joint limits and the controller.
 
 Build the fixture from the Rumoca repository root, then run it with an
 installed `@mujoco/mujoco` 3.11.0 package, a MicroDuck Web checkout that

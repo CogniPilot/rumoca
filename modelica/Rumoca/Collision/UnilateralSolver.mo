@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Collision;
-package UnilateralSolver "Newton solve for coupled unilateral constraint rows"
-  function solve "Solve generalized acceleration with regularized nonnegative contact forces"
+package UnilateralSolver "Newton solve for coupled contact and dry friction rows"
+  function solve "Solve generalized acceleration with regularized constraint forces"
     input Real mass[:, size(mass, 1)] "Symmetric positive-definite generalized mass";
     input Real jacobian[:, size(mass, 1)] "Normal or friction pyramid row Jacobians";
     input Real regularization[size(jacobian, 1)] "Positive diagonal constraint regularization";
@@ -9,54 +9,72 @@ package UnilateralSolver "Newton solve for coupled unilateral constraint rows"
     input Real free[size(mass, 1)] "Acceleration in the absence of constraints";
     input Real tolerance = 1e-10 "Maximum absolute gradient at the returned acceleration";
     input Integer maxIterations = 24 "Maximum Newton steps";
+    input Real frictionLimit[size(reference, 1)] = zeros(size(reference, 1))
+      "Maximum dry friction magnitude, or zero for a unilateral row";
     output Real acceleration[size(free, 1)];
-    output Real force[size(reference, 1)] "Nonnegative row multipliers";
+    output Real force[size(reference, 1)] "Unilateral or bounded dry friction multipliers";
     output Boolean converged;
   protected
     Real residual[size(reference, 1)];
     Real gradient[size(free, 1)];
+    Real transition[size(reference, 1)];
   algorithm
     assert(maxIterations > 0 and tolerance > 0, "The Newton iteration controls must be positive");
     for i in 1:size(reference, 1) loop
       assert(regularization[i] > 0, "Constraint regularization must be positive");
+      assert(frictionLimit[i] >= 0, "Dry friction limits must be nonnegative");
     end for;
+    transition := regularization .* frictionLimit;
     acceleration := free;
     residual := jacobian * acceleration - reference;
-    (force, gradient) := evaluate(mass, jacobian, regularization, acceleration - free, residual);
+    (force, gradient) := evaluate(mass, jacobian, regularization, transition, acceleration - free, residual);
     for iteration in 1:maxIterations loop
       if max(abs(gradient)) > tolerance then
-        acceleration := newtonStep(mass, jacobian, regularization, acceleration, gradient, residual);
+        acceleration := newtonStep(mass, jacobian, regularization, transition, acceleration, gradient, residual);
         residual := jacobian * acceleration - reference;
-        (force, gradient) := evaluate(mass, jacobian, regularization, acceleration - free, residual);
+        (force, gradient) := evaluate(mass, jacobian, regularization, transition, acceleration - free, residual);
       end if;
     end for;
     converged := max(abs(gradient)) <= tolerance;
     annotation(Documentation(info="<html>
 <p>Minimizes the generalized inertia-weighted departure from free acceleration
-plus the sum of squared negative constraint residuals divided by their
-regularizations. Newton's matrix includes exactly the active quadratic terms.
+plus the quadratic penalties of unilateral rows and the Huber penalties of
+dry friction rows, scaled by their regularizations. Newton's matrix includes
+exactly the active quadratic terms.
 The line search follows the piecewise quadratic objective across active-set
 changes. See the primal formulation in the
 <a href='https://mujoco.readthedocs.io/en/3.11.0/computation/index.html#constraint-solver'>MuJoCo computation reference</a>.</p>
-<p>Each input row has a nonnegative multiplier. A caller can supply a
-frictionless normal or the rays of a pyramidal friction cone. The caller owns
-collision detection, row assembly and the mapping back to physical contact
-wrenches. Equality rows and elliptic cones require different cost terms.</p>
+<p>Unilateral rows with nonnegative multipliers can represent joint limits,
+frictionless normals or the rays of a pyramidal friction cone. A positive
+friction limit bounds the multiplier of a dry friction row in both directions.
+The caller supplies the assembled rows and maps the resulting multipliers to
+physical contact wrenches. Equality rows and elliptic cones require different
+cost terms.</p>
 </html>"));
   end solve;
 
 protected
+  function projectedResidual
+    input Real residual;
+    input Real transition "Positive for a dry friction row";
+    output Real projected;
+  algorithm
+    projected := if transition > 0 then max(-transition, min(transition, residual)) else min(0, residual);
+  end projectedResidual;
+
   function evaluate
     input Real mass[:, size(mass, 1)];
     input Real jacobian[:, size(mass, 1)];
     input Real regularization[size(jacobian, 1)];
+    input Real transition[size(jacobian, 1)];
     input Real correction[size(mass, 1)];
     input Real residual[size(jacobian, 1)];
     output Real force[size(residual, 1)];
     output Real gradient[size(correction, 1)];
   algorithm
     for i in 1:size(residual, 1) loop
-      force[i] := max(0, -residual[i] / regularization[i]);
+      force[i] := if transition[i] > 0 then -projectedResidual(residual[i], transition[i]) / regularization[i]
+        else max(0, -residual[i] / regularization[i]);
     end for;
     gradient := mass * correction - transpose(jacobian) * force;
   end evaluate;
@@ -65,6 +83,7 @@ protected
     input Real mass[:, size(mass, 1)];
     input Real jacobian[:, size(mass, 1)];
     input Real regularization[size(jacobian, 1)];
+    input Real transition[size(jacobian, 1)];
     input Real acceleration[size(mass, 1)];
     input Real gradient[size(mass, 1)];
     input Real residual[size(jacobian, 1)];
@@ -84,7 +103,7 @@ protected
   algorithm
     hessian := mass;
     for row in 1:size(residual, 1) loop
-      if residual[row] < 0 then
+      if (if transition[row] > 0 then abs(residual[row]) < transition[row] else residual[row] < 0) then
         hessian := hessian + outerProduct(jacobian[row, :], jacobian[row, :]) / regularization[row];
       end if;
     end for;
@@ -99,10 +118,10 @@ protected
     alpha := 1;
     lower := 0;
     upper := 1;
-    if lineSlope(linearTerm, curvature, residual, rowDirection, regularization, alpha) > 0 then
+    if lineSlope(linearTerm, curvature, residual, rowDirection, regularization, transition, alpha) > 0 then
       for i in 1:40 loop
         alpha := (lower + upper) / 2;
-        if lineSlope(linearTerm, curvature, residual, rowDirection, regularization, alpha) > 0 then
+        if lineSlope(linearTerm, curvature, residual, rowDirection, regularization, transition, alpha) > 0 then
           upper := alpha;
         else
           lower := alpha;
@@ -118,13 +137,15 @@ protected
     input Real residual[:];
     input Real direction[size(residual, 1)];
     input Real regularization[size(residual, 1)];
+    input Real transition[size(residual, 1)];
     input Real alpha;
     output Real slope;
   algorithm
     slope := linearTerm + alpha * curvature;
     for i in 1:size(residual, 1) loop
-      slope := slope + direction[i] * (min(0, residual[i] + alpha * direction[i])
-        - min(0, residual[i])) / regularization[i];
+      slope := slope + direction[i] * (
+        projectedResidual(residual[i] + alpha * direction[i], transition[i])
+        - projectedResidual(residual[i], transition[i])) / regularization[i];
     end for;
   end lineSlope;
 end UnilateralSolver;
