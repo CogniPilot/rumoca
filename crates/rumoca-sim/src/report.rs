@@ -166,6 +166,7 @@ mod tests {
                 state_coordinate: None,
                 phasor: None,
             }],
+            work_counts: None,
         };
         let request = SimulationRequestSummary {
             solver: "rk4".to_string(),
@@ -193,6 +194,7 @@ mod tests {
             termination: None,
             diagnostics: Vec::new(),
             variable_meta: Vec::new(),
+            work_counts: None,
         };
         let dir = std::env::temp_dir().join(format!("rumoca-csv-test-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("temp dir");
@@ -280,6 +282,7 @@ y = ["*states", "*outputs", "energy"]
             termination: None,
             diagnostics: Vec::new(),
             variable_meta: Vec::new(),
+            work_counts: None,
         };
         let dir = std::env::temp_dir().join(format!("rumoca-csv-trunc-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("temp dir");

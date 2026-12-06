@@ -76,16 +76,18 @@ pub(crate) fn simulate_prepared_with_observation(
         observe_zero_state(&host, observation);
         return Ok(host.finish());
     }
-    let (plugin, host_writer) = plugin_for_host_with_observation(
+    let work = rumoca_solver::fmi_me::MeWorkCountsSink::new();
+    let (plugin, host_writer) = crate::me_backend::plugin_for_host_with_work_counts(
         &host,
         &prepared.opts,
         BDF_INTEGRATOR,
         observation,
         ConstructionPurpose::SelectedRun,
+        Some(work.clone()),
     )?;
     let mut session = host.into_session_with_numerical_observation(plugin, host_writer)?;
     session.run_to_stop(&mut cursor)?;
-    Ok(session.finish())
+    Ok(crate::me_backend::with_work_counts(session.finish(), &work))
 }
 
 pub(super) fn check_prepared_component_with_observation(

@@ -39,12 +39,13 @@ pub use rumoca_solver::{
     SimNativeDecline, SimNativeRefusal, SimOptions, SimPacingMode, SimResult, SimSolverMode,
     SimVariableMeta, SimulationRequestSummary, SimulationRunMetrics, SolverDeadlineGuard,
     TerminalTerm, TimeoutBudget, TimeoutExceeded, TrajectoryObjective,
-    build_simulation_metrics_value, build_simulation_payload, is_solver_timeout_panic,
-    panic_on_expired_solver_deadline, projection_fallbacks, projection_fallbacks_value,
-    reset_projection_fallbacks, reset_step_counts, run_timeout_result, run_timeout_step,
-    run_timeout_step_result, runtime_progress_snapshot, shared_value_proof_failures, step_counts,
-    stop_time_reached_with_tol, time_advanced_with_tol, time_match_with_tol, trace_runtime_done,
-    trace_runtime_progress, trace_runtime_start, trace_runtime_step_fail, trace_runtime_timeout,
+    build_simulation_metrics_value, build_simulation_payload, fmi_me::MeWorkCounts,
+    is_solver_timeout_panic, panic_on_expired_solver_deadline, projection_fallbacks,
+    projection_fallbacks_value, reset_projection_fallbacks, reset_step_counts, run_timeout_result,
+    run_timeout_step, run_timeout_step_result, runtime_progress_snapshot,
+    shared_value_proof_failures, step_counts, stop_time_reached_with_tol, time_advanced_with_tol,
+    time_match_with_tol, trace_runtime_done, trace_runtime_progress, trace_runtime_start,
+    trace_runtime_step_fail, trace_runtime_timeout,
 };
 
 macro_rules! scheduled_executor_items {
@@ -79,6 +80,8 @@ mod precompiled_runtime;
 pub mod row_eval_trace;
 #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
 mod session_cache;
+#[cfg(all(test, feature = "solver-rk45", feature = "solver-diffsol"))]
+mod work_counts_tests;
 #[cfg(feature = "precompiled-runtime")]
 pub use precompiled_runtime::{export_precompiled_runtime, load_precompiled_runtime};
 #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
