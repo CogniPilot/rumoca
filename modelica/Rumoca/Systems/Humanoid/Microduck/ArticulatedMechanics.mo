@@ -15,7 +15,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
   constant Integer jawJoint = 10;
   constant Integer jawBody = jawJoint + 1;
   constant Integer parent[bodies] = {0,1,2,3,4,5,1,7,8,9,10,1,12,13,14,15};
-  constant Integer viewerBody[15] = {1,2,3,4,5,6,7,8,9,10,12,13,14,15};
+  constant Integer viewerBody[15] = {1,2,3,4,5,6,7,8,9,10,12,13,14,15,16};
   constant Integer firstDof[bodies] = {1,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21};
   constant Integer dofCount[bodies] = {6,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
   constant Integer bodyJoint[bodies] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
@@ -109,7 +109,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     x := {{0,1,0},{1,0,0},{0,-1,0},{0,1,0},{1,0,0},{-1,0,0},{1,0,0},{-1,0,0},{0,0,1},
       {-0.00872561527001331,0,-0.9999619310944591},{0,1,0},{-1,0,0},{0,-1,0},{1,0,0},{0,1,0}};
     y := {{1,0,0},{0,0,-1},{0,0,-1},{1,0,0},{0,-1,0},{0,0,-1},{0,-1,0},{0,0,1},{0,1,0},
-      {0,1,0},{1,0,0},{0,0,1},{0,0,-1},{0,-1,0},{0,0,-1}};
+      {0,1,0},{1,0,0},{0,0,1},{0,0,-1},{0,-1,0},{1,0,0}};
     for i in 1:hinges loop
       value.mountRotation[i,:,:] := transpose(Frames.from_nxyT(x[i,:], y[i,:]));
       value.axis[i,:] := if i == jawJoint then {0,1,0} else {0,0,1};
