@@ -70,11 +70,15 @@ model MicroDuckTreeProbe "Assemble unconstrained dynamics in the MuJoCo velocity
     Real linearBasisDerivative[3];
     Real localMass[dofs,dofs];
     Real localBias[dofs];
+    Real jointAngle[hinges];
+    Real jointRotations[hinges,3,3];
     Real massRight[dofs,dofs];
     Real correctedBias[dofs];
   algorithm
+    jointAngle := jointPosition - referencePosition;
+    jointRotations := {Tree.axisRotation(axis[i,:], jointAngle[i]) for i in 1:hinges};
     (bodyPosition, bodyRotation) := Tree.revoluteTreePose(parent, mountPosition, mount,
-      axis, jointPosition - referencePosition, trunkPosition, Quat.to_DCM(trunkOrientation));
+      axis, jointAngle, trunkPosition, Quat.to_DCM(trunkOrientation), jointRotations);
     for i in 1:hinges loop
       jointAxis[i,:] := bodyRotation[i + 1,:,:] * axis[i,:];
     end for;
@@ -85,8 +89,8 @@ model MicroDuckTreeProbe "Assemble unconstrained dynamics in the MuJoCo velocity
     // The derivative of the rotating linear-velocity basis contributes to bias.
     linearBasisDerivative := -cross(localVelocity[1:3], localVelocity[4:6]);
     (localMass, localBias) := Tree.floatingTreeMassBias(parent, mountPosition,
-      mount, axis, jointPosition - referencePosition, localVelocity, spatialInertia,
-      armature, worldToTrunk * gravity);
+      mount, axis, jointAngle, localVelocity, spatialInertia,
+      armature, worldToTrunk * gravity, true, jointRotations);
     // Only the three linear coordinates rotate. The other coordinates move
     // directly to their new positions in the basis.
     massRight[:,1:3] := localMass[:,4:6] * worldToTrunk;

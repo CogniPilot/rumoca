@@ -329,6 +329,8 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real angle[size(parent,1)-1](each unit="rad");
       input Real rootPosition[3](each unit="m");
       input Real rootRotation[3,3] "Root body to world rotation";
+      input Real jointRotations[size(parent,1)-1,3,3] = {axisRotation(axis[i,:], angle[i]) for i in 1:size(parent,1)-1}
+        "Optional local revolute rotations already computed for dynamics";
       output Real position[size(parent,1),3](each unit="m");
       output Real rotation[size(parent,1),3,3] "Body to world rotations";
     protected
@@ -344,7 +346,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         p := parent[i];
         assert(p > 0 and p < i, "Body data must be a parent-first tree");
         position[i,:] := position[p,:] + rotation[p,:,:] * offset[i-1,:];
-        rotation[i,:,:] := rotation[p,:,:] * mount[i-1,:,:] * axisRotation(axis[i-1,:], angle[i-1]);
+        rotation[i,:,:] := rotation[p,:,:] * mount[i-1,:,:] * jointRotations[i-1,:,:];
       end for;
     end revoluteTreePose;
 
@@ -358,6 +360,9 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real inertia[size(parent, 1), 6, 6] "Body spatial inertias about their frame origins";
       input Real armature[size(parent, 1) - 1](each unit = "kg.m2") "Reflected joint inertias, nonnegative";
       input Real gravityBody[3](each unit = "m/s2") "World gravity resolved in root-body coordinates";
+      input Boolean reuseUnitJointRotations = false "Use the supplied rotations for exactly unit axes";
+      input Real jointRotations[size(parent, 1) - 1, 3, 3] = zeros(size(parent, 1) - 1, 3, 3)
+        "Optional axisRotation(axis[i,:], angle[i]) results already computed for kinematics";
       output Real massMatrix[size(parent, 1) + 5, size(parent, 1) + 5];
       output Real bias[size(parent, 1) + 5] "Coriolis, centrifugal and gravity efforts";
     protected
@@ -368,7 +373,9 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real biasAcceleration[size(parent, 1), 6];
       Real wrench[size(parent, 1), 6];
       Real composite[size(parent, 1), 6, 6];
+      Real axisSquared;
       Real unitAxis[3];
+      Real jointRotation[3, 3];
       Real childFromParent[3, 3];
       Real force[6];
       Integer ancestor;
@@ -396,10 +403,18 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       // One outward pass, in exactly the component library's local frames.
       for i in 2:n loop
         assert(parent[i] >= 1 and parent[i] < i, "floatingTreeDynamics parents must precede children");
-        assert(axis[i - 1, :] * axis[i - 1, :] > 0, "floatingTreeDynamics joint axis must be nonzero");
+        axisSquared := axis[i - 1, :] * axis[i - 1, :];
+        assert(axisSquared > 0, "floatingTreeDynamics joint axis must be nonzero");
         assert(armature[i - 1] >= 0, "floatingTreeDynamics armature must be nonnegative");
-        unitAxis := axis[i - 1, :] / sqrt(axis[i - 1, :] * axis[i - 1, :]);
-        childFromParent := transpose(axisRotation(unitAxis, angle[i - 1])) * transpose(fixedRotation[i - 1, :, :]);
+        // Division by exactly one leaves each component unchanged.
+        if reuseUnitJointRotations and axisSquared == 1 then
+          unitAxis := axis[i - 1, :];
+          jointRotation := jointRotations[i - 1, :, :];
+        else
+          unitAxis := axis[i - 1, :] / sqrt(axisSquared);
+          jointRotation := axisRotation(unitAxis, angle[i - 1]);
+        end if;
+        childFromParent := transpose(jointRotation) * transpose(fixedRotation[i - 1, :, :]);
         transform[i, :, :] := motionTransform(childFromParent, offset[i - 1, :]);
         subspace[i, :] := cat(1, unitAxis, zeros(3));
         velocity[i, :] := transform[i, :, :] * velocity[parent[i], :] + subspace[i, :] * speed[i + 5];
