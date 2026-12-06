@@ -279,6 +279,12 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// Register and assigned-state output for each producer whose payload can
+    /// be built in the checked region's private output storage.
+    pub fn private_assigned_publications(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.assigned_payloads.publications()
+    }
+
     pub(super) fn of(
         slots: &[SolveSlot],
         register_types: &[SolveValueType],

@@ -72,10 +72,21 @@ impl<'a> Emitter<'a> {
                 self.state_cells[destination.index()] = self.plan.assigned_inputs[*input];
             }
             O::Output { output, source } => {
-                self.copy_assigned_state(
-                    self.plan.assigned_outputs[*output],
-                    self.state_cells[source.index()],
-                );
+                let destination = self.plan.assigned_outputs[*output];
+                let source = self.state_cells[source.index()];
+                if self.plan.assigned_payloads_built_in_place[*output] {
+                    // The checked producer already built the private payload.
+                    // Publish its presence at the original Output operation.
+                    self.copy(
+                        CellRange {
+                            bytes: 8,
+                            ..destination
+                        },
+                        source,
+                    );
+                } else {
+                    self.copy_assigned_state(destination, source);
+                }
             }
             O::IsPresent {
                 destination,

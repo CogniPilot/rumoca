@@ -113,4 +113,10 @@ impl AssignedPayloadBorrows {
             && self.projections.is_empty()
             && self.publications.is_empty()
     }
+
+    pub(super) fn publications(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.publications
+            .iter()
+            .map(|publication| (publication.register, publication.output))
+    }
 }
