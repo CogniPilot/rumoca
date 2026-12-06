@@ -320,6 +320,23 @@ reference states, it matched MuJoCo's next velocities within `2.27e-14`
 and took a median of 0.918 ms per 5 ms step. The benchmark covers the
 Pollen flat arena and uses recorded controller commands.
 
+To evaluate the same geometry and assemble the constraint rows in a single
+Modelica call, build the ground-row fixture:
+
+```sh
+rumoca compile "$fixture/MicroDuckPackedGroundConstraintProbe.mo" --source-root modelica \
+  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-ground-rows
+```
+
+Pass `--ground-rows=/tmp/rumoca-ground-rows/MicroDuckPackedGroundConstraintProbe.fmu`
+alongside `--fused-motion` to use this stage in the feedback and continuous
+replays. Include `--floor-manifolds` and `--time` to time both arrangements
+on the same 105 captured states. The two arrangements share the
+`Rumoca.Collision` algorithms and have identical worst next-velocity error
+of `1.59e-13` in that warm-start run. The combined ground contact and
+assembly stage took 146 µs per step, down from 285 µs. The whole physics
+step fell from 799 to 653 µs across six trials.
+
 The capture also stores the servo commands for the complete standing,
 walking, and sitting sequences. The ground replay feeds each computed
 state into the next substep. It reproduces 105 four-substep intervals and
