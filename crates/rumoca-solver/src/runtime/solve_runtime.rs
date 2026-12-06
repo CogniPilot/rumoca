@@ -60,9 +60,14 @@ mod compiled_messages;
 mod compiled_targets;
 mod construction;
 mod execution_owners;
+mod owned_parameter_observations;
 mod selected_programs;
 use execution_owners::{
     DirectionalProgram, EvaluationDirectional, EvaluationPrimal, PrimalProgram, ProgramAnalysis,
+};
+use owned_parameter_observations::OwnedParameterChecks;
+pub(crate) use owned_parameter_observations::{
+    OwnedParameterObservations, ParameterObservationStamp,
 };
 #[cfg(test)]
 pub(crate) mod test_kernels;

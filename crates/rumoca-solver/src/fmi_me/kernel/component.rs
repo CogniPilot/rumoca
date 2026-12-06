@@ -775,6 +775,12 @@ impl SolveMeKernel {
         #[cfg(feature = "native-wasm")]
         let native_transport =
             Self::finalize_native_transport(&runtime, &initial_y, &params, adoption)?;
+        #[cfg(feature = "native-wasm")]
+        let closed_parameters = native_transport.is_none();
+        #[cfg(not(feature = "native-wasm"))]
+        let closed_parameters = true;
+        let parameter_observations =
+            OwnedParameterObservations::new(runtime.model(), closed_parameters);
         let ResolvedInstanceFacts {
             root_location,
             indicator_plan,
@@ -820,6 +826,7 @@ impl SolveMeKernel {
             event_anchor_time: config.start_time,
             states,
             params,
+            parameter_observations,
             state_count,
             stop_schedule,
             pending_event_entry: None,

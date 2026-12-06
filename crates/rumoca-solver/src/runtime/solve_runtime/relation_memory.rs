@@ -1297,6 +1297,7 @@ impl ScalarExecutionView<'_> {
             RowEvalPoint { y, p: &action_p, t },
             &mut values,
             context,
+            None,
         )?;
         self.project_event_transaction_action_values(t, row_filter, &mut values)?;
         let mut request = solve_eval::EventActionRequest::Continue;

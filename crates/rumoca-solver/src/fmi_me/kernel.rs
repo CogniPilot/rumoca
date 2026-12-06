@@ -42,7 +42,8 @@ use crate::runtime::solve_ops::{
 };
 use crate::runtime::solve_runtime::{
     AlgebraicLinearization, AlgebraicSettle, EventUpdateRowFilter, InitialEventObservation,
-    ProjectedEventUpdateInput, ProjectedInitialEventInput, SolveRuntime, SolveRuntimeSnapshot,
+    OwnedParameterObservations, ProjectedEventUpdateInput, ProjectedInitialEventInput,
+    SolveRuntime, SolveRuntimeSnapshot,
 };
 use crate::runtime::time::time_match_with_tol;
 use crate::solver::{SimTermination, SimVariableMeta};
@@ -211,6 +212,7 @@ pub struct SolveMeKernel {
 
     states: Vec<f64>,
     params: Vec<f64>,
+    parameter_observations: OwnedParameterObservations,
     state_count: usize,
 
     stop_schedule: SolveStopSchedule,
@@ -887,11 +889,21 @@ impl SolveMeKernel {
         let _span = tracing::debug_span!("me_observe_coordinate").entered();
         self.require_active_lifecycle("observe")?;
         let (solver_y, parameters) = self.observation_coordinate()?;
+        let parameter_stamp = if !self.initial_event_pending
+            && matches!(
+                self.lifecycle.state(),
+                MeState::EventMode | MeState::ContinuousTimeMode
+            ) {
+            self.parameter_observations.stamp()
+        } else {
+            None
+        };
         Ok(MeObservation {
             time: self.time,
             solver_y,
             parameters,
             instance_brand: Rc::clone(&self.instance_brand),
+            parameter_stamp,
         })
     }
 
@@ -930,10 +942,12 @@ impl SolveMeKernel {
         self.require_observation_brand(observation)?;
         match self
             .runtime
-            .observe_assertions(
+            .observe_instance_assertions(
                 &observation.solver_y,
                 &observation.parameters,
                 observation.time,
+                &self.parameter_observations,
+                observation.parameter_stamp,
             )
             .map_err(MeError::from)?
         {
@@ -1105,6 +1119,8 @@ impl SolveMeKernel {
             return self.commit_native_float64_inputs(&batches);
         }
         let checkpoint = self.fmu_state()?;
+        self.parameter_observations
+            .invalidate_writes(indices.iter().map(|&index| index..index + 1));
         for (index, value) in indices.iter().zip(values.iter().copied()) {
             self.params[*index] = value;
         }
@@ -1374,6 +1390,7 @@ impl SolveMeKernel {
         self.post_event_eval_time = state.post_event_eval_time;
         self.event_anchor_time = state.event_anchor_time;
         self.states.clone_from(&state.states);
+        self.parameter_observations.invalidate();
         self.params.clone_from(&state.params);
         self.stop_schedule.clone_from(&state.stop_schedule);
         self.pending_event_entry = state.pending_event_entry;

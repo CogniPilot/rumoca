@@ -657,7 +657,19 @@ impl SolveRuntime {
         p: &[f64],
         t: f64,
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
-        self.scalar_execution()?.observe_assertions(y, p, t)
+        self.scalar_execution()?.observe_assertions(y, p, t, None)
+    }
+
+    pub(crate) fn observe_instance_assertions(
+        &self,
+        y: &[f64],
+        p: &[f64],
+        t: f64,
+        observations: &OwnedParameterObservations,
+        stamp: Option<ParameterObservationStamp>,
+    ) -> Result<EventActionOutcome, RuntimeSolveError> {
+        self.scalar_execution()?
+            .observe_assertions(y, p, t, observations.checks(stamp))
     }
 
     pub fn check_error_assertions(

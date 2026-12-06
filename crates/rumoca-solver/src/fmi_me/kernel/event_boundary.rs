@@ -203,6 +203,7 @@ impl SolveMeKernel {
             .solve_layout
             .terminal_event_parameter_index
             .and_then(|index| self.params.get(index).copied().map(|value| (index, value)));
+        self.parameter_observations.invalidate();
         self.params.clone_from(&event_pre_p);
         if let Some((index, value)) = terminal
             && let Some(slot) = self.params.get_mut(index)

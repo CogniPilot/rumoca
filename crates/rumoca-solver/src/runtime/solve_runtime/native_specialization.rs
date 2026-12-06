@@ -185,7 +185,7 @@ impl ScalarExecutionView<'_> {
             event_observations: observations.as_ref(),
             ..self.row_eval_context()
         };
-        self.eval_program_selection(rows, selection, point, out, context)
+        self.eval_program_selection(rows, selection, point, out, context, None)
     }
 
     pub(super) fn eval_selected_outputs_with_context(
@@ -195,9 +195,10 @@ impl ScalarExecutionView<'_> {
         point: RowEvalPoint<'_>,
         out: &mut [f64],
         context: RowEvalContext<'_>,
+        owned_checks: Option<OwnedParameterChecks<'_>>,
     ) -> Result<(), RuntimeSolveError> {
         let selection = ProgramSelection::of(rows.block, output_indices)?;
-        self.eval_program_selection(rows, &selection, point, out, context)
+        self.eval_program_selection(rows, &selection, point, out, context, owned_checks)
     }
 
     /// The outputs `selection` names, program by program, into `out`.
@@ -208,10 +209,12 @@ impl ScalarExecutionView<'_> {
         point: RowEvalPoint<'_>,
         out: &mut [f64],
         context: RowEvalContext<'_>,
+        owned_checks: Option<OwnedParameterChecks<'_>>,
     ) -> Result<(), RuntimeSolveError> {
         let receipts = &self.scalar.parameter_assertion_receipts;
-        let reuse = std::ptr::eq(rows.block, &self.scalar.event_action_conditions)
-            && !receipts.borrow().is_empty();
+        let actions = std::ptr::eq(rows.block, &self.scalar.event_action_conditions);
+        let owned_checks = owned_checks.filter(|_| actions);
+        let reuse = actions && !receipts.borrow().is_empty();
         let reuse_roots = std::ptr::eq(rows.block, &self.scalar.root_condition_rows)
             && !receipts.borrow().is_empty();
         let mut values = Vec::new();
@@ -222,7 +225,10 @@ impl ScalarExecutionView<'_> {
                 copy_interpreted_program_outputs(roots, *program, selected, out)?;
                 continue;
             }
-            if reuse && receipts.borrow_mut().reuse(*program, point.p) {
+            let owned = owned_checks.and_then(|checks| checks.passed(*program));
+            if owned == Some(true)
+                || (owned.is_none() && reuse && receipts.borrow_mut().reuse(*program, point.p))
+            {
                 fill_successful_action_outputs(*program, selected, out)?;
                 continue;
             }
@@ -234,7 +240,9 @@ impl ScalarExecutionView<'_> {
                 context,
                 &mut values,
             )?;
-            if reuse {
+            if let Some(checks) = owned_checks.filter(|_| owned.is_some()) {
+                checks.record(*program, selected, out);
+            } else if reuse {
                 receipts
                     .borrow_mut()
                     .record(*program, point.p, selected, out);

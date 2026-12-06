@@ -7,6 +7,8 @@
 //! but their time-dependent algebraics must be evaluated at the coordinate
 //! owned by the respective event cause.
 
+mod parameter_observations;
+
 use super::*;
 use rumoca_ir_solve as solve;
 

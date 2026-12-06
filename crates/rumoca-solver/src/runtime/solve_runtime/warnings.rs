@@ -126,7 +126,7 @@ impl ScalarExecutionView<'_> {
     /// Only sites not yet reported are evaluated. Clock-owned warnings are
     /// observed at their clock ticks, which are events.
     pub fn observe_warnings(&self, y: &[f64], p: &[f64], t: f64) -> Result<(), RuntimeSolveError> {
-        self.observe_unclocked_actions(y, p, t, true, AssertionScope::None)
+        self.observe_unclocked_actions(y, p, t, true, AssertionScope::None, None)
             .map(|_| ())
     }
 
@@ -141,13 +141,14 @@ impl ScalarExecutionView<'_> {
     /// error-level assert whose condition changes there is checked here and
     /// at each accepted integrator step (`check_error_assertions`); its
     /// violation aborts the run as it would at an event.
-    pub fn observe_assertions(
+    pub(super) fn observe_assertions(
         &self,
         y: &[f64],
         p: &[f64],
         t: f64,
+        owned_checks: Option<OwnedParameterChecks<'_>>,
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
-        self.observe_unclocked_actions(y, p, t, true, AssertionScope::OutputPoint)
+        self.observe_unclocked_actions(y, p, t, true, AssertionScope::OutputPoint, owned_checks)
     }
 
     /// Check, at one accepted integrator step, the unclocked error-level
@@ -163,7 +164,7 @@ impl ScalarExecutionView<'_> {
         p: &[f64],
         t: f64,
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
-        self.observe_unclocked_actions(y, p, t, false, AssertionScope::AcceptedStep)
+        self.observe_unclocked_actions(y, p, t, false, AssertionScope::AcceptedStep, None)
     }
 
     /// Whether an accepted step has an unclocked error-level assertion to
@@ -221,6 +222,7 @@ impl ScalarExecutionView<'_> {
         t: f64,
         warnings: bool,
         errors: AssertionScope,
+        owned_checks: Option<OwnedParameterChecks<'_>>,
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
         let events = &self.model.problem.events;
         let rows = {
@@ -263,6 +265,7 @@ impl ScalarExecutionView<'_> {
             RowEvalPoint { y, p: &action_p, t },
             &mut values,
             context,
+            owned_checks,
         )?;
         for &row in &rows {
             let action = &events.actions[row];
