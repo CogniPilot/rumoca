@@ -11,18 +11,10 @@ on:
           - boardwalk-parity
           - boardwalk-faster
         default: arena
-      constraint_dry_friction:
-        description: Use the boardwalk plant’s opt-in dry friction constraints
-        type: boolean
-        default: false
-      constraint_joint_limits:
-        description: Use the boardwalk plant’s opt-in joint limit constraints
-        type: boolean
-        default: false
       sparse_inertia:
-        description: Use the boardwalk plant’s opt-in sparse inertia factorization
+        description: Use the boardwalk plant’s sparse tree inertia factorization
         type: boolean
-        default: false
+        default: true
       warm_start:
         description: Use the previous acceleration to initialize both Newton solvers
         type: boolean
@@ -85,8 +77,6 @@ jobs:
       - name: Run the paired MicroDuck replay
         env:
           BENCHMARK_SUITE: ${{ inputs.suite }}
-          CONSTRAINT_DRY_FRICTION: ${{ inputs.constraint_dry_friction }}
-          CONSTRAINT_JOINT_LIMITS: ${{ inputs.constraint_joint_limits }}
           SPARSE_INERTIA: ${{ inputs.sparse_inertia }}
           CLOCKED_PLANT: ${{ inputs.clocked_plant }}
           REQUIRE_FASTER: ${{ inputs.require_faster }}
@@ -142,22 +132,15 @@ jobs:
           HASHES
             )
             unzip -q "$bench/msl.zip" -d "$msl"
-            node "$fixture/pack-ocean-microduck-hulls.mjs" "$bench/reference.json" "$bench/hulls.json"
-            for model in MicroDuckBoardwalkSystem MicroDuckWalkingSignals; do
+            for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
               "$RUMOCA_BIN" compile "$world/$model.mo" --model "Rumoca.Worlds.Ocean.$model" \
                 --source-root modelica --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
             done
-            "$RUMOCA_BIN" compile "$fixture/MicroDuckBoardwalkOneStep.mo" --model MicroDuckBoardwalkOneStep \
+            "$RUMOCA_BIN" compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
               --source-root modelica --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
             cpus=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
             cpu=${cpus%%[,-]*}
-            solver_flags=()
-            if [[ "$CONSTRAINT_DRY_FRICTION" = true ]]; then
-              solver_flags+=(--constraint-dry-friction)
-            fi
-            if [[ "$CONSTRAINT_JOINT_LIMITS" = true ]]; then
-              solver_flags+=(--constraint-joint-limits)
-            fi
+            solver_flags=(--solid-planks --constraint-dry-friction --constraint-joint-limits)
             if [[ "$SPARSE_INERTIA" = true ]]; then
               solver_flags+=(--sparse-inertia)
             fi
@@ -165,9 +148,9 @@ jobs:
               --glb "$bench/boardwalk.glb" --pollen-mjlab "$pollen/app/public/robot/mjlab" \
               --reference "$bench/reference.mjb" --mujoco "$deps/node_modules/@mujoco/mujoco" \
               --microduck-web "$web" --jco "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" \
-              --system "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckBoardwalkSystem.fmu" \
+              --system "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
               --signals "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu" \
-              --single-step "$bench/fmu/MicroDuckBoardwalkOneStep.fmu" --hulls "$bench/hulls.json" \
+              --single-step "$bench/fmu/MicroDuckSolidBoardwalkOneStep.fmu" \
               --ort "$web/site/vendor/onnxruntime-1.31.1" --policy "$web/site/policies/velstand.onnx" \
               --output "$bench/boardwalk" --gate "${BENCHMARK_SUITE#boardwalk-}" "${solver_flags[@]}"
             exit

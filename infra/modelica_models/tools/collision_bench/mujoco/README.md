@@ -705,11 +705,19 @@ replays the exact FMI position commands through MuJoCo and reports that mismatch
 separately. The initial geometry and a structurally exported 5 ms step are
 checked before interpreting trajectory error.
 
-The contact witnesses, native joint friction and limit handling differ between
-the two engines. The resulting time ratios describe this workload with those
-differences. The `--deck-only` option restricts MuJoCo contact pairs to the
-boardwalk and the ten Pollen ground-contact hulls. The normal run preserves the
-Pollen collision mask. [MuJoCo contact and friction computation](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html)
+Both engines use the same algebraic Modelica policy interface. The importer
+advances that FMU after writing the observation inputs and again after writing
+the network action, then reads the resulting servo targets. This ordering
+matters on the second tick when the previous-target filter switches on.
+The untimed walk checks each target against the one the composed Rumoca plant
+actually applied. [FMI 3.0.2 Co-Simulation Step Mode](https://fmi-standard.org/docs/3.0.2/#StepMode)
+
+The boardwalk suites pack the 196 finite deck solids and ten Pollen contact
+hulls from the compiled MuJoCo reference into both Rumoca exports. Both engines
+apply bounded joint friction and hinge limits alongside pyramidal contact
+constraints. The strict suites retain the Pollen collision mask. The diagnostic
+option `--deck-only` restricts native pairs to the boardwalk and robot hulls.
+[MuJoCo contact and friction computation](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html)
 
 Both engines use semi-implicit Euler with implicit joint damping, 5 ms substeps,
 gravity of 9.80665 m/s², pyramidal contact friction and warm starts by default.
@@ -728,25 +736,26 @@ fixture=infra/modelica_models/tools/collision_bench/mujoco
 world=modelica/Rumoca/Worlds/Ocean
 exports=/tmp/rumoca-ocean-boardwalk-fmu
 
-rumoca compile "$world/MicroDuckBoardwalkSystem.mo" \
-  --model Rumoca.Worlds.Ocean.MicroDuckBoardwalkSystem \
+rumoca compile "$world/MicroDuckSolidBoardwalkSystem.mo" \
+  --model Rumoca.Worlds.Ocean.MicroDuckSolidBoardwalkSystem \
   --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
 rumoca compile "$world/MicroDuckWalkingSignals.mo" \
   --model Rumoca.Worlds.Ocean.MicroDuckWalkingSignals \
   --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
-rumoca compile "$fixture/MicroDuckBoardwalkOneStep.mo" --model MicroDuckBoardwalkOneStep \
+rumoca compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
   --source-root modelica --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
 
 taskset -c "$CPU" node "$fixture/compare-ocean-boardwalk.mjs" \
   --glb "$BOARDWALK_GLB" --pollen-mjlab "$POLLEN_MJLAB" --reference "$POLLEN_REFERENCE_MJB" \
   --mujoco "$MUJOCO_PACKAGE" --microduck-web "$MICRODUCK_WEB" --jco "$JCO_MODULE" \
-  --system "$exports/Rumoca_Worlds_Ocean_MicroDuckBoardwalkSystem.fmu" \
+  --system "$exports/Rumoca_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu" \
   --signals "$exports/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu" \
-  --single-step "$exports/MicroDuckBoardwalkOneStep.fmu" --hulls "$BOARDWALK_HULLS_JSON" \
+  --single-step "$exports/MicroDuckSolidBoardwalkOneStep.fmu" --solid-planks \
+  --constraint-dry-friction --constraint-joint-limits --sparse-inertia --gate faster \
   --ort "$ORT_WASM_DIRECTORY" --policy "$VELSTAND_ONNX" --output /tmp/rumoca-boardwalk-comparison
 ```
 
-Supply the captured 14-hinge Pollen MJB and hull JSON from the workflow above.
+Supply the captured 14-hinge Pollen MJB from the workflow above.
 Use Playwright and Chromium, MuJoCo Wasm 3.11.0, Node 24, jco-transpile 0.23.0,
 and the ONNX Runtime Web 1.31.1 directory containing `ort.js` and the SIMD WASM
 files. The script verifies the pinned ONNX hash. The boardwalk asset used for
@@ -787,12 +796,11 @@ report with speed marked `blocked-by-parity` when appropriate.
 
 The workflow pins the Pollen model, policy and Wasm tools, plus the boardwalk GLB
 and Modelica Standard Library 4.1.0 release. The report records input SHA-256
-hashes. Enable available Modelica alternatives with `--constraint-dry-friction`,
-`--constraint-joint-limits`, or `--sparse-inertia`, or the corresponding workflow
-inputs. The benchmark checks the effective settings in both Rumoca exports.
-When `useConstraintJointLimits` is calculated from `useConstraintDryFriction`,
-enable dry friction to satisfy the joint-limits request. Rerun the full gate when
-switching any of these parameters.
+hashes and the dimensions of the packed solid geometry. Sparse tree inertia
+is enabled by default in the workflow. Both exports report their effective
+solver settings before the comparison starts.
+
+### Earlier triangle-deck measurement
 
 On an AMD Ryzen 9 5950X with Node 24.22.3, the deployed Ocean FMU ran at
 **20.95× realtime** and the MuJoCo workload ran at **32.91× realtime**.
