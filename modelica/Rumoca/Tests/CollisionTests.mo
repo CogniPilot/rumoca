@@ -90,6 +90,42 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     annotation(experiment(StopTime = 0.01, Interval = 0.01));
   end FiniteFeatureClip;
 
+  model FiniteBoxHullManifold "Recover a four-corner face manifold and certify a separated hull"
+    Real elapsed(start = 0, fixed = true);
+    function check
+      input Real center[3];
+      input Integer expectedCount;
+      output Boolean passed;
+    protected
+      constant Integer faces[6,4] = [1,5,7,3; 6,2,4,8; 6,5,1,2; 4,3,7,8; 2,1,3,4; 5,6,8,7];
+      constant Real normals[6,3] = [1,0,0; -1,0,0; 0,1,0; 0,-1,0; 0,0,1; 0,0,-1];
+      Real points[4,3];
+      Real normal[3];
+      Real gap;
+      Integer count;
+      Boolean converged;
+    algorithm
+      (points, normal, gap, count, converged) := Rumoca.Collision.ConvexManifold.boxHull(
+        zeros(3), identity(3), fill(0.5,3), center,
+        Rumoca.Collision.ConvexPolytope.boxVertices(center,identity(3),fill(0.5,3)), faces, fill(4,6), normals);
+      assert(converged and count == expectedCount, "Finite box and hull manifold has the expected contact count");
+      if count > 0 then
+        assert(abs(gap + 0.25) < 1e-10 and max(abs(normal - {1,0,0})) < 1e-10 and
+          max(abs(points[:,1] - fill(0.375,4))) < 1e-10 and min(points[:,2]) < -0.499 and max(points[:,2]) > 0.499 and
+          min(points[:,3]) < -0.499 and max(points[:,3]) > 0.499, "Manifold spans the overlap of the two faces");
+      else
+        assert(gap > 0, "Separated finite hulls have a positive certificate");
+      end if;
+      passed := true;
+    end check;
+  initial algorithm
+    assert(check({0.75,0,0}, 4), "Box and hull touch on two parallel faces");
+    assert(check({1.50,0,0}, 0), "Box and hull are separated");
+  equation
+    der(elapsed) = 1;
+    annotation(experiment(StopTime = 0.01, Interval = 0.01));
+  end FiniteBoxHullManifold;
+
   model FiniteHeightField "Geometric contact with a raised cell and both finite bounds"
     Real elapsed(start = 0, fixed = true);
     function check
