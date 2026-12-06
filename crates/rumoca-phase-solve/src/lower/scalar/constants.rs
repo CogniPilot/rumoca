@@ -183,7 +183,7 @@ impl<'dae> ScalarSelector<'dae> {
             // same projections the runtime program uses (a per-segment line
             // inductance `lm[k]` of a comprehension binding, for one).
             dae::ExpressionOperation::Index { base, subscripts } => {
-                let selected = self.indexed_base_scalar(
+                let selected = self.probed_indexed_base_scalar(
                     base,
                     subscripts,
                     node.value_type().dimensions(),

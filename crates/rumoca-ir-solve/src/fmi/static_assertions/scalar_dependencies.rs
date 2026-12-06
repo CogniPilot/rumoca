@@ -1,4 +1,4 @@
-use crate::{LinearOp as Op, ScalarProgramBlock, SolvePureCallTable, TensorInputKind};
+use crate::{LinearOp as Op, ScalarProgramBlock, SolvePureCallTable, TensorIndex, TensorInputKind};
 
 pub(super) fn outputs(
     table: &SolvePureCallTable,
@@ -132,6 +132,37 @@ fn obligation_settled(op: &Op, index: usize, registers: &[bool]) -> bool {
     }
 }
 
+/// Settle a runtime-indexed load from a packed register range: a runtime
+/// subscript may select any element, so every element and every runtime index
+/// must be settled.
+fn indexed_register(op: &Op, r: &mut [bool]) -> Option<()> {
+    let Op::LoadIndexedRegister {
+        dst,
+        base,
+        stride,
+        dimensions,
+        indices,
+    } = op
+    else {
+        return None;
+    };
+    let count = dimensions
+        .iter()
+        .map(|extent| *extent as usize)
+        .product::<usize>();
+    let mut settled = true;
+    for element in 0..count {
+        settled &= *r.get(*base as usize + element * stride)?;
+    }
+    for index in indices {
+        if let TensorIndex::Runtime(register) = index {
+            settled &= *r.get(*register as usize)?;
+        }
+    }
+    *r.get_mut(*dst as usize)? = settled;
+    Some(())
+}
+
 fn transfer(
     table: &SolvePureCallTable,
     op: &Op,
@@ -185,6 +216,7 @@ fn transfer(
         } => {
             pure_call(table, r, *dst_start, input_starts, site)?;
         }
+        Op::LoadIndexedRegister { .. } => indexed_register(op, r)?,
         Op::TensorBinary {
             dst_start,
             lhs_start,
