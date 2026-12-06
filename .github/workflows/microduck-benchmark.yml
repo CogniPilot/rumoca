@@ -1,5 +1,9 @@
 name: MicroDuck engine comparison
 on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       suite:
@@ -44,11 +48,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: microduck-benchmark-${{ github.ref }}
-  cancel-in-progress: true
+  group: microduck-benchmark-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   compare:
+    # Arm the check only after a reviewed commit passes boardwalk-faster.
+    if: github.event_name == 'workflow_dispatch' || vars.MICRODUCK_SPEED_BASELINE_SHA != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -63,6 +69,13 @@ jobs:
           ref: f567b8c452d5c759436a568ffad5632dc1046916
           path: .deps/microduck_web
           persist-credentials: false
+      - name: Check out the winning MicroDuck revision
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ vars.MICRODUCK_SPEED_BASELINE_SHA }}
+          path: .deps/winning-rumoca
+          persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
@@ -74,10 +87,19 @@ jobs:
         run: |
           compiler=$(nix build --no-link --print-out-paths .#rumoca)
           echo "RUMOCA_BIN=$compiler/bin/rumoca" >> "$GITHUB_ENV"
+      - name: Build the pinned winning compiler
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASELINE_SHA: ${{ vars.MICRODUCK_SPEED_BASELINE_SHA }}
+        run: |
+          test "$(git -C .deps/winning-rumoca rev-parse HEAD)" = "$BASELINE_SHA"
+          compiler=$(nix build --no-link --print-out-paths ./.deps/winning-rumoca#rumoca)
+          echo "BASELINE_BIN=$compiler/bin/rumoca" >> "$GITHUB_ENV"
+          echo "MicroDuck baseline commit: $BASELINE_SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Run the paired MicroDuck replay
         env:
-          BENCHMARK_SUITE: ${{ inputs.suite }}
-          SPARSE_INERTIA: ${{ inputs.sparse_inertia }}
+          BENCHMARK_SUITE: ${{ inputs.suite || 'boardwalk-faster' }}
+          SPARSE_INERTIA: ${{ github.event_name != 'workflow_dispatch' || inputs.sparse_inertia }}
           CLOCKED_PLANT: ${{ inputs.clocked_plant }}
           REQUIRE_FASTER: ${{ inputs.require_faster }}
           WARM_START: ${{ inputs.warm_start }}
@@ -141,6 +163,15 @@ jobs:
             cpus=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
             cpu=${cpus%%[,-]*}
             solver_flags=(--solid-planks --constraint-dry-friction --constraint-joint-limits)
+            if [[ -n "${BASELINE_BIN:-}" ]]; then
+              baseline=.deps/winning-rumoca/modelica
+              for model in MicroDuckSolidBoardwalkSystem MicroDuckWalkingSignals; do
+                "$BASELINE_BIN" compile "$baseline/Rumoca/Worlds/Ocean/$model.mo" --model "Rumoca.Worlds.Ocean.$model" \
+                  --source-root "$baseline" --source-root "$msl" --target fmi-ls-wasm -o "$bench/baseline"
+              done
+              solver_flags+=(--baseline-system "$bench/baseline/Rumoca_Worlds_Ocean_MicroDuckSolidBoardwalkSystem.fmu"
+                --baseline-signals "$bench/baseline/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu")
+            fi
             if [[ "$SPARSE_INERTIA" = true ]]; then
               solver_flags+=(--sparse-inertia)
             fi

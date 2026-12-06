@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {verificationTicks, verifyParity, verifySpeed} from './ocean-boardwalk-gate.mjs';
+import {verificationTicks, verifyParity, verifyRetainedSpeed, verifySpeed} from './ocean-boardwalk-gate.mjs';
 
 function check({acceleration = 0, contactCount = 1, fall = null} = {}) {
   const initial = {positionMeters: 0, rotationMatrix: 0};
@@ -39,4 +39,22 @@ test('requires a consistent win in physics and total time across eight paired tr
   assert.equal(verifySpeed(parity, [...Array(6).fill(win), loss, loss]).status, 'failed');
   const slowFullTick = {rumoca: {physicsMs: 1, controlMs: 4}, mujoco: slow};
   assert.equal(verifySpeed(parity, Array(8).fill(slowFullTick)).status, 'failed');
+});
+
+test('retains the winning build on paired physics and complete control ticks', () => {
+  const pair = (candidate, baseline) => ({candidate, baseline});
+  const same = pair(quick, quick);
+  assert.equal(verifyRetainedSpeed(Array(8).fill(same)).status, 'passed');
+  assert.equal(verifyRetainedSpeed(Array(8).fill(pair(quick, slow))).status, 'passed');
+  assert.equal(verifyRetainedSpeed(Array(7).fill(same)).status, 'insufficient-pairs');
+  const slowerPhysics = pair({physicsMs: 1.1, controlMs: 0}, quick);
+  const slowerControl = pair({physicsMs: 1, controlMs: 1}, quick);
+  for (const regression of [slowerPhysics, slowerControl]) {
+    assert.equal(verifyRetainedSpeed([...Array(7).fill(regression), same]).status, 'regressed');
+  }
+  for (const invalid of [NaN, Infinity, -1, 0]) {
+    const broken = {physicsMs: invalid, controlMs: 0.1};
+    assert.equal(verifySpeed(check(), Array(8).fill({rumoca: quick, mujoco: broken})).status, 'invalid-timing');
+    assert.equal(verifyRetainedSpeed(Array(8).fill(pair(broken, slow))).status, 'invalid-timing');
+  }
 });

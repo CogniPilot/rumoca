@@ -59,11 +59,40 @@ function pairedConfidence(ratios) {
   return {faster, comparable, pValue: Math.min(1, p)};
 }
 
+function comparePairs(samples, trialName, referenceName) {
+  const physics = [];
+  const total = [];
+  for (const pair of samples) {
+    const trial = pair[trialName], reference = pair[referenceName];
+    const phases = Object.keys(reference);
+    if (!phases.includes('physicsMs') || phases.length !== Object.keys(trial).length) return null;
+    let trialTotal = 0, referenceTotal = 0;
+    for (const phase of phases) {
+      if (![trial[phase], reference[phase]].every(value => Number.isFinite(value) && value >= 0)) return null;
+      trialTotal += trial[phase];
+      referenceTotal += reference[phase];
+    }
+    if (trial.physicsMs <= 0 || reference.physicsMs <= 0) return null;
+    physics.push(trial.physicsMs / reference.physicsMs);
+    total.push(trialTotal / referenceTotal);
+  }
+  return {physics: pairedConfidence(physics), total: pairedConfidence(total)};
+}
+
 export function verifySpeed(parity, samples) {
   if (parity.status !== 'passed') return {status: 'blocked-by-parity'};
   if (samples.length < 8) return {status: 'insufficient-pairs'};
-  const physics = pairedConfidence(samples.map(({rumoca, mujoco}) => rumoca.physicsMs / mujoco.physicsMs));
-  const sum = engine => Object.values(engine).reduce((a, b) => a + b, 0);
-  const total = pairedConfidence(samples.map(({rumoca, mujoco}) => sum(rumoca) / sum(mujoco)));
-  return {status: physics.pValue <= 0.05 && total.pValue <= 0.05 ? 'passed' : 'failed', physics, total};
+  const evidence = comparePairs(samples, 'rumoca', 'mujoco');
+  if (!evidence) return {status: 'invalid-timing'};
+  return {status: evidence.physics.pValue <= 0.05 && evidence.total.pValue <= 0.05 ? 'passed' : 'failed', ...evidence};
+}
+
+// Rerun the known-good compiler on the same runner. Here the null is no
+// slowdown. Count historical wins and reject a reproducible regression in
+// either duration, even if the candidate still beats MuJoCo.
+export function verifyRetainedSpeed(samples) {
+  if (samples.length < 8) return {status: 'insufficient-pairs'};
+  const evidence = comparePairs(samples, 'baseline', 'candidate');
+  if (!evidence) return {status: 'invalid-timing'};
+  return {status: evidence.physics.pValue <= 0.05 || evidence.total.pValue <= 0.05 ? 'regressed' : 'passed', ...evidence};
 }

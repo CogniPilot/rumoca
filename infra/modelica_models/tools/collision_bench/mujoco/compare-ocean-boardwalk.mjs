@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 
 import boardwalk from './build-boardwalk-reference.cjs';
-import {verificationTicks, verifyParity, verifySpeed} from './ocean-boardwalk-gate.mjs';
+import {verificationTicks, verifyParity, verifyRetainedSpeed, verifySpeed} from './ocean-boardwalk-gate.mjs';
 import {jawCalibration, viewerBodies} from './ocean-microduck-jaw.mjs';
 
 const tickSeconds = 0.02;
@@ -26,6 +26,8 @@ function configuration() {
     pairs: {type: 'string', default: '8'},
     gate: {type: 'string', default: 'diagnostic'},
     'compare-system': {type: 'string'},
+    'baseline-system': {type: 'string'},
+    'baseline-signals': {type: 'string'},
     'deck-only': {type: 'boolean'},
     hulls: {type: 'string'},
     'solid-planks': {type: 'boolean'},
@@ -49,6 +51,13 @@ function configuration() {
   if (values['compare-system']) {
     assert.equal(values.gate, 'diagnostic', 'Use --gate diagnostic to compare two Rumoca builds');
     values['compare-system'] = resolve(values['compare-system']);
+  }
+  if (values['baseline-system'] || values['baseline-signals']) {
+    assert.equal(values.gate, 'faster', 'The historical regression check requires the strict MuJoCo speed gate');
+    for (const key of ['baseline-system', 'baseline-signals']) {
+      assert(values[key], 'The historical replay needs --' + key);
+      values[key] = resolve(values[key]);
+    }
   }
   if (values.gate !== 'diagnostic') assert(values.ticks >= verificationTicks && !values['deck-only']);
   if (values.gate === 'faster') assert(values.pairs >= 8 && values.warmup >= 50);
@@ -526,13 +535,13 @@ function walkCoverage(position, ticks, warm) {
   }]))};
 }
 
-async function countTiming(engines, signals, policy, config, reference) {
+async function countTiming(engines, signalsByEngine, policy, config, reference) {
   const [first, second] = Object.keys(engines);
   const samples = [];
   for (let pair = 0; pair < config.pairs; pair++) {
     const values = {};
     for (const engine of pair % 2 ? [second, first] : [first, second]) {
-      const trial = await runClosedLoop(engines[engine], signals, policy, config);
+      const trial = await runClosedLoop(engines[engine], signalsByEngine[engine], policy, config);
       trial.rows.forEach((row, i) => {
         const {solver, ...expected} = reference[engine].rows[i];
         assert.deepEqual(row, expected, `Repeated ${engine} walk changed at tick ${i + 1}`);
@@ -559,10 +568,32 @@ async function compareSystemBuilds(config, openFmi, hulls, settings, calibration
     const walk = await runClosedLoop(engines.variant, signals, policy, config, true);
     assert.deepEqual(walk.rows, reference.rows, 'The variant must reproduce every state and solver output');
     assert.deepEqual(walk.commands, reference.commands, 'The variant must reproduce every command');
-    const timing = await countTiming(engines, signals, policy, config, {system: reference, variant: walk});
+    const timing = await countTiming(engines, {system: signals, variant: signals}, policy, config, {system: reference, variant: walk});
     return {sha256: sha256(await readFile(archive)), timing};
   } finally {
     variant.free();
+  }
+}
+
+async function compareWinningBuild(config, openFmi, hulls, settings, calibration, candidate, signals, policy, walk) {
+  const effective = {};
+  const plantArchive = config['baseline-system'];
+  const signalsArchive = config['baseline-signals'];
+  const plant = await openFmi(plantArchive, 'baseline-system', hulls, 'plant.', effective);
+  let observer;
+  try {
+    assert.deepEqual(effective, settings, 'Historical replay must use the same solver settings');
+    assert.deepEqual(initialCalibration(plant), calibration, 'Historical replay must use the same physical rig');
+    observer = await openFmi(signalsArchive, 'baseline-signals');
+    const engines = {candidate, baseline: modelicaEngine(plant, calibration)};
+    const controllers = {candidate: signals, baseline: walkingSignals(observer)};
+    const baseline = await runClosedLoop(engines.baseline, controllers.baseline, policy, config, true);
+    const timing = await countTiming(engines, controllers, policy, config, {candidate: walk, baseline});
+    return {systemSha256: sha256(await readFile(plantArchive)), signalsSha256: sha256(await readFile(signalsArchive)),
+      ...verifyRetainedSpeed(timing.samples), timing};
+  } finally {
+    observer?.free();
+    plant.free();
   }
 }
 
@@ -657,7 +688,7 @@ async function main() {
     const coverage = walkCoverage(calibration.position, config.ticks, warm);
     const parity = verifyParity(initial, probes, closedLoop, sharedPositionTargets, coverage);
     const timing = config.gate === 'diagnostic' || config.gate === 'faster' && parity.status === 'passed'
-      ? await countTiming(engines, commonSignals, policy, config, warm) : null;
+      ? await countTiming(engines, {rumoca: commonSignals, mujoco: commonSignals}, policy, config, warm) : null;
     const speed = parity.status !== 'passed' || config.gate === 'faster'
       ? verifySpeed(parity, timing?.samples) : {status: 'unmeasured'};
     const report = {
@@ -670,6 +701,12 @@ async function main() {
       mujoco: nativeSummary(mj, model, warm.mujoco.rows)},
       gate: config.gate, parity, speed, timing,
     };
+    if (config['baseline-system']) {
+      report.historicalSpeed = speed.status === 'passed'
+        ? await compareWinningBuild(config, openFmi, hulls, settings, calibration, engines.rumoca, commonSignals, policy, warm.rumoca)
+        : {status: 'blocked-by-speed-gate'};
+      if (report.historicalSpeed.status !== 'passed') process.exitCode = 1;
+    }
     if (config['compare-system']) {
       report.variantComparison = await compareSystemBuilds(config, openFmi, hulls, settings, calibration,
         engines.rumoca, commonSignals, policy, warm.rumoca);

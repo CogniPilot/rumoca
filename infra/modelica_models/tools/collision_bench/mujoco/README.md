@@ -806,6 +806,19 @@ seven wins are required for each measure. The diagnostic job uploads its report
 even when it records a physical discrepancy. Failed strict runs also retain their
 report with speed marked `blocked-by-parity` when appropriate.
 
+After a reviewed Rumoca commit passes `boardwalk-faster`, setting the repository
+Actions variable `MICRODUCK_SPEED_BASELINE_SHA` to its full commit SHA enables
+the same check on pull requests and pushes to main. Leave the variable unset
+until the first qualifying run. The automatic job builds that revision's compiler,
+plant and walking-signal FMUs with Nix. On a single runner it compares the
+candidate against pinned MuJoCo and, after that check passes, alternates the
+candidate with the winning Rumoca build on the same CPU. A one-sided paired sign
+test at 5% rejects a repeatable slowdown in either physics or the full tick.
+The `historicalSpeed` report records both archive hashes and every timing pair.
+Promote a newer winning SHA after reviewing its strict report. Local runs can
+supply the same two artifacts with `--gate faster --baseline-system PLANT.fmu
+--baseline-signals SIGNALS.fmu`.
+
 The workflow pins the Pollen model, policy and Wasm tools, plus the boardwalk GLB
 and Modelica Standard Library 4.1.0 release. The report records input SHA-256
 hashes and the dimensions of the packed solid geometry. Sparse tree inertia
