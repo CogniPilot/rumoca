@@ -20,6 +20,13 @@ The assembly evaluates eligible pairs once and applies equal and opposite forces
 - `contactForce` uses a smoothed linear-penetration form of Hunt–Crossley with regularized Coulomb friction. `pairWrenches` uses a single application point for the force pair, which preserves total moment when sliding. Equal material rows preserve their parameters. For mixed rows the law parameters are averaged and the higher friction coefficient is used. [Hunt and Crossley, 1975](https://doi.org/10.1115/1.3423596).
 - `predictedLinearContact` and `boundedRecoveryLoad` share the fixed-step damping and bounded recovery used by Ocean Web. The caller supplies all material and clamp parameters. The prediction uses normal closing distance at the current witness, and recovery uses an already-confirmed overlap. Neither operation searches a swept volume.
 
+## Articulated contact constraints
+
+- `MeshPlane.contacts` finds up to three contact witnesses for one convex hull against a plane. `MeshPlane.contactBatch` transforms attached meshes into world coordinates and evaluates them against a common plane using packed vertex and adjacency tables. A conservative radius rejects separated meshes before the support search.
+- `PyramidalContact.assemble` builds the normal, pyramidal friction and bounded joint-friction rows from contact witnesses and articulated body kinematics. `UnilateralSolver.solve` computes their coupled generalized acceleration and individual reaction forces.
+
+The [MicroDuck arena replay](../../../infra/modelica_models/tools/collision_bench/mujoco/README.md) checks these library calls against MuJoCo with Pollen's recorded geometry, and times them through FMI 3 LS Wasm.
+
 ## Benchmarks and coverage
 
 The [native distance suite](../../../infra/modelica_models/tools/collision_bench/README.md) compares OpenModelica and Rumoca FMI 3 with Parry, Bullet, MuJoCo, and Coal on the same deterministic inputs. It records signed-gap error against an independent analytic oracle as well as timing. The [recovery replay](../../../infra/modelica_models/tools/collision_bench/recovery/README.md) compares physical separation, position correction, speed, and momentum in Modelica, MuJoCo, Bullet, and Rapier under recorded solver settings. Query latency, contact response, and whole-scene throughput measure different things.

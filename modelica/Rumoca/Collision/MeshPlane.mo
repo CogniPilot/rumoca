@@ -101,4 +101,47 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
     end while;
     count := active;
   end contacts;
+
+  function contactBatch "Contact manifolds for convex meshes sharing an infinite plane"
+    input Real vertices[:, 3] "Packed convex hull vertices";
+    input Real edgeStart[size(vertices, 1) + 1] "One-based offsets into the packed adjacency list";
+    input Real neighbor[:] "One-based neighbor indices in the packed vertex table";
+    input Integer firstVertex[:] "First support-search vertex for each mesh";
+    input Integer bodyIndex[size(firstVertex, 1)] "Owner of each mesh";
+    input Real meshMount[size(firstVertex, 1), 3] "Mesh origin in its body frame";
+    input Real meshOrientation[size(firstVertex, 1), 4] "Mesh-to-body rotation quaternion";
+    input Real meshRadius[size(firstVertex, 1)] "Conservative radii about mesh origins";
+    input Real bodyOrigin[:, 3];
+    input Real bodyRotation[size(bodyOrigin, 1), 3, 3] "Body-to-world rotations";
+    input Real planeOrigin[3];
+    input Real planeNormal[3];
+    input Real margin = 0;
+    output Real point[size(firstVertex, 1), 3, 3];
+    output Real gap[size(firstVertex, 1), 3];
+    output Real count[size(firstVertex, 1)];
+  protected
+    Integer meshCount = size(firstVertex, 1);
+    Real meshOrigin[3];
+    Real meshRotation[3, 3];
+    Real localPoint[3, 3];
+    Real localGap[3];
+    Real localCount;
+    Integer body;
+  algorithm
+    point := zeros(meshCount, 3, 3);
+    gap := zeros(meshCount, 3);
+    count := zeros(meshCount);
+    for mesh in 1:meshCount loop
+      body := bodyIndex[mesh];
+      meshOrigin := bodyOrigin[body,:] + bodyRotation[body,:,:] * meshMount[mesh,:];
+      if planeNormal * (meshOrigin - planeOrigin) - meshRadius[mesh] <= margin then
+        meshRotation := bodyRotation[body,:,:] * Rumoca.LieGroups.SO3.Quat.to_DCM(meshOrientation[mesh,:]);
+        (localPoint, localGap, localCount) := contacts(vertices, edgeStart, neighbor,
+          firstVertex[mesh], meshOrigin, meshRotation, meshRadius[mesh], planeOrigin, planeNormal, margin);
+        point[mesh,:,:] := localPoint;
+        gap[mesh,:] := localGap;
+        count[mesh] := localCount;
+      end if;
+    end for;
+  end contactBatch;
 end MeshPlane;
