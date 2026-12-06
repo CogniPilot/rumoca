@@ -786,8 +786,10 @@ The workflow pins the Pollen model, policy and Wasm tools, plus the boardwalk GL
 and Modelica Standard Library 4.1.0 release. The report records input SHA-256
 hashes. Enable available Modelica alternatives with `--constraint-dry-friction`,
 `--constraint-joint-limits`, or `--sparse-inertia`, or the corresponding workflow
-inputs. A requested parameter must exist in both Rumoca exports. Rerun the full
-gate when switching any of these parameters.
+inputs. The benchmark checks the effective settings in both Rumoca exports.
+When `useConstraintJointLimits` is calculated from `useConstraintDryFriction`,
+enable dry friction to satisfy the joint-limits request. Rerun the full gate when
+switching any of these parameters.
 
 On an AMD Ryzen 9 5950X with Node 24.22.3, the deployed Ocean FMU ran at
 **20.95× realtime** and the MuJoCo workload ran at **32.91× realtime**.

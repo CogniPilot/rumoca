@@ -60,6 +60,11 @@ const commandInputs = [
 const positionOutputs = [...names('positionCommand', 15), ...names('filteredCommand', 3)];
 const dryInputs = ['gripActive', 'waterHeight', ...names('waterVelocity', 3)];
 const dryValues = Float64Array.of(0, -1000, 0, 0, 0);
+const solverParameters = {
+  useConstraintDryFriction: 'constraint-dry-friction',
+  useConstraintJointLimits: 'constraint-joint-limits',
+  useSparseInertia: 'sparse-inertia',
+};
 
 function read(model, keys) {
   return Array.from(model.read_values(JSON.stringify(keys)));
@@ -81,17 +86,38 @@ async function fmiLoader(config) {
   const {buildFmu, writeBuildFiles} = await import(pathToFileURL(join(config['microduck-web'], 'scripts/build-fmu.mjs')));
   const {openFmuSession} = await import(pathToFileURL(join(config['microduck-web'], 'site/fmu-session.js')));
   const built = new Map();
-  return async (archive, label, parameters = {}) => {
+  return async (archive, label, parameters = {}, plantPrefix = null, effective = {}) => {
     const folder = join(config.output, label);
     if (!built.has(archive)) {
       const {index, files} = await buildFmu(await readFile(archive), {jco: config.jco});
       await writeBuildFiles(folder, files);
       built.set(archive, index);
     }
-    return openFmuSession({
-      index: built.get(archive), parameters, base: pathToFileURL(folder + '/'),
+    const index = built.get(archive);
+    const settings = plantPrefix === null ? [] : Object.entries(solverParameters).map(([field, option]) => {
+      const name = plantPrefix + field;
+      const parameter = index.variables.find(variable => variable.name === name);
+      const enable = config[option];
+      assert(!enable || parameter, `The FMU needs ${name} for --${option}`);
+      return {field, name, parameter, enable};
+    });
+    const overrides = Object.fromEntries(settings.filter(({enable, parameter}) =>
+      enable && parameter.causality === 'parameter').map(({name}) => [name, true]));
+    const session = await openFmuSession({
+      index, parameters: {...parameters, ...overrides}, base: pathToFileURL(folder + '/'),
       fetch: async url => new Response(await readFile(new URL(url))),
     });
+    try {
+      for (const {field, name, parameter, enable} of settings) {
+        if (!parameter) continue;
+        effective[field] = read(session, [name])[0] === 1;
+        assert(!enable || effective[field], `Requested ${name}=true, but the initialized FMU reports false`);
+      }
+    } catch (error) {
+      session.free();
+      throw error;
+    }
+    return session;
   };
 }
 
@@ -140,14 +166,6 @@ function initialCalibration(system) {
     'plant.useWarmStart', 'plant.margin', 'plant.frictionCoefficient']);
   return {origin, position, velocity, bodyPosition, bodyRotation, jaw,
     substeps, useWarmStart: useWarmStart === 1, margin, friction};
-}
-
-function selectedSolver(config) {
-  return Object.fromEntries([
-    ['useConstraintDryFriction', config['constraint-dry-friction']],
-    ['useConstraintJointLimits', config['constraint-joint-limits']],
-    ['useSparseInertia', config['sparse-inertia']],
-  ].filter(([, enabled]) => enabled));
 }
 
 function modelicaState(get, origin) {
@@ -370,7 +388,7 @@ function medianTimes(samples) {
   return result;
 }
 
-async function compareOneStep(openFmi, config, hulls, calibration, mj, model, data, contactForce, seed, command, tick) {
+async function compareOneStep(openFmi, config, hulls, calibration, settings, mj, model, data, contactForce, seed, command, tick) {
   const initial = {
     ...Object.fromEntries(Object.entries(hulls).map(([name, value]) => [name.slice(6), value])),
     ...Object.fromEntries(names('boardwalkOrigin', 3).map(key => [key, 0])),
@@ -378,10 +396,11 @@ async function compareOneStep(openFmi, config, hulls, calibration, mj, model, da
     ...Object.fromEntries(names('initialVelocity', 21).map((key, i) => [key, seed.velocity[i]])),
     ...Object.fromEntries(names('initialAcceleration', 21).map((key, i) => [key, seed.acceleration[i]])),
     useWarmStart: calibration.useWarmStart, margin: calibration.margin, frictionCoefficient: calibration.friction,
-    ...selectedSolver(config),
   };
-  const single = await openFmi(config['single-step'], 'single-step', initial);
+  const effective = {};
+  const single = await openFmi(config['single-step'], 'single-step', initial, '', effective);
   try {
+    assert.deepEqual(effective, settings, 'The one-step and production FMUs must expose and use the same solver settings');
     assert.equal(read(single, ['physicsStepsPerTick'])[0], 1);
     bindInputs(single, dryInputs)(dryValues);
     bindInputs(single, [...names('policyPosition', 15), 'action[10]'])(
@@ -461,9 +480,8 @@ async function main() {
   const hulls = JSON.parse(await readFile(config.hulls, 'utf8'));
   assert(Object.keys(hulls).every(name => name.startsWith('plant.')), 'Use pack-ocean-microduck-hulls.mjs to prepare the hull bindings');
   const openFmi = await fmiLoader(config);
-  const overrides = selectedSolver(config);
-  const system = await openFmi(config.system, 'system', {...hulls,
-    ...Object.fromEntries(Object.keys(overrides).map(name => ['plant.' + name, true]))});
+  const settings = {};
+  const system = await openFmi(config.system, 'system', hulls, 'plant.', settings);
   const signals = await openFmi(config.signals, 'signals');
   const calibration = initialCalibration(system);
   assert.equal(calibration.substeps, substeps, 'Compare the four-step production plant');
@@ -503,7 +521,7 @@ async function main() {
     const seed = {position: calibration.position, velocity: calibration.velocity,
       acceleration: read(system, names('plant.initialAcceleration', 21))};
     for (const tick of [0, 1, 9, 79, 159, 239].filter(index => index < config.ticks)) {
-      probes.push(await compareOneStep(openFmi, config, hulls, calibration, mj, model, data, contactForce,
+      probes.push(await compareOneStep(openFmi, config, hulls, calibration, settings, mj, model, data, contactForce,
         tick === 0 ? seed : warm.rumoca.rows[tick - 1], warm.rumoca.commands[tick], tick));
     }
     engines.mujoco.reset();
@@ -525,7 +543,7 @@ async function main() {
         'system', 'single-step', 'signals', 'glb', 'reference', 'hulls',
       ].map(async key => [key, sha256(await readFile(config[key]))]))),
       solver: {rumoca: {substeps, stepSeconds, warmStart: calibration.useWarmStart,
-        margin: calibration.margin, frictionCoefficient: calibration.friction, overrides},
+        margin: calibration.margin, frictionCoefficient: calibration.friction, ...settings},
       mujoco: nativeSummary(mj, model, warm.mujoco.rows)},
       gate: config.gate, parity, speed, timing,
     };
