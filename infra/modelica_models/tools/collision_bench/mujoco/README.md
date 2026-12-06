@@ -649,6 +649,23 @@ component with the Rumoca and Modelica Standard Library source roots. Run
 to check simultaneous contacts at different heights, alternating stance
 on the authored grade, the visible seam, and the footbridge and outside edges.
 
+Build the Ocean FMI 3 LS Wasm hull sidecar from the
+[pinned Pollen Robotics MicroDuck browser simulator](https://huggingface.co/spaces/pollen-robotics/microduck-simulator/tree/efedf47f4d4ae52d17ad2e108a5b8795d41537a3).
+Use the reference capture from the MicroDuck benchmark workflow or capture
+the same revision locally. With the pinned simulator running at `POLLEN_URL`
+and Playwright on `NODE_PATH`, run these commands from this directory.
+
+```sh
+node capture-pollen-constraints.cjs reference.json --reference="$POLLEN_URL"
+node pack-ocean-microduck-hulls.mjs reference.json MicroDuckBoardwalkHulls.json
+```
+
+Stage the generated JSON with the `MicroDuckBoardwalkSystem` component.
+It sets the scalar hull parameters on `plant` using the captured convex-hull
+vertices and adjacency. Ocean's added jaw joint owns the lower-jaw hull.
+The packer transforms its captured head-relative mount into the calibrated
+jaw frame so the closed-jaw mesh pose coincides with the reference.
+
 Build the MuJoCo reference from the same boardwalk asset with Node and
 Playwright. Supply the Pollen MJLab directory containing
 `robot_allcollisions.xml` and its meshes. `REFERENCE.mjb` is the pinned
