@@ -34,9 +34,9 @@ use rumoca_ir_solve::{SolvePhasor, SolvePhasorComponents, SolvePhasorFunction};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AgreementBand, ChannelDeviationMetric, ChannelSeries, HIGH_AGREEMENT_CHANNEL_THRESHOLD,
-    MINOR_AGREEMENT_CHANNEL_THRESHOLD, SimTrace, TracePair, classify_channel_error, interp_channel,
-    interp_linear_by,
+    AgreementBand, ChannelDeviationMetric, ChannelRule, ChannelSeries,
+    HIGH_AGREEMENT_CHANNEL_THRESHOLD, MINOR_AGREEMENT_CHANNEL_THRESHOLD, SimTrace, TracePair,
+    array_element_base, classify_channel_error, compare_channel, interp_channel, interp_linear_by,
 };
 
 /// How one channel was compared as a function of a phasor.
@@ -122,6 +122,80 @@ impl<'a> PhasorRule<'a> {
             SolvePhasorFunction::Angle => omc + shortest_arc(rumoca - omc),
             SolvePhasorFunction::CosineOfAngle => rumoca,
         }
+    }
+
+    /// The channel `name` compared under this rule. An angle whose OMC
+    /// reference contradicts the angle of the reference's own components is
+    /// compared with that angle instead, and `self_inconsistent` records it.
+    pub(super) fn compare(
+        &self,
+        name: &str,
+        pair: &TracePair<'_>,
+        self_inconsistent: &mut Vec<String>,
+    ) -> Option<ChannelDeviationMetric> {
+        let from_components = self
+            .reference_angle_from_components(pair)
+            .filter(|angle| !self.reference_agrees(name, pair, angle));
+        let Some(angle) = from_components else {
+            return pair.compare(name, Some(self));
+        };
+        self_inconsistent.push(name.to_string());
+        let (rumoca, _) = pair.series(name)?;
+        let reference = ChannelSeries::new(&pair.omc.times, &angle);
+        compare_channel(name, rumoca, reference, self.channel_rule(name, pair))
+    }
+
+    /// Whether the OMC reference of the angle `name` agrees with
+    /// `from_components`, the angle of the reference's own components:
+    /// compared as an angle channel, the reported reference would be high.
+    fn reference_agrees(
+        &self,
+        name: &str,
+        pair: &TracePair<'_>,
+        from_components: &[Option<f64>],
+    ) -> bool {
+        let Some((_, reported)) = pair.series(name) else {
+            return true;
+        };
+        let recomputed = ChannelSeries::new(&pair.omc.times, from_components);
+        compare_channel(name, recomputed, reported, self.channel_rule(name, pair))
+            .is_none_or(|metric| is_high(&metric))
+    }
+
+    /// How the angle `name` is compared with a reference recomputed from
+    /// components: as an angle under this rule, with no tight-tolerance
+    /// reference to classify an excursion.
+    fn channel_rule<'r>(&'r self, name: &str, pair: &TracePair<'_>) -> ChannelRule<'r> {
+        let use_step_hold = pair.is_discrete(name);
+        ChannelRule {
+            use_step_hold,
+            array_group_floor: array_element_base(name)
+                .filter(|_| !use_step_hold)
+                .and_then(|base| pair.array_group_floors.get(base))
+                .copied(),
+            phasor: Some(self),
+            omc_tight: None,
+        }
+    }
+
+    /// The reference angle recomputed as `atan2(im, re)` of the OMC
+    /// reference's own component channels, on the reference's time grid, when
+    /// this is an angle channel whose components the reference records. A
+    /// sample missing either component is missing.
+    fn reference_angle_from_components(&self, pair: &TracePair<'_>) -> Option<Vec<Option<f64>>> {
+        if self.phasor.function != SolvePhasorFunction::Angle {
+            return None;
+        }
+        let components = self.phasor.components.as_ref()?;
+        let (_, re) = pair.series(&components.re)?;
+        let (_, im) = pair.series(&components.im)?;
+        Some(
+            re.values
+                .iter()
+                .zip(im.values)
+                .map(|(re, im)| Some(im.as_ref()?.atan2(*re.as_ref()?)))
+                .collect(),
+        )
     }
 
     pub(super) fn evidence(&self, undefined_samples: usize) -> PhasorChannelEvidence {
