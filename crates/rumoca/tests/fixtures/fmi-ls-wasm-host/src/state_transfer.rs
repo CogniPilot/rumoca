@@ -85,7 +85,7 @@ fn restore(fmu: &mut Fmu, bytes: &[u8]) -> Result<Status> {
         .world
         .fmi_fmi3_co_simulation()
         .co_simulation_instance()
-        .call_set_fmu_state(&mut fmu.store, fmu.instance, bytes)?)
+        .call_set_fmu_state(&mut fmu.store, fmu.instance, &bytes.to_vec())?)
 }
 
 fn reject_partial_states(fmu: &mut Fmu, captured: &[u8], unchanged: &[u8]) -> Result<()> {
