@@ -92,6 +92,17 @@ impl SolveProblem {
         self.resolve_parameter_writes(
             event_writes(self),
             &self.discrete.clock_partition_intermediate_targets,
+            self.initialization.update_targets(),
+        )
+    }
+
+    /// An executor observing every admitted binding commit independently only
+    /// needs to exclude other writers to those same slots.
+    pub(crate) fn parameter_epoch_nonbinding_writes(&self) -> Option<BTreeSet<usize>> {
+        self.resolve_parameter_writes(
+            event_writes(self),
+            &self.discrete.clock_partition_intermediate_targets,
+            &[],
         )
     }
 
@@ -102,13 +113,14 @@ impl SolveProblem {
         writes
             .parameters
             .extend(&self.clocks.activation_parameter_indices);
-        self.resolve_parameter_writes(writes, &[])
+        self.resolve_parameter_writes(writes, &[], self.initialization.update_targets())
     }
 
     fn resolve_parameter_writes(
         &self,
         mut writes: EventWrites,
         clock_targets: &[ScalarSlot],
+        binding_targets: &[ScalarSlot],
     ) -> Option<BTreeSet<usize>> {
         if !self.continuous.reduced_chart_set.is_empty() {
             return None;
@@ -138,7 +150,7 @@ impl SolveProblem {
             writes.parameters.extend(start..end);
         }
         writes.opaque = false;
-        Some(self.event_iteration_parameters_with_targets(writes, clock_targets))
+        Some(self.event_iteration_parameters_with_targets(writes, clock_targets, binding_targets))
     }
 
     /// Numeric P lanes that may change during an event iteration. The algebraic
@@ -163,6 +175,7 @@ impl SolveProblem {
         self.event_iteration_parameters_with_targets(
             writes,
             &self.discrete.clock_partition_intermediate_targets,
+            self.initialization.update_targets(),
         )
     }
 
@@ -170,6 +183,7 @@ impl SolveProblem {
         &self,
         writes: EventWrites,
         clock_targets: &[ScalarSlot],
+        binding_targets: &[ScalarSlot],
     ) -> BTreeSet<usize> {
         if writes.opaque {
             return (0..self.layout.p_scalars()).collect();
@@ -177,8 +191,7 @@ impl SolveProblem {
         let mut indices = writes.parameters;
         let initialization = &self.initialization;
         indices.extend(
-            initialization
-                .update_targets()
+            binding_targets
                 .iter()
                 .chain(initialization.projection_unknowns())
                 .chain(initialization.row_targets().iter().flatten())

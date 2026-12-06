@@ -910,6 +910,14 @@ validated external write, or when restoring different coordinates from a
 snapshot. Whole in-memory states carry matching parameters and receipts;
 portable states can rebuild the receipts. Unknown target inventories,
 alternate charts and caller-owned buffers retain exact parameter keys.
+An adapter that sees binding commits may also receive a certificate for
+declared parameter bindings. It admits a binding only when the complete
+execution depends on settled predecessors, has no runtime or opaque input,
+and all of its targets are declared parameters with no competing writer.
+Cyclic, unknown, or otherwise unmatched bindings cannot become predecessors.
+Every changed issued store invalidates exactly the observations of its
+published coordinate before replacing it. This keeps phase and fault order
+even when some preceding bindings commit before another fails.
 
 An additive isolator derives a finite nonzero constant target coefficient and
 a compact weighted selection of target-independent source registers. Shared

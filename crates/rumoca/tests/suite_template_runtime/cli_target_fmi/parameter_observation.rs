@@ -2,10 +2,26 @@
 
 use super::*;
 
+const SOURCE: &str =
+    include_str!("../../fixtures/fmi-parameter-observation/RightLimitBindingProbe.mo");
+
 #[test]
 fn fmi3_parameter_check_follows_a_right_limit_restore() {
+    run_probe(SOURCE);
+}
+
+#[test]
+fn fmi3_parameter_check_follows_commits_of_dependent_bindings() {
+    run_probe(&SOURCE.replace(
+        "final parameter Real gain = checkedGain(calibration);",
+        "final parameter Real shifted = calibration - 1;\n  \
+         final parameter Real restored = shifted + 1;\n  \
+         final parameter Real gain = checkedGain(restored);",
+    ));
+}
+
+fn run_probe(source: &str) {
     const MODEL: &str = "RightLimitBindingProbe";
-    let source = include_str!("../../fixtures/fmi-parameter-observation/RightLimitBindingProbe.mo");
     let compiled = rumoca::Compiler::new()
         .model(MODEL)
         .compile_str(source, "RightLimitBindingProbe.mo")

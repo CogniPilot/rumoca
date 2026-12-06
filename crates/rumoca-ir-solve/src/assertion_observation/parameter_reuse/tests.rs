@@ -145,6 +145,64 @@ fn owned_epochs_require_the_complete_parameter_read_set_to_be_unwritten() {
 }
 
 #[test]
+fn observed_bindings_require_closed_and_acyclic_parameter_predecessors() {
+    let load = |index| LinearOp::LoadP { dst: 0, index };
+    let mut model = fixture(
+        load(2),
+        SolveVariableStorageRole::Parameter,
+        SolveAssertionLevel::Error,
+    );
+    model.problem.layout = VarLayout::from_parts(Default::default(), 0, 3);
+    model.problem.solve_layout.variable_storage_runs[0].scalar_count = 3;
+    // Store p[2] from p[1] first in source order, where p[1] can only become
+    // a settled predecessor after resolving its own input.
+    let span = model
+        .problem
+        .events
+        .action_conditions
+        .program_span(0)
+        .unwrap();
+    let set_bindings = |model: &mut SolveModel, predecessor: LinearOp| {
+        model.problem.initialization =
+            crate::InitializationSolveSystem::construct(crate::InitializationSystemInput {
+                update_rhs: ScalarProgramBlock::with_program_spans(
+                    vec![
+                        vec![load(1), LinearOp::StoreOutput { src: 0 }],
+                        vec![predecessor, LinearOp::StoreOutput { src: 0 }],
+                    ],
+                    vec![span; 2],
+                )
+                .unwrap(),
+                update_targets: vec![scalar_slot_p(2), scalar_slot_p(1)],
+                ..Default::default()
+            })
+            .unwrap();
+    };
+    set_bindings(&mut model, load(0));
+    let tracked = ParameterAssertionReuse::derive_for_observed_binding_commits(&model);
+    assert!(tracked.can_track_external_writes(0));
+    assert!(tracked.observes_binding_commit(2));
+    assert!(!tracked.observes_binding_commit(1));
+    assert!(
+        !ParameterAssertionReuse::derive_for_owned_coordinates(&model).can_track_external_writes(0)
+    );
+
+    // A cycle, a time read, or a writer outside the binding schedule all
+    // require the existing exact-key path.
+    for predecessor in [load(2), LinearOp::LoadTime { dst: 0 }] {
+        set_bindings(&mut model, predecessor);
+        let plan = ParameterAssertionReuse::derive_for_observed_binding_commits(&model);
+        assert!(!plan.can_track_external_writes(0));
+        assert!(!plan.observes_binding_commit(2));
+    }
+    set_bindings(&mut model, load(0));
+    model.problem.discrete.update_targets.push(scalar_slot_p(0));
+    let plan = ParameterAssertionReuse::derive_for_observed_binding_commits(&model);
+    assert!(!plan.can_track_external_writes(0));
+    assert!(!plan.observes_binding_commit(2));
+}
+
+#[test]
 fn live_inputs_time_discrete_memory_and_warnings_keep_their_observations() {
     for (operation, role, level) in [
         (

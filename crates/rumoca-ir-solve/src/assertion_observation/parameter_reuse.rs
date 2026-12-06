@@ -1,6 +1,9 @@
 //! Successful checked observations of a pure call at fixed parameter bits.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 use serde::Serialize;
 
@@ -9,6 +12,7 @@ use crate::{
     SolveEventActionKind, SolveModel, SolveVariableStorageRole, TensorInputKind, UnaryOp,
 };
 
+mod binding_commits;
 mod root_projections;
 use root_projections::ParameterAssertionRoot;
 
@@ -51,7 +55,15 @@ impl ParameterAssertionRead {
 pub struct ParameterAssertionReuse {
     programs: Vec<ParameterAssertionRead>,
     roots: Vec<ParameterAssertionRoot>,
+    binding_writes: Vec<ParameterBindingWrite>,
     snapshot_cells: usize,
+}
+
+/// Issued binding store and the receipt slots changed by that publication.
+#[derive(Debug, Serialize)]
+struct ParameterBindingWrite {
+    parameter: usize,
+    receipts: Vec<usize>,
 }
 
 /// Instance-local receipts for the Solve plan. A restored or reset coordinate
@@ -159,6 +171,57 @@ impl ParameterAssertionRun {
 }
 
 impl ParameterAssertionReuse {
+    /// An adapter that observes all actual binding commits can also use
+    /// epochs for declared parameter bindings proved stable from settled
+    /// predecessors. Adapters without this write boundary must use the
+    /// direct-coordinate or exact-snapshot plans instead.
+    #[must_use]
+    pub fn derive_for_observed_binding_commits(model: &SolveModel) -> Self {
+        let mut plan = Self::derive_for_owned_coordinates(model);
+        if plan.programs.iter().all(|read| read.owned_epoch) {
+            return plan;
+        }
+        let Some(closure) = binding_commits::BindingCommitClosure::derive(&model.problem) else {
+            return plan;
+        };
+        let mut binding_writes = BTreeMap::<usize, Vec<usize>>::new();
+        for (receipt, read) in plan.programs.iter_mut().enumerate() {
+            read.owned_epoch = read.runs.iter().all(|run| {
+                closure
+                    .untracked_writes
+                    .range(run.parameters())
+                    .next()
+                    .is_none()
+            });
+            if !read.owned_epoch {
+                continue;
+            }
+            for &parameter in read
+                .runs
+                .iter()
+                .flat_map(|run| closure.stable_bindings.range(run.parameters()))
+            {
+                binding_writes.entry(parameter).or_default().push(receipt);
+            }
+        }
+        plan.binding_writes = binding_writes
+            .into_iter()
+            .map(|(parameter, receipts)| ParameterBindingWrite {
+                parameter,
+                receipts,
+            })
+            .collect();
+        plan
+    }
+
+    /// Whether committing this observed binding can invalidate an epoch.
+    #[must_use]
+    pub fn observes_binding_commit(&self, parameter: usize) -> bool {
+        self.binding_writes
+            .binary_search_by_key(&parameter, |write| write.parameter)
+            .is_ok()
+    }
+
     /// A closed adapter owns every external mutation, including reinstating
     /// snapshots. It can consume this proof for checked input runs excluded
     /// from the complete model write set. Exact keys remain available for

@@ -2924,7 +2924,7 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
 
 {#- One binding execution: its whole program into `binding_output`, then the
     rows it commits. `local` declares the output array in the block. -#}
-{%- macro binding_program(execution, program, targets, local, device=false) %}
+{%- macro binding_program(execution, program, targets, local, device=false, binding_writes=[]) %}
     {% if execution.initialization_only %}if (initializing) {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- if local %}
@@ -2934,6 +2934,17 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
 {{ scalar_op(op, "binding_output", "-1", device=device) }}
 {%- endfor %}
 {%- for row in execution.parameter_rows + execution.quotient_seed_rows %}{% set target = targets[row] %}
+{%- set write = binding_writes | selectattr("parameter", "equalto", target.P.index) | first | default(none) %}
+{%- if write %}
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    if (memcmp(&m->p[{{ target.P.index }}], &binding_output[{{ row }}], sizeof(double)) != 0) {
+        m->rmc_assertion_entry_stale = true;
+{%- for receipt in write.receipts %}
+        m->rmc_assertion_receipts[{{ receipt }}] = false;
+{%- endfor %}
+    }
+#endif
+{%- endif %}
     m->p[{{ target.P.index }}] = binding_output[{{ row }}];
 {%- endfor %}
 {%- if execution.state_start_rows|length > 0 %}
@@ -2994,8 +3005,9 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
     double* binding_output = m->rmc_bind_output;
     if (rmc_binding_runs(m, initializing, binding_output) != 0) return -1;
 {%- else %}
+{%- set binding_writes = (fmi.parameter_assertion_reuse|default({})).binding_writes|default([]) %}
 {%- for execution in fmi.binding_execution %}
-{{- binding_program(execution, solve.initialization.update_plan.programs[execution.program_index], targets, true, device) }}
+{{- binding_program(execution, solve.initialization.update_plan.programs[execution.program_index], targets, true, device, binding_writes) }}
 {%- endfor %}
 {%- endif %}
     if (update_discrete_equations(m) != {{ prefix }}OK) return -1;
