@@ -63,5 +63,7 @@ package MicroduckTests "MicroDuck tree kinematics and independent jaw mechanics"
       "Native policy targets bypass the command clamp, while the jaw uses its own normalized control");
     assert(torque[A.jawJoint] < motorTorque[A.jawJoint] - 3 and stopDamping[A.jawJoint] > 0.9,
       "The mechanical end stop must oppose overtravel without overwriting servo torque");
+    assert(A.viewerBody[15] == 16 and max(abs(rig.mountRotation[15,:,:] - [0,1,0;1,0,0;0,0,-1])) < 1e-12,
+      "The authored right ankle rotation must be retained in the last viewer body");
   end ArticulatedBeak;
 end MicroduckTests;
