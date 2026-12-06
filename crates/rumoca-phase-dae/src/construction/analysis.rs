@@ -58,6 +58,8 @@ pub(super) use scalar_types::{
 mod source_balance;
 mod structural_selections;
 mod structured_families;
+mod unevaluated_calls;
+pub use unevaluated_calls::UnevaluatedCallEquation;
 mod unexecuted_branches;
 mod when_chains;
 mod when_elements;
@@ -250,6 +252,8 @@ pub(super) struct Analysis {
     pub(super) evaluable_parameters: HashSet<VarName>,
     /// The owners whose folded guards fixed parameters at translation.
     pub(super) structural_selections: Vec<StructuralSelection>,
+    /// Function-call equations (MLS §8.3) whose function is not evaluated.
+    pub(super) unevaluated_calls: Vec<UnevaluatedCallEquation>,
     /// The one-based id of each native table handle, computed once.
     pub(super) native_table_ids: HashMap<VarName, u64>,
     /// Discrete coordinates whose initialization-instant value an initial
@@ -711,7 +715,9 @@ pub(super) fn analyze_prepared_model(
     options: crate::ToDaeOptions,
 ) -> Result<(Cow<'_, flat::Model>, Analysis), ToDaeError> {
     let (prepared, bindings) = algorithm_coordinates::prepared_flat(flat, options)?;
-    let analysis = analyze_with_bindings(prepared.as_ref(), bindings, options)?;
+    let (prepared, unevaluated_calls) = unevaluated_calls::split_unevaluated_calls(prepared);
+    let mut analysis = analyze_with_bindings(prepared.as_ref(), bindings, options)?;
+    analysis.unevaluated_calls = unevaluated_calls;
     Ok((prepared, analysis))
 }
 
@@ -858,6 +864,7 @@ fn analyze_with_bindings(
         initial_parameters: initial.algorithms.parameters,
         evaluable_parameters: evaluable,
         structural_selections,
+        unevaluated_calls: Vec::new(),
         native_table_ids: super::native_tables::native_table_ids(flat),
         initial_discrete_values: initial.algorithms.discrete_values,
         initial_algorithm_assertions: initial.algorithms.assertions,
