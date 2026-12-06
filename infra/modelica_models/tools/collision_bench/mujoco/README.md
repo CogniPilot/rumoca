@@ -403,9 +403,9 @@ report. Run the workflow in report mode while tuning performance. Enable
 
 | Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
 | --- | ---: | ---: | ---: | ---: |
-| Standing | 1,176 µs | 121 µs | 714.9 ms | 99.0 ms |
-| Walking | 807 µs | 73 µs | 492.7 ms | 68.0 ms |
-| Sitting | 877 µs | 88 µs | 538.2 ms | 77.2 ms |
+| Standing | 967 µs | 107 µs | 581.4 ms | 88.7 ms |
+| Walking | 732 µs | 70 µs | 442.7 ms | 65.5 ms |
+| Sitting | 748 µs | 81 µs | 450.9 ms | 70.1 ms |
 
 The 105-frame constraint replay used two MuJoCo islands in 102 frames.
 Across 12 alternating pairs on one logical CPU, the isolated Rumoca
@@ -418,3 +418,10 @@ With the bracketed search in both builds, providing the two-block
 partition reduced the isolated step time by 6.5% at the median of
 12 alternating pairs on one logical CPU. The largest absolute difference
 from the reference across the checked outputs was 3.2e-13.
+
+Packing rows that move along each search direction and returning early
+when a one-sided Newton proposal rounds to the current point reduced
+the isolated step time by 6.7% across 12 alternating pairs. The peak
+error stayed at 3.2e-13. Across six alternating closed-loop trials
+against the original two-block build, the median time ratios decreased
+by 0.8% for standing, 3.0% for walking, and 3.8% for sitting.

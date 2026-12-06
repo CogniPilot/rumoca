@@ -16,9 +16,9 @@ package PrimalLineSearch "Bracketed Newton search for unilateral and dry frictio
     output Real alpha;
     output Real improvement;
   protected
-    Real inverse[size(residual, 1)];
-    Real bound[size(residual, 1)];
-    Real quadratic[size(residual, 1), 3];
+    Real movingRows[size(residual, 1), 8];
+    Integer movingCount;
+    Real inverse;
     Real weightedResidual;
     Real start[4];
     Real current[4];
@@ -29,23 +29,29 @@ package PrimalLineSearch "Bracketed Newton search for unilateral and dry frictio
     Integer sampled;
     Integer orientation;
     Integer best;
+    Real proposal;
     Boolean movedCurrent;
     Boolean movedPrevious;
   algorithm
     alpha := 0;
     improvement := 0;
-    inverse := 1 ./ regularization;
-    bound := regularization .* frictionLimit;
+    movingRows := zeros(size(residual, 1), 8);
+    movingCount := 0;
     for row in 1:size(residual, 1) loop
-      weightedResidual := inverse[row] * residual[row];
-      quadratic[row, 1] := 0.5 * residual[row] * weightedResidual;
-      quadratic[row, 2] := direction[row] * weightedResidual;
-      quadratic[row, 3] := 0.5 * (direction[row] * inverse[row] * direction[row]);
+      // A stationary residual contributes zero to the shifted cost and both
+      // derivatives. Keep the order of the rows that affect the search.
+      if direction[row] <> 0 then
+        movingCount := movingCount + 1;
+        inverse := 1 / regularization[row];
+        weightedResidual := inverse * residual[row];
+        movingRows[movingCount, :] := {residual[row], direction[row], inverse,
+          regularization[row] * frictionLimit[row], frictionLimit[row],
+          0.5 * residual[row] * weightedResidual, direction[row] * weightedResidual,
+          0.5 * (direction[row] * inverse * direction[row])};
+      end if;
     end for;
-    start := evaluate(0, inertialSlope, inertialCurvature, residual, direction,
-      inverse, bound, frictionLimit, quadratic);
-    current := evaluate(newton(start), inertialSlope, inertialCurvature, residual, direction,
-      inverse, bound, frictionLimit, quadratic);
+    start := evaluate(0, inertialSlope, inertialCurvature, movingRows, movingCount);
+    current := evaluate(newton(start), inertialSlope, inertialCurvature, movingRows, movingCount);
     sampled := 2;
     if abs(current[slopeIndex]) < slopeTolerance and (current[alphaIndex] == 0 or current[costIndex] < 0) then
       alpha := current[alphaIndex];
@@ -56,9 +62,16 @@ package PrimalLineSearch "Bracketed Newton search for unilateral and dry frictio
     orientation := if current[slopeIndex] < 0 then 1 else -1;
     previous := start;
     while current[slopeIndex] * orientation <= -slopeTolerance and sampled < evaluations loop
+      proposal := newton(current);
+      // A rounded step that stays at the same point would repeat this
+      // evaluation until the cap and return the same point and cost.
+      if proposal == current[alphaIndex] then
+        alpha := current[alphaIndex];
+        improvement := -current[costIndex];
+        return;
+      end if;
       previous := current;
-      current := evaluate(newton(current), inertialSlope, inertialCurvature, residual, direction,
-        inverse, bound, frictionLimit, quadratic);
+      current := evaluate(proposal, inertialSlope, inertialCurvature, movingRows, movingCount);
       sampled := sampled + 1;
       if abs(current[slopeIndex]) < slopeTolerance and current[costIndex] < 0 then
         alpha := current[alphaIndex];
@@ -73,14 +86,13 @@ package PrimalLineSearch "Bracketed Newton search for unilateral and dry frictio
     end if;
 
     previousNewton := current;
-    currentNewton := evaluate(newton(current), inertialSlope, inertialCurvature, residual, direction,
-      inverse, bound, frictionLimit, quadratic);
+    currentNewton := evaluate(newton(current), inertialSlope, inertialCurvature, movingRows, movingCount);
     sampled := sampled + 1;
     while sampled < evaluations loop
       candidates[1, :] := currentNewton;
       candidates[2, :] := previousNewton;
       candidates[3, :] := evaluate(0.5 * (current[alphaIndex] + previous[alphaIndex]),
-        inertialSlope, inertialCurvature, residual, direction, inverse, bound, frictionLimit, quadratic);
+        inertialSlope, inertialCurvature, movingRows, movingCount);
       sampled := sampled + 1;
       best := 0;
       for i in 1:3 loop
@@ -101,13 +113,11 @@ package PrimalLineSearch "Bracketed Newton search for unilateral and dry frictio
       (current, movedCurrent) := tighten(current, candidates);
       (previous, movedPrevious) := tighten(previous, candidates);
       if movedCurrent then
-        currentNewton := evaluate(newton(current), inertialSlope, inertialCurvature, residual, direction,
-          inverse, bound, frictionLimit, quadratic);
+        currentNewton := evaluate(newton(current), inertialSlope, inertialCurvature, movingRows, movingCount);
         sampled := sampled + 1;
       end if;
       if movedPrevious then
-        previousNewton := evaluate(newton(previous), inertialSlope, inertialCurvature, residual, direction,
-          inverse, bound, frictionLimit, quadratic);
+        previousNewton := evaluate(newton(previous), inertialSlope, inertialCurvature, movingRows, movingCount);
         sampled := sampled + 1;
       end if;
       if not (movedCurrent or movedPrevious) then
@@ -163,12 +173,8 @@ protected
     input Real alpha;
     input Real inertialSlope;
     input Real inertialCurvature;
-    input Real residual[:];
-    input Real direction[size(residual, 1)];
-    input Real inverse[size(residual, 1)];
-    input Real bound[size(residual, 1)];
-    input Real frictionLimit[size(residual, 1)];
-    input Real quadratic[size(residual, 1), 3];
+    input Real movingRows[:, 8] "Residual, direction, inverse regularization, bound, limit, and quadratic coefficients";
+    input Integer movingCount;
     output Real point[4];
   protected
     Real offset;
@@ -179,6 +185,11 @@ protected
     Real curvature;
     Real atPoint;
     Real startCost;
+    Real residual;
+    Real direction;
+    Real inverse;
+    Real bound;
+    Real frictionLimit;
   algorithm
     offset := 0;
     linear := inertialSlope;
@@ -186,24 +197,29 @@ protected
     cost := 0;
     slope := 0;
     curvature := 0;
-    for row in 1:size(residual, 1) loop
-      atPoint := residual[row] + alpha * direction[row];
-      if frictionLimit[row] > 0 then
-        cost := cost + frictionDifference(residual[row], atPoint, frictionLimit[row], bound[row], inverse[row]);
-        if abs(atPoint) < bound[row] then
-          slope := slope + inverse[row] * atPoint * direction[row];
-          curvature := curvature + inverse[row] * direction[row] * direction[row];
-        elseif atPoint <= -bound[row] then
-          slope := slope - frictionLimit[row] * direction[row];
+    for row in 1:movingCount loop
+      residual := movingRows[row, 1];
+      direction := movingRows[row, 2];
+      frictionLimit := movingRows[row, 5];
+      atPoint := residual + alpha * direction;
+      if frictionLimit > 0 then
+        inverse := movingRows[row, 3];
+        bound := movingRows[row, 4];
+        cost := cost + frictionDifference(residual, atPoint, frictionLimit, bound, inverse);
+        if abs(atPoint) < bound then
+          slope := slope + inverse * atPoint * direction;
+          curvature := curvature + inverse * direction * direction;
+        elseif atPoint <= -bound then
+          slope := slope - frictionLimit * direction;
         else
-          slope := slope + frictionLimit[row] * direction[row];
+          slope := slope + frictionLimit * direction;
         end if;
       else
-        startCost := if residual[row] < 0 then quadratic[row, 1] else 0;
+        startCost := if residual < 0 then movingRows[row, 6] else 0;
         if atPoint < 0 then
-          offset := offset + (quadratic[row, 1] - startCost);
-          linear := linear + quadratic[row, 2];
-          square := square + quadratic[row, 3];
+          offset := offset + (movingRows[row, 6] - startCost);
+          linear := linear + movingRows[row, 7];
+          square := square + movingRows[row, 8];
         else
           cost := cost - startCost;
         end if;
