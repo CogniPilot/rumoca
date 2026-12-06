@@ -6,9 +6,16 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
-const fusedFlag = '--fused-motion=';
-const fusedIndex = args.findIndex(argument => argument.startsWith(fusedFlag));
-const fusedArchive = fusedIndex < 0 ? null : args.splice(fusedIndex, 1)[0].slice(fusedFlag.length);
+function archiveFlag(name) {
+  const flag = `--${name}=`;
+  const index = args.findIndex(argument => argument.startsWith(flag));
+  if (index < 0) return null;
+  const path = args.splice(index, 1)[0].slice(flag.length);
+  assert(path, `Provide an archive path for ${flag}`);
+  return path;
+}
+const fusedArchive = archiveFlag('fused-motion');
+const fusedRowsArchive = archiveFlag('fused-rows');
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -17,8 +24,8 @@ assert(jcoModule && Boolean(articulatedArchive) === Boolean(trace),
   'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu [TREE.fmu [CONTACT-SYSTEM.fmu [FREE-MOTION.fmu ASSEMBLY.fmu SPARSE-STEP.fmu]]]]]] [--time]');
 assert([motionArchive, assemblyArchive, sparseStepArchive].every(file => Boolean(file) === Boolean(motionArchive)),
   'Provide the free-motion, assembly and step FMUs together for a partitioned plant');
-assert(fusedIndex < 0 || (fusedArchive && motionArchive),
-  'Use --fused-motion=FUSED.fmu alongside the separate tree and free-motion FMUs');
+assert(!(fusedArchive || fusedRowsArchive) || motionArchive,
+  'Use --fused-motion=FUSED.fmu and --fused-rows=FUSED-ROWS.fmu alongside the separate FMUs');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -551,10 +558,11 @@ async function comparePartitionedPlant() {
     const tree = await openStage(treeArchive, 'partitioned-tree');
     const motion = await openStage(motionArchive, 'partitioned-motion');
     const fused = fusedArchive ? await openStage(fusedArchive, 'fused-motion') : null;
+    const fusedRows = fusedRowsArchive ? await openStage(fusedRowsArchive, 'fused-rows') : null;
     const assembly = await openStage(assemblyArchive, 'partitioned-assembly');
     const step = await openStage(sparseStepArchive, 'partitioned-step');
     const geometry = robotGeometry();
-    for (const component of fused ? [tree, fused] : [tree]) {
+    for (const component of [tree, fused, fusedRows].filter(Boolean)) {
       fixed(component, geometry.flatMap(field => indexed(...field)),
         geometry.flatMap(([name]) => bodyParameters[name]));
     }
@@ -571,12 +579,14 @@ async function comparePartitionedPlant() {
       arenaBall.mass, ...arenaBall.inertia, ...arenaBall.principalAxes, ...damping,
       ...servoFields.flatMap(([name]) => servo.flatMap(servo => servo[name])),
     ];
-    for (const component of fused ? [motion, fused] : [motion]) {
+    for (const component of [motion, fused, fusedRows].filter(Boolean)) {
       fixed(component, motionParameters, motionValues);
     }
     fixed(motion, indexed('gravity', 3), bodyParameters.gravity);
     const settings = contactSettings(dofs, bodies, contactTopology, damping);
-    fixed(assembly, settings.fields.slice(dofs), settings.values.slice(dofs));
+    for (const component of [assembly, fusedRows].filter(Boolean)) {
+      fixed(component, settings.fields.slice(dofs), settings.values.slice(dofs));
+    }
     fixed(step, indexed('damping', dofs), damping);
 
     const robotPose = [
@@ -602,9 +612,12 @@ async function comparePartitionedPlant() {
     const constraintFields = [
       ['jacobian', rows, dofs], ['reference', rows], ['regularization', rows], ['frictionLimit', rows],
     ];
+    const contactFields = contactInputNames(slots).map(name => [name]);
     const advanceAssembly = stage(assembly, [
-      ...worldPose, ['velocity', dofs], ...contactInputNames(slots).map(name => [name]),
+      ...worldPose, ['velocity', dofs], ...contactFields,
     ], constraintFields);
+    const advanceFusedRows = fusedRows ? stage(fusedRows, [...motionState, ...contactFields],
+      [...motionOutputs, ...constraintFields]) : null;
     const exerciseWarmStart = frames.every(frame => frame.warmAcceleration?.length === dofs);
     const advanceStep = stage(step, [
       ['mass', dofs, dofs], ['free', dofs], ['position', nq], ['velocity', dofs], ...constraintFields,
@@ -631,12 +644,15 @@ async function comparePartitionedPlant() {
     const times = new Float64Array(labels.length);
     function advance(packet, source, reference) {
       const start = performance.now();
-      const robot = source === 'fused' ? null : advanceTree(packet.tree);
+      const robot = source === 'split' ? advanceTree(packet.tree) : null;
       const treeTime = robot ? performance.now() : start;
-      const free = robot ? advanceMotion(robot, packet.state, packet.effort)
-        : advanceFused(packet.state, packet.effort);
+      const fusedOutput = source === 'fused-rows'
+        ? advanceFusedRows(packet.state, packet.effort, packet.contacts) : null;
+      const free = fusedOutput ?? (robot ? advanceMotion(robot, packet.state, packet.effort)
+        : advanceFused(packet.state, packet.effort));
       const motionTime = performance.now();
-      const constraints = advanceAssembly(free.subarray(inertiaEnd, geometryEnd), packet.velocity, packet.contacts);
+      const constraints = fusedOutput ? fusedOutput.subarray(geometryEnd + 2 * dofs)
+        : advanceAssembly(free.subarray(inertiaEnd, geometryEnd), packet.velocity, packet.contacts);
       const assemblyTime = performance.now();
       const actual = advanceStep(free.subarray(0, inertiaEnd), packet.state, constraints, packet.warm);
       times[0] += treeTime - start;
@@ -659,6 +675,7 @@ async function comparePartitionedPlant() {
     const modes = [{source: 'split', warmStart: false}];
     if (exerciseWarmStart) modes.push({source: 'split', warmStart: true});
     if (fused) modes.push({source: 'fused', warmStart: exerciseWarmStart});
+    if (fusedRows) modes.push({source: 'fused-rows', warmStart: exerciseWarmStart});
     for (const { source, warmStart } of modes) {
       if (exerciseWarmStart) fixed(step, ['useWarmStart'], [Number(warmStart)]);
       maximumError = {};
@@ -685,7 +702,9 @@ async function comparePartitionedPlant() {
           const ordered = [...values].sort((left, right) => left - right);
           return (ordered[2] + ordered[3]) / 2;
         };
-        const stageNames = source === 'fused' ? [null, 'inertial tree and free motion', ...labels.slice(2)] : labels;
+        let stageNames = labels;
+        if (source === 'fused') stageNames = [null, 'inertial tree and free motion', ...labels.slice(2)];
+        if (source === 'fused-rows') stageNames = [null, 'inertial tree, motion and assembly', null, labels[3]];
         console.log(JSON.stringify({
           workload: 'partitioned articulated plant with recorded contact manifolds',
           source, warmStart, solvesPerTrial: solves, trials: trials.map(trial => trial.total),

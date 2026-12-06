@@ -39,6 +39,8 @@ async function collect() {
       const point = data.contact.get(i);
       if (point.efc_address < 0) continue;
       active.push({
+        geomA: point.geom1,
+        geomB: point.geom2,
         bodyA: model.geom_bodyid[point.geom1] + 1,
         bodyB: model.geom_bodyid[point.geom2] + 1,
         dimension: point.dim,
@@ -53,6 +55,40 @@ async function collect() {
       });
     }
     return active;
+  }
+
+  function captureFloor(model) {
+    const floor = Array.from(model.geom_type).findIndex((type, geom) => type === 0 && model.geom_bodyid[geom] === 0);
+    if (floor < 0) throw new Error('Expected one static arena plane');
+    const pair = new Set();
+    for (let i = 0; i < model.npair; i++) {
+      const a = model.pair_geom1[i], b = model.pair_geom2[i];
+      if (a === floor || b === floor) pair.add(a === floor ? b : a);
+    }
+    const meshes = [];
+    for (let geom = 0; geom < model.ngeom; geom++) {
+      if (model.geom_type[geom] !== 7) continue;
+      if (!pair.has(geom) && !(model.geom_contype[geom] & model.geom_conaffinity[floor])
+          && !(model.geom_contype[floor] & model.geom_conaffinity[geom])) continue;
+      const mesh = model.geom_dataid[geom], start = model.mesh_vertadr[mesh], count = model.mesh_vertnum[mesh];
+      const graph = model.mesh_graphadr[mesh];
+      const hull = [];
+      if (graph >= 0) {
+        const size = model.mesh_graph[graph], offset = graph + 2 + 2 * size;
+        for (let i = 0; i < size; i++) {
+          const vertex = model.mesh_graph[graph + 2 + size + i], neighbors = [];
+          for (let edge = offset + model.mesh_graph[graph + 2 + i]; model.mesh_graph[edge] >= 0; edge++) {
+            neighbors.push(model.mesh_graph[edge] + 1);
+          }
+          hull.push({ vertex: vertex + 1, neighbors });
+        }
+      }
+      meshes.push({ geom, radius: model.geom_rbound[geom], body: model.geom_bodyid[geom] + 1,
+        mountPosition: Array.from(model.geom_pos.subarray(3 * geom, 3 * geom + 3)),
+        mountOrientation: Array.from(model.geom_quat.subarray(4 * geom, 4 * geom + 4)),
+        vertices: Array.from(model.mesh_vert.subarray(3 * start, 3 * (start + count))), hull });
+    }
+    return { floor, meshes };
   }
 
   function captureActuators(model) {
@@ -88,6 +124,7 @@ async function collect() {
   const damping = Array.from(model.dof_damping);
   const bodyParameters = captureBodyParameters(model);
   const servo = captureActuators(model);
+  const groundGeometry = captureFloor(model);
   const ball = model.body_jntadr[model.nbody - 1];
   const ballBody = model.jnt_bodyid[ball];
   if (model.jnt_type[ball] !== 0 || model.jnt_qposadr[ball] !== 21 || model.jnt_dofadr[ball] !== 20 ||
@@ -158,6 +195,9 @@ async function collect() {
             nonServoEffort: Array.from({ length: nv }, (_, i) =>
               data.qfrc_applied[i] + data.qfrc_passive[i] - data.qfrc_damper[i]),
             contacts: captureContactPoints(model, data),
+            groundGeometries: [groundGeometry.floor, ...groundGeometry.meshes.map(mesh => mesh.geom)]
+              .map(geom => [...data.geom_xpos.subarray(3 * geom, 3 * geom + 3),
+                ...data.geom_xmat.subarray(9 * geom, 9 * geom + 9)]),
             bodyPosition: take(data.xpos, 3 * model.nbody),
             bodyRotation: take(data.xmat, 9 * model.nbody),
             jointAnchor: take(data.xanchor, 3 * model.njnt),
@@ -181,7 +221,7 @@ async function collect() {
     denseMass.delete();
   }
   return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping,
-    bodyParameters, contactTopology, servo, arenaBall, frames };
+    bodyParameters, contactTopology, servo, arenaBall, groundGeometry, frames };
 }
 
 async function main() {

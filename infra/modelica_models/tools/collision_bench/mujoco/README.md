@@ -236,3 +236,36 @@ With the fused inertial component and the direct Newton solve together,
 the median warm replay was 0.663 ms per 5 ms step on the same machine.
 The constraint solve and integration took 0.392 ms of that replay.
 The largest next-velocity error was `3.78e-15` against MuJoCo.
+
+The `MicroDuckRowsAndMotionProbe` fixture also evaluates row assembly in
+the same component. It calls the row assembler directly so its discrete
+input values are available in the same evaluation as the pose. Compile it
+with the same source roots as the fused-motion fixture and append
+`--fused-rows=/tmp/rumoca-fused-rows/MicroDuckRowsAndMotionProbe.fmu`
+to the comparison command. With the contiguous Float64 host bindings,
+the median on the loaded test machine was 0.769 ms per step for
+the fused-row component and 0.838 ms with a separate assembly component.
+The numerical results matched exactly between the two paths.
+
+## Ground contact witnesses
+
+The capture also stores Pollen's compiled convex-hull vertex order and
+adjacency lists, mesh mounts, body poses, and arena plane. The fixture
+computes each mesh pose from its body pose in Modelica. `MeshPlane` uses
+those poses and hulls to generate contact gaps and world-space witness
+midpoints. Its ordered
+manifold selection is adapted from
+[MuJoCo 3.11.0's Apache-2.0 plane–convex solver](https://github.com/google-deepmind/mujoco/blob/3.11.0/src/engine/engine_collision_convex.c#L882-L1008).
+The graph and tolerance are part of the geometry inputs.
+
+```sh
+rumoca compile "$fixture/MeshPlaneProbe.mo" --source-root modelica \
+  --target fmi-ls-wasm -o /tmp/rumoca-plane-mesh
+node "$fixture/compare-plane-mesh.mjs" /tmp/rumoca-plane-mesh/MeshPlaneProbe.fmu \
+  /tmp/microduck-constraints.json "$MICRODUCK_WEB" "$JCO_MODULE"
+```
+
+All 409 mesh-to-plane contacts agreed across 105 reference poses. The
+largest difference was 7.81e-18 m in contact gap and 1.12e-16 m in a
+witness coordinate. The timed fixture runs ten separate FMI sessions
+per pose. Those calls took about 1.44 ms per pose on the test machine.
