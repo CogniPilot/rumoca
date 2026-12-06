@@ -70,28 +70,21 @@ impl AssignedPayloadBorrows {
                     source,
                 } if stable(source) => {
                     borrows.snapshots.push(destination.index());
-                    if let Some(producer) = uses.producer(source, index)
-                        && matches!(
-                            operations[producer].operation(),
+                    let producer = uses
+                        .producer(source, index)
+                        .map(|i| operations[i].operation());
+                    let from_private_call = matches!(
+                        producer,
+                        Some(
                             SolveOperation::Call { .. }
                                 | SolveOperation::Conditional { .. }
                                 | SolveOperation::AssignedConditional { .. }
                         )
-                    {
-                        sources[destination.index()] = Some(source.index());
-                    }
+                    );
+                    sources[destination.index()] = from_private_call.then_some(source.index());
                 }
                 State::Output { output, source } => {
-                    if let Some(register) = sources[source.index()]
-                        && !borrows
-                            .publications
-                            .iter()
-                            .any(|entry| entry.register == register)
-                    {
-                        borrows
-                            .publications
-                            .push(PrivatePublication { register, output });
-                    }
+                    borrows.publish_once(sources[source.index()], output);
                 }
                 State::ProjectChecked { destination, .. } if stable(destination) => {
                     borrows.projections.push(destination.index());
@@ -100,6 +93,18 @@ impl AssignedPayloadBorrows {
             }
         }
         borrows
+    }
+
+    fn publish_once(&mut self, source: Option<usize>, output: usize) {
+        let Some(register) = source else { return };
+        if self
+            .publications
+            .iter()
+            .all(|entry| entry.register != register)
+        {
+            self.publications
+                .push(PrivatePublication { register, output });
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
