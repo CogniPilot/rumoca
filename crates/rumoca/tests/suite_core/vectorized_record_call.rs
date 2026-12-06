@@ -73,6 +73,22 @@ package Vectorized
   equation
     y = polar(twice({1, 1, 1}), twice({0, time, 1}));
   end UnknownLength;
+  model ScalarProductActual "vector * vector is the scalar product (MLS §10.6.4)"
+    Cx y[3];
+  equation
+    y = polar(fill(2, 3), {0, time, 1}*{1, 1, 1});
+  end ScalarProductActual;
+  model UnknownBesideVector "an actual of unknown shape beside a vector one"
+    Cx y[3];
+  equation
+    y = polar(fill(2, 3), if time > 1 then {0, 0, 1} else {1, 1, 1});
+  end UnknownBesideVector;
+  model MatrixActual "a two-dimensional actual for a scalar formal"
+    parameter Real lens[3, 1] = {{2}, {2}, {2}};
+    Cx y[3];
+  equation
+    y = polar(lens, {0, time, 1});
+  end MatrixActual;
 end Vectorized;
 "#;
 
@@ -155,6 +171,39 @@ fn a_vectorized_record_call_of_unknown_length_is_refused_by_name() {
     let message = format!("{error:?}");
     assert!(
         message.contains("vectorized record-returning call whose length is not known"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_vector_product_actual_is_the_scalar_product() {
+    // {0, time, 1}*{1, 1, 1} = time + 1, the same angle for every element.
+    check("ScalarProductActual", [polar(2.0, 1.0); 3]);
+}
+
+fn refusal(model: &str) -> String {
+    let error = Compiler::new()
+        .model(&format!("Vectorized.{model}"))
+        .compile_str(MODEL, "Vectorized.mo")
+        .expect_err("the call is refused");
+    format!("{error:?}")
+}
+
+#[test]
+fn an_actual_of_unknown_shape_beside_a_vector_is_refused_by_name() {
+    let message = refusal("UnknownBesideVector");
+    assert!(
+        message
+            .contains("an actual whose shape is not known at translation beside a vectorized one"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_matrix_actual_for_a_scalar_formal_is_refused() {
+    let message = refusal("MatrixActual");
+    assert!(
+        message.contains("an actual of two or more dimensions for a scalar formal"),
         "{message}"
     );
 }
