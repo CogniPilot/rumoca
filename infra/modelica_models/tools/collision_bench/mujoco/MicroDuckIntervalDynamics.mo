@@ -32,6 +32,8 @@ partial model MicroDuckIntervalDynamics "Shared geometry, actuator settings and 
   input Real servoBias[hinges,3] = zeros(hinges,3);
   input Real servoControlRange[hinges,2] = {{-10,10} for i in 1:hinges};
   input Real servoForceRange[hinges,2] = {{-1,1} for i in 1:hinges};
+  input Boolean finiteArena = false;
+  input Real terrain[65,65] = zeros(65,65);
 
 protected
   function advanceInterval
@@ -80,6 +82,8 @@ protected
     input Real frictionImpedanceRatio;
     input Boolean useWarmStart;
     input Real warmAcceleration[dofs];
+    input Boolean finiteArena;
+    input Real terrain[65,65];
     output Real acceleration[dofs];
     output Real positionNext[positions];
     output Real velocityNext[dofs];
@@ -125,7 +129,7 @@ protected
           bodyPosition, bodyRotation, bodyInverseWeight, jointAnchor, jointAxis, velocityNext,
           dryFriction, jointInverseWeight, jointReference, jointImpedance, frictionImpedanceRatio,
           massMatrix, freeAcceleration, positionNext, damping,
-          if useWarmStart then acceleration else freeAcceleration);
+          if useWarmStart then acceleration else freeAcceleration, finiteArena, terrain);
       assert(convergence > 0.5, "Constraint solver did not converge inside the policy interval");
     end for;
   end advanceInterval;

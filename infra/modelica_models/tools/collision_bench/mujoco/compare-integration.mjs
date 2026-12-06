@@ -57,6 +57,9 @@ if (requireFaster) args.splice(speedGateIndex, 1);
 const warmStartIndex = args.indexOf('--paired-warm-start');
 const pairedWarmStart = warmStartIndex >= 0;
 if (pairedWarmStart) args.splice(warmStartIndex, 1);
+const finiteArenaIndex = args.indexOf('--finite-arena');
+const finiteArena = finiteArenaIndex >= 0;
+if (finiteArena) args.splice(finiteArenaIndex, 1);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -76,24 +79,33 @@ assert(!policyArchive || ((floorArchive || groundRowsArchive || groundStepArchiv
 assert(!pairedMujoco || policyArchive, 'Use --paired-mujoco alongside the arena policy benchmark');
 assert(!requireFaster || pairedMujoco, 'Use --require-faster with the paired MuJoCo replay');
 assert(!pairedWarmStart || pairedMujoco, 'Use --paired-warm-start with the paired MuJoCo replay');
+assert(!finiteArena || (pairedMujoco && intervalArchive), 'Use --finite-arena with --paired-mujoco and --control-interval');
 
 const feedbackPositionTolerance = 2e-3;
 const feedbackVelocityTolerance = 2e-2;
 
 function extendedFeedbackAccuracy(reference, candidate, nq) {
   const maximumError = { position: 0, velocity: 0 };
+  let firstToleranceViolation = null;
   for (let tick = 0; tick < reference.states.length; tick++) {
     const referenceState = reference.states[tick];
     const candidateState = candidate.states[tick];
+    const error = { position: 0, velocity: 0 };
     for (let i = 0; i < referenceState.length; i++) {
       const coordinate = i < nq ? 'position' : 'velocity';
-      maximumError[coordinate] = Math.max(maximumError[coordinate], Math.abs(referenceState[i] - candidateState[i]));
+      error[coordinate] = Math.max(error[coordinate], Math.abs(referenceState[i] - candidateState[i]));
     }
+    if (!firstToleranceViolation && (error.position > feedbackPositionTolerance || error.velocity > feedbackVelocityTolerance)) {
+      firstToleranceViolation = { step: tick + 1, ...error };
+    }
+    maximumError.position = Math.max(maximumError.position, error.position);
+    maximumError.velocity = Math.max(maximumError.velocity, error.velocity);
   }
   const referenceTrunk = reference.endpoint.slice(0, 3);
   const candidateTrunk = candidate.endpoint.slice(0, 3);
   return {
     maximumError,
+    firstToleranceViolation,
     endpointTrunkTranslationErrorMeters: Math.hypot(...referenceTrunk.map((value, i) => value - candidateTrunk[i])),
     parityPassed: maximumError.position <= feedbackPositionTolerance && maximumError.velocity <= feedbackVelocityTolerance,
   };
@@ -1128,6 +1140,16 @@ async function comparePartitionedPlant() {
               }, warmStart);
             }
             if (intervalPlant) fixed(intervalPlant, ['substeps'], [4]);
+          }
+          if (finiteArena) {
+            const heightfield = referenceModel.geom_dataid[5];
+            const start = referenceModel.hfield_adr[heightfield];
+            assert.equal(referenceModel.hfield_nrow[heightfield], 65);
+            assert.equal(referenceModel.hfield_ncol[heightfield], 65);
+            assert.deepEqual(Array.from(referenceModel.hfield_size.slice(4 * heightfield, 4 * heightfield + 4)),
+              [1.5, 1.5, 0.0001, 0.1]);
+            configure([intervalPlant], indexed('terrain', 65, 65), referenceModel.hfield_data.slice(start, start + 65 * 65));
+            configure([intervalPlant], ['finiteArena'], [1]);
           }
           configureWarmStart(pairedWarmStart);
           const median = values => values.toSorted((a,b)=>a-b).slice(2,4).reduce((sum,value)=>sum+value,0)/2;

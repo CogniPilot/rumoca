@@ -31,6 +31,8 @@ protected
     input Real jointReference[dofs, 2];
     input Real jointImpedance[dofs, 5];
     input Real frictionImpedanceRatio;
+    input Boolean finiteArena = false;
+    input Real terrain[65, 65] = zeros(65, 65);
     output Real jacobian[rowCapacity, dofs];
     output Real reference[rowCapacity];
     output Real regularization[rowCapacity];
@@ -40,6 +42,12 @@ protected
     Real meshPoint[meshCount, 3, 3];
     Real meshGap[meshCount, 3];
     Real basis[3, 3];
+    Real contactBasis[contactSlots, 3, 3];
+    Real finitePoint[contactSlots, 3];
+    Real finiteNormal[contactSlots, 3];
+    Real finiteGap[contactSlots];
+    Integer finiteBody[contactSlots];
+    Integer finiteCount;
     Real ballPoint[3];
     Rumoca.Collision.ContactPoint ball;
     constant Integer parent[bodyCount] = MicroDuckContactRowsProbe.parent;
@@ -59,6 +67,7 @@ protected
       vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation,
       meshRadius, bodyOrigin, bodyRotation, planeOrigin, planeNormal, margin);
     basis := Rumoca.Collision.MeshPlane.contactFrame(planeNormal);
+    contactBasis := {basis for i in 1:contactSlots};
     ball := Rumoca.Collision.planeSphere(planeOrigin, planeNormal, bodyOrigin[bodyCount,:], zeros(3), ballRadius);
     ballPoint := 0.5 * (ball.armB + bodyOrigin[bodyCount,:] + ball.armA);
     count := 0;
@@ -89,10 +98,26 @@ protected
       friction[count, :] := {1,1,0.01,0.003,0.003};
       solverReference[count, :] := {0.025,0.7};
     end if;
+    if finiteArena then
+      (finitePoint, finiteNormal, finiteGap, finiteBody, finiteCount) := MicroDuckFiniteArena.contacts(
+        vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
+        bodyOrigin, bodyRotation, terrain, contactSlots);
+      assert(count + finiteCount <= contactSlots, "Arena contact capacity exceeded");
+      for i in 1:contactSlots loop
+        if i > finiteCount then
+          break;
+        end if;
+        count := count + 1;
+        pair[count,2] := finiteBody[i];
+        point[count,:] := finitePoint[i,:];
+        contactBasis[count,:,:] := Rumoca.Collision.MeshPlane.contactFrame(finiteNormal[i,:]);
+        gap[count] := finiteGap[i];
+      end for;
+    end if;
     (jacobian, reference, regularization, frictionLimit, rowCount) := Rumoca.Collision.PyramidalContact.assemble(
       rowCapacity, parent, firstDof, dofCount, joint, bodyOrigin, bodyRotation, bodyInverseWeight,
       jointAnchor, jointAxis, velocity, dryFriction, jointInverseWeight, jointReference, jointImpedance,
-      count, pair, dimension, point, {basis for i in 1:contactSlots}, friction, gap,
+      count, pair, dimension, point, contactBasis, friction, gap,
       solverReference, {{0.9,0.95,0.001,0.5,2} for i in 1:contactSlots}, frictionImpedanceRatio, 0.005);
   end contactSystem;
 end MicroDuckArenaGround;

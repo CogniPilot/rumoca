@@ -495,6 +495,8 @@ timed trials must reproduce their engine's verified endpoint.
 The separate `extendedFeedback` report gives the Euclidean distance
 between the two final trunk positions in metres and the maximum absolute
 position and velocity coordinate differences over all policy ticks.
+`firstToleranceViolation` records the first one-based policy step exceeding
+either tolerance and its coordinate errors.
 Position coordinates include translation, quaternion components, and
 joint angles. Velocity coordinates include linear and angular velocities.
 The command fails if any motion exceeds the existing position and velocity
@@ -502,6 +504,16 @@ tolerances of `2e-3` and `2e-2`. Throughput on a divergent trajectory is
 diagnostic. For example, the flat-ground probe can diverge during an
 extended walk that reaches arena walls or the heightfield present in the
 MuJoCo model.
+
+Add `--finite-arena` to a paired run using the control interval FMU to
+exercise finite wall and terrain contacts. The fixture loads the pinned
+heightfield samples from the reference MJB and rejects separated convex
+hulls before evaluating penetration. The wall query returns one witness,
+and the triangle-prism terrain query can choose different witnesses from
+MuJoCo's CCD. The arena ball uses its existing plane contact. The full
+trajectory gate also applies to this diagnostic comparison. With
+`--clocked-plant`, both Rumoca entry points use the same geometry and the
+replay checks their states, contact forces and Newton iterations.
 
 Use `--min-feedback-realtime=20` to check a machine against a 20× real-time
 target. Each of standing, walking and sitting must meet the target with

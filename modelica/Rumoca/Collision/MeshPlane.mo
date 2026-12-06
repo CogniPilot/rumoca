@@ -20,41 +20,21 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
     frame[3,:] := cross(n, frame[2,:]);
   end contactFrame;
 
-  function contacts
-    input Real vertices[:, 3] "Convex hull vertices in their original graph order";
-    input Real edgeStart[size(vertices, 1) + 1] "Exactly represented one-based integer offsets into the adjacency list";
-    input Real neighbor[:] "Exactly represented one-based integer neighbors, in stable graph order";
+  function supportVertex "Maximize projection along a direction by climbing a convex hull's adjacency graph"
+    input Real vertices[:, 3];
+    input Real edgeStart[size(vertices, 1) + 1] "Exactly represented one-based adjacency offsets";
+    input Real neighbor[:] "Exactly represented one-based neighboring vertices, in stable order";
     input Integer firstVertex;
-    input Real meshOrigin[3] "World position of the mesh frame";
-    input Real meshRotation[3, 3] "Mesh-to-world rotation";
-    input Real meshRadius(unit = "m") "Conservative radius about the mesh origin";
-    input Real planeOrigin[3];
-    input Real planeNormal[3] "Unit outward normal in world coordinates";
-    input Real margin(unit = "m") = 0;
-    output Real point[3, 3] "Midpoint of each pair of witnesses, in world coordinates";
-    output Real gap[3](each unit = "m");
-    output Real count "Contact count in the same evaluation as the witness coordinates";
+    input Real direction[3];
+    output Integer vertex;
+    output Real best;
   protected
-    Real centerGap;
-    Real direction[3];
-    Real best;
     Real projection;
-    Real witness[3];
-    Integer vertex;
     Integer prior;
     Integer edge;
     Integer limit;
-    Integer active;
     Integer adjacent;
   algorithm
-    point := zeros(3, 3);
-    gap := zeros(3);
-    count := 0;
-    centerGap := planeNormal * (meshOrigin - planeOrigin);
-    if centerGap - meshRadius > margin then
-      return;
-    end if;
-    direction := -transpose(meshRotation) * planeNormal;
     vertex := firstVertex;
     best := direction * vertices[vertex, :];
     prior := 0;
@@ -74,6 +54,42 @@ package MeshPlane "Contact manifold for a convex hull and an infinite plane"
         edge := edge + 1;
       end while;
     end while;
+  end supportVertex;
+
+  function contacts
+    input Real vertices[:, 3] "Convex hull vertices in their original graph order";
+    input Real edgeStart[size(vertices, 1) + 1] "Exactly represented one-based integer offsets into the adjacency list";
+    input Real neighbor[:] "Exactly represented one-based integer neighbors, in stable graph order";
+    input Integer firstVertex;
+    input Real meshOrigin[3] "World position of the mesh frame";
+    input Real meshRotation[3, 3] "Mesh-to-world rotation";
+    input Real meshRadius(unit = "m") "Conservative radius about the mesh origin";
+    input Real planeOrigin[3];
+    input Real planeNormal[3] "Unit outward normal in world coordinates";
+    input Real margin(unit = "m") = 0;
+    output Real point[3, 3] "Midpoint of each pair of witnesses, in world coordinates";
+    output Real gap[3](each unit = "m");
+    output Real count "Contact count in the same evaluation as the witness coordinates";
+  protected
+    Real centerGap;
+    Real direction[3];
+    Real best;
+    Real witness[3];
+    Integer vertex;
+    Integer prior;
+    Integer edge;
+    Integer limit;
+    Integer active;
+  algorithm
+    point := zeros(3, 3);
+    gap := zeros(3);
+    count := 0;
+    centerGap := planeNormal * (meshOrigin - planeOrigin);
+    if centerGap - meshRadius > margin then
+      return;
+    end if;
+    direction := -transpose(meshRotation) * planeNormal;
+    (vertex, best) := supportVertex(vertices, edgeStart, neighbor, firstVertex, direction);
     witness := meshOrigin + meshRotation * vertices[vertex, :];
     gap[1] := planeNormal * (witness - planeOrigin);
     if gap[1] > margin then
