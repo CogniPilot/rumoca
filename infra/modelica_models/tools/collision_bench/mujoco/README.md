@@ -377,9 +377,10 @@ being solved. MuJoCo computes islands of its constraint graph and updates
 the Cholesky factor when a row changes state. The Rumoca fixture supplies
 the duck's 20 coordinates and the ball's 6 coordinates as a candidate
 partition. The shared solver checks inertia and constraint coupling before
-using it. Rumoca uses an absolute gradient tolerance of `1e-10` and
-refactors the Newton matrix each iteration. Endpoint checks cover these
-settings.
+using it. This benchmark variant adds or removes each changed row's
+rank-one contribution from the Cholesky factor and rebuilds the factor
+if a downdate loses a positive pivot. Rumoca uses an absolute gradient
+tolerance of `1e-10`. Endpoint checks cover these settings.
 [MuJoCo 3.11.0 solver implementation](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_solver.c)
 
 Medians across six alternating trials on one logical CPU are below.
@@ -403,9 +404,9 @@ report. Run the workflow in report mode while tuning performance. Enable
 
 | Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
 | --- | ---: | ---: | ---: | ---: |
-| Standing | 967 µs | 107 µs | 581.4 ms | 88.7 ms |
-| Walking | 732 µs | 70 µs | 442.7 ms | 65.5 ms |
-| Sitting | 748 µs | 81 µs | 450.9 ms | 70.1 ms |
+| Standing | 1,951 µs | 119 µs | 1,173.6 ms | 108.3 ms |
+| Walking | 1,182 µs | 78 µs | 719.6 ms | 74.2 ms |
+| Sitting | 1,348 µs | 117 µs | 813.1 ms | 102.4 ms |
 
 The 105-frame constraint replay used two MuJoCo islands in 102 frames.
 Across 12 alternating pairs on one logical CPU, the isolated Rumoca
@@ -425,3 +426,11 @@ the isolated step time by 6.7% across 12 alternating pairs. The peak
 error stayed at 3.2e-13. Across six alternating closed-loop trials
 against the original two-block build, the median time ratios decreased
 by 0.8% for standing, 3.0% for walking, and 3.8% for sitting.
+
+Across 12 alternating isolated-step pairs, the rank-one variant took
+1.76 times as long as rebuilding the factor. Peak error stayed at
+3.2e-13 across 105 frames. In the warmed Linux `perf` sample of the
+rank-one variant, the native memory-move routine and WebAssembly
+memory-copy wrapper accounted for 27.3% of sampled user CPU cycles.
+The dense update equations are from the
+[MuJoCo 3.11.0 Cholesky update](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_util_solve.c#L95-L135).

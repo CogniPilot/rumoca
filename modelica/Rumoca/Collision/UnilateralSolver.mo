@@ -25,6 +25,13 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     Real warmResidual[size(reference, 1)];
     Real massCorrection[size(free, 1)];
     Real inertiaTrace;
+    Boolean quadratic[size(reference, 1)];
+    Boolean rowQuadratic;
+    Boolean factorChanged;
+    Integer rowChange[size(reference, 1)];
+    Boolean factorValid;
+    Real upper[size(free, 1), size(free, 1)];
+    Real direction[size(free, 1)];
   algorithm
     assert(maxIterations > 0 and tolerance > 0 and lineSearchTolerance >= 0,
       "The Newton iteration count and tolerance must be positive and the line search tolerance nonnegative");
@@ -47,12 +54,32 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     massCorrection := mass * (acceleration - free);
     (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     inertiaTrace := sum(mass[i,i] for i in 1:size(mass, 1));
+    quadratic := fill(false, size(reference, 1));
+    rowChange := fill(0, size(reference, 1));
+    upper := zeros(size(free, 1), size(free, 1));
     for iteration in 1:maxIterations loop
       if not (max(abs(gradient)) > tolerance) then
         break;
       end if;
+      factorChanged := false;
+      for row in 1:size(reference, 1) loop
+        rowQuadratic := if transition[row] > 0 then abs(residual[row]) < transition[row] else residual[row] < 0;
+        rowChange[row] := (if rowQuadratic then 1 else 0) - (if quadratic[row] then 1 else 0);
+        factorChanged := factorChanged or rowChange[row] <> 0;
+        quadratic[row] := rowQuadratic;
+      end for;
+      // Mass, row Jacobians and regularization stay fixed throughout one
+      // solve. A row changes the Hessian only at a quadratic boundary.
+      factorValid := iteration > 1;
+      if factorValid and factorChanged then
+        (upper, factorValid) := updateNewtonFactor(upper, jacobian, regularization, rowChange);
+      end if;
+      if not factorValid then
+        upper := factorNewtonMatrix(mass, jacobian, regularization, quadratic);
+      end if;
+      direction := solveFactored(upper, -gradient);
       (acceleration, residual, massCorrection) := newtonStep(
-        mass, jacobian, regularization, transition, frictionLimit, acceleration, gradient, residual,
+        mass, jacobian, regularization, frictionLimit, acceleration, direction, residual,
         massCorrection, lineSearchTolerance * inertiaTrace);
       (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     end for;
@@ -210,29 +237,14 @@ protected
     end for;
   end evaluate;
 
-  function newtonStep
+  function factorNewtonMatrix
     input Real mass[:, size(mass, 1)];
     input Real jacobian[:, size(mass, 1)];
     input Real regularization[size(jacobian, 1)];
-    input Real transition[size(jacobian, 1)];
-    input Real frictionLimit[size(jacobian, 1)];
-    input Real acceleration[size(mass, 1)];
-    input Real gradient[size(mass, 1)];
-    input Real residual[size(jacobian, 1)];
-    input Real massCorrection[size(mass, 1)];
-    input Real scaledLineTolerance;
-    output Real candidate[size(acceleration, 1)];
-    output Real nextResidual[size(residual, 1)];
-    output Real nextMassCorrection[size(mass, 1)];
+    input Boolean quadratic[size(jacobian, 1)];
+    output Real upper[size(mass, 1), size(mass, 1)];
   protected
     Real hessian[size(mass, 1), size(mass, 2)];
-    Real direction[size(mass, 1)];
-    Real rowDirection[size(jacobian, 1)];
-    Real massDirection[size(mass, 1)];
-    Real curvature;
-    Real alpha;
-    Real improvement;
-    Real directionNorm;
     Real updateEntry;
     Integer columns[size(mass, 1)];
     Integer count;
@@ -241,8 +253,8 @@ protected
   algorithm
     hessian := mass;
     columns := fill(0, size(mass, 1));
-    for row in 1:size(residual, 1) loop
-      if (if transition[row] > 0 then abs(residual[row]) < transition[row] else residual[row] < 0) then
+    for row in 1:size(quadratic, 1) loop
+      if quadratic[row] then
         // A dry friction row touches one coordinate, while a contact row only
         // touches its two ancestor chains. Accumulate the same rank-one term
         // using their nonzero columns. The Cholesky solve reads only the
@@ -264,7 +276,85 @@ protected
         end for;
       end if;
     end for;
-    direction := solvePositiveDefinite(hessian, -gradient);
+    upper := factorPositiveDefinite(hessian);
+  end factorNewtonMatrix;
+
+  // Rank-one update equations adapted from MuJoCo 3.11.0, engine_util_solve.c.
+  // Copyright 2021 DeepMind Technologies Limited
+  // https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_util_solve.c
+  function updateNewtonFactor "Add or subtract the quadratic term of each changed row"
+    input Real upper[:, size(upper, 1)];
+    input Real jacobian[:, size(upper, 1)];
+    input Real regularization[size(jacobian, 1)];
+    input Integer rowChange[size(jacobian, 1)];
+    output Real factor[size(upper, 1), size(upper, 2)];
+    output Boolean valid;
+  protected
+    Integer n = size(upper, 1);
+    Real work[n];
+    Real column[n];
+    Real change;
+    Real diagonal;
+    Real pivot;
+    Real ratio;
+    Real inverseRatio;
+    Real projection;
+    Real entry;
+  algorithm
+    factor := upper;
+    valid := true;
+    for row in 1:size(jacobian, 1) loop
+      if rowChange[row] <> 0 then
+        change := rowChange[row];
+        work := jacobian[row,:] * sqrt(1 / regularization[row]);
+        for k in 1:n loop
+          if work[k] <> 0 then
+            // The factor stores each mathematical column as a contiguous
+            // row so the updated slice can be written together.
+            column := factor[k,:];
+            diagonal := column[k];
+            pivot := diagonal * diagonal + change * work[k] * work[k];
+            if pivot < 1e-15 then
+              valid := false;
+              return;
+            end if;
+            column[k] := sqrt(pivot);
+            ratio := column[k] / diagonal;
+            inverseRatio := 1 / ratio;
+            projection := work[k] / diagonal;
+            for i in k+1:n loop
+              entry := (column[i] + change * projection * work[i]) * inverseRatio;
+              work[i] := ratio * work[i] - projection * entry;
+              column[i] := entry;
+            end for;
+            factor[k,:] := column;
+          end if;
+        end for;
+      end if;
+    end for;
+  end updateNewtonFactor;
+
+  function newtonStep
+    input Real mass[:, size(mass, 1)];
+    input Real jacobian[:, size(mass, 1)];
+    input Real regularization[size(jacobian, 1)];
+    input Real frictionLimit[size(jacobian, 1)];
+    input Real acceleration[size(mass, 1)];
+    input Real direction[size(mass, 1)];
+    input Real residual[size(jacobian, 1)];
+    input Real massCorrection[size(mass, 1)];
+    input Real scaledLineTolerance;
+    output Real candidate[size(acceleration, 1)];
+    output Real nextResidual[size(residual, 1)];
+    output Real nextMassCorrection[size(mass, 1)];
+  protected
+    Real rowDirection[size(jacobian, 1)];
+    Real massDirection[size(mass, 1)];
+    Real curvature;
+    Real alpha;
+    Real improvement;
+    Real directionNorm;
+  algorithm
     directionNorm := sqrt(direction * direction);
     if directionNorm < 1e-15 then
       candidate := acceleration;
@@ -282,24 +372,19 @@ protected
     nextMassCorrection := massCorrection + alpha * massDirection;
   end newtonStep;
 
-  function solvePositiveDefinite "Solve from the lower triangle of the Newton matrix"
+  function factorPositiveDefinite "Factor the lower triangle and return the transposed factor"
     input Real matrix[:, size(matrix, 1)];
-    input Real rhs[size(matrix, 1)];
-    output Real solution[size(rhs, 1)];
+    output Real upper[size(matrix, 1), size(matrix, 1)];
   protected
-    Real lower[size(rhs, 1), size(rhs, 1)];
-    Real forward[size(rhs, 1)];
     Real value;
     Real scale;
     Real workingEpsilon;
     Real one;
     Real floor;
   algorithm
-    lower := zeros(size(rhs, 1), size(rhs, 1));
-    forward := zeros(size(rhs, 1));
-    solution := zeros(size(rhs, 1));
+    upper := zeros(size(matrix, 1), size(matrix, 1));
     scale := 1.0e-30;
-    for i in 1:size(rhs, 1) loop
+    for i in 1:size(matrix, 1) loop
       scale := max(scale, abs(matrix[i,i]));
     end for;
     one := scale / scale;
@@ -309,35 +394,45 @@ protected
         workingEpsilon := 0.5 * workingEpsilon;
       end if;
     end for;
-    floor := size(rhs, 1) * workingEpsilon * scale;
-    // With one right-hand side, substitute as each Cholesky row finishes.
-    // This avoids packing and transposing the factor for triangular solves.
-    for i in 1:size(rhs, 1) loop
+    floor := size(matrix, 1) * workingEpsilon * scale;
+    for i in 1:size(matrix, 1) loop
       for j in 1:i loop
         value := matrix[i,j];
         for k in 1:j-1 loop
-          value := value - lower[i,k] * lower[j,k];
+          value := value - upper[k,i] * upper[k,j];
         end for;
         if i == j then
           assert(value > floor, "Unilateral constraint Newton system requires positive-definite mass");
-          lower[i,i] := sqrt(value);
+          upper[i,i] := sqrt(value);
         else
-          lower[i,j] := value / lower[j,j];
+          upper[j,i] := value / upper[j,j];
         end if;
       end for;
-      value := rhs[i];
+    end for;
+  end factorPositiveDefinite;
+
+  function solveFactored "Substitute with the current transposed Cholesky factor"
+    input Real upper[:, size(upper, 1)];
+    input Real rhs[size(upper, 1)];
+    output Real solution[size(rhs, 1)];
+  protected
+    Real value;
+  algorithm
+    solution := rhs;
+    for i in 1:size(rhs, 1) loop
+      value := solution[i];
       for k in 1:i-1 loop
-        value := value - lower[i,k] * forward[k];
+        value := value - upper[k,i] * solution[k];
       end for;
-      forward[i] := value / lower[i,i];
+      solution[i] := value / upper[i,i];
     end for;
     for i in size(rhs, 1):-1:1 loop
-      value := forward[i];
+      value := solution[i];
       for k in i+1:size(rhs, 1) loop
-        value := value - lower[k,i] * solution[k];
+        value := value - upper[i,k] * solution[k];
       end for;
-      solution[i] := value / lower[i,i];
+      solution[i] := value / upper[i,i];
     end for;
-  end solvePositiveDefinite;
+  end solveFactored;
 
 end UnilateralSolver;
