@@ -212,8 +212,16 @@ impl ScalarExecutionView<'_> {
         let receipts = &self.scalar.parameter_assertion_receipts;
         let reuse = std::ptr::eq(rows.block, &self.scalar.event_action_conditions)
             && !receipts.borrow().is_empty();
+        let reuse_roots = std::ptr::eq(rows.block, &self.scalar.root_condition_rows)
+            && !receipts.borrow().is_empty();
         let mut values = Vec::new();
         for (program, selected) in &selection.groups {
+            if reuse_roots
+                && let Some(roots) = receipts.borrow_mut().root_outputs(*program, point.p)
+            {
+                copy_interpreted_program_outputs(roots, *program, selected, out)?;
+                continue;
+            }
             if reuse && receipts.borrow_mut().reuse(*program, point.p) {
                 fill_successful_action_outputs(*program, selected, out)?;
                 continue;

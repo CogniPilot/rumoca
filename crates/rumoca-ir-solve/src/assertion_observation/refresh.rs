@@ -126,12 +126,13 @@ enum Argument {
     Literal(u64),
 }
 
-struct Invocation<'a> {
+#[derive(PartialEq, Eq)]
+pub(super) struct Invocation<'a> {
     site: &'a SolvePureCallSite,
     arguments: Vec<Argument>,
 }
 
-fn observation_invocation(operations: &[LinearOp]) -> Option<Invocation<'_>> {
+pub(super) fn observation_invocation(operations: &[LinearOp]) -> Option<Invocation<'_>> {
     let mut invocation = None;
     for (index, operation) in operations.iter().enumerate() {
         let (starts, site) = match operation {

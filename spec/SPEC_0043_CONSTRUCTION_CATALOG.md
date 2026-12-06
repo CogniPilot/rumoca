@@ -893,8 +893,12 @@ when Solve IR proves its entire read footprint is literal or declared parameter
 storage and each result is the failed predicate of its own unclocked action.
 The instance compares the exact parameter bits before reusing the successful
 zero action cells. A miss invalidates the retained result and runs the original
-checked program in the same phase. Failures, warnings, clock conditions, root
-conditions, and message captures acquire no reuse authority from this plan.
+checked program in the same phase. A root program may read that successful
+action only through the same issued call, ordered argument tuple and complete
+parameter read set. Construction must prove every original root output is a
+finite constant on that success path; misses still evaluate the original
+root program. Failures, warnings, clocked observations and message captures
+acquire no reuse authority from this plan.
 
 An additive isolator derives a finite nonzero constant target coefficient and
 a compact weighted selection of target-independent source registers. Shared

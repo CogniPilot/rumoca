@@ -9,6 +9,9 @@ use crate::{
     SolveEventActionKind, SolveModel, SolveVariableStorageRole, TensorInputKind, UnaryOp,
 };
 
+mod root_projections;
+use root_projections::ParameterAssertionRoot;
+
 /// One contiguous run of the parameter coordinates read by an action program.
 #[derive(Debug, Serialize)]
 struct ParameterAssertionRun {
@@ -31,6 +34,7 @@ struct ParameterAssertionRead {
 #[derive(Debug, Default, Serialize)]
 pub struct ParameterAssertionReuse {
     programs: Vec<ParameterAssertionRead>,
+    roots: Vec<ParameterAssertionRoot>,
     snapshot_cells: usize,
 }
 
@@ -54,6 +58,21 @@ impl ParameterAssertionReceipts {
 
     pub fn is_empty(&self) -> bool {
         self.plan.programs.is_empty()
+    }
+
+    /// Read the complete root projection of a retained successful action
+    /// at this exact input tuple. A miss retains the original root program.
+    pub fn root_outputs(&mut self, program: usize, parameters: &[f64]) -> Option<&[f64]> {
+        let root_index = self
+            .plan
+            .roots
+            .binary_search_by_key(&program, |root| root.program())
+            .ok()?;
+        let action_program = self.plan.roots[root_index].action_program();
+        if !self.reuse(action_program, parameters) {
+            return None;
+        }
+        Some(self.plan.roots[root_index].output_values())
     }
 
     fn index(&self, program: usize) -> Option<usize> {
@@ -151,6 +170,7 @@ impl ParameterAssertionReuse {
                 action_indices,
             });
         }
+        plan.roots = root_projections::derive(model, &plan.programs);
         plan
     }
 }
@@ -232,6 +252,11 @@ fn parameter_reads(ops: &[LinearOp]) -> Option<(Vec<Range<usize>>, usize)> {
             _ => return None,
         }
     }
+    Some((merge_parameter_reads(reads), observation?))
+}
+
+fn merge_parameter_reads(mut reads: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    reads.retain(|range| !range.is_empty());
     reads.sort_unstable_by_key(|range| range.start);
     let mut merged: Vec<Range<usize>> = Vec::new();
     for read in reads {
@@ -243,7 +268,7 @@ fn parameter_reads(ops: &[LinearOp]) -> Option<(Vec<Range<usize>>, usize)> {
             merged.push(read);
         }
     }
-    Some((merged, observation?))
+    merged
 }
 
 fn parameter_range(model: &SolveModel, range: &Range<usize>) -> bool {

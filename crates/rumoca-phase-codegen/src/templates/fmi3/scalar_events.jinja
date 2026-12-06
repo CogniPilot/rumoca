@@ -203,8 +203,14 @@ static const bool rmc_root_algebraic[{{ [nroots, 1]|max }}] = { {% for root in e
 /* All root rows at the current coordinate, as Event Mode reads them. */
 static {{ prefix }}Status rmc_eval_roots(ModelInstance* m, double* roots) {
     (void)m; (void)roots;
+{%- set reuse = (fmi.parameter_assertion_reuse|default({})).roots|default([]) %}
 {%- for program in solve.events.root_plan.programs %}
-    {
+{%- set projection = reuse | selectattr("program", "equalto", loop.index0) | first | default(none) %}
+    {% if projection %}if (rmc_assertion_receipt_{{ projection.action_program }}(m)) {
+{%- for output in projection.outputs %}
+        { const uint64_t bits = UINT64_C({{ output.bits }}); memcpy(&roots[{{ output.index }}], &bits, sizeof bits); }
+{%- endfor %}
+    } else {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "roots", prefix ~ "Error", observation_mode=0) }}

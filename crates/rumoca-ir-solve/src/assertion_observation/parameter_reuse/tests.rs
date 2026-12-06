@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    ScalarProgramBlock, SolveArithmeticProfile, SolveAssertionActionProjection,
+    Reg, ScalarProgramBlock, SolveArithmeticProfile, SolveAssertionActionProjection,
     SolveAssertionObservationSite, SolveEventAction, SolveEventMessage, SolveEventMessagePart,
     SolveIntegerDomain, SolvePureCallIdentity, SolvePureCallOutput, SolvePureCallTable,
     SolveRealFormat, SolveScalarType, SolveValue, SolveValueType, SolveVariableDeclaration,
@@ -143,5 +143,58 @@ fn live_inputs_time_discrete_memory_and_warnings_keep_their_observations() {
     ] {
         let model = fixture(operation, role, level);
         assert!(ParameterAssertionReceipts::new(&model).is_empty());
+    }
+}
+
+fn add_root(model: &mut SolveModel, root_input: LinearOp, root_on_success: Reg) {
+    let actions = &model.problem.events.action_conditions;
+    let root = vec![
+        root_input,
+        actions.programs()[0][1].clone(),
+        LinearOp::Const {
+            dst: 2,
+            value: -1.0,
+        },
+        LinearOp::Const { dst: 3, value: 1.0 },
+        LinearOp::Select {
+            dst: 4,
+            cond: 1,
+            if_true: root_on_success,
+            if_false: 3,
+        },
+        LinearOp::StoreOutput { src: 4 },
+    ];
+    let span = actions.program_span(0).unwrap();
+    model.problem.events.root_conditions =
+        ScalarProgramBlock::with_program_spans(vec![root], vec![span]).unwrap();
+}
+
+#[test]
+fn roots_can_only_read_the_matching_successful_action_at_identical_bits() {
+    let load = |index| LinearOp::LoadP { dst: 0, index };
+    let mut model = fixture(
+        load(0),
+        SolveVariableStorageRole::Parameter,
+        SolveAssertionLevel::Error,
+    );
+    add_root(&mut model, load(0), 2);
+    let mut cache = ParameterAssertionReceipts::new(&model);
+    let parameters = [2.0, 4.0];
+    assert!(cache.root_outputs(0, &parameters).is_none());
+    cache.record(0, &parameters, &[(0, 0)], &[1.0]);
+    assert!(cache.root_outputs(0, &parameters).is_none());
+    cache.record(0, &parameters, &[(0, 0)], &[0.0]);
+    assert_eq!(cache.root_outputs(0, &parameters), Some(&[-1.0][..]));
+    assert!(cache.root_outputs(0, &[3.0, 4.0]).is_none());
+
+    for (root_input, root_on_success) in [
+        (load(1), 2),
+        (load(0), 0),
+        (LinearOp::LoadTime { dst: 0 }, 2),
+    ] {
+        add_root(&mut model, root_input, root_on_success);
+        let mut cache = ParameterAssertionReceipts::new(&model);
+        cache.record(0, &parameters, &[(0, 0)], &[0.0]);
+        assert!(cache.root_outputs(0, &parameters).is_none());
     }
 }
