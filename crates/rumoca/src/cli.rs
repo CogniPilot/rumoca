@@ -1516,6 +1516,7 @@ fn run_direct_simulation(args: SimCommandArgs) -> Result<()> {
         let workspace_root = discover_workspace_root_for_model_file(&input.model_file);
         return run_sim_inspection(&args, kind, &result, &model, workspace_root.as_deref());
     }
+    let result = simulation_input(result);
     let workspace_root = discover_workspace_root_for_model_file(&input.model_file);
     let solver = simulate_solver_or_auto(args.solver, result.experiment_solver.as_deref())?;
     if args.serve_stdio {
@@ -1761,6 +1762,17 @@ pub(crate) fn compile_dae_with_inferred_model(
         .source_roots(&source_roots);
     let result = compiler.compile_file_dae(&args.model_file)?;
     Ok((result, model))
+}
+
+/// `result` for a caller that only simulates it: the flat model is released.
+///
+/// Simulation reads the DAE and the experiment annotations of a compile
+/// result, never its flat model, which holds every scalarized equation and so
+/// grows with the model. Released before preparation, it no longer stays
+/// alive beside the solve IR and the compiled code through the whole run.
+pub(crate) fn simulation_input(mut result: DaeCompilationResult) -> DaeCompilationResult {
+    result.flat = std::sync::Arc::default();
+    result
 }
 
 /// In-memory counterpart to [`compile_with_inferred_model`]: compile `source`

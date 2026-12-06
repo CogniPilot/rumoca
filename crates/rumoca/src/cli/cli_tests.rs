@@ -961,3 +961,28 @@ fn cli_parses_the_new_inspection_kinds() {
         }
     }
 }
+
+/// A direct simulation reads only the DAE and the experiment annotations of
+/// its compile result, so it releases the flat model, which grows with every
+/// scalarized equation, before preparation instead of keeping it alive
+/// through preparation and the run.
+#[test]
+fn simulation_input_releases_the_flat_model_and_keeps_the_dae() {
+    let source = "model M\n  Real x(start = 1, fixed = true);\nequation\n  der(x) = -x;\n  annotation(experiment(StopTime = 2));\nend M;\n";
+    let result = Compiler::new()
+        .model("M")
+        .compile_str_dae(source, "M.mo")
+        .expect("compile the decay model");
+    assert!(
+        !result.flat.variables.is_empty(),
+        "the compile result carries its flat model"
+    );
+    let flat = std::sync::Arc::downgrade(&result.flat);
+    let dae = std::sync::Arc::clone(&result.dae);
+
+    let input = simulation_input(result);
+
+    assert!(flat.upgrade().is_none(), "the flat model is freed");
+    assert!(std::sync::Arc::ptr_eq(&input.dae, &dae));
+    assert_eq!(input.experiment_stop_time, Some(2.0));
+}

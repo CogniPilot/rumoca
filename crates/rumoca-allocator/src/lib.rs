@@ -35,6 +35,18 @@ use mimalloc::MiMalloc;
 /// arenas), so large heaps do not fragment into many small arenas.
 pub const MIMALLOC_ARENA_RESERVE_KIB: usize = 64 * 1024;
 
+/// Largest object mimalloc places in an arena, in KiB (32 MiB).
+///
+/// mimalloc's default is 2 GiB. An arena allocates within 32 MiB chunks, so a
+/// larger object needs a run of free chunks, and when no arena has one,
+/// mimalloc reserves a new arena sized for it (the request plus one chunk).
+/// Arenas are never returned to the operating system: after such an object
+/// is freed its pages are purged but the address space stays reserved, so a
+/// run whose large buffers grow step by step reserves an arena per step. At
+/// 32 MiB, the chunk size, every object that would span chunks is mapped by
+/// the operating system on its own and unmapped when it is freed.
+pub const MIMALLOC_ARENA_MAX_OBJECT_KIB: usize = 32 * 1024;
+
 /// Upper bound on the number of glibc malloc arenas.
 ///
 /// Rust heap allocations go to mimalloc; glibc malloc is reached only by libc
@@ -46,8 +58,8 @@ pub const MIMALLOC_ARENA_RESERVE_KIB: usize = 64 * 1024;
 pub const GLIBC_MALLOC_ARENA_MAX: i32 = 1;
 
 /// The global allocator of every Rumoca executable: mimalloc with the fixed
-/// startup configuration of [`MIMALLOC_ARENA_RESERVE_KIB`] and
-/// [`GLIBC_MALLOC_ARENA_MAX`].
+/// startup configuration of [`MIMALLOC_ARENA_RESERVE_KIB`],
+/// [`MIMALLOC_ARENA_MAX_OBJECT_KIB`] and [`GLIBC_MALLOC_ARENA_MAX`].
 ///
 /// ```
 /// #[global_allocator]
@@ -65,6 +77,8 @@ pub struct ProcessAllocator;
 pub enum ProcessAllocatorError {
     /// mimalloc did not report [`MIMALLOC_ARENA_RESERVE_KIB`] after it was set.
     ArenaReserveNotApplied,
+    /// mimalloc did not report [`MIMALLOC_ARENA_MAX_OBJECT_KIB`] after it was set.
+    ArenaMaxObjectSizeNotApplied,
     /// glibc `mallopt(M_ARENA_MAX, GLIBC_MALLOC_ARENA_MAX)` reported failure.
     MallocArenaMaxRejected,
 }
@@ -76,6 +90,10 @@ impl ProcessAllocatorError {
             Self::ArenaReserveNotApplied => {
                 "rumoca: process allocator configuration failed: \
 mimalloc did not apply the fixed arena reserve\n"
+            }
+            Self::ArenaMaxObjectSizeNotApplied => {
+                "rumoca: process allocator configuration failed: \
+mimalloc did not apply the fixed arena object size limit\n"
             }
             Self::MallocArenaMaxRejected => {
                 "rumoca: process allocator configuration failed: \
@@ -134,11 +152,14 @@ mod startup {
 
     use libmimalloc_sys::{mi_option_get, mi_option_set, mi_option_t};
 
-    use super::{MIMALLOC_ARENA_RESERVE_KIB, ProcessAllocatorError};
+    use super::{MIMALLOC_ARENA_MAX_OBJECT_KIB, MIMALLOC_ARENA_RESERVE_KIB, ProcessAllocatorError};
 
     /// Position of `mi_option_arena_reserve` in mimalloc v3's `mi_option_t`
     /// (`mimalloc.h`); `libmimalloc-sys` does not name it.
     pub(crate) const MI_OPTION_ARENA_RESERVE: mi_option_t = 23;
+
+    /// Position of `mi_option_arena_max_object_size` in the same enum.
+    pub(crate) const MI_OPTION_ARENA_MAX_OBJECT_SIZE: mi_option_t = 45;
 
     /// Length of mimalloc v3's `mi_option_t`, the enum the index above was
     /// read from. A mimalloc with a different option list fails to build here
@@ -169,21 +190,35 @@ mod startup {
         });
     }
 
-    /// Sets both fixed options and verifies that each took effect.
+    /// Sets every fixed option and verifies that each took effect.
     pub(crate) fn configure() -> Result<(), ProcessAllocatorError> {
-        let reserve_kib = std::ffi::c_long::try_from(MIMALLOC_ARENA_RESERVE_KIB)
-            .map_err(|_| ProcessAllocatorError::ArenaReserveNotApplied)?;
+        set_mimalloc_option(
+            MI_OPTION_ARENA_RESERVE,
+            MIMALLOC_ARENA_RESERVE_KIB,
+            ProcessAllocatorError::ArenaReserveNotApplied,
+        )?;
+        set_mimalloc_option(
+            MI_OPTION_ARENA_MAX_OBJECT_SIZE,
+            MIMALLOC_ARENA_MAX_OBJECT_KIB,
+            ProcessAllocatorError::ArenaMaxObjectSizeNotApplied,
+        )?;
+        bound_glibc_arenas()
+    }
+
+    fn set_mimalloc_option(
+        option: mi_option_t,
+        value: usize,
+        error: ProcessAllocatorError,
+    ) -> Result<(), ProcessAllocatorError> {
+        let value = std::ffi::c_long::try_from(value).map_err(|_| error)?;
         // SAFETY: option setters take plain integers and do not allocate; this
         // runs before any other thread exists (first allocation of the process)
         // or under `Once`, which serializes it.
         let applied = unsafe {
-            mi_option_set(MI_OPTION_ARENA_RESERVE, reserve_kib);
-            mi_option_get(MI_OPTION_ARENA_RESERVE)
+            mi_option_set(option, value);
+            mi_option_get(option)
         };
-        if applied != reserve_kib {
-            return Err(ProcessAllocatorError::ArenaReserveNotApplied);
-        }
-        bound_glibc_arenas()
+        if applied == value { Ok(()) } else { Err(error) }
     }
 
     #[cfg(target_env = "gnu")]
@@ -222,30 +257,59 @@ mod startup {
 mod tests {
     use libmimalloc_sys::mi_option_get;
 
-    use super::MIMALLOC_ARENA_RESERVE_KIB;
-    use super::startup::{MI_OPTION_ARENA_RESERVE, configure};
+    use super::startup::{MI_OPTION_ARENA_MAX_OBJECT_SIZE, MI_OPTION_ARENA_RESERVE, configure};
+    use super::{MIMALLOC_ARENA_MAX_OBJECT_KIB, MIMALLOC_ARENA_RESERVE_KIB};
 
     /// mimalloc v3's built-in 64-bit arena reserve, in KiB (`options.c`).
     const MIMALLOC_DEFAULT_ARENA_RESERVE_KIB: std::ffi::c_long = 1024 * 1024;
 
+    /// mimalloc v3's built-in 64-bit arena object limit, in KiB (`options.c`):
+    /// 64 chunks of 32 MiB, 2 GiB.
+    const MIMALLOC_DEFAULT_ARENA_MAX_OBJECT_KIB: std::ffi::c_long = 2 * 1024 * 1024;
+
     /// The test harness does not install `ProcessAllocator`, so mimalloc here
-    /// still has its defaults: the index must name the 1 GiB arena reserve
-    /// before `configure` and the fixed reserve after it.
+    /// still has its defaults: each index must name its option's built-in
+    /// default before `configure` and the fixed value after it. One test, as
+    /// the options are process-global.
     #[cfg(target_pointer_width = "64")]
     #[test]
-    fn the_arena_reserve_index_names_mimallocs_arena_reserve_and_configure_sets_it() {
-        assert!(
-            std::env::var_os("MIMALLOC_ARENA_RESERVE").is_none(),
-            "run without MIMALLOC_ARENA_RESERVE so mimalloc's built-in default is observable"
+    fn the_option_indices_name_mimallocs_options_and_configure_sets_them() {
+        for variable in ["MIMALLOC_ARENA_RESERVE", "MIMALLOC_ARENA_MAX_OBJECT_SIZE"] {
+            assert!(
+                std::env::var_os(variable).is_none(),
+                "run without {variable} so mimalloc's built-in default is observable"
+            );
+        }
+        // SAFETY: reads options; no other test in this crate touches options.
+        let defaults = unsafe {
+            (
+                mi_option_get(MI_OPTION_ARENA_RESERVE),
+                mi_option_get(MI_OPTION_ARENA_MAX_OBJECT_SIZE),
+            )
+        };
+        assert_eq!(
+            defaults,
+            (
+                MIMALLOC_DEFAULT_ARENA_RESERVE_KIB,
+                MIMALLOC_DEFAULT_ARENA_MAX_OBJECT_KIB
+            )
         );
-        // SAFETY: reads an option; no other test in this crate touches options.
-        let default = unsafe { mi_option_get(MI_OPTION_ARENA_RESERVE) };
-        assert_eq!(default, MIMALLOC_DEFAULT_ARENA_RESERVE_KIB);
 
         configure().expect("the fixed allocator configuration applies on Linux");
 
         // SAFETY: as above.
-        let applied = unsafe { mi_option_get(MI_OPTION_ARENA_RESERVE) };
-        assert_eq!(applied, MIMALLOC_ARENA_RESERVE_KIB as std::ffi::c_long);
+        let applied = unsafe {
+            (
+                mi_option_get(MI_OPTION_ARENA_RESERVE),
+                mi_option_get(MI_OPTION_ARENA_MAX_OBJECT_SIZE),
+            )
+        };
+        assert_eq!(
+            applied,
+            (
+                MIMALLOC_ARENA_RESERVE_KIB as std::ffi::c_long,
+                MIMALLOC_ARENA_MAX_OBJECT_KIB as std::ffi::c_long
+            )
+        );
     }
 }
