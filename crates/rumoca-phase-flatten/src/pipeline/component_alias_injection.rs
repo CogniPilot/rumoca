@@ -563,6 +563,13 @@ fn inject_component_static_constants(
     );
     inject_component_enclosing_class_constants(tree, class_index, comp_scope, class_context, ctx);
 
+    // MLS 3.7 §7.3: a redeclared element replaces its declaration in this
+    // instance, so the declaration's default package never holds values here.
+    let redeclared: Vec<&str> = comp
+        .class_overrides
+        .values()
+        .map(|class_override| class_override.alias.as_str())
+        .collect();
     for scan_class in classes_to_scan.iter().rev().copied() {
         let scan_context = scan_class
             .def_id
@@ -571,7 +578,7 @@ fn inject_component_static_constants(
         inject_scan_class_static_constants(
             tree,
             class_index,
-            comp_scope,
+            (comp_scope, &redeclared),
             scan_class,
             &scan_context,
             ctx,
@@ -591,10 +598,14 @@ fn inject_component_static_constants(
     );
 }
 
+/// The constants a component's class (`scan_class`, one of its ancestors)
+/// declares, in the component's scope. Its nested classes the component
+/// `redeclared` are skipped: their declared defaults would overwrite the
+/// replacement's constants, which the class overrides inject.
 fn inject_scan_class_static_constants(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
-    comp_scope: &str,
+    (comp_scope, redeclared): (&str, &[&str]),
     scan_class: &ClassDef,
     scan_context: &str,
     ctx: &mut Context,
@@ -602,6 +613,9 @@ fn inject_scan_class_static_constants(
     inject_class_extends_constants(tree, class_index, comp_scope, scan_class, scan_context, ctx);
 
     for (nested_name, nested_class) in &scan_class.classes {
+        if redeclared.contains(&nested_name.as_str()) {
+            continue;
+        }
         let nested_scope = format!("{comp_scope}.{nested_name}");
         inject_nested_class_constants(
             tree,
