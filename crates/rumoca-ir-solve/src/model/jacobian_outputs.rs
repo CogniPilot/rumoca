@@ -1,6 +1,6 @@
 //! Construction-owned logical output projections of residual and JVP programs.
 
-mod program_effects;
+use crate::linear_op::program_effects;
 mod projection_application;
 mod seed_domain;
 

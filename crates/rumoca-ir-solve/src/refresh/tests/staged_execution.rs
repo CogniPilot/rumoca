@@ -416,3 +416,36 @@ fn a_history_copy_keeps_the_projection_only_while_the_refresh_reads_no_history()
         );
     }
 }
+
+#[test]
+fn endpoint_remainder_requires_the_predecessors_own_dependencies_to_be_settled() {
+    let proof_for = |first: usize| {
+        let mut full = two_row_dynamic_plan();
+        full.causal_seed_rows = full.dynamic_causal_seed_rows.clone();
+        full.causal_solution_certified = true;
+        let mut derivative = full.clone();
+        derivative.causal_seed_rows = selection(2, [first]);
+        derivative.dynamic_causal_seed_rows = selection(2, [first]);
+        ContinuousRefreshOwners::checked_for_source(
+            &two_output_source(true),
+            full,
+            derivative,
+            RefreshPlan::default(),
+            RefreshPlan::default(),
+            RefreshPlan::default(),
+            Vec::new(),
+        )
+        .unwrap()
+    };
+    let structural = crate::ContinuousStructuralArtifacts::default();
+    let ordered = proof_for(0);
+    let steps = ordered
+        .algebraic_remainder_steps(&structural)
+        .expect("first coordinate already settled");
+    assert_eq!(settled(&ordered, &steps), ["assign [1]"]);
+    let reversed = proof_for(1);
+    assert!(
+        reversed.algebraic_remainder_steps(&structural).is_none(),
+        "the second output reads the first one, which a derivative-only refresh has not settled"
+    );
+}

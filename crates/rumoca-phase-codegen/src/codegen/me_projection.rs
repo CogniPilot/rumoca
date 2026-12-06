@@ -471,6 +471,7 @@ fn chart_value(
     (chart, implicit, seed_len): (usize, &PreparedScalarProgramBlock, usize),
     tables: &mut ComponentTables,
     seed_blocks: Option<&mut Vec<(usize, usize)>>,
+    endpoint_derivative: bool,
 ) -> Result<Value, CodegenError> {
     let plans = chart_plans(&system.problem, &system.artifacts)?;
     let tangent_jvp = rumoca_eval_solve::to_scalar_program_block(
@@ -492,6 +493,24 @@ fn chart_value(
     let assignments = &mut tables.assignments;
     let derivative = plan_value(plans[0].0, &plans[0].1, &mut catalog, assignments)?;
     let algebraic = plan_value(plans[1].0, &plans[1].1, &mut catalog, assignments)?;
+    let owners = &system.problem.continuous.refresh_owners;
+    let remainder = if endpoint_derivative
+        && let Some(steps) = system
+            .problem
+            .accepted_endpoint_remainder(&system.artifacts.continuous.structural)
+    {
+        let relation = owners
+            .algebraic_after_derivative()
+            .expect("checked remainder");
+        Some(plan_value(
+            relation.remainder(),
+            &steps,
+            &mut catalog,
+            assignments,
+        )?)
+    } else {
+        None
+    };
     if let Some(seed_blocks) = seed_blocks {
         for &canonical in &plans[1].0.simultaneous_block_indices {
             seed_blocks.push((catalog.intern(canonical)?, canonical));
@@ -506,6 +525,7 @@ fn chart_value(
         derivative => derivative,
         algebraic => algebraic,
         rhs => rhs,
+        derivative_remainder => remainder,
     })
 }
 
@@ -584,7 +604,13 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         .enumerate()
         .map(|(chart, (system, implicit))| {
             let seeds = (chart == 0 && settled_init).then_some(&mut seed_blocks);
-            chart_value(system, (chart, implicit, seed_len), &mut tables, seeds)
+            chart_value(
+                system,
+                (chart, implicit, seed_len),
+                &mut tables,
+                seeds,
+                !switching && component.uses_endpoint_derivative(),
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
     let switch_records = if switching {
@@ -630,6 +656,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
     Ok(minijinja::context! {
         derivative => charts[0].get_attr("derivative")?,
         algebraic => charts[0].get_attr("algebraic")?,
+        derivative_remainder => charts[0].get_attr("derivative_remainder")?,
         charts => charts,
         switching => switching.then(|| Value::from_serialize(&switch_records)),
         blocks => Value::from_serialize(&records),

@@ -49,6 +49,41 @@ impl RefreshRollback {
 }
 
 impl SolveProblem {
+    /// Assignment-only algebraic remainder at the unchanged coordinate of a
+    /// successful causal derivative evaluation. Reject any predecessor whose
+    /// successful execution could have observable effects if repeated.
+    pub fn accepted_endpoint_remainder(
+        &self,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> Option<Vec<StagedRefreshStep<'_>>> {
+        let owners = &self.continuous.refresh_owners;
+        let remainder = owners.algebraic_remainder_steps(structural)?;
+        let derivative = owners.derivative();
+        let before = owners
+            .staged_refresh_steps(derivative, derivative.stage_schedule(structural))
+            .ok()?;
+        for step in before {
+            let StagedRefreshStep::Assignments(schedule) = step else {
+                return None;
+            };
+            for &id in schedule.program_ids() {
+                let assignment = owners.exact_assignment_program(id)?;
+                for (lane, &target) in assignment.target_indices().iter().enumerate() {
+                    if assignment.assignment_y_dependencies(lane)?.contains(target) {
+                        return None;
+                    }
+                }
+                let program = assignment.bind_source(&self.continuous.implicit_rhs).ok()?;
+                if !crate::linear_op::program_effects::success_can_be_reused(
+                    program.source_prefix().ok()?,
+                ) {
+                    return None;
+                }
+            }
+        }
+        Some(remainder)
+    }
+
     /// Whether `program`'s source reads no history destination; `None` when
     /// the program is not bound to this problem's source.
     fn reads_no_history(
@@ -75,12 +110,19 @@ impl SolveProblem {
         structural: &ContinuousStructuralArtifacts,
     ) -> Option<RefreshRollback> {
         let owners = &self.continuous.refresh_owners;
-        if !std::ptr::eq(plan, owners.algebraic()) && !std::ptr::eq(plan, owners.derivative()) {
-            return None;
-        }
-        let steps = owners
-            .staged_refresh_steps(plan, plan.stage_schedule(structural))
-            .ok()?;
+        let steps =
+            if std::ptr::eq(plan, owners.algebraic()) || std::ptr::eq(plan, owners.derivative()) {
+                owners
+                    .staged_refresh_steps(plan, plan.stage_schedule(structural))
+                    .ok()?
+            } else if owners
+                .algebraic_after_derivative()
+                .is_some_and(|r| std::ptr::eq(plan, r.remainder()))
+            {
+                owners.algebraic_remainder_steps(structural)?
+            } else {
+                return None;
+            };
         let blocks = self
             .continuous
             .algebraic_projection_plan

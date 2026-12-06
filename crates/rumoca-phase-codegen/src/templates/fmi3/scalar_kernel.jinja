@@ -915,7 +915,15 @@ static {{ prefix }}Status initialize_assertions(ModelInstance* m) {
     return report_warnings(m);
 }
 {%- endif %}
-static {{ prefix }}Status settle_assertion_event(ModelInstance* m, bool update_history) {
+static {{ prefix }}Status settle_assertion_event(ModelInstance* m, bool update_history, bool derivative_at_endpoint) {
+#ifdef RMC_DOPRI_ENDPOINT_REMAINDER
+    if (derivative_at_endpoint && RMC_DOPRI_ENDPOINT_REMAINDER(m)) {
+        if (m->assertion_failed || rmc_endpoint_remainder(m) != {{ prefix }}OK ||
+            (m->assertions_initialized && check_assertions(m) != {{ prefix }}OK)) return {{ prefix }}Error;
+    } else
+#else
+    (void)derivative_at_endpoint;
+#endif
     if (settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- if accepted and not scalar_events %}
     if (m->assertions_initialized && check_accepted_assertions_at(m, false) != {{ prefix }}OK) return {{ prefix }}Error;
@@ -1161,7 +1169,7 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
         start = next;
     }
     m->time = end;
-    const {{ prefix }}Status settled = settle_assertion_event(m, update_history);
+    const {{ prefix }}Status settled = settle_assertion_event(m, update_history, false);
     if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
     return settled;
 }
@@ -1214,6 +1222,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
     double t = start;
     double h = m->rmc_cs_substep > 0.0 ? fmin(m->rmc_cs_substep, step) : step;
     bool start_derivative = false;
+    bool derivative_at_endpoint = false;
     /* Whether the latest attempt was rejected for a non-finite trial stage, so
        a step that runs out of retries says why. */
     bool retrying_nonfinite = false;
@@ -1278,6 +1287,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             /* First same as last: the seventh stage is the derivative at the
                accepted state. */
             for (size_t i = 0; i < n; ++i) k[0][i] = k[6][i];
+            derivative_at_endpoint = last;
             if (!last) m->rmc_cs_substep = h * factor;
             t = last ? end : t + h;
 {%- if fmi.accepted_assertions and not fmi.scalar_events %}
@@ -1291,7 +1301,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
         h *= factor;
     }
     m->time = end;
-    const {{ prefix }}Status settled = settle_assertion_event(m, update_history);
+    const {{ prefix }}Status settled = settle_assertion_event(m, update_history, derivative_at_endpoint);
     if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
     return settled;
 }

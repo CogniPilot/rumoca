@@ -272,6 +272,11 @@ impl FmiCCodegenView {
         self
     }
 
+    /// Whether the last trial derivative is evaluated at the accepted state.
+    pub fn has_endpoint_derivative(&self) -> bool {
+        self.co_simulation().has_endpoint_derivative()
+    }
+
     fn co_simulation(&self) -> super::CoSimulationStepPlan {
         if let Some(step) = self.fixed_step {
             return super::CoSimulationStepPlan::fixed_step(step);

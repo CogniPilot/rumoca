@@ -3034,6 +3034,10 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
 {%- else %}
 {{ refresh_function("refresh_derivative_values" ~ plan_suffix, me.derivative, prefix, me.kernel, device=device, retain_static=retain_static) }}
 {{ refresh_function("refresh_algebraics" ~ plan_suffix, me.algebraic, prefix, me.kernel, device=device) }}
+{%- if not device and me.derivative_remainder %}
+#define RMC_DOPRI_ENDPOINT_REMAINDER(m) {% if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %}(!(m)->rmc_seeding){% else %}true{% endif %}
+{{ refresh_function("rmc_endpoint_remainder", me.derivative_remainder, prefix, me.kernel, device=device) }}
+{%- endif %}
 {%- endif %}
 {{ committed_seed(me, prefix, device=device) }}
 {{ initialization_kernel(me, prefix, device=device) }}
