@@ -33,7 +33,7 @@ protected
     Boolean converged;
     Integer steps[2];
   algorithm
-    (acceleration, force, converged, steps) := Rumoca.Collision.UnilateralSolver.solveTwoBlocks(
+    (acceleration, force, converged, steps) := Rumoca.Collision.UnilateralSolver.solveTwoBlocksWithStatistics(
       20, 10, mass, jacobian, regularization, reference, free, frictionLimit, warmAcceleration,
       scaledTolerance);
     convergence := if converged then 1 else 0;

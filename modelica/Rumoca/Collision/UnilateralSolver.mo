@@ -21,6 +21,31 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     output Real acceleration[size(free, 1)];
     output Real force[size(reference, 1)] "Unilateral or bounded dry friction multipliers";
     output Boolean converged;
+  protected
+    Integer steps;
+  algorithm
+    (acceleration, force, converged, steps) := solveWithStatistics(
+      mass, jacobian, regularization, reference, free, tolerance, maxIterations,
+      frictionLimit, warmAcceleration, lineSearchTolerance, scaledTolerance);
+  end solve;
+
+  function solveWithStatistics "Solve and report the accepted Newton steps"
+    input Real mass[:, size(mass, 1)] "Symmetric positive-definite generalized mass";
+    input Real jacobian[:, size(mass, 1)] "Normal or friction pyramid row Jacobians";
+    input Real regularization[size(jacobian, 1)] "Positive diagonal constraint regularization";
+    input Real reference[size(jacobian, 1)] "Reference constraint accelerations";
+    input Real free[size(mass, 1)] "Acceleration in the absence of constraints";
+    input Real tolerance = 1e-10 "Maximum absolute gradient at the returned acceleration";
+    input Integer maxIterations = 24 "Maximum Newton steps";
+    input Real frictionLimit[size(reference, 1)] = zeros(size(reference, 1))
+      "Maximum dry friction magnitude, or zero for a unilateral row";
+    input Real warmAcceleration[size(free, 1)] = free
+      "Previous constrained acceleration, checked against the unconstrained start";
+    input Real lineSearchTolerance = 1e-26 "Solver tolerance times the line search tolerance";
+    input Real scaledTolerance = 0 "Positive to use inertia-scaled primal Newton termination";
+    output Real acceleration[size(free, 1)];
+    output Real force[size(reference, 1)] "Unilateral or bounded dry friction multipliers";
+    output Boolean converged;
     output Integer steps "Accepted Newton steps";
   protected
     Real residual[size(reference, 1)];
@@ -152,9 +177,31 @@ The caller supplies the assembled rows and maps the resulting multipliers to
 physical contact wrenches. Equality rows and elliptic cones require different
 cost terms.</p>
 </html>"));
-  end solve;
+  end solveWithStatistics;
 
-  function solveTwoBlocks "Use two supplied inertia blocks when all constraints respect their boundary"
+  function solveTwoBlocks "Use two inertia blocks when all constraints respect their boundary"
+    input Integer split "Number of coordinates in the first block";
+    input Integer secondRowCapacity "Maximum constraint rows to pack for the second block";
+    input Real mass[:, size(mass, 1)];
+    input Real jacobian[:, size(mass, 1)];
+    input Real regularization[size(jacobian, 1)];
+    input Real reference[size(jacobian, 1)];
+    input Real free[size(mass, 1)];
+    input Real frictionLimit[size(jacobian, 1)];
+    input Real warmAcceleration[size(mass, 1)];
+    input Real scaledTolerance = 0;
+    output Real acceleration[size(free, 1)];
+    output Real force[size(reference, 1)];
+    output Boolean converged;
+  protected
+    Integer steps[2];
+  algorithm
+    (acceleration, force, converged, steps) := solveTwoBlocksWithStatistics(
+      split, secondRowCapacity, mass, jacobian, regularization, reference, free, frictionLimit,
+      warmAcceleration, scaledTolerance);
+  end solveTwoBlocks;
+
+  function solveTwoBlocksWithStatistics "Solve two blocks and report the Newton steps"
     input Integer split "Number of coordinates in the first block";
     input Integer secondRowCapacity "Maximum constraint rows to pack for the second block";
     input Real mass[:, size(mass, 1)];
@@ -205,19 +252,19 @@ cost terms.</p>
       end for;
     end if;
     if not separate then
-      (acceleration, force, converged, firstSteps) := solve(mass, jacobian, regularization, reference, free,
+      (acceleration, force, converged, firstSteps) := solveWithStatistics(mass, jacobian, regularization, reference, free,
         frictionLimit=frictionLimit, warmAcceleration=warmAcceleration, scaledTolerance=scaledTolerance);
       steps := {firstSteps, 0};
       return;
     end if;
 
-    (firstAcceleration, force, firstConverged, firstSteps) := solve(
+    (firstAcceleration, force, firstConverged, firstSteps) := solveWithStatistics(
       mass[1:split, 1:split], jacobian[:, 1:split], regularization,
       {if inSecondBlock[row] then 0 else reference[row] for row in 1:rows},
       free[1:split], frictionLimit={if inSecondBlock[row] then 0 else frictionLimit[row] for row in 1:rows},
       warmAcceleration=warmAcceleration[1:split], scaledTolerance=scaledTolerance);
     if secondCount > 0 then
-      (secondAcceleration, secondForce, secondConverged, secondSteps) := solve(
+      (secondAcceleration, secondForce, secondConverged, secondSteps) := solveWithStatistics(
         mass[split+1:dofs, split+1:dofs],
         {{if i <= secondCount then jacobian[secondRows[i], j] else 0
           for j in split+1:dofs} for i in 1:secondRowCapacity},
@@ -237,7 +284,7 @@ cost terms.</p>
     acceleration := cat(1, firstAcceleration, secondAcceleration);
     converged := firstConverged and secondConverged;
     steps := {firstSteps, secondSteps};
-  end solveTwoBlocks;
+  end solveTwoBlocksWithStatistics;
 
 protected
   function projectedResidual
