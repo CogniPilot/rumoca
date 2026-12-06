@@ -183,12 +183,51 @@ impl<'dae> ScalarSelector<'dae> {
         )
     }
 
+    /// The base scalar an indexed read selects at run time. A subscript that
+    /// reads a tunable parameter is not compile-time computable: the
+    /// parameter's declared binding is only its start value, so the caller
+    /// selects the element from the runtime parameter vector instead.
     pub(super) fn indexed_base_scalar(
         &self,
         base: dae::ExprId<'dae>,
         subscripts: dae::SubscriptsView<'dae>,
         result_dimensions: &[u32],
         result_scalar: usize,
+    ) -> Result<usize, LowerError> {
+        self.indexed_base_scalar_as(
+            base,
+            subscripts,
+            result_dimensions,
+            result_scalar,
+            IntegerRead::Selection,
+        )
+    }
+
+    /// The base scalar an indexed read selects in the model as written, for a
+    /// declared-value probe; see [`Self::integer`].
+    pub(super) fn probed_indexed_base_scalar(
+        &self,
+        base: dae::ExprId<'dae>,
+        subscripts: dae::SubscriptsView<'dae>,
+        result_dimensions: &[u32],
+        result_scalar: usize,
+    ) -> Result<usize, LowerError> {
+        self.indexed_base_scalar_as(
+            base,
+            subscripts,
+            result_dimensions,
+            result_scalar,
+            IntegerRead::Probe,
+        )
+    }
+
+    fn indexed_base_scalar_as(
+        &self,
+        base: dae::ExprId<'dae>,
+        subscripts: dae::SubscriptsView<'dae>,
+        result_dimensions: &[u32],
+        result_scalar: usize,
+        read: IntegerRead,
     ) -> Result<usize, LowerError> {
         let base_dimensions = self.node(base).value_type().dimensions();
         let result_coordinates = row_major_coordinates(result_dimensions, result_scalar)
@@ -206,7 +245,7 @@ impl<'dae> ScalarSelector<'dae> {
                     expression,
                     provenance,
                 }) => {
-                    let index = self.integer(expression, 0)?;
+                    let index = self.integer_as(expression, 0, read)?;
                     base_coordinates.push(checked_index(index, extent, provenance.span())?);
                 }
                 Some(dae::SubscriptView::Whole { .. }) | None => {
@@ -223,7 +262,7 @@ impl<'dae> ScalarSelector<'dae> {
                         result_axis,
                         provenance.span(),
                     )?;
-                    let index = self.integer(expression, slice_scalar)?;
+                    let index = self.integer_as(expression, slice_scalar, read)?;
                     base_coordinates.push(checked_index(index, extent, provenance.span())?);
                     result_axis = end;
                 }
@@ -417,6 +456,15 @@ impl<'dae> ScalarSelector<'dae> {
         expression: dae::ExprId<'dae>,
         scalar: usize,
     ) -> Result<i64, LowerError> {
+        self.integer_as(expression, scalar, IntegerRead::Probe)
+    }
+
+    fn integer_as(
+        &self,
+        expression: dae::ExprId<'dae>,
+        scalar: usize,
+        read: IntegerRead,
+    ) -> Result<i64, LowerError> {
         let node = self.node(expression);
         let span = node.provenance().span();
         match node.operation() {
@@ -454,20 +502,10 @@ impl<'dae> ScalarSelector<'dae> {
                 })
             }
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter)) => {
-                let variable = self
-                    .view
-                    .variable(parameter.into())
-                    .expect("checked parameter coordinate resolves");
-                let binding = variable.binding().ok_or_else(|| {
-                    LowerError::non_computable(
-                        "runtime parameter cannot select a static array subscript",
-                        span,
-                    )
-                })?;
-                self.integer(binding, scalar)
+                self.parameter_integer(parameter, scalar, read, span)
             }
             dae::ExpressionOperation::Unary { operator, operand } => {
-                let value = self.integer(operand, scalar)?;
+                let value = self.integer_as(operand, scalar, read)?;
                 match operator {
                     dae::UnaryOperator::Plus => Ok(value),
                     dae::UnaryOperator::Negate => value
@@ -483,38 +521,69 @@ impl<'dae> ScalarSelector<'dae> {
                 self.check_scalar_binary_projection(operator, lhs, rhs, span)?;
                 integer_binary(
                     operator,
-                    self.integer(lhs, scalar)?,
-                    self.integer(rhs, scalar)?,
+                    self.integer_as(lhs, scalar, read)?,
+                    self.integer_as(rhs, scalar, read)?,
                     span,
                 )
             }
             dae::ExpressionOperation::Array(elements) => {
                 let first = elements.get(0).expect("checked array is nonempty");
                 let count = scalar_count(self.view, first);
-                self.integer(
+                self.integer_as(
                     elements
                         .get(scalar / count)
                         .expect("checked integer scalar selects an array element"),
                     scalar % count,
+                    read,
                 )
             }
             dae::ExpressionOperation::Comprehension { domain, body } => {
-                self.comprehension_integer(domain, body, scalar)
+                self.comprehension_integer(domain, body, scalar, read)
             }
             dae::ExpressionOperation::Index { base, subscripts } => {
-                let selected = self.indexed_base_scalar(
+                let selected = self.indexed_base_scalar_as(
                     base,
                     subscripts,
                     node.value_type().dimensions(),
                     scalar,
+                    read,
                 )?;
-                self.integer(base, selected)
+                self.integer_as(base, selected, read)
             }
             _ => Err(LowerError::non_computable(
                 "array subscript is not compile-time computable",
                 span,
             )),
         }
+    }
+
+    /// A parameter's integer value through its declared binding. A runtime
+    /// selection cannot read a tunable parameter that way: its binding is only
+    /// the start value a setter may replace.
+    fn parameter_integer(
+        &self,
+        parameter: dae::ParameterId<'dae>,
+        scalar: usize,
+        read: IntegerRead,
+        span: Span,
+    ) -> Result<i64, LowerError> {
+        let variable = self
+            .view
+            .variable(parameter.into())
+            .expect("checked parameter coordinate resolves");
+        if read == IntegerRead::Selection && variable.is_tunable() {
+            return Err(LowerError::non_computable(
+                "array subscript is not compile-time computable",
+                span,
+            ));
+        }
+        let binding = variable.binding().ok_or_else(|| {
+            LowerError::non_computable(
+                "runtime parameter cannot select a static array subscript",
+                span,
+            )
+        })?;
+        self.integer_as(binding, scalar, read)
     }
 
     /// A scalar projection cannot evaluate a contraction or matrix power by
@@ -548,6 +617,7 @@ impl<'dae> ScalarSelector<'dae> {
         domain: dae::DomainId<'dae>,
         body: dae::ExprId<'dae>,
         scalar: usize,
+        read: IntegerRead,
     ) -> Result<i64, LowerError> {
         let span = self.node(body).provenance().span();
         let count = scalar_count(self.view, body);
@@ -571,7 +641,7 @@ impl<'dae> ScalarSelector<'dae> {
             })?;
         let mut nested = self.clone();
         nested.domain_points.push((domain, values));
-        nested.integer(body, scalar % count)
+        nested.integer_as(body, scalar % count, read)
     }
 
     pub(in crate::lower) fn node(
@@ -582,4 +652,13 @@ impl<'dae> ScalarSelector<'dae> {
             .expression(expression)
             .expect("branded expression resolves in its DAE")
     }
+}
+
+/// Whether an integer read selects at run time or probes the model as written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IntegerRead {
+    /// A runtime element selection: a tunable parameter's value is unknown.
+    Selection,
+    /// A declared-value probe: every parameter reads its declared binding.
+    Probe,
 }
