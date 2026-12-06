@@ -23,6 +23,9 @@ const policyArchive = archiveFlag('arena-policy');
 const walkingOnnx = archiveFlag('walking-onnx');
 const sittingOnnx = archiveFlag('sitstand-onnx');
 const pairedMujoco = archiveFlag('paired-mujoco');
+const speedGateIndex = args.indexOf('--require-faster');
+const requireFaster = speedGateIndex >= 0;
+if (requireFaster) args.splice(speedGateIndex, 1);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -37,6 +40,7 @@ assert(!floorArchive || fusedArchive, 'Use --floor-manifolds alongside --fused-m
 assert(!policyArchive || (floorArchive && walkingOnnx && sittingOnnx),
   'Use --arena-policy alongside --floor-manifolds, --walking-onnx and --sitstand-onnx');
 assert(!pairedMujoco || policyArchive, 'Use --paired-mujoco alongside the arena policy benchmark');
+assert(!requireFaster || pairedMujoco, 'Use --require-faster with the paired MuJoCo replay');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -844,6 +848,10 @@ async function comparePartitionedPlant() {
         }));
       }
       if (pairedMujoco) {
+        assert.deepEqual(trajectories.map(trajectory => trajectory.task).sort(), ['sit', 'stand', 'walk'],
+          'The paired MicroDuck comparison needs all three reference motions');
+        assert(trajectories.every(trajectory => trajectory.policyInputs.length > 0),
+          'Expected each reference motion to contain policy steps');
         const bytes = await readFile(pairedMujoco);
         assert.equal(createHash('sha256').update(bytes).digest('hex'), modelSha256, 'MuJoCo model does not match the capture');
         const vfs = new mu.MjVFS();
@@ -860,18 +868,22 @@ async function comparePartitionedPlant() {
           assert.equal(opt.timestep, timestep);
           assert.equal(opt.iterations, 24);
           assert.equal(opt.ls_iterations, 56);
+          assert.equal(opt.tolerance, 1e-13);
+          assert.equal(opt.ls_tolerance, 1e-13);
           assert(opt.disableflags & enumValue(mu.mjtDisableBit.mjDSBL_WARMSTART), 'Reference must use cold starts');
           console.log(JSON.stringify({
             pairedSettings: {
               solver:'dense Newton', integrator:'Euler', cone:'pyramidal', timestep, warmStart:false,
               iterations:opt.iterations, lineIterations:opt.ls_iterations,
               mujocoTolerance:opt.tolerance, mujocoLineTolerance:opt.ls_tolerance,
-              rumocaGradientTolerance:1e-10, rumocaLineTolerance:1e-13,
+              mujocoLineSearchArgument:opt.tolerance * opt.ls_tolerance,
+              rumocaGradientTolerance:1e-10, rumocaRelativeSlopeTolerance:1e-13,
             },
           }));
           if (exerciseWarmStart) fixed(step, ['useWarmStart'], [0]);
           referenceData = new mu.MjData(referenceModel);
           const median = values => values.toSorted((a,b)=>a-b).slice(2,4).reduce((sum,value)=>sum+value,0)/2;
+          const slowerMotions = [];
           for (const trajectory of trajectories) {
             const i = frames.findIndex(frame => frame.task === trajectory.task && frame.tick === 0);
             assert(i >= 0, `Missing initial state for ${trajectory.task}`);
@@ -938,10 +950,19 @@ async function comparePartitionedPlant() {
               physicsMicrosecondsPerStep: median(results.map(result=>1000*result.physicsMs/physicsSteps)),
               feedbackMilliseconds: median(results.map(result=>result.totalMs)),
             });
+            const speedup = {
+              physics: median(samples.mujoco.map((sample, trial) => sample.physicsMs / samples.rumoca[trial].physicsMs)),
+              feedback: median(samples.mujoco.map((sample, trial) => sample.totalMs / samples.rumoca[trial].totalMs)),
+            };
+            if (!(speedup.physics > 1 && speedup.feedback > 1)) slowerMotions.push(trajectory.task);
             console.log(JSON.stringify({
               pairedFeedback:trajectory.task, physicsSteps, repetitions:6, warmStart:false,
-              rumoca:summarize(samples.rumoca), mujoco:summarize(samples.mujoco), maximumError, samples,
+              rumoca:summarize(samples.rumoca), mujoco:summarize(samples.mujoco), speedup, maximumError, samples,
             }));
+          }
+          if (requireFaster) {
+            assert.equal(slowerMotions.length, 0,
+              `Rumoca must lead in paired physics and feedback time for every motion. Slower motions: ${slowerMotions.join(', ')}`);
           }
         } finally {
           referenceData?.delete();

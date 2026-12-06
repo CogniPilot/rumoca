@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 const { writeFile } = require('node:fs/promises');
 const { strict: assert } = require('node:assert');
 
-const reference = 'https://pollen-robotics-microduck-simulator.hf.space/';
+const hostedReference = 'https://pollen-robotics-microduck-simulator.hf.space/';
 
 async function collect({feedback}) {
   function captureBodyParameters(model) {
@@ -253,9 +253,10 @@ async function main() {
   const destination = process.argv[2];
   const feedback = process.argv.includes('--feedback');
   const modelBinary = process.argv.find(argument => argument.startsWith('--model-binary='))?.slice(15);
+  const reference = process.argv.find(argument => argument.startsWith('--reference='))?.slice(12) ?? hostedReference;
   const slope = process.argv.find(argument => argument.startsWith('--slope='))?.slice(8);
   const angles = slope?.split(',').map(Number) ?? [0,0];
-  assert(destination, 'Usage: node capture-pollen-constraints.cjs OUTPUT.json [--feedback] [--slope=PITCH,ROLL] [--model-binary=PATH]');
+  assert(destination, 'Usage: node capture-pollen-constraints.cjs OUTPUT.json [--feedback] [--slope=PITCH,ROLL] [--model-binary=PATH] [--reference=URL]');
   assert(angles.length === 2 && angles.every(value => Number.isFinite(value) && Math.abs(value) < 45),
     'Expected two slope angles in degrees, each below 45 degrees in magnitude');
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });

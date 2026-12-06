@@ -80,11 +80,24 @@ substeps and policy updates, with pose and contact differences reported alongsid
 wall-clock time.
 
 The Modelica implementation and fixtures are original Rumoca contributions
-under Apache-2.0. They use the equations in the [MuJoCo computation reference](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html).
+under Apache-2.0. The comparison uses the contact formulation described in
+the MuJoCo papers and checks implementation details against release 3.11.0.
 The comparison loads independently installed copies of the [Apache-2.0 MuJoCo engine](https://github.com/google-deepmind/mujoco/blob/3.11.0/LICENSE)
 and [MicroDuck Web tooling](https://github.com/CogniPilot/microduck_web/tree/f567b8c452d5c759436a568ffad5632dc1046916).
 The fixture constructs its own shapes and uses no Pollen Robotics meshes or
 other model assets.
+
+- Todorov, Erez, and Tassa (IROS 2012) present the original MuJoCo engine,
+  including its articulated dynamics and contact algorithms.
+  [MuJoCo: A Physics Engine for Model-Based Control](https://homes.cs.washington.edu/~todorov/papers/TodorovIROS12.pdf)
+- Todorov (ICRA 2014) derives the regularized convex contact and constraint
+  formulation, including dry friction and the pyramidal cone approximation.
+  [Convex and Analytically-Invertible Dynamics with Contacts and Constraints](https://homes.cs.washington.edu/~todorov/papers/TodorovICRA14.pdf)
+- Gill, Golub, Murray, and Saunders (1974) describe rank-one modifications
+  to Cholesky factorizations. The MuJoCo 3.11.0 Newton implementation applies
+  these updates when the set of quadratic constraint rows changes.
+  [Methods for Modifying Matrix Factorizations](https://doi.org/10.1090/S0025-5718-1974-0343558-6)
+  [MuJoCo 3.11.0 Newton solver](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html#constraint-solver)
 
 ## Articulated constraint replay
 
@@ -249,6 +262,11 @@ In twelve alternating same-CPU comparisons, this reduced the median
 constraint-and-integration fixture time from 0.310 ms to 0.300 ms with
 the same peak error on the reference states.
 
+The dense Newton solve updates only the lower triangle of its matrix.
+It was faster in nine of twelve alternating cold-start comparisons,
+with a median paired reduction of 5.6%. Both builds had a peak absolute
+error of `2.88e-13` across the 105 constraint-and-integration snapshots.
+
 The `MicroDuckRowsAndMotionProbe` fixture also evaluates row assembly in
 the same component. It calls the row assembler directly so its discrete
 input values are available in the same evaluation as the pose. Compile it
@@ -352,15 +370,31 @@ both engines to the same recorded initial state, and runs the same
 Modelica observation function and ONNX controller for either engine.
 Both do four 5 ms Euler substeps per policy update with dense Newton,
 pyramidal friction, warm start disabled, and caps of 24 Newton iterations
-and 56 line-search iterations. Both use a numerical line-search tolerance
-of `1e-13`. The implementations use their own gradient and objective
-stopping tests. The endpoint comparisons validate the resulting accuracy.
+and 56 line-search iterations. MuJoCo sets `tolerance` and `ls_tolerance`
+to `1e-13` and passes their product to its line search. Rumoca tests the
+line slope relative to the initial slope at `1e-13` and uses an absolute
+gradient tolerance of `1e-10`. Endpoint checks validate the accuracy with
+those stopping rules.
+[MuJoCo 3.11.0 solver implementation](https://github.com/google-deepmind/mujoco/blob/3.11.0/src/engine/engine_solver.c#L2225-L2305)
 
 Medians across six alternating trials on one logical CPU are below.
 Each full feedback replay advances 2.8 simulated seconds. Physics
 includes the host interface and all work to advance the state, including
 collision detection and row assembly. The full feedback times also
 include observations, ONNX execution, and servo commands.
+
+Pass `--require-faster` to use the paired replay as a performance test. It
+requires every motion to pass the trajectory checks and show a median
+paired speedup greater than one for both physics and full feedback. It
+prints each motion's timings, accuracy, and paired ratios before reporting
+any speed failure. Use a dedicated runner so both engines share the same
+CPU and work runs without unrelated load.
+
+The [MicroDuck engine comparison workflow](../../../../../.github/workflows/microduck-benchmark.yml)
+builds the FMI 3 LS-Wasm fixtures and the pinned Pollen simulator on one
+runner, captures the arena and policy inputs, and uploads the timing
+report. Run the workflow in report mode while tuning performance. Enable
+`require_faster` to enforce the speed test.
 
 | Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
 | --- | ---: | ---: | ---: | ---: |

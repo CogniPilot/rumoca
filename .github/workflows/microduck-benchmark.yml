@@ -1,0 +1,89 @@
+name: MicroDuck engine comparison
+on:
+  workflow_dispatch:
+    inputs:
+      require_faster:
+        description: Require Rumoca to beat MuJoCo on every motion
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: microduck-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      POLLEN_REVISION: efedf47f4d4ae52d17ad2e108a5b8795d41537a3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: CogniPilot/microduck_web
+          ref: f567b8c452d5c759436a568ffad5632dc1046916
+          path: .deps/microduck_web
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+      - uses: DeterminateSystems/magic-nix-cache-action@v14
+        with:
+          use-flakehub: false
+          diagnostic-endpoint: ''
+      - name: Build Rumoca
+        run: |
+          compiler=$(nix build --no-link --print-out-paths .#rumoca)
+          echo "RUMOCA_BIN=$compiler/bin/rumoca" >> "$GITHUB_ENV"
+      - name: Run the paired MicroDuck replay
+        env:
+          REQUIRE_FASTER: ${{ inputs.require_faster }}
+        run: |
+          nix develop .#ci-microduck-benchmark --command bash <<'BENCHMARK'
+          set -euo pipefail
+          fixture=infra/modelica_models/tools/collision_bench/mujoco
+          bench="$RUNNER_TEMP/microduck-benchmark"
+          pollen="$bench/pollen"
+          deps="$bench/deps"
+          mkdir -p "$bench"
+          git init "$pollen"
+          git -C "$pollen" remote add origin https://huggingface.co/spaces/pollen-robotics/microduck-simulator
+          git -C "$pollen" lfs install --local
+          git -C "$pollen" fetch --depth 1 origin "$POLLEN_REVISION"
+          GIT_LFS_SKIP_SMUDGE=1 git -C "$pollen" checkout --detach FETCH_HEAD
+          git -C "$pollen" lfs pull
+          npm ci --prefix "$pollen/app"
+          npm run build --prefix "$pollen/app"
+          npm install --prefix "$deps" --no-save +            @mujoco/mujoco@3.11.0 @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
+          for model in DampedContactProbe CoupledContactProbe ArticulatedContactProbe ArticulatedStepProbe +            MicroDuckTreeProbe MicroDuckConstraintSystemProbe MicroDuckFreeMotionProbe MicroDuckConstraintAssemblyProbe +            MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckArenaPolicyProbe; do
+            "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" +              --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
+          done
+          reference=http://127.0.0.1:4873/
+          node "$pollen/app/node_modules/vite/bin/vite.js" preview "$pollen/app" +            --host 127.0.0.1 --port 4873 --strictPort > "$bench/pollen.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 "$reference" > /dev/null
+          NODE_PATH="$deps/node_modules" node "$fixture/capture-pollen-constraints.cjs" "$bench/reference.json" +            --feedback --model-binary="$bench/reference.mjb" --reference="$reference"
+          kill "$server"
+          wait "$server" || true
+          trap - EXIT
+          flags=()
+          if [[ "$REQUIRE_FASTER" = true ]]; then
+            flags+=(--require-faster)
+          fi
+          node "$fixture/compare-integration.mjs" +            "$bench/fmu/DampedContactProbe.fmu" "$deps/node_modules/@mujoco/mujoco" +            .deps/microduck_web "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" +            "$bench/fmu/CoupledContactProbe.fmu" "$bench/fmu/ArticulatedContactProbe.fmu" +            "$bench/reference.json" "$bench/fmu/ArticulatedStepProbe.fmu" "$bench/fmu/MicroDuckTreeProbe.fmu" +            "$bench/fmu/MicroDuckConstraintSystemProbe.fmu" "$bench/fmu/MicroDuckFreeMotionProbe.fmu" +            "$bench/fmu/MicroDuckConstraintAssemblyProbe.fmu" "$bench/fmu/ArticulatedStepProbe.fmu" +            --fused-motion="$bench/fmu/MicroDuckInertiaMotionProbe.fmu" +            --floor-manifolds="$bench/fmu/MicroDuckPackedGroundProbe.fmu" +            --arena-policy="$bench/fmu/MicroDuckArenaPolicyProbe.fmu" +            --walking-onnx="$pollen/app/public/policies/BEST_alpha_walking.onnx" +            --sitstand-onnx="$pollen/app/public/policies/BEST_alpha_sitstand.onnx" +            --paired-mujoco="$bench/reference.mjb" "${flags[@]}" | tee "$bench/report.jsonl"
+          BENCHMARK
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: microduck-comparison
+          path: |
+            ${{ runner.temp }}/microduck-benchmark/report.jsonl
+            ${{ runner.temp }}/microduck-benchmark/pollen.log
+          if-no-files-found: ignore

@@ -151,7 +151,8 @@ protected
       if (if transition[row] > 0 then abs(residual[row]) < transition[row] else residual[row] < 0) then
         // A dry friction row touches one coordinate, while a contact row only
         // touches its two ancestor chains. Accumulate the same rank-one term
-        // using their nonzero columns and leave unrelated entries alone.
+        // using their nonzero columns. The Cholesky solve reads only the
+        // lower triangle, so upper entries need no contact updates.
         count := 0;
         for column in 1:size(mass, 1) loop
           if jacobian[row, column] <> 0 then
@@ -165,9 +166,6 @@ protected
             right := columns[j];
             updateEntry := jacobian[row, left] * jacobian[row, right] / regularization[row];
             hessian[left, right] := hessian[left, right] + updateEntry;
-            if left <> right then
-              hessian[right, left] := hessian[right, left] + updateEntry;
-            end if;
           end for;
         end for;
       end if;
@@ -183,7 +181,7 @@ protected
     nextMassCorrection := massCorrection + alpha * massDirection;
   end newtonStep;
 
-  function solvePositiveDefinite "Solve the dense Newton matrix with one right-hand side"
+  function solvePositiveDefinite "Solve from the lower triangle of the Newton matrix"
     input Real matrix[:, size(matrix, 1)];
     input Real rhs[size(matrix, 1)];
     output Real solution[size(rhs, 1)];
@@ -215,7 +213,7 @@ protected
     // This avoids packing and transposing the factor for triangular solves.
     for i in 1:size(rhs, 1) loop
       for j in 1:i loop
-        value := 0.5 * (matrix[i,j] + matrix[j,i]);
+        value := matrix[i,j];
         for k in 1:j-1 loop
           value := value - lower[i,k] * lower[j,k];
         end for;
