@@ -4,14 +4,7 @@ use super::*;
 
 const WIDTH: usize = 64;
 
-fn fixture(
-    returns_input: bool,
-) -> (
-    solve::NativeRefreshAssignmentSchedule,
-    solve::VarLayout,
-    solve::SolvePureCallTable,
-    solve::SolvePureCallSite,
-) {
+fn fixture(returns_input: bool) -> (solve::SolvePureCallTable, solve::SolvePureCallSite) {
     let arithmetic = profile();
     let real = solve::SolveScalarType::real(arithmetic);
     let tensor = solve::SolveValueType::tensor(real, vec![WIDTH as u32]).unwrap();
@@ -88,6 +81,12 @@ fn fixture(
         )
         .unwrap();
     let site = table.call_site(root).unwrap();
+    (table.finish(), site)
+}
+
+fn wasm_schedule(
+    site: solve::SolvePureCallSite,
+) -> (solve::NativeRefreshAssignmentSchedule, solve::VarLayout) {
     let width = WIDTH as u32;
     let command = 2 * width;
     let result = command + 1;
@@ -117,7 +116,7 @@ fn fixture(
             solve::LinearOp::PureCall {
                 dst_start: result,
                 input_starts: vec![width, command].into(),
-                site: site.clone(),
+                site,
             },
             solve::LinearOp::TensorBinary {
                 dst_start: residual,
@@ -148,13 +147,14 @@ fn fixture(
         &layout,
     )
     .unwrap();
-    (owners, layout, table.finish(), site)
+    (owners, layout)
 }
 
 #[test]
 fn assigned_payload_call_preserves_borrowed_results_late_faults_and_recovery() {
     for returns_input in [false, true] {
-        let (schedule, layout, table, _) = fixture(returns_input);
+        let (table, site) = fixture(returns_input);
+        let (schedule, layout) = wasm_schedule(site);
         let compiled =
             compile_native_assignment_schedule_with_calls_wasm(&schedule, &layout, &table).unwrap();
         let assigned_arm = compiled
@@ -207,7 +207,7 @@ fn cranelift_assigned_payload_call_omits_only_the_certified_tensor_copy() {
     use rumoca_exec_cranelift::{CompileError, NativeSourceFault, record_expansion_report};
 
     for returns_input in [false, true] {
-        let (_, _, table, site) = fixture(returns_input);
+        let (table, site) = fixture(returns_input);
         let (native, expansion) =
             record_expansion_report(|| rumoca_exec_cranelift::compile_pure_call_table(&table));
         let native = native.unwrap();
