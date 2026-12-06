@@ -577,6 +577,28 @@ async function compareContactSystem(file, destination) {
   }
 }
 
+function verifyNewtonIterations(model, data, frames, solveFrame) {
+  let acceptedSteps = 0;
+  for (const [index, frame] of frames.entries()) {
+    mu.mj_resetData(model, data);
+    data.qpos.set(frame.position);
+    data.qvel.set(frame.velocity);
+    data.ctrl.set(frame.control);
+    data.qfrc_applied.set(frame.nonServoEffort);
+    mu.mj_forward(model, data);
+    const duckIsland = data.dof_island[0];
+    const ballIsland = data.dof_island[20];
+    const expected = [
+      duckIsland < 0 ? 0 : data.solver_niter[duckIsland],
+      ballIsland < 0 || ballIsland === duckIsland ? 0 : data.solver_niter[ballIsland],
+    ];
+    const steps = solveFrame(index);
+    assert.deepEqual(Array.from(steps), expected, `Newton iterations at ${frame.task} tick ${frame.tick}`);
+    acceptedSteps += expected[0] + expected[1];
+  }
+  console.log(JSON.stringify({ newtonIterationCases: frames.length, acceptedSteps }));
+}
+
 async function comparePartitionedPlant() {
   const { frames, contactTopology, nv: dofs, nq, damping, bodyParameters, servo, arenaBall, groundGeometry,
     trajectories, timestep, policy, modelSha256 } =
@@ -890,18 +912,29 @@ async function comparePartitionedPlant() {
           assert.equal(opt.tolerance, 1e-13);
           assert.equal(opt.ls_tolerance, 1e-13);
           assert(opt.disableflags & enumValue(mu.mjtDisableBit.mjDSBL_WARMSTART), 'Reference must use cold starts');
+          const scaledTolerance = JSON.parse(step.variable_names()).includes('scaledTolerance')
+            ? step.read_values(JSON.stringify(['scaledTolerance']))[0] : 0;
+          if (scaledTolerance > 0) assert.equal(scaledTolerance, opt.tolerance);
           console.log(JSON.stringify({
             pairedSettings: {
               solver:'dense Newton', integrator:'Euler', cone:'pyramidal', timestep, warmStart:false,
               iterations:opt.iterations, lineIterations:opt.ls_iterations,
               mujocoTolerance:opt.tolerance, mujocoLineTolerance:opt.ls_tolerance,
               mujocoLineSearchArgument:opt.tolerance * opt.ls_tolerance,
-              rumocaGradientTolerance:1e-10, rumocaLineSearchArgument:1e-26,
+              ...(scaledTolerance > 0 ? { rumocaScaledTolerance: scaledTolerance } : { rumocaGradientTolerance: 1e-10 }),
+              rumocaLineSearchArgument:1e-26,
               rumocaLineSearchScale:'trace of the supplied mass block',
             },
           }));
           if (exerciseWarmStart) fixed(step, ['useWarmStart'], [0]);
           referenceData = new mu.MjData(referenceModel);
+          if (scaledTolerance > 0) {
+            const steps = step.bind_outputs(JSON.stringify(indexed('solverSteps', 2)));
+            verifyNewtonIterations(referenceModel, referenceData, frames, index => {
+              advance(packets[index], replaySource);
+              return step.read_bound(steps);
+            });
+          }
           const median = values => values.toSorted((a,b)=>a-b).slice(2,4).reduce((sum,value)=>sum+value,0)/2;
           const slowerMotions = [];
           for (const trajectory of trajectories) {

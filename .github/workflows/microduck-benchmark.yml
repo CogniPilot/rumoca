@@ -64,7 +64,8 @@ jobs:
             @mujoco/mujoco@3.11.0 @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
           for model in DampedContactProbe CoupledContactProbe ArticulatedContactProbe ArticulatedStepProbe \
             MicroDuckTreeProbe MicroDuckConstraintSystemProbe MicroDuckFreeMotionProbe MicroDuckConstraintAssemblyProbe \
-            MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckArenaPolicyProbe; do
+            MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckPackedGroundConstraintProbe \
+            MicroDuckPrimalStepProbe MicroDuckArenaPolicyProbe; do
             "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" \
               --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
           done
@@ -89,9 +90,10 @@ jobs:
             "$bench/fmu/CoupledContactProbe.fmu" "$bench/fmu/ArticulatedContactProbe.fmu" \
             "$bench/reference.json" "$bench/fmu/ArticulatedStepProbe.fmu" "$bench/fmu/MicroDuckTreeProbe.fmu" \
             "$bench/fmu/MicroDuckConstraintSystemProbe.fmu" "$bench/fmu/MicroDuckFreeMotionProbe.fmu" \
-            "$bench/fmu/MicroDuckConstraintAssemblyProbe.fmu" "$bench/fmu/ArticulatedStepProbe.fmu" \
+            "$bench/fmu/MicroDuckConstraintAssemblyProbe.fmu" "$bench/fmu/MicroDuckPrimalStepProbe.fmu" \
             --fused-motion="$bench/fmu/MicroDuckInertiaMotionProbe.fmu" \
             --floor-manifolds="$bench/fmu/MicroDuckPackedGroundProbe.fmu" \
+            --ground-rows="$bench/fmu/MicroDuckPackedGroundConstraintProbe.fmu" \
             --arena-policy="$bench/fmu/MicroDuckArenaPolicyProbe.fmu" \
             --walking-onnx="$pollen/app/public/policies/BEST_alpha_walking.onnx" \
             --sitstand-onnx="$pollen/app/public/policies/BEST_alpha_sitstand.onnx" \

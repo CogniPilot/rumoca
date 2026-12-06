@@ -381,7 +381,10 @@ within `9.13e-7` in position and `1.30e-5` in velocity.
 ### Paired engine timing
 
 Capture a flat reference with `--feedback --model-binary=/tmp/pollen.mjb`.
-Add `--paired-mujoco=/tmp/pollen.mjb` to the closed-loop benchmark.
+Add `--paired-mujoco=/tmp/pollen.mjb` to the closed-loop benchmark and use
+`MicroDuckPrimalStepProbe.fmu` as the final step archive. It is built with
+the same command as `ArticulatedStepProbe.fmu`, using
+`MicroDuckPrimalStepProbe.mo` as the source.
 The host loads the exact compiled arena model in MuJoCo 3.11.0, resets
 both engines to the same recorded initial state, and runs the same
 Modelica observation function and ONNX controller for either engine.
@@ -396,8 +399,11 @@ the duck's 20 coordinates and the ball's 6 coordinates as a candidate
 partition. The shared solver checks inertia and constraint coupling before
 using it. This benchmark variant adds or removes each changed row's
 rank-one contribution from the Cholesky factor and rebuilds the factor
-if a downdate loses a positive pivot. Rumoca uses an absolute gradient
-tolerance of `1e-10`. Endpoint checks cover these settings.
+if a downdate loses a positive pivot. The benchmark uses MuJoCo's
+inertia-scaled primal Newton stopping criteria at `1e-13`. Before
+measuring throughput, the comparator checks the accepted Newton step
+counts for both bodies at every captured state. The 105-frame capture
+matched all 512 accepted steps.
 [MuJoCo 3.11.0 solver implementation](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_solver.c)
 
 Medians across six alternating trials on one logical CPU are below.
@@ -421,9 +427,9 @@ report. Run the workflow in report mode while tuning performance. Enable
 
 | Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
 | --- | ---: | ---: | ---: | ---: |
-| Standing | 1,951 µs | 119 µs | 1,173.6 ms | 108.3 ms |
-| Walking | 1,182 µs | 78 µs | 719.6 ms | 74.2 ms |
-| Sitting | 1,348 µs | 117 µs | 813.1 ms | 102.4 ms |
+| Standing | 1,408 µs | 112 µs | 848.9 ms | 96.8 ms |
+| Walking | 896 µs | 74 µs | 550.1 ms | 67.5 ms |
+| Sitting | 1,325 µs | 126 µs | 808.4 ms | 118.4 ms |
 
 The 105-frame constraint replay used two MuJoCo islands in 102 frames.
 Across 12 alternating pairs on one logical CPU, the isolated Rumoca
