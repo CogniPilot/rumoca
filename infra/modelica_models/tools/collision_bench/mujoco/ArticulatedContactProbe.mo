@@ -14,6 +14,7 @@ model ArticulatedContactProbe
   output Real acceleration[dofs];
   output Real force[rows];
   output Boolean converged;
+  output Real convergence "Numeric convergence flag for a single FMI read with the step results";
   output Real solverSteps[2] "Accepted Newton steps per supplied block";
 protected
   function solveRows
@@ -39,7 +40,6 @@ protected
     convergence := if converged then 1 else 0;
     solverSteps := steps;
   end solveRows;
-  Real convergence;
 equation
   (acceleration, force, convergence, solverSteps) = solveRows(mass, jacobian, regularization, reference, free,
     frictionLimit, if useWarmStart then warmAcceleration else free, scaledTolerance);

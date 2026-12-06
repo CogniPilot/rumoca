@@ -749,10 +749,13 @@ async function comparePartitionedPlant() {
       return Float64Array.from(contactPacket(contacts, slots));
     }
     const exerciseWarmStart = frames.every(frame => frame.warmAcceleration?.length === dofs);
+    const hasNumericStatus = JSON.parse(step.variable_names()).includes('convergence');
+    const booleanStatus = hasNumericStatus ? step.bind_outputs(JSON.stringify(['converged'])) : null;
     const advanceStep = stage(step, [
       ['mass', dofs, dofs], ['free', dofs], ['position', nq], ['velocity', dofs], ...constraintFields,
       ...(exerciseWarmStart ? [['warmAcceleration', dofs]] : []),
-    ], [['acceleration', dofs], ['positionNext', nq], ['velocityNext', dofs], ['force', rows], ['converged']]);
+    ], [['acceleration', dofs], ['positionNext', nq], ['velocityNext', dofs], ['force', rows],
+        [hasNumericStatus ? 'convergence' : 'converged']]);
 
     const inertiaEnd = dofs * dofs + dofs;
     const geometryEnd = inertiaEnd + bodies * 12 + (bodies - 1) * 6;
@@ -809,6 +812,7 @@ async function comparePartitionedPlant() {
         verify(reference, actual, dofs, 'positionNext', 1e-10);
         verify(reference, actual, dofs + nq, 'velocityNext', 1e-9);
         verify(reference, actual, 2 * dofs + nq, 'force', 1e-7);
+        if (hasNumericStatus) assert.equal(actual.at(-1), step.read_bound(booleanStatus)[0]);
         assert.equal(actual.at(-1), 1, `Constraint solve did not converge at tick ${reference.tick}`);
       }
       return actual;
@@ -999,10 +1003,14 @@ async function comparePartitionedPlant() {
               }
             }
             const physicsSteps = trajectory.policyInputs.length*4;
-            const summarize = results => ({
-              physicsMicrosecondsPerStep: median(results.map(result=>1000*result.physicsMs/physicsSteps)),
-              feedbackMilliseconds: median(results.map(result=>result.totalMs)),
-            });
+            const summarize = results => {
+              const feedbackMilliseconds = median(results.map(result => result.totalMs));
+              return {
+                physicsMicrosecondsPerStep: median(results.map(result => 1000 * result.physicsMs / physicsSteps)),
+                feedbackMilliseconds,
+                feedbackRealtimeFactor: 1000 * timestep * physicsSteps / feedbackMilliseconds,
+              };
+            };
             const speedup = {
               physics: median(samples.mujoco.map((sample, trial) => sample.physicsMs / samples.rumoca[trial].physicsMs)),
               feedback: median(samples.mujoco.map((sample, trial) => sample.totalMs / samples.rumoca[trial].totalMs)),
