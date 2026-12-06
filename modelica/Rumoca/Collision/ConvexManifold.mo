@@ -262,8 +262,7 @@ their clipped intersection. See the <a href='https://github.com/google-deepmind/
     end if;
   end boxHullFromFeatures;
 
-protected
-  function hullHullFromFeatures
+  function hullHullFromFeatures "Clip convex feature faces recovered from an existing penetration query"
     input Real verticesA[:,3];
     input Integer faceOffsetsA[:] "One-based offsets with a terminal end offset";
     input Integer faceVerticesA[:] "One-based vertex IDs in cyclic face order";
@@ -348,6 +347,7 @@ protected
     end if;
   end hullHullFromFeatures;
 
+protected
   function packedIncidentFaces
     input Integer offsets[:];
     input Integer vertices[:];

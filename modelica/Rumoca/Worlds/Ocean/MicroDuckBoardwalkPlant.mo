@@ -7,6 +7,7 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   import Solver = Rumoca.Collision.UnilateralSolver;
   import MeshPlane = Rumoca.Collision.MeshPlane;
   import Surface = Rumoca.Collision.TriangulatedDeck;
+  import Solid = Rumoca.Collision.SolidConvexDeck;
   import Tree = Rumoca.MultiBodyLie.Math;
   import Inertia = Rumoca.MultiBodyLie.TreeInertia;
   import Loads = Rumoca.Worlds.Ocean.MicroDuckLoads;
@@ -23,6 +24,13 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   parameter Real meshMount[meshCount,3] = zeros(meshCount,3);
   parameter Real meshOrientation[meshCount,4] = {{1,0,0,0} for i in 1:meshCount};
   parameter Real meshRadius[meshCount] = zeros(meshCount);
+  parameter Boolean useSolidPlankContacts=false annotation(Evaluate=true);
+  Solid.Deck solidDeck(final count=if useSolidPlankContacts then 196 else 1);
+  Solid.Robot solidRobot(
+    final meshCount=if useSolidPlankContacts then 10 else 1,
+    final vertexCount=if useSolidPlankContacts then 6256 else 1,
+    final faceCount=if useSolidPlankContacts then 10986 else 1,
+    final indexCount=if useSolidPlankContacts then 34370 else 1);
   final parameter A.ReferenceInertia referenceInertia = A.referenceInertia(rig);
   parameter Real bodyInverseWeight[A.bodies] = referenceInertia.body[:,1]
     "Mean linear inverse inertia at each body centre of mass in the reference pose";
@@ -81,6 +89,9 @@ protected
     input Real meshOrientation[size(firstVertex,1),4];
     input Real meshRadius[size(firstVertex,1)];
     input Real origin[3];
+    input Boolean useSolidPlankContacts;
+    input Solid.Deck solidDeck;
+    input Solid.Robot solidRobot;
     input Real margin;
     input Real frictionCoefficient;
     input Real bodyInverseWeight[A.bodies];
@@ -100,7 +111,7 @@ protected
     output Real soleForce[2];
     output Boolean converged;
   protected
-    Integer slots = 3 * size(firstVertex,1);
+    Integer slots = max(3 * size(firstVertex,1),8 * size(solidRobot.owners,1));
     Integer rows = 4 * slots + A.dofs + A.hinges;
     // Slot one is the fixed world body. The native tree remains rooted at its trunk.
     constant Integer parent[A.bodies+1] = {0,1,2,3,4,5,6,2,8,9,10,11,2,13,14,15,16};
@@ -127,11 +138,16 @@ protected
     Integer foot;
     Real vertical;
   algorithm
-    (point, normal, gap, body, contactCount, complete) := Surface.contacts(
-      vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
-      bodyPosition, bodyRotation, Deck.facets, origin, Deck.gridMinimum, Deck.cellSize, Deck.cells,
-      Deck.cellFirst, Deck.cellFacets, Deck.heightRange, Deck.maximumHorizontalNormal, margin, slots,
-      Deck.cellPlanes);
+    if useSolidPlankContacts then
+      (point,normal,gap,body,contactCount,complete) := Solid.contacts(
+        solidDeck,solidRobot,bodyPosition,bodyRotation,origin,slots);
+    else
+      (point, normal, gap, body, contactCount, complete) := Surface.contacts(
+        vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
+        bodyPosition, bodyRotation, Deck.facets, origin, Deck.gridMinimum, Deck.cellSize, Deck.cells,
+        Deck.cellFirst, Deck.cellFacets, Deck.heightRange, Deck.maximumHorizontalNormal, margin, slots,
+        Deck.cellPlanes);
+    end if;
     assert(complete, "Boardwalk contact capacity exhausted");
     soleForce := zeros(2);
     if contactCount == 0 and max(jointDryFriction) == 0 and not useJointLimits then
@@ -210,6 +226,9 @@ protected
     input Real meshOrientation[size(firstVertex,1),4];
     input Real meshRadius[size(firstVertex,1)];
     input Real origin[3];
+    input Boolean useSolidPlankContacts;
+    input Solid.Deck solidDeck;
+    input Solid.Robot solidRobot;
     input Real margin;
     input Real frictionCoefficient;
     input Real bodyInverseWeight[A.bodies];
@@ -285,7 +304,8 @@ protected
       end if;
       (acceleration,contactCount,soleForce,solved) := solveBoardwalk(
         vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
-        origin, margin, frictionCoefficient, bodyInverseWeight, jointDryFriction, jointInverseWeight,
+        origin, useSolidPlankContacts, solidDeck, solidRobot, margin, frictionCoefficient,
+        bodyInverseWeight, jointDryFriction, jointInverseWeight,
         useConstraintJointLimits, position[8:A.positions], bodyPosition, bodyRotation, jointAxis,
         velocity, mass, freeAcceleration, if useWarmStart then acceleration else freeAcceleration);
       converged := converged and solved;
@@ -293,9 +313,16 @@ protected
     end for;
   end tick;
 initial equation
-  assert(min(meshRadius) > 0 and firstVertex[1] == 1 and edgeStart[vertexCount+1] == edgeCount+1
-    and min(bodyIndex) >= 1 and max(bodyIndex) <= A.bodies and min(bodyInverseWeight) > 0,
-    "Supply the packed Pollen hulls, native owner indices and positive contact inverse weights before initializing");
+  if useSolidPlankContacts then
+    assert(solidRobot.meshVertexFirst[1] == 1 and
+      solidRobot.meshVertexFirst[solidRobot.meshCount+1] == solidRobot.vertexCount+1 and
+      min(bodyInverseWeight) > 0 and margin == 0,
+      "Supply the packed convex deck and robot with zero contact margin and positive inverse weights");
+  else
+    assert(min(meshRadius) > 0 and firstVertex[1] == 1 and edgeStart[vertexCount+1] == edgeCount+1
+      and min(bodyIndex) >= 1 and max(bodyIndex) <= A.bodies and min(bodyInverseWeight) > 0,
+      "Supply the packed Pollen hulls, native owner indices and positive contact inverse weights before initializing");
+  end if;
 equation
   position = if stepped then q else initialPosition;
   velocity = if stepped then v else initialVelocity;
@@ -304,7 +331,8 @@ equation
     stepped = true;
     (q,v,a,contactCount,soleForce,solverConverged) = tick(physicsStepsPerTick,
       rig, vertices, edgeStart, neighbor, firstVertex, bodyIndex, meshMount, meshOrientation,
-      meshRadius, boardwalkOrigin, margin, frictionCoefficient, bodyInverseWeight,
+      meshRadius, boardwalkOrigin, useSolidPlankContacts, solidDeck, solidRobot,
+      margin, frictionCoefficient, bodyInverseWeight,
       useConstraintDryFriction, useConstraintJointLimits, jointDryFriction, jointInverseWeight,
       if pre(stepped) then pre(q) else initialPosition, if pre(stepped) then pre(v) else initialVelocity,
       if pre(stepped) then pre(a) else initialAcceleration, useWarmStart,

@@ -4,6 +4,7 @@ import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {convexMesh, meshPose as pose, rotate, transform} from './native-convex-mesh.mjs';
 
 const [mjb, mujoco, archive, microduckWeb, jco] = process.argv.slice(2);
 assert(jco, 'Usage: node check-ocean-solid-plank-manifold.mjs REFERENCE.mjb MUJOCO.js PROBE.fmu MICRODUCK_WEB JCO_MODULE');
@@ -16,8 +17,6 @@ const indexed = (label, a) => Object.fromEntries(names(label, a.length).map((key
 const matrix = (label, a) => Object.fromEntries(a.flatMap((row, i) =>
   row.map((x, j) => [`${label}[${i + 1},${j + 1}]`, x])));
 const distance = (a, b) => Math.hypot(...a.map((x, i) => x - b[i]));
-const rotate = (p, r) => p.map((_, i) => r[3*i]*p[0] + r[3*i+1]*p[1] + r[3*i+2]*p[2]);
-const transform = (p, {origin, rotation}) => rotate(p, rotation).map((x, i) => origin[i] + x);
 
 const q0 = [0.11999999999999744,0,0.118123452781286,1,0,0,0,0,-0.0873,-0.4579,-0.0049,0.453,
   0.3491,0.3491,0,0,0,0,0.0873,0.4579,0.0049,-0.453];
@@ -25,32 +24,6 @@ const q0 = [0.11999999999999744,0,0.118123452781286,1,0,0,0,0,-0.0873,-0.4579,-0
 const target = [-0.017101550102233888,-0.08405913378596307,-0.46394818686842915,0.09060832659006118,
   0.2976673214435578,0.2507841381788254,0.2778198930978775,-0.036540403962135315,-0.047441840171813965,
   0,0.04300731718540192,0.12139736752510072,0.4908754967242479,-0.024508856108784678,-0.294740682721138];
-
-function pose(data, geom) {
-  return {
-    origin: Array.from(data.geom_xpos.slice(3 * geom, 3 * geom + 3)),
-    rotation: Array.from(data.geom_xmat.slice(9 * geom, 9 * geom + 9)),
-  };
-}
-
-function convexMesh(model, geom) {
-  const mesh = model.geom_dataid[geom];
-  const vertexStart = model.mesh_vertadr[mesh];
-  const graph = model.mesh_graphadr[mesh];
-  const count = graph < 0 ? model.mesh_vertnum[mesh] : model.mesh_graph[graph];
-  const vertexIds = Array.from({length: count}, (_, i) =>
-    graph < 0 ? i : model.mesh_graph[graph + 2 + count + i]);
-  const packedIds = new Map(vertexIds.map((id, i) => [id, i + 1]));
-  const vertices = vertexIds.map(id => Array.from(model.mesh_vert.slice(3 * (vertexStart + id), 3 * (vertexStart + id + 1))));
-  const faces = Array.from({length: model.mesh_polynum[mesh]}, (_, i) => {
-    const face = model.mesh_polyadr[mesh] + i;
-    const start = model.mesh_polyvertadr[face];
-    const indices = Array.from(model.mesh_polyvert.slice(start, start + model.mesh_polyvertnum[face]), id => packedIds.get(id));
-    assert(indices.every(Number.isInteger), 'Face refers to a vertex outside its convex hull');
-    return {indices, normal: Array.from(model.mesh_polynormal.slice(3 * face, 3 * face + 3))};
-  });
-  return {vertices, faces};
-}
 
 function topology(label, mesh, faceCount, indexCount, rotation) {
   const offsets = [1], indices = [], normals = [];

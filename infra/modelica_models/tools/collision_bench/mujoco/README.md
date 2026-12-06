@@ -851,6 +851,19 @@ and normals, covering zero through four points per pair.
 node check-ocean-solid-plank-manifold.mjs REFERENCE.mjb MUJOCO.js PROBE.fmu MICRODUCK_WEB JCO_MODULE
 ```
 
+For the full solid deck path, export `Rumoca.Worlds.Ocean.MicroDuckSolidBoardwalkSystem`
+and `MicroDuckSolidBoardwalkOneStep` instead of the two triangulated-deck
+exports above. Prepare their shape bindings from the deck-only `boardwalk.mjb`
+produced by the paired benchmark. The sidecar uses the original compiled
+closed planks and all ten enabled articulated hulls, including the moving jaw.
+
+```sh
+node pack-ocean-solid-planks.mjs REFERENCE.mjb MUJOCO.js MicroDuckBoardwalkSolids.json
+```
+
+Supply `MicroDuckBoardwalkSolids.json` as `--hulls` with `--deck-only`; the
+walking-signals export and policy are shared with the previous comparison.
+
 ### Ocean MicroDuck water and rope loads
 
 Compile `MicroDuckOceanLoadsProbe.mo` as FMI 3 LS Wasm with the Rumoca
