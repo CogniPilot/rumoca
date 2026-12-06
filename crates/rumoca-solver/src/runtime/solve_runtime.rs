@@ -67,7 +67,7 @@ use execution_owners::{
 };
 use owned_parameter_observations::OwnedParameterChecks;
 pub(crate) use owned_parameter_observations::{
-    OwnedParameterObservations, ParameterObservationStamp,
+    BindingCommitWatch, OwnedParameterObservations, ParameterObservationStamp,
 };
 #[cfg(test)]
 pub(crate) mod test_kernels;
@@ -85,8 +85,8 @@ pub use event_transactions::EventTransactionExecution;
 use event_transactions::PreparedEventTransactionCoverage;
 mod event_update;
 mod execution_inventory;
-use execution_inventory::RuntimeExecutionInventory;
 pub use execution_inventory::ScalarExecutionView;
+use execution_inventory::{InstanceParameterAccess, RuntimeExecutionInventory};
 mod causal_seed_schedules;
 mod guarded_assignments;
 mod initial_binding_ownership;

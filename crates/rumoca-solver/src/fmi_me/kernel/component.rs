@@ -1292,13 +1292,7 @@ impl SolveMeKernel {
         let seed_starts = self.runtime.initial_seed_pre_starts(&self.params)?;
         let policy = self.algebraic_projection_policy();
         let settle = policy.settle;
-        self.runtime.settle_initialization_system(
-            &mut solver_y,
-            &mut self.params,
-            self.time,
-            self.tolerance,
-            settle.max_iters,
-        )?;
+        self.settle_initialization_observing_binding_commits(&mut solver_y, settle.max_iters)?;
         project_algebraics(
             &self.runtime,
             &mut solver_y,
@@ -1321,6 +1315,28 @@ impl SolveMeKernel {
             .keep_initial_seed_pre_params(&mut self.params, &seed_starts)?;
         self.retain_settled_initialization(solver_y);
         Ok(())
+    }
+
+    fn settle_initialization_observing_binding_commits(
+        &mut self,
+        solver_y: &mut [f64],
+        max_iters: usize,
+    ) -> Result<(), MeError> {
+        let watch = self.parameter_observations.watch_binding_commits();
+        let execution = self.runtime.scalar_instance_binding_execution(&watch)?;
+        let result = execution.settle_initialization_system(
+            solver_y,
+            &mut self.params,
+            self.time,
+            self.tolerance,
+            max_iters,
+        );
+        // An error can leave earlier publications committed. Clear any old
+        // observations before returning the result of this initialization.
+        if watch.tracked_values_changed() {
+            self.parameter_observations.invalidate();
+        }
+        Ok(result?)
     }
 
     fn retain_settled_initialization(&mut self, solver_y: Vec<f64>) {

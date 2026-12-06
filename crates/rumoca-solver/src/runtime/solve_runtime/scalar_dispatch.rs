@@ -910,7 +910,7 @@ impl SolveRuntime {
             RuntimeExecutionInventory::Scalar(scalar) => ScalarExecutionView {
                 runtime: self,
                 scalar,
-                owned_parameter_checks: None,
+                instance_parameter_access: InstanceParameterAccess::Raw,
             }
             .interpreted_schedule_count(),
             #[cfg(feature = "native-wasm")]

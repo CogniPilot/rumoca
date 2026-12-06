@@ -15,7 +15,14 @@ pub(super) enum RuntimeExecutionInventory {
 pub struct ScalarExecutionView<'runtime> {
     pub(super) runtime: &'runtime SolveRuntime,
     pub(super) scalar: &'runtime ScalarExecutionInventory,
-    pub(super) owned_parameter_checks: Option<OwnedParameterChecks<'runtime>>,
+    pub(super) instance_parameter_access: InstanceParameterAccess<'runtime>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum InstanceParameterAccess<'a> {
+    Raw,
+    Observe(OwnedParameterChecks<'a>),
+    WriteBindings(&'a BindingCommitWatch<'a>),
 }
 
 impl std::ops::Deref for ScalarExecutionView<'_> {
@@ -33,7 +40,7 @@ impl SolveRuntime {
             RuntimeExecutionInventory::Scalar(scalar) => Ok(ScalarExecutionView {
                 runtime: self,
                 scalar,
-                owned_parameter_checks: None,
+                instance_parameter_access: InstanceParameterAccess::Raw,
             }),
             #[cfg(feature = "native-wasm")]
             RuntimeExecutionInventory::Native(_) => Err(RuntimeSolveError::UnsupportedModel {
@@ -51,7 +58,21 @@ impl SolveRuntime {
         stamp: Option<ParameterObservationStamp>,
     ) -> Result<ScalarExecutionView<'a>, RuntimeSolveError> {
         let mut execution = self.scalar_execution()?;
-        execution.owned_parameter_checks = observations.checks(stamp);
+        if let Some(checks) = observations.checks(stamp) {
+            execution.instance_parameter_access = InstanceParameterAccess::Observe(checks);
+        }
+        Ok(execution)
+    }
+
+    /// Only the canonical initialization pass can observe committed writes.
+    /// The read receipt is withheld until this view returns and its writer is
+    /// reconciled by the component.
+    pub(crate) fn scalar_instance_binding_execution<'a>(
+        &'a self,
+        watch: &'a BindingCommitWatch<'a>,
+    ) -> Result<ScalarExecutionView<'a>, RuntimeSolveError> {
+        let mut execution = self.scalar_execution()?;
+        execution.instance_parameter_access = InstanceParameterAccess::WriteBindings(watch);
         Ok(execution)
     }
 
@@ -60,7 +81,7 @@ impl SolveRuntime {
             RuntimeExecutionInventory::Scalar(scalar) => ScalarExecutionView {
                 runtime: self,
                 scalar,
-                owned_parameter_checks: None,
+                instance_parameter_access: InstanceParameterAccess::Raw,
             }
             .has_unclocked_error_assertions(),
             // The admitted native value schedule owns native assigned-read assertions.

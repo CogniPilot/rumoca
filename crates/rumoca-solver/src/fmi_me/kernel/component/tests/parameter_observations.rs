@@ -367,3 +367,131 @@ fn a_raw_event_projection_checks_parameter_changes_made_by_its_callback() {
         Some(true)
     );
 }
+
+fn nested_calibration_fixture() -> SolveModel {
+    let mut model = parameter_observation_fixture();
+    model.parameters = vec![1.0, 1.0, 1.0, 0.0].into();
+    model.problem.layout = VarLayout::from_parts(Default::default(), 0, 4);
+    let layout = &mut model.problem.solve_layout;
+    layout.parameter_count = 3;
+    layout.compiled_parameter_len = 4;
+    layout.variable_storage_runs[0].scalar_count = 3;
+    layout.variable_storage_runs[1].base = scalar_slot_p(3);
+    let action = &mut model.problem.events.action_conditions;
+    let span = action.program_span(0).unwrap();
+    let load = |index| LinearOp::LoadP { dst: 0, index };
+    let mut programs = action.programs().to_vec();
+    programs[0][0] = load(2);
+    *action = ScalarProgramBlock::with_program_spans(programs, vec![span]).unwrap();
+    // The dependent slot precedes its predecessor in source order. It must
+    // observe the value produced by the later binding, rather than its seed.
+    model.problem.initialization =
+        InitializationSolveSystem::construct(InitializationSystemInput {
+            update_rhs: ScalarProgramBlock::with_program_spans(
+                vec![
+                    vec![load(1), LinearOp::StoreOutput { src: 0 }],
+                    vec![load(0), LinearOp::StoreOutput { src: 0 }],
+                ],
+                vec![span; 2],
+            )
+            .unwrap(),
+            update_targets: vec![scalar_slot_p(2), scalar_slot_p(1)],
+            ..Default::default()
+        })
+        .unwrap();
+    model
+}
+
+#[test]
+fn restarting_native_initialization_observes_a_nested_calibration_commit() {
+    let mut kernel = instantiate(&nested_calibration_fixture());
+    let pristine = kernel.fmu_state().unwrap();
+    let stamp = kernel.parameter_observations.stamp();
+    assert!(stamp.is_some());
+    kernel.enter_initialization_mode().unwrap();
+    kernel.exit_initialization_mode().unwrap();
+    assert_eq!(kernel.parameter_observations.stamp(), stamp);
+    kernel.update_discrete_states().unwrap();
+    kernel.enter_continuous_time_mode().unwrap();
+    let old = kernel.observe().unwrap();
+    kernel.report_warnings(&old).unwrap();
+    assert_eq!(
+        kernel.parameter_observations.test_passed(stamp, 0),
+        Some(true)
+    );
+
+    kernel.reset_to_fmu_state(&pristine).unwrap();
+    let stamp_after_restore = kernel.parameter_observations.stamp();
+    let calibration_source = MeValueRef {
+        backing: MeFloat64Backing::InputParameter(0),
+        instance_brand: Rc::clone(&kernel.instance_brand),
+    };
+    kernel.set_float64(&[calibration_source], &[-1.0]).unwrap();
+    assert_eq!(kernel.params[..3], [-1.0, 1.0, 1.0]);
+    assert_eq!(kernel.parameter_observations.stamp(), stamp_after_restore);
+    kernel.enter_initialization_mode().unwrap();
+    kernel.exit_initialization_mode().unwrap();
+    assert_eq!(kernel.params[..3], [-1.0, -1.0, -1.0]);
+    assert_ne!(kernel.parameter_observations.stamp(), stamp_after_restore);
+    kernel.report_warnings(&old).unwrap();
+    let failed = kernel.update_discrete_states().unwrap_err();
+    assert!(failed.to_string().contains("invalid calibration"));
+}
+
+#[test]
+fn raw_binding_updates_do_not_publish_into_the_native_component() {
+    let kernel = initialized_parameter_observation_kernel(&nested_calibration_fixture());
+    let observation = kernel.observe().unwrap();
+    kernel.report_warnings(&observation).unwrap();
+    let stamp = observation.parameter_stamp;
+    let mut raw = kernel.params.clone();
+    raw[0] = -1.0;
+    assert!(
+        kernel
+            .runtime
+            .apply_initialization_updates(&mut [], &mut raw, 0.0, kernel.tolerance, 8)
+            .unwrap()
+    );
+    assert_eq!(raw[..3], [-1.0, -1.0, -1.0]);
+    assert!(matches!(kernel.runtime.observe_assertions(&[], &raw, 0.0),
+        Ok(EventActionOutcome::AssertionFailed { message, .. }) if message == "invalid calibration"));
+    assert_eq!(kernel.params[..3], [1.0; 3]);
+    assert_eq!(
+        kernel.parameter_observations.test_passed(stamp, 0),
+        Some(true)
+    );
+}
+
+#[test]
+fn a_failed_binding_pass_invalidates_a_receipt_if_it_committed_a_change() {
+    let mut kernel = initialized_parameter_observation_kernel(&nested_calibration_fixture());
+    let old = kernel.observe().unwrap();
+    kernel.report_warnings(&old).unwrap();
+    let stamp = old.parameter_stamp;
+    let predecessor = MeValueRef {
+        backing: MeFloat64Backing::InputParameter(1),
+        instance_brand: Rc::clone(&kernel.instance_brand),
+    };
+    kernel.set_float64(&[predecessor], &[-1.0]).unwrap();
+    assert_eq!(kernel.parameter_observations.stamp(), stamp);
+
+    // A bounded canonical pass publishes the nested value before exhausting
+    // its budget. The installed binding bits, even after this error, differ.
+    assert!(
+        kernel
+            .settle_initialization_observing_binding_commits(&mut [], 1)
+            .is_err()
+    );
+    assert_eq!(kernel.params[..3], [1.0, 1.0, -1.0]);
+    assert_ne!(kernel.parameter_observations.stamp(), stamp);
+    assert_eq!(kernel.parameter_observations.test_passed(stamp, 0), None);
+    kernel.report_warnings(&old).unwrap();
+    let current = kernel.observe().unwrap();
+    assert!(
+        kernel
+            .report_warnings(&current)
+            .unwrap_err()
+            .to_string()
+            .contains("invalid calibration")
+    );
+}

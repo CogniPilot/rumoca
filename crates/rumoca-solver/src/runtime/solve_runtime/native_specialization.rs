@@ -211,7 +211,10 @@ impl ScalarExecutionView<'_> {
     ) -> Result<(), RuntimeSolveError> {
         let receipts = &self.scalar.parameter_assertion_receipts;
         let actions = std::ptr::eq(rows.block, &self.scalar.event_action_conditions);
-        let owned_checks = self.owned_parameter_checks.filter(|_| actions);
+        let owned_checks = match self.instance_parameter_access {
+            InstanceParameterAccess::Observe(checks) if actions => Some(checks),
+            _ => None,
+        };
         let reuse = actions && !receipts.borrow().is_empty();
         let reuse_roots = std::ptr::eq(rows.block, &self.scalar.root_condition_rows)
             && !receipts.borrow().is_empty();
@@ -253,7 +256,7 @@ impl ScalarExecutionView<'_> {
         parameters: &[f64],
         out: &mut [f64],
     ) -> Result<bool, RuntimeSolveError> {
-        if let Some(checks) = &self.owned_parameter_checks
+        if let InstanceParameterAccess::Observe(checks) = self.instance_parameter_access
             && let Some(roots) = checks.root_outputs(program)
         {
             copy_interpreted_program_outputs(roots, program, selected, out)?;

@@ -3,7 +3,9 @@
 
 use std::{cell::Cell, ops::Range};
 
-use rumoca_ir_solve::{ParameterAssertionReuse, SolveModel};
+use rumoca_ir_solve::{ParameterAssertionReuse, ScalarSlot, SolveModel};
+
+use super::RuntimeSolveError;
 
 /// The parameter revision of an immutable observation from the same instance.
 /// The instance brand is checked separately at the observation boundary.
@@ -23,10 +25,17 @@ pub(super) struct OwnedParameterChecks<'a> {
     passed: &'a [Cell<bool>],
 }
 
+/// A witness for publications to the closed component's own P buffer during
+/// initialization. Trial coordinates use the ordinary scalar view.
+pub(crate) struct BindingCommitWatch<'a> {
+    plan: &'a ParameterAssertionReuse,
+    changed: Cell<bool>,
+}
+
 impl OwnedParameterObservations {
     pub(crate) fn new(model: &SolveModel, closed: bool) -> Self {
         let plan = if closed {
-            ParameterAssertionReuse::derive_for_owned_coordinates(model)
+            ParameterAssertionReuse::derive_for_observed_binding_commits(model)
         } else {
             ParameterAssertionReuse::default()
         };
@@ -41,6 +50,13 @@ impl OwnedParameterObservations {
 
     pub(crate) fn stamp(&self) -> Option<ParameterObservationStamp> {
         self.stamp
+    }
+
+    pub(crate) fn watch_binding_commits(&self) -> BindingCommitWatch<'_> {
+        BindingCommitWatch {
+            plan: &self.plan,
+            changed: Cell::new(false),
+        }
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -88,6 +104,34 @@ impl OwnedParameterObservations {
     ) -> Option<&[f64]> {
         let checks = self.checks(stamp)?;
         checks.root_outputs(program)
+    }
+}
+
+impl BindingCommitWatch<'_> {
+    pub(crate) fn tracked_values_changed(&self) -> bool {
+        self.changed.get()
+    }
+
+    pub(super) fn publish(
+        &self,
+        targets: &[ScalarSlot],
+        values: &[f64],
+        y: &mut [f64],
+        p: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        let mut changed = false;
+        for (&target, &value) in targets.iter().zip(values) {
+            if !rumoca_eval_solve::apply_scalar_slot_value_exact(target, value, y, p)? {
+                continue;
+            }
+            changed = true;
+            if let ScalarSlot::P { index, .. } = target
+                && self.plan.observes_binding_commit(index)
+            {
+                self.changed.set(true);
+            }
+        }
+        Ok(changed)
     }
 }
 
