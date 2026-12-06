@@ -117,3 +117,102 @@ int main(void) {
         &["-O2", "-Wrestrict"],
     );
 }
+
+fn publication_owner(table: &mut Builder, negate: solve::SolvePureCallOwnerId) -> Owner {
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    table.add_owner(
+        identity(1663),
+        vec![vector(), boolean.clone(), boolean],
+        vec![
+            solve::SolvePureCallOutput::result(vector()),
+            solve::SolvePureCallOutput::assertion_predicate(),
+            solve::SolvePureCallOutput::assertion_predicate(),
+        ],
+        span(30),
+        |b, inputs, outputs| {
+            let input = b.load(inputs[0], span(31))?;
+            let enabled = b.load(inputs[1], span(32))?;
+            let permit = b.load(inputs[2], span(33))?;
+            let (_, states) = b.conditional_assigned(
+                enabled,
+                (&[input, permit], &[]),
+                (vec![], vec![vector()]),
+                span(34),
+                |r, inputs, _, _| {
+                    let input = r.load(inputs[0], span(35))?;
+                    let permit = r.load(inputs[1], span(36))?;
+                    let result = r.emit_call(negate, &[input], span(37))?;
+                    let state = r.present_assigned_state(result.registers()[0], span(38))?;
+                    r.store_assigned_state(0, state, span(39))?;
+                    let assertion = r.assertion_output(1, span(40))?;
+                    r.check_assertion(assertion, permit, &[], span(41), |_, _, _| Ok(()))?;
+                    Ok(())
+                },
+                |r, inputs, _, _| {
+                    let input = r.load(inputs[0], span(42))?;
+                    let state = r.present_assigned_state(input, span(43))?;
+                    r.store_assigned_state(0, state, span(44))
+                },
+            )?;
+            let assertion = b.assertion_output(2, span(45))?;
+            let result = b.require_assigned_state(assertion, states[0], span(46))?;
+            b.store(outputs[0], result, span(47))?;
+            let yes = b.constant(solve::SolveValue::boolean(true), span(48))?;
+            b.store(outputs[1], yes, span(49))?;
+            b.store(outputs[2], yes, span(50))
+        },
+    )
+}
+
+#[test]
+fn assigned_payload_uses_private_result_storage_and_preserves_late_fault() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        let negate = negation(table, 1659, 1)?;
+        publication_owner(table, negate)?;
+        Ok(())
+    })
+    .unwrap();
+    let families = PureCallFamilies::new(&table).unwrap();
+    let mut env = crate::codegen::create_environment();
+    env.add_template("private_assigned_payload", EMIT).unwrap();
+    let mut source = env
+        .get_template("private_assigned_payload")
+        .unwrap()
+        .render(minijinja::context! {table => families.owners_value()})
+        .unwrap();
+    let direct_output = "=(double*)RMC_TYPED_OUTPUT(out[0+2*0+1], double)";
+    let copied_output = "memcpy(RMC_TYPED_OUTPUT(out[0+2*0+1], double)";
+    assert_eq!(source.matches(direct_output).count(), 1);
+    assert_eq!(source.matches(copied_output).count(), 1);
+    source.push_str(
+        r#"
+static int observe(void* context, size_t predicate, const void* const captures[], size_t count) {
+    (void)captures;
+    assert(predicate==1 && count==0);
+    ++*(int*)context;
+    return 0;
+}
+int main(void) {
+    double enabled=1, permit=1, storage[]={2,3,5,17,19};
+    const double* args[]={storage,&enabled,&permit};
+    int errors=0;
+    RmcAssertionObserver observer={&errors,observe};
+    assert(rumoca_scalar_pure_1(args,storage,&observer)==0);
+    assert(memcmp(storage,(double[]){-2,-3,-5,1,1},sizeof(storage))==0);
+    permit=0;
+    assert(rumoca_scalar_pure_1(args,storage,&observer)==2);
+    assert(errors==1);
+    assert(memcmp(storage,(double[]){-2,-3,-5,1,1},sizeof(storage))==0);
+    enabled=0;
+    assert(rumoca_scalar_pure_1(args,storage,&observer)==0);
+    assert(errors==1);
+    assert(memcmp(storage,(double[]){-2,-3,-5,1,1},sizeof(storage))==0);
+    return 0;
+}
+"#,
+    );
+    super::super::assertion_carrier::compile_and_execute_with_flags(
+        &source,
+        &["-O2", "-Wrestrict"],
+    );
+}

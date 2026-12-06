@@ -6,12 +6,23 @@ use super::super::{
     SolveAssignedStateOperation as State, SolveOperation, SolveRegisterHome, SolveRegisterId,
     SolveSpannedOperation, SolveStoragePlan, SolveValueType,
 };
+use super::register_uses::RegisterUses;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(super) struct AssignedPayloadBorrows {
     inputs: Vec<usize>,
     snapshots: Vec<usize>,
     projections: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    publications: Vec<PrivatePublication>,
+}
+
+/// The sole stable producer may take a checked region's private payload slot.
+/// Presence still publishes in order, and a failing region exposes no results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+struct PrivatePublication {
+    register: usize,
+    output: usize,
 }
 
 impl AssignedPayloadBorrows {
@@ -40,7 +51,9 @@ impl AssignedPayloadBorrows {
                 && !reused[index]
         };
         let mut borrows = Self::default();
-        for issued in operations {
+        let uses = RegisterUses::new(register_types.len(), operations);
+        let mut sources = vec![None; states.len()];
+        for (index, issued) in operations.iter().enumerate() {
             let SolveOperation::AssignedState { operation } = issued.operation() else {
                 continue;
             };
@@ -55,7 +68,31 @@ impl AssignedPayloadBorrows {
                 State::Present {
                     destination,
                     source,
-                } if stable(source) => borrows.snapshots.push(destination.index()),
+                } if stable(source) => {
+                    borrows.snapshots.push(destination.index());
+                    if let Some(producer) = uses.producer(source, index)
+                        && matches!(
+                            operations[producer].operation(),
+                            SolveOperation::Call { .. }
+                                | SolveOperation::Conditional { .. }
+                                | SolveOperation::AssignedConditional { .. }
+                        )
+                    {
+                        sources[destination.index()] = Some(source.index());
+                    }
+                }
+                State::Output { output, source } => {
+                    if let Some(register) = sources[source.index()]
+                        && !borrows
+                            .publications
+                            .iter()
+                            .any(|entry| entry.register == register)
+                    {
+                        borrows
+                            .publications
+                            .push(PrivatePublication { register, output });
+                    }
+                }
                 State::ProjectChecked { destination, .. } if stable(destination) => {
                     borrows.projections.push(destination.index());
                 }
@@ -66,6 +103,9 @@ impl AssignedPayloadBorrows {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.inputs.is_empty() && self.snapshots.is_empty() && self.projections.is_empty()
+        self.inputs.is_empty()
+            && self.snapshots.is_empty()
+            && self.projections.is_empty()
+            && self.publications.is_empty()
     }
 }
