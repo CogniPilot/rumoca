@@ -159,7 +159,7 @@ end ClockedAssertionAtInvocation;
             .unwrap()
             .content;
         assert!(implementation.contains("int status=rumoca_scalar_pure_"));
-        assert!(implementation.contains("clocked advance rejected "));
+        assert!(implementation.contains("rmc_captured_convert(&msg, 0, captures[0]"));
         assert_eq!(
             implementation.contains("int status=rumoca_scalar_observe_"),
             retained,
