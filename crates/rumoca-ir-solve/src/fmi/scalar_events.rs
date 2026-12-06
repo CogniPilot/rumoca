@@ -13,6 +13,7 @@
 //! delays, structured updates, and event transactions are refused here.
 
 mod clock_assertions;
+mod clock_intermediates;
 mod entry;
 mod guarded_settle;
 mod surface;
@@ -194,13 +195,21 @@ pub(super) fn validate(model: &SolveModel) -> Result<ScalarEventProfile, &'stati
     {
         return Err("the C profile executes only discrete rows whose pre follows the current pass");
     }
-    scalar_event_profile(&model.problem)
+    // The FMI event initializer executes the issued seed rows before any tick.
+    scalar_event_profile_with_initial_seeds(&model.problem, true)
 }
 
 /// Admit the scalar event profile of a lowered problem, or say why it needs
 /// more.
 pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile, &'static str> {
-    refuse_unsupported_owners(problem)?;
+    scalar_event_profile_with_initial_seeds(problem, false)
+}
+
+fn scalar_event_profile_with_initial_seeds(
+    problem: &SolveProblem,
+    seeds_before_initial_event: bool,
+) -> Result<ScalarEventProfile, &'static str> {
+    refuse_unsupported_owners(problem, seeds_before_initial_event)?;
     let events = &problem.events;
     let discrete = &problem.discrete;
     let search = RootSearchPlan::derive(problem);
@@ -502,14 +511,18 @@ fn action_clock_lanes(problem: &crate::SolveProblem) -> Result<Vec<Option<usize>
     Ok(owners.into_iter().map(Option::flatten).collect())
 }
 
-fn refuse_unsupported_owners(problem: &SolveProblem) -> Result<(), &'static str> {
+fn refuse_unsupported_owners(
+    problem: &SolveProblem,
+    seeds_before_initial_event: bool,
+) -> Result<(), &'static str> {
     let events = &problem.events;
     let discrete = &problem.discrete;
     if crate::solve_has_runtime_events(problem) {
         return Err("the C profile cannot execute delays or terminal events");
     }
     if discrete.clock_owners.iter().any(Option::is_some)
-        || !discrete.clock_partition_intermediates.is_empty()
+        || (!discrete.clock_partition_intermediates.is_empty()
+            && !(seeds_before_initial_event && clock_intermediates::already_seeded(problem)?))
     {
         return Err("the C profile executes clocks only through guarded assignments");
     }

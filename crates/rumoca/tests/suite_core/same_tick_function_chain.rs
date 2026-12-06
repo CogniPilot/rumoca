@@ -79,6 +79,48 @@ fn a_computed_discrete_input_still_requires_its_tick_refresh() {
     let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
     assert!(!problem.discrete.clock_partition_intermediates.is_empty());
     assert!(rumoca_ir_solve::fmi::scalar_event_profile(&problem).is_err());
+    assert!(
+        rumoca_sim::lower_fmi_c_export_component(&compiled.dae)
+            .unwrap()
+            .into_codegen_view()
+            .try_c()
+            .is_err()
+    );
+}
+
+#[test]
+fn nested_sampled_input_accepts_its_seeded_literal_binding() {
+    let compiled = nested_input_source(
+        &SAMPLED_INPUT_ALIAS
+            .replace("child(enabled=enabled)", "child(enabled=true)")
+            .replace("sample(0.02, 0.02)", "sample(0, 0.02)"),
+    );
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    assert_eq!(
+        problem.discrete.clock_partition_intermediate_targets.len(),
+        1
+    );
+    // Generic profile consumers do not necessarily seed their storage before
+    // the first event (which may include a sample at the start time).
+    assert!(rumoca_ir_solve::fmi::scalar_event_profile(&problem).is_err());
+    rumoca_sim::lower_fmi_c_export_component(&compiled.dae)
+        .unwrap()
+        .into_codegen_view()
+        .try_c()
+        .expect("the same unconditional initialization literal satisfies the clock read");
+
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.1,
+            dt: Some(0.01),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(session.state().unwrap().values["total"], 2.0);
+    session.advance_to(0.02).unwrap();
+    assert_eq!(session.state().unwrap().values["total"], 3.0);
 }
 
 const MIXED_TUPLE: &str = r#"
