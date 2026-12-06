@@ -525,6 +525,8 @@ protected
     Real b[3];
     Real ga;
     Real gb;
+    Real lowerGap;
+    Real shallowestGap;
     Real vertex[3];
     Real depth;
     Real normals[3,3];
@@ -571,6 +573,7 @@ protected
     // cap changes candidate discovery, while the geometric witnesses retain
     // the original world-space gap, clipping and selection arithmetic.
     normals := zeros(3,3);
+    shallowestGap := margin;
     i := beginVertex;
     while i<=endVertex loop
       if starts[i-first+1] then
@@ -582,11 +585,16 @@ protected
           if j>i and (cap[i-first+1] or cap[j-first+1]) then
             b := center+rotation*vertices[j,:];
             gb := n*(b-triangle[1,:]);
-            if min(ga,gb)<=margin then
+            // A successful clip interpolates between t=0 and t=1. Use the
+            // lower endpoint of that exact expression so rounding cannot
+            // exclude a candidate that could still replace a witness.
+            lowerGap := if ga<=gb then ga else ga+(gb-ga);
+            if min(ga,gb)<=margin and (count<3 or lowerGap<shallowestGap) then
               (hit,vertex,depth) := clipEdge(a,b,ga,gb,triangle,n);
               if hit and depth<=margin then
                 (point,normals,gap,count) := retain(point,normals,gap,count,
                   vertex-0.5*depth*n,n,depth,0.09*radius*radius);
+                shallowestGap := max(gap);
               end if;
             end if;
           end if;
