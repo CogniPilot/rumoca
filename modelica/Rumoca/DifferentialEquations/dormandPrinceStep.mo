@@ -12,6 +12,9 @@ algorithm
   acceptedStep := 0;
   dense := zeros(size(x, 1), 4);
   suggestedStep := h;
+  trialStep := h;
+  error := zeros(size(x, 1));
+  errorNorm := 0;
   validSettings := h > 0 and rtol >= 0 and maxTrials >= 1;
   for i in 1:size(x, 1) loop
     validSettings := validSettings and atol[i] > 0;

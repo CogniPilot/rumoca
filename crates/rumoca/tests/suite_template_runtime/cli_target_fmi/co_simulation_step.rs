@@ -29,6 +29,61 @@ fn fixed_target(work: &Path, step: f64) -> PathBuf {
 }
 
 #[test]
+fn modelica_solver_trials_leave_only_the_physical_event_indicator() {
+    // Supply the documentation-only base of Rumoca.Simulation without loading the MSL.
+    const SOURCE: &str = r#"
+package Modelica
+  package Icons
+    partial package Package end Package;
+  end Icons;
+end Modelica;
+
+model FmiHybridCompositionProbe
+  import Fmi = Rumoca.Simulation.FMI3;
+  import Solver = Rumoca.DifferentialEquations;
+  function derivative
+    extends Fmi.ModelExchange.GetContinuousStateDerivatives;
+    input Real rate;
+  algorithm
+    dx := fill(rate, size(x,1));
+  end derivative;
+  output Real x(start=0, fixed=true);
+  output Integer timed(start=0, fixed=true);
+  output Integer roots(start=0, fixed=true);
+  output Real prediction[1];
+  output Real reached;
+protected
+  Real rate;
+equation
+  rate = if timed == 0 then 1 else 2;
+  der(x) = rate;
+  when sample(0.05, 0.05) then
+    timed = pre(timed) + 1;
+  end when;
+  when x >= 0.05 then
+    roots = pre(roots) + 1;
+    reinit(x, 0.01);
+  end when;
+  (prediction,reached,,,) = Fmi.CoSimulation.proposeStep(
+    function derivative(rate=rate), function Solver.dormandPrinceStep(),
+    0, {x}, 0.01, 0.01, {1e-9}, 1e-6);
+end FmiHybridCompositionProbe;
+"#;
+    let model = "FmiHybridCompositionProbe";
+    let work = tempdir().unwrap();
+    let library = workspace_root().join("modelica");
+    let compiled = rumoca::Compiler::new()
+        .source_root(library.to_str().unwrap())
+        .model(model)
+        .compile_str(SOURCE, "FmiHybridCompositionProbe.mo")
+        .unwrap();
+    rumoca::compile_packaged_target(&compiled, model, "fmi3", work.path().to_path_buf())
+        .expect("package the hybrid Modelica solver probe");
+    let xml = fs::read_to_string(work.path().join(model).join("modelDescription.xml")).unwrap();
+    assert_eq!(xml.matches("<EventIndicator ").count(), 1);
+}
+
+#[test]
 fn fixed_co_simulation_bounds_substeps_and_stops_at_events() {
     let work = tempdir().expect("fixed Co-Simulation work directory");
     let target = fixed_target(work.path(), 0.05);

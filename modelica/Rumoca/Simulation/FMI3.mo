@@ -44,6 +44,8 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
       Real bound(unit="s");
       Real acceptedStep(unit="s");
     algorithm
+      xNext := x;
+      dense := zeros(size(x,1),4);
       remaining := hardStop - t;
       bound := min(suggestedStep,remaining);
       acceptedTime := t;
