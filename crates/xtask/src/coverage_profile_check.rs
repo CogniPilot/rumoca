@@ -5,6 +5,7 @@
 //! profile otherwise fails the whole merge with a single file name.
 
 use anyhow::{Result, bail};
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,6 +22,20 @@ struct BadProfile {
 /// `CARGO_LLVM_COV_TARGET_DIR` when set, else `llvm-cov-target` under the
 /// cargo target directory.
 pub(crate) fn profile_dir(root: &Path) -> PathBuf {
+    profile_dir_from(
+        root,
+        std::env::var_os("CARGO_LLVM_COV_TARGET_DIR"),
+        std::env::var_os("CARGO_TARGET_DIR"),
+    )
+}
+
+/// [`profile_dir`] given the values of `CARGO_LLVM_COV_TARGET_DIR` and
+/// `CARGO_TARGET_DIR`; a relative directory is taken from `root`.
+fn profile_dir_from(
+    root: &Path,
+    llvm_cov_target_dir: Option<OsString>,
+    cargo_target_dir: Option<OsString>,
+) -> PathBuf {
     let absolute = |dir: PathBuf| {
         if dir.is_relative() {
             root.join(dir)
@@ -28,11 +43,10 @@ pub(crate) fn profile_dir(root: &Path) -> PathBuf {
             dir
         }
     };
-    if let Some(dir) = std::env::var_os("CARGO_LLVM_COV_TARGET_DIR") {
+    if let Some(dir) = llvm_cov_target_dir {
         return absolute(PathBuf::from(dir));
     }
-    let target =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let target = cargo_target_dir.map_or_else(|| root.join("target"), PathBuf::from);
     absolute(target).join("llvm-cov-target")
 }
 
@@ -189,5 +203,75 @@ mod tests {
             .expect_err("none written")
             .to_string();
         assert!(message.contains("wrote no raw profiles"), "{message}");
+    }
+
+    /// The profiles go to CARGO_LLVM_COV_TARGET_DIR when it is set, else to
+    /// llvm-cov-target under the cargo target directory; a relative directory
+    /// is taken from the workspace root.
+    #[test]
+    fn the_profile_directory_follows_the_cargo_variables() {
+        let workspace = tempfile::tempdir().expect("temporary directory");
+        let elsewhere = tempfile::tempdir().expect("temporary directory");
+        let (root, other) = (workspace.path(), elsewhere.path());
+        let from = |cov: Option<&Path>, target: Option<&Path>| {
+            profile_dir_from(root, cov.map(OsString::from), target.map(OsString::from))
+        };
+        let cov = "llvm-cov-target";
+        assert_eq!(from(None, None), root.join("target").join(cov));
+        assert_eq!(from(None, Some(other)), other.join(cov));
+        assert_eq!(
+            from(None, Some(Path::new("out"))),
+            root.join("out").join(cov)
+        );
+        assert_eq!(from(Some(other), Some(root)), other);
+        assert_eq!(from(Some(Path::new("cov")), None), root.join("cov"));
+        assert_eq!(
+            profile_dir(root),
+            profile_dir_from(
+                root,
+                std::env::var_os("CARGO_LLVM_COV_TARGET_DIR"),
+                std::env::var_os("CARGO_TARGET_DIR"),
+            )
+        );
+    }
+
+    /// A reader whose tool cannot be started names the tool.
+    #[test]
+    fn a_reader_whose_tool_is_missing_names_it() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let tool = dir.path().join("no-such-llvm-profdata");
+        let error = llvm_profdata_reader(tool.clone())(&dir.path().join("a.profraw"))
+            .expect_err("the tool does not exist");
+        assert!(error.starts_with("failed to run "), "{error}");
+        assert!(error.contains("no-such-llvm-profdata"), "{error}");
+    }
+
+    /// A reader passes a profile its tool accepts, and refuses one the tool
+    /// rejects with the tool's first error line, or "unreadable" without one.
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_follows_its_tool_exit_status() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let profile = dir.path().join("a.profraw");
+        let tool = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write a tool");
+            let mut permissions = std::fs::metadata(&path).expect("tool").permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+            std::fs::set_permissions(&path, permissions).expect("make it runnable");
+            path
+        };
+        let accepts = tool("accepts", "exit 0");
+        let rejects = tool("rejects", "printf '\\n  bad header\\nmore\\n' >&2; exit 1");
+        let silent = tool("silent", "exit 1");
+        assert_eq!(llvm_profdata_reader(accepts)(&profile), Ok(()));
+        assert_eq!(
+            llvm_profdata_reader(rejects)(&profile),
+            Err("bad header".to_string())
+        );
+        assert_eq!(
+            llvm_profdata_reader(silent)(&profile),
+            Err("unreadable".to_string())
+        );
     }
 }
