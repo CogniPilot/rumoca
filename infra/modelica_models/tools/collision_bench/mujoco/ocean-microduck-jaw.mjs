@@ -5,16 +5,24 @@ const jawJoint = 10;
 export const viewerBodies = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16];
 const axes = [0, 1, 2];
 
-function verifyInertiaTensor(tensor, [w, x, y, z], diagonal) {
+function tensorFromPrincipal([w, x, y, z], diagonal) {
   const rotation = [
     [1 - 2*(y*y + z*z), 2*(x*y - w*z), 2*(x*z + w*y)],
     [2*(x*y + w*z), 1 - 2*(x*x + z*z), 2*(y*z - w*x)],
     [2*(x*z - w*y), 2*(y*z + w*x), 1 - 2*(x*x + y*y)],
   ];
   const entry = (i, j) => axes.reduce((sum, k) => sum + rotation[i][k]*diagonal[k]*rotation[j][k], 0);
-  const actual = [entry(0, 0), entry(1, 1), entry(2, 2), entry(0, 1), entry(0, 2), entry(1, 2)];
+  return [entry(0, 0), entry(1, 1), entry(2, 2), entry(0, 1), entry(0, 2), entry(1, 2)];
+}
+
+function maximumDifference(a, b) {
+  return Math.max(...a.map((value, i) => Math.abs(value - b[i])));
+}
+
+function verifyInertiaTensor(tensor, quat, diagonal) {
+  const actual = tensorFromPrincipal(quat, diagonal);
   const scale = Math.max(...tensor.map(Math.abs));
-  assert(Math.max(...actual.map((value, i) => Math.abs(value - tensor[i]))) <= 16 * Number.EPSILON * scale,
+  assert(maximumDifference(actual, tensor) <= 16 * Number.EPSILON * scale,
     'Principal inertia must reconstruct the supplied tensor');
 }
 
@@ -82,8 +90,9 @@ export function jawCalibration({position, rotation, axis, armature, spatial, ran
   assert(Math.abs(rotation[4] - 1) < 1e-14 && Math.abs(rotation[6] + rotation[2]) < 1e-14,
     'The calibrated jaw mount is a rotation about y');
   const angle = Math.atan2(rotation[2], rotation[0]);
+  assert.equal(spatial.length, 16 * 36, 'Expected one calibrated spatial inertia per articulated body');
   return {
-    inertia: inertiaAtCenter(spatial, jawJoint + 1), head: inertiaAtCenter(spatial, jawJoint),
+    bodies: Array.from({length: 16}, (_, i) => inertiaAtCenter(spatial, i + 1)),
     position, rotation: [Math.cos(angle / 2), 0, Math.sin(angle / 2), 0],
     axis, armature, range, gravity,
   };
@@ -120,16 +129,20 @@ export function attachOceanJaw({xml, jaw, deckOnly}) {
     pos: product(product(inverse, [0, ...delta]), jaw.rotation).slice(1),
     quat: product(inverse, attribute('quat')),
   });
-  const headInertia = head.querySelector('inertial');
-  headInertia.removeAttribute('fullinertia');
-  update(headInertia, inertiaFields(jaw.head));
   const body = append(head, 'body', {name: 'ocean_jaw', pos: jaw.position, quat: jaw.rotation});
   append(body, 'joint', {
     name: jointName, type: 'hinge', class: 'chosen_actuator', axis: jaw.axis,
     range: jaw.range, armature: jaw.armature, frictionloss: 0,
   });
-  append(body, 'inertial', inertiaFields(jaw.inertia));
+  append(body, 'inertial', {});
   body.appendChild(lowerHull);
+  const bodies = Array.from(world.querySelectorAll('body'));
+  if (bodies.length !== jaw.bodies.length) throw Error('Unexpected Ocean articulated body count');
+  for (const [i, link] of bodies.entries()) {
+    const inertial = link.querySelector(':scope > inertial');
+    inertial.removeAttribute('fullinertia');
+    update(inertial, inertiaFields(jaw.bodies[i]));
+  }
   headServo.after(update(headServo.cloneNode(false), {name: jointName, joint: jointName}));
   update(doc.querySelector('option'), {gravity: jaw.gravity});
   if (deckOnly) {
@@ -151,11 +164,10 @@ export function verifyOceanRobot(model, pinned, jaw) {
   for (const [index, body] of viewerBodies.entries()) {
     compare('body_pos', 3, index + 1, body);
     compare('body_quat', 4, index + 1, body);
-    if (index + 1 !== jawJoint) {
-      compare('body_mass', 1, index + 1, body);
-      for (const field of ['body_inertia', 'body_ipos']) compare(field, 3, index + 1, body);
-      compare('body_iquat', 4, index + 1, body);
-    }
+    const parent = pinned.body_parentid[index + 1];
+    assert.equal(model.body_parentid[body], parent ? viewerBodies[parent - 1] : 0);
+    compare('jnt_axis', 3, index, body - 1);
+    compare('jnt_range', 2, index, body - 1);
   }
   for (let dof = 0; dof < 20; dof++) {
     for (const field of ['dof_armature', 'dof_damping', 'dof_frictionloss']) {
@@ -172,7 +184,8 @@ export function verifyOceanRobot(model, pinned, jaw) {
     'ls_iterations', 'ls_tolerance', 'timestep', 'integrator']) {
     assert.equal(model.opt[field], pinned.opt[field], field);
   }
-  for (const [id, expected] of [[jawJoint, jaw.head], [jawJoint + 1, jaw.inertia]]) {
+  for (const [i, expected] of jaw.bodies.entries()) {
+    const id = i + 1;
     assert.equal(model.body_mass[id], expected.mass);
     assert.deepEqual(Array.from(model.body_ipos.slice(3 * id, 3 * (id + 1))), expected.center);
     verifyInertiaTensor(expected.tensor, model.body_iquat.slice(4 * id, 4 * id + 4),
@@ -180,4 +193,22 @@ export function verifyOceanRobot(model, pinned, jaw) {
   }
   assert.equal(model.dof_armature[jawJoint + 5], jaw.armature);
   assert.deepEqual(Array.from(model.jnt_axis.slice(3 * jawJoint, 3 * (jawJoint + 1))), jaw.axis);
+  return pinnedInertiaDifferences(pinned, jaw);
+}
+
+function pinnedInertiaDifferences(pinned, jaw) {
+  return viewerBodies.flatMap((id, i) => {
+    // Pollen's original head combines the two Ocean head and jaw links.
+    if (id === jawJoint) return [];
+    const pinnedId = i + 1;
+    const {mass, center, tensor} = jaw.bodies[id - 1];
+    const pinnedTensor = tensorFromPrincipal(pinned.body_iquat.slice(4 * pinnedId, 4 * (pinnedId + 1)),
+      pinned.body_inertia.slice(3 * pinnedId, 3 * (pinnedId + 1)));
+    return [{
+      pinnedBody: pinnedId, oceanBody: id,
+      massDifferenceKg: Math.abs(mass - pinned.body_mass[pinnedId]),
+      centerMaxDifferenceMeters: maximumDifference(center, pinned.body_ipos.slice(3 * pinnedId, 3 * (pinnedId + 1))),
+      tensorMaxDifferenceKgM2: maximumDifference(tensor, pinnedTensor),
+    }];
+  });
 }

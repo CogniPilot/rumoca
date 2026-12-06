@@ -115,11 +115,15 @@ async function buildBoardwalkReference({glb, robot, mujoco, pinned, output, jaw,
     vfs.addBuffer('reference.mjb', await readFile(pinned));
     reference = mj.MjModel.from_binary_path('reference.mjb', vfs);
     model = mj.MjModel.from_xml_string(scene.xml, vfs);
-    if (jaw) verifyOceanRobot(model, reference, jaw);
-    else verifyPlant(model, reference);
+    const inertia = jaw ? {
+      source: 'Rumoca plant FMU calibration', bodies: jaw.bodies.length,
+      originalPollenLinks: verifyOceanRobot(model, reference, jaw),
+    } : null;
+    if (!jaw) verifyPlant(model, reference);
     mj.mj_saveModel(model, '/deck.mjb', null);
     await writeFile(output, mj.FS.readFile('/deck.mjb'));
-    return {planks:walk.length, bridgePieces:bridge.length, geometries:model.ngeom, nq:model.nq, nv:model.nv, nu:model.nu};
+    return {planks:walk.length, bridgePieces:bridge.length, geometries:model.ngeom, nq:model.nq, nv:model.nv, nu:model.nu,
+      ...(inertia ? {inertia} : {})};
   } finally {model?.delete();reference?.delete();vfs.delete();}
 }
 

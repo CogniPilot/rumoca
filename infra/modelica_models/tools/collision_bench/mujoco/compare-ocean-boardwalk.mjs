@@ -92,14 +92,17 @@ async function fmiLoader(config) {
   const {buildFmu, writeBuildFiles} = await import(pathToFileURL(join(config['microduck-web'], 'scripts/build-fmu.mjs')));
   const {openFmuSession} = await import(pathToFileURL(join(config['microduck-web'], 'site/fmu-session.js')));
   const built = new Map();
-  return async (archive, label, parameters = {}, plantPrefix = null, effective = {}) => {
+  async function stage(archive, label) {
     const folder = join(config.output, label);
     if (!built.has(archive)) {
       const {index, files} = await buildFmu(await readFile(archive), {jco: config.jco});
       await writeBuildFiles(folder, files);
       built.set(archive, index);
     }
-    const index = built.get(archive);
+    return {index: built.get(archive), folder};
+  }
+  async function open(archive, label, parameters = {}, plantPrefix = null, effective = {}) {
+    const {index, folder} = await stage(archive, label);
     const settings = plantPrefix === null ? [] : Object.entries(solverParameters).map(([field, option]) => {
       const name = plantPrefix + field;
       const parameter = index.variables.find(variable => variable.name === name);
@@ -124,7 +127,8 @@ async function fmiLoader(config) {
       throw error;
     }
     return session;
-  };
+  }
+  return {stage, open};
 }
 
 async function policyRunner(config) {
@@ -147,13 +151,35 @@ async function policyRunner(config) {
   };
 }
 
-function readJaw(model, prefix, range, gravity) {
+const rigDimensions = {
+  mountPosition: [15, 3], mountRotation: [15, 3, 3], axis: [15, 3], armature: [15], spatialInertia: [16, 6, 6],
+};
+
+function readRig(get, prefix) {
+  return Object.fromEntries(Object.entries(rigDimensions).map(([field, shape]) => [field, get(prefix + 'rig.' + field, shape)]));
+}
+
+function readRuntimeRig(model, prefix) {
+  return readRig((name, shape) => read(model, names(name, ...shape)), prefix);
+}
+
+function readRigStarts(index) {
+  return readRig((name, shape) => {
+    const value = index.variables.find(variable => variable.name === name);
+    assert(value?.causality === 'parameter' && value.initial === 'exact' && value.type === 'Float64',
+      'The solid plant FMU needs an exact Float64 parameter for ' + name);
+    assert.deepEqual(value.dimensions, shape, name);
+    const count = shape.reduce((n, size) => n * size, 1);
+    assert(Array.isArray(value.start) && (value.start.length === count || value.start.length === 1)
+      && value.start.every(Number.isFinite), 'The plant FMU needs the entire exact starting array for ' + name);
+    return value.start.length === 1 ? Array(count).fill(value.start[0]) : value.start;
+  }, 'plant.');
+}
+
+function calibratedJaw(rig, range, gravity) {
   return jawCalibration({
-    position: read(model, names(prefix + 'rig.mountPosition', 15, 3)).slice(27, 30),
-    rotation: read(model, names(prefix + 'rig.mountRotation', 15, 3, 3)).slice(81, 90),
-    axis: read(model, names(prefix + 'rig.axis', 15, 3)).slice(27, 30),
-    armature: read(model, [prefix + 'rig.armature[10]'])[0],
-    spatial: read(model, names(prefix + 'rig.spatialInertia', 16, 6, 6)),
+    position: rig.mountPosition.slice(27, 30), rotation: rig.mountRotation.slice(81, 90),
+    axis: rig.axis.slice(27, 30), armature: rig.armature[9], spatial: rig.spatialInertia,
     range, gravity,
   });
 }
@@ -172,10 +198,11 @@ function initialCalibration(system) {
     return read(system, ['commandedPosition[10]'])[0] - offset;
   });
   system.reset();
-  const jaw = readJaw(system, 'plant.', range, read(system, names('plant.gravity', 3)));
+  const rig = readRuntimeRig(system, 'plant.');
+  const jaw = calibratedJaw(rig, range, read(system, names('plant.gravity', 3)));
   const [substeps, useWarmStart, margin, friction] = read(system, ['plant.physicsStepsPerTick',
     'plant.useWarmStart', 'plant.margin', 'plant.frictionCoefficient']);
-  return {origin, position, velocity, bodyPosition, bodyRotation, jaw,
+  return {origin, position, velocity, bodyPosition, bodyRotation, rig, jaw,
     substeps, useWarmStart: useWarmStart === 1, margin, friction};
 }
 
@@ -439,6 +466,8 @@ async function compareOneStep(openFmi, config, hulls, calibration, settings, mj,
   const single = await openFmi(config['single-step'], 'single-step', initial, '', effective);
   try {
     assert.deepEqual(effective, settings, 'The one-step and production FMUs must expose and use the same solver settings');
+    assert.deepEqual(readRuntimeRig(single, ''), calibration.rig,
+      'The one-step and production FMUs must use the same calibrated rig');
     assert.equal(read(single, ['physicsStepsPerTick'])[0], 1);
     bindInputs(single, dryInputs)(dryValues);
     bindInputs(single, [...names('policyPosition', 15), 'action[10]'])(
@@ -516,15 +545,17 @@ async function countTiming(engines, signals, policy, config, reference) {
 async function main() {
   const config = configuration();
   await mkdir(config.output, {recursive: true});
-  const openFmi = await fmiLoader(config);
+  const {stage, open: openFmi} = await fmiLoader(config);
   const settings = {};
   const signals = await openFmi(config.signals, 'signals');
-  // The solid plant needs its collision geometry at initialization. The companion
-  // policy FMU exports the same rig without that dependency. Verify the inputs
-  // again on the initialized four-step model before using either engine.
-  let hulls, system, calibration, jaw;
+  // To pack hulls for the solid plant before initialization, read the exact
+  // rig parameters from that plant's FMU. Verify their effective values once
+  // initialization has the packed geometry.
+  let hulls, system, calibration, jaw, fixtureRig;
   if (config['solid-planks']) {
-    jaw = readJaw(signals, '', [0, 35 * Math.PI / 180], [0, 0, -9.80665]);
+    const {index} = await stage(config.system, 'system');
+    fixtureRig = readRigStarts(index);
+    jaw = calibratedJaw(fixtureRig, [0, 35 * Math.PI / 180], [0, 0, -9.80665]);
   } else {
     hulls = JSON.parse(await readFile(config.hulls, 'utf8'));
     assert(Object.keys(hulls).length && Object.keys(hulls).every(name => name.startsWith('plant.')),
@@ -552,9 +583,10 @@ async function main() {
     await writeFile(config.hulls, JSON.stringify(hulls));
     system = await openFmi(config.system, 'system', hulls, 'plant.', settings);
     calibration = initialCalibration(system);
+    assert.deepEqual(calibration.rig, fixtureRig, 'The initialized plant must use the rig in the native fixture');
     const {range, ...geometry} = calibration.jaw;
     const {range: pinnedRange, ...expected} = jaw;
-    assert.deepEqual(geometry, expected, 'Policy and plant jaw calibration must match');
+    assert.deepEqual(geometry, expected, 'The initialized plant and native fixture must agree on jaw and gravity');
     assert(maximumDifference(range, pinnedRange) < 1e-12, 'Expected the calibrated 35-degree Ocean jaw');
   }
   if (config.gate !== 'diagnostic') {

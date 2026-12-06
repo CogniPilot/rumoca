@@ -689,13 +689,16 @@ top vertex positions.
 
 ### Fifteen-hinge closed-loop boardwalk comparison
 
-This benchmark compares the Ocean Web plant with a MuJoCo model whose fifteenth
-hinge uses the moving jaw's axis, mount, inertia and limits read from the Ocean
-FMU. It attaches the original Pollen lower-jaw hull in that frame while
-preserving its closed position. The remaining Pollen inertias, actuator
-settings, and collision hulls come from the pinned MJCF and are checked against
-the captured Pollen model. The executable sources and model assets come from
-independent installations and checkouts. [Pollen Robotics simulator source](https://huggingface.co/spaces/pollen-robotics/microduck-simulator/tree/efedf47f4d4ae52d17ad2e108a5b8795d41537a3) · [MuJoCo 3.11.0 solver](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html#constraint-solver)
+This benchmark compares the Ocean Web plant with an Ocean-calibrated MuJoCo
+fixture built from the pinned Pollen MJCF. It retains the Pollen actuators and
+collision hulls, adds the Ocean jaw hinge, and preserves the closed position
+of the original lower-jaw hull. Both engines use the 16 body inertias from the
+exact plant FMU under test. The native fixture writes each center of mass,
+principal moment and inertial orientation explicitly, then checks the
+compiled tensors against that calibration. The four-step plant and the
+one-step probe must expose the same initialized rig. The report records the
+mass, center and tensor differences against the original Pollen model for
+the 14 unsplit links. [Pollen Robotics simulator source](https://huggingface.co/spaces/pollen-robotics/microduck-simulator/tree/efedf47f4d4ae52d17ad2e108a5b8795d41537a3) · [MuJoCo 3.11.0 solver](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html#constraint-solver)
 
 Both implementations start from the same state on the authored deck. The
 benchmark uses four 5 ms physics steps per 20 ms position command, the same
