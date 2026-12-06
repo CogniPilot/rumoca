@@ -8,10 +8,26 @@
 //! default modelcard gives a source resistance of 0.)
 //!
 //! A factor that is zero only for the current parameter values (a tunable
-//! parameter, or `a - a`) is not read as zero: the equation keeps `i`, and the
-//! model is left to fail numerically when the value really is zero.
+//! parameter, a non-final parameter record's default, or `a - a`) is not read
+//! as zero: the equation keeps `i`, and the model is left to fail numerically
+//! when the value really is zero. A `final` record's default is fixed at
+//! translation, so its zero is read as one; the MSL MOS model reaches its zero
+//! that way (`final parameter Mos1ModelLineParams p`, from a modelcard
+//! annotated `Evaluate=true`).
 
 use rumoca::Compiler;
+
+/// A not-given resistance (`RS = -1e40`) reads as 0, as Spice3's
+/// `mos1RenameParameters` does with a default modelcard.
+const CARD: &str = "function rename
+    input Real rs;
+    output Real r;
+  algorithm
+    r := if rs > -1e40 then rs else 0;
+  end rename;
+  record Card
+    Real RS = -1e40;
+  end Card;";
 use rumoca_sim::{SimOptions, SimResult, simulate_dae_with_diagnostics};
 
 /// `g` is driven, `b` is pinned, `s` is constrained by the zero-product
@@ -113,4 +129,30 @@ fn a_tunable_zero_coefficient_keeps_the_generic_structure() {
             "{model} keeps a regular generic structure: {error}"
         );
     }
+}
+
+#[test]
+fn a_non_final_record_default_zero_keeps_the_generic_structure() {
+    let error = simulate(
+        "RecordDefault",
+        &format!("{CARD}\n  parameter Card card;"),
+        "i * rename(card.RS) = b - s",
+    )
+    .err()
+    .unwrap_or_else(|| panic!("RecordDefault: a zero coefficient left in place is singular"));
+    assert!(
+        !error.contains("structurally singular"),
+        "RecordDefault keeps a regular generic structure: {error}"
+    );
+}
+
+#[test]
+fn a_final_record_default_zero_is_differentiated() {
+    let result = simulate(
+        "FinalRecordDefault",
+        &format!("{CARD}\n  final parameter Card card;"),
+        "i * rename(card.RS) = b - s",
+    )
+    .unwrap_or_else(|error| panic!("a final record's zero default reduces and simulates: {error}"));
+    assert_reduced(&result);
 }
