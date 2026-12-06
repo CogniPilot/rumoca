@@ -473,6 +473,17 @@ pose error isolates forward kinematics. Trajectory agreement between the
 two engines is checked separately. The benchmark ends at pose publication,
 before GPU rendering.
 
+To time the application entry point, compile `MicroDuckClockedPlant` and pass
+`--clocked-plant=MicroDuckClockedPlant.fmu` alongside `--control-interval`.
+The FMU stores the positions, velocities and Newton acceleration between calls
+to `fmi3DoStep`. One 20 ms clock tick integrates four 5 ms physics steps.
+Before timing, the benchmark checks every tick against the four-step kernel
+using the same live policy commands. The check covers state, contact forces,
+convergence and Newton iteration counts. It also checks the initial state and
+a communication step that ends before the first tick. The ordinary MuJoCo
+trajectory and speed gates run on the clocked plant. The workflow exposes
+this as **Drive the arena through FMI doStep** and uses the same runner.
+
 Add `--feedback-seconds=30` for sustained timing on the same capture.
 The duration must cover the recorded command sequence and be a multiple
 of the 20 ms policy period. Both engines still check the original 2.8 s

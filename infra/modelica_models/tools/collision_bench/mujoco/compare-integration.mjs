@@ -22,6 +22,7 @@ const floorArchive = valueFlag('floor-manifolds');
 const groundRowsArchive = valueFlag('ground-rows');
 const groundStepArchive = valueFlag('ground-and-step');
 const stateIntervalArchive = valueFlag('control-interval');
+const clockedArchive = valueFlag('clocked-plant');
 const rigIntervalArchive = valueFlag('rig-control-interval');
 const sampledRigArchive = valueFlag('sampled-rig');
 const rigRateFlag = valueFlag('rig-sim-hz');
@@ -36,6 +37,8 @@ const policyArchive = valueFlag('arena-policy');
 const walkingOnnx = valueFlag('walking-onnx');
 const sittingOnnx = valueFlag('sitstand-onnx');
 const pairedMujoco = valueFlag('paired-mujoco');
+assert(!clockedArchive || (pairedMujoco && stateIntervalArchive),
+  'Use --clocked-plant with --paired-mujoco and the algebraic --control-interval reference');
 const publishRig = Boolean(rigIntervalArchive || sampledRigArchive);
 assert(!publishRig || pairedMujoco, 'Rig publication requires --paired-mujoco to validate the body transforms');
 const durationFlag = valueFlag('feedback-seconds');
@@ -132,13 +135,13 @@ const model = mu.MjModel.from_xml_string(source);
 const state = new mu.MjData(model);
 const directory = await mkdtemp(join(tmpdir(), 'rumoca-mujoco-parity-'));
 
-async function openProbe(file, destination) {
+async function openProbe(file, destination, parameters = {}) {
   const { indexFile, indexSha256, files } = await buildFmu(await readFile(file), { jco: resolve(jcoModule) });
   await writeBuildFiles(destination, files);
   const base = pathToFileURL(join(destination, indexFile));
   const fetch = async url => new Response(await readFile(new URL(url)));
   const index = await loadFmuIndex(base, indexSha256, { fetch });
-  return openFmuSession({ index, base, fetch });
+  return openFmuSession({ index, base, fetch, parameters });
 }
 
 async function openArenaPolicies(files) {
@@ -695,8 +698,8 @@ async function comparePartitionedPlant() {
   assert.equal(servo.length, hinges);
   const sessions = [];
   let policies;
-  async function openStage(file, label) {
-    const component = await openProbe(file, join(directory, label));
+  async function openStage(file, label, parameters) {
+    const component = await openProbe(file, join(directory, label), parameters);
     sessions.push(component);
     return component;
   }
@@ -731,15 +734,18 @@ async function comparePartitionedPlant() {
     const groundStep = groundStepArchive ? await openStage(groundStepArchive, 'ground-and-step') : null;
     const intervalPlant = intervalArchive ? await openStage(intervalArchive, 'control-interval') : null;
     const posePlant = sampledRigArchive ? await openStage(sampledRigArchive, 'sampled-rig') : null;
+    const clockedSettings = [];
+    function configure(components, names, values) {
+      for (const component of components.filter(Boolean)) fixed(component, names, values);
+      if (clockedArchive && components.includes(intervalPlant)) clockedSettings.push([names, values]);
+    }
     const geometry = robotGeometry();
     if (posePlant) {
       const poseFields = geometry.filter(([name]) => ['mountPosition','mountOrientation','axis','referencePosition'].includes(name));
       fixed(posePlant, poseFields.flatMap(field => indexed(...field)), poseFields.flatMap(([name]) => bodyParameters[name]));
     }
-    for (const component of [tree, fused, fusedRows, intervalPlant].filter(Boolean)) {
-      fixed(component, geometry.flatMap(field => indexed(...field)),
-        geometry.flatMap(([name]) => bodyParameters[name]));
-    }
+    configure([tree, fused, fusedRows, intervalPlant], geometry.flatMap(field => indexed(...field)),
+      geometry.flatMap(([name]) => bodyParameters[name]));
     const servoFields = [
       ['dof'], ['gear'], ['gain'], ['bias', 3], ['controlRange', 2], ['forceRange', 2],
     ];
@@ -753,14 +759,11 @@ async function comparePartitionedPlant() {
       arenaBall.mass, ...arenaBall.inertia, ...arenaBall.principalAxes, ...damping,
       ...servoFields.flatMap(([name]) => servo.flatMap(servo => servo[name])),
     ];
-    for (const component of [motion, fused, fusedRows, intervalPlant].filter(Boolean)) {
-      fixed(component, motionParameters, motionValues);
-    }
+    configure([motion, fused, fusedRows, intervalPlant], motionParameters, motionValues);
     fixed(motion, indexed('gravity', 3), bodyParameters.gravity);
     const settings = contactSettings(dofs, bodies, contactTopology, damping);
-    for (const component of [assembly, fusedRows, groundRows, groundStep, intervalPlant].filter(Boolean)) {
-      fixed(component, settings.fields.slice(dofs), settings.values.slice(dofs));
-    }
+    configure([assembly, fusedRows, groundRows, groundStep, intervalPlant],
+      settings.fields.slice(dofs), settings.values.slice(dofs));
     let plane;
     if (floorStage || groundRows || groundStep || intervalPlant) {
       assert(groundGeometry?.meshes.length, 'The ground replay needs a capture with Pollen collision geometry');
@@ -770,10 +773,8 @@ async function comparePartitionedPlant() {
       assert(frames.every(frame => frame.groundGeometries[0].every((value, i) => value === plane[i])),
         'The ground fixture expects the same arena plane in every frame');
       const bindings = groundGeometryBindings(groundGeometry.meshes);
-      for (const component of [floorStage, groundRows, groundStep, intervalPlant].filter(Boolean)) {
-        for (const [name, shape, values] of bindings) {
-          fixed(component, indexed(name, ...shape), values);
-        }
+      for (const [name, shape, values] of bindings) {
+        configure([floorStage, groundRows, groundStep, intervalPlant], indexed(name, ...shape), values);
       }
     }
     for (const component of [step, groundStep].filter(Boolean)) {
@@ -1095,7 +1096,9 @@ async function comparePartitionedPlant() {
               rumocaLineSearchScale:'trace of the supplied mass block',
             },
           }));
+          let warmStartEnabled;
           function configureWarmStart(enabled) {
+            warmStartEnabled = enabled;
             opt.disableflags = enabled ? opt.disableflags & ~disableWarmStart : opt.disableflags | disableWarmStart;
             setWarmStart(replaySolver, enabled);
           }
@@ -1157,7 +1160,59 @@ async function comparePartitionedPlant() {
               assert(maxBodyPositionError<=1e-12 && maxRotationEntryError<=1e-12,
                 `Final body pose differs from forward kinematics at ${trajectory.task}`);
             }
+            const packet = packets[i];
+            let clocked;
+            if (clockedArchive) {
+              const parameters = {};
+              for (const [name, values] of [['initialPosition', packet.state.subarray(0, nq)],
+                ['initialVelocity', packet.velocity], ['initialAcceleration', packet.warm]]) {
+                for (const [j, value] of values.entries()) parameters[name + '[' + (j+1) + ']'] = value;
+              }
+              clocked = await openStage(clockedArchive, 'clocked-' + trajectory.task, parameters);
+            }
+            function clockedTrial(verifyKernel = false) {
+              clocked.reset();
+              for (const [names, values] of clockedSettings) fixed(clocked, names, values);
+              fixed(clocked, [...indexed('planeOrigin',3), ...indexed('planeNormal',3), 'margin'], floorPose);
+              fixed(clocked, ['useWarmStart'], [Number(warmStartEnabled)]);
+              const inputs = clocked.bind_inputs(JSON.stringify(indexed('control', hinges)));
+              const outputs = clocked.bind_outputs(JSON.stringify(intervalOutputs.flatMap(field => indexed(...field))));
+              let actual = clocked.read_bound(outputs);
+              assert.deepEqual(actual.subarray(dofs, 2*dofs+nq), packet.state, 'Clocked initial position and velocity');
+              const reference = verifyKernel ? {...packet, effort: new Float64Array(hinges+dofs)} : null;
+              const iterationNames = JSON.stringify(indexed('solverSteps',2));
+              const clockSteps = verifyKernel ? clocked.bind_outputs(iterationNames) : null;
+              const kernelSteps = verifyKernel ? intervalPlant.bind_outputs(iterationNames) : null;
+              return {
+                state: () => [actual.subarray(dofs,dofs+nq), actual.subarray(dofs+nq,2*dofs+nq)],
+                rig: () => samplePose(actual.subarray(dofs,dofs+7+hinges)),
+                step(control,tick) {
+                  clocked.write_bound(inputs, control);
+                  if (verifyKernel && tick === 0) {
+                    clocked.advance_to(controlPeriod/2);
+                    assert.deepEqual(clocked.read_bound(outputs), actual, 'State changed before the first clock tick');
+                  }
+                  const start = performance.now();
+                  clocked.advance_to((tick+1)*controlPeriod);
+                  actual = clocked.read_bound(outputs);
+                  times[3] += performance.now()-start;
+                  assert.equal(actual.at(-1), 1, 'Clocked constraint solve did not converge');
+                  if (verifyKernel) {
+                    reference.effort.set(control);
+                    const expected = advanceInterval(reference, trajectory.task, tick);
+                    assert.deepEqual(actual, expected, 'Clocked state, warm start and contact forces at tick ' + tick);
+                    assert.deepEqual(clocked.read_bound(clockSteps), intervalPlant.read_bound(kernelSteps),
+                      'Clocked Newton iterations at tick ' + tick);
+                    if (tick === 0) {
+                      clocked.advance_to(clocked.time());
+                      assert.deepEqual(clocked.read_bound(outputs), actual, 'Reading the clock boundary changed state');
+                    }
+                  }
+                },
+              };
+            }
             function rumocaTrial() {
+              if (clocked) return clockedTrial();
               const interval = { ...packets[i], effort: new Float64Array(hinges+dofs) };
               return {
                 state: () => [interval.state.subarray(0,nq),interval.velocity],
@@ -1210,6 +1265,11 @@ async function comparePartitionedPlant() {
               const [position,velocity] = driver.state();
               const endpoint = [...position,...velocity];
               return { physicsMs,totalMs,endpoint,states, stages: makeTrial === rumocaTrial ? times.slice() : null };
+            }
+            if (clocked) {
+              await run(() => clockedTrial(true), timedTicks);
+              console.log(JSON.stringify({clockedEquivalence:trajectory.task, policyTicks:timedTicks,
+                physicsSteps:4*timedTicks, warmStart:warmStartEnabled}));
             }
             const end = { ...trajectory,tick:recordedTicks };
             let recordedColdMaximumError;
@@ -1278,6 +1338,7 @@ async function comparePartitionedPlant() {
             }
             console.log(JSON.stringify({
               pairedFeedback:trajectory.task, physicsSteps, repetitions:6, warmStart:pairedWarmStart,
+              ...(clocked && {rumocaEntryPoint: 'fmi3DoStep'}),
               rumoca:{
                 ...rumoca,
                 medianStageMicrosecondsPerStep: intervalPlant ? {

@@ -18,6 +18,10 @@ on:
           - every-policy-tick
           - 30-fps-at-20x
         default: state-only
+      clocked_plant:
+        description: Drive the arena through FMI doStep and check each result against the four-step kernel
+        type: boolean
+        default: false
       require_faster:
         description: Require Rumoca to beat MuJoCo on every motion
         type: boolean
@@ -59,6 +63,7 @@ jobs:
           echo "RUMOCA_BIN=$compiler/bin/rumoca" >> "$GITHUB_ENV"
       - name: Run the paired MicroDuck replay
         env:
+          CLOCKED_PLANT: ${{ inputs.clocked_plant }}
           REQUIRE_FASTER: ${{ inputs.require_faster }}
           WARM_START: ${{ inputs.warm_start }}
           SUSTAINED: ${{ inputs.sustained }}
@@ -85,14 +90,23 @@ jobs:
           interval_flags=(--control-interval="$bench/fmu/MicroDuckControlIntervalProbe.fmu")
           case "$POSE_OUTPUT" in
             every-policy-tick)
-              interval_models=(MicroDuckPoseIntervalProbe)
-              interval_flags=(--rig-control-interval="$bench/fmu/MicroDuckPoseIntervalProbe.fmu")
+              if [[ "$CLOCKED_PLANT" = true ]]; then
+                interval_models+=(MicroDuckRigPose)
+                interval_flags+=(--sampled-rig="$bench/fmu/MicroDuckRigPose.fmu" --rig-sim-hz=50)
+              else
+                interval_models=(MicroDuckPoseIntervalProbe)
+                interval_flags=(--rig-control-interval="$bench/fmu/MicroDuckPoseIntervalProbe.fmu")
+              fi
               ;;
             30-fps-at-20x)
               interval_models+=(MicroDuckRigPose)
               interval_flags+=(--sampled-rig="$bench/fmu/MicroDuckRigPose.fmu" --rig-sim-hz=1.5)
               ;;
           esac
+          if [[ "$CLOCKED_PLANT" = true ]]; then
+            interval_models+=(MicroDuckClockedPlant)
+            interval_flags+=(--clocked-plant="$bench/fmu/MicroDuckClockedPlant.fmu")
+          fi
           for model in DampedContactProbe CoupledContactProbe ArticulatedContactProbe ArticulatedStepProbe \
             MicroDuckTreeProbe MicroDuckConstraintSystemProbe MicroDuckFreeMotionProbe MicroDuckConstraintAssemblyProbe \
             MicroDuckInertiaMotionProbe MicroDuckPackedGroundProbe MicroDuckPackedGroundConstraintProbe \
