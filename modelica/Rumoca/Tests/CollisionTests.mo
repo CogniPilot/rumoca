@@ -67,6 +67,38 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     annotation(experiment(StopTime = 0.01, Interval = 0.01));
   end FiniteFeatureClip;
 
+  model FiniteHeightField "Geometric contact with a raised cell and both finite bounds"
+    Real elapsed(start = 0, fixed = true);
+    function check
+      input Real center[3];
+      input Integer expectedCount;
+      output Boolean passed;
+    protected
+      Real point[4, 3];
+      Real normal[4, 3];
+      Real gap[4];
+      Integer count;
+      Boolean converged;
+    algorithm
+      (point, normal, gap, count, converged) := Rumoca.Collision.HeightField.contacts(
+        Rumoca.Collision.ConvexPolytope.boxVertices(center, identity(3), {0.1, 0.08, 0.1}),
+        center, fill(0.5, 2, 2), {1, 1}, 0.1, 0.4, 4);
+      assert(converged and count == expectedCount, "Heightfield prism contact count differs from the expected count");
+      if count > 0 then
+        assert(abs(gap[1] + 0.06) < 1e-10 and abs(point[1,3] - 0.02) < 1e-10 and
+          max(abs(normal[1,:] - {0, 0, 1})) < 1e-10, "Heightfield contact must agree with the raised plane");
+      end if;
+      passed := true;
+    end check;
+  initial algorithm
+    assert(check({-0.35, 0.35, 0.09}, 1), "Box overlaps one terrain triangle");
+    assert(check({-0.35, 0.35, 0.25}, 0), "Box clears the terrain surface");
+    assert(check({-1.2, 0.35, 0.09}, 0), "Box clears the finite horizontal bounds");
+  equation
+    der(elapsed) = 1;
+    annotation(experiment(StopTime = 0.01, Interval = 0.01));
+  end FiniteHeightField;
+
   model RegularizedContactBalance "Compare the contact equations and portable Newton solver"
     parameter Real mass[4, 4] = diagonal({2, 3, 1, 4});
     parameter Real jacobian[3, 4] = {{1, 0.5, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
