@@ -207,11 +207,8 @@ fn materialize_operation<'dae>(
     states: &mut Vec<u32>,
 ) -> bool {
     match expression.operation() {
-        dae::ExpressionOperation::Literal(_)
-        | dae::ExpressionOperation::Range(_)
-        | dae::ExpressionOperation::Coordinate(
-            dae::CoordinateView::Parameter(_) | dae::CoordinateView::Time,
-        ) => true,
+        dae::ExpressionOperation::Literal(_) | dae::ExpressionOperation::Range(_) => true,
+        dae::ExpressionOperation::Coordinate(coordinate) if is_known(coordinate) => true,
         dae::ExpressionOperation::Coordinate(dae::CoordinateView::State(state)) => {
             states.push(state.index());
             true
@@ -360,4 +357,15 @@ fn materialize_algebraic<'dae>(
                 view, anchors, definition, visited, context, states,
             )
         })
+}
+
+/// A coordinate whose value the parameters or the environment give: no state
+/// enters the materialized value through it.
+const fn is_known(coordinate: dae::CoordinateView<'_>) -> bool {
+    matches!(
+        coordinate,
+        dae::CoordinateView::Parameter(_)
+            | dae::CoordinateView::Time
+            | dae::CoordinateView::Input(_)
+    )
 }

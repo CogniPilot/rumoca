@@ -322,6 +322,21 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         }
         match coordinate {
             dae::CoordinateView::Parameter(_) => Ok(Derivative::Zero),
+            dae::CoordinateView::Input(input) => {
+                let derivative = self
+                    .facts
+                    .input_derivative(input.index(), order)
+                    .expect("differentiability preflight proved a derivative input");
+                let TargetVariable::Input(derivative) =
+                    self.variables[derivative as usize].identity
+                else {
+                    unreachable!("a derivative input is rebuilt as an input")
+                };
+                self.target
+                    .at(provenance)
+                    .coordinate(dae::CoordinateInput::Input(derivative))
+                    .map(Derivative::Expression)
+            }
             dae::CoordinateView::Time if order == 1 => self
                 .target
                 .at(provenance)
@@ -636,6 +651,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         match coordinate {
             dae::CoordinateView::Parameter(_)
             | dae::CoordinateView::Time
+            | dae::CoordinateView::Input(_)
             | dae::CoordinateView::State(_) => self.rebuild(source_id),
             dae::CoordinateView::FunctionParameter(parameter) => {
                 let argument = self

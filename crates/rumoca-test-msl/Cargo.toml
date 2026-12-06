@@ -56,7 +56,7 @@ rumoca-worker = { workspace = true }
 # signals; blake3/regex/walkdir/tempfile: caching, parsing, fs scans).
 blake3 = { workspace = true }
 sha2 = "0.10"
-nix = { version = "0.29", features = ["signal"] }
+nix = { version = "0.29", features = ["process", "signal"] }
 regex = "1"
 tempfile = { workspace = true }
 walkdir = { workspace = true }

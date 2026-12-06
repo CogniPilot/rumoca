@@ -16,9 +16,10 @@ use rumoca_phase_structural::{
     AliasQuotientReport, FormalDerivativeSystem, FormalDerivativeView, FormalStageCoordinate,
     FormalStateCandidate, FormalStateCoordinate, PreparedDae, PreparedStateCoordinates,
     ReducedSelectionChart, SourceStructuralAnalysis, StateSelection, StructuralError,
-    construct_formal_derivatives, demote_inert_states, fold_constant_values,
+    add_input_derivatives, construct_formal_derivatives, demote_inert_states, fold_constant_values,
     fold_evaluable_parameters, formal_alias_quotient_report, inline_annotated_calls,
     inline_formal_calls, prepare_for_solve_from_source, quotient_aliases, quotient_formal_aliases,
+    unread_input_derivatives,
 };
 
 use crate::lower::typed_functions::formal_stages::lower_state_selection_stages;
@@ -244,9 +245,42 @@ fn prepare_source<'source>(
             if let Some(demoted) = demote_inert_states(model)? {
                 return prepare_quotient(demoted, overrides, input_policy);
             }
+            if let Some(prepared) = prepare_with_input_derivatives(model, overrides, input_policy)?
+            {
+                return Ok(prepared);
+            }
             recover_singular_via_formal(model, overrides, input_policy)?.ok_or(error)
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Prepare a structurally singular `model` with derivative inputs (SPEC_0040
+/// STRUCT-T11).
+///
+/// A constraint that reads an input `u` differentiates to its derivative,
+/// which the model cannot compute. As OpenModelica's `--fmiInputDerivatives`
+/// does, the model gets an input `der(u)` for each input its equations read;
+/// it is prepared again, and once more with only the derivative inputs that
+/// reduction reads, so that a component lists only the ones it needs.
+///
+/// `None` when no input of `model` lacks a derivative input.
+fn prepare_with_input_derivatives(
+    model: &dae::Dae,
+    overrides: &HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
+) -> Result<Option<PreparedSelection<'static>>, StructuralError> {
+    let Some(extended) = add_input_derivatives(model, &[])? else {
+        return Ok(None);
+    };
+    let prepared = prepare_quotient(extended, overrides, input_policy)?;
+    let unread = unread_input_derivatives(prepared.primary.as_dae());
+    if unread.is_empty() {
+        return Ok(Some(prepared));
+    }
+    match add_input_derivatives(model, &unread)? {
+        Some(trimmed) => prepare_quotient(trimmed, overrides, input_policy).map(Some),
+        None => Ok(Some(prepared)),
     }
 }
 
