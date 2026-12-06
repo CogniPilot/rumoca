@@ -708,6 +708,15 @@ differences. The `--deck-only` option restricts MuJoCo contact pairs to the
 boardwalk and the ten Pollen ground-contact hulls. The normal run preserves the
 Pollen collision mask. [MuJoCo contact and friction computation](https://mujoco.readthedocs.io/en/3.11.0/computation/index.html)
 
+Both engines use semi-implicit Euler with implicit joint damping, 5 ms substeps,
+gravity of 9.80665 m/s², pyramidal contact friction and warm starts by default.
+The native fixture uses dense Newton with 24 Newton iterations, 56 line-search
+iterations and `1e-13` for both native tolerances. The report records the runtime
+options and actual contact dimensions and coefficients, friction and limit row
+counts, and Newton iterations from the native simulation. The separate arena
+fixture also checks solver iteration and force agreement on identical assembled
+constraint problems. [MuJoCo XML options](https://mujoco.readthedocs.io/en/3.11.0/XMLreference.html#option) · [MuJoCo Newton implementation](https://github.com/google-deepmind/mujoco/blob/3.11.0/src/engine/engine_solver.c)
+
 From the repository root, build the three FMI 3 LS Wasm exports. `MSL` is the
 root of the Modelica Standard Library source tree.
 
@@ -747,6 +756,38 @@ measures ticks 51–279 after a separate untimed walk. Physics timing covers the
 FMI `doStep` or four `mj_step` calls. Observation, inference, servo command and
 position/velocity/acceleration readback are timed separately. Both implementations
 run under the same Node Wasm engine on one pinned logical CPU.
+
+Choose a boardwalk suite in the [MicroDuck engine comparison workflow](../../../../../.github/workflows/microduck-benchmark.yml)
+or pass its corresponding `--gate` value locally.
+
+| CI suite | Command option | Checks |
+| --- | --- | --- |
+| `boardwalk-diagnostic` | `--gate diagnostic` | Record correctness and timings for investigation. |
+| `boardwalk-parity` | `--gate parity` | Fail when a solver or trajectory check misses its threshold. |
+| `boardwalk-faster` | `--gate faster` | Require solver and trajectory agreement before measuring speed, then require a sustained paired improvement. |
+
+The parity check requires the initial world poses to agree, both 279-tick walks
+to progress and stay upright, and matching active-contact counts in closed-loop
+and shared-command replay. It limits peak trajectory error to 1 cm at the trunk,
+0.05 rad in trunk and hinge angles and 0.01 rad at the jaw. Six 5 ms probes start
+with the same pose, velocity, warm-start acceleration and commands, including
+loaded stance. They compare position, velocity, acceleration and each sole's
+vertical force against the component-wise thresholds recorded in `report.json`.
+The native sole forces are transformed from each active contact's frame.
+
+Strict timing runs only after the parity check passes. It uses at least eight
+alternating trial pairs with 50 warm-up ticks and a one-sided paired sign test at
+5% for both physics-step and total tick duration. With eight pairs and zero ties,
+seven wins are required for each measure. The diagnostic job uploads its report
+even when it records a physical discrepancy. Failed strict runs also retain their
+report with speed marked `blocked-by-parity` when appropriate.
+
+The workflow pins the Pollen model, policy and Wasm tools, plus the boardwalk GLB
+and Modelica Standard Library 4.1.0 release. The report records input SHA-256
+hashes. Enable available Modelica alternatives with `--constraint-dry-friction`,
+`--constraint-joint-limits`, or `--sparse-inertia`, or the corresponding workflow
+inputs. A requested parameter must exist in both Rumoca exports. Rerun the full
+gate when switching any of these parameters.
 
 On an AMD Ryzen 9 5950X with Node 24.22.3, the deployed Ocean FMU ran at
 **20.95× realtime** and the MuJoCo workload ran at **32.91× realtime**.

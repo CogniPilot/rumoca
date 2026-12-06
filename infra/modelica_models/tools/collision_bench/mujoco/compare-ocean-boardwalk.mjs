@@ -7,6 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 
 import boardwalk from './build-boardwalk-reference.cjs';
+import {verificationTicks, verifyParity, verifySpeed} from './ocean-boardwalk-gate.mjs';
 import {jawCalibration, viewerBodies} from './ocean-microduck-jaw.mjs';
 
 const tickSeconds = 0.02;
@@ -23,7 +24,11 @@ function configuration() {
     ticks: {type: 'string', default: '279'},
     warmup: {type: 'string', default: '50'},
     pairs: {type: 'string', default: '8'},
+    gate: {type: 'string', default: 'diagnostic'},
     'deck-only': {type: 'boolean'},
+    'constraint-dry-friction': {type: 'boolean'},
+    'constraint-joint-limits': {type: 'boolean'},
+    'sparse-inertia': {type: 'boolean'},
   }});
   for (const key of mandatory) {
     assert(values[key], 'Missing --' + key + ' (see the boardwalk benchmark in README.md)');
@@ -34,6 +39,9 @@ function configuration() {
     assert(Number.isSafeInteger(values[key]) && values[key] >= 0, '--' + key + ' must be a nonnegative integer');
   }
   assert(values.ticks > values.warmup && values.pairs > 0);
+  assert(['diagnostic', 'parity', 'faster'].includes(values.gate), 'Use --gate diagnostic, parity, or faster');
+  if (values.gate !== 'diagnostic') assert(values.ticks >= verificationTicks && !values['deck-only']);
+  if (values.gate === 'faster') assert(values.pairs >= 8 && values.warmup >= 50);
   return values;
 }
 
@@ -57,6 +65,8 @@ function read(model, keys) {
   return Array.from(model.read_values(JSON.stringify(keys)));
 }
 
+function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
+
 function bindInputs(model, keys) {
   const binding = model.bind_inputs(JSON.stringify(keys));
   return values => model.write_bound(binding, values);
@@ -70,12 +80,16 @@ function bindOutputs(model, keys) {
 async function fmiLoader(config) {
   const {buildFmu, writeBuildFiles} = await import(pathToFileURL(join(config['microduck-web'], 'scripts/build-fmu.mjs')));
   const {openFmuSession} = await import(pathToFileURL(join(config['microduck-web'], 'site/fmu-session.js')));
+  const built = new Map();
   return async (archive, label, parameters = {}) => {
     const folder = join(config.output, label);
-    const {index, files} = await buildFmu(await readFile(archive), {jco: config.jco});
-    await writeBuildFiles(folder, files);
+    if (!built.has(archive)) {
+      const {index, files} = await buildFmu(await readFile(archive), {jco: config.jco});
+      await writeBuildFiles(folder, files);
+      built.set(archive, index);
+    }
     return openFmuSession({
-      index, parameters, base: pathToFileURL(folder + '/'),
+      index: built.get(archive), parameters, base: pathToFileURL(folder + '/'),
       fetch: async url => new Response(await readFile(new URL(url))),
     });
   };
@@ -88,7 +102,7 @@ async function policyRunner(config) {
   ort.env.wasm.wasmPaths = {mjs: pathToFileURL(join(directory, 'ort-wasm-simd-threaded.js')).href};
   ort.env.wasm.wasmBinary = await readFile(join(directory, 'ort-wasm-simd-threaded.wasm'));
   const policy = await readFile(config.policy);
-  assert.equal(createHash('sha256').update(policy).digest('hex'), policySha256);
+  assert.equal(sha256(policy), policySha256);
   const session = await ort.InferenceSession.create(policy, {executionProviders: ['wasm']});
   const input = new ort.Tensor('float32', new Float32Array(61), [1, 61]);
   return {
@@ -122,17 +136,28 @@ function initialCalibration(system) {
     spatial: read(system, names('plant.rig.spatialInertia', 16, 6, 6)),
     range, gravity: read(system, names('plant.gravity', 3)),
   });
-  return {origin, position, velocity, bodyPosition, bodyRotation, jaw};
+  const [substeps, useWarmStart, margin, friction] = read(system, ['plant.physicsStepsPerTick',
+    'plant.useWarmStart', 'plant.margin', 'plant.frictionCoefficient']);
+  return {origin, position, velocity, bodyPosition, bodyRotation, jaw,
+    substeps, useWarmStart: useWarmStart === 1, margin, friction};
+}
+
+function selectedSolver(config) {
+  return Object.fromEntries([
+    ['useConstraintDryFriction', config['constraint-dry-friction']],
+    ['useConstraintJointLimits', config['constraint-joint-limits']],
+    ['useSparseInertia', config['sparse-inertia']],
+  ].filter(([, enabled]) => enabled));
 }
 
 function modelicaState(get, origin) {
   const view = get();
-  assert.equal(view[65], 1, 'Modelica reported a failed contact solve');
   return {
     position: Array.from(view.slice(0, 22), (value, i) => i < 3 ? value - origin[i] : value),
     velocity: Array.from(view.slice(22, 43)),
     acceleration: Array.from(view.slice(43, 64)),
     contacts: view[64],
+    solverConverged: view[65] === 1,
   };
 }
 
@@ -142,7 +167,7 @@ function stateOutputKeys(prefix) {
 }
 
 function modelicaEngine(system, calibration) {
-  let setControls, setAction, getObservation, getTarget, getState;
+  let setControls, setAction, getObservation, getTarget, getState, getSole;
   return {
     reset() {
       system.reset();
@@ -151,12 +176,14 @@ function modelicaEngine(system, calibration) {
       getObservation = bindOutputs(system, names('policyObservation', 61));
       getTarget = bindOutputs(system, positionOutputs);
       getState = bindOutputs(system, stateOutputKeys('plant.'));
+      getSole = bindOutputs(system, names('plant.soleForce', 2));
       bindInputs(system, dryInputs)(dryValues);
     },
     observe(controls) { setControls(controls); return getObservation(); },
     command(action, jawAction) { setAction(Float64Array.of(...action, jawAction)); return getTarget(); },
     step(tick) { system.advance_to((tick + 1) * tickSeconds); },
     state() { return modelicaState(getState, calibration.origin); },
+    evidence() { return {soleForceN: Array.from(getSole())}; },
   };
 }
 
@@ -165,12 +192,52 @@ function copyMuJoCo(data) {
     acceleration: Array.from(data.qacc), contacts: data.ncon};
 }
 
+function enumValue(value) { return typeof value === 'number' ? value : value.value; }
+
+function mujocoEvidence(mj, model, data, contactForce) {
+  const soleForceN = [0, 0];
+  const surfaceDims = new Set();
+  const deckLaw = new Map();
+  let activeContacts = 0;
+  for (let i = 0; i < data.ncon; i++) {
+    const point = data.contact.get(i);
+    if (point.efc_address < 0) continue;
+    activeContacts++;
+    const a = model.geom_bodyid[point.geom1], b = model.geom_bodyid[point.geom2];
+    if (!a || !b) {
+      surfaceDims.add(point.dim);
+      const law = {dimension: point.dim, friction: Array.from(point.friction),
+        solref: Array.from(point.solref), solimp: Array.from(point.solimp)};
+      deckLaw.set(JSON.stringify(law), law);
+    }
+    const foot = a || b;
+    if (a && b || foot !== 6 && foot !== 16) continue;
+    mj.mj_contactForce(model, data, i, contactForce);
+    const forces = contactForce.GetView();
+    const frame = Array.from(point.frame);
+    const vertical = forces[0] * frame[2] + forces[1] * frame[5] + forces[2] * frame[8];
+    soleForceN[foot === 6 ? 0 : 1] += a ? -vertical : vertical;
+  }
+  const rowType = data.efc_type.slice(0, data.nefc);
+  const friction = enumValue(mj.mjtConstraint.mjCNSTR_FRICTION_DOF);
+  const limit = enumValue(mj.mjtConstraint.mjCNSTR_LIMIT_JOINT);
+  const limitedJoints = [];
+  rowType.forEach((type, row) => {
+    if (type === limit) limitedJoints.push(mj.mj_id2name(model, enumValue(mj.mjtObj.mjOBJ_JOINT), data.efc_id[row]));
+  });
+  return {activeContacts, soleForceN, surfaceDims: Array.from(surfaceDims),
+    deckLaw: Array.from(deckLaw.values()), limitedJoints,
+    jointFrictionRows: rowType.filter(type => type === friction).length,
+    jointLimitRows: limitedJoints.length,
+    iterations: Array.from(data.solver_niter.slice(0, data.nisland))};
+}
+
 function applyMotorTargets(data, calibration, target, jawAction) {
   data.ctrl.set(target);
   data.ctrl[9] = calibration.jaw.range[jawAction > 0 ? 1 : 0];
 }
 
-function mujocoEngine(mj, model, data, signals, calibration) {
+function mujocoEngine(mj, model, data, signals, calibration, contactForce) {
   let setControls, setAction, getObservation, getTarget;
   return {
     reset() {
@@ -196,10 +263,11 @@ function mujocoEngine(mj, model, data, signals, calibration) {
     },
     step() { for (let step = 0; step < substeps; step++) mj.mj_step(model, data); },
     state() { return copyMuJoCo(data); },
+    evidence() { return mujocoEvidence(mj, model, data, contactForce); },
   };
 }
 
-async function runClosedLoop(engine, policy, config) {
+async function runClosedLoop(engine, policy, config, observeSolver = false) {
   engine.reset();
   const rows = [];
   const commands = [];
@@ -233,7 +301,8 @@ async function runClosedLoop(engine, policy, config) {
       totals.physicsMs += stepped - commanded;
       totals.readbackMs += readback - stepped;
     }
-    assert(state.position.every(Number.isFinite) && state.velocity.every(Number.isFinite), 'Non-finite state at tick ' + tick);
+    assert([state.position, state.velocity, state.acceleration].every(values => values.every(Number.isFinite)), 'Non-finite state at tick ' + tick);
+    if (observeSolver) state.solver = engine.evidence();
     rows.push(state);
     commands.push({positions: previousPosition, jawAction});
   }
@@ -258,7 +327,11 @@ function compareState(a, b) {
     maxLinearMps: maximumDifference(a.velocity.slice(0, 3), b.velocity.slice(0, 3)),
     maxAngularRadps: maximumDifference(a.velocity.slice(3, 6), b.velocity.slice(3, 6)),
     maxHingeRadps: maximumDifference(a.velocity.slice(6), b.velocity.slice(6)),
-    contacts: [a.contacts, b.contacts],
+    maxLinearAcceleration: maximumDifference(a.acceleration.slice(0, 3), b.acceleration.slice(0, 3)),
+    maxAngularAcceleration: maximumDifference(a.acceleration.slice(3, 6), b.acceleration.slice(3, 6)),
+    maxHingeAcceleration: maximumDifference(a.acceleration.slice(6), b.acceleration.slice(6)),
+    maxSoleForceN: maximumDifference(a.solver.soleForceN, b.solver.soleForceN),
+    contacts: [a.contacts, b.solver.activeContacts],
   };
 }
 
@@ -271,11 +344,13 @@ function compareTrace(rumoca, mujoco) {
   const delta = rumoca.map((state, i) => compareState(state, mujoco[i]));
   const peak = key => Math.max(...delta.map(row => row[key]));
   return {
-    final: delta.at(-1), maxTrunkMeters: peak('trunkMeters'), maxHingeRad: peak('maxHingeRad'),
+    final: delta.at(-1), maxTrunkMeters: peak('trunkMeters'), maxTrunkRotationRad: peak('trunkRotationRad'),
+    maxHingeRad: peak('maxHingeRad'), maxSoleForceN: peak('maxSoleForceN'),
     maxJawRad: peak('jawRad'),
     firstContactMismatchTick: firstIndex(delta, row => row.contacts[0] !== row.contacts[1]),
     rumocaFallTick: firstIndex(rumoca, row => row.position[2] < pelvisFallHeight),
     mujocoFallTick: firstIndex(mujoco, row => row.position[2] < pelvisFallHeight),
+    rumocaSolverFailureTick: firstIndex(rumoca, row => !row.solverConverged),
     rumocaEndpoint: rumoca.at(-1).position.slice(0, 3),
     mujocoEndpoint: mujoco.at(-1).position.slice(0, 3),
   };
@@ -295,12 +370,15 @@ function medianTimes(samples) {
   return result;
 }
 
-async function compareFirstStep(openFmi, config, hulls, calibration, mj, model, data, command) {
+async function compareOneStep(openFmi, config, hulls, calibration, mj, model, data, contactForce, seed, command, tick) {
   const initial = {
     ...Object.fromEntries(Object.entries(hulls).map(([name, value]) => [name.slice(6), value])),
     ...Object.fromEntries(names('boardwalkOrigin', 3).map(key => [key, 0])),
-    ...Object.fromEntries(names('initialPosition', 22).map((key, i) => [key, calibration.position[i]])),
-    ...Object.fromEntries(names('initialVelocity', 21).map((key, i) => [key, calibration.velocity[i]])),
+    ...Object.fromEntries(names('initialPosition', 22).map((key, i) => [key, seed.position[i]])),
+    ...Object.fromEntries(names('initialVelocity', 21).map((key, i) => [key, seed.velocity[i]])),
+    ...Object.fromEntries(names('initialAcceleration', 21).map((key, i) => [key, seed.acceleration[i]])),
+    useWarmStart: calibration.useWarmStart, margin: calibration.margin, frictionCoefficient: calibration.friction,
+    ...selectedSolver(config),
   };
   const single = await openFmi(config['single-step'], 'single-step', initial);
   try {
@@ -310,16 +388,71 @@ async function compareFirstStep(openFmi, config, hulls, calibration, mj, model, 
       Float64Array.of(...command.positions, command.jawAction));
     const getState = bindOutputs(single, stateOutputKeys(''));
     const entry = modelicaState(getState, [0, 0, 0]);
-    assert.deepEqual(entry.position, calibration.position);
-    assert.deepEqual(entry.velocity, calibration.velocity);
+    assert.deepEqual(entry.position, seed.position);
+    assert.deepEqual(entry.velocity, seed.velocity);
     single.advance_to(stepSeconds);
     const next = modelicaState(getState, [0, 0, 0]);
     assert.notDeepEqual(next.position, entry.position, 'Export the standalone plant with a structural one-substep clock');
+    next.solver = {soleForceN: read(single, names('soleForce', 2))};
+    mj.mj_resetData(model, data);
+    data.qpos.set(seed.position);
+    data.qvel.set(seed.velocity);
     applyMotorTargets(data, calibration, command.positions, command.jawAction);
+    mj.mj_forward(model, data);
+    data.qacc_warmstart.set(seed.acceleration);
     mj.mj_step(model, data);
     const reference = copyMuJoCo(data);
-    return {rumoca: next, mujoco: reference, delta: compareState(next, reference)};
+    reference.solver = mujocoEvidence(mj, model, data, contactForce);
+    return {tick, rumoca: next, mujoco: reference, delta: compareState(next, reference)};
   } finally { single.free(); }
+}
+
+function nativeSummary(mj, model, rows) {
+  const options = model.opt;
+  const keys = ['timestep', 'iterations', 'ls_iterations', 'tolerance', 'ls_tolerance',
+    'solver', 'jacobian', 'cone', 'integrator'];
+  return {
+    version: mj.mj_versionString(),
+    options: Object.fromEntries(keys.map(key => [key, enumValue(options[key])])),
+    warmStart: (options.disableflags & enumValue(mj.mjtDisableBit.mjDSBL_WARMSTART)) === 0,
+    resolvedDeckContactDimensions: Array.from(new Set(rows.flatMap(row => row.solver.surfaceDims))).sort(),
+    resolvedDeckParameters: Array.from(new Map(rows.flatMap(row => row.solver.deckLaw)
+      .map(law => [JSON.stringify(law), law])).values()),
+    activatedJointLimits: Array.from(new Set(rows.flatMap(row => row.solver.limitedJoints))).sort(),
+    firstJointFrictionRowTick: firstIndex(rows, row => row.solver.jointFrictionRows > 0),
+    firstJointLimitRowTick: firstIndex(rows, row => row.solver.jointLimitRows > 0),
+    maxJointFrictionRows: Math.max(...rows.map(row => row.solver.jointFrictionRows)),
+    maxJointLimitRows: Math.max(...rows.map(row => row.solver.jointLimitRows)),
+    maxSolverIterations: Math.max(0, ...rows.flatMap(row => row.solver.iterations)),
+  };
+}
+
+function walkCoverage(position, ticks, warm) {
+  return {ticks, ...Object.fromEntries(Object.entries(warm).map(([engine, walk]) => [engine, {
+    forwardMeters: walk.rows.at(-1).position[0] - position[0],
+    contactTicks: walk.rows.filter(row => (row.solver.activeContacts ?? row.contacts) > 0).length,
+  }]))};
+}
+
+async function countTiming(engines, policy, config, reference) {
+  const samples = [];
+  for (let pair = 0; pair < config.pairs; pair++) {
+    const values = {};
+    for (const engine of pair % 2 ? ['mujoco', 'rumoca'] : ['rumoca', 'mujoco']) {
+      const trial = await runClosedLoop(engines[engine], policy, config);
+      trial.rows.forEach((row, i) => {
+        const {solver, ...expected} = reference[engine].rows[i];
+        assert.deepEqual(row, expected, `Repeated ${engine} walk changed at tick ${i + 1}`);
+      });
+      values[engine] = trial.means;
+    }
+    samples.push(values);
+  }
+  return {node: process.version, tickSeconds, stepSeconds, policySha256, warmupTicks: config.warmup,
+    measuredTicks: config.ticks - config.warmup, pairs: config.pairs, samples,
+    rumoca: medianTimes(samples.map(pair => pair.rumoca)),
+    mujoco: medianTimes(samples.map(pair => pair.mujoco)),
+    pairedPhysicsRatio: median(samples.map(({rumoca, mujoco}) => rumoca.physicsMs / mujoco.physicsMs))};
 }
 
 async function main() {
@@ -328,9 +461,12 @@ async function main() {
   const hulls = JSON.parse(await readFile(config.hulls, 'utf8'));
   assert(Object.keys(hulls).every(name => name.startsWith('plant.')), 'Use pack-ocean-microduck-hulls.mjs to prepare the hull bindings');
   const openFmi = await fmiLoader(config);
-  const system = await openFmi(config.system, 'system', hulls);
+  const overrides = selectedSolver(config);
+  const system = await openFmi(config.system, 'system', {...hulls,
+    ...Object.fromEntries(Object.keys(overrides).map(name => ['plant.' + name, true]))});
   const signals = await openFmi(config.signals, 'signals');
   const calibration = initialCalibration(system);
+  assert.equal(calibration.substeps, substeps, 'Compare the four-step production plant');
   const mjb = join(config.output, 'boardwalk.mjb');
   const fixture = await boardwalk.buildBoardwalkReference({
     glb: config.glb, robot: config['pollen-mjlab'], mujoco: config.mujoco, pinned: config.reference, output: mjb,
@@ -343,9 +479,12 @@ async function main() {
   const model = mj.MjModel.from_binary_path('boardwalk.mjb', vfs);
   vfs.delete();
   assert.equal(model.opt.timestep, stepSeconds);
+  if (!calibration.useWarmStart) model.opt.disableflags |= enumValue(mj.mjtDisableBit.mjDSBL_WARMSTART);
   const data = new mj.MjData(model);
+  const contactForce = new mj.DoubleBuffer(6);
   const policy = await policyRunner(config);
-  const engines = {rumoca: modelicaEngine(system, calibration), mujoco: mujocoEngine(mj, model, data, signals, calibration)};
+  const engines = {rumoca: modelicaEngine(system, calibration),
+    mujoco: mujocoEngine(mj, model, data, signals, calibration, contactForce)};
   try {
     engines.mujoco.reset();
     const q0 = engines.mujoco.state();
@@ -356,41 +495,47 @@ async function main() {
     const initial = {positionMeters: maximumDifference(positions, calibration.bodyPosition),
       rotationMatrix: maximumDifference(rotations, calibration.bodyRotation)};
     const warm = {};
-    for (const engine of ['rumoca', 'mujoco']) warm[engine] = await runClosedLoop(engines[engine], policy, config);
+    for (const engine of ['rumoca', 'mujoco']) warm[engine] = await runClosedLoop(engines[engine], policy, config, true);
     assert.deepEqual(warm.rumoca.initialObservation, warm.mujoco.initialObservation);
     assert.deepEqual(warm.rumoca.commands[0], warm.mujoco.commands[0]);
     const closedLoop = compareTrace(warm.rumoca.rows, warm.mujoco.rows);
-    const samples = [];
-    for (let pair = 0; pair < config.pairs; pair++) {
-      const values = {};
-      for (const engine of pair % 2 ? ['mujoco', 'rumoca'] : ['rumoca', 'mujoco']) {
-        const trial = await runClosedLoop(engines[engine], policy, config);
-        assert.deepEqual(trial.rows, warm[engine].rows, 'Repeated walk changed for ' + engine);
-        values[engine] = trial.means;
-      }
-      samples.push(values);
+    const probes = [];
+    const seed = {position: calibration.position, velocity: calibration.velocity,
+      acceleration: read(system, names('plant.initialAcceleration', 21))};
+    for (const tick of [0, 1, 9, 79, 159, 239].filter(index => index < config.ticks)) {
+      probes.push(await compareOneStep(openFmi, config, hulls, calibration, mj, model, data, contactForce,
+        tick === 0 ? seed : warm.rumoca.rows[tick - 1], warm.rumoca.commands[tick], tick));
     }
-    engines.mujoco.reset();
-    const firstStep = await compareFirstStep(openFmi, config, hulls, calibration, mj, model, data, warm.rumoca.commands[0]);
     engines.mujoco.reset();
     const sharedRows = warm.rumoca.commands.map(({positions, jawAction}) => {
       applyMotorTargets(data, calibration, positions, jawAction);
       engines.mujoco.step();
-      return engines.mujoco.state();
+      return {...engines.mujoco.state(), solver: engines.mujoco.evidence()};
     });
+    const sharedPositionTargets = compareTrace(warm.rumoca.rows, sharedRows);
+    const coverage = walkCoverage(calibration.position, config.ticks, warm);
+    const parity = verifyParity(initial, probes, closedLoop, sharedPositionTargets, coverage);
+    const timing = config.gate === 'diagnostic' || config.gate === 'faster' && parity.status === 'passed'
+      ? await countTiming(engines, policy, config, warm) : null;
+    const speed = parity.status !== 'passed' || config.gate === 'faster'
+      ? verifySpeed(parity, timing?.samples) : {status: 'unmeasured'};
     const report = {
-      fixture, initial, firstStep, closedLoop, sharedPositionTargets: compareTrace(warm.rumoca.rows, sharedRows),
-      timing: {node: process.version, tickSeconds, stepSeconds, policySha256, warmupTicks: config.warmup,
-        measuredTicks: config.ticks - config.warmup, pairs: config.pairs, samples,
-        rumoca: medianTimes(samples.map(pair => pair.rumoca)),
-        mujoco: medianTimes(samples.map(pair => pair.mujoco)),
-        pairedPhysicsRatio: median(samples.map(({rumoca, mujoco}) => rumoca.physicsMs / mujoco.physicsMs))},
+      fixture, initial, firstStep: probes[0], probes, closedLoop, sharedPositionTargets, coverage,
+      inputSha256: Object.fromEntries(await Promise.all([
+        'system', 'single-step', 'signals', 'glb', 'reference', 'hulls',
+      ].map(async key => [key, sha256(await readFile(config[key]))]))),
+      solver: {rumoca: {substeps, stepSeconds, warmStart: calibration.useWarmStart,
+        margin: calibration.margin, frictionCoefficient: calibration.friction, overrides},
+      mujoco: nativeSummary(mj, model, warm.mujoco.rows)},
+      gate: config.gate, parity, speed, timing,
     };
     await writeFile(join(config.output, 'report.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report));
+    if (config.gate !== 'diagnostic' && parity.status !== 'passed' ||
+        config.gate === 'faster' && speed.status !== 'passed') process.exitCode = 1;
   } finally {
     await policy.free();
-    data.delete(); model.delete(); system.free(); signals.free();
+    contactForce.delete(); data.delete(); model.delete(); system.free(); signals.free();
   }
 }
 

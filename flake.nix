@@ -514,11 +514,15 @@
         devShells.ci-template-modelica = modelicaShell;
         devShells.ci-template-wasm = templateWasmShell [ ];
         devShells.ci-microduck-benchmark =
-          (templateWasmShell [
-            pkgs.curl
-            pkgs.git-lfs
-            pkgs.nodejs_24
-          ]).overrideAttrs
+          (templateWasmShell (
+            [
+              pkgs.curl
+              pkgs.git-lfs
+              pkgs.nodejs_24
+              pkgs.unzip
+            ]
+            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.chromium ]
+          )).overrideAttrs
             (_: {
               PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;
               PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.selectBrowsers {

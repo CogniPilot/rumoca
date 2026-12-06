@@ -2,6 +2,27 @@ name: MicroDuck engine comparison
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: MicroDuck comparison to run
+        type: choice
+        options:
+          - arena
+          - boardwalk-diagnostic
+          - boardwalk-parity
+          - boardwalk-faster
+        default: arena
+      constraint_dry_friction:
+        description: Use the boardwalk plant’s opt-in dry friction constraints
+        type: boolean
+        default: false
+      constraint_joint_limits:
+        description: Use the boardwalk plant’s opt-in joint limit constraints
+        type: boolean
+        default: false
+      sparse_inertia:
+        description: Use the boardwalk plant’s opt-in sparse inertia factorization
+        type: boolean
+        default: false
       warm_start:
         description: Use the previous acceleration to initialize both Newton solvers
         type: boolean
@@ -63,6 +84,10 @@ jobs:
           echo "RUMOCA_BIN=$compiler/bin/rumoca" >> "$GITHUB_ENV"
       - name: Run the paired MicroDuck replay
         env:
+          BENCHMARK_SUITE: ${{ inputs.suite }}
+          CONSTRAINT_DRY_FRICTION: ${{ inputs.constraint_dry_friction }}
+          CONSTRAINT_JOINT_LIMITS: ${{ inputs.constraint_joint_limits }}
+          SPARSE_INERTIA: ${{ inputs.sparse_inertia }}
           CLOCKED_PLANT: ${{ inputs.clocked_plant }}
           REQUIRE_FASTER: ${{ inputs.require_faster }}
           WARM_START: ${{ inputs.warm_start }}
@@ -76,6 +101,8 @@ jobs:
           pollen="$bench/pollen"
           deps="$bench/deps"
           mkdir -p "$bench"
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE=$(command -v chromium)
           git init "$pollen"
           git -C "$pollen" remote add origin https://huggingface.co/spaces/pollen-robotics/microduck-simulator
           git -C "$pollen" lfs install --local
@@ -86,6 +113,65 @@ jobs:
           npm run build --prefix "$pollen/app"
           npm install --prefix "$deps" --no-save \
             @mujoco/mujoco@3.11.0 @bytecodealliance/jco-transpile@0.23.0 "playwright@$PLAYWRIGHT_VERSION"
+          reference=http://127.0.0.1:4873/
+          node "$pollen/app/node_modules/vite/bin/vite.js" preview "$pollen/app" \
+            --host 127.0.0.1 --port 4873 --strictPort > "$bench/pollen.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 "$reference" > /dev/null
+          NODE_PATH="$deps/node_modules" node "$fixture/capture-pollen-constraints.cjs" "$bench/reference.json" \
+            --feedback --model-binary="$bench/reference.mjb" --reference="$reference"
+          kill "$server"
+          wait "$server" || true
+          trap - EXIT
+          if [[ "$BENCHMARK_SUITE" == boardwalk-* ]]; then
+            node --test "$fixture/ocean-boardwalk-gate.test.mjs"
+            msl="$bench/msl"
+            web=.deps/microduck_web
+            world=modelica/Rumoca/Worlds/Ocean
+            raw=https://raw.githubusercontent.com/CogniPilot/ocean_web/82a929b913b6f5538ced096d5da0ccd8c28f29d0
+            curl --fail --silent --show-error --location "$raw/viewer/assets/island/boardwalk.glb" -o "$bench/boardwalk.glb"
+            curl --fail --silent --show-error --location \
+              https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip \
+              -o "$bench/msl.zip"
+            (
+              cd "$bench"
+              sha256sum --check <<'HASHES'
+          0254e32e6282c79125f817d12057d63d837bf354a79b04d6b916c079836527b6  boardwalk.glb
+          5409cfa17797c52d866dc9d2675badc1378b4bbf88066e60899a489cb1cb8a2d  msl.zip
+          HASHES
+            )
+            unzip -q "$bench/msl.zip" -d "$msl"
+            node "$fixture/pack-ocean-microduck-hulls.mjs" "$bench/reference.json" "$bench/hulls.json"
+            for model in MicroDuckBoardwalkSystem MicroDuckWalkingSignals; do
+              "$RUMOCA_BIN" compile "$world/$model.mo" --model "Rumoca.Worlds.Ocean.$model" \
+                --source-root modelica --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
+            done
+            "$RUMOCA_BIN" compile "$fixture/MicroDuckBoardwalkOneStep.mo" --model MicroDuckBoardwalkOneStep \
+              --source-root modelica --source-root "$msl" --target fmi-ls-wasm -o "$bench/fmu"
+            cpus=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
+            cpu=${cpus%%[,-]*}
+            solver_flags=()
+            if [[ "$CONSTRAINT_DRY_FRICTION" = true ]]; then
+              solver_flags+=(--constraint-dry-friction)
+            fi
+            if [[ "$CONSTRAINT_JOINT_LIMITS" = true ]]; then
+              solver_flags+=(--constraint-joint-limits)
+            fi
+            if [[ "$SPARSE_INERTIA" = true ]]; then
+              solver_flags+=(--sparse-inertia)
+            fi
+            NODE_PATH="$deps/node_modules" taskset -c "$cpu" node "$fixture/compare-ocean-boardwalk.mjs" \
+              --glb "$bench/boardwalk.glb" --pollen-mjlab "$pollen/app/public/robot/mjlab" \
+              --reference "$bench/reference.mjb" --mujoco "$deps/node_modules/@mujoco/mujoco" \
+              --microduck-web "$web" --jco "$deps/node_modules/@bytecodealliance/jco-transpile/dist/index.js" \
+              --system "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckBoardwalkSystem.fmu" \
+              --signals "$bench/fmu/Rumoca_Worlds_Ocean_MicroDuckWalkingSignals.fmu" \
+              --single-step "$bench/fmu/MicroDuckBoardwalkOneStep.fmu" --hulls "$bench/hulls.json" \
+              --ort "$web/site/vendor/onnxruntime-1.31.1" --policy "$web/site/policies/velstand.onnx" \
+              --output "$bench/boardwalk" --gate "${BENCHMARK_SUITE#boardwalk-}" "${solver_flags[@]}"
+            exit
+          fi
           interval_models=(MicroDuckControlIntervalProbe)
           interval_flags=(--control-interval="$bench/fmu/MicroDuckControlIntervalProbe.fmu")
           case "$POSE_OUTPUT" in
@@ -114,17 +200,6 @@ jobs:
             "$RUMOCA_BIN" compile "$fixture/$model.mo" --model "$model" \
               --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o "$bench/fmu"
           done
-          reference=http://127.0.0.1:4873/
-          node "$pollen/app/node_modules/vite/bin/vite.js" preview "$pollen/app" \
-            --host 127.0.0.1 --port 4873 --strictPort > "$bench/pollen.log" 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 "$reference" > /dev/null
-          NODE_PATH="$deps/node_modules" node "$fixture/capture-pollen-constraints.cjs" "$bench/reference.json" \
-            --feedback --model-binary="$bench/reference.mjb" --reference="$reference"
-          kill "$server"
-          wait "$server" || true
-          trap - EXIT
           flags=()
           if [[ "$WARM_START" = true ]]; then
             flags+=(--paired-warm-start)
@@ -158,5 +233,6 @@ jobs:
           name: microduck-comparison
           path: |
             ${{ runner.temp }}/microduck-benchmark/report.jsonl
+            ${{ runner.temp }}/microduck-benchmark/boardwalk/report.json
             ${{ runner.temp }}/microduck-benchmark/pollen.log
           if-no-files-found: ignore
