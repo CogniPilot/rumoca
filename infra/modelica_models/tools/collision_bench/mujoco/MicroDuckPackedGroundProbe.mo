@@ -23,6 +23,7 @@ model MicroDuckPackedGroundProbe "Batched Pollen mesh contacts with a shared con
   input Real ballRadius = 0.05;
   output Real sphereGap;
   output Real spherePoint[3];
+  output Real contactFrame[3,3];
 protected
   Rumoca.Collision.ContactPoint ball;
   function contacts
@@ -71,6 +72,7 @@ equation
   ball = Rumoca.Collision.planeSphere(planeOrigin,planeNormal,bodyOrigin[bodyCount,:],zeros(3),ballRadius);
   sphereGap = ball.gap;
   spherePoint = 0.5*(ball.armB+bodyOrigin[bodyCount,:]+ball.armA);
+  contactFrame = Rumoca.Collision.MeshPlane.contactFrame(planeNormal);
   (point,gap,count) = contacts(vertices,edgeStart,neighbor,firstVertex,bodyIndex,meshMount,meshOrientation,
     meshRadius,bodyOrigin,bodyRotation,planeOrigin,planeNormal,margin);
 end MicroDuckPackedGroundProbe;

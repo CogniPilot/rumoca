@@ -3,6 +3,23 @@
 // Copyright 2021 DeepMind Technologies Limited
 within Rumoca.Collision;
 package MeshPlane "Contact manifold for a convex hull and an infinite plane"
+  function contactFrame "Contact normal and two orthonormal tangents, in rows"
+    // Adapted from mju_makeFrame in MuJoCo 3.11.0, engine_util_spatial.c.
+    input Real normal[3] "Nonzero outward plane normal";
+    output Real frame[3,3];
+  protected
+    Real n[3];
+    Real axis[3];
+    Real tangent[3];
+  algorithm
+    n := normal / sqrt(normal * normal);
+    axis := if abs(n[2]) < 0.5 then {0,1,0} else {0,0,1};
+    tangent := axis - n * (n * axis);
+    frame[1,:] := n;
+    frame[2,:] := tangent / sqrt(tangent * tangent);
+    frame[3,:] := cross(n, frame[2,:]);
+  end contactFrame;
+
   function contacts
     input Real vertices[:, 3] "Convex hull vertices in their original graph order";
     input Real edgeStart[size(vertices, 1) + 1] "Exactly represented one-based integer offsets into the adjacency list";

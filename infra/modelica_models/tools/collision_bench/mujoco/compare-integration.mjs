@@ -22,6 +22,7 @@ const floorArchive = archiveFlag('floor-manifolds');
 const policyArchive = archiveFlag('arena-policy');
 const walkingOnnx = archiveFlag('walking-onnx');
 const sittingOnnx = archiveFlag('sitstand-onnx');
+const pairedMujoco = archiveFlag('paired-mujoco');
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -35,6 +36,7 @@ assert(!(fusedArchive || fusedRowsArchive || floorArchive) || motionArchive,
 assert(!floorArchive || fusedArchive, 'Use --floor-manifolds alongside --fused-motion');
 assert(!policyArchive || (floorArchive && walkingOnnx && sittingOnnx),
   'Use --arena-policy alongside --floor-manifolds, --walking-onnx and --sitstand-onnx');
+assert(!pairedMujoco || policyArchive, 'Use --paired-mujoco alongside the arena policy benchmark');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -571,7 +573,7 @@ async function compareContactSystem(file, destination) {
 
 async function comparePartitionedPlant() {
   const { frames, contactTopology, nv: dofs, nq, damping, bodyParameters, servo, arenaBall, groundGeometry,
-    trajectories, timestep, policy } =
+    trajectories, timestep, policy, modelSha256 } =
     JSON.parse(await readFile(trace, 'utf8'));
   const robotDofs = 20, hinges = 14, robotBodies = 15, bodies = 17, slots = 7, rows = 48;
   assert.equal(dofs, 26);
@@ -645,7 +647,6 @@ async function comparePartitionedPlant() {
       plane = frames[0].groundGeometries[0];
       assert(frames.every(frame => frame.groundGeometries[0].every((value, i) => value === plane[i])),
         'The ground fixture expects the same arena plane in every frame');
-      assert.deepEqual(plane.slice(3), [1,0,0,0,1,0,0,0,1], 'The arena plane must be horizontal');
       for (const [name, shape, values] of groundGeometryBindings(groundGeometry.meshes)) {
         fixed(floorStage, indexed(name, ...shape), values);
       }
@@ -684,12 +685,14 @@ async function comparePartitionedPlant() {
     const meshCount = groundGeometry?.meshes.length;
     const advanceFloor = floorStage ? stage(floorStage,
       [['bodyOrigin', bodies, 3], ['bodyRotation', bodies, 3, 3], ['planeOrigin', 3], ['planeNormal', 3], ['margin']],
-      [['count', meshCount], ['gap', meshCount, 3], ['point', meshCount, 3, 3], ['sphereGap'], ['spherePoint', 3]]) : null;
-    const floorPose = plane && Float64Array.from([...plane.slice(0,3), 0,0,1,0]);
+      [['count', meshCount], ['gap', meshCount, 3], ['point', meshCount, 3, 3], ['sphereGap'], ['spherePoint', 3],
+        ['contactFrame', 3, 3]]) : null;
+    const floorPose = plane && Float64Array.from([...plane.slice(0,3), plane[5],plane[8],plane[11],0]);
     function generatedGroundPacket(positions, rotations) {
       const manifolds = advanceFloor(positions, rotations, floorPose);
       const contacts = [];
-      const frame = [0,0,1,0,1,0,-1,0,0];
+      const sphereOffset = 13*meshCount;
+      const frame = [...manifolds.subarray(sphereOffset+4)];
       const solimp = [.9,.95,.001,.5,2];
       for (const [slot, {body}] of groundGeometry.meshes.entries()) {
         for (let witness = 0; witness < manifolds[slot]; witness++) {
@@ -701,10 +704,10 @@ async function comparePartitionedPlant() {
           });
         }
       }
-      const sphereGap = manifolds[13*meshCount];
+      const sphereGap = manifolds[sphereOffset];
       if (sphereGap < 0) contacts.push({
         bodyA:1, bodyB:bodies, dimension:6, frame, solimp, solref:[.025,.7], margin:0,
-        friction:[1,1,.01,.003,.003], distance:sphereGap, position:[...manifolds.subarray(13*meshCount+1)],
+        friction:[1,1,.01,.003,.003], distance:sphereGap, position:[...manifolds.subarray(sphereOffset+1,sphereOffset+4)],
       });
       return Float64Array.from(contactPacket(contacts, slots));
     }
@@ -839,6 +842,113 @@ async function comparePartitionedPlant() {
           feedbackReplay: trajectory.task, physicsSteps, wallMilliseconds, policyMilliseconds,
           realtimeFactor: physicsSteps * timestep * 1000 / wallMilliseconds, maximumError,
         }));
+      }
+      if (pairedMujoco) {
+        const bytes = await readFile(pairedMujoco);
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), modelSha256, 'MuJoCo model does not match the capture');
+        const vfs = new mu.MjVFS();
+        let referenceModel, referenceData;
+        try {
+          vfs.addBuffer('reference.mjb', bytes);
+          referenceModel = mu.MjModel.from_binary_path('reference.mjb', vfs);
+          const { opt } = referenceModel;
+          const enumValue = value => typeof value === 'number' ? value : value.value;
+          assert.equal(enumValue(opt.solver), 2, 'Expected Newton');
+          assert.equal(enumValue(opt.jacobian), 0, 'Expected a dense Jacobian');
+          assert.equal(enumValue(opt.cone), 0, 'Expected a pyramidal friction cone');
+          assert.equal(enumValue(opt.integrator), 0, 'Expected Euler integration');
+          assert.equal(opt.timestep, timestep);
+          assert.equal(opt.iterations, 24);
+          assert.equal(opt.ls_iterations, 56);
+          assert(opt.disableflags & enumValue(mu.mjtDisableBit.mjDSBL_WARMSTART), 'Reference must use cold starts');
+          console.log(JSON.stringify({
+            pairedSettings: {
+              solver:'dense Newton', integrator:'Euler', cone:'pyramidal', timestep, warmStart:false,
+              iterations:opt.iterations, lineIterations:opt.ls_iterations,
+              mujocoTolerance:opt.tolerance, mujocoLineTolerance:opt.ls_tolerance,
+              rumocaGradientTolerance:1e-10, rumocaLineTolerance:1e-13,
+            },
+          }));
+          if (exerciseWarmStart) fixed(step, ['useWarmStart'], [0]);
+          referenceData = new mu.MjData(referenceModel);
+          const median = values => values.toSorted((a,b)=>a-b).slice(2,4).reduce((sum,value)=>sum+value,0)/2;
+          for (const trajectory of trajectories) {
+            const i = frames.findIndex(frame => frame.task === trajectory.task && frame.tick === 0);
+            assert(i >= 0, `Missing initial state for ${trajectory.task}`);
+            function rumocaTrial() {
+              const interval = { ...packets[i], effort: new Float64Array(hinges+dofs) };
+              return {
+                state: () => [interval.state.subarray(0,nq),interval.velocity],
+                step(control,tick) {
+                  interval.effort.set(control);
+                  advanceInterval(interval,trajectory.task,tick);
+                },
+              };
+            }
+            function mujocoTrial() {
+              mu.mj_resetData(referenceModel,referenceData);
+              referenceData.qpos.set(frames[i].position);
+              referenceData.qvel.set(frames[i].velocity);
+              mu.mj_forward(referenceModel,referenceData);
+              return {
+                state: () => [referenceData.qpos,referenceData.qvel],
+                step(control) {
+                  referenceData.ctrl.set(control);
+                  for (let substep=0; substep<4; substep++) mu.mj_step(referenceModel,referenceData);
+                },
+              };
+            }
+            async function run(makeTrial) {
+              const driver = makeTrial();
+              let previous = zeroAction;
+              let physicsMs = 0;
+              const start = performance.now();
+              for (const [tick,target] of trajectory.policyInputs.entries()) {
+                const [position,velocity] = driver.state();
+                previous = await policies.infer(observe(position,velocity,previous,target.slice(48)),sitPolicy(trajectory.task,tick));
+                const control = servoCommand(previous);
+                const beforePhysics = performance.now();
+                driver.step(control,tick);
+                physicsMs += performance.now() - beforePhysics;
+              }
+              const totalMs = performance.now() - start;
+              const [position,velocity] = driver.state();
+              const endpoint = [...position,...velocity];
+              return { physicsMs,totalMs,endpoint };
+            }
+            const reference = await run(mujocoTrial);
+            const candidate = await run(rumocaTrial);
+            maximumError = {};
+            const end = { ...trajectory,tick:trajectory.policyInputs.length };
+            verify(end, reference.endpoint, 0, 'position', 1e-7);
+            verify(end, reference.endpoint, nq, 'velocity', 1e-6);
+            verify(end, candidate.endpoint, 0, 'position', 2e-3);
+            verify(end, candidate.endpoint, nq, 'velocity', 2e-2);
+            const samples = { rumoca:[],mujoco:[] };
+            for (let trial=0; trial<6; trial++) {
+              const order = trial%2 ? [['mujoco',mujocoTrial],['rumoca',rumocaTrial]]
+                : [['rumoca',rumocaTrial],['mujoco',mujocoTrial]];
+              for (const [engine,driver] of order) {
+                const {physicsMs,totalMs} = await run(driver);
+                samples[engine].push({physicsMs,totalMs});
+              }
+            }
+            const physicsSteps = trajectory.policyInputs.length*4;
+            const summarize = results => ({
+              physicsMicrosecondsPerStep: median(results.map(result=>1000*result.physicsMs/physicsSteps)),
+              feedbackMilliseconds: median(results.map(result=>result.totalMs)),
+            });
+            console.log(JSON.stringify({
+              pairedFeedback:trajectory.task, physicsSteps, repetitions:6, warmStart:false,
+              rumoca:summarize(samples.rumoca), mujoco:summarize(samples.mujoco), maximumError, samples,
+            }));
+          }
+        } finally {
+          referenceData?.delete();
+          referenceModel?.delete();
+          vfs.delete();
+          if (exerciseWarmStart) fixed(step, ['useWarmStart'], [1]);
+        }
       }
     }
     if (floorStage && frames.every(frame => frame.intervalPositionNext && frame.intervalVelocityNext)) {

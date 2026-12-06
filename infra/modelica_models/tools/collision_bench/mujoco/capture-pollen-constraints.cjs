@@ -252,7 +252,12 @@ async function collect({feedback}) {
 async function main() {
   const destination = process.argv[2];
   const feedback = process.argv.includes('--feedback');
-  assert(destination, 'Usage: node capture-pollen-constraints.cjs OUTPUT.json [--feedback]');
+  const modelBinary = process.argv.find(argument => argument.startsWith('--model-binary='))?.slice(15);
+  const slope = process.argv.find(argument => argument.startsWith('--slope='))?.slice(8);
+  const angles = slope?.split(',').map(Number) ?? [0,0];
+  assert(destination, 'Usage: node capture-pollen-constraints.cjs OUTPUT.json [--feedback] [--slope=PITCH,ROLL] [--model-binary=PATH]');
+  assert(angles.length === 2 && angles.every(value => Number.isFinite(value) && Math.abs(value) < 45),
+    'Expected two slope angles in degrees, each below 45 degrees in magnitude');
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
   try {
     const page = await browser.newPage();
@@ -263,7 +268,7 @@ async function main() {
         policyFiles.set(file, response.body().then(bytes => createHash('sha256').update(bytes).digest('hex')));
       }
     });
-    await page.addInitScript(() => {
+    await page.addInitScript(({angles:[pitch,roll],paired}) => {
       const schedule = window.requestAnimationFrame.bind(window);
       window.requestAnimationFrame = callback => schedule(now => {
         if (!window.freezePollen) callback(now);
@@ -271,17 +276,40 @@ async function main() {
       const serialize = XMLSerializer.prototype.serializeToString;
       XMLSerializer.prototype.serializeToString = function (doc) {
         const option = doc.querySelector('mujoco > option');
-        if (option && doc.querySelector('key[name="STAND"]')) {
+        const key = doc.querySelector('key[name="STAND"]');
+        if (option && key) {
           for (const [key, val] of Object.entries({ jacobian: 'dense', tolerance: '1e-13', solver: 'Newton', integrator: 'Euler' })) {
             option.setAttribute(key, val);
+          }
+          if (paired) {
+            option.setAttribute('cone','pyramidal');
+            option.setAttribute('iterations','24');
+            option.setAttribute('ls_iterations','56');
+            option.setAttribute('ls_tolerance','1e-13');
           }
           const flags = doc.createElement('flag');
           flags.setAttribute('warmstart', 'disable');
           option.appendChild(flags);
+          if (pitch || roll) {
+            const sx = Math.tan(pitch * Math.PI / 180);
+            const sy = Math.tan(roll * Math.PI / 180);
+            const magnitude = Math.hypot(sx,sy);
+            const half = 0.5 * Math.atan(magnitude);
+            const scale = Math.sin(half) / magnitude;
+            const floor = doc.querySelector('geom[name="floor"]');
+            floor.setAttribute('quat',[Math.cos(half),sy*scale,-sx*scale,0].join(' '));
+            for (const terrain of doc.querySelectorAll('geom[hfield]')) terrain.remove();
+            const q = key.getAttribute('qpos').trim().split(/\s+/).map(Number);
+            const ball = q.length - 7;
+            const normalZ = Math.cos(2 * half);
+            q[2] += sx*q[0]+sy*q[1];
+            q[ball+2] = q[ball+2]/normalZ + sx*q[ball]+sy*q[ball+1];
+            key.setAttribute('qpos',q.join(' '));
+          }
         }
         return serialize.call(this, doc);
       };
-    });
+    }, {angles, paired: Boolean(modelBinary)});
     await page.goto(reference, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.rl?.sessions?.sitstand && window.rl?.model, null, { timeout: 60000 });
     await page.evaluate(() => { window.freezePollen = true; });
@@ -291,6 +319,19 @@ async function main() {
       return window.rl.data.time === before;
     });
     const capture = await page.evaluate(collect, {feedback});
+    if (modelBinary) {
+      const modelData = await page.evaluate(() => {
+        const { model, mujoco } = window.rl;
+        const path = '/tmp/rumoca-reference.mjb';
+        mujoco.mj_saveModel(model, path, null);
+        const bytes = mujoco.FS.readFile(path);
+        mujoco.FS.unlink(path);
+        return bytes.toBase64();
+      });
+      const bytes = Buffer.from(modelData, 'base64');
+      capture.modelSha256 = createHash('sha256').update(bytes).digest('hex');
+      await writeFile(modelBinary, bytes);
+    }
     if (feedback) capture.policy.files = Object.fromEntries(await Promise.all(
       [...policyFiles].map(async ([file, hash]) => [file, await hash])));
     assert.equal(capture.frames.length, 105);

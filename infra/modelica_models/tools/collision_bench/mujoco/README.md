@@ -334,3 +334,36 @@ final-coordinate difference over the three 560-step runs was
 with the incremental Newton solver measured 4.26×, 5.46× and 5.74×
 realtime for standing, walking and sitting on this computer, including
 policy inference.
+
+Capture with `--feedback --slope=5,5` to exercise the contact frame on
+a floor with 5° pitch and 5° roll. The Modelica probe builds the tangent
+basis from the plane normal using
+[MuJoCo 3.11.0's contact-frame convention](https://github.com/google-deepmind/mujoco/blob/3.11.0/src/engine/engine_util_spatial.c#L2132-L2175).
+It reproduced all 213 mesh witnesses and 93 ball contacts in the
+inclined trace. The live-policy runs matched the reference endpoints
+within `9.13e-7` in position and `1.30e-5` in velocity.
+
+### Paired engine timing
+
+Capture a flat reference with `--feedback --model-binary=/tmp/pollen.mjb`.
+Add `--paired-mujoco=/tmp/pollen.mjb` to the closed-loop benchmark.
+The host loads the exact compiled arena model in MuJoCo 3.11.0, resets
+both engines to the same recorded initial state, and runs the same
+Modelica observation function and ONNX controller for either engine.
+Both do four 5 ms Euler substeps per policy update with dense Newton,
+pyramidal friction, warm start disabled, and caps of 24 Newton iterations
+and 56 line-search iterations. Both use a numerical line-search tolerance
+of `1e-13`. The implementations use their own gradient and objective
+stopping tests. The endpoint comparisons validate the resulting accuracy.
+
+Medians across six alternating trials on one logical CPU are below.
+Each full feedback replay advances 2.8 simulated seconds. Physics
+includes the host interface and all work to advance the state, including
+collision detection and row assembly. The full feedback times also
+include observations, ONNX execution, and servo commands.
+
+| Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
+| --- | ---: | ---: | ---: | ---: |
+| Standing | 846 µs | 105 µs | 519.9 ms | 90.3 ms |
+| Walking | 599 µs | 78 µs | 375.9 ms | 72.2 ms |
+| Sitting | 648 µs | 81 µs | 398.1 ms | 68.4 ms |
