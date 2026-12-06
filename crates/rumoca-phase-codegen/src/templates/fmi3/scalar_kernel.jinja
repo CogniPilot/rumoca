@@ -758,6 +758,7 @@ RMC_API void rmc_finish_assertion_observation(RmcModelAssertionContext* context,
 
 {%- macro assertions(solve, fmi, messages, rows, prefix, observed_actions) %}
 {%- set covered = fmi.covered_public_assertion_programs|default([]) %}
+{%- set clock_covered = fmi.scalar_events.covered_clock_assertion_programs if fmi.scalar_events else [] %}
 {%- if fmi.assertions and solve.events.actions|length > 0 %}
 {{ message_support(rows, prefix, observed_actions|length > 0) }}
 {%- endif %}
@@ -776,6 +777,7 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
     if (m->assertion_failed) return {{ prefix }}Error;
     double actions[{{ solve.events.actions|length }}] = {0}; (void)actions;
 {%- for program in solve.events.action_plan.programs %}
+{%- if loop.index0 not in clock_covered %}
 {%- set clock_lane = fmi.scalar_events.action_clock_lanes[loop.index0] if fmi.scalar_events else none %}
     {% if loop.index0 in covered %}if (!assignments_checked) {% endif -%}
     {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif %}{
@@ -784,6 +786,7 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
 {{ scalar_op(op, "actions", prefix ~ "Error") }}
 {%- endfor %}
     }
+{%- endif %}
 {%- endfor %}
 {%- if fmi.accepted_assertions %}
     if (ordinary) {

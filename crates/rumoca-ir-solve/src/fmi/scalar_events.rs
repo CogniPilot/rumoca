@@ -12,6 +12,7 @@
 //! clock schedules are the component's time events. Dynamic time events,
 //! delays, structured updates, and event transactions are refused here.
 
+mod clock_assertions;
 mod entry;
 mod surface;
 #[cfg(test)]
@@ -99,6 +100,8 @@ pub struct ScalarEventProfile {
     /// The clocked RHS reads the same coordinate on each inner settle pass.
     /// Keep settling derived equations without reevaluating the guarded RHS.
     repeatable_guarded_rhs: bool,
+    /// Error observations owned by an exact checked, scheduled RHS call.
+    covered_clock_assertion_programs: Vec<usize>,
 }
 
 impl ScalarEventProfile {
@@ -243,6 +246,7 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
+    let repeatable_guarded_rhs = repeatable_guarded_rhs(problem);
     Ok(ScalarEventProfile {
         has_quotient_memory: discrete
             .row_roles
@@ -288,7 +292,12 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
         condition_memories: events.condition_memory_parameter_indices.clone(),
         schedule: discrete.event_iteration_plan.schedule.clone(),
         single_pass: problem.single_pass_clock_partition(),
-        repeatable_guarded_rhs: repeatable_guarded_rhs(problem),
+        repeatable_guarded_rhs,
+        covered_clock_assertion_programs: if repeatable_guarded_rhs {
+            clock_assertions::covered_programs(problem)
+        } else {
+            Vec::new()
+        },
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
             .map_err(|_| "a root condition's coordinate reads cannot be derived")?,
     })
@@ -413,10 +422,19 @@ fn constant_boolean(operations: &[LinearOp]) -> Option<bool> {
     let (LinearOp::StoreOutput { src }, calculation) = operations.split_last()? else {
         return None;
     };
+    evaluate_boolean(calculation, *src, None)
+}
+
+fn evaluate_boolean(
+    calculation: &[LinearOp],
+    output: crate::Reg,
+    clock: Option<(usize, bool)>,
+) -> Option<bool> {
     let mut registers: Vec<bool> = Vec::with_capacity(calculation.len());
     for op in calculation {
         let (dst, value) = match *op {
             LinearOp::Const { dst, value } => (dst, value != 0.0),
+            LinearOp::LoadP { dst, index } => (dst, clock.filter(|(lane, _)| *lane == index)?.1),
             LinearOp::Unary {
                 dst,
                 op: UnaryOp::Not,
@@ -447,7 +465,7 @@ fn constant_boolean(operations: &[LinearOp]) -> Option<bool> {
         }
         registers.push(value);
     }
-    registers.get(*src as usize).copied()
+    registers.get(output as usize).copied()
 }
 
 fn validate_scalar_discrete_rows(

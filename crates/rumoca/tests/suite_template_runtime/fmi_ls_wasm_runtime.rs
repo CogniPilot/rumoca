@@ -776,6 +776,58 @@ end SampledOutput;
     }
 }
 
+#[test]
+fn fmi_ls_wasm_clocked_call_checks_the_rhs_that_executed() {
+    if !wasm_prerequisites("FMI-LS-Wasm sampled RHS assertion check") {
+        return;
+    }
+    let model = "ClockedRhsAssertion";
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model ClockedRhsAssertion
+  function advance
+    input Real previous;
+    output Real next;
+  algorithm
+    assert(noEvent(previous < 2), "sampled RHS input exhausted");
+    next := previous + 1;
+  end advance;
+  discrete output Real counter(start=0, fixed=true);
+equation
+  when sample(0.02, 0.02) then
+    counter = advance(pre(counter));
+  end when;
+end ClockedRhsAssertion;
+"#,
+            "ClockedRhsAssertion.mo",
+        )
+        .unwrap();
+    let work = tempdir().unwrap();
+    let (crate_root, package_root, component) = prepare_build_publish(work.path(), &result, model);
+    let host = host_dir(work.path(), &crate_root);
+    let references = value_reference_map(&package_root);
+    let output = run_host(
+        &host,
+        work.path(),
+        &[
+            "trace",
+            &component.to_string_lossy(),
+            &instantiation_token(&package_root),
+            "0",
+            "0.05",
+            "0.01",
+            &references["counter"].to_string(),
+        ],
+    );
+    let observed = parse_trace(&output)
+        .iter()
+        .map(|row| row[1])
+        .collect::<Vec<_>>();
+    assert_eq!(observed, [0., 0., 1., 1., 2., 2.]);
+}
+
 /// A generic step that takes its right-hand side runs in
 /// the component as it does natively.
 #[test]
