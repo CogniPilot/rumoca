@@ -1916,6 +1916,26 @@ fn structured_discrete_map_has_one_checked_compact_target_owner() {
 }
 
 #[test]
+fn parameter_epoch_inventory_includes_the_structured_storage_image() {
+    let mut problem = representative_solve_problem_fixture();
+    let first = problem.layout.p_scalars();
+    problem.layout = make_layout_with_private_parameters(
+        &[("x", vec![1]), ("y", vec![1]), ("hold.y", vec![1])],
+        &[("p", vec![1]), ("__pre__.hold.y", vec![1])],
+        5,
+    );
+    let (block, update) = structured_discrete_fixture(scalar_slot_p(first));
+    problem.discrete.structured_rhs = block;
+    problem.discrete.structured_updates = vec![update];
+    let writes = problem.parameter_epoch_writes().unwrap();
+    assert!(writes.contains(&first) && writes.contains(&(first + 1)));
+    assert!(!writes.contains(&(first + 2)));
+
+    problem.discrete.structured_updates[0].node_index += 1;
+    assert!(problem.parameter_epoch_writes().is_none());
+}
+
+#[test]
 fn structured_discrete_shape_rejects_unclaimed_compute_nodes() {
     let mut problem = representative_solve_problem_fixture();
     let (block, _) = structured_discrete_fixture(scalar_slot_y(0));

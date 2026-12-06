@@ -244,6 +244,7 @@ FMI_EXPORT fmi3Status fmi3Set##Name(fmi3Instance i, const fmi3ValueReference vr[
     for (size_t k = 0; k < nvr; ++k) { \
         const RmcValueReference* ref = &rmc_value_references[vr[k]]; double* target = ref->column == RMC_COLUMN_Y ? m->y : m->p; \
         for (size_t j = 0; j < ref->count; ++j) { Type value = values[cursor++]; target[ref->base + j] = STORE; } \
+        if (ref->column == RMC_COLUMN_P) RMC_ASSERTION_PARAMETER_WRITE(m, ref->base, ref->count); \
         if (ref->marks_parameters) m->parameters_dirty = true; \
     } \
     return fmi3OK; \

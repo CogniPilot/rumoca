@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{ScalarSlot, SolveProblem};
+use crate::{ComputeNode, ScalarSlot, SolveProblem};
 
 /// The storage events may write, over-approximated by what each event owner
 /// names as a target.
@@ -78,6 +78,41 @@ fn equation_event_writes(problem: &SolveProblem) -> EventWrites {
 }
 
 impl SolveProblem {
+    /// All parameter cells writable by the model itself. An adapter can
+    /// track changes to the other cells at its external write boundaries.
+    /// Alternate charts keep the exact-coordinate fallback.
+    pub(crate) fn parameter_epoch_writes(&self) -> Option<BTreeSet<usize>> {
+        if !self.continuous.reduced_chart_set.is_empty() {
+            return None;
+        }
+        let mut writes = event_writes(self);
+        let discrete = &self.discrete;
+        for transaction in &discrete.event_transactions {
+            for target in transaction.targets() {
+                writes.write(target.base(), target.value_type().scalar_count() as usize);
+            }
+        }
+        for update in &discrete.structured_updates {
+            let domain = match discrete.structured_rhs.nodes.get(update.node_index)? {
+                ComputeNode::Map { domain, .. } | ComputeNode::AffineStencil { domain, .. } => {
+                    domain
+                }
+                _ => return None,
+            };
+            if let ScalarSlot::P { index, .. } = update.target.base {
+                let span = update.target.map.output_span(domain).ok()?;
+                let start = index.checked_add(span.start)?;
+                let end = index.checked_add(span.end)?;
+                if end > self.layout.p_scalars() {
+                    return None;
+                }
+                writes.parameters.extend(start..end);
+            }
+        }
+        writes.opaque = false;
+        Some(self.event_iteration_parameters_with_writes(writes))
+    }
+
     /// Numeric P lanes that may change during an event iteration. The algebraic
     /// refresh can settle dirty parameter bindings as well as event-owned rows.
     /// An opaque owner requires comparing the full parameter storage.

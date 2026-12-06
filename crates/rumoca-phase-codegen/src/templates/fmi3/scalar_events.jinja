@@ -191,6 +191,9 @@ static void rmc_capture_event_entry(ModelInstance* m) {
 {{- entry_transfer(ev.entry.capture, "rmc_entry_values") }}
 {%- if ev.entry.full_parameters %}
     memcpy(m->rmc_entry_p, m->p, sizeof(m->p));
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    m->rmc_assertion_entry_stale = false;
+#endif
 {%- endif %}
 }
 static const size_t rmc_indicator_root[{{ [nind, 1]|max }}] = { {% for root in fmi.event_indicator_roots %}{{ root }},{% else %}0{% endfor %} };
@@ -857,6 +860,9 @@ static {{ prefix }}Status rmc_mode_search(ModelInstance* m, const RmcSurface* s,
         } else {
             memcpy(m->y, base, sizeof(m->y));
             memcpy(m->p, base + Y_LEN, sizeof(m->p));
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+            rmc_restore_assertion_epoch(m);
+#endif
         }
     }
     rmc_instance_free(m, base);
@@ -1118,6 +1124,9 @@ static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_ch
     if (status == {{ prefix }}OK && !initial && rmc_observes_right_limit(m->time, clock_active)) {
         m->rmc_anchor = m->time; m->rmc_right = nextafter(m->time, DBL_MAX); m->rmc_right_valid = true;
         memcpy(m->p, m->rmc_entry_p, sizeof(m->p));
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+        if (m->rmc_assertion_entry_stale) rmc_restore_assertion_epoch(m);
+#endif
         status = rmc_event_iterate(m, true);
     }
 {%- endif %}

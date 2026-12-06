@@ -759,20 +759,49 @@ RMC_API void rmc_finish_assertion_observation(RmcModelAssertionContext* context,
 {%- macro assertion_receipts(reuse) %}
 {%- for receipt in reuse %}
 static bool rmc_assertion_receipt_{{ receipt.program }}(ModelInstance* m) {
+{%- if receipt.owned_epoch %}
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    return m->rmc_assertion_receipts[{{ loop.index0 }}];
+#else
+{%- endif %}
     bool same_point = m->rmc_assertion_receipts[{{ loop.index0 }}]
 {%- for run in receipt.runs %}
         && memcmp(m->p + {{ run.parameter_start }}, m->rmc_assertion_snapshot + {{ run.snapshot_start }}, {{ run.count }} * sizeof(double)) == 0
 {%- endfor %};
     m->rmc_assertion_receipts[{{ loop.index0 }}] = same_point;
     return same_point;
+{%- if receipt.owned_epoch %}
+#endif
+{%- endif %}
 }
 static void rmc_record_assertion_receipt_{{ receipt.program }}(ModelInstance* m) {
+{%- if receipt.owned_epoch %}
+#if !defined(RMC_OWNED_ASSERTION_EPOCHS)
+{%- endif %}
 {%- for run in receipt.runs %}
     memcpy(m->rmc_assertion_snapshot + {{ run.snapshot_start }}, m->p + {{ run.parameter_start }}, {{ run.count }} * sizeof(double));
 {%- endfor %}
+{%- if receipt.owned_epoch %}
+#endif
+{%- endif %}
     m->rmc_assertion_receipts[{{ loop.index0 }}] = true;
 }
 {%- endfor %}
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+static inline void rmc_assertion_parameter_write(ModelInstance* m, size_t base, size_t count) {
+{%- for receipt in reuse %}
+{%- if receipt.owned_epoch %}
+    if ({% for run in receipt.runs %}(base < {{ run.parameter_start + run.count }} && base + count > {{ run.parameter_start }}){% if not loop.last %} || {% endif %}{% endfor %}) {
+        m->rmc_assertion_receipts[{{ loop.index0 }}] = false;
+        m->rmc_assertion_entry_stale = true;
+    }
+{%- endif %}
+{%- endfor %}
+}
+#define RMC_ASSERTION_PARAMETER_WRITE(m, base, count) rmc_assertion_parameter_write(m, base, count)
+#else
+#define RMC_ASSERTION_PARAMETER_WRITE(m, base, count) ((void)0)
+#endif
 {%- endmacro %}
 
 {%- macro assertions(solve, fmi, messages, rows, prefix, observed_actions) %}
@@ -1368,10 +1397,28 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
 {%- macro assertion_receipt_fields(fmi) -%}
 {%- set reuse = fmi.parameter_assertion_reuse|default({}) -%}
 {%- if reuse.programs|default([]) %} bool rmc_assertion_receipts[{{ reuse.programs|length }}]; double rmc_assertion_snapshot[{{ reuse.snapshot_cells }}];{% endif -%}
+{%- if reuse.programs|default([]) | selectattr("owned_epoch") | list %} bool rmc_assertion_entry_stale;{% endif -%}
+{%- endmacro %}
+
+{%- macro assertion_epoch_api(fmi) %}
+{%- set programs = (fmi.parameter_assertion_reuse|default({})).programs|default([]) %}
+{%- if programs | selectattr("owned_epoch") | list %}
+#if !defined(RMC_CUDA_NUMERIC_LANE) && !defined(RMC_LANE_STATUS)
+#define RMC_OWNED_ASSERTION_EPOCHS
+static inline void rmc_restore_assertion_epoch(ModelInstance* m) {
+{%- for receipt in programs %}
+{%- if receipt.owned_epoch %}
+    m->rmc_assertion_receipts[{{ loop.index0 }}] = false;
+{%- endif %}
+{%- endfor %}
+}
+#endif
+{%- endif %}
 {%- endmacro %}
 
 {%- macro reset_assertion_receipts(fmi) -%}
 {%- if (fmi.parameter_assertion_reuse|default({})).programs|default([]) %} memset(m->rmc_assertion_receipts, 0, sizeof(m->rmc_assertion_receipts));{% endif -%}
+{%- if (fmi.parameter_assertion_reuse|default({})).programs|default([]) | selectattr("owned_epoch") | list %} m->rmc_assertion_entry_stale = false;{% endif -%}
 {%- endmacro %}
 
 

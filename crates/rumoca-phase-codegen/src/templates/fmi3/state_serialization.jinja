@@ -208,6 +208,11 @@ FMI_EXPORT fmi3Status fmi3DeserializeFMUState(fmi3Instance i, const fmi3Byte byt
         free(decoded);
         return fmi3Error;
     }
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    /* Portable snapshots omit receipts. A held event entry may predate the
+       decoded live parameters, so do not treat that copy as the current epoch. */
+    decoded->rmc_assertion_entry_stale = true;
+#endif
     fmi3FreeFMUState(i, state);
     *state = decoded;
     return fmi3OK;

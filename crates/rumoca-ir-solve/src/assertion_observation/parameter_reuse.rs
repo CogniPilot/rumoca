@@ -26,6 +26,22 @@ struct ParameterAssertionRead {
     program: usize,
     runs: Vec<ParameterAssertionRun>,
     action_indices: Vec<usize>,
+    owned_epoch: bool,
+}
+
+impl ParameterAssertionRead {
+    fn accepts_success(&self, selected: &[(usize, usize)], values: &[f64]) -> bool {
+        self.action_indices.iter().all(|row| {
+            values.get(*row) == Some(&0.0) && selected.iter().any(|(output, _)| output == row)
+        })
+    }
+
+    fn write_overlaps(&self, write: &Range<usize>) -> bool {
+        self.runs.iter().any(|run| {
+            let run = run.parameters();
+            write.start < run.end && run.start < write.end
+        })
+    }
 }
 
 /// Backends may skip a program only after its original checked evaluation
@@ -112,12 +128,11 @@ impl ParameterAssertionReceipts {
             return;
         };
         let read = &self.plan.programs[index];
-        if !read.action_indices.iter().all(|row| {
-            values.get(*row) == Some(&0.0) && selected.iter().any(|(output, _)| output == row)
-        }) || !read
-            .runs
-            .iter()
-            .all(|run| run.parameters().end <= parameters.len())
+        if !read.accepts_success(selected, values)
+            || !read
+                .runs
+                .iter()
+                .all(|run| run.parameters().end <= parameters.len())
         {
             return;
         }
@@ -144,6 +159,58 @@ impl ParameterAssertionRun {
 }
 
 impl ParameterAssertionReuse {
+    /// A closed adapter owns every external mutation, including reinstating
+    /// snapshots. It can consume this proof for checked input runs excluded
+    /// from the complete model write set. Exact keys remain available for
+    /// other runs and for adapters using caller-owned coordinate arrays.
+    #[must_use]
+    pub fn derive_for_owned_coordinates(model: &SolveModel) -> Self {
+        let mut plan = Self::derive(model);
+        if plan.programs.is_empty() {
+            return plan;
+        }
+        if let Some(writes) = model.problem.parameter_epoch_writes() {
+            for read in &mut plan.programs {
+                read.owned_epoch = read
+                    .runs
+                    .iter()
+                    .all(|run| writes.range(run.parameters()).next().is_none());
+            }
+        }
+        plan
+    }
+
+    /// The program's verified parameter runs have no internal writers.
+    #[must_use]
+    pub fn can_track_external_writes(&self, program: usize) -> bool {
+        self.programs
+            .binary_search_by_key(&program, |read| read.program)
+            .is_ok_and(|index| self.programs[index].owned_epoch)
+    }
+
+    /// Check an external storage write against all epoch-tracked inputs.
+    #[must_use]
+    pub fn tracked_external_write_overlaps(&self, write: Range<usize>) -> bool {
+        !write.is_empty()
+            && self
+                .programs
+                .iter()
+                .any(|read| read.owned_epoch && read.write_overlaps(&write))
+    }
+
+    /// Every projected action in the original program has passed.
+    #[must_use]
+    pub fn records_complete_action_success(
+        &self,
+        program: usize,
+        selected: &[(usize, usize)],
+        values: &[f64],
+    ) -> bool {
+        self.programs
+            .binary_search_by_key(&program, |read| read.program)
+            .is_ok_and(|index| self.programs[index].accepts_success(selected, values))
+    }
+
     #[must_use]
     pub fn derive(model: &SolveModel) -> Self {
         let mut plan = Self::default();
@@ -168,6 +235,7 @@ impl ParameterAssertionReuse {
                 program,
                 runs,
                 action_indices,
+                owned_epoch: false,
             });
         }
         plan.roots = root_projections::derive(model, &plan.programs);

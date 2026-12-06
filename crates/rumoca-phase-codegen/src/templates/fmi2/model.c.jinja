@@ -208,6 +208,7 @@ FMI_EXPORT fmi2Status fmi2Set##Name(fmi2Component c, const fmi2ValueReference vr
     for (size_t i = 0; i < n; ++i) { \
         const RmcValueReference* ref = &rmc_value_references[vr[i]]; Type value = values[i]; \
         (ref->column == RMC_COLUMN_Y ? m->y : m->p)[ref->index] = STORE; \
+        if (ref->column == RMC_COLUMN_P) RMC_ASSERTION_PARAMETER_WRITE(m, ref->index, 1); \
         if (ref->marks_parameters) m->parameters_dirty = true; \
     } \
     return fmi2OK; \

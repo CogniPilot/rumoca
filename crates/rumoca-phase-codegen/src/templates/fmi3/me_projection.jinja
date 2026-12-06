@@ -3414,6 +3414,9 @@ RMC_COLD {{ q }} int rmc_init_settled(ModelInstance* m, double* out) {
     int result = rmc_init_settle_view(m);
     if (result == 0 && rmc_init_residual(m, out) != 0) result = -1;
     memcpy(m->y, y, Y_LEN * sizeof(double)); memcpy(m->p, p, P_LEN * sizeof(double)); m->parameters_dirty = dirty;
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    rmc_restore_assertion_epoch(m);
+#endif
     RMC_RELEASE; return result;
 }
 {%- else %}
@@ -3625,6 +3628,9 @@ RMC_COLD {{ q }} int rmc_init_jacobian(ModelInstance* m, const RmcInitBlock* b, 
         for (size_t row = 0; row < n; ++row) jac[row * n + col] = residual[rmc_init_pool[b->rows + row]];
     }
     memcpy(m->y, y, Y_LEN * sizeof(double)); memcpy(m->p, p, P_LEN * sizeof(double)); m->parameters_dirty = dirty;
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    rmc_restore_assertion_epoch(m);
+#endif
     RMC_RELEASE; return result;
 }
 {%- else %}

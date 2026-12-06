@@ -900,6 +900,17 @@ finite constant on that success path; misses still evaluate the original
 root program. Failures, warnings, clocked observations and message captures
 acquire no reuse authority from this plan.
 
+Construction may also prove all of an observation's parameter cells absent
+from the complete internal write inventory. It includes ordinary bindings,
+initialization projections, scalar and aggregate event targets, structured
+map target spans, clock and relation lanes, delay cells and history copies.
+A host that owns all coordinate writes can then retain the success without
+scanning values. It invalidates affected observations when it commits a
+validated external write, or when restoring different coordinates from a
+snapshot. Whole in-memory states carry matching parameters and receipts;
+portable states can rebuild the receipts. Unknown target inventories,
+alternate charts and caller-owned buffers retain exact parameter keys.
+
 An additive isolator derives a finite nonzero constant target coefficient and
 a compact weighted selection of target-independent source registers. Shared
 source subexpressions stay shared. Evaluation retains the original source

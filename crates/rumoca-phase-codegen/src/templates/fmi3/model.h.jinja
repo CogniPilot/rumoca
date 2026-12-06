@@ -1,5 +1,5 @@
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
-{%- from "fmi-c-kernel.jinja" import text_fields, warning_fields, assertion_receipt_fields, linear_solve_kernel, shared_symbol %}
+{%- from "fmi-c-kernel.jinja" import text_fields, warning_fields, assertion_receipt_fields, assertion_epoch_api, linear_solve_kernel, shared_symbol %}
 {%- from "fmi-me-projection.jinja" import storage_lengths, lane_status_type, workspace_fields, kernel_declarations %}
 {%- from "fmi-typed-functions.jinja" import function_prototypes %}
 {%- from "fmi-scalar-events.jinja" import event_fields, event_now %}
@@ -59,6 +59,7 @@ enum InterfaceType { INTERFACE_ME, INTERFACE_CS };
 {{- lane_status_type(me_refresh) }}
 typedef struct { bool assertions_initialized; bool assertion_failed; bool parameters_dirty; bool rmc_nonfinite;{% if fmi.track_algebraic_refresh_completion %} bool rmc_algebraic_direct;{% endif %} fmi3InstanceEnvironment environment; fmi3LogMessageCallback logger; double time; double tolerance; double rmc_cs_substep; double y[Y_LEN]; double p[P_LEN]; double derivative[STATE_LEN]; enum ModelState state; enum InterfaceType type;{{ text_fields(fmi_text_starts) }}{{ warning_fields(solve, fmi) }}{{ assertion_receipt_fields(fmi) }}{{ workspace_fields(me_refresh) }}{{ event_fields(fmi) }} } ModelInstance;
 {{ event_now(fmi) }}
+{{ assertion_epoch_api(fmi) }}
 {{ kernel_declarations(me_refresh) }}{{ linear_solve_kernel() }}
 {% if fmi_constant_parameters|default([])|length > 0 -%}
 #ifdef RMC_CUDA_NUMERIC_LANE

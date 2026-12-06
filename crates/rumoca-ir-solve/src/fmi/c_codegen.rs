@@ -506,7 +506,8 @@ impl FmiCCodegenView {
         entries: &mut M,
         held_interval: bool,
     ) -> Result<(), M::Error> {
-        let parameter_reuse = crate::ParameterAssertionReuse::derive(self.model());
+        let parameter_reuse =
+            crate::ParameterAssertionReuse::derive_for_owned_coordinates(self.model());
         entries.serialize_entry("parameter_assertion_reuse", &parameter_reuse)?;
         let discharged =
             crate::assertion_observation::RefreshAssertionDischarge::derive(self.model());

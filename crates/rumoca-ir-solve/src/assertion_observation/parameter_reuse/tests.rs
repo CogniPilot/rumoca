@@ -118,6 +118,33 @@ fn only_complete_success_can_reuse_the_exact_parameter_bits() {
 }
 
 #[test]
+fn owned_epochs_require_the_complete_parameter_read_set_to_be_unwritten() {
+    let mut model = fixture(
+        LinearOp::LoadP { dst: 0, index: 0 },
+        SolveVariableStorageRole::Parameter,
+        SolveAssertionLevel::Error,
+    );
+    model.problem.discrete.update_targets.push(scalar_slot_p(1));
+    let plan = ParameterAssertionReuse::derive(&model);
+    assert!(!plan.can_track_external_writes(0));
+    let plan = ParameterAssertionReuse::derive_for_owned_coordinates(&model);
+    assert!(plan.can_track_external_writes(0));
+    assert!(!plan.tracked_external_write_overlaps(1..2));
+    assert!(plan.tracked_external_write_overlaps(0..2));
+    assert!(!plan.tracked_external_write_overlaps(0..0));
+
+    // A lagged or clock-partition intermediate may change P without any
+    // importer call. Such a coordinate must stay on the exact-key path.
+    model
+        .problem
+        .discrete
+        .clock_partition_intermediate_targets
+        .push(scalar_slot_p(0));
+    let plan = ParameterAssertionReuse::derive_for_owned_coordinates(&model);
+    assert!(!plan.can_track_external_writes(0));
+}
+
+#[test]
 fn live_inputs_time_discrete_memory_and_warnings_keep_their_observations() {
     for (operation, role, level) in [
         (
