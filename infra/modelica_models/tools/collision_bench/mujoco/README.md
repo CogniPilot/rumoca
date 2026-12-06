@@ -237,6 +237,12 @@ the median warm replay was 0.663 ms per 5 ms step on the same machine.
 The constraint solve and integration took 0.392 ms of that replay.
 The largest next-velocity error was `3.78e-15` against MuJoCo.
 
+The implicit damping update now reads the existing Cholesky factor during
+back substitution. Removing the transpose and repack improved the
+constraint-and-integration fixture in 11 of 12 alternating comparisons.
+The median paired improvement was 8.6%, with the same acceleration error
+of `2.10e-13` across the reference states.
+
 The `MicroDuckRowsAndMotionProbe` fixture also evaluates row assembly in
 the same component. It calls the row assembler directly so its discrete
 input values are available in the same evaluation as the pose. Compile it
