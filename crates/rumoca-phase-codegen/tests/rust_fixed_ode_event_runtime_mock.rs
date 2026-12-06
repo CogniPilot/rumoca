@@ -120,6 +120,11 @@ mod model {
     ];
     const SURFACE_WINDOW: usize = 8;
     const SURFACE_SLOTS: usize = 8;
+    // This model has no parameters written during event iteration and its
+    // one root has no condition memory.
+    const SURFACE_PARAMETERS: usize = 0;
+    const SURFACE_RUNS: &[(usize, usize, usize)] = &[];
+    const SURFACE_ROOT_OFFSETS: &[usize] = &[0];
     const MODE_LIMIT: usize = 4;
     const MODE_SLOTS: usize = 4;
     const NEIGHBOR_OFFSET: &[usize] = &[0, 1];
