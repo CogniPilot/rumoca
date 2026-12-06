@@ -57,6 +57,64 @@ package TriangulatedDeck "Indexed one-sided contact with finite walking surfaces
     end while;
   end surface;
 
+  function prepareCellPlanes "Bound the supporting planes in each cell of an immutable facet grid"
+    input Real facets[:,9];
+    input Real gridMinimum[2];
+    input Real cellSize;
+    input Integer cells[2];
+    input Integer cellFirst[:];
+    input Integer cellFacets[:];
+    output Real planes[size(cellFirst,1)-1,4]
+      "Per cell: minimum and maximum plane heights, maximum slope, minimum upward normal";
+  protected
+    Integer cell;
+    Integer i;
+    Real xy[2];
+    Real origin[3];
+    Real normal[3];
+    Real cornerLow[2];
+    Real cornerHigh[2];
+    Real low;
+    Real high;
+    Real slope;
+    Real vertical;
+  algorithm
+    assert(size(cellFirst,1)==product(cells)+1 and min(cells)>0 and cellSize>0,
+      "Deck grid dimensions and cell offsets must agree");
+    planes := zeros(size(cellFirst,1)-1,4);
+    for bin in 1:size(cellFirst,1)-1 loop
+      i := cellFirst[bin];
+      if i < cellFirst[bin+1] then
+        xy := gridMinimum + cellSize * {mod(bin-1,cells[1]),div(bin-1,cells[1])};
+        low := Modelica.Constants.inf;
+        high := -Modelica.Constants.inf;
+        slope := 0;
+        vertical := 1;
+        while i < cellFirst[bin+1] and vertical>0 loop
+          cell := cellFacets[i];
+          origin := facets[cell,1:3];
+          normal := cross(facets[cell,4:6]-origin,facets[cell,7:9]-origin);
+          normal := normal/sqrt(normal*normal);
+          if not (normal[3] > 1e-12) then
+            // Vertical or downward planes have no bounded upward height chart.
+            vertical := 0;
+          else
+            cornerLow := xy + {if normal[axis]>=0 then cellSize else 0 for axis in 1:2};
+            cornerHigh := xy + {if normal[axis]<0 then cellSize else 0 for axis in 1:2};
+            low := min(low,origin[3]-(normal[1:2]*(cornerLow-origin[1:2]))/normal[3]);
+            high := max(high,origin[3]-(normal[1:2]*(cornerHigh-origin[1:2]))/normal[3]);
+            slope := max(slope,sqrt(normal[1:2]*normal[1:2])/normal[3]);
+            vertical := min(vertical,normal[3]);
+          end if;
+          i := i + 1;
+        end while;
+        if vertical>0 then
+          planes[bin,:] := {low,high,slope,vertical};
+        end if;
+      end if;
+    end for;
+  end prepareCellPlanes;
+
   function contacts "Up to three separated witnesses of packed convex hulls on finite facets"
     input Real vertices[:,3];
     input Real edgeStart[size(vertices,1)+1];
@@ -79,6 +137,8 @@ package TriangulatedDeck "Indexed one-sided contact with finite walking surfaces
     input Real maximumHorizontalNormal(min=0,max=1) "Upper bound on each unit normal's horizontal length";
     input Real margin=0;
     input Integer capacity=7;
+    input Real cellPlanes[:,4] = zeros(0,4)
+      "Optional immutable per-cell plane envelopes returned by prepareCellPlanes";
     output Real point[capacity,3];
     output Real normal[capacity,3];
     output Real gap[capacity];
@@ -98,6 +158,8 @@ package TriangulatedDeck "Indexed one-sided contact with finite walking surfaces
   algorithm
     assert(size(cellFirst,1)==product(cells)+1 and min(cells)>0 and cellSize>0,
       "Deck grid dimensions and cell offsets must agree");
+    assert(size(cellPlanes,1)==0 or size(cellPlanes,1)==size(cellFirst,1)-1,
+      "Prepared cell envelopes must describe the supplied facet grid");
     point := zeros(capacity,3);
     normal := zeros(capacity,3);
     gap := zeros(capacity);
@@ -114,7 +176,7 @@ package TriangulatedDeck "Indexed one-sided contact with finite walking surfaces
         rotation := bodyRotation[child,:,:]*Rumoca.LieGroups.SO3.Quat.to_DCM(meshOrientation[mesh,:]);
         (localPoint, localNormal, localGap, localCount) := hullContacts(
           vertices, edgeStart, neighbor, firstVertex[mesh], last, center, radius, rotation,
-          facets, gridMinimum, cellSize, cells, cellFirst, cellFacets, maximumHorizontalNormal, margin);
+          facets, gridMinimum, cellSize, cells, cellFirst, cellFacets, maximumHorizontalNormal, margin, cellPlanes);
         if count+localCount > capacity then
           complete := false;
           return;
@@ -134,6 +196,57 @@ package TriangulatedDeck "Indexed one-sided contact with finite walking surfaces
   end contacts;
 
 protected
+  function hasReachablePlane "Conservatively reject cells outside the existing facet-plane radius test"
+    input Real center[3];
+    input Real reach;
+    input Integer lower[2];
+    input Integer upper[2];
+    input Real gridMinimum[2];
+    input Real cellSize;
+    input Integer cells[2];
+    input Integer cellFirst[:];
+    input Real cellPlanes[:,4];
+    output Boolean reachable;
+  protected
+    Integer row;
+    Integer column;
+    Integer bin;
+    Real corner[2];
+    Real delta[2];
+    Real bound[4];
+    Real verticalDistance;
+    Real roundoff;
+  algorithm
+    reachable := false;
+    row := lower[2];
+    while row<=upper[2] and not reachable loop
+      column := lower[1];
+      while column<=upper[1] and not reachable loop
+        bin := (row-1)*cells[1]+column;
+        if cellFirst[bin]<cellFirst[bin+1] then
+          bound := cellPlanes[bin,:];
+          if bound[4]<=0 then
+            reachable := true;
+          else
+            verticalDistance := max(bound[1]-center[3],center[3]-bound[2]);
+            roundoff := 1e-12*(1+abs(center[3])+abs(bound[1])+abs(bound[2])+abs(reach));
+            if bound[3]>0 then
+              // Outside this cell, a plane's height changes by at most its
+              // slope times horizontal distance to the cell rectangle.
+              corner := gridMinimum + cellSize*{column-1,row-1};
+              delta := {max(0,max(corner[i]-center[i],center[i]-corner[i]-cellSize)) for i in 1:2};
+              verticalDistance := verticalDistance-bound[3]*sqrt(delta*delta);
+              roundoff := roundoff+1e-12*bound[3]*(1+sum(abs(center[1:2]))+sum(abs(corner)));
+            end if;
+            reachable := not ((verticalDistance-roundoff)*bound[4] > reach);
+          end if;
+        end if;
+        column := column+1;
+      end while;
+      row := row+1;
+    end while;
+  end hasReachablePlane;
+
   function inside "Test the three oriented triangle halfspaces"
     input Real p[3];
     input Real a[3];
@@ -165,6 +278,7 @@ protected
     input Integer cellFacets[:];
     input Real maximumHorizontalNormal;
     input Real margin;
+    input Real cellPlanes[:,4];
     output Real point[3,3];
     output Real normal[3,3];
     output Real gap[3];
@@ -210,6 +324,14 @@ protected
       maximum[axis] := center[axis]+span;
       lower[axis] := max(1, 1+integer(floor((minimum[axis]-gridMinimum[axis])/cellSize)));
       upper[axis] := min(cells[axis], 1+integer(floor((maximum[axis]-gridMinimum[axis])/cellSize)));
+    end for;
+    if size(cellPlanes,1)>0 then
+      if not hasReachablePlane(center,radius+margin,lower,upper,
+          gridMinimum,cellSize,cells,cellFirst,cellPlanes) then
+        return;
+      end if;
+    end if;
+    for axis in 1:2 loop
       if lower[axis]<upper[axis] then
         (unused,support) := MeshPlane.supportVertex(vertices,edgeStart,neighbor,first,rotation[axis,:]);
         maximum[axis] := center[axis]+support+padding;

@@ -56,7 +56,7 @@ protected
     (point,normal,gap,owner,count,complete) := Geometry.contacts(vertices,edgeStart,neighbor,{1,9},{1,2},
       zeros(2,3),[1,0,0,0;1,0,0,0],fill(0.055,2),centers,{identity(3),identity(3)},
       Deck.facets,zeros(3),Deck.gridMinimum,Deck.cellSize,Deck.cells,Deck.cellFirst,Deck.cellFacets,
-      Deck.heightRange,Deck.maximumHorizontalNormal,capacity=6);
+      Deck.heightRange,Deck.maximumHorizontalNormal,capacity=6,cellPlanes=Deck.cellPlanes);
   end evaluate;
 equation
   when sample(0.02,0.02) then

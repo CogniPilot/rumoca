@@ -118,7 +118,8 @@ protected
     (point, normal, gap, body, contactCount, complete) := Surface.contacts(
       vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
       bodyPosition, bodyRotation, Deck.facets, origin, Deck.gridMinimum, Deck.cellSize, Deck.cells,
-      Deck.cellFirst, Deck.cellFacets, Deck.heightRange, Deck.maximumHorizontalNormal, margin, slots);
+      Deck.cellFirst, Deck.cellFacets, Deck.heightRange, Deck.maximumHorizontalNormal, margin, slots,
+      Deck.cellPlanes);
     assert(complete, "Boardwalk contact capacity exhausted");
     soleForce := zeros(2);
     if contactCount == 0 then
