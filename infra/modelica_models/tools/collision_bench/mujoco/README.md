@@ -85,3 +85,36 @@ The comparison loads independently installed copies of the [Apache-2.0 MuJoCo en
 and [MicroDuck Web tooling](https://github.com/CogniPilot/microduck_web/tree/f567b8c452d5c759436a568ffad5632dc1046916).
 The fixture constructs its own shapes and uses no Pollen Robotics meshes or
 other model assets.
+
+## Articulated constraint replay
+
+`ArticulatedContactProbe` replays 105 standing, walking and sitting snapshots
+from the [Pollen Robotics browser simulator](https://huggingface.co/spaces/pollen-robotics/microduck-simulator).
+The capture reads the simulator's 26 velocity coordinates, including the
+arena ball, and up to 48 constraint rows. It uses the original robot,
+policies and collision geometry, with dense Newton, tolerance `1e-13`, and
+warm starting disabled to obtain the reference forces for individual states.
+Each Rumoca solve reproduces the accelerations and row forces using the same
+mass and assembled constraint terms.
+
+Install Playwright and its Chromium browser for the capture, then run the
+following alongside the two fixtures above. The capture saves only numerical
+solver inputs and outputs.
+
+```sh
+node "$fixture/capture-pollen-constraints.cjs" /tmp/microduck-constraints.json
+rumoca compile "$fixture/ArticulatedContactProbe.mo" --source-root modelica \
+  --target fmi-ls-wasm -o /tmp/rumoca-articulated-contact
+node "$fixture/compare-integration.mjs" \
+  /tmp/rumoca-mechanical-step/DampedContactProbe.fmu \
+  "$MUJOCO_PACKAGE" "$MICRODUCK_WEB" "$JCO_MODULE" \
+  /tmp/rumoca-coupled-contact/CoupledContactProbe.fmu \
+  /tmp/rumoca-articulated-contact/ArticulatedContactProbe.fmu \
+  /tmp/microduck-constraints.json --time
+```
+
+The articulated timing measures Rumoca's solve and FMI I/O for preassembled
+constraints. The MuJoCo capture uses its full forward pass to obtain those
+constraints, so it supplies reference outputs for accuracy and has no paired
+articulated timing in this report. Whole-robot performance still requires
+matching collision generation, constraint assembly, integration and control.
