@@ -7,7 +7,13 @@ const reference = 'https://pollen-robotics-microduck-simulator.hf.space/';
 
 async function collect() {
   const { data, model, mujoco, sessions, ort, lastAction, buildObs } = window.rl;
-  const { nv } = model;
+  const { nv, nq } = model;
+  const freeJoints = Array.from(model.jnt_type, (kind, joint) =>
+    kind === 0 ? [model.jnt_qposadr[joint], model.jnt_dofadr[joint]] : null).filter(Boolean);
+  if (model.dof_dampingpoly.some(coefficient => coefficient !== 0)) {
+    throw new Error('The articulated step probe expects linear joint damping');
+  }
+  const damping = Array.from(model.dof_damping);
   const key = model.key('STAND');
   const home = Float32Array.from(key.ctrl).slice(0, 14);
   const denseMass = new mujoco.DoubleBuffer(nv * nv);
@@ -27,12 +33,13 @@ async function collect() {
         const prediction = await policy.run({ [policy.inputNames[0]]: features });
         lastAction.set(prediction[policy.outputNames[0]].data);
         for (let joint = 0; joint < 14; joint++) data.ctrl[joint] = home[joint] + lastAction[joint];
+        let frame;
         if (tick % 4 === 0) {
           mujoco.mj_forward(model, data);
           const n = data.nefc;
           const take = (array, size) => Array.from(array.subarray(0, size));
           mujoco.mj_fullM(model, data, denseMass);
-          frames.push({ task, tick,
+          frame = { task, tick,
             mass: Array.from(denseMass.GetView()),
             jacobian: take(data.efc_J, n * nv),
             regularization: take(data.efc_R, n),
@@ -42,15 +49,24 @@ async function collect() {
             free: take(data.qacc_smooth, nv),
             acceleration: take(data.qacc, nv),
             force: take(data.efc_force, n),
-          });
+            position: take(data.qpos, nq),
+            velocity: take(data.qvel, nv),
+          };
         }
-        for (let substep = 0; substep < 4; substep++) mujoco.mj_step(model, data);
+        for (let substep = 0; substep < 4; substep++) {
+          mujoco.mj_step(model, data);
+          if (substep === 0 && frame) {
+            frame.positionNext = Array.from(data.qpos);
+            frame.velocityNext = Array.from(data.qvel);
+            frames.push(frame);
+          }
+        }
       }
     }
   } finally {
     denseMass.delete();
   }
-  return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nv, frames };
+  return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping, frames };
 }
 
 async function main() {
@@ -68,7 +84,9 @@ async function main() {
       XMLSerializer.prototype.serializeToString = function (doc) {
         const option = doc.querySelector('mujoco > option');
         if (option && doc.querySelector('key[name="STAND"]')) {
-          for (const [key, val] of Object.entries({ jacobian: 'dense', tolerance: '1e-13', solver: 'Newton' })) option.setAttribute(key, val);
+          for (const [key, val] of Object.entries({ jacobian: 'dense', tolerance: '1e-13', solver: 'Newton', integrator: 'Euler' })) {
+            option.setAttribute(key, val);
+          }
           const flags = doc.createElement('flag');
           flags.setAttribute('warmstart', 'disable');
           option.appendChild(flags);
@@ -86,6 +104,7 @@ async function main() {
     });
     const capture = await page.evaluate(collect);
     assert.equal(capture.frames.length, 105);
+    assert.deepEqual(capture.freeJoints, [[0, 0], [21, 20]], 'Unexpected MuJoCo joint layout');
     const rows = new Set(capture.frames.flatMap(frame => frame.rowKind));
     const maxRows = Math.max(...capture.frames.map(frame => frame.rowKind.length));
     console.log(JSON.stringify({ mujocoVersion: capture.mujocoVersion, timestep: capture.timestep,

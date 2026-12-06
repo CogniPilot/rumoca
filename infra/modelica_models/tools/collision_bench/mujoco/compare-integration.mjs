@@ -8,9 +8,9 @@ import { pathToFileURL } from 'node:url';
 const args = process.argv.slice(2);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
-const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive, trace] = args;
+const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive, trace, stepArchive] = args;
 assert(jcoModule && Boolean(articulatedArchive) === Boolean(trace),
-  'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json]] [--time]');
+  'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu]]] [--time]');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -103,6 +103,9 @@ try {
   if (articulatedArchive) {
     await compareArticulatedContacts(articulatedArchive, join(directory, 'articulated'));
   }
+  if (stepArchive) {
+    await compareArticulatedContacts(stepArchive, join(directory, 'step'), true);
+  }
 } finally {
   solver?.free();
   state.delete();
@@ -135,7 +138,7 @@ function benchmarkPair(workload, cases, rumoca, mujoco) {
   return { workload, rounds, repetitions, microsecondsPerStep: samples, medianRumocaToMujoco: median(ratios) };
 }
 
-function constraintProbe(component, dofs, rows) {
+function constraintProbe(component, dofs, rows, positions = 0) {
   const indexed = (name, length) => Array.from({ length }, (_, i) => `${name}[${i + 1}]`);
   const matrix = (name, rowCount, columnCount) => Array.from({ length: rowCount }, (_, row) =>
     Array.from({ length: columnCount }, (_, column) => `${name}[${row + 1},${column + 1}]`)).flat();
@@ -143,9 +146,11 @@ function constraintProbe(component, dofs, rows) {
     ...matrix('mass', dofs, dofs), ...matrix('jacobian', rows, dofs),
     ...indexed('regularization', rows), ...indexed('reference', rows),
     ...indexed('free', dofs), ...indexed('frictionLimit', rows),
+    ...(positions ? [...indexed('position', positions), ...indexed('velocity', dofs), ...indexed('damping', dofs)] : []),
   ]));
   const outputs = component.bind_outputs(JSON.stringify([
     ...indexed('acceleration', dofs), ...indexed('force', rows), 'converged',
+    ...(positions ? [...indexed('positionNext', positions), ...indexed('velocityNext', dofs)] : []),
   ]));
   const jacobianOffset = dofs * dofs;
   const regularizationOffset = jacobianOffset + rows * dofs;
@@ -153,8 +158,9 @@ function constraintProbe(component, dofs, rows) {
   const freeOffset = referenceOffset + rows;
   const frictionOffset = freeOffset + dofs;
   return {
-    packet(frame) {
-      const packet = new Float64Array(frictionOffset + rows);
+    packet(frame, damping) {
+      const stepOffset = frictionOffset + rows;
+      const packet = new Float64Array(stepOffset + (positions ? positions + 2 * dofs : 0));
       packet.fill(1, regularizationOffset, referenceOffset);
       packet.set(frame.mass);
       packet.set(frame.jacobian, jacobianOffset);
@@ -162,6 +168,11 @@ function constraintProbe(component, dofs, rows) {
       packet.set(frame.reference, referenceOffset);
       packet.set(frame.free, freeOffset);
       packet.set(frame.frictionLimit, frictionOffset);
+      if (positions) {
+        packet.set(frame.position, stepOffset);
+        packet.set(frame.velocity, stepOffset + positions);
+        packet.set(damping, stepOffset + positions + dofs);
+      }
       return packet;
     },
     solve(packet) {
@@ -248,23 +259,28 @@ async function compareCoupledContacts(file, destination) {
   }
 }
 
-async function compareArticulatedContacts(file, destination) {
-  const { mujocoVersion, timestep, nv: dofs, frames } = JSON.parse(await readFile(trace, 'utf8'));
+async function compareArticulatedContacts(file, destination, includeStep = false) {
+  const { mujocoVersion, timestep, nv: dofs, nq, freeJoints, damping, frames } = JSON.parse(await readFile(trace, 'utf8'));
   assert.equal(mujocoVersion, spec.version, 'The trace was captured with a different MuJoCo runtime');
   assert.equal(timestep, 0.005, 'The trace does not use the 5 ms physics step');
   const rows = 48;
   assert.equal(dofs, 26, 'The articulated fixture expects 26 velocity coordinates');
+  if (includeStep) {
+    assert.equal(nq, 28, 'The articulated integrator expects 28 position coordinates');
+    assert.deepEqual(freeJoints, [[0, 0], [21, 20]], 'Unexpected MuJoCo joint layout');
+  }
   assert(frames.length > 0, 'The articulated trace is empty');
   const component = await openProbe(file, destination);
   try {
-    const probe = constraintProbe(component, dofs, rows);
+    const probe = constraintProbe(component, dofs, rows, includeStep ? nq : 0);
     const maximumError = { acceleration: 0, constraintForce: 0 };
+    if (includeStep) Object.assign(maximumError, { nextPosition: 0, nextVelocity: 0 });
     const packets = [];
     for (const frame of frames) {
       const active = frame.rowKind.length;
       assert(active <= rows, 'The trace exceeds the articulated fixture row capacity');
       assert(frame.rowKind.every(kind => kind >= 1 && kind <= 6), 'The trace contains an unsupported constraint kind');
-      const packet = probe.packet(frame);
+      const packet = probe.packet(frame, damping);
       packets.push(packet);
       const result = probe.solve(packet);
       assert.equal(result[dofs + rows], 1, `Newton solver did not converge at ${frame.task} tick ${frame.tick}`);
@@ -275,6 +291,15 @@ async function compareArticulatedContacts(file, destination) {
         `Constraint solve differs at ${frame.task} tick ${frame.tick} by ${acceleration} and ${constraintForce}`);
       maximumError.acceleration = Math.max(maximumError.acceleration, acceleration);
       maximumError.constraintForce = Math.max(maximumError.constraintForce, constraintForce);
+      if (includeStep) {
+        const offset = dofs + rows + 1;
+        const nextPosition = Math.max(...frame.positionNext.map((value, i) => Math.abs(value - result[offset + i])));
+        const nextVelocity = Math.max(...frame.velocityNext.map((value, i) => Math.abs(value - result[offset + nq + i])));
+        assert(nextPosition < 1e-10 && nextVelocity < 1e-9,
+          `State update differs at ${frame.task} tick ${frame.tick} by ${nextPosition} and ${nextVelocity}`);
+        maximumError.nextPosition = Math.max(maximumError.nextPosition, nextPosition);
+        maximumError.nextVelocity = Math.max(maximumError.nextVelocity, nextVelocity);
+      }
     }
     console.log(JSON.stringify({ articulatedCases: frames.length, dofs, maximumError }));
     if (benchmark) {
@@ -283,7 +308,8 @@ async function compareArticulatedContacts(file, destination) {
       for (let round = 0; round < rounds; round++) {
         for (const packet of packets) probe.solve(packet);
       }
-      console.log(JSON.stringify({ workload: 'articulated constraint solve with FMI input/output',
+      console.log(JSON.stringify({ workload: includeStep ? 'articulated constrained step with FMI input/output'
+        : 'articulated constraint solve with FMI input/output',
         solves: rounds * frames.length, rumocaMicrosecondsPerSolve: 1000 * (performance.now() - start) / (rounds * frames.length) }));
     }
   } finally {

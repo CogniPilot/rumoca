@@ -95,7 +95,9 @@ arena ball, and up to 48 constraint rows. It uses the original robot,
 policies and collision geometry, with dense Newton, tolerance `1e-13`, and
 warm starting disabled to obtain the reference forces for individual states.
 Each Rumoca solve reproduces the accelerations and row forces using the same
-mass and assembled constraint terms.
+mass and assembled constraint terms. The optional `ArticulatedStepProbe`
+also advances the state by 5 ms using implicit joint damping and the
+quaternion updates for the floating MicroDuck and arena ball.
 
 Install Playwright and its Chromium browser for the capture, then run the
 following alongside the two fixtures above. The capture saves only numerical
@@ -105,16 +107,19 @@ solver inputs and outputs.
 node "$fixture/capture-pollen-constraints.cjs" /tmp/microduck-constraints.json
 rumoca compile "$fixture/ArticulatedContactProbe.mo" --source-root modelica \
   --target fmi-ls-wasm -o /tmp/rumoca-articulated-contact
+rumoca compile "$fixture/ArticulatedStepProbe.mo" --source-root modelica \
+  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-articulated-step
 node "$fixture/compare-integration.mjs" \
   /tmp/rumoca-mechanical-step/DampedContactProbe.fmu \
   "$MUJOCO_PACKAGE" "$MICRODUCK_WEB" "$JCO_MODULE" \
   /tmp/rumoca-coupled-contact/CoupledContactProbe.fmu \
   /tmp/rumoca-articulated-contact/ArticulatedContactProbe.fmu \
-  /tmp/microduck-constraints.json --time
+  /tmp/microduck-constraints.json \
+  /tmp/rumoca-articulated-step/ArticulatedStepProbe.fmu --time
 ```
 
-The articulated timing measures Rumoca's solve and FMI I/O for preassembled
-constraints. The MuJoCo capture uses its full forward pass to obtain those
-constraints, so it supplies reference outputs for accuracy and has no paired
-articulated timing in this report. Whole-robot performance still requires
-matching collision generation, constraint assembly, integration and control.
+The articulated timings measure Rumoca's constraint solve and optional state
+update, including FMI I/O for preassembled constraints. The MuJoCo capture
+uses its full forward pass to assemble those constraints and supplies
+reference outputs for accuracy. A paired whole-robot performance comparison
+also requires matching collision generation, constraint assembly and control.
