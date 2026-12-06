@@ -43,13 +43,13 @@ pub struct PassedCallInput {
     pub defined_by: usize,
 }
 
-/// The inputs of the top-level pure calls of `program` whose range is
+/// The inputs of the pure calls of a single scalar program whose range is
 /// defined, entirely, by one earlier top-level operation, either a one-lane
 /// `TensorLoad` of stable model storage or a one-lane `TensorFill` of a `+0.0`
 /// constant, and whose registers no other operation reads while they hold
-/// those values (nor another input of the same call). Ranges inside nested
-/// regions are not considered. Empty when an operation's reads cannot be
-/// validated.
+/// those values (nor another input of the same call). Conditional arms and
+/// fold regions have separate register files. Each must be checked with its
+/// own operations. Empty when an operation's reads cannot be validated.
 #[must_use]
 pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
     let Some(reads) = program
