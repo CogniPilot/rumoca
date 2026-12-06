@@ -517,6 +517,21 @@ replay checks their states, contact forces and Newton iterations.
 Add `--wall-manifolds` to supply the original convex mesh polygons from
 the same MJB, so the finite wall queries can produce multiple witnesses.
 
+Add `--reseeded-walk` to a 30 s warm run with `--control-interval` and
+`--finite-arena --wall-manifolds`. The benchmark captures all 6,000 physics
+inputs from the live MuJoCo walking policy. Both engines then take one 5 ms
+step per sample from the same position, velocity, command and Newton warm
+acceleration. It checks peak position, velocity and acceleration errors and
+reports peak contacts, peak active constraint rows, and contact and row
+count mismatches. The pinned walk reaches eight contacts and 52 rows. The
+arena fixture sizes its buffers to fit that peak and asserts on overflow.
+
+The reseeded timing reports six alternating runs of the one-step physics
+calls, including host state transfer and output reads. It excludes ONNX,
+policy observation, and the clocked FMI `doStep` wrapper. The separate
+full-feedback comparison still checks independent trajectories, and the
+command fails if the free-running trajectory exceeds its tolerance.
+
 Use `--min-feedback-realtime=20` to check a machine against a 20× real-time
 target. Each of standing, walking and sitting must meet the target with
 the live policy. The harness prints the median for each motion before

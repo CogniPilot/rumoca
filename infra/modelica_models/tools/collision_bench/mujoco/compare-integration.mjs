@@ -63,6 +63,9 @@ if (finiteArena) args.splice(finiteArenaIndex, 1);
 const wallManifoldIndex = args.indexOf('--wall-manifolds');
 const wallManifolds = wallManifoldIndex >= 0;
 if (wallManifolds) args.splice(wallManifoldIndex, 1);
+const reseededWalkIndex = args.indexOf('--reseeded-walk');
+const reseededWalk = reseededWalkIndex >= 0;
+if (reseededWalk) args.splice(reseededWalkIndex, 1);
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -84,6 +87,8 @@ assert(!requireFaster || pairedMujoco, 'Use --require-faster with the paired MuJ
 assert(!pairedWarmStart || pairedMujoco, 'Use --paired-warm-start with the paired MuJoCo replay');
 assert(!finiteArena || (pairedMujoco && intervalArchive), 'Use --finite-arena with --paired-mujoco and --control-interval');
 assert(!wallManifolds || finiteArena, 'Use --wall-manifolds with --finite-arena');
+assert(!reseededWalk || (wallManifolds && pairedWarmStart && feedbackSeconds === 30 && stateIntervalArchive),
+  'Use --reseeded-walk with --wall-manifolds --paired-warm-start --feedback-seconds=30 and --control-interval');
 
 const feedbackPositionTolerance = 2e-3;
 const feedbackVelocityTolerance = 2e-2;
@@ -831,10 +836,18 @@ async function comparePartitionedPlant() {
       [['bodyOrigin', bodies, 3], ['bodyRotation', bodies, 3, 3], ['planeOrigin', 3], ['planeNormal', 3], ['margin']],
       [['count', meshCount], ['gap', meshCount, 3], ['point', meshCount, 3, 3], ['sphereGap'], ['spherePoint', 3],
         ['contactFrame', 3, 3]]) : null;
+    const arrayLength = (component, name) =>
+      JSON.parse(component.variable_names()).filter(variable => variable.startsWith(`${name}[`)).length;
+    const groundRowCapacity = groundRows ? arrayLength(groundRows, 'packedRows') / (dofs + 3) : 0;
+    if (groundRows) assert(Number.isInteger(groundRowCapacity) && groundRowCapacity >= rows);
+    const packedGroundRowNames = groundRows ? [dofs, 1, 1, 1].flatMap((width, block) => {
+      const offset = block === 0 ? 0 : groundRowCapacity * (dofs + block - 1);
+      return Array.from({ length: rows * width }, (_, i) => `packedRows[${offset + i + 1}]`);
+    }) : [];
     const advanceGroundRows = groundRows ? stage(groundRows, [
       ['bodyOrigin', bodies, 3], ...worldPose.slice(1), ['velocity', dofs],
       ['planeOrigin', 3], ['planeNormal', 3], ['margin'],
-    ], [['packedRows', rows * (dofs + 3)]]) : null;
+    ], [], packedGroundRowNames) : null;
     const replaySource = intervalPlant ? 'control-interval' : groundStep ? 'ground-and-step' : groundRows ? 'ground-rows' : 'floor-manifolds';
     const replaySolver = intervalPlant ?? groundStep ?? step;
     const floorPose = plane && Float64Array.from([...plane.slice(0,3), plane[5],plane[8],plane[11],0]);
@@ -870,8 +883,9 @@ async function comparePartitionedPlant() {
     ], [['acceleration', dofs], ['positionNext', nq], ['velocityNext', dofs], ['force', rows],
         [hasNumericStatus ? 'convergence' : 'converged']]);
 
-    const intervalOutputs = [['acceleration', dofs], ['positionNext', nq], ['velocityNext', dofs],
-      ['force', rows], ['convergence']];
+    const stateFields = [['acceleration', dofs], ['positionNext', nq], ['velocityNext', dofs]];
+    const stepOutputs = component => [...stateFields, ['force', arrayLength(component, 'force')], ['convergence']];
+    const intervalOutputs = intervalPlant ? stepOutputs(intervalPlant) : [];
     const rigNames = [];
     if (publishRig) {
       const origins = indexed('rigPosition', robotBodies, 3);
@@ -881,16 +895,18 @@ async function comparePartitionedPlant() {
       }
     }
     const samplePose = posePlant ? stage(posePlant, [['position', 7 + hinges]], [], rigNames) : null;
-    const stateOutputCount = 2*dofs + nq + rows + 1;
-    const advancePlant = intervalPlant ? stage(intervalPlant, [
+    const stateOutputCount = intervalOutputs.reduce((count, [, width = 1]) => count + width, 0);
+    const intervalInputs = [
       ...motionState, ['planeOrigin', 3], ['planeNormal', 3], ['margin'],
       ...(exerciseWarmStart ? [['warmAcceleration', dofs]] : []),
-    ], intervalOutputs, rigIntervalArchive ? rigNames : []) : null;
+    ];
+    const advancePlant = intervalPlant ? stage(intervalPlant, intervalInputs, intervalOutputs,
+      rigIntervalArchive ? rigNames : []) : null;
     const advanceGroundStep = groundStep ? stage(groundStep, [
       ['massMatrix', dofs, dofs], ['freeAcceleration', dofs], ['bodyOrigin', bodies, 3], ...worldPose.slice(1),
       ['position', nq], ['velocity', dofs], ['planeOrigin', 3], ['planeNormal', 3], ['margin'],
       ...(exerciseWarmStart ? [['warmAcceleration', dofs]] : []),
-    ], intervalOutputs) : null;
+    ], stepOutputs(groundStep)) : null;
 
     const inertiaEnd = dofs * dofs + dofs;
     const geometryEnd = inertiaEnd + bodies * 12 + (bodies - 1) * 6;
@@ -1172,6 +1188,82 @@ async function comparePartitionedPlant() {
             verify(end, candidate, 0, 'position', feedbackPositionTolerance);
             verify(end, candidate, nq, 'velocity', feedbackVelocityTolerance);
           }
+          function compareReseededWalk(samples) {
+            const tolerances = { position: 1e-10, velocity: 1e-8, acceleration: 2e-6 };
+            const maximumError = { position: 0, velocity: 0, acceleration: 0 };
+            const peakContacts = { mujoco: 0, rumoca: 0 };
+            const peakConstraintRows = { mujoco: 0, rumoca: 0 };
+            let contactCountMismatches = 0;
+            let constraintRowCountMismatches = 0;
+            let firstCountMismatch = null;
+            const advanceReseeded = stage(intervalPlant, intervalInputs,
+              [...stateFields, ['contactCounts', 2], ['convergence']]);
+            const nativeData = new mu.MjData(referenceModel);
+            function advanceNative(sample) {
+              nativeData.time = sample.time;
+              nativeData.qpos.set(sample.state.subarray(0, nq));
+              nativeData.qvel.set(sample.state.subarray(nq));
+              nativeData.ctrl.set(sample.effort.subarray(0, hinges));
+              nativeData.qacc_warmstart.set(sample.warm);
+              mu.mj_step(referenceModel, nativeData);
+            }
+            function advanceRumoca(sample) {
+              return advanceReseeded(sample.state, sample.effort, floorPose, sample.warm);
+            }
+            function recordError(name, expected, candidate, offset) {
+              for (let lane = 0; lane < expected.length; lane++) {
+                maximumError[name] = Math.max(maximumError[name], Math.abs(expected[lane] - candidate[offset + lane]));
+              }
+            }
+            assert.equal(samples.length, 6000, 'The reseeded walk must cover all 6,000 physics steps');
+            fixed(intervalPlant, ['substeps'], [1]);
+            try {
+              for (const [index, sample] of samples.entries()) {
+                advanceNative(sample);
+                assert.deepEqual(nativeData.qpos, sample.positionNext, `MuJoCo reseeded position at step ${index + 1}`);
+                assert.deepEqual(nativeData.qvel, sample.velocityNext, `MuJoCo reseeded velocity at step ${index + 1}`);
+                const actual = advanceRumoca(sample);
+                assert.equal(actual.at(-1), 1, `Reseeded constraint solve did not converge at step ${index + 1}`);
+                recordError('acceleration', nativeData.qacc, actual, 0);
+                recordError('position', nativeData.qpos, actual, dofs);
+                recordError('velocity', nativeData.qvel, actual, dofs + nq);
+                const [contacts, constraintRows] = actual.subarray(2 * dofs + nq);
+                assert(Number.isSafeInteger(contacts) && contacts >= 0);
+                assert(Number.isSafeInteger(constraintRows) && constraintRows >= 0);
+                peakContacts.mujoco = Math.max(peakContacts.mujoco, nativeData.ncon);
+                peakContacts.rumoca = Math.max(peakContacts.rumoca, contacts);
+                peakConstraintRows.mujoco = Math.max(peakConstraintRows.mujoco, nativeData.nefc);
+                peakConstraintRows.rumoca = Math.max(peakConstraintRows.rumoca, constraintRows);
+                contactCountMismatches += Number(contacts !== nativeData.ncon);
+                constraintRowCountMismatches += Number(constraintRows !== nativeData.nefc);
+                if (!firstCountMismatch && (contacts !== nativeData.ncon || constraintRows !== nativeData.nefc)) {
+                  firstCountMismatch = { step: index + 1, mujoco: { contacts: nativeData.ncon, rows: nativeData.nefc },
+                    rumoca: { contacts, rows: constraintRows } };
+                }
+              }
+              const trials = { mujoco: [], rumoca: [] };
+              for (let trial = 0; trial < 6; trial++) {
+                const order = trial % 2 ? [['mujoco', advanceNative], ['rumoca', advanceRumoca]]
+                  : [['rumoca', advanceRumoca], ['mujoco', advanceNative]];
+                for (const [engine, advanceStep] of order) {
+                  if (engine === 'mujoco') mu.mj_resetData(referenceModel, nativeData);
+                  const start = performance.now();
+                  for (const sample of samples) advanceStep(sample);
+                  trials[engine].push((performance.now() - start) * 1000 / samples.length);
+                }
+              }
+              const parityPassed = Object.entries(tolerances).every(([field, tolerance]) => maximumError[field] <= tolerance);
+              console.log(JSON.stringify({ reseededWalk: true, physicsSteps: samples.length, warmStart: true,
+                peakContacts, peakConstraintRows, contactCountMismatches, constraintRowCountMismatches, firstCountMismatch,
+                maximumError, tolerances, parityPassed, repetitions: 6, microsecondsPerStep: {
+                  mujoco: median(trials.mujoco), rumoca: median(trials.rumoca),
+                }, trials }));
+              assert(parityPassed, 'Reseeded walk exceeded a position, velocity or acceleration tolerance');
+            } finally {
+              nativeData.delete();
+              fixed(intervalPlant, ['substeps'], [4]);
+            }
+          }
           for (const trajectory of trajectories) {
             const i = frames.findIndex(frame => frame.task === trajectory.task && frame.tick === 0);
             assert(i >= 0, `Missing initial state for ${trajectory.task}`);
@@ -1255,7 +1347,7 @@ async function comparePartitionedPlant() {
                 },
               };
             }
-            function mujocoTrial() {
+            function mujocoTrial(physicsSamples) {
               const rig = publishRig ? new Float64Array(rigBodies.length * 12) : null;
               mu.mj_resetData(referenceModel,referenceData);
               referenceData.qpos.set(frames[i].position);
@@ -1267,7 +1359,22 @@ async function comparePartitionedPlant() {
                 rig: () => { readMujocoRig(referenceData, rig); return rig; },
                 step(control) {
                   referenceData.ctrl.set(control);
-                  for (let substep=0; substep<4; substep++) mu.mj_step(referenceModel,referenceData);
+                  const effort = physicsSamples ? Float64Array.from([...control, ...new Float64Array(dofs)]) : null;
+                  for (let substep=0; substep<4; substep++) {
+                    if (physicsSamples) {
+                      const sample = {
+                        time: referenceData.time,
+                        state: Float64Array.from([...referenceData.qpos, ...referenceData.qvel]),
+                        effort,
+                        warm: Float64Array.from(referenceData.qacc_warmstart),
+                      };
+                      mu.mj_step(referenceModel,referenceData);
+                      physicsSamples.push({ ...sample, positionNext: Float64Array.from(referenceData.qpos),
+                        velocityNext: Float64Array.from(referenceData.qvel) });
+                    } else {
+                      mu.mj_step(referenceModel,referenceData);
+                    }
+                  }
                 },
               };
             }
@@ -1315,7 +1422,9 @@ async function comparePartitionedPlant() {
               configureWarmStart(true);
             }
             const capture = durationFlag !== null;
-            const reference = await run(mujocoTrial, timedTicks, capture);
+            const physicsSamples = reseededWalk && trajectory.task === 'walk' ? [] : null;
+            const reference = await run(physicsSamples ? () => mujocoTrial(physicsSamples) : mujocoTrial, timedTicks, capture);
+            if (physicsSamples) compareReseededWalk(physicsSamples);
             const candidate = await run(rumocaTrial, timedTicks, capture, publishRig);
             if (publishRig) assert(checkedPoses > 0, 'No poses sampled in the timed interval');
             maximumError = {};

@@ -94,6 +94,7 @@ protected
     output Real force[rowCapacity];
     output Real convergence;
     output Real solverSteps[2];
+    output Real contactCounts[2] "Last substep's contact point and constraint row counts";
   protected
     Real massMatrix[dofs,dofs];
     Real bias[dofs];
@@ -119,6 +120,7 @@ protected
     force := zeros(rowCapacity);
     convergence := 0;
     solverSteps := zeros(2);
+    contactCounts := zeros(2);
     for substep in 1:4 loop
       if substep > substeps then
         break;
@@ -127,7 +129,7 @@ protected
         MicroDuckInertiaMotionProbe.arenaMotion(mountPosition, mount, axis, referencePosition, armature, spatialInertia,
           gravity, ballMass, ballTensor, positionNext, velocityNext, damping, nonServoEffort, control,
           servoDof, servoGear, servoGain, servoBias, servoControlRange, servoForceRange);
-      (acceleration, positionNext, velocityNext, force, convergence, solverSteps) :=
+      (acceleration, positionNext, velocityNext, force, convergence, solverSteps, contactCounts) :=
         MicroDuckGroundStepProbe.advance(vertices, edgeStart, neighbor, firstVertex, bodyIndex,
           meshMount, meshOrientation, meshRadius, planeOrigin, planeNormal, margin, ballRadius,
           bodyPosition, bodyRotation, bodyInverseWeight, jointAnchor, jointAxis, velocityNext,

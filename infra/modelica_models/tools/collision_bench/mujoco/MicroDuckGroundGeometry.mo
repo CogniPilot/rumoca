@@ -17,8 +17,9 @@ partial model MicroDuckGroundGeometry "Mesh, plane and contact parameters of the
   input Real margin = 0;
   input Real ballRadius = 0.05;
   constant Integer dofs = 26;
-  constant Integer contactSlots = 7;
-  constant Integer rowCapacity = 48;
+  constant Integer contactSlots = 8 "Maximum observed in the 30 s Pollen reference walk";
+  constant Integer rowCapacity = 14 + 4 * (contactSlots - 1) + 10
+    "Fourteen joint friction rows, four rows per mesh contact and ten for the ball";
   input Real bodyInverseWeight[bodyCount] = ones(bodyCount);
   input Real dryFriction[dofs] = zeros(dofs);
   input Real jointInverseWeight[dofs] = ones(dofs);

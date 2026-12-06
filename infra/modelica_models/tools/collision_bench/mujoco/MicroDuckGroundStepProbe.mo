@@ -57,13 +57,14 @@ model MicroDuckGroundStepProbe "Generate contacts, solve constrained motion and 
     output Real force[rowCapacity];
     output Real convergence;
     output Real solverSteps[2];
+    output Real contactCounts[2];
   protected
     Real jacobian[rowCapacity, dofs];
     Real reference[rowCapacity];
     Real regularization[rowCapacity];
     Real frictionLimit[rowCapacity];
   algorithm
-    (jacobian, reference, regularization, frictionLimit) := contactSystem(
+    (jacobian, reference, regularization, frictionLimit, contactCounts) := contactSystem(
       vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation,
       meshRadius, planeOrigin, planeNormal, margin, ballRadius, bodyOrigin, bodyRotation,
       bodyInverseWeight, jointAnchor, jointAxis, velocity, dryFriction, jointInverseWeight,

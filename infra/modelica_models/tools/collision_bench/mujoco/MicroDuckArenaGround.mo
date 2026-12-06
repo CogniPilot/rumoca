@@ -39,6 +39,7 @@ protected
     output Real reference[rowCapacity];
     output Real regularization[rowCapacity];
     output Real frictionLimit[rowCapacity];
+    output Real contactCounts[2] "Number of contact points and active constraint rows";
   protected
     Real meshCountAtPlane[meshCount];
     Real meshPoint[meshCount, 3, 3];
@@ -121,5 +122,6 @@ protected
       jointAnchor, jointAxis, velocity, dryFriction, jointInverseWeight, jointReference, jointImpedance,
       count, pair, dimension, point, contactBasis, friction, gap,
       solverReference, {{0.9,0.95,0.001,0.5,2} for i in 1:contactSlots}, frictionImpedanceRatio, 0.005);
+    contactCounts := {count, rowCount};
   end contactSystem;
 end MicroDuckArenaGround;

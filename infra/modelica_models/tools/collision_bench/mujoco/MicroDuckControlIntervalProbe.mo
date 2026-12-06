@@ -13,8 +13,9 @@ model MicroDuckControlIntervalProbe "Advance the arena with a fixed control over
   output Real force[rowCapacity];
   output Real convergence;
   output Real solverSteps[2];
+  output Real contactCounts[2] "Last substep's contact point and constraint row counts";
 equation
-  (acceleration, positionNext, velocityNext, force, convergence, solverSteps) =
+  (acceleration, positionNext, velocityNext, force, convergence, solverSteps, contactCounts) =
     advanceInterval(
       substeps, mountPosition, mountOrientation, axis, referencePosition, armature, mass,
       centerOfMass, principalAxes, principalInertia, gravity, ballMass, ballInertia,
