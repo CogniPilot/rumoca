@@ -1,6 +1,6 @@
 {
   "dae": {
-    "schema_version": 58,
+    "schema_version": 59,
     "partial_root": null,
     "source_map": {
       "files": [
@@ -129,6 +129,7 @@
             },
             "binding": null,
             "start": 0,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -198,6 +199,7 @@
             },
             "binding": null,
             "start": 1,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -267,6 +269,7 @@
             },
             "binding": null,
             "start": 2,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -336,6 +339,7 @@
             },
             "binding": null,
             "start": 3,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -405,6 +409,7 @@
             },
             "binding": null,
             "start": 4,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,
@@ -474,6 +479,7 @@
             },
             "binding": null,
             "start": 5,
+            "start_confidence": [],
             "fixed": null,
             "min": null,
             "max": null,

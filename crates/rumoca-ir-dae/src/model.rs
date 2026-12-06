@@ -202,7 +202,10 @@ pub(crate) use construction_checks::{
 /// scope id.
 /// 58 carries each variable's declared physical attributes (flow/stream
 /// prefixes, `quantity`, declared type name).
-pub const DAE_SCHEMA_VERSION: u16 = 58;
+/// 59 records how confident each variable's `start` is as a guess (MLS §8.6.2),
+/// which decides the states an under-determined initialization leaves at their
+/// start; a dump without it would initialize differently.
+pub const DAE_SCHEMA_VERSION: u16 = 59;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -250,6 +253,7 @@ pub(crate) struct VariableAttributesWire {
     component_ref: Option<ComponentReference>,
     binding: Option<u32>,
     start: Option<u32>,
+    start_confidence: Vec<Option<rumoca_core::StartConfidence>>,
     fixed: Option<Vec<bool>>,
     min: Option<u32>,
     max: Option<u32>,
@@ -376,6 +380,12 @@ pub struct VariableAttributes<'dae> {
     pub component_ref: Option<ComponentReference>,
     pub binding: Option<ExprId<'dae>>,
     pub start: Option<ExprId<'dae>>,
+    /// How confident the `start` is as a guess (MLS §8.6.2), scalarized as
+    /// `fixed` is: empty when nothing writes a start, so a default stands in
+    /// for one; a single value broadcasts over every element; otherwise one
+    /// value per element, which a generated coordinate vector needs because
+    /// each of its elements carries the start of a different declaration.
+    pub start_confidence: Vec<Option<rumoca_core::StartConfidence>>,
     pub fixed: Option<Vec<bool>>,
     pub min: Option<ExprId<'dae>>,
     pub max: Option<ExprId<'dae>>,

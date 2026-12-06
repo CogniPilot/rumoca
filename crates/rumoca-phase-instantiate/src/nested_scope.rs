@@ -504,11 +504,11 @@ mod tests {
 
         ctx.mod_env_mut().add(
             bare_m.clone(),
-            ast::ModificationValue::with_prefixes(make_int_expr(3), false, true),
+            ast::ModificationValue::with_prefixes(make_int_expr(3), false, true, 1),
         );
         ctx.mod_env_mut().add(
             nested_m,
-            ast::ModificationValue::with_prefixes(make_int_expr(5), false, true),
+            ast::ModificationValue::with_prefixes(make_int_expr(5), false, true, 1),
         );
 
         shift_modifications_down(&mut ctx, "plug");

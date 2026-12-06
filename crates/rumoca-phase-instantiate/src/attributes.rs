@@ -23,6 +23,7 @@ pub(super) fn extract_component_attrs_and_binding(
     let mut attrs = extract_attributes(comp, mod_env, &comp.name, eval_ctx, imports)?;
     if matches!(comp.causality, rumoca_core::Causality::Input(_)) && !attrs.start_is_explicit {
         attrs.start = None;
+        attrs.start_source = StartSource::Unwritten;
     }
     let (binding, binding_from_modification, binding_source_scope) = extract_binding(comp, mod_env);
     let binding_path = ast::QualifiedName::from_ident(&comp.name);
@@ -31,6 +32,7 @@ pub(super) fn extract_component_attrs_and_binding(
         .flatten();
     let binding_source = binding_modification.and_then(|value| value.source.clone());
     let binding_is_each = binding_modification.is_some_and(|value| value.each);
+    attrs.binding_modifier_level = binding_modification.map(|value| value.level);
 
     // MLS §4.4.4: declaration binding may provide a default start for
     // parameter/constant declarations when no explicit start is present.
@@ -298,6 +300,7 @@ fn merge_type_attribute(
     *slot = Some(attr.value.clone());
     if attr.name == "start" {
         attrs.start_is_explicit = true;
+        attrs.start_source = StartSource::Type;
     }
     if let Some(scope) = attr.written_scope
         && Some(scope) != attr.declaration_scope
@@ -494,7 +497,8 @@ pub(super) fn extract_attributes(
 ) -> InstantiateResult<ExtractedAttributes> {
     let mut source_scopes = IndexMap::default();
     let start_path = ast::QualifiedName::from_ident(comp_name).child("start");
-    let start_from_mod_env = mod_env.get(&start_path).map(|value| {
+    let start_modification = mod_env.get(&start_path);
+    let start_from_mod_env = start_modification.map(|value| {
         if let Some(scope) = value.source_scope.clone() {
             source_scopes.insert("start".to_string(), scope);
         }
@@ -523,6 +527,10 @@ pub(super) fn extract_attributes(
     let has_outer_state_select = outer_state_select.is_some();
     let mut attrs = ExtractedAttributes {
         start_is_explicit: start_from_mod_env.is_some(),
+        start_source: start_modification.map_or(StartSource::Unwritten, |value| {
+            StartSource::Modifier(value.level)
+        }),
+        binding_modifier_level: None,
         start: start_from_mod_env,
         fixed: extract_fixed_attribute(comp, comp_name, eval_ctx, imports)?,
         min: attr_from_mod_env("min"),
@@ -544,6 +552,7 @@ pub(super) fn extract_attributes(
             "start" if attrs.start.is_none() => {
                 attrs.start = Some(value.clone());
                 attrs.start_is_explicit = true;
+                attrs.start_source = StartSource::Declaration;
             }
             "min" if attrs.min.is_none() => attrs.min = Some(value.clone()),
             "max" if attrs.max.is_none() => attrs.max = Some(value.clone()),
@@ -563,6 +572,9 @@ pub(super) fn extract_attributes(
     if attrs.start.is_none() && !matches!(comp.start, ast::Expression::Empty { .. }) {
         attrs.start = Some(comp.start.clone());
         attrs.start_is_explicit = comp.start_is_modification;
+        if comp.start_is_modification {
+            attrs.start_source = StartSource::Declaration;
+        }
     }
 
     Ok(attrs)

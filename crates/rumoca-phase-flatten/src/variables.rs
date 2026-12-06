@@ -248,6 +248,7 @@ pub(crate) fn create_flat_variable(
         dims: instance.dims.clone(),
         connected: false, // Will be set during connection processing
         start: attrs.start,
+        start_origin: instance.start_origin,
         fixed: instance.fixed.clone(),
         min: attrs.min,
         max: attrs.max,
@@ -258,6 +259,7 @@ pub(crate) fn create_flat_variable(
         description: instance.description.clone(),
         state_select: instance.state_select,
         binding,
+        binding_level: instance.binding_level,
         binding_from_modification: instance.binding_from_modification,
         evaluate: instance.evaluate,
         evaluate_refused: instance.evaluate_refused,

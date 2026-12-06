@@ -642,6 +642,8 @@ impl<'dae> VariableView<'dae> {
             |view| view.attributes().binding.map(ExprId::from_raw);
         fn start -> Option<ExprId<'dae>> =
             |view| view.attributes().start.map(ExprId::from_raw);
+        fn start_confidences -> &'dae [Option<rumoca_core::StartConfidence>] =
+            |view| view.attributes().start_confidence.as_slice();
         fn fixed -> Option<&'dae [bool]> = |view| view.attributes().fixed.as_deref();
         fn minimum -> Option<ExprId<'dae>> =
             |view| view.attributes().min.map(ExprId::from_raw);
@@ -679,6 +681,15 @@ impl<'dae> VariableView<'dae> {
     /// element position.
     pub fn fixed_scalar(self, scalar: usize) -> Option<bool> {
         crate::model::scalar_fixed(self.fixed(), scalar)
+    }
+
+    /// How confident the start of one scalar element is as a guess (MLS
+    /// §8.6.2), broadcast as `fixed` is; `None` when nothing writes a start.
+    pub fn start_confidence(self, scalar: usize) -> Option<rumoca_core::StartConfidence> {
+        match self.start_confidences() {
+            [single] => *single,
+            values => values.get(scalar).copied().flatten(),
+        }
     }
 
     /// Whether any element is declared `fixed = true` (MLS §4.8.6): the

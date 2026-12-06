@@ -42,3 +42,14 @@ fn authored_equal_literals_stay_literal_and_empty_values_stay_empty() {
     assert!(empty.is_empty());
     assert_eq!(empty.runs().count(), 0);
 }
+
+#[test]
+fn source_overrides_leave_no_count_of_unassigned_cells() {
+    use super::super::Scalar;
+    let mut values = NumericInitialValues::literal(vec![Scalar::Absent, Scalar::Real(1.0)]);
+    assert_eq!(values.count_absent_cells(), 1);
+    assert_eq!(values.known_absent_cells(), Some(1));
+    values.apply_source_overrides(&[(0, Scalar::Real(2.0))]);
+    assert_eq!(values.known_absent_cells(), None);
+    assert_eq!(values.count_absent_cells(), 0);
+}

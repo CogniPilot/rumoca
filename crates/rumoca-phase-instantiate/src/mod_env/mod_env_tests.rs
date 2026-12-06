@@ -89,6 +89,7 @@ fn process_nested_test_modifications(
         effective_components: &effective_components,
         tree: &tree,
         source_scope,
+        level: 1,
         imports: &[],
     };
     process_nested_modifications_recursive(ctx, prefix, modifications, &nested_ctx, flags, None)
@@ -98,7 +99,7 @@ fn process_nested_test_modifications(
 fn local_modifier_replaces_unrelated_parent_final_key() {
     let mut ctx = InstantiateContext::new();
     let key = ast::QualifiedName::from_ident("m");
-    let parent_value = ast::ModificationValue::with_prefixes(make_int_expr(3), false, true);
+    let parent_value = ast::ModificationValue::with_prefixes(make_int_expr(3), false, true, 1);
     ctx.mod_env_mut().add(key.clone(), parent_value.clone());
 
     let mut parent_snapshot = IndexMap::default();
@@ -111,6 +112,7 @@ fn local_modifier_replaces_unrelated_parent_final_key() {
             value: make_int_expr(5),
             source: Some(make_comp_ref_expr(&["outer_m"])),
             source_scope: None,
+            level: 1,
             prefixes: ModifierPrefixes::default(),
         },
         &parent_snapshot,
@@ -188,6 +190,7 @@ fn nested_start_attribute_preserves_local_parameter_reference() {
             make_comp_ref_expr(&["h_start_1"]),
             Some(make_comp_ref_expr(&["h_start_1"])),
             Some(ast::QualifiedName::from_ident("HEX")),
+            1,
         ),
     );
 

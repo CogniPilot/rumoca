@@ -1,4 +1,5 @@
 mod plan;
+mod start_confidence;
 
 use super::*;
 
@@ -320,6 +321,11 @@ fn lower_variable_attributes<'dae>(
         component_ref: variable.flat.component_ref.clone(),
         binding,
         start,
+        start_confidence: start_confidence::start_confidence(context.flat, variable.flat)
+            .filter(|_| !is_native_table_handle)
+            .map(Some)
+            .into_iter()
+            .collect(),
         fixed: variable.flat.fixed.clone(),
         min,
         max,

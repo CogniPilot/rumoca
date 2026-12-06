@@ -82,11 +82,20 @@
 //! ## Two choices this phase makes that the model does not
 //!
 //! **Which under-determined state keeps its guess.** For `x + y = 5` over two
-//! guessed states, one equation cannot fix two coordinates. OpenModelica warns
-//! ("The initial conditions are not fully specified") and keeps `x`, solving
-//! `y = 5`; this planner takes the first augmenting assignment in solver-slot
-//! order and keeps `y`, solving `x = 2`. Nothing in §8.6 picks between them,
-//! because the model states nothing about it. The choice is pinned by
+//! guessed states, one equation cannot fix two coordinates, and the normative
+//! §8.6 picks neither. Its non-normative §8.6.2 "Start Value Recommended
+//! Priority" does: the start set nearest the top of the model component
+//! hierarchy is the most confident, and a start that is exactly a parameter is as
+//! confident as that parameter's binding. This planner follows it, so the states
+//! left at their starts are the most confident ones any assignment could leave
+//! (`solving_priority`, with the argument on `match_component`); the rows are
+//! `suite_core::initial_start_priority`.
+//!
+//! Where two starts are equally confident the model still states nothing, and
+//! the planner takes the first augmenting assignment in solver-slot order: for
+//! `x(start = 0)` and `y(start = 3)` declared side by side it keeps `y`, solving
+//! `x = 2`, where OpenModelica warns ("The initial conditions are not fully
+//! specified") and keeps `x`, solving `y = 5`. That choice is pinned by
 //! `an_under_determined_state_component_keeps_the_remaining_start_guesses` so it
 //! stays a recorded fact rather than drift.
 //!
@@ -98,6 +107,7 @@
 //! say so with its `start`, and a comparison against another tool is a comparison
 //! of guesses as much as of equations.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use rumoca_ir_dae as dae;
@@ -143,6 +153,9 @@ pub(super) struct InitializationUnknownSpace<'a, 'dae> {
     ownership: &'a InitializationParameterOwnership<'dae>,
     derivatives: &'a ContinuousRowIndex<'dae>,
     states: HashMap<(u32, usize), usize>,
+    /// How confident each state scalar's start is as a guess, keyed by Y-slot
+    /// index (MLS §8.6.2); a state whose declaration gives no start has no entry.
+    state_start_confidence: HashMap<usize, rumoca_core::StartConfidence>,
     given_state_indices: BTreeSet<usize>,
     /// The declared `nominal` of each `fixed = false` parameter scalar the
     /// projection solves, keyed by P-slot index (MLS §4.8.1).
@@ -175,11 +188,13 @@ pub(super) fn initialization_unknown_space<'a, 'dae>(
         derivatives,
         given_state_indices,
     } = inputs;
+    let (states, state_start_confidence) = state_initial_slots(view, layout)?;
     let mut space = InitializationUnknownSpace {
         view,
         ownership,
         derivatives,
-        states: state_initial_slots(view, layout)?,
+        states,
+        state_start_confidence,
         given_state_indices: given_state_indices.iter().copied().collect(),
         parameter_nominals: parameter_nominals(view, ownership)?,
         settled_discretes: BTreeSet::new(),
@@ -285,12 +300,20 @@ fn parameter_nominals(
     Ok(nominals)
 }
 
+/// The state scalars of one model: the Y-slot of each, and the confidence of
+/// each one's start.
+type StateInitialSlots = (
+    HashMap<(u32, usize), usize>,
+    HashMap<usize, rumoca_core::StartConfidence>,
+);
+
 /// Exact state coordinates of the simultaneous initialization system.
 fn state_initial_slots(
     view: dae::DaeView<'_>,
     layout: &LoweredLayout<'_>,
-) -> Result<HashMap<(u32, usize), usize>, LowerError> {
+) -> Result<StateInitialSlots, LowerError> {
     let mut slots = HashMap::new();
+    let mut confidence = HashMap::new();
     for (id, variable) in view.variables() {
         if variable.role() != dae::VariableRole::State {
             continue;
@@ -306,9 +329,12 @@ fn state_initial_slots(
                 ));
             };
             slots.insert((id.index(), scalar), index);
+            if let Some(start) = variable.start_confidence(scalar) {
+                confidence.insert(index, start);
+            }
         }
     }
-    Ok(slots)
+    Ok((slots, confidence))
 }
 
 /// Where one initialization row's coordinate incidence is read from.
@@ -394,7 +420,8 @@ pub(super) fn plan_initialization_projection<'dae>(
     }
     let mut blocks = Vec::new();
     for component in connected_components(&incidence) {
-        let matched = match_component(&component).unwrap_or_default();
+        let matched =
+            match_component(&component, &space.state_start_confidence).unwrap_or_default();
         record_component_roles(&component, &matched, &mut row_roles);
         if matched.is_empty() {
             continue;
@@ -920,9 +947,26 @@ impl<'dae> InitialIncidence<'dae> {
 /// SIAM 5(1):32-38, 1957. This code solves the unweighted matching problem, not
 /// the weighted assignment problem the Hungarian method is named for, so no
 /// cost matrix or dual potentials appear.
-/// Augmenting never un-matches an unknown, so running the parameters first (their
-/// `InitialUnknown` ordering) guarantees the maximum number of them is covered.
-fn match_component(component: &ProjectionComponent) -> Option<Vec<(usize, InitialUnknown)>> {
+/// Augmenting never un-matches an unknown, so the order the unknowns are
+/// augmented from decides which of them a short component leaves without a row.
+/// For such a component that order is [`solving_priority`]: the parameters
+/// first, which guarantees the maximum number of them is covered, then the
+/// states from the least confident start to the most confident one. A component
+/// whose rows cover every unknown leaves no state at its start, so it keeps the
+/// slot order and with it the pairing of rows and unknowns it always had.
+///
+/// The sets of unknowns some matching covers are the independent sets of a
+/// transversal matroid (J. Edmonds and D. R. Fulkerson, "Transversals and
+/// matroid partition", Journal of Research of the National Bureau of Standards
+/// 69B:147-153, 1965), and keeping each unknown that can still be covered, in
+/// priority order, is the greedy algorithm on it. So
+/// the covered set is not merely one maximal choice: no other matching covers a
+/// set that comes earlier in the priority order, and the states left at their
+/// starts are the most confident ones any matching could leave.
+fn match_component(
+    component: &ProjectionComponent,
+    state_start_confidence: &HashMap<usize, rumoca_core::StartConfidence>,
+) -> Option<Vec<(usize, InitialUnknown)>> {
     let row_count = component.rows.len();
     let unknown_count = component.unknowns.len();
     let position: HashMap<InitialUnknown, usize> = component
@@ -942,14 +986,34 @@ fn match_component(component: &ProjectionComponent) -> Option<Vec<(usize, Initia
     for rows in &mut adjacency {
         rows.sort_by_key(|&row| (component.row_unknowns[row].len(), component.rows[row]));
     }
-    let mut matching = RowUnknownMatching {
-        row_of_unknown: vec![None; unknown_count],
-        unknown_of_row: vec![None; row_count],
-    };
-    for start in 0..unknown_count {
-        if !matching.augment_from(start, &adjacency) && component.unknowns[start].is_parameter() {
-            return None;
+    // Augment from every unknown in `order`; `None` when a parameter is left
+    // without a row.
+    let matched_in = |order: &[usize]| {
+        let mut matching = RowUnknownMatching {
+            row_of_unknown: vec![None; unknown_count],
+            unknown_of_row: vec![None; row_count],
+        };
+        for &start in order {
+            if !matching.augment_from(start, &adjacency) && component.unknowns[start].is_parameter()
+            {
+                return None;
+            }
         }
+        Some(matching)
+    };
+    // `unknowns` is sorted, parameters before states, each in slot order. Where
+    // the rows cover every unknown, the order only pairs rows with unknowns and
+    // no state keeps its start, so that order stands and confidence has nothing
+    // to decide. Only a component the rows leave short is matched again, by
+    // priority.
+    let slot_order: Vec<usize> = (0..unknown_count).collect();
+    let mut matching = matched_in(&slot_order)?;
+    if matching.row_of_unknown.iter().any(Option::is_none) {
+        let mut by_priority = slot_order;
+        by_priority.sort_by_key(|&position| {
+            solving_priority(component.unknowns[position], state_start_confidence)
+        });
+        matching = matched_in(&by_priority)?;
     }
     Some(
         matching
@@ -961,6 +1025,34 @@ fn match_component(component: &ProjectionComponent) -> Option<Vec<(usize, Initia
             })
             .collect(),
     )
+}
+
+/// The order a component's unknowns claim rows in; the earlier, the surer of one.
+///
+/// A `fixed = false` parameter has no value without a row (MLS §8.6), so the
+/// parameters come first. A state left without a row keeps the guess its `start`
+/// carries, so the states follow from the start least worth keeping to the one
+/// most worth keeping, after the non-normative MLS §8.6.2: a state whose
+/// declaration gives no start at all, then a start that only the type gives,
+/// then the starts set on a level, from the highest confidence number down to
+/// the lowest. States of equal confidence keep their slot order.
+///
+/// This is least confident first, which is the order the greedy argument on
+/// [`match_component`] needs: an unknown claims its row before every unknown
+/// more worth leaving at its start, and augmenting never takes a row back.
+fn solving_priority(
+    unknown: InitialUnknown,
+    state_start_confidence: &HashMap<usize, rumoca_core::StartConfidence>,
+) -> (
+    bool,
+    Option<Reverse<rumoca_core::StartConfidence>>,
+    InitialUnknown,
+) {
+    let confidence = match unknown {
+        InitialUnknown::Parameter(_) => None,
+        InitialUnknown::State(slot) => state_start_confidence.get(&slot).copied().map(Reverse),
+    };
+    (!unknown.is_parameter(), confidence, unknown)
 }
 
 /// A partial assignment of component rows to the unknowns they determine.

@@ -706,6 +706,7 @@ mod tests {
                 source.clone(),
                 Some(source),
                 Some(ast::QualifiedName::new()),
+                1,
             ),
         );
         let mut int_params = FxHashMap::from_iter([

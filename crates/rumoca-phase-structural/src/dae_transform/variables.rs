@@ -226,6 +226,7 @@ fn define_variable<'target>(
         component_ref: source.component_reference().cloned(),
         binding: source.binding().map(&expression),
         start: source.start().map(&expression),
+        start_confidence: source.start_confidences().to_vec(),
         fixed: source.fixed().map(<[bool]>::to_vec),
         min: source.minimum().map(&expression),
         max: source.maximum().map(&expression),

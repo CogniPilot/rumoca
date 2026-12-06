@@ -480,3 +480,161 @@ end ArrayGuards;
     assert_eq!(samples("switchedOutput").first(), Some(&3.0));
     assert_eq!(samples("switchedOutput").last(), Some(&5.0));
 }
+
+/// An LU factorization written with scalar element writes, as a numerics
+/// library would, called with a constant size: constant folding evaluates it
+/// at compile time. Loops run over full ranges behind guards, since a range
+/// that starts at a loop variable is not accepted here.
+const CONSTANT_LU: &str = "
+model ConstantLu
+  function factorResidual
+    input Integer n;
+    output Real residual;
+  protected
+    Real A[n, n];
+    Real work[n, n];
+    Real x[n];
+    Real factor;
+    Real s;
+  algorithm
+    for i in 1:n loop
+      for j in 1:n loop
+        A[i, j] := if i == j then 4.0 + i * 1.0e-3 else 1.0 / (1.0 + abs(i - j));
+      end for;
+    end for;
+    work := A;
+    x := fill(1.0, n);
+    for column in 1:n loop
+      for row in 1:n loop
+        if row > column then
+          factor := work[row, column] / work[column, column];
+          for j in 1:n loop
+            if j > column then
+              work[row, j] := work[row, j] - factor * work[column, j];
+            end if;
+          end for;
+          x[row] := x[row] - factor * x[column];
+        end if;
+      end for;
+    end for;
+    for k in 1:n loop
+      s := x[n - k + 1];
+      for j in 1:n loop
+        if j > n - k + 1 then
+          s := s - work[n - k + 1, j] * x[j];
+        end if;
+      end for;
+      x[n - k + 1] := s / work[n - k + 1, n - k + 1];
+    end for;
+    residual := max(abs(A * x - fill(1.0, n)));
+  end factorResidual;
+  Real r = factorResidual(20);
+end ConstantLu;";
+
+/// Constant folding of a call whose body writes array elements in loops does
+/// work proportional to the elements written, not to the elements written
+/// times the size of the array: a write is checked where it lands, the rest of
+/// the array was checked when it was produced. Counted, not timed: an n = 20
+/// elimination writes about n^3 / 3 elements, and the bound is 20 n^3 cells.
+#[test]
+fn a_constant_elimination_checks_the_elements_it_writes_not_the_whole_array() {
+    let compiled = Compiler::new()
+        .model("ConstantLu")
+        .compile_str(CONSTANT_LU, "ConstantLu.mo")
+        .expect("the constant elimination compiles");
+    let (residual, work) = compiled.dae.inspect(|view| {
+        let calls = (0..view.expression_count())
+            .map(|index| view.expression_id(index).unwrap())
+            .filter(|id| {
+                let expression = view.expression(*id).unwrap();
+                expression.function_scope().is_none()
+                    && matches!(
+                        expression.operation(),
+                        rumoca_ir_dae::ExpressionOperation::Call { .. }
+                    )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1, "one model-level call");
+        let mut evaluator = rumoca_eval_dae::NumericEvaluator::new(view);
+        let residual = evaluator
+            .expression(calls[0])
+            .expect("the constant elimination evaluates");
+        (residual, evaluator.work())
+    });
+    assert_eq!(residual.len(), 1);
+    assert!(
+        residual[0] < 1.0e-12,
+        "the elimination solves A x = 1: {residual:?}"
+    );
+    let n: u64 = 20;
+    eprintln!(
+        "constant evaluation checked {} cells for n = {n}",
+        work.cells_checked
+    );
+    assert!(
+        work.cells_checked <= 20 * n * n * n,
+        "constant evaluation checked {} cells for an n = {n} elimination; \
+         an element write must not check the whole array",
+        work.cells_checked
+    );
+    eprintln!(
+        "constant evaluation scanned {} cells for absence for n = {n}",
+        work.cells_scanned_for_absence
+    );
+    assert!(
+        work.cells_scanned_for_absence <= 20 * n * n * n,
+        "constant evaluation scanned {} cells for absence for an n = {n} elimination; \
+         an element write must not scan the whole array",
+        work.cells_scanned_for_absence
+    );
+}
+
+const UNASSIGNED_CELLS: &str = "
+model UnassignedCells
+  function filledOneByOne \"an unassigned local array, filled element by element\"
+    input Integer n;
+    output Real y;
+  protected
+    Real a[n];
+  algorithm
+    for i in 1:n loop
+      a[i] := i;
+    end for;
+    y := sum(a);
+  end filledOneByOne;
+  Real filled = filledOneByOne(4);
+end UnassignedCells;";
+
+/// The count of unassigned cells a value carries follows each write: an
+/// array filled element by element is fully assigned when the last element
+/// is written. (Writing an unassigned value into an element is refused at
+/// translation, so evaluation never sees it.)
+#[test]
+fn an_array_update_keeps_its_count_of_unassigned_cells() {
+    let compiled = Compiler::new()
+        .model("UnassignedCells")
+        .compile_str(UNASSIGNED_CELLS, "UnassignedCells.mo")
+        .expect("the unassigned-cell model compiles");
+    let filled = compiled.dae.inspect(|view| {
+        let calls = (0..view.expression_count())
+            .map(|index| view.expression_id(index).unwrap())
+            .filter(|id| {
+                let expression = view.expression(*id).unwrap();
+                expression.function_scope().is_none()
+                    && matches!(
+                        expression.operation(),
+                        rumoca_ir_dae::ExpressionOperation::Call { .. }
+                    )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1, "one model-level call");
+        rumoca_eval_dae::NumericEvaluator::new(view)
+            .expression(calls[0])
+            .map_err(|error| error.to_string())
+    });
+    assert_eq!(
+        filled,
+        Ok(vec![10.0]),
+        "an array filled element by element is fully assigned"
+    );
+}

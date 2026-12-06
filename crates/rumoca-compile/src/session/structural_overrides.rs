@@ -72,6 +72,10 @@ impl StructuralOverride {
                 literal.clone(),
                 Some(literal),
                 Some(QualifiedName::default()),
+                // The override stands where a modifier of the top-level
+                // model would, so it has that modifier's hierarchy level
+                // (MLS §8.6.2).
+                1,
             ),
             StructuralOverrideSource {
                 name: source_name,
