@@ -187,7 +187,8 @@ else { {{ call(region_name ~ "_false", op.captures, op.destinations, device, unu
 {% elif op.operation == "call" -%}
 {% if op.assertion_forwarding|length > 0 -%}
 {
-const RmcAssertionForwarding bindings[]={ {% for binding in op.assertion_forwarding %}{ {{ binding.child_predicate }}, {{ binding.parent_predicate }} },{% endfor %} };
+{# Solve fixes these predicate IDs at construction. Host calls can share one immutable table. -#}
+{% if not device %}static {% endif %}const RmcAssertionForwarding bindings[]={ {% for binding in op.assertion_forwarding %}{ {{ binding.child_predicate }}, {{ binding.parent_predicate }} },{% endfor %} };
 RmcAssertionForwardContext forwarding={observer, bindings, {{ op.assertion_forwarding|length }}};
 const RmcAssertionObserver forwarded=RMC_FORWARDED_OBSERVER(&forwarding);
 const RmcAssertionObserver* observer=&forwarded;
