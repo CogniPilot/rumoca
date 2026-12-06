@@ -96,8 +96,6 @@ protected
     Real rowDirection[size(jacobian, 1)];
     Real linearTerm;
     Real curvature;
-    Real lower;
-    Real upper;
     Real alpha;
     Boolean solved;
   algorithm
@@ -115,23 +113,52 @@ protected
     rowDirection := jacobian * direction;
     linearTerm := gradient * direction;
     curvature := direction * (mass * direction);
-    alpha := 1;
-    lower := 0;
-    upper := 1;
-    if lineSlope(linearTerm, curvature, residual, rowDirection, regularization, transition, alpha) > 0 then
-      for i in 1:40 loop
-        alpha := (lower + upper) / 2;
-        if lineSlope(linearTerm, curvature, residual, rowDirection, regularization, transition, alpha) > 0 then
-          upper := alpha;
-        else
-          lower := alpha;
-        end if;
-      end for;
-    end if;
+    alpha := lineMinimum(linearTerm, curvature, residual, rowDirection, regularization, transition);
     candidate := acceleration + alpha * direction;
   end newtonStep;
 
-  function lineSlope
+  function lineMinimum "Minimize the convex piecewise quadratic cost along a Newton direction"
+    input Real linearTerm;
+    input Real curvature;
+    input Real residual[:];
+    input Real direction[size(residual, 1)];
+    input Real regularization[size(residual, 1)];
+    input Real transition[size(residual, 1)];
+    output Real alpha;
+  protected
+    Real lower;
+    Real upper;
+    Real slope;
+    Real localCurvature;
+    Real proposal;
+  algorithm
+    alpha := 1;
+    (slope, localCurvature) := lineDerivatives(linearTerm, curvature, residual, direction,
+      regularization, transition, alpha);
+    if not (slope > 0) then
+      return;
+    end if;
+    lower := 0;
+    upper := 1;
+    // The derivative is affine between constraint state changes. Newton
+    // finds the minimum in one step within the final quadratic region.
+    for iteration in 1:56 loop
+      proposal := alpha - slope / localCurvature;
+      alpha := if iteration <= 16 and proposal > lower and proposal < upper then proposal
+        else (lower + upper) / 2;
+      (slope, localCurvature) := lineDerivatives(linearTerm, curvature, residual, direction,
+        regularization, transition, alpha);
+      if abs(slope) <= 1e-13 * abs(linearTerm) then
+        return;
+      elseif slope > 0 then
+        upper := alpha;
+      else
+        lower := alpha;
+      end if;
+    end for;
+  end lineMinimum;
+
+  function lineDerivatives
     input Real linearTerm;
     input Real curvature;
     input Real residual[:];
@@ -140,12 +167,20 @@ protected
     input Real transition[size(residual, 1)];
     input Real alpha;
     output Real slope;
+    output Real localCurvature;
+  protected
+    Real atPoint;
   algorithm
     slope := linearTerm + alpha * curvature;
+    localCurvature := curvature;
     for i in 1:size(residual, 1) loop
+      atPoint := residual[i] + alpha * direction[i];
       slope := slope + direction[i] * (
-        projectedResidual(residual[i] + alpha * direction[i], transition[i])
+        projectedResidual(atPoint, transition[i])
         - projectedResidual(residual[i], transition[i])) / regularization[i];
+      if (if transition[i] > 0 then abs(atPoint) < transition[i] else atPoint < 0) then
+        localCurvature := localCurvature + direction[i]^2 / regularization[i];
+      end if;
     end for;
-  end lineSlope;
+  end lineDerivatives;
 end UnilateralSolver;
