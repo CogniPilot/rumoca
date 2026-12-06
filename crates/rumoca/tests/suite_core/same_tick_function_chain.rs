@@ -81,6 +81,105 @@ fn a_computed_discrete_input_still_requires_its_tick_refresh() {
     assert!(rumoca_ir_solve::fmi::scalar_event_profile(&problem).is_err());
 }
 
+const MIXED_TUPLE: &str = r#"
+  model SampledTuple
+    input Boolean enabled;
+    output Real position;
+    discrete output Integer counter(start=0, fixed=true);
+    discrete output Boolean valid(start=false, fixed=true);
+  protected
+    discrete Boolean stepped(start=false, fixed=true);
+    discrete Real q(start=0, fixed=true);
+    function tick
+      input Real previous;
+      input Boolean active;
+      output Real position;
+      output Integer counter;
+      output Boolean valid;
+    algorithm
+      assert(previous >= 0, "invalid previous value");
+      position := previous + (if active then 1 else .5);
+      counter := if active then 1 else 0;
+      valid := active;
+    end tick;
+  equation
+    position = if stepped then q else 1;
+    when sample(.02, .02) then
+      stepped = true;
+      (q, counter, valid) = tick(if pre(stepped) then pre(q) else 1, enabled);
+    end when;
+  end SampledTuple;
+
+  model NestedSampledTuple
+    input Boolean requested = true;
+    SampledTuple child(enabled=requested);
+    output Real position = child.position;
+    output Integer counter = child.counter;
+    output Boolean valid = child.valid;
+  end NestedSampledTuple;
+"#;
+
+fn compile_mixed_tuple(source: &str) -> rumoca::CompilationResult {
+    Compiler::new()
+        .model("NestedSampledTuple")
+        .compile_str(source, "nested_sampled_tuple.mo")
+        .unwrap()
+}
+
+fn guarded_call_count(problem: &rumoca_ir_solve::SolveProblem) -> usize {
+    use rumoca_ir_solve::LinearOp;
+
+    problem
+        .discrete
+        .guarded_assignments
+        .iter()
+        .flat_map(|group| group.program())
+        .filter_map(|op| match op {
+            LinearOp::FunctionConditional { program, .. } => Some(&program.arms),
+            _ => None,
+        })
+        .flatten()
+        .flat_map(|arm| &arm.result)
+        .filter(|op| matches!(op, LinearOp::PureCall { .. }))
+        .count()
+}
+
+#[test]
+fn mixed_sampled_tuple_issues_one_pure_call_across_literal_boolean_assignment() {
+    let compiled = compile_mixed_tuple(MIXED_TUPLE);
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    assert_eq!(problem.discrete.guarded_assignments.len(), 2);
+    assert_eq!(guarded_call_count(&problem), 1);
+    rumoca_ir_solve::fmi::scalar_event_profile(&problem).unwrap();
+
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.1,
+            dt: Some(0.01),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(session.state().unwrap().values["position"], 1.0);
+    for (time, input, position) in [(0.02, 1.0, 2.0), (0.04, 0.0, 2.5), (0.06, 1.0, 3.5)] {
+        session.set_input("requested", input).unwrap();
+        session.advance_to(time).unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(state.values["position"], position);
+        assert_eq!(state.values["counter"], input);
+        assert_eq!(state.values["valid"], input);
+    }
+}
+
+#[test]
+fn mixed_sampled_tuple_retains_program_order_across_a_computed_boolean() {
+    let compiled = compile_mixed_tuple(&MIXED_TUPLE.replace("stepped = true", "stepped = enabled"));
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    assert_eq!(problem.discrete.guarded_assignments.len(), 3);
+    assert_eq!(guarded_call_count(&problem), 2);
+}
+
 pub(super) const REFINE_FUNCTION: &str = r#"
   function refine
     input Real x;
