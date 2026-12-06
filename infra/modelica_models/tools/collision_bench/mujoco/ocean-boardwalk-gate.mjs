@@ -25,10 +25,14 @@ export function verifyParity(initial, probes, closedLoop, sharedPositionTargets,
   }
   atMost('initial body position in metres', initial.positionMeters, 1e-9);
   atMost('initial body rotation matrix', initial.rotationMatrix, 1e-9);
-  for (const {tick, delta, rumoca} of probes) {
-    for (const [name, limit] of Object.entries(oneStep)) atMost(`probe tick ${tick} ${name}`, delta[name], limit);
-    same(`probe tick ${tick} active contact count`, ...delta.contacts);
-    same(`probe tick ${tick} converged`, rumoca.solverConverged, true);
+  for (const {tick, delta, rumoca, subsequentSteps = []} of probes) {
+    const steps = [{delta, converged: rumoca.solverConverged}, ...subsequentSteps];
+    for (const [index, {delta, converged}] of steps.entries()) {
+      const label = `probe tick ${tick} substep ${index + 1}`;
+      for (const [name, limit] of Object.entries(oneStep)) atMost(`${label} ${name}`, delta[name], limit);
+      same(`${label} active contact count`, ...delta.contacts);
+      same(`${label} converged`, converged, true);
+    }
   }
   for (const [label, trace] of Object.entries({closedLoop, sharedPositionTargets})) {
     for (const [name, limit] of Object.entries(trajectory)) atMost(`${label} ${name}`, trace[name], limit);

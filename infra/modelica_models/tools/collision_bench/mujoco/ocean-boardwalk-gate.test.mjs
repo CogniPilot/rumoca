@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {verificationTicks, verifyParity, verifyRetainedSpeed, verifySpeed} from './ocean-boardwalk-gate.mjs';
 
-function check({acceleration = 0, contactCount = 1, fall = null} = {}) {
+function check({acceleration = 0, contactCount = 1, fall = null, laterContactMismatch = false} = {}) {
   const initial = {positionMeters: 0, rotationMatrix: 0};
   const delta = {trunkMeters: 0, trunkRotationRad: 0, maxHingeRad: 0, jawRad: 0, maxLinearMps: 0,
     maxAngularRadps: 0, maxHingeRadps: 0, maxLinearAcceleration: 0, maxAngularAcceleration: 0,
@@ -11,7 +11,8 @@ function check({acceleration = 0, contactCount = 1, fall = null} = {}) {
   const trace = {maxTrunkMeters: 0, maxTrunkRotationRad: 0, maxHingeRad: 0, maxJawRad: 0,
     firstContactMismatchTick: null, rumocaFallTick: null, mujocoFallTick: fall, rumocaSolverFailureTick: null};
   const walk = {forwardMeters: 0.3, contactTicks: 10};
-  return verifyParity(initial, [{tick: 0, delta, rumoca: {solverConverged: true}}], trace, trace,
+  const subsequentSteps = laterContactMismatch ? [{delta: {...delta, contacts: [1, 0]}, converged: true}] : [];
+  return verifyParity(initial, [{tick: 0, delta, rumoca: {solverConverged: true}, subsequentSteps}], trace, trace,
     {ticks: verificationTicks, rumoca: walk, mujoco: walk});
 }
 
@@ -27,6 +28,8 @@ test('requires solver and trajectory agreement before checking speed', () => {
   assert(parity.failures.some(item => item.name.endsWith('active contact count')));
   assert(parity.failures.some(item => item.name.endsWith('mujocoFallTick')));
   assert.deepEqual(verifySpeed(parity, Array(8).fill(win)), {status: 'blocked-by-parity'});
+  const laterMismatch = check({laterContactMismatch: true});
+  assert.deepEqual(laterMismatch.failures, [{name: 'probe tick 0 substep 2 active contact count', actual: 1, expected: 0}]);
 });
 
 test('requires a consistent win in physics and total time across eight paired trials', () => {

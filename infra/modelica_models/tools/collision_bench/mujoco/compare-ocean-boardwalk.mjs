@@ -440,11 +440,14 @@ function firstIndex(values, pred) {
 function compareTrace(rumoca, mujoco) {
   const delta = rumoca.map((state, i) => compareState(state, mujoco[i]));
   const peak = key => Math.max(...delta.map(row => row[key]));
+  const firstContactMismatchTick = firstIndex(delta, row => row.contacts[0] !== row.contacts[1]);
   return {
     final: delta.at(-1), maxTrunkMeters: peak('trunkMeters'), maxTrunkRotationRad: peak('trunkRotationRad'),
     maxHingeRad: peak('maxHingeRad'), maxSoleForceN: peak('maxSoleForceN'),
     maxJawRad: peak('jawRad'),
-    firstContactMismatchTick: firstIndex(delta, row => row.contacts[0] !== row.contacts[1]),
+    firstContactMismatchTick,
+    beforeContactMismatch: firstContactMismatchTick > 1 ? delta[firstContactMismatchTick - 2] : null,
+    atContactMismatch: firstContactMismatchTick === null ? null : delta[firstContactMismatchTick - 1],
     rumocaFallTick: firstIndex(rumoca, row => row.position[2] < pelvisFallHeight),
     mujocoFallTick: firstIndex(mujoco, row => row.position[2] < pelvisFallHeight),
     rumocaSolverFailureTick: firstIndex(rumoca, row => !row.solver.converged),
@@ -467,7 +470,7 @@ function medianTimes(samples) {
   return result;
 }
 
-async function compareOneStep(openFmi, config, hulls, calibration, settings, mj, model, data, contactForce, seed, command, tick) {
+async function compareFromSameState(openFmi, config, hulls, calibration, settings, mj, model, data, contactForce, seed, command, tick, steps) {
   const initial = {
     ...Object.fromEntries(Object.entries(hulls).map(([name, value]) => [name.slice(6), value])),
     ...Object.fromEntries(names('boardwalkOrigin', 3).map(key => [key, 0])),
@@ -490,21 +493,29 @@ async function compareOneStep(openFmi, config, hulls, calibration, settings, mj,
     const entry = modelicaState(getState, [0, 0, 0]);
     assert.deepEqual(entry.position, seed.position);
     assert.deepEqual(entry.velocity, seed.velocity);
-    single.advance_to(stepSeconds);
-    const next = modelicaState(getState, [0, 0, 0]);
-    next.solverConverged = read(single, ['solverConverged'])[0] === 1;
-    assert.notDeepEqual(next.position, entry.position, 'Export the standalone plant with a structural one-substep clock');
-    next.solver = {soleForceN: read(single, names('soleForce', 2))};
+    const getSolver = bindOutputs(single, ['solverConverged', ...names('soleForce', 2)]);
     mj.mj_resetData(model, data);
     data.qpos.set(seed.position);
     data.qvel.set(seed.velocity);
     applyMotorTargets(data, calibration, command.positions, command.jawAction);
     mj.mj_forward(model, data);
     data.qacc_warmstart.set(seed.acceleration);
-    mj.mj_step(model, data);
-    const reference = copyMuJoCo(data);
-    reference.solver = mujocoEvidence(mj, model, data, contactForce);
-    return {tick, rumoca: next, mujoco: reference, delta: compareState(next, reference)};
+    const samples = [];
+    for (let step = 1; step <= steps; step++) {
+      single.advance_to(step * stepSeconds);
+      mj.mj_step(model, data);
+      const next = modelicaState(getState, [0, 0, 0]);
+      const [converged, left, right] = getSolver();
+      next.solverConverged = converged === 1;
+      next.solver = {soleForceN: [left, right]};
+      const reference = copyMuJoCo(data);
+      reference.solver = mujocoEvidence(mj, model, data, contactForce);
+      samples.push({rumoca: next, mujoco: reference, delta: compareState(next, reference)});
+    }
+    assert.notDeepEqual(samples[0].rumoca.position, entry.position,
+      'Export the standalone plant with a structural one-substep clock');
+    const subsequentSteps = samples.slice(1).map(({delta, rumoca}) => ({delta, converged: rumoca.solverConverged}));
+    return {tick, ...samples[0], subsequentSteps};
   } finally { single.free(); }
 }
 
@@ -650,6 +661,8 @@ async function main() {
   }
   assert.equal(calibration.substeps, substeps, 'Compare the four-step production plant');
   assert.equal(model.opt.timestep, stepSeconds);
+  assert.equal(enumValue(model.opt.integrator), enumValue(mj.mjtIntegrator.mjINT_EULER));
+  assert.equal(enumValue(model.opt.solver), enumValue(mj.mjtSolver.mjSOL_NEWTON));
   if (!calibration.useWarmStart) model.opt.disableflags |= enumValue(mj.mjtDisableBit.mjDSBL_WARMSTART);
   const data = new mj.MjData(model);
   const contactForce = new mj.DoubleBuffer(6);
@@ -671,13 +684,6 @@ async function main() {
     assert.deepEqual(warm.rumoca.initialObservation, warm.mujoco.initialObservation);
     assert.deepEqual(warm.rumoca.commands[0], warm.mujoco.commands[0]);
     const closedLoop = compareTrace(warm.rumoca.rows, warm.mujoco.rows);
-    const probes = [];
-    const seed = {position: calibration.position, velocity: calibration.velocity,
-      acceleration: read(system, names('plant.initialAcceleration', 21))};
-    for (const tick of [0, 1, 9, 79, 159, 239].filter(index => index < config.ticks)) {
-      probes.push(await compareOneStep(openFmi, config, hulls, calibration, settings, mj, model, data, contactForce,
-        tick === 0 ? seed : warm.rumoca.rows[tick - 1], warm.rumoca.commands[tick], tick));
-    }
     engines.mujoco.reset();
     const sharedRows = warm.rumoca.commands.map(({positions, jawAction}) => {
       applyMotorTargets(data, calibration, positions, jawAction);
@@ -685,6 +691,21 @@ async function main() {
       return {...engines.mujoco.state(), solver: engines.mujoco.evidence()};
     });
     const sharedPositionTargets = compareTrace(warm.rumoca.rows, sharedRows);
+    const probes = [];
+    const seed = {position: calibration.position, velocity: calibration.velocity,
+      acceleration: read(system, names('plant.initialAcceleration', 21))};
+    const probeTicks = new Map([0, 1, 9, 79, 159, 239].map(tick => [tick, 1]));
+    for (const trace of [closedLoop, sharedPositionTargets]) {
+      const tick = trace.firstContactMismatchTick;
+      if (tick !== null) probeTicks.set(tick - 1, substeps);
+    }
+    // Start from the same Rumoca state and command at the first differing
+    // control tick to distinguish a local step difference from earlier drift.
+    for (const [tick, steps] of [...probeTicks].sort(([a], [b]) => a - b)) {
+      if (tick >= config.ticks) continue;
+      probes.push(await compareFromSameState(openFmi, config, hulls, calibration, settings, mj, model, data, contactForce,
+        tick === 0 ? seed : warm.rumoca.rows[tick - 1], warm.rumoca.commands[tick], tick, steps));
+    }
     const coverage = walkCoverage(calibration.position, config.ticks, warm);
     const parity = verifyParity(initial, probes, closedLoop, sharedPositionTargets, coverage);
     const timing = config.gate === 'diagnostic' || config.gate === 'faster' && parity.status === 'passed'
