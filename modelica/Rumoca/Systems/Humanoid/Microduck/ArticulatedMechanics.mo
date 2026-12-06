@@ -16,9 +16,9 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
   constant Integer jawBody = jawJoint + 1;
   constant Integer parent[bodies] = {0,1,2,3,4,5,1,7,8,9,10,1,12,13,14,15};
   constant Integer viewerBody[15] = {1,2,3,4,5,6,7,8,9,10,12,13,14,15};
-  constant Integer firstDof[bodies] = cat(1, {1}, {6 + i for i in 1:hinges});
-  constant Integer dofCount[bodies] = cat(1, {6}, fill(1, hinges));
-  constant Integer bodyJoint[bodies] = {i - 1 for i in 1:bodies};
+  constant Integer firstDof[bodies] = {1,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21};
+  constant Integer dofCount[bodies] = {6,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
+  constant Integer bodyJoint[bodies] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
   constant Real home[hinges] = {0,-0.0873,-0.4579,-0.0049,0.453,0.3491,0.3491,0,0,0,0,0.0873,0.4579,0.0049,-0.453};
   constant Real closedAction[hinges] = {0,0,0,0,0,0,0,0,0,-1,0,0,0,0,0};
   constant Real jawDisplayOffset(unit="rad") = -0.08726646259971647;
