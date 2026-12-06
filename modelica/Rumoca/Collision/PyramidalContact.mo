@@ -196,8 +196,8 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
     Real dryReference[1];
     Real linearA[3, size(velocity, 1)];
     Real angularA[3, size(velocity, 1)];
-    Real linearB[3, size(velocity, 1)];
-    Real angularB[3, size(velocity, 1)];
+    Real relativeLinear[3, size(velocity, 1)];
+    Real relativeAngular[3, size(velocity, 1)];
     Real jacobianAtPoint[10, size(velocity, 1)];
     Real referenceAtPoint[10];
     Real regularizationAtPoint;
@@ -224,11 +224,17 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
     for index in 1:contactCount loop
       first := bodyPair[index, 1];
       second := bodyPair[index, 2];
-      (linearA, angularA) := pointJacobians(first, dofs, parent, firstDof, dofCount,
+      (relativeLinear, relativeAngular) := pointJacobians(second, dofs, parent, firstDof, dofCount,
         joint, bodyPosition, bodyRotation, jointAnchor, jointAxis, point[index, :]);
-      (linearB, angularB) := pointJacobians(second, dofs, parent, firstDof, dofCount,
-        joint, bodyPosition, bodyRotation, jointAnchor, jointAxis, point[index, :]);
-      (jacobianAtPoint, used) := rows(linearB - linearA, angularB - angularA,
+      // A fixed root has no velocity coordinates. Ground contacts can reuse
+      // the moving body's point Jacobian directly.
+      if parent[first] <> 0 or dofCount[first] <> 0 then
+        (linearA, angularA) := pointJacobians(first, dofs, parent, firstDof, dofCount,
+          joint, bodyPosition, bodyRotation, jointAnchor, jointAxis, point[index, :]);
+        relativeLinear := relativeLinear - linearA;
+        relativeAngular := relativeAngular - angularA;
+      end if;
+      (jacobianAtPoint, used) := rows(relativeLinear, relativeAngular,
         basis[index, :, :], friction[index, :], contactDimension[index]);
       assert(activeRows + used <= rowCapacity, "Point contacts exceed the constraint capacity");
       (referenceAtPoint, impedance) := referenceAcceleration(gap[index], jacobianAtPoint * velocity,
