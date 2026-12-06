@@ -1274,13 +1274,12 @@ fn check_asserting_fold(write_result: bool) {
                     )
                 })?;
                 model.functions(|functions| {
-                    functions.assertion_loop(&mut loop_body, condition, message, at)
+                    functions.assertion_loop(&mut loop_body, condition, message, at)?;
+                    write_result
+                        .then(|| functions.assign_loop(&mut loop_body, output, binder, at))
+                        .transpose()
+                        .map(|_| ())
                 })?;
-                if write_result {
-                    model.functions(|functions| {
-                        functions.assign_loop(&mut loop_body, output, binder, at)
-                    })?;
-                }
                 let body = model.functions(|functions| functions.finish_loop(loop_body, at))?;
                 model.functions(|functions| functions.define(body, at))
             },
