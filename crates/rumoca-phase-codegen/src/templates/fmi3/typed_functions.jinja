@@ -11,6 +11,17 @@
 {{ 0 if directed < 0 else directed // (binder.step * binder.step) + 1 }}
 {%- endmacro %}
 
+{%- macro static_axis(binder, axis, end, guard="") -%}
+int64_t b{{ axis }}[1]={ {{ integer(binder.lower) }} };
+{% if end is not none -%}
+for (; b{{ axis }}[0] {{ "<" if binder.step > 0 else ">" }} {{ integer(end) }}{{ guard }}; b{{ axis }}[0] += {{ integer(binder.step) }}) {
+{% else -%}
+{% set count = trip_count(binder) -%}
+for (size_t i{{ axis }}=0; i{{ axis }}{{ "!=" if count == "0" else "<" }}{{ count }}{{ guard }}; ++i{{ axis }}) {
+if (i{{ axis }}) b{{ axis }}[0]+={{ integer(binder.step) }};
+{% endif -%}
+{%- endmacro %}
+
 {#- Whether a value of this type is a binary64 array a caller can pass
     through unconverted (nonempty; an empty type keeps its one-element local). -#}
 {%- macro direct(ty) -%}{% if ty.scalar.kind == "real" and ty.scalar.profile.format == "binary64" and ty.scalar_count > 0 %}1{% endif %}{%- endmacro %}
@@ -120,7 +131,7 @@ if(!present{{ x.source }})return 1;
 {% else %}{{ copy("r" ~ x.destination,"v" ~ x.source) }}{% endif -%}
 {% else %}{{ fail("unsupported assigned operation") }}{% endif -%}
 {%- endmacro -%}
-{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[]) -%}
+{%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, homes=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[]) -%}
 {% if edit and edit.change.kind == "branch" -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}NULL }; void* call_out[]={out[{{ edit.output }}]};
 int status;
@@ -187,10 +198,7 @@ const RmcAssertionObserver* observer=&forwarded;
 {% else -%}
 int fold_done=0; (void)fold_done;
 {% for binder in op.domain.binders -%}
-{% set count = trip_count(binder) -%}
-int64_t b{{ loop.index0 }}[1]={ {{ integer(binder.lower) }} };
-for (size_t i{{ loop.index0 }}=0; i{{ loop.index0 }}{{ "!=" if count == "0" else "<" }}{{ count }} && !fold_done; ++i{{ loop.index0 }}) {
-if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
+{{ static_axis(binder, loop.index0, axis_ends[loop.index0]|default(none), " && !fold_done") }}
 {% endfor -%}
 {% if op.continuation -%}
 {% if device -%}
@@ -246,10 +254,7 @@ for (size_t i=0; i<{{ e.capacity }}{% if e.change.kind == "branch" %} && {{ delt
 {
 size_t map_point=0;
 {% for binder in op.domain.binders -%}
-{% set count = trip_count(binder) -%}
-int64_t b{{ loop.index0 }}[1]={ {{ integer(binder.lower) }} };
-for (size_t i{{ loop.index0 }}=0; i{{ loop.index0 }}<{{ count }}; ++i{{ loop.index0 }}) {
-if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
+{{ static_axis(binder, loop.index0, axis_ends[loop.index0]|default(none)) }}
 {% endfor -%}
 {% if device -%}
 { const void* call_in[]={ {% for input in op.captures %}r{{ input }},{% endfor %}{% for binder in op.domain.binders %}b{{ loop.index0 }},{% endfor %} }; void* call_out[]={ r{{ op.destination }} + map_point*{{ op.body.outputs[0].scalar_count }} }; int status={{ region_name }}_map(call_in, call_out, observer); if (status) return status; }
@@ -290,6 +295,7 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set edited_results = patches.writes|map(attribute="result")|list -%}
 {% set edits = program.print.fold_edits|default({}) -%}
 {% set limits = program.print.fold_limits|default({}) -%}
+{% set axis_ends = program.print.static_axis_ends|default({}) -%}
 {% set converted_fills = program.print.converted_fills|default([]) -%}
 {% set projections = {} if direct_carries else program.print.borrowed_projections|default({}) -%}
 {% set products = {} if direct_carries else program.print.matrix_rows|default({}) -%}
@@ -402,7 +408,7 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% elif row_omitted %}
 #ifndef RMC_CUDA_NUMERIC_LANE
 {% endif -%}
-{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers, limits[loop.index0|string]|default(none), state_borrows, state_projections) -}}
+{{ operation(op, program, name ~ "_region_" ~ loop.index0, prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default(none), edit, homes, patches.direct_registers, limits[loop.index0|string]|default(none), state_borrows, state_projections, axis_ends[loop.index0|string]|default([])) -}}
 {% if row_kernel or row_omitted %}
 #endif
 {% endif -%}
