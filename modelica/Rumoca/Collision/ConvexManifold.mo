@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Convex mesh feature recovery follows MuJoCo, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Collision;
 package ConvexManifold "Clip incident contact features against a finite reference polygon"
   function clip "Return up to four witness pairs from an incident polygon or edge"
@@ -9,6 +10,7 @@ package ConvexManifold "Clip incident contact features against a finite referenc
     input Real referenceNormal[3] "Unit outward normal of the reference polygon";
     input Real depth "Nonnegative penetration depth supplied by the convex query";
     input Real tolerance = 1e-12 "Distance tolerance for points on a clipping plane";
+    input Real witnessNormal[3] = referenceNormal "Direction from the incident witness to the reference witness";
     output Real referencePoints[4, 3];
     output Real incidentPoints[4, 3];
     output Integer count;
@@ -58,13 +60,14 @@ package ConvexManifold "Clip incident contact features against a finite referenc
         break;
       end if;
       incidentPoints[i,:] := polygon[indices[i],:];
-      referencePoints[i,:] := incidentPoints[i,:] + depth * referenceNormal;
+      referencePoints[i,:] := incidentPoints[i,:] + depth * witnessNormal;
     end for;
     annotation(Documentation(info="<html>
 <p>Clips the incident feature against the side planes of the reference polygon.
 Both vertex orderings are accepted for the reference polygon. The incident
 vertices retain their cyclic order. The paired reference witnesses use
-the supplied penetration depth along the reference normal, as in
+the supplied penetration depth along the witness normal, which defaults
+to the reference face normal. See
 <a href='https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_collision_gjk.c'>MuJoCo's convex multicontact recovery</a>.</p>
 <p>The polygon clip follows
 <a href='https://doi.org/10.1145/360767.360802'>Sutherland and Hodgman (1974)</a>.</p>
@@ -112,6 +115,50 @@ the supplied penetration depth along the reference normal, as in
         0.5 * (pointA + pointB), -closestNormal, gap);
     end if;
   end boxHull;
+
+  function hullHull "Recover the contact manifold of two finite convex meshes"
+    input Real verticesA[:,3] "Vertices of the first hull in the query frame";
+    input Integer faceOffsetsA[:] "One-based offsets with a terminal end offset";
+    input Integer faceVerticesA[:] "One-based vertex IDs in cyclic face order";
+    input Integer maxFaceVerticesA "Capacity of the largest face";
+    input Real faceNormalsA[size(faceOffsetsA,1)-1,3] "Unit outward normals in the query frame";
+    input Real verticesB[:,3] "Vertices of the second hull in the query frame";
+    input Integer faceOffsetsB[:] "One-based offsets with a terminal end offset";
+    input Integer faceVerticesB[:] "One-based vertex IDs in cyclic face order";
+    input Integer maxFaceVerticesB "Capacity of the largest face";
+    input Real faceNormalsB[size(faceOffsetsB,1)-1,3];
+    input Real centerDifference[3] "Center of A minus the center of B, for the initial search direction";
+    input Real tolerance(min=0) = 1e-10;
+    input Integer maxIterations(min=1) = 96;
+    output Real points[4,3] "Midpoints of the witness pairs";
+    output Real normal[3] "Contact normal from A to B";
+    output Real gap "Signed gap; negative for penetration";
+    output Integer count;
+    output Boolean converged;
+  protected
+    Real pointA[3];
+    Real pointB[3];
+    Real closestNormal[3];
+    Real featureA[3,3];
+    Real featureB[3,3];
+  algorithm
+    points := zeros(4,3);
+    normal := zeros(3);
+    count := 0;
+    (gap,pointA,pointB,closestNormal,converged,featureA,featureB) :=
+      ConvexPolytope.signedDistanceWithFeatures(verticesA,verticesB,centerDifference,
+        tolerance,maxIterations,requireSeparationDistance=false);
+    if converged and gap < 0 then
+      (points,normal,count) := hullHullFromFeatures(verticesA,faceOffsetsA,faceVerticesA,maxFaceVerticesA,faceNormalsA,
+        verticesB,faceOffsetsB,faceVerticesB,maxFaceVerticesB,faceNormalsB,featureA,featureB,
+        0.5*(pointA+pointB),-closestNormal,gap);
+    end if;
+    annotation(Documentation(info="<html>
+<p>Uses GJK/EPA to recover the witness pair and the supporting simplex.
+When the simplex identifies compatible finite faces or edges, it also uses
+their clipped intersection. See the <a href='https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_collision_gjk.c'>MuJoCo native convex manifold method</a>.</p>
+</html>"));
+  end hullHull;
 
   function boxHullFromFeatures "Select and clip the paired support features of a finite box and convex hull"
     input Real boxVertices[8, 3];
@@ -216,6 +263,176 @@ the supplied penetration depth along the reference normal, as in
   end boxHullFromFeatures;
 
 protected
+  function hullHullFromFeatures
+    input Real verticesA[:,3];
+    input Integer faceOffsetsA[:] "One-based offsets with a terminal end offset";
+    input Integer faceVerticesA[:] "One-based vertex IDs in cyclic face order";
+    input Integer maxFaceVerticesA "Capacity of the largest face";
+    input Real faceNormalsA[size(faceOffsetsA,1)-1,3];
+    input Real verticesB[:,3];
+    input Integer faceOffsetsB[:] "One-based offsets with a terminal end offset";
+    input Integer faceVerticesB[:] "One-based vertex IDs in cyclic face order";
+    input Integer maxFaceVerticesB "Capacity of the largest face";
+    input Real faceNormalsB[size(faceOffsetsB,1)-1,3];
+    input Real featureA[3,3];
+    input Real featureB[3,3];
+    input Real midpoint[3];
+    input Real penetrationNormal[3];
+    input Real gap;
+    output Real points[4,3];
+    output Real normal[3];
+    output Integer count;
+  protected
+    constant Real faceTolerance = 0.99999872;
+    constant Real edgeTolerance = 0.00159999931;
+    Integer idA[3];
+    Integer idB[3];
+    Integer dimA;
+    Integer dimB;
+    Real incidentA[size(faceOffsetsA,1)-1];
+    Real incidentB[size(faceOffsetsB,1)-1];
+    Integer faceA;
+    Integer faceB;
+    Integer edge;
+    Real endsA[max(1,size(faceOffsetsA,1)-1),3];
+    Real endsB[max(1,size(faceOffsetsB,1)-1),3];
+    Integer edgeCount;
+    Real clippedA[4,3];
+    Real clippedB[4,3];
+    Real alignedNormal[3];
+    Integer clippedCount;
+  algorithm
+    points := zeros(4,3);
+    points[1,:] := midpoint;
+    normal := penetrationNormal;
+    count := 1;
+    idA := distinctVertices(verticesA,featureA);
+    idB := distinctVertices(verticesB,featureB);
+    assert(idA[1] > 0 and idB[1] > 0,"EPA features must resolve to vertices of both hulls");
+    dimA := sum({if idA[i] > 0 then 1 else 0 for i in 1:3});
+    dimB := sum({if idB[i] > 0 then 1 else 0 for i in 1:3});
+    incidentA := packedIncidentFaces(faceOffsetsA,faceVerticesA,idA,dimA);
+    incidentB := packedIncidentFaces(faceOffsetsB,faceVerticesB,idB,dimB);
+    (faceA,faceB) := opposingFaces(faceNormalsA,incidentA,faceNormalsB,incidentB,faceTolerance);
+    clippedA := zeros(4,3);
+    clippedB := zeros(4,3);
+    clippedCount := 0;
+    alignedNormal := penetrationNormal;
+    if faceA > 0 then
+      alignedNormal := -faceNormalsB[faceB,:];
+      (clippedA,clippedB,clippedCount) := clip(packedPolygon(verticesA,faceOffsetsA,faceVerticesA,faceA,maxFaceVerticesA),
+        faceOffsetsA[faceA+1]-faceOffsetsA[faceA],
+        packedPolygon(verticesB,faceOffsetsB,faceVerticesB,faceB,maxFaceVerticesB),faceOffsetsB[faceB+1]-faceOffsetsB[faceB],
+        faceNormalsA[faceA,:],-gap,witnessNormal=alignedNormal);
+    elseif dimA < 3 and dimA <= dimB then
+      (endsA,edgeCount) := packedIncidentEdges(verticesA,faceOffsetsA,faceVerticesA,incidentA,idA,dimA);
+      (faceB,edge) := faceAndEdge(faceNormalsB,incidentB,verticesA[idA[1],:],endsA,edgeCount,edgeTolerance);
+      if edge > 0 then
+        (clippedB,clippedA,clippedCount) := clip(packedPolygon(verticesB,faceOffsetsB,faceVerticesB,faceB,maxFaceVerticesB),
+          faceOffsetsB[faceB+1]-faceOffsetsB[faceB],{verticesA[idA[1],:],endsA[edge,:]},2,faceNormalsB[faceB,:],-gap);
+        alignedNormal := -faceNormalsB[faceB,:];
+      end if;
+    elseif dimB < 3 then
+      (endsB,edgeCount) := packedIncidentEdges(verticesB,faceOffsetsB,faceVerticesB,incidentB,idB,dimB);
+      (faceA,edge) := faceAndEdge(faceNormalsA,incidentA,verticesB[idB[1],:],endsB,edgeCount,edgeTolerance);
+      if edge > 0 then
+        (clippedA,clippedB,clippedCount) := clip(packedPolygon(verticesA,faceOffsetsA,faceVerticesA,faceA,maxFaceVerticesA),
+          faceOffsetsA[faceA+1]-faceOffsetsA[faceA],{verticesB[idB[1],:],endsB[edge,:]},2,faceNormalsA[faceA,:],-gap);
+        alignedNormal := faceNormalsA[faceA,:];
+      end if;
+    end if;
+    if clippedCount > 0 then
+      points := 0.5*(clippedA+clippedB);
+      normal := alignedNormal;
+      count := clippedCount;
+    end if;
+  end hullHullFromFeatures;
+
+  function packedIncidentFaces
+    input Integer offsets[:];
+    input Integer vertices[:];
+    input Integer feature[3];
+    input Integer dimension;
+    output Real incident[size(offsets,1)-1];
+  protected
+    Integer matches;
+    Integer slot;
+  algorithm
+    for face in 1:size(incident,1) loop
+      matches := 0;
+      slot := offsets[face];
+      while slot < offsets[face+1] loop
+        for i in 1:3 loop
+          if i > dimension then
+            break;
+          end if;
+          if vertices[slot] == feature[i] then
+            matches := matches + 1;
+          end if;
+        end for;
+        slot := slot+1;
+      end while;
+      incident[face] := if matches == dimension then 1 else 0;
+    end for;
+  end packedIncidentFaces;
+
+  function packedIncidentEdges
+    input Real vertices[:,3];
+    input Integer offsets[:];
+    input Integer indices[:];
+    input Real incident[size(offsets,1)-1];
+    input Integer feature[3];
+    input Integer dimension;
+    output Real ends[max(1,size(incident,1)),3];
+    output Integer count;
+  protected
+    Integer previous;
+    Integer slot;
+  algorithm
+    ends := zeros(size(ends,1),3);
+    count := 0;
+    if dimension == 2 then
+      ends[1,:] := vertices[feature[2],:];
+      count := 1;
+      return;
+    end if;
+    for face in 1:size(incident,1) loop
+      if incident[face] > 0.5 then
+        slot := offsets[face];
+        while slot < offsets[face+1] loop
+          if indices[slot] == feature[1] then
+            previous := if slot > offsets[face] then slot-1 else offsets[face+1]-1;
+            count := count+1;
+            ends[count,:] := vertices[indices[previous],:];
+            break;
+          end if;
+          slot := slot+1;
+        end while;
+      end if;
+    end for;
+  end packedIncidentEdges;
+
+  function packedPolygon
+    input Real vertices[:,3];
+    input Integer offsets[:];
+    input Integer indices[:];
+    input Integer face;
+    input Integer capacity;
+    output Real polygon[capacity,3];
+  protected
+    Integer count;
+  algorithm
+    count := offsets[face+1]-offsets[face];
+    assert(count <= capacity,"Convex face exceeds its polygon capacity");
+    polygon := zeros(capacity,3);
+    for i in 1:capacity loop
+      if i > count then
+        break;
+      end if;
+      polygon[i,:] := vertices[indices[offsets[face+1]-i],:];
+    end for;
+  end packedPolygon;
+
   function distinctVertices
     input Real vertices[:, 3];
     input Real feature[3, 3];

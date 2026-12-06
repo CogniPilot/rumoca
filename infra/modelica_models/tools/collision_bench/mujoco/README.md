@@ -834,6 +834,18 @@ velocities at the first 5 ms endpoint.
 node check-ocean-joint-limits.mjs PROBE.fmu MICRODUCK_WEB JCO_MODULE MUJOCO_DIR BOARDWALK.mjb
 ```
 
+`MicroDuckSolidPlankManifoldProbe.mo` checks the finite hull–hull geometry in
+isolation. Compile it as an FMI 3 LS Wasm component. Use the paired boardwalk
+benchmark's 15-hinge deck-only `boardwalk.mjb` and pinned MuJoCo 3.11 WASM.
+The check replays both feet against two adjacent planks over 101 consecutive
+states and six additional placements, including the seam, edge, and air.
+It requires matching contact counts, ordered witness positions, signed gaps,
+and normals, covering zero through four points per pair.
+
+```sh
+node check-ocean-solid-plank-manifold.mjs REFERENCE.mjb MUJOCO.js PROBE.fmu MICRODUCK_WEB JCO_MODULE
+```
+
 ### Ocean MicroDuck water and rope loads
 
 Compile `MicroDuckOceanLoadsProbe.mo` as FMI 3 LS Wasm with the Rumoca
