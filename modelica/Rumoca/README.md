@@ -39,6 +39,7 @@ end Example;
 | `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |
 | `Collision` | Rigid-shape queries and balanced contact wrenches |
 | `Control` | Reusable control algorithms |
+| `DifferentialEquations` | Time integration and interpolation for a supplied derivative function |
 | `Estimation` | Aided inertial filters and delayed fusion |
 | `GeneralRelativity` | Metric curvature, stress-energy, weak-field perturbation theory, geodesics and field solvers in the (-+++) convention |
 | `Geodesy` | Local-frame and geodetic conversion helpers |

@@ -1,0 +1,78 @@
+within Rumoca.Tests;
+model DifferentialEquationTests "Explicit integrators on nonautonomous and decaying systems"
+  import DE = Rumoca.DifferentialEquations;
+  import CS = Rumoca.Simulation.FMI3.CoSimulation;
+  function polynomial
+    extends DE.RightHandSide;
+  algorithm
+    dx := {3*t^2, x[1]};
+  end polynomial;
+
+  function decay
+    extends DE.RightHandSide;
+  algorithm
+    dx := -x;
+  end decay;
+
+  function fixedStep
+    extends DE.AcceptedStep;
+  algorithm
+    (xNext,dense) := DE.rk4Step(f,t,x,h);
+    acceptedStep := h;
+    suggestedStep := h;
+  end fixedStep;
+
+  Real rk[2];
+  Real rkDense[2, 4];
+  Real dp[2];
+  Real embeddedError[2];
+  Real dpDense[2, 4];
+  Real middle[2];
+  Real rkMiddle[2];
+  Real adaptive[2];
+  Real adaptiveDense[2, 4];
+  Real accepted;
+  Real nextStep;
+  Real bounded[1];
+  Real boundedTime;
+  Real boundedDense[1,4];
+  Real boundedMiddle[1];
+  Boolean boundedAccepted;
+  Real rejected[1];
+  Real rejectedTime;
+  Real rejectedStep;
+  Real rejectedDense[1,4];
+  Boolean rejectedAccepted;
+  Real fixedTime;
+  Real fixedState[2];
+  Boolean fixedAccepted;
+equation
+  (rk, rkDense) = DE.rk4Step(polynomial, 1, {1, 0.25}, 0.5);
+  (dp, embeddedError, dpDense) = DE.dormandPrinceTrial(polynomial, 1, {1, 0.25}, 0.5);
+  middle = DE.interpolateStep({1, 0.25}, 0.5, dpDense, 0.4);
+  rkMiddle = DE.interpolateStep({1, 0.25}, 0.5, rkDense, 0.4);
+  (adaptive, accepted, nextStep, adaptiveDense) = DE.dormandPrinceStep(
+      decay, 0, {1, 100}, 1, {1e-10, 1e-8}, 1e-10);
+  (bounded,boundedTime,,boundedDense,boundedAccepted) = CS.proposeStep(
+      function decay(),function DE.dormandPrinceStep(),0,{2},0.2,0.05,{1e-9},1e-6);
+  (rejected,rejectedTime,rejectedStep,rejectedDense,rejectedAccepted) = CS.proposeStep(
+      function decay(),function DE.dormandPrinceStep(),0,{2},1,1,{1e-10},1e-10,1);
+  (fixedState,fixedTime,,,fixedAccepted) = CS.proposeStep(
+      function polynomial(),function fixedStep(),1,{1,0.25},0.6,1.5,{1e-10,1e-10},1e-10);
+  boundedMiddle = DE.interpolateStep({2},boundedTime,boundedDense,0.5);
+  assert(abs(rk[1] - 1.5^3) < 1e-12 and abs(rk[2] - 1.5^4/4) < 1e-12, "RK4 endpoint");
+  assert(abs(rkMiddle[1] - 1.2^3) < 1e-12, "RK4 cubic extension at interior time");
+  assert(max(abs(dp - rk)) < 1e-12 and max(abs(embeddedError)) < 1e-12, "Embedded pair endpoint");
+  assert(abs(middle[1] - 1.2^3) < 1e-12 and abs(middle[2] - 1.2^4/4) < 1e-12,
+      "Shampine quartic extension at interior time");
+  assert(accepted > 0 and accepted < 1 and nextStep > 0, "Retry from the initial point");
+  assert(abs(adaptive[1] - exp(-accepted)) < 1e-10
+      and abs(adaptive[2] - 100*exp(-accepted)) < 1e-8, "Accepted trajectory after rejection");
+  assert(boundedAccepted and boundedTime == 0.05 and abs(bounded[1] - 2*exp(-0.05)) < 1e-9
+      and abs(boundedMiddle[1] - 2*exp(-0.025)) < 1e-9, "FMI Co-Simulation hard stop and dense output");
+  assert(not rejectedAccepted and rejectedTime == 0 and rejected[1] == 2
+      and rejectedStep > 0 and rejectedStep < 1 and max(abs(rejectedDense)) == 0,
+      "A rejected FMI candidate leaves the accepted state and time intact");
+  assert(fixedAccepted and fixedTime == 1.5 and max(abs(fixedState-rk)) < 1e-12,
+      "An FMI composition uses the supplied integrator");
+end DifferentialEquationTests;

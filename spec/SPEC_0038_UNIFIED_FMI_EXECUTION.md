@@ -146,6 +146,34 @@ host with an integration method and communication-step policy. FMU or Wasm
 packaging adds only transport and resources. These projections MUST NOT repeat
 Modelica, DAE, or Solve lowering.
 
+### Modelica composition
+
+The proposed Modelica interfaces expose the numerical operations of the
+checked hybrid model and accept a Modelica integration function. The ME
+export binds the original initialization, derivatives, event indicators,
+and discrete update operations. It retains continuous states. The CS export
+adds the selected solver and advances the same component from one accepted
+communication point to the next. The export configuration supplies the
+solver function to the CS composition. The model keeps its authored time
+and state events.
+
+The CS composition receives the current accepted state and the next hard
+boundary from the FMI host. Its numerical step returns a candidate and a
+continuous extension. The existing event schedule and root location plan
+govern checking the interval, truncating at a state event, settling discrete
+updates, and restarting from the event's right limit. The host publishes the
+accepted component state and records `lastSuccessfulTime`. The FMI bindings
+own ABI status values, value references, capability declarations, mode checks,
+optional callbacks, and rollback. The Modelica numerical function operates on
+explicit values and carries no FMI instance handle. A rejected trial returns
+the original state and time to the host. The binding keeps solver control
+flow and numerical guards out of the physical model's event indicators.
+
+Introduce the composition behind the existing checked component. Qualify it
+against the current ME and CS traces for continuous motion, simultaneous time
+and state events, `pre` and `reinit`, rejected trials, early return, and FMU
+state restore before replacing the generated solver path.
+
 ### Target Surface
 
 | User-visible profile | Solver ownership | Permitted deployment |
