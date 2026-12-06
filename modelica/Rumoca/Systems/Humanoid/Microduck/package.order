@@ -3,6 +3,7 @@ Components
 MatchedMechanics
 ArticulatedMechanics
 ContactDynamics
+SceneQuery
 PartialArticulatedPlant
 ArticulatedPlant
 Sensors
