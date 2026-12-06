@@ -167,6 +167,7 @@ fn dae_model_outcome_and_warnings_with_options(
             synthesized_inners,
             synthesized_inner_messages,
             structural_selections: artifact.structural_selections.clone(),
+            unevaluated_calls: artifact.unevaluated_calls.clone(),
             package_constant_ambiguities: artifact.flat.package_constant_ambiguities.clone(),
             ignored_call_equations: artifact.flat.ignored_call_equations.clone(),
         }),
@@ -505,13 +506,14 @@ fn dae_model_outcome_from_flat(
         dae_options,
     ) {
         Ok(result) => {
-            let (dae, balance_detail, structural_selections) = result.into_parts();
+            let parts = result.into_parts();
             (
                 DaeModelOutcome::Success(Box::new(DaeModelArtifactData {
                     flat: Arc::new(artifact.flat),
-                    dae: Arc::new(dae),
-                    balance_detail,
-                    structural_selections,
+                    dae: Arc::new(parts.dae),
+                    balance_detail: parts.balance_detail,
+                    structural_selections: parts.structural_selections,
+                    unevaluated_calls: parts.unevaluated_calls,
                 })),
                 true,
             )

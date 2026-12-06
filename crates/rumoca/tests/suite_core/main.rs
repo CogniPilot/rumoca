@@ -178,6 +178,7 @@ mod function_assertion_message_projection;
 mod function_assertion_scopes;
 mod function_branch_assertions;
 mod function_branch_integer_conversion;
+mod function_call_equations;
 mod function_call_extents;
 mod function_call_statement_named_arguments;
 mod function_checking_calls;

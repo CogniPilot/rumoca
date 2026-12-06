@@ -80,6 +80,51 @@ pub(super) fn is_assert_function_call(comp: &ast::ComponentReference) -> bool {
         .unwrap_or(false)
 }
 
+/// A function-call equation that is kept for evaluation: every call written
+/// as an equation except `assert` (lowered above), the `Connections` graph
+/// operators (which feed the virtual connection graph), and `terminate`,
+/// which is not lowered here.
+pub(super) fn is_evaluated_call_equation(comp: &ast::ComponentReference) -> bool {
+    let first = comp.parts.first().map(|part| part.ident.text.as_ref());
+    let last = comp.parts.last().map(|part| part.ident.text.as_ref());
+    !(comp.parts.len() >= 2 && first == Some("Connections")) && last != Some("terminate")
+}
+
+/// MLS §8.3: a function-call equation `f(args);` has no residual, but its
+/// function must still be evaluated, with any assertions in it. It is kept as
+/// an assertion whose condition is the call itself, marked as an evaluated
+/// call, so it is evaluated wherever an assert equation is; flatten later
+/// replaces the call with a generated Boolean function that calls `f` and
+/// returns true (`functions::lower_evaluated_calls`).
+pub(super) fn flatten_evaluated_call(
+    lowering: AssertEquationLowering<'_>,
+    comp: &ast::ComponentReference,
+    args: &[ast::Expression],
+) -> Result<FlattenedEquations, FlattenError> {
+    let call = ast::Expression::FunctionCall {
+        comp: comp.clone(),
+        args: args.to_vec(),
+        is_partial_application: false,
+        span: lowering.span,
+    };
+    let call = qualify_expression_imports_with_def_map_ctx(
+        &call,
+        lowering.prefix,
+        &lowering.ctx.current_imports,
+        lowering.def_map,
+        lowering.ctx,
+        None,
+    )?;
+    let message = rumoca_core::Expression::Literal {
+        value: rumoca_core::Literal::String(format!("{comp} called as an equation")),
+        span: lowering.span,
+    };
+    Ok(assert_equation_result(flat::AssertEquation {
+        evaluated_call: true,
+        ..flat::AssertEquation::new(call, message, None, lowering.span, lowering.origin)
+    }))
+}
+
 pub(super) fn flatten_assert_function_call(
     lowering: AssertEquationLowering<'_>,
     args: &[ast::Expression],

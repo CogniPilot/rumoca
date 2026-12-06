@@ -2,7 +2,7 @@ mod affine_slices;
 mod algorithm;
 mod algorithm_lowering;
 mod analysis;
-pub use analysis::StructuralSelection;
+pub use analysis::{StructuralSelection, UnevaluatedCallEquation};
 mod clock_operator_hosts;
 mod clocks;
 mod conditions;
@@ -293,6 +293,7 @@ pub(crate) fn construct_with_evidence(
         ),
         balance_detail: analysis.balance,
         structural_selections: analysis.structural_selections,
+        unevaluated_calls: analysis.unevaluated_calls,
     })
 }
 
