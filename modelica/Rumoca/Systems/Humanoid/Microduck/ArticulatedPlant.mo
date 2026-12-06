@@ -4,12 +4,12 @@ model ArticulatedPlant "Clocked 15-hinge robot driven by the contacts and loads 
   import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
   extends PartialArticulatedPlant(final physicsStepsPerTick=1);
   extends Rumoca.Simulation.SurfaceContactInputs;
-  replaceable function sampleScene = SceneQuery.External constrainedby SceneQuery.Sample
+  replaceable function sampleScene = SceneQuery.useExternalInputs constrainedby SceneQuery.queryScene
     "Evaluate scene contacts and applied loads at the start of the physics step";
 
 protected
   function advanceSample "Advance from the state used to sample contacts and generalized effort"
-    input SceneQuery.Sample query;
+    input SceneQuery.queryScene query;
     input A.Geometry rig;
     input Real q[A.positions];
     input Real v[A.dofs];
@@ -77,6 +77,6 @@ equation
   end when;
   annotation(Documentation(info="<html><p>The default scene query uses the external contact and effort inputs.
 For an in-model scene, redeclare <code>sampleScene</code> with a pure function implementing
-<code>SceneQuery.Sample</code>. Bind extra parameters or scene inputs in the redeclaration.
+<code>SceneQuery.queryScene</code>. Bind extra parameters or scene inputs in the redeclaration.
 The query receives the same start-of-step pose and velocity as the solver and runs within the sampled advance.</p></html>"));
 end ArticulatedPlant;

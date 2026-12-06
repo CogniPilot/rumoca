@@ -5,7 +5,7 @@ package MicroduckSceneTests "In-model contact and load sampling for the articula
   import Scene = Rumoca.Systems.Humanoid.Microduck.SceneQuery;
 
   function sampleRamp "Four sole samples per foot against a finite workshop incline"
-    extends Scene.Sample;
+    extends Scene.queryScene;
     input Real slope "Rise per metre along world x";
     input Boolean support;
     input Real verticalLoad(unit="N") "Additional upward world force on the trunk";
