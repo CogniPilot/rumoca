@@ -272,6 +272,7 @@ struct ElementDefinition<'dae> {
     value: dae::ExprId<'dae>,
     domain: Option<dae::DomainId<'dae>>,
     point: usize,
+    expression_scalar: usize,
 }
 
 /// How to evaluate one scalar of an exact definition: `value`'s component
@@ -478,7 +479,7 @@ impl<'dae> SameTickDefinitions<'dae> {
                 value: element.value,
                 domain: element.domain,
                 point: element.point,
-                expression_scalar: 0,
+                expression_scalar: element.expression_scalar,
             });
         }
         Some(match definition.domain {

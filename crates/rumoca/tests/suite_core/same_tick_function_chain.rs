@@ -4,6 +4,44 @@
 
 use rumoca::Compiler;
 
+#[test]
+fn a_sampled_consumer_reads_every_matched_component_of_its_array() {
+    let source = r#"
+model MatchedSliceEvent
+  discrete Real effort(start=0,fixed=true);
+  Real arm[3,2];
+  discrete output Real load(start=0,fixed=true);
+equation
+  arm[1,:] = {1,2};
+  for i in 2:3 loop
+    arm[i,:] = {effort*i,effort*i+4};
+  end for;
+  when sample(0.125,0.125) then
+    effort = pre(effort) + 1;
+    load = sum(arm[:,2]);
+  end when;
+end MatchedSliceEvent;
+"#;
+    let compiled = Compiler::new()
+        .model("MatchedSliceEvent")
+        .compile_str(source, "MatchedSliceEvent.mo")
+        .unwrap();
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.375,
+            dt: Some(0.125),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(session.state().unwrap().values["load"], 0.0);
+    for (time, load) in [(0.125, 15.0), (0.25, 20.0), (0.375, 25.0)] {
+        session.advance_to(time).unwrap();
+        assert_eq!(session.state().unwrap().values["load"], load);
+    }
+}
+
 pub(super) const REFINE_FUNCTION: &str = r#"
   function refine
     input Real x;
