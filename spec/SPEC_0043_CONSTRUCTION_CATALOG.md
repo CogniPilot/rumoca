@@ -888,6 +888,14 @@ cannot be accessed concurrently, and outlives every native reference to it.
 This relation is a projection of the complete evaluation coordinate, not an
 identity inferred from matching function bodies or observed model behavior.
 
+A checked scalar action program may retain one successful error-only observation
+when Solve IR proves its entire read footprint is literal or declared parameter
+storage and each result is the failed predicate of its own unclocked action.
+The instance compares the exact parameter bits before reusing the successful
+zero action cells. A miss invalidates the retained result and runs the original
+checked program in the same phase. Failures, warnings, clock conditions, root
+conditions, and message captures acquire no reuse authority from this plan.
+
 An additive isolator derives a finite nonzero constant target coefficient and
 a compact weighted selection of target-independent source registers. Shared
 source subexpressions stay shared. Evaluation retains the original source

@@ -617,6 +617,9 @@ impl SolveRuntime {
                 model.problem.events.action_conditions.clone(),
             )?,
             event_action_active_row_indices: RefCell::new(Vec::new()),
+            parameter_assertion_receipts: Rc::new(RefCell::new(
+                solve::ParameterAssertionReceipts::new(model),
+            )),
             root_condition_plan,
             discrete_rhs: prepare(
                 |primary| &primary.discrete_rhs,

@@ -209,37 +209,62 @@ impl ScalarExecutionView<'_> {
         out: &mut [f64],
         context: RowEvalContext<'_>,
     ) -> Result<(), RuntimeSolveError> {
+        let receipts = &self.scalar.parameter_assertion_receipts;
+        let reuse = std::ptr::eq(rows.block, &self.scalar.event_action_conditions)
+            && !receipts.borrow().is_empty();
+        let mut values = Vec::new();
+        for (program, selected) in &selection.groups {
+            if reuse && receipts.borrow_mut().reuse(*program, point.p) {
+                fill_successful_action_outputs(*program, selected, out)?;
+                continue;
+            }
+            self.eval_selected_program(
+                rows,
+                (*program, selected),
+                point,
+                out,
+                context,
+                &mut values,
+            )?;
+            if reuse {
+                receipts
+                    .borrow_mut()
+                    .record(*program, point.p, selected, out);
+            }
+        }
+        Ok(())
+    }
+
+    fn eval_selected_program(
+        &self,
+        rows: SpecializedRows<'_>,
+        (program, selected): (usize, &[(usize, usize)]),
+        point: RowEvalPoint<'_>,
+        out: &mut [f64],
+        context: RowEvalContext<'_>,
+        values: &mut Vec<f64>,
+    ) -> Result<(), RuntimeSolveError> {
         let SpecializedRows {
             block,
             cache,
             failed,
         } = rows;
-        let mut values = Vec::new();
-        for (program, selected) in selection.groups.iter() {
-            let (program, selected) = (*program, &selected[..]);
-            if self.eval_lifecycle_program_outputs(block, program, point, &mut values)? {
-                copy_compiled_program_outputs(&values, program, selected, out)?;
-                continue;
-            }
-            if self.try_compiled_program_outputs(cache, program, selected, point, out)? {
-                continue;
-            }
-            failed.borrow_mut().remove(&program);
-            self.compile_cached_row(rows, program);
-            if self.try_compiled_program_outputs(cache, program, selected, point, out)? {
-                continue;
-            }
-            block.eval_row_outputs_unchecked_with_context(
-                program,
-                point.y,
-                point.p,
-                point.t,
-                context,
-                &mut values,
-            )?;
-            copy_interpreted_program_outputs(&values, program, selected, out)?;
-            self.compile_cached_row(rows, program);
+        if self.eval_lifecycle_program_outputs(block, program, point, values)? {
+            return copy_compiled_program_outputs(values, program, selected, out);
         }
+        if self.try_compiled_program_outputs(cache, program, selected, point, out)? {
+            return Ok(());
+        }
+        failed.borrow_mut().remove(&program);
+        self.compile_cached_row(rows, program);
+        if self.try_compiled_program_outputs(cache, program, selected, point, out)? {
+            return Ok(());
+        }
+        block.eval_row_outputs_unchecked_with_context(
+            program, point.y, point.p, point.t, context, values,
+        )?;
+        copy_interpreted_program_outputs(values, program, selected, out)?;
+        self.compile_cached_row(rows, program);
         Ok(())
     }
 
@@ -462,6 +487,21 @@ fn copy_compiled_program_outputs(
             ))
         })?;
         *slot = value;
+    }
+    Ok(())
+}
+
+fn fill_successful_action_outputs(
+    program: usize,
+    selected: &[(usize, usize)],
+    out: &mut [f64],
+) -> Result<(), RuntimeSolveError> {
+    for (row, _) in selected {
+        *out.get_mut(*row).ok_or_else(|| {
+            RuntimeSolveError::solve_ir(format!(
+                "action program {program} cannot write output {row}"
+            ))
+        })? = 0.0;
     }
     Ok(())
 }

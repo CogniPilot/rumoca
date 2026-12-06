@@ -373,6 +373,7 @@ struct ScalarExecutionInventory {
     root_condition_rows: PreparedScalarProgramBlock,
     event_action_conditions: PreparedScalarProgramBlock,
     event_action_active_row_indices: RefCell<Vec<usize>>,
+    parameter_assertion_receipts: Rc<RefCell<solve::ParameterAssertionReceipts>>,
     root_condition_plan: Option<RootConditionPlan>,
     discrete_rhs: PreparedScalarProgramBlock,
     /// Compiler-selected scalar rows for public observation, indexed once.

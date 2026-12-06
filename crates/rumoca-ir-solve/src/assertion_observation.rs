@@ -1,9 +1,11 @@
 //! Borrowed observation authority for one exact scalar-program invocation.
 
 mod execution_source;
+mod parameter_reuse;
 mod refresh;
 mod retained;
 pub use execution_source::{RetainedEventInvocation, RetainedEventProgram, SolveExecutionSource};
+pub use parameter_reuse::{ParameterAssertionReceipts, ParameterAssertionReuse};
 pub(crate) use refresh::RefreshAssertionDischarge;
 pub use retained::{
     RetainedAssertionAction, RetainedAssertionInputError, RetainedAssertionInvocation,

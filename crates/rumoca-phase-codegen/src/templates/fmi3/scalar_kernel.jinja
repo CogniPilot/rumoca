@@ -756,13 +756,34 @@ RMC_API void rmc_finish_assertion_observation(RmcModelAssertionContext* context,
 {%- endfor %}
 {%- endmacro %}
 
+{%- macro assertion_receipts(reuse) %}
+{%- for receipt in reuse %}
+static bool rmc_assertion_receipt_{{ receipt.program }}(ModelInstance* m) {
+    bool same_point = m->rmc_assertion_receipts[{{ loop.index0 }}]
+{%- for run in receipt.runs %}
+        && memcmp(m->p + {{ run.parameter_start }}, m->rmc_assertion_snapshot + {{ run.snapshot_start }}, {{ run.count }} * sizeof(double)) == 0
+{%- endfor %};
+    m->rmc_assertion_receipts[{{ loop.index0 }}] = same_point;
+    return same_point;
+}
+static void rmc_record_assertion_receipt_{{ receipt.program }}(ModelInstance* m) {
+{%- for run in receipt.runs %}
+    memcpy(m->rmc_assertion_snapshot + {{ run.snapshot_start }}, m->p + {{ run.parameter_start }}, {{ run.count }} * sizeof(double));
+{%- endfor %}
+    m->rmc_assertion_receipts[{{ loop.index0 }}] = true;
+}
+{%- endfor %}
+{%- endmacro %}
+
 {%- macro assertions(solve, fmi, messages, rows, prefix, observed_actions) %}
 {%- set covered = fmi.covered_public_assertion_programs|default([]) %}
+{%- set reuse = (fmi.parameter_assertion_reuse|default({})).programs|default([]) %}
 {%- set clock_covered = fmi.scalar_events.covered_clock_assertion_programs if fmi.scalar_events else [] %}
 {%- if fmi.assertions and solve.events.actions|length > 0 %}
 {{ message_support(rows, prefix, observed_actions|length > 0) }}
 {%- endif %}
 {{ observers(observed_actions) }}
+{{ assertion_receipts(reuse) }}
 {%- if fmi.accepted_assertions %}
 static {{ prefix }}Status rmc_check_error_assertions(ModelInstance* m, bool event_commit, bool ordinary, bool accepted{% if covered %}, bool assignments_checked{% endif %}) {
     (void)ordinary;
@@ -779,12 +800,16 @@ static {{ prefix }}Status check_assertions_at(ModelInstance* m, bool event_commi
 {%- for program in solve.events.action_plan.programs %}
 {%- if loop.index0 not in clock_covered %}
 {%- set clock_lane = fmi.scalar_events.action_clock_lanes[loop.index0] if fmi.scalar_events else none %}
+{%- set receipt = reuse | selectattr("program", "equalto", loop.index0) | first | default(none) %}
     {% if loop.index0 in covered %}if (!assignments_checked) {% endif -%}
-    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif %}{
+    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif -%}
+    {% if receipt %}if (!rmc_assertion_receipt_{{ receipt.program }}(m)) {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "actions", prefix ~ "Error") }}
 {%- endfor %}
+{% if receipt %}    if (!m->assertion_failed{% for action in receipt.action_indices %} && actions[{{ action }}] == 0.0{% endfor %}) rmc_record_assertion_receipt_{{ receipt.program }}(m);
+{%- endif %}
     }
 {%- endif %}
 {%- endfor %}
@@ -856,7 +881,9 @@ static {{ prefix }}Status report_warnings_at(ModelInstance* m, bool event_commit
     double actions[{{ solve.events.actions|length }}] = {0}; (void)actions;
 {%- for program in solve.events.action_plan.programs %}
 {%- set clock_lane = fmi.scalar_events.action_clock_lanes[loop.index0] if fmi.scalar_events else none %}
-    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif %}{
+{%- set receipt = reuse | selectattr("program", "equalto", loop.index0) | first | default(none) %}
+    {% if clock_lane is not none %}if (event_commit && m->p[{{ clock_lane }}] != 0.0) {% endif -%}
+    {% if receipt %}if (!rmc_assertion_receipt_{{ receipt.program }}(m)) {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "actions", prefix ~ "Error", observation_mode=2) }}
@@ -1336,6 +1363,15 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
 {#- Instance storage of the warning sites already reported. -#}
 {%- macro warning_fields(solve, fmi) -%}
 {%- if fmi.assertions and (solve.events.actions | selectattr("kind", "equalto", "Warning") | list | length > 0) %} bool rmc_warned[{{ solve.events.actions|length }}];{% endif -%}
+{%- endmacro %}
+
+{%- macro assertion_receipt_fields(fmi) -%}
+{%- set reuse = fmi.parameter_assertion_reuse|default({}) -%}
+{%- if reuse.programs|default([]) %} bool rmc_assertion_receipts[{{ reuse.programs|length }}]; double rmc_assertion_snapshot[{{ reuse.snapshot_cells }}];{% endif -%}
+{%- endmacro %}
+
+{%- macro reset_assertion_receipts(fmi) -%}
+{%- if (fmi.parameter_assertion_reuse|default({})).programs|default([]) %} memset(m->rmc_assertion_receipts, 0, sizeof(m->rmc_assertion_receipts));{% endif -%}
 {%- endmacro %}
 
 
