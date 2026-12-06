@@ -35,6 +35,8 @@ protected
     input Real terrain[65, 65] = zeros(65, 65);
     input Boolean wallManifolds = false;
     input MicroDuckFiniteArena.PolygonTopology topology = MicroDuckFiniteArena.PolygonTopology();
+    input Boolean boardwalk = false;
+    input Real boardwalkOrigin[3] = zeros(3);
     output Real jacobian[rowCapacity, dofs];
     output Real reference[rowCapacity];
     output Real regularization[rowCapacity];
@@ -51,6 +53,7 @@ protected
     Real finiteGap[contactSlots];
     Integer finiteBody[contactSlots];
     Integer finiteCount;
+    Boolean complete;
     Real ballPoint[3];
     Rumoca.Collision.ContactPoint ball;
     constant Integer parent[bodyCount] = MicroDuckContactRowsProbe.parent;
@@ -66,13 +69,8 @@ protected
     Real solverReference[contactSlots, 2];
     Real rowCount;
   algorithm
-    (meshPoint, meshGap, meshCountAtPlane) := Rumoca.Collision.MeshPlane.contactBatch(
-      vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation,
-      meshRadius, bodyOrigin, bodyRotation, planeOrigin, planeNormal, margin);
     basis := Rumoca.Collision.MeshPlane.contactFrame(planeNormal);
     contactBasis := {basis for i in 1:contactSlots};
-    ball := Rumoca.Collision.planeSphere(planeOrigin, planeNormal, bodyOrigin[bodyCount,:], zeros(3), ballRadius);
-    ballPoint := 0.5 * (ball.armB + bodyOrigin[bodyCount,:] + ball.armA);
     count := 0;
     pair := fill(1, contactSlots, 2);
     dimension := fill(3, contactSlots);
@@ -80,31 +78,45 @@ protected
     gap := zeros(contactSlots);
     friction := {{1,1,0.005,0.0001,0.0001} for i in 1:contactSlots};
     solverReference := {{0.02,1} for i in 1:contactSlots};
-    for mesh in 1:meshCount loop
-      for witness in 1:3 loop
-        if witness <= meshCountAtPlane[mesh] then
-          count := count + 1;
-          assert(count <= contactSlots, "Arena contact capacity exceeded");
-          pair[count, 2] := owner[mesh];
-          point[count, :] := meshPoint[mesh, witness, :];
-          gap[count] := meshGap[mesh, witness];
-        end if;
+    if not boardwalk then
+      (meshPoint, meshGap, meshCountAtPlane) := Rumoca.Collision.MeshPlane.contactBatch(
+        vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation,
+        meshRadius, bodyOrigin, bodyRotation, planeOrigin, planeNormal, margin);
+      for mesh in 1:meshCount loop
+        for witness in 1:3 loop
+          if witness <= meshCountAtPlane[mesh] then
+            count := count + 1;
+            assert(count <= contactSlots, "Arena contact capacity exceeded");
+            pair[count, 2] := owner[mesh];
+            point[count, :] := meshPoint[mesh, witness, :];
+            gap[count] := meshGap[mesh, witness];
+          end if;
+        end for;
       end for;
-    end for;
-    if ball.gap < 0 then
-      count := count + 1;
-      assert(count <= contactSlots, "Arena contact capacity exceeded");
-      pair[count, 2] := bodyCount;
-      dimension[count] := 6;
-      point[count, :] := ballPoint;
-      gap[count] := ball.gap;
-      friction[count, :] := {1,1,0.01,0.003,0.003};
-      solverReference[count, :] := {0.025,0.7};
+      ball := Rumoca.Collision.planeSphere(planeOrigin, planeNormal, bodyOrigin[bodyCount,:], zeros(3), ballRadius);
+      ballPoint := 0.5 * (ball.armB + bodyOrigin[bodyCount,:] + ball.armA);
+      if ball.gap < 0 then
+        count := count + 1;
+        assert(count <= contactSlots, "Arena contact capacity exceeded");
+        pair[count, 2] := bodyCount;
+        dimension[count] := 6;
+        point[count, :] := ballPoint;
+        gap[count] := ball.gap;
+        friction[count, :] := {1,1,0.01,0.003,0.003};
+        solverReference[count, :] := {0.025,0.7};
+      end if;
     end if;
-    if finiteArena then
-      (finitePoint, finiteNormal, finiteGap, finiteBody, finiteCount) := MicroDuckFiniteArena.contacts(
-        vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
-        bodyOrigin, bodyRotation, terrain, contactSlots, wallManifolds, topology);
+    if finiteArena or boardwalk then
+      if boardwalk then
+        (finitePoint, finiteNormal, finiteGap, finiteBody, finiteCount, complete) := boardwalkContacts(
+          vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
+          bodyOrigin, bodyRotation, boardwalkOrigin, margin);
+        assert(complete, "Boardwalk contact capacity exceeded");
+      else
+        (finitePoint, finiteNormal, finiteGap, finiteBody, finiteCount) := MicroDuckFiniteArena.contacts(
+          vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
+          bodyOrigin, bodyRotation, terrain, contactSlots, wallManifolds, topology);
+      end if;
       assert(count + finiteCount <= contactSlots, "Arena contact capacity exceeded");
       for i in 1:contactSlots loop
         if i > finiteCount then
@@ -124,4 +136,31 @@ protected
       solverReference, {{0.9,0.95,0.001,0.5,2} for i in 1:contactSlots}, frictionImpedanceRatio, 0.005);
     contactCounts := {count, rowCount};
   end contactSystem;
+
+  function boardwalkContacts
+    import Deck = Rumoca.Worlds.Ocean.Boardwalk;
+    input Real vertices[vertexCount,3];
+    input Real edgeStart[vertexCount+1];
+    input Real neighbor[edgeCount];
+    input Integer firstVertex[meshCount];
+    input Integer owner[meshCount];
+    input Real meshMount[meshCount,3];
+    input Real meshOrientation[meshCount,4];
+    input Real meshRadius[meshCount];
+    input Real bodyOrigin[bodyCount,3];
+    input Real bodyRotation[bodyCount,3,3];
+    input Real origin[3];
+    input Real margin;
+    output Real point[contactSlots,3];
+    output Real normal[contactSlots,3];
+    output Real gap[contactSlots];
+    output Integer body[contactSlots];
+    output Integer count;
+    output Boolean complete;
+  algorithm
+    (point, normal, gap, body, count, complete) := Rumoca.Collision.TriangulatedDeck.contacts(
+      vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
+      bodyOrigin, bodyRotation, Deck.facets, origin, Deck.gridMinimum, Deck.cellSize, Deck.cells,
+      Deck.cellFirst, Deck.cellFacets, Deck.heightRange, Deck.maximumHorizontalNormal, margin, contactSlots);
+  end boardwalkContacts;
 end MicroDuckArenaGround;

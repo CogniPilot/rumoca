@@ -51,6 +51,8 @@ model MicroDuckGroundStepProbe "Generate contacts, solve constrained motion and 
     input Real terrain[65, 65] = zeros(65, 65);
     input Boolean wallManifolds = false;
     input MicroDuckFiniteArena.PolygonTopology topology = MicroDuckFiniteArena.PolygonTopology();
+    input Boolean boardwalk = false;
+    input Real boardwalkOrigin[3] = zeros(3);
     output Real acceleration[dofs];
     output Real positionNext[positions];
     output Real velocityNext[dofs];
@@ -68,7 +70,8 @@ model MicroDuckGroundStepProbe "Generate contacts, solve constrained motion and 
       vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation,
       meshRadius, planeOrigin, planeNormal, margin, ballRadius, bodyOrigin, bodyRotation,
       bodyInverseWeight, jointAnchor, jointAxis, velocity, dryFriction, jointInverseWeight,
-      jointReference, jointImpedance, frictionImpedanceRatio, finiteArena, terrain, wallManifolds, topology);
+      jointReference, jointImpedance, frictionImpedanceRatio, finiteArena, terrain, wallManifolds, topology,
+      boardwalk, boardwalkOrigin);
     (acceleration, force, convergence, solverSteps) := ArticulatedContactProbe.solveRows(mass,
       jacobian, regularization, reference, free, frictionLimit, warmAcceleration, scaledTolerance);
     velocityNext := Integration.dampedVelocity(mass, velocity, mass * acceleration, damping, step);

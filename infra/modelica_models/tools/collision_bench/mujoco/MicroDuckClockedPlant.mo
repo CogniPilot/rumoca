@@ -35,6 +35,7 @@ equation
         neighbor, firstVertex, bodyIndex, meshMount, meshOrientation, meshRadius, planeOrigin,
         planeNormal, margin, ballRadius, bodyInverseWeight, dryFriction, jointInverseWeight,
         jointReference, jointImpedance, frictionImpedanceRatio, useWarmStart,
-        if pre(stepped) then pre(a) else initialAcceleration, finiteArena, terrain, wallManifolds, wallTopology);
+        if pre(stepped) then pre(a) else initialAcceleration, finiteArena, terrain, wallManifolds, wallTopology,
+        boardwalk, boardwalkOrigin);
   end when;
 end MicroDuckClockedPlant;

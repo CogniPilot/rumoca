@@ -36,6 +36,8 @@ partial model MicroDuckIntervalDynamics "Shared geometry, actuator settings and 
   input Real terrain[65,65] = zeros(65,65);
   input Boolean wallManifolds = false;
   input MicroDuckFiniteArena.PolygonTopology wallTopology;
+  parameter Boolean boardwalk = false "Use the finite Ocean boardwalk";
+  parameter Real boardwalkOrigin[3] = zeros(3) "Boardwalk origin in the plant's ENU frame";
 
 protected
   function advanceInterval
@@ -88,6 +90,8 @@ protected
     input Real terrain[65,65];
     input Boolean wallManifolds;
     input MicroDuckFiniteArena.PolygonTopology wallTopology;
+    input Boolean boardwalk = false;
+    input Real boardwalkOrigin[3] = zeros(3);
     output Real acceleration[dofs];
     output Real positionNext[positions];
     output Real velocityNext[dofs];
@@ -135,7 +139,8 @@ protected
           bodyPosition, bodyRotation, bodyInverseWeight, jointAnchor, jointAxis, velocityNext,
           dryFriction, jointInverseWeight, jointReference, jointImpedance, frictionImpedanceRatio,
           massMatrix, freeAcceleration, positionNext, damping,
-          if useWarmStart then acceleration else freeAcceleration, finiteArena, terrain, wallManifolds, wallTopology);
+          if useWarmStart then acceleration else freeAcceleration, finiteArena, terrain, wallManifolds, wallTopology,
+          boardwalk, boardwalkOrigin);
       assert(convergence > 0.5, "Constraint solver did not converge inside the policy interval");
     end for;
   end advanceInterval;

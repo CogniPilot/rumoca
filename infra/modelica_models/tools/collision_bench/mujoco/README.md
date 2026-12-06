@@ -631,3 +631,37 @@ rank-one variant, the native memory-move routine and WebAssembly
 memory-copy wrapper accounted for 27.3% of sampled user CPU cycles.
 The dense update equations are from the
 [MuJoCo 3.11.0 Cholesky update](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_util_solve.c#L95-L135).
+
+### Ocean boardwalk contact
+
+`MicroDuckBoardwalkPlant.mo` uses the indexed top triangles of the authored
+Ocean island planks and helipad footbridge. Its `boardwalkOrigin` locates
+the deck frame in the plant's east, north, up coordinates. The walking
+surface includes the authored plank gaps and ends at the outside edges.
+The Modelica provider uses one-sided deck triangles. The benchmark
+omits the lower island ground, rails and deck accessories.
+
+Regenerate the Modelica deck data from the pinned Ocean asset with
+`node extract-ocean-boardwalk.mjs BOARDWALK.glb Boardwalk.mo` from this
+directory. Build `MicroDuckBoardwalkGeometryProbe.mo` as an FMI 3 LS Wasm
+component with the Rumoca and Modelica Standard Library source roots. Run
+`node check-ocean-boardwalk.mjs GEOMETRY.fmu MICRODUCK_WEB JCO_MODULE`
+to check simultaneous contacts at different heights, alternating stance
+on the authored grade, the visible seam, and the footbridge and outside edges.
+
+Build the MuJoCo reference from the same boardwalk asset with Node and
+Playwright. Supply the Pollen MJLab directory containing
+`robot_allcollisions.xml` and its meshes. `REFERENCE.mjb` is the pinned
+Pollen reference used to verify that the inertial, actuator and solver
+parameters match. The script writes the generated comparison model to
+`OUTPUT.mjb`.
+
+```sh
+node build-boardwalk-reference.cjs BOARDWALK.glb POLLEN_MJLAB \
+  MUJOCO_PACKAGE REFERENCE.mjb OUTPUT.mjb
+```
+
+The reference uses closed convex solids for the 184 planks and 12
+footbridge components. Contact along those sidewalls may differ from
+the one-sided Modelica surface, even with the same deck layout and
+top vertex positions.
