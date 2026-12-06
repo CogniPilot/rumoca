@@ -178,6 +178,7 @@ protected
     Integer unused;
     Real support;
     Real padding;
+    Real span;
     Integer bin;
     Integer facet;
     Integer row;
@@ -201,12 +202,22 @@ protected
       return;
     end if;
     for axis in 1:2 loop
-      (unused,support) := MeshPlane.supportVertex(vertices,edgeStart,neighbor,first,rotation[axis,:]);
-      maximum[axis] := center[axis]+support+padding;
-      (unused,support) := MeshPlane.supportVertex(vertices,edgeStart,neighbor,first,-rotation[axis,:]);
-      minimum[axis] := center[axis]-support-padding;
+      // Only tighten a hull bound when it can exclude a grid cell. Project
+      // the bounding sphere onto this world axis, allowing for rounded
+      // rotation-matrix rows. The triangle tests still use the exact hull.
+      span := radius*sqrt(rotation[axis,:]*rotation[axis,:])+padding+1e-12*(1+radius+abs(center[axis]));
+      minimum[axis] := center[axis]-span;
+      maximum[axis] := center[axis]+span;
       lower[axis] := max(1, 1+integer(floor((minimum[axis]-gridMinimum[axis])/cellSize)));
       upper[axis] := min(cells[axis], 1+integer(floor((maximum[axis]-gridMinimum[axis])/cellSize)));
+      if lower[axis]<upper[axis] then
+        (unused,support) := MeshPlane.supportVertex(vertices,edgeStart,neighbor,first,rotation[axis,:]);
+        maximum[axis] := center[axis]+support+padding;
+        (unused,support) := MeshPlane.supportVertex(vertices,edgeStart,neighbor,first,-rotation[axis,:]);
+        minimum[axis] := center[axis]-support-padding;
+        lower[axis] := max(1, 1+integer(floor((minimum[axis]-gridMinimum[axis])/cellSize)));
+        upper[axis] := min(cells[axis], 1+integer(floor((maximum[axis]-gridMinimum[axis])/cellSize)));
+      end if;
     end for;
     tested := zeros(size(facets,1));
     row := lower[2];
