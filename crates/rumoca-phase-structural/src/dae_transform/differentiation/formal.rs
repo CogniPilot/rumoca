@@ -15,6 +15,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             dae::CoordinateView::Derivative(id) => (id.index(), usize::from(order) + 1),
             dae::CoordinateView::Binder(_) => return Ok(Some(Derivative::Zero)),
             dae::CoordinateView::Parameter(_)
+            | dae::CoordinateView::Input(_)
             | dae::CoordinateView::Time
             | dae::CoordinateView::FunctionParameter(_) => return Ok(None),
             _ => return Err(unsupported("formal derivative coordinate", 0, provenance)),
