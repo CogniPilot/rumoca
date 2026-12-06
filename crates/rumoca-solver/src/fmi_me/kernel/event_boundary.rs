@@ -1,8 +1,8 @@
 //! Component-owned processing of one Modelica event boundary.
 
 use super::{
-    MeError, SolveMeKernel, advance_states_to_event_probe, event_right_limit_state_derivatives,
-    event_update_application_time,
+    MeError, SolveMeKernel, StateTimeCoincidence, advance_states_to_event_probe,
+    event_right_limit_state_derivatives, event_update_application_time,
 };
 use crate::{
     runtime::{
@@ -18,6 +18,10 @@ pub(super) struct EventBoundaryOutcome {
 
 pub(super) fn event_boundary_horizon(event: RuntimeEventStop, target: f64, horizon: f64) -> f64 {
     match (event.pre_mode, event.observe_right_limit) {
+        // (a time relation crossing at this instant is read past it: as far as a time event's)
+        (EventPreMode::EventEntry | EventPreMode::Fixed, _) if event.relation_right_limit => {
+            horizon
+        }
         (EventPreMode::EventEntry | EventPreMode::Fixed, _) => target,
         (EventPreMode::FollowCurrent, true) => horizon,
         (EventPreMode::FollowCurrent, false) => target,
@@ -39,10 +43,43 @@ impl SolveMeKernel {
         {
             self.apply_event_right_limit(event_time, right_time, event)?;
             Some(right_time)
+        } else if event.relation_right_limit
+            && !self.state_time_coincidence.is_consumed()
+            && self.termination.is_none()
+            && right_time > event_time
+        {
+            // (Not where a root is found again at an instant whose scheduled
+            // events are done already: the relation was read then. Nor after
+            // a tick that terminated the simulation: nothing follows it.)
+            // The instant's own event is done: the clock ticked at the instant.
+            // A scheduled time event shares it; its relation (`time > c`) is
+            // false at the instant itself and is read past it now, as that
+            // event alone would be (MLS 3.7 §8.5: every event of an instant).
+            // The tick's own rows and actions ran at the instant and stay as
+            // they are, its reinitializations too: this pass is an event
+            // after the tick's. It enters from what the tick committed (no
+            // entry snapshot of the tick's to go back to) and settles what no
+            // clock owns.
+            let entry_y = self.boundary_event_pre_y.take();
+            let entry_p = self.boundary_event_pre_p.take();
+            let coincidence = std::mem::replace(
+                &mut self.state_time_coincidence,
+                StateTimeCoincidence::Unconsumed,
+            );
+            let applied = self.apply_event_right_limit(
+                event_time,
+                right_time,
+                RuntimeEventStop::static_event(EventPreMode::FollowCurrent),
+            );
+            self.state_time_coincidence = coincidence;
+            self.boundary_event_pre_y = entry_y;
+            self.boundary_event_pre_p = entry_p;
+            applied?;
+            Some(right_time)
         } else {
             None
         };
-        let final_t = if event.observe_right_limit {
+        let final_t = if event.observe_right_limit || right_limit_t.is_some() {
             right_time
         } else {
             event_time
