@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use super::{ExactRefreshAssignmentSchedule, RefreshPlan, StagedRefreshStep};
-use crate::{ContinuousStructuralArtifacts, PreParamSource, SolveLayout, SolveProblem};
+use crate::{ContinuousStructuralArtifacts, PreParamSource, ScalarSlot, SolveLayout, SolveProblem};
 
 /// Solver coordinates an assignment-only refresh can write, grouped into contiguous ranges.
 pub struct DirectRefreshEffects {
@@ -211,6 +211,78 @@ impl SolveProblem {
             runs: contiguous_runs(targets),
             history_independent,
         })
+    }
+
+    /// The exact assignment route of a successful algebraic refresh can be
+    /// reused after the public observation rows write disjoint parameters.
+    /// The executor must still repeat a refresh whose direct route did not
+    /// finish, including one that returned successfully through projection.
+    pub(crate) fn reuses_public_observation_refresh(
+        &self,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> bool {
+        if self.discrete.observation_refresh_reads_y
+            || self
+                .continuous
+                .reduced_chart_set
+                .charts
+                .iter()
+                .any(|chart| chart.plan.is_some())
+        {
+            return false;
+        }
+        let Some(writes) = self
+            .discrete
+            .observation_refresh
+            .iter()
+            .enumerate()
+            .filter(|&(_, selected)| *selected)
+            .map(|(row, _)| match self.discrete.update_targets.get(row) {
+                Some(ScalarSlot::P { index, .. }) => Some(*index),
+                _ => None,
+            })
+            .collect::<Option<BTreeSet<_>>>()
+        else {
+            return false;
+        };
+        if writes.is_empty() {
+            return false;
+        }
+
+        let owners = &self.continuous.refresh_owners;
+        let plan = owners.algebraic();
+        let Ok(steps) = owners.staged_refresh_steps(plan, plan.stage_schedule(structural)) else {
+            return false;
+        };
+        let state_count = self.solve_layout.state_scalar_count();
+        owners.assignments_replay_settled_coordinate(&steps)
+            && steps.iter().all(|step| {
+                let StagedRefreshStep::Assignments(schedule) = step else {
+                    return false;
+                };
+                schedule.program_ids().iter().all(|&id| {
+                    let Some(assignment) = owners.exact_assignment_program(id) else {
+                        return false;
+                    };
+                    if assignment
+                        .target_indices()
+                        .iter()
+                        .any(|&index| index < state_count)
+                    {
+                        return false;
+                    }
+                    assignment
+                        .bind_source(&self.continuous.implicit_rhs)
+                        .ok()
+                        .and_then(|bound| bound.source_prefix().ok())
+                        .is_some_and(|prefix| {
+                            crate::linear_op::program_effects::success_can_be_reused(prefix)
+                                && crate::program_parameter_indices(prefix)
+                                    .iter()
+                                    .all(|index| !writes.contains(index))
+                        })
+                })
+            })
     }
 
     /// The first derivative stage has only held-parameter dependencies and its

@@ -495,13 +495,20 @@ impl FmiCCodegenView {
             &crate::assertion_observation::RefreshAssertionDischarge::derive(self.model())
                 .is_some(),
         )?;
+        entries.serialize_entry(
+            "reuse_public_observation_refresh",
+            &(matches!(self.profile, Profile::ScalarEvents(..))
+                && self
+                    .problem()
+                    .reuses_public_observation_refresh(&self.artifacts().continuous.structural)),
+        )?;
         Ok(())
     }
 }
 
 impl Serialize for FmiCCodegenView {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_map(Some(22))?;
+        let mut entries = serializer.serialize_map(Some(23))?;
         self.serialize_entries(&mut entries)?;
         entries.end()
     }

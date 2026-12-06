@@ -603,7 +603,11 @@ static {{ prefix }}Status rmc_observation_rows(ModelInstance* m, bool* changed) 
    until they agree. */
 static {{ prefix }}Status rmc_observe(ModelInstance* m) {
     bool changed = false;
+{%- if fmi.reuse_public_observation_refresh %}
+    if (rmc_observation_rows(m, &changed) != {{ prefix }}OK || rmc_refresh_after_observation(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- else %}
     if (rmc_observation_rows(m, &changed) != {{ prefix }}OK || refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
 {%- if ev.observation_reads_y %}
     for (size_t round = 0; round < {{ schedule.fixed_point_cap }}; ++round) {
         changed = false;

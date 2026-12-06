@@ -418,6 +418,24 @@ fn a_history_copy_keeps_the_projection_only_while_the_refresh_reads_no_history()
 }
 
 #[test]
+fn disjoint_public_observations_keep_the_direct_algebraic_refresh() {
+    let component = algebraic_component_with_history(0);
+    let model = component.runtime_view().model();
+    let artifacts = &model.artifacts.continuous.structural;
+    let mut problem = model.problem.clone();
+    problem.discrete.observation_refresh = vec![true];
+    problem.discrete.update_targets = vec![crate::scalar_slot_p(0)];
+    assert!(problem.reuses_public_observation_refresh(artifacts));
+
+    problem.discrete.update_targets[0] = crate::scalar_slot_p(1);
+    assert!(!problem.reuses_public_observation_refresh(artifacts));
+
+    problem.discrete.update_targets[0] = crate::scalar_slot_p(0);
+    problem.discrete.observation_refresh_reads_y = true;
+    assert!(!problem.reuses_public_observation_refresh(artifacts));
+}
+
+#[test]
 fn endpoint_remainder_requires_the_predecessors_own_dependencies_to_be_settled() {
     let proof_for = |first: usize| {
         let mut full = two_row_dynamic_plan();

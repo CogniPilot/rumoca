@@ -234,6 +234,49 @@ impl ContinuousRefreshOwners {
         Some(expected)
     }
 
+    /// All programs settle this same coordinate when replayed. In particular,
+    /// a warm-start sweep cannot read a target before its final owner writes.
+    pub(super) fn assignments_replay_settled_coordinate(
+        &self,
+        steps: &[StagedRefreshStep<'_>],
+    ) -> bool {
+        let Some(inventory) = self.assignment_inventory(steps) else {
+            return false;
+        };
+        let targets = inventory.iter().map(|&(_, index)| index).collect();
+        let mut available = std::collections::BTreeSet::new();
+        let mut settled = super::SettledIntervals::default();
+        for step in steps {
+            let StagedRefreshStep::Assignments(schedule) = step else {
+                return false;
+            };
+            for &id in schedule.program_ids() {
+                let Some(program) = self.exact_assignment_program(id) else {
+                    return false;
+                };
+                if program
+                    .target_indices()
+                    .iter()
+                    .enumerate()
+                    .any(|(lane, &target)| {
+                        program
+                            .assignment_y_dependencies(lane)
+                            .is_none_or(|reads| reads.contains(target))
+                    })
+                    || !super::exact_assignment_program_is_causal(
+                        program,
+                        &targets,
+                        &mut available,
+                        &mut settled,
+                    )
+                {
+                    return false;
+                }
+            }
+        }
+        !available.is_empty() && available == targets
+    }
+
     fn append_stage_steps<'a>(
         &'a self,
         plan: &'a RefreshPlan,
