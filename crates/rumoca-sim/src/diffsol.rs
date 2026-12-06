@@ -42,6 +42,7 @@ fn configured_integrator(
     setup: rumoca_solver::fmi_me::MeNumericalSetup,
     options: crate::backend_options::ValidatedOptions,
     observation: Option<rumoca_solver::fmi_me::numerical_observation::AdapterWriter>,
+    work: Option<rumoca_solver::fmi_me::MeWorkCountsSink>,
 ) -> Result<Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend>, SimError> {
     let config = match options {
         crate::backend_options::ValidatedOptions::Defaults => {
@@ -72,7 +73,11 @@ fn configured_integrator(
     };
     match config.method {
         rumoca_solver_diffsol::DiffsolMethod::Bdf => Ok(
-            rumoca_solver_diffsol::model_exchange_integrator_with_observation(setup, observation),
+            rumoca_solver_diffsol::model_exchange_integrator_with_work_counts(
+                setup,
+                observation,
+                work,
+            ),
         ),
     }
 }

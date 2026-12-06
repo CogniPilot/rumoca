@@ -38,6 +38,7 @@ fn rk45_integrator(
     setup: rumoca_solver::fmi_me::MeNumericalSetup,
     options: crate::backend_options::ValidatedOptions,
     observation: Option<rumoca_solver::fmi_me::numerical_observation::AdapterWriter>,
+    _work: Option<rumoca_solver::fmi_me::MeWorkCountsSink>,
 ) -> Result<Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend + 'static>, SimError> {
     if !matches!(
         options,
@@ -71,6 +72,7 @@ fn velimplicit_integrator(
     setup: rumoca_solver::fmi_me::MeNumericalSetup,
     options: crate::backend_options::ValidatedOptions,
     observation: Option<rumoca_solver::fmi_me::numerical_observation::AdapterWriter>,
+    _work: Option<rumoca_solver::fmi_me::MeWorkCountsSink>,
 ) -> Result<Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend + 'static>, SimError> {
     let config = match options {
         crate::backend_options::ValidatedOptions::Defaults => {
@@ -108,6 +110,7 @@ fn fixed_step_integrator(
     setup: rumoca_solver::fmi_me::MeNumericalSetup,
     options: crate::backend_options::ValidatedOptions,
     observation: Option<rumoca_solver::fmi_me::numerical_observation::AdapterWriter>,
+    _work: Option<rumoca_solver::fmi_me::MeWorkCountsSink>,
 ) -> Result<Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend + 'static>, SimError> {
     let config = match options {
         crate::backend_options::ValidatedOptions::Defaults => {

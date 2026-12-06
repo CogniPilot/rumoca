@@ -25,6 +25,7 @@ pub(crate) type IntegratorBuilder = fn(
     MeNumericalSetup,
     crate::backend_options::ValidatedOptions,
     Option<AdapterWriter>,
+    Option<rumoca_solver::fmi_me::MeWorkCountsSink>,
 ) -> Result<Box<dyn MeIntegratorBackend + 'static>, SimError>;
 
 /// An integrator plugin factory with the method name a run records.
@@ -201,16 +202,18 @@ pub(crate) fn simulate_artifact(
         }
         return Ok(host.finish());
     }
-    let (plugin, writer) = plugin_for_host_with_observation(
+    let work = rumoca_solver::fmi_me::MeWorkCountsSink::new();
+    let (plugin, writer) = plugin_for_host_with_work_counts(
         &host,
         opts,
         integrator,
         observation,
         ConstructionPurpose::SelectedRun,
+        Some(work.clone()),
     )?;
     let mut session = host.into_session_with_numerical_observation(plugin, writer)?;
     session.run_to_stop(&mut cursor)?;
-    Ok(session.finish())
+    Ok(with_work_counts(session.finish(), &work))
 }
 
 pub(crate) fn default_step_size(opts: &SimOptions) -> f64 {
@@ -239,13 +242,34 @@ pub(crate) fn plugin_for_host(
 /// Naming the existing tuple changes no construction, ownership or error ordering.
 type ObservedPlugin = (Option<Box<dyn MeIntegratorBackend>>, Option<HostWriter>);
 
-/// Associate only the actual construction, after the existing setup succeeds.
+/// The run's result with the work counts its backend published, if it keeps any.
+pub(crate) fn with_work_counts(
+    mut result: rumoca_solver::SimResult,
+    work: &rumoca_solver::fmi_me::MeWorkCountsSink,
+) -> rumoca_solver::SimResult {
+    result.work_counts = work.get();
+    result
+}
+
 pub(crate) fn plugin_for_host_with_observation(
     host: &rumoca_solver::fmi_me::session::MeComponentHost<'_>,
     opts: &SimOptions,
     integrator: IntegratorFactory,
     observation: Option<&SettingsCollector>,
     purpose: ConstructionPurpose,
+) -> Result<ObservedPlugin, SimError> {
+    plugin_for_host_with_work_counts(host, opts, integrator, observation, purpose, None)
+}
+
+/// Associate only the actual construction, after the existing setup succeeds. A
+/// backend that keeps statistics publishes its work to `work`.
+pub(crate) fn plugin_for_host_with_work_counts(
+    host: &rumoca_solver::fmi_me::session::MeComponentHost<'_>,
+    opts: &SimOptions,
+    integrator: IntegratorFactory,
+    observation: Option<&SettingsCollector>,
+    purpose: ConstructionPurpose,
+    work: Option<rumoca_solver::fmi_me::MeWorkCountsSink>,
 ) -> Result<ObservedPlugin, SimError> {
     let configured = crate::backend_options::validate_for_backend(opts, integrator.backend)?;
     if host.state_count() == 0 {
@@ -271,7 +295,7 @@ pub(crate) fn plugin_for_host_with_observation(
         None => (None, None),
     };
     rumoca_solver::note_integrator(integrator.method);
-    let plugin = (integrator.build)(setup, configured, adapter_writer)?;
+    let plugin = (integrator.build)(setup, configured, adapter_writer, work)?;
     if let Some(writer) = &host_writer {
         writer.construction(integrator.backend, purpose, SettingsStage::Constructed);
     }

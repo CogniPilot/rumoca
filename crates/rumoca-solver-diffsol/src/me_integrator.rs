@@ -23,8 +23,8 @@ use diffsol::{
 };
 use rumoca_solver::fmi_me::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
-    MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate,
-    accepted_interval_contains, accepted_step_roundoff,
+    MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate, MeWorkCounts,
+    MeWorkCountsSink, accepted_interval_contains, accepted_step_roundoff,
 };
 use self_cell::self_cell;
 
@@ -37,6 +37,8 @@ const METHOD: &str = "diffsol-bdf";
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod work_counts_tests;
 
 type RhsFn = Box<dyn Fn(&Vector, &Vector, Scalar, &mut Vector)>;
 type JacobianFn = Box<dyn Fn(&Vector, &Vector, Scalar, &Vector, &mut Vector)>;
@@ -94,7 +96,65 @@ pub fn model_exchange_integrator_with_observation(
     setup: MeNumericalSetup,
     observation: Option<AdapterWriter>,
 ) -> Box<dyn MeIntegratorBackend + 'static> {
-    Box::new(DiffsolBdfIntegrator::new(setup, observation))
+    model_exchange_integrator_with_work_counts(setup, observation, None)
+}
+
+/// Construct the same numerical method, also publishing its running work totals
+/// to `work` (measurement only; see `rumoca_solver::fmi_me::work_counts`).
+#[must_use]
+pub fn model_exchange_integrator_with_work_counts(
+    setup: MeNumericalSetup,
+    observation: Option<AdapterWriter>,
+    work: Option<MeWorkCountsSink>,
+) -> Box<dyn MeIntegratorBackend + 'static> {
+    Box::new(DiffsolBdfIntegrator::new(setup, observation, work))
+}
+
+/// Host evaluations this backend asked for, kept across method rebuilds.
+#[derive(Default)]
+struct HostCalls {
+    rhs: Rc<Cell<u64>>,
+    jacobian_products: Rc<Cell<u64>>,
+}
+
+/// One run's totals. Diffsol's statistics restart with every method, and the
+/// backend builds a new method at each (re)initialization, so the statistics of
+/// replaced methods are kept here; host calls are counted across all of them.
+#[derive(Default)]
+struct WorkTotals {
+    replaced: MeWorkCounts,
+    calls: HostCalls,
+}
+
+impl WorkTotals {
+    /// The current method is about to be replaced: keep what it did.
+    fn replace_method(&mut self, current: MeWorkCounts) {
+        self.replaced = self.replaced.plus(current);
+    }
+
+    /// The run so far, given the current method's statistics.
+    fn total(&self, current: MeWorkCounts) -> MeWorkCounts {
+        self.replaced.plus(current).plus(MeWorkCounts {
+            rhs_evaluations: self.calls.rhs.get(),
+            jacobian_products: self.calls.jacobian_products.get(),
+            ..MeWorkCounts::default()
+        })
+    }
+}
+
+/// Diffsol's statistics for one method as work counts. Diffsol rejects an
+/// attempt either at the error test or when its Newton solve fails.
+fn counts_of(stats: &diffsol::ode_solver::bdf::BdfStatistics) -> MeWorkCounts {
+    let count = |value: usize| u64::try_from(value).unwrap_or(u64::MAX);
+    MeWorkCounts {
+        steps: count(stats.number_of_steps),
+        rejected_steps: count(stats.number_of_error_test_failures)
+            .saturating_add(count(stats.number_of_nonlinear_solver_fails)),
+        factorizations: count(stats.number_of_linear_solver_setups),
+        newton_iterations: count(stats.number_of_nonlinear_solver_iterations),
+        newton_failures: count(stats.number_of_nonlinear_solver_fails),
+        ..MeWorkCounts::default()
+    }
 }
 
 struct DiffsolBdfIntegrator {
@@ -103,17 +163,46 @@ struct DiffsolBdfIntegrator {
     derivatives: Option<Rc<MeDerivativeHandle>>,
     solver: Option<BdfCell>,
     accepted_interval: Option<AcceptedInterval>,
+    work: Option<MeWorkCountsSink>,
+    totals: WorkTotals,
 }
 
 impl DiffsolBdfIntegrator {
-    fn new(setup: MeNumericalSetup, observation: Option<AdapterWriter>) -> Self {
+    fn new(
+        setup: MeNumericalSetup,
+        observation: Option<AdapterWriter>,
+        work: Option<MeWorkCountsSink>,
+    ) -> Self {
         Self {
             setup,
             observation,
             derivatives: None,
             solver: None,
             accepted_interval: None,
+            work,
+            totals: WorkTotals::default(),
         }
+    }
+
+    /// Diffsol's own statistics for the current method (zeros before the first).
+    fn method_counts(&self) -> MeWorkCounts {
+        self.solver
+            .as_ref()
+            .map_or_else(MeWorkCounts::default, |solver| {
+                solver.with_dependent(|_, method| counts_of(method.get_statistics()))
+            })
+    }
+
+    /// Publish the run's totals so far, if the owner asked for them.
+    fn publish_work(&self) {
+        if let Some(work) = &self.work {
+            work.set(self.totals.total(self.method_counts()));
+        }
+    }
+
+    fn count_rhs(&self) {
+        let rhs = &self.totals.calls.rhs;
+        rhs.set(rhs.get().saturating_add(1));
     }
 
     fn rebuild(
@@ -142,7 +231,9 @@ impl DiffsolBdfIntegrator {
             absolute_tolerances,
             self.setup.initial_step_hint().unwrap_or(1.0e-3),
             self.observation.as_ref(),
+            &self.totals.calls,
         )?;
+        self.count_rhs();
         let initial_derivatives = derivatives
             .derivatives(point.time(), point.states())
             .map_err(MeIntegrationError::from)?;
@@ -162,8 +253,10 @@ impl DiffsolBdfIntegrator {
             return Err(MeIntegrationError::DerivativeRefused);
         }
         self.derivatives = Some(derivatives);
+        self.totals.replace_method(self.method_counts());
         self.solver = Some(solver);
         self.accepted_interval = None;
+        self.publish_work();
         if let Some(observation) = &self.observation {
             observation.initialized();
         }
@@ -243,6 +336,7 @@ impl DiffsolBdfIntegrator {
                 problem.atol.as_slice(),
             );
         }
+        self.count_rhs();
         let values = derivatives
             .derivatives(point.time(), point.states())
             .map_err(MeIntegrationError::from)?;
@@ -292,6 +386,25 @@ impl MeIntegratorBackend for DiffsolBdfIntegrator {
     }
 
     fn advance(
+        &mut self,
+        request: &MeAdvanceRequest,
+    ) -> Result<MeStepCandidate, MeIntegrationError> {
+        let result = self.advance_once(request);
+        self.publish_work();
+        result
+    }
+
+    fn sample(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {
+        self.sample_accepted(time, states)
+    }
+
+    fn truncate_reset(&mut self, point: &MeContinuousPoint) -> Result<(), MeIntegrationError> {
+        self.truncate_reset_in_place(point)
+    }
+}
+
+impl DiffsolBdfIntegrator {
+    fn advance_once(
         &mut self,
         request: &MeAdvanceRequest,
     ) -> Result<MeStepCandidate, MeIntegrationError> {
@@ -350,7 +463,7 @@ impl MeIntegratorBackend for DiffsolBdfIntegrator {
         Ok(candidate)
     }
 
-    fn sample(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {
+    fn sample_accepted(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {
         let interval = self.accepted_interval.as_ref().ok_or_else(|| {
             MeIntegrationError::numerical(
                 METHOD,
@@ -388,7 +501,10 @@ impl MeIntegratorBackend for DiffsolBdfIntegrator {
         })
     }
 
-    fn truncate_reset(&mut self, point: &MeContinuousPoint) -> Result<(), MeIntegrationError> {
+    fn truncate_reset_in_place(
+        &mut self,
+        point: &MeContinuousPoint,
+    ) -> Result<(), MeIntegrationError> {
         let derivatives = self.derivatives.as_ref().cloned().ok_or_else(|| {
             MeIntegrationError::numerical(
                 METHOD,
@@ -412,6 +528,7 @@ fn build_problem(
     absolute_tolerances: Vec<f64>,
     initial_step: f64,
     observation: Option<&AdapterWriter>,
+    calls: &HostCalls,
 ) -> Result<BdfProblem, MeIntegrationError> {
     let initial = try_copy(point.states(), "BDF initial point")?;
     if derivatives.state_jacobian_columns().is_none() {
@@ -422,12 +539,15 @@ fn build_problem(
         ));
     }
     let rhs_derivatives = Rc::clone(&derivatives);
+    let rhs_calls = Rc::clone(&calls.rhs);
     let rhs: RhsFn = Box::new(move |state, _parameters, time, output| {
+        rhs_calls.set(rhs_calls.get().saturating_add(1));
         rhs_derivatives.derivatives_into(time, state.as_slice(), output.as_mut_slice());
     });
     let jacobian_derivatives = derivatives;
     let probing = Rc::new(Cell::new(true));
     let jacobian_probe = Rc::clone(&probing);
+    let jacobian_products = Rc::clone(&calls.jacobian_products);
     // Diffsol finds the Jacobian's nonzeros by probing the action with one
     // seeded column at a time. The probe answers from the component's
     // certified state-Jacobian relation (Solve IR), so the coloring is as
@@ -443,6 +563,7 @@ fn build_problem(
             );
             return;
         }
+        jacobian_products.set(jacobian_products.get().saturating_add(1));
         jacobian_derivatives.solver_jacobian_action_into(
             time,
             state.as_slice(),
