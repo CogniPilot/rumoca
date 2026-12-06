@@ -177,3 +177,33 @@ pub fn structural_integer_value(var: &flat::Variable, flat: &flat::Model) -> Opt
         _ => None,
     }
 }
+
+/// Whether `var`'s resolved effective type is known and is not Integer, so
+/// its binding need not be evaluated to learn it holds no Integer vector (a
+/// Real table, for example). An unresolved type decides nothing.
+fn declared_non_integer(var: &flat::Variable, flat: &flat::Model) -> bool {
+    flat.effective_types
+        .get(&var.type_id)
+        .is_some_and(|effective| effective.canonical_type() != flat.predefined_types.integer)
+}
+
+/// The elements of a one-dimensional Integer `constant`/`parameter` whose
+/// binding is structurally constant, under the same rules as
+/// [`structural_integer_value`]: `final parameter Integer idx[:] = f(m)` with
+/// `f` and `m` evaluable at translation. `None` for any other variable, and for
+/// a binding with a non-Integer element.
+pub fn structural_integer_vector(var: &flat::Variable, flat: &flat::Model) -> Option<Vec<i64>> {
+    if var.dims.len() != 1 || declared_non_integer(var, flat) {
+        return None;
+    }
+    match (StructuralBindings { flat, depth: 0 }).value(var)? {
+        crate::constant::Value::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                crate::constant::Value::Integer(value) => Some(*value),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    }
+}

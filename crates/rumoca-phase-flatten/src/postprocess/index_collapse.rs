@@ -270,6 +270,10 @@ struct KnownFlatVars {
     /// The same compile-time values keyed by exact occurrence, so a subscript
     /// reference folds without depending on how its name is spelled.
     integer_values_by_occurrence: rustc_hash::FxHashMap<rumoca_core::InstanceId, i64>,
+    /// Compile-time elements of one-dimensional Integer `constant`/`parameter`
+    /// vectors, so `x[idx[k]]` folds once the `for` index `k` is expanded:
+    /// MSL's `iSymmetricalComponent[indexNonPos[k]]` reads such a vector.
+    integer_vectors: rustc_hash::FxHashMap<String, Vec<i64>>,
 }
 
 impl KnownFlatVars {
@@ -322,6 +326,14 @@ impl KnownFlatVars {
         let integer_values_by_occurrence = structural_values()
             .map(|(_, instance_id, value)| (instance_id, value))
             .collect();
+        let integer_vectors = flat
+            .variables
+            .iter()
+            .filter_map(|(name, var)| {
+                rumoca_eval_flat::flat_int::structural_integer_vector(var, flat)
+                    .map(|values| (name.as_str().to_string(), values))
+            })
+            .collect();
         Self {
             names,
             record_instances,
@@ -346,6 +358,7 @@ impl KnownFlatVars {
             occurrences: occurrence_graph::OccurrenceGraph::build(flat),
             integer_values,
             integer_values_by_occurrence,
+            integer_vectors,
         }
     }
 
@@ -362,6 +375,13 @@ impl KnownFlatVars {
     /// Compile-time integer value of a `constant`/`parameter` flat variable.
     fn integer_value(&self, name: &str) -> Option<i64> {
         self.integer_values.get(name).copied()
+    }
+
+    /// Element `index` (1-based, MLS §10.5) of a compile-time Integer vector.
+    fn integer_vector_element(&self, name: &str, index: i64) -> Option<i64> {
+        let values = self.integer_vectors.get(name)?;
+        let offset = usize::try_from(index.checked_sub(1)?).ok()?;
+        values.get(offset).copied()
     }
 
     /// Exact structured occurrence for a scalarized record base.
@@ -982,6 +1002,18 @@ fn fold_subscript_expr(
         } if subscripts.is_empty() => known_flat_vars
             .occurrence_integer_value(expr)
             .or_else(|| known_flat_vars.integer_value(name.as_str())),
+        rumoca_core::Expression::VarRef {
+            name, subscripts, ..
+        } => match subscripts.as_slice() {
+            [rumoca_core::Subscript::Index { value, .. }] => {
+                known_flat_vars.integer_vector_element(name.as_str(), *value)
+            }
+            [rumoca_core::Subscript::Expr { expr, .. }] => {
+                let index = fold_subscript_expr(expr, known_flat_vars, depth + 1)?;
+                known_flat_vars.integer_vector_element(name.as_str(), index)
+            }
+            _ => None,
+        },
         rumoca_core::Expression::Binary { op, lhs, rhs, .. } => {
             let lhs = fold_subscript_expr(lhs, known_flat_vars, depth + 1)?;
             let rhs = fold_subscript_expr(rhs, known_flat_vars, depth + 1)?;
