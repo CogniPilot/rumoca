@@ -90,14 +90,14 @@ package SailingTactics "Fleet course decisions for the Hobie 16"
     end for;
   end chooseCourse;
 
-  function newBreach "Detect a new give-way incident or contact with a course mark"
+  function newBreach "Penalty turns owed for a new give-way incident (two, RRS 44.1) or contact with a course mark (one)"
     input Real own[2],heading,upwind,traffic[:,9],contact[size(traffic,1)],previous[size(traffic,1)],mark,previousMark;
-    output Real penalty;
+    output Real penalty "Turns owed: 2 for a give-way incident, 1 for a mark touch alone, 0 for none";
   algorithm
     penalty:=if mark>1 and previousMark<=1 then 1 else 0;
     for i in 1:size(traffic,1) loop
       if traffic[i,1]>.5 and traffic[i,9]<1.5 and contact[i]>10 and previous[i]<=10 and mustKeepClear(own,heading,traffic[i,:],upwind) then
-        penalty:=1;
+        penalty:=2;
       end if;
     end for;
   end newBreach;
