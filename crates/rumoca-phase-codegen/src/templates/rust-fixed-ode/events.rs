@@ -1045,14 +1045,14 @@ fn ev_relation_settle(
 /// surface.
 struct EvSurface {
     y: [State; SURFACE_SLOTS],
-    p: [Parameters; SURFACE_SLOTS],
+    p: [[Scalar; SURFACE_PARAMETERS]; SURFACE_SLOTS],
     count: usize,
     head: usize,
 }
 
 impl EvSurface {
     const fn new() -> Self {
-        Self { y: [[0.0; Y_LEN]; SURFACE_SLOTS], p: [[0.0; P_LEN]; SURFACE_SLOTS], count: 0, head: 0 }
+        Self { y: [[0.0; Y_LEN]; SURFACE_SLOTS], p: [[0.0; SURFACE_PARAMETERS]; SURFACE_SLOTS], count: 0, head: 0 }
     }
 
     fn clear(&mut self) {
@@ -1066,11 +1066,15 @@ impl EvSurface {
             return false;
         }
         let repeats = (0..self.count).any(|k| {
-            self.p[k].iter().zip(p).all(|(a, b)| a.to_bits() == b.to_bits())
-                && self.y[k].iter().zip(y).all(|(a, b)| !ev_value_changed(*a, *b))
+            SURFACE_RUNS.iter().all(|&(source, packed, count)| {
+                self.p[k][packed..packed + count].iter().zip(&p[source..source + count])
+                    .all(|(a, b)| a.to_bits() == b.to_bits())
+            }) && self.y[k].iter().zip(y).all(|(a, b)| !ev_value_changed(*a, *b))
         });
         self.y[self.head] = *y;
-        self.p[self.head] = *p;
+        for &(source, packed, count) in SURFACE_RUNS {
+            self.p[self.head][packed..packed + count].copy_from_slice(&p[source..source + count]);
+        }
         self.head = (self.head + 1) % SURFACE_WINDOW;
         if self.count < SURFACE_WINDOW {
             self.count += 1;
@@ -1123,7 +1127,7 @@ fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usi
     let mut joined = [false; ROOT_SLOTS];
     for root in 0..N_ROOTS {
         if let Some(memory) = ROOT_MEMORY[root] {
-            cycling[root] = (0..surface.count).any(|k| surface.p[k][memory].to_bits() != p[memory].to_bits());
+            cycling[root] = (0..surface.count).any(|k| surface.p[k][SURFACE_ROOT_OFFSETS[root]].to_bits() != p[memory].to_bits());
         }
     }
     for root in 0..N_ROOTS {

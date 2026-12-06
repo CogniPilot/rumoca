@@ -453,6 +453,9 @@ const RELATION_PASS: &[RelationStep] = &[{% for s in (schedule.relation_pass if 
 /// last `SURFACE_WINDOW` passes and searches at most `MODE_LIMIT` relations.
 const SURFACE_WINDOW: usize = {{ schedule.relation_surface_window if schedule else 0 }};
 const SURFACE_SLOTS: usize = {{ [schedule.relation_surface_window if schedule else 0, 1] | max }};
+const SURFACE_PARAMETERS: usize = {{ ev.surface.count if ev else 0 }};
+const SURFACE_RUNS: &[(usize, usize, usize)] = &[{% for run in (ev.surface.runs if ev else []) %}({{ run.source }}, {{ run.packed }}, {{ run.count }}), {% endfor %}];
+const SURFACE_ROOT_OFFSETS: &[usize] = &[{% for offset in (ev.surface.root_offsets if ev else []) %}{{ offset if offset is not none else 0 }}, {% endfor %}];
 const MODE_LIMIT: usize = {{ schedule.mode_search_relations if schedule else 0 }};
 const MODE_SLOTS: usize = {{ [schedule.mode_search_relations if schedule else 0, 1] | max }};
 {%- set nb = namespace(offsets=[], flat=[]) %}
