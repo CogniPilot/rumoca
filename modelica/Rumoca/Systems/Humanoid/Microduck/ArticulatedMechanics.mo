@@ -345,12 +345,8 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
     output Real positionNext[positions];
     output Real velocityNext[dofs];
   algorithm
-    velocityNext := if useSparseInertia then
-      Integrator.dampedTreeVelocity(mass,packedMass,inertiaRowStart,inertiaColumn,
-        velocity,mass*acceleration,jointDamping,step)
-      else Integrator.dampedVelocity(mass,velocity,mass*acceleration,jointDamping,step);
-    positionNext[1:3] := position[1:3] + step * velocityNext[1:3];
-    positionNext[4:7] := Integrator.bodyAngularStep(position[4:7], velocityNext[4:6], step);
-    positionNext[8:positions] := position[8:positions] + step * velocityNext[7:dofs];
+    (positionNext,velocityNext) := Integrator.dampedFloatingEuler(
+      mass,position,velocity,mass*acceleration,jointDamping,step,
+      useSparseInertia,packedMass,inertiaRowStart,inertiaColumn);
   end integrate;
 end ArticulatedMechanics;

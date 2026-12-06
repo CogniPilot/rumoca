@@ -89,4 +89,28 @@ for Euclidean coordinates supplied with the same forces. A caller with quaternio
 positions can combine <code>dampedVelocity</code> and <code>bodyAngularStep</code>.</p>
 </html>"));
   end dampedEuler;
+
+  function dampedFloatingEuler
+    "Advance one free body and its scalar joints with implicit joint damping"
+    input Real mass[:, size(mass, 1)];
+    input Real position[size(mass, 1) + 1] "World translation, scalar-first quaternion, then joint angles";
+    input Real velocity[size(mass, 1)] "World translation rate, body angular velocity, then joint rates";
+    input Real force[size(mass, 1)] "Generalized force including damping at the supplied velocity";
+    input Real damping[size(mass, 1)];
+    input Real step(unit = "s");
+    input Boolean useSparseInertia;
+    input Real packedMass[:];
+    input Integer rowStart[size(mass, 1) + 1];
+    input Integer column[size(packedMass, 1)];
+    output Real positionNext[size(position, 1)];
+    output Real velocityNext[size(velocity, 1)];
+  algorithm
+    velocityNext := if useSparseInertia then dampedTreeVelocity(
+      mass, packedMass, rowStart, column, velocity, force, damping, step)
+      else dampedVelocity(mass, velocity, force, damping, step);
+    positionNext[1:3] := position[1:3] + step * velocityNext[1:3];
+    positionNext[4:7] := bodyAngularStep(position[4:7], velocityNext[4:6], step);
+    positionNext[8:size(position, 1)] := position[8:size(position, 1)]
+      + step * velocityNext[7:size(velocity, 1)];
+  end dampedFloatingEuler;
 end Integration;

@@ -143,6 +143,41 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
       "Tree damping must solve the same implicit equation and fall back on a rejected pivot");
   end SparseTreeInertia;
 
+  model DampedFloatingStep "Implicit damping and body-frame rotation before advancing coordinates"
+    import Integrator = Rumoca.MultiBodyLie.Integration;
+    parameter Real diagonalMass[7] = {3,3,3,2,2,2,1};
+    parameter Real mass[7,7] = diagonal(diagonalMass);
+    parameter Real position[8] = {1,2,3,sqrt(0.5),sqrt(0.5),0,0,0.1};
+    parameter Real velocity[7] = {1,2,3,0,0,2,-1};
+    parameter Real force[7] = {5,-4,3,0,0,4,3};
+    parameter Real damping[7] = {0,0,0,0,0,5,2};
+    parameter Real step(unit = "s") = 0.05;
+    parameter Integer rowStart[8] = 1:8;
+    parameter Integer columns[7] = 1:7;
+    Real nextPosition[8];
+    Real nextVelocity[7];
+    Real sparsePosition[8];
+    Real sparseVelocity[7];
+    Real expectedVelocity[7];
+    Real halfAngle;
+  equation
+    (nextPosition,nextVelocity) = Integrator.dampedFloatingEuler(
+      mass,position,velocity,force,damping,step,false,diagonalMass,rowStart,columns);
+    (sparsePosition,sparseVelocity) = Integrator.dampedFloatingEuler(
+      mass,position,velocity,force,damping,step,true,diagonalMass,rowStart,columns);
+    expectedVelocity = velocity + {step*force[i]/(diagonalMass[i]+step*damping[i]) for i in 1:7};
+    halfAngle = step*expectedVelocity[6]/2;
+    assert(max(abs(nextVelocity-expectedVelocity)) < 1e-14,
+      "Implicit damping must be applied before position advancement");
+    assert(max(abs(nextPosition[4:7] - sqrt(0.5)*{cos(halfAngle),cos(halfAngle),-sin(halfAngle),sin(halfAngle)})) < 1e-14,
+      "The quaternion increment must act in the body frame");
+    assert(max(abs(nextPosition[1:3]-position[1:3]-step*expectedVelocity[1:3])) < 1e-14
+      and abs(nextPosition[8]-position[8]-step*expectedVelocity[7]) < 1e-14,
+      "Translation and joint angles must advance with the accepted velocity");
+    assert(max(abs(nextVelocity-sparseVelocity)) < 1e-14 and max(abs(nextPosition-sparsePosition)) < 1e-14,
+      "Dense and sparse inertia must produce the same floating-body step");
+  end DampedFloatingStep;
+
   model GroundSphere "Hunt-Crossley normal force, regularized friction and torque of one sphere"
     parameter Real k(unit = "N/m")=1e4;
     parameter Real d(unit = "s/m")=0.5;
@@ -187,6 +222,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     HalfTurnResidue residue;
     FloatingTree tree;
     SparseTreeInertia sparseInertia;
+    DampedFloatingStep floatingStep;
     GroundSphere sphere;
     annotation(experiment(StartTime=0,StopTime=0.1,Interval=0.002,Tolerance=1e-8));
   end Suite;
