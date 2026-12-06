@@ -93,6 +93,10 @@ impl<'dae> PureCallRegistry<'dae> {
         self.table.arithmetic()
     }
 
+    pub(crate) fn assertions_always_pass(&self, site: &solve::SolvePureCallSite) -> bool {
+        self.table.assertions_always_pass(site)
+    }
+
     pub(crate) fn register_root(
         &mut self,
         view: dae::DaeView<'dae>,
