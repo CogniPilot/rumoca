@@ -34,6 +34,7 @@ mod initial_relation_refresh_owner;
 mod initial_start_priority;
 mod initialization_parameter_conditionals;
 mod model_jacobian_product;
+mod multi_output_truncated_receivers;
 mod nested_function_receiver;
 mod parameter_vector_subscripts;
 mod periodic_clock_session;

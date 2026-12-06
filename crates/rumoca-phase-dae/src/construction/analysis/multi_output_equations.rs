@@ -248,7 +248,9 @@ fn validate_multi_output_equation(
     let certificate = shapes
         .certificate(&call.specialization)
         .expect("a call-shape certificate names a function certificate");
-    if source.receivers.len() != certificate.results.len() {
+    // MLS §12.4.3 lets the receiving list be truncated to discard trailing
+    // results, so it may be shorter than the result list but never longer.
+    if source.receivers.len() > certificate.results.len() {
         return Err(ToDaeError::unsupported_flat(
             "multi-output equation",
             format!(
