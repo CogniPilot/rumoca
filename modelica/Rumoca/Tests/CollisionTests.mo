@@ -1,5 +1,41 @@
 within Rumoca.Tests;
 package CollisionTests "Collision scene tables, the plane-sphere pair and the shared contact force law"
+  model FiniteConvexGap "Separation, overlap and tilted edge contact under the same query"
+    import Rumoca.Collision.ConvexPolytope;
+    constant Real c = sqrt(2) / 2;
+    constant Real rotation[3, 3] = [c, -c, 0; c, c, 0; 0, 0, 1];
+
+    function check
+      input Real center[3];
+      input Real orientation[3, 3];
+      input Real halfExtent[3];
+      input Real expectedGap;
+      input Real expectedNormal[3];
+      output Boolean passed;
+    protected
+      Real gap;
+      Real pointA[3];
+      Real pointB[3];
+      Real normal[3];
+      Boolean converged;
+    algorithm
+      (gap, pointA, pointB, normal, converged) := ConvexPolytope.signedDistance(
+        ConvexPolytope.boxVertices(zeros(3), identity(3), fill(0.5, 3)),
+        ConvexPolytope.boxVertices(center, orientation, halfExtent), -center);
+      assert(converged and abs(gap - expectedGap) < 1e-10, "Convex gap must match the analytical value");
+      assert(max(abs(pointA - pointB - gap * normal)) < 1e-10, "Convex witness difference must realize the gap");
+      assert(max(abs(normal - expectedNormal)) < 1e-10, "Convex normal must point from B to A");
+      passed := true;
+    end check;
+  initial algorithm
+    assert(check({1.5, 0.3, 0.2}, identity(3), fill(0.5, 3), 0.5, {-1, 0, 0}),
+      "Separated axis-aligned boxes");
+    assert(check({0.75, 0, 0}, identity(3), fill(0.5, 3), -0.25, {-1, 0, 0}),
+      "Penetrating axis-aligned boxes");
+    assert(check({0.6, 0.6, 0.1}, rotation, {0.2, 0.2, 0.25}, 0.2 * c - 0.2, {-c, -c, 0}),
+      "Rotated boxes contacting across a corner");
+  end FiniteConvexGap;
+
   model RegularizedContactBalance "Compare the contact equations and portable Newton solver"
     parameter Real mass[4, 4] = diagonal({2, 3, 1, 4});
     parameter Real jacobian[3, 4] = {{1, 0.5, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
