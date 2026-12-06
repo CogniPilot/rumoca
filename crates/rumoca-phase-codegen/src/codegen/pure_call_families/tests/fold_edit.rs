@@ -5,6 +5,7 @@ mod direct;
 mod limits;
 mod matrix_rows;
 mod projection;
+mod tensor_publication;
 
 /// The array the fold body edits: the read-only capture, or the carried one.
 fn edited_array<T>(use_capture: bool, original: T, old: T) -> T {

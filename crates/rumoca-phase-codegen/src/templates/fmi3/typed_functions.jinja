@@ -266,9 +266,11 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% endif -%}
 {% endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false) -%}
-{% set edited_slots = carries|map(attribute="slot")|list -%}
-{% set edited_stores = carries|map(attribute="store")|list -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false) -%}
+{% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
+{% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
+{% set edited_slots = (carries + publications)|map(attribute="slot")|list -%}
+{% set edited_stores = (carries + publications)|map(attribute="store")|list -%}
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
 {% set patches = namespace(writes=branches, reads=[], direct_registers=[], direct_branches=[]) -%}
 {% set direct_carries = carries|selectattr("change.kind", "equalto", "direct")|list -%}
@@ -308,8 +310,9 @@ if (i{{ loop.index0 }}) b{{ loop.index0 }}[0]+={{ integer(binder.step) }};
 {% set conditional = op.program if op.operation == "assigned_conditional" else op -%}
 {% set branch = branches|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
 {% set direct = patches.direct_branches|selectattr("operation", "equalto", loop.index0)|list -%}
-{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list) -}}
-{{ definition(conditional.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list) -}}
+{% set private = op.operation == "assigned_conditional" and not direct -%}
+{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private) -}}
+{{ definition(conditional.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private) -}}
 {% elif op.operation == "map" -%}
 {{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device) -}}
 {% elif op.operation == "fold" -%}
@@ -408,7 +411,12 @@ r{{ read.destination }}[0]=r{{ read.value }}[0];
 {% set output = namespace(index=0) -%}
 {% for slot in program.slots -%}
 {% if slot.storage == "output" -%}
-{% if not (slot.omitted|default(false)) and slot.id not in edited_slots %}if (out[{{ output.index }}]) memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
+{% if not (slot.omitted|default(false)) -%}
+{% set publication = publications|selectattr("slot", "equalto", slot.id)|first|default(none) -%}
+{% if publication -%}
+if (out[{{ publication.output }}]) memcpy(RMC_TYPED_OUTPUT(out[{{ publication.output }}], {{ ctype(slot.value_type) }}), r{{ publication.source }}, {{ slot.value_type.scalar_count }}*sizeof(r{{ publication.source }}[0]));
+{% elif slot.id not in edited_slots %}if (out[{{ output.index }}]) memcpy(RMC_TYPED_OUTPUT(out[{{ output.index }}], {{ ctype(slot.value_type) }}), s{{ slot.id }}, sizeof(s{{ slot.id }}));
+{% endif -%}
 {% endif -%}
 {% set output.index = output.index + 1 -%}
 {% endif -%}

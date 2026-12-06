@@ -15,6 +15,7 @@ mod register_uses;
 mod scalar;
 mod span;
 mod tensor;
+mod tensor_publication;
 
 use std::collections::BTreeMap;
 
@@ -259,6 +260,8 @@ pub struct SolvePrintPlan {
     matrix_rows: matrix_rows::MatrixRows,
     #[serde(skip_serializing_if = "assigned_payloads::AssignedPayloadBorrows::is_empty")]
     assigned_payloads: assigned_payloads::AssignedPayloadBorrows,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tensor_publications: Vec<tensor_publication::TensorPublication>,
 }
 
 impl super::TypedProgram {
@@ -366,6 +369,7 @@ impl SolvePrintPlan {
                 operations,
                 storage,
             ),
+            tensor_publications: tensor_publication::plan(slots, operations, storage),
         }
     }
 
