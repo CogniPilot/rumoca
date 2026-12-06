@@ -7,11 +7,13 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   import Solver = Rumoca.Collision.UnilateralSolver;
   import MeshPlane = Rumoca.Collision.MeshPlane;
   import Surface = Rumoca.Collision.TriangulatedDeck;
+  import Tree = Rumoca.MultiBodyLie.Math;
+  import Loads = Rumoca.Worlds.Ocean.MicroDuckLoads;
 
   parameter A.Geometry rig = A.geometry() "Native MicroDuck calibration";
-  parameter Integer meshCount(min=1) = 10 annotation(Evaluate=true);
-  parameter Integer vertexCount(min=4) = 6160 annotation(Evaluate=true);
-  parameter Integer edgeCount(min=6) = 36840 annotation(Evaluate=true);
+  parameter Integer meshCount(min=1) = 10;
+  parameter Integer vertexCount(min=4) = 6160;
+  parameter Integer edgeCount(min=6) = 36840;
   parameter Real vertices[vertexCount,3] = zeros(vertexCount,3);
   parameter Real edgeStart[vertexCount+1] = fill(1.0, vertexCount+1);
   parameter Real neighbor[edgeCount] = fill(1.0, edgeCount);
@@ -40,6 +42,11 @@ model MicroDuckBoardwalkPlant "Fifteen-hinge MicroDuck with finite boardwalk col
   input Boolean usePolicyPosition = true;
   input Real policyPosition[A.hinges] = A.home "Native walking-policy targets, with jaw slot skipped";
   input Real gravity[3] = {0,0,-9.80665};
+  input Real gripActive = 0 "Rope load is enabled above 0.5";
+  input Real gripTarget[3] = zeros(3) "Rope grip point in plant ENU";
+  input Real gripVelocity[3] = zeros(3) "Grip-point velocity in plant ENU";
+  input Real waterHeight = -1000 "Local water surface elevation in plant ENU";
+  input Real waterVelocity[3] = zeros(3) "Local current in plant ENU";
   input Real externalEffort[A.dofs] = zeros(A.dofs) "World force, local trunk torque, and native joint torques";
   output Real position[A.positions];
   output Real velocity[A.dofs];
@@ -198,6 +205,11 @@ protected
     input Boolean usePolicyPosition;
     input Real policyPosition[A.hinges];
     input Real gravity[3];
+    input Real gripActive;
+    input Real gripTarget[3];
+    input Real gripVelocity[3];
+    input Real waterHeight;
+    input Real waterVelocity[3];
     input Real externalEffort[A.dofs];
     output Real position[A.positions];
     output Real velocity[A.dofs];
@@ -207,6 +219,9 @@ protected
     output Boolean converged;
   protected
     Real mass[A.dofs,A.dofs];
+    Real bias[A.dofs];
+    Real servo[A.dofs];
+    Real environment[A.dofs];
     Real freeAcceleration[A.dofs];
     Real bodyPosition[A.bodies,3];
     Real bodyRotation[A.bodies,3,3];
@@ -225,8 +240,14 @@ protected
       if i > substeps then
         break;
       end if;
-      (mass,,freeAcceleration,bodyPosition,bodyRotation,jointAxis,damping) := A.motion(
-        rig, position, velocity, action, usePolicyPosition, policyPosition, gravity, externalEffort);
+      (mass,bias,servo,bodyPosition,bodyRotation,jointAxis,damping) := A.motionSystem(
+        rig, position, velocity, action, usePolicyPosition, policyPosition, gravity);
+      environment := zeros(A.dofs);
+      if gripActive > 0.5 or waterHeight - position[3] + 0.09 > 0 then
+        (environment,,,,,,,,) := Loads.evaluate(rig.jawLength, bodyPosition, bodyRotation, jointAxis,
+          velocity, gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, false);
+      end if;
+      freeAcceleration := Tree.solveSPD(mass, servo + externalEffort + environment - bias);
       (acceleration,contactCount,soleForce,solved) := solveBoardwalk(
         vertices, edgeStart, neighbor, firstVertex, owner, meshMount, meshOrientation, meshRadius,
         origin, margin, frictionCoefficient, bodyInverseWeight, bodyPosition, bodyRotation, jointAxis,
@@ -250,6 +271,7 @@ equation
       meshRadius, boardwalkOrigin, margin, frictionCoefficient, bodyInverseWeight,
       if pre(stepped) then pre(q) else initialPosition, if pre(stepped) then pre(v) else initialVelocity,
       if pre(stepped) then pre(a) else initialAcceleration, useWarmStart,
-      action, usePolicyPosition, policyPosition, gravity, externalEffort);
+      action, usePolicyPosition, policyPosition, gravity,
+      gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, externalEffort);
   end when;
 end MicroDuckBoardwalkPlant;
