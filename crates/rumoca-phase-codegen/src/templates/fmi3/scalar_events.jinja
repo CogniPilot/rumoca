@@ -701,11 +701,19 @@ static {{ prefix }}Status rmc_discrete_settle(ModelInstance* m, bool* changed_an
    coordinate unchanged sits on a surface where its alternating relations'
    expression is continuous; every state of the cycle is a fixed point. */
 #define RMC_SURFACE_WINDOW {{ schedule.relation_surface_window }}
+#define RMC_SURFACE_PARAMS {{ ev.surface.count }}
+{%- if ev.surface.runs %}
+static const struct { size_t source, packed, count; } rmc_surface_runs[] = {
+{%- for run in ev.surface.runs %}
+    { {{ run.source }}, {{ run.packed }}, {{ run.count }} },
+{%- endfor %}
+};
+{%- endif %}
 typedef struct { const ModelInstance* owner; double* data; size_t count; size_t head; size_t width; } RmcSurface;
 static bool rmc_surface_open(const ModelInstance* m, RmcSurface* s) {
     s->owner = m; s->count = 0; s->head = 0; s->data = NULL;
-    if ((size_t)Y_LEN > SIZE_MAX - (size_t)P_LEN) return false;
-    s->width = (size_t)Y_LEN + (size_t)P_LEN;
+    if ((size_t)Y_LEN > SIZE_MAX - (size_t)RMC_SURFACE_PARAMS) return false;
+    s->width = (size_t)Y_LEN + (size_t)RMC_SURFACE_PARAMS;
     size_t window = (size_t)RMC_SURFACE_WINDOW;
     if (window && s->width > SIZE_MAX/window) return false;
 {%- if prefix == "fmi3" %}
@@ -724,13 +732,22 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
     bool repeats = false;
     for (size_t k = 0; k < s->count && !repeats; ++k) {
         const double* entry = s->data + k * s->width;
-        bool same = memcmp(entry + Y_LEN, m->p, sizeof(m->p)) == 0;
+        bool same = true;
+{%- if ev.surface.runs %}
+        for (size_t j = 0; same && j < sizeof(rmc_surface_runs)/sizeof(rmc_surface_runs[0]); ++j)
+            same = memcmp(entry + Y_LEN + rmc_surface_runs[j].packed, m->p + rmc_surface_runs[j].source,
+                          rmc_surface_runs[j].count * sizeof(double)) == 0;
+{%- endif %}
         for (size_t i = 0; same && i < Y_LEN; ++i) same = !rmc_value_changed(entry[i], m->y[i], m->tolerance);
         repeats = same;
     }
     double* slot = s->data + s->head * s->width;
     memcpy(slot, m->y, sizeof(m->y));
-    memcpy(slot + Y_LEN, m->p, sizeof(m->p));
+{%- if ev.surface.runs %}
+    for (size_t j = 0; j < sizeof(rmc_surface_runs)/sizeof(rmc_surface_runs[0]); ++j)
+        memcpy(slot + Y_LEN + rmc_surface_runs[j].packed, m->p + rmc_surface_runs[j].source,
+               rmc_surface_runs[j].count * sizeof(double));
+{%- endif %}
     s->head = (s->head + 1) % (size_t)RMC_SURFACE_WINDOW;
     if (s->count < (size_t)RMC_SURFACE_WINDOW) ++s->count;
     return repeats;
@@ -746,12 +763,13 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
 #define RMC_MODE_LIMIT {{ schedule.mode_search_relations }}
 static const size_t rmc_neighbor_offset[{{ nb.offsets|length }}] = { {% for o in nb.offsets %}{{ o }},{% endfor %} };
 static const size_t rmc_neighbor[{{ [nb.flat|length, 1]|max }}] = { {% for r in nb.flat %}{{ r }},{% else %}0{% endfor %} };
+static const size_t rmc_surface_root_offset[RMC_ROOT_SLOTS] = { {% for slot in ev.surface.root_offsets %}{{ slot if slot is not none else 0 }},{% else %}0{% endfor %} };
 static size_t rmc_mode_candidates(const ModelInstance* m, const RmcSurface* s, size_t* candidates) {
     bool cycling[RMC_ROOT_SLOTS] = {false}, joined[RMC_ROOT_SLOTS] = {false};
     for (size_t root = 0; root != RMC_ROOTS; ++root) {
         long memory = rmc_root_memory[root];
         for (size_t k = 0; memory >= 0 && k < s->count && !cycling[root]; ++k)
-            cycling[root] = s->data[k * s->width + Y_LEN + (size_t)memory] != m->p[memory];
+            cycling[root] = s->data[k * s->width + Y_LEN + rmc_surface_root_offset[root]] != m->p[memory];
     }
     for (size_t root = 0; root != RMC_ROOTS; ++root)
         for (size_t k = rmc_neighbor_offset[root]; cycling[root] && k < rmc_neighbor_offset[root + 1]; ++k) joined[rmc_neighbor[k]] = true;

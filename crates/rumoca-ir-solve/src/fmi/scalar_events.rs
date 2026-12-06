@@ -13,6 +13,7 @@
 //! delays, structured updates, and event transactions are refused here.
 
 mod entry;
+mod surface;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +37,8 @@ pub struct ScalarEventProfile {
     pre_bindings: Vec<PreLane>,
     /// Event-entry storage for the C projection of this profile.
     entry: entry::EventEntryStorage,
+    /// Bitwise parameter history used to recognize repeats during event iteration.
+    surface: surface::SurfaceParameters,
     /// The pre bindings (indices into `pre_bindings`) an event pass advances
     /// and whose settlement ends the iteration.
     iteration_lanes: Vec<usize>,
@@ -244,6 +247,7 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
             .iter()
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
         seed_rows: seed_rows(problem)?,
+        surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,
         entry: entry::EventEntryStorage::new(
             &pre_bindings,

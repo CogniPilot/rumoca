@@ -69,3 +69,44 @@ pub fn event_writes(problem: &SolveProblem) -> EventWrites {
     writes.parameters.extend(indices);
     writes
 }
+
+impl SolveProblem {
+    /// Numeric P lanes that may change during an event iteration. The algebraic
+    /// refresh can settle dirty parameter bindings as well as event-owned rows.
+    /// An opaque owner requires comparing the full parameter storage.
+    #[must_use]
+    pub fn event_iteration_parameters(&self) -> BTreeSet<usize> {
+        let writes = event_writes(self);
+        if writes.opaque {
+            return (0..self.layout.p_scalars()).collect();
+        }
+        let mut indices = writes.parameters;
+        let initialization = &self.initialization;
+        indices.extend(
+            initialization
+                .update_targets()
+                .iter()
+                .chain(initialization.projection_unknowns())
+                .chain(initialization.row_targets().iter().flatten())
+                .chain(
+                    initialization
+                        .projection_plan()
+                        .blocks
+                        .iter()
+                        .flat_map(|block| &block.unknowns),
+                )
+                .chain(&self.discrete.clock_partition_intermediate_targets)
+                .filter_map(|slot| match slot {
+                    ScalarSlot::P { index, .. } => Some(*index),
+                    _ => None,
+                }),
+        );
+        let layout = &self.solve_layout;
+        indices.extend(layout.relation_memory_parameter_indices.iter().copied());
+        indices.extend(self.events.delays.value_parameter_indices.iter().copied());
+        indices.extend(layout.initial_event_parameter_index);
+        indices.extend(layout.terminal_event_parameter_index);
+        indices.extend(layout.initial_homotopy_parameter_index);
+        indices
+    }
+}
