@@ -48,6 +48,44 @@ impl SolveProblem {
     }
 }
 
+struct FixedCoordinate;
+
+impl SolveVisitor for FixedCoordinate {
+    type Error = ();
+
+    fn visit_linear_op(&mut self, _: LinearOpSliceKind, _: usize, op: &LinearOp) -> Result<(), ()> {
+        // Checked call owners can only read their explicit arguments, including
+        // when reporting a fatal predicate. A warning can be observed on repeats.
+        let repeatable = match op {
+            LinearOp::PureCallObservation { site, .. } => site
+                .value_site()
+                .outputs()
+                .iter()
+                .all(|output| output.assertion_level() != Some(SolveAssertionLevel::Warning)),
+            LinearOp::LoadTime { .. }
+            | LinearOp::LoadSeed { .. }
+            | LinearOp::LoadIndexedSeed { .. }
+            | LinearOp::TensorLoad {
+                seed_start: Some(_),
+                ..
+            }
+            | LinearOp::TableBounds { .. }
+            | LinearOp::TableLookup { .. }
+            | LinearOp::TableLookupSlope { .. }
+            | LinearOp::TableNextEvent { .. } => false,
+            // The visitor checks every operation in each nested region.
+            LinearOp::FunctionConditional { .. }
+            | LinearOp::FunctionFold { .. }
+            | LinearOp::GuardedFunctionFold { .. }
+            | LinearOp::StoreOutputFunctionFold { .. } => true,
+            other => crate::linear_op::program_effects::success_can_be_reused(
+                std::slice::from_ref(other),
+            ),
+        };
+        repeatable.then_some(()).ok_or(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,43 +125,5 @@ mod tests {
         problem.events.root_conditions = root(LinearOp::LoadP { dst: 0, index: 0 });
         problem.solve_layout.pre_param_bindings[0].source = PreParamSource::Y { index: 0 };
         assert!(!problem.has_constant_interval_observations(structural));
-    }
-}
-
-struct FixedCoordinate;
-
-impl SolveVisitor for FixedCoordinate {
-    type Error = ();
-
-    fn visit_linear_op(&mut self, _: LinearOpSliceKind, _: usize, op: &LinearOp) -> Result<(), ()> {
-        // Checked call owners can only read their explicit arguments, including
-        // when reporting a fatal predicate. A warning can be observed on repeats.
-        let repeatable = match op {
-            LinearOp::PureCallObservation { site, .. } => site
-                .value_site()
-                .outputs()
-                .iter()
-                .all(|output| output.assertion_level() != Some(SolveAssertionLevel::Warning)),
-            LinearOp::LoadTime { .. }
-            | LinearOp::LoadSeed { .. }
-            | LinearOp::LoadIndexedSeed { .. }
-            | LinearOp::TensorLoad {
-                seed_start: Some(_),
-                ..
-            }
-            | LinearOp::TableBounds { .. }
-            | LinearOp::TableLookup { .. }
-            | LinearOp::TableLookupSlope { .. }
-            | LinearOp::TableNextEvent { .. } => false,
-            // The visitor checks every operation in each nested region.
-            LinearOp::FunctionConditional { .. }
-            | LinearOp::FunctionFold { .. }
-            | LinearOp::GuardedFunctionFold { .. }
-            | LinearOp::StoreOutputFunctionFold { .. } => true,
-            other => crate::linear_op::program_effects::success_can_be_reused(
-                std::slice::from_ref(other),
-            ),
-        };
-        repeatable.then_some(()).ok_or(())
     }
 }
