@@ -441,10 +441,30 @@ matched all 512 accepted steps.
 [MuJoCo 3.11.0 solver implementation](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_solver.c)
 
 Medians across six alternating trials on one logical CPU are below.
-Each full feedback replay advances 2.8 simulated seconds. Physics
-includes the host interface and all work to advance the state, including
-collision detection and row assembly. The full feedback times also
-include observations, ONNX execution, and servo commands.
+Each default feedback replay advances the 2.8 simulated seconds in the
+recorded reference. Physics includes the host interface and all work to
+advance the state, including collision detection and row assembly. The
+full feedback times also include observations, ONNX execution, and servo
+commands.
+
+Add `--feedback-seconds=30` for sustained timing on the same capture.
+The duration must cover the recorded command sequence and be a multiple
+of the 20 ms policy period. Both engines still check the original 2.8 s
+endpoint. Beyond the recording, they hold the final desired command and
+run fresh ONNX inference from each engine's own state at every policy tick.
+Each trial resets to the recorded initial state. The six alternating
+timed trials must reproduce their engine's verified endpoint.
+
+The separate `extendedFeedback` report gives the Euclidean distance
+between the two final trunk positions in metres and the maximum absolute
+position and velocity coordinate differences over all policy ticks.
+Position coordinates include translation, quaternion components, and
+joint angles. Velocity coordinates include linear and angular velocities.
+The command fails if any motion exceeds the existing position and velocity
+tolerances of `2e-3` and `2e-2`. Throughput on a divergent trajectory is
+diagnostic. For example, the flat-ground probe can diverge during an
+extended walk that reaches arena walls or the heightfield present in the
+MuJoCo model.
 
 Use `--min-feedback-realtime=20` to check a machine against a 20× real-time
 target. Each of standing, walking and sitting must meet the target with

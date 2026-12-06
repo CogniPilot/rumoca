@@ -26,6 +26,12 @@ const policyArchive = valueFlag('arena-policy');
 const walkingOnnx = valueFlag('walking-onnx');
 const sittingOnnx = valueFlag('sitstand-onnx');
 const pairedMujoco = valueFlag('paired-mujoco');
+const durationFlag = valueFlag('feedback-seconds');
+const feedbackSeconds = Number(durationFlag);
+assert(!args.some(argument => argument === '--feedback-seconds' || argument.startsWith('--feedback-seconds=')),
+  'Specify the duration once as --feedback-seconds=SECONDS');
+assert(durationFlag === null || (Number.isFinite(feedbackSeconds) && feedbackSeconds > 0 && pairedMujoco),
+  'Use --feedback-seconds with a positive duration and --paired-mujoco');
 const realtimeFlag = valueFlag('min-feedback-realtime');
 const minimumRealtime = Number(realtimeFlag);
 assert(realtimeFlag === null || (Number.isFinite(minimumRealtime) && minimumRealtime > 0 && pairedMujoco),
@@ -51,6 +57,29 @@ assert(!policyArchive || ((floorArchive || groundRowsArchive || groundStepArchiv
   'Use --arena-policy alongside a ground collision FMU, --walking-onnx and --sitstand-onnx');
 assert(!pairedMujoco || policyArchive, 'Use --paired-mujoco alongside the arena policy benchmark');
 assert(!requireFaster || pairedMujoco, 'Use --require-faster with the paired MuJoCo replay');
+
+const feedbackPositionTolerance = 2e-3;
+const feedbackVelocityTolerance = 2e-2;
+
+function extendedFeedbackAccuracy(reference, candidate, nq) {
+  const maximumError = { position: 0, velocity: 0 };
+  for (let tick = 0; tick < reference.states.length; tick++) {
+    const referenceState = reference.states[tick];
+    const candidateState = candidate.states[tick];
+    for (let i = 0; i < referenceState.length; i++) {
+      const coordinate = i < nq ? 'position' : 'velocity';
+      maximumError[coordinate] = Math.max(maximumError[coordinate], Math.abs(referenceState[i] - candidateState[i]));
+    }
+  }
+  const referenceTrunk = reference.endpoint.slice(0, 3);
+  const candidateTrunk = candidate.endpoint.slice(0, 3);
+  return {
+    maximumError,
+    endpointTrunkTranslationErrorMeters: Math.hypot(...referenceTrunk.map((value, i) => value - candidateTrunk[i])),
+    parityPassed: maximumError.position <= feedbackPositionTolerance && maximumError.velocity <= feedbackVelocityTolerance,
+  };
+}
+
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -939,8 +968,8 @@ async function comparePartitionedPlant() {
         const physicsSteps = 4 * trajectory.policyInputs.length;
         maximumError = {};
         const end = { ...trajectory, tick: trajectory.policyInputs.length };
-        verify(end, actual, dofs, 'position', 2e-3);
-        verify(end, actual, dofs + nq, 'velocity', 2e-2);
+        verify(end, actual, dofs, 'position', feedbackPositionTolerance);
+        verify(end, actual, dofs + nq, 'velocity', feedbackVelocityTolerance);
         console.log(JSON.stringify({
           feedbackReplay: trajectory.task, physicsSteps, wallMilliseconds, policyMilliseconds,
           realtimeFactor: physicsSteps * timestep * 1000 / wallMilliseconds, maximumError,
@@ -951,6 +980,14 @@ async function comparePartitionedPlant() {
           'The paired MicroDuck comparison needs all three reference motions');
         assert(trajectories.every(trajectory => trajectory.policyInputs.length > 0),
           'Expected each reference motion to contain policy steps');
+        const controlPeriod = 4 * timestep;
+        const extendedTicks = Math.round(feedbackSeconds / controlPeriod);
+        if (durationFlag !== null) {
+          assert(Number.isSafeInteger(extendedTicks) && Math.abs(extendedTicks * controlPeriod - feedbackSeconds) <= 1e-9,
+            `--feedback-seconds must be a multiple of the ${controlPeriod} s policy period`);
+          assert(trajectories.every(trajectory => extendedTicks >= trajectory.policyInputs.length),
+            '--feedback-seconds must cover the full recorded policy trajectory for every motion');
+        }
         const bytes = await readFile(pairedMujoco);
         assert.equal(createHash('sha256').update(bytes).digest('hex'), modelSha256, 'MuJoCo model does not match the capture');
         const vfs = new mu.MjVFS();
@@ -998,9 +1035,12 @@ async function comparePartitionedPlant() {
           const median = values => values.toSorted((a,b)=>a-b).slice(2,4).reduce((sum,value)=>sum+value,0)/2;
           const slowerMotions = [];
           const belowRealtimeTarget = [];
+          const divergentMotions = [];
           for (const trajectory of trajectories) {
             const i = frames.findIndex(frame => frame.task === trajectory.task && frame.tick === 0);
             assert(i >= 0, `Missing initial state for ${trajectory.task}`);
+            const recordedTicks = trajectory.policyInputs.length;
+            const timedTicks = durationFlag === null ? recordedTicks : extendedTicks;
             function rumocaTrial() {
               const interval = { ...packets[i], effort: new Float64Array(hinges+dofs) };
               return {
@@ -1024,45 +1064,65 @@ async function comparePartitionedPlant() {
                 },
               };
             }
-            async function run(makeTrial) {
+            async function run(makeTrial, ticks, capture = false) {
               const driver = makeTrial();
+              const states = capture ? [] : null;
               let previous = zeroAction;
               let physicsMs = 0;
               times.fill(0);
               const start = performance.now();
-              for (const [tick,target] of trajectory.policyInputs.entries()) {
+              for (let tick = 0; tick < ticks; tick++) {
+                const target = trajectory.policyInputs[Math.min(tick, recordedTicks - 1)];
                 const [position,velocity] = driver.state();
                 previous = await policies.infer(observe(position,velocity,previous,target.slice(48)),sitPolicy(trajectory.task,tick));
                 const control = servoCommand(previous);
                 const beforePhysics = performance.now();
                 driver.step(control,tick);
                 physicsMs += performance.now() - beforePhysics;
+                if (states) {
+                  const [nextPosition, nextVelocity] = driver.state();
+                  states.push([...nextPosition, ...nextVelocity]);
+                }
               }
               const totalMs = performance.now() - start;
               const [position,velocity] = driver.state();
               const endpoint = [...position,...velocity];
-              return { physicsMs,totalMs,endpoint, stages: makeTrial === rumocaTrial ? times.slice() : null };
+              return { physicsMs,totalMs,endpoint,states, stages: makeTrial === rumocaTrial ? times.slice() : null };
             }
-            const reference = await run(mujocoTrial);
-            const candidate = await run(rumocaTrial);
+            const capture = durationFlag !== null;
+            const reference = await run(mujocoTrial, timedTicks, capture);
+            const candidate = await run(rumocaTrial, timedTicks, capture);
             maximumError = {};
-            const end = { ...trajectory,tick:trajectory.policyInputs.length };
-            verify(end, reference.endpoint, 0, 'position', 1e-7);
-            verify(end, reference.endpoint, nq, 'velocity', 1e-6);
-            verify(end, candidate.endpoint, 0, 'position', 2e-3);
-            verify(end, candidate.endpoint, nq, 'velocity', 2e-2);
+            const end = { ...trajectory,tick:recordedTicks };
+            const recordedReference = reference.states?.[recordedTicks - 1] ?? reference.endpoint;
+            const recordedCandidate = candidate.states?.[recordedTicks - 1] ?? candidate.endpoint;
+            verify(end, recordedReference, 0, 'position', 1e-7);
+            verify(end, recordedReference, nq, 'velocity', 1e-6);
+            verify(end, recordedCandidate, 0, 'position', feedbackPositionTolerance);
+            verify(end, recordedCandidate, nq, 'velocity', feedbackVelocityTolerance);
+            const expectedEndpoints = { mujoco: reference.endpoint, rumoca: candidate.endpoint };
+            let extendedFeedback;
+            if (capture) {
+              extendedFeedback = {
+                simulatedSeconds: timedTicks * controlPeriod,
+                ...extendedFeedbackAccuracy(reference, candidate, nq),
+              };
+              if (!extendedFeedback.parityPassed) divergentMotions.push(trajectory.task);
+            }
             const samples = { rumoca:[],mujoco:[] };
             const stageSamples = [];
             for (let trial=0; trial<6; trial++) {
               const order = trial%2 ? [['mujoco',mujocoTrial],['rumoca',rumocaTrial]]
                 : [['rumoca',rumocaTrial],['mujoco',mujocoTrial]];
               for (const [engine,driver] of order) {
-                const {physicsMs,totalMs,stages} = await run(driver);
+                const {physicsMs,totalMs,stages,endpoint} = await run(driver, timedTicks);
+                assert.deepEqual(endpoint, expectedEndpoints[engine],
+                  `${engine} ${trajectory.task} trial ${trial + 1} did not reproduce its verified endpoint`);
                 samples[engine].push({physicsMs,totalMs});
                 if (stages) stageSamples.push(stages);
               }
             }
-            const physicsSteps = trajectory.policyInputs.length*4;
+            const physicsSteps = timedTicks * 4;
             const summarize = results => {
               const feedbackMilliseconds = median(results.map(result => result.totalMs));
               return {
@@ -1097,8 +1157,11 @@ async function comparePartitionedPlant() {
                 },
               },
               mujoco:summarize(samples.mujoco), speedup, maximumError, samples,
+              ...(extendedFeedback && { extendedFeedback }),
             }));
           }
+          assert.equal(divergentMotions.length, 0,
+            `Extended feedback parity failed for ${divergentMotions.join(', ')}. Maximum coordinate error must be at most ${feedbackPositionTolerance} in position and ${feedbackVelocityTolerance} in velocity.`);
           assert.equal(belowRealtimeTarget.length, 0,
             `Below ${minimumRealtime}× real time with policy feedback: ${belowRealtimeTarget.join(', ')}`);
           if (requireFaster) {
