@@ -1,10 +1,11 @@
 //! A function called as an equation for its effect alone (MLS 3.7 §8.3) is
 //! evaluated, so the assertions in it are checked (rumoca #753). It used to be
 //! dropped without a word: the run went to its end although the function's
-//! assertion failed on the way. A function whose body is outside what rumoca
-//! can evaluate yet (a `for` loop, as in
-//! `Modelica.Fluid.Utilities.checkBoundary`) is reported by name instead, and
-//! the model still runs.
+//! assertion failed on the way. A loop over the call's arguments, as in
+//! `Modelica.Fluid.Utilities.checkBoundary`, unrolls at the call, where the
+//! arguments' sizes are known. A function whose body is outside what rumoca
+//! can evaluate yet (a `while` loop) is reported by name instead, and the
+//! model still runs.
 
 use rumoca::Compiler;
 use rumoca_compile::compile::{Session, SessionConfig};
@@ -151,11 +152,47 @@ end Noop;
     .unwrap_or_else(|error| panic!("calling an empty function changes nothing: {error}"));
 }
 
-/// `checkAll` loops over its argument, which the checks rumoca replays do not
-/// cover yet: the call is reported (WD002) by name, not refused, and the
-/// model runs to its end.
+/// The diagnostics of compiling `model` from `source` in a session.
+fn session_diagnostics(source: &str, file: &str, model: &str) -> Vec<String> {
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document(file, source)
+        .expect("the source parses");
+    session
+        .compile_model_diagnostics(model)
+        .diagnostics
+        .iter()
+        .map(|diagnostic| {
+            format!(
+                "{}: {}",
+                diagnostic.code.as_deref().unwrap_or("-"),
+                diagnostic.message
+            )
+        })
+        .collect()
+}
+
+fn run(source: &str, file: &str, model: &str) -> Result<SimResult, String> {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, file)
+        .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
+    simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            ..SimOptions::default()
+        },
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// `checkAll` loops over its argument, as `Modelica.Fluid.Utilities.checkBoundary`
+/// does. Inside a function the loop's range is unknown, but at the call the
+/// argument is the model's `x[2]`, so the loop unrolls and each element's
+/// check runs: the run stops at t = 0.5, and nothing is reported as unchecked.
 #[test]
-fn a_call_rumoca_cannot_evaluate_yet_is_reported_and_the_model_runs() {
+fn a_loop_over_the_arguments_is_evaluated_at_the_call() {
     let source = "package Looped
   function checkAll
     input Real x[:];
@@ -165,37 +202,82 @@ fn a_call_rumoca_cannot_evaluate_yet_is_reported_and_the_model_runs() {
     end for;
   end checkAll;
   model Called
-    Real x[2] = {time, 0};
+    Real x[2] = {0, time};
   equation
     checkAll(x);
   end Called;
 end Looped;
 ";
-    let mut session = Session::new(SessionConfig::default());
-    session
-        .add_document("Looped.mo", source)
-        .expect("Looped.mo parses");
-    let diagnostics = session
-        .compile_model_diagnostics("Looped.Called")
-        .diagnostics;
+    let diagnostics = session_diagnostics(source, "Looped.mo", "Looped.Called");
     assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_deref() == Some("WD002")
-                && diagnostic.message.contains("checkAll")
-                && diagnostic.message.contains("is not evaluated")
+        !diagnostics.iter().any(|line| line.starts_with("WD002")),
+        "the call is evaluated, not reported: {diagnostics:?}"
+    );
+    let error = run(source, "Looped.mo", "Looped.Called")
+        .expect_err("checkAll(x) fails once x[2] = time passes 0.5");
+    assert_stops_at(&error, "0.5");
+}
+
+/// `spin` loops with `while`, which the checks rumoca replays do not cover
+/// yet: the call is reported (WD002) by name, not refused, and the model runs
+/// to its end.
+#[test]
+fn a_call_rumoca_cannot_evaluate_yet_is_reported_and_the_model_runs() {
+    let source = "package Spun
+  function spin
+    input Real x;
+  protected
+    Real y = x;
+  algorithm
+    while y > 1 loop
+      y := y / 2;
+    end while;
+    assert(y < 2, \"y stayed large\");
+  end spin;
+  model Called
+    Real x = time;
+  equation
+    spin(x);
+  end Called;
+end Spun;
+";
+    let diagnostics = session_diagnostics(source, "Spun.mo", "Spun.Called");
+    assert!(
+        diagnostics.iter().any(|line| {
+            line.starts_with("WD002") && line.contains("spin") && line.contains("is not evaluated")
         }),
         "the call is reported by name: {diagnostics:?}"
     );
-    let compiled = Compiler::new()
-        .model("Looped.Called")
-        .compile_str(source, "Looped.mo")
-        .unwrap_or_else(|error| panic!("Looped.Called compiles: {error:?}"));
-    simulate_dae_with_diagnostics(
-        &compiled.dae,
-        &SimOptions {
-            t_end: 1.0,
-            ..SimOptions::default()
-        },
-    )
-    .unwrap_or_else(|error| panic!("the model runs to its end: {error}"));
+    run(source, "Spun.mo", "Spun.Called")
+        .unwrap_or_else(|error| panic!("the model runs to its end: {error}"));
+}
+
+/// A replayed message may name an element of a constant String array, as
+/// checkBoundary's names `substanceNames[i]`. The element is folded into the
+/// message, so the run stops with the element's own text.
+#[test]
+fn a_message_naming_a_constant_string_element_keeps_its_text() {
+    let source = "package Named
+  function checkNamed
+    input Real x[:];
+    input String names[:];
+  algorithm
+    for i in 1:size(x, 1) loop
+      assert(x[i] < 0.5, names[i] + \" passed 0.5\");
+    end for;
+  end checkNamed;
+  model Called
+    constant String n[2] = {\"first\", \"second\"};
+    Real x[2] = {0, time};
+  equation
+    checkNamed(x, n);
+  end Called;
+end Named;
+";
+    let error = run(source, "Named.mo", "Named.Called")
+        .expect_err("checkNamed fails once x[2] = time passes 0.5");
+    assert!(
+        error.contains("Modelica assert failed at t=0.5") && error.contains("second passed 0.5"),
+        "the run stops at t = 0.5 with the element's text: {error}"
+    );
 }
