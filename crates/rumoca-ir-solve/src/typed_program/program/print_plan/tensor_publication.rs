@@ -3,11 +3,11 @@
 
 use serde::Serialize;
 
+use super::super::register_uses::RegisterUses;
 use super::super::{
     SolveOperation, SolveRegisterHome, SolveRegisterId, SolveRegisterPlacement, SolveSlot,
     SolveSpannedOperation, SolveStorageClass, SolveStoragePlan,
 };
-use super::register_uses::RegisterUses;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct TensorPublication {

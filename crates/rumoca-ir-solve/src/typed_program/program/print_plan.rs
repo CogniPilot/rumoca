@@ -7,12 +7,10 @@
 //! again. An operation whose printing has not moved here yet is a `Legacy`
 //! item naming the audit ledger row that owns its remaining printer decision.
 
-mod assigned_payloads;
 mod fold_edit;
 mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;
-mod register_uses;
 mod scalar;
 mod span;
 mod tensor;
@@ -263,8 +261,6 @@ pub struct SolvePrintPlan {
     assigned_dispatches: BTreeMap<usize, region_dispatch::AssignedDispatch>,
     #[serde(skip_serializing_if = "matrix_rows::MatrixRows::is_empty")]
     matrix_rows: matrix_rows::MatrixRows,
-    #[serde(skip_serializing_if = "assigned_payloads::AssignedPayloadBorrows::is_empty")]
-    assigned_payloads: assigned_payloads::AssignedPayloadBorrows,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tensor_publications: Vec<tensor_publication::TensorPublication>,
 }
@@ -279,16 +275,9 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
-    /// Register and assigned-state output for each producer whose payload can
-    /// be built in the checked region's private output storage.
-    pub fn private_assigned_publications(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        self.assigned_payloads.publications()
-    }
-
     pub(super) fn of(
         slots: &[SolveSlot],
         register_types: &[SolveValueType],
-        assigned_state_types: &[SolveValueType],
         operations: &[SolveSpannedOperation],
         storage: &SolveStoragePlan,
     ) -> Self {
@@ -352,12 +341,6 @@ impl SolvePrintPlan {
                 })
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
-            assigned_payloads: assigned_payloads::AssignedPayloadBorrows::of(
-                register_types,
-                assigned_state_types,
-                operations,
-                storage,
-            ),
             tensor_publications: tensor_publication::plan(slots, operations, storage),
         }
     }

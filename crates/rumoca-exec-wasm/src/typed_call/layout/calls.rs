@@ -120,7 +120,7 @@ impl FramePlan {
             .get(&slot)
             .filter(|aliases| aliases.is_empty())?;
         let (_, output) = program
-            .print_plan()
+            .storage_plan()
             .private_assigned_publications()
             .find(|&(register, _)| register == destination.index())?;
         self.assigned_payloads_built_in_place[output] = true;

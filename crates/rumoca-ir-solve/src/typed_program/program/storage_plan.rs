@@ -13,6 +13,7 @@
 //! decision, including the separate observation context.
 
 mod aliases;
+mod assigned_payloads;
 mod cells;
 mod fusion;
 mod scalar;
@@ -91,12 +92,15 @@ pub struct SolveStoragePlan {
     fusion: SolveFusionPlan,
     aliases: SolveAliasPlan,
     cells: SolveFrameCells,
+    #[serde(skip_serializing_if = "assigned_payloads::AssignedPayloadBorrows::is_empty")]
+    assigned_payloads: assigned_payloads::AssignedPayloadBorrows,
 }
 
 impl SolveStoragePlan {
     pub(super) fn host(
         slots: &[SolveSlot],
         register_types: &[SolveValueType],
+        assigned_state_types: &[SolveValueType],
         operations: &[SolveSpannedOperation],
         last_reads: &[Option<usize>],
     ) -> Self {
@@ -151,7 +155,14 @@ impl SolveStoragePlan {
             fusion.last_reads(),
             aliases.registers(),
         );
+        let assigned_payloads = assigned_payloads::AssignedPayloadBorrows::of(
+            register_types,
+            assigned_state_types,
+            operations,
+            aliases.registers(),
+        );
         Self {
+            assigned_payloads,
             slots: slot_placements,
             registers,
             element_offsets: element_offsets(register_types, operations),
@@ -193,6 +204,12 @@ impl SolveStoragePlan {
     #[must_use]
     pub fn aliases(&self) -> &SolveAliasPlan {
         &self.aliases
+    }
+
+    /// Register and assigned-state output for each producer whose payload can
+    /// be built in the checked region's private output storage.
+    pub fn private_assigned_publications(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.assigned_payloads.publications()
     }
 
     /// The reused frame range of each register homed in the body's own

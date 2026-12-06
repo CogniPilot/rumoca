@@ -2,11 +2,11 @@
 //! storage for a checked chain of consuming updates and nested folds.
 use serde::Serialize;
 
+use super::super::register_uses::RegisterUses;
 use super::super::{
     SolveOperation, SolveRegisterId, SolveRegisterPlacement, SolveSlotPlacement, SolveStorageClass,
     TypedProgram,
 };
-use super::register_uses::RegisterUses;
 use updates::SparseUpdates;
 
 mod direct;

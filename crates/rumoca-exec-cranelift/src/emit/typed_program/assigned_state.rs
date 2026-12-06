@@ -43,7 +43,7 @@ impl ProgramLayout {
     /// Place certified producers in this branch's private output frame.
     fn private_assigned_region(region: &solve::SolveProgramRegion) -> Result<Self, CompileError> {
         let mut layout = Self::region(region)?;
-        for (register, output) in region.body().print_plan().private_assigned_publications() {
+        for (register, output) in region.body().storage_plan().private_assigned_publications() {
             layout.registers[register] = layout.assigned_outputs[output].payload.clone();
             layout.assigned_payloads_built_in_place[output] = true;
         }

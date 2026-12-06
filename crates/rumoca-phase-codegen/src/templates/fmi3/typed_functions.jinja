@@ -288,7 +288,7 @@ size_t map_point=0;
 {% set branches = carries|selectattr("change.kind", "equalto", "branch")|list -%}
 {% set patches = namespace(writes=branches, reads=[], direct_registers=[], direct_branches=[]) -%}
 {% set direct_carries = carries|selectattr("change.kind", "equalto", "direct")|list -%}
-{% set states = program.print.assigned_payloads|default({}) -%}
+{% set states = program.storage.assigned_payloads|default({}) -%}
 {% set state_borrows = states.inputs|default([]) + ([] if direct_carries else states.snapshots|default([])) -%}
 {% set state_projections = [] if direct_carries else states.projections|default([]) -%}
 {% set state_publications = states.publications|default([]) if private_outputs and not carries else [] -%}

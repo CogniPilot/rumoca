@@ -2,11 +2,11 @@
 //! publication in their original operation order.
 use serde::Serialize;
 
+use super::super::register_uses::RegisterUses;
 use super::super::{
     SolveAssignedStateOperation as State, SolveOperation, SolveRegisterHome, SolveRegisterId,
-    SolveSpannedOperation, SolveStoragePlan, SolveValueType,
+    SolveSpannedOperation, SolveValueType,
 };
-use super::register_uses::RegisterUses;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(super) struct AssignedPayloadBorrows {
@@ -30,12 +30,11 @@ impl AssignedPayloadBorrows {
         register_types: &[SolveValueType],
         states: &[SolveValueType],
         operations: &[SolveSpannedOperation],
-        storage: &SolveStoragePlan,
+        homes: &[SolveRegisterHome],
     ) -> Self {
         if states.is_empty() {
             return Self::default();
         }
-        let homes = storage.aliases().registers();
         let mut reused = vec![false; homes.len()];
         for home in homes {
             if let SolveRegisterHome::Register { register } = *home {

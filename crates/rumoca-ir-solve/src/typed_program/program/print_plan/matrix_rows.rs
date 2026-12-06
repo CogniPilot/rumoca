@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use super::super::register_uses::RegisterUses;
 use super::super::{
     MAX_UNROLLED_OPERATIONS, MAX_UNROLLED_PASSES, SolveBinaryOperator, SolveOperation as Op,
     SolveRegisterId as Register, SolveSpannedOperation, SolveValueType,
 };
-use super::register_uses::RegisterUses;
 use crate::SolveScalarType;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
