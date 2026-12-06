@@ -281,7 +281,7 @@ size_t map_point=0;
 {% endif -%}
 {% endmacro %}
 
-{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false) -%}
+{%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false) -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
 {% set edited_slots = (carries + publications)|map(attribute="slot")|list -%}
@@ -308,6 +308,7 @@ size_t map_point=0;
 {% set limits = program.print.fold_limits|default({}) -%}
 {% set axis_ends = program.print.static_axis_ends|default({}) -%}
 {% set assigned_dispatches = program.print.assigned_dispatches|default({}) -%}
+{% set links = program.print.region_links|default({}) -%}
 {% set converted_fills = program.print.converted_fills|default([]) -%}
 {% set projections = {} if direct_carries else program.print.borrowed_projections|default({}) -%}
 {% set products = {} if direct_carries else program.print.matrix_rows|default({}) -%}
@@ -321,26 +322,27 @@ size_t map_point=0;
 {% for issued in program.operations -%}
 {% set op = issued.operation -%}
 {% set child = name ~ "_region_" ~ loop.index0 -%}
+{% set inlined = loop.index0|string in links and links[loop.index0|string].inline -%}
 {% if issued.omitted|default(false) -%}
 {% elif op.operation == "check_assertion" and op.message.kind == "captures" -%}
-{{ definition(op.message.program.body, child ~ "_message", prefix, assertion_outputs, source_predicate_outputs, device) -}}
+{{ definition(op.message.program.body, child ~ "_message", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined) -}}
 {% elif op.operation in ["conditional", "assigned_conditional"] -%}
 {% set conditional = op.program if op.operation == "assigned_conditional" else op -%}
 {% set branch = branches|selectattr("producer", "equalto", loop.index0)|first|default(none) -%}
 {% set direct = patches.direct_branches|selectattr("operation", "equalto", loop.index0)|list -%}
 {% set private = op.operation == "assigned_conditional" and not direct -%}
-{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private) -}}
-{{ definition(conditional.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private) -}}
+{{ definition(conditional.if_true.body, child ~ "_true", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.yes] if branch else direct|map(attribute="yes")|list, private_outputs=private, inline=inlined) -}}
+{{ definition(conditional.if_false.body, child ~ "_false", prefix, assertion_outputs, source_predicate_outputs, device, [branch.change.no] if branch else direct|map(attribute="no")|list, private_outputs=private, inline=inlined) -}}
 {% elif op.operation == "map" -%}
-{{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device) -}}
+{{ definition(op.body.body, child ~ "_map", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined) -}}
 {% elif op.operation == "fold" -%}
-{{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([])) -}}
+{{ definition(op.transition.body, child ~ "_fold", prefix, assertion_outputs, source_predicate_outputs, device, edits[loop.index0|string]|default([]), inline=inlined) -}}
 {% if op.continuation and loop.index0|string not in limits -%}
-{{ definition(op.continuation.body, child ~ "_continue", prefix, assertion_outputs, source_predicate_outputs, device) -}}
+{{ definition(op.continuation.body, child ~ "_continue", prefix, assertion_outputs, source_predicate_outputs, device, inline=inlined) -}}
 {% endif -%}
 {% endif -%}
 {% endfor -%}
-{{ device_qualifier(device) }} {% if device and entry %}RMC_NOINLINE {% endif %}int {{ name }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer) {
+{{ device_qualifier(device) }} {% if inline and not device %}RMC_ALWAYS_INLINE {% endif %}{% if device and entry %}RMC_NOINLINE {% endif %}int {{ name }}(const void* const in[], void* const out[], const RmcAssertionObserver* observer) {
 (void)in; (void)out; (void)observer; (void)rumoca_real64;
 {% set input = namespace(index=0, pointers=[]) -%}
 {% for slot in program.slots -%}
@@ -507,6 +509,15 @@ if (!out) return 1;
 {% if table.owners|length > 0 -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
 typedef struct { size_t offset; void* values; } RmcFoldSpan;
+{#- A nested region the print plan places inline at its one call (see
+    `definition`). A unit that includes model.h has the macro already. #}
+#ifndef RMC_ALWAYS_INLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define RMC_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define RMC_ALWAYS_INLINE inline
+#endif
+#endif
 {#- Only typed constants call it, so a unit without one must not trip
     `-Wunused-function` under the wasm build's `-Werror`. #}
 #if defined(__GNUC__) || defined(__clang__)

@@ -163,6 +163,7 @@ mod fmi_output_demand;
 mod fmi_parameter_folds;
 mod fmi_projection_descriptors;
 mod fmi_pure_call_families;
+mod fmi_region_links;
 mod fmi_solve_binding_execution;
 #[cfg(target_os = "linux")]
 mod fmi_stateless_c_warnings;
