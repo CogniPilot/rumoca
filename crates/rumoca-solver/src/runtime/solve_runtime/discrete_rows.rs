@@ -16,6 +16,8 @@ use super::support::{
     resize_runtime_values,
 };
 
+mod tick_presettle;
+
 #[derive(Clone)]
 pub(super) struct PreparedStructuredDiscreteRows {
     pub(super) rhs: solve_eval::PreparedScalarProgramBlock,
@@ -1327,7 +1329,8 @@ impl ScalarExecutionView<'_> {
         input: &mut DiscreteRowsSettleInput<'_>,
         project_algebraics: &mut ProjectAlgebraics<'_>,
     ) -> Result<bool, RuntimeSolveError> {
-        let mut changed_any = false;
+        let mut changed_any =
+            self.settle_unowned_rows_before_a_tick(snapshot, input, project_algebraics)?;
         for settle_iteration in 0..self.event_schedule().fixed_point_cap() {
             // A clocked equation executes once at its superdense tick. The
             // remaining passes settle unclocked equations and algebraic

@@ -191,3 +191,50 @@ end Ends;
         "prints {prints:?}, ended at {end}"
     );
 }
+
+fn finals(source: &str, model: &str, names: &[&str]) -> Vec<f64> {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, &format!("{model}.mo"))
+        .unwrap_or_else(|error| panic!("{model}: {error:#}"));
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 10.0,
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("{model}: {error}"));
+    names
+        .iter()
+        .map(|name| {
+            let column = result
+                .names
+                .iter()
+                .position(|n| n == name)
+                .unwrap_or_else(|| panic!("no {name} in {:?}", result.names));
+            *result.data[column].last().expect("a sample")
+        })
+        .collect()
+}
+
+/// The relation's own `when` fires once at the shared instant: `n` counts its
+/// activations, beside the tick's count `k` (0, 2, .., 10).
+#[test]
+fn the_relation_s_own_when_fires_once_at_a_coinciding_tick() {
+    let source = "
+model OwnWhen
+  discrete Real n(start = 0, fixed = true);
+  discrete Real k(start = 0, fixed = true);
+  Boolean b;
+equation
+  b = time > 6;
+  when b then
+    n = pre(n) + 1;
+  end when;
+  when sample(0, 2) then
+    k = pre(k) + 1;
+  end when;
+end OwnWhen;";
+    assert_eq!(finals(source, "OwnWhen", &["n", "k"]), vec![1.0, 6.0]);
+}
