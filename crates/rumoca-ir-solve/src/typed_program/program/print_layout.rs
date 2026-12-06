@@ -22,7 +22,7 @@ use constant_tables::ConstantTables;
 use storage::{StorageInputs, StorageLayout};
 
 /// Everything a C printer reads beside the program: the loads read in place,
-/// the constant-index offsets, the else-if chains and the storage decisions.
+/// the else-if chains and the storage decisions specific to printing.
 ///
 /// Solve IR issues it, from the program alone, but only a printer reads it,
 /// so it is built on first use rather than with every program: simulation,
@@ -30,7 +30,6 @@ use storage::{StorageInputs, StorageLayout};
 #[derive(Debug, Clone)]
 pub(super) struct PrintLayout {
     alias_of: Box<[Option<usize>]>,
-    static_offsets: Box<[Option<u64>]>,
     else_chains: Box<[Option<SolveElseLink>]>,
     storage_layout: StorageLayout,
     constant_tables: ConstantTables,
@@ -49,7 +48,6 @@ impl PrintLayout {
             &*program.operations,
         );
         let alias_of = aliased_loads(slots, register_types, operations);
-        let static_offsets = static_offsets(register_types, operations);
         let else_chains = else_chains(operations)?;
         let storage_layout = serde_json::to_value(&program.assigned_states)
             .and_then(|assigned_states| {
@@ -59,13 +57,12 @@ impl PrintLayout {
                     operations,
                     assigned_states,
                     alias_of: &alias_of,
-                    static_offsets: &static_offsets,
+                    static_offsets: program.storage_plan().element_offsets(),
                 })
             })
             .map_err(|error| format!("print layout: {error}"))?;
         Ok(Self {
             alias_of,
-            static_offsets,
             else_chains,
             storage_layout,
             constant_tables: ConstantTables::of(program),
@@ -153,7 +150,7 @@ impl Serialize for TypedProgram {
             #[serde(serialize_with = "storage_plan::derived")]
             alias_of: PrintLayoutTable<'a, Box<[Option<usize>]>>,
             #[serde(serialize_with = "storage_plan::derived")]
-            static_offsets: PrintLayoutTable<'a, Box<[Option<u64>]>>,
+            static_offsets: &'a [Option<u32>],
             #[serde(serialize_with = "storage_plan::derived")]
             else_chains: PrintLayoutTable<'a, Box<[Option<SolveElseLink>]>>,
             #[serde(serialize_with = "storage_plan::derived")]
@@ -170,7 +167,7 @@ impl Serialize for TypedProgram {
             storage: &self.storage,
             print: &self.print,
             alias_of: PrintLayoutTable::new(self, |layout| &layout.alias_of),
-            static_offsets: PrintLayoutTable::new(self, |layout| &layout.static_offsets),
+            static_offsets: self.storage_plan().element_offsets(),
             else_chains: PrintLayoutTable::new(self, |layout| &layout.else_chains),
             storage_layout: PrintLayoutTable::new(self, |layout| &layout.storage_layout),
             constant_tables: PrintLayoutTable::new(self, |layout| &layout.constant_tables),
@@ -215,49 +212,6 @@ pub(super) fn aliased_loads(
         }
     }
     aliases.into_boxed_slice()
-}
-
-/// Per operation: the row-major offset (from the 1-based indices) of an
-/// element read or update whose indices are all Integer constants inside the
-/// aggregate. Its bounds check cannot fail, so a printer indexes directly.
-pub(super) fn static_offsets(
-    register_types: &[SolveValueType],
-    operations: &[SolveSpannedOperation],
-) -> Box<[Option<u64>]> {
-    let mut constants = std::collections::BTreeMap::new();
-    operations
-        .iter()
-        .map(|spanned| match spanned.operation() {
-            SolveOperation::Constant { destination, value } => {
-                if let crate::SolveValueKind::Integer(value) = value.kind() {
-                    constants.insert(destination.index(), value);
-                }
-                None
-            }
-            SolveOperation::ProjectElementDynamic {
-                aggregate, indices, ..
-            }
-            | SolveOperation::UpdateElement {
-                aggregate, indices, ..
-            } => {
-                let dimensions = register_types.get(aggregate.index())?.dimensions();
-                if indices.len() != dimensions.len() {
-                    return None;
-                }
-                indices
-                    .iter()
-                    .zip(dimensions)
-                    .try_fold(0u64, |offset, (index, &extent)| {
-                        let value = *constants.get(&index.index())?;
-                        let value = u64::try_from(value)
-                            .ok()
-                            .filter(|value| (1..=u64::from(extent)).contains(value))?;
-                        Some(offset * u64::from(extent) + (value - 1))
-                    })
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// The else-if chain a conditional starts: its `if_false` body holds exactly
