@@ -2,6 +2,7 @@
 within Rumoca.Worlds.Ocean;
 model MicroDuckBoardwalkSystem "Articulated Ocean boardwalk walker with the Pollen policy interface on the plant clock"
   import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
+  import WalkingSignals = Rumoca.Systems.Humanoid.Microduck.WalkingSignals;
   import Loads = Rumoca.Worlds.Ocean.MicroDuckLoads;
   import Deck = Rumoca.Worlds.Ocean.Boardwalk;
   parameter Real localOrigin[3](each unit="m") = zeros(3) "Ocean ENU position of the simulation origin";
@@ -34,7 +35,7 @@ model MicroDuckBoardwalkSystem "Articulated Ocean boardwalk walker with the Poll
     gripActive=gripActive, gripTarget=gripTarget, gripVelocity=gripVelocity,
     waterHeight=waterHeight, waterVelocity=waterVelocity,
     policyPosition=if usePolicyController then signals.positionCommand else policyPosition);
-  MicroDuckWalkingSignals signals(rig=plant.rig, position=plant.position, velocity=plant.velocity,
+  WalkingSignals signals(rig=plant.rig, position=plant.position, velocity=plant.velocity,
     standingHeight=standingHeight, spawnElevation=spawnSurface[3]-localOrigin[3],
     forwardVelocity=forwardVelocity, lateralVelocity=lateralVelocity, steeringRate=steeringRate,
     policyAction=policyAction, previousPolicyAction=previousPolicyAction, previousCommand=previousCommand,
