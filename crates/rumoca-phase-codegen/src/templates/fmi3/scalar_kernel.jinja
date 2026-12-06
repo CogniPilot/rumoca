@@ -359,7 +359,7 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- elif op.kind == "FunctionConditional" %}
 {%- set region = (outline[op.conditional_region] | default(none)) if outline is not none else none %}
 {%- if region is not none %}    {
-        if (rmc_event_conditional_{{ region }}(m, r + {{ op.capture_start }}, r + {{ op.dst }}) != 0) return {{ error_status }};
+        if (rmc_event_conditional_{{ region }}(m, {% if op.capture_count %}r + {{ op.capture_start }}{% else %}NULL{% endif %}, r + {{ op.dst }}) != 0) return {{ error_status }};
     }
 {%- else %}    {
         double *const fc_outer = r;
