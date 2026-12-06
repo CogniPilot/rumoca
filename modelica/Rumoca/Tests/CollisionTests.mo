@@ -49,6 +49,32 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
         "Contact query must retain penetration depth and both witnesses");
       passed := true;
     end checkContactCertificate;
+    function checkShallowContact
+      output Boolean passed;
+    protected
+      constant Real depth = 2e-7;
+      constant Real tangent[3] = {cos(0.01), 0, -sin(0.01)};
+      constant Real outward[3] = {sin(0.01), 0, cos(0.01)};
+      constant Real tetrahedron[4, 3] = {
+        -0.003 * tangent + {0, -0.3, 0} + depth * outward,
+         0.001 * tangent + {0, -0.3, 0} + depth * outward,
+         0.0015 * tangent + {0, 0.3, 0} + depth * outward,
+         {0, 0.018, 0} - 0.01 * outward};
+      Real gap;
+      Real pointA[3];
+      Real pointB[3];
+      Real normal[3];
+      Boolean converged;
+    algorithm
+      (gap, pointA, pointB, normal, converged) := ConvexPolytope.contact(
+        tetrahedron, zeros(1, 3), {1e-6, 0.0375, 0.0022}, tolerance = 1e-12);
+      assert(converged and abs(gap + depth) < 1e-12,
+        "EPA must certify a shallow contact on the interior of a long triangle");
+      assert(max(abs(normal + outward)) < 1e-12 and
+        max(abs(pointA - pointB - gap * normal)) < 1e-12,
+        "The plane direction and witness points must realize the shallow contact");
+      passed := true;
+    end checkShallowContact;
   initial algorithm
     assert(check({1.5, 0.3, 0.2}, identity(3), fill(0.5, 3), 0.5, {-1, 0, 0}),
       "Separated axis-aligned boxes");
@@ -57,6 +83,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     assert(check({0.6, 0.6, 0.1}, rotation, {0.2, 0.2, 0.25}, 0.2 * c - 0.2, {-c, -c, 0}),
       "Rotated boxes contacting across a corner");
     assert(checkContactCertificate(), "Contact-only query certificates");
+    assert(checkShallowContact(), "Shallow interior triangle penetration");
   end FiniteConvexGap;
 
   model FiniteFeatureClip "Clip an edge and a face against a finite reference face"

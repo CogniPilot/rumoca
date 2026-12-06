@@ -516,6 +516,7 @@ protected
     Real normalLength;
     Real plane;
     Real length;
+    Real candidateDirection[3];
   algorithm
     index := 0;
     weights := zeros(3);
@@ -534,16 +535,21 @@ protected
         normal := normal / normalLength;
         plane := normal * face[1,:];
         candidate := triangleWeights(face);
-        projection := candidate * face;
-        length := sqrt(projection * projection);
-        if plane < 0 then
+        if plane < 0 or min(candidate) > 0 then
+          // For an interior projection, the plane provides its distance and direction.
+          // Normalizing a barycentric sum can amplify cancellation in a shallow contact.
           length := plane;
+          candidateDirection := normal;
+        else
+          projection := candidate * face;
+          length := sqrt(projection * projection);
+          candidateDirection := if length > 0 then projection / length else normal;
         end if;
         if index == 0 or length < lowerBound then
           index := i;
           lowerBound := length;
           weights := candidate;
-          direction := if length > 0 then projection / length else normal;
+          direction := candidateDirection;
         end if;
       end if;
     end for;
