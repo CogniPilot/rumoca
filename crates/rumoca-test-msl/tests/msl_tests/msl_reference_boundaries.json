@@ -11,9 +11,24 @@
   "excluded_non_high_before": 2,
   "exclusions_file": "crates/rumoca-test-msl/tests/msl_tests/msl_trace_compare_exclusions.json",
   "exclusions_sha256": "74aeb3a08c986eb3c6d8519c6b0587949ba1bd2b3aeeae584304a3bf892359f7",
-  "evidence_git_commit": "ef78d8f94d7b04b34b486b1743cf98a880aef94b",
-  "evidence_run": "ci-47603150734",
+  "evidence_git_commit": "8e6d0d043d4bba85dee2da77e33339ab7d51e9b2",
+  "evidence_run": "ci-47674301689",
   "policy_excluded_before": 49,
+  "roster_additions": [
+   {
+    "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator",
+    "cause": "Rumoca stator-loss magnitude defect in the quasi-static electrically excited synchronous machine: its winding loss is about 1e10 W where OMC's is 1.76 kW; 2608 of its 2898 channels are high",
+    "facts": [
+     "newly simulated with main ac419bdb7 (CI run 47674301689, merge 8e6d0d043); not simulated in the v16 asset or the v17 baseline",
+     "2898 compared channels: 2608 high, 18 deviation and 272 severe; the ten worst, all at bounded error 1.0, are stator-loss quantities (stator.heatPortWinding Q_flow, stator.resistor LossPower and heat ports, powerBalance.lossPower*, thermalAmbient Q_flow*); the run's comparison names only those ten",
+     "OMC a96aa1a-cmake gives a stator winding loss of about 1.76 kW (reference range 1755 W); Rumoca's mean absolute error on those channels is 1.15e10 W over 68284 samples",
+     "a loss this large is a Rumoca defect, not OMC's argument folding, so it is not a reference_failure exception"
+    ],
+    "owner": "electrical/loss lane (QS FundamentalWave SMEE stator winding loss ≈1e10 W vs 1.76 kW)",
+    "deviation_channels": 290,
+    "severe_channels": 272
+   }
+  ],
   "previous": {
    "from_quality_gate_version": 16,
    "to_quality_gate_version": 17,
