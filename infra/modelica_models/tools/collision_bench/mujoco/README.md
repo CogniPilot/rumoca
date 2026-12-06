@@ -370,12 +370,14 @@ both engines to the same recorded initial state, and runs the same
 Modelica observation function and ONNX controller for either engine.
 Both do four 5 ms Euler substeps per policy update with dense Newton,
 pyramidal friction, warm start disabled, and caps of 24 Newton iterations
-and 56 line-search iterations. MuJoCo sets `tolerance` and `ls_tolerance`
-to `1e-13` and passes their product to its line search. Rumoca tests the
-line slope relative to the initial slope at `1e-13` and uses an absolute
-gradient tolerance of `1e-10`. Endpoint checks validate the accuracy with
-those stopping rules.
-[MuJoCo 3.11.0 solver implementation](https://github.com/google-deepmind/mujoco/blob/3.11.0/src/engine/engine_solver.c#L2225-L2305)
+and 56 line evaluations. Both pass the product `1e-13 * 1e-13` to the
+bracketed Newton line search. The absolute slope threshold multiplies
+that product by the direction norm and the inertia trace of the block
+being solved. MuJoCo computes islands of its constraint graph and updates
+the Cholesky factor when a row changes state. Rumoca solves the supplied
+mass block with an absolute gradient tolerance of `1e-10` and refactors
+the Newton matrix each iteration. Endpoint checks cover these settings.
+[MuJoCo 3.11.0 solver implementation](https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_solver.c)
 
 Medians across six alternating trials on one logical CPU are below.
 Each full feedback replay advances 2.8 simulated seconds. Physics
@@ -398,6 +400,13 @@ report. Run the workflow in report mode while tuning performance. Enable
 
 | Motion | Rumoca physics per step | MuJoCo physics per step | Rumoca feedback | MuJoCo feedback |
 | --- | ---: | ---: | ---: | ---: |
-| Standing | 846 µs | 105 µs | 519.9 ms | 90.3 ms |
-| Walking | 599 µs | 78 µs | 375.9 ms | 72.2 ms |
-| Sitting | 648 µs | 81 µs | 398.1 ms | 68.4 ms |
+| Standing | 1,122 µs | 113 µs | 682.6 ms | 96.4 ms |
+| Walking | 837 µs | 89 µs | 515.9 ms | 81.4 ms |
+| Sitting | 1,280 µs | 129 µs | 783.8 ms | 112.2 ms |
+
+The 105-frame constraint replay used two MuJoCo islands in 102 frames.
+Across 12 alternating pairs on one logical CPU, the isolated Rumoca
+constraint and integration step took 15.9% longer at the median after
+adopting the MuJoCo line search. The largest absolute difference from
+the reference across the checked acceleration, force and state outputs
+was 3.6e-13.

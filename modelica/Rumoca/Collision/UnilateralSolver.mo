@@ -13,6 +13,7 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
       "Maximum dry friction magnitude, or zero for a unilateral row";
     input Real warmAcceleration[size(free, 1)] = free
       "Previous constrained acceleration, checked against the unconstrained start";
+    input Real lineSearchTolerance = 1e-26 "Solver tolerance times the line search tolerance";
     output Real acceleration[size(free, 1)];
     output Real force[size(reference, 1)] "Unilateral or bounded dry friction multipliers";
     output Boolean converged;
@@ -23,8 +24,10 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     Real warmCorrection[size(free, 1)];
     Real warmResidual[size(reference, 1)];
     Real massCorrection[size(free, 1)];
+    Real inertiaTrace;
   algorithm
-    assert(maxIterations > 0 and tolerance > 0, "The Newton iteration controls must be positive");
+    assert(maxIterations > 0 and tolerance > 0 and lineSearchTolerance >= 0,
+      "The Newton iteration count and tolerance must be positive and the line search tolerance nonnegative");
     for i in 1:size(reference, 1) loop
       assert(regularization[i] > 0, "Constraint regularization must be positive");
       assert(frictionLimit[i] >= 0, "Dry friction limits must be nonnegative");
@@ -43,12 +46,14 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
     end if;
     massCorrection := mass * (acceleration - free);
     (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
+    inertiaTrace := sum(mass[i,i] for i in 1:size(mass, 1));
     for iteration in 1:maxIterations loop
       if not (max(abs(gradient)) > tolerance) then
         break;
       end if;
       (acceleration, residual, massCorrection) := newtonStep(
-        mass, jacobian, regularization, transition, acceleration, gradient, residual, massCorrection);
+        mass, jacobian, regularization, transition, frictionLimit, acceleration, gradient, residual,
+        massCorrection, lineSearchTolerance * inertiaTrace);
       (force, gradient) := evaluate(jacobian, regularization, transition, massCorrection, residual);
     end for;
     // Check the returned state directly so rounding in the incremental
@@ -132,10 +137,12 @@ protected
     input Real jacobian[:, size(mass, 1)];
     input Real regularization[size(jacobian, 1)];
     input Real transition[size(jacobian, 1)];
+    input Real frictionLimit[size(jacobian, 1)];
     input Real acceleration[size(mass, 1)];
     input Real gradient[size(mass, 1)];
     input Real residual[size(jacobian, 1)];
     input Real massCorrection[size(mass, 1)];
+    input Real scaledLineTolerance;
     output Real candidate[size(acceleration, 1)];
     output Real nextResidual[size(residual, 1)];
     output Real nextMassCorrection[size(mass, 1)];
@@ -144,9 +151,10 @@ protected
     Real direction[size(mass, 1)];
     Real rowDirection[size(jacobian, 1)];
     Real massDirection[size(mass, 1)];
-    Real linearTerm;
     Real curvature;
     Real alpha;
+    Real improvement;
+    Real directionNorm;
     Real updateEntry;
     Integer columns[size(mass, 1)];
     Integer count;
@@ -179,11 +187,18 @@ protected
       end if;
     end for;
     direction := solvePositiveDefinite(hessian, -gradient);
+    directionNorm := sqrt(direction * direction);
+    if directionNorm < 1e-15 then
+      candidate := acceleration;
+      nextResidual := residual;
+      nextMassCorrection := massCorrection;
+      return;
+    end if;
     rowDirection := jacobian * direction;
     massDirection := mass * direction;
-    linearTerm := gradient * direction;
     curvature := direction * massDirection;
-    alpha := lineMinimum(linearTerm, curvature, residual, rowDirection, regularization, transition);
+    (alpha, improvement) := PrimalLineSearch.minimize(massCorrection * direction, curvature,
+      residual, rowDirection, regularization, frictionLimit, scaledLineTolerance * directionNorm);
     candidate := acceleration + alpha * direction;
     nextResidual := residual + alpha * rowDirection;
     nextMassCorrection := massCorrection + alpha * massDirection;
@@ -247,70 +262,4 @@ protected
     end for;
   end solvePositiveDefinite;
 
-  function lineMinimum "Minimize the convex piecewise quadratic cost along a Newton direction"
-    input Real linearTerm;
-    input Real curvature;
-    input Real residual[:];
-    input Real direction[size(residual, 1)];
-    input Real regularization[size(residual, 1)];
-    input Real transition[size(residual, 1)];
-    output Real alpha;
-  protected
-    Real lower;
-    Real upper;
-    Real slope;
-    Real localCurvature;
-    Real proposal;
-  algorithm
-    alpha := 1;
-    (slope, localCurvature) := lineDerivatives(linearTerm, curvature, residual, direction,
-      regularization, transition, alpha);
-    if not (slope > 0) then
-      return;
-    end if;
-    lower := 0;
-    upper := 1;
-    // The derivative is affine between constraint state changes. Newton
-    // finds the minimum in one step within the final quadratic region.
-    for iteration in 1:56 loop
-      proposal := alpha - slope / localCurvature;
-      alpha := if iteration <= 16 and proposal > lower and proposal < upper then proposal
-        else (lower + upper) / 2;
-      (slope, localCurvature) := lineDerivatives(linearTerm, curvature, residual, direction,
-        regularization, transition, alpha);
-      if abs(slope) <= 1e-13 * abs(linearTerm) then
-        return;
-      elseif slope > 0 then
-        upper := alpha;
-      else
-        lower := alpha;
-      end if;
-    end for;
-  end lineMinimum;
-
-  function lineDerivatives
-    input Real linearTerm;
-    input Real curvature;
-    input Real residual[:];
-    input Real direction[size(residual, 1)];
-    input Real regularization[size(residual, 1)];
-    input Real transition[size(residual, 1)];
-    input Real alpha;
-    output Real slope;
-    output Real localCurvature;
-  protected
-    Real atPoint;
-  algorithm
-    slope := linearTerm + alpha * curvature;
-    localCurvature := curvature;
-    for i in 1:size(residual, 1) loop
-      atPoint := residual[i] + alpha * direction[i];
-      slope := slope + direction[i] * (
-        projectedResidual(atPoint, transition[i])
-        - projectedResidual(residual[i], transition[i])) / regularization[i];
-      if (if transition[i] > 0 then abs(atPoint) < transition[i] else atPoint < 0) then
-        localCurvature := localCurvature + direction[i]^2 / regularization[i];
-      end if;
-    end for;
-  end lineDerivatives;
 end UnilateralSolver;

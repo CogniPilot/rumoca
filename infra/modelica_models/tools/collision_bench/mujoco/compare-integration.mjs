@@ -877,7 +877,8 @@ async function comparePartitionedPlant() {
               iterations:opt.iterations, lineIterations:opt.ls_iterations,
               mujocoTolerance:opt.tolerance, mujocoLineTolerance:opt.ls_tolerance,
               mujocoLineSearchArgument:opt.tolerance * opt.ls_tolerance,
-              rumocaGradientTolerance:1e-10, rumocaRelativeSlopeTolerance:1e-13,
+              rumocaGradientTolerance:1e-10, rumocaLineSearchArgument:1e-26,
+              rumocaLineSearchScale:'trace of the supplied mass block',
             },
           }));
           if (exerciseWarmStart) fixed(step, ['useWarmStart'], [0]);
