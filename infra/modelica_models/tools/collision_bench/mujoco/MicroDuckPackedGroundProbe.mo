@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 model MicroDuckPackedGroundProbe "Batched Pollen mesh contacts with a shared convex-hull graph"
   constant Integer meshCount = 10;
-  constant Integer bodyCount = 16;
+  constant Integer bodyCount = 17;
   constant Integer vertexCount = 6160;
   constant Integer edgeCount = 36840;
   input Real vertices[vertexCount, 3] = zeros(vertexCount, 3);
@@ -20,7 +20,11 @@ model MicroDuckPackedGroundProbe "Batched Pollen mesh contacts with a shared con
   output Real point[meshCount, 3, 3];
   output Real gap[meshCount, 3];
   output Real count[meshCount];
+  input Real ballRadius = 0.05;
+  output Real sphereGap;
+  output Real spherePoint[3];
 protected
+  Rumoca.Collision.ContactPoint ball;
   function contacts
     input Real vertices[vertexCount, 3];
     input Real edgeStart[vertexCount + 1];
@@ -64,6 +68,9 @@ protected
     end for;
   end contacts;
 equation
+  ball = Rumoca.Collision.planeSphere(planeOrigin,planeNormal,bodyOrigin[bodyCount,:],zeros(3),ballRadius);
+  sphereGap = ball.gap;
+  spherePoint = 0.5*(ball.armB+bodyOrigin[bodyCount,:]+ball.armA);
   (point,gap,count) = contacts(vertices,edgeStart,neighbor,firstVertex,bodyIndex,meshMount,meshOrientation,
     meshRadius,bodyOrigin,bodyRotation,planeOrigin,planeNormal,margin);
 end MicroDuckPackedGroundProbe;

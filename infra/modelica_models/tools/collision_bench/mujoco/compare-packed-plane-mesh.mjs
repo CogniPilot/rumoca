@@ -38,6 +38,7 @@ try {
   ]));
   const output = session.bind_outputs(JSON.stringify([
     ...indexed('count', count), ...indexed('gap', count, 3), ...indexed('point', count, 3, 3),
+    'sphereGap', ...indexed('spherePoint', 3),
   ]));
   const packets = frames.map(frame => {
     const plane = frame.groundGeometries[0];
@@ -50,7 +51,8 @@ try {
     session.write_bound(input, packet);
     return session.read_bound(output);
   }
-  let total = 0, maximumGap = 0, maximumPoint = 0;
+  let total = 0, sphereCount = 0, maximumGap = 0, maximumPoint = 0;
+  const sphereOffset = 13 * count;
   for (const [i, frame] of frames.entries()) {
     const actual = advance(packets[i]);
     for (const [mesh, { geom }] of meshes.entries()) {
@@ -66,6 +68,16 @@ try {
         total++;
       }
     }
+    const sphere = frame.contacts.find(contact => contact.geomA === floor && contact.bodyB === bodyCount);
+    assert.equal(actual[sphereOffset] < 0, Boolean(sphere), `${frame.task} tick ${frame.tick}, sphere contact`);
+    if (sphere) {
+      const gap = Math.abs(actual[sphereOffset] - sphere.distance);
+      const point = Math.max(...sphere.position.map((value, axis) => Math.abs(actual[sphereOffset + 1 + axis] - value)));
+      assert(gap < 1e-10 && point < 1e-10, `${frame.task} tick ${frame.tick}, sphere: gap ${gap}, point ${point}`);
+      maximumGap = Math.max(maximumGap, gap);
+      maximumPoint = Math.max(maximumPoint, point);
+      sphereCount++;
+    }
   }
   assert(total > 0, 'The reference contained no mesh-to-plane contacts');
   const repetitions = 10;
@@ -73,7 +85,7 @@ try {
   for (let repeat = 0; repeat < repetitions; repeat++)
     for (const packet of packets) advance(packet);
   console.log(JSON.stringify({
-    frames: frames.length, meshes: count, points: total, maximumGap, maximumPoint,
+    frames: frames.length, meshes: count, points: total, sphereCount, maximumGap, maximumPoint,
     microsecondsPerFrame: 1000 * (performance.now() - start) / (repetitions * frames.length),
   }));
 } finally {

@@ -259,8 +259,7 @@ The capture also stores Pollen's compiled convex-hull vertex order and
 adjacency lists, mesh mounts, body poses, and arena plane. The fixture
 computes each mesh pose from its body pose in Modelica. `MeshPlane` uses
 those poses and hulls to generate contact gaps and world-space witness
-midpoints. Its ordered
-manifold selection is adapted from
+midpoints. Its ordered manifold selection is adapted from
 [MuJoCo 3.11.0's Apache-2.0 plane–convex solver](https://github.com/google-deepmind/mujoco/blob/3.11.0/src/engine/engine_collision_convex.c#L882-L1008).
 The graph and tolerance are part of the geometry inputs.
 
@@ -286,3 +285,20 @@ same-CPU runs measured median times of 1.18 ms with separate sessions and
 exact integer indices in Float64 arrays and decodes entries as it traverses
 the graph. It measured 0.108 ms per pose and retained the same numerical
 agreement.
+
+The packed probe also computes the arena ball's plane contact. Add
+`--floor-manifolds=/tmp/rumoca-packed-ground/MicroDuckPackedGroundProbe.fmu`
+alongside `--fused-motion` to feed the computed manifold to row assembly
+and the Newton step. That mode supplies the 5 ms step with the reference
+joint state and servo commands. The inertia, poses, ground contacts,
+constraint rows, and state update all come from Modelica. On the 105
+reference states, it matched MuJoCo's next velocities within `2.27e-14`
+and took a median of 0.918 ms per 5 ms step. The benchmark covers the
+Pollen flat arena and uses recorded controller commands.
+
+The capture also stores the servo commands for the complete standing,
+walking, and sitting sequences. The ground replay feeds each computed
+state into the next substep. It reproduces 105 four-substep intervals and
+three uninterrupted 560-step trajectories. After 2.8 simulated seconds,
+the largest final-coordinate difference across the three trajectories
+was `3.91e-10` in position and `5.93e-9` in velocity.

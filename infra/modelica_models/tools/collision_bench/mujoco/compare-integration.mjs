@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { groundGeometryBindings } from './pack-ground-geometry.mjs';
 
 const args = process.argv.slice(2);
 function archiveFlag(name) {
@@ -16,6 +17,7 @@ function archiveFlag(name) {
 }
 const fusedArchive = archiveFlag('fused-motion');
 const fusedRowsArchive = archiveFlag('fused-rows');
+const floorArchive = archiveFlag('floor-manifolds');
 const benchmark = args.at(-1) === '--time';
 if (benchmark) args.pop();
 const [archive, mujocoDirectory, microduckWeb, jcoModule, coupledArchive, articulatedArchive,
@@ -24,8 +26,9 @@ assert(jcoModule && Boolean(articulatedArchive) === Boolean(trace),
   'Usage: node compare-integration.mjs PROBE.fmu MUJOCO_PACKAGE MICRODUCK_WEB JCO_MODULE [COUPLED.fmu [ARTICULATED.fmu TRACE.json [STEP.fmu [TREE.fmu [CONTACT-SYSTEM.fmu [FREE-MOTION.fmu ASSEMBLY.fmu SPARSE-STEP.fmu]]]]]] [--time]');
 assert([motionArchive, assemblyArchive, sparseStepArchive].every(file => Boolean(file) === Boolean(motionArchive)),
   'Provide the free-motion, assembly and step FMUs together for a partitioned plant');
-assert(!(fusedArchive || fusedRowsArchive) || motionArchive,
-  'Use --fused-motion=FUSED.fmu and --fused-rows=FUSED-ROWS.fmu alongside the separate FMUs');
+assert(!(fusedArchive || fusedRowsArchive || floorArchive) || motionArchive,
+  'Use --fused-motion, --fused-rows and --floor-manifolds alongside the separate FMUs');
+assert(!floorArchive || fusedArchive, 'Use --floor-manifolds alongside --fused-motion');
 const spec = JSON.parse(await readFile(join(mujocoDirectory, 'package.json'), 'utf8'));
 assert.equal(spec.name, '@mujoco/mujoco');
 assert.equal(spec.version, '3.11.0');
@@ -431,18 +434,22 @@ function contactInputNames(slots) {
   ];
 }
 
-function contactPacket(frame, slots) {
-  assert(frame.contacts.length <= slots, 'Trace exceeds the contact fixture capacity');
-  assert(frame.rowKind.every(kind => kind === 1 || kind === 6), 'Trace contains unsupported row types');
+function contactPacket(contacts, slots) {
+  assert(contacts.length <= slots, 'Contact count exceeds the fixture capacity');
   const values = (width, select) => [
-    ...frame.contacts.flatMap(select),
-    ...Array((slots - frame.contacts.length) * width).fill(0),
+    ...contacts.flatMap(select),
+    ...Array((slots - contacts.length) * width).fill(0),
   ];
   return [
-    frame.contacts.length, ...values(2, item => [item.bodyA, item.bodyB]), ...values(1, item => [item.dimension]),
+    contacts.length, ...values(2, item => [item.bodyA, item.bodyB]), ...values(1, item => [item.dimension]),
     ...values(3, item => item.position), ...values(9, item => item.frame), ...values(5, item => item.friction),
     ...values(1, item => [item.distance - item.margin]), ...values(2, item => item.solref), ...values(5, item => item.solimp),
   ];
+}
+
+function recordedContactPacket(frame, slots) {
+  assert(frame.rowKind.every(kind => kind === 1 || kind === 6), 'Trace contains unsupported row types');
+  return contactPacket(frame.contacts, slots);
 }
 
 async function compareContactSystem(file, destination) {
@@ -480,7 +487,7 @@ async function compareContactSystem(file, destination) {
     for (const frame of frames) {
       const packet = Float64Array.from([
         ...frame.mass, ...frame.free, ...frame.position, ...frame.velocity, ...frame.bodyPosition,
-        ...frame.bodyRotation, ...frame.jointAnchor, ...frame.jointAxis, ...contactPacket(frame, slots),
+        ...frame.bodyRotation, ...frame.jointAnchor, ...frame.jointAxis, ...recordedContactPacket(frame, slots),
       ]);
       packets.push(packet);
       component.write_bound(state, packet);
@@ -523,7 +530,7 @@ async function compareContactSystem(file, destination) {
 }
 
 async function comparePartitionedPlant() {
-  const { frames, contactTopology, nv: dofs, nq, damping, bodyParameters, servo, arenaBall } =
+  const { frames, contactTopology, nv: dofs, nq, damping, bodyParameters, servo, arenaBall, groundGeometry, trajectories, timestep } =
     JSON.parse(await readFile(trace, 'utf8'));
   const robotDofs = 20, hinges = 14, robotBodies = 15, bodies = 17, slots = 7, rows = 48;
   assert.equal(dofs, 26);
@@ -559,6 +566,7 @@ async function comparePartitionedPlant() {
     const motion = await openStage(motionArchive, 'partitioned-motion');
     const fused = fusedArchive ? await openStage(fusedArchive, 'fused-motion') : null;
     const fusedRows = fusedRowsArchive ? await openStage(fusedRowsArchive, 'fused-rows') : null;
+    const floorStage = floorArchive ? await openStage(floorArchive, 'floor-manifolds') : null;
     const assembly = await openStage(assemblyArchive, 'partitioned-assembly');
     const step = await openStage(sparseStepArchive, 'partitioned-step');
     const geometry = robotGeometry();
@@ -586,6 +594,19 @@ async function comparePartitionedPlant() {
     const settings = contactSettings(dofs, bodies, contactTopology, damping);
     for (const component of [assembly, fusedRows].filter(Boolean)) {
       fixed(component, settings.fields.slice(dofs), settings.values.slice(dofs));
+    }
+    let plane;
+    if (floorStage) {
+      assert(groundGeometry?.meshes.length, 'The ground replay needs a capture with Pollen collision geometry');
+      assert(frames.every(frame => frame.contacts.every(contact => contact.geomA === groundGeometry.floor)),
+        'The ground fixture supports contacts with the arena plane');
+      plane = frames[0].groundGeometries[0];
+      assert(frames.every(frame => frame.groundGeometries[0].every((value, i) => value === plane[i])),
+        'The ground fixture expects the same arena plane in every frame');
+      assert.deepEqual(plane.slice(3), [1,0,0,0,1,0,0,0,1], 'The arena plane must be horizontal');
+      for (const [name, shape, values] of groundGeometryBindings(groundGeometry.meshes)) {
+        fixed(floorStage, indexed(name, ...shape), values);
+      }
     }
     fixed(step, indexed('damping', dofs), damping);
 
@@ -618,6 +639,33 @@ async function comparePartitionedPlant() {
     ], constraintFields);
     const advanceFusedRows = fusedRows ? stage(fusedRows, [...motionState, ...contactFields],
       [...motionOutputs, ...constraintFields]) : null;
+    const meshCount = groundGeometry?.meshes.length;
+    const advanceFloor = floorStage ? stage(floorStage,
+      [['bodyOrigin', bodies, 3], ['bodyRotation', bodies, 3, 3], ['planeOrigin', 3], ['planeNormal', 3], ['margin']],
+      [['count', meshCount], ['gap', meshCount, 3], ['point', meshCount, 3, 3], ['sphereGap'], ['spherePoint', 3]]) : null;
+    const floorPose = plane && Float64Array.from([...plane.slice(0,3), 0,0,1,0]);
+    function generatedGroundPacket(positions, rotations) {
+      const manifolds = advanceFloor(positions, rotations, floorPose);
+      const contacts = [];
+      const frame = [0,0,1,0,1,0,-1,0,0];
+      const solimp = [.9,.95,.001,.5,2];
+      for (const [slot, {body}] of groundGeometry.meshes.entries()) {
+        for (let witness = 0; witness < manifolds[slot]; witness++) {
+          const positionOffset = 4*meshCount + 9*slot + 3*witness;
+          contacts.push({
+            bodyA: 1, bodyB: body, dimension: 3, frame, solimp, solref:[.02,1], margin:0,
+            friction:[1,1,.005,.0001,.0001], distance:manifolds[meshCount + 3*slot + witness],
+            position:[...manifolds.subarray(positionOffset, positionOffset+3)],
+          });
+        }
+      }
+      const sphereGap = manifolds[13*meshCount];
+      if (sphereGap < 0) contacts.push({
+        bodyA:1, bodyB:bodies, dimension:6, frame, solimp, solref:[.025,.7], margin:0,
+        friction:[1,1,.01,.003,.003], distance:sphereGap, position:[...manifolds.subarray(13*meshCount+1)],
+      });
+      return Float64Array.from(contactPacket(contacts, slots));
+    }
     const exerciseWarmStart = frames.every(frame => frame.warmAcceleration?.length === dofs);
     const advanceStep = stage(step, [
       ['mass', dofs, dofs], ['free', dofs], ['position', nq], ['velocity', dofs], ...constraintFields,
@@ -631,7 +679,7 @@ async function comparePartitionedPlant() {
       state: Float64Array.from([...frame.position, ...frame.velocity]),
       velocity: Float64Array.from(frame.velocity),
       effort: Float64Array.from([...frame.control, ...frame.nonServoEffort]),
-      contacts: Float64Array.from(contactPacket(frame, slots)),
+      contacts: Float64Array.from(recordedContactPacket(frame, slots)),
       warm: Float64Array.from(exerciseWarmStart ? frame.warmAcceleration : []),
     }));
     let maximumError;
@@ -651,8 +699,11 @@ async function comparePartitionedPlant() {
       const free = fusedOutput ?? (robot ? advanceMotion(robot, packet.state, packet.effort)
         : advanceFused(packet.state, packet.effort));
       const motionTime = performance.now();
+      const contactInputs = source === 'floor-manifolds' ? generatedGroundPacket(
+        free.subarray(inertiaEnd,inertiaEnd+3*bodies), free.subarray(inertiaEnd+3*bodies,inertiaEnd+12*bodies))
+        : packet.contacts;
       const constraints = fusedOutput ? fusedOutput.subarray(geometryEnd + 2 * dofs)
-        : advanceAssembly(free.subarray(inertiaEnd, geometryEnd), packet.velocity, packet.contacts);
+        : advanceAssembly(free.subarray(inertiaEnd, geometryEnd), packet.velocity, contactInputs);
       const assemblyTime = performance.now();
       const actual = advanceStep(free.subarray(0, inertiaEnd), packet.state, constraints, packet.warm);
       times[0] += treeTime - start;
@@ -671,16 +722,64 @@ async function comparePartitionedPlant() {
         verify(reference, actual, 2 * dofs + nq, 'force', 1e-7);
         assert.equal(actual.at(-1), 1, `Constraint solve did not converge at tick ${reference.tick}`);
       }
+      return actual;
     }
     const modes = [{source: 'split', warmStart: false}];
     if (exerciseWarmStart) modes.push({source: 'split', warmStart: true});
     if (fused) modes.push({source: 'fused', warmStart: exerciseWarmStart});
     if (fusedRows) modes.push({source: 'fused-rows', warmStart: exerciseWarmStart});
+    if (floorStage) modes.push({source: 'floor-manifolds', warmStart: exerciseWarmStart});
     for (const { source, warmStart } of modes) {
       if (exerciseWarmStart) fixed(step, ['useWarmStart'], [Number(warmStart)]);
       maximumError = {};
       frames.forEach((frame, i) => advance(packets[i], source, frame));
       console.log(JSON.stringify({ partitionedPlantCases: frames.length, source, warmStart, maximumError }));
+    }
+    function advanceInterval(interval, task, tick) {
+      let actual;
+      for (let substep = 0; substep < 4; substep++) {
+        actual = advance(interval, 'floor-manifolds');
+        assert.equal(actual.at(-1), 1, `Constraint solve did not converge at ${task} tick ${tick} substep ${substep}`);
+        interval.state = actual.subarray(dofs, 2*dofs + nq);
+        interval.velocity = actual.subarray(dofs + nq, 2*dofs + nq);
+        if (exerciseWarmStart) interval.warm = actual.subarray(0, dofs);
+      }
+      return actual;
+    }
+    if (floorStage && frames.every(frame => frame.intervalPositionNext && frame.intervalVelocityNext)) {
+      assert(packets.every(packet => packet.effort.subarray(hinges).every(value => value === 0)),
+        'The continuous replay expects servo commands without additional joint effort');
+      maximumError = {};
+      for (const [i, frame] of frames.entries()) {
+        const actual = advanceInterval({...packets[i]}, frame.task, frame.tick);
+        verify(frame, actual, dofs, 'intervalPositionNext', 1e-8);
+        verify(frame, actual, dofs + nq, 'intervalVelocityNext', 1e-7);
+      }
+      console.log(JSON.stringify({ controlIntervals: frames.length, substepsPerInterval: 4, maximumError }));
+    }
+    if (floorStage && trajectories?.length) {
+      for (const trajectory of trajectories) {
+        const i = frames.findIndex(frame => frame.task === trajectory.task && frame.tick === 0);
+        assert(i >= 0, `Missing initial state for ${trajectory.task}`);
+        const interval = { ...packets[i], effort: new Float64Array(hinges + dofs) };
+        let actual;
+        const start = performance.now();
+        for (const [tick, control] of trajectory.controls.entries()) {
+          assert.equal(control.length, hinges);
+          interval.effort.set(control);
+          actual = advanceInterval(interval, trajectory.task, tick);
+        }
+        const wallMilliseconds = performance.now() - start;
+        const physicsSteps = 4 * trajectory.controls.length;
+        maximumError = {};
+        const end = { ...trajectory, tick: trajectory.controls.length };
+        verify(end, actual, dofs, 'position', 1e-7);
+        verify(end, actual, dofs + nq, 'velocity', 1e-6);
+        console.log(JSON.stringify({
+          continuousReplay: trajectory.task, physicsSteps, wallMilliseconds,
+          realtimeFactor: physicsSteps * timestep * 1000 / wallMilliseconds, maximumError,
+        }));
+      }
     }
     if (benchmark) {
       const solves = 10 * frames.length;
@@ -705,8 +804,10 @@ async function comparePartitionedPlant() {
         let stageNames = labels;
         if (source === 'fused') stageNames = [null, 'inertial tree and free motion', ...labels.slice(2)];
         if (source === 'fused-rows') stageNames = [null, 'inertial tree, motion and assembly', null, labels[3]];
+        if (source === 'floor-manifolds') stageNames = [null, 'inertial tree and free motion', 'ground manifolds and assembly', labels[3]];
         console.log(JSON.stringify({
-          workload: 'partitioned articulated plant with recorded contact manifolds',
+          workload: source === 'floor-manifolds' ? 'partitioned articulated plant with computed ground manifolds'
+            : 'partitioned articulated plant with recorded contact manifolds',
           source, warmStart, solvesPerTrial: solves, trials: trials.map(trial => trial.total),
           medianMicrosecondsPerStep: median(trials.map(trial => trial.total)),
           medianStages: Object.fromEntries(stageNames.flatMap((label, index) =>

@@ -152,8 +152,10 @@ async function collect() {
   const home = Float32Array.from(key.ctrl).slice(0, 14);
   const denseMass = new mujoco.DoubleBuffer(nv * nv);
   const frames = [];
+  const trajectories = [];
   try {
     for (const task of ['stand', 'walk', 'sit']) {
+      const controls = [];
       mujoco.mj_resetDataKeyframe(model, data, key.id);
       lastAction.fill(0);
       mujoco.mj_forward(model, data);
@@ -167,6 +169,7 @@ async function collect() {
         const prediction = await policy.run({ [policy.inputNames[0]]: features });
         lastAction.set(prediction[policy.outputNames[0]].data);
         for (let joint = 0; joint < 14; joint++) data.ctrl[joint] = home[joint] + lastAction[joint];
+        controls.push(Array.from(data.ctrl));
         let frame;
         if (tick % 4 === 0) {
           mujoco.mj_forward(model, data);
@@ -212,16 +215,21 @@ async function collect() {
           if (substep === 0 && frame) {
             frame.positionNext = Array.from(data.qpos);
             frame.velocityNext = Array.from(data.qvel);
-            frames.push(frame);
           }
         }
+        if (frame) {
+          frame.intervalPositionNext = Array.from(data.qpos);
+          frame.intervalVelocityNext = Array.from(data.qvel);
+          frames.push(frame);
+        }
       }
+      trajectories.push({task, controls, position: Array.from(data.qpos), velocity: Array.from(data.qvel)});
     }
   } finally {
     denseMass.delete();
   }
   return { mujocoVersion: mujoco.mj_versionString(), timestep: model.opt.timestep, nq, nv, freeJoints, damping,
-    bodyParameters, contactTopology, servo, arenaBall, groundGeometry, frames };
+    bodyParameters, contactTopology, servo, arenaBall, groundGeometry, frames, trajectories };
 }
 
 async function main() {
