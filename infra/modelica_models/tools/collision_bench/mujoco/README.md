@@ -665,3 +665,21 @@ The reference uses closed convex solids for the 184 planks and 12
 footbridge components. Contact along those sidewalls may differ from
 the one-sided Modelica surface, even with the same deck layout and
 top vertex positions.
+
+### Ocean MicroDuck water and rope loads
+
+Compile `MicroDuckOceanLoadsProbe.mo` as FMI 3 LS Wasm with the Rumoca
+and Modelica Standard Library source roots. Give the check the resulting
+FMU and an Ocean Web `MicroduckWholeSystem.fmu` built with its legacy
+`microduck-taxi.patch`.
+
+```sh
+node check-ocean-microduck-loads.mjs LOADS.fmu OCEAN_LEGACY.fmu \
+  MICRODUCK_WEB JCO_MODULE
+```
+
+The check evaluates both FMUs at the same trunk and hinge state.
+It covers dry and flooded states, the release threshold, uncapped and
+capped grip in both seating directions, and a moving immersed state.
+It compares the world forces and water couple, beak telemetry,
+the moments on the trunk and four neck/head joints, and virtual power.
