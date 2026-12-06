@@ -14,12 +14,15 @@ function jobs(text) {
     .map(part => ({ name: part.slice(2, part.indexOf(':')), text: part }));
 }
 
-test('the Actions list holds the PR and scheduled workflows, no helpers', () => {
+test('the MicroDuck benchmark can only run on demand alongside CI and nightly', () => {
   // Helpers fired after CI or on branch deletion add an Actions entry per run;
   // their work now happens inside CI. A fork PR's MSL summary goes to its own
   // job summary, so no workflow_run publisher with a write token is needed.
   const names = readdirSync(workflows).filter(name => /\.ya?ml$/.test(name)).sort();
-  assert.deepEqual(names, ['ci.yml', 'nightly.yml']);
+  assert.deepEqual(names, ['ci.yml', 'microduck-benchmark.yml', 'nightly.yml']);
+  const benchmark = readFileSync(new URL('microduck-benchmark.yml', workflows), 'utf8');
+  const triggers = benchmark.match(/^on:\n((?:[ \t].*\n|\n)+)/m)?.[1];
+  assert.deepEqual(triggers?.match(/^  \S.*$/gm), ['  workflow_dispatch:']);
 });
 
 test('a fork PR writes its MSL summary to the job summary, and only a same-repo PR comments', () => {
