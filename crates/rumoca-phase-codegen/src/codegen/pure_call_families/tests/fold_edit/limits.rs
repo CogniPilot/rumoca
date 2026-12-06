@@ -25,12 +25,13 @@ fn bounded_fold(table: &mut Builder, key: u64, (lower, step, upper): (i64, i64, 
             let seed = b.constant(solve::SolveValue::real(profile(), 0.0), at)?;
             let bound = b.load(inputs[0], at)?;
             let enabled = b.load(inputs[1], at)?;
-            let values = b.fold_while(
+            let tagged_bound = b.present_assigned_state(bound, at)?;
+            let values = b.fold_while_assigned(
                 domain,
                 &[seed],
-                &[bound, enabled],
+                (&[bound, enabled], &[tagged_bound]),
                 at,
-                |r, _, captures, binders, out| {
+                |r, _, _, captures, binders, out| {
                     let bound = r.load(captures[0], at)?;
                     let enabled = r.load(captures[1], at)?;
                     let pass = r.load(binders[0], at)?;
@@ -45,7 +46,7 @@ fn bounded_fold(table: &mut Builder, key: u64, (lower, step, upper): (i64, i64, 
                     let test = r.select(enabled, proceed, disabled, at)?;
                     r.store(out[0], test, at)
                 },
-                |r, carried, _, binders, out| {
+                |r, tags, carried, _, binders, out| {
                     let total = r.load(carried[0], at)?;
                     let pass = r.load(binders[0], at)?;
                     let append =
@@ -53,7 +54,9 @@ fn bounded_fold(table: &mut Builder, key: u64, (lower, step, upper): (i64, i64, 
                     let ten = r.constant(solve::SolveValue::real(profile(), 10.0), at)?;
                     let shifted = r.binary(Binary::Multiply, total, ten, at)?;
                     let next = r.binary(Binary::Add, shifted, append, at)?;
-                    r.store(out[0], next, at)
+                    let present = r.assigned_state_is_present(tags[0], at)?;
+                    let published = r.select(present, next, total, at)?;
+                    r.store(out[0], published, at)
                 },
             )?;
             b.store(outputs[0], values[0], at)

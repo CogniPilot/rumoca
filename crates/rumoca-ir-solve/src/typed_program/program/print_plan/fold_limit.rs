@@ -109,6 +109,12 @@ impl Predicate<'_> {
         for issued in operations {
             match issued.operation() {
                 Op::Load { slot, .. } if self.input(*slot).is_some() => {}
+                // An assigned-region interface imports all its state captures.
+                // A tag used in the predicate would need a separate operation
+                // to read it, which this monotone bound proof does not admit.
+                Op::AssignedState {
+                    operation: crate::SolveAssignedStateOperation::Input { .. },
+                } => {}
                 Op::Constant { .. } | Op::Compare { .. } | Op::Select { .. } => {}
                 Op::Binary {
                     operator: Binary::Add | Binary::Subtract,
