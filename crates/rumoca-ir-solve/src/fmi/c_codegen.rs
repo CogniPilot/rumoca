@@ -481,12 +481,13 @@ impl FmiCCodegenView {
             "reuse_interval_history",
             &(no_assertion_memories && self.problem().solve_layout.repeatable_parameter_history()),
         )?;
+        let structural = &self.artifacts().continuous.structural;
+        let retain_trial_static =
+            self.fixed_step.is_none() && self.problem().retains_static_trial_refresh(structural);
+        entries.serialize_entry("retain_trial_static_refresh", &retain_trial_static)?;
         entries.serialize_entry(
-            "retain_trial_static_refresh",
-            &(self.fixed_step.is_none()
-                && self
-                    .problem()
-                    .retains_static_trial_refresh(&self.artifacts().continuous.structural)),
+            "replay_trial_assignments",
+            &(retain_trial_static && self.problem().replayable_trial_assignments(structural)),
         )?;
         entries.serialize_entry("history_runs", &self.problem().solve_layout.history_runs())?;
         entries.serialize_entry("update_order", &self.update_order)?;

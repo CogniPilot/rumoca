@@ -338,6 +338,24 @@ impl SolveProblem {
                 .all(|row| !targets.contains(&row.target_index()))
     }
 
+    /// Once the checked static prefix is ready, a direct trial owns its
+    /// dynamic scratch lanes until success, retry, or outer-step rollback.
+    /// Each retry must write these lanes before reading them.
+    pub(crate) fn replayable_trial_assignments(
+        &self,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> bool {
+        let owners = &self.continuous.refresh_owners;
+        let plan = owners.derivative();
+        let state_count = self.solve_layout.state_scalar_count();
+        plan.dynamic_causal_rows()
+            .iter()
+            .all(|row| row.target_index() >= state_count)
+            && owners
+                .staged_refresh_steps(plan, plan.stage_schedule(structural))
+                .is_ok_and(|steps| owners.assignments_replay_settled_coordinate(&steps))
+    }
+
     /// The integrator has settled this chart and subsequently advanced only pre() lanes.
     /// The caller must invalidate the settled state at an event, input write or new time/state.
     pub fn projection_valid_after_history_copy(
