@@ -263,6 +263,9 @@ impl Simulator {
         };
         // A host write to `p` may have moved a relation across its surface.
         if self.p_written {
+            for &(slot, literal) in SEEDED_CLOCK_LITERALS {
+                p[slot] = literal;
+            }
             let crossed = ev_completed(&mut events, time, &mut y, &p)?;
             if crossed || ev_inputs_changed(&events, &p) {
                 count_event(self.settings.max_events_per_step, &mut count, &mut state_events, true)?;
@@ -1474,10 +1477,14 @@ fn ev_initialize(events: &mut EventMemory, time: Scalar, y: &mut State, p: &mut 
     }
     clear_clock_lanes(p);
     events.overrides.clear();
+    let seed_history = ev_seed_rows(time, y, p)?;
     refresh_algebraics(time, y, p)?;
     ev_relation_refresh(events, time, y, p, false)?;
     for lane in 0..PRE_LANES.len() {
         p[PRE_LANES[lane].dest] = ev_pre_source(y, p, lane);
+    }
+    for (slot, value) in seed_history {
+        p[slot] = value;
     }
     ev_discrete_owners(events, time, y, p, true)?;
     events.capture_entry(y, p);

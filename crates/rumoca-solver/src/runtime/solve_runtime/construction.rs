@@ -677,6 +677,19 @@ impl SolveRuntime {
             failed_discrete_rows: RefCell::new(BTreeSet::new()),
             compiled_clock_partition_intermediates: RefCell::new(FxHashMap::default()),
             failed_clock_partition_intermediates: RefCell::new(BTreeSet::new()),
+            clock_intermediate_literals: (0..model
+                .problem
+                .discrete
+                .clock_partition_intermediates
+                .len())
+                .map(|row| {
+                    model
+                        .problem
+                        .discrete
+                        .clock_partition_intermediates
+                        .finite_literal_output(row)
+                })
+                .collect(),
             clock_partition_intermediate_scratch: RefCell::new(Vec::new()),
             compiled_guarded_assignments: RefCell::new(FxHashMap::default()),
             failed_guarded_assignments: RefCell::new(BTreeSet::new()),

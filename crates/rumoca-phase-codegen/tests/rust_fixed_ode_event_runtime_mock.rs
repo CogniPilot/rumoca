@@ -86,6 +86,14 @@ mod model {
     const GUARDED_CLOCK: &[Option<usize>] = &[];
     const RUNTIME_TARGETS: &[Slot] = &[];
     const POST_COMMIT_TARGETS: &[Slot] = &[];
+    const SEEDED_CLOCK_LITERALS: &[(usize, Scalar)] = &[];
+    fn ev_seed_rows(
+        _: Scalar,
+        _: &State,
+        _: &mut Parameters,
+    ) -> Result<[(usize, Scalar); 0], SolveError> {
+        Ok([])
+    }
     const PRE_LANES: &[PreLane] = &[];
     const ITERATION_LANES: &[usize] = &[];
     const PRE_LANE_SLOTS: usize = 1;

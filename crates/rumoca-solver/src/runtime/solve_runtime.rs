@@ -437,6 +437,7 @@ struct ScalarExecutionInventory {
     compiled_clock_partition_intermediates:
         RefCell<FxHashMap<usize, Vec<CompiledDiscreteSpecialization>>>,
     failed_clock_partition_intermediates: RefCell<BTreeSet<usize>>,
+    clock_intermediate_literals: Vec<Option<f64>>,
     clock_partition_intermediate_scratch: RefCell<Vec<f64>>,
     compiled_guarded_assignments: RefCell<FxHashMap<usize, Rc<dyn CompiledSolveExpression>>>,
     failed_guarded_assignments: RefCell<BTreeSet<usize>>,

@@ -42,6 +42,14 @@ pub fn event_writes(problem: &SolveProblem) -> EventWrites {
 }
 
 fn equation_event_writes(problem: &SolveProblem) -> EventWrites {
+    let mut writes = other_event_writes(problem);
+    for &slot in &problem.discrete.update_targets {
+        writes.write(slot, 1);
+    }
+    writes
+}
+
+fn other_event_writes(problem: &SolveProblem) -> EventWrites {
     let discrete = &problem.discrete;
     let events = &problem.events;
     let mut writes = EventWrites {
@@ -49,9 +57,8 @@ fn equation_event_writes(problem: &SolveProblem) -> EventWrites {
         ..EventWrites::default()
     };
     let scalar_targets = discrete
-        .update_targets
+        .runtime_assignment_targets
         .iter()
-        .chain(&discrete.runtime_assignment_targets)
         .chain(&discrete.post_commit_assignment_targets)
         .chain(events.root_relation_memory_targets.iter().flatten());
     for slot in scalar_targets {
@@ -82,10 +89,30 @@ impl SolveProblem {
     /// track changes to the other cells at its external write boundaries.
     /// Alternate charts keep the exact-coordinate fallback.
     pub(crate) fn parameter_epoch_writes(&self) -> Option<BTreeSet<usize>> {
+        self.resolve_parameter_writes(
+            event_writes(self),
+            &self.discrete.clock_partition_intermediate_targets,
+        )
+    }
+
+    /// Storage written independently of the ordinary discrete equations and
+    /// their clock refreshes. A seed proof checks the omitted equations itself.
+    pub(crate) fn writes_outside_discrete_rows(&self) -> Option<BTreeSet<usize>> {
+        let mut writes = other_event_writes(self);
+        writes
+            .parameters
+            .extend(&self.clocks.activation_parameter_indices);
+        self.resolve_parameter_writes(writes, &[])
+    }
+
+    fn resolve_parameter_writes(
+        &self,
+        mut writes: EventWrites,
+        clock_targets: &[ScalarSlot],
+    ) -> Option<BTreeSet<usize>> {
         if !self.continuous.reduced_chart_set.is_empty() {
             return None;
         }
-        let mut writes = event_writes(self);
         let discrete = &self.discrete;
         for transaction in &discrete.event_transactions {
             for target in transaction.targets() {
@@ -111,7 +138,7 @@ impl SolveProblem {
             writes.parameters.extend(start..end);
         }
         writes.opaque = false;
-        Some(self.event_iteration_parameters_with_writes(writes))
+        Some(self.event_iteration_parameters_with_targets(writes, clock_targets))
     }
 
     /// Numeric P lanes that may change during an event iteration. The algebraic
@@ -133,6 +160,17 @@ impl SolveProblem {
     }
 
     fn event_iteration_parameters_with_writes(&self, writes: EventWrites) -> BTreeSet<usize> {
+        self.event_iteration_parameters_with_targets(
+            writes,
+            &self.discrete.clock_partition_intermediate_targets,
+        )
+    }
+
+    fn event_iteration_parameters_with_targets(
+        &self,
+        writes: EventWrites,
+        clock_targets: &[ScalarSlot],
+    ) -> BTreeSet<usize> {
         if writes.opaque {
             return (0..self.layout.p_scalars()).collect();
         }
@@ -151,7 +189,7 @@ impl SolveProblem {
                         .iter()
                         .flat_map(|block| &block.unknowns),
                 )
-                .chain(&self.discrete.clock_partition_intermediate_targets)
+                .chain(clock_targets)
                 .filter_map(|slot| match slot {
                     ScalarSlot::P { index, .. } => Some(*index),
                     _ => None,

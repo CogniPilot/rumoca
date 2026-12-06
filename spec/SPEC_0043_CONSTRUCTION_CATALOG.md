@@ -1281,6 +1281,16 @@ The retained capability API lives in
 `rumoca-ir-solve/src/assertion_observation/retained.rs`; it changes no Solve wire
 data or native execution admission by itself.
 
+A checked clock partition may retain a finite literal between events when the
+exact same bits are issued by its sole unconditional initial seed, the target
+has exactly one discrete storage role, and the complete internal write
+inventory excludes every other owner. `SolveProblem::seeded_clock_literals`
+issues the target and value together. A closed component seeds the ordinary
+initial rows in dependency order and preserves declaration history. An
+executor exposing writable raw coordinates must restore these literals on
+external writes or publish them on their original clock. Computed rows keep
+their scheduled evaluation.
+
 ### 13. Function Assigned State Catalog
 
 Moved from SPEC_0036 section "Executed-Path Function Assigned State"; rows below track that DRAFT section and bind when SPEC_0036 is accepted.

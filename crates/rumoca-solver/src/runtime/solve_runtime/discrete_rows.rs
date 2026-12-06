@@ -784,6 +784,12 @@ impl ScalarExecutionView<'_> {
             .ok_or_else(|| {
                 RuntimeSolveError::solve_ir("clock partition intermediate row is out of bounds")
             })?;
+        if let Some(literal) = self.scalar.clock_intermediate_literals[row] {
+            // Raw work coordinates may come from the caller. Publish the proven
+            // literal on that clock even when this work image was never seeded.
+            solve_eval::apply_scalar_slot_value_exact(target, literal, work.y, work.p)?;
+            return Ok(());
+        }
         if let ClockPartitionPassMode::Filtered { scope, .. } = mode
             && scope.skip_solver_or_time_rows
         {

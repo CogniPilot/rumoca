@@ -13,7 +13,6 @@
 //! delays, structured updates, and event transactions are refused here.
 
 mod clock_assertions;
-mod clock_intermediates;
 mod entry;
 mod guarded_settle;
 mod surface;
@@ -36,7 +35,9 @@ pub struct ScalarEventProfile {
     has_quotient_memory: bool,
     /// Discrete equation rows seeded before the first algebraic refresh, in
     /// issued dependency order (initial_seed_rows.rs), with their P targets.
-    seed_rows: Vec<SeedRow>,
+    seed_rows: Vec<crate::InitialSeedRow>,
+    /// Literals to restore when a host can write the entire parameter vector.
+    seeded_clock_literals: Vec<crate::SeededClockLiteral>,
     /// Destination and source of every pre binding, in binding order.
     pre_bindings: Vec<PreLane>,
     /// Event-entry storage for the C projection of this profile.
@@ -160,29 +161,15 @@ struct PreLane {
     source: usize,
 }
 
-/// Admit the scalar event profile, or say why the model needs more.
-#[derive(Debug, Serialize)]
-struct SeedRow {
-    row: usize,
-    program: usize,
-    target: usize,
-    pre_slot: Option<usize>,
-}
-
-fn seed_rows(problem: &crate::SolveProblem) -> Result<Vec<SeedRow>, &'static str> {
-    problem
-        .initial_seed_discrete_rows()
-        .into_iter()
-        .map(|seed| match problem.discrete.update_targets.get(seed.row) {
-            Some(ScalarSlot::P { index, .. }) if *index == seed.target => Ok(SeedRow {
-                row: seed.row,
-                program: seed.program,
-                target: seed.target,
-                pre_slot: seed.pre_slot,
-            }),
-            _ => Err("an initial seed row must target a parameter slot"),
-        })
-        .collect()
+fn seed_rows(problem: &SolveProblem) -> Result<Vec<crate::InitialSeedRow>, &'static str> {
+    let rows = problem.initial_seed_discrete_rows();
+    if rows.iter().any(|seed| {
+        !matches!(problem.discrete.update_targets.get(seed.row),
+            Some(ScalarSlot::P { index, .. }) if *index == seed.target)
+    }) {
+        return Err("an initial seed row must target a parameter slot");
+    }
+    Ok(rows)
 }
 
 pub(super) fn validate(model: &SolveModel) -> Result<ScalarEventProfile, &'static str> {
@@ -196,20 +183,29 @@ pub(super) fn validate(model: &SolveModel) -> Result<ScalarEventProfile, &'stati
         return Err("the C profile executes only discrete rows whose pre follows the current pass");
     }
     // The FMI event initializer executes the issued seed rows before any tick.
-    scalar_event_profile_with_initial_seeds(&model.problem, true)
+    scalar_event_profile_with_initial_seeds(&model.problem)
 }
 
 /// Admit the scalar event profile of a lowered problem, or say why it needs
 /// more.
 pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile, &'static str> {
-    scalar_event_profile_with_initial_seeds(problem, false)
+    scalar_event_profile_inner(problem, false)
 }
 
-fn scalar_event_profile_with_initial_seeds(
+/// The executor publishes the issued initial seeds before the first event and
+/// preserves the certified clock literals across external writes.
+pub fn scalar_event_profile_with_initial_seeds(
+    problem: &SolveProblem,
+) -> Result<ScalarEventProfile, &'static str> {
+    scalar_event_profile_inner(problem, true)
+}
+
+fn scalar_event_profile_inner(
     problem: &SolveProblem,
     seeds_before_initial_event: bool,
 ) -> Result<ScalarEventProfile, &'static str> {
-    refuse_unsupported_owners(problem, seeds_before_initial_event)?;
+    refuse_unsupported_owners(problem)?;
+    let seeded_clock_literals = admitted_clock_literals(problem, seeds_before_initial_event)?;
     let events = &problem.events;
     let discrete = &problem.discrete;
     let search = RootSearchPlan::derive(problem);
@@ -250,6 +246,7 @@ fn scalar_event_profile_with_initial_seeds(
             .iter()
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
         seed_rows: seed_rows(problem)?,
+        seeded_clock_literals,
         surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,
         entry: entry::EventEntryStorage::new(
@@ -511,19 +508,30 @@ fn action_clock_lanes(problem: &crate::SolveProblem) -> Result<Vec<Option<usize>
     Ok(owners.into_iter().map(Option::flatten).collect())
 }
 
-fn refuse_unsupported_owners(
+fn admitted_clock_literals(
     problem: &SolveProblem,
     seeds_before_initial_event: bool,
-) -> Result<(), &'static str> {
+) -> Result<Vec<crate::SeededClockLiteral>, &'static str> {
+    if problem.discrete.clock_partition_intermediates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let refusal = "the scalar event profile requires a seeded literal for each clock intermediate";
+    if !seeds_before_initial_event {
+        return Err(refusal);
+    }
+    problem
+        .seeded_clock_literals()
+        .map_err(|_| "the clock partition order is not checked")?
+        .ok_or(refusal)
+}
+
+fn refuse_unsupported_owners(problem: &SolveProblem) -> Result<(), &'static str> {
     let events = &problem.events;
     let discrete = &problem.discrete;
     if crate::solve_has_runtime_events(problem) {
         return Err("the C profile cannot execute delays or terminal events");
     }
-    if discrete.clock_owners.iter().any(Option::is_some)
-        || !(discrete.clock_partition_intermediates.is_empty()
-            || seeds_before_initial_event && clock_intermediates::already_seeded(problem)?)
-    {
+    if discrete.clock_owners.iter().any(Option::is_some) {
         return Err("the C profile executes clocks only through guarded assignments");
     }
     if !events.scheduled_root_conditions.is_empty()
