@@ -971,6 +971,7 @@ async function comparePartitionedPlant() {
               const driver = makeTrial();
               let previous = zeroAction;
               let physicsMs = 0;
+              times.fill(0);
               const start = performance.now();
               for (const [tick,target] of trajectory.policyInputs.entries()) {
                 const [position,velocity] = driver.state();
@@ -983,7 +984,7 @@ async function comparePartitionedPlant() {
               const totalMs = performance.now() - start;
               const [position,velocity] = driver.state();
               const endpoint = [...position,...velocity];
-              return { physicsMs,totalMs,endpoint };
+              return { physicsMs,totalMs,endpoint, stages: makeTrial === rumocaTrial ? times.slice() : null };
             }
             const reference = await run(mujocoTrial);
             const candidate = await run(rumocaTrial);
@@ -994,12 +995,14 @@ async function comparePartitionedPlant() {
             verify(end, candidate.endpoint, 0, 'position', 2e-3);
             verify(end, candidate.endpoint, nq, 'velocity', 2e-2);
             const samples = { rumoca:[],mujoco:[] };
+            const stageSamples = [];
             for (let trial=0; trial<6; trial++) {
               const order = trial%2 ? [['mujoco',mujocoTrial],['rumoca',rumocaTrial]]
                 : [['rumoca',rumocaTrial],['mujoco',mujocoTrial]];
               for (const [engine,driver] of order) {
-                const {physicsMs,totalMs} = await run(driver);
+                const {physicsMs,totalMs,stages} = await run(driver);
                 samples[engine].push({physicsMs,totalMs});
+                if (stages) stageSamples.push(stages);
               }
             }
             const physicsSteps = trajectory.policyInputs.length*4;
@@ -1018,7 +1021,15 @@ async function comparePartitionedPlant() {
             if (!(speedup.physics > 1 && speedup.feedback > 1)) slowerMotions.push(trajectory.task);
             console.log(JSON.stringify({
               pairedFeedback:trajectory.task, physicsSteps, repetitions:6, warmStart:false,
-              rumoca:summarize(samples.rumoca), mujoco:summarize(samples.mujoco), speedup, maximumError, samples,
+              rumoca:{
+                ...summarize(samples.rumoca),
+                medianStageMicrosecondsPerStep:{
+                  inertiaAndFreeMotion: median(stageSamples.map(t => 1000 * (t[0] + t[1]) / physicsSteps)),
+                  groundContactsAndAssembly: median(stageSamples.map(t => 1000 * t[2] / physicsSteps)),
+                  constraintSolveAndIntegration: median(stageSamples.map(t => 1000 * t[3] / physicsSteps)),
+                },
+              },
+              mujoco:summarize(samples.mujoco), speedup, maximumError, samples,
             }));
           }
           if (requireFaster) {
