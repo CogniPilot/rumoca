@@ -205,6 +205,29 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     output Real jointAxis[hinges,3];
     output Real jointDamping[dofs] "Diagonal damping in the integrator's generalized velocity basis";
   protected
+    Real servo[dofs];
+  algorithm
+    (mass,bias,servo,bodyPosition,bodyRotation,jointAxis,jointDamping) :=
+      motionSystem(rig,position,velocity,action,usePolicyPosition,policyPosition,gravity);
+    freeAcceleration := Tree.solveSPD(mass, servo + externalEffort - bias);
+  end motion;
+
+  function motionSystem "Assemble inertia, bias and actuation before state-dependent world loads"
+    input Geometry rig;
+    input Real position[positions];
+    input Real velocity[dofs];
+    input Real action[hinges];
+    input Boolean usePolicyPosition;
+    input Real policyPosition[hinges];
+    input Real gravity[3];
+    output Real mass[dofs,dofs];
+    output Real bias[dofs];
+    output Real servo[dofs] "Servo efforts in the generalized basis";
+    output Real bodyPosition[bodies,3];
+    output Real bodyRotation[bodies,3,3];
+    output Real jointAxis[hinges,3];
+    output Real jointDamping[dofs];
+  protected
     Real worldToRoot[3,3];
     Real localVelocity[dofs];
     Real localMass[dofs,dofs];
@@ -233,9 +256,9 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of Ocean's 15-hinge M
     bias := cat(1, bodyRotation[1,:,:] * correctedBias[4:6], correctedBias[1:3], correctedBias[7:dofs]);
     (,,effort,damping) := servoEffort(rig.armature, position[8:positions], velocity[7:dofs],
       action, usePolicyPosition, policyPosition);
-    freeAcceleration := Tree.solveSPD(mass, cat(1, zeros(6), effort) + externalEffort - bias);
+    servo := cat(1, zeros(6), effort);
     jointDamping := cat(1, zeros(6), damping);
-  end motion;
+  end motionSystem;
 
   function beakPoints "Upper grasp point and independent lower jaw tip, both in world coordinates"
     input Geometry rig;
