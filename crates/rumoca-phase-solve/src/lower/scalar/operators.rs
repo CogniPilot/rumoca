@@ -589,15 +589,26 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             .checked_mul(columns)
             .ok_or_else(|| LowerError::contract("matrix product output extent overflow", span))?;
         let dst_start = self.register_range(count, span)?;
-        self.emit(solve::LinearOp::MatrixMultiply {
-            dst_start,
-            lhs_start,
-            rhs_start,
-            rows,
-            inner,
-            columns,
-            lanes,
-        })?;
+        if inner == 0 {
+            // A product over an empty inner extent is zero (and a matrix
+            // multiply requires nonzero extents); an empty product is empty.
+            for offset in 0..count {
+                let dst = dst_start + offset as solve::Reg;
+                self.emit(solve::LinearOp::Const { dst, value: 0.0 })?;
+                self.ledger.set_real(dst, 0.0)?;
+                self.set_integer_register(dst, Some(0))?;
+            }
+        } else if count > 0 {
+            self.emit(solve::LinearOp::MatrixMultiply {
+                dst_start,
+                lhs_start,
+                rhs_start,
+                rows,
+                inner,
+                columns,
+                lanes,
+            })?;
+        }
         self.matrix_multiply_cache.insert(key, (dst_start, count));
         (scalar < count)
             .then(|| dst_start + scalar as solve::Reg)

@@ -235,6 +235,12 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             .ok_or_else(|| LowerError::contract("transpose extent overflow", span))?;
         let src_start = self.pack_expression(operand)?;
         let dst_start = self.register_range(count, span)?;
+        // An empty operand has an empty transpose: there is nothing to move
+        // (and a tensor transpose requires nonzero extents)
+        if count == 0 {
+            self.tensor_transpose_cache.insert(key, (dst_start, count));
+            return Ok(dst_start);
+        }
         self.emit(solve::LinearOp::TensorTranspose {
             dst_start,
             src_start,
