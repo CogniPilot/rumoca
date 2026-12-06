@@ -14,17 +14,17 @@
 
 mod clock_assertions;
 mod entry;
+mod guarded_settle;
 mod surface;
 #[cfg(test)]
 mod tests;
 
 use serde::Serialize;
-use std::ops::Range;
 
 use crate::{
-    BinaryOp, DiscreteEventPreMode, DiscreteRowRole, LinearOp, LinearOpSliceKind, PreParamSource,
-    RootSearchPlan, RootSearchRole, RootZeroDomain, ScalarSlot, SolveEventActionKind, SolveModel,
-    SolveProblem, SolveVisitor, TensorInputKind, UnaryOp,
+    BinaryOp, DiscreteEventPreMode, DiscreteRowRole, LinearOp, PreParamSource, RootSearchPlan,
+    RootSearchRole, RootZeroDomain, ScalarSlot, SolveEventActionKind, SolveModel, SolveProblem,
+    UnaryOp,
 };
 
 /// The Solve IR facts the generated component reads to execute events.
@@ -97,6 +97,9 @@ pub struct ScalarEventProfile {
     /// Compiler certificate that one ordered clocked pass is the complete
     /// event iteration for this model. False keeps the standard fixed point.
     single_pass: bool,
+    /// The compact input snapshot for a clock whose inner settle can reuse a
+    /// successful guarded pass at identical coordinates.
+    guarded_settle_replay: Option<guarded_settle::GuardedSettleReplay>,
     /// The clocked RHS reads the same coordinate on each inner settle pass.
     /// Keep settling derived equations without reevaluating the guarded RHS.
     repeatable_guarded_rhs: bool,
@@ -292,6 +295,11 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
         condition_memories: events.condition_memory_parameter_indices.clone(),
         schedule: discrete.event_iteration_plan.schedule.clone(),
         single_pass: problem.single_pass_clock_partition(),
+        guarded_settle_replay: if repeatable_guarded_rhs {
+            None
+        } else {
+            guarded_settle::GuardedSettleReplay::derive(problem)
+        },
         repeatable_guarded_rhs,
         covered_clock_assertion_programs: clock_assertions::covered_programs(problem),
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
@@ -309,107 +317,27 @@ fn repeatable_guarded_rhs(problem: &SolveProblem) -> bool {
     if guards.is_empty() || !problem.single_pass_clock_partition() {
         return false;
     }
-    let writes = guards
-        .iter()
-        .flat_map(|program| program.target_ranges())
-        .map(|range| match range.base() {
-            ScalarSlot::P { index, .. } => index.checked_add(range.count()).map(|end| index..end),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>();
-    let Some(mut writes) = writes else {
+    let Some(writes) = guarded_settle::disjoint_guarded_parameter_writes(guards) else {
         return false;
     };
-    writes.sort_unstable_by_key(|range| range.start);
-    if writes.windows(2).any(|pair| pair[0].end > pair[1].start)
-        || problem
-            .clocks
-            .activation_parameter_indices
-            .iter()
-            .any(|lane| writes.iter().any(|range| range.contains(lane)))
+    if problem
+        .clocks
+        .activation_parameter_indices
+        .iter()
+        .any(|lane| writes.iter().any(|range| range.contains(lane)))
     {
         return false;
     }
 
-    struct GuardedReads<'a>(&'a [Range<usize>]);
-
-    impl SolveVisitor for GuardedReads<'_> {
-        type Error = ();
-
-        fn visit_linear_op_slice(
-            &mut self,
-            kind: LinearOpSliceKind,
-            operations: &[LinearOp],
-        ) -> Result<(), Self::Error> {
-            for operation in operations {
-                let LinearOp::FunctionConditional { program, .. } = operation else {
-                    crate::visitor::walk_linear_op_slice(
-                        self,
-                        kind,
-                        std::slice::from_ref(operation),
-                    )?;
-                    continue;
-                };
-                let mut reaches_fallback = true;
-                for arm in &program.arms {
-                    self.visit_linear_op_slice(kind, &arm.condition)?;
-                    let decision = constant_boolean(&arm.condition);
-                    if decision != Some(false) {
-                        self.visit_linear_op_slice(kind, &arm.result)?;
-                    }
-                    if decision == Some(true) {
-                        reaches_fallback = false;
-                        break;
-                    }
-                }
-                if reaches_fallback {
-                    self.visit_linear_op_slice(kind, &program.fallback)?;
-                }
-            }
-            Ok(())
-        }
-
-        fn visit_linear_op(
-            &mut self,
-            _: LinearOpSliceKind,
-            _: usize,
-            operation: &LinearOp,
-        ) -> Result<(), Self::Error> {
-            if matches!(
-                operation,
-                LinearOp::LoadY { .. }
-                    | LinearOp::TensorLoad {
-                        input: TensorInputKind::Y,
-                        ..
-                    }
-            ) {
-                return Err(());
-            }
-            let read = crate::parameter_reads::parameter_read_range(operation);
-            if read.is_some_and(|read| {
-                self.0
-                    .iter()
-                    .any(|write| read.start < write.end && write.start < read.end)
-            }) {
-                return Err(());
-            }
-            Ok(())
-        }
-    }
-
-    let mut reads = GuardedReads(&writes);
-    guards.iter().enumerate().all(|(program, guard)| {
-        crate::linear_op::program_effects::success_can_be_reused(guard.program())
-            && reads
-                .visit_linear_op_slice(
-                    LinearOpSliceKind::GuardedAssignmentProgram {
-                        program_index: program,
-                        span: guard.span(),
-                    },
-                    guard.program(),
-                )
-                .is_ok()
-    })
+    let Some(reads) = guarded_settle::GuardedReads::derive(guards) else {
+        return false;
+    };
+    reads.y.is_empty()
+        && reads.p.iter().all(|read| {
+            !writes
+                .iter()
+                .any(|write| read.start < write.end && write.start < read.end)
+        })
 }
 
 /// A literal Boolean condition in its own register frame. Other operators,

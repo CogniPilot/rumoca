@@ -675,17 +675,46 @@ static bool rmc_lanes_settled(const ModelInstance* m) {
     return true;
 }
 
+{%- set replay = ev.guarded_settle_replay %}
+{%- if replay is not none %}
+/* Equality of the Solve-issued read runs reuses only a previously successful
+   clocked computation. All other rows still advance the settle pass. */
+static bool rmc_guarded_settle_needs_values(ModelInstance* m, double* previous, bool* captured) {
+    (void)previous;
+    if (m->rmc_pass != 0 || m->p[{{ replay.activation }}] == 0.0) return false;
+    if (m->parameters_dirty || RMC_FAULTED(m)) { *captured = false; return true; }
+    bool same = *captured;
+{%- for run in replay.reads %}
+    same = same && memcmp(previous + {{ run.packed }}, m->{{ run.column }} + {{ run.index }}, {{ run.count }} * sizeof(double)) == 0;
+{%- endfor %}
+    if (same) return false;
+{%- for run in replay.reads %}
+    memcpy(previous + {{ run.packed }}, m->{{ run.column }} + {{ run.index }}, {{ run.count }} * sizeof(double));
+{%- endfor %}
+    *captured = true;
+    return true;
+}
+{%- endif %}
+
 /* The discrete settle pass, as the schedule lists its steps (ME-EVENT-006). */
 static {{ prefix }}Status rmc_discrete_settle(ModelInstance* m, bool* changed_any) {
 {%- if ev.repeatable_guarded_rhs %}
     /* Pending parameter bindings could change what the guarded owners read. */
     bool repeatable_guards = !m->parameters_dirty;
+{%- elif replay is not none %}
+    double previous[{{ [replay.scalar_count, 1]|max }}];
+    bool captured = false;
 {%- endif %}
     for (size_t pass = 0; pass < {{ schedule.fixed_point_cap }}; ++pass) {
         bool pass_changed = false;
 {%- for step in schedule.settle_pass %}
 {%- if step == "DiscreteOwners" %}
-        if (rmc_discrete_owners(m, &pass_changed, false, {{ "!repeatable_guards || pass == 0" if ev.repeatable_guarded_rhs else "true" }}) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- if replay is not none %}
+        bool enable_clocked = rmc_guarded_settle_needs_values(m, previous, &captured);
+{%- else %}
+        bool enable_clocked = {{ "!repeatable_guards || pass == 0" if ev.repeatable_guarded_rhs else "true" }};
+{%- endif %}
+        if (rmc_discrete_owners(m, &pass_changed, false, enable_clocked) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif step == "RuntimeAssignments" %}
         if (rmc_runtime_assignments(m, &pass_changed) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif step == "SettledIfUnchanged" %}
