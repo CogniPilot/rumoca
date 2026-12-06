@@ -58,16 +58,11 @@ also uses this combination for finite convex shapes.</p>
     output Real normal[3] "Unit normal from B to A, or zero for an indeterminate touching normal";
     output Boolean converged "True if a finite witness pair met the stopping tolerance";
   protected
-    Real simplexA[4, 3];
-    Real simplexB[4, 3];
-    Integer count;
+    Real featureA[3, 3];
+    Real featureB[3, 3];
   algorithm
-    (gap, pointA, pointB, converged, simplexA, simplexB, count, normal) :=
-      gjk(verticesA, verticesB, centerDifference, tolerance, maxIterations);
-    if converged and gap == 0 and count > 1 then
-      (gap, pointA, pointB, normal, converged) := epa(verticesA, verticesB, simplexA, simplexB, count,
-        pointA, pointB, tolerance, maxIterations);
-    end if;
+    (gap, pointA, pointB, normal, converged, featureA, featureB) :=
+      signedDistanceWithFeatures(verticesA, verticesB, centerDifference, tolerance, maxIterations);
     annotation(Documentation(info="<html>
 <p>The returned normal satisfies <code>pointA - pointB = gap * normal</code>
 to the query tolerance. This query returns one witness pair.
@@ -78,6 +73,34 @@ for the expanding polytope algorithm and
 for its use with the convex distance simplex.</p>
 </html>"));
   end signedDistance;
+
+  function signedDistanceWithFeatures "Also return the two supporting features for manifold clipping"
+    input Real verticesA[:, 3];
+    input Real verticesB[:, 3];
+    input Real centerDifference[3];
+    input Real tolerance = 1e-12;
+    input Integer maxIterations = 35;
+    output Real gap;
+    output Real pointA[3];
+    output Real pointB[3];
+    output Real normal[3];
+    output Boolean converged;
+    output Real featureA[3, 3] "EPA support vertices from A, with repeats for an edge or vertex";
+    output Real featureB[3, 3] "EPA support vertices from B, with repeats for an edge or vertex";
+  protected
+    Real simplexA[4, 3];
+    Real simplexB[4, 3];
+    Integer count;
+  algorithm
+    (gap, pointA, pointB, converged, simplexA, simplexB, count, normal) :=
+      gjk(verticesA, verticesB, centerDifference, tolerance, maxIterations);
+    featureA := zeros(3, 3);
+    featureB := zeros(3, 3);
+    if converged and gap == 0 and count > 1 then
+      (gap, pointA, pointB, normal, converged, featureA, featureB) :=
+        epa(verticesA, verticesB, simplexA, simplexB, count, pointA, pointB, tolerance, maxIterations);
+    end if;
+  end signedDistanceWithFeatures;
 
 protected
   function supportVertex "Select an extreme vertex, preferring the previous support on a tie"
@@ -513,6 +536,8 @@ protected
     output Real pointB[3];
     output Real normal[3];
     output Boolean converged;
+    output Real featureA[3, 3];
+    output Real featureB[3, 3];
   protected
     Real seedA[5, 3];
     Real seedB[5, 3];
@@ -543,6 +568,8 @@ protected
     gap := 0;
     normal := zeros(3);
     converged := false;
+    featureA := zeros(3, 3);
+    featureB := zeros(3, 3);
     if not valid then
       return;
     end if;
@@ -569,6 +596,8 @@ protected
         pointB := zeros(3);
         for j in 1:3 loop
           vertex := faces[nearest,j];
+          featureA[j,:] := pointsA[vertex,:];
+          featureB[j,:] := pointsB[vertex,:];
           pointA := pointA + weights[j] * pointsA[vertex,:];
           pointB := pointB + weights[j] * pointsB[vertex,:];
         end for;
