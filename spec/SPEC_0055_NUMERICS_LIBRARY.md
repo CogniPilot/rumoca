@@ -64,9 +64,9 @@ and magnetic circuits); 2 complete on neither. Completion only, not accuracy.
 
 | ID | Rule |
 |---|---|
-| NUM-030 | The `.mo` source of the numerics packages, and only of those, is embedded in the rumoca binary at build, and in the WASM and Python packages, always on the load path, versioned with the compiler. Any parse or type-check cache is built from the same source at build time; there is no second implementation. |
+| NUM-030 | The `.mo` source of the numerics packages, and only of those, is embedded in the rumoca binary at build, and in the WASM and Python packages, versioned with the compiler. It is on the load path of rumoca's own compilations (RML, generated solver code), and on a user model's path only when the user asks for it (`rumoca --numerics`) or adds rumoca's `modelica/` directory as a source root (MODELICAPATH, or a binding's source-root paths). A user model that names a numerics package without either gets the unresolved reference (ER002) with a note naming both ways in. Any parse or type-check cache is built from the same source at build time; there is no second implementation. |
 | NUM-031 | The other packages ship through the load path (`modelica/` on MODELICAPATH) and the release zip (NUM-041), not inside the binary. A user's MODELICAPATH may override a numerics package; the embedded copy is used otherwise. |
-| NUM-032 | CI runs a built binary that simulates a model using a numerics package with no network and no MODELICAPATH set. |
+| NUM-032 | CI runs a built binary that simulates a model using a numerics package with `--numerics`, no network and no MODELICAPATH set, and checks that the same run without `--numerics` is refused with the note. |
 | NUM-033 | Only a library a model imports, and what that library imports, is compiled with the model; the rest of `modelica/` costs the model nothing. |
 
 ### 4. Use outside rumoca

@@ -125,6 +125,7 @@ mod discrete_index_initialization;
 mod discrete_time_definitions;
 mod element_connection_sets;
 mod elementwise_literal_power;
+mod embedded_numerics_path;
 mod embedded_packages;
 mod enumeration_compact_range_test;
 mod enumeration_declarations;

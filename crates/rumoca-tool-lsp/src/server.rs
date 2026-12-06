@@ -1092,6 +1092,13 @@ impl LanguageServer for ModelicaLanguageServer {
             .map(handlers::ParameterNameHintMode::from_setting)
             .unwrap_or_default();
         *self.parameter_name_hint_mode.write().await = parameter_name_hint_mode;
+        let numerics = params
+            .initialization_options
+            .as_ref()
+            .and_then(|value| value.get("numerics"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        self.session.write().await.set_user_numerics(numerics);
         let parse_init_options_ms = parse_init_started.elapsed().as_millis() as u64;
         let initial_source_root_paths = paths.len();
         *self.initial_source_root_paths.write().await = paths;

@@ -480,6 +480,7 @@ fn resolve_config_bench_input(args: &SimBenchArgs, config_path: &str) -> Result<
                 model: Some(model_name),
                 source_roots,
                 retain_parameter_guards: false,
+                numerics: false,
             },
         },
         window: BenchWindow::Configured {

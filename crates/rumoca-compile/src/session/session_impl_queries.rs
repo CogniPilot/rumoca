@@ -59,6 +59,7 @@ impl Session {
                 unit_metadata: config.unit_metadata_policy,
                 connector_quantity: config.connector_quantity_policy,
             },
+            embedded_numerics: EmbeddedNumericsAccess::new(config.user_numerics),
             unit_metadata_warnings_by_model: IndexMap::new(),
             connector_quantity_warnings_by_model: IndexMap::new(),
             structural_override_sources: Vec::new(),

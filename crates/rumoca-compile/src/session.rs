@@ -154,6 +154,7 @@ mod session_impl_inputs;
 mod session_impl_model_queries;
 mod session_impl_queries;
 mod session_impl_source_root_loads;
+use session_impl_source_root_loads::EmbeddedNumericsAccess;
 mod session_impl_source_roots;
 mod session_impl_symbols;
 mod session_impl_workspace_symbol_queries;
@@ -1786,6 +1787,7 @@ pub(crate) fn format_strict_failure_summary(
             "- {} [{}]: {}",
             failure.model_name, phase, failure.error
         ));
+        lines.extend(failure.notes.iter().map(|note| format!("  note: {note}")));
     }
     lines.join("\n")
 }
@@ -1932,6 +1934,8 @@ pub struct Session {
     instantiation_options: InstantiateOptions,
     dae_options: rumoca_phase_dae::ToDaeOptions,
     compile_policies: CompilePolicies,
+    /// Whether user documents may load the embedded numerics, and what they named without it.
+    embedded_numerics: EmbeddedNumericsAccess,
     /// Warnings from the most recent typed-model query for each model. The
     /// typed cache also stores these per artifact so cache hits reproduce them.
     unit_metadata_warnings_by_model: IndexMap<String, Vec<CommonDiagnostic>>,

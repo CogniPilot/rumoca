@@ -183,6 +183,15 @@ fn serialize_js_value<T: Serialize>(
 
 /// Global compilation session containing both bundled source-root and user documents.
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+/// Whether user sources reach rumoca's embedded numerics packages ([`set_numerics`]).
+static NUMERICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Put rumoca's embedded numerics packages (`Rumoca.*`) on the path of the
+/// sources compiled after this call. Off by default (SPEC_0055 NUM-030).
+#[wasm_bindgen]
+pub fn set_numerics(enabled: bool) {
+    NUMERICS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
 const WASM_BUNDLED_SOURCE_ROOT_SET_ID: &str = "wasm::bundled-source-roots";
 const WASM_WORKSPACE_SOURCE_SET_ID: &str = "wasm::workspace";
 const BUNDLED_SOURCE_ROOT_MANIFEST_JSON: &str = include_str!(concat!(
@@ -732,6 +741,7 @@ pub(crate) fn qualify_input_model_name(session: &Session, model_name: &str) -> S
 /// names.
 pub(crate) fn set_input_document(session: &mut Session, source: &str) -> Result<(), WasmError> {
     session.update_document("input.mo", source);
+    session.set_user_numerics(NUMERICS.load(std::sync::atomic::Ordering::Relaxed));
     while session
         .load_next_embedded_package()
         .map_err(|error| WasmError::new(format!("embedded package: {error:#}")))?

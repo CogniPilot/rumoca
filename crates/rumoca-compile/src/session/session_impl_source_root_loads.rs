@@ -1,6 +1,13 @@
 use super::*;
 
 impl Session {
+    /// Let user documents load the embedded numerics packages they name, or
+    /// stop them loading packages not yet loaded ([`SessionConfig::user_numerics`]).
+    /// Backs the bindings' `numerics` option.
+    pub fn set_user_numerics(&mut self, user_numerics: bool) {
+        self.embedded_numerics.user_numerics = user_numerics;
+    }
+
     /// Plan the next dependency-loading wave from the user source and the
     /// canonical sources already in this session. Call again after loading
     /// the returned paths until the load list is empty. Loaded roots and
@@ -38,6 +45,10 @@ impl Session {
     /// is none. One package per call, so a caller's own source roots answer
     /// the names the loaded package introduces before the embedded ones do.
     /// A package loaded earlier that a document now defines is unloaded.
+    ///
+    /// The packages are on a user's path only when asked for
+    /// ([`SessionConfig::user_numerics`]); otherwise a named package is
+    /// withheld, and an unresolved reference to it says how to add it.
     pub fn load_next_embedded_package(&mut self) -> Result<Option<&'static str>> {
         let defined = self.defines_external_rumoca();
         if !defined && !self.names_identifier("Rumoca") {
@@ -48,9 +59,12 @@ impl Session {
             let loaded = self
                 .source_set_uris(&set_id)
                 .is_some_and(|uris| !uris.is_empty());
+            let wanted = !loaded && !defined && self.names_identifier(package.name);
             if loaded && defined {
                 self.replace_embedded_package(&set_id, Vec::new());
-            } else if !loaded && !defined && self.names_identifier(package.name) {
+            } else if wanted && !self.embedded_numerics.user_numerics {
+                self.embedded_numerics.withhold(package.name);
+            } else if wanted {
                 let documents = package.parse()?;
                 self.replace_embedded_package(&set_id, documents);
                 return Ok(Some(package.name));
@@ -317,4 +331,42 @@ impl Session {
 fn source_root_document_matches(existing: &Document, desired: &Document) -> bool {
     existing.parsed() == desired.parsed()
         && existing.source_root_content == desired.source_root_content
+}
+
+/// Whether user documents may load the embedded numerics packages, and which
+/// packages they named while those were withheld.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EmbeddedNumericsAccess {
+    user_numerics: bool,
+    withheld: Vec<&'static str>,
+}
+
+impl EmbeddedNumericsAccess {
+    pub(crate) fn new(user_numerics: bool) -> Self {
+        Self {
+            user_numerics,
+            withheld: Vec::new(),
+        }
+    }
+
+    fn withhold(&mut self, name: &'static str) {
+        if !self.withheld.contains(&name) {
+            self.withheld.push(name);
+        }
+    }
+
+    /// The note for an unresolved reference to a withheld package, if
+    /// `message` names one.
+    pub(crate) fn note_for(&self, message: &str) -> Option<String> {
+        let named = self
+            .withheld
+            .iter()
+            .any(|name| crate::source_root_discovery::source_contains_identifier(message, name));
+        named.then(|| {
+            "rumoca's embedded numerics packages (`Rumoca.*`) are not on a model's path unless \
+             asked for: pass `--numerics` to rumoca, or add rumoca's `modelica/` directory as a \
+             source root (on MODELICAPATH, or in a binding's source-root paths)"
+                .to_string()
+        })
+    }
 }

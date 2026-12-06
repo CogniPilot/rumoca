@@ -333,6 +333,8 @@ pub struct Compiler {
     verbose: bool,
     /// Keep every parameter guard of an equation as a run-time branch.
     retain_parameter_guards: bool,
+    /// Put rumoca's embedded numerics packages on the model's path.
+    numerics: bool,
 }
 
 impl Compiler {
@@ -362,9 +364,18 @@ impl Compiler {
         self
     }
 
+    /// Put rumoca's embedded numerics packages (`Rumoca.*`) on the model's
+    /// path. Off by default: a model reaches them only when asked for, or
+    /// through a source root that provides `Rumoca` (SPEC_0055 NUM-030).
+    pub fn numerics(mut self, numerics: bool) -> Self {
+        self.numerics = numerics;
+        self
+    }
+
     fn session_config(&self) -> SessionConfig {
         SessionConfig {
             retain_parameter_guards: self.retain_parameter_guards,
+            user_numerics: self.numerics,
             ..SessionConfig::default()
         }
     }

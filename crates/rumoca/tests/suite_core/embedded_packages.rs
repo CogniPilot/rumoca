@@ -1,5 +1,6 @@
 //! The numerics packages are part of the compiler: a model that names one
-//! compiles with no library on the path.
+//! compiles with no library on the path when it asks for them (`--numerics`,
+//! SPEC_0055 NUM-030, NUM-032), and without asking it is told how.
 
 use std::path::Path;
 use std::process::Command;
@@ -14,9 +15,14 @@ equation
 end UsesClip;
 ";
 
-/// Simulate `UsesClip` from `source` with nothing on `MODELICAPATH` and an
-/// empty cache, and return the last sample of `y`.
-fn simulated_y(source: &str, source_root: Option<&Path>) -> f64 {
+/// Run `rumoca sim` on `UsesClip` from `source` with nothing on `MODELICAPATH`
+/// and an empty cache, adding `extra` arguments; returns the output and the
+/// result CSV's path.
+fn sim(
+    source: &str,
+    source_root: Option<&Path>,
+    extra: &[&str],
+) -> (std::process::Output, tempfile::TempDir) {
     let dir = tempdir().unwrap();
     let file = dir.path().join("UsesClip.mo");
     std::fs::write(&file, source).unwrap();
@@ -33,10 +39,19 @@ fn simulated_y(source: &str, source_root: Option<&Path>) -> f64 {
     if let Some(root) = source_root {
         command.arg("--source-root").arg(root);
     }
+    command.args(extra);
     let output = command
         .output()
         .unwrap_or_else(|err| panic!("run rumoca sim: {err}"));
+    (output, dir)
+}
+
+/// Simulate `UsesClip` from `source`, asking for the numerics, and return the
+/// last sample of `y`.
+fn simulated_y(source: &str, source_root: Option<&Path>) -> f64 {
+    let (output, dir) = sim(source, source_root, &["--numerics"]);
     assert!(output.status.success(), "{output:?}");
+    let csv = dir.path().join("result.csv");
     let table = std::fs::read_to_string(&csv).unwrap();
     let mut rows = table.lines();
     let header = rows.next().expect("the CSV has a header");
@@ -51,6 +66,19 @@ fn simulated_y(source: &str, source_root: Option<&Path>) -> f64 {
 #[test]
 fn a_model_uses_an_embedded_package_with_no_library_path() {
     assert_eq!(simulated_y(MODEL, None), 2.0);
+}
+
+#[test]
+fn without_asking_the_cli_says_how_to_add_the_numerics() {
+    let (output, _dir) = sim(MODEL, None, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success()
+            && stderr.contains("ER002")
+            && stderr.contains("--numerics")
+            && stderr.contains("modelica/"),
+        "the CLI refuses and names both ways in: {stderr}"
+    );
 }
 
 #[test]
