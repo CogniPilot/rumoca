@@ -49,17 +49,8 @@ struct FoldIteration<'a, 'dae> {
     context: &'a RegionContext<'dae>,
     state_keys: &'a [(super::scoped_conditionals::StateKey<'dae>, Range<usize>)],
     carried_layout: &'a CarriedLayout<'dae>,
-    /// Assertion slots of calls the iterations reach, carried after the
-    /// targets (see [`FoldAssertions`]).
-    assertions: &'a FoldAssertions,
     source: Option<&'a super::assertions::LoopStatements<'dae>>,
     provenance: rumoca_core::Span,
-}
-
-/// Diagnostic slots a fold's iterations reach. The in-frame observer owns
-/// their failures and captures; the normal carried tuple keeps inactive cells.
-struct FoldAssertions {
-    slots: Vec<usize>,
 }
 
 impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
@@ -88,11 +79,15 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         let (mut initial_flat, carried_layout) =
             self.carried_entry_values(&transition, provenance)?;
-        let assertions =
-            self.fold_assertions(&roots, source.as_ref(), &mut initial_flat, provenance)?;
+        let assertions = self.fold_assertion_slots(&roots, source.as_ref(), provenance)?;
         if initial_flat.is_empty() {
-            self.fold_values.insert(fold, Vec::new());
-            return Ok(Vec::new());
+            let Some(&slot) = assertions.first() else {
+                self.fold_values.insert(fold, Vec::new());
+                return Ok(Vec::new());
+            };
+            // An effect-only fold needs one carried value to issue its loop.
+            // The observer reports diagnostics in the iteration that raises them.
+            initial_flat.push(self.inactive_slot(slot, provenance)?);
         }
         let domain = self
             .view
@@ -122,7 +117,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             context: &context,
             state_keys: &state_environment.keys,
             carried_layout: &carried_layout,
-            assertions: &assertions,
             source: source.as_ref(),
             provenance,
         };
@@ -170,10 +164,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
 
     fn publish_inactive_fold_assertions(
         &mut self,
-        assertions: &FoldAssertions,
+        assertions: &[usize],
         provenance: rumoca_core::Span,
     ) -> Result<(), solve::SolveProgramConstructionError> {
-        for slot in &assertions.slots {
+        for slot in assertions {
             let value = self.inactive_slot(*slot, provenance)?;
             let published = self
                 .predicate_values
@@ -186,15 +180,13 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         Ok(())
     }
 
-    /// Carry the assertion slots of every call the loop body reaches, each
-    /// entering the loop at its unselected value.
-    fn fold_assertions(
-        &mut self,
+    /// Find the external diagnostic outputs whose observations issue in this loop.
+    fn fold_assertion_slots(
+        &self,
         roots: &[dae::ExprId<'dae>],
         source: Option<&super::assertions::LoopStatements<'dae>>,
-        initial_flat: &mut Vec<solve::ProgramRegister<'program>>,
         provenance: rumoca_core::Span,
-    ) -> Result<FoldAssertions, solve::SolveProgramConstructionError> {
+    ) -> Result<Vec<usize>, solve::SolveProgramConstructionError> {
         let mut slots = source.map_or_else(Vec::new, |source| source.assertions.clone().collect());
         if let Some(source) = source {
             slots.extend(
@@ -208,24 +200,22 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         slots.extend(self.unissued_assertion_slots(roots.iter().copied()));
         for slot in &slots {
-            let kind =
-                self.assertion_slots.get(*slot).cloned().ok_or(
-                    solve::SolveProgramConstructionError::InvalidCallInterface { provenance },
-                )?;
-            // A message value is carried with its own predicate, which every
-            // call that publishes the value also publishes.
+            let kind = self
+                .assertion_slots
+                .get(*slot)
+                .ok_or(solve::SolveProgramConstructionError::InvalidCallInterface { provenance })?;
+            // A call publishes its message values with their predicate.
             if let AssertionSlot::MessageValue { predicate, .. } = kind
                 && slot
-                    .checked_sub(predicate)
-                    .is_none_or(|predicate| !slots.contains(&predicate))
+                    .checked_sub(*predicate)
+                    .is_none_or(|preceding| !slots.contains(&preceding))
             {
                 return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
                     provenance,
                 });
             }
-            initial_flat.push(kind.unselected(self.builder, provenance)?);
         }
-        Ok(FoldAssertions { slots })
+        Ok(slots)
     }
 
     /// Entry value of each carried target, flattened into the initial tuple.
@@ -275,8 +265,7 @@ fn message_slot_in_range(
         .then_some(slot)
 }
 
-/// Check one DAE fold record into a transition. An assertion-only loop carries
-/// its real assertion observations even when it has no ordinary target.
+/// Check one DAE fold record into a transition, including effect-only loops.
 fn checked_transition<'dae>(
     view: dae::DaeView<'dae>,
     fold: dae::FunctionFoldId<'dae>,
@@ -406,7 +395,11 @@ impl<'dae> FoldIteration<'_, 'dae> {
             }
         }
         let mut updated = self.lower_updates(&mut lowerer)?;
-        updated.extend(self.accumulate_assertions(&mut lowerer, carried)?);
+        if updated.is_empty()
+            && let [token] = carried
+        {
+            updated.push(lowerer.builder.load(*token, self.provenance)?);
+        }
         if updated.len() != outputs.len() {
             return Err(solve::SolveProgramConstructionError::InvalidCallOutput {
                 provenance: self.provenance,
@@ -416,20 +409,6 @@ impl<'dae> FoldIteration<'_, 'dae> {
             lowerer.builder.store(*output, value, self.provenance)?;
         }
         Ok(())
-    }
-
-    /// The observer owns each iteration's diagnostics; normal carried outputs
-    /// contain only the inactive assertion cells.
-    fn accumulate_assertions<'program>(
-        &self,
-        lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
-        _carried: &[solve::ProgramSlot<'program>],
-    ) -> Result<Vec<solve::ProgramRegister<'program>>, solve::SolveProgramConstructionError> {
-        self.assertions
-            .slots
-            .iter()
-            .map(|slot| lowerer.inactive_slot(*slot, self.provenance))
-            .collect()
     }
 
     /// Install this iteration's entry value of every carried target.
