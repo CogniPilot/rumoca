@@ -413,6 +413,9 @@ fn try_reserve<T>(
         .map_err(|_| MeTraceViolation::Allocation { context, entries })
 }
 
+/// Make room for one more sample. Past the reserved estimate a column grows by
+/// an eighth of its length rather than doubling: a trace that overruns its
+/// estimate by a single event point would otherwise hold twice its samples.
 fn reserve_one<T>(
     values: &mut Vec<T>,
     entries: usize,
@@ -421,7 +424,10 @@ fn reserve_one<T>(
     if values.len() < values.capacity() {
         return Ok(());
     }
-    try_reserve(values, 1, context).map_err(|_| MeTraceViolation::Allocation { context, entries })
+    let growth = (values.len() / 8).max(16);
+    values
+        .try_reserve_exact(growth)
+        .map_err(|_| MeTraceViolation::Allocation { context, entries })
 }
 
 #[cfg(test)]
@@ -448,6 +454,45 @@ mod tests {
         values: [f64; 2],
     ) -> Result<bool, MeTraceViolation> {
         trace.record_with(role, time, |_| Ok(values.to_vec()))
+    }
+
+    /// One sample past the reserved estimate (an initial or event point beyond
+    /// the output grid) grows each column by a bounded step, not to twice its
+    /// samples.
+    #[test]
+    fn one_sample_past_the_estimate_does_not_double_the_columns() {
+        let estimate = 1000;
+        let mut trace = MeTraceRecorder::new(
+            vec!["a".to_string(), "b".to_string()],
+            Vec::new(),
+            0,
+            estimate,
+            None,
+            2,
+        )
+        .expect("fixture channels are unique");
+        for step in 0..=estimate {
+            let time = f64::from(u32::try_from(step).unwrap());
+            assert!(
+                record(
+                    &mut trace,
+                    TraceObservationRole::Nominal,
+                    time,
+                    [time, -time]
+                )
+                .unwrap()
+            );
+        }
+        assert_eq!(trace.times.len(), estimate + 1);
+        for column in &trace.columns {
+            assert_eq!(column.len(), estimate + 1);
+            assert!(
+                column.capacity() <= estimate + 1 + estimate / 8,
+                "capacity {} for {} samples",
+                column.capacity(),
+                column.len()
+            );
+        }
     }
 
     #[test]

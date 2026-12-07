@@ -298,14 +298,16 @@ struct WorkerTensorKpi {
     preservation_percent: Option<f64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct SimTraceArtifact {
-    model_name: String,
+/// The trace file's contents, borrowed from the simulation result so that
+/// writing a long trace does not hold a second copy of every sample.
+#[derive(Debug, serde::Serialize)]
+struct SimTraceArtifact<'a> {
+    model_name: &'a str,
     n_states: usize,
-    times: Vec<f64>,
-    names: Vec<String>,
-    data: Vec<Vec<f64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    times: &'a [f64],
+    names: &'a [String],
+    data: &'a [Vec<f64>],
+    #[serde(skip_serializing_if = "Option::is_none")]
     variable_meta: Option<Vec<rumoca_sim::sim_trace_compare::SimTraceVariableMeta>>,
 }
 
@@ -516,11 +518,11 @@ fn write_sim_trace_artifact(
         })?;
     }
     let trace = SimTraceArtifact {
-        model_name: request.model_name.clone(),
+        model_name: &request.model_name,
         n_states: result.n_states,
-        times: result.times.clone(),
-        names: result.names.clone(),
-        data: result.data.clone(),
+        times: &result.times,
+        names: &result.names,
+        data: &result.data,
         variable_meta: (!result.variable_meta.is_empty()).then(|| {
             result
                 .variable_meta

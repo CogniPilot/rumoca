@@ -121,16 +121,18 @@ struct SimWorkerResult {
     solve_ir_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct SimTraceArtifact {
-    model_name: String,
+/// The trace file's contents, borrowed from the simulation result so that
+/// writing a long trace does not hold a second copy of every sample.
+#[derive(Debug, serde::Serialize)]
+struct SimTraceArtifact<'a> {
+    model_name: &'a str,
     n_states: usize,
-    times: Vec<f64>,
-    names: Vec<String>,
-    data: Vec<Vec<f64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    times: &'a [f64],
+    names: &'a [String],
+    data: &'a [Vec<f64>],
+    #[serde(skip_serializing_if = "Option::is_none")]
     variable_meta: Option<Vec<rumoca_sim::sim_trace_compare::SimTraceVariableMeta>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     certification_profile: Option<TraceCertificationProfile>,
 }
 
@@ -432,11 +434,11 @@ fn write_trace_json(
     }
 
     let trace = SimTraceArtifact {
-        model_name: model_name.to_string(),
+        model_name,
         n_states: result.n_states,
-        times: result.times.clone(),
-        names: result.names.clone(),
-        data: result.data.clone(),
+        times: &result.times,
+        names: &result.names,
+        data: &result.data,
         variable_meta: if result.variable_meta.is_empty() {
             None
         } else {

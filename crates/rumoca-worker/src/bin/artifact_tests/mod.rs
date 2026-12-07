@@ -151,3 +151,42 @@ fn a_timing_only_request_writes_no_trace() {
         );
     }
 }
+
+/// The trace file keeps its format while it is written from the simulation
+/// result in place: the same keys in the same order, one data row per name
+/// and one value per time.
+#[test]
+fn a_written_trace_keeps_its_format() {
+    let source = "model Decay\n  Real x(start = 1, fixed = true);\nequation\n  der(x) = -x;\n  annotation(experiment(StopTime = 1));\nend Decay;\n";
+    let directory = ArtifactDirectory::new("trace-format");
+    let mut session = Session::default();
+    session.add_document("decay.mo", source).unwrap();
+    let mut request = super::worker_tests::simulation_request("Decay");
+    request.output_dir = directory.0.clone();
+    request.explicit_sim_target = true;
+    let row = run_model_request(&mut session, &request, false);
+    assert_eq!(row.sim_status.as_deref(), Some("sim_ok"), "{row:?}");
+    let text = fs::read_to_string(artifact_path(&request, "sim-trace.json")).unwrap();
+    let trace: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let keys = trace
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys[..5],
+        ["model_name", "n_states", "times", "names", "data"]
+    );
+    assert_eq!(trace["model_name"], "Decay");
+    assert_eq!(trace["n_states"], 1);
+    let times = trace["times"].as_array().unwrap();
+    let names = trace["names"].as_array().unwrap();
+    let data = trace["data"].as_array().unwrap();
+    assert!(times.len() > 1, "{}", times.len());
+    assert!(names.iter().any(|name| name == "x"), "{names:?}");
+    assert_eq!(data.len(), names.len());
+    for column in data {
+        assert_eq!(column.as_array().unwrap().len(), times.len());
+    }
+}
