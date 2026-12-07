@@ -149,28 +149,8 @@ Modelica, DAE, or Solve lowering.
 
 ### Modelica composition
 
-Proposed Modelica interfaces expose the checked model's numerical operations
-and accept a Modelica integration function. The ME export binds the
-original initialization, derivatives, event indicators and discrete updates,
-and retains continuous states; the CS export adds the configured solver
-function and advances the component between accepted communication
-points. The model keeps its authored time and state events.
-
-The CS composition takes the accepted state and next hard boundary from the
-host. A step returns a candidate and continuous extension; the existing
-event schedule and root location plan check the interval, truncate at a state
-event, settle discrete updates and restart from the right limit. The host
-publishes accepted state and records `lastSuccessfulTime`. FMI bindings
-own ABI status values, value references, capability declarations, mode
-checks, optional callbacks and rollback. The numerical function takes
-explicit values, no FMI instance handle; a rejected trial returns the
-original state and time. The binding keeps solver control flow and numerical
-guards out of the physical model's event indicators.
-
-Introduce it behind the existing checked component, qualified against ME and
-CS traces (continuous motion, simultaneous time and state events, `pre`
-and `reinit`, rejected trials, early return, FMU state restore) before
-replacing the generated solver path.
+The proposed Modelica composition of the ME and CS exports is cataloged in
+[SPEC_0044 §11](SPEC_0044_FMI_EXECUTION_CATALOG.md#11-modelica-composition).
 
 ### Target Surface
 
