@@ -99,6 +99,9 @@ struct TypedProgramCompilation<'a> {
     /// The trial-fault code of each predicate output whose failed check this
     /// value form records (`trial_fault_codes`); empty for other forms.
     trial_faults: &'a [Option<u64>],
+    /// Which owners' observation forms can record an assertion
+    /// (`SolvePureCallTable::observation_may_record`); empty for other forms.
+    observation_records: &'a [bool],
 }
 
 /// Member-to-member calls inside one SOLVE-C62 group body: each passes the
@@ -361,6 +364,8 @@ struct TableCompiler {
     directional_functions: Vec<Option<FuncId>>,
     /// Assertion-observation form of each owner that publishes predicates.
     observation_functions: Vec<Option<FuncId>>,
+    /// Which owners' observation forms can record an assertion, from Solve IR.
+    observation_records: Vec<bool>,
     /// Depth-carrying form of each SOLVE-C62 group member.
     recursive_functions: Vec<Option<FuncId>>,
     input_results: Vec<InputResults>,
@@ -446,6 +451,7 @@ impl TableCompiler {
             functions,
             directional_functions,
             observation_functions,
+            observation_records: table.observation_may_record(),
             recursive_functions,
             input_results: Vec::new(),
             bound_bodies: BoundBodies::new(),
@@ -514,6 +520,7 @@ impl TableCompiler {
             .zip(&self.functions)
             .map(|(observation, primal)| observation.or(*primal))
             .collect();
+        let records = self.observation_records.clone();
         self.compile_program(
             TypedProgramCompilation {
                 function,
@@ -525,6 +532,7 @@ impl TableCompiler {
                 observation: Some(owner),
                 table: None,
                 trial_faults: &[],
+                observation_records: &records,
             },
             &functions,
         )
@@ -553,6 +561,7 @@ impl TableCompiler {
                 observation: None,
                 table: Some(table),
                 trial_faults: &trial_fault_codes(table, owner),
+                observation_records: &[],
             },
             &functions,
         )
@@ -583,6 +592,7 @@ impl TableCompiler {
                 observation: None,
                 table: None,
                 trial_faults: &[],
+                observation_records: &[],
             },
             &functions,
         )?;
@@ -674,6 +684,7 @@ impl TableCompiler {
                 observation: None,
                 table: None,
                 trial_faults: &[],
+                observation_records: &[],
             },
             &functions,
         )
@@ -694,6 +705,7 @@ impl TableCompiler {
             observation,
             table,
             trial_faults,
+            observation_records,
         } = unit;
         let config = self.module.target_config();
         let pointer_type = config.pointer_type();
@@ -765,6 +777,7 @@ impl TableCompiler {
                 } else {
                     &[]
                 },
+                observation_records,
                 inline_depth: 0,
                 bound_bodies: &mut self.bound_bodies,
             };
@@ -992,6 +1005,8 @@ struct ProgramLowerer<'a, 'b> {
     /// The trial-fault code of each predicate output of the owner being
     /// lowered, when this is a value form; empty otherwise.
     trial_faults: &'a [Option<u64>],
+    /// Which owners' observation forms can record; see [`TypedProgramCompilation`].
+    observation_records: &'a [bool],
     /// Calls lowered inline around this program.
     inline_depth: u32,
     bound_bodies: &'a mut BoundBodies,
@@ -1535,7 +1550,8 @@ impl ProgramLowerer<'_, '_> {
         width: u32,
         output: Value,
     ) -> Result<Value, CompileError> {
-        if self.observation.is_some() {
+        let observed = self.observes_call(owner);
+        if observed {
             self.carrier_event(
                 super::observation_carrier::CALL_ENTER,
                 input,
@@ -1582,7 +1598,9 @@ impl ProgramLowerer<'_, '_> {
             }
         };
         let status = self.builder.inst_results(call)[0];
-        self.carrier_event(super::observation_carrier::CALL_EXIT, input, 0, None)?;
+        if observed {
+            self.carrier_event(super::observation_carrier::CALL_EXIT, input, 0, None)?;
+        }
         Ok(status)
     }
 

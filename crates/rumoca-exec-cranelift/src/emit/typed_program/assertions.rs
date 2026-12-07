@@ -109,6 +109,50 @@ impl ProgramLowerer<'_, '_> {
         )
     }
 
+    /// Whether this observation form announces a call to `owner`: only when
+    /// the callee can record an assertion (Solve IR's
+    /// `observation_may_record`); entering a body that cannot record has
+    /// nothing to locate.
+    pub(super) fn observes_call(&self, owner: solve::SolvePureCallOwnerId) -> bool {
+        self.observation.is_some()
+            && self
+                .observation_records
+                .get(owner.index() as usize)
+                .copied()
+                .unwrap_or(true)
+    }
+
+    /// Whether this observation form announces entering `program` (a loop
+    /// body or region): only when it can record an assertion.
+    pub(super) fn observes_region(&self, program: &solve::TypedProgram) -> bool {
+        self.observation.is_some() && program.may_record_observation(self.observation_records)
+    }
+
+    /// Whether this observation form announces a fold's loop: when its
+    /// transition or its continuation can record an assertion.
+    pub(super) fn observes_fold(
+        &self,
+        transition: &solve::SolveProgramRegion,
+        continuation: Option<&solve::SolveProgramRegion>,
+    ) -> bool {
+        self.observes_region(transition.body())
+            || continuation.is_some_and(|continuation| self.observes_region(continuation.body()))
+    }
+
+    /// [`Self::carrier_event`] when `observed`; nothing otherwise.
+    pub(super) fn carrier_event_if(
+        &mut self,
+        observed: bool,
+        kind: u32,
+        bits: Value,
+        ordinal: Option<Value>,
+    ) -> Result<(), CompileError> {
+        if observed {
+            self.carrier_event(kind, bits, 0, ordinal)?;
+        }
+        Ok(())
+    }
+
     /// Whether a failed assertion on `predicate_output` ends this form.
     fn stops_at(&self, predicate_output: usize) -> bool {
         self.observation.is_some()

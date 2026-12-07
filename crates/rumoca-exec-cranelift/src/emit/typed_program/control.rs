@@ -172,6 +172,7 @@ impl ProgramLowerer<'_, '_> {
         if !issued.is_empty() {
             crate::expansion::issued_carry_off_path();
         }
+        let observed_loop = self.observes_fold(transition, continuation);
         let FoldFrames {
             carried_cells,
             capture_cells,
@@ -230,7 +231,7 @@ impl ProgramLowerer<'_, '_> {
             count as u64,
             std::ptr::from_ref(&*self.builder.func) as usize,
         );
-        self.carrier_event(LOOP_ENTER, current, 0, Some(ordinal))?;
+        self.carrier_event_if(observed_loop, LOOP_ENTER, current, Some(ordinal))?;
         self.store_domain_binders(
             domain,
             &extents,
@@ -247,11 +248,11 @@ impl ProgramLowerer<'_, '_> {
                 continuation,
                 (current, predicate_input, predicate),
                 (carried_cells, capture_cells, binder_cells),
-                exit,
+                (exit, observed_loop),
             )?;
         }
         self.lower_region(transition, current, next_frame)?;
-        self.carrier_event(LOOP_EXIT, current, 0, None)?;
+        self.carrier_event_if(observed_loop, LOOP_EXIT, current, None)?;
         let next = self.builder.ins().iadd_imm(ordinal, 1);
         self.builder
             .ins()
@@ -512,7 +513,7 @@ impl ProgramLowerer<'_, '_> {
         continuation: &solve::SolveProgramRegion,
         (current, predicate_input, predicate): (Value, Option<Value>, Value),
         (carried_cells, capture_cells, binder_cells): (u32, u32, u32),
-        exit: Block,
+        (exit, observed_loop): (Block, bool),
     ) -> Result<(), CompileError> {
         let predicate_source = if let Some(frame) = predicate_input {
             let ordinary_cells = checked_cells(
@@ -538,7 +539,7 @@ impl ProgramLowerer<'_, '_> {
         self.builder.ins().brif(proceed, pass, &[], stopped, &[]);
         self.builder.switch_to_block(stopped);
         self.builder.seal_block(stopped);
-        self.carrier_event(LOOP_EXIT, current, 0, None)?;
+        self.carrier_event_if(observed_loop, LOOP_EXIT, current, None)?;
         self.builder.ins().jump(exit, &[current.into()]);
         self.builder.switch_to_block(pass);
         self.builder.seal_block(pass);
@@ -703,16 +704,19 @@ impl ProgramLowerer<'_, '_> {
         (input, output): (Value, Value),
         (input_placement, output_placement): (Option<Vec<PlacedSlot>>, Option<Vec<PlacedSlot>>),
     ) -> Result<(), CompileError> {
-        let region_address = self
-            .builder
-            .ins()
-            .iconst(types::I64, region as *const _ as usize as i64);
-        self.carrier_event(
-            super::super::observation_carrier::REGION_ENTER,
-            input,
-            0,
-            Some(region_address),
-        )?;
+        let observed = self.observes_region(region.body());
+        if observed {
+            let region_address = self
+                .builder
+                .ins()
+                .iconst(types::I64, region as *const _ as usize as i64);
+            self.carrier_event(
+                super::super::observation_carrier::REGION_ENTER,
+                input,
+                0,
+                Some(region_address),
+            )?;
+        }
         let tape = create_tape(self.builder, self.pointer_type, layout.tape_cells)?;
         let mut nested = ProgramLowerer {
             scalar_values: vec![None; layout.registers.len()],
@@ -737,16 +741,20 @@ impl ProgramLowerer<'_, '_> {
             issued_fold_carry: Vec::new(),
             table: self.table,
             trial_faults: self.trial_faults,
+            observation_records: self.observation_records,
             inline_depth: self.inline_depth,
             bound_bodies: self.bound_bodies,
         };
         nested.lower(region.body())?;
-        self.carrier_event(
-            super::super::observation_carrier::REGION_EXIT,
-            input,
-            0,
-            None,
-        )
+        if observed {
+            self.carrier_event(
+                super::super::observation_carrier::REGION_EXIT,
+                input,
+                0,
+                None,
+            )?;
+        }
+        Ok(())
     }
 
     pub(super) fn register_cell_count(

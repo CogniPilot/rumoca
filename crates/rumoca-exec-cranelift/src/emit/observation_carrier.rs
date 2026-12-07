@@ -435,6 +435,17 @@ fn error(message: &str) -> CompileError {
     CompileError::Backend(message.to_owned())
 }
 
+#[cfg(test)]
+thread_local! {
+    static CALL_ENTERS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The CALL_ENTER events emitted code announced on this thread.
+#[cfg(test)]
+pub(crate) fn call_enters_on_this_thread() -> usize {
+    CALL_ENTERS.with(Cell::get)
+}
+
 /// Called only by code emitted with this private ABI while its checked adapter
 /// pins all source descriptors and argument/capture tapes.
 pub(super) unsafe extern "C" fn observe(
@@ -445,6 +456,10 @@ pub(super) unsafe extern "C" fn observe(
     width: usize,
     ordinal: i64,
 ) -> u8 {
+    #[cfg(test)]
+    if kind == CALL_ENTER {
+        CALL_ENTERS.with(|count| count.set(count.get() + 1));
+    }
     ACTIVE.with(|active| {
         let pointer = active.get();
         if pointer.is_null() {
