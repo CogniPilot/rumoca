@@ -11,6 +11,7 @@ pub(crate) mod families;
 mod indexed_alias_tests;
 mod order;
 mod scalar_definitions;
+mod seeds;
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +19,7 @@ use rumoca_ir_dae as dae;
 
 use crate::residual_normalization::equation_sides;
 use scalar_definitions::{append_indexed_aliases, derive_scalar_definitions, scalar_algebraic};
+pub use seeds::{CausalSeed, causal_seeds};
 
 /// Immutable elimination evidence tied to one branded DAE view.
 pub struct CausalDefinitions<'dae> {

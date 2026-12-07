@@ -56,6 +56,65 @@ end StoredCoordinates;
 }
 
 #[test]
+fn preferred_coordinates_seed_storage_arrays_defined_by_an_element_family() {
+    let source = r#"model StoredArrays
+  model Medium
+    Real p(start=150000,stateSelect=StateSelect.prefer);
+    Real T(start=310.15,stateSelect=StateSelect.prefer);
+    Real d;
+    Real u;
+  equation
+    d=1000*(1+(p-100000)*5e-10-(T-300)*0.0002);
+    u=100000+(T-300)*4000+(p-100000)*0.94/1000-p/d;
+  end Medium;
+  parameter Real V[2]={5,10};
+  Medium mediums[2];
+  Real ms[2];
+  Real Us[2];
+initial equation
+  mediums[1].p=150000;
+  mediums[1].T=310.15;
+  mediums[2].p=150000;
+  mediums[2].T=310.15;
+equation
+  for i in 1:2 loop
+    ms[i]=V[i]*mediums[i].d;
+    Us[i]=ms[i]*mediums[i].u;
+  end for;
+  der(ms)=zeros(2);
+  der(Us)=zeros(2);
+end StoredArrays;
+"#;
+    let dae = compile_with_roots(source, "StoredArrays", &[]);
+    let withheld = rumoca_phase_solve::withheld_state_preferences(&dae).unwrap();
+    assert!(withheld.is_empty(), "{withheld:?}");
+    let result = simulate_dae(
+        &dae,
+        &SimOptions {
+            t_end: 0.0,
+            ..SimOptions::default()
+        },
+    )
+    .expect("preferred coordinates initialize without dividing by zero storage");
+    let value = |name: &str| {
+        let column = result
+            .names
+            .iter()
+            .position(|candidate| candidate == name)
+            .expect("source variable is observable");
+        result.data[column][0]
+    };
+    let density = 1000.0 * (1.0 + 50000.0 * 5e-10 - 10.15 * 0.0002);
+    let energy = 100000.0 + 10.15 * 4000.0 + 50000.0 * 0.94 / 1000.0 - 150000.0 / density;
+    for (index, volume) in [(1, 5.0), (2, 10.0)] {
+        assert!((value(&format!("mediums[{index}].p")) - 150000.0).abs() < 1e-6);
+        assert!((value(&format!("mediums[{index}].T")) - 310.15).abs() < 1e-9);
+        assert!((value(&format!("ms[{index}]")) - volume * density).abs() < 1e-8);
+        assert!((value(&format!("Us[{index}]")) - volume * density * energy).abs() < 1e-5);
+    }
+}
+
+#[test]
 fn closed_array_comprehension_defines_a_required_state_coordinate_scale() {
     let source = r#"model RequiredCoordinate
   parameter Real a[2]={2,3};

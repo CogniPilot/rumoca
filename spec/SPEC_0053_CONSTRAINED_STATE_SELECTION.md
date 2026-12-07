@@ -79,7 +79,8 @@ supplied points; it does not issue a regular basis or an executable prepared mod
 
 ### 2. Value and derivative agreement
 
-The static implementation first seeds needed acyclic definitions through the
+The static implementation first seeds needed acyclic definitions, whole
+coordinates or complete element families, through the
 shared typed lowerer, including assignment coercions. Source states with any
 nonzero guess, fixed values, `always`/`prefer` guesses, and explicit overrides
 retain their guesses.
