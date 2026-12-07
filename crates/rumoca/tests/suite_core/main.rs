@@ -369,6 +369,7 @@ mod public_observation_convergence;
 mod qualified_type_through_a_local_package_alias;
 mod receiver_function_redeclare;
 mod reciprocal_isolation;
+mod record_array_value_equations;
 mod record_constructor_final_fields;
 mod recursive_functions;
 mod redeclare_value_scope_selection;

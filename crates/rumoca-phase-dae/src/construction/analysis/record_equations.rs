@@ -128,10 +128,13 @@ fn analyze_record_array_equation(
         return Ok(None);
     };
 
-    let (Some(targets), Some(sources)) = (
-        record_array_operand_elements(flat, lhs, values),
-        record_array_operand_elements(flat, rhs, values),
-    ) else {
+    let Some(targets) = record_array_operand_elements(flat, lhs, values) else {
+        return Ok(None);
+    };
+    if let Some(calls) = record_call_elements(rhs) {
+        return record_array_value_fields(flat, &targets, &calls, equation.span).map(Some);
+    }
+    let Some(sources) = record_array_operand_elements(flat, rhs, values) else {
         return Ok(None);
     };
     if targets.len() != sources.len() {
@@ -157,6 +160,78 @@ fn analyze_record_array_equation(
         fields.extend(record_pair_fields(flat, target, source, equation.span)?);
     }
     Ok(Some(RecordEquationPlan { fields }))
+}
+
+/// The record-valued calls of an array literal `{f(..), R(..), ..}`, or `None`
+/// when any element is something else.
+fn record_call_elements(expression: &Expression) -> Option<Vec<RecordCall<'_>>> {
+    let Expression::Array { elements, .. } = expression else {
+        return None;
+    };
+    elements
+        .iter()
+        .map(|element| match element {
+            Expression::FunctionCall {
+                name,
+                is_constructor,
+                span,
+                ..
+            } => Some(RecordCall {
+                name,
+                span: *span,
+                is_constructor: *is_constructor,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// MLS §10.6.1 with §8.3.1: `y = {f(..), R(..), ..}` over an array of element
+/// records equates element `k` of `y` with the `k`-th record value, member-wise.
+/// Every leaf of element `k` reads its field of element `k` of the one lowered
+/// right side, so each call is one occurrence.
+fn record_array_value_fields(
+    flat: &flat::Model,
+    targets: &[RecordElement<'_>],
+    calls: &[RecordCall<'_>],
+    span: Span,
+) -> Result<RecordEquationPlan, ToDaeError> {
+    if targets.len() != calls.len() {
+        return Err(ToDaeError::unsupported_flat(
+            "record equation",
+            format!(
+                "record array equality operands have {} and {} elements",
+                targets.len(),
+                calls.len()
+            ),
+            span,
+        ));
+    }
+    let mut fields = Vec::new();
+    for (index, (target, call)) in (1_i64..).zip(targets.iter().zip(calls)) {
+        if !target.record.dims.is_empty() {
+            return Err(ToDaeError::unsupported_flat(
+                "record equation",
+                "arrays of records require a compact record-family owner",
+                span,
+            ));
+        }
+        let constructor = equation_constructor(flat, target.record, call.clone(), span)?;
+        validate_constructor_fields(flat, target.record, constructor)?;
+        fields.extend(
+            record_leaves(flat, target.record, &target.name, span)?
+                .into_iter()
+                .map(|leaf| RecordEquationFieldPlan {
+                    target: leaf.coordinate,
+                    value: RecordEquationFieldValue::AggregateProjection(
+                        std::iter::once(RecordProjectionStep::Element(Box::new([index])))
+                            .chain(leaf.projection.into_vec())
+                            .collect(),
+                    ),
+                }),
+        );
+    }
+    Ok(RecordEquationPlan { fields })
 }
 
 /// Leaf owners of the whole-record equality `target = source`.
@@ -525,6 +600,7 @@ fn equation_constructor<'flat>(
     })
 }
 
+#[derive(Clone)]
 struct RecordCall<'scope> {
     name: &'scope rumoca_core::Reference,
     span: Span,
