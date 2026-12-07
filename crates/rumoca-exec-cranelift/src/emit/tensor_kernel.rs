@@ -146,7 +146,7 @@ impl CraneliftEmitter {
             }
             status::succeed(&mut fb);
             fb.seal_all_blocks();
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);

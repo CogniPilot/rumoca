@@ -329,7 +329,7 @@ impl TableCompiler {
         };
         lowerer.lower(owner.body())?;
         status::succeed(&mut builder);
-        builder.finalize();
+        scratch::finalize(builder);
         self.module.queue_function(function, &mut context)?;
         self.module.clear_context(&mut context);
         Ok(function)

@@ -266,7 +266,7 @@ impl CraneliftEmitter {
             set_seeds(&mut builder, params[3], color.seed_indices(), 0.0)?;
         }
         status::succeed(&mut builder);
-        builder.finalize();
+        scratch::finalize(builder);
         self.module.queue_function(id, &mut context)?;
         self.module.clear_context(&mut context);
         Ok(id)

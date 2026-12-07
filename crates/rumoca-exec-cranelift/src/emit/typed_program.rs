@@ -642,7 +642,7 @@ impl TableCompiler {
             let status = builder.inst_results(call)[0];
             scratch::leave(&mut builder);
             builder.ins().return_(&[status]);
-            builder.finalize();
+            scratch::finalize(builder);
         }
         self.module.queue_function(public, &mut context)?;
         self.module.clear_context(&mut context);
@@ -774,7 +774,7 @@ impl TableCompiler {
                 input_results.publish(&mut builder, config, cache, parameters[0], parameters[1])?;
             }
             status::succeed(&mut builder);
-            builder.finalize();
+            scratch::finalize(builder);
         }
         if self.emission == Emission::Define {
             self.module.queue_function(function, &mut context)?;

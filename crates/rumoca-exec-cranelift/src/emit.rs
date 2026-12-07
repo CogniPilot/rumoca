@@ -1728,7 +1728,7 @@ impl CraneliftEmitter {
             lower.copy_stack_to_pointer(result, results_ptr, program.result_count)?;
             status::succeed(lower.fb);
             drop(lower);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(function, &mut context)?;
         self.module.clear_context(&mut context);
@@ -1830,7 +1830,7 @@ impl CraneliftEmitter {
             lower.copy_stack_to_pointer(carried, carried_ptr, program.carried_count)?;
             status::succeed(lower.fb);
             drop(lower);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(function, &mut context)?;
         self.module.clear_context(&mut context);
@@ -1940,7 +1940,7 @@ impl CraneliftEmitter {
             count_lowered_program_body();
             row_lower.lower_row_outputs(row, out_ptr)?;
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
 
         scratch::elide_unused_frame(&mut context.func);
@@ -2125,7 +2125,7 @@ impl CraneliftEmitter {
                 output_base += ScalarProgramBlock::program_output_count(row);
             }
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
@@ -2197,7 +2197,7 @@ impl CraneliftEmitter {
             };
             row_lower.lower_row_outputs_from(chunk, params[3], output_base)?;
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
@@ -2313,7 +2313,7 @@ impl CraneliftEmitter {
                 target_offset += output_count;
             }
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);

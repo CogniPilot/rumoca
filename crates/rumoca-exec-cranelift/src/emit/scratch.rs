@@ -11,6 +11,7 @@ use cranelift_codegen::ir::{
 };
 use cranelift_frontend::FunctionBuilder;
 use std::cell::{RefCell, RefMut};
+use std::collections::HashMap;
 
 pub(super) const FAILURE: u8 = 9;
 
@@ -74,10 +75,12 @@ impl NativeScratch {
             frame.buffers.resize_with(slots, Buffer::default);
         }
         let buffer = frame.buffers.get_mut(site)?;
-        if buffer.active && buffer.cells.len() != cells {
+        // A buffer only grows: a smaller request reuses its leading cells, so
+        // functions that share a call depth do not refill it on each call.
+        if buffer.active && buffer.cells.len() < cells {
             return None;
         }
-        if !buffer.active && buffer.cells.len() != cells {
+        if !buffer.active && buffer.cells.len() < cells {
             buffer
                 .cells
                 .try_reserve(cells.saturating_sub(buffer.cells.len()))
@@ -231,6 +234,49 @@ fn host_call(
     result.map(|_| builder.inst_results(call)[0])
 }
 
+/// The arena site of a function's whole frame. Every slot is a compile-time
+/// offset into it, so a call makes one allocation request, at entry, however
+/// many slots its body uses or how often a loop reaches them.
+const FRAME_SITE: i64 = 0;
+
+/// The frame of the function being built: the entry's cell-count constant
+/// (rewritten as slots are added), the frame's base pointer (defined in the
+/// entry's body block, so it dominates every later slot), and the cells laid
+/// out so far.
+#[derive(Clone, Copy)]
+struct FrameLayout {
+    cells: cranelift_codegen::ir::Inst,
+    base: Value,
+    used: i64,
+}
+
+thread_local! {
+    // Keyed by the address of the function being built. [`enter`] inserts a
+    // function's entry and [`finalize`] removes it, so an entry lives exactly
+    // as long as its function is being built: a later function at a reused
+    // address never reads an earlier function's layout.
+    static FRAME_LAYOUTS: RefCell<HashMap<usize, FrameLayout>> = RefCell::new(HashMap::new());
+}
+
+/// Finish building a native function: drop its frame layout, then finalize.
+pub(super) fn finalize(builder: FunctionBuilder<'_>) {
+    let key = function_key(&builder);
+    FRAME_LAYOUTS.with(|layouts| {
+        layouts.borrow_mut().remove(&key);
+    });
+    builder.finalize();
+}
+
+/// The frame layouts of functions still being built on this thread.
+#[cfg(test)]
+pub(crate) fn open_frame_layouts() -> usize {
+    FRAME_LAYOUTS.with(|layouts| layouts.borrow().len())
+}
+
+fn function_key(builder: &FunctionBuilder<'_>) -> usize {
+    std::ptr::from_ref::<cranelift_codegen::ir::Function>(builder.func) as usize
+}
+
 pub(super) fn enter(builder: &mut FunctionBuilder<'_>) {
     // Only entry acquisition uses the construction block. All later accesses
     // use parameter() and therefore retain the actual layout entry identity.
@@ -255,6 +301,40 @@ pub(super) fn enter(builder: &mut FunctionBuilder<'_>) {
     builder.ins().return_(&[result]);
     builder.switch_to_block(body);
     builder.seal_block(body);
+    // The frame's single allocation. Its cell count starts at zero and grows as
+    // the body creates slots; a frame that stays empty is removed with the
+    // rest of the frame by [`elide_unused_frame`].
+    let pointer_type = builder.func.dfg.value_type(arena);
+    let site = builder.ins().iconst(types::I64, FRAME_SITE);
+    let cells = builder.ins().iconst(types::I64, 0);
+    let cells_inst = builder
+        .func
+        .dfg
+        .value_def(cells)
+        .inst()
+        .expect("an iconst result has its instruction");
+    let base = host_call(
+        builder,
+        allocate_native as *const () as usize,
+        &[arena, site, cells],
+        Some(pointer_type),
+    )
+    .expect("native frame allocation returns a pointer");
+    let valid = builder
+        .ins()
+        .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, base, 0);
+    status::require_scratch(builder, valid);
+    let key = function_key(builder);
+    FRAME_LAYOUTS.with(|layouts| {
+        layouts.borrow_mut().insert(
+            key,
+            FrameLayout {
+                cells: cells_inst,
+                base,
+                used: 0,
+            },
+        );
+    });
 }
 
 pub(super) fn leave(builder: &mut FunctionBuilder<'_>) {
@@ -277,8 +357,31 @@ pub(super) fn create_slot(
         pointer_type.bytes(),
         3,
     ));
+    let cells = i64::from(bytes.max(8) / 8);
+    let key = function_key(builder);
+    let layout = FRAME_LAYOUTS.with(|layouts| {
+        let mut layouts = layouts.borrow_mut();
+        let layout = layouts.get_mut(&key)?;
+        let offset = layout.used;
+        layout.used = offset.checked_add(cells)?;
+        Some((*layout, offset))
+    });
+    if let Some((layout, offset)) = layout {
+        builder
+            .func
+            .dfg
+            .replace(layout.cells)
+            .iconst(types::I64, layout.used);
+        let pointer = builder.ins().iadd_imm(layout.base, offset * 8);
+        builder.ins().stack_store(pointer, slot, 0);
+        return Ok(slot);
+    }
+    // A function without a frame layout allocates each slot on its own, at a
+    // site past the frame's.
     let arena = parameter(builder);
-    let site = builder.ins().iconst(types::I64, i64::from(slot.as_u32()));
+    let site = builder
+        .ins()
+        .iconst(types::I64, i64::from(slot.as_u32()) + FRAME_SITE + 1);
     let cells = builder
         .ins()
         .iconst(types::I64, i64::from(bytes.max(8) / 8));
@@ -351,6 +454,48 @@ pub(crate) fn elided_frames_on_this_thread() -> usize {
 /// does allocate enters a frame of its own. Decided from the emitted body
 /// itself: the frame stays when any call allocates, or when the entry does not
 /// have the shape [`enter`] emits. Returns whether the frame was removed.
+/// Remove an empty frame allocation and the check after it: the allocation,
+/// its null comparison, the branch (now a jump to its continuation), and the
+/// failure block. With no slot, nothing else reads the base. Returns false, changing nothing,
+/// when the code after the allocation does not have the shape [`enter`] emits.
+fn remove_empty_frame_allocation(
+    func: &mut cranelift_codegen::ir::Function,
+    allocation: cranelift_codegen::ir::Inst,
+) -> bool {
+    use cranelift_codegen::ir::InstructionData;
+    let base = func.dfg.first_result(allocation);
+    let Some(compare) = func.layout.next_inst(allocation) else {
+        return false;
+    };
+    let InstructionData::IntCompareImm { arg, .. } = func.dfg.insts[compare] else {
+        return false;
+    };
+    if arg != base {
+        return false;
+    }
+    let valid = func.dfg.first_result(compare);
+    let Some(branch) = func.layout.next_inst(compare) else {
+        return false;
+    };
+    let InstructionData::Brif { arg, blocks, .. } = func.dfg.insts[branch] else {
+        return false;
+    };
+    if arg != valid {
+        return false;
+    }
+    let continuation = blocks[0].block(&func.dfg.value_lists);
+    let failed = blocks[1].block(&func.dfg.value_lists);
+    func.dfg.replace(branch).jump(continuation, &[]);
+    func.layout.remove_inst(compare);
+    func.layout.remove_inst(allocation);
+    let failed_insts = func.layout.block_insts(failed).collect::<Vec<_>>();
+    for inst in failed_insts {
+        func.layout.remove_inst(inst);
+    }
+    func.layout.remove_block(failed);
+    true
+}
+
 pub(super) fn elide_unused_frame(func: &mut cranelift_codegen::ir::Function) -> bool {
     use cranelift_codegen::ir::{InstructionData, Opcode};
     let enter_address = enter_native as *const () as usize as i64;
@@ -378,11 +523,27 @@ pub(super) fn elide_unused_frame(func: &mut cranelift_codegen::ir::Function) -> 
             _ => {}
         }
     }
+    // The frame allocation [`enter`] emits stays at zero cells when the body
+    // created no slot; it goes with the frame, together with its check.
+    let empty_frame = callbacks.iter().find_map(|(inst, address)| {
+        let args = func.dfg.inst_args(*inst);
+        (*address == allocate_address
+            && constants.get(&args[2]) == Some(&FRAME_SITE)
+            && constants.get(&args[3]) == Some(&0))
+        .then_some(*inst)
+    });
     if callbacks
         .iter()
-        .any(|(_, address)| *address == allocate_address)
+        .any(|(inst, address)| *address == allocate_address && Some(*inst) != empty_frame)
     {
         return false;
+    }
+    if let Some(allocation) = empty_frame {
+        if !remove_empty_frame_allocation(func, allocation) {
+            return false;
+        }
+        // The failure block it removed held a leave callback.
+        callbacks.retain(|(inst, _)| func.layout.inst_block(*inst).is_some());
     }
     let enters = callbacks
         .iter()

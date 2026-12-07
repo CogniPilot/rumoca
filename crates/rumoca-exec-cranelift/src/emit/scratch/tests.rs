@@ -32,7 +32,7 @@ fn parent_cells_stay_stable_across_site_and_nested_frame_growth() {
 }
 
 #[test]
-fn repeated_fold_sites_reuse_storage_and_inactive_frames_may_change_shape() {
+fn repeated_fold_sites_reuse_storage_and_inactive_frames_only_grow() {
     let mut scratch = NativeScratch::default();
     scratch.enter().unwrap();
     let first = scratch.allocate(0, 4096).unwrap();
@@ -42,9 +42,16 @@ fn repeated_fold_sites_reuse_storage_and_inactive_frames_may_change_shape() {
     assert!(scratch.frames.is_empty());
     assert_eq!(scratch.root.buffers.len(), 1);
     scratch.leave();
+    // A smaller request on a later entry reuses the buffer as it is: functions
+    // that share a call depth do not refill it on each call.
     scratch.enter().unwrap();
-    scratch.allocate(0, 17).unwrap();
-    assert_eq!(scratch.root.buffers[0].cells.len(), 17);
+    assert_eq!(scratch.allocate(0, 17), Some(first));
+    assert_eq!(scratch.root.buffers[0].cells.len(), 4096);
+    scratch.leave();
+    // A larger one grows it.
+    scratch.enter().unwrap();
+    scratch.allocate(0, 8192).unwrap();
+    assert_eq!(scratch.root.buffers[0].cells.len(), 8192);
     scratch.leave();
 }
 
@@ -311,4 +318,94 @@ fn materialized_tensor_extents_only_allocate_pointer_sized_stack_handles() {
             .values()
             .all(|slot| slot.size == 8)
     );
+}
+
+/// A builder for one native function with the arena as its only parameter.
+fn with_native_function(
+    body: impl FnOnce(&mut FunctionBuilder<'_>),
+) -> cranelift_codegen::ir::Function {
+    let mut context = cranelift_codegen::Context::new();
+    context
+        .func
+        .signature
+        .params
+        .push(AbiParam::new(types::I64));
+    context
+        .func
+        .signature
+        .returns
+        .push(AbiParam::new(types::I8));
+    let mut frontend = cranelift_frontend::FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut context.func, &mut frontend);
+    let entry = builder.create_block();
+    builder.append_block_params_for_function_params(entry);
+    builder.switch_to_block(entry);
+    builder.seal_block(entry);
+    enter(&mut builder);
+    body(&mut builder);
+    status::succeed(&mut builder);
+    finalize(builder);
+    context.func
+}
+
+/// The native callbacks a function calls, by address, in layout order.
+fn callbacks(func: &cranelift_codegen::ir::Function) -> Vec<i64> {
+    use cranelift_codegen::ir::{InstructionData, Opcode};
+    let mut constants = std::collections::HashMap::new();
+    let mut called = Vec::new();
+    for block in func.layout.blocks() {
+        for inst in func.layout.block_insts(block) {
+            match &func.dfg.insts[inst] {
+                InstructionData::UnaryImm {
+                    opcode: Opcode::Iconst,
+                    imm,
+                } => {
+                    constants.insert(func.dfg.first_result(inst), imm.bits());
+                }
+                InstructionData::CallIndirect { args, .. } => {
+                    let callee = args.as_slice(&func.dfg.value_lists)[0];
+                    called.extend(constants.get(&callee).copied());
+                }
+                _ => {}
+            }
+        }
+    }
+    called
+}
+
+#[test]
+fn a_frame_makes_one_allocation_request_however_many_slots_it_lays_out() {
+    let allocate = allocate_native as *const () as usize as i64;
+    let func = with_native_function(|builder| {
+        for bytes in [8, 64, 512 * 8, 8] {
+            create_slot(builder, bytes).unwrap();
+        }
+    });
+    let requests = callbacks(&func)
+        .into_iter()
+        .filter(|address| *address == allocate)
+        .count();
+    assert_eq!(requests, 1);
+}
+
+#[test]
+fn a_frame_without_slots_is_elided_with_its_empty_allocation() {
+    let mut func = with_native_function(|_| {});
+    assert!(elide_unused_frame(&mut func));
+    assert!(callbacks(&func).is_empty());
+}
+
+/// A function's frame layout lives only while the function is built:
+/// finishing it removes the layout, so a later function at the same address
+/// can never read it.
+#[test]
+fn a_finished_function_leaves_no_frame_layout_behind() {
+    let before = open_frame_layouts();
+    let mut during = 0;
+    let _ = with_native_function(|builder| {
+        create_slot(builder, 64).unwrap();
+        during = open_frame_layouts();
+    });
+    assert_eq!(during, before + 1);
+    assert_eq!(open_frame_layouts(), before);
 }
