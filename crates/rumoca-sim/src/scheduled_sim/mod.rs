@@ -14,7 +14,7 @@ use std::thread;
 use crate::scenario_config::SimulationConfig;
 use crate::{SimOptions, SimSolverMode, SimulationDiagnosticError, SimulationSession};
 use anyhow::{Context, Result};
-use rumoca_compile::compile::{DaeCompilationResult, Session, SourceRootKind};
+use rumoca_compile::compile::{DaeCompilationResult, Session, SessionConfig, SourceRootKind};
 use rumoca_compile::source_roots::{
     parse_source_root_with_cache, resolve_source_root_cache_dir, source_root_source_set_key,
 };
@@ -91,6 +91,9 @@ pub struct ScheduledSimArgs {
     pub source_roots: Vec<PathBuf>,
     /// Enable debug features (overlays, log downloads).
     pub debug: bool,
+    /// Put rumoca's embedded numerics packages (`Rumoca.*`) on the model's
+    /// path (the caller's `--numerics` or `numerics=True`).
+    pub numerics: bool,
 }
 
 pub(super) fn load_source_roots_into_session(
@@ -135,6 +138,30 @@ pub(super) fn compile_model_with_diagnostics(
     }
 }
 
+/// Compile the scenario's model with its source roots and, when the caller
+/// asked for them, rumoca's embedded numerics packages.
+fn compile_scheduled_model(args: &ScheduledSimArgs) -> Result<Box<DaeCompilationResult>> {
+    let mut session = Session::new(SessionConfig {
+        user_numerics: args.numerics,
+        ..SessionConfig::default()
+    });
+    load_source_roots_into_session(&mut session, &args.source_roots)?;
+    let model_uri = args
+        .model_path
+        .as_ref()
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_else(|| format!("{}.mo", args.model_name));
+    session
+        .add_document(&model_uri, &args.model_source)
+        .map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
+    while session.load_next_embedded_package()?.is_some() {}
+    compile_model_with_diagnostics(
+        &mut session,
+        &args.model_name,
+        "Failed to compile Modelica model",
+    )
+}
+
 /// Run the scheduled scenario simulation loop.
 pub fn run(args: ScheduledSimArgs) -> std::result::Result<(), ScheduledSimError> {
     eprintln!("rumoca sim");
@@ -158,22 +185,7 @@ pub fn run(args: ScheduledSimArgs) -> std::result::Result<(), ScheduledSimError>
 
     // Compile Modelica model
     eprintln!("  Compiling model...");
-    let mut session = Session::default();
-    load_source_roots_into_session(&mut session, &args.source_roots)?;
-    let model_uri = args
-        .model_path
-        .as_ref()
-        .map(|path| path.to_string_lossy().to_string())
-        .unwrap_or_else(|| format!("{}.mo", args.model_name));
-    session
-        .add_document(&model_uri, &args.model_source)
-        .map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
-    while session.load_next_embedded_package()?.is_some() {}
-    let result = compile_model_with_diagnostics(
-        &mut session,
-        &args.model_name,
-        "Failed to compile Modelica model",
-    )?;
+    let result = compile_scheduled_model(&args)?;
 
     validate_solver_label(&args.solver_label)?;
     let mut sim_options = SimOptions {
@@ -258,5 +270,44 @@ fn solver_mode_label(mode: SimSolverMode) -> &'static str {
         SimSolverMode::RkLike => "rk-like",
         SimSolverMode::VelImplicit => "velimplicit",
         SimSolverMode::FixedStep => "fixed-step",
+    }
+}
+
+#[cfg(test)]
+mod numerics_tests {
+    use super::*;
+
+    fn args(numerics: bool) -> ScheduledSimArgs {
+        ScheduledSimArgs {
+            model_source: "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;"
+                .to_string(),
+            model_path: None,
+            model_name: "UsesClip".to_string(),
+            config: toml::from_str("[rumoca]\ntask = \"simulate\"\nversion = \"1\"\n\n[sim]\nt_end = 1\n")
+                .expect("a minimal scenario parses"),
+            solver_mode: SimSolverMode::Auto,
+            solver_label: "auto".to_string(),
+            atol: None,
+            rtol: None,
+            http_port: 0,
+            ws_port: 0,
+            scene_script: None,
+            scene_asset_dir: None,
+            source_roots: Vec::new(),
+            debug: false,
+            numerics,
+        }
+    }
+
+    #[test]
+    fn the_scheduled_loop_compiles_with_the_callers_numerics_switch() {
+        let refused = compile_scheduled_model(&args(false))
+            .err()
+            .expect("the numerics are off a user's path by default");
+        assert!(
+            format!("{refused:#}").contains("--numerics"),
+            "the refusal says how to add them: {refused:#}"
+        );
+        compile_scheduled_model(&args(true)).expect("the model compiles when asked for");
     }
 }
