@@ -4,6 +4,7 @@ RuleChecks
 HorizonChecks
 LinearAlgebraTests
 MathUtilitiesTests
+DifferentialEquationTests
 PackedLinearAlgebraTests
 LieGroupsTests
 LieGroupTests

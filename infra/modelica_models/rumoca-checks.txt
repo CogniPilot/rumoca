@@ -4,6 +4,7 @@ dae Rumoca.Tests.All -
 dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.AC33Wake -
 sim Rumoca.Tests.MicroduckTests.InitialPose 0.0
 sim Rumoca.Tests.MathUtilitiesTests 0.0
+sim Rumoca.Tests.DifferentialEquationTests 0.0
 sim Rumoca.Tests.LieGroupTests.SO2 0.0
 sim Rumoca.Tests.LieGroupTests.SE2 0.0
 sim Rumoca.Tests.CovarianceRootTests 0.0

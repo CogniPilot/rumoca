@@ -124,8 +124,8 @@ Code movement MUST prove bit-identical traces against each phase's prior binary,
 
 ### External I/O Profile Semantics
 
-`rumoca-input` and `rumoca-codec` do not select ME or CS and do not own an FMI
-instance. The host that owns the instance compiles their signal mappings into
+`rumoca-input` and `rumoca-codec` select neither ME nor CS and own no FMI
+instance. The instance-owning host compiles their signal mappings into
 a profile-specific I/O schedule. Signal names, types, shapes, causality, and
 value references are shared metadata; legal update times and lifecycle calls
 are profile capabilities.
@@ -145,6 +145,31 @@ FMI 2 ME adapts the same component state. FMI 2/3 Co-Simulation is an FMI 3 ME
 host with an integration method and communication-step policy. FMU or Wasm
 packaging adds only transport and resources. These projections MUST NOT repeat
 Modelica, DAE, or Solve lowering.
+
+### Modelica composition
+
+Proposed Modelica interfaces expose the checked model's numerical operations
+and accept a Modelica integration function. The ME export binds the
+original initialization, derivatives, event indicators and discrete updates,
+and retains continuous states; the CS export adds the configured solver
+function and advances the component between accepted communication
+points. The model keeps its authored time and state events.
+
+The CS composition takes the accepted state and next hard boundary from the
+host. A step returns a candidate and continuous extension; the existing
+event schedule and root location plan check the interval, truncate at a state
+event, settle discrete updates and restart from the right limit. The host
+publishes accepted state and records `lastSuccessfulTime`. FMI bindings
+own ABI status values, value references, capability declarations, mode
+checks, optional callbacks and rollback. The numerical function takes
+explicit values, no FMI instance handle; a rejected trial returns the
+original state and time. The binding keeps solver control flow and numerical
+guards out of the physical model's event indicators.
+
+Introduce it behind the existing checked component, qualified against ME and
+CS traces (continuous motion, simultaneous time and state events, `pre`
+and `reinit`, rejected trials, early return, FMU state restore) before
+replacing the generated solver path.
 
 ### Target Surface
 
@@ -187,8 +212,8 @@ execute and their negative controls pass.
 The computable primal `SolveProblem` is the required projection input.
 Compiler-produced AD, Jacobian, and mass-matrix `SolveArtifacts` are a separate,
 optional product: a symbolic backend may consume compatible artifacts or derive
-them itself. Optionality is represented by the presence of the artifact product,
-not by silent empty or default derivatives inside a claimed artifact product.
+them. Optionality is represented by the presence of the artifact product,
+not by silent empty or default derivatives inside a claimed one.
 
 The OMC comparator owns model selection, time grids, outputs, tolerances,
 diagnostics, and classification. Runners only compile executable artifacts,
