@@ -21,15 +21,31 @@ static fmi3Status rmc_dae_residuals(ModelInstance* m) {
     for (size_t i = 0; i < {{ mode.scalars }}; ++i) if (!isfinite(m->rmc_dae_res[i])) return fmi3Error;
     return fmi3OK;
 }
+{#- com.yacoda.fmi-ls-param-attr: the values of the attribute expressions,
+    from the current parameters, into m->rmc_attr. -#}
+{%- set attributes = mode.parameter_attributes %}
+{%- for program in attributes.programs.programs %}
+{{ program_function("rmc_attr_p" ~ loop.index0, program, "ModelInstance* m, double* o", false) }}
+{%- endfor %}
+static fmi3Status rmc_parameter_attributes(ModelInstance* m) {
+    if (refresh_parameters(m) != fmi3OK) return fmi3Error;
+{%- for program in attributes.programs.programs %}
+    if (rmc_attr_p{{ loop.index0 }}(m, m->rmc_attr) != 0) return fmi3Error;
+{%- endfor %}
+    return fmi3OK;
+}
 {%- endmacro %}
 
 {#- Value-reference rows after the event indicators: one per owner of the
-    residual run, then the switch. -#}
+    residual run, the switch, then one per added attribute variable. -#}
 {%- macro value_reference_rows(mode) -%}
 {%- for owner in mode.residuals + mode.initial_equations %}
     {RMC_COLUMN_DAE_RESIDUAL, RMC_KIND_FLOAT64, RMC_ACCESS_FIXED, 0, {{ owner.first_output }}, {{ owner.scalar_count }}, 0},
 {%- endfor %}
     {RMC_COLUMN_DAE_SWITCH, RMC_KIND_BOOLEAN, RMC_ACCESS_CONFIGURATION, 0, 0, 1, 0},
+{%- for attribute in mode.parameter_attributes.variables %}
+    {RMC_COLUMN_ATTRIBUTE, RMC_KIND_FLOAT64, RMC_ACCESS_FIXED, 0, {{ attribute.first_output }}, {{ attribute.scalar_count }}, 0},
+{%- endfor %}
 {%- endmacro %}
 
 {#- Directional and adjoint derivatives in DAE mode. The algebraic variables

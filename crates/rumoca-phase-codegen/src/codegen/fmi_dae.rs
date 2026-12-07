@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use minijinja::Value;
 use rumoca_ir_solve::ScalarProgramBlock;
-use rumoca_ir_solve::fmi::{FmiCCodegenView, FmiDaeDependencies, FmiDaeMode};
+use rumoca_ir_solve::fmi::{
+    FmiAttributeSource, FmiCCodegenView, FmiDaeDependencies, FmiDaeMode, fmi_attribute_literal,
+};
 
 use super::scalar_program_plan::ScalarProgramPlan;
 use crate::errors::CodegenError;
@@ -68,12 +70,65 @@ pub(super) fn value(
         scalars => mode.scalar_count(),
         programs => plan(mode.programs().clone(), &mut blocks)?,
         switch => base + u32::try_from(owners.len()).expect("FMI value references fit in u32"),
+        parameter_attributes => parameter_attributes(
+            component,
+            mode,
+            base + u32::try_from(owners.len()).expect("FMI value references fit in u32") + 1,
+            &mut blocks,
+        )?,
         algebraic_variables => mode.algebraic_variables(),
         initial_algebraic_variables => mode.initial_algebraic_variables(),
         derivative_dependencies => derivative_dependencies,
         tangents => tangents(component, mode, derivative_rhs.ok(), &mut blocks)?,
     };
     Ok((value, blocks))
+}
+
+/// The attribute variables of com.yacoda.fmi-ls-param-attr. A parameter
+/// keeps its value reference; a calculated or constant attribute variable is
+/// added after the switch, its value computed by the attribute programs into
+/// one storage run. `annotations` has one list per FMI variable: the
+/// annotation elements of that target.
+fn parameter_attributes(
+    component: &FmiCCodegenView,
+    mode: &FmiDaeMode,
+    first_value_reference: u32,
+    blocks: &mut Vec<Arc<ScalarProgramBlock>>,
+) -> Result<Value, CodegenError> {
+    let attributes = mode.parameter_attributes();
+    let variables = component.variables();
+    let mut annotations = vec![Vec::new(); variables.len()];
+    let mut added = Vec::new();
+    let mut value_reference = first_value_reference;
+    for attribute in attributes.attributes() {
+        let target = &variables[attribute.target];
+        let (element, literal) = attribute.kind.names();
+        let vr = match attribute.source {
+            FmiAttributeSource::Variable(parameter) => variables[parameter].value_reference_fmi3(),
+            FmiAttributeSource::Calculated | FmiAttributeSource::Constant => {
+                let constant = attribute.source == FmiAttributeSource::Constant;
+                added.push(minijinja::context! {
+                    name => format!("__{literal}({})", target.name()),
+                    value_reference => value_reference,
+                    constant => constant,
+                    start => constant.then(|| fmi_attribute_literal(target, attribute.kind)).flatten(),
+                    dimensions => if attribute.scalar_count > 1 { target.dimensions().to_vec() } else { Vec::new() },
+                    first_output => attribute.first_output,
+                    scalar_count => attribute.scalar_count,
+                });
+                value_reference += 1;
+                value_reference - 1
+            }
+        };
+        annotations[attribute.target]
+            .push(minijinja::context! { element => element, value_reference => vr });
+    }
+    Ok(minijinja::context! {
+        programs => plan(attributes.programs().clone(), blocks)?,
+        scalars => attributes.programs().output_count(),
+        variables => added,
+        annotations => annotations,
+    })
 }
 
 fn plan(

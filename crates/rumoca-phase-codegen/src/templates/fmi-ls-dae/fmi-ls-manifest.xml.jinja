@@ -47,6 +47,9 @@
 {%- for state in states %}
     <InitialUnknown valueReference="{{ derivative_base + loop.index0 }}"/>
 {%- endfor %}
+{%- for attribute in dae_mode.parameter_attributes.variables if not attribute.constant %}
+    <InitialUnknown valueReference="{{ attribute.value_reference }}"/>
+{%- endfor %}
 {%- for root in fmi.event_indicator_roots %}
     <EventIndicator valueReference="{{ derivative_base + states|length + loop.index0 }}"/>
 {%- endfor %}

@@ -43,6 +43,15 @@ the DAE mode of the FMI layered standard fmi-ls-dae in Configuration Mode.
   parameters, time), resolved by the checked component; a read of a
   calculated parameter lists every parameter. An output that would read a
   solver coordinate no importer sets is refused.
+- Parameter-dependent `min`, `max`, `nominal` and `start` follow the
+  layered standard prototype `com.yacoda.fmi-ls-param-attr`: an annotation
+  on the target variable names its attribute variables, with the stub
+  manifest `extra/com.yacoda.fmi-ls-param-attr/fmi-ls-manifest.xml`. An
+  attribute that is a parameter names that parameter; an expression of
+  parameters becomes a calculated parameter `__min(x)` (etc.) that the FMU
+  computes; a constant array with different elements becomes a constant.
+  The literals stay, at the parameters' start values. `Start` is given for
+  `initial = "approx"` targets only.
 - `__dae_mode` is a Boolean structural parameter with variability `fixed`,
   set in Configuration Mode. With it false, the FMU behaves as `fmi3`.
 
@@ -53,6 +62,8 @@ the DAE mode of the FMI layered standard fmi-ls-dae in Configuration Mode.
   that define both state derivatives and algebraic variables have no DAE
   mode; the target refuses them with the reason.
 - Events in DAE mode are outside fmi-ls-dae 1.0.0-alpha.1.
+- An attribute expression the Solve compiler cannot lower keeps only its
+  literal.
 
 ## Verification
 

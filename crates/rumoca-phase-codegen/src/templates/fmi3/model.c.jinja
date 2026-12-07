@@ -125,7 +125,7 @@ static fmi3Status evaluate_derivatives(ModelInstance* m) {
     follow (the renderer refuses any other numbering). Integer values and
     enumeration ordinals are Int64 and Boolean values Boolean, all held in
     the numeric storage run; String values live in the instance text table. -#}
-enum RmcColumn { RMC_COLUMN_TIME, RMC_COLUMN_Y, RMC_COLUMN_P, RMC_COLUMN_DERIVATIVE, RMC_COLUMN_TEXT, RMC_COLUMN_INDICATOR{% if dae %}, RMC_COLUMN_DAE_RESIDUAL, RMC_COLUMN_DAE_SWITCH{% endif %} };
+enum RmcColumn { RMC_COLUMN_TIME, RMC_COLUMN_Y, RMC_COLUMN_P, RMC_COLUMN_DERIVATIVE, RMC_COLUMN_TEXT, RMC_COLUMN_INDICATOR{% if dae %}, RMC_COLUMN_DAE_RESIDUAL, RMC_COLUMN_DAE_SWITCH, RMC_COLUMN_ATTRIBUTE{% endif %} };
 enum RmcKind { RMC_KIND_FLOAT64, RMC_KIND_INT32, RMC_KIND_INT64, RMC_KIND_BOOLEAN, RMC_KIND_STRING };
 enum RmcAccess { RMC_ACCESS_FIXED, RMC_ACCESS_STATE, RMC_ACCESS_INPUT, RMC_ACCESS_PARAMETER, RMC_ACCESS_TUNABLE_PARAMETER, RMC_ACCESS_REINIT_STATE{% if dae %}, RMC_ACCESS_DAE_ALGEBRAIC, RMC_ACCESS_CONFIGURATION{% endif %} };
 /* `literals` is the literal count of an enumeration variable, 0 for any other. */
@@ -208,6 +208,7 @@ static const double* rmc_numeric_storage(const ModelInstance* m, const RmcValueR
 {%- endif %}
 {%- if dae %}
     case RMC_COLUMN_DAE_RESIDUAL: return m->rmc_dae_res;
+    case RMC_COLUMN_ATTRIBUTE: return m->rmc_attr;
     case RMC_COLUMN_DAE_SWITCH: return &m->rmc_dae_switch;
 {%- endif %}
     default: return NULL;
@@ -223,6 +224,7 @@ static const double* rmc_numeric_source(ModelInstance* m, const RmcValueReferenc
     if (ref->column == RMC_COLUMN_DERIVATIVE && evaluate_derivatives(m) != fmi3OK) return NULL;
 {%- if dae %}
     if (ref->column == RMC_COLUMN_DAE_RESIDUAL && rmc_dae_residuals(m) != fmi3OK) return NULL;
+    if (ref->column == RMC_COLUMN_ATTRIBUTE && rmc_parameter_attributes(m) != fmi3OK) return NULL;
 {%- endif %}
 {%- if fmi.scalar_events %}
     if (ref->column == RMC_COLUMN_INDICATOR && rmc_event_indicators(m, m->rmc_indicator) != fmi3OK) return NULL;

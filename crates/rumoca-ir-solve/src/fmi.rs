@@ -42,8 +42,13 @@ pub use articulated_bindings::{FmiArticulatedReduction, FmiFactorChannel};
 mod co_simulation;
 mod dae_dependencies;
 mod dae_mode;
+mod param_attr;
 pub use dae_dependencies::{FmiDaeDependencies, FmiDaeReads};
 pub use dae_mode::{FmiDaeMode, FmiDaeModeError, FmiDaeModeOutcome, FmiDaeResidual};
+pub use param_attr::{
+    FmiAttribute, FmiAttributeInput, FmiAttributeKind, FmiAttributeSource, FmiParameterAttributes,
+    literal as fmi_attribute_literal,
+};
 mod deployment;
 mod derivative_operation;
 mod event_free;

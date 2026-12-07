@@ -74,6 +74,10 @@ path = "extra/org.fmi-standard.fmi-ls-dae/fmi-ls-manifest.xml"
 template = "fmi-ls-manifest.xml.jinja"
 
 [[files]]
+path = "extra/com.yacoda.fmi-ls-param-attr/fmi-ls-manifest.xml"
+template = "fmi-ls-param-attr-manifest.xml.jinja"
+
+[[files]]
 path = "sources/buildDescription.xml"
 template = "buildDescription.xml.jinja"
 

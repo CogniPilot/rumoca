@@ -14,7 +14,10 @@ use std::cell::RefCell;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 use rumoca_phase_structural::UnknownId;
-use solve::fmi::{FmiDaeMode, FmiDaeModeError, FmiDaeResidual};
+use solve::fmi::{
+    FmiAttributeInput, FmiAttributeKind, FmiDaeMode, FmiDaeModeError, FmiDaeResidual,
+    FmiParameterAttributes,
+};
 
 use super::continuous_rows::family_row_sources;
 use super::scalar::{FunctionConditionalOwnerRegistry, ScalarCompiler};
@@ -96,8 +99,83 @@ pub(super) fn lower_fmi_dae_mode<'dae>(
         })
         .map(|(_, variable)| variable.name().to_string())
         .collect();
+    let attributes = lower_parameter_attributes(view, layout)?;
     let storage = (layout.layout.y_scalars(), layout.layout.p_scalars());
     FmiDaeMode::construct(owners, residual_owners, programs, algebraic_names, storage)
+        .map(|mode| mode.with_parameter_attributes(attributes))
+}
+
+/// The attribute programs of com.yacoda.fmi-ls-param-attr: one program per
+/// `min`, `max`, `nominal` or `start` of a continuous variable, its outputs
+/// the expression's scalars. The component decides which need an attribute
+/// variable (FmiParameterAttributes::resolve).
+fn lower_parameter_attributes<'dae>(
+    view: dae::DaeView<'dae>,
+    layout: &LoweredLayout<'dae>,
+) -> Result<FmiParameterAttributes, FmiDaeModeError> {
+    let mut inputs = Vec::new();
+    let mut programs = Vec::new();
+    let mut spans = Vec::new();
+    let mut first_output = 0usize;
+    for (_, variable) in view.variables() {
+        if variable.scalar_count() == 0
+            || !matches!(
+                variable.role(),
+                dae::VariableRole::State
+                    | dae::VariableRole::Algebraic
+                    | dae::VariableRole::Output
+                    | dae::VariableRole::Input
+            )
+        {
+            continue;
+        }
+        let attributes = [
+            (FmiAttributeKind::Min, variable.minimum()),
+            (FmiAttributeKind::Max, variable.maximum()),
+            (FmiAttributeKind::Nominal, variable.nominal()),
+            (FmiAttributeKind::Start, variable.start()),
+        ];
+        for (kind, expression) in attributes {
+            let Some(expression) = expression else {
+                continue;
+            };
+            let Some(node) = view.expression(expression) else {
+                continue;
+            };
+            let parameter = match node.operation() {
+                dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter)) => {
+                    view.variable(parameter.into())
+                        .map(|parameter| parameter.name().to_string())
+                }
+                _ => None,
+            };
+            let scalar_count = scalar_count(view, expression);
+            let span = node.provenance().span();
+            // An attribute that cannot be lowered keeps its literal.
+            let Ok(program) = ScalarCompiler::new(view, layout, None)
+                .program_outputs((0..scalar_count).map(|scalar| (expression, scalar)))
+            else {
+                continue;
+            };
+            let reads_parameters =
+                solve::StructuralPattern::derive_execution_p_dependency_union(&program, Some(span))
+                    .map_or(true, |reads| !reads.is_empty());
+            inputs.push(FmiAttributeInput {
+                target: variable.name().to_string(),
+                kind,
+                parameter,
+                first_output,
+                scalar_count,
+                reads_parameters,
+            });
+            programs.push(program);
+            spans.push(span);
+            first_output += scalar_count;
+        }
+    }
+    let block = solve::ScalarProgramBlock::with_program_spans(programs, spans)
+        .map_err(|error| FmiDaeModeError::new(error.to_string()))?;
+    Ok(FmiParameterAttributes::new(inputs, block))
 }
 
 /// The expression of which `rows` are all scalars, in order.

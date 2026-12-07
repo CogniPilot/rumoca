@@ -71,6 +71,9 @@ pub struct FmiDaeMode {
     /// `initial = "approx"` and the algebraic variables, as indices of the
     /// component's variables; resolved when the mode is attached.
     initial_algebraic_variables: Vec<usize>,
+    /// The parameter-dependent attributes of the component's variables
+    /// (com.yacoda.fmi-ls-param-attr), exported by the same target.
+    parameter_attributes: super::FmiParameterAttributes,
 }
 
 impl FmiDaeMode {
@@ -113,6 +116,7 @@ impl FmiDaeMode {
             algebraic_names,
             algebraic_variables: Vec::new(),
             initial_algebraic_variables: Vec::new(),
+            parameter_attributes: super::FmiParameterAttributes::default(),
         })
     }
 
@@ -122,6 +126,19 @@ impl FmiDaeMode {
     pub fn with_derivative_reads(mut self, reads: Option<Vec<FmiDaeReads>>) -> Self {
         self.derivative_reads = reads;
         self
+    }
+
+    /// Attach the parameter-dependent attributes the lowering issued.
+    #[must_use]
+    pub fn with_parameter_attributes(mut self, attributes: super::FmiParameterAttributes) -> Self {
+        self.parameter_attributes = attributes;
+        self
+    }
+
+    /// The parameter-dependent attributes, resolved against the component.
+    #[must_use]
+    pub const fn parameter_attributes(&self) -> &super::FmiParameterAttributes {
+        &self.parameter_attributes
     }
 
     /// Resolve the mode against the component it is attached to, and check
@@ -192,6 +209,8 @@ impl FmiDaeMode {
         self.resolve_dependencies(variables, &algebraic)?;
         self.algebraic_variables = algebraic;
         self.initial_algebraic_variables = initial;
+        self.parameter_attributes =
+            std::mem::take(&mut self.parameter_attributes).resolve(variables);
         Ok(self)
     }
 
