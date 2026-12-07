@@ -193,7 +193,15 @@ fn lower_guesses<'formal>(
     registry: &mut PureCallRegistry<'formal>,
 ) -> Result<Vec<FormalCausalGuess<'formal>>, CallLoweringError> {
     let homotopy = HomotopyMode::CausalGuess;
-    let definitions = rumoca_phase_structural::CausalDefinitions::derive(view);
+    let seeds = rumoca_phase_structural::causal_seeds(view);
+    let span = |expression| {
+        Ok::<_, solve::SolveProgramConstructionError>(
+            view.expression(expression)
+                .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
+                .provenance()
+                .span(),
+        )
+    };
     let mut needed = std::collections::BTreeSet::new();
     for equation in stages.iter().flat_map(|stage| stage.equations()) {
         for &coordinate in equation.inputs() {
@@ -202,47 +210,53 @@ fn lower_guesses<'formal>(
             }
         }
     }
-    for &target in definitions.order().iter().rev() {
-        if !needed.contains(&target.index()) {
+    for seed in seeds.iter().rev() {
+        if !needed.contains(&seed.target.index()) {
             continue;
         }
-        let expression = definitions
-            .definition(target)
-            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-        let at = view
-            .expression(expression)
-            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-            .provenance()
-            .span();
-        let coordinates = FormalCoordinates::collect(view, [expression], homotopy, at)?;
+        let coordinates =
+            FormalCoordinates::collect(view, [seed.value], homotopy, span(seed.value)?)?;
         for (coordinate, _) in coordinates.inputs {
             if let dae::CoordinateView::Algebraic(variable) = coordinate.coordinate() {
                 needed.insert(variable.index());
             }
         }
     }
-    definitions
-        .order()
+    seeds
         .iter()
-        .filter(|target| needed.contains(&target.index()))
-        .map(|&target| {
-            let expression = definitions
-                .definition(target)
-                .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
-            let at = view
-                .expression(expression)
-                .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-                .provenance()
-                .span();
-            let body = FormalExpressionBody {
-                value: expression,
-                value_type: view
-                    .variable(target.into())
-                    .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-                    .value_type_id(),
+        .filter(|seed| needed.contains(&seed.target.index()))
+        .map(|seed| {
+            let (value_type, domain) = match seed.domain {
+                None => (
+                    view.variable(seed.target.into())
+                        .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
+                        .value_type_id(),
+                    None,
+                ),
+                Some(id) => (
+                    view.expression(seed.value)
+                        .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
+                        .value_type_id(),
+                    Some(ResidualBodyDomain {
+                        id,
+                        domain: view
+                            .domain(id)
+                            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
+                            .structured()
+                            .clone(),
+                    }),
+                ),
             };
-            let program = registry.formal_expressions(view, vec![body], None, homotopy, at)?;
-            Ok(FormalCausalGuess { target, program })
+            let body = FormalExpressionBody {
+                value: seed.value,
+                value_type,
+            };
+            let at = span(seed.value)?;
+            let program = registry.formal_expressions(view, vec![body], domain, homotopy, at)?;
+            Ok(FormalCausalGuess {
+                target: seed.target,
+                program,
+            })
         })
         .collect()
 }

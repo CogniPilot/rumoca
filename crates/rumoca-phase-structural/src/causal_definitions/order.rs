@@ -27,7 +27,7 @@ pub(super) fn candidate_order(
     elimination_order(&prerequisites)
 }
 
-fn elimination_order(prerequisites: &[Vec<usize>]) -> Vec<usize> {
+pub(super) fn elimination_order(prerequisites: &[Vec<usize>]) -> Vec<usize> {
     let mut remaining = Vec::with_capacity(prerequisites.len());
     let mut dependents = vec![Vec::new(); prerequisites.len()];
     let mut ready = BinaryHeap::new();
