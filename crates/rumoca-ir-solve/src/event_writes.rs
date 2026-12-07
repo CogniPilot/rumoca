@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{ScalarSlot, SolveProblem};
+use crate::{ComputeNode, ScalarSlot, SolveProblem};
 
 /// The storage events may write, over-approximated by what each event owner
 /// names as a target.
@@ -34,6 +34,22 @@ impl EventWrites {
 /// Every storage index some event owner of `problem` writes.
 #[must_use]
 pub fn event_writes(problem: &SolveProblem) -> EventWrites {
+    let mut writes = equation_event_writes(problem);
+    writes
+        .parameters
+        .extend(&problem.clocks.activation_parameter_indices);
+    writes
+}
+
+fn equation_event_writes(problem: &SolveProblem) -> EventWrites {
+    let mut writes = other_event_writes(problem);
+    for &slot in &problem.discrete.update_targets {
+        writes.write(slot, 1);
+    }
+    writes
+}
+
+fn other_event_writes(problem: &SolveProblem) -> EventWrites {
     let discrete = &problem.discrete;
     let events = &problem.events;
     let mut writes = EventWrites {
@@ -41,9 +57,8 @@ pub fn event_writes(problem: &SolveProblem) -> EventWrites {
         ..EventWrites::default()
     };
     let scalar_targets = discrete
-        .update_targets
+        .runtime_assignment_targets
         .iter()
-        .chain(&discrete.runtime_assignment_targets)
         .chain(&discrete.post_commit_assignment_targets)
         .chain(events.root_relation_memory_targets.iter().flatten());
     for slot in scalar_targets {
@@ -57,7 +72,6 @@ pub fn event_writes(problem: &SolveProblem) -> EventWrites {
     let indices = events
         .condition_memory_parameter_indices
         .iter()
-        .chain(&problem.clocks.activation_parameter_indices)
         .copied()
         .chain(
             problem
@@ -68,4 +82,138 @@ pub fn event_writes(problem: &SolveProblem) -> EventWrites {
         );
     writes.parameters.extend(indices);
     writes
+}
+
+impl SolveProblem {
+    /// All parameter cells writable by the model itself. An adapter can
+    /// track changes to the other cells at its external write boundaries.
+    /// Alternate charts keep the exact-coordinate fallback.
+    pub(crate) fn parameter_epoch_writes(&self) -> Option<BTreeSet<usize>> {
+        self.resolve_parameter_writes(
+            event_writes(self),
+            &self.discrete.clock_partition_intermediate_targets,
+            self.initialization.update_targets(),
+        )
+    }
+
+    /// An executor observing every admitted binding commit independently only
+    /// needs to exclude other writers to those same slots.
+    pub(crate) fn parameter_epoch_nonbinding_writes(&self) -> Option<BTreeSet<usize>> {
+        self.resolve_parameter_writes(
+            event_writes(self),
+            &self.discrete.clock_partition_intermediate_targets,
+            &[],
+        )
+    }
+
+    /// Storage written independently of the ordinary discrete equations and
+    /// their clock refreshes. A seed proof checks the omitted equations itself.
+    pub(crate) fn writes_outside_discrete_rows(&self) -> Option<BTreeSet<usize>> {
+        let mut writes = other_event_writes(self);
+        writes
+            .parameters
+            .extend(&self.clocks.activation_parameter_indices);
+        self.resolve_parameter_writes(writes, &[], self.initialization.update_targets())
+    }
+
+    fn resolve_parameter_writes(
+        &self,
+        mut writes: EventWrites,
+        clock_targets: &[ScalarSlot],
+        binding_targets: &[ScalarSlot],
+    ) -> Option<BTreeSet<usize>> {
+        if !self.continuous.reduced_chart_set.is_empty() {
+            return None;
+        }
+        let discrete = &self.discrete;
+        for transaction in &discrete.event_transactions {
+            for target in transaction.targets() {
+                writes.write(target.base(), target.value_type().scalar_count() as usize);
+            }
+        }
+        for update in &discrete.structured_updates {
+            let ScalarSlot::P { index, .. } = update.target.base else {
+                continue;
+            };
+            let domain = match discrete.structured_rhs.nodes.get(update.node_index)? {
+                ComputeNode::Map { domain, .. } | ComputeNode::AffineStencil { domain, .. } => {
+                    domain
+                }
+                _ => return None,
+            };
+            let span = update.target.map.output_span(domain).ok()?;
+            let start = index.checked_add(span.start)?;
+            let end = index.checked_add(span.end)?;
+            if end > self.layout.p_scalars() {
+                return None;
+            }
+            writes.parameters.extend(start..end);
+        }
+        writes.opaque = false;
+        Some(self.event_iteration_parameters_with_targets(writes, clock_targets, binding_targets))
+    }
+
+    /// Numeric P lanes that may change during an event iteration. The algebraic
+    /// refresh can settle dirty parameter bindings as well as event-owned rows.
+    /// An opaque owner requires comparing the full parameter storage.
+    #[must_use]
+    pub fn event_iteration_parameters(&self) -> BTreeSet<usize> {
+        self.event_iteration_parameters_with_writes(event_writes(self))
+    }
+
+    /// An active clock is held for the whole pass only if no equation,
+    /// binding update, or other event memory can overwrite its lane.
+    pub(crate) fn event_clock_lanes_are_exclusive(&self) -> bool {
+        let written = self.event_iteration_parameters_with_writes(equation_event_writes(self));
+        self.clocks
+            .activation_parameter_indices
+            .iter()
+            .all(|lane| !written.contains(lane))
+    }
+
+    fn event_iteration_parameters_with_writes(&self, writes: EventWrites) -> BTreeSet<usize> {
+        self.event_iteration_parameters_with_targets(
+            writes,
+            &self.discrete.clock_partition_intermediate_targets,
+            self.initialization.update_targets(),
+        )
+    }
+
+    fn event_iteration_parameters_with_targets(
+        &self,
+        writes: EventWrites,
+        clock_targets: &[ScalarSlot],
+        binding_targets: &[ScalarSlot],
+    ) -> BTreeSet<usize> {
+        if writes.opaque {
+            return (0..self.layout.p_scalars()).collect();
+        }
+        let mut indices = writes.parameters;
+        let initialization = &self.initialization;
+        indices.extend(
+            binding_targets
+                .iter()
+                .chain(initialization.projection_unknowns())
+                .chain(initialization.row_targets().iter().flatten())
+                .chain(
+                    initialization
+                        .projection_plan()
+                        .blocks
+                        .iter()
+                        .flat_map(|block| &block.unknowns),
+                )
+                .chain(clock_targets)
+                .filter_map(|slot| match slot {
+                    ScalarSlot::P { index, .. } => Some(*index),
+                    _ => None,
+                }),
+        );
+        let layout = &self.solve_layout;
+        indices.extend(layout.relation_memory_parameter_indices.iter().copied());
+        indices.extend(self.events.delays.value_parameter_indices.iter().copied());
+        indices.extend(layout.initial_event_parameter_index);
+        indices.extend(layout.terminal_event_parameter_index);
+        indices.extend(layout.initial_homotopy_parameter_index);
+        indices
+    }
 }

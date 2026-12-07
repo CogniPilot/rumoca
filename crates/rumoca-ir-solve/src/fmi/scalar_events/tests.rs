@@ -3,6 +3,43 @@ use crate::{
     SolveVariableValueKind as Kind, VarLayout,
 };
 
+#[test]
+fn clock_guard_proof_distinguishes_identity_negation_and_constants() {
+    use crate::{BinaryOp, LinearOp, UnaryOp};
+
+    let guard = [
+        LinearOp::LoadP { dst: 0, index: 2 },
+        LinearOp::Unary {
+            dst: 1,
+            op: UnaryOp::Not,
+            arg: 0,
+        },
+        LinearOp::Binary {
+            dst: 2,
+            op: BinaryOp::Or,
+            lhs: 0,
+            rhs: 1,
+        },
+        LinearOp::Binary {
+            dst: 3,
+            op: BinaryOp::And,
+            lhs: 0,
+            rhs: 1,
+        },
+    ];
+    for (output, table) in [[false, true], [true, false], [true, true], [false, false]]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            super::guard_truth_table(&guard, output as crate::Reg, Some(2)),
+            Some(table)
+        );
+    }
+    assert_eq!(super::guard_truth_table(&guard, 0, Some(1)), None);
+    assert_eq!(super::guard_truth_table(&guard, 0, None), None);
+}
+
 fn input(base: usize, count: usize, kind: Kind) -> SolveVariableStorageRun {
     SolveVariableStorageRun {
         base: ScalarSlot::P {
@@ -157,4 +194,83 @@ fn event_commit_snapshots_only_aliasing_parameter_history() {
 
     model.problem.solve_layout.pre_param_bindings[1].source = PreParamSource::P { index: 4 };
     assert!(super::validate(&model).unwrap().pre_commit_needs_snapshot);
+}
+
+#[test]
+fn a_guarded_rhs_reuses_only_reads_held_through_the_settle_loop() {
+    use crate::{
+        ClockPartitionStep, DiscreteEventPreMode, DiscreteRowRole, FunctionConditionalProgram,
+        GuardedAssignmentProgram, IntegratorHistoryEffect, LinearOp, PeriodicEventSchedule,
+    };
+    use rumoca_core::{SourceId, Span};
+    use std::sync::Arc;
+
+    let mut problem = SolveProblem::default();
+    problem.clocks.periodic_event_schedules =
+        vec![PeriodicEventSchedule::from_seconds(0.1, 0.0).unwrap()];
+    let clock = problem.clocks.periodic_clock_id(0);
+    let provenance = Span::from_offsets(SourceId::from_source_name("clocked-fixture.mo"), 0, 1)
+        .require_provenance("guarded fixture")
+        .unwrap();
+    let guard = |source, destination| {
+        GuardedAssignmentProgram::checked(
+            vec![source, LinearOp::StoreOutput { src: 0 }],
+            provenance,
+            [(crate::scalar_slot_p(destination), 1)],
+            DiscreteRowRole::Equation,
+            DiscreteEventPreMode::FollowCurrent,
+            false,
+            IntegratorHistoryEffect::Preserve,
+            clock,
+        )
+        .unwrap()
+    };
+    problem.discrete.guarded_assignments = vec![
+        guard(LinearOp::LoadP { dst: 0, index: 0 }, 2),
+        guard(LinearOp::LoadP { dst: 0, index: 1 }, 3),
+    ];
+    problem.discrete.clock_partition_order = vec![
+        ClockPartitionStep::GuardedAssignment { program_index: 0 },
+        ClockPartitionStep::GuardedAssignment { program_index: 1 },
+    ];
+    assert!(super::repeatable_guarded_rhs(&problem));
+
+    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadP { dst: 0, index: 3 }, 2);
+    assert!(!super::repeatable_guarded_rhs(&problem));
+
+    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadY { dst: 0, index: 0 }, 2);
+    assert!(!super::repeatable_guarded_rhs(&problem));
+
+    let guarded_hold = |condition| {
+        let output = |source| vec![source, LinearOp::StoreOutput { src: 0 }];
+        let program = FunctionConditionalProgram::checked(
+            0,
+            vec![1],
+            [(
+                output(condition),
+                output(LinearOp::LoadP { dst: 0, index: 0 }),
+            )],
+            output(LinearOp::LoadP { dst: 0, index: 2 }),
+        )
+        .unwrap();
+        guard(
+            LinearOp::FunctionConditional {
+                dst_start: 0,
+                capture_start: 0,
+                program: Arc::new(program),
+            },
+            2,
+        )
+    };
+    problem.discrete.guarded_assignments[0] = guarded_hold(LinearOp::Const { dst: 0, value: 1.0 });
+    assert!(super::repeatable_guarded_rhs(&problem));
+    problem.discrete.guarded_assignments[0] = guarded_hold(LinearOp::LoadP { dst: 0, index: 1 });
+    assert!(!super::repeatable_guarded_rhs(&problem));
+
+    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadP { dst: 0, index: 0 }, 3);
+    assert!(!super::repeatable_guarded_rhs(&problem));
+
+    problem.discrete.guarded_assignments[0] = guard(LinearOp::LoadP { dst: 0, index: 0 }, 2);
+    problem.clocks.activation_parameter_indices = vec![2];
+    assert!(!super::repeatable_guarded_rhs(&problem));
 }

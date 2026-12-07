@@ -337,9 +337,13 @@ impl Object for PlanOpValue {
 }
 
 /// Per input of the call `op` at `call`, how the renderer passes it: `none`
-/// for its registers, else `{ parameters: start }` or `{ zeros: count }`;
+/// for its registers, else the proven parameter, coordinate or zero range;
 /// empty for an operation that is no pure call.
-fn passed_inputs(passed: &[solve::PassedCallInput], call: usize, op: &solve::LinearOp) -> Value {
+pub(super) fn passed_inputs(
+    passed: &[solve::PassedCallInput],
+    call: usize,
+    op: &solve::LinearOp,
+) -> Value {
     let count = match op {
         solve::LinearOp::PureCall { input_starts, .. }
         | solve::LinearOp::PureCallObservation { input_starts, .. }
@@ -351,6 +355,9 @@ fn passed_inputs(passed: &[solve::PassedCallInput], call: usize, op: &solve::Lin
         inputs[input.input] = match input.source {
             solve::PassedCallInputSource::Parameters { start } => {
                 minijinja::context! { parameters => start }
+            }
+            solve::PassedCallInputSource::Coordinates { start } => {
+                minijinja::context! { coordinates => start }
             }
             solve::PassedCallInputSource::Zeros => minijinja::context! { zeros => input.count },
         };

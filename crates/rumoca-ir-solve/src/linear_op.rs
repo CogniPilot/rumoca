@@ -19,6 +19,7 @@ mod fault_class;
 mod integer_power;
 mod load_index_classes;
 mod output_slice;
+pub(crate) mod program_effects;
 #[cfg(test)]
 mod random_programs;
 mod register_packing;

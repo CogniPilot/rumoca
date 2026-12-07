@@ -280,14 +280,30 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
     Real Y[size(B, 1), size(B, 2)];
     Boolean forwardOk;
     Boolean backwardOk;
+    Real value;
+    Real pivot;
+    Boolean usable;
   algorithm
     assert(size(p, 1) == packedSize(size(B, 1)), "SymmetricMatrix: packed length does not match n");
     (lower, ok) := cholesky(size(B, 1), p, relativeTolerance);
     X := zeros(size(B, 1), size(B, 2));
     if ok then
       (Y, forwardOk) := LinearAlgebra.LowerTriangular.solve(lower, B, true, 1.0e300);
-      (X, backwardOk) := LinearAlgebra.UpperTriangular.solve(
-        LinearAlgebra.LowerTriangular.transposePacked(size(B, 1), lower), Y, true, 1.0e300);
+      // Substitute against the transpose by reading columns of the original
+      // lower factor. It does not need to be repacked into upper storage.
+      backwardOk := true;
+      for i in size(B, 1):-1:1 loop
+        pivot := lower[LinearAlgebra.LowerTriangular.index(i, i)];
+        usable := pivot > 0.0 and pivot < 1.0e300;
+        backwardOk := backwardOk and usable;
+        for j in 1:size(B, 2) loop
+          value := Y[i,j];
+          for k in i+1:size(B, 1) loop
+            value := value - lower[LinearAlgebra.LowerTriangular.index(k, i)] * X[k,j];
+          end for;
+          X[i,j] := if usable then value / pivot else 0.0;
+        end for;
+      end for;
       ok := forwardOk and backwardOk;
     end if;
   end solveMatrix;

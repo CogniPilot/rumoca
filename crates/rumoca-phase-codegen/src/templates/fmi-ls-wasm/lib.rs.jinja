@@ -1,5 +1,7 @@
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
 {%- set numeric_types = [["float64", "Float64", "f64"], ["int32", "Int32", "i32"], ["int64", "Int64", "i64"], ["boolean", "Boolean", "bool"]] %}
+{%- from "fmi-state-serialization.jinja" import enabled as state_codec_enabled %}
+{%- set portable_state = state_codec_enabled(fmi, me_refresh) == "yes" %}
 //! FMI-LS-Wasm Co-Simulation component generated from Rumoca's checked FMI IR.
 //!
 //! The component is a thin adapter: every WIT call is forwarded through the C
@@ -92,6 +94,26 @@ unsafe extern "C" {
 
     #[link_name = "{{ model_identifier }}_fmi3Reset"]
     fn kernel_reset(instance: FmiInstance) -> c_int;
+
+{% if portable_state %}
+    #[link_name = "{{ model_identifier }}_fmi3GetFMUState"]
+    fn kernel_get_state(instance: FmiInstance, state: *mut *mut c_void) -> c_int;
+
+    #[link_name = "{{ model_identifier }}_fmi3SetFMUState"]
+    fn kernel_set_state(instance: FmiInstance, state: *mut c_void) -> c_int;
+
+    #[link_name = "{{ model_identifier }}_fmi3FreeFMUState"]
+    fn kernel_free_state(instance: FmiInstance, state: *mut *mut c_void) -> c_int;
+
+    #[link_name = "{{ model_identifier }}_fmi3SerializedFMUStateSize"]
+    fn kernel_state_size(instance: FmiInstance, state: *mut c_void, size: *mut usize) -> c_int;
+
+    #[link_name = "{{ model_identifier }}_fmi3SerializeFMUState"]
+    fn kernel_serialize_state(instance: FmiInstance, state: *mut c_void, bytes: *mut u8, size: usize) -> c_int;
+
+    #[link_name = "{{ model_identifier }}_fmi3DeserializeFMUState"]
+    fn kernel_deserialize_state(instance: FmiInstance, bytes: *const u8, size: usize, state: *mut *mut c_void) -> c_int;
+{% endif %}
 
 {% for method, suffix, ty in numeric_types %}
     #[link_name = "{{ model_identifier }}_fmi3Get{{ suffix }}"]
@@ -243,6 +265,25 @@ impl Drop for RumocaCoSimulationInstance {
     }
 }
 
+{% if portable_state %}
+struct KernelState {
+    instance: FmiInstance,
+    handle: *mut c_void,
+}
+
+impl KernelState {
+    fn new(instance: FmiInstance) -> Self {
+        Self { instance, handle: core::ptr::null_mut() }
+    }
+}
+
+impl Drop for KernelState {
+    fn drop(&mut self) {
+        unsafe { kernel_free_state(self.instance, &mut self.handle); }
+    }
+}
+{% endif %}
+
 impl GuestCoSimulationInstance for RumocaCoSimulationInstance {
     fn instantiate_co_simulation(
         instance_name: String,
@@ -382,12 +423,40 @@ impl GuestCoSimulationInstance for RumocaCoSimulationInstance {
     }
 
     fn get_fmu_state(&self) -> Result<Vec<u8>, Status> {
+{%- if portable_state %}
+        let mut saved = KernelState::new(self.instance);
+        let mut size = 0;
+        unsafe {
+            if kernel_get_state(self.instance, &mut saved.handle) != FMI3_OK
+                || kernel_state_size(self.instance, saved.handle, &mut size) != FMI3_OK
+            {
+                return Err(Status::Error);
+            }
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size).map_err(|_| Status::Error)?;
+        bytes.resize(size, 0);
+        let result = unsafe { kernel_serialize_state(self.instance, saved.handle, bytes.as_mut_ptr(), size) };
+        if result == FMI3_OK { Ok(bytes) } else { Err(status_from(result)) }
+{%- else %}
         Err(Status::Error)
+{%- endif %}
     }
 
+{%- if portable_state %}
+    fn set_fmu_state(&self, bytes: Vec<u8>) -> Status {
+        let mut decoded = KernelState::new(self.instance);
+        unsafe {
+            let result = kernel_deserialize_state(self.instance, bytes.as_ptr(), bytes.len(), &mut decoded.handle);
+            if result != FMI3_OK { return status_from(result); }
+            status_from(kernel_set_state(self.instance, decoded.handle))
+        }
+    }
+{%- else %}
     fn set_fmu_state(&self, _state: Vec<u8>) -> Status {
         Status::Error
     }
+{%- endif %}
 
     fn get_directional_derivative(
         &self,

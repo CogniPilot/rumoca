@@ -145,6 +145,17 @@ impl<'table> Entry<'_, 'table> {
         demand: &Outputs,
         prune_regions: bool,
     ) -> Result<(), CodegenError> {
+        self.entered_body(body, view, demand, prune_regions, body.integer_intervals())
+    }
+
+    fn entered_body(
+        &mut self,
+        body: &solve::TypedProgram,
+        view: &mut Json,
+        demand: &Outputs,
+        prune_regions: bool,
+        intervals: solve::SolveIntegerIntervals<'_>,
+    ) -> Result<(), CodegenError> {
         let live = SolveLiveness::of(body, demand);
         for (index, slot) in array(&mut view["slots"])?.iter_mut().enumerate() {
             if live.drops(index) {
@@ -168,13 +179,24 @@ impl<'table> Entry<'_, 'table> {
             }
             let op = operation.operation();
             let view = &mut issued["operation"];
+            let axes = intervals.proven_subscript_axes(body, index);
+            if !axes.is_empty() {
+                view["proven_subscript_axes"] = Json::from(axes);
+            }
             let Op::Call {
                 owner,
                 destinations,
                 ..
             } = op
             else {
-                self.operation(op, view, &live, live.unused_captures(index), prune_regions)?;
+                self.operation(
+                    op,
+                    view,
+                    &live,
+                    live.unused_captures(index),
+                    prune_regions,
+                    (intervals, index),
+                )?;
                 continue;
             };
             let literals = constant_booleans
@@ -192,8 +214,14 @@ impl<'table> Entry<'_, 'table> {
         live: &SolveLiveness,
         unused_captures: &[bool],
         prune_regions: bool,
+        (intervals, index): (solve::SolveIntegerIntervals<'_>, usize),
     ) -> Result<(), CodegenError> {
         let all = Outputs::all();
+        let entered = |region| {
+            intervals
+                .region(index, region)
+                .ok_or_else(|| CodegenError::template("missing typed region interval facts"))
+        };
         match op {
             Op::Conditional {
                 destinations,
@@ -211,36 +239,44 @@ impl<'table> Entry<'_, 'table> {
                     view["unread_outputs"] = mask(unread);
                     view["unused_captures"] = mask(unused_captures.iter().copied());
                 }
-                self.body(
+                self.entered_body(
                     if_true.body(),
                     &mut view["if_true"]["body"],
                     &demand,
                     prune_regions,
+                    entered(0)?,
                 )?;
-                self.body(
+                self.entered_body(
                     if_false.body(),
                     &mut view["if_false"]["body"],
                     &demand,
                     prune_regions,
+                    entered(1)?,
                 )
             }
             Op::AssignedConditional { program } => {
-                self.body(
+                self.entered_body(
                     program.if_true().body(),
                     &mut view["program"]["if_true"]["body"],
                     &all,
                     prune_regions,
+                    entered(0)?,
                 )?;
-                self.body(
+                self.entered_body(
                     program.if_false().body(),
                     &mut view["program"]["if_false"]["body"],
                     &all,
                     prune_regions,
+                    entered(1)?,
                 )
             }
-            Op::Map { body, .. } => {
-                self.body(body.body(), &mut view["body"]["body"], &all, prune_regions)
-            }
+            Op::Map { body, .. } => self.entered_body(
+                body.body(),
+                &mut view["body"]["body"],
+                &all,
+                prune_regions,
+                entered(0)?,
+            ),
             Op::Fold {
                 transition,
                 continuation,
@@ -248,18 +284,20 @@ impl<'table> Entry<'_, 'table> {
             } => {
                 // Fold edits may publish a conditional directly into the carry's buffer.
                 // Its region ABI stays intact.
-                self.body(
+                self.entered_body(
                     transition.body(),
                     &mut view["transition"]["body"],
                     &all,
                     false,
+                    entered(0)?,
                 )?;
                 if let Some(predicate) = continuation {
-                    self.body(
+                    self.entered_body(
                         predicate.body(),
                         &mut view["continuation"]["body"],
                         &all,
                         prune_regions,
+                        entered(1)?,
                     )?;
                 }
                 Ok(())
@@ -267,11 +305,12 @@ impl<'table> Entry<'_, 'table> {
             Op::CheckAssertion {
                 message: solve::SolveAssertionMessage::Captures { program },
                 ..
-            } => self.body(
+            } => self.entered_body(
                 program.body(),
                 &mut view["message"]["program"]["body"],
                 &all,
                 prune_regions,
+                entered(0)?,
             ),
             _ => Ok(()),
         }

@@ -12,15 +12,19 @@
 //! clock schedules are the component's time events. Dynamic time events,
 //! delays, structured updates, and event transactions are refused here.
 
+mod clock_assertions;
 mod entry;
+mod guarded_settle;
+mod surface;
 #[cfg(test)]
 mod tests;
 
 use serde::Serialize;
 
 use crate::{
-    DiscreteEventPreMode, DiscreteRowRole, PreParamSource, RootSearchPlan, RootSearchRole,
-    RootZeroDomain, ScalarSlot, SolveEventActionKind, SolveModel, SolveProblem,
+    BinaryOp, DiscreteEventPreMode, DiscreteRowRole, LinearOp, PreParamSource, RootSearchPlan,
+    RootSearchRole, RootZeroDomain, ScalarSlot, SolveEventActionKind, SolveModel, SolveProblem,
+    UnaryOp,
 };
 
 /// The Solve IR facts the generated component reads to execute events.
@@ -31,11 +35,15 @@ pub struct ScalarEventProfile {
     has_quotient_memory: bool,
     /// Discrete equation rows seeded before the first algebraic refresh, in
     /// issued dependency order (initial_seed_rows.rs), with their P targets.
-    seed_rows: Vec<SeedRow>,
+    seed_rows: Vec<crate::InitialSeedRow>,
+    /// Literals to restore when a host can write the entire parameter vector.
+    seeded_clock_literals: Vec<crate::SeededClockLiteral>,
     /// Destination and source of every pre binding, in binding order.
     pre_bindings: Vec<PreLane>,
     /// Event-entry storage for the C projection of this profile.
     entry: entry::EventEntryStorage,
+    /// Bitwise parameter history used to recognize repeats during event iteration.
+    surface: surface::SurfaceParameters,
     /// The pre bindings (indices into `pre_bindings`) an event pass advances
     /// and whose settlement ends the iteration.
     iteration_lanes: Vec<usize>,
@@ -91,9 +99,14 @@ pub struct ScalarEventProfile {
     /// Compiler certificate that one ordered clocked pass is the complete
     /// event iteration for this model. False keeps the standard fixed point.
     single_pass: bool,
-    /// The same issued partition is acyclic, so one discrete settle pass is
-    /// the complete fixed point; false keeps the standard settle loop.
-    single_settle: bool,
+    /// The compact input snapshot for a clock whose inner settle can reuse a
+    /// successful guarded pass at identical coordinates.
+    guarded_settle_replay: Option<guarded_settle::GuardedSettleReplay>,
+    /// The clocked RHS reads the same coordinate on each inner settle pass.
+    /// Keep settling derived equations without reevaluating the guarded RHS.
+    repeatable_guarded_rhs: bool,
+    /// Error observations owned by an exact checked, scheduled RHS call.
+    covered_clock_assertion_programs: Vec<usize>,
 }
 
 impl ScalarEventProfile {
@@ -148,29 +161,15 @@ struct PreLane {
     source: usize,
 }
 
-/// Admit the scalar event profile, or say why the model needs more.
-#[derive(Debug, Serialize)]
-struct SeedRow {
-    row: usize,
-    program: usize,
-    target: usize,
-    pre_slot: Option<usize>,
-}
-
-fn seed_rows(problem: &crate::SolveProblem) -> Result<Vec<SeedRow>, &'static str> {
-    problem
-        .initial_seed_discrete_rows()
-        .into_iter()
-        .map(|seed| match problem.discrete.update_targets.get(seed.row) {
-            Some(ScalarSlot::P { index, .. }) if *index == seed.target => Ok(SeedRow {
-                row: seed.row,
-                program: seed.program,
-                target: seed.target,
-                pre_slot: seed.pre_slot,
-            }),
-            _ => Err("an initial seed row must target a parameter slot"),
-        })
-        .collect()
+fn seed_rows(problem: &SolveProblem) -> Result<Vec<crate::InitialSeedRow>, &'static str> {
+    let rows = problem.initial_seed_discrete_rows();
+    if rows.iter().any(|seed| {
+        !matches!(problem.discrete.update_targets.get(seed.row),
+            Some(ScalarSlot::P { index, .. }) if *index == seed.target)
+    }) {
+        return Err("an initial seed row must target a parameter slot");
+    }
+    Ok(rows)
 }
 
 pub(super) fn validate(model: &SolveModel) -> Result<ScalarEventProfile, &'static str> {
@@ -183,13 +182,30 @@ pub(super) fn validate(model: &SolveModel) -> Result<ScalarEventProfile, &'stati
     {
         return Err("the C profile executes only discrete rows whose pre follows the current pass");
     }
-    scalar_event_profile(&model.problem)
+    // The FMI event initializer executes the issued seed rows before any tick.
+    scalar_event_profile_with_initial_seeds(&model.problem)
 }
 
 /// Admit the scalar event profile of a lowered problem, or say why it needs
 /// more.
 pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile, &'static str> {
+    scalar_event_profile_inner(problem, false)
+}
+
+/// The executor publishes the issued initial seeds before the first event and
+/// preserves the certified clock literals across external writes.
+pub fn scalar_event_profile_with_initial_seeds(
+    problem: &SolveProblem,
+) -> Result<ScalarEventProfile, &'static str> {
+    scalar_event_profile_inner(problem, true)
+}
+
+fn scalar_event_profile_inner(
+    problem: &SolveProblem,
+    seeds_before_initial_event: bool,
+) -> Result<ScalarEventProfile, &'static str> {
     refuse_unsupported_owners(problem)?;
+    let seeded_clock_literals = admitted_clock_literals(problem, seeds_before_initial_event)?;
     let events = &problem.events;
     let discrete = &problem.discrete;
     let search = RootSearchPlan::derive(problem);
@@ -214,22 +230,7 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
         .collect::<Result<Vec<_>, _>>()?;
     validate_scalar_discrete_rows(discrete, problem.initialization.update_targets())?;
     let layout = &problem.solve_layout;
-    let pre_bindings = layout
-        .pre_param_bindings
-        .iter()
-        .map(|binding| match binding.source {
-            PreParamSource::Y { index } => PreLane {
-                dest: binding.dest_p_index,
-                column: "y",
-                source: index,
-            },
-            PreParamSource::P { index } => PreLane {
-                dest: binding.dest_p_index,
-                column: "p",
-                source: index,
-            },
-        })
-        .collect::<Vec<_>>();
+    let pre_bindings = pre_lanes(layout);
     let pre_destinations: std::collections::HashSet<_> =
         pre_bindings.iter().map(|lane| lane.dest).collect();
     let pre_commit_needs_snapshot = pre_bindings
@@ -238,12 +239,15 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
+    let repeatable_guarded_rhs = repeatable_guarded_rhs(problem);
     Ok(ScalarEventProfile {
         has_quotient_memory: discrete
             .row_roles
             .iter()
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
         seed_rows: seed_rows(problem)?,
+        seeded_clock_literals,
+        surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,
         entry: entry::EventEntryStorage::new(
             &pre_bindings,
@@ -282,10 +286,118 @@ pub fn scalar_event_profile(problem: &SolveProblem) -> Result<ScalarEventProfile
         condition_memories: events.condition_memory_parameter_indices.clone(),
         schedule: discrete.event_iteration_plan.schedule.clone(),
         single_pass: problem.single_pass_clock_partition(),
-        single_settle: problem.single_pass_clock_partition(),
+        guarded_settle_replay: if repeatable_guarded_rhs {
+            None
+        } else {
+            guarded_settle::GuardedSettleReplay::derive(problem)
+        },
+        repeatable_guarded_rhs,
+        covered_clock_assertion_programs: clock_assertions::covered_programs(problem),
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
             .map_err(|_| "a root condition's coordinate reads cannot be derived")?,
     })
+}
+
+fn pre_lanes(layout: &crate::SolveLayout) -> Vec<PreLane> {
+    layout
+        .pre_param_bindings
+        .iter()
+        .map(|binding| {
+            let (column, source) = match binding.source {
+                PreParamSource::Y { index } => ("y", index),
+                PreParamSource::P { index } => ("p", index),
+            };
+            PreLane {
+                dest: binding.dest_p_index,
+                column,
+                source,
+            }
+        })
+        .collect()
+}
+
+/// Within the settle loop, time, clock activation and `pre` are held fixed.
+/// A single checked partition has no unclocked assignment or relation owner.
+/// Its scalar guards can share their first result across repeated passes when
+/// they cannot read a parameter that any guarded owner writes or the solver
+/// coordinates that algebraic projection refreshes.
+fn repeatable_guarded_rhs(problem: &SolveProblem) -> bool {
+    let guards = &problem.discrete.guarded_assignments;
+    if guards.is_empty() || !problem.single_pass_clock_partition() {
+        return false;
+    }
+    let Some(writes) = guarded_settle::disjoint_guarded_parameter_writes(guards) else {
+        return false;
+    };
+    if problem
+        .clocks
+        .activation_parameter_indices
+        .iter()
+        .any(|lane| writes.iter().any(|range| range.contains(lane)))
+    {
+        return false;
+    }
+
+    let Some(reads) = guarded_settle::GuardedReads::derive(guards) else {
+        return false;
+    };
+    reads.y.is_empty()
+        && reads.p.iter().all(|read| {
+            !writes
+                .iter()
+                .any(|write| read.start < write.end && write.start < read.end)
+        })
+}
+
+/// A literal Boolean condition in its own register frame. Other operators,
+/// inputs, or captures leave the branch decision to the runtime.
+fn constant_boolean(operations: &[LinearOp]) -> Option<bool> {
+    let (LinearOp::StoreOutput { src }, calculation) = operations.split_last()? else {
+        return None;
+    };
+    let [inactive, active] = guard_truth_table(calculation, *src, None)?;
+    (inactive == active).then_some(inactive)
+}
+
+/// Construct the complete Boolean function of one clock lane. Each register
+/// holds the guard's truth values for an inactive and an active clock.
+fn guard_truth_table(
+    calculation: &[LinearOp],
+    output: crate::Reg,
+    clock_lane: Option<usize>,
+) -> Option<[bool; 2]> {
+    let mut registers: Vec<[bool; 2]> = Vec::with_capacity(calculation.len());
+    for op in calculation {
+        let (dst, value) = match *op {
+            LinearOp::Const { dst, value } => (dst, [value != 0.0; 2]),
+            LinearOp::LoadP { dst, index } if Some(index) == clock_lane => (dst, [false, true]),
+            LinearOp::Unary {
+                dst,
+                op: UnaryOp::Not,
+                arg,
+            } => (dst, registers.get(arg as usize)?.map(|value| !value)),
+            LinearOp::Binary {
+                dst,
+                op: op @ (BinaryOp::And | BinaryOp::Or),
+                lhs,
+                rhs,
+            } => {
+                let lhs = registers.get(lhs as usize)?;
+                let rhs = registers.get(rhs as usize)?;
+                let table = std::array::from_fn(|i| match op {
+                    BinaryOp::And => lhs[i] && rhs[i],
+                    _ => lhs[i] || rhs[i],
+                });
+                (dst, table)
+            }
+            _ => return None,
+        };
+        if dst as usize != registers.len() {
+            return None;
+        }
+        registers.push(value);
+    }
+    registers.get(output as usize).copied()
 }
 
 fn validate_scalar_discrete_rows(
@@ -396,15 +508,30 @@ fn action_clock_lanes(problem: &crate::SolveProblem) -> Result<Vec<Option<usize>
     Ok(owners.into_iter().map(Option::flatten).collect())
 }
 
+fn admitted_clock_literals(
+    problem: &SolveProblem,
+    seeds_before_initial_event: bool,
+) -> Result<Vec<crate::SeededClockLiteral>, &'static str> {
+    if problem.discrete.clock_partition_intermediates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let refusal = "the scalar event profile requires a seeded literal for each clock intermediate";
+    if !seeds_before_initial_event {
+        return Err(refusal);
+    }
+    problem
+        .seeded_clock_literals()
+        .map_err(|_| "the clock partition order is not checked")?
+        .ok_or(refusal)
+}
+
 fn refuse_unsupported_owners(problem: &SolveProblem) -> Result<(), &'static str> {
     let events = &problem.events;
     let discrete = &problem.discrete;
     if crate::solve_has_runtime_events(problem) {
         return Err("the C profile cannot execute delays or terminal events");
     }
-    if discrete.clock_owners.iter().any(Option::is_some)
-        || !discrete.clock_partition_intermediates.is_empty()
-    {
+    if discrete.clock_owners.iter().any(Option::is_some) {
         return Err("the C profile executes clocks only through guarded assignments");
     }
     if !events.scheduled_root_conditions.is_empty()

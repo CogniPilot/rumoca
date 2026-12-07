@@ -5,7 +5,14 @@ use rumoca_ir_solve::fmi::IndicatorReading;
 /// reserves nothing proportional to the model.
 pub(super) fn reserve_indicator_scratch(
     indicator_plan: &FmiIndicatorPlan,
+    runtime_root_count: usize,
 ) -> Result<IndicatorScratch, MeError> {
+    // The resolved table and the runtime must own the same root and delay rows.
+    if runtime_root_count != indicator_plan.root_value_count() {
+        return Err(contract(
+            "the runtime root-condition vector differs from the resolved indicator table",
+        ));
+    }
     Ok(IndicatorScratch {
         indicator_value_scratch: reserved_indicator_values(
             indicator_plan.len(),

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
+{%- from "fmi-state-serialization.jinja" import enabled as state_codec_enabled %}
+{%- set portable_state = state_codec_enabled(fmi, me_refresh) == "yes" %}
 {#- dae: a deployment of the fmi-ls-dae DAE mode, admitted only for a component that has one. -#}
 {%- set dae = fmi.deployment.dae_mode %}
 {#- The fmi-ls-dae target advertises the DAE-mode derivatives (fmi-dae-mode.jinja); the
@@ -13,7 +15,7 @@
 {% if fmi.deployment.interfaces == "model-exchange-and-co-simulation" %}
   <ModelExchange modelIdentifier="{{ model_identifier }}"{% if me_refresh.switching or fmi.scalar_events %} needsCompletedIntegratorStep="true"{% endif %}{% if fmi.deployment.fmu_state %} canGetAndSetFMUState="true"{% endif %}{% if me_tangents %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
 {% endif %}
-  <CoSimulation modelIdentifier="{{ model_identifier }}" canHandleVariableCommunicationStepSize="true"{% if fmi.deployment.fmu_state %} canGetAndSetFMUState="true"{% endif %}{% if fmi_tangents is defined and fmi_tangents.available %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
+  <CoSimulation modelIdentifier="{{ model_identifier }}" canHandleVariableCommunicationStepSize="true"{% if fmi.deployment.fmu_state and (portable_state or not fmi.deployment.serialize_fmu_state|default(false)) %} canGetAndSetFMUState="true"{% endif %}{% if portable_state %} canSerializeFMUState="true"{% endif %}{% if fmi_tangents is defined and fmi_tangents.available %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
   <UnitDefinitions>
     <Unit name="s">
       <BaseUnit s="1"/>

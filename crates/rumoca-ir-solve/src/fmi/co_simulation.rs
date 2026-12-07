@@ -100,6 +100,10 @@ struct HeunStepPlan {
 }
 
 impl CoSimulationStepPlan {
+    pub(super) const fn has_endpoint_derivative(&self) -> bool {
+        matches!(self.method, CoSimulationMethod::DormandPrince54)
+    }
+
     #[must_use]
     pub const fn default_tolerance(&self) -> f64 {
         self.controller.default_tolerance

@@ -13,6 +13,8 @@ use std::ops::Range;
 
 use crate::{BinaryOp, LinearOp, Reg, ScalarProgramBlock, SolveProblem, StructuralPattern};
 
+mod held_interval;
+
 /// Which side of `time` a direct time root subtracts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimeRootSign {

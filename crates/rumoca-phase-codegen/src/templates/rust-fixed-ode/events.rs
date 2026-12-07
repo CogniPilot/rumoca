@@ -263,6 +263,9 @@ impl Simulator {
         };
         // A host write to `p` may have moved a relation across its surface.
         if self.p_written {
+            for &(slot, literal) in SEEDED_CLOCK_LITERALS {
+                p[slot] = literal;
+            }
             let crossed = ev_completed(&mut events, time, &mut y, &p)?;
             if crossed || ev_inputs_changed(&events, &p) {
                 count_event(self.settings.max_events_per_step, &mut count, &mut state_events, true)?;
@@ -1045,14 +1048,14 @@ fn ev_relation_settle(
 /// surface.
 struct EvSurface {
     y: [State; SURFACE_SLOTS],
-    p: [Parameters; SURFACE_SLOTS],
+    p: [[Scalar; SURFACE_PARAMETERS]; SURFACE_SLOTS],
     count: usize,
     head: usize,
 }
 
 impl EvSurface {
     const fn new() -> Self {
-        Self { y: [[0.0; Y_LEN]; SURFACE_SLOTS], p: [[0.0; P_LEN]; SURFACE_SLOTS], count: 0, head: 0 }
+        Self { y: [[0.0; Y_LEN]; SURFACE_SLOTS], p: [[0.0; SURFACE_PARAMETERS]; SURFACE_SLOTS], count: 0, head: 0 }
     }
 
     fn clear(&mut self) {
@@ -1066,11 +1069,15 @@ impl EvSurface {
             return false;
         }
         let repeats = (0..self.count).any(|k| {
-            self.p[k].iter().zip(p).all(|(a, b)| a.to_bits() == b.to_bits())
-                && self.y[k].iter().zip(y).all(|(a, b)| !ev_value_changed(*a, *b))
+            SURFACE_RUNS.iter().all(|&(source, packed, count)| {
+                self.p[k][packed..packed + count].iter().zip(&p[source..source + count])
+                    .all(|(a, b)| a.to_bits() == b.to_bits())
+            }) && self.y[k].iter().zip(y).all(|(a, b)| !ev_value_changed(*a, *b))
         });
         self.y[self.head] = *y;
-        self.p[self.head] = *p;
+        for &(source, packed, count) in SURFACE_RUNS {
+            self.p[self.head][packed..packed + count].copy_from_slice(&p[source..source + count]);
+        }
         self.head = (self.head + 1) % SURFACE_WINDOW;
         if self.count < SURFACE_WINDOW {
             self.count += 1;
@@ -1123,7 +1130,7 @@ fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usi
     let mut joined = [false; ROOT_SLOTS];
     for root in 0..N_ROOTS {
         if let Some(memory) = ROOT_MEMORY[root] {
-            cycling[root] = (0..surface.count).any(|k| surface.p[k][memory].to_bits() != p[memory].to_bits());
+            cycling[root] = (0..surface.count).any(|k| surface.p[k][SURFACE_ROOT_OFFSETS[root]].to_bits() != p[memory].to_bits());
         }
     }
     for root in 0..N_ROOTS {
@@ -1470,10 +1477,14 @@ fn ev_initialize(events: &mut EventMemory, time: Scalar, y: &mut State, p: &mut 
     }
     clear_clock_lanes(p);
     events.overrides.clear();
+    let seed_history = ev_seed_rows(time, y, p)?;
     refresh_algebraics(time, y, p)?;
     ev_relation_refresh(events, time, y, p, false)?;
     for lane in 0..PRE_LANES.len() {
         p[PRE_LANES[lane].dest] = ev_pre_source(y, p, lane);
+    }
+    for (slot, value) in seed_history {
+        p[slot] = value;
     }
     ev_discrete_owners(events, time, y, p, true)?;
     events.capture_entry(y, p);

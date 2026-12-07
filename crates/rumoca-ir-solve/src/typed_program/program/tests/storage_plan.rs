@@ -172,6 +172,11 @@ fn constant_in_range_element_accesses_have_static_offsets() {
         builder.store(output, updated, span(10))
     })
     .unwrap();
+    let printed = serde_json::to_value(&program).unwrap();
+    assert_eq!(
+        printed["static_offsets"],
+        printed["storage"]["element_offsets"]
+    );
     assert_eq!(
         program.storage_plan().element_offsets(),
         [

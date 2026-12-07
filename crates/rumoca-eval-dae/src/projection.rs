@@ -76,6 +76,8 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
     /// selects. Each named query is a fixed predicate, so the answer is a
     /// property of the expression alone.
     query_free_expressions: HashMap<(u32, CoordinateQuery), bool>,
+    /// A literal tensor has no coordinate dependencies at any scalar.
+    literal_structures: HashMap<u32, bool>,
     /// The model-level membership storage every projection walk starts from, so
     /// consecutive scalar views reuse its capacity instead of regrowing it.
     model_visited: visited::Visited,
@@ -1813,6 +1815,16 @@ impl<'dae> Projection<'_, 'dae> {
     }
 
     fn all_scalars(&mut self, expression: dae::ExprId<'dae>) -> Result<(), ProjectionError> {
+        if self.scalar_count(expression) > 1 {
+            let literal = *self
+                .cache
+                .literal_structures
+                .entry(expression.index())
+                .or_insert_with(|| literal_bindings::is_literal_structure(self.view, expression));
+            if literal {
+                return Ok(());
+            }
+        }
         let whole = self.whole_visit(expression);
         if whole.as_ref().is_some_and(|(_, completed)| *completed) {
             #[cfg(test)]

@@ -46,6 +46,17 @@ fn discover_read_node<'dae>(
         SameTickReadContext::ClockPartition => ReadRole::ClockPartition,
         SameTickReadContext::OrdinaryEvent(_) => ReadRole::Current,
     };
+    if let SameTickReadContext::OrdinaryEvent(facts) = &producer.read_context
+        && definitions
+            .scalar_event_input_alias(view, variable)
+            .is_some()
+        && !facts.entry().contains(&variable)
+        && !activation_reads(view, producer, facts, variable)
+    {
+        // Current body reads compile straight to the checked input source.
+        // The separately compiled activation guards can still read storage.
+        return None;
+    }
     if role == ReadRole::Current
         && definitions.variable_id(variable).is_some_and(|id| {
             view.variable(id)
@@ -68,6 +79,24 @@ fn discover_read_node<'dae>(
         definition,
         reads,
     ))
+}
+
+fn activation_reads<'dae>(
+    view: dae::DaeView<'dae>,
+    producer: &SameTickProducer<'dae>,
+    facts: &EventReadFacts<'dae>,
+    variable: u32,
+) -> bool {
+    let mut reads = BTreeSet::new();
+    for &condition in &producer.condition_reads {
+        collect_condition_same_instant_reads(view, condition, &mut reads);
+    }
+    reads.contains(&variable)
+        || reads.iter().any(|&read| {
+            facts
+                .dependencies(read)
+                .is_some_and(|dependencies| dependencies.contains(&variable))
+        })
 }
 
 /// One discovered non-producer coordinate on a same-tick path.

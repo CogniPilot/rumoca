@@ -1,0 +1,220 @@
+{# FMI 3 serialized continuation for numeric Co-Simulation. #}
+{%- macro enabled(fmi, me) -%}
+{%- if (fmi.deployment.serialize_fmu_state | default(false)) and not me.switching and me.keep.doubles == 0 %}yes{% endif -%}
+{%- endmacro %}
+
+{# The layout names persistent fields. Host callbacks and temporary solver
+   arenas have no wire representation. Retained heap factors, text ownership,
+   and reduced charts are outside the admitted deployment. #}
+{%- macro fields(solve, fmi, me) %}
+    SCALAR(BOOL, assertions_initialized)
+    SCALAR(BOOL, assertion_failed)
+    SCALAR(BOOL, parameters_dirty)
+    SCALAR(BOOL, rmc_nonfinite)
+{%- if fmi.track_algebraic_refresh_completion %}
+    SCALAR(BOOL, rmc_algebraic_direct)
+{%- endif %}
+    SCALAR(F64, time)
+    SCALAR(F64, tolerance)
+    SCALAR(F64, rmc_cs_substep)
+    ARRAY(F64, y)
+    ARRAY(F64, p)
+    ARRAY(F64, derivative)
+    SCALAR(MODE, state)
+{%- if fmi.assertions and (solve.events.actions | selectattr("kind", "equalto", "Warning") | list | length > 0) %}
+    ARRAY(BOOL, rmc_warned)
+{%- endif %}
+{%- if me.kernel %}
+    SCALAR(F64, rmc_tol)
+    SCALAR(BOOL, rmc_certify)
+{%- endif %}
+{%- if me.kernel or me.assign.plan.programs|length > 0 %}
+    SCALAR(BOOL, rmc_fatal)
+{%- endif %}
+{%- if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %}
+    ARRAY(F64, rmc_commit_y)
+    ARRAY(F64, rmc_mark_x)
+    SCALAR(F64, rmc_mark_t)
+    SCALAR(BOOL, rmc_seeding)
+    SCALAR(BOOL, rmc_mark_pending)
+    SCALAR(BOOL, rmc_mark_resolved)
+{%- endif %}
+{%- if me.blocks|length > 0 %}
+    ARRAY(F64, rmc_seed)
+#ifndef RMC_NO_FALLBACK_REPORTS
+    ARRAY(SIZE, rmc_fb_calls)
+    ARRAY(SIZE, rmc_fb_count)
+    ARRAY(SIZE, rmc_fb_mark)
+    ARRAY(BOOL, rmc_fb_active)
+    ARRAY(BOOL, rmc_fb_reported)
+#endif
+{%- endif %}
+{%- if me.lane_max > 0 %}
+    ARRAY(F64, rmc_lane_seed)
+{%- endif %}
+{%- if fmi.scalar_events %}
+    ARRAY(BOOL, rmc_domain)
+    SCALAR(BOOL, rmc_domain_valid)
+    ARRAY(F64, rmc_indicator)
+{%- if fmi.scalar_events.entry.scalar_count > 0 %}
+    ARRAY(F64, rmc_entry_values)
+{%- endif %}
+{%- if fmi.scalar_events.time_events.clocks|length > 0 %}
+    ARRAY(F64, rmc_clock_committed)
+{%- endif %}
+{%- if fmi.scalar_events.entry.full_parameters %}
+    ARRAY(F64, rmc_entry_p)
+{%- endif %}
+    SCALAR(BOOL, rmc_entry_captured)
+    SCALAR(BOOL, rmc_initial_event)
+    SCALAR(F64, rmc_scan)
+    ARRAY(SIZE, rmc_override_root)
+    ARRAY(F64, rmc_override_value)
+    SCALAR(SIZE, rmc_override_count)
+    SCALAR(SIZE, rmc_pass)
+    ARRAY(F64, rmc_input_seen)
+    SCALAR(BOOL, rmc_right_valid)
+    SCALAR(F64, rmc_anchor)
+    SCALAR(F64, rmc_right)
+    ARRAY(F64, rmc_slide.last)
+    ARRAY(U32, rmc_slide.streak)
+    ARRAY(BOOL, rmc_slide.sliding)
+    SCALAR(U32, rmc_slide.intervals)
+    SCALAR(BOOL, rmc_slide_logged)
+{%- endif %}
+{%- endmacro %}
+
+{%- macro codec(solve, fmi, me, token) %}
+#if defined(RMC_LANE_STATUS)
+#error "Serialized FMI state is a scalar Co-Simulation component capability"
+#endif
+_Static_assert(sizeof(double) == 8 && DBL_MANT_DIG == 53, "FMI Float64 state storage");
+_Static_assert(sizeof(size_t) <= 8, "FMI serialized index width");
+
+static const fmi3Byte rmc_state_identity[] = "Rumoca-CS-state-v1:{{ token }}";
+enum { RMC_WIRE_BOOL = 1, RMC_WIRE_F64 = 8, RMC_WIRE_MODE = 1, RMC_WIRE_SIZE = 8, RMC_WIRE_U32 = 4 };
+#define RMC_ITEM_COUNT(field) (sizeof(((ModelInstance*)0)->field) / sizeof(((ModelInstance*)0)->field[0]))
+#define SCALAR(kind, field) + RMC_WIRE_##kind
+#define ARRAY(kind, field) + RMC_WIRE_##kind * RMC_ITEM_COUNT(field)
+enum { RMC_STATE_SIZE = sizeof(rmc_state_identity)
+{{ fields(solve, fmi, me) }}
+    + 8
+};
+#undef SCALAR
+#undef ARRAY
+
+static void rmc_state_write_word(fmi3Byte** cursor, uint64_t value, size_t width) {
+    for (size_t byte = 0; byte < width; ++byte) {
+        *(*cursor)++ = (fmi3Byte)value;
+        value >>= 8u;
+    }
+}
+
+static uint64_t rmc_state_read_word(const fmi3Byte** cursor, size_t width) {
+    uint64_t value = 0;
+    for (size_t byte = 0; byte < width; ++byte) value |= (uint64_t)*(*cursor)++ << (8u * byte);
+    return value;
+}
+
+static uint64_t rmc_state_hash(const fmi3Byte* bytes, size_t size) {
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (size_t byte = 0; byte < size; ++byte) hash = (hash ^ bytes[byte]) * UINT64_C(1099511628211);
+    return hash;
+}
+
+static bool rmc_state_valid(const ModelInstance* m) {
+    if (m->type != INTERFACE_CS || !isfinite(m->time)
+        || !isfinite(m->tolerance) || m->tolerance < 0.0
+        || !isfinite(m->rmc_cs_substep) || m->rmc_cs_substep < 0.0)
+        return false;
+    if (m->state != MODEL_INSTANTIATED && m->state != MODEL_INITIALIZATION
+        && m->state != MODEL_STEP && m->state != MODEL_TERMINATED)
+        return false;
+{%- if me.kernel %}
+    if (m->rmc_dtop || m->rmc_stop || !isfinite(m->rmc_tol) || m->rmc_tol < 0.0) return false;
+{%- endif %}
+{%- if fmi.scalar_events %}
+    if (m->rmc_override_count > {{ fmi.scalar_events.roots|length }}u) return false;
+    for (size_t k = 0; k < m->rmc_override_count; ++k)
+        if (m->rmc_override_root[k] >= {{ [1, fmi.scalar_events.roots|length]|max }}u) return false;
+{%- endif %}
+    return true;
+}
+
+static void rmc_state_encode(const ModelInstance* m, fmi3Byte* cursor) {
+#define RMC_WRITE_F64(value) do { uint64_t bits; memcpy(&bits, &(value), sizeof(bits)); rmc_state_write_word(&cursor, bits, RMC_WIRE_F64); } while (0)
+#define RMC_WRITE_BOOL(value) rmc_state_write_word(&cursor, (value), RMC_WIRE_BOOL)
+#define RMC_WRITE_MODE(value) rmc_state_write_word(&cursor, (value), RMC_WIRE_MODE)
+#define RMC_WRITE_SIZE(value) rmc_state_write_word(&cursor, (value), RMC_WIRE_SIZE)
+#define RMC_WRITE_U32(value) rmc_state_write_word(&cursor, (value), RMC_WIRE_U32)
+#define SCALAR(kind, field) RMC_WRITE_##kind(m->field);
+#define ARRAY(kind, field) for (size_t k = 0; k < RMC_ITEM_COUNT(field); ++k) RMC_WRITE_##kind(m->field[k]);
+{{ fields(solve, fmi, me) }}
+#undef SCALAR
+#undef ARRAY
+#undef RMC_WRITE_F64
+#undef RMC_WRITE_BOOL
+#undef RMC_WRITE_MODE
+#undef RMC_WRITE_SIZE
+#undef RMC_WRITE_U32
+}
+
+static bool rmc_state_decode(ModelInstance* m, const fmi3Byte* cursor) {
+#define RMC_READ_F64(value) do { uint64_t bits = rmc_state_read_word(&cursor, RMC_WIRE_F64); memcpy(&(value), &bits, sizeof(bits)); } while (0)
+#define RMC_READ_BOOL(value) do { uint64_t bits = rmc_state_read_word(&cursor, RMC_WIRE_BOOL); if (bits > 1u) return false; (value) = bits != 0u; } while (0)
+#define RMC_READ_MODE(value) (value) = (enum ModelState)rmc_state_read_word(&cursor, RMC_WIRE_MODE)
+#define RMC_READ_SIZE(value) do { uint64_t bits = rmc_state_read_word(&cursor, RMC_WIRE_SIZE); if (bits > SIZE_MAX) return false; (value) = (size_t)bits; } while (0)
+#define RMC_READ_U32(value) (value) = (uint32_t)rmc_state_read_word(&cursor, RMC_WIRE_U32)
+#define SCALAR(kind, field) RMC_READ_##kind(m->field);
+#define ARRAY(kind, field) for (size_t k = 0; k < RMC_ITEM_COUNT(field); ++k) RMC_READ_##kind(m->field[k]);
+{{ fields(solve, fmi, me) }}
+#undef SCALAR
+#undef ARRAY
+#undef RMC_READ_F64
+#undef RMC_READ_BOOL
+#undef RMC_READ_MODE
+#undef RMC_READ_SIZE
+#undef RMC_READ_U32
+#undef RMC_ITEM_COUNT
+    return rmc_state_valid(m);
+}
+
+FMI_EXPORT fmi3Status fmi3SerializedFMUStateSize(fmi3Instance i, fmi3FMUState state, size_t* size) {
+    if (!i || !size || !state || !rmc_state_valid(state)) return fmi3Error;
+    *size = RMC_STATE_SIZE;
+    return fmi3OK;
+}
+
+FMI_EXPORT fmi3Status fmi3SerializeFMUState(fmi3Instance i, fmi3FMUState state, fmi3Byte bytes[], size_t size) {
+    if (!i || !state || !bytes || size != RMC_STATE_SIZE || !rmc_state_valid(state)) return fmi3Error;
+    memcpy(bytes, rmc_state_identity, sizeof(rmc_state_identity));
+    rmc_state_encode(state, bytes + sizeof(rmc_state_identity));
+    fmi3Byte* checksum = bytes + size - 8;
+    rmc_state_write_word(&checksum, rmc_state_hash(bytes, size - 8), 8);
+    return fmi3OK;
+}
+
+FMI_EXPORT fmi3Status fmi3DeserializeFMUState(fmi3Instance i, const fmi3Byte bytes[], size_t size, fmi3FMUState* state) {
+    const ModelInstance* live = i;
+    if (!live || live->type != INTERFACE_CS || !bytes || !state || size != RMC_STATE_SIZE
+        || memcmp(bytes, rmc_state_identity, sizeof(rmc_state_identity)) != 0) return fmi3Error;
+    const fmi3Byte* checksum = bytes + size - 8;
+    if (rmc_state_read_word(&checksum, 8) != rmc_state_hash(bytes, size - 8)) return fmi3Error;
+
+    ModelInstance* decoded = calloc(1, sizeof(ModelInstance));
+    if (!decoded) return fmi3Error;
+    decoded->type = INTERFACE_CS;
+    if (!rmc_state_decode(decoded, bytes + sizeof(rmc_state_identity))) {
+        free(decoded);
+        return fmi3Error;
+    }
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    /* Portable snapshots omit receipts. A held event entry may predate the
+       decoded live parameters, so do not treat that copy as the current epoch. */
+    decoded->rmc_assertion_entry_stale = true;
+#endif
+    fmi3FreeFMUState(i, state);
+    *state = decoded;
+    return fmi3OK;
+}
+{%- endmacro %}

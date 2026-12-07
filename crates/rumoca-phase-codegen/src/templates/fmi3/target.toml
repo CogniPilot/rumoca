@@ -126,6 +126,10 @@ template = "total_tangent.jinja"
 name = "fmi-total-tangent.jinja"
 
 [[partials]]
+template = "state_serialization.jinja"
+name = "fmi-state-serialization.jinja"
+
+[[partials]]
 template = "dae_mode.jinja"
 name = "fmi-dae-mode.jinja"
 

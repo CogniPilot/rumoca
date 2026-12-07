@@ -91,6 +91,7 @@ OptimizationTests
 RevoluteArmatureTests
 MultiBodyLieTests
 MicroduckTests
+MicroduckSceneTests
 CollisionTests
 WorldContactTests
 MeshContactTests

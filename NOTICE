@@ -7,6 +7,18 @@ See LICENSE for the Apache License, Version 2.0.
 The sections below concern the Rumoca Library in modelica/Rumoca/, released as
 rumoca-library-<version>.zip; their paths are relative to modelica/Rumoca/.
 
+MuJoCo collision and dynamics routines
+--------------------------------------
+Copyright 2021 DeepMind Technologies Limited
+Copyright 2024 DeepMind Technologies Limited
+
+Rumoca adapts routines from MuJoCo 3.11.0 into Modelica under the Apache
+License, Version 2.0. The adaptations cover convex contact manifolds, mesh
+and heightfield contacts, reference constraint weights, joint-stop rows,
+the primal Newton solver and line search, and sparse tree inertia operations
+in Collision/ and MultiBodyLie/TreeInertia.mo.
+https://github.com/google-deepmind/mujoco/tree/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine
+
 World Magnetic Model 2025
 -------------------------
 Geodesy/WMM2025 includes the WMM2025 coefficient set and a Modelica
@@ -48,7 +60,8 @@ Marine simulation models
 ------------------------
 The marine environment, sail, mooring, propulsion, imaging sonar, gull
 and ONR Tumblehome models incorporate Apache-2.0 code from CogniPilot
-ocean_web. The wave synthesis follows Jerry Tessendorf's Simulating Ocean
+ocean_web. Worlds/Ocean/Boardwalk.mo contains deck geometry derived from
+the ocean_web boardwalk asset. The wave synthesis follows Jerry Tessendorf's Simulating Ocean
 Water. Model 5613 particulars are from the University of Iowa IIHR ONR
 Tumblehome benchmark.
 https://github.com/CogniPilot/ocean_web
@@ -103,6 +116,11 @@ Apache-2.0 robot XML by Pollen Robotics. The diagram uses simple links
 and markers. The ONR Tumblehome preview depicts the six buoyancy strips
 from Plant.mo using their half-beams, lengths and displacement volumes.
 https://github.com/pollen-robotics/microduck_rl
+
+The articulated Microduck body and joint calibrations use the Apache-2.0
+Pollen Robotics simulator robot description. The benchmark reads Pollen's
+collision meshes and walking policy from a separately installed copy.
+https://huggingface.co/spaces/pollen-robotics/microduck-simulator/tree/efedf47f4d4ae52d17ad2e108a5b8795d41537a3
 
 The Microduck Perception microphone frame function adapts Pollen Robotics'
 Apache-2.0 ambient sound sentry (pet-detect/src/worker.rs). The range frame

@@ -192,6 +192,7 @@ impl SolveRuntime {
             )
     }
 
+    #[cfg(test)]
     pub(crate) fn eval_root_search_conditions_after_algebraic_settle_into(
         &self,
         t: f64,
@@ -660,6 +661,18 @@ impl SolveRuntime {
         self.scalar_execution()?.observe_assertions(y, p, t)
     }
 
+    pub(crate) fn observe_instance_assertions(
+        &self,
+        y: &[f64],
+        p: &[f64],
+        t: f64,
+        observations: &OwnedParameterObservations,
+        stamp: Option<ParameterObservationStamp>,
+    ) -> Result<EventActionOutcome, RuntimeSolveError> {
+        self.scalar_instance_execution(observations, stamp)?
+            .observe_assertions(y, p, t)
+    }
+
     pub fn check_error_assertions(
         &self,
         y: &[f64],
@@ -885,13 +898,6 @@ impl SolveRuntime {
             .scalar_execution()?
             .derivative_settled_coordinate_can_refresh_roots())
     }
-    pub(crate) fn algebraic_settled_coordinate_can_refresh_roots(
-        &self,
-    ) -> Result<bool, RuntimeSolveError> {
-        Ok(self
-            .scalar_execution()?
-            .algebraic_settled_coordinate_can_refresh_roots())
-    }
     pub(crate) fn binding_row_source(
         &self,
         row: usize,
@@ -904,6 +910,7 @@ impl SolveRuntime {
             RuntimeExecutionInventory::Scalar(scalar) => ScalarExecutionView {
                 runtime: self,
                 scalar,
+                instance_parameter_access: InstanceParameterAccess::Raw,
             }
             .interpreted_schedule_count(),
             #[cfg(feature = "native-wasm")]

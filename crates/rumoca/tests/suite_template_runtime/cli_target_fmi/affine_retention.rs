@@ -371,6 +371,18 @@ int main(void) {
     );
 }
 
+#[test]
+fn fmi_ls_wasm_does_not_claim_serialization_with_retained_heap_factors() {
+    let model = "RetainedWasmChain";
+    let compiled = compile(model, &chain(model, 12, "1.0"));
+    let files = rumoca::render_target_files(&compiled, model, "fmi-ls-wasm", None).unwrap();
+    let file = |name| &files.iter().find(|file| file.path == name).unwrap().content;
+    assert!(file("csrc/model.h").contains("double* rmc_keep_d"));
+    assert!(!file("modelDescription.xml").contains("canSerializeFMUState"));
+    assert!(!file("modelDescription.xml").contains("canGetAndSetFMUState"));
+    assert!(!file("src/lib.rs").contains("kernel_serialize_state"));
+}
+
 /// A coupled affine block whose rows all carry the parameter-static gradient
 /// certificate keeps its origin linearization and reuses it while the
 /// certified parameter slots keep their bits, without forming its Jacobian

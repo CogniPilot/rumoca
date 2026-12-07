@@ -13,6 +13,7 @@ mod internal_linkage;
 mod logging;
 mod native_fmi;
 mod native_fmi_capacity;
+mod state_transfer;
 mod typed_values;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -300,6 +301,7 @@ fn main() -> Result<()> {
         "actual-native-linkage" => actual_native_linkage::run(component_path, token),
         "native-fmi" => native_fmi::run(component_path, token, &args[3..]),
         "native-fmi-capacity" => native_fmi_capacity::run(component_path, token, &args[3..]),
+        "state-transfer" => state_transfer::run(component_path, token, &args[3..]),
         "lifecycle" => run_lifecycle(component_path, token),
         "trace" => run_trace(component_path, token, &args[3..]),
         "typed" => typed_values::run(component_path, token, &args[3..]),

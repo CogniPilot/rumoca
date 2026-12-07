@@ -6,6 +6,8 @@ enum Case {
     ReadOldAfterBranch,
     SwapOnFalse,
     ReadDuplicateAfterWrite,
+    ForwardUnusedDuplicate,
+    ReadForwardedDuplicateAfterWrite,
 }
 
 fn integer<'p>(
@@ -22,7 +24,7 @@ fn edit_both<'p>(
     b: &mut solve::TypedProgramBuilder<'p>,
     inputs: &[solve::ProgramSlot<'p>],
     outputs: &[solve::ProgramSlot<'p>],
-    read_duplicate: bool,
+    case: Case,
 ) -> Result<(), solve::SolveProgramConstructionError> {
     let a = b.load(inputs[0], span(2))?;
     let other = b.load(inputs[1], span(3))?;
@@ -39,10 +41,33 @@ fn edit_both<'p>(
     // failing first update happens after an earlier iteration wrote both.
     let new_b = b.update_element(other, a0, &[index], span(11))?;
     let duplicate = b.load(inputs[4], span(39))?;
-    let observed = if read_duplicate {
-        b.project_element_dynamic(duplicate, &[index], span(40))?
-    } else {
-        a0
+    let observed = match case {
+        Case::ReadDuplicateAfterWrite => {
+            b.project_element_dynamic(duplicate, &[index], span(40))?
+        }
+        Case::ForwardUnusedDuplicate | Case::ReadForwardedDuplicateAfterWrite => b.conditional(
+            fault,
+            &[duplicate, index, a0],
+            vec![solve::SolveValueType::scalar(solve::SolveScalarType::real(
+                profile(),
+            ))],
+            span(43),
+            |b, captures, out| {
+                let value = b.load(captures[2], span(44))?;
+                b.store(out[0], value, span(45))
+            },
+            |b, captures, out| {
+                let old = b.load(captures[0], span(46))?;
+                let index = b.load(captures[1], span(47))?;
+                let observed = if case == Case::ReadForwardedDuplicateAfterWrite {
+                    b.project_element_dynamic(old, &[index], span(48))?
+                } else {
+                    b.load(captures[2], span(49))?
+                };
+                b.store(out[0], observed, span(50))
+            },
+        )?[0],
+        _ => a0,
     };
     b.store(outputs[0], new_a, span(12))?;
     b.store(outputs[1], new_b, span(13))?;
@@ -68,7 +93,48 @@ fn forward_both<'p>(
     b.store(outputs[2], a0, span(32))
 }
 
-fn owner_for_case(table: &mut Builder, case: Case) -> Owner {
+fn branch<'p>(
+    b: &mut solve::TypedProgramBuilder<'p>,
+    active: solve::ProgramRegister<'p>,
+    args: &[solve::ProgramRegister<'p>],
+    types: Vec<solve::SolveValueType>,
+    case: Case,
+    assigned: bool,
+) -> Result<Vec<solve::ProgramRegister<'p>>, solve::SolveProgramConstructionError> {
+    let swap = case == Case::SwapOnFalse;
+    if !assigned {
+        return b.conditional(
+            active,
+            args,
+            types,
+            span(26),
+            |b, inputs, outputs| edit_both(b, inputs, outputs, case),
+            |b, inputs, outputs| forward_both(b, inputs, outputs, swap),
+        );
+    }
+    let tag = b.present_assigned_state(active, span(26))?;
+    let boolean = solve::SolveValueType::scalar(solve::SolveScalarType::Boolean);
+    let (mut next, tags) = b.conditional_assigned(
+        active,
+        (args, &[tag]),
+        (types, vec![boolean]),
+        span(26),
+        |b, inputs, tags, outputs| {
+            edit_both(b, inputs, outputs, case)?;
+            b.store_assigned_state(0, tags[0], span(26))
+        },
+        |b, inputs, tags, outputs| {
+            forward_both(b, inputs, outputs, swap)?;
+            b.store_assigned_state(0, tags[0], span(26))
+        },
+    )?;
+    let present = b.assigned_state_is_present(tags[0], span(26))?;
+    let absent = b.constant(solve::SolveValue::real(profile(), -1.0), span(26))?;
+    next[2] = b.select(present, next[2], absent, span(26))?;
+    Ok(next)
+}
+
+fn owner_for_case(table: &mut Builder, case: Case, assigned: bool) -> Owner {
     let real = solve::SolveScalarType::real(profile());
     let vector = solve::SolveValueType::tensor(real, vec![4]).unwrap();
     let scalar = solve::SolveValueType::scalar(real);
@@ -104,18 +170,8 @@ fn owner_for_case(table: &mut Builder, case: Case) -> Owner {
                     let two = integer(b, 2)?;
                     let active =
                         b.compare(solve::SolveCompareOperator::NotEqual, index, two, span(25))?;
-                    let next = b.conditional(
-                        active,
-                        &[a, other, index, fault, a, other],
-                        types,
-                        span(26),
-                        |b, inputs, outputs| {
-                            edit_both(b, inputs, outputs, case == Case::ReadDuplicateAfterWrite)
-                        },
-                        |b, inputs, outputs| {
-                            forward_both(b, inputs, outputs, case == Case::SwapOnFalse)
-                        },
-                    )?;
+                    let args = &[a, other, index, fault, a, other];
+                    let next = branch(b, active, args, types, case, assigned)?;
                     let mut observation = next[2];
                     if case == Case::ReadOldAfterBranch {
                         let old_a = b.project_element(a, vec![0], span(33))?;
@@ -141,14 +197,22 @@ fn owner_for_case(table: &mut Builder, case: Case) -> Owner {
 
 #[test]
 fn conditional_fold_carries_reuse_only_matching_consumed_captures() {
+    for assigned in [false, true] {
+        check_conditional_fold(assigned);
+    }
+}
+
+fn check_conditional_fold(assigned: bool) {
     let table = solve::SolvePureCallTable::construct(profile(), |table| {
         for case in [
             Case::Normal,
             Case::ReadOldAfterBranch,
             Case::SwapOnFalse,
             Case::ReadDuplicateAfterWrite,
+            Case::ForwardUnusedDuplicate,
+            Case::ReadForwardedDuplicateAfterWrite,
         ] {
-            owner_for_case(table, case)?;
+            owner_for_case(table, case, assigned)?;
         }
         Ok(())
     })
@@ -161,8 +225,8 @@ fn conditional_fold_carries_reuse_only_matching_consumed_captures() {
         .unwrap()
         .render(minijinja::context! { table => families.owners_value() })
         .unwrap();
-    assert_eq!(source.matches("=(double*)out[0]; (void)r").count(), 2);
-    assert_eq!(source.matches("=(double*)out[1]; (void)r").count(), 6);
+    assert_eq!(source.matches("=(double*)out[0]; (void)r").count(), 4);
+    assert_eq!(source.matches("=(double*)out[1]; (void)r").count(), 10);
     source.push_str(
         r#"
 int main(void) {
@@ -175,6 +239,10 @@ int main(void) {
     assert(rumoca_scalar_pure_2(args,out,NULL)==0);
     assert(memcmp(out,(double[]){2,13,11,19,11,3,2,7,2},sizeof(out))==0);
     assert(rumoca_scalar_pure_3(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){11,3,2,7,2,13,11,19,5},sizeof(out))==0);
+    assert(rumoca_scalar_pure_4(args,out,NULL)==0);
+    assert(memcmp(out,(double[]){11,3,2,7,2,13,11,19,11},sizeof(out))==0);
+    assert(rumoca_scalar_pure_5(args,out,NULL)==0);
     assert(memcmp(out,(double[]){11,3,2,7,2,13,11,19,5},sizeof(out))==0);
     fault=1;
     assert(rumoca_scalar_pure_0(args,out,NULL)==1);

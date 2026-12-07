@@ -1,4 +1,4 @@
-use super::super::{SolveRegisterId, SolveSpannedOperation, TypedProgram};
+use super::{SolveRegisterId, SolveSpannedOperation, TypedProgram};
 
 pub(super) struct RegisterUses {
     definitions: Vec<Option<usize>>,

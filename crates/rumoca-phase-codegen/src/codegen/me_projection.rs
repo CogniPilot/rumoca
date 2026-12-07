@@ -471,6 +471,7 @@ fn chart_value(
     (chart, implicit, seed_len): (usize, &PreparedScalarProgramBlock, usize),
     tables: &mut ComponentTables,
     seed_blocks: Option<&mut Vec<(usize, usize)>>,
+    endpoint_derivative: bool,
 ) -> Result<Value, CodegenError> {
     let plans = chart_plans(&system.problem, &system.artifacts)?;
     let tangent_jvp = rumoca_eval_solve::to_scalar_program_block(
@@ -492,6 +493,24 @@ fn chart_value(
     let assignments = &mut tables.assignments;
     let derivative = plan_value(plans[0].0, &plans[0].1, &mut catalog, assignments)?;
     let algebraic = plan_value(plans[1].0, &plans[1].1, &mut catalog, assignments)?;
+    let owners = &system.problem.continuous.refresh_owners;
+    let remainder = if endpoint_derivative
+        && let Some(steps) = system
+            .problem
+            .accepted_endpoint_remainder(&system.artifacts.continuous.structural)
+    {
+        let relation = owners
+            .algebraic_after_derivative()
+            .expect("checked remainder");
+        Some(plan_value(
+            relation.remainder(),
+            &steps,
+            &mut catalog,
+            assignments,
+        )?)
+    } else {
+        None
+    };
     if let Some(seed_blocks) = seed_blocks {
         for &canonical in &plans[1].0.simultaneous_block_indices {
             seed_blocks.push((catalog.intern(canonical)?, canonical));
@@ -506,6 +525,7 @@ fn chart_value(
         derivative => derivative,
         algebraic => algebraic,
         rhs => rhs,
+        derivative_remainder => remainder,
     })
 }
 
@@ -572,11 +592,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
     }
     // A settled initialization linearizes the primary chart's complete
     // algebraic plan.
-    let settled_init = problem
-        .initialization
-        .residual()
-        .len()
-        .is_ok_and(|rows| rows > 0);
+    let settled_init = has_initialization_residual(problem);
     let mut seed_blocks = Vec::new();
     let charts = systems
         .iter()
@@ -584,7 +600,13 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         .enumerate()
         .map(|(chart, (system, implicit))| {
             let seeds = (chart == 0 && settled_init).then_some(&mut seed_blocks);
-            chart_value(system, (chart, implicit, seed_len), &mut tables, seeds)
+            chart_value(
+                system,
+                (chart, implicit, seed_len),
+                &mut tables,
+                seeds,
+                !switching && component.uses_endpoint_derivative(),
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
     let switch_records = if switching {
@@ -607,12 +629,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
     } = tables;
     let keep = place_retained(&mut records);
     let lane_max = records.iter().map(BlockRecord::lane_max).max().unwrap_or(0);
-    let (block_doubles, block_sizes) = records
-        .iter()
-        .map(|record| record.workspace(seed_len))
-        .fold((1, 1), |(doubles, sizes), (d, s)| {
-            (doubles.max(d), sizes.max(s))
-        });
+    let (block_doubles, block_sizes) = block_workspace(&records, seed_len);
     let (init, init_doubles) =
         initial::initialization_value(problem, artifacts, (&mut table, &seed_blocks, seed_len))?;
     let init_sizes = init.get_attr("sizes")?.as_usize().unwrap_or(0);
@@ -630,6 +647,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
     Ok(minijinja::context! {
         derivative => charts[0].get_attr("derivative")?,
         algebraic => charts[0].get_attr("algebraic")?,
+        derivative_remainder => charts[0].get_attr("derivative_remainder")?,
         charts => charts,
         switching => switching.then(|| Value::from_serialize(&switch_records)),
         blocks => Value::from_serialize(&records),
@@ -648,6 +666,23 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         seed_rule => seed_rule(component),
         state_manifold => certifies_state_manifold(component),
     })
+}
+
+fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {
+    records
+        .iter()
+        .map(|record| record.workspace(seed_len))
+        .fold((1, 1), |(doubles, sizes), (d, s)| {
+            (doubles.max(d), sizes.max(s))
+        })
+}
+
+fn has_initialization_residual(problem: &solve::SolveProblem) -> bool {
+    problem
+        .initialization
+        .residual()
+        .len()
+        .is_ok_and(|rows| rows > 0)
 }
 
 /// Whether the target's `rmc_initialize` certifies the settled states on the

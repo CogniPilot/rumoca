@@ -152,6 +152,7 @@ impl PlanRegionValue {
     fn with_targets(self, targets: Vec<Option<Box<[usize]>>>) -> PlanRegionWithTargets {
         PlanRegionWithTargets {
             boolean_calls: solve::ScalarBooleanCall::in_program(self.ops()),
+            passed: solve::passed_pure_call_inputs(self.ops()),
             region: self,
             targets: Arc::new(targets),
         }
@@ -163,6 +164,7 @@ struct PlanRegionWithTargets {
     region: PlanRegionValue,
     targets: Arc<Vec<Option<Box<[usize]>>>>,
     boolean_calls: std::collections::BTreeMap<usize, solve::ScalarBooleanCall>,
+    passed: Vec<solve::PassedCallInput>,
 }
 
 impl Object for PlanRegionWithTargets {
@@ -222,18 +224,30 @@ impl Object for PlanRegionOpValue {
     }
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
-        if key.as_str()? == "boolean_call" {
-            return self
+        let op = &self.region.region.ops()[self.index];
+        match key.as_str()? {
+            "boolean_call" => self
                 .region
                 .boolean_calls
                 .get(&self.index)
-                .map(super::pure_call_families::scalar_boolean_call_value);
+                .map(super::pure_call_families::scalar_boolean_call_value),
+            "passed_away" => Some(Value::from(
+                self.region
+                    .passed
+                    .iter()
+                    .any(|input| input.defined_by == self.index),
+            )),
+            "passed_inputs" => Some(super::scalar_program_plan::passed_inputs(
+                &self.region.passed,
+                self.index,
+                op,
+            )),
+            field => super::scalar_program_plan::op_field(
+                op,
+                self.region.targets[self.index].as_deref(),
+                field,
+            ),
         }
-        super::scalar_program_plan::op_field(
-            &self.region.region.ops()[self.index],
-            self.region.targets[self.index].as_deref(),
-            key.as_str()?,
-        )
     }
 
     fn enumerate(self: &Arc<Self>) -> Enumerator {
@@ -269,6 +283,8 @@ fn local_output_targets(ops: &[solve::LinearOp]) -> Vec<Option<Box<[usize]>>> {
 #[cfg(test)]
 mod tests {
     mod solve_program_fixtures;
+    use std::num::NonZeroU64;
+
     use super::*;
 
     /// `if y[1] > 0 then 2 else y[2]`: one arm and a fallback, one output.
@@ -298,8 +314,7 @@ mod tests {
         Arc::new(program)
     }
 
-    fn render(template: &str) -> String {
-        let program = program();
+    fn render(program: Arc<solve::FunctionConditionalProgram>, template: &str) -> String {
         let mut environment = minijinja::Environment::new();
         environment
             .add_template("regions", template)
@@ -322,6 +337,7 @@ mod tests {
     fn region_views_enumerate_as_sequences_and_maps() {
         assert_eq!(
             render(
+                program(),
                 "{{ arms|length }}\
                  {% for arm in arms %}|{{ arm|list|join(',') }}\
                  {% for part in arm %}|{{ arm[part]|list|join(',') }}:{{ arm[part].register_count }}\
@@ -332,5 +348,68 @@ mod tests {
             "1|condition,result|ops,register_count:3;true;true;true;true\
              |ops,register_count:1;true;true|2|0|true"
         );
+    }
+
+    #[test]
+    fn branch_pure_calls_borrow_only_exclusively_read_parameter_ranges() {
+        type Op = solve::LinearOp;
+        let arithmetic = solve::SolveArithmeticProfile::BINARY64;
+        let ty = solve::SolveValueType::tensor(solve::SolveScalarType::real(arithmetic), vec![3])
+            .unwrap();
+        let span = rumoca_core::Span::from_offsets(
+            rumoca_core::SourceId::from_source_name("guarded_parameter_range.mo"),
+            0,
+            1,
+        );
+        let table = solve::SolvePureCallTable::construct(arithmetic, |table| {
+            table.add_owner(
+                solve::SolvePureCallIdentity::issued(NonZeroU64::MIN),
+                vec![ty.clone()],
+                vec![solve::SolvePureCallOutput::result(ty)],
+                span,
+                |builder, inputs, outputs| {
+                    let value = builder.load(inputs[0], span)?;
+                    builder.store(outputs[0], value, span)
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        for (last_output, expected) in [(4, "true|12"), (0, "false|register")] {
+            let condition = vec![Op::LoadP { dst: 0, index: 1 }, Op::StoreOutput { src: 0 }];
+            let result = vec![
+                Op::TensorLoad {
+                    dst_start: 0,
+                    input: solve::TensorInputKind::P,
+                    input_start: 12,
+                    count: 3,
+                    seed_start: None,
+                    lanes: 1,
+                },
+                Op::PureCall {
+                    dst_start: 3,
+                    input_starts: vec![0].into_boxed_slice(),
+                    site: table.owners()[0].call_site(),
+                },
+                Op::StoreOutput { src: 3 },
+                Op::StoreOutput { src: last_output },
+            ];
+            let fallback = vec![
+                Op::Const { dst: 0, value: 0.0 },
+                Op::StoreOutput { src: 0 },
+                Op::StoreOutput { src: 0 },
+            ];
+            let program =
+                solve::FunctionConditionalProgram::checked(0, [2], [(condition, result)], fallback)
+                    .unwrap();
+            assert_eq!(
+                render(
+                    Arc::new(program),
+                    "{% set ops = arms[0].result.ops %}{{ ops[0].passed_away }}|\
+                     {{ ops[1].passed_inputs[0].parameters|default('register') }}",
+                ),
+                expected
+            );
+        }
     }
 }

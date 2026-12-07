@@ -813,12 +813,35 @@ fn register_template_filters(env: &mut Environment<'static>) {
     env.add_filter("modelica_string", modelica_string_filter);
     env.add_filter("xml_escape", xml_escape_filter);
     env.add_filter("xs_double", xs_double_filter);
+    env.add_filter("c_hex_real", c_hex_real);
     // Declared-range decisions in a target's own numeric domain: a template
     // picks the domain its type denotes, Rust owns whether that bound is
     // unbounded (`none`), representable (literal text), or unrepresentable
     // (fail closed). See `binary32_bound_str` / `int32_bound_str`.
     env.add_filter("binary32_bound", binary32_bound_filter);
     env.add_filter("int32_bound", int32_bound_filter);
+}
+
+/// A C floating literal with the exact finite IEEE 754 payload, including
+/// subnormals and the sign of zero. Solve IR admits only finite values here.
+fn c_hex_real(bits: u64, binary32: bool) -> String {
+    let (fraction_bits, exponent_bits, bias, suffix): (usize, usize, i32, &str) = if binary32 {
+        (23, 8, 127, "f")
+    } else {
+        (52, 11, 1023, "")
+    };
+    let sign = if bits >> (fraction_bits + exponent_bits) != 0 {
+        "-"
+    } else {
+        ""
+    };
+    let fraction = bits & ((1_u64 << fraction_bits) - 1);
+    let exponent = ((bits >> fraction_bits) & ((1_u64 << exponent_bits) - 1)) as i32;
+    let leading = u8::from(exponent != 0);
+    let precision = fraction_bits.div_ceil(4);
+    let fraction = fraction << (precision * 4 - fraction_bits);
+    let exponent = exponent.max(1) - bias;
+    format!("{sign}0x{leading}.{fraction:0precision$x}p{exponent}{suffix}")
 }
 
 /// Create a minijinja environment with all custom filters and functions.

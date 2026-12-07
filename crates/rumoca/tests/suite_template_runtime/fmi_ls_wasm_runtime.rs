@@ -210,11 +210,14 @@ fn validate_deployment_metadata(root: &Path) {
     }
     let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
     assert!(xml.contains("<CoSimulation "));
+    assert_eq!(
+        xml.contains("canGetAndSetFMUState=\"true\""),
+        xml.contains("canSerializeFMUState=\"true\""),
+        "WIT state access must be backed by the serialization capability"
+    );
     for absent in [
         "<ModelExchange",
         "<ScheduledExecution",
-        "canGetAndSetFMUState=\"true\"",
-        "canSerializeFMUState=\"true\"",
         "providesDirectionalDerivatives=\"true\"",
         "providesAdjointDerivatives=\"true\"",
         "hasEventMode=\"true\"",
@@ -776,6 +779,87 @@ end SampledOutput;
     }
 }
 
+#[test]
+fn fmi_ls_wasm_clocked_call_checks_the_rhs_that_executed() {
+    if !wasm_prerequisites("FMI-LS-Wasm sampled RHS assertion check") {
+        return;
+    }
+    let model = "ClockedRhsAssertion";
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model ClockedRhsAssertion
+  function advance
+    input Real previous;
+    output Real next;
+  algorithm
+    assert(noEvent(previous < 2), "sampled RHS input exhausted");
+    next := previous + 1;
+  end advance;
+  discrete output Real counter(start=0, fixed=true);
+equation
+  when sample(0.02, 0.02) then
+    counter = advance(pre(counter));
+  end when;
+end ClockedRhsAssertion;
+"#,
+            "ClockedRhsAssertion.mo",
+        )
+        .unwrap();
+    let work = tempdir().unwrap();
+    let (crate_root, package_root, component) = prepare_build_publish(work.path(), &result, model);
+    let host = host_dir(work.path(), &crate_root);
+    let references = value_reference_map(&package_root);
+    let output = run_host(
+        &host,
+        work.path(),
+        &[
+            "trace",
+            &component.to_string_lossy(),
+            &instantiation_token(&package_root),
+            "0",
+            "0.05",
+            "0.01",
+            &references["counter"].to_string(),
+        ],
+    );
+    let observed = parse_trace(&output)
+        .iter()
+        .map(|row| row[1])
+        .collect::<Vec<_>>();
+    assert_eq!(observed, [0., 0., 1., 1., 2., 2.]);
+}
+
+#[test]
+fn fmi_ls_wasm_transfers_numeric_state_and_committed_event_clocks() {
+    if !wasm_prerequisites("FMI-LS-Wasm serialized continuation") {
+        return;
+    }
+    let model = "FmiStateTransfer";
+    let original = include_str!("../fixtures/FmiStateTransfer.mo");
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(original, "FmiStateTransfer.mo")
+        .expect("compile sampled continuation fixture");
+    let work = tempdir().expect("state transfer work directory");
+    let (crate_root, package_root, component) = prepare_build_publish(work.path(), &result, model);
+    let xml = fs::read_to_string(package_root.join("modelDescription.xml")).unwrap();
+    assert!(xml.contains("canSerializeFMUState=\"true\""));
+    let host = host_dir(work.path(), &crate_root);
+    let references = value_reference_map(&package_root);
+    let references = ["command", "x", "held", "count"].map(|name| references[name].to_string());
+    let component = component.to_str().unwrap();
+    let token = instantiation_token(&package_root);
+    let mut args = vec!["state-transfer", component, &token];
+    args.extend(references.iter().map(String::as_str));
+    let status = run_host(&host, work.path(), &args);
+    assert!(
+        status.contains("OK"),
+        "serialized continuation verification: {status}"
+    );
+}
+
 /// A generic step that takes its right-hand side runs in
 /// the component as it does natively.
 #[test]
@@ -1120,11 +1204,7 @@ fn fmi_ls_wasm_ci_lane_provisions_its_prerequisites_and_runs_strict() {
         ),
         "the wasm lane must provide the MSL checkout the Fourbar1 check reads"
     );
-    let shell = flake
-        .split("devShells.ci-template-wasm =")
-        .nth(1)
-        .and_then(|rest| rest.split("devShells.").next())
-        .expect("flake.nix defines devShells.ci-template-wasm");
+    let shell = dev_shell_definition(&flake, "ci-template-wasm");
     assert!(
         shell.contains("pkgs.wasm-tools"),
         "ci-template-wasm must provide wasm-tools"
@@ -1133,4 +1213,53 @@ fn fmi_ls_wasm_ci_lane_provisions_its_prerequisites_and_runs_strict() {
         shell.contains("export CC_wasm32_wasip2="),
         "ci-template-wasm must export CC_wasm32_wasip2"
     );
+}
+
+/// The text of `devShells.<name>` in flake.nix together with the definitions of
+/// the shell helpers it is built from (`templateWasmShell [ ]` and the helpers
+/// those call), so a check sees what the shell provides however it is spelled.
+fn dev_shell_definition(flake: &str, name: &str) -> String {
+    let mut text = flake
+        .split(format!("devShells.{name} =").as_str())
+        .nth(1)
+        .and_then(|rest| rest.split("devShells.").next())
+        .unwrap_or_else(|| panic!("flake.nix defines devShells.{name}"))
+        .to_string();
+    let mut seen = std::collections::HashSet::new();
+    let mut read = 0;
+    while read < text.len() {
+        let helpers: Vec<String> = text[read..]
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| word.ends_with("Shell") && word.len() > "Shell".len())
+            .map(str::to_string)
+            .collect();
+        read = text.len();
+        for helper in helpers {
+            if seen.insert(helper.clone())
+                && let Some(definition) = flake_binding(flake, &helper)
+            {
+                text.push_str(definition);
+            }
+        }
+    }
+    text
+}
+
+/// A top-level `let` binding of flake.nix: from `<name> =` up to the next
+/// binding at the same indentation.
+fn flake_binding<'a>(flake: &'a str, name: &str) -> Option<&'a str> {
+    const INDENT: &str = "        ";
+    let head = format!("\n{INDENT}{name} =");
+    let start = flake.find(&head)? + 1;
+    let rest = &flake[start..];
+    let end = rest
+        .match_indices('\n')
+        .map(|(at, _)| at + 1)
+        .find(|&at| {
+            rest[at..]
+                .strip_prefix(INDENT)
+                .is_some_and(|line| line.starts_with(|c: char| c.is_ascii_alphabetic()))
+        })
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
 }

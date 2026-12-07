@@ -141,7 +141,7 @@ impl ScalarExecutionView<'_> {
     /// error-level assert whose condition changes there is checked here and
     /// at each accepted integrator step (`check_error_assertions`); its
     /// violation aborts the run as it would at an event.
-    pub fn observe_assertions(
+    pub(super) fn observe_assertions(
         &self,
         y: &[f64],
         p: &[f64],

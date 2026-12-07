@@ -349,7 +349,14 @@ impl ScalarExecutionView<'_> {
         let mut changed_any = false;
         for _ in 0..max_iters {
             self.eval_lifecycle_block(block, RowEvalPoint { y, p, t }, &mut values)?;
-            let changed = solve_eval::apply_scalar_slot_values_exact(targets, &values, y, p)?;
+            let changed = match self.instance_parameter_access {
+                InstanceParameterAccess::WriteBindings(watch)
+                    if std::ptr::eq(block, &self.scalar.initialization_update_rhs) =>
+                {
+                    watch.publish(targets, &values, y, p)?
+                }
+                _ => solve_eval::apply_scalar_slot_values_exact(targets, &values, y, p)?,
+            };
             if !changed {
                 return Ok(changed_any);
             }

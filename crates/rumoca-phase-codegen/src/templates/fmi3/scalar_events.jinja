@@ -192,6 +192,9 @@ static void rmc_capture_event_entry(ModelInstance* m) {
 {{- entry_transfer(ev.entry.capture, "rmc_entry_values") }}
 {%- if ev.entry.full_parameters %}
     memcpy(m->rmc_entry_p, m->p, sizeof(m->p));
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    m->rmc_assertion_entry_stale = false;
+#endif
 {%- endif %}
 }
 static const size_t rmc_indicator_root[{{ [nind, 1]|max }}] = { {% for root in fmi.event_indicator_roots %}{{ root }},{% else %}0{% endfor %} };
@@ -204,8 +207,14 @@ static const bool rmc_root_algebraic[{{ [nroots, 1]|max }}] = { {% for root in e
 /* All root rows at the current coordinate, as Event Mode reads them. */
 static {{ prefix }}Status rmc_eval_roots(ModelInstance* m, double* roots) {
     (void)m; (void)roots;
+{%- set reuse = (fmi.parameter_assertion_reuse|default({})).roots|default([]) %}
 {%- for program in solve.events.root_plan.programs %}
-    {
+{%- set projection = reuse | selectattr("program", "equalto", loop.index0) | first | default(none) %}
+    {% if projection %}if (rmc_assertion_receipt_{{ projection.action_program }}(m)) {
+{%- for output in projection.outputs %}
+        { const uint64_t bits = UINT64_C({{ output.bits }}); memcpy(&roots[{{ output.index }}], &bits, sizeof bits); }
+{%- endfor %}
+    } else {% endif %}{
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
 {{ scalar_op(op, "roots", prefix ~ "Error", observation_mode=0) }}
@@ -612,7 +621,11 @@ static {{ prefix }}Status rmc_observation_rows(ModelInstance* m, bool* changed) 
    until they agree. */
 static {{ prefix }}Status rmc_observe(ModelInstance* m) {
     bool changed = false;
+{%- if fmi.reuse_public_observation_refresh %}
+    if (rmc_observation_rows(m, &changed) != {{ prefix }}OK || rmc_refresh_after_observation(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- else %}
     if (rmc_observation_rows(m, &changed) != {{ prefix }}OK || refresh_algebraics(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- endif %}
 {%- if ev.observation_reads_y %}
     for (size_t round = 0; round < {{ schedule.fixed_point_cap }}; ++round) {
         changed = false;
@@ -680,13 +693,46 @@ static bool rmc_lanes_settled(const ModelInstance* m) {
     return true;
 }
 
+{%- set replay = ev.guarded_settle_replay %}
+{%- if replay is not none %}
+/* Equality of the Solve-issued read runs reuses only a previously successful
+   clocked computation. All other rows still advance the settle pass. */
+static bool rmc_guarded_settle_needs_values(ModelInstance* m, double* previous, bool* captured) {
+    (void)previous;
+    if (m->rmc_pass != 0 || m->p[{{ replay.activation }}] == 0.0) return false;
+    if (m->parameters_dirty || RMC_FAULTED(m)) { *captured = false; return true; }
+    bool same = *captured;
+{%- for run in replay.reads %}
+    same = same && memcmp(previous + {{ run.packed }}, m->{{ run.column }} + {{ run.index }}, {{ run.count }} * sizeof(double)) == 0;
+{%- endfor %}
+    if (same) return false;
+{%- for run in replay.reads %}
+    memcpy(previous + {{ run.packed }}, m->{{ run.column }} + {{ run.index }}, {{ run.count }} * sizeof(double));
+{%- endfor %}
+    *captured = true;
+    return true;
+}
+{%- endif %}
+
 /* The discrete settle pass, as the schedule lists its steps (ME-EVENT-006). */
 static {{ prefix }}Status rmc_discrete_settle(ModelInstance* m, bool* changed_any) {
+{%- if ev.repeatable_guarded_rhs %}
+    /* Pending parameter bindings could change what the guarded owners read. */
+    bool repeatable_guards = !m->parameters_dirty;
+{%- elif replay is not none %}
+    double previous[{{ [replay.scalar_count, 1]|max }}];
+    bool captured = false;
+{%- endif %}
     for (size_t pass = 0; pass < {{ schedule.fixed_point_cap }}; ++pass) {
         bool pass_changed = false;
 {%- for step in schedule.settle_pass %}
 {%- if step == "DiscreteOwners" %}
-        if (rmc_discrete_owners(m, &pass_changed, false, true) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- if replay is not none %}
+        bool enable_clocked = rmc_guarded_settle_needs_values(m, previous, &captured);
+{%- else %}
+        bool enable_clocked = {{ "!repeatable_guards || pass == 0" if ev.repeatable_guarded_rhs else "true" }};
+{%- endif %}
+        if (rmc_discrete_owners(m, &pass_changed, false, enable_clocked) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif step == "RuntimeAssignments" %}
         if (rmc_runtime_assignments(m, &pass_changed) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- elif step == "SettledIfUnchanged" %}
@@ -706,11 +752,19 @@ static {{ prefix }}Status rmc_discrete_settle(ModelInstance* m, bool* changed_an
    coordinate unchanged sits on a surface where its alternating relations'
    expression is continuous; every state of the cycle is a fixed point. */
 #define RMC_SURFACE_WINDOW {{ schedule.relation_surface_window }}
+#define RMC_SURFACE_PARAMS {{ ev.surface.count }}
+{%- if ev.surface.runs %}
+static const struct { size_t source, packed, count; } rmc_surface_runs[] = {
+{%- for run in ev.surface.runs %}
+    { {{ run.source }}, {{ run.packed }}, {{ run.count }} },
+{%- endfor %}
+};
+{%- endif %}
 typedef struct { const ModelInstance* owner; double* data; size_t count; size_t head; size_t width; } RmcSurface;
 static bool rmc_surface_open(const ModelInstance* m, RmcSurface* s) {
     s->owner = m; s->count = 0; s->head = 0; s->data = NULL;
-    if ((size_t)Y_LEN > SIZE_MAX - (size_t)P_LEN) return false;
-    s->width = (size_t)Y_LEN + (size_t)P_LEN;
+    if ((size_t)Y_LEN > SIZE_MAX - (size_t)RMC_SURFACE_PARAMS) return false;
+    s->width = (size_t)Y_LEN + (size_t)RMC_SURFACE_PARAMS;
     size_t window = (size_t)RMC_SURFACE_WINDOW;
     if (window && s->width > SIZE_MAX/window) return false;
 {%- if prefix == "fmi3" %}
@@ -729,13 +783,22 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
     bool repeats = false;
     for (size_t k = 0; k < s->count && !repeats; ++k) {
         const double* entry = s->data + k * s->width;
-        bool same = memcmp(entry + Y_LEN, m->p, sizeof(m->p)) == 0;
+        bool same = true;
+{%- if ev.surface.runs %}
+        for (size_t j = 0; same && j < sizeof(rmc_surface_runs)/sizeof(rmc_surface_runs[0]); ++j)
+            same = memcmp(entry + Y_LEN + rmc_surface_runs[j].packed, m->p + rmc_surface_runs[j].source,
+                          rmc_surface_runs[j].count * sizeof(double)) == 0;
+{%- endif %}
         for (size_t i = 0; same && i < Y_LEN; ++i) same = !rmc_value_changed(entry[i], m->y[i], m->tolerance);
         repeats = same;
     }
     double* slot = s->data + s->head * s->width;
     memcpy(slot, m->y, sizeof(m->y));
-    memcpy(slot + Y_LEN, m->p, sizeof(m->p));
+{%- if ev.surface.runs %}
+    for (size_t j = 0; j < sizeof(rmc_surface_runs)/sizeof(rmc_surface_runs[0]); ++j)
+        memcpy(slot + Y_LEN + rmc_surface_runs[j].packed, m->p + rmc_surface_runs[j].source,
+               rmc_surface_runs[j].count * sizeof(double));
+{%- endif %}
     s->head = (s->head + 1) % (size_t)RMC_SURFACE_WINDOW;
     if (s->count < (size_t)RMC_SURFACE_WINDOW) ++s->count;
     return repeats;
@@ -751,12 +814,13 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
 #define RMC_MODE_LIMIT {{ schedule.mode_search_relations }}
 static const size_t rmc_neighbor_offset[{{ nb.offsets|length }}] = { {% for o in nb.offsets %}{{ o }},{% endfor %} };
 static const size_t rmc_neighbor[{{ [nb.flat|length, 1]|max }}] = { {% for r in nb.flat %}{{ r }},{% else %}0{% endfor %} };
+static const size_t rmc_surface_root_offset[RMC_ROOT_SLOTS] = { {% for slot in ev.surface.root_offsets %}{{ slot if slot is not none else 0 }},{% else %}0{% endfor %} };
 static size_t rmc_mode_candidates(const ModelInstance* m, const RmcSurface* s, size_t* candidates) {
     bool cycling[RMC_ROOT_SLOTS] = {false}, joined[RMC_ROOT_SLOTS] = {false};
     for (size_t root = 0; root != RMC_ROOTS; ++root) {
         long memory = rmc_root_memory[root];
         for (size_t k = 0; memory >= 0 && k < s->count && !cycling[root]; ++k)
-            cycling[root] = s->data[k * s->width + Y_LEN + (size_t)memory] != m->p[memory];
+            cycling[root] = s->data[k * s->width + Y_LEN + rmc_surface_root_offset[root]] != m->p[memory];
     }
     for (size_t root = 0; root != RMC_ROOTS; ++root)
         for (size_t k = rmc_neighbor_offset[root]; cycling[root] && k < rmc_neighbor_offset[root + 1]; ++k) joined[rmc_neighbor[k]] = true;
@@ -805,6 +869,9 @@ static {{ prefix }}Status rmc_mode_search(ModelInstance* m, const RmcSurface* s,
         } else {
             memcpy(m->y, base, sizeof(m->y));
             memcpy(m->p, base + Y_LEN, sizeof(m->p));
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+            rmc_restore_assertion_epoch(m);
+#endif
         }
     }
     rmc_instance_free(m, base);
@@ -1066,6 +1133,9 @@ static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_ch
     if (status == {{ prefix }}OK && !initial && rmc_observes_right_limit(m->time, clock_active)) {
         m->rmc_anchor = m->time; m->rmc_right = nextafter(m->time, DBL_MAX); m->rmc_right_valid = true;
         memcpy(m->p, m->rmc_entry_p, sizeof(m->p));
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+        if (m->rmc_assertion_entry_stale) rmc_restore_assertion_epoch(m);
+#endif
         status = rmc_event_iterate(m, true);
     }
 {%- endif %}
@@ -1297,10 +1367,16 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     if (integrated != {{ prefix }}OK) return integrated == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
     if (rmc_domains_changed(m, z_high, &changed{% if share_endpoint %}, *history_ready{% endif %}) != {{ prefix }}OK) return {{ prefix }}Error;
     *advanced = h;
+{%- if skip_history and fmi.constant_interval_observations %}
+    /* A prior scan fixed the history, and this endpoint completed the direct
+       projection. Before applying the scheduled event the same observations
+       hold just past its time, so apply the event at the settled endpoint. */
+    bool held_at_endpoint = *history_ready && m->rmc_algebraic_direct && !m->parameters_dirty;
+{%- endif %}
 {%- if skip_history %}
     *history_ready = !changed && !ends_at_time_event;
 {%- endif %}
-    if (!changed && ends_at_time_event && RMC_EVENT_INDICATORS != 0 && m->rmc_domain_valid) {
+    if (!changed && ends_at_time_event && RMC_EVENT_INDICATORS != 0 && m->rmc_domain_valid{% if skip_history and fmi.constant_interval_observations %} && !held_at_endpoint{% endif %}) {
         double substep = m->rmc_cs_substep;
 {%- if skip_history and fmi.accepted_assertions %}
         double settled_time = m->time;
@@ -1397,6 +1473,11 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
         /* Indicators bound the scan; a component without any integrates a
            whole interval. */
         double scan = RMC_EVENT_INDICATORS == 0 ? INFINITY : rmc_scan_now(m);
+{%- if skip_history and fmi.constant_interval_observations %}
+        /* The first scan accepted the direct projection at the current inputs
+           and committed history. The next scheduled event bounds its validity. */
+        if (history_ready && m->rmc_algebraic_direct) scan = INFINITY;
+{%- endif %}
         double h = fmin(end - t, scan), advanced = 0.0, event = 0.0;
         /* A time event inside the interval ends it exactly at the event, and
            an event at the interval's end is handled at the end. */

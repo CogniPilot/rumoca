@@ -10,10 +10,11 @@
 mod fold_edit;
 mod fold_limit;
 mod matrix_rows;
-mod register_uses;
+mod region_dispatch;
 mod scalar;
 mod span;
 mod tensor;
+mod tensor_publication;
 
 use std::collections::BTreeMap;
 
@@ -254,8 +255,14 @@ pub struct SolvePrintPlan {
     fold_edits: std::collections::BTreeMap<usize, Vec<fold_edit::FoldEdit>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     fold_limits: BTreeMap<usize, fold_limit::FoldLimit>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    static_axis_ends: BTreeMap<usize, Vec<Option<i64>>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    assigned_dispatches: BTreeMap<usize, region_dispatch::AssignedDispatch>,
     #[serde(skip_serializing_if = "matrix_rows::MatrixRows::is_empty")]
     matrix_rows: matrix_rows::MatrixRows,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tensor_publications: Vec<tensor_publication::TensorPublication>,
 }
 
 impl super::TypedProgram {
@@ -274,41 +281,7 @@ impl SolvePrintPlan {
         operations: &[SolveSpannedOperation],
         storage: &SolveStoragePlan,
     ) -> Self {
-        let slot_items = slots
-            .iter()
-            .zip(storage.slots())
-            .enumerate()
-            .map(|(slot, (declared, placement))| {
-                let element = SolveElementToken::of(declared.value_type());
-                match *placement {
-                    SolveSlotPlacement::Argument { argument } => SolveFrameItem::ArgumentView {
-                        slot,
-                        argument,
-                        element,
-                    },
-                    SolveSlotPlacement::Frame {
-                        extent,
-                        argument: Some(argument),
-                    } => SolveFrameItem::FrameFromArgument {
-                        slot,
-                        argument,
-                        element,
-                        extent,
-                    },
-                    SolveSlotPlacement::Frame {
-                        extent,
-                        argument: None,
-                    } => SolveFrameItem::Frame {
-                        name: SolveName {
-                            space: SolveNameSpace::Slot,
-                            id: slot,
-                        },
-                        element,
-                        extent,
-                    },
-                }
-            })
-            .collect();
+        let slot_items = slot_frame_items(slots, storage);
         let register_items = register_types
             .iter()
             .zip(storage.registers())
@@ -355,7 +328,20 @@ impl SolvePrintPlan {
                 .enumerate()
                 .filter_map(|(i, op)| Some((i, fold_limit::FoldLimit::of(op.operation())?)))
                 .collect(),
+            static_axis_ends: operations
+                .iter()
+                .enumerate()
+                .filter_map(|(i, op)| Some((i, fold_limit::static_axis_ends(op.operation())?)))
+                .collect(),
+            assigned_dispatches: operations
+                .iter()
+                .enumerate()
+                .filter_map(|(i, op)| {
+                    Some((i, region_dispatch::AssignedDispatch::of(op.operation())?))
+                })
+                .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
+            tensor_publications: tensor_publication::plan(slots, operations, storage),
         }
     }
 
@@ -389,6 +375,44 @@ impl SolvePrintPlan {
 /// A projection whose cells can be rewritten through a consuming update
 /// or fold needs its own storage. A directly edited fold carry also needs
 /// the snapshot, since its input is borrowed from a caller-owned buffer.
+fn slot_frame_items(slots: &[SolveSlot], storage: &SolveStoragePlan) -> Box<[SolveFrameItem]> {
+    slots
+        .iter()
+        .zip(storage.slots())
+        .enumerate()
+        .map(|(slot, (declared, placement))| {
+            let element = SolveElementToken::of(declared.value_type());
+            match *placement {
+                SolveSlotPlacement::Argument { argument } => SolveFrameItem::ArgumentView {
+                    slot,
+                    argument,
+                    element,
+                },
+                SolveSlotPlacement::Frame {
+                    extent,
+                    argument: Some(argument),
+                } => SolveFrameItem::FrameFromArgument {
+                    slot,
+                    argument,
+                    element,
+                    extent,
+                },
+                SolveSlotPlacement::Frame {
+                    extent,
+                    argument: None,
+                } => SolveFrameItem::Frame {
+                    name: SolveName {
+                        space: SolveNameSpace::Slot,
+                        id: slot,
+                    },
+                    element,
+                    extent,
+                },
+            }
+        })
+        .collect()
+}
+
 fn borrowed_projections(
     types: &[SolveValueType],
     operations: &[SolveSpannedOperation],

@@ -585,7 +585,7 @@ fn solve_events_value(handle: &super::solve_lazy::SolveRenderHandle) -> Value {
         .or_else(|| handle.pure_calls())
         .unwrap_or(&no_calls);
     let admitted = solve::fmi::admit_initial_mode(problem, handle.artifacts(), calls)
-        .and_then(|()| solve::fmi::scalar_event_profile(problem));
+        .and_then(|()| solve::fmi::scalar_event_profile_with_initial_seeds(problem));
     match admitted {
         Ok(profile) => minijinja::context! {
             profile => Value::from_serialize(&profile),

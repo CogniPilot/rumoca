@@ -89,11 +89,12 @@ use storage_run_index::ProducerStorage;
 pub use assertion_observation::{
     AssertionCaptureSelector, AssertionProgramProof, CheckedAssertionAction,
     CheckedAssertionConversion, CheckedAssertionInvocation, CheckedAssertionMessagePart,
-    RetainedAssertionAction, RetainedAssertionInputError, RetainedAssertionInvocation,
-    RetainedAssertionMessagePart, RetainedAssertionResolutionError, RetainedAssertionRoot,
-    RetainedAssertionSource, RetainedEventInvocation, RetainedEventProgram,
-    RetainedNativePreparation, RetainedNativeSchedule, RetainedNativeScheduleError,
-    SolveAssertionObservationSite, SolveExecutionSource,
+    ParameterAssertionReceipts, ParameterAssertionReuse, RetainedAssertionAction,
+    RetainedAssertionInputError, RetainedAssertionInvocation, RetainedAssertionMessagePart,
+    RetainedAssertionResolutionError, RetainedAssertionRoot, RetainedAssertionSource,
+    RetainedEventInvocation, RetainedEventProgram, RetainedNativePreparation,
+    RetainedNativeSchedule, RetainedNativeScheduleError, SolveAssertionObservationSite,
+    SolveExecutionSource,
 };
 pub use certificate::{
     derive_root_reachable_runtime_rows, derive_root_relation_refresh_roles,

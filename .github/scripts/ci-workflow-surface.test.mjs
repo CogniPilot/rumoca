@@ -14,12 +14,22 @@ function jobs(text) {
     .map(part => ({ name: part.slice(2, part.indexOf(':')), text: part }));
 }
 
-test('the Actions list holds the PR and scheduled workflows, no helpers', () => {
+test('the MicroDuck benchmark runs on demand or against a pinned winner for main', () => {
   // Helpers fired after CI or on branch deletion add an Actions entry per run;
   // their work now happens inside CI. A fork PR's MSL summary goes to its own
   // job summary, so no workflow_run publisher with a write token is needed.
   const names = readdirSync(workflows).filter(name => /\.ya?ml$/.test(name)).sort();
-  assert.deepEqual(names, ['ci.yml', 'nightly.yml']);
+  assert.deepEqual(names, ['ci.yml', 'microduck-benchmark.yml', 'nightly.yml']);
+  const benchmark = readFileSync(new URL('microduck-benchmark.yml', workflows), 'utf8');
+  const triggers = benchmark.match(/^on:\n((?:[ \t].*\n|\n)+)/m)?.[1];
+  assert.deepEqual(triggers?.match(/^  \S.*$/gm), ['  pull_request:', '  push:', '  workflow_dispatch:']);
+  for (const event of ['pull_request', 'push']) {
+    assert.ok(triggers.includes(`  ${event}:\n    branches: [main]\n`));
+  }
+  const compare = jobs(benchmark);
+  assert.deepEqual(compare.map(job => job.name), ['compare']);
+  assert.match(compare[0].text, /^    if: github\.event_name == 'workflow_dispatch' \|\| vars\.MICRODUCK_SPEED_BASELINE_SHA != ''$/m);
+  assert.match(compare[0].text, /BENCHMARK_SUITE: \$\{\{ inputs\.suite \|\| 'boardwalk-faster' \}\}/);
 });
 
 test('a fork PR writes its MSL summary to the job summary, and only a same-repo PR comments', () => {

@@ -59,40 +59,87 @@ pub(super) fn trace(
                     .position(|candidate| *candidate == result)?;
                 initial[carry]
             }
-            SolveOperation::Conditional {
-                destinations,
-                captures,
-                if_true,
-                if_false,
-                ..
-            } => {
-                let output = destinations
-                    .iter()
-                    .position(|&candidate| candidate == result)?;
-                let (yes_input, yes) = arm(if_true.body(), output, captures)?;
-                let (no_input, no) = arm(if_false.body(), output, captures)?;
-                if yes_input != no_input {
-                    return None;
-                }
-                trace.conditionals.push(Conditional {
-                    operation: producer,
-                    yes,
-                    no,
-                });
-                repeated_capture = true;
-                yes_input
-            }
             SolveOperation::Load { slot, .. } => {
                 let argument = input(program, result)?;
                 return (!trace.registers.is_empty()
                     && slot_reads_finished(program, *slot, result, consumer))
                 .then_some((argument, trace));
             }
-            _ => return None,
+            _ => {
+                let (source, branch) = conditional(operation, producer, result)?;
+                trace.conditionals.push(branch);
+                repeated_capture = true;
+                source
+            }
         };
         trace.registers.push(result.index());
         result = previous;
         consumer = producer;
+    }
+}
+
+fn conditional(
+    op: &SolveOperation,
+    operation: usize,
+    result: SolveRegisterId,
+) -> Option<(SolveRegisterId, Conditional)> {
+    let branch = Branches::of(op)?;
+    // Assigned states have a separate interface. Only the ordinary result
+    // traces to private carry storage; state checks and publications still run.
+    let output = branch
+        .destinations
+        .iter()
+        .position(|&candidate| candidate == result)?;
+    let [yes, no] = branch.arms;
+    let (source, yes) = arm(yes, output, branch.captures)?;
+    let (other, no) = arm(no, output, branch.captures)?;
+    (source == other).then_some((source, Conditional { operation, yes, no }))
+}
+
+struct Branches<'program> {
+    condition: SolveRegisterId,
+    destinations: &'program [SolveRegisterId],
+    captures: &'program [SolveRegisterId],
+    arms: [&'program TypedProgram; 2],
+}
+
+impl<'program> Branches<'program> {
+    fn of(op: &'program SolveOperation) -> Option<Self> {
+        Some(match op {
+            SolveOperation::Conditional {
+                condition,
+                destinations,
+                captures,
+                if_true,
+                if_false,
+            } => Self {
+                condition: *condition,
+                destinations,
+                captures,
+                arms: [if_true.body(), if_false.body()],
+            },
+            SolveOperation::AssignedConditional { program } => Self {
+                condition: program.condition(),
+                destinations: program.destinations(),
+                captures: program.captures(),
+                arms: [program.if_true().body(), program.if_false().body()],
+            },
+            _ => return None,
+        })
+    }
+
+    fn observes(&self, destination: SolveRegisterId) -> bool {
+        self.condition == destination
+            || self
+                .captures
+                .iter()
+                .enumerate()
+                .any(|(capture, &register)| {
+                    register == destination
+                        && self.arms.iter().any(|arm| {
+                            observes_argument(arm, &RegisterUses::for_program(arm), capture)
+                        })
+                })
     }
 }
 
@@ -112,16 +159,28 @@ fn arm(
     let source = *captures.get(argument)?;
     // Source lowering may give separate capture slots to a branch's reads
     // and carry forwarding. Unread duplicates do not observe private writes.
-    let other_capture_is_read = program.operations().iter().any(|issued| {
+    let other_capture_is_read = captures.iter().enumerate().any(|(other, &capture)| {
+        other != argument && capture == source && observes_argument(program, &uses, other)
+    });
+    (!other_capture_is_read).then(|| (source, write.edit(Change::Direct(trace))))
+}
+
+/// Passing a read-only capture to a lazy arm does not observe its elements.
+/// Follow forwarded captures, requiring both arms to leave them unread.
+/// All other uses, including passing a value to a call, may observe it.
+fn observes_argument(program: &TypedProgram, uses: &RegisterUses, argument: usize) -> bool {
+    program.operations().iter().any(|issued| {
         let SolveOperation::Load { slot, destination } = issued.operation() else {
             return false;
         };
-        matches!(program.storage_plan().slots()[slot.index()],
-            SolveSlotPlacement::Argument { argument: other }
-                if other != argument && captures.get(other) == Some(&source)
-                    && !uses.readers(*destination).is_empty())
-    });
-    (!other_capture_is_read).then(|| (source, write.edit(Change::Direct(trace))))
+        matches!(
+            program.storage_plan().slots()[slot.index()],
+            SolveSlotPlacement::Argument { argument: input } if input == argument
+        ) && uses.readers(*destination).iter().any(|&reader| {
+            let op = program.operations()[reader].operation();
+            Branches::of(op).is_none_or(|branch| branch.observes(*destination))
+        })
+    })
 }
 
 fn slot_reads_finished(
