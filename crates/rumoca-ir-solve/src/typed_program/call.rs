@@ -17,6 +17,7 @@ mod wire_scope;
 pub use assertion_flow::{
     AssertionRegionKind, AssertionRegionStep, AssertionSource, CheckedAssertionFlow,
 };
+mod observation_records;
 mod trial_fault;
 pub use bound_body::{BoundSolvePureCallBody, SolveCallValueRole};
 pub use scalar_boundary::{
@@ -1492,6 +1493,7 @@ mod tests {
     mod execution_reads;
     mod integer_tensors;
     mod observation_aliases;
+    mod observation_records;
     mod recursion;
     mod reduction_extrema;
     mod scalar_boundary;
