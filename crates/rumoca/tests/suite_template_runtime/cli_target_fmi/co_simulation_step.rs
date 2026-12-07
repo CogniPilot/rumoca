@@ -520,7 +520,7 @@ fn array_parameter_call_is_one_binding_and_recomputes_after_retuning() {
             .replace("@STATE@", reference("x")),
     )
     .unwrap();
-    run_fixed_driver(&fmu.root, &driver, "array parameter binding");
+    run_fmi_driver(&fmu.root, &driver, "array parameter binding");
 }
 
 const AGGREGATE_INITIALIZATION: &str = r#"
