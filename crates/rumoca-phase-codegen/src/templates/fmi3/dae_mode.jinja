@@ -1,0 +1,159 @@
+{#- The fmi-ls-dae DAE mode of an fmi3 component (the fmi-ls-dae target: its
+    templates are the fmi3 ones, deployed with dae_mode). `mode` is the
+    component's dae_mode value. In DAE mode (ModelInstance.rmc_dae_mode, set
+    by the structural parameter in Configuration Mode) the refresh leaves the
+    algebraic variables to the importer (the dae argument of the projection
+    macros). The residuals and then the initial equations form one run,
+    m->rmc_dae_res, with a value reference per owner; the initial residuals
+    of fmi-ls-dae #72 are the whole run. -#}
+{%- from "fmi-me-projection.jinja" import program_function %}
+
+{%- macro residual_functions(mode) -%}
+{%- for program in mode.programs.programs %}
+{{ program_function("rmc_dae_res_p" ~ loop.index0, program, "ModelInstance* m, double* o", false) }}
+{%- endfor %}
+/* The residual run at the current values, without any algebraic solve. */
+static fmi3Status rmc_dae_residuals(ModelInstance* m) {
+    if (refresh_parameters(m) != fmi3OK) return fmi3Error;
+{%- for program in mode.programs.programs %}
+    if (rmc_dae_res_p{{ loop.index0 }}(m, m->rmc_dae_res) != 0) return fmi3Error;
+{%- endfor %}
+    for (size_t i = 0; i < {{ mode.scalars }}; ++i) if (!isfinite(m->rmc_dae_res[i])) return fmi3Error;
+    return fmi3OK;
+}
+{#- com.yacoda.fmi-ls-param-attr: the values of the attribute expressions,
+    from the current parameters, into m->rmc_attr. -#}
+{%- set attributes = mode.parameter_attributes %}
+{%- for program in attributes.programs.programs %}
+{{ program_function("rmc_attr_p" ~ loop.index0, program, "ModelInstance* m, double* o", false) }}
+{%- endfor %}
+static fmi3Status rmc_parameter_attributes(ModelInstance* m) {
+    if (refresh_parameters(m) != fmi3OK) return fmi3Error;
+{%- for program in attributes.programs.programs %}
+    if (rmc_attr_p{{ loop.index0 }}(m, m->rmc_attr) != 0) return fmi3Error;
+{%- endfor %}
+    return fmi3OK;
+}
+{%- endmacro %}
+
+{#- Value-reference rows after the event indicators: one per owner of the
+    residual run, the switch, then one per added attribute variable. -#}
+{%- macro value_reference_rows(mode) -%}
+{%- for owner in mode.residuals + mode.initial_equations %}
+    {RMC_COLUMN_DAE_RESIDUAL, RMC_KIND_FLOAT64, RMC_ACCESS_FIXED, 0, {{ owner.first_output }}, {{ owner.scalar_count }}, 0},
+{%- endfor %}
+    {RMC_COLUMN_DAE_SWITCH, RMC_KIND_BOOLEAN, RMC_ACCESS_CONFIGURATION, 0, 0, 1, 0},
+{%- for attribute in mode.parameter_attributes.variables %}
+    {RMC_COLUMN_ATTRIBUTE, RMC_KIND_FLOAT64, RMC_ACCESS_FIXED, 0, {{ attribute.first_output }}, {{ attribute.scalar_count }}, 0},
+{%- endfor %}
+{%- endmacro %}
+
+{#- Directional and adjoint derivatives in DAE mode. The algebraic variables
+    are knowns there, so the derivative of an unknown is the partial
+    derivative of its explicit program: the forward-mode tangents of the
+    state derivatives and of the residual run over the seed
+    [solver Y | P | time]. An adjoint derivative is one directional
+    derivative per known scalar. -#}
+{%- macro tangent_request(mode) -%}
+{%- set tg = mode.tangents %}
+{%- if tg.available %}
+#define RMC_DAE_Y {{ tg.y_len }}
+#define RMC_DAE_P {{ tg.p_len }}
+#define RMC_DAE_SEED_LEN {{ tg.y_len + tg.p_len + 1 }}
+{%- for program in tg.rhs.programs %}
+{{ program_function("rmc_dae_drhs_p" ~ loop.index0, program, "ModelInstance* m, const double* seed, double* o", true) }}
+{%- endfor %}
+{%- for program in tg.residuals.programs %}
+{{ program_function("rmc_dae_dres_p" ~ loop.index0, program, "ModelInstance* m, const double* seed, double* o", true) }}
+{%- endfor %}
+/* d = [der(x) | residual run] at one seed. -1 error */
+static int rmc_dae_tangents(ModelInstance* m, const double* seed, double* d) {
+{%- for program in tg.rhs.programs %}
+    if (rmc_dae_drhs_p{{ loop.index0 }}(m, seed, d) != 0) return -1;
+{%- endfor %}
+{%- for program in tg.residuals.programs %}
+    if (rmc_dae_dres_p{{ loop.index0 }}(m, seed, d + STATE_LEN) != 0) return -1;
+{%- endfor %}
+    return 0;
+}
+/* The seed slot of a known scalar (solver Y, P or time); false if it is none. */
+static bool rmc_dae_seed_slot(const RmcValueReference* ref, size_t j, size_t* slot) {
+    switch (ref->column) {
+    case RMC_COLUMN_Y: *slot = ref->base + j; return ref->base + j < RMC_DAE_Y;
+    case RMC_COLUMN_P: *slot = RMC_DAE_Y + ref->base + j; return ref->base + j < RMC_DAE_P;
+    case RMC_COLUMN_TIME: *slot = RMC_DAE_Y + RMC_DAE_P; return true;
+    default: return false;
+    }
+}
+/* The directional derivative of the unknowns for the seed `input` of the
+   knowns, into `output`; work holds the seed and d. -1 error */
+static int rmc_dae_directional(ModelInstance* m,
+        const fmi3ValueReference unknowns[], size_t nunknowns,
+        const fmi3ValueReference knowns[], size_t nknowns,
+        const double* input, double* output, double* work) {
+    double* seed = work;
+    double* d = work + RMC_DAE_SEED_LEN;
+    size_t at = 0, slot;
+    memset(seed, 0, RMC_DAE_SEED_LEN * sizeof(double));
+    for (size_t k = 0; k < nknowns; ++k) {
+        const RmcValueReference* ref = &rmc_value_references[knowns[k]];
+        for (size_t j = 0; j < ref->count; ++j) {
+            if (!rmc_dae_seed_slot(ref, j, &slot)) return -1;
+            seed[slot] += input[at++];
+        }
+    }
+    if (rmc_dae_tangents(m, seed, d) != 0) return -1;
+    at = 0;
+    for (size_t k = 0; k < nunknowns; ++k) {
+        const RmcValueReference* ref = &rmc_value_references[unknowns[k]];
+        for (size_t j = 0; j < ref->count; ++j) {
+            if (ref->column == RMC_COLUMN_DERIVATIVE) output[at++] = d[ref->base + j];
+            else if (ref->column == RMC_COLUMN_DAE_RESIDUAL) output[at++] = d[STATE_LEN + ref->base + j];
+            else if (rmc_dae_seed_slot(ref, j, &slot)) output[at++] = seed[slot];
+            else return -1;
+        }
+    }
+    return 0;
+}
+static fmi3Status rmc_dae_tangent_request(fmi3Instance instance,
+        const fmi3ValueReference unknowns[], size_t nunknowns,
+        const fmi3ValueReference knowns[], size_t nknowns,
+        const fmi3Float64 input[], size_t ninput,
+        fmi3Float64 output[], size_t noutput, bool adjoint) {
+    ModelInstance* m = instance;
+    size_t nk = adjoint ? noutput : ninput, nu = adjoint ? ninput : noutput;
+    if (!m || !m->rmc_dae_mode
+        || !(m->state == MODEL_INITIALIZATION || m->state == MODEL_EVENT || m->state == MODEL_CONTINUOUS)
+        || (!input && ninput) || (!output && noutput)
+        || !rmc_request(m, knowns, nknowns, nk, RMC_KIND_FLOAT64, false)
+        || !rmc_request(m, unknowns, nunknowns, nu, RMC_KIND_FLOAT64, false)
+        || refresh_parameters(m) != fmi3OK)
+        return fmi3Error;
+    double* work = rmc_instance_allocate(m, RMC_DAE_SEED_LEN + STATE_LEN + RMC_DAE_LEN + nk + nu, sizeof(double));
+    if (!work) return fmi3Error;
+    int failed = 0;
+    if (!adjoint) {
+        failed = rmc_dae_directional(m, unknowns, nunknowns, knowns, nknowns, input, output, work);
+    } else {
+        double* unit = work + RMC_DAE_SEED_LEN + STATE_LEN + RMC_DAE_LEN;
+        double* column = unit + nk;
+        for (size_t j = 0; j < nk && !failed; ++j) {
+            unit[j] = 1.0;
+            failed = rmc_dae_directional(m, unknowns, nunknowns, knowns, nknowns, unit, column, work);
+            unit[j] = 0.0;
+            double sum = 0.0;
+            for (size_t i = 0; i < nu; ++i) sum += input[i] * column[i];
+            output[j] = sum;
+        }
+    }
+    for (size_t k = 0; k < noutput && !failed; ++k) failed = !isfinite(output[k]);
+    rmc_instance_free(m, work);
+    return failed ? fmi3Error : fmi3OK;
+}
+{%- else %}
+static fmi3Status rmc_dae_tangent_request(fmi3Instance instance, const fmi3ValueReference unknowns[], size_t nunknowns, const fmi3ValueReference knowns[], size_t nknowns, const fmi3Float64 input[], size_t ninput, fmi3Float64 output[], size_t noutput, bool adjoint) {
+    (void)unknowns; (void)nunknowns; (void)knowns; (void)nknowns; (void)input; (void)ninput; (void)output; (void)noutput; (void)adjoint;
+    return rmc_tangent_error(instance);
+}
+{%- endif %}
+{%- endmacro %}

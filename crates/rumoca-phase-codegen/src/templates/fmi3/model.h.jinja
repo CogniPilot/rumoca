@@ -53,11 +53,16 @@
 #endif
 #include "fmi3Functions.h"
 #define FMI_EXPORT FMI3_Export
-enum ModelState { MODEL_INSTANTIATED, MODEL_INITIALIZATION, MODEL_EVENT, MODEL_CONTINUOUS, MODEL_STEP, MODEL_TERMINATED };
+{%- set dae = fmi.deployment.dae_mode %}
+{%- if dae %}
+#define RMC_DAE_LEN {{ [dae_mode.scalars, 1]|max }}
+#define RMC_ATTR_LEN {{ [dae_mode.parameter_attributes.scalars, 1]|max }}
+{%- endif %}
+enum ModelState { MODEL_INSTANTIATED,{% if dae %} MODEL_CONFIGURATION,{% endif %} MODEL_INITIALIZATION, MODEL_EVENT, MODEL_CONTINUOUS, MODEL_STEP, MODEL_TERMINATED };
 enum InterfaceType { INTERFACE_ME, INTERFACE_CS };
 {{ storage_lengths(solve) }}
 {{- lane_status_type(me_refresh) }}
-typedef struct { bool assertions_initialized; bool assertion_failed; bool parameters_dirty; bool rmc_nonfinite; fmi3InstanceEnvironment environment; fmi3LogMessageCallback logger; double time; double tolerance; double rmc_cs_substep; double y[Y_LEN]; double p[P_LEN]; double derivative[STATE_LEN]; enum ModelState state; enum InterfaceType type;{{ text_fields(fmi_text_starts) }}{{ warning_fields(solve, fmi) }}{{ workspace_fields(me_refresh) }}{{ event_fields(fmi) }} } ModelInstance;
+typedef struct { bool assertions_initialized; bool assertion_failed; bool parameters_dirty; bool rmc_nonfinite; fmi3InstanceEnvironment environment; fmi3LogMessageCallback logger; double time; double tolerance; double rmc_cs_substep; double y[Y_LEN]; double p[P_LEN]; double derivative[STATE_LEN];{% if dae %} bool rmc_dae_mode; double rmc_dae_switch; double rmc_dae_res[RMC_DAE_LEN]; double rmc_attr[RMC_ATTR_LEN];{% endif %} enum ModelState state; enum InterfaceType type;{{ text_fields(fmi_text_starts) }}{{ warning_fields(solve, fmi) }}{{ workspace_fields(me_refresh) }}{{ event_fields(fmi) }} } ModelInstance;
 {{ event_now(fmi) }}
 {{ kernel_declarations(me_refresh) }}{{ linear_solve_kernel() }}
 {% if fmi_constant_parameters|default([])|length > 0 -%}

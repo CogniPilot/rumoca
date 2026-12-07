@@ -272,9 +272,23 @@ fn index_family_rows<'dae>(
     rows: &mut HashMap<UnknownId<'dae>, ScalarRowSource<'dae>>,
     span: Span,
 ) -> Result<usize, LowerError> {
+    for source in family_row_sources(view, family) {
+        insert_matched_row(matching, row, source, rows, span)?;
+        row += 1;
+    }
+    Ok(row)
+}
+
+/// The scalar rows of a structured family in row order: per domain point,
+/// one row per body, each with its point's index values.
+pub(super) fn family_row_sources<'dae>(
+    view: dae::DaeView<'dae>,
+    family: dae::StructuredFamilyView<'dae>,
+) -> Vec<ScalarRowSource<'dae>> {
     let domain = view
         .domain(family.domain())
         .expect("checked family domain resolves");
+    let mut sources = Vec::with_capacity(family.scalar_rows() as usize);
     for point in 0..domain.scalar_count() as usize {
         let values = domain
             .structured()
@@ -286,21 +300,14 @@ fn index_family_rows<'dae>(
                 .scalar_view()
                 .body_scalar(point, domain.extents())
                 .expect("checked family view projects its domain point");
-            insert_matched_row(
-                matching,
-                row,
-                ScalarRowSource {
-                    expression: body,
-                    scalar,
-                    domain_point: Some((family.domain(), values.clone())),
-                },
-                rows,
-                span,
-            )?;
-            row += 1;
+            sources.push(ScalarRowSource {
+                expression: body,
+                scalar,
+                domain_point: Some((family.domain(), values.clone())),
+            });
         }
     }
-    Ok(row)
+    sources
 }
 
 fn insert_matched_row<'dae>(

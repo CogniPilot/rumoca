@@ -287,6 +287,18 @@ pub(super) fn used_by(
     typed_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
     inlined_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
 ) -> ExtremumDemand {
+    used_by_with_blocks(problem, artifacts, typed_calls, inlined_calls, &[])
+}
+
+/// [`used_by`], together with further program blocks the target renders (the
+/// fmi-ls-dae DAE mode).
+pub(super) fn used_by_with_blocks(
+    problem: &rumoca_ir_solve::SolveProblem,
+    artifacts: &rumoca_ir_solve::SolveArtifacts,
+    typed_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
+    inlined_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
+    blocks: &[std::sync::Arc<rumoca_ir_solve::ScalarProgramBlock>],
+) -> ExtremumDemand {
     use rumoca_ir_solve::{BinaryOp, LinearOp, LinearOpSliceKind, SolveVisitor};
 
     struct Uses(ExtremumDemand);
@@ -360,6 +372,9 @@ pub(super) fn used_by(
     let mut uses = Uses(ExtremumDemand::default());
     let Ok(()) = uses.visit_solve_problem(problem);
     let Ok(()) = uses.visit_solve_artifacts(artifacts);
+    for block in blocks {
+        let Ok(()) = uses.visit_scalar_program_block(block);
+    }
     if let Some(table) = typed_calls {
         let Ok(()) = uses.visit_pure_call_table(table);
     }

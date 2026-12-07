@@ -43,12 +43,14 @@ pub struct FmiCCodegenView {
     state_reinitializations: Vec<bool>,
     /// The evaluation orders of the parameter-determined discrete rows.
     discrete_order: super::static_assertions::DiscreteOrder,
+    /// The fmi-ls-dae DAE mode of the component, or why it has none.
+    dae_mode: std::sync::Arc<super::FmiDaeModeOutcome>,
 }
 
 impl FmiCodegenView {
     pub fn try_c(self) -> Result<FmiCCodegenView, FmiCCodegenError> {
         self.try_deployment(super::FmiDeploymentCapabilities::default())
-            .map_err(|error| FmiCCodegenError(error.0))?
+            .map_err(|error| FmiCCodegenError(error.profile()))?
             .try_c()
     }
 
@@ -107,6 +109,7 @@ impl FmiCCodegenView {
         .classify_quotient_seeds(&view.model.problem);
         let state_reinitializations =
             super::state_event_access::derive(&view.model.problem, view.metadata.variables());
+        let dae_mode = view.dae_mode.clone();
         let (profile, discrete_order) = view.profile()?;
         Ok(Self {
             profile,
@@ -117,6 +120,7 @@ impl FmiCCodegenView {
             update_levels,
             state_reinitializations,
             discrete_order,
+            dae_mode,
         })
     }
 }
@@ -126,7 +130,7 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
     fn try_from(value: FmiEventFreeCodegenView) -> Result<Self, Self::Error> {
         let deployment = super::FmiDeploymentCapabilities::default()
             .admit(&value.metadata)
-            .map_err(|error| FmiCCodegenError(error.0))?;
+            .map_err(|error| FmiCCodegenError(error.profile()))?;
         let (update_order, update_levels) =
             admit_kernel(&value.model, Some(&value.metadata), false)?;
         let binding_execution = super::binding_execution::BindingExecution::checked(
@@ -138,7 +142,9 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
         .classify_quotient_seeds(&value.model.problem);
         let state_reinitializations =
             super::state_event_access::derive(&value.model.problem, value.metadata.variables());
+        let dae_mode = value.dae_mode.clone();
         Ok(Self {
+            dae_mode,
             profile: Profile::EventFree(value),
             deployment,
             fixed_step: None,
@@ -350,6 +356,25 @@ impl FmiInstantiationBuffer {
 }
 
 impl FmiCCodegenView {
+    /// The fmi-ls-dae DAE mode of the component, or why it has none.
+    pub fn dae_mode(&self) -> Result<&super::FmiDaeMode, &super::FmiDaeModeError> {
+        self.dae_mode.as_ref().as_ref()
+    }
+
+    /// The first FMI 3 value reference of the DAE mode's variables: after the
+    /// state derivatives and the event indicators. The residuals, the initial
+    /// residuals and the DAE-mode switch follow in that order. `None` where
+    /// the value references do not fit FMI's 32 bits.
+    pub fn dae_value_reference_base(&self) -> Option<u32> {
+        let metadata = self.metadata();
+        let states = u32::try_from(metadata.state_variable_indices().len()).ok()?;
+        let indicators = u32::try_from(self.event_indicator_roots().len()).ok()?;
+        metadata
+            .derivative_value_reference_base_fmi3()
+            .checked_add(states)?
+            .checked_add(indicators)
+    }
+
     /// Borrow the declaration inventory admitted by this exact C profile.
     pub fn variables(&self) -> &[super::FmiVariable] {
         self.metadata().variables()

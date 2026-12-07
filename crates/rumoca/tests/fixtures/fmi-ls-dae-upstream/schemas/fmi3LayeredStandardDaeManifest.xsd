@@ -1,201 +1,126 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
-	xmlns:fmi-ls="http://fmi-standard.org/fmi-ls-manifest"
-	targetNamespace="http://fmi-standard.org/fmi-ls-manifest"
-	elementFormDefault="qualified"
-	attributeFormDefault="unqualified">
-	<xs:annotation>
-		<xs:documentation>
-			Copyright(c) 2025 - 2026 Modelica Association Project FMI.
-			All rights reserved.
+<xs:schema
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:fmi-ls="http://fmi-standard.org/fmi-ls-manifest"
+    elementFormDefault="qualified"
+    attributeFormDefault="qualified">
 
-			This file is licensed by the copyright holders under the 2-Clause BSD License
-			(https://opensource.org/licenses/BSD-2-Clause):
+    <xs:annotation>
+        <xs:documentation>
+            Copyright(c) 2025 - 2026 Modelica Association Project FMI.
+            All rights reserved.
 
-			----------------------------------------------------------------------------
-			Redistribution and use in source and binary forms, with or without
-			modification, are permitted provided that the following conditions are met:
+            This file is licensed by the copyright holders under the 2-Clause BSD License
+            (https://opensource.org/licenses/BSD-2-Clause):
 
-			- Redistributions of source code must retain the above copyright notice,
-			this list of conditions and the following disclaimer.
+            ----------------------------------------------------------------------------
+            Redistribution and use in source and binary forms, with or without
+            modification, are permitted provided that the following conditions are met:
 
-			- Redistributions in binary form must reproduce the above copyright notice,
-			this list of conditions and the following disclaimer in the documentation
-			and/or other materials provided with the distribution.
+            - Redistributions of source code must retain the above copyright notice,
+            this list of conditions and the following disclaimer.
 
-			THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-			"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-			TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
-			PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
-			CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-			EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-			PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
-			OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
-			WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
-			OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
-			ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-			----------------------------------------------------------------------------
-		</xs:documentation>
-	</xs:annotation>
+            - Redistributions in binary form must reproduce the above copyright notice,
+            this list of conditions and the following disclaimer in the documentation
+            and/or other materials provided with the distribution.
 
-	<!-- Declares the fmi-ls-name / fmi-ls-version / fmi-ls-description attributes
-	     referenced below. Same targetNamespace, hence include rather than import. -->
-	<xs:include schemaLocation="fmi3LayeredStandardManifest.xsd"/>
+            THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+            "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+            TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+            PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+            CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+            EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+            PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+            OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+            WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+            OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+            ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+            ----------------------------------------------------------------------------
+        </xs:documentation>
+    </xs:annotation>
 
-	<!--
-		Root element of the FMI-LS-DAE manifest file. This layered standard provides
-		its own root element, so the generic fmiLayeredStandardManifest of the core
-		standard is not used.
-	-->
-	<xs:element name="fmi-ls-dae">
-		<xs:complexType>
-			<xs:all>
-				<xs:element name="EnableDAE" type="fmi-ls:TEnableDAE" minOccurs="1" maxOccurs="1">
-					<xs:annotation>
-						<xs:documentation xml:lang="en">
-							References the structural parameter in the modelDescription.xml
-							that enables DAE mode.
-						</xs:documentation>
-					</xs:annotation>
-				</xs:element>
-				<xs:element name="AlgebraicVariables" type="fmi-ls:TAlgebraicVariables"
-					minOccurs="0">
-					<xs:annotation>
-						<xs:documentation xml:lang="en">
-							List of algebraic variables exposed by this DAE FMU.
-						</xs:documentation>
-					</xs:annotation>
-				</xs:element>
-				<xs:element name="ModelStructure" type="fmi-ls:TDaeModelStructure"
-					minOccurs="0">
-					<xs:annotation>
-						<xs:documentation xml:lang="en">
-							Overrides the ModelStructure in modelDescription.xml with
-							DAE-aware dependency information and residual declarations.
-						</xs:documentation>
-					</xs:annotation>
-				</xs:element>
-			</xs:all>
-			<xs:attribute ref="fmi-ls:fmi-ls-name" use="required"
-				fixed="org.fmi-standard.fmi-ls-dae"/>
-			<xs:attribute ref="fmi-ls:fmi-ls-version" use="required"/>
-			<xs:attribute ref="fmi-ls:fmi-ls-description" use="required"
-				fixed="Layered standard for DAE support in FMI."/>
-		</xs:complexType>
-	</xs:element>
+    <xs:import namespace="http://fmi-standard.org/fmi-ls-manifest"
+        schemaLocation="https://raw.githubusercontent.com/modelica/fmi-standard/main/schema/fmi3LayeredStandardManifest.xsd"/>
 
-	<!-- Space-separated list of value references -->
-	<xs:simpleType name="TValueReferenceList">
-		<xs:list itemType="xs:unsignedInt"/>
-	</xs:simpleType>
+    <xs:include schemaLocation="https://raw.githubusercontent.com/modelica/fmi-standard/main/schema/fmi3VariableDependency.xsd"/>
 
-	<!-- Single algebraic variable declaration -->
-	<xs:complexType name="TAlgebraicVariable">
-		<xs:attribute name="valueReference" type="xs:unsignedInt" use="required">
-			<xs:annotation>
-				<xs:documentation xml:lang="en">
-					Value reference of the algebraic variable in ModelVariables of
-					the modelDescription.xml.
-				</xs:documentation>
-			</xs:annotation>
-		</xs:attribute>
-	</xs:complexType>
+    <xs:element name="fmiDAEManifest">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="EnableDAEParameter" type="TVariableReference"/>
+                <xs:element name="AlgebraicVariables">
+                    <xs:complexType>
+                        <xs:sequence>
+                            <xs:element name="AlgebraicVariable" type="TVariableReference" minOccurs="0" maxOccurs="unbounded"/>
+                        </xs:sequence>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element name="InitialAlgebraicVariables" minOccurs="0">
+                    <xs:annotation>
+                        <xs:documentation xml:lang="en">
+                            Initial algebraic variables of the initialization problem in DAE mode.
+                            Required if providesDAEInitialization is true.
+                        </xs:documentation>
+                    </xs:annotation>
+                    <xs:complexType>
+                        <xs:sequence>
+                            <xs:element name="InitialAlgebraicVariable" type="TVariableReference" minOccurs="0" maxOccurs="unbounded"/>
+                        </xs:sequence>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element name="ModelStructure">
+                    <xs:complexType>
+                        <xs:sequence>
+                            <xs:element name="Output" type="fmi3Unknown" minOccurs="0" maxOccurs="unbounded"/>
+                            <xs:element name="ContinuousStateDerivative" type="fmi3Unknown" minOccurs="0" maxOccurs="unbounded"/>
+                            <xs:element name="ClockedState" type="fmi3Unknown" minOccurs="0" maxOccurs="unbounded"/>
+                            <xs:element name="InitialUnknown" type="fmi3Unknown" minOccurs="0" maxOccurs="unbounded"/>
+                            <xs:element name="EventIndicator" type="fmi3Unknown" minOccurs="0" maxOccurs="unbounded"/>
+                            <xs:element name="Residual" type="fmi3Unknown" minOccurs="0" maxOccurs="unbounded"/>
+                            <xs:element name="Invariant" type="fmi3Unknown" minOccurs="0" maxOccurs="unbounded"/>
+                            <xs:element name="InitialResidual" type="fmi3Unknown" minOccurs="0" maxOccurs="unbounded"/>
+                        </xs:sequence>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element ref="Annotations" minOccurs="0"/>
+            </xs:sequence>
+            <xs:attribute ref="fmi-ls:fmi-ls-name" use="required"
+                fixed="org.fmi-standard.fmi-ls-dae"/>
+            <xs:attribute ref="fmi-ls:fmi-ls-version" use="required"/>
+            <xs:attribute ref="fmi-ls:fmi-ls-description" use="required"
+                fixed="Layered standard for DAE support in FMI."/>
+            <xs:attribute name="providesDAEInitialization" type="xs:boolean" use="optional" default="false">
+                <xs:annotation>
+                    <xs:documentation xml:lang="en">
+                        If true, the FMU exposes its initialization problem in DAE mode
+                        as initial residuals in the initial algebraic variables.
+                    </xs:documentation>
+                </xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="providesDAESimulation" type="xs:boolean" use="optional" default="true">
+                <xs:annotation>
+                    <xs:documentation xml:lang="en">
+                        If true, the FMU provides algebraic variables and residuals for Continuous-Time Mode in DAE mode.
+                    </xs:documentation>
+                </xs:annotation>
+            </xs:attribute>
+        </xs:complexType>
+    </xs:element>
 
-	<!-- Reference to the structural parameter that enables DAE mode -->
-	<xs:complexType name="TEnableDAE">
-		<xs:attribute name="valueReference" type="xs:unsignedInt" use="required">
-			<xs:annotation>
-				<xs:documentation xml:lang="en">
-					Value reference of the structural parameter in ModelVariables of
-					the modelDescription.xml that enables DAE mode. The referenced
-					variable must be a Boolean with causality="structuralParameter"
-					and variability="tunable" or "fixed".
-				</xs:documentation>
-			</xs:annotation>
-		</xs:attribute>
-	</xs:complexType>
-
-	<!-- Container listing all algebraic variables -->
-	<xs:complexType name="TAlgebraicVariables">
-		<xs:sequence>
-			<xs:element name="AlgebraicVariable" type="fmi-ls:TAlgebraicVariable"
-				maxOccurs="unbounded"/>
-		</xs:sequence>
-	</xs:complexType>
-
-	<!-- One formulation (equation) within a Residual -->
-	<xs:complexType name="TFormulation">
-		<xs:attribute name="valueReference" type="xs:unsignedInt" use="required">
-			<xs:annotation>
-				<xs:documentation xml:lang="en">
-					Value reference of the residual variable in ModelVariables of
-					the modelDescription.xml.
-				</xs:documentation>
-			</xs:annotation>
-		</xs:attribute>
-		<xs:attribute name="index" type="xs:unsignedInt">
-			<xs:annotation>
-				<xs:documentation xml:lang="en">
-					Optional DAE index: number of times this equation must be
-					differentiated to obtain an index-1 system.
-				</xs:documentation>
-			</xs:annotation>
-		</xs:attribute>
-		<xs:attribute name="dependencies" type="fmi-ls:TValueReferenceList">
-			<xs:annotation>
-				<xs:documentation xml:lang="en">
-					Space-separated list of value references this formulation depends on.
-					If absent, dependence on all knowns is assumed.
-					If present but empty, the formulation depends on no knowns.
-				</xs:documentation>
-			</xs:annotation>
-		</xs:attribute>
-		<xs:attribute name="dependenciesKind" type="xs:string">
-			<xs:annotation>
-				<xs:documentation xml:lang="en">
-					Space-separated list of dependency kinds, one per entry in
-					'dependencies'. See dependenciesKind in the core FMI standard.
-				</xs:documentation>
-			</xs:annotation>
-		</xs:attribute>
-	</xs:complexType>
-
-	<!-- Residual equation: one or more formulations (differentiated forms of the same constraint) -->
-	<xs:complexType name="TResidual">
-		<xs:sequence>
-			<xs:element name="Formulation" type="fmi-ls:TFormulation"
-				maxOccurs="unbounded">
-				<xs:annotation>
-					<xs:documentation xml:lang="en">
-						Multiple Formulation elements within one Residual represent
-						the same constraint differentiated to successive orders.
-					</xs:documentation>
-				</xs:annotation>
-			</xs:element>
-		</xs:sequence>
-	</xs:complexType>
-
-	<!-- Structure element shared by Output, ContinuousStateDerivative, etc. -->
-	<xs:complexType name="TModelStructureElement">
-		<xs:attribute name="valueReference"   type="xs:unsignedInt" use="required"/>
-		<xs:attribute name="dependencies"     type="fmi-ls:TValueReferenceList"/>
-		<xs:attribute name="dependenciesKind" type="xs:string"/>
-	</xs:complexType>
-
-	<!--
-		DAE model structure.  Overrides the ModelStructure in modelDescription.xml
-		when present.  All standard elements retain their core FMI semantics;
-		algebraic variables may additionally appear as dependencies.
-		The Residual element is new.
-	-->
-	<xs:complexType name="TDaeModelStructure">
-		<xs:choice minOccurs="0" maxOccurs="unbounded">
-			<xs:element name="Output"                    type="fmi-ls:TModelStructureElement"/>
-			<xs:element name="ContinuousStateDerivative" type="fmi-ls:TModelStructureElement"/>
-			<xs:element name="ClockedState"              type="fmi-ls:TModelStructureElement"/>
-			<xs:element name="InitialUnknown"            type="fmi-ls:TModelStructureElement"/>
-			<xs:element name="EventIndicator"            type="fmi-ls:TModelStructureElement"/>
-			<xs:element name="Residual"                  type="fmi-ls:TResidual"/>
-		</xs:choice>
-	</xs:complexType>
+    <xs:complexType name="TVariableReference">
+        <xs:complexContent>
+            <xs:restriction base="fmi3Unknown">
+                <xs:sequence>
+                    <xs:element ref="Annotations" minOccurs="0"/>
+                </xs:sequence>
+                <xs:attribute name="valueReference" type="xs:unsignedInt" use="required">
+                    <xs:annotation>
+                        <xs:documentation xml:lang="en">
+                            Value reference of the variable in ModelVariables of the modelDescription.xml.
+                        </xs:documentation>
+                    </xs:annotation>
+                </xs:attribute>
+            </xs:restriction>
+        </xs:complexContent>
+    </xs:complexType>
 </xs:schema>
