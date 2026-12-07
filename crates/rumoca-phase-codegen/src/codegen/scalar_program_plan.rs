@@ -678,6 +678,9 @@ fn load_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
         } => match key {
             "capture_start" => Some(Value::from(capture_start as usize)),
             "capture_count" => Some(Value::from(program.capture_count)),
+            "conditional_region" => Some(Value::from_object(
+                super::event_conditional_regions::ConditionalOccurrence(Arc::clone(program)),
+            )),
             "target_widths" => Some(Value::from_serialize(&program.target_widths)),
             "result_count" => Some(Value::from(program.result_count)),
             "arms" => Some(Value::from_object(
@@ -1237,6 +1240,7 @@ pub(super) fn op_keys(op: &solve::LinearOp) -> &'static [&'static str] {
             "dst",
             "capture_start",
             "capture_count",
+            "conditional_region",
             "target_widths",
             "result_count",
             "arms",

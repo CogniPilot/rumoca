@@ -27,13 +27,13 @@ impl Hash for CallIssuer {
 /// to its issuing owner table. Retain the issuer of each occurrence, in traversal
 /// order, for as long as its key can participate in a proof.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct OperationIdentity {
+pub(crate) struct OperationIdentity {
     bytes: Box<[u8]>,
     issuers: Box<[CallIssuer]>,
 }
 
 impl OperationIdentity {
-    pub(super) fn new(ops: &[LinearOp]) -> Option<Self> {
+    pub(crate) fn new(ops: &[LinearOp]) -> Option<Self> {
         let bytes = bincode::serialize(ops).ok()?.into_boxed_slice();
         let mut issuers = CallIssuers::default();
         let Ok(()) = issuers.visit_scalar_program(0, None, ops);

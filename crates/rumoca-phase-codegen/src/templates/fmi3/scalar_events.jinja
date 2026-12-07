@@ -7,7 +7,7 @@
     order the schedule lists them. The linked runtime walks the same facts
     (rumoca-solver fmi_me/kernel/component.rs and runtime/solve_runtime/
     relation_memory.rs, discrete_rows.rs). -#}
-{%- from "fmi-c-kernel.jinja" import scalar_op, copy_history %}
+{%- from "fmi-c-kernel.jinja" import scalar_op, conditional_body, copy_history %}
 
 {%- macro initial_mode(solve, active) -%}
 {%- if solve.solve_layout.initial_event_parameter_index is not none %}m->p[{{ solve.solve_layout.initial_event_parameter_index }}] = {{ "1.0" if active else "0.0" }}; {% endif -%}
@@ -135,12 +135,12 @@ static {{ prefix }}Status {{ name }}(ModelInstance* m, bool* changed) {
 {%- endmacro %}
 
 {#- Every discrete row at the current coordinate into `values`. -#}
-{%- macro discrete_row_values(solve, prefix) %}
+{%- macro discrete_row_values(solve, prefix, outline) %}
 {%- for program in solve.discrete.rhs_plan.programs %}
     {
     double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
-{{ scalar_op(op, "values", prefix ~ "Error") }}
+{{ scalar_op(op, "values", prefix ~ "Error", outline=outline) }}
 {%- endfor %}
     }
 {%- endfor %}
@@ -179,6 +179,7 @@ static bool rmc_discrete_inputs_changed(const ModelInstance* m) {
 
 {%- macro scalar_events(solve, fmi, prefix) %}
 {%- set ev = fmi.scalar_events %}
+{%- set outline = solve.discrete.event_conditional_regions %}
 {%- set nroots = ev.roots|length %}
 {%- set nind = fmi.event_indicator_roots|length %}
 {%- set ndisc = ev.discrete_targets|length %}
@@ -455,23 +456,31 @@ static {{ prefix }}Status rmc_event_projection(ModelInstance* m, bool* changed) 
    original snapshot and write only the staged array, as inline owners do. */
 {%- set guarded_programs = solve.discrete.guarded_assignment_plan.programs %}
 #if defined(__clang__) || defined(__GNUC__)
-#define RMC_GUARDED_FRAME __attribute__((noinline))
+#define RMC_EVENT_FRAME __attribute__((noinline))
 #else
-#define RMC_GUARDED_FRAME
+#define RMC_EVENT_FRAME
 #endif
+{%- for body in outline.bodies %}
+static RMC_EVENT_FRAME {{ prefix }}Status rmc_event_conditional_{{ loop.index0 }}(ModelInstance* m, const double* fc_captures, double* result) {
+    (void)m;
+{{ conditional_body(body, prefix ~ "Error", outline=outline) }}
+    for (size_t k=0; k<{{ body.result_count }}; ++k) result[k] = fc_out[k];
+    return {{ prefix }}OK;
+}
+{%- endfor %}
 {%- for program in guarded_programs %}
 {%- if program.temporary_count >= 256 %}
-static RMC_GUARDED_FRAME {{ prefix }}Status rmc_guarded_rhs_{{ loop.index0 }}(ModelInstance* m, double* gvalues) {
+static RMC_EVENT_FRAME {{ prefix }}Status rmc_guarded_rhs_{{ loop.index0 }}(ModelInstance* m, double* gvalues) {
     (void)m;
     double r[{{ program.temporary_count }}]; (void)r;
 {%- for op in program.ops %}
-{{ scalar_op(op, "gvalues", prefix ~ "Error") }}
+{{ scalar_op(op, "gvalues", prefix ~ "Error", outline=outline) }}
 {%- endfor %}
     return {{ prefix }}OK;
 }
 {%- endif %}
 {%- endfor %}
-#undef RMC_GUARDED_FRAME
+#undef RMC_EVENT_FRAME
 
 /* discrete_rows.rs apply_discrete_rows_for_pre_snapshot: every row reads the
    pass's snapshot, a row writing an overridden relation memory keeps the
@@ -485,7 +494,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool memory_row[{{ ndisc }}] = { {% for row in ev.condition_memory_rows %}{{ "true" if row else "false" }},{% endfor %} };
     double values[{{ ndisc }}];
-{{- discrete_row_values(solve, prefix) }}
+{{- discrete_row_values(solve, prefix, outline) }}
 {%- endif %}
 {%- if nguard > 0 %}
     /* guarded_assignments.rs: every guarded owner reads the same snapshot as
@@ -511,7 +520,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
 {%- else %}
         double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}]; (void)r;
 {%- for op in program.ops %}
-{{ scalar_op(op, "gvalues", prefix ~ "Error") }}
+{{ scalar_op(op, "gvalues", prefix ~ "Error", outline=outline) }}
 {%- endfor %}
 {%- endif %}
     }
@@ -590,7 +599,7 @@ static {{ prefix }}Status rmc_observation_rows(ModelInstance* m, bool* changed) 
     static const size_t targets[{{ ndisc }}] = { {% for target in ev.discrete_targets %}{{ target }},{% endfor %} };
     static const bool observed[{{ ndisc }}] = { {% for row in ev.observation_rows %}{{ "true" if row else "false" }},{% endfor %} };
     double values[{{ ndisc }}];
-{{- discrete_row_values(solve, prefix) }}
+{{- discrete_row_values(solve, prefix, outline) }}
     for (size_t d = 0; d < {{ ndisc }}; ++d) {
         if (!observed[d]) continue;
         *changed |= memcmp(&m->p[targets[d]], &values[d], sizeof(double)) != 0;

@@ -24,6 +24,7 @@ mod random_programs;
 mod register_packing;
 mod seed_invariance;
 mod shared_values;
+pub(crate) use shared_values::operation_identity::OperationIdentity;
 
 pub(crate) use shared_values::{check_same_output, check_same_output_transformed};
 

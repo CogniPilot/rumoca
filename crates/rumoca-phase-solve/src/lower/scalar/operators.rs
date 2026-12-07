@@ -620,6 +620,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         operands: dae::ExpressionOperands<'dae>,
         scalar: usize,
         span: Span,
+        track_activation: bool,
     ) -> Result<solve::Reg, LowerError> {
         let operands = operands.conditional().ok_or_else(|| {
             LowerError::contract("conditional operands have no checked branch shape", span)
@@ -636,6 +637,16 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 }
                 None => conditions.push((condition, condition_value, value)),
             }
+        }
+        // The eager event path has already proved the operands total. Its
+        // assignments read one snapshot and can share the enclosing scope.
+        if !track_activation {
+            let mut selected = self.expression(fallback, scalar)?;
+            for (_, condition_value, value) in conditions.into_iter().rev() {
+                let value = self.expression(value, scalar)?;
+                selected = self.select(condition_value, value, selected, span)?;
+            }
+            return Ok(selected);
         }
         for (condition, condition_value, _) in &conditions {
             self.push_activation(*condition, *condition_value, false);

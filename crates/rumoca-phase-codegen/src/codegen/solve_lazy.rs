@@ -1053,6 +1053,7 @@ const DISCRETE_KEYS: &[&str] = &[
     "post_commit_assignment_runtime_rows",
     "rhs",
     "rhs_plan",
+    "event_conditional_regions",
     "update_targets",
     "pre_modes",
     "observation_refresh",
@@ -1062,6 +1063,7 @@ const DISCRETE_KEYS: &[&str] = &[
 struct DiscretePlans {
     rhs: Value,
     rhs_plan: Value,
+    event_conditional_regions: std::sync::OnceLock<Value>,
     runtime_assignment_plan: Value,
     post_commit_assignment_plan: Value,
     guarded_assignment_plan: Value,
@@ -1098,6 +1100,7 @@ impl DiscretePlans {
         Ok(Self {
             rhs: scalar_program_block_value(Arc::new(scalar.rhs)),
             rhs_plan: plan_value(&discrete.rhs)?,
+            event_conditional_regions: std::sync::OnceLock::new(),
             runtime_assignment_plan: plan_value(&discrete.runtime_assignment_rhs)?,
             post_commit_assignment_plan: plan_value(&discrete.post_commit_assignment_rhs)?,
             guarded_assignment_plan: guarded_assignment_plan(discrete)?,
@@ -1198,6 +1201,14 @@ fn discrete_value(handle: SolveRenderHandle) -> Result<Value, CodegenError> {
     let plans = DiscretePlans::build(&handle.problem().discrete)?;
     Ok(lazy_map(DISCRETE_KEYS, move |key| {
         let discrete = &handle.problem().discrete;
+        if key == "event_conditional_regions" {
+            return Some(
+                plans
+                    .event_conditional_regions
+                    .get_or_init(|| super::event_conditional_regions::catalog_value(discrete))
+                    .clone(),
+            );
+        }
         plans
             .planned(key)
             .or_else(|| discrete_row_field(discrete, key))
