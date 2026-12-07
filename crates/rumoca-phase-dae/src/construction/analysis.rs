@@ -698,6 +698,19 @@ impl PlannedRole {
 
 pub(super) struct RecordEquationPlan {
     pub(super) fields: Vec<RecordEquationFieldPlan>,
+    pub(super) aggregate: RecordAggregate,
+}
+
+/// The values an equation's aggregate projections read.
+pub(super) enum RecordAggregate {
+    /// The right side, lowered once; [`RecordEquationFieldValue::AggregateProjection`]
+    /// starts at its root.
+    Whole,
+    /// Record values the equation holds as separate expressions (the calls of
+    /// a record-value array literal on either side, or the one value of a
+    /// `fill`), each lowered once;
+    /// [`RecordEquationFieldValue::ValueProjection`] names one by position.
+    Values(Vec<Expression>),
 }
 
 pub(super) struct RecordEquationFieldPlan {
@@ -707,6 +720,11 @@ pub(super) struct RecordEquationFieldPlan {
 
 pub(super) enum RecordEquationFieldValue {
     AggregateProjection(Box<[RecordProjectionStep]>),
+    /// A projection of the plan's `value`-th [`RecordAggregate::Values`] entry.
+    ValueProjection {
+        value: usize,
+        projection: Box<[RecordProjectionStep]>,
+    },
     Coordinate(VarName),
 }
 
