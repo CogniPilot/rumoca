@@ -30,9 +30,17 @@ env:
 
 # Prevent duplicate runs
 concurrency:
-  # Every main commit needs its own measured snapshot; only PR supersessions cancel.
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'v0.10.3' || github.head_ref || format('{0}-{1}', github.ref_name, github.sha) }}
-  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+  # A newer push supersedes the older run of the same PR, and a newer main push
+  # the older main run: only the newest main is measured. A PR whose base main
+  # run was superseded reads its MSL baseline as "not compared, rebase onto
+  # main" (.github/scripts/msl-main-baseline.mjs), not as a failure. A
+  # superseded main run's Pages deploy skips (deploy-pages checks main's head)
+  # or, if cancelled mid-deploy, is redone by the next green main. Tags and the
+  # pinned recovery keep a group of their own. A PR's group is named by its
+  # number, never by its branch: a fork PR from a branch called `main` must not
+  # share (and cancel) main's group.
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'v0.10.3' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || format('{0}-{1}', github.ref_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
 
 permissions:
   actions: read
@@ -558,15 +566,9 @@ jobs:
           choco install xsltproc -y --no-progress
           xmllint --version
 
-      - name: Cache rustup toolchain
-        uses: actions/cache@v5
-        continue-on-error: true
-        with:
-          path: |
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
-          key: ${{ runner.os }}-rustup-test-v2-${{ hashFiles('rust-toolchain.toml') }}
-
+      # No rustup cache: its three entries (about 1.6 GB together) were evicted
+      # before reuse in the 10 GB repository cache, so the minimal-profile
+      # install below ran cold anyway.
       - name: Install Rust
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -1428,6 +1430,11 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f'openmodelica={locked["rev"]}-{digest}\n')
           PY
+          # The MSL artifacts closure is keyed on its derivation, not on the
+          # commit: a commit that leaves the MSL inputs alone restores the same
+          # 2 GB entry instead of writing a new one.
+          msl_drv=$(nix eval --raw .#msl-artifacts.drvPath)
+          echo "msl_artifacts=$(basename "$msl_drv" .drv)" >> "$GITHUB_OUTPUT"
 
       - name: Restore OpenModelica closure cache
         uses: actions/cache@v5
@@ -1438,12 +1445,13 @@ jobs:
             openmodelica-cli-closure-v1-${{ runner.os }}-
 
       - name: Restore MSL artifacts closure cache
-        uses: actions/cache@v5
+        id: msl-closure-cache
+        uses: actions/cache/restore@v5
         with:
           path: target/nix-cache/msl-artifacts-closure.nar.zst
-          key: msl-artifacts-closure-v1-${{ runner.os }}-${{ env.CI_SOURCE_SHA }}
+          key: msl-artifacts-closure-v2-${{ runner.os }}-${{ steps.nix-cache-keys.outputs.msl_artifacts }}
           restore-keys: |
-            msl-artifacts-closure-v1-${{ runner.os }}-
+            msl-artifacts-closure-v2-${{ runner.os }}-
 
       - name: Import cached Nix closures
         shell: bash
@@ -1490,6 +1498,15 @@ jobs:
           export_closure \
             result-msl-artifacts \
             target/nix-cache/msl-artifacts-closure.nar.zst
+
+      # Saved from main only, and only when the derivation's entry is missing:
+      # PR entries would count against the same 10 GB and evict main's.
+      - name: Save MSL artifacts closure cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.msl-closure-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: target/nix-cache/msl-artifacts-closure.nar.zst
+          key: msl-artifacts-closure-v2-${{ runner.os }}-${{ steps.nix-cache-keys.outputs.msl_artifacts }}
 
       - name: Upload OpenModelica closure
         uses: actions/upload-artifact@v6
@@ -2682,6 +2699,7 @@ jobs:
           shared-key: wasm
           cache-on-failure: true
           cache-targets: false
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Build optimized npm packages
         # BOTH packages compile Modelica and emit code from every IR
@@ -2876,6 +2894,7 @@ jobs:
           shared-key: wasm
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Run playground CI gate
         run: cargo xtask playground test

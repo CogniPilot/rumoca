@@ -148,6 +148,9 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f'openmodelica={locked["rev"]}-{digest}\n')
           PY
+          # Same derivation key as ci.yml's nix-build-msl: one shared entry.
+          msl_drv=$(nix eval --raw .#msl-artifacts.drvPath)
+          echo "msl_artifacts=$(basename "$msl_drv" .drv)" >> "$GITHUB_OUTPUT"
 
       - name: Restore OpenModelica closure cache
         uses: actions/cache@v5
@@ -161,9 +164,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: target/nix-cache/msl-artifacts-closure.nar.zst
-          key: msl-artifacts-closure-v1-${{ runner.os }}-${{ github.sha }}
+          key: msl-artifacts-closure-v2-${{ runner.os }}-${{ steps.nix-cache-keys.outputs.msl_artifacts }}
           restore-keys: |
-            msl-artifacts-closure-v1-${{ runner.os }}-
+            msl-artifacts-closure-v2-${{ runner.os }}-
 
       - name: Import cached Nix closures
         shell: bash

@@ -47,9 +47,21 @@ test('closing a PR triggers CI so its concurrency group cancels the PR runs', ()
   const trigger = ci.slice(ci.indexOf('  pull_request:\n'), ci.indexOf('  workflow_dispatch:\n'));
   assert.match(trigger, /branches: \['main'\]/);
   assert.match(trigger, /types: \[opened, synchronize, reopened, closed\]/);
-  // Main pushes keep their own group per commit and are never cancelled.
-  assert.match(ci, /group: \$\{\{ github\.workflow \}\}-\$\{\{ .*github\.head_ref \|\| format\('\{0\}-\{1\}', github\.ref_name, github\.sha\) \}\}/);
-  assert.match(ci, /cancel-in-progress: \$\{\{ github\.event_name != 'push' \|\| github\.ref != 'refs\/heads\/main' \}\}/);
+  // Main pushes share one group, so a newer main push cancels the older main
+  // run; a tag keeps a group per commit and is never cancelled.
+  assert.match(ci, /cancel-in-progress: \$\{\{ github\.event_name != 'push' \|\| github\.ref == 'refs\/heads\/main' \}\}/);
+});
+
+test('a PR group can never equal the main group, whatever the PR branch is called', () => {
+  const group = ci.match(/^  group: (.*)$/m)?.[1];
+  assert.ok(group, 'the workflow has a concurrency group');
+  // A PR is named by its number, so a fork branch called `main` gets `pr-<n>`.
+  assert.ok(!group.includes('head_ref'), group);
+  assert.ok(group.includes("github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)"), group);
+  // The only way to the `main` group is a push to refs/heads/main.
+  const mainTerms = group.match(/\([^()]*'main'\)/g) ?? [];
+  assert.deepEqual(mainTerms, ["(github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main')"]);
+  assert.equal(group.split("'main'").length - 1, 1, group);
 });
 
 test('every CI job is skipped for the PR-closed event', () => {

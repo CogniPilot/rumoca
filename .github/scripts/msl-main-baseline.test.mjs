@@ -109,6 +109,17 @@ test('only a completed main without a usable snapshot resolves to unavailable; e
   await assert.rejects(resolveMainArtifact({ github: api(() => [], () => []), repo, sha: MAIN, timeoutMs: 0 }), /baseline pending/);
 });
 
+test('a main run a newer main push cancelled resolves to unavailable, not pending or failed', async () => {
+  // ci.yml cancels a superseded main run; a PR based on that main then reads it
+  // as "not compared, rebase", exactly as a main that produced no snapshot.
+  const superseded = run({ conclusion: 'cancelled' });
+  assert.deepEqual(await resolveMainArtifact({ github: api(() => [superseded], () => []), repo, sha: MAIN }),
+    { unavailable: 'main baseline unavailable for ' + MAIN + ': main CI produced no MSL snapshot; rebase onto main' });
+  // A cancelled run that already uploaded its snapshot still supplies it.
+  assert.deepEqual(await resolveMainArtifact({ github: api(() => [superseded], () => [artifact()]), repo, sha: MAIN }),
+    { artifact: binding });
+});
+
 test('re-measurement on a PR resolves tested main without failing on a main that has no snapshot', () => {
   const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const step = ci.slice(ci.indexOf('- name: Resolve tested main for re-measurement'),
@@ -426,14 +437,14 @@ test('executed Actions comparison step fails red on loss and passes equal result
   }
 });
 
-test('CI removes checked-in report fallback, preserves main runs and failure comments', () => {
+test('CI removes checked-in report fallback, cancels superseded main runs and keeps failure comments', () => {
   const workflow = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const summary = workflow.split('- name: Generate MSL PR summary comment')[1].split('- name: Check PR model losses')[0];
   assert.match(summary, /--baseline target\/msl\/pr-main-baseline\/msl_quality_current.json/);
   assert.doesNotMatch(summary, /crates\/rumoca-test-msl|target\/msl\/baselines|if \[\[/);
   assert.match(workflow, /Record full main MSL snapshot\n\s+if:.*always\(\)/);
-  assert.match(workflow, /github.head_ref \|\| format\('\{0\}-\{1\}', github.ref_name, github.sha\)/);
-  assert.match(workflow, /cancel-in-progress:.*github.event_name != 'push' \|\| github.ref != 'refs\/heads\/main'/);
+  assert.match(workflow, /format\('pr-\{0\}', github.event.pull_request.number\) \|\| \(github.event_name == 'push' && github.ref == 'refs\/heads\/main' && 'main'\) \|\| format\('\{0\}-\{1\}', github.ref_name, github.sha\)/);
+  assert.match(workflow, /cancel-in-progress:.*github.event_name != 'push' \|\| github.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /retention-days:.*90 \|\| 7/);
   assert.match(workflow, /const body = report.startsWith\(marker\)/);
 });
