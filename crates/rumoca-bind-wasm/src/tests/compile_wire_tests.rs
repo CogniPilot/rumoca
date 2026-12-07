@@ -34,6 +34,9 @@ fn compile_payload_roundtrips_through_canonical_dae_decoder() {
 
 #[test]
 fn a_source_that_names_an_embedded_package_compiles_when_asked_for() {
+    let _lock = crate::NUMERICS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let source = "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;";
     let refused = compile_source_in_session(&mut Session::default(), source, "UsesClip")
         .expect_err("the numerics are off a user's path by default");

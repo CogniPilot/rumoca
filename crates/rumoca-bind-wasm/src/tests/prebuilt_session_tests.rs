@@ -205,3 +205,32 @@ fn prebuilt_loader_checks_payload_integrity_checked_dae_replay_and_options() {
     assert!(export_prebuilt_artifact("model Broken", "Broken", "{}").is_err());
     assert!(load("{}", SOURCE, "Prebuilt", &sources(), "{}").is_err());
 }
+
+#[test]
+fn a_prebuilt_artifact_follows_the_numerics_switch() {
+    let _guard = session_test_guard();
+    let _lock = crate::NUMERICS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let source = "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;";
+    let refused = export_prebuilt_artifact(source, "UsesClip", "{}")
+        .expect_err("the numerics are off a user's path by default");
+    assert!(
+        format!("{refused:?}").contains("--numerics"),
+        "the refusal says how to add them: {refused:?}"
+    );
+    set_numerics(true);
+    let exported = export_prebuilt_artifact(source, "UsesClip", "{}");
+    let key = prebuilt_artifact_key(source, "UsesClip", "{}");
+    set_numerics(false);
+    let artifact = exported.unwrap();
+    let key: Value = serde_json::from_str(&key.unwrap()).unwrap();
+    assert_eq!(
+        key["numerics"], true,
+        "the switch is part of the artifact key"
+    );
+    let error = load(&artifact, source, "UsesClip", "{}", "{}")
+        .err()
+        .expect("an artifact built with the numerics does not load with them off");
+    assert!(format!("{error:?}").contains("mismatch"), "{error:?}");
+}

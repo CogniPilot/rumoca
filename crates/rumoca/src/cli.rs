@@ -1121,7 +1121,7 @@ fn run_configured_simulation(args: SimCommandArgs) -> Result<()> {
                     .map(|path| path.to_string_lossy().to_string())
                     .collect(),
                 retain_parameter_guards: false,
-                numerics: false,
+                numerics: args.model_options.numerics,
             },
         };
         init_debug_tracing(&args.diagnostics)?;
@@ -1160,6 +1160,7 @@ fn run_configured_simulation(args: SimCommandArgs) -> Result<()> {
             scene_asset_dir,
             source_roots,
             debug: trace_requests_viewer(&args.diagnostics),
+            numerics: args.model_options.numerics,
         },
     )?)
 }

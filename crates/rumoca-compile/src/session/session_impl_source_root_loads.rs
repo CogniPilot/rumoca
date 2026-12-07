@@ -8,6 +8,11 @@ impl Session {
         self.embedded_numerics.user_numerics = user_numerics;
     }
 
+    /// Whether user documents may load the embedded numerics packages.
+    pub fn user_numerics(&self) -> bool {
+        self.embedded_numerics.user_numerics
+    }
+
     /// Plan the next dependency-loading wave from the user source and the
     /// canonical sources already in this session. Call again after loading
     /// the returned paths until the load list is empty. Loaded roots and
@@ -358,6 +363,9 @@ impl EmbeddedNumericsAccess {
     /// The note for an unresolved reference to a withheld package, if
     /// `message` names one.
     pub(crate) fn note_for(&self, message: &str) -> Option<String> {
+        if self.user_numerics {
+            return None;
+        }
         let named = self
             .withheld
             .iter()
@@ -368,5 +376,20 @@ impl EmbeddedNumericsAccess {
              source root (on MODELICAPATH, or in a binding's source-root paths)"
                 .to_string()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EmbeddedNumericsAccess;
+
+    #[test]
+    fn a_withheld_package_has_no_note_once_the_numerics_are_on() {
+        let mut access = EmbeddedNumericsAccess::new(false);
+        access.withhold("MathUtilities");
+        let message = "unresolved function call: 'Rumoca.MathUtilities.clip'";
+        assert!(access.note_for(message).is_some());
+        access.user_numerics = true;
+        assert_eq!(access.note_for(message), None);
     }
 }

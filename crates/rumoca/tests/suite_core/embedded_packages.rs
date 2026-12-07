@@ -123,3 +123,52 @@ end Rumoca;
     );
     assert_eq!(simulated_y(&own, None), 7.0);
 }
+
+/// Run `rumoca` with `args` on a scenario that simulates `UsesClip`, with
+/// nothing on `MODELICAPATH` and an empty cache.
+fn scenario_run(args: &[&str], numerics: bool) -> std::process::Output {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("UsesClip.mo"), MODEL).unwrap();
+    let scenario = dir.path().join("rumoca-scenario.toml");
+    std::fs::write(
+        &scenario,
+        "source_roots = []\n\n[model]\nfile = \"UsesClip.mo\"\nname = \"UsesClip\"\n\n\
+         [rumoca]\ntask = \"simulate\"\nversion = \"1\"\n\n[sim]\nt_end = 1\n",
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rumoca"));
+    command
+        .env_remove("MODELICAPATH")
+        .args(args)
+        .arg("--config")
+        .arg(&scenario)
+        .arg("--cache-dir")
+        .arg(dir.path().join("cache"));
+    if numerics {
+        command.arg("--numerics");
+    }
+    command
+        .output()
+        .unwrap_or_else(|err| panic!("run rumoca {args:?}: {err}"))
+}
+
+#[test]
+fn a_scenario_run_asks_for_the_numerics_with_the_flag() {
+    let refused = scenario_run(&["sim"], false);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && stderr.contains("--numerics"),
+        "without the flag the scenario run is refused with the note: {stderr}"
+    );
+    let output = scenario_run(&["sim"], true);
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn a_scenario_benchmark_asks_for_the_numerics_with_the_flag() {
+    let bench = ["sim", "bench", "--iterations", "1", "--json"];
+    let refused = scenario_run(&bench, false);
+    assert!(!refused.status.success(), "{refused:?}");
+    let output = scenario_run(&bench, true);
+    assert!(output.status.success(), "{output:?}");
+}

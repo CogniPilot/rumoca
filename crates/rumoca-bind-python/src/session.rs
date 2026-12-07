@@ -96,10 +96,11 @@ impl Session {
     /// `model.simulate(..., config=config)`. (The scenario's `t_end` is the sim
     /// span, supplied to `simulate(t=...)`, so it is not part of `config`.)
     #[classmethod]
-    #[pyo3(signature = (path))]
+    #[pyo3(signature = (path, *, numerics=false))]
     fn from_scenario(
         _cls: &Bound<'_, PyType>,
         path: &Bound<'_, PyAny>,
+        numerics: bool,
     ) -> ApiResult<(Session, Model, SimConfig)> {
         let path = crate::scenario::path_string(path)?;
         let scenario_path = Path::new(&path);
@@ -125,7 +126,7 @@ impl Session {
             .map(|root| base.join(root).to_string_lossy().into_owned())
             .collect();
 
-        let mut session = Self::build(roots, false);
+        let mut session = Self::build(roots, numerics);
         let model = session.load_file(&model_path, Some(model_name.as_str()))?;
         let config = SimConfig {
             solver: config.sim.solver,
