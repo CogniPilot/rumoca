@@ -200,11 +200,6 @@ fn find_mo_files(msl_dir: &Path) -> Vec<PathBuf> {
         .filter(|e| {
             let path = e.path();
             let path_str = path.to_string_lossy();
-            let top_package = path
-                .strip_prefix(msl_dir)
-                .ok()
-                .and_then(|relative| relative.components().next())
-                .and_then(|component| component.as_os_str().to_str());
             let is_unversioned_alias = path
                 .strip_prefix(msl_dir)
                 .ok()
@@ -220,7 +215,9 @@ fn find_mo_files(msl_dir: &Path) -> Vec<PathBuf> {
                 && path.extension().is_some_and(|ext| ext == "mo")
                 && !path_str.contains("Obsolete")
                 && !path_str.contains("ModelicaTestConversion")
-                && discovers_top_package(top_package, &included)
+                && path
+                    .strip_prefix(msl_dir)
+                    .is_ok_and(|relative| discovers_source(relative, &included))
                 && !is_unversioned_alias
         })
         .map(|e| e.path().to_path_buf())
@@ -242,37 +239,64 @@ fn opt_in_library(top_package: &str) -> Option<&'static str> {
     })
 }
 
-/// Whether sources under `top_package` are discovered: every directory except
-/// an opt-in library the run does not include.
-fn discovers_top_package(top_package: Option<&str>, included: &[String]) -> bool {
-    match top_package.and_then(opt_in_library) {
-        Some(library) => included.iter().any(|name| name == library),
-        None => true,
-    }
+/// Whether the source at `relative` (to the MSL root) is discovered: every
+/// file except one in an opt-in library the run does not include, or in an
+/// included library's `Resources` tree, which holds tool inputs (FMU sources,
+/// scripts, documentation) rather than library classes.
+fn discovers_source(relative: &Path, included: &[String]) -> bool {
+    let mut components = relative
+        .components()
+        .filter_map(|component| component.as_os_str().to_str());
+    let Some(library) = components.next().and_then(opt_in_library) else {
+        return true;
+    };
+    included.iter().any(|name| name == library)
+        && !components.any(|component| component == "Resources")
 }
 
 #[test]
 fn an_opt_in_library_is_discovered_only_when_included() {
-    let none: [String; 0] = [];
-    let buildings = ["Buildings".to_string()];
-    let modelica_test = ["ModelicaTest".to_string()];
-    for top in ["Buildings", "Buildings 14.0.0"] {
-        assert!(!discovers_top_package(Some(top), &none), "{top}");
-        assert!(discovers_top_package(Some(top), &buildings), "{top}");
-        assert!(!discovers_top_package(Some(top), &modelica_test), "{top}");
+    let discovers = |path: &str, included: &[&str]| {
+        let included: Vec<String> = included.iter().map(|name| name.to_string()).collect();
+        discovers_source(Path::new(path), &included)
+    };
+    for path in ["Buildings/package.mo", "Buildings 14.0.0/Fluid/package.mo"] {
+        assert!(!discovers(path, &[]), "{path}");
+        assert!(discovers(path, &["Buildings"]), "{path}");
+        assert!(!discovers(path, &["ModelicaTest"]), "{path}");
     }
-    for top in ["ModelicaTest", "ModelicaTest 4.1.0"] {
-        assert!(!discovers_top_package(Some(top), &buildings), "{top}");
-        assert!(discovers_top_package(Some(top), &modelica_test), "{top}");
+    for path in ["ModelicaTest/package.mo", "ModelicaTest 4.1.0/Math.mo"] {
+        assert!(!discovers(path, &["Buildings"]), "{path}");
+        assert!(discovers(path, &["ModelicaTest"]), "{path}");
     }
-    for top in [
-        "Modelica 4.1.0",
-        "ModelicaServices 4.1.0",
+    for path in [
+        "Modelica 4.1.0/package.mo",
+        "ModelicaServices 4.1.0/package.mo",
         "Complex.mo",
-        "BuildingsExtra",
+        "BuildingsExtra/package.mo",
     ] {
-        assert!(discovers_top_package(Some(top), &none), "{top}");
+        assert!(discovers(path, &[]), "{path}");
     }
+}
+
+#[test]
+fn an_included_library_resources_tree_is_not_source() {
+    let buildings = ["Buildings".to_string()];
+    for path in [
+        "Buildings/Resources/src/ThermalZones/EnergyPlus_9_6_0/FMUs/RoomModel.mo",
+        "Buildings/Resources/Scripts/travis/SpawnTest.mo",
+    ] {
+        assert!(!discovers_source(Path::new(path), &buildings), "{path}");
+    }
+    assert!(discovers_source(
+        Path::new("Buildings/Fluid/Movers/package.mo"),
+        &buildings
+    ));
+    // The MSL's own tree is discovered exactly as before.
+    assert!(discovers_source(
+        Path::new("Modelica 4.1.0/Resources/Images/Media/UsersGuide/Demo.mo"),
+        &buildings
+    ));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
