@@ -19,6 +19,9 @@ pub enum PassedCallInputSource {
     /// writes registers and outputs; a binding run commits its outputs after
     /// the program), so at the call they hold the values the load read.
     Parameters { start: usize },
+    /// A contiguous read of model coordinates at entry, passed to a call
+    /// that cannot invoke an observer while it is reading them.
+    Coordinates { start: usize },
     /// `count` positive zeros, which the range's `TensorFill` of a `+0.0`
     /// constant wrote.
     Zeros,
@@ -40,13 +43,13 @@ pub struct PassedCallInput {
     pub defined_by: usize,
 }
 
-/// The inputs of the top-level pure calls of `program` whose range is
+/// The inputs of the pure calls of a single scalar program whose range is
 /// defined, entirely, by one earlier top-level operation, either a one-lane
-/// `TensorLoad` of parameters or a one-lane `TensorFill` of a `+0.0`
+/// `TensorLoad` of stable model storage or a one-lane `TensorFill` of a `+0.0`
 /// constant, and whose registers no other operation reads while they hold
-/// those values (nor another input of the same call). Ranges inside nested
-/// regions are not considered. Empty when an operation's reads cannot be
-/// validated.
+/// those values (nor another input of the same call). Conditional arms and
+/// fold regions have separate register files. Each must be checked with its
+/// own operations. Empty when an operation's reads cannot be validated.
 #[must_use]
 pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
     let Some(reads) = program
@@ -57,28 +60,39 @@ pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
         return Vec::new();
     };
     let mut passed = Vec::new();
+    // A renderer can defer committing scalar outputs. At entry there are
+    // no pending stores that could change Y between staging and the call.
+    let first_non_load = program.iter().position(|op| {
+        !matches!(
+            op,
+            LinearOp::TensorLoad { .. }
+                | LinearOp::Const { .. }
+                | LinearOp::LoadY { .. }
+                | LinearOp::LoadP { .. }
+                | LinearOp::LoadSeed { .. }
+                | LinearOp::LoadTime { .. }
+        )
+    });
     for (call, op) in program.iter().enumerate() {
-        let (starts, widths): (&[Reg], Vec<usize>) = match op {
+        let (starts, types, observable) = match op {
             LinearOp::PureCall {
                 input_starts, site, ..
             } => (
                 input_starts,
-                site.inputs()
-                    .iter()
-                    .map(|ty| ty.scalar_count() as usize)
-                    .collect(),
+                site.inputs(),
+                site.has_execution_obligations(),
             ),
             LinearOp::PureCallDirectional {
                 input_starts, site, ..
             } => (
                 input_starts,
-                site.inputs()
-                    .iter()
-                    .map(|ty| ty.scalar_count() as usize)
-                    .collect(),
+                site.inputs(),
+                site.has_execution_obligations(),
             ),
             _ => continue,
         };
+        let widths: Vec<_> = types.iter().map(|ty| ty.scalar_count() as usize).collect();
+        let stable_coordinates = Some(call) == first_non_load && !observable;
         for (input, (&start, &count)) in starts.iter().zip(&widths).enumerate() {
             if count == 0 || overlaps_other_input(starts, &widths, input) {
                 continue;
@@ -86,7 +100,8 @@ pub fn passed_pure_call_inputs(program: &[LinearOp]) -> Vec<PassedCallInput> {
             let Some(defined_by) = sole_definition(program, call, start, count) else {
                 continue;
             };
-            let Some(source) = source_of(program, defined_by, start, count) else {
+            let Some(source) = source_of(program, defined_by, start, count, stable_coordinates)
+            else {
                 continue;
             };
             if read_elsewhere(program, &reads, (defined_by, call), start, count) {
@@ -132,18 +147,25 @@ fn source_of(
     defined_by: usize,
     start: Reg,
     count: usize,
+    stable_coordinates: bool,
 ) -> Option<PassedCallInputSource> {
     match &program[defined_by] {
         LinearOp::TensorLoad {
             dst_start,
-            input: TensorInputKind::P,
+            input,
             input_start,
             count: loaded,
             seed_start: None,
             lanes: 1,
-        } if *dst_start == start && *loaded == count => Some(PassedCallInputSource::Parameters {
-            start: *input_start,
-        }),
+        } if *dst_start == start && *loaded == count => match input {
+            TensorInputKind::P => Some(PassedCallInputSource::Parameters {
+                start: *input_start,
+            }),
+            TensorInputKind::Y if stable_coordinates => Some(PassedCallInputSource::Coordinates {
+                start: *input_start,
+            }),
+            TensorInputKind::Y => None,
+        },
         LinearOp::TensorFill {
             dst_start,
             value_start,

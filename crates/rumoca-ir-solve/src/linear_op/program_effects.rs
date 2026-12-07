@@ -1,12 +1,22 @@
 use super::LinearOp;
 
-pub(super) fn program_is_repeatable(program: &[LinearOp]) -> bool {
+pub(crate) fn program_is_repeatable(program: &[LinearOp]) -> bool {
     // Inspect executed operations, including discarded values. Output-only
     // dependence cannot certify that an unused random draw has no effect.
-    program.iter().all(operation_is_repeatable)
+    repeatable(program, false)
 }
 
-fn operation_is_repeatable(op: &LinearOp) -> bool {
+/// A successful earlier execution at identical inputs may stand for this
+/// computation only when repeating it could not report another warning.
+pub(crate) fn success_can_be_reused(program: &[LinearOp]) -> bool {
+    repeatable(program, true)
+}
+
+fn repeatable(program: &[LinearOp], silent: bool) -> bool {
+    program.iter().all(|op| operation_is_repeatable(op, silent))
+}
+
+fn operation_is_repeatable(op: &LinearOp, silent: bool) -> bool {
     match op {
         LinearOp::ImpureRandomInit { .. }
         | LinearOp::ImpureRandom { .. }
@@ -15,13 +25,17 @@ fn operation_is_repeatable(op: &LinearOp) -> bool {
         LinearOp::FunctionFold { program, .. }
         | LinearOp::GuardedFunctionFold { program, .. }
         | LinearOp::StoreOutputFunctionFold { program, .. } => {
-            program.regions().all(program_is_repeatable)
+            program.regions().all(|region| repeatable(region, silent))
         }
         LinearOp::FunctionConditional { program, .. } => {
-            program.arms.iter().all(|arm| {
-                program_is_repeatable(&arm.condition) && program_is_repeatable(&arm.result)
-            }) && program_is_repeatable(&program.fallback)
+            program
+                .arms
+                .iter()
+                .all(|arm| repeatable(&arm.condition, silent) && repeatable(&arm.result, silent))
+                && repeatable(&program.fallback, silent)
         }
+        LinearOp::PureCall { site, .. } => !silent || silent_outputs(site.outputs()),
+        LinearOp::PureCallDirectional { site, .. } => !silent || silent_outputs(site.outputs()),
         LinearOp::Const { .. }
         | LinearOp::LoadTime { .. }
         | LinearOp::LoadY { .. }
@@ -61,10 +75,14 @@ fn operation_is_repeatable(op: &LinearOp) -> bool {
         | LinearOp::Binary { .. }
         | LinearOp::Compare { .. }
         | LinearOp::Select { .. }
-        | LinearOp::PureCall { .. }
-        | LinearOp::PureCallDirectional { .. }
         | LinearOp::StoreOutputFoldTensorUpdate { .. }
         | LinearOp::StoreOutputRange { .. }
         | LinearOp::StoreOutput { .. } => true,
     }
+}
+
+fn silent_outputs(outputs: &[crate::SolvePureCallOutput]) -> bool {
+    outputs
+        .iter()
+        .all(|output| output.assertion_level() != Some(crate::SolveAssertionLevel::Warning))
 }

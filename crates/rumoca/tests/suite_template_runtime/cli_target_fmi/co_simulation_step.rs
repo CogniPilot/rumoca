@@ -295,6 +295,73 @@ end ClockLookahead;
     run_fmi_driver(&root, &driver, "ClockLookahead");
 }
 
+#[test]
+fn direct_cs_trial_replays_algebraics_after_a_nonfinite_stage() {
+    // At h=0.015 the first Dormand-Prince attempt overshoots x=1, but
+    // the exact solution at the requested endpoint is still below it.
+    const SOURCE: &str = r#"
+model TrialReplay
+  input Real force = 100;
+  output Real x(start=0, fixed=true);
+  output Real filtered;
+  output Real drive;
+  Real scale;
+equation
+  scale = sqrt(force^2);
+  drive = scale * sqrt(1-x);
+  der(x) = drive;
+  filtered = 2*drive + x;
+end TrialReplay;
+"#;
+    let work = tempdir().unwrap();
+    let model = "TrialReplay";
+    let compiled = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(SOURCE, "TrialReplay.mo")
+        .unwrap();
+    rumoca::compile_packaged_target(&compiled, model, "fmi3", work.path().to_path_buf())
+        .expect("package the FMI trial replay probe");
+    let root = work.path().join(model);
+    let generated = fs::read_to_string(root.join("sources").join("model.c")).unwrap();
+    assert!(generated.contains("first ? 0 : sizeof(runs)"));
+    let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    let x = xml.split_once("name=\"x\"").unwrap().1;
+    let driver = root.join("driver.c");
+    fs::write(
+        &driver,
+        TRIAL_REPLAY_DRIVER
+            .replace(
+                "@IDENTIFIER@",
+                lifecycle::attribute(&xml, "modelIdentifier"),
+            )
+            .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+            .replace("@X@", lifecycle::attribute(x, "valueReference")),
+    )
+    .unwrap();
+    run_fmi_driver(&root, &driver, model);
+}
+
+const TRIAL_REPLAY_DRIVER: &str = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <assert.h>
+#include <math.h>
+
+int main(void) {
+    fmi3Instance m = fmi3InstantiateCoSimulation("trial-replay", "@TOKEN@", NULL, false, false,
+        false, false, NULL, 0, NULL, NULL, NULL);
+    assert(m && fmi3EnterInitializationMode(m, true, 1e-9, 0, false, 0) == fmi3OK);
+    assert(fmi3ExitInitializationMode(m) == fmi3OK);
+    fmi3Boolean event, terminate, early;
+    double last, x;
+    const fmi3ValueReference ref = @X@;
+    assert(fmi3DoStep(m, 0, .015, true, &event, &terminate, &early, &last) == fmi3OK);
+    assert(!event && !terminate && !early && last == .015);
+    assert(fmi3GetFloat64(m, &ref, 1, &x, 1) == fmi3OK && fabs(x - .9375) < 2e-8);
+    fmi3FreeInstance(m);
+}
+"#;
+
 fn run_fmi_driver(root: &Path, driver: &Path, model: &str) {
     let binary = root.join("driver");
     let headers =

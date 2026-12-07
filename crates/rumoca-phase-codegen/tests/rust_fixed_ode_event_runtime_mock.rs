@@ -86,6 +86,14 @@ mod model {
     const GUARDED_CLOCK: &[Option<usize>] = &[];
     const RUNTIME_TARGETS: &[Slot] = &[];
     const POST_COMMIT_TARGETS: &[Slot] = &[];
+    const SEEDED_CLOCK_LITERALS: &[(usize, Scalar)] = &[];
+    fn ev_seed_rows(
+        _: Scalar,
+        _: &State,
+        _: &mut Parameters,
+    ) -> Result<[(usize, Scalar); 0], SolveError> {
+        Ok([])
+    }
     const PRE_LANES: &[PreLane] = &[];
     const ITERATION_LANES: &[usize] = &[];
     const PRE_LANE_SLOTS: usize = 1;
@@ -120,6 +128,11 @@ mod model {
     ];
     const SURFACE_WINDOW: usize = 8;
     const SURFACE_SLOTS: usize = 8;
+    // This model has no parameters written during event iteration and its
+    // one root has no condition memory.
+    const SURFACE_PARAMETERS: usize = 0;
+    const SURFACE_RUNS: &[(usize, usize, usize)] = &[];
+    const SURFACE_ROOT_OFFSETS: &[usize] = &[0];
     const MODE_LIMIT: usize = 4;
     const MODE_SLOTS: usize = 4;
     const NEIGHBOR_OFFSET: &[usize] = &[0, 1];

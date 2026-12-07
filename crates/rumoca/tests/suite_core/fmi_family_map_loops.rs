@@ -4,7 +4,11 @@
 //! The count is computed in the template from the binder's lower bound, upper
 //! bound, and step, so the cases below cover a negative step, a bound the step
 //! does not divide, and an empty range. The check reads the rendered C and
-//! needs no C toolchain or FMI importer.
+//! needs no C toolchain or FMI importer. A loop is rendered either with a
+//! counter (`for (size_t i0=0; i0<COUNT; ++i0)`, the index advanced after the
+//! first pass) or, when the axis provably ends without overflow, as signed
+//! induction on the index itself (`for (; b0[0] > END; b0[0] += STEP)`); the
+//! check counts the passes of either.
 
 use rumoca::Compiler;
 
@@ -51,6 +55,70 @@ fn rendered_functions(target: &str) -> String {
     functions.content.clone()
 }
 
+/// An integer literal as the template renders it: `INT64_C(8)` or
+/// `(-INT64_C(3))`.
+fn literal(text: &str) -> i64 {
+    let text = text.trim();
+    let text = text
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+        .unwrap_or(text);
+    let (sign, text) = match text.strip_prefix('-') {
+        Some(rest) => (-1, rest),
+        None => (1, text),
+    };
+    let digits = text
+        .strip_prefix("INT64_C(")
+        .and_then(|inner| inner.strip_suffix(')'))
+        .unwrap_or(text);
+    sign * digits.parse::<i64>().expect("a literal bound")
+}
+
+/// The passes of `for (; b0[0] CMP END; b0[0] += STEP)` from LOWER, by running
+/// it. A loop that would not end within a bound no source range here reaches
+/// counts as `usize::MAX`, so a comparison that points the wrong way is caught.
+fn induction_passes(lower: i64, comparison: &str, end: i64, step: i64) -> usize {
+    let continues = |index: i64| match comparison {
+        "<" => index < end,
+        ">" => index > end,
+        other => panic!("an induction comparison, not {other}"),
+    };
+    let (mut index, mut passes) = (lower, 0);
+    while continues(index) {
+        passes += 1;
+        if passes > 1_000 {
+            return usize::MAX;
+        }
+        index += step;
+    }
+    passes
+}
+
+/// A signed-induction loop at `position`: its header and, on the line before,
+/// the index's declaration with the lower bound.
+fn induction_loop(lines: &[&str], position: usize) -> Option<(usize, i64)> {
+    let header = lines[position].trim().strip_prefix("for (; b0[0] ")?;
+    let (comparison, header) = header.split_at(1);
+    let (end, update) = header.split_once(';')?;
+    let end = end.split(" && ").next()?;
+    let step = update
+        .trim()
+        .strip_prefix("b0[0] += ")?
+        .strip_suffix(") {")
+        .expect("an induction step");
+    let lower = lines
+        .get(position.checked_sub(1)?)?
+        .trim()
+        .strip_prefix("int64_t b0[1]={ ")?
+        .strip_suffix(" };")
+        .expect("the induction index's lower bound");
+    let step = literal(step);
+    Some((
+        induction_passes(literal(lower), comparison, literal(end), step),
+        step,
+    ))
+}
+
 /// Count source-family Maps before the first directional function definition.
 fn map_loops(functions: &str) -> Vec<(usize, i64)> {
     let lines = functions
@@ -61,6 +129,10 @@ fn map_loops(functions: &str) -> Vec<(usize, i64)> {
         .collect::<Vec<_>>();
     let mut loops = Vec::new();
     for (position, line) in lines.iter().enumerate() {
+        if let Some(found) = induction_loop(&lines, position) {
+            loops.push(found);
+            continue;
+        }
         let Some(count) = line
             .trim()
             .strip_prefix("for (size_t i0=0; i0<")
@@ -117,9 +189,14 @@ fn directional_prototypes_precede_source_map_loops_and_bodies_follow_them() {
 fn source_maps_keep_exact_count_step_and_presence_checks() {
     let functions = rendered_functions("fmi3");
     for (before, after) in [
-        ("i0<3;", "i0<4;"),
-        ("b0[0]+=(-INT64_C(3));", "b0[0]+=(-INT64_C(2));"),
-        ("for (size_t i0=0; i0<", "for (size_t removed=0; removed<"),
+        // The end of 8:-3:1 (and 3:-2:1).
+        ("b0[0] > (-INT64_C(1));", "b0[0] > INT64_C(2);"),
+        // The step of 8:-3:1.
+        ("b0[0] += (-INT64_C(3))) {", "b0[0] += (-INT64_C(2))) {"),
+        // Each comparison turned the other way.
+        ("for (; b0[0] > ", "for (; b0[0] < "),
+        ("for (; b0[0] < ", "for (; b0[0] > "),
+        ("for (; b0[0] ", "for (; removed[0] "),
     ] {
         assert!(
             functions.contains(before),
@@ -137,4 +214,23 @@ fn source_maps_keep_exact_count_step_and_presence_checks() {
 #[should_panic(expected = "a literal trip count")]
 fn malformed_source_map_conditions_are_not_skipped() {
     map_loops("for (size_t i0=0; i0<bad; ++i0) {\nif (i0) b0[0]+=INT64_C(1);");
+}
+
+/// Both directions of the induction form: `>` with a negative step and `<`
+/// with a positive one, and a comparison that points the wrong way.
+#[test]
+fn induction_loops_count_their_passes_in_both_directions() {
+    let functions = "int64_t b0[1]={ INT64_C(8) };\n\
+                     for (; b0[0] > (-INT64_C(1)); b0[0] += (-INT64_C(3))) {\n\
+                     int64_t b0[1]={ INT64_C(0) };\n\
+                     for (; b0[0] < INT64_C(8); b0[0] += INT64_C(4)) {";
+    assert_eq!(map_loops(functions), [(2, 4), (3, -3)]);
+    assert_eq!(
+        map_loops(&functions.replace("b0[0] < INT64_C(8)", "b0[0] > INT64_C(8)")),
+        [(0, 4), (3, -3)]
+    );
+    assert_eq!(
+        map_loops(&functions.replace("b0[0] > (-INT64_C(1))", "b0[0] < (-INT64_C(1))")),
+        [(0, -3), (2, 4)]
+    );
 }

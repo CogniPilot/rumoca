@@ -1,5 +1,6 @@
 //! Whole-program tuple ordering, checked table linkage and atomic publication.
 mod affine;
+mod assigned_payloads;
 mod carried;
 mod conditionals;
 mod demand;

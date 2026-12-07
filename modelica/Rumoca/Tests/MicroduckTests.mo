@@ -1,5 +1,5 @@
 within Rumoca.Tests;
-package MicroduckTests "Microduck assembly: start pose against the rest-tree kinematics"
+package MicroduckTests "MicroDuck tree kinematics and independent jaw mechanics"
   model InitialPose "The start height computed from the rest tree puts the lowest sole sphere 1 mm above the ground"
     Systems.Humanoid.Microduck.Robot robot;
     Real soleCorner[2,4,3](each unit="m") "Sole contact-sphere centres, world";
@@ -20,4 +20,50 @@ package MicroduckTests "Microduck assembly: start pose against the rest-tree kin
     // Mechanics.restTree and the MultiBodyLie joints and mounts compute the same forward kinematics.
     assert(not initial() or abs(lowest-0.001)<1e-9,"Start height does not place the soles 1 mm above the ground");
   end InitialPose;
+
+  model ArticulatedBeak "An open jaw carries lower-beak loads through its own hinge"
+    import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
+    parameter A.Geometry rig = A.geometry();
+    parameter Real closed[A.positions] = cat(1, {0,0,0.5,1,0,0,0}, A.home);
+    parameter Real opened[A.positions] = closed + {if i == 7 + A.jawJoint then 0.30 else 0 for i in 1:22};
+    parameter Real action[A.hinges] = {if i == A.jawJoint then 1 else 0 for i in 1:15};
+    parameter Real policy[A.hinges] = {if i == A.jawJoint or i == 3 then -2 else A.home[i] for i in 1:15};
+    Real closedPosition[A.bodies,3];
+    Real closedRotation[A.bodies,3,3];
+    Real openPosition[A.bodies,3];
+    Real openRotation[A.bodies,3,3];
+    Real openAxes[A.hinges,3];
+    Real upperClosed[3];
+    Real lowerClosed[3];
+    Real upperOpen[3];
+    Real lowerOpen[3];
+    Real push[3];
+    Real lowerEffort[A.dofs];
+    Real upperEffort[A.dofs];
+    Real target[A.hinges];
+    Real motorTorque[A.hinges];
+    Real torque[A.hinges];
+    Real stopDamping[A.hinges];
+  equation
+    (closedPosition,closedRotation,) = A.pose(rig,closed);
+    (openPosition,openRotation,openAxes) = A.pose(rig,opened);
+    (upperClosed,lowerClosed) = A.beakPoints(rig,closedPosition,closedRotation);
+    (upperOpen,lowerOpen) = A.beakPoints(rig,openPosition,openRotation);
+    push = cross(openAxes[A.jawJoint,:], lowerOpen - openPosition[A.jawBody,:]);
+    lowerEffort = A.pointWrench(A.jawBody,openPosition,openRotation,openAxes,lowerOpen,push);
+    upperEffort = A.pointWrench(A.headBody,openPosition,openRotation,openAxes,upperOpen,push);
+    (target,motorTorque,torque,stopDamping) = A.servoEffort(rig.armature,
+      opened[8:A.positions] + {if i == A.jawJoint then 0.35 else 0 for i in 1:15},
+      zeros(A.hinges),action,true,policy);
+    assert(max(abs(upperOpen - upperClosed)) < 1e-12 and sqrt((lowerOpen - lowerClosed)*(lowerOpen - lowerClosed)) > 0.008,
+      "Opening the servo must move the lower jaw without moving the head frame");
+    assert(abs(lowerEffort[6 + A.jawJoint] - push*push) < 1e-12 and upperEffort[6 + A.jawJoint] == 0,
+      "Only the lower-beak load should apply a generalized torque to the jaw hinge");
+    assert(target[3] == -2 and abs(target[A.jawJoint] - 0.6108652381980153) < 1e-12,
+      "Native policy targets bypass the command clamp, while the jaw uses its own normalized control");
+    assert(torque[A.jawJoint] < motorTorque[A.jawJoint] - 3 and stopDamping[A.jawJoint] > 0.9,
+      "The mechanical end stop must oppose overtravel without overwriting servo torque");
+    assert(A.viewerBody[15] == 16 and max(abs(rig.mountRotation[15,:,:] - [0,1,0;1,0,0;0,0,-1])) < 1e-12,
+      "The authored right ankle rotation must be retained in the last viewer body");
+  end ArticulatedBeak;
 end MicroduckTests;

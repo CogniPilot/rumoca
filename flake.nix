@@ -53,12 +53,13 @@
           (fenix.packages.${system}.fromToolchainName {
             name = "nightly-2025-11-21";
             sha256 = "sha256-P39FCgpfDT04989+ZTNEdM/k/AE869JKSB4qjatYTSs=";
-          }).withComponents [
-            "rustc"
-            "cargo"
-            "rust-std"
-            "rust-src"
-          ];
+          }).withComponents
+            [
+              "rustc"
+              "cargo"
+              "rust-std"
+              "rust-src"
+            ];
         kaniCli = pkgs.rustPlatform.buildRustPackage {
           pname = "kani-verifier";
           version = kaniVersion;
@@ -340,6 +341,27 @@
               );
             }
           );
+        templateWasmShell =
+          extraPackages:
+          let
+            wasiCc = pkgs.pkgsCross.wasi32.stdenv.cc;
+          in
+          (templateRuntimeShell (
+            [
+              pkgs.wasm-tools
+              pkgs.libxml2
+              wasiCc
+            ]
+            ++ extraPackages
+          )).overrideAttrs
+            (old: {
+              # The FMI-LS-Wasm target uses the WASI clang and archiver via cc.
+              shellHook = (old.shellHook or "") + ''
+                export CC_wasm32_wasip2="${wasiCc}/bin/wasm32-unknown-wasi-clang"
+                export AR_wasm32_wasip2="${wasiCc}/bin/wasm32-unknown-wasi-ar"
+                export NIX_CC_WRAPPER_SUPPRESS_TARGET_WARNING=1
+              '';
+            });
         wasmShell = mkDevShell [
           pkgs.binaryen
           pkgs.nodejs_22
@@ -490,23 +512,25 @@
         );
         devShells.ci-template-fmi = fmiShell;
         devShells.ci-template-modelica = modelicaShell;
-        devShells.ci-template-wasm =
-          let
-            wasiCc = pkgs.pkgsCross.wasi32.stdenv.cc;
-          in
-          (templateRuntimeShell [
-            pkgs.wasm-tools
-            pkgs.libxml2
-            wasiCc
-          ]).overrideAttrs
-            (old: {
-              # The fmi-ls-wasm target compiles the shared FMI 3 C kernel for
-              # wasm32-wasip2 through the cc crate, which reads these variables.
-              shellHook = (old.shellHook or "") + ''
-                export CC_wasm32_wasip2="${wasiCc}/bin/wasm32-unknown-wasi-clang"
-                export AR_wasm32_wasip2="${wasiCc}/bin/wasm32-unknown-wasi-ar"
-                export NIX_CC_WRAPPER_SUPPRESS_TARGET_WARNING=1
-              '';
+        devShells.ci-template-wasm = templateWasmShell [ ];
+        devShells.ci-microduck-benchmark =
+          (templateWasmShell (
+            [
+              pkgs.curl
+              pkgs.git-lfs
+              pkgs.nodejs_24
+              pkgs.unzip
+            ]
+            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.chromium ]
+          )).overrideAttrs
+            (_: {
+              PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;
+              PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.selectBrowsers {
+                withChromium = false;
+                withFirefox = false;
+                withWebkit = false;
+                withFfmpeg = false;
+              };
             });
         devShells.ci-template-python = templateRuntimeShell [ ciPython ];
         devShells.ci-template-julia = juliaShell;

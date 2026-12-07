@@ -91,12 +91,18 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         if !self.project_current_definitions || self.sampled_source {
             return Ok(None);
         }
-        let dae::CoordinateView::Algebraic(variable) = coordinate else {
-            return Ok(None);
-        };
-        let variable = dae::VariableId::from(variable).index();
         let Some(owner) = self.same_tick_definitions.as_ref() else {
             return Ok(None);
+        };
+        let variable = match coordinate {
+            dae::CoordinateView::Algebraic(variable) => variable.index(),
+            dae::CoordinateView::DiscreteValue(variable) => {
+                return Ok(owner
+                    .definitions
+                    .scalar_event_input_alias(self.view, variable.index())
+                    .map(|source| (variable.index(), source)));
+            }
+            _ => return Ok(None),
         };
         let Some(definition) = owner.definitions.definition(variable) else {
             return Ok(None);
@@ -159,10 +165,18 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
 
     pub(super) fn current_definition_value(
         &mut self,
-        (variable, _): (u32, dae::ExprId<'dae>),
+        (variable, source): (u32, dae::ExprId<'dae>),
         scalar: usize,
         span: Span,
     ) -> Result<solve::Reg, LowerError> {
+        if self.view.expression(source).is_some_and(|value| {
+            matches!(
+                value.operation(),
+                dae::ExpressionOperation::Coordinate(dae::CoordinateView::Input(_))
+            )
+        }) {
+            return self.expression(source, scalar);
+        }
         self.begin_current_definition(variable, span)?;
         let value = self.current_definition_scalar(variable, scalar, span);
         self.active_current_definitions.pop();

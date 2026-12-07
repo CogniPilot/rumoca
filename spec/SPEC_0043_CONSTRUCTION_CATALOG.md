@@ -470,7 +470,7 @@ validation, superseded fallbacks, and compatibility are prohibited.
 | Immutable pure-call site equality may establish equality of shared `Eq` interface slices by exact shared-storage identity; independently reconstructed slices retain full structural equality. Owner identities, directional interfaces, projections, and affinity remain part of equality. Assertion-observation matching may test exact predicate identity before the complete site interface, but cannot omit any matching or validation obligation | Solve pure-call interface and assertion-observation construction | Shared storage avoids repeated equality walks without accepting foreign interfaces |
 | Root and nested pure-call registration share one table-scoped lookup keyed by the exact DAE-issued call-owner identity. Only completed owners are reusable, including the members of a SOLVE-C62 recursive group, which is issued before any owner whose body enters it; re-entering an owner still under construction is refused; distinct call identities never merge through names, spans, or body equality. Each caller retains its actual argument tuple, activation, ordered result projections, and every invocation's assertion predicates. Completed callee assertion interfaces and their message-output bindings share immutable storage; nested output-offset rebasing constructs a distinct binding inventory, and sharing never memoizes caller values or execution. Finishing a table discards its registration scope | DAE-to-Solve pure-call construction | Repeated demand for an identical nested source owner must not expand an acyclic call graph into an invocation tree or authorize reuse across caller input coordinates |
 | Inside one function-body lowering scope, each nested call owner's assertion-predicate slot holds one value. A conditional region publishes, for each slot of a call its arms reach and the scope has not yet evaluated, the predicate of the arm that executed or the unselected (vacuous) value; the region's call values stay inside the region. A later evaluation of that same call owner in the enclosing scope is the same pure call in the same environment, executed on every path, so its predicate replaces the published one: it is exact on every path and the branch value it replaces equals it whenever that branch executed (MLS §8.3.7, §12.4.4) | DAE-to-Solve function-body lowering | A call shared by a nested conditional and a later unconditional read (the `regFun3` branches of the `Modelica.Fluid.Pipes.BaseClasses.WallFriction` `pressureLoss_m_flow_staticHead` functions) keeps one assertion per invocation instead of being refused as a duplicate predicate definition |
-| A function loop lowered as a fold carries the assertion slots of every call its iterations reach after its carried targets: each predicate slot enters at the satisfied value and leaves as the conjunction of every iteration's predicate, and each message value slot leaves as the value of the first iteration whose predicate failed, because the first failing assertion ends the function (MLS §8.3.7, §11.2.8.1). The first condition of a correlated conditional runs in the enclosing scope before either arm, so the slots of the calls it reaches are published from that scope and the arms publish only the slots still pending. A compact map body that reaches an asserting call remains a typed refusal | DAE-to-Solve function-body lowering | `Modelica.Media.Water.IF97` property functions call asserting functions inside loops and in branch conditions; refusing them blocked every IF97 medium |
+| A function fold checks assertions at their source position in each executed iteration (MLS §8.3.7, §11.2.8.1). The invocation observer receives the failing predicate and initialized message captures. On normal return the enclosing scope publishes the canonical inactive diagnostic outputs. The fold carries its ordinary targets, using one inactive cell when diagnostics alone require the fold to execute. The first condition of a correlated conditional runs in the enclosing scope before either arm, so the slots of the calls it reaches are published from that scope and the arms publish only the slots still pending. A compact map body that reaches an asserting call remains a typed refusal | DAE-to-Solve function-body lowering | `Modelica.Media.Water.IF97` property functions call asserting functions inside loops and branch conditions |
 | Each prepared refresh row owns the selected isolator and its exact execution-independence certificate for each output and target; replacing a row reissues both | Solve evaluation construction | Runtime cannot rediscover another target shape |
 | Assignment construction proves unique destination ranges for each source prefix with a compact producer index; every nested prefix lookup uses the same index and excludes later producers. Range overlap remains a refusal to issue an unversioned assignment certificate, while register gaps and nonmonotone destination order remain valid. Tensor extents must not expand into per-register ownership entries | Solve assignment construction | Shared source DAG walks must not repeatedly scan whole operation prefixes or scalarize ownership proofs |
 | Read-only Y-dependency queries may reuse one complete canonical register inventory across exact prefixes of an immutable source only when the compact producer owner proves unique destination ranges for the whole source and the canonical dependency walk succeeds. Producer, candidate, and shape queries still read the exact requested prefix. Any overwrite or refused suffix keeps the original prefix analysis; at most one fallback prefix stays resident per source. Register-only dependency walks validate output reads through the same operation owner without retaining unused output inventories. | Solve refresh construction and read-only footprint queries | Source-version identity and fail-closed refusals remain exact without rebuilding or retaining one wide register table per output store |
@@ -888,6 +888,37 @@ cannot be accessed concurrently, and outlives every native reference to it.
 This relation is a projection of the complete evaluation coordinate, not an
 identity inferred from matching function bodies or observed model behavior.
 
+A checked scalar action program may retain one successful error-only observation
+when Solve IR proves its entire read footprint is literal or declared parameter
+storage and each result is the failed predicate of its own unclocked action.
+The instance compares the exact parameter bits before reusing the successful
+zero action cells. A miss invalidates the retained result and runs the original
+checked program in the same phase. A root program may read that successful
+action only through the same issued call, ordered argument tuple and complete
+parameter read set. Construction must prove every original root output is a
+finite constant on that success path; misses still evaluate the original
+root program. Failures, warnings, clocked observations and message captures
+acquire no reuse authority from this plan.
+
+Construction may also prove all of an observation's parameter cells absent
+from the complete internal write inventory. It includes ordinary bindings,
+initialization projections, scalar and aggregate event targets, structured
+map target spans, clock and relation lanes, delay cells and history copies.
+A host that owns all coordinate writes can then retain the success without
+scanning values. It invalidates affected observations when it commits a
+validated external write, or when restoring different coordinates from a
+snapshot. Whole in-memory states carry matching parameters and receipts;
+portable states can rebuild the receipts. Unknown target inventories,
+alternate charts and caller-owned buffers retain exact parameter keys.
+An adapter that sees binding commits may also receive a certificate for
+declared parameter bindings. It admits a binding only when the complete
+execution depends on settled predecessors, has no runtime or opaque input,
+and all of its targets are declared parameters with no competing writer.
+Cyclic, unknown, or otherwise unmatched bindings cannot become predecessors.
+Every changed issued store invalidates exactly the observations of its
+published coordinate before replacing it. This keeps phase and fault order
+even when some preceding bindings commit before another fails.
+
 An additive isolator derives a finite nonzero constant target coefficient and
 a compact weighted selection of target-independent source registers. Shared
 source subexpressions stay shared. Evaluation retains the original source
@@ -1257,6 +1288,16 @@ callback or publication policy. Unqualified adapters continue to refuse admissio
 The retained capability API lives in
 `rumoca-ir-solve/src/assertion_observation/retained.rs`; it changes no Solve wire
 data or native execution admission by itself.
+
+A checked clock partition may retain a finite literal between events when the
+exact same bits are issued by its sole unconditional initial seed, the target
+has exactly one discrete storage role, and the complete internal write
+inventory excludes every other owner. `SolveProblem::seeded_clock_literals`
+issues the target and value together. A closed component seeds the ordinary
+initial rows in dependency order and preserves declaration history. An
+executor exposing writable raw coordinates must restore these literals on
+external writes or publish them on their original clock. Computed rows keep
+their scheduled evaluation.
 
 ### 13. Function Assigned State Catalog
 

@@ -142,6 +142,144 @@ impl ContinuousRefreshOwners {
         }
     }
 
+    /// Complete an assignment-only algebraic refresh at the unchanged coordinate
+    /// of a successful causal derivative refresh. Verify the concatenation against
+    /// the complete algebraic inventory, including the predecessor's dependencies.
+    pub(super) fn algebraic_remainder_steps(
+        &self,
+        structural: &ContinuousStructuralArtifacts,
+    ) -> Option<Vec<StagedRefreshStep<'_>>> {
+        let derivative = self.derivative();
+        if !derivative.causal_solution_certified {
+            return None;
+        }
+        let algebraic = self.algebraic();
+        let complete = self
+            .staged_refresh_steps(algebraic, algebraic.stage_schedule(structural))
+            .ok()?;
+        let before = self
+            .staged_refresh_steps(derivative, derivative.stage_schedule(structural))
+            .ok()?;
+        let remainder = self.algebraic_after_derivative()?.remainder();
+        let mut after = Vec::new();
+        if remainder.causal_solution_certified {
+            after = self
+                .staged_refresh_steps(remainder, remainder.stage_schedule(structural))
+                .ok()?;
+        } else {
+            if algebraic.stage_schedule(structural) != RefreshStageSchedule::Certified {
+                return None;
+            }
+            for stage in &remainder.value_stages {
+                self.append_stage_steps(remainder, stage, &mut after).ok()?;
+            }
+        }
+        if before.is_empty() {
+            return None;
+        }
+        let inventory = self.assignment_inventory(&complete)?;
+        let targets = inventory.iter().map(|&(_, target)| target).collect();
+        let mut available = std::collections::BTreeSet::new();
+        let mut settled = super::SettledIntervals::default();
+        let mut observed = std::collections::BTreeSet::new();
+        let mut record = |id| {
+            let program = self.exact_assignment_program(id)?;
+            if !super::exact_assignment_program_is_causal(
+                program,
+                &targets,
+                &mut available,
+                &mut settled,
+            ) {
+                return None;
+            }
+            observed.extend(
+                program
+                    .row_owners()
+                    .iter()
+                    .copied()
+                    .zip(program.target_indices().iter().copied()),
+            );
+            Some(())
+        };
+        for step in before.iter().chain(&after) {
+            let StagedRefreshStep::Assignments(schedule) = step else {
+                return None;
+            };
+            for id in schedule.program_ids() {
+                record(*id)?;
+            }
+        }
+        (observed == inventory && available == targets).then_some(after)
+    }
+
+    fn assignment_inventory(
+        &self,
+        steps: &[StagedRefreshStep<'_>],
+    ) -> Option<std::collections::BTreeSet<(super::RefreshRowOwnerId, usize)>> {
+        let mut expected = std::collections::BTreeSet::new();
+        for step in steps {
+            let StagedRefreshStep::Assignments(schedule) = step else {
+                return None;
+            };
+            for id in schedule.program_ids() {
+                let program = self.exact_assignment_program(*id)?;
+                let all_new = program
+                    .row_owners()
+                    .iter()
+                    .copied()
+                    .zip(program.target_indices().iter().copied())
+                    .all(|pair| expected.insert(pair));
+                all_new.then_some(())?;
+            }
+        }
+        Some(expected)
+    }
+
+    /// All programs settle this same coordinate when replayed. In particular,
+    /// a warm-start sweep cannot read a target before its final owner writes.
+    pub(super) fn assignments_replay_settled_coordinate(
+        &self,
+        steps: &[StagedRefreshStep<'_>],
+    ) -> bool {
+        let Some(inventory) = self.assignment_inventory(steps) else {
+            return false;
+        };
+        let targets = inventory.iter().map(|&(_, index)| index).collect();
+        let mut available = std::collections::BTreeSet::new();
+        let mut settled = super::SettledIntervals::default();
+        let mut settles = |&id| {
+            let Some(program) = self.exact_assignment_program(id) else {
+                return false;
+            };
+            let reads_own_target =
+                program
+                    .target_indices()
+                    .iter()
+                    .enumerate()
+                    .any(|(lane, &target)| {
+                        program
+                            .assignment_y_dependencies(lane)
+                            .is_none_or(|reads| reads.contains(target))
+                    });
+            !reads_own_target
+                && super::exact_assignment_program_is_causal(
+                    program,
+                    &targets,
+                    &mut available,
+                    &mut settled,
+                )
+        };
+        for step in steps {
+            let StagedRefreshStep::Assignments(schedule) = step else {
+                return false;
+            };
+            if !schedule.program_ids().iter().all(&mut settles) {
+                return false;
+            }
+        }
+        !available.is_empty() && available == targets
+    }
+
     fn append_stage_steps<'a>(
         &'a self,
         plan: &'a RefreshPlan,

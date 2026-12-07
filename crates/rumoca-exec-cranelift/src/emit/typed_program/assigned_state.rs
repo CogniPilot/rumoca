@@ -1,7 +1,10 @@
 //! Internal optional payload transport, separate from normal function results.
 
 use super::super::status;
-use super::{CompileError, ProgramLowerer, StorageBase, ValueLocation, checked_cells, create_tape};
+use super::{
+    CompileError, ProgramLayout, ProgramLowerer, StorageBase, ValueLocation, checked_cells,
+    create_tape,
+};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{InstBuilder, Value, types};
 use rumoca_ir_solve as solve;
@@ -36,6 +39,18 @@ pub(super) fn layout(
     Ok(states.into_boxed_slice())
 }
 
+impl ProgramLayout {
+    /// Place certified producers in this branch's private output frame.
+    fn private_assigned_region(region: &solve::SolveProgramRegion) -> Result<Self, CompileError> {
+        let mut layout = Self::region(region)?;
+        for (register, output) in region.body().storage_plan().private_assigned_publications() {
+            layout.registers[register] = layout.assigned_outputs[output].payload.clone();
+            layout.assigned_payloads_built_in_place[output] = true;
+        }
+        Ok(layout)
+    }
+}
+
 impl ProgramLowerer<'_, '_> {
     pub(super) fn lower_assigned_state(
         &mut self,
@@ -66,7 +81,11 @@ impl ProgramLowerer<'_, '_> {
             O::Output { output, source } => {
                 let source = self.layout.assigned_states[source.index()].clone();
                 let destination = self.layout.assigned_outputs[*output].clone();
-                self.copy_assigned(&source, &destination)
+                if self.layout.assigned_payloads_built_in_place[*output] {
+                    self.copy(&source.presence, &destination.presence)
+                } else {
+                    self.copy_assigned(&source, &destination)
+                }
             }
             O::IsPresent {
                 destination,
@@ -151,11 +170,11 @@ impl ProgramLowerer<'_, '_> {
         self.builder.ins().brif(selected, yes, &[], no, &[]);
         self.builder.switch_to_block(yes);
         self.builder.seal_block(yes);
-        self.lower_region(conditional.if_true(), input, output)?;
+        self.lower_private_assigned_arm(conditional.if_true(), input, output)?;
         self.builder.ins().jump(join, &[]);
         self.builder.switch_to_block(no);
         self.builder.seal_block(no);
-        self.lower_region(conditional.if_false(), input, output)?;
+        self.lower_private_assigned_arm(conditional.if_false(), input, output)?;
         self.builder.ins().jump(join, &[]);
         self.builder.switch_to_block(join);
         self.builder.seal_block(join);
@@ -170,6 +189,16 @@ impl ProgramLowerer<'_, '_> {
             )?;
         }
         Ok(())
+    }
+
+    fn lower_private_assigned_arm(
+        &mut self,
+        region: &solve::SolveProgramRegion,
+        input: Value,
+        output: Value,
+    ) -> Result<(), CompileError> {
+        let layout = ProgramLayout::private_assigned_region(region)?;
+        self.lower_placed_region(region, &layout, (input, output), (None, None))
     }
 
     pub(super) fn pack_assigned_inputs(

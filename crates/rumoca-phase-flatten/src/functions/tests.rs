@@ -1,3 +1,4 @@
+mod formal_shadowing;
 mod function_context_and_metadata;
 mod lexical_exposures;
 

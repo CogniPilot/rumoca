@@ -178,6 +178,7 @@ impl SolveMeKernel {
             solver_y,
             parameters,
             instance_brand: Rc::clone(&self.instance_brand),
+            parameter_stamp: None,
         })
     }
 }

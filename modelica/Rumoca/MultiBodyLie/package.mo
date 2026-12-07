@@ -300,28 +300,61 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       output Real x[size(A, 1)];
     protected
       Integer n = size(A, 1);
-      Real L[size(A, 1), size(A, 1)];
-      Real column[size(A, 1)], y[size(A, 1)], diagonal;
+      Real transposedLower[size(A, 1), size(A, 1)];
+      Real dotProducts[size(A, 1)], column[size(A, 1)], y[size(A, 1)], diagonal;
     algorithm
-      // Factor complete columns so a compiler can update L once per column.
-      // Its unwritten columns remain zero, allowing full-length dot products.
-      L := zeros(n,n);
+      // Store each factor column in a contiguous row. Only completed columns
+      // contribute to the dot product, in the original increasing order.
+      transposedLower := zeros(n,n);
       for j in 1:n loop
-        column := A[:,j] - L * L[j,:];
+        dotProducts := zeros(n);
+        for k in 1:j-1 loop
+          dotProducts := dotProducts + transposedLower[k,:] * transposedLower[k,j];
+        end for;
+        column := A[:,j] - dotProducts;
         diagonal := sqrt(column[j]);
-        L[:,j] := {if i >= j then column[i] / diagonal else 0 for i in 1:n};
+        transposedLower[j,:] := {if i >= j then column[i] / diagonal else 0 for i in 1:n};
       end for;
       y := zeros(n);
       for i in 1:n loop
-        y[i] := (b[i] - L[i,:] * y) / L[i,i];
+        y[i] := (b[i] - transposedLower[:,i] * y) / transposedLower[i,i];
       end for;
       x := zeros(n);
       for i in n:-1:1 loop
-        x[i] := (y[i] - L[:,i] * x) / L[i,i];
+        x[i] := (y[i] - transposedLower[i,:] * x) / transposedLower[i,i];
       end for;
     end solveSPD;
 
-    function floatingTreeDynamics "CRBA mass and RNEA bias for a free root and revolute tree"
+    function revoluteTreePose "Body origins and rotations in world coordinates for a free-root revolute tree"
+      input Integer parent[:] "Body 1 is the root; each other parent precedes its children";
+      input Real offset[size(parent,1)-1,3](each unit="m") "Joint origin in its parent body";
+      input Real mount[size(parent,1)-1,3,3] "Joint mount to parent body rotation";
+      input Real axis[size(parent,1)-1,3] "Unit hinge axes in the mount frames";
+      input Real angle[size(parent,1)-1](each unit="rad");
+      input Real rootPosition[3](each unit="m");
+      input Real rootRotation[3,3] "Root body to world rotation";
+      input Real jointRotations[size(parent,1)-1,3,3] = {axisRotation(axis[i,:], angle[i]) for i in 1:size(parent,1)-1}
+        "Optional local revolute rotations already computed for dynamics";
+      output Real position[size(parent,1),3](each unit="m");
+      output Real rotation[size(parent,1),3,3] "Body to world rotations";
+    protected
+      Integer p;
+    algorithm
+      assert(size(parent,1) >= 1, "Expected a root body");
+      assert(parent[1] == 0, "The root must have parent zero");
+      position := zeros(size(parent,1),3);
+      rotation := zeros(size(parent,1),3,3);
+      position[1,:] := rootPosition;
+      rotation[1,:,:] := rootRotation;
+      for i in 2:size(parent,1) loop
+        p := parent[i];
+        assert(p > 0 and p < i, "Body data must be a parent-first tree");
+        position[i,:] := position[p,:] + rotation[p,:,:] * offset[i-1,:];
+        rotation[i,:,:] := rotation[p,:,:] * mount[i-1,:,:] * jointRotations[i-1,:,:];
+      end for;
+    end revoluteTreePose;
+
+    function floatingTreeMassBias "CRBA mass and RNEA bias for a free root and revolute tree"
       input Integer parent[:] "Root is body 1 with parent 0; every other parent precedes its child";
       input Real offset[size(parent, 1) - 1, 3](each unit = "m") "Parent-frame vector to each joint origin [m]";
       input Real fixedRotation[size(parent, 1) - 1, 3, 3] "Joint-mount frame -> parent-body rotation";
@@ -331,10 +364,11 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       input Real inertia[size(parent, 1), 6, 6] "Body spatial inertias about their frame origins";
       input Real armature[size(parent, 1) - 1](each unit = "kg.m2") "Reflected joint inertias, nonnegative";
       input Real gravityBody[3](each unit = "m/s2") "World gravity resolved in root-body coordinates";
-      input Real effort[size(parent, 1) + 5] "Root-body {torque; force}, then shaft torques BEFORE armature";
+      input Boolean reuseUnitJointRotations = false "Use the supplied rotations for exactly unit axes";
+      input Real jointRotations[size(parent, 1) - 1, 3, 3] = zeros(size(parent, 1) - 1, 3, 3)
+        "Optional axisRotation(axis[i,:], angle[i]) results already computed for kinematics";
       output Real massMatrix[size(parent, 1) + 5, size(parent, 1) + 5];
       output Real bias[size(parent, 1) + 5] "Coriolis, centrifugal and gravity efforts";
-      output Real acceleration[size(parent, 1) + 5] "Body-coordinate derivative of root {w; v}, then joint accelerations";
     protected
       Integer n = size(parent, 1);
       Real transform[size(parent, 1), 6, 6];
@@ -343,7 +377,9 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real biasAcceleration[size(parent, 1), 6];
       Real wrench[size(parent, 1), 6];
       Real composite[size(parent, 1), 6, 6];
+      Real axisSquared;
       Real unitAxis[3];
+      Real jointRotation[3, 3];
       Real childFromParent[3, 3];
       Real force[6];
       Integer ancestor;
@@ -371,10 +407,18 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       // One outward pass, in exactly the component library's local frames.
       for i in 2:n loop
         assert(parent[i] >= 1 and parent[i] < i, "floatingTreeDynamics parents must precede children");
-        assert(axis[i - 1, :] * axis[i - 1, :] > 0, "floatingTreeDynamics joint axis must be nonzero");
+        axisSquared := axis[i - 1, :] * axis[i - 1, :];
+        assert(axisSquared > 0, "floatingTreeDynamics joint axis must be nonzero");
         assert(armature[i - 1] >= 0, "floatingTreeDynamics armature must be nonnegative");
-        unitAxis := axis[i - 1, :] / sqrt(axis[i - 1, :] * axis[i - 1, :]);
-        childFromParent := transpose(axisRotation(unitAxis, angle[i - 1])) * transpose(fixedRotation[i - 1, :, :]);
+        // Division by exactly one leaves each component unchanged.
+        if reuseUnitJointRotations and axisSquared == 1 then
+          unitAxis := axis[i - 1, :];
+          jointRotation := jointRotations[i - 1, :, :];
+        else
+          unitAxis := axis[i - 1, :] / sqrt(axisSquared);
+          jointRotation := axisRotation(unitAxis, angle[i - 1]);
+        end if;
+        childFromParent := transpose(jointRotation) * transpose(fixedRotation[i - 1, :, :]);
         transform[i, :, :] := motionTransform(childFromParent, offset[i - 1, :]);
         subspace[i, :] := cat(1, unitAxis, zeros(3));
         velocity[i, :] := transform[i, :, :] * velocity[parent[i], :] + subspace[i, :] * speed[i + 5];
@@ -416,6 +460,25 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
           end if;
         end for;
       end for;
+    end floatingTreeMassBias;
+
+    function floatingTreeDynamics "Free acceleration, mass and bias for a floating revolute tree"
+      input Integer parent[:] "Root is body 1 with parent 0; every other parent precedes its child";
+      input Real offset[size(parent, 1) - 1, 3](each unit = "m");
+      input Real fixedRotation[size(parent, 1) - 1, 3, 3];
+      input Real axis[size(parent, 1) - 1, 3];
+      input Real angle[size(parent, 1) - 1](each unit = "rad");
+      input Real speed[size(parent, 1) + 5];
+      input Real inertia[size(parent, 1), 6, 6];
+      input Real armature[size(parent, 1) - 1](each unit = "kg.m2");
+      input Real gravityBody[3](each unit = "m/s2");
+      input Real effort[size(parent, 1) + 5] "Root-body {torque; force}, then shaft torques BEFORE armature";
+      output Real massMatrix[size(parent, 1) + 5, size(parent, 1) + 5];
+      output Real bias[size(parent, 1) + 5] "Coriolis, centrifugal and gravity efforts";
+      output Real acceleration[size(parent, 1) + 5] "Body-coordinate derivative of root {w; v}, then joint accelerations";
+    algorithm
+      (massMatrix, bias) := floatingTreeMassBias(parent, offset, fixedRotation, axis, angle, speed,
+        inertia, armature, gravityBody);
       acceleration := solveSPD(massMatrix, effort - bias);
       annotation(Documentation(info = "<html><p>Free-root tree dynamics by the composite rigid-body and recursive Newton-Euler algorithms (Featherstone, <i>Rigid Body Dynamics Algorithms</i>, 2008). It reuses this package's spatial transforms and cross products; it does not change the component dynamics or select an integrator.</p><p>Body 1 is free, and each following body has one revolute joint. The generalized ordering is root angular velocity, root linear velocity, then joints in body order. Root velocities and their coordinate derivatives are resolved in the root body. Thus world linear acceleration is <code>transpose(T)*(acceleration[4:6] + cross(w,v))</code>, where T maps world to root coordinates. Fixed rotations map the joint-mount frame to the parent body; offsets are resolved in the parent body. Spatial inertia is about each body's frame origin, as returned by <a href=\"modelica://Rumoca.MultiBodyLie.Math.spatialInertia\">spatialInertia</a>.</p><p>The first six effort entries are a wrench at the root origin. Joint effort is applied shaft torque before reflected armature acceleration, not the component's net <code>tau</code>. Other body loads and contacts are absent. Inputs require a topologically ordered tree, valid rotations and positive-definite physical inertia; no regularization or invented inertia is supplied. The dense mass output is intended for subsequent contact construction, not as a replacement for the existing articulated-body component pass.</p></html>"));
     end floatingTreeDynamics;

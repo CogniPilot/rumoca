@@ -90,6 +90,17 @@ fn loop_end(axis: &StructuredIndexBinder) -> Option<i64> {
     i64::try_from(start + passes * step).ok()
 }
 
+/// For each finite loop axis, certify that its induction variable can advance
+/// past the last iteration without overflowing. Empty or extreme spans keep
+/// their separate counter, whose last iteration does not advance the index.
+pub(super) fn static_axis_ends(operation: &Op) -> Option<Vec<Option<i64>>> {
+    let (Op::Map { domain, .. } | Op::Fold { domain, .. }) = operation else {
+        return None;
+    };
+    let ends = domain.binders.iter().map(loop_end).collect::<Vec<_>>();
+    ends.iter().any(Option::is_some).then_some(ends)
+}
+
 struct Predicate<'a> {
     body: &'a TypedProgram,
     captures: &'a [Register],
@@ -109,6 +120,12 @@ impl Predicate<'_> {
         for issued in operations {
             match issued.operation() {
                 Op::Load { slot, .. } if self.input(*slot).is_some() => {}
+                // An assigned-region interface imports all its state captures.
+                // A tag used in the predicate would need a separate operation
+                // to read it, which this monotone bound proof does not admit.
+                Op::AssignedState {
+                    operation: crate::SolveAssignedStateOperation::Input { .. },
+                } => {}
                 Op::Constant { .. } | Op::Compare { .. } | Op::Select { .. } => {}
                 Op::Binary {
                     operator: Binary::Add | Binary::Subtract,

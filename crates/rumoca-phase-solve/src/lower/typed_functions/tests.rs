@@ -1200,11 +1200,16 @@ fn function_fold_preserves_sequential_carried_redefinitions() {
 }
 
 #[test]
+fn assertion_only_loop_stops_with_first_failing_iteration_capture() {
+    check_asserting_fold(false);
+    check_asserting_fold(true);
+}
+
 #[expect(
     clippy::too_many_lines,
-    reason = "valid-by-construction assertion-only loop fixture retains its exact iteration capture and stopped outcome"
+    reason = "the constructed loop fixture checks both its iteration capture and stopped outcome"
 )]
-fn assertion_only_loop_stops_with_first_failing_iteration_capture() {
+fn check_asserting_fold(write_result: bool) {
     let mut sources = SourceMap::new();
     let source = sources.add("typed_assertion_loop.mo", "for i in 1:3 assert i <= limit");
     let at = dae::DaeProvenance::source(Span::from_offsets(source, 0, 12)).unwrap();
@@ -1243,8 +1248,9 @@ fn assertion_only_loop_stops_with_first_failing_iteration_capture() {
                     )
                 })?;
                 let binder = model.domains(|domains| domains.binder(domain, 0, at))?;
+                let targets = write_result.then_some(output);
                 let mut loop_body =
-                    model.functions(|functions| functions.begin_loop(body, domain, [], at))?;
+                    model.functions(|functions| functions.begin_loop(body, domain, targets, at))?;
                 let (binder, limit) = model.expressions(|expressions| {
                     Ok((
                         expressions.at(at).binder(binder)?,
@@ -1268,7 +1274,11 @@ fn assertion_only_loop_stops_with_first_failing_iteration_capture() {
                     )
                 })?;
                 model.functions(|functions| {
-                    functions.assertion_loop(&mut loop_body, condition, message, at)
+                    functions.assertion_loop(&mut loop_body, condition, message, at)?;
+                    write_result
+                        .then(|| functions.assign_loop(&mut loop_body, output, binder, at))
+                        .transpose()
+                        .map(|_| ())
                 })?;
                 let body = model.functions(|functions| functions.finish_loop(loop_body, at))?;
                 model.functions(|functions| functions.define(body, at))
@@ -1297,8 +1307,8 @@ fn assertion_only_loop_stops_with_first_failing_iteration_capture() {
             {
                 assert_eq!(
                     destinations.len(),
-                    2,
-                    "only the real predicate and capture are carried"
+                    1,
+                    "one ordinary result or one value for the effect-only fold"
                 );
                 Some(transition.body())
             } else {
@@ -1330,7 +1340,14 @@ fn assertion_only_loop_stops_with_first_failing_iteration_capture() {
     let accepted = rumoca_eval_solve::eval_pure_call(&table, owner.id(), &[argument(3)]).unwrap();
     let rejected =
         rumoca_eval_solve::eval_pure_call_checked(&table, owner.id(), &[argument(2)]).unwrap_err();
-    assert_eq!(accepted[0].elements(), [solve::SolveValueKind::Integer(7)]);
+    assert_eq!(
+        accepted[0].elements(),
+        [solve::SolveValueKind::Integer(if write_result {
+            3
+        } else {
+            7
+        })]
+    );
     assert_eq!(
         accepted[1].elements(),
         [solve::SolveValueKind::Boolean(true)]

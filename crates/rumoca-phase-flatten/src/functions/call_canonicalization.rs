@@ -19,6 +19,13 @@ pub(crate) fn canonicalize_collected_function_calls(
     }
     let mut rewriter = CollectedFunctionCallCanonicalizer {
         canonical_functions,
+        functional_formals: flat
+            .functions
+            .values()
+            .flat_map(|function| &function.inputs)
+            .filter(|input| input.type_class == Some(rumoca_core::ClassType::Function))
+            .filter_map(|input| input.def_id)
+            .collect(),
         class_index,
         nonreplaceability_by_path: HashMap::new(),
         error: None,
@@ -323,6 +330,7 @@ impl CanonicalFunctionIndex {
 
 struct CollectedFunctionCallCanonicalizer<'a> {
     canonical_functions: CanonicalFunctionIndex,
+    functional_formals: FxHashSet<rumoca_core::DefId>,
     class_index: &'a ast::ClassDefIndex<'a>,
     nonreplaceability_by_path: HashMap<(bool, Vec<rumoca_core::DefId>), bool>,
     error: Option<FlattenError>,
@@ -383,6 +391,14 @@ impl CollectedFunctionCallCanonicalizer<'_> {
         &self,
         reference: &rumoca_core::Reference,
     ) -> Option<CanonicalFunctionMatch<'_>> {
+        // A lexical formal owns the call until function-argument specialization
+        // substitutes its actual argument. A collected callable can share its name.
+        if reference
+            .target_def_id()
+            .is_some_and(|id| self.functional_formals.contains(&id))
+        {
+            return None;
+        }
         self.canonical_functions
             .by_reference(reference)
             .or_else(|| {

@@ -25,6 +25,9 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         if registered.callee.assertions.is_empty() {
             return Ok(());
         }
+        if self.typed_call_assertions_are_inert(invocation, registered, call_span)? {
+            return Ok(());
+        }
         let action_program =
             self.typed_pure_call_assertion_program(invocation, registered, call_span, false)?;
         let action_program = std::sync::Arc::<[solve::LinearOp]>::from(action_program);
@@ -97,6 +100,47 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             )?;
         }
         Ok(())
+    }
+
+    fn typed_call_assertions_are_inert(
+        &self,
+        invocation: TypedCallInvocation<'dae>,
+        registered: &crate::lower::typed_functions::RegisteredCall<'dae>,
+        span: Span,
+    ) -> Result<bool, LowerError> {
+        // Only the Modelica Real boundary accepts every scalar bit pattern.
+        // A scalar Integer or Boolean conversion may itself fail before entry.
+        if registered.site.inputs().iter().any(|argument| {
+            argument.element_type()
+                != (solve::SolveScalarType::Real {
+                    format: solve::SolveRealFormat::Binary64,
+                })
+        }) || !self
+            .layout
+            .pure_calls
+            .borrow()
+            .assertions_always_pass(&registered.site)
+        {
+            return Ok(false);
+        }
+        let mut compiler = self.fork_for_call_action();
+        compiler.call_action_compilation = true;
+        compiler.pack_assertion_invocation_inputs(invocation, span)?;
+        // Discarding the observation must also preserve faults in evaluating
+        // the actual arguments. Only checked direct reads and copies qualify.
+        Ok(compiler.finish_operations()?.iter().all(|operation| {
+            matches!(
+                operation,
+                solve::LinearOp::Const { .. }
+                    | solve::LinearOp::LoadP { .. }
+                    | solve::LinearOp::LoadY { .. }
+                    | solve::LinearOp::Move { .. }
+                    | solve::LinearOp::TensorLoad {
+                        seed_start: None,
+                        ..
+                    }
+            )
+        }))
     }
 
     fn typed_pure_call_assertion_program(

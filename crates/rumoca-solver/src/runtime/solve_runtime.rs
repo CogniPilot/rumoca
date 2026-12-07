@@ -60,9 +60,14 @@ mod compiled_messages;
 mod compiled_targets;
 mod construction;
 mod execution_owners;
+mod owned_parameter_observations;
 mod selected_programs;
 use execution_owners::{
     DirectionalProgram, EvaluationDirectional, EvaluationPrimal, PrimalProgram, ProgramAnalysis,
+};
+use owned_parameter_observations::OwnedParameterChecks;
+pub(crate) use owned_parameter_observations::{
+    BindingCommitWatch, OwnedParameterObservations, ParameterObservationStamp,
 };
 #[cfg(test)]
 pub(crate) mod test_kernels;
@@ -80,8 +85,8 @@ pub use event_transactions::EventTransactionExecution;
 use event_transactions::PreparedEventTransactionCoverage;
 mod event_update;
 mod execution_inventory;
-use execution_inventory::RuntimeExecutionInventory;
 pub use execution_inventory::ScalarExecutionView;
+use execution_inventory::{InstanceParameterAccess, RuntimeExecutionInventory};
 mod causal_seed_schedules;
 mod guarded_assignments;
 mod initial_binding_ownership;
@@ -373,6 +378,7 @@ struct ScalarExecutionInventory {
     root_condition_rows: PreparedScalarProgramBlock,
     event_action_conditions: PreparedScalarProgramBlock,
     event_action_active_row_indices: RefCell<Vec<usize>>,
+    parameter_assertion_receipts: Rc<RefCell<solve::ParameterAssertionReceipts>>,
     root_condition_plan: Option<RootConditionPlan>,
     discrete_rhs: PreparedScalarProgramBlock,
     /// Compiler-selected scalar rows for public observation, indexed once.
@@ -431,6 +437,7 @@ struct ScalarExecutionInventory {
     compiled_clock_partition_intermediates:
         RefCell<FxHashMap<usize, Vec<CompiledDiscreteSpecialization>>>,
     failed_clock_partition_intermediates: RefCell<BTreeSet<usize>>,
+    clock_intermediate_literals: Vec<Option<f64>>,
     clock_partition_intermediate_scratch: RefCell<Vec<f64>>,
     compiled_guarded_assignments: RefCell<FxHashMap<usize, Rc<dyn CompiledSolveExpression>>>,
     failed_guarded_assignments: RefCell<BTreeSet<usize>>,

@@ -521,14 +521,100 @@ end ClockedCheck;
         let destination = work.path().join(target);
         rumoca::compile_packaged_target(&compiled, "ClockedCheck", target, destination.clone())
             .unwrap();
-        let code = fs::read_to_string(destination.join("ClockedCheck/sources/model.c")).unwrap();
-        assert!(code.contains("if (event_commit && m->p["));
-        assert!(
-            code.contains(r"\143\154\157\143\153\145\144\040\164\145\163\164"),
-            "nested call retains its source assertion message"
+        let root = destination.join("ClockedCheck");
+        let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+        let input = xml.split_once("name=\"u\"").unwrap().1;
+        let (token, headers) = if target == "fmi2" {
+            ("guid", "crates/rumoca/tests/fixtures/fmi2-headers")
+        } else {
+            (
+                "instantiationToken",
+                "crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers",
+            )
+        };
+        let driver = destination.join("clocked-check.c");
+        fs::write(
+            &driver,
+            SAMPLED_ASSERTION_DRIVER
+                .replace("@TOKEN@", lifecycle::attribute(&xml, token))
+                .replace("@INPUT@", lifecycle::attribute(input, "valueReference")),
+        )
+        .unwrap();
+        let binary = destination.join("clocked-check");
+        checked_output(
+            Command::new("cc")
+                .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+                .arg(if target == "fmi2" { "-DFMI2" } else { "-DFMI3" })
+                .arg(format!("-I{}", root.join("sources").display()))
+                .arg(format!("-I{}", workspace_root().join(headers).display()))
+                .args(lifecycle::source_units(&root))
+                .arg(driver)
+                .args(["-lm", "-o"])
+                .arg(&binary),
+            "compile sampled assertion driver",
         );
+        checked_output(&mut Command::new(binary), "check sampled assertion timing");
     }
 }
+
+const SAMPLED_ASSERTION_DRIVER: &str = r#"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "model.h"
+
+static unsigned failures;
+#ifdef FMI2
+#include <stdarg.h>
+#include "fmi2Functions.h"
+static void logger(fmi2ComponentEnvironment env, fmi2String name, fmi2Status status,
+                   fmi2String category, fmi2String format, ...) {
+    (void)env; (void)name; (void)category;
+    char message[256];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof message, format, args);
+    va_end(args);
+    if (status == fmi2Error && strcmp(message, "clocked test") == 0) ++failures;
+}
+int main(void) {
+    fmi2CallbackFunctions callbacks = {logger, calloc, free, NULL, NULL};
+    fmi2Component m = fmi2Instantiate("sampled", fmi2CoSimulation, "@TOKEN@", NULL, &callbacks, 0, 1);
+    const fmi2ValueReference input = @INPUT@;
+    const double invalid = -1;
+    assert(m && fmi2SetupExperiment(m, 0, 0, 0, 0, 0) == fmi2OK);
+    assert(fmi2EnterInitializationMode(m) == fmi2OK && fmi2ExitInitializationMode(m) == fmi2OK);
+    assert(fmi2SetReal(m, &input, 1, &invalid) == fmi2OK);
+    assert(fmi2DoStep(m, 0, 0.25, fmi2True) == fmi2OK && failures == 0);
+    assert(fmi2DoStep(m, 0.25, 0.25, fmi2True) == fmi2Error && failures == 1);
+    fmi2FreeInstance(m);
+    return 0;
+}
+#else
+#include "fmi3Functions.h"
+static void logger(fmi3InstanceEnvironment env, fmi3Status status, fmi3String category, fmi3String message) {
+    (void)env; (void)category;
+    if (status == fmi3Error && strcmp(message, "clocked test") == 0) ++failures;
+}
+int main(void) {
+    fmi3Instance m = fmi3InstantiateCoSimulation("sampled", "@TOKEN@", NULL,
+        false, true, false, false, NULL, 0, NULL, logger, NULL);
+    const fmi3ValueReference input = @INPUT@;
+    const double invalid = -1;
+    bool event, terminate, early;
+    double last;
+    assert(m && fmi3EnterInitializationMode(m, false, 0, 0, false, 0) == fmi3OK);
+    assert(fmi3ExitInitializationMode(m) == fmi3OK);
+    assert(fmi3SetFloat64(m, &input, 1, &invalid, 1) == fmi3OK);
+    assert(fmi3DoStep(m, 0, 0.25, true, &event, &terminate, &early, &last) == fmi3OK && failures == 0);
+    assert(last == 0.25 && !event && !terminate && !early);
+    assert(fmi3DoStep(m, 0.25, 0.25, true, &event, &terminate, &early, &last) == fmi3Error && failures == 1);
+    fmi3FreeInstance(m);
+    return 0;
+}
+#endif
+"#;
 
 #[test]
 fn generated_fmi_event_assertions_preserve_failure_priority() {
@@ -625,6 +711,195 @@ static void run(bool ordinary) {
 int main(void) {
     run(true);
     run(false);
+    return 0;
+}
+"#;
+
+#[test]
+fn fmi3_exact_refresh_reuses_only_covered_error_assertions() {
+    const SOURCE: &str = r#"
+model RefreshAssertion
+  function reciprocal
+    input Real x;
+    output Real y;
+  algorithm
+    assert(x >= 0, "Nonnegative input required: " + String(x));
+    @FUNCTION_ASSERTION@
+    y := 1 / x;
+  end reciprocal;
+  input Real x = 1;
+  input Real z = 1;
+  output Real y = reciprocal(x);
+  @DECLARATION@
+equation
+  @EQUATION@
+end RefreshAssertion;
+"#;
+    let cases = [
+        ("covered", "", "", "", 1),
+        ("distinct", "", "output Real w;", "w = reciprocal(z);", 2),
+        (
+            "independent",
+            "",
+            "",
+            r#"assert(z >= 0, "Independent assertion");"#,
+            1,
+        ),
+        (
+            "warning",
+            r#"assert(x >= 1, "Low input warning", AssertionLevel.warning);"#,
+            "",
+            "",
+            0,
+        ),
+    ];
+    let work = tempdir().unwrap();
+    for (case, function_assertion, declaration, equation, covered_programs) in cases {
+        let source = SOURCE
+            .replace("@FUNCTION_ASSERTION@", function_assertion)
+            .replace("@DECLARATION@", declaration)
+            .replace("@EQUATION@", equation);
+        let compiled = rumoca::Compiler::new()
+            .model("RefreshAssertion")
+            .compile_str(&source, "RefreshAssertion.mo")
+            .unwrap();
+        let case_root = work.path().join(case);
+        let fmu = build_named_fmu(&case_root, &compiled, "fmi3", "RefreshAssertion");
+        let code = fs::read_to_string(fmu.root.join("sources/model.c")).unwrap();
+        assert_public_refresh_coverage(&code, covered_programs, case);
+        let xml = fs::read_to_string(fmu.root.join("modelDescription.xml")).unwrap();
+        let reference = |name| {
+            let variable = xml.split_once(&format!("name=\"{name}\"")).unwrap().1;
+            lifecycle::attribute(variable, "valueReference")
+        };
+        let driver = case_root.join("driver.c");
+        fs::write(
+            &driver,
+            REFRESH_ASSERTION_DRIVER
+                .replace(
+                    "@IDENTIFIER@",
+                    lifecycle::attribute(&xml, "modelIdentifier"),
+                )
+                .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+                .replace("@X@", reference("x"))
+                .replace("@Y@", reference("y"))
+                .replace("@Z@", reference("z"))
+                .replace("@CASE@", case),
+        )
+        .unwrap();
+        let headers = workspace_root()
+            .join("crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers");
+        let binary = case_root.join("assertion-refresh");
+        checked_output(
+            Command::new("cc")
+                .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+                .arg("-I")
+                .arg(headers)
+                .args(lifecycle::source_units(&fmu.root))
+                .arg(driver)
+                .args(["-lm", "-o"])
+                .arg(&binary),
+            "compile FMI public read with a retained assertion",
+        );
+        checked_output(&mut Command::new(binary), case);
+    }
+}
+
+fn assert_public_refresh_coverage(code: &str, covered_programs: usize, case: &str) {
+    let public_read = code
+        .split_once("Status settle_public_values(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    assert_eq!(
+        public_read.contains("check_public_assertions(m)"),
+        covered_programs != 0,
+        "{case} public read: {public_read}"
+    );
+    assert_eq!(
+        code.matches("if (!assignments_checked)").count(),
+        covered_programs,
+        "{case}"
+    );
+}
+
+const REFRESH_ASSERTION_DRIVER: &str = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(ok) do { if (!(ok)) { fprintf(stderr, "check failed at %d\n", __LINE__); exit(1); } } while (0)
+typedef struct { unsigned function_errors, independent_errors, warnings; } Logs;
+
+static void logger(fmi3InstanceEnvironment environment, fmi3Status status,
+                   fmi3String category, fmi3String message) {
+    (void)category;
+    Logs *logs = environment;
+    if (status == fmi3Error) {
+        logs->function_errors += strstr(message, "Nonnegative input required: -3") != NULL;
+        logs->independent_errors += strstr(message, "Independent assertion") != NULL;
+    }
+    if (status == fmi3Warning)
+        logs->warnings += strstr(message, "Low input warning") != NULL;
+}
+
+static void initialize(fmi3Instance m) {
+    CHECK(fmi3EnterInitializationMode(m, false, 0, 0, false, 0) == fmi3OK);
+    CHECK(fmi3ExitInitializationMode(m) == fmi3OK);
+}
+
+static void set(fmi3Instance m, fmi3ValueReference ref, double x) {
+    CHECK(fmi3SetFloat64(m, &ref, 1, &x, 1) == fmi3OK);
+}
+
+static fmi3Status get(fmi3Instance m, double *y) {
+    const fmi3ValueReference ref = @Y@;
+    return fmi3GetFloat64(m, &ref, 1, y, 1);
+}
+
+int main(void) {
+    Logs logs = {0};
+    fmi3Instance m = fmi3InstantiateCoSimulation("refresh", "@TOKEN@", NULL,
+        false, true, false, false, NULL, 0, &logs, logger, NULL);
+    CHECK(m);
+    initialize(m);
+    double y;
+    if (strcmp("@CASE@", "covered") == 0) {
+        set(m, @X@, 2.0);
+        CHECK(get(m, &y) == fmi3OK && y == 0.5);
+        set(m, @X@, 0.0);
+        CHECK(get(m, &y) == fmi3Error && logs.function_errors == 0);
+        set(m, @X@, 4.0);
+        CHECK(get(m, &y) == fmi3OK && y == 0.25);
+        set(m, @X@, -3.0);
+        CHECK(get(m, &y) == fmi3Error && logs.function_errors == 1);
+        CHECK(fmi3Reset(m) == fmi3OK);
+        initialize(m);
+        set(m, @X@, 8.0);
+        CHECK(get(m, &y) == fmi3OK && y == 0.125);
+    } else if (strcmp("@CASE@", "distinct") == 0) {
+        set(m, @X@, 4.0);
+        set(m, @Z@, -3.0);
+        CHECK(get(m, &y) == fmi3Error && logs.function_errors == 1);
+    } else {
+        bool event, terminate, early;
+        double last;
+        if (strcmp("@CASE@", "warning") == 0) {
+            set(m, @X@, 0.5);
+            CHECK(get(m, &y) == fmi3OK && y == 2.0);
+            CHECK(fmi3DoStep(m, 0, 0.02, true, &event, &terminate, &early, &last) == fmi3OK);
+            CHECK(logs.warnings > 0);
+        } else {
+            set(m, @Z@, -2.0);
+            CHECK(fmi3DoStep(m, 0, 0.02, true, &event, &terminate, &early, &last) == fmi3Error);
+            CHECK(logs.independent_errors == 1);
+        }
+    }
+    fmi3FreeInstance(m);
     return 0;
 }
 "#;

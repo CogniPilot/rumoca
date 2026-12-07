@@ -62,7 +62,7 @@ pub(in crate::typed_program::program) struct StorageInputs<'a> {
     pub operations: &'a [SolveSpannedOperation],
     pub assigned_states: Value,
     pub alias_of: &'a [Option<usize>],
-    pub static_offsets: &'a [Option<u64>],
+    pub static_offsets: &'a [Option<u32>],
 }
 
 impl StorageLayout {

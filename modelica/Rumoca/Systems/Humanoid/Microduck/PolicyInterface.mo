@@ -54,5 +54,6 @@ equation
   for i in 52:61 loop
     policyObservation[i]=0;
   end for;
-  clippedPolicyActions=sum({if abs(policyAction[i])>policyHalfRange[i] then 1 else 0 for i in 1:14});
+  // This diagnostic counts clipped inputs in the current sampled network frame.
+  clippedPolicyActions=sum({if noEvent(abs(policyAction[i])>policyHalfRange[i]) then 1 else 0 for i in 1:14});
 end PolicyInterface;

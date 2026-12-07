@@ -892,6 +892,17 @@ fn execute_emitted_algebraic_refresh(model_c: &str, model_h: &str, assign_c: &st
             .expect("the header declares RMC_NO_SITE")
         + "#define RMC_NO_SITE ((size_t)-1)\n".len();
     let faults = &model_h[faults_start..faults_end];
+    // A kernel for an adaptive integrator also owns its endpoint remainder:
+    // the rows an accepted derivative left uncomputed. Its caller
+    // (settle_assertion_event) lies past this slice, so the driver calls it
+    // and checks it settles the same algebraic value.
+    let endpoint = if refresh.contains("(rmc_endpoint_remainder)(ModelInstance* m)") {
+        format!(
+            "    if (rmc_endpoint_remainder(&model) != {prefix}OK || fabs(model.y[1] - 6.0) > 1.0e-12) return 7;\n"
+        )
+    } else {
+        String::new()
+    };
     let driver = format!(
         r#"
 #include <math.h>
@@ -917,7 +928,7 @@ int main(void) {{
     if (refresh_algebraics(&model) != {prefix}OK) return 1;
     if (fabs(model.y[1] - 6.0) > 1.0e-12) return 2;
     if (refresh_derivative_values(&model) != {prefix}OK || fabs(model.y[1] - 6.0) > 1.0e-12) return 4;
-    if (model.rmc_nonfinite) return 5;
+{endpoint}    if (model.rmc_nonfinite) return 5;
     model.y[0] = NAN;
     if (refresh_algebraics(&model) != {prefix}Error) return 3;
     if (!model.rmc_nonfinite) return 6;

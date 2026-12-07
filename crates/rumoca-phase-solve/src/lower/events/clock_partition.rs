@@ -491,6 +491,13 @@ impl<'dae> SameTickExchange<'dae> {
         !self.observes[left].contains(&right) && !self.observes[right].contains(&left)
     }
 
+    /// Whether exchanging these two members preserves current and entry reads.
+    pub(super) fn can_exchange_order(&self, left: usize, right: usize) -> bool {
+        self.fusable(left, right)
+            && !self.entry_readers[left].contains(&right)
+            && !self.entry_readers[right].contains(&left)
+    }
+
     /// Whether `candidate` may join the family already spanning `first..candidate`.
     pub(super) fn fusable_with_range(
         &self,

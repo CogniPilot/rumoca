@@ -91,6 +91,7 @@ impl FmiNativeDeploymentView {
             interfaces: FmiInterfaceProfile::CoSimulation,
             variable_kinds: vec![Kind::Real, Kind::Integer, Kind::Boolean],
             fmu_state: false,
+            serialize_fmu_state: false,
             dae_mode: false,
         }
         .admit(root.metadata())?;

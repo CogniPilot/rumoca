@@ -1,5 +1,238 @@
 within Rumoca.Tests;
 package CollisionTests "Collision scene tables, the plane-sphere pair and the shared contact force law"
+  model FiniteConvexGap "Separation, overlap and tilted edge contact under the same query"
+    import Rumoca.Collision.ConvexPolytope;
+    constant Real c = sqrt(2) / 2;
+    constant Real rotation[3, 3] = [c, -c, 0; c, c, 0; 0, 0, 1];
+
+    function check
+      input Real center[3];
+      input Real orientation[3, 3];
+      input Real halfExtent[3];
+      input Real expectedGap;
+      input Real expectedNormal[3];
+      output Boolean passed;
+    protected
+      Real gap;
+      Real pointA[3];
+      Real pointB[3];
+      Real normal[3];
+      Boolean converged;
+    algorithm
+      (gap, pointA, pointB, normal, converged) := ConvexPolytope.signedDistance(
+        ConvexPolytope.boxVertices(zeros(3), identity(3), fill(0.5, 3)),
+        ConvexPolytope.boxVertices(center, orientation, halfExtent), -center);
+      assert(converged and abs(gap - expectedGap) < 1e-10, "Convex gap must match the analytical value");
+      assert(max(abs(pointA - pointB - gap * normal)) < 1e-10, "Convex witness difference must realize the gap");
+      assert(max(abs(normal - expectedNormal)) < 1e-10, "Convex normal must point from B to A");
+      passed := true;
+    end check;
+    function checkContactCertificate
+      output Boolean passed;
+    protected
+      Real gap;
+      Real pointA[3];
+      Real pointB[3];
+      Real normal[3];
+      Boolean converged;
+      Real boxA[8, 3];
+      Real boxB[8, 3];
+    algorithm
+      boxA := ConvexPolytope.boxVertices(zeros(3), identity(3), fill(0.5, 3));
+      boxB := ConvexPolytope.boxVertices({1.5, 1.7, 0.2}, identity(3), fill(0.5, 3));
+      (gap, pointA, pointB, normal, converged) := ConvexPolytope.contact(boxA, boxB, {-1.5, -1.7, -0.2});
+      assert(converged and gap > 0 and gap <= sqrt(0.5^2 + 0.7^2) + 1e-12,
+        "Contact query must certify separation with a conservative bound");
+      boxB := ConvexPolytope.boxVertices({0.75, 0, 0}, identity(3), fill(0.5, 3));
+      (gap, pointA, pointB, normal, converged) := ConvexPolytope.contact(boxA, boxB, {-0.75, 0, 0});
+      assert(converged and abs(gap + 0.25) < 1e-10 and max(abs(pointA - pointB - gap * normal)) < 1e-10,
+        "Contact query must retain penetration depth and both witnesses");
+      passed := true;
+    end checkContactCertificate;
+    function checkShallowContact
+      output Boolean passed;
+    protected
+      constant Real depth = 2e-7;
+      constant Real tangent[3] = {cos(0.01), 0, -sin(0.01)};
+      constant Real outward[3] = {sin(0.01), 0, cos(0.01)};
+      constant Real tetrahedron[4, 3] = {
+        -0.003 * tangent + {0, -0.3, 0} + depth * outward,
+         0.001 * tangent + {0, -0.3, 0} + depth * outward,
+         0.0015 * tangent + {0, 0.3, 0} + depth * outward,
+         {0, 0.018, 0} - 0.01 * outward};
+      Real gap;
+      Real pointA[3];
+      Real pointB[3];
+      Real normal[3];
+      Boolean converged;
+    algorithm
+      (gap, pointA, pointB, normal, converged) := ConvexPolytope.contact(
+        tetrahedron, zeros(1, 3), {1e-6, 0.0375, 0.0022}, tolerance = 1e-12);
+      assert(converged and abs(gap + depth) < 1e-12,
+        "EPA must certify a shallow contact on the interior of a long triangle");
+      assert(max(abs(normal + outward)) < 1e-12 and
+        max(abs(pointA - pointB - gap * normal)) < 1e-12,
+        "The plane direction and witness points must realize the shallow contact");
+      passed := true;
+    end checkShallowContact;
+  initial algorithm
+    assert(check({1.5, 0.3, 0.2}, identity(3), fill(0.5, 3), 0.5, {-1, 0, 0}),
+      "Separated axis-aligned boxes");
+    assert(check({0.75, 0, 0}, identity(3), fill(0.5, 3), -0.25, {-1, 0, 0}),
+      "Penetrating axis-aligned boxes");
+    assert(check({0.6, 0.6, 0.1}, rotation, {0.2, 0.2, 0.25}, 0.2 * c - 0.2, {-c, -c, 0}),
+      "Rotated boxes contacting across a corner");
+    assert(checkContactCertificate(), "Contact-only query certificates");
+    assert(checkShallowContact(), "Shallow interior triangle penetration");
+  end FiniteConvexGap;
+
+  model FiniteFeatureClip "Clip an edge and a face against a finite reference face"
+    Real elapsed(start = 0, fixed = true);
+    function check
+      output Boolean passed;
+    protected
+      constant Real square[4, 3] = [-1, -1, 0; 1, -1, 0; 1, 1, 0; -1, 1, 0];
+      Real a[4, 3];
+      Real b[4, 3];
+      Integer count;
+    algorithm
+      (a, b, count) := Rumoca.Collision.ConvexManifold.clip(
+        square, 4, [-2, 0.2, -0.25; 2, 0.2, -0.25], 2, {0, 0, 1}, 0.25);
+      assert(count == 2 and abs(min(b[1:2,1]) + 1) < 1e-12 and abs(max(b[1:2,1]) - 1) < 1e-12,
+        "Clip the segment to the two finite-face intersections");
+      assert(max(abs(a[1:2,3])) < 1e-12 and max(abs(b[1:2,3] .+ 0.25)) < 1e-12,
+        "Pair each incident vertex with its reference witness");
+      (a, b, count) := Rumoca.Collision.ConvexManifold.clip(
+        square, 4, [0, -0.4, -0.25; 2, -0.4, -0.25; 2, 0.4, -0.25; 0, 0.4, -0.25],
+        4, {0, 0, 1}, 0.25);
+      assert(count == 4 and abs(min(b[:,1])) < 1e-12 and abs(max(b[:,1]) - 1) < 1e-12 and
+        abs(min(b[:,2]) + 0.4) < 1e-12 and abs(max(b[:,2]) - 0.4) < 1e-12,
+        "Clip the incident polygon to the finite overlap");
+      passed := true;
+    end check;
+  initial algorithm
+    assert(check(), "Finite contact feature clipping");
+  equation
+    der(elapsed) = 1;
+    annotation(experiment(StopTime = 0.01, Interval = 0.01));
+  end FiniteFeatureClip;
+
+  model FiniteBoxHullManifold "Recover a four-corner face manifold and certify a separated hull"
+    Real elapsed(start = 0, fixed = true);
+    function check
+      input Real center[3];
+      input Integer expectedCount;
+      output Boolean passed;
+    protected
+      constant Integer faces[6,4] = [1,5,7,3; 6,2,4,8; 6,5,1,2; 4,3,7,8; 2,1,3,4; 5,6,8,7];
+      constant Real normals[6,3] = [1,0,0; -1,0,0; 0,1,0; 0,-1,0; 0,0,1; 0,0,-1];
+      Real points[4,3];
+      Real normal[3];
+      Real gap;
+      Integer count;
+      Boolean converged;
+    algorithm
+      (points, normal, gap, count, converged) := Rumoca.Collision.ConvexManifold.boxHull(
+        zeros(3), identity(3), fill(0.5,3), center,
+        Rumoca.Collision.ConvexPolytope.boxVertices(center,identity(3),fill(0.5,3)), faces, fill(4,6), normals);
+      assert(converged and count == expectedCount, "Finite box and hull manifold has the expected contact count");
+      if count > 0 then
+        assert(abs(gap + 0.25) < 1e-10 and max(abs(normal - {1,0,0})) < 1e-10 and
+          max(abs(points[:,1] - fill(0.375,4))) < 1e-10 and min(points[:,2]) < -0.499 and max(points[:,2]) > 0.499 and
+          min(points[:,3]) < -0.499 and max(points[:,3]) > 0.499, "Manifold spans the overlap of the two faces");
+      else
+        assert(gap > 0, "Separated finite hulls have a positive certificate");
+      end if;
+      passed := true;
+    end check;
+  initial algorithm
+    assert(check({0.75,0,0}, 4), "Box and hull touch on two parallel faces");
+    assert(check({1.50,0,0}, 0), "Box and hull are separated");
+  equation
+    der(elapsed) = 1;
+    annotation(experiment(StopTime = 0.01, Interval = 0.01));
+  end FiniteBoxHullManifold;
+
+  model FiniteHeightField "Geometric contact with a raised cell and both finite bounds"
+    Real elapsed(start = 0, fixed = true);
+    function check
+      input Real center[3];
+      input Integer expectedCount;
+      output Boolean passed;
+    protected
+      Real point[4, 3];
+      Real normal[4, 3];
+      Real gap[4];
+      Integer count;
+      Boolean converged;
+    algorithm
+      (point, normal, gap, count, converged) := Rumoca.Collision.HeightField.contacts(
+        Rumoca.Collision.ConvexPolytope.boxVertices(center, identity(3), {0.1, 0.08, 0.1}),
+        center, fill(0.5, 2, 2), {1, 1}, 0.1, 0.4, 4);
+      assert(converged and count == expectedCount, "Heightfield prism contact count differs from the expected count");
+      if count > 0 then
+        assert(abs(gap[1] + 0.06) < 1e-10 and abs(point[1,3] - 0.02) < 1e-10 and
+          max(abs(normal[1,:] - {0, 0, 1})) < 1e-10, "Heightfield contact must agree with the raised plane");
+      end if;
+      passed := true;
+    end check;
+  initial algorithm
+    assert(check({-0.35, 0.35, 0.09}, 1), "Box overlaps one terrain triangle");
+    assert(check({-0.35, 0.35, 0.25}, 0), "Box clears the terrain surface");
+    assert(check({-1.2, 0.35, 0.09}, 0), "Box clears the finite horizontal bounds");
+  equation
+    der(elapsed) = 1;
+    annotation(experiment(StopTime = 0.01, Interval = 0.01));
+  end FiniteHeightField;
+
+  model RegularizedContactBalance "Compare the contact equations and portable Newton solver"
+    parameter Real mass[4, 4] = diagonal({2, 3, 1, 4});
+    parameter Real jacobian[3, 4] = {{1, 0.5, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+    parameter Real reference[3] = {0.4, 1, 0};
+    parameter Real regularization[3] = {0.2, 0.4, 0.5};
+    parameter Real frictionLimit[3] = {0, 0, 0.3};
+    Real freeAcceleration[4] = {-2, 5 / 3, time - 1, 0.25};
+    Rumoca.Collision.RegularizedContactProblem problem(
+      final dofs = 4, final rows = 3, mass = mass, jacobian = jacobian,
+      reference = reference, regularization = regularization,
+      frictionLimit = frictionLimit, freeAcceleration = freeAcceleration);
+    Real acceleration[4];
+    Real force[3];
+    Real convergence;
+    Real friction = noEvent(max(-0.3, min(0.3, (1 - time) / 1.5)));
+  protected
+    function portableSolution
+      input Real mass[4, 4];
+      input Real jacobian[3, 4];
+      input Real reference[3];
+      input Real regularization[3];
+      input Real frictionLimit[3];
+      input Real freeAcceleration[4];
+      output Real acceleration[4];
+      output Real force[3];
+      output Real convergence;
+    protected
+      Boolean converged;
+    algorithm
+      (acceleration, force, converged) := Rumoca.Collision.UnilateralSolver.solve(
+        mass, jacobian, regularization, reference, freeAcceleration,
+        frictionLimit = frictionLimit, scaledTolerance = 1e-13);
+      convergence := if converged then 1 else 0;
+    end portableSolution;
+  equation
+    (acceleration, force, convergence) = portableSolution(
+      mass, jacobian, reference, regularization, frictionLimit, freeAcceleration);
+    assert(convergence > 0.5, "The portable contact solver must converge");
+    assert(max(abs(problem.acceleration - {-1, 2, time - 1 + friction, 0.25})) < 1e-8,
+      "The contact equations must give the analytical acceleration");
+    assert(max(abs(problem.force - {2, 0, friction})) < 1e-8,
+      "The contact equations must give the analytical constraint forces");
+    assert(max(abs(problem.acceleration - acceleration)) < 1e-8 and
+      max(abs(problem.force - force)) < 1e-8,
+      "The portable contact solver must agree with the contact equations");
+    annotation(experiment(StopTime = 2, Interval = 0.05));
+  end RegularizedContactBalance;
+
   model PlaneSphereAgainstGroundWrench "The plane-sphere pair with the shared force law gives the force and torque of Contact.groundWrench"
     import Rumoca.MultiBodyLie.Collision;
     parameter Real r0[3](each unit="m")={0.4,-0.3,-0.02} "Origin of the owning frame, world";

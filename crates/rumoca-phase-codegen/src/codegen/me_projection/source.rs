@@ -28,9 +28,15 @@ pub(crate) trait RefreshSource {
     /// the retained state manifold (`manifold_kernel`), so the refresh admits
     /// a model that retains one and its arena also holds that projection.
     fn projects_state_manifold(&self) -> bool;
+    fn uses_endpoint_derivative(&self) -> bool {
+        false
+    }
 }
 
 impl RefreshSource for solve::fmi::FmiCCodegenView {
+    fn uses_endpoint_derivative(&self) -> bool {
+        self.has_endpoint_derivative()
+    }
     fn problem(&self) -> &solve::SolveProblem {
         Self::problem(self)
     }

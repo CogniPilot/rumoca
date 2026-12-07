@@ -10,6 +10,7 @@ pub(super) struct ProgramLayout {
     pub(super) assigned_states: Box<[assigned_state::AssignedLocation]>,
     pub(super) assigned_inputs: Box<[assigned_state::AssignedLocation]>,
     pub(super) assigned_outputs: Box<[assigned_state::AssignedLocation]>,
+    pub(super) assigned_payloads_built_in_place: Box<[bool]>,
     pub(super) tape_cells: u32,
     /// The operation each fused register defers (see [`solve::SolveFusionPlan`]); such a
     /// register is never stored.
@@ -91,6 +92,8 @@ impl ProgramLayout {
             registers: registers.into_boxed_slice(),
             assigned_states,
             assigned_inputs,
+            assigned_payloads_built_in_place: vec![false; assigned_outputs.len()]
+                .into_boxed_slice(),
             assigned_outputs,
             tape_cells: tape_cell,
             fused: fused.into_boxed_slice(),

@@ -13,7 +13,7 @@ fn span() -> Span {
 
 /// A pure call of two vectors of three reals returning the first, whose
 /// site carries a directional form (inputs: primal, tangent, primal, tangent).
-fn site() -> SolvePureCallSite {
+fn site(guarded: bool) -> SolvePureCallSite {
     let profile =
         SolveArithmeticProfile::construct(SolveRealFormat::Binary64, SolveIntegerDomain::FULL);
     let vector = SolveValueType::tensor(SolveScalarType::real(profile), vec![3]).unwrap();
@@ -25,6 +25,9 @@ fn site() -> SolvePureCallSite {
             span(),
             |builder, inputs, outputs| {
                 let value = builder.load(inputs[0], span())?;
+                if guarded {
+                    builder.check_finite(value, crate::SolveFiniteCheck::Derivative, span())?;
+                }
                 builder.store(outputs[0], value, span())
             },
         )?;
@@ -49,7 +52,7 @@ fn call(input_starts: &[Reg]) -> LinearOp {
     LinearOp::PureCall {
         dst_start: 20,
         input_starts: input_starts.into(),
-        site: site(),
+        site: site(false),
     }
 }
 
@@ -85,7 +88,7 @@ fn a_parameter_table_only_the_call_reads_is_passed_in_place() {
 #[test]
 fn a_table_read_elsewhere_or_loaded_otherwise_keeps_its_registers() {
     // Read again after the call, read by a move before it, loaded from the
-    // coordinate, loaded word by word, or loaded with a seed lane.
+    // coordinate across a store, or loaded word by word.
     let read_after = [
         parameters(0, 10),
         parameters(3, 40),
@@ -108,6 +111,8 @@ fn a_table_read_elsewhere_or_loaded_otherwise_keeps_its_registers() {
             seed_start: None,
             lanes: 1,
         },
+        LinearOp::Const { dst: 9, value: 2.0 },
+        LinearOp::StoreOutput { src: 9 },
         parameters(3, 40),
         call(&[0, 3]),
         LinearOp::StoreOutput { src: 20 },
@@ -136,8 +141,45 @@ fn a_table_read_elsewhere_or_loaded_otherwise_keeps_its_registers() {
 }
 
 #[test]
+fn coordinates_can_be_borrowed_only_for_an_unobservable_call_at_entry() {
+    let mut coordinate = parameters(0, 33);
+    if let LinearOp::TensorLoad { input, .. } = &mut coordinate {
+        *input = TensorInputKind::Y;
+    }
+    let mut program = vec![coordinate, parameters(3, 40), call(&[0, 3])];
+    let first_source = |program: &[LinearOp]| {
+        passed_pure_call_inputs(program)
+            .into_iter()
+            .find(|argument| argument.input == 0)
+            .map(|argument| argument.source)
+    };
+    assert_eq!(
+        first_source(&program),
+        Some(PassedCallInputSource::Coordinates { start: 33 })
+    );
+    program[2] = LinearOp::PureCall {
+        dst_start: 20,
+        input_starts: vec![0, 3].into(),
+        site: site(true),
+    };
+    assert_eq!(first_source(&program), None);
+    program[2] = call(&[0, 3]);
+    program.splice(
+        0..0,
+        [
+            LinearOp::Const { dst: 9, value: 1.0 },
+            LinearOp::StoreOutput { src: 9 },
+        ],
+    );
+    assert_eq!(first_source(&program), None);
+}
+
+#[test]
 fn a_zero_tangent_of_a_directional_call_is_passed_as_zeros() {
-    let directional = site().directional().expect("a directional form").clone();
+    let directional = site(false)
+        .directional()
+        .expect("a directional form")
+        .clone();
     let program = |zero: f64| {
         vec![
             parameters(0, 10),

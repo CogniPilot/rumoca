@@ -117,7 +117,9 @@ pub use parameter_updates::initial_rows_read_settled_view;
 pub use root_location::{
     RootBracket, RootLocationPlan, RootRefinementMethod, RootTieBreak, SlidingModes,
 };
-pub use scalar_events::{ScalarEventProfile, scalar_event_profile};
+pub use scalar_events::{
+    ScalarEventProfile, scalar_event_profile, scalar_event_profile_with_initial_seeds,
+};
 pub use static_assertions::accepted_step_assertions;
 
 /// Configuration-Mode capability declared by the checked FMI component.
