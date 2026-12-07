@@ -212,11 +212,19 @@ function excused(stageDrops, model, row, stage) {
   return entry !== undefined && row?.timeout_phase === entry.phase && KILL_LOSSES[entry.phase].includes(stage);
 }
 
+// A change that raises the quality gate version is still compared model by
+// model: the stage memberships read only each model's own outcome (phase,
+// balance, initial conditions, sim_status), which no gate version changes. The
+// raised version is reported. A gate version below main's, or a different
+// library, reference or target set, cannot be compared.
 export function compareModels(baseline, current, stageDrops = {}) {
   const previous = modelMap(baseline.results), next = modelMap(current.results);
-  for (const key of ['msl_version', 'omc_version', 'quality_gate_version', 'sim_target_models']) {
+  for (const key of ['msl_version', 'omc_version', 'sim_target_models']) {
     assert.deepEqual(current.quality[key], baseline.quality[key], 'incomparable main baseline context: ' + key);
   }
+  const mainVersion = baseline.quality.quality_gate_version, version = current.quality.quality_gate_version;
+  assert.ok(Number.isInteger(version) && version >= mainVersion,
+    'incomparable main baseline context: quality_gate_version ' + version + ' is below main\'s ' + mainVersion);
   const losses = [], reviewed = [], counts = {};
   for (const stage of Object.keys(stages(previous.values().next().value))) counts[stage] = { main: 0, current: 0 };
   for (const row of next.values()) for (const [stage, ok] of Object.entries(stages(row))) counts[stage].current += Number(ok);
@@ -231,7 +239,9 @@ export function compareModels(baseline, current, stageDrops = {}) {
       else losses.push(loss);
     }
   }
-  return { counts, losses, reviewed };
+  const comparison = { counts, losses, reviewed };
+  if (version > mainVersion) comparison.gateVersionRaised = { main: mainVersion, current: version };
+  return comparison;
 }
 
 function code(value) {
@@ -243,6 +253,9 @@ export function renderMainComparison(binding, comparison, provenance) {
   const lines = ['**vs main at ' + code(binding.sha) + '**', '',
     'Main snapshot: Actions run ' + binding.runId + ', artifact ' + binding.artifactId + '.',
     'Source binding: ' + provenance + '.', '',
+    ...(comparison.gateVersionRaised ? ['**This change raises the quality gate from v' + comparison.gateVersionRaised.main
+      + ' to v' + comparison.gateVersionRaised.current + '.** Model/stage memberships are compared below; '
+      + 'the quality numbers follow the new version\'s rules.', ''] : []),
     comparison.losses.length ? '**🔴 Model regression: ' + comparison.losses.length + ' successful model/stage memberships lost.**'
       : '**No previously successful model/stage membership lost.**', '',
     '| Stage | Main | PR test merge | Δ |', '|---|---:|---:|---:|'];

@@ -9,6 +9,11 @@ use rumoca_ir_solve as solve;
 use rumoca_phase_structural as structural;
 use std::collections::HashMap;
 
+pub(super) struct InitializationUpdates {
+    pub(super) rows: ScalarRows,
+    pub(super) targets: Vec<solve::ScalarSlot>,
+}
+
 pub(super) fn lower_initialization<'dae>(
     view: dae::DaeView<'dae>,
     layout: &LoweredLayout<'dae>,
@@ -65,9 +70,7 @@ pub(super) fn lower_initialization<'dae>(
     // MLS §8.6 orders these after the projection that solves the `fixed = false`
     // unknowns they read; `settle_initialization_system` iterates the whole set
     // to a fixed point, so the two row groups share one update block.
-    let dependents = ownership.lower_solved_parameter_reads(view, layout, derivatives)?;
-    updates.rows.extend(dependents.rows);
-    updates.targets.extend(dependents.targets);
+    ownership.append_solved_parameter_reads(view, layout, derivatives, &mut updates)?;
     for memory in layout
         .buffered_quotients
         .entries()
@@ -79,7 +82,7 @@ pub(super) fn lower_initialization<'dae>(
             .expect("checked quotient expression")
             .provenance()
             .span();
-        let output = updates.rows.len();
+        let output = updates.targets.len();
         updates.rows.push(
             ScalarCompiler::new(view, layout, None).quotient_memory_program(memory.quotient)?,
             span,
