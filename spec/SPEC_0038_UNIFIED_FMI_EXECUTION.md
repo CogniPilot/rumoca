@@ -124,8 +124,8 @@ Code movement MUST prove bit-identical traces against each phase's prior binary,
 
 ### External I/O Profile Semantics
 
-`rumoca-input` and `rumoca-codec` do not select ME or CS and do not own an FMI
-instance. The host that owns the instance compiles their signal mappings into
+`rumoca-input` and `rumoca-codec` select neither ME nor CS and own no FMI
+instance. The instance-owning host compiles their signal mappings into
 a profile-specific I/O schedule. Signal names, types, shapes, causality, and
 value references are shared metadata; legal update times and lifecycle calls
 are profile capabilities.
@@ -148,31 +148,28 @@ Modelica, DAE, or Solve lowering.
 
 ### Modelica composition
 
-The proposed Modelica interfaces expose the numerical operations of the
-checked hybrid model and accept a Modelica integration function. The ME
-export binds the original initialization, derivatives, event indicators,
-and discrete update operations. It retains continuous states. The CS export
-adds the selected solver and advances the same component from one accepted
-communication point to the next. The export configuration supplies the
-solver function to the CS composition. The model keeps its authored time
-and state events.
+Proposed Modelica interfaces expose the checked model's numerical operations
+and accept a Modelica integration function. The ME export binds the
+original initialization, derivatives, event indicators and discrete updates,
+and retains continuous states; the CS export adds the configured solver
+function and advances the component between accepted communication
+points. The model keeps its authored time and state events.
 
-The CS composition receives the current accepted state and the next hard
-boundary from the FMI host. Its numerical step returns a candidate and a
-continuous extension. The existing event schedule and root location plan
-govern checking the interval, truncating at a state event, settling discrete
-updates, and restarting from the event's right limit. The host publishes the
-accepted component state and records `lastSuccessfulTime`. The FMI bindings
-own ABI status values, value references, capability declarations, mode checks,
-optional callbacks, and rollback. The Modelica numerical function operates on
-explicit values and carries no FMI instance handle. A rejected trial returns
-the original state and time to the host. The binding keeps solver control
-flow and numerical guards out of the physical model's event indicators.
+The CS composition takes the accepted state and next hard boundary from the
+host. A step returns a candidate and continuous extension; the existing
+event schedule and root location plan check the interval, truncate at a state
+event, settle discrete updates and restart from the right limit. The host
+publishes accepted state and records `lastSuccessfulTime`. FMI bindings
+own ABI status values, value references, capability declarations, mode
+checks, optional callbacks and rollback. The numerical function takes
+explicit values, no FMI instance handle; a rejected trial returns the
+original state and time. The binding keeps solver control flow and numerical
+guards out of the physical model's event indicators.
 
-Introduce the composition behind the existing checked component. Qualify it
-against the current ME and CS traces for continuous motion, simultaneous time
-and state events, `pre` and `reinit`, rejected trials, early return, and FMU
-state restore before replacing the generated solver path.
+Introduce it behind the existing checked component, qualified against ME and
+CS traces (continuous motion, simultaneous time and state events, `pre`
+and `reinit`, rejected trials, early return, FMU state restore) before
+replacing the generated solver path.
 
 ### Target Surface
 
@@ -215,8 +212,8 @@ execute and their negative controls pass.
 The computable primal `SolveProblem` is the required projection input.
 Compiler-produced AD, Jacobian, and mass-matrix `SolveArtifacts` are a separate,
 optional product: a symbolic backend may consume compatible artifacts or derive
-them itself. Optionality is represented by the presence of the artifact product,
-not by silent empty or default derivatives inside a claimed artifact product.
+them. Optionality is represented by the presence of the artifact product,
+not by silent empty or default derivatives inside a claimed one.
 
 The OMC comparator owns model selection, time grids, outputs, tolerances,
 diagnostics, and classification. Runners only compile executable artifacts,
