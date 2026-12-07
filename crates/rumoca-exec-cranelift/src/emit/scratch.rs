@@ -20,6 +20,11 @@ pub(crate) struct NativeScratch {
     frames: Vec<Frame>,
     depth: usize,
     invalid: bool,
+    /// The trial-fault code a value-form check of this invocation recorded
+    /// (see `rumoca_ir_solve::SolveTrialFaultCode`); zero when none. Only the
+    /// first fault of an invocation is kept. A struct field, never an arena
+    /// cell, so no frame reset discards it.
+    trial_fault: u64,
 }
 
 #[derive(Default)]
@@ -96,6 +101,7 @@ impl NativeScratch {
 pub(crate) struct ScratchOwner(RefCell<NativeScratch>);
 
 impl ScratchOwner {
+    #[inline]
     pub(super) fn invoke(&self, call: impl FnOnce(*mut NativeScratch) -> u8) -> u8 {
         super::native_fault::clear();
         let Ok(scratch) = self.0.try_borrow_mut() else {
@@ -106,9 +112,20 @@ impl ScratchOwner {
             completed: false,
         };
         let result = call(&mut *lease.scratch);
+        if lease.scratch.trial_fault != 0 {
+            forward_trial_fault(&mut lease.scratch);
+        }
         lease.completed = lease.scratch.depth == 0 && !lease.scratch.invalid;
         if lease.completed { result } else { FAILURE }
     }
+}
+
+/// Hand an invocation's recorded trial fault to the open evaluation scope.
+/// Out of line and cold: a successful call only compares the cell with zero.
+#[cold]
+#[inline(never)]
+fn forward_trial_fault(scratch: &mut NativeScratch) {
+    rumoca_eval_solve::forward_trial_fault(std::mem::take(&mut scratch.trial_fault));
 }
 
 struct ScratchLease<'a> {
@@ -122,6 +139,29 @@ impl Drop for ScratchLease<'_> {
             *self.scratch = NativeScratch::default();
         }
     }
+}
+
+unsafe extern "C" fn record_trial_fault_native(scratch: *mut NativeScratch, code: u64) {
+    // SAFETY: the private ABI passes its live caller-owned arena.
+    if let Some(scratch) = unsafe { scratch.as_mut() }
+        && scratch.trial_fault == 0
+    {
+        scratch.trial_fault = code;
+    }
+}
+
+/// Record `code` as this invocation's trial fault unless one is recorded
+/// already. Emitted only on a failed recording check, so the success path is
+/// unchanged.
+pub(super) fn record_trial_fault(builder: &mut FunctionBuilder<'_>, code: u64) {
+    let arena = parameter(builder);
+    let code = builder.ins().iconst(types::I64, code as i64);
+    let _ = host_call(
+        builder,
+        record_trial_fault_native as *const () as usize,
+        &[arena, code],
+        None,
+    );
 }
 
 unsafe extern "C" fn enter_native(scratch: *mut NativeScratch) -> u8 {

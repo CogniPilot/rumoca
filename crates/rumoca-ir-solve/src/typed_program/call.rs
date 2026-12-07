@@ -17,11 +17,13 @@ mod wire_scope;
 pub use assertion_flow::{
     AssertionRegionKind, AssertionRegionStep, AssertionSource, CheckedAssertionFlow,
 };
+mod trial_fault;
 pub use bound_body::{BoundSolvePureCallBody, SolveCallValueRole};
 pub use scalar_boundary::{
     SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing, SolveScalarInput,
     SolveScalarOutput,
 };
+pub use trial_fault::{SolveTrialFaultClear, SolveTrialFaultCode};
 pub use wire_scope::{ScopedSolvePureCallTable, SolvePureCallWireError, SolvePureCallWireScope};
 
 use rumoca_core::Span;

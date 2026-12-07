@@ -736,6 +736,7 @@ impl ProgramLowerer<'_, '_> {
             output_placement,
             issued_fold_carry: Vec::new(),
             table: self.table,
+            trial_faults: self.trial_faults,
             inline_depth: self.inline_depth,
             bound_bodies: self.bound_bodies,
         };
