@@ -8,6 +8,7 @@ package Integration "Discrete updates for mechanical systems"
     input Real force[size(mass, 1)] "Net generalized forces, including evaluated damping and constraints";
     input Real damping[size(mass, 1)] "Nonnegative diagonal joint damping coefficients";
     input Real step(unit = "s") "Positive time increment";
+    input Boolean solveAccelerationFirst = false;
     output Real velocityNext[size(velocity, 1)];
   protected
     Real effectiveMass[size(mass, 1), size(mass, 2)];
@@ -20,11 +21,11 @@ package Integration "Discrete updates for mechanical systems"
     for i in 1:size(mass, 1) loop
       assert(damping[i] >= 0, "dampedVelocity requires nonnegative joint damping");
       effectiveMass[i, i] := mass[i, i] + step * damping[i];
-      impulse[i, 1] := step * force[i];
+      impulse[i, 1] := if solveAccelerationFirst then force[i] else step * force[i];
     end for;
     (increment, solved) := Rumoca.LinearAlgebra.solveSPD(effectiveMass, impulse);
     assert(solved, "dampedVelocity requires a positive-definite effective mass matrix");
-    velocityNext := velocity + increment[:, 1];
+    velocityNext := velocity + (if solveAccelerationFirst then step * increment[:, 1] else increment[:, 1]);
   end dampedVelocity;
 
   function dampedTreeVelocity
@@ -37,6 +38,7 @@ package Integration "Discrete updates for mechanical systems"
     input Real force[size(mass,1)];
     input Real damping[size(mass,1)];
     input Real step(unit="s");
+    input Boolean solveAccelerationFirst = false;
     output Real velocityNext[size(velocity,1)];
   protected
     Real effectiveMass[size(packedMass,1)];
@@ -51,9 +53,56 @@ package Integration "Discrete updates for mechanical systems"
       diagonal := rowStart[i+1]-1;
       effectiveMass[diagonal] := effectiveMass[diagonal]+step*damping[i];
     end for;
-    (increment,solved) := TreeInertia.solve(effectiveMass,step*force,rowStart,column);
-    velocityNext := if solved then velocity+increment else dampedVelocity(mass,velocity,force,damping,step);
+    (increment,solved) := TreeInertia.solve(effectiveMass,
+      if solveAccelerationFirst then force else step*force,rowStart,column);
+    velocityNext := if solved then velocity + (if solveAccelerationFirst then step*increment else increment)
+      else dampedVelocity(mass,velocity,force,damping,step,solveAccelerationFirst);
   end dampedTreeVelocity;
+
+  partial function VelocityStep "Advance generalized velocities for a supplied mechanical state"
+    input Integer dofs;
+    input Integer packedEntries;
+    input Real mass[dofs,dofs] "Generalized mass matrix";
+    input Real packedMass[packedEntries] "Optional packed inertia of an articulated tree";
+    input Integer rowStart[dofs+1];
+    input Integer column[packedEntries];
+    input Real velocity[dofs];
+    input Real acceleration[dofs] "Solved total acceleration at the start of the step";
+    input Real force[dofs] "Assembled smooth and constraint effort";
+    input Real damping[dofs] "Diagonal velocity dependence of the evaluated forces";
+    input Real step(unit="s");
+    input Boolean useSparseInertia;
+    output Real velocityNext[dofs];
+  end VelocityStep;
+
+  function dampedEulerVelocity "Semi-implicit Euler with diagonal implicit damping"
+    extends VelocityStep;
+  algorithm
+    velocityNext := if useSparseInertia then
+      dampedTreeVelocity(mass,packedMass,rowStart,column,velocity,mass*acceleration,damping,step)
+      else dampedVelocity(mass,velocity,mass*acceleration,damping,step);
+  end dampedEulerVelocity;
+
+  function dampedForceEulerVelocity "Diagonal implicit damping with a solve before multiplying by the step"
+    extends VelocityStep;
+  algorithm
+    assert(step > 0, "dampedForceEulerVelocity requires a positive step");
+    if max(abs(damping)) == 0 then
+      velocityNext := velocity + step * acceleration;
+    elseif useSparseInertia then
+      velocityNext := dampedTreeVelocity(mass,packedMass,rowStart,column,
+        velocity,force,damping,step,solveAccelerationFirst=true);
+    else
+      velocityNext := dampedVelocity(mass,velocity,force,damping,step,solveAccelerationFirst=true);
+    end if;
+  end dampedForceEulerVelocity;
+
+  function semiImplicitEulerVelocity "Semi-implicit Euler with forces evaluated at the old velocity"
+    extends VelocityStep;
+  algorithm
+    assert(step > 0, "semiImplicitEulerVelocity requires a positive step");
+    velocityNext := velocity + step * acceleration;
+  end semiImplicitEulerVelocity;
 
   function bodyAngularStep
     "Advance a scalar-first orientation using angular velocity in body coordinates"
@@ -108,9 +157,18 @@ positions can combine <code>dampedVelocity</code> and <code>bodyAngularStep</cod
     velocityNext := if useSparseInertia then dampedTreeVelocity(
       mass, packedMass, rowStart, column, velocity, force, damping, step)
       else dampedVelocity(mass, velocity, force, damping, step);
-    positionNext[1:3] := position[1:3] + step * velocityNext[1:3];
-    positionNext[4:7] := bodyAngularStep(position[4:7], velocityNext[4:6], step);
-    positionNext[8:size(position, 1)] := position[8:size(position, 1)]
-      + step * velocityNext[7:size(velocity, 1)];
+    positionNext := floatingPositionStep(position,velocityNext,step);
   end dampedFloatingEuler;
+
+  function floatingPositionStep "Advance world translation, body quaternion, and scalar joints"
+    input Real position[:];
+    input Real velocity[size(position,1)-1];
+    input Real step(unit="s");
+    output Real positionNext[size(position,1)];
+  algorithm
+    positionNext[1:3] := position[1:3] + step * velocity[1:3];
+    positionNext[4:7] := bodyAngularStep(position[4:7], velocity[4:6], step);
+    positionNext[8:size(position, 1)] := position[8:size(position, 1)]
+      + step * velocity[7:size(velocity, 1)];
+  end floatingPositionStep;
 end Integration;

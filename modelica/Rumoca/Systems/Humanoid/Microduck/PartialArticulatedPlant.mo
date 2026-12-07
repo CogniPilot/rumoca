@@ -22,6 +22,13 @@ partial model PartialArticulatedPlant "Physical parameters, controls and sampled
   parameter Boolean useWarmStart = true;
   parameter Boolean useSparseInertia = false "Choose leaf-first sparse factorization for rigid inertia";
 
+  replaceable function solveConstraints = Rumoca.Collision.UnilateralSolver.newton
+    constrainedby Rumoca.Collision.UnilateralSolver.Solve
+    "Solve the assembled regularized contact, friction and limit rows";
+  replaceable function integrateVelocity = Rumoca.MultiBodyLie.Integration.dampedEulerVelocity
+    constrainedby Rumoca.MultiBodyLie.Integration.VelocityStep
+    "Advance the generalized velocities used by the configuration update";
+
   input Real action[A.hinges] = A.closedAction "Normalized servos, including the jaw at index 10";
   input Boolean usePolicyPosition = true;
   input Real policyPosition[A.hinges] = A.home "Native walking-policy targets, with jaw slot skipped";

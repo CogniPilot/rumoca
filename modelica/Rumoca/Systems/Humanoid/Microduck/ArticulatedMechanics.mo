@@ -333,7 +333,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
     effort := transpose(linear) * force + transpose(angular) * torque;
   end pointWrench;
 
-  function integrate "Advance the quaternion and all hinge states with the solved contact acceleration"
+  partial function StateStep "Advance a floating rigid tree from its solved acceleration"
     input Real mass[dofs,dofs];
     input Real position[positions];
     input Real velocity[dofs];
@@ -344,9 +344,23 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
     input Real packedMass[inertiaEntries] = zeros(inertiaEntries);
     output Real positionNext[positions];
     output Real velocityNext[dofs];
+  end StateStep;
+
+  function integrate "Advance the quaternion and all hinge states with the solved contact acceleration"
+    extends StateStep;
   algorithm
     (positionNext,velocityNext) := Integrator.dampedFloatingEuler(
       mass,position,velocity,mass*acceleration,jointDamping,step,
       useSparseInertia,packedMass,inertiaRowStart,inertiaColumn);
   end integrate;
+
+  function integrateWith "Advance a floating rigid tree from its solved acceleration using supplied solvers"
+    extends StateStep;
+    input Integrator.VelocityStep velocitySolver;
+    input Real force[dofs];
+  algorithm
+    velocityNext := velocitySolver(dofs,size(packedMass,1),mass,packedMass,inertiaRowStart,inertiaColumn,
+      velocity,acceleration,force,jointDamping,step,useSparseInertia);
+    positionNext := Integrator.floatingPositionStep(position,velocityNext,step);
+  end integrateWith;
 end ArticulatedMechanics;

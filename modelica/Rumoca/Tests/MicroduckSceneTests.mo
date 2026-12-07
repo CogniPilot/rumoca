@@ -72,4 +72,41 @@ package MicroduckSceneTests "In-model contact and load sampling for the articula
       "The sampled articulated step must apply the scene's sole contacts after touchdown");
     annotation(experiment(StopTime=0.2,Interval=0.005));
   end RampContact;
+
+  function shiftedConstraintSolve "Identify a redeclared solver in the plant's published acceleration"
+    extends Rumoca.Collision.UnilateralSolver.Solve;
+  algorithm
+    (acceleration,force,converged) := Rumoca.Collision.UnilateralSolver.solve(
+      mass,jacobian,regularization,reference,free,tolerance,maxIterations,
+      frictionLimit,warmAcceleration,lineSearchTolerance,scaledTolerance);
+    acceleration[1] := 1;
+  end shiftedConstraintSolve;
+
+  model SelectedSolvers "Select the contact and integration methods on the articulated plant"
+    extends WorkshopRamp(
+      redeclare function solveConstraints = shiftedConstraintSolve,
+      redeclare function integrateVelocity = Rumoca.MultiBodyLie.Integration.semiImplicitEulerVelocity);
+  equation
+    when sample(0.0075,1) then
+      assert(abs(acceleration[1] - 1) < 1e-12,
+        "The articulated plant must use its redeclared constraint solve");
+      assert(abs(velocity[1] - 0.005) < 1e-12,
+        "The articulated plant must advance with its redeclared velocity integrator");
+    end when;
+    annotation(experiment(StopTime=0.015,Interval=0.005));
+  end SelectedSolvers;
+
+  model ForceEulerStep "Impulse and damping conventions used by the reference integration method"
+    import Integration = Rumoca.MultiBodyLie.Integration;
+    output Real dense[1] = Integration.dampedForceEulerVelocity(1,1,{{2}},{2},{1,2},{1},
+      {3},{8},{4},{6},0.5,false);
+    output Real sparse[1] = Integration.dampedForceEulerVelocity(1,1,{{2}},{2},{1,2},{1},
+      {3},{8},{4},{6},0.5,true);
+    output Real undamped[1] = Integration.dampedForceEulerVelocity(1,1,{{2}},{2},{1,2},{1},
+      {3},{8},{4},{0},0.5,true);
+  initial equation
+    assert(abs(dense[1] - 3.4) < 1e-14, "The dense solve must use the assembled force");
+    assert(abs(sparse[1] - 3.4) < 1e-14, "The sparse solve must use the assembled force");
+    assert(abs(undamped[1] - 7) < 1e-14, "Without damping use the supplied acceleration");
+  end ForceEulerStep;
 end MicroduckSceneTests;

@@ -6,6 +6,35 @@
 // https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_forward.c#L880-L945
 within Rumoca.Collision;
 package UnilateralSolver "Newton solve for coupled contact and dry friction rows"
+  partial function Solve "Solve the regularized unilateral and bounded friction problem"
+    input Integer dofs;
+    input Integer rows;
+    input Real mass[dofs,dofs] "Symmetric positive-definite generalized mass";
+    input Real jacobian[rows,dofs] "Normal or friction pyramid row Jacobians";
+    input Real regularization[rows] "Positive diagonal constraint regularization";
+    input Real reference[rows] "Reference constraint accelerations";
+    input Real free[dofs] "Acceleration in the absence of constraints";
+    input Real tolerance = 1e-10 "Maximum absolute gradient at the returned acceleration";
+    input Integer maxIterations = 24 "Maximum Newton steps";
+    input Real frictionLimit[rows] = zeros(rows)
+      "Maximum dry friction magnitude, or zero for a unilateral row";
+    input Real warmAcceleration[dofs] = free
+      "Previous constrained acceleration, checked against the unconstrained start";
+    input Real lineSearchTolerance = 1e-26 "Solver tolerance times the line search tolerance";
+    input Real scaledTolerance = 0 "Positive to use inertia-scaled primal Newton termination";
+    output Real acceleration[dofs];
+    output Real force[rows] "Unilateral or bounded dry friction multipliers";
+    output Boolean converged;
+  end Solve;
+
+  function newton "Coupled primal Newton method for a sized constraint problem"
+    extends Solve;
+  algorithm
+    (acceleration,force,converged) := solve(
+      mass,jacobian,regularization,reference,free,tolerance,maxIterations,
+      frictionLimit,warmAcceleration,lineSearchTolerance,scaledTolerance);
+  end newton;
+
   function solve "Solve generalized acceleration with regularized constraint forces"
     input Real mass[:, size(mass, 1)] "Symmetric positive-definite generalized mass";
     input Real jacobian[:, size(mass, 1)] "Normal or friction pyramid row Jacobians";

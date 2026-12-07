@@ -74,7 +74,9 @@ protected
     input Real waterHeight;
     input Real waterVelocity[3];
     input Real externalEffort[A.dofs];
-    input Boolean useSparseInertia = false;
+    input Boolean useSparseInertia;
+    input Rumoca.Collision.UnilateralSolver.Solve constraintSolver;
+    input Rumoca.MultiBodyLie.Integration.VelocityStep velocitySolver;
     output Real position[A.positions];
     output Real velocity[A.dofs];
     output Real acceleration[A.dofs];
@@ -128,10 +130,11 @@ protected
           Deck.cellPlanes);
       end if;
       assert(complete, "Boardwalk contact capacity exhausted");
-      (position,velocity,acceleration,soleForce,solved) := ContactDynamics.advance(
+      (position,velocity,acceleration,soleForce,solved) := ContactDynamics.advanceWith(
         point,normal,gap,body,contactCount,step,frictionCoefficient,bodyInverseWeight,jointDryFriction,
         jointInverseWeight,useConstraintJointLimits,position,velocity,acceleration,useWarmStart,
-        bodyPosition,bodyRotation,jointAxis,mass,damping,servo + externalEffort + environment - bias,useSparseInertia);
+        bodyPosition,bodyRotation,jointAxis,mass,damping,servo + externalEffort + environment - bias,
+        useSparseInertia,constraintSolver,velocitySolver);
       converged := converged and solved;
     end for;
   end tick;
@@ -157,6 +160,7 @@ equation
       if pre(stepped) then pre(q) else initialPosition, if pre(stepped) then pre(v) else initialVelocity,
       if pre(stepped) then pre(a) else initialAcceleration, useWarmStart,
       action, usePolicyPosition, policyPosition, gravity,
-      gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, externalEffort, useSparseInertia);
+      gripActive, gripTarget, gripVelocity, waterHeight, waterVelocity, externalEffort, useSparseInertia,
+      function solveConstraints(),function integrateVelocity());
   end when;
 end MicroDuckBoardwalkPlant;

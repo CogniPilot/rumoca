@@ -33,6 +33,8 @@ protected
     input Boolean useConstraintJointLimits;
     input Boolean useWarmStart;
     input Boolean useSparseInertia;
+    input Rumoca.Collision.UnilateralSolver.Solve constraintSolver;
+    input Rumoca.MultiBodyLie.Integration.VelocityStep velocitySolver;
     output Real position[A.positions];
     output Real velocity[A.dofs];
     output Real acceleration[A.dofs];
@@ -58,11 +60,11 @@ protected
       smoothDryFriction=not useConstraintDryFriction,penaltyStops=not useConstraintJointLimits);
     (effectivePoint,effectiveNormal,effectiveGap,effectiveBody,effectiveCount,effectiveEffort) :=
       query(rig,q,v,bodyPosition,bodyRotation,jointAxis,gravity,point,normal,gap,body,count,externalEffort);
-    (position,velocity,acceleration,soleForce,converged) := ContactDynamics.advance(
+    (position,velocity,acceleration,soleForce,converged) := ContactDynamics.advanceWith(
       effectivePoint,effectiveNormal,effectiveGap,effectiveBody,effectiveCount,step,
       frictionCoefficient,bodyInverseWeight,jointDryFriction,
       jointInverseWeight,useConstraintJointLimits,q,v,warm,useWarmStart,bodyPosition,bodyRotation,
-      jointAxis,mass,damping,servo + effectiveEffort - bias,useSparseInertia);
+      jointAxis,mass,damping,servo + effectiveEffort - bias,useSparseInertia,constraintSolver,velocitySolver);
   end advanceSample;
 
 equation
@@ -73,7 +75,8 @@ equation
       if pre(stepped) then pre(a) else initialAcceleration,action,usePolicyPosition,policyPosition,gravity,
       externalEffort,contactPoint,contactNormal,contactGap,contactBody,
       activeContacts,step,frictionCoefficient,bodyInverseWeight,jointDryFriction,jointInverseWeight,
-      useConstraintDryFriction,useConstraintJointLimits,useWarmStart,useSparseInertia);
+      useConstraintDryFriction,useConstraintJointLimits,useWarmStart,useSparseInertia,
+      function solveConstraints(),function integrateVelocity());
   end when;
   annotation(Documentation(info="<html><p>The default scene query uses the external contact and effort inputs.
 For an in-model scene, redeclare <code>sampleScene</code> with a pure function implementing
