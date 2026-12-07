@@ -56,6 +56,7 @@ scheduled_executor_items! {
     mod session_api;
 }
 mod settled_initial_tangent;
+mod single_element_family_reads;
 mod structure_report;
 mod tangent_jacobian;
 mod tangent_sweeps;
