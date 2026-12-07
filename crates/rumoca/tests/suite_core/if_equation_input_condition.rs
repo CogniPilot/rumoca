@@ -275,3 +275,43 @@ fn a_member_of_a_parameter_record_still_decides_branches_at_translation() {
         vec![1.0, 2.0]
     );
 }
+
+#[test]
+fn a_parameter_of_a_submodel_selects_branches_that_connect() {
+    // Connections under an if-equation need its condition known at
+    // translation; a parameter member of a submodel is, so the connects are
+    // kept. The branches differ in length (2 connects against 1 array
+    // equation) and balance either way.
+    let source = "model ConnectBranches
+  connector RealOutput = output Real;
+  connector RealInput = input Real;
+  block Source
+    RealOutput y;
+  equation
+    y = 3;
+  end Source;
+  block Sink
+    RealInput u;
+  end Sink;
+  model Sub
+    parameter Real p = 1;
+  end Sub;
+  Sub sub;
+  Source a, c;
+  Sink b, d;
+equation
+  if sub.p > 0.5 then
+    connect(a.y, b.u);
+    connect(c.y, d.u);
+  else
+    {b.u, d.u} = {0, 0};
+  end if;
+end ConnectBranches;
+";
+    let compiled = compile(source, "ConnectBranches")
+        .unwrap_or_else(|error| panic!("a parameter member decides the connects: {error:#}"));
+    assert_eq!(
+        final_values(&compiled, Vec::new(), &["b.u", "d.u"]),
+        vec![3.0, 3.0]
+    );
+}
