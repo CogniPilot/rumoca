@@ -301,7 +301,7 @@ fn materialized_tensor_extents_only_allocate_pointer_sized_stack_handles() {
     builder.seal_block(entry);
     let arena = builder.block_params(entry)[0];
     assert!(builder.func.layout.entry_block().is_none());
-    enter(&mut builder);
+    let _frame = enter(&mut builder);
     assert_eq!(builder.func.layout.entry_block(), Some(entry));
     assert_ne!(builder.current_block(), Some(entry));
     assert_eq!(parameter(&builder), arena);
@@ -341,7 +341,7 @@ fn with_native_function(
     builder.append_block_params_for_function_params(entry);
     builder.switch_to_block(entry);
     builder.seal_block(entry);
-    enter(&mut builder);
+    let _frame = enter(&mut builder);
     body(&mut builder);
     status::succeed(&mut builder);
     finalize(builder);
@@ -407,5 +407,71 @@ fn a_finished_function_leaves_no_frame_layout_behind() {
         during = open_frame_layouts();
     });
     assert_eq!(during, before + 1);
+    assert_eq!(open_frame_layouts(), before);
+}
+
+/// A lowering that fails after its frame is entered returns early with `?`
+/// and never reaches [`finalize`]; the frame's guard still removes the
+/// function's layout when the lowering unwinds.
+#[test]
+fn a_failed_lowering_leaves_no_frame_layout_behind() {
+    fn lower_with_an_incomplete_cell_range() -> Result<(), CompileError> {
+        let mut context = cranelift_codegen::Context::new();
+        context
+            .func
+            .signature
+            .params
+            .push(AbiParam::new(types::I64));
+        context
+            .func
+            .signature
+            .returns
+            .push(AbiParam::new(types::I8));
+        let mut frontend = cranelift_frontend::FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut frontend);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        builder.seal_block(entry);
+        let _frame = enter(&mut builder);
+        create_slot(&mut builder, 3)?;
+        status::succeed(&mut builder);
+        finalize(builder);
+        Ok(())
+    }
+    let before = open_frame_layouts();
+    assert!(lower_with_an_incomplete_cell_range().is_err());
+    assert_eq!(open_frame_layouts(), before);
+}
+
+/// A guard removes only the layout it entered: when a newer layout has
+/// replaced it at the same function address, dropping the older guard
+/// leaves the newer layout in place.
+#[test]
+fn a_stale_frame_guard_keeps_the_newer_layout() {
+    let before = open_frame_layouts();
+    let mut context = cranelift_codegen::Context::new();
+    context
+        .func
+        .signature
+        .params
+        .push(AbiParam::new(types::I64));
+    let mut frontend = cranelift_frontend::FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut context.func, &mut frontend);
+    let entry = builder.create_block();
+    builder.append_block_params_for_function_params(entry);
+    builder.switch_to_block(entry);
+    builder.seal_block(entry);
+    let older = enter(&mut builder);
+    // Enter the same function again from a block that carries its own
+    // scratch parameter, as a re-entered build would.
+    let again = builder.create_block();
+    builder.append_block_param(again, types::I64);
+    builder.switch_to_block(again);
+    builder.seal_block(again);
+    let newer = enter(&mut builder);
+    drop(older);
+    assert_eq!(open_frame_layouts(), before + 1);
+    drop(newer);
     assert_eq!(open_frame_layouts(), before);
 }

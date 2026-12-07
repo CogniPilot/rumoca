@@ -643,7 +643,7 @@ impl TableCompiler {
             builder.switch_to_block(entry);
             builder.seal_block(entry);
             let parameters = builder.block_params(entry).to_vec();
-            scratch::enter(&mut builder);
+            let _frame = scratch::enter(&mut builder);
             let depth = builder.ins().iconst(types::I64, 1);
             let local = declare_far_call_in_func(&mut self.module, recursive, builder.func);
             let call = builder
@@ -724,7 +724,7 @@ impl TableCompiler {
             builder.switch_to_block(entry);
             builder.seal_block(entry);
             let parameters = builder.block_params(entry).to_vec();
-            scratch::enter(&mut builder);
+            let _frame = scratch::enter(&mut builder);
             let recursive_calls = recursion.map(|group| {
                 enter_group(
                     &mut builder,

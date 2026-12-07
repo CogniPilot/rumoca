@@ -248,6 +248,7 @@ struct FrameLayout {
     cells: cranelift_codegen::ir::Inst,
     base: Value,
     used: i64,
+    generation: u64,
 }
 
 thread_local! {
@@ -256,6 +257,33 @@ thread_local! {
     // as long as its function is being built: a later function at a reused
     // address never reads an earlier function's layout.
     static FRAME_LAYOUTS: RefCell<HashMap<usize, FrameLayout>> = RefCell::new(HashMap::new());
+    // Stamps each entered layout, so a guard removes only the entry it made.
+    static FRAME_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Holds a function's frame layout for as long as the function is being
+/// built. [`finalize`] removes the layout on success; dropping the guard
+/// removes it on every other path, such as a lowering error returned early
+/// with `?`. The guard removes only the entry it made: a later function at
+/// the same address has a different generation and keeps its own layout.
+#[must_use = "the frame layout is removed when this guard drops; bind it for the whole build"]
+pub(super) struct FrameGuard {
+    key: usize,
+    generation: u64,
+}
+
+impl Drop for FrameGuard {
+    fn drop(&mut self) {
+        FRAME_LAYOUTS.with(|layouts| {
+            let mut layouts = layouts.borrow_mut();
+            if layouts
+                .get(&self.key)
+                .is_some_and(|layout| layout.generation == self.generation)
+            {
+                layouts.remove(&self.key);
+            }
+        });
+    }
 }
 
 /// Finish building a native function: drop its frame layout, then finalize.
@@ -277,7 +305,7 @@ fn function_key(builder: &FunctionBuilder<'_>) -> usize {
     std::ptr::from_ref::<cranelift_codegen::ir::Function>(builder.func) as usize
 }
 
-pub(super) fn enter(builder: &mut FunctionBuilder<'_>) {
+pub(super) fn enter(builder: &mut FunctionBuilder<'_>) -> FrameGuard {
     // Only entry acquisition uses the construction block. All later accesses
     // use parameter() and therefore retain the actual layout entry identity.
     let entry = builder.current_block().expect("native entry is selected");
@@ -325,6 +353,11 @@ pub(super) fn enter(builder: &mut FunctionBuilder<'_>) {
         .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, base, 0);
     status::require_scratch(builder, valid);
     let key = function_key(builder);
+    let generation = FRAME_GENERATION.with(|next| {
+        let generation = next.get();
+        next.set(generation.wrapping_add(1));
+        generation
+    });
     FRAME_LAYOUTS.with(|layouts| {
         layouts.borrow_mut().insert(
             key,
@@ -332,9 +365,11 @@ pub(super) fn enter(builder: &mut FunctionBuilder<'_>) {
                 cells: cells_inst,
                 base,
                 used: 0,
+                generation,
             },
         );
     });
+    FrameGuard { key, generation }
 }
 
 pub(super) fn leave(builder: &mut FunctionBuilder<'_>) {

@@ -1684,7 +1684,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let y_ptr = params[0];
             let p_ptr = params[1];
             let t_value = params[2];
@@ -1773,7 +1773,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let y_ptr = params[0];
             let p_ptr = params[1];
             let t_value = params[2];
@@ -1891,7 +1891,7 @@ impl CraneliftEmitter {
             fb.seal_block(entry);
 
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let y_ptr = params[0];
             let p_ptr = params[1];
             let t_value = params[2];
@@ -2075,7 +2075,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let (y_ptr, p_ptr, t_value) = (params[0], params[1], params[2]);
             let (v_ptr, out_ptr) = if kind.has_seed() {
                 (Some(params[3]), params[4])
@@ -2161,7 +2161,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let mut regs = HashMap::new();
             let mut loaded_y = HashMap::new();
             let mut loaded_p = HashMap::new();
@@ -2262,7 +2262,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let (y_ptr, p_ptr, t_value) = (params[0], params[1], params[2]);
             let flags = MemFlags::new();
             let mut target_offset = 0usize;

@@ -286,7 +286,7 @@ impl TableCompiler {
         builder.switch_to_block(entry);
         builder.seal_block(entry);
         let parameters = builder.block_params(entry).to_vec();
-        scratch::enter(&mut builder);
+        let _frame = scratch::enter(&mut builder);
         let layout = ProgramLayout::new(
             owner.body(),
             (owner.inputs().len(), owner.outputs().len()),

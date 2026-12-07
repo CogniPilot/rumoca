@@ -131,7 +131,7 @@ impl CraneliftEmitter {
             fb.append_block_params_for_function_params(entry);
             fb.switch_to_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let inputs = KernelInputs {
                 y_ptr: params[0],
                 p_ptr: params[1],
