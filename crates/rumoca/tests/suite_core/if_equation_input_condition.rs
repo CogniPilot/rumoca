@@ -1,0 +1,165 @@
+//! An if-equation may be decided at translation only by a parameter
+//! expression (MLS 3.7 section 8.3.4). A condition that reads an input or a
+//! variable is not a translation-time value: a top-level input's binding is
+//! only a default the caller may replace (an FMU input is set at run time),
+//! and a variable's binding is an equation. Such an if-equation stays a
+//! run-time branch when its branches have equal size, and is refused
+//! otherwise; it is never silently decided by a binding.
+
+use rumoca::Compiler;
+use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
+
+fn compile(source: &str, model: &str) -> Result<rumoca::CompilationResult, rumoca::CompilerError> {
+    Compiler::new()
+        .model(model)
+        .compile_str(source, &format!("{model}.mo"))
+}
+
+/// The last sample of each of `names`, with the inputs set to `inputs`.
+fn final_values(
+    compiled: &rumoca::CompilationResult,
+    inputs: Vec<(String, f64)>,
+    names: &[&str],
+) -> Vec<f64> {
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            initial_inputs: inputs,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("the model runs: {error}"));
+    names
+        .iter()
+        .map(|name| {
+            let index = result
+                .names
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("{name} is recorded"));
+            *result.data[index].last().expect("samples")
+        })
+        .collect()
+}
+
+/// Branches of 2 equations and of 1 array equation of size 2, under
+/// `condition_decl`'s `u > 0.5`.
+fn branches(condition_decl: &str) -> String {
+    format!(
+        "model Branches
+  {condition_decl}
+  Real y, z;
+equation
+  if u > 0.5 then
+    y = 1;
+    z = 2;
+  else
+    {{y, z}} = {{0, 0}};
+  end if;
+end Branches;
+"
+    )
+}
+
+#[test]
+fn an_input_set_at_run_time_selects_the_branch() {
+    let compiled = compile(&branches("input Real u = 0;"), "Branches")
+        .unwrap_or_else(|error| panic!("equal scalar sizes compile: {error:#}"));
+    assert_eq!(
+        final_values(&compiled, vec![("u".into(), 1.0)], &["y", "z"]),
+        vec![1.0, 2.0],
+        "u = 1 takes the then-branch: the binding u = 0 is only a default"
+    );
+    assert_eq!(
+        final_values(&compiled, Vec::new(), &["y", "z"]),
+        vec![0.0, 0.0]
+    );
+}
+
+#[test]
+fn a_parameter_still_decides_branches_at_translation() {
+    let compiled = compile(&branches("parameter Real u = 1;"), "Branches")
+        .unwrap_or_else(|error| panic!("a parameter condition selects: {error:#}"));
+    assert_eq!(
+        final_values(&compiled, Vec::new(), &["y", "z"]),
+        vec![1.0, 2.0]
+    );
+}
+
+#[test]
+fn a_variable_does_not_decide_branches_of_different_sizes() {
+    let source = "model VariableBranches
+  Real u = 0;
+  Real y, z;
+equation
+  if u > 0.5 then
+    y = 1;
+    z = 2;
+  else
+    y = 0;
+  end if;
+  z = 3;
+end VariableBranches;
+";
+    let Err(error) = compile(source, "VariableBranches") else {
+        panic!("a variable's binding is not a translation-time value");
+    };
+    assert!(format!("{error:#}").contains("mismatched equation counts"));
+}
+
+#[test]
+fn an_input_does_not_decide_branches_of_different_sizes() {
+    // Interim: (a, b) = pair(0) is two equations (MLS 3.7 definition 4.4),
+    // so these branches have equal size and should become a run-time branch.
+    // Until tuple outputs are counted, the if-equation is refused rather than
+    // decided by u's default.
+    let source = "model TupleBranch
+  function pair
+    input Real x;
+    output Real a, b;
+  algorithm
+    a := x + 1;
+    b := x + 2;
+  end pair;
+  input Real u = 0;
+  Real a, b;
+equation
+  if u > 0.5 then
+    (a, b) = pair(0);
+  else
+    a = 0;
+    b = 0;
+  end if;
+end TupleBranch;
+";
+    let Err(error) = compile(source, "TupleBranch") else {
+        panic!("never decided by the input's default");
+    };
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("mismatched equation counts"),
+        "refused as an if-equation that needs a parameter condition: {message}"
+    );
+}
+
+#[test]
+fn a_time_varying_variable_never_decides_branches_of_different_sizes() {
+    let source = "model TimeBranches
+  Real u = if time < 0.5 then 0 else 1;
+  Real y, z;
+equation
+  if u > 0.5 then
+    y = 1;
+    z = 2;
+  else
+    y = 0;
+  end if;
+  z = 3;
+end TimeBranches;
+";
+    let Err(error) = compile(source, "TimeBranches") else {
+        panic!("a time-varying condition cannot choose between branches of different sizes");
+    };
+    assert!(format!("{error:#}").contains("mismatched equation counts"));
+}
