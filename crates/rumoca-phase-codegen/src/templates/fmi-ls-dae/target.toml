@@ -1,0 +1,106 @@
+version = 1
+ir = "fmi"
+name = "fmi-ls-dae"
+description = "FMI 3.0.2 source-code ME+CS FMU with the fmi-ls-dae DAE mode (1.0.0-alpha.1 and the initialization of fmi-ls-dae #72)"
+execution_mode = "packaged"
+deployment_class = "fmu"
+readiness_level = 0
+completion_message = """FMI 3 ME+CS source FMU written to: {{ out_dir }}
+  {{ model_name }}/     unpacked source FMU
+  {{ model_name }}.fmu  standards-valid flat FMU archive
+Advertised profiles: FMI 3 Model Exchange and Co-Simulation."""
+
+[package]
+root = "{{ model_name }}"
+required_files = ["modelDescription.xml", "extra/org.fmi-standard.fmi-ls-dae/fmi-ls-manifest.xml", "extra/org.fmi-standard.fmi-ls-dae/schema/fmi3LayeredStandardDaeManifest.xsd", "sources/buildDescription.xml", "sources/model.c", "sources/model.h", "sources/rmc_rows.c", "sources/rmc_isolators.c", "sources/rmc_functions.c", "sources/rmc_assign.c", "sources/rmc_jacobian.c"]
+
+[package.archive]
+path = "{{ model_name }}.fmu"
+format = "zip"
+root = "flat"
+
+# The pinned schema of the layered standard (fmi-ls-dae #72) and its licence,
+# beside the manifest they describe.
+[[assets]]
+source = "schema"
+dest = "extra/org.fmi-standard.fmi-ls-dae/schema/"
+
+[fmi_deployment]
+interfaces = "model-exchange-and-co-simulation"
+variable_kinds = ["Real", "Integer", "Boolean", "Enumeration", "String"]
+fmu_state = true
+dae_mode = true
+
+[capabilities]
+continuous_states = true
+residual_equations = false
+exact_algebraic_assignments = true
+algebraic_projection = true
+scalar_fallback = true
+external_functions = false
+external_tables = false
+random = false
+initialization = false
+parameter_initialization = true
+events = false
+static_assertions = true
+runtime_events = false
+clocks = true
+dynamic_ranges = false
+dynamic_derivative_subscripts = false
+forward_ad = false
+reverse_ad = false
+dynamic_control_flow = false
+host_callbacks = false
+
+[capabilities.tensor]
+matmul = "scalar"
+linsolve = "scalar"
+elementwise = "scalar"
+stencil = "scalar"
+reductions = "scalar"
+layout = "row-major"
+supports_dynamic_shapes = false
+sparse = false
+dtypes = ["f64"]
+
+[[files]]
+path = "modelDescription.xml"
+template = "modelDescription.xml.jinja"
+id = "fmu"
+
+[[files]]
+path = "extra/org.fmi-standard.fmi-ls-dae/fmi-ls-manifest.xml"
+template = "fmi-ls-manifest.xml.jinja"
+
+[[files]]
+path = "sources/buildDescription.xml"
+template = "buildDescription.xml.jinja"
+
+[[files]]
+path = "sources/model.c"
+template = "model.c.jinja"
+
+[[files]]
+path = "sources/model.h"
+template = "model.h.jinja"
+
+[[files]]
+path = "sources/rmc_rows.c"
+template = "rmc_rows.c.jinja"
+
+[[files]]
+path = "sources/rmc_isolators.c"
+template = "rmc_isolators.c.jinja"
+
+[[files]]
+path = "sources/rmc_functions.c"
+template = "rmc_functions.c.jinja"
+
+[[files]]
+path = "sources/rmc_assign.c"
+template = "rmc_assign.c.jinja"
+
+[[files]]
+path = "sources/rmc_jacobian.c"
+template = "rmc_jacobian.c.jinja"

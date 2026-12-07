@@ -9,16 +9,12 @@ fn fixture_root() -> PathBuf {
 }
 
 #[test]
-fn fmi_ls_dae_contract_pins_exact_upstream_schema_bytes_without_registering_a_target() {
+fn fmi_ls_dae_contract_pins_exact_upstream_schema_bytes_and_registers_the_target() {
     let root = fixture_root();
     let expected = [
         (
             "schemas/fmi3LayeredStandardDaeManifest.xsd",
-            "4e2955629616c4de613691d0261a18ffa1ac3e72",
-        ),
-        (
-            "schemas/fmi3LayeredStandardManifest.xsd",
-            "3bcb471d4b94a082033e8569e88d7640d086bfa5",
+            "71131c7404e66a76b8962b52d3fa0a266f9666ab",
         ),
         (
             "schemas/LICENSE.txt",
@@ -32,9 +28,9 @@ fn fmi_ls_dae_contract_pins_exact_upstream_schema_bytes_without_registering_a_ta
 
     let upstream = std::fs::read_to_string(root.join("UPSTREAM.md"))
         .expect("fixture provenance must be readable");
-    assert!(upstream.contains("5cd461aba3a00673fb9bffcd2f6565363cced1ce"));
+    assert!(upstream.contains("9505686a75b5b896e45285d5363554641136493e"));
     assert!(
-        rumoca_compile::codegen::templates::builtin_target("fmi-ls-dae").is_none(),
-        "the incomplete layered DAE profile must not be advertised"
+        rumoca_compile::codegen::templates::builtin_target("fmi-ls-dae").is_some(),
+        "the layered DAE profile is a built-in target"
     );
 }

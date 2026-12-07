@@ -2,6 +2,9 @@
 {%- from "fmi-c-kernel.jinja" import scalar_op, assertions, assertion_lifecycle, value_array, initial_values, rmc_kind, text_fields, text_table, cs_integrator, cs_integrator_function, integer_publication %}
 {%- set cs_integrate = cs_integrator(fmi) %}
 {%- from "fmi-me-projection.jinja" import refresh_values, workspace_fields, workspace_reset, keep_storage %}
+{#- dae: a deployment of the fmi-ls-dae DAE mode (the fmi-ls-dae target; fmi-dae-mode.jinja). -#}
+{%- set dae = fmi.deployment.dae_mode %}
+{%- if dae %}{% from "fmi-dae-mode.jinja" import residual_functions, value_reference_rows, tangent_request %}{% endif %}
 {%- from "fmi-scalar-events.jinja" import scalar_events, event_reset, cs_events, initial_mode %}
 #include "model.h"
 {% if fmi_constant_parameters|default([])|length > 0 -%}
@@ -30,7 +33,8 @@ static void initialize_values(ModelInstance* m) {
 {{- initial_values("m->y", fmi.initial_y, "initial_y") }}
 {{- initial_values("m->p", fmi.initial_parameters, "initial_p") }}
     m->assertions_initialized=false; m->assertion_failed=false; m->parameters_dirty=true; m->tolerance=0.0; m->rmc_cs_substep=0.0; rmc_release_text(m);{% if fmi.assertions and (solve.events.actions | selectattr("kind", "equalto", "Warning") | list | length > 0) %} memset(m->rmc_warned, 0, sizeof(m->rmc_warned));{% endif %}{{ workspace_reset(me_refresh) }}{{ event_reset(fmi) }}
-    m->time = 0.0;
+    m->time = 0.0;{% if dae %}
+    m->rmc_dae_mode = false; m->rmc_dae_switch = 0.0;{% endif %}
 }
 #ifdef RMC_CUDA_NUMERIC_LANE
 /* cuda_step rejects host callbacks before entering the numeric component. */
@@ -50,7 +54,7 @@ static void log_warning(ModelInstance* m, const char* message) { RMC_EMIT_LOG(m,
 #define RMC_INFO(m, category, message) RMC_EMIT_LOG(m, fmi3OK, category, message)
 {%- endif %}
 {{ assertions(solve, fmi, fmi_assertion_messages, fmi_assertion_message_rows, "fmi3", fmi_assertion_observations) }}
-{{ refresh_values(solve, me_refresh, "fmi3") }}
+{{ refresh_values(solve, me_refresh, "fmi3", dae=dae) }}
 {{ assertion_lifecycle("fmi3", fmi.scalar_events, fmi.accepted_assertions) }}
 {%- if fmi.scalar_events %}
 {{ scalar_events(solve, fmi, "fmi3") }}
@@ -109,6 +113,9 @@ static fmi3Status evaluate_derivatives(ModelInstance* m) {
     return fmi3OK;
 }
 {%- endif %}
+{%- if dae %}
+{{- residual_functions(dae_mode) }}
+{%- endif %}
 {{ cs_integrator_function(fmi, solve, me_refresh, "fmi3") }}
 {%- if fmi.scalar_events %}
 {{ cs_events(fmi, cs_integrate, "fmi3") }}
@@ -118,9 +125,9 @@ static fmi3Status evaluate_derivatives(ModelInstance* m) {
     follow (the renderer refuses any other numbering). Integer values and
     enumeration ordinals are Int64 and Boolean values Boolean, all held in
     the numeric storage run; String values live in the instance text table. -#}
-enum RmcColumn { RMC_COLUMN_TIME, RMC_COLUMN_Y, RMC_COLUMN_P, RMC_COLUMN_DERIVATIVE, RMC_COLUMN_TEXT, RMC_COLUMN_INDICATOR };
+enum RmcColumn { RMC_COLUMN_TIME, RMC_COLUMN_Y, RMC_COLUMN_P, RMC_COLUMN_DERIVATIVE, RMC_COLUMN_TEXT, RMC_COLUMN_INDICATOR{% if dae %}, RMC_COLUMN_DAE_RESIDUAL, RMC_COLUMN_DAE_SWITCH{% endif %} };
 enum RmcKind { RMC_KIND_FLOAT64, RMC_KIND_INT32, RMC_KIND_INT64, RMC_KIND_BOOLEAN, RMC_KIND_STRING };
-enum RmcAccess { RMC_ACCESS_FIXED, RMC_ACCESS_STATE, RMC_ACCESS_INPUT, RMC_ACCESS_PARAMETER, RMC_ACCESS_TUNABLE_PARAMETER, RMC_ACCESS_REINIT_STATE };
+enum RmcAccess { RMC_ACCESS_FIXED, RMC_ACCESS_STATE, RMC_ACCESS_INPUT, RMC_ACCESS_PARAMETER, RMC_ACCESS_TUNABLE_PARAMETER, RMC_ACCESS_REINIT_STATE{% if dae %}, RMC_ACCESS_DAE_ALGEBRAIC, RMC_ACCESS_CONFIGURATION{% endif %} };
 /* `literals` is the literal count of an enumeration variable, 0 for any other. */
 typedef struct { unsigned char column; unsigned char kind; unsigned char access; unsigned char marks_parameters; size_t base; size_t count; size_t literals; } RmcValueReference;
 static const RmcValueReference rmc_value_references[] = {
@@ -128,7 +135,7 @@ static const RmcValueReference rmc_value_references[] = {
 {%- set text = namespace(base=0) %}
 {%- for variable in fmi.variables %}{% if loop.index0 % 6 == 0 %}
    {% endif %} {
-{%- if variable.value_kind == "String" %}RMC_COLUMN_TEXT{% elif variable.storage.column == "y" %}RMC_COLUMN_Y{% elif variable.storage.column == "p" %}RMC_COLUMN_P{% else %}{{ fail("unsupported-feature:fmi.c.value-reference-column " ~ variable.storage.column) }}{% endif %}, {{ rmc_kind(variable, "RMC_KIND_INT64", "RMC_KIND_INT64") }}, {% if variable.role == "State" %}{% if fmi.state_reinitializations[loop.index0] %}RMC_ACCESS_REINIT_STATE{% else %}RMC_ACCESS_STATE{% endif %}{% elif variable.causality == "input" %}RMC_ACCESS_INPUT{% elif variable.causality == "parameter" %}{% if variable.tunable %}RMC_ACCESS_TUNABLE_PARAMETER{% else %}RMC_ACCESS_PARAMETER{% endif %}{% else %}RMC_ACCESS_FIXED{% endif %}, {{ 1 if variable.causality == "parameter" and variable.value_kind != "String" else 0 }}, {% if variable.value_kind == "String" %}{{ text.base }}{% set text.base = text.base + variable.storage.scalar_count %}{% else %}{{ variable.storage.base }}{% endif %}, {{ variable.storage.scalar_count }}, {{ variable.enumeration.literals|length if variable.enumeration else 0 }}},
+{%- if variable.value_kind == "String" %}RMC_COLUMN_TEXT{% elif variable.storage.column == "y" %}RMC_COLUMN_Y{% elif variable.storage.column == "p" %}RMC_COLUMN_P{% else %}{{ fail("unsupported-feature:fmi.c.value-reference-column " ~ variable.storage.column) }}{% endif %}, {{ rmc_kind(variable, "RMC_KIND_INT64", "RMC_KIND_INT64") }}, {% if variable.role == "State" %}{% if fmi.state_reinitializations[loop.index0] %}RMC_ACCESS_REINIT_STATE{% else %}RMC_ACCESS_STATE{% endif %}{% elif dae and loop.index0 in dae_mode.algebraic_variables %}RMC_ACCESS_DAE_ALGEBRAIC{% elif variable.causality == "input" %}RMC_ACCESS_INPUT{% elif variable.causality == "parameter" %}{% if variable.tunable %}RMC_ACCESS_TUNABLE_PARAMETER{% else %}RMC_ACCESS_PARAMETER{% endif %}{% else %}RMC_ACCESS_FIXED{% endif %}, {{ 1 if variable.causality == "parameter" and variable.value_kind != "String" else 0 }}, {% if variable.value_kind == "String" %}{{ text.base }}{% set text.base = text.base + variable.storage.scalar_count %}{% else %}{{ variable.storage.base }}{% endif %}, {{ variable.storage.scalar_count }}, {{ variable.enumeration.literals|length if variable.enumeration else 0 }}},
 {%- endfor %}
 {%- set derivative = namespace(ordinal=0, base=0) %}
 {%- for variable in fmi.variables %}{% if variable.role == "State" %}{% if derivative.ordinal % 6 == 0 %}
@@ -137,6 +144,9 @@ static const RmcValueReference rmc_value_references[] = {
 {%- for root in fmi.event_indicator_roots %}
     {RMC_COLUMN_INDICATOR, RMC_KIND_FLOAT64, RMC_ACCESS_FIXED, 0, {{ loop.index0 }}, 1, 0},
 {%- endfor %}
+{%- if dae %}
+{{- value_reference_rows(dae_mode) }}
+{%- endif %}
 };
 #define RMC_VALUE_REFERENCES (sizeof(rmc_value_references) / sizeof(rmc_value_references[0]))
 static const RmcValueReference* rmc_reference(fmi3ValueReference vr, unsigned char kind) {
@@ -156,6 +166,13 @@ static fmi3Boolean rmc_can_set(const ModelInstance* m, const RmcValueReference* 
             || (m->type == INTERFACE_CS && m->state == MODEL_STEP);
     case RMC_ACCESS_PARAMETER:
         return m->state == MODEL_INSTANTIATED || m->state == MODEL_INITIALIZATION;
+{%- if dae %}
+    case RMC_ACCESS_DAE_ALGEBRAIC:
+        return m->rmc_dae_mode && (m->state == MODEL_INITIALIZATION
+            || (m->type == INTERFACE_ME && m->state == MODEL_CONTINUOUS));
+    case RMC_ACCESS_CONFIGURATION:
+        return m->state == MODEL_CONFIGURATION;
+{%- endif %}
     case RMC_ACCESS_TUNABLE_PARAMETER:
         return m->state == MODEL_INSTANTIATED || m->state == MODEL_INITIALIZATION
             || (m->type == INTERFACE_ME && m->state == MODEL_EVENT)
@@ -189,6 +206,10 @@ static const double* rmc_numeric_storage(const ModelInstance* m, const RmcValueR
 {%- if fmi.scalar_events %}
     case RMC_COLUMN_INDICATOR: return m->rmc_indicator;
 {%- endif %}
+{%- if dae %}
+    case RMC_COLUMN_DAE_RESIDUAL: return m->rmc_dae_res;
+    case RMC_COLUMN_DAE_SWITCH: return &m->rmc_dae_switch;
+{%- endif %}
     default: return NULL;
     }
 }
@@ -200,6 +221,9 @@ static const double* rmc_numeric_source(ModelInstance* m, const RmcValueReferenc
     if (!*ordinary_settled && settle_public_values(m) != fmi3OK) return NULL;
     *ordinary_settled = ordinary;
     if (ref->column == RMC_COLUMN_DERIVATIVE && evaluate_derivatives(m) != fmi3OK) return NULL;
+{%- if dae %}
+    if (ref->column == RMC_COLUMN_DAE_RESIDUAL && rmc_dae_residuals(m) != fmi3OK) return NULL;
+{%- endif %}
 {%- if fmi.scalar_events %}
     if (ref->column == RMC_COLUMN_INDICATOR && rmc_event_indicators(m, m->rmc_indicator) != fmi3OK) return NULL;
 {%- endif %}
@@ -230,9 +254,10 @@ FMI_EXPORT fmi3Status fmi3Set##Name(fmi3Instance i, const fmi3ValueReference vr[
         for (size_t j = 0; j < ref->count; ++j) { Type value = values[at++]; (void)value; if (!(VALID)) return fmi3Error; } \
     } \
     for (size_t k = 0; k < nvr; ++k) { \
-        const RmcValueReference* ref = &rmc_value_references[vr[k]]; double* target = ref->column == RMC_COLUMN_Y ? m->y : m->p; \
+        const RmcValueReference* ref = &rmc_value_references[vr[k]]; double* target = ref->column == RMC_COLUMN_Y ? m->y : {% if dae %}ref->column == RMC_COLUMN_DAE_SWITCH ? &m->rmc_dae_switch : {% endif %}m->p; \
         for (size_t j = 0; j < ref->count; ++j) { Type value = values[cursor++]; target[ref->base + j] = STORE; } \
-        if (ref->marks_parameters) m->parameters_dirty = true; \
+        if (ref->marks_parameters) m->parameters_dirty = true; \{% if dae %}
+        if (ref->column == RMC_COLUMN_DAE_SWITCH) m->rmc_dae_mode = m->rmc_dae_switch != 0.0; \{% endif %}
     } \
     return fmi3OK; \
 }
@@ -279,7 +304,7 @@ FMI_EXPORT fmi3Instance fmi3InstantiateScheduledExecution(fmi3String name, fmi3S
 FMI_EXPORT void fmi3FreeInstance(fmi3Instance instance) { if (instance) { rmc_release_text(instance); rmc_keep_release(instance); } free(instance); }
 FMI_EXPORT fmi3Status fmi3SetDebugLogging(fmi3Instance i, fmi3Boolean loggingOn, size_t n, const fmi3String categories[]) { {% if me_refresh.switching %}if (i && (categories || n == 0)) ((ModelInstance*)i)->rmc_chart_log = loggingOn;{% else %}(void)loggingOn;{% endif %} return i && (categories || n == 0) ? fmi3OK : fmi3Error; }
 FMI_EXPORT fmi3Status fmi3EnterInitializationMode(fmi3Instance i, fmi3Boolean td, fmi3Float64 tol, fmi3Float64 start, fmi3Boolean sd, fmi3Float64 stop) { ModelInstance* m=i; if (!m || m->state != MODEL_INSTANTIATED || !isfinite(start) || (td && (!isfinite(tol) || tol < 0.0)) || (sd && (!isfinite(stop) || stop < start))) return fmi3Error; m->time=start; m->tolerance=td ? tol : 0.0; {% if fmi.scalar_events %}m->rmc_scan = sd ? rmc_scan_resolution(stop - start) : 0.0; {% endif %}{{ initial_mode(solve, true) }}m->state=MODEL_INITIALIZATION; return fmi3OK; }
-FMI_EXPORT fmi3Status fmi3ExitInitializationMode(fmi3Instance i) { ModelInstance* m=i; if (!m || m->state != MODEL_INITIALIZATION || {% if me_refresh.init.rows > 0 %}rmc_initialize(m, m->tolerance) != fmi3OK || {% else %}rmc_apply_updates(m, true) < 0 || {% endif %}{% if fmi.scalar_events %}rmc_events_initialize(m){% else %}initialize_assertions(m){% endif %} != fmi3OK || evaluate_derivatives(m) != fmi3OK{% if fmi.scalar_events %} || (m->type != INTERFACE_ME && rmc_cs_start(m) != fmi3OK){% endif %}) return fmi3Error;{% if not fmi.scalar_events %} {{ initial_mode(solve, false) }}{% endif %} m->state=m->type==INTERFACE_ME?MODEL_EVENT:MODEL_STEP; return fmi3OK; }
+FMI_EXPORT fmi3Status fmi3ExitInitializationMode(fmi3Instance i) { ModelInstance* m=i; if (!m || m->state != MODEL_INITIALIZATION || {% if me_refresh.init.rows > 0 %}{% if dae %}(m->rmc_dae_mode ? rmc_apply_updates(m, true) < 0 : rmc_initialize(m, m->tolerance) != fmi3OK){% else %}rmc_initialize(m, m->tolerance) != fmi3OK{% endif %} || {% else %}rmc_apply_updates(m, true) < 0 || {% endif %}{% if fmi.scalar_events %}rmc_events_initialize(m){% else %}initialize_assertions(m){% endif %} != fmi3OK || evaluate_derivatives(m) != fmi3OK{% if fmi.scalar_events %} || (m->type != INTERFACE_ME && rmc_cs_start(m) != fmi3OK){% endif %}) return fmi3Error;{% if not fmi.scalar_events %} {{ initial_mode(solve, false) }}{% endif %} m->state=m->type==INTERFACE_ME?MODEL_EVENT:MODEL_STEP; return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3EnterEventMode(fmi3Instance i) { ModelInstance* m=i; if (!m || m->type != INTERFACE_ME || (m->state != MODEL_EVENT && m->state != MODEL_CONTINUOUS)) return fmi3Error; rmc_seed_suspend(m); m->state=MODEL_EVENT; return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3UpdateDiscreteStates(fmi3Instance i, fmi3Boolean* need, fmi3Boolean* terminate, fmi3Boolean* nominalsChanged, fmi3Boolean* valuesChanged, fmi3Boolean* nextDefined, fmi3Float64* nextTime) { ModelInstance* m=i; if (!m || m->state != MODEL_EVENT || !need || !terminate || !nominalsChanged || !valuesChanged || !nextDefined || !nextTime) return fmi3Error; {% if fmi.scalar_events %}bool reinit = false; if (rmc_events_update(m, &reinit) != fmi3OK) return fmi3Error; {% endif %}{% if me_refresh.switching %}bool changed = false, nominals = false; if (m->rmc_chart_pending ? rmc_chart_transfer(m, &changed, &nominals) != fmi3OK : settle_assertion_event(m, true) != fmi3OK) return fmi3Error; *need=0; *terminate=0; *nominalsChanged=nominals; *valuesChanged=changed; {% else %}{% if not fmi.scalar_events %}if (settle_assertion_event(m, true) != fmi3OK) return fmi3Error; {% endif %}*need=0; *terminate=0; *nominalsChanged=0; *valuesChanged=0; {% endif %}{% if fmi.scalar_events %}if (reinit) *valuesChanged=fmi3True; {% endif %}*nextDefined=0; *nextTime=0.0; {% if fmi.scalar_events %}{ double next = 0.0; RmcNext found = rmc_next_event(m, &next); if (found == RMC_EVENT_UNRESOLVED) return fmi3Error; if (found == RMC_EVENT) { *nextDefined=fmi3True; *nextTime=next; } } {% endif %}return fmi3OK; }
 FMI_EXPORT fmi3Status fmi3EnterContinuousTimeMode(fmi3Instance i) { ModelInstance* m=i; if (!m || m->type != INTERFACE_ME || m->state != MODEL_EVENT{% if fmi.scalar_events %} || rmc_events_continuous(m) != fmi3OK{% endif %}) return fmi3Error; rmc_seed_commit(m); m->state=MODEL_CONTINUOUS; return fmi3OK; }
@@ -371,15 +396,26 @@ static fmi3Status rmc_tangent_error(ModelInstance* live) {
     }
     return fmi3Error;
 }
+{%- if dae %}
+{{- tangent_request(dae_mode) }}
+{%- endif %}
 {%- if fmi_tangents.available %}
 {%- from "fmi-total-tangent.jinja" import api %}
-{{ api(fmi_tangents, fmi, "fmi3", me_refresh) }}
+{{ api(fmi_tangents, fmi, "fmi3", me_refresh, dae=dae) }}
+{%- elif dae %}
+FMI_EXPORT fmi3Status fmi3GetDirectionalDerivative(fmi3Instance i,const fmi3ValueReference unknowns[],size_t nunknowns,const fmi3ValueReference knowns[],size_t nknowns,const fmi3Float64 seed[],size_t nseed,fmi3Float64 sensitivity[],size_t nsensitivity){if(i&&((ModelInstance*)i)->rmc_dae_mode)return rmc_dae_tangent_request(i,unknowns,nunknowns,knowns,nknowns,seed,nseed,sensitivity,nsensitivity,false);return rmc_tangent_error(i);}
+FMI_EXPORT fmi3Status fmi3GetAdjointDerivative(fmi3Instance i,const fmi3ValueReference unknowns[],size_t nunknowns,const fmi3ValueReference knowns[],size_t nknowns,const fmi3Float64 seed[],size_t nseed,fmi3Float64 sensitivity[],size_t nsensitivity){if(i&&((ModelInstance*)i)->rmc_dae_mode)return rmc_dae_tangent_request(i,unknowns,nunknowns,knowns,nknowns,seed,nseed,sensitivity,nsensitivity,true);return rmc_tangent_error(i);}
 {%- else %}
 FMI_EXPORT fmi3Status fmi3GetDirectionalDerivative(fmi3Instance i,const fmi3ValueReference unknowns[],size_t nunknowns,const fmi3ValueReference knowns[],size_t nknowns,const fmi3Float64 seed[],size_t nseed,fmi3Float64 sensitivity[],size_t nsensitivity){(void)i;(void)unknowns;(void)nunknowns;(void)knowns;(void)nknowns;(void)seed;(void)nseed;(void)sensitivity;(void)nsensitivity;return rmc_tangent_error(i);}
 FMI_EXPORT fmi3Status fmi3GetAdjointDerivative(fmi3Instance i,const fmi3ValueReference unknowns[],size_t nunknowns,const fmi3ValueReference knowns[],size_t nknowns,const fmi3Float64 seed[],size_t nseed,fmi3Float64 sensitivity[],size_t nsensitivity){(void)i;(void)unknowns;(void)nunknowns;(void)knowns;(void)nknowns;(void)seed;(void)nseed;(void)sensitivity;(void)nsensitivity;return rmc_tangent_error(i);}
 {%- endif %}
+{%- if dae %}
+FMI_EXPORT fmi3Status fmi3EnterConfigurationMode(fmi3Instance i){ModelInstance* m=i; if(!m||m->state!=MODEL_INSTANTIATED)return fmi3Error; m->state=MODEL_CONFIGURATION; return fmi3OK;}
+FMI_EXPORT fmi3Status fmi3ExitConfigurationMode(fmi3Instance i){ModelInstance* m=i; if(!m||m->state!=MODEL_CONFIGURATION)return fmi3Error; m->state=MODEL_INSTANTIATED; return fmi3OK;}
+{%- else %}
 FMI_EXPORT fmi3Status fmi3EnterConfigurationMode(fmi3Instance i){(void)i;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3ExitConfigurationMode(fmi3Instance i){(void)i;return fmi3Error;}
+{%- endif %}
 
 FMI_EXPORT fmi3Status fmi3GetIntervalDecimal(fmi3Instance i,const fmi3ValueReference vr[],size_t nvr,fmi3Float64 intervals[],fmi3IntervalQualifier qualifiers[]){(void)i;(void)vr;(void)nvr;(void)intervals;(void)qualifiers;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3GetIntervalFraction(fmi3Instance i,const fmi3ValueReference vr[],size_t nvr,fmi3UInt64 counters[],fmi3UInt64 resolutions[],fmi3IntervalQualifier qualifiers[]){(void)i;(void)vr;(void)nvr;(void)counters;(void)resolutions;(void)qualifiers;return fmi3Error;}

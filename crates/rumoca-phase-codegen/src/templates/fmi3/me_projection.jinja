@@ -2883,7 +2883,7 @@ fail:
 {%- endif %}
 {%- endmacro %}
 
-{%- macro refresh_function(name, plan, prefix, arena=false, device=false) %}{%- set q = device_qualifier(device) %}
+{%- macro refresh_function(name, plan, prefix, arena=false, device=false, dae=false) %}{%- set q = device_qualifier(device) %}
 {%- if plan.steps|length > 0 %}
 {{ q }} const RmcStep rmc_steps_{{ name }}[{{ plan.steps|length }}] = {
 {%- for step in plan.steps %}
@@ -2892,6 +2892,10 @@ fail:
 };
 {%- endif %}
 {{ q }} {{ prefix }}Status ({{ name }})(ModelInstance* m) {
+{%- if dae %}
+    /* fmi-ls-dae DAE mode: the importer owns the algebraic variables. */
+    if (m->rmc_dae_mode) return RMC_FAULTED(m) ? {{ prefix }}Error : refresh_parameters(m);
+{%- endif %}
 {%- if plan.steps|length > 0 %}
 {%- if plan.backup_size > 0 %}
     static const size_t runs[][2] = { {% for run in plan.backup_runs %}{ {{ run[0] }}, {{ run[1] }} }, {% endfor %} };
@@ -3001,32 +3005,34 @@ fail:
 }
 {%- endmacro %}
 
-{%- macro refresh_values(solve, me, prefix) %}
+{#- `dae`: the fmi-ls-dae target, whose DAE mode leaves the algebraic
+    variables to the importer (ModelInstance.rmc_dae_mode). -#}
+{%- macro refresh_values(solve, me, prefix, dae=false) %}
 {{- binding_updates(solve, fmi, prefix) }}
-{{ refresh_entries(solve, me, prefix) }}
+{{ refresh_entries(solve, me, prefix, dae=dae) }}
 {%- endmacro %}
 
 {#- The kernel's entries over the refresh plans: the generic kernel, the staged
     refresh, the committed seed, the initialization and the chart decisions.
     The C components call it after their parameter refresh (refresh_values);
     a device build (`device`) calls it after its own `refresh_parameters`. -#}
-{%- macro refresh_entries(solve, me, prefix, device=false) %}
+{%- macro refresh_entries(solve, me, prefix, device=false, dae=false) %}
 {{- report_kernel(me, device=device) }}
 {{ projection_kernel(me, device=device) }}
 {{ refresh_kernel(me, prefix, device=device) }}
 {%- set plan_suffix = "_plan" if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" else "" %}
 {%- if me.switching %}
 {%- for chart in me.charts %}
-{{ refresh_function("refresh_derivative_values" ~ plan_suffix ~ "_c" ~ loop.index0, chart.derivative, prefix, me.kernel, device=device) }}
-{{ refresh_function("refresh_algebraics" ~ plan_suffix ~ "_c" ~ loop.index0, chart.algebraic, prefix, me.kernel, device=device) }}
+{{ refresh_function("refresh_derivative_values" ~ plan_suffix ~ "_c" ~ loop.index0, chart.derivative, prefix, me.kernel, device=device, dae=dae) }}
+{{ refresh_function("refresh_algebraics" ~ plan_suffix ~ "_c" ~ loop.index0, chart.algebraic, prefix, me.kernel, device=device, dae=dae) }}
 {%- endfor %}
 {{ chart_dispatch("refresh_derivative_values" ~ plan_suffix, me, prefix, device=device) }}
 {{ chart_dispatch("refresh_algebraics" ~ plan_suffix, me, prefix, device=device) }}
 {%- else %}
-{{ refresh_function("refresh_derivative_values" ~ plan_suffix, me.derivative, prefix, me.kernel, device=device) }}
-{{ refresh_function("refresh_algebraics" ~ plan_suffix, me.algebraic, prefix, me.kernel, device=device) }}
+{{ refresh_function("refresh_derivative_values" ~ plan_suffix, me.derivative, prefix, me.kernel, device=device, dae=dae) }}
+{{ refresh_function("refresh_algebraics" ~ plan_suffix, me.algebraic, prefix, me.kernel, device=device, dae=dae) }}
 {%- endif %}
-{{ committed_seed(me, prefix, device=device) }}
+{{ committed_seed(me, prefix, device=device, dae=dae) }}
 {{ initialization_kernel(me, prefix, device=device) }}
 {{- chart_kernel(solve, me, prefix, device=device) }}
 {%- endmacro %}
@@ -4202,7 +4208,7 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
     from the previous seed; that refresh runs once, on the first refresh
     after the step, and a derivative query at the accepted point reads it.
     Event Mode and Co-Simulation keep their own iteration's warm start. -#}
-{%- macro committed_seed(me, prefix, device=false) %}{%- set q = device_qualifier(device) %}
+{%- macro committed_seed(me, prefix, device=false, dae=false) %}{%- set q = device_qualifier(device) %}
 {%- if me.blocks|length > 0 and me.seed_rule == "CommittedAcceptedPoint" %}
 {{ q }} bool rmc_at_mark(const ModelInstance* m) {
     return memcmp(&m->time, &m->rmc_mark_t, sizeof(double)) == 0 && memcmp(m->y, m->rmc_mark_x, sizeof(m->rmc_mark_x)) == 0;
@@ -4235,6 +4241,9 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
     return status;
 }
 {{ q }} {{ prefix }}Status (refresh_derivative_values)(ModelInstance* m) {
+{%- if dae %}
+    if (m->rmc_dae_mode) return refresh_derivative_values_plan(m);
+{%- endif %}
     if (!m->rmc_seeding) return refresh_derivative_values_plan(m);
     if (rmc_seed_resolve(m) != {{ prefix }}OK) return {{ prefix }}Error;
     rmc_seed_load(m);
@@ -4242,6 +4251,9 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
     return refresh_derivative_values_plan(m);
 }
 {{ q }} {{ prefix }}Status (refresh_algebraics)(ModelInstance* m) {
+{%- if dae %}
+    if (m->rmc_dae_mode) return refresh_algebraics_plan(m);
+{%- endif %}
     if (!m->rmc_seeding) return refresh_algebraics_plan(m);
     if (rmc_seed_resolve(m) != {{ prefix }}OK) return {{ prefix }}Error;
     rmc_seed_load(m);

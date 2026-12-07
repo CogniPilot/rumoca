@@ -179,6 +179,7 @@ impl SolveTemplateRenderer {
         require_builtin_fmi_template_domain(component.problem())?;
         let me_refresh = super::me_projection::me_refresh_value(&component)?;
         let fmi_tangents = super::fmi_tangents::value(&component)?;
+        let (fmi_dae, dae_blocks) = super::fmi_dae::value(&component)?;
         let fixed_booleans = component.immutable_boolean_parameters().collect();
         let pure_calls = super::pure_call_families::PureCallFamilies::for_model_with_booleans(
             component.pure_calls(),
@@ -191,11 +192,12 @@ impl SolveTemplateRenderer {
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
         let assertion_message_rows = assertion_messages.rows_value()?;
         let assertion_messages = Value::from_serialize(&assertion_messages.parts);
-        let uses_real_extremum = super::real_extremum::used_by(
+        let uses_real_extremum = super::real_extremum::used_by_with_blocks(
             component.problem(),
             component.artifacts(),
             Some(component.pure_calls()),
             None,
+            &dae_blocks,
         );
         let call_real_bits = match component.pure_calls().arithmetic().real_format() {
             solve::SolveRealFormat::Binary32 => 32,
@@ -224,6 +226,7 @@ impl SolveTemplateRenderer {
             fmi_text_starts => text_starts,
             me_refresh => me_refresh,
             fmi_tangents => fmi_tangents,
+            dae_mode => fmi_dae,
             ..renderer.context
         };
         Ok(renderer)
