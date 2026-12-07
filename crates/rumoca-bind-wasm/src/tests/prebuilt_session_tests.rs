@@ -229,8 +229,8 @@ fn a_prebuilt_artifact_follows_the_numerics_switch() {
         key["numerics"], true,
         "the switch is part of the artifact key"
     );
-    let error = load(&artifact, source, "UsesClip", "{}", "{}")
-        .err()
-        .expect("an artifact built with the numerics does not load with them off");
+    let Err(error) = load(&artifact, source, "UsesClip", "{}", "{}") else {
+        panic!("an artifact built with the numerics does not load with them off");
+    };
     assert!(format!("{error:?}").contains("mismatch"), "{error:?}");
 }

@@ -301,9 +301,9 @@ mod numerics_tests {
 
     #[test]
     fn the_scheduled_loop_compiles_with_the_callers_numerics_switch() {
-        let refused = compile_scheduled_model(&args(false))
-            .err()
-            .expect("the numerics are off a user's path by default");
+        let Err(refused) = compile_scheduled_model(&args(false)) else {
+            panic!("the numerics are off a user's path by default");
+        };
         assert!(
             format!("{refused:#}").contains("--numerics"),
             "the refusal says how to add them: {refused:#}"

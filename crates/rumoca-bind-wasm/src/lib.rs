@@ -187,7 +187,7 @@ static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static NUMERICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Put rumoca's embedded numerics packages (`Rumoca.*`) on the path of the
-/// sources compiled after this call. Off by default (SPEC_0055 NUM-030).
+/// sources compiled after this call. Off by default.
 #[wasm_bindgen]
 pub fn set_numerics(enabled: bool) {
     NUMERICS.store(enabled, std::sync::atomic::Ordering::Relaxed);

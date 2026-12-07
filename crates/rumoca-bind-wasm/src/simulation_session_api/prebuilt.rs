@@ -162,9 +162,9 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let source = "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;";
-        let refused = super::compile_payload(source, "UsesClip", "{}")
-            .err()
-            .expect("the numerics are off a user's path by default");
+        let Err(refused) = super::compile_payload(source, "UsesClip", "{}") else {
+            panic!("the numerics are off a user's path by default");
+        };
         assert!(format!("{refused:?}").contains("--numerics"), "{refused:?}");
         crate::set_numerics(true);
         let compiled = super::compile_payload(source, "UsesClip", "{}");
