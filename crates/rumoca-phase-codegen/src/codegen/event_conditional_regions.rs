@@ -66,3 +66,30 @@ pub(super) fn catalog_value(discrete: &solve::DiscreteSolveSystem) -> Value {
         discrete,
     )))
 }
+
+#[cfg(test)]
+mod tests {
+    use minijinja::Value;
+    use minijinja::value::ValueKind;
+    use rumoca_ir_solve as solve;
+
+    use super::ConditionalBody;
+
+    #[test]
+    fn a_conditional_body_is_a_map_of_its_op_fields() {
+        let body = Value::from_object(ConditionalBody(solve::LinearOp::LoadTime { dst: 3 }));
+        assert_eq!(body.kind(), ValueKind::Map);
+        let keys: Vec<String> = body
+            .try_iter()
+            .expect("a map iterates its keys")
+            .map(|key| key.to_string())
+            .collect();
+        assert_eq!(keys, ["kind", "dst"]);
+        assert!(
+            !body
+                .get_attr("kind")
+                .expect("kind is a field")
+                .is_undefined()
+        );
+    }
+}
