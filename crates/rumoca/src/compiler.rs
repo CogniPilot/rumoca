@@ -366,7 +366,7 @@ impl Compiler {
 
     /// Put rumoca's embedded numerics packages (`Rumoca.*`) on the model's
     /// path. Off by default: a model reaches them only when asked for, or
-    /// through a source root that provides `Rumoca` (SPEC_0055 NUM-030).
+    /// through a source root that provides `Rumoca`.
     pub fn numerics(mut self, numerics: bool) -> Self {
         self.numerics = numerics;
         self

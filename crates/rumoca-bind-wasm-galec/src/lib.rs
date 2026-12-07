@@ -33,7 +33,7 @@ const EMBEDDED_C_GALEC_TARGET: &str = "embedded-c-galec";
 static NUMERICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Put rumoca's embedded numerics packages (`Rumoca.*`) on the path of the
-/// sources rendered after this call. Off by default (SPEC_0055 NUM-030).
+/// sources rendered after this call. Off by default.
 #[wasm_bindgen]
 pub fn set_numerics(enabled: bool) {
     NUMERICS.store(enabled, std::sync::atomic::Ordering::Relaxed);

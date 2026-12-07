@@ -1,6 +1,6 @@
 //! The numerics packages are part of the compiler: a model that names one
-//! compiles with no library on the path when it asks for them (`--numerics`,
-//! SPEC_0055 NUM-030, NUM-032), and without asking it is told how.
+//! compiles with no library on the path when it asks for them (`--numerics`),
+//! and without asking it is told how.
 
 use std::path::Path;
 use std::process::Command;

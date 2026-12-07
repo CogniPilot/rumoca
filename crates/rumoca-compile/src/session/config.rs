@@ -24,7 +24,7 @@ pub struct SessionConfig {
     /// Let a user document load the embedded numerics packages it names
     /// (`rumoca --numerics`). Off by default: the numerics serve rumoca's own
     /// compilations, and a user's path has them only when asked for, or when a
-    /// source root such as MODELICAPATH provides `Rumoca` (SPEC_0055 NUM-030).
+    /// source root such as MODELICAPATH provides `Rumoca`.
     pub user_numerics: bool,
 }
 

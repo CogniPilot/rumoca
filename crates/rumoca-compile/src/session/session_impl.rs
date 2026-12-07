@@ -578,7 +578,7 @@ impl Session {
 
     /// The strict failure for resolve `diagnostics`. An unresolved reference
     /// (ER002) to an embedded numerics package withheld from the user's path
-    /// carries a note saying how to add it (SPEC_0055 NUM-030).
+    /// carries a note saying how to add it.
     fn strict_resolution_failure(
         &self,
         diagnostics: &CommonDiagnostics,

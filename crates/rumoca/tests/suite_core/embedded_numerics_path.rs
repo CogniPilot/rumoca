@@ -1,5 +1,5 @@
 //! rumoca's embedded numerics packages (`Rumoca.*`) are on a user model's
-//! path only when asked for (SPEC_0055 NUM-030). A model that names them
+//! path only when asked for. A model that names them
 //! without asking gets the unresolved reference with a note naming both ways
 //! in: `--numerics`, or rumoca's `modelica/` directory as a source root.
 
