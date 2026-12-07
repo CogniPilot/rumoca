@@ -81,6 +81,17 @@ pub fn finish_fmi_component(
     FmiComponent::construct(solve, inputs).map_err(Into::into)
 }
 
+/// As [`finish_fmi_component`], with the DAE mode of fmi-ls-dae: lowered
+/// here, for the export that declares it, from the prepared DAE the
+/// aggregate retains. A model without a DAE mode still gives its component,
+/// which then carries the reason.
+pub fn finish_fmi_component_with_dae_mode(
+    lowered: crate::LoweredSolveModel<'_>,
+) -> Result<FmiComponent, FmiLoweringError> {
+    let dae_mode = lowered.fmi_dae_mode();
+    finish_fmi_component(lowered).map(|component| component.with_dae_mode(dae_mode))
+}
+
 fn lower_variables(
     view: dae::DaeView<'_>,
     issued: &[crate::model_values::InputInitializationFact],

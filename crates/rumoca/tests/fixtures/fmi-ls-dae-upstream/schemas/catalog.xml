@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The pinned fmi-ls-dae schema reads two FMI schemas from the main branch
+     of modelica/fmi-standard. Validation resolves them to the vendored
+     FMI 3.0.2 schemas instead, so that it needs no network and is pinned. -->
+<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+  <uri name="https://raw.githubusercontent.com/modelica/fmi-standard/main/schema/fmi3LayeredStandardManifest.xsd"
+       uri="../../fmi-ls-wasm-schema/fmi3LayeredStandardManifest.xsd"/>
+  <uri name="https://raw.githubusercontent.com/modelica/fmi-standard/main/schema/fmi3VariableDependency.xsd"
+       uri="../../fmi-ls-wasm-schema/fmi3VariableDependency.xsd"/>
+  <system systemId="https://raw.githubusercontent.com/modelica/fmi-standard/main/schema/fmi3LayeredStandardManifest.xsd"
+          uri="../../fmi-ls-wasm-schema/fmi3LayeredStandardManifest.xsd"/>
+  <system systemId="https://raw.githubusercontent.com/modelica/fmi-standard/main/schema/fmi3VariableDependency.xsd"
+          uri="../../fmi-ls-wasm-schema/fmi3VariableDependency.xsd"/>
+</catalog>

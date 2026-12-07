@@ -57,6 +57,8 @@ pub struct LoweredSolveModel<'source> {
     program_seconds: f64,
     runtime_value_seconds: f64,
     pub(crate) input_initializations: Vec<InputInitializationFact>,
+    refresh_profile: crate::RefreshProfile,
+    call_arithmetic: solve::SolveArithmeticProfile,
 }
 
 /// Phase-owned milestones in complete Solve-model construction.
@@ -67,6 +69,21 @@ pub enum SolveModelLoweringStage {
 }
 
 impl LoweredSolveModel<'_> {
+    /// The fmi-ls-dae DAE mode of this model, lowered now from the prepared
+    /// DAE it retains; or why it has none.
+    pub(crate) fn fmi_dae_mode(&self) -> solve::fmi::FmiDaeModeOutcome {
+        let refused = |why: &str| Err(solve::fmi::FmiDaeModeError::new(why));
+        if self.refresh_profile != crate::RefreshProfile::Scalar {
+            return refused("the model was not lowered with the FMI export's scalar profile");
+        }
+        if self.model.problem.continuous.reduced_chart_set.charts.len() > 1 {
+            return refused("the model switches between reduced state-selection charts");
+        }
+        self.prepared.inspect(|system| {
+            crate::lower::lower_fmi_dae_mode(system, &self.model.problem, self.call_arithmetic)
+        })
+    }
+
     /// The exact structurally prepared DAE this executable root was lowered
     /// from. FMI metadata must inspect this value, never the pre-transform
     /// source root beside it.
@@ -244,6 +261,8 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
         program_seconds,
         runtime_value_seconds,
         input_initializations: vectors.input_initializations,
+        refresh_profile: profile,
+        call_arithmetic,
     })
 }
 

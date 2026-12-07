@@ -95,6 +95,7 @@ pub struct FmiEventFreeCodegenView {
     pub(super) metadata: Arc<FmiMetadata>,
     pub(super) co_simulation: super::CoSimulationStepPlan,
     pub(super) model: Arc<SolveModel>,
+    pub(super) dae_mode: Arc<super::FmiDaeModeOutcome>,
 }
 
 impl FmiCodegenView {
@@ -114,6 +115,7 @@ impl FmiCodegenView {
             metadata: self.metadata,
             co_simulation: self.co_simulation,
             model: self.model,
+            dae_mode: self.dae_mode,
         })
     }
 }

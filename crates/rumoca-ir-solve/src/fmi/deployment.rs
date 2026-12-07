@@ -21,6 +21,11 @@ pub struct FmiDeploymentCapabilities {
     pub interfaces: FmiInterfaceProfile,
     pub variable_kinds: Vec<SolveVariableValueKind>,
     pub fmu_state: bool,
+    /// The fmi-ls-dae DAE mode: the deployment exposes the algebraic
+    /// variables and residuals of the component's DAE mode, so the component
+    /// must have one.
+    #[serde(default)]
+    pub dae_mode: bool,
 }
 
 impl Default for FmiDeploymentCapabilities {
@@ -30,13 +35,36 @@ impl Default for FmiDeploymentCapabilities {
             interfaces: FmiInterfaceProfile::ModelExchangeAndCoSimulation,
             variable_kinds: vec![Real, Integer, Boolean, Enumeration, String],
             fmu_state: true,
+            dae_mode: false,
         }
     }
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("FMI deployment profile: {0}")]
-pub struct FmiDeploymentError(pub(super) &'static str);
+pub enum FmiDeploymentError {
+    #[error("FMI deployment profile: {0}")]
+    Profile(&'static str),
+    /// The deployment exposes the fmi-ls-dae DAE mode and the component has
+    /// none.
+    #[error("FMI deployment profile: unsupported-feature:fmi-ls-dae: {0}")]
+    DaeMode(super::FmiDaeModeError),
+}
+
+impl FmiDeploymentError {
+    /// The refusal as the static reason the C profile reports.
+    pub(super) const fn profile(&self) -> &'static str {
+        match self {
+            Self::Profile(reason) => reason,
+            Self::DaeMode(_) => "unsupported-feature:fmi-ls-dae: the component has no DAE mode",
+        }
+    }
+}
+
+impl From<&'static str> for FmiDeploymentError {
+    fn from(reason: &'static str) -> Self {
+        Self::Profile(reason)
+    }
+}
 
 /// Checked accessor/interface capabilities bound to one correlated component.
 /// This proves deployment coverage, not execution-backend coverage.
@@ -62,6 +90,12 @@ impl FmiCodegenView {
         requested: FmiDeploymentCapabilities,
     ) -> Result<FmiDeploymentView, FmiDeploymentError> {
         let capabilities = requested.admit(&self.metadata)?;
+        // A deployment of the DAE mode needs the component to have one: a
+        // model without is refused here, with the reason, before any template
+        // receives the component.
+        if let (true, Err(error)) = (capabilities.dae_mode, self.dae_mode.as_ref()) {
+            return Err(FmiDeploymentError::DaeMode(error.clone()));
+        }
         Ok(FmiDeploymentView {
             component: self,
             capabilities,
@@ -72,20 +106,14 @@ impl FmiCodegenView {
 impl FmiDeploymentCapabilities {
     pub(super) fn admit(self, metadata: &FmiMetadata) -> Result<Self, FmiDeploymentError> {
         if !metadata.publication_defaults_complete {
-            return Err(FmiDeploymentError(
-                "public FMI inputs need complete checked instantiation defaults",
-            ));
+            return Err("public FMI inputs need complete checked instantiation defaults".into());
         }
         if !self.variable_kinds.contains(&SolveVariableValueKind::Real) {
-            return Err(FmiDeploymentError(
-                "deployment must expose the independent Float64 time",
-            ));
+            return Err("deployment must expose the independent Float64 time".into());
         }
         for (index, kind) in self.variable_kinds.iter().enumerate() {
             if self.variable_kinds[..index].contains(kind) {
-                return Err(FmiDeploymentError(
-                    "deployment variable-access kinds are duplicated",
-                ));
+                return Err("deployment variable-access kinds are duplicated".into());
             }
         }
         for variable in metadata.variables() {
@@ -135,7 +163,7 @@ impl FmiDeploymentView {
 }
 
 fn unsupported_accessor(kind: SolveVariableValueKind) -> FmiDeploymentError {
-    FmiDeploymentError(match kind {
+    FmiDeploymentError::from(match kind {
         SolveVariableValueKind::Real => "unsupported-feature:fmi-variable-access-real",
         SolveVariableValueKind::Integer => "unsupported-feature:fmi-variable-access-integer",
         SolveVariableValueKind::Boolean => "unsupported-feature:fmi-variable-access-boolean",
@@ -165,6 +193,7 @@ mod tests {
             interfaces: FmiInterfaceProfile::CoSimulation,
             variable_kinds: vec![SolveVariableValueKind::Real],
             fmu_state: false,
+            dae_mode: false,
         };
         let view = view.try_deployment(requested).unwrap();
         assert_eq!(std::ptr::from_ref(view.component().problem()), kernel);

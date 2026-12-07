@@ -14,8 +14,15 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             dae::CoordinateView::Algebraic(id) => (id.index(), usize::from(order)),
             dae::CoordinateView::Derivative(id) => (id.index(), usize::from(order) + 1),
             dae::CoordinateView::Binder(_) => return Ok(Some(Derivative::Zero)),
+            // An input differentiates to its derivative input (STRUCT-T11);
+            // without one it stays undifferentiable, as any other coordinate
+            // this path does not know.
+            dae::CoordinateView::Input(input)
+                if self.facts.input_derivative(input.index(), order).is_some() =>
+            {
+                return Ok(None);
+            }
             dae::CoordinateView::Parameter(_)
-            | dae::CoordinateView::Input(_)
             | dae::CoordinateView::Time
             | dae::CoordinateView::FunctionParameter(_) => return Ok(None),
             _ => return Err(unsupported("formal derivative coordinate", 0, provenance)),

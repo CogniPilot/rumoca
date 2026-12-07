@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 {%- set model_identifier = "Rumoca_" ~ (artifact.identities.fmu | replace("-", "_")) %}
+{#- dae: a deployment of the fmi-ls-dae DAE mode, admitted only for a component that has one. -#}
+{%- set dae = fmi.deployment.dae_mode %}
+{#- The fmi-ls-dae target advertises the DAE-mode derivatives (fmi-dae-mode.jinja); the
+    ODE-mode ones remain those of fmi_tangents. -#}
+{%- set me_tangents = dae_mode.tangents.available if dae else (fmi_tangents is defined and fmi_tangents.available) %}
 <fmiModelDescription
   fmiVersion="3.0"
   modelName="{{ model_name | xml_escape }}"
   generationTool="Rumoca"
   instantiationToken="{{ artifact.identities.fmu }}">
 {% if fmi.deployment.interfaces == "model-exchange-and-co-simulation" %}
-  <ModelExchange modelIdentifier="{{ model_identifier }}"{% if me_refresh.switching or fmi.scalar_events %} needsCompletedIntegratorStep="true"{% endif %}{% if fmi.deployment.fmu_state %} canGetAndSetFMUState="true"{% endif %}{% if fmi_tangents is defined and fmi_tangents.available %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
+  <ModelExchange modelIdentifier="{{ model_identifier }}"{% if me_refresh.switching or fmi.scalar_events %} needsCompletedIntegratorStep="true"{% endif %}{% if fmi.deployment.fmu_state %} canGetAndSetFMUState="true"{% endif %}{% if me_tangents %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
 {% endif %}
   <CoSimulation modelIdentifier="{{ model_identifier }}" canHandleVariableCommunicationStepSize="true"{% if fmi.deployment.fmu_state %} canGetAndSetFMUState="true"{% endif %}{% if fmi_tangents is defined and fmi_tangents.available %} providesDirectionalDerivatives="true" providesAdjointDerivatives="true"{% endif %}/>
   <UnitDefinitions>
@@ -54,9 +59,19 @@
 {%- if variable.maximum_fmi3 is not none %} max="{% set value = variable.maximum_fmi3 %}{{ value if kind == "Real" else value | int }}"{% endif %}
 {%- endif %}
 {%- if kind == "Real" and variable.nominal_fmi3 is not none %} nominal="{{ variable.nominal_fmi3 }}"{% endif %}>
-{%- if variable.declared_causality %}
+{%- set attributes = dae_mode.parameter_attributes.annotations[loop.index0] if dae else [] %}
+{%- if variable.declared_causality or attributes %}
       <Annotations>
+{%- if variable.declared_causality %}
         <Annotation type="rumoca.declaredCausality">{{ variable.declared_causality }}</Annotation>
+{%- endif %}
+{%- if attributes %}
+        <Annotation type="com.yacoda.fmi-ls-param-attr">
+{%- for attribute in attributes %}
+          <{{ attribute.element }} valueReference="{{ attribute.value_reference }}"/>
+{%- endfor %}
+        </Annotation>
+{%- endif %}
       </Annotations>
 {%- endif %}
 {%- for extent in variable.dimensions %}
@@ -86,6 +101,25 @@
 {%- for root in fmi.event_indicator_roots %}
     <Float64 name="_event_indicator[{{ loop.index }}]" valueReference="{{ fmi.derivative_value_reference_base_fmi3 + derivative_ordinal.value + loop.index0 }}" causality="local" variability="continuous" initial="calculated" description="root condition {{ root }}"/>
 {%- endfor %}
+{%- if dae %}
+{%- macro dae_variable(owner, name, description) %}
+    <Float64 name="{{ name }}" valueReference="{{ owner.value_reference }}" causality="local" variability="continuous" initial="calculated" description="{{ description }}">
+{%- for extent in owner.dimensions %}
+      <Dimension start="{{ extent }}"/>
+{%- endfor %}
+    </Float64>
+{%- endmacro %}
+{%- for owner in dae_mode.residuals %}{{ dae_variable(owner, "__residual" ~ loop.index0, "fmi-ls-dae residual") }}{% endfor %}
+{%- for owner in dae_mode.initial_equations %}{{ dae_variable(owner, "__initial_residual" ~ loop.index0, "fmi-ls-dae initial residual (initial equation)") }}{% endfor %}
+    <Boolean name="__dae_mode" valueReference="{{ dae_mode.switch }}" causality="structuralParameter" variability="fixed" start="false" description="Set to true in Configuration Mode to enable the fmi-ls-dae DAE mode"/>
+{%- for attribute in dae_mode.parameter_attributes.variables %}
+    <Float64 name="{{ attribute.name }}" valueReference="{{ attribute.value_reference }}" {% if attribute.constant %}causality="local" variability="constant" start="{{ attribute.start|join(" ") }}"{% else %}causality="calculatedParameter" variability="tunable"{% endif %} description="com.yacoda.fmi-ls-param-attr attribute variable">
+{%- for extent in attribute.dimensions %}
+      <Dimension start="{{ extent }}"/>
+{%- endfor %}
+    </Float64>
+{%- endfor %}
+{%- endif %}
   </ModelVariables>
   <ModelStructure>
 {%- for variable in fmi.variables %}
@@ -108,6 +142,11 @@
 {%- for ordinal in range(derivative_ordinal.value) %}
     <InitialUnknown valueReference="{{ fmi.derivative_value_reference_base_fmi3 + ordinal }}"/>
 {%- endfor %}
+{%- if dae %}
+{%- for attribute in dae_mode.parameter_attributes.variables if not attribute.constant %}
+    <InitialUnknown valueReference="{{ attribute.value_reference }}"/>
+{%- endfor %}
+{%- endif %}
 {%- for root in fmi.event_indicator_roots %}
     <EventIndicator valueReference="{{ fmi.derivative_value_reference_base_fmi3 + derivative_ordinal.value + loop.index0 }}"/>
 {%- endfor %}

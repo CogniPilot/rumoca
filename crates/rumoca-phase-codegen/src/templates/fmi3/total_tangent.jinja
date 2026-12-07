@@ -200,7 +200,9 @@ static int rmc_verify_tangent(ModelInstance* m, double* seed, double* scratch,
 
 {#- Construction has issued all three mode plans for this exact component.
     The API only projects that inventory and executes its numerical programs. -#}
-{%- macro api(plans, fmi, prefix, me) %}
+{#- `dae`: the fmi-ls-dae target; in its DAE mode the exported derivative
+    calls forward to rmc_dae_tangent_request, which the target defines. -#}
+{%- macro api(plans, fmi, prefix, me, dae=false) %}
 {%- set tangent = plans.continuous %}
 {%- set initialization = plans.initialization %}
 {%- set post = plans.post %}
@@ -455,6 +457,11 @@ FMI_EXPORT fmi3Status fmi3GetDirectionalDerivative(fmi3Instance instance,
         const fmi3ValueReference knowns[], size_t nknowns,
         const fmi3Float64 seed[], size_t nseed,
         fmi3Float64 sensitivity[], size_t nsensitivity) {
+{%- if dae %}
+    if (instance && ((ModelInstance*)instance)->rmc_dae_mode)
+        return rmc_dae_tangent_request(instance, unknowns, nunknowns, knowns, nknowns,
+                                       seed, nseed, sensitivity, nsensitivity, false);
+{%- endif %}
     return rmc_tangent_request(instance, unknowns, nunknowns, knowns, nknowns,
                                seed, nseed, sensitivity, nsensitivity, false);
 }
@@ -463,6 +470,11 @@ FMI_EXPORT fmi3Status fmi3GetAdjointDerivative(fmi3Instance instance,
         const fmi3ValueReference knowns[], size_t nknowns,
         const fmi3Float64 seed[], size_t nseed,
         fmi3Float64 sensitivity[], size_t nsensitivity) {
+{%- if dae %}
+    if (instance && ((ModelInstance*)instance)->rmc_dae_mode)
+        return rmc_dae_tangent_request(instance, unknowns, nunknowns, knowns, nknowns,
+                                       seed, nseed, sensitivity, nsensitivity, true);
+{%- endif %}
     return rmc_tangent_request(instance, unknowns, nunknowns, knowns, nknowns,
                                seed, nseed, sensitivity, nsensitivity, true);
 }

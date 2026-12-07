@@ -22,6 +22,8 @@ mod compiled_messages;
 mod continuous_input_writes;
 mod delay_families;
 #[cfg(feature = "fmi")]
+mod fmi_dae_mode;
+#[cfg(feature = "fmi")]
 mod fmi_export_defaults;
 mod function_loop_exits;
 mod function_returns;

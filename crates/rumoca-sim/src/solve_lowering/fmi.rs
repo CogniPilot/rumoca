@@ -117,6 +117,25 @@ pub fn lower_fmi_c_export_component_with_call_arithmetic(
     )
 }
 
+/// Package an FMI component for the generated scalar C kernel of an
+/// fmi-ls-dae export: the component also carries the DAE mode, or why the
+/// model has none. Only a target that declares the mode asks for it.
+#[cfg(feature = "fmi")]
+pub fn lower_fmi_ls_dae_export_component(
+    model: &dae::Dae,
+    call_arithmetic: SolveArithmeticProfile,
+) -> Result<FmiComponent, SimulationDiagnosticError> {
+    let lowered = lower_correlated_for_fmi_export(
+        model,
+        &rumoca_solver::SimOptions::default(),
+        rumoca_ir_solve::RefreshProfile::Scalar,
+        call_arithmetic,
+    )?;
+    diagnosed(rumoca_phase_solve::fmi::finish_fmi_component_with_dae_mode(
+        lowered,
+    ))
+}
+
 #[cfg(feature = "fmi")]
 fn lower_fmi_export_component_for(
     model: &dae::Dae,
@@ -135,12 +154,17 @@ fn lower_fmi_export_component_for(
 pub(crate) fn finish_component(
     lowered: rumoca_phase_solve::LoweredSolveModel<'_>,
 ) -> Result<FmiComponent, SimulationDiagnosticError> {
-    let component = rumoca_phase_solve::fmi::finish_fmi_component(lowered).map_err(|error| {
+    diagnosed(rumoca_phase_solve::fmi::finish_fmi_component(lowered))
+}
+
+fn diagnosed(
+    component: Result<FmiComponent, rumoca_phase_solve::fmi::FmiLoweringError>,
+) -> Result<FmiComponent, SimulationDiagnosticError> {
+    component.map_err(|error| {
         let span = error.span();
         SimulationDiagnosticError::RuntimePreparation {
             message: error.to_string(),
             span,
         }
-    })?;
-    Ok(component)
+    })
 }

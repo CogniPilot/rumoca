@@ -153,6 +153,7 @@ mod fmi_derivative_admission;
 mod fmi_event_c_warnings;
 mod fmi_family_map_loops;
 mod fmi_integer_of_enumeration;
+mod fmi_ls_dae_package;
 mod fmi_me_host_divergence;
 mod fmi_output_demand;
 mod fmi_parameter_folds;
