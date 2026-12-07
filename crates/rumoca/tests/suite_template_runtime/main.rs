@@ -14,6 +14,8 @@ mod codegen_example_regression;
 #[cfg(feature = "fmu-packaging")]
 mod fmi_ls_dae_contract;
 #[cfg(feature = "fmu-packaging")]
+mod fmi_ls_dae_execution;
+#[cfg(feature = "fmu-packaging")]
 mod fmi_ls_wasm_runtime;
 #[cfg(feature = "fmu-packaging")]
 mod me_projection_device;

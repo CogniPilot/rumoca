@@ -922,6 +922,7 @@ const TEMPLATE_RUNTIME_GROUPS: &[TemplateRuntimeTestGroup] = &[
         filters: &[
             "cli_target_fmi::",
             "fmi_ls_dae_contract::",
+            "fmi_ls_dae_execution::",
             "me_projection_device_initialization::",
         ],
     },
