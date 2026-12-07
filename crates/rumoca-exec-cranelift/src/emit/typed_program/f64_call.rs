@@ -300,6 +300,7 @@ impl TableCompiler {
             owner.inputs(),
             slots,
         )?;
+        let trial_faults = super::trial_fault_codes(table, owner);
         let mut lowerer = ProgramLowerer {
             scalar_values: vec![None; layout.registers.len()],
             scalar_forwarding: Some(scalar_forwarding::ScalarForwarding::default()),
@@ -319,6 +320,7 @@ impl TableCompiler {
             operation: std::ptr::null(),
             observation: None,
             table: Some(table),
+            trial_faults: &trial_faults,
             inline_depth: 0,
             bound_bodies: &mut self.bound_bodies,
             input_placement: Some(placement),

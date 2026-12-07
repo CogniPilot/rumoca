@@ -96,6 +96,9 @@ struct TypedProgramCompilation<'a> {
     observation: Option<&'a solve::SolvePureCallOwner>,
     /// The table a call may inline its callee from (primal forms only).
     table: Option<&'a solve::SolvePureCallTable>,
+    /// The trial-fault code of each predicate output whose failed check this
+    /// value form records (`trial_fault_codes`); empty for other forms.
+    trial_faults: &'a [Option<u64>],
 }
 
 /// Member-to-member calls inside one SOLVE-C62 group body: each passes the
@@ -521,6 +524,7 @@ impl TableCompiler {
                 recursion: None,
                 observation: Some(owner),
                 table: None,
+                trial_faults: &[],
             },
             &functions,
         )
@@ -548,6 +552,7 @@ impl TableCompiler {
                 recursion: None,
                 observation: None,
                 table: Some(table),
+                trial_faults: &trial_fault_codes(table, owner),
             },
             &functions,
         )
@@ -577,6 +582,7 @@ impl TableCompiler {
                 recursion: Some(group),
                 observation: None,
                 table: None,
+                trial_faults: &[],
             },
             &functions,
         )?;
@@ -667,6 +673,7 @@ impl TableCompiler {
                 recursion: None,
                 observation: None,
                 table: None,
+                trial_faults: &[],
             },
             &functions,
         )
@@ -686,6 +693,7 @@ impl TableCompiler {
             recursion,
             observation,
             table,
+            trial_faults,
         } = unit;
         let config = self.module.target_config();
         let pointer_type = config.pointer_type();
@@ -752,6 +760,11 @@ impl TableCompiler {
                 // declined callee declines its callers by name; the defined
                 // forms of admitted owners then only inline admitted callees.
                 table: table.filter(|_| observation.is_none() && self.emission == Emission::Define),
+                trial_faults: if observation.is_none() {
+                    trial_faults
+                } else {
+                    &[]
+                },
                 inline_depth: 0,
                 bound_bodies: &mut self.bound_bodies,
             };
@@ -847,6 +860,20 @@ impl TableCompiler {
             _module: self.module,
         })
     }
+}
+
+/// The trial-fault code (Solve IR's rule) of each of `owner`'s outputs.
+fn trial_fault_codes(
+    table: &solve::SolvePureCallTable,
+    owner: &solve::SolvePureCallOwner,
+) -> Vec<Option<u64>> {
+    (0..owner.outputs().len())
+        .map(|output| {
+            table
+                .trial_fault_code(owner.id(), output)
+                .map(solve::SolveTrialFaultCode::bits)
+        })
+        .collect()
 }
 
 fn owner_symbol(table: usize, owner: solve::SolvePureCallOwnerId) -> String {
@@ -962,6 +989,9 @@ struct ProgramLowerer<'a, 'b> {
     operation: *const solve::SolveSpannedOperation,
     /// The table whose owners a call may be lowered inline from.
     table: Option<&'a solve::SolvePureCallTable>,
+    /// The trial-fault code of each predicate output of the owner being
+    /// lowered, when this is a value form; empty otherwise.
+    trial_faults: &'a [Option<u64>],
     /// Calls lowered inline around this program.
     inline_depth: u32,
     bound_bodies: &'a mut BoundBodies,

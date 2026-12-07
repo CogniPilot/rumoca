@@ -36,6 +36,13 @@ impl ProgramLowerer<'_, '_> {
 
         self.builder.switch_to_block(failed);
         self.builder.seal_block(failed);
+        // A value form records the trial fault Solve IR names for this check;
+        // the failed branch is the only place it is written.
+        if self.observation.is_none()
+            && let Some(code) = self.trial_faults.get(predicate_output).copied().flatten()
+        {
+            super::super::scratch::record_trial_fault(self.builder, code);
+        }
         if let solve::SolveAssertionMessage::Captures { program } = message {
             let input = self.packed_tape(captures, "assertion message captures")?;
             let cells = self.register_cell_count(destinations, "assertion message results")?;

@@ -34,6 +34,8 @@ mod block_residual_split;
 mod compute_block_scalarize;
 mod conditional_region;
 mod errors;
+mod trial_fault;
+pub use trial_fault::{forward_trial_fault, with_trial_fault_scope};
 mod event_messages;
 mod event_observations;
 #[cfg(test)]

@@ -234,6 +234,27 @@ fn absent_assigned_value_reads_publish_neutral_payload_without_reading_old_scrat
     }
 }
 
+/// The wasm value form does not yet record the trial fault Solve IR names for
+/// a failed presence check (the Cranelift form does), so a host's trial-fault
+/// scope sees nothing here and keeps the solver's own error. When wasm records
+/// it, this row changes on purpose.
+#[test]
+fn absent_assigned_value_reads_record_no_trial_fault_in_wasm_yet() {
+    let table = absent_table();
+    let owner = &table.owners()[0];
+    assert!(
+        table.trial_fault_code(owner.id(), 1).is_some(),
+        "Solve IR names it"
+    );
+    let source = block(owner.call_site());
+    let code = compiled(&source, &table, 0, false);
+    let mut cells = vec![19.0; code.scratch_bytes() as usize / 8];
+    let (called, fault) =
+        rumoca_eval_solve::with_trial_fault_scope(|| code.call(&[], &[], 0.0, &mut cells));
+    called.unwrap();
+    assert_eq!(fault, None);
+}
+
 #[test]
 fn nested_directional_value_assertions_keep_source_output_roles_and_changed_seeds() {
     let table = real_table(solve::SolveAssertionLevel::Error);

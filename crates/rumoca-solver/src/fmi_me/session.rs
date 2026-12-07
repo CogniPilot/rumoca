@@ -675,8 +675,14 @@ impl MeSimulationSession<'_, '_> {
                 self.snap_to_yield(defer, outcome, yield_time);
                 return Ok(outcome);
             }
+            // A step that fails numerically after a trial read an unwritten
+            // value reports that authored failure, with the step's own error
+            // in its text, however the step failed (advance, root location,
+            // acceptance); an authored assertion keeps its own report.
             let deferred = matches!(resolved, LoopStep::Advance)
-                && self.advance_one_accepted_step(yield_time, cursor)?;
+                && self
+                    .advance_one_accepted_step(yield_time, cursor)
+                    .map_err(|error| error.after_trial_fault(&self.host.derivatives))?;
             if deferred {
                 return Ok(MeAdvanceOutcome::Yielded);
             }
@@ -1178,6 +1184,9 @@ impl MeSimulationSession<'_, '_> {
         located: Option<MeRootApplication>,
         cursor: &mut MeOutputCursor,
     ) -> Result<(), MeSessionError> {
+        self.host
+            .derivatives
+            .clear_trial_fault_through(step.accepted().time());
         match located {
             Some(application) if !self.coincides_with_time_event(step, &application)? => {
                 crate::runtime::hotpath_stats::inc_root_hit();
@@ -1517,6 +1526,7 @@ impl MeSimulationSession<'_, '_> {
         cause: MeEventCause,
         event_time: f64,
     ) -> Result<(), MeSessionError> {
+        self.host.derivatives.clear_trial_fault();
         let settled = self.settle_event_mode(cause, event_time);
         self.host
             .guard_mutation(MeSessionLoss::EventRefresh, settled)
