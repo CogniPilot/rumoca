@@ -64,17 +64,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
-use super::{ContinuousRowIndex, ScalarRows, variable_scalar_slot};
+use super::initialization::InitializationUpdates;
+use super::{ContinuousRowIndex, variable_scalar_slot};
 use crate::LowerError;
 use crate::layout::LoweredLayout;
 use crate::lower::scalar::{ParameterBindingSubstitutions, ScalarCompiler};
 
 mod dependencies;
-
-pub(super) struct InitialParameterUpdates {
-    pub(super) rows: ScalarRows,
-    pub(super) targets: Vec<solve::ScalarSlot>,
-}
 
 /// The single owner assignment for every parameter the initialization determines.
 pub(super) struct InitializationParameterOwnership<'dae> {
@@ -111,16 +107,13 @@ impl<'dae> InitializationParameterOwnership<'dae> {
     /// The residual the projection iterates already recomputes these bindings
     /// through [`Self::substitutions`], so this row is what leaves the *stored*
     /// coordinate holding the solved value once the projection has finished.
-    pub(super) fn lower_solved_parameter_reads(
+    pub(super) fn append_solved_parameter_reads(
         &self,
         view: dae::DaeView<'dae>,
         layout: &LoweredLayout<'dae>,
         derivatives: &ContinuousRowIndex<'dae>,
-    ) -> Result<InitialParameterUpdates, LowerError> {
-        let mut updates = InitialParameterUpdates {
-            rows: ScalarRows::default(),
-            targets: Vec::new(),
-        };
+        updates: &mut InitializationUpdates,
+    ) -> Result<(), LowerError> {
         for index in self.dependents.iter().copied() {
             let Some(parameter) = self.bound.get(&index) else {
                 continue;
@@ -132,14 +125,15 @@ impl<'dae> InitializationParameterOwnership<'dae> {
                 index,
                 parameter,
                 &self.overridden_scalars,
-                &mut updates,
+                updates,
             )?;
         }
-        Ok(updates)
+        Ok(())
     }
 }
 
-/// Emit one update row per scalar of a dependent parameter's binding.
+/// Keep a complete array-valued call in one binding owner when every
+/// coordinate belongs to it. Scalar overrides keep their individual owners.
 fn push_dependent_binding_rows<'dae>(
     view: dae::DaeView<'dae>,
     layout: &LoweredLayout<'dae>,
@@ -147,32 +141,55 @@ fn push_dependent_binding_rows<'dae>(
     index: u32,
     parameter: &BoundParameter<'dae>,
     overridden_scalars: &BTreeSet<(u32, usize)>,
-    updates: &mut InitialParameterUpdates,
+    updates: &mut InitializationUpdates,
 ) -> Result<(), LowerError> {
     let variable = parameter.variable;
     let span = variable.declaration().span();
-    for scalar in 0..variable.scalar_count() {
-        if overridden_scalars.contains(&(index, scalar)) {
-            continue;
-        }
-        let program = ScalarCompiler::new(view, layout, None)
-            .with_derivative_definitions(derivatives)
-            .program(parameter.binding, scalar)
-            .map_err(|error| dependent_binding_error(error, variable, span))?;
+    let count = variable.scalar_count();
+    let compiler =
+        || ScalarCompiler::new(view, layout, None).with_derivative_definitions(derivatives);
+    let target = |scalar| {
         let target = variable_scalar_slot(layout, index, scalar, span)?;
-        let solve::ScalarSlot::P { .. } = target else {
-            return Err(LowerError::contract(
+        match target {
+            solve::ScalarSlot::P { .. } => Ok(target),
+            _ => Err(LowerError::contract(
                 format!(
-                    "dependent parameter `{}` does not occupy \
-                     parameter storage",
+                    "dependent parameter `{}` does not occupy parameter storage",
                     variable.name()
                 ),
                 span,
-            ));
-        };
-        let output = updates.rows.len();
+            )),
+        }
+    };
+    if count > 1
+        && overridden_scalars
+            .range((index, 0)..=(index, usize::MAX))
+            .next()
+            .is_none()
+        && view
+            .expression(parameter.binding)
+            .is_some_and(|node| matches!(node.operation(), dae::ExpressionOperation::Call { .. }))
+        && let Ok(program) = compiler().aggregate_program([parameter.binding])
+        && solve::ScalarProgramBlock::checked_program_output_count(&program) == Some(count)
+    {
+        let start = updates.targets.len();
+        let targets: Vec<_> = (0..count).map(target).collect::<Result<_, _>>()?;
+        updates.targets.extend(targets);
+        updates
+            .rows
+            .push_output_range(program, span, start..updates.targets.len());
+        return Ok(());
+    }
+    for scalar in 0..count {
+        if overridden_scalars.contains(&(index, scalar)) {
+            continue;
+        }
+        let program = compiler()
+            .program(parameter.binding, scalar)
+            .map_err(|error| dependent_binding_error(error, variable, span))?;
+        let output = updates.targets.len();
         updates.rows.push(program, span, output);
-        updates.targets.push(target);
+        updates.targets.push(target(scalar)?);
     }
     Ok(())
 }

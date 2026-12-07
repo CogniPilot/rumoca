@@ -483,3 +483,96 @@ for h in [0.01, 0.02, 0.03, 0.05, 0.1, 0.25, 0.5]:
         exact = 1.0 + 0.1 * t + math.exp(-100.0 * t)
         assert abs(row['y'] - exact) < 1e-4, (h, t, row['y'], exact)
 "#;
+
+#[test]
+fn array_parameter_call_is_one_binding_and_recomputes_after_retuning() {
+    let compiled = rumoca::Compiler::new()
+        .model("AggregateInitialization")
+        .compile_str(AGGREGATE_INITIALIZATION, "AggregateInitialization.mo")
+        .expect("array-valued parameter binding");
+    let work = tempdir().unwrap();
+    let fmu = build_named_fmu(work.path(), &compiled, "fmi3", "AggregateInitialization");
+    let c = fs::read_to_string(fmu.root.join("sources/model.c")).unwrap();
+    let binding = c.split_once("int rmc_apply_updates(").unwrap().1;
+    let binding = binding.split_once("Status refresh_parameters(").unwrap().0;
+    assert_eq!(binding.matches("int status=rumoca_scalar_pure_").count(), 1);
+
+    let xml = fs::read_to_string(fmu.root.join("modelDescription.xml")).unwrap();
+    let reference = |name| {
+        let needle = format!("name=\"{name}\"");
+        lifecycle::attribute(
+            xml.lines().find(|line| line.contains(&needle)).unwrap(),
+            "valueReference",
+        )
+    };
+    let driver = work.path().join("aggregate_initialization.c");
+    fs::write(
+        &driver,
+        AGGREGATE_INITIALIZATION_DRIVER
+            .replace(
+                "@IDENTIFIER@",
+                lifecycle::attribute(&xml, "modelIdentifier"),
+            )
+            .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+            .replace("@SCALE@", reference("scale"))
+            .replace("@VALUES@", reference("values"))
+            .replace("@DERIVED@", reference("afterTable"))
+            .replace("@STATE@", reference("x")),
+    )
+    .unwrap();
+    run_fixed_driver(&fmu.root, &driver, "array parameter binding");
+}
+
+const AGGREGATE_INITIALIZATION: &str = r#"
+model AggregateInitialization
+  function coefficients
+    input Real scale;
+    output Real values[8];
+  algorithm
+    for i in 1:8 loop
+      values[i] := scale*i+i*i;
+    end for;
+  end coefficients;
+  parameter Real scale=2;
+  final parameter Real values[8]=coefficients(scale);
+  parameter Real afterTable=values[8]+0.5;
+  output Real x(start=0, fixed=true);
+equation
+  der(x)=afterTable;
+end AggregateInitialization;
+"#;
+
+const AGGREGATE_INITIALIZATION_DRIVER: &str = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <assert.h>
+#include <math.h>
+
+int main(void) {
+    fmi3Instance model = fmi3InstantiateCoSimulation("aggregate", "@TOKEN@", NULL,
+        false, false, false, false, NULL, 0, NULL, NULL, NULL);
+    assert(model);
+    assert(fmi3EnterInitializationMode(model, false, 0, 0, false, 0) == fmi3OK);
+    const fmi3ValueReference scale = @SCALE@, state = @STATE@;
+    const fmi3ValueReference reads[] = {@VALUES@, @DERIVED@};
+    double p = 3.25, expected = 0.0;
+    assert(fmi3SetFloat64(model, &scale, 1, &p, 1) == fmi3OK);
+    assert(fmi3ExitInitializationMode(model) == fmi3OK);
+    for (int i = 0; i < 2; ++i) {
+        double values[9], x, last;
+        fmi3Boolean event, terminate, early;
+        assert(fmi3GetFloat64(model, reads, 2, values, 9) == fmi3OK);
+        for (int j = 1; j <= 8; ++j) assert(values[j-1] == p*j + j*j);
+        assert(values[8] == p*8 + 64.5);
+        assert(fmi3DoStep(model, .125*i, .125, true, &event, &terminate, &early, &last) == fmi3OK);
+        expected += values[8] * .125;
+        assert(fmi3GetFloat64(model, &state, 1, &x, 1) == fmi3OK);
+        assert(fabs(x - expected) < 1e-11);
+        if (i == 0) {
+            p = 4.75;
+            assert(fmi3SetFloat64(model, &scale, 1, &p, 1) == fmi3OK);
+        }
+    }
+    fmi3FreeInstance(model);
+}
+"#;

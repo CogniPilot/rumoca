@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { ARTIFACT_NAME, testedMainSha, findMainArtifact, resolveMainArtifact, readFullSnapshot,
   recordMainSnapshot, readMainBaseline, compareModels, compareAndAnnotate, readReviewedStageDrops,
-  STAGE_DROPS_FILE,
+  STAGE_DROPS_FILE, renderMainComparison,
   writeBaselineFailure, resolveTestedMainBaseline } from './msl-main-baseline.mjs';
 
 const MAIN = '1'.repeat(40), MERGE = '2'.repeat(40), HEAD = '3'.repeat(40);
@@ -341,6 +341,22 @@ test('changed corpus/reference/schema context fails explicitly', () => {
     const current = snapshot(MERGE); current.quality[key] = 'changed';
     assert.throws(() => compareModels(snapshot(), current), /incomparable main baseline context/);
   }
+  const older = snapshot(MERGE); older.quality.quality_gate_version = snapshot().quality.quality_gate_version - 1;
+  assert.throws(() => compareModels(snapshot(), older), /quality_gate_version .* is below main's/);
+});
+
+test('a raised quality gate version is compared model by model and reported', () => {
+  const main = snapshot(), version = main.quality.quality_gate_version;
+  const same = compareModels(main, snapshot(MERGE));
+  assert.equal(same.gateVersionRaised, undefined);
+  assert.doesNotMatch(renderMainComparison({ sha: MAIN, runId: 7, artifactId: 9 }, same, 'p'), /raises the quality gate/);
+  const raised = snapshot(MERGE, [row('Modelica.A', 'sim_solver_fail'), row('Modelica.B')]);
+  raised.quality.quality_gate_version = version + 1;
+  const comparison = compareModels(main, raised);
+  assert.deepEqual(comparison.gateVersionRaised, { main: version, current: version + 1 });
+  assert.deepEqual(comparison.losses.map(loss => [loss.model, loss.stage]), [['Modelica.A', 'Simulated']]);
+  assert.match(renderMainComparison({ sha: MAIN, runId: 7, artifactId: 9 }, comparison, 'p'),
+    new RegExp('raises the quality gate from v' + version + ' to v' + (version + 1)));
 });
 
 test('actual comment pipeline prints exact main, flags the lost model and preserves full report', t => {

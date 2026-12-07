@@ -92,7 +92,7 @@ fn explicit_coordinate_definition<'dae>(
         value: first.value,
         domain: first.domain,
         point: first.point,
-        elements: (scalars > 1).then(|| elements.into()),
+        elements: Some(elements.into()),
     })
 }
 
@@ -102,16 +102,20 @@ fn explicit_element<'dae>(
     view: dae::DaeView<'dae>,
     row: &MatchedAlgebraicSource<'dae>,
 ) -> Option<ElementDefinition<'dae>> {
-    let residual = scalar_component(view, row.expression, row.expression_scalar)?;
+    let (residual, scalar) = expression_component(view, row.expression, row.expression_scalar)?;
     let (lhs, rhs) = equation_sides(view, residual)?;
-    let (domain, binders) = match &row.domain_point {
-        Some((domain, binders)) => (Some(*domain), binders.as_slice()),
-        None => (None, &[][..]),
-    };
+    let shape = |expression| view.expression(expression).map(|node| node.value_type());
+    if shape(lhs)?.dimensions() != shape(rhs)?.dimensions() {
+        return None;
+    }
+    let domain_point = row
+        .domain_point
+        .as_ref()
+        .map(|(domain, binders)| (*domain, binders.as_slice()));
     let target = (row.variable, row.scalar);
-    let value = if selected_scalar(view, lhs, domain, binders) == Some(target) {
+    let value = if selected_scalar(view, lhs, scalar, domain_point) == Some(target) {
         rhs
-    } else if selected_scalar(view, rhs, domain, binders) == Some(target) {
+    } else if selected_scalar(view, rhs, scalar, domain_point) == Some(target) {
         lhs
     } else {
         return None;
@@ -121,146 +125,64 @@ fn explicit_element<'dae>(
     if reads.contains(&dae::VariableId::from(row.variable).index()) {
         return None;
     }
-    let point = match domain {
-        Some(domain) => domain_ordinal(view, domain, binders)?,
+    let point = match domain_point {
+        Some((domain, binders)) => view
+            .domain(domain)?
+            .structured()
+            .ordinal_of(binders)
+            .ok()??,
         None => 0,
     };
     Some(ElementDefinition {
         value,
-        domain,
+        domain: domain_point.map(|(domain, _)| domain),
         point,
+        expression_scalar: scalar,
     })
 }
 
-/// The scalar component `scalar` of a row expression: the expression itself
-/// when it is scalar, or the matching element of a list of scalar rows (the
-/// row-major projection of a `for` family).
-fn scalar_component<'dae>(
+/// The leaf expression and local component of an explicit list or tensor row.
+fn expression_component<'dae>(
     view: dae::DaeView<'dae>,
     expression: dae::ExprId<'dae>,
     scalar: usize,
-) -> Option<dae::ExprId<'dae>> {
+) -> Option<(dae::ExprId<'dae>, usize)> {
     let node = view.expression(expression)?;
-    if node.value_type().scalar_count()? == 1 {
-        return (scalar == 0).then_some(expression);
+    if scalar >= node.value_type().scalar_count()? {
+        return None;
     }
     let dae::ExpressionOperation::Array(elements) = node.operation() else {
-        return None;
+        return Some((expression, scalar));
     };
     let mut remaining = scalar;
     for element in elements.iter() {
         let count = view.expression(element)?.value_type().scalar_count()?;
         if remaining < count {
-            return scalar_component(view, element, remaining);
+            return expression_component(view, element, remaining);
         }
         remaining -= count;
     }
     None
 }
 
-/// The algebraic scalar a row side is exactly, at the row's domain point:
-/// a coordinate, or one reached by integer subscripts of the domain binders
-/// through lists of coordinates (`{a, b}[k]`) and array coordinates
-/// (`x[k]`, `{p.x, q.x}[k][m]`). Returns the coordinate and its row-major
-/// scalar.
+/// The exact algebraic coordinate and row-major scalar selected by a row side.
 fn selected_scalar<'dae>(
     view: dae::DaeView<'dae>,
-    side: dae::ExprId<'dae>,
-    domain: Option<dae::DomainId<'dae>>,
-    binders: &[i64],
-) -> Option<(dae::AlgebraicId<'dae>, usize)> {
-    let (variable, subscripts) = selection(view, side, domain, binders)?;
-    let dimensions = view
-        .variable(dae::VariableId::from(variable))?
-        .value_type()
-        .dimensions();
-    if subscripts.len() != dimensions.len() {
-        return None;
-    }
-    subscripts
-        .iter()
-        .zip(dimensions)
-        .try_fold(0usize, |flat, (&subscript, &extent)| {
-            let index = usize::try_from(subscript.checked_sub(1)?).ok()?;
-            let extent = usize::try_from(extent).ok()?;
-            (index < extent).then(|| flat * extent + index)
-        })
-        .map(|flat| (variable, flat))
-}
-
-/// The coordinate an expression selects and the subscripts applied to it.
-fn selection<'dae>(
-    view: dae::DaeView<'dae>,
     expression: dae::ExprId<'dae>,
-    domain: Option<dae::DomainId<'dae>>,
-    binders: &[i64],
-) -> Option<(dae::AlgebraicId<'dae>, Vec<i64>)> {
+    scalar: usize,
+    domain_point: Option<(dae::DomainId<'dae>, &[i64])>,
+) -> Option<(dae::AlgebraicId<'dae>, usize)> {
+    let (expression, scalar) = expression_component(view, expression, scalar)?;
     match view.expression(expression)?.operation() {
         dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable)) => {
-            Some((variable, Vec::new()))
+            Some((variable, scalar))
         }
-        dae::ExpressionOperation::Index { base, subscripts } => {
-            let mut indices = subscripts
-                .iter()
-                .map(|subscript| match subscript {
-                    dae::SubscriptView::Index { expression, .. } => {
-                        binder_integer(view, domain, expression, binders)
-                    }
-                    _ => None,
-                })
-                .collect::<Option<std::collections::VecDeque<_>>>()?;
-            let mut base = base;
-            while let Some(dae::ExpressionOperation::Array(elements)) =
-                view.expression(base).map(|node| node.operation())
-            {
-                let index = indices.pop_front()?;
-                base = elements.get(usize::try_from(index.checked_sub(1)?).ok()?)?;
-            }
-            let (variable, mut applied) = selection(view, base, domain, binders)?;
-            applied.extend(indices);
-            Some((variable, applied))
+        dae::ExpressionOperation::Index { .. } => {
+            let (base, scalar) =
+                rumoca_eval_dae::project_indexed_scalar(view, expression, scalar, domain_point)
+                    .ok()?;
+            selected_scalar(view, base, scalar, domain_point)
         }
         _ => None,
     }
-}
-
-/// An integer subscript proved at the row's domain point: literals, the
-/// domain's binders, constants and structural parameters, as the projection
-/// proves them. Runtime parameters and dynamic values decline.
-fn binder_integer<'dae>(
-    view: dae::DaeView<'dae>,
-    domain: Option<dae::DomainId<'dae>>,
-    expression: dae::ExprId<'dae>,
-    binders: &[i64],
-) -> Option<i64> {
-    let points = domain
-        .map(|domain| vec![(domain, binders.to_vec())])
-        .unwrap_or_default();
-    rumoca_eval_dae::FunctionCallContext::integer_at_domain_point(view, expression, &points)
-}
-
-/// Row-major ordinal of a binder tuple in its structured domain.
-fn domain_ordinal<'dae>(
-    view: dae::DaeView<'dae>,
-    domain: dae::DomainId<'dae>,
-    binders: &[i64],
-) -> Option<usize> {
-    let structured = view.domain(domain)?.structured();
-    let strides = structured.ordinal_strides().ok()?;
-    if strides.len() != binders.len() || structured.binders.len() != binders.len() {
-        return None;
-    }
-    structured
-        .binders
-        .iter()
-        .zip(binders)
-        .zip(strides)
-        .try_fold(0usize, |ordinal, ((binder, value), stride)| {
-            let offset = value.checked_sub(binder.lower)?;
-            if binder.step == 0 || offset % binder.step != 0 {
-                return None;
-            }
-            let position = usize::try_from(offset / binder.step).ok()?;
-            ordinal.checked_add(position.checked_mul(stride)?)
-        })
 }
