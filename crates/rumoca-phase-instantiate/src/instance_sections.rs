@@ -282,8 +282,7 @@ fn names_possibly_non_evaluable(
 /// translation-time value. The arguments of the connection-graph operators
 /// (`Connections.isRoot`, `Connections.rooted`, `cardinality`) and of `size`
 /// and `ndims` are not values, so they do not count. A member reached through
-/// a model or record instance (`sub.n`) is not judged here: its variability is
-/// the member's, which this class does not hold.
+/// a model or record instance (`sub.n`) is judged by its own declaration.
 fn reads_time_varying_value(
     eval_ctx: &InstantiateEvalCtx<'_>,
     condition: &ast::Expression,
@@ -331,30 +330,66 @@ fn translation_time_operator(comp: &ast::ComponentReference) -> bool {
     )
 }
 
-/// Whether `reference` names a time-varying value of this class: a component
-/// that is neither a constant nor a parameter, read directly or, when it is of
-/// a predefined type, through one of its parts.
+/// Whether `reference` names a time-varying value: following each part to its
+/// own declaration (this class's component, then a member of that
+/// component's class), no part on the path is a constant or a parameter. A
+/// `parameter` prefix on a record or model instance makes each of its members
+/// a parameter, so `sub.p` (a parameter member) and `pr.x` (a member of a
+/// parameter record) are parameter expressions while `r.x` (a member of a
+/// record variable) and `sub.n` (an input of a model instance) are not. A part
+/// of a predefined-type component (an attribute) takes that component's
+/// variability. A member whose declaration cannot be resolved is treated as
+/// time-varying, so its binding never decides the branch.
 fn names_time_varying_value(
     eval_ctx: &InstantiateEvalCtx<'_>,
     reference: &ast::ComponentReference,
 ) -> bool {
-    let Some(first) = reference.parts.first() else {
+    let mut parts = reference.parts.iter();
+    let Some(first) = parts.next() else {
         return false;
     };
-    eval_ctx
+    let Some(mut component) = eval_ctx
         .effective_components
         .get(first.ident.text.as_ref())
-        .is_some_and(|component| {
-            let varying = !matches!(
-                component.variability,
-                rumoca_core::Variability::Constant(_) | rumoca_core::Variability::Parameter(_)
-            );
-            let predefined = matches!(
-                component.type_name.to_string().as_str(),
-                "Real" | "Integer" | "Boolean" | "String"
-            );
-            varying && (reference.parts.len() == 1 || predefined)
-        })
+        .cloned()
+    else {
+        return false;
+    };
+    loop {
+        if matches!(
+            component.variability,
+            rumoca_core::Variability::Constant(_) | rumoca_core::Variability::Parameter(_)
+        ) {
+            return false;
+        }
+        let Some(part) = parts.next() else {
+            return true;
+        };
+        let predefined = matches!(
+            component.type_name.to_string().as_str(),
+            "Real" | "Integer" | "Boolean" | "String"
+        );
+        let member = (!predefined)
+            .then(|| member_declaration(eval_ctx, &component, part.ident.text.as_ref()))
+            .flatten();
+        let Some(member) = member else {
+            return true;
+        };
+        component = member;
+    }
+}
+
+/// The declaration of member `name` in `component`'s class, inherited members
+/// included.
+fn member_declaration(
+    eval_ctx: &InstantiateEvalCtx<'_>,
+    component: &ast::Component,
+    name: &str,
+) -> Option<ast::Component> {
+    let class = eval_ctx.tree.get_class_by_def_id(component.type_def_id?)?;
+    (eval_ctx.resolve_class_components)(eval_ctx.tree, class)
+        .get(name)
+        .cloned()
 }
 
 /// Whether `condition` reads an `outer` element, directly or through a local
