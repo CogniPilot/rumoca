@@ -100,7 +100,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let out_index = if kind.has_seed() { 4 } else { 3 };
             let mut output_base = 0usize;
             for (row, function) in rows.iter().zip(functions) {

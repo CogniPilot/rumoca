@@ -236,7 +236,7 @@ impl CraneliftEmitter {
         builder.switch_to_block(entry);
         builder.seal_block(entry);
         let params = builder.block_params(entry).to_vec();
-        scratch::enter(&mut builder);
+        let _frame = scratch::enter(&mut builder);
         let mut loaded_y = HashMap::new();
         let mut loaded_p = HashMap::new();
         // Retained results only for the programs this application issues: the
