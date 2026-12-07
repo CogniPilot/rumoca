@@ -150,6 +150,7 @@ pub(super) fn simulation_request(model_name: &str) -> ModelWorkerRequest {
         run_simulation: true,
         selected_for_simulation: true,
         explicit_sim_target: false,
+        root_example: model_name.starts_with("Modelica.") && model_name.contains(".Examples."),
         sim_timeout_secs: None,
         emit_json: false,
         nan_trace: false,

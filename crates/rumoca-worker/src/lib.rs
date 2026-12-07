@@ -66,7 +66,7 @@ pub fn msl_sim_output_dt(
     (dt.is_finite() && dt > 0.0).then_some(dt)
 }
 
-pub const MODEL_WORKER_PROTOCOL_VERSION: u32 = 5;
+pub const MODEL_WORKER_PROTOCOL_VERSION: u32 = 6;
 pub const MODEL_WORKER_RESULT_FILE: &str = "result.json";
 pub const MODEL_WORKER_PARTIAL_RESULT_FILE: &str = "partial_result.json";
 /// Resident-plus-swap ceiling for one persistent MSL model worker.
@@ -91,6 +91,13 @@ pub struct ModelWorkerRequest {
     pub run_simulation: bool,
     pub selected_for_simulation: bool,
     pub explicit_sim_target: bool,
+    /// The caller's decision that this model is a root example (an MSL
+    /// `Modelica.*.Examples` model, or an included library's example or
+    /// validation model, outside support packages). A root example simulates
+    /// when it is standalone; the caller owns the rule because it knows which
+    /// libraries the run includes.
+    #[serde(default)]
+    pub root_example: bool,
     /// Per-model solver wall budget. `None` selects
     /// [`MSL_SIM_TIMEOUT_SECS`]; workers clamp explicit values to that floor so
     /// callers can only raise the parity budget.
