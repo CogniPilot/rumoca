@@ -15,15 +15,11 @@ use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
 use super::initial_projection::{self, InitializationUnknownSpace};
+use super::initialization::InitializationUpdates;
 use super::{ScalarRows, variable_scalar_slot};
 use crate::LowerError;
 use crate::layout::LoweredLayout;
 use crate::lower::scalar::ScalarCompiler;
-
-pub(super) struct InitialDiscreteUpdates {
-    pub(super) rows: ScalarRows,
-    pub(super) targets: Vec<solve::ScalarSlot>,
-}
 
 /// Lower every MLS §8.6 discrete initial value into an initialization update row.
 ///
@@ -37,7 +33,7 @@ pub(super) fn lower_initial_discrete_values<'dae>(
     view: dae::DaeView<'dae>,
     layout: &LoweredLayout<'dae>,
     space: &InitializationUnknownSpace<'_, 'dae>,
-) -> Result<InitialDiscreteUpdates, LowerError> {
+) -> Result<InitializationUpdates, LowerError> {
     let mut rows = ScalarRows::default();
     let mut targets = Vec::new();
     for definition in view.initial_discrete_values() {
@@ -79,7 +75,7 @@ pub(super) fn lower_initial_discrete_values<'dae>(
             }
         }
     }
-    Ok(InitialDiscreteUpdates { rows, targets })
+    Ok(InitializationUpdates { rows, targets })
 }
 
 /// The first parameter index of one discrete coordinate's `pre` storage.
