@@ -718,35 +718,10 @@ jobs:
         shell: bash
         run: echo "Test prerequisites ready"
 
-      - name: Run example build smoke (Linux monitored)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          monitor() {
-            while true; do
-              echo "== resource snapshot: $(date -Is) =="
-              df -h . /tmp /home/runner/actions-runner/cached 2>/dev/null || true
-              free -h || true
-              for path in target target/debug target/debug/deps target/debug/build target/debug/incremental target/msl target/cmm ~/.rustup ~/.cargo ~/.cargo/registry ~/.cargo/git /home/runner/actions-runner/cached/_diag; do
-                du -sh -- "$path" 2>/dev/null || true
-              done
-              ps -eo pid,ppid,%cpu,%mem,rss,vsz,comm,args --sort=-rss | head -n 15 || true
-              sleep 60
-            done
-          }
-          monitor &
-          monitor_pid=$!
-          trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
-          cargo xtask verify examples
-
-      - name: Run example build smoke
-        if: runner.os != 'Linux'
-        run: cargo xtask verify examples
-
-      # `!cancelled()` keeps the test step running when the example smoke step
-      # fails, but only after setup succeeds; missing tools are not test failures.
-      # The job still fails on the smoke step.
+      # The workspace tests include the example smoke tests on every OS and, on
+      # Linux, the heavy Solve regressions and the MSL harness unit tests: one
+      # feature-combined nextest build (xtask test_cmd run_workspace_tests), so
+      # the test profile compiles once per OS.
       - name: Run workspace tests (Linux monitored)
         if: runner.os == 'Linux' && !cancelled() && steps.test-prerequisites.outcome == 'success'
         shell: bash
@@ -810,14 +785,6 @@ jobs:
           path: ${{ runner.temp }}/issue422-gnu-static-pie
           if-no-files-found: error
           retention-days: 7
-
-      - name: Run heavy Solve counterexample regressions (Linux)
-        if: runner.os == 'Linux' && !cancelled() && steps.test-prerequisites.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --package rumoca --features heavy-solve-tests \
-            --test suite_heavy_solve -- --nocapture
 
       - name: Run workspace tests
         if: runner.os == 'macOS' && !cancelled() && steps.test-prerequisites.outcome == 'success'
