@@ -192,7 +192,7 @@ fn find_mo_files(msl_dir: &Path) -> Vec<PathBuf> {
     let has_modelica_services_versioned = msl_dir.join("ModelicaServices 4.1.0").is_dir();
     let has_modelica_reference_versioned = msl_dir.join("ModelicaReference 4.1.0").is_dir();
     let has_modelica_test_versioned = msl_dir.join("ModelicaTest 4.1.0").is_dir();
-    let include_modelica_test = include_modelica_test_sources();
+    let included = balance_pipeline::parity_config().included_libraries();
 
     WalkDir::new(msl_dir)
         .into_iter()
@@ -205,7 +205,6 @@ fn find_mo_files(msl_dir: &Path) -> Vec<PathBuf> {
                 .ok()
                 .and_then(|relative| relative.components().next())
                 .and_then(|component| component.as_os_str().to_str());
-            let is_modelica_test = top_package.is_some_and(is_modelica_test_package_dir);
             let is_unversioned_alias = path
                 .strip_prefix(msl_dir)
                 .ok()
@@ -221,21 +220,59 @@ fn find_mo_files(msl_dir: &Path) -> Vec<PathBuf> {
                 && path.extension().is_some_and(|ext| ext == "mo")
                 && !path_str.contains("Obsolete")
                 && !path_str.contains("ModelicaTestConversion")
-                && (include_modelica_test || !is_modelica_test)
+                && discovers_top_package(top_package, &included)
                 && !is_unversioned_alias
         })
         .map(|e| e.path().to_path_buf())
         .collect()
 }
 
-fn include_modelica_test_sources() -> bool {
-    balance_pipeline::parity_config()
-        .include_modelica_test
-        .unwrap_or(false)
+/// Libraries that may sit beside the MSL sources but join the discovered
+/// model set only when a run names them (`--include-library`).
+const OPT_IN_LIBRARIES: &[&str] = &["ModelicaTest", "Buildings"];
+
+/// The opt-in library a top-level source directory holds (`Name` or the
+/// versioned `Name x.y.z`), if any.
+fn opt_in_library(top_package: &str) -> Option<&'static str> {
+    OPT_IN_LIBRARIES.iter().copied().find(|library| {
+        top_package == *library
+            || top_package
+                .strip_prefix(library)
+                .is_some_and(|rest| rest.starts_with(' '))
+    })
 }
 
-fn is_modelica_test_package_dir(top_package: &str) -> bool {
-    top_package == "ModelicaTest" || top_package.starts_with("ModelicaTest ")
+/// Whether sources under `top_package` are discovered: every directory except
+/// an opt-in library the run does not include.
+fn discovers_top_package(top_package: Option<&str>, included: &[String]) -> bool {
+    match top_package.and_then(opt_in_library) {
+        Some(library) => included.iter().any(|name| name == library),
+        None => true,
+    }
+}
+
+#[test]
+fn an_opt_in_library_is_discovered_only_when_included() {
+    let none: [String; 0] = [];
+    let buildings = ["Buildings".to_string()];
+    let modelica_test = ["ModelicaTest".to_string()];
+    for top in ["Buildings", "Buildings 14.0.0"] {
+        assert!(!discovers_top_package(Some(top), &none), "{top}");
+        assert!(discovers_top_package(Some(top), &buildings), "{top}");
+        assert!(!discovers_top_package(Some(top), &modelica_test), "{top}");
+    }
+    for top in ["ModelicaTest", "ModelicaTest 4.1.0"] {
+        assert!(!discovers_top_package(Some(top), &buildings), "{top}");
+        assert!(discovers_top_package(Some(top), &modelica_test), "{top}");
+    }
+    for top in [
+        "Modelica 4.1.0",
+        "ModelicaServices 4.1.0",
+        "Complex.mo",
+        "BuildingsExtra",
+    ] {
+        assert!(discovers_top_package(Some(top), &none), "{top}");
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

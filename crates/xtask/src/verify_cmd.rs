@@ -213,6 +213,10 @@ pub(crate) struct VerifyMslParityArgs {
     /// Include ModelicaTest sources in the discovered model set
     #[arg(long)]
     include_modelica_test: bool,
+    /// Include an opt-in library placed beside the MSL sources (repeatable;
+    /// `ModelicaTest`, `Buildings`)
+    #[arg(long = "include-library")]
+    include_library: Vec<String>,
     /// Require every selected simulation target to simulate successfully (focused gate)
     #[arg(long)]
     require_selected_targets_success: bool,
@@ -354,6 +358,12 @@ impl VerifyMslParityArgs {
         }
         if self.include_modelica_test {
             config.insert("include_modelica_test".into(), true.into());
+        }
+        if !self.include_library.is_empty() {
+            config.insert(
+                "include_libraries".into(),
+                self.include_library.clone().into(),
+            );
         }
         if self.requires_selected_targets_success() {
             config.insert("require_selected_targets_success".into(), true.into());
