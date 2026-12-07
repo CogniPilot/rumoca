@@ -4,7 +4,9 @@
 //! only a default the caller may replace (an FMU input is set at run time),
 //! and a variable's binding is an equation. Such an if-equation stays a
 //! run-time branch when its branches have equal size, and is refused
-//! otherwise; it is never silently decided by a binding.
+//! otherwise; it is never silently decided by a binding. The same holds for a
+//! member reached through a record or model instance: its own declaration, and
+//! the prefixes on the path to it, give its variability.
 
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
@@ -162,4 +164,114 @@ end TimeBranches;
         panic!("a time-varying condition cannot choose between branches of different sizes");
     };
     assert!(format!("{error:#}").contains("mismatched equation counts"));
+}
+
+/// A record `R` and a model `Sub` (an input and a parameter), `decls`, and
+/// branches of 2 equations and of 1 array equation of size 2 under
+/// `condition > 0.5`.
+fn member_branches(decls: &str, condition: &str) -> String {
+    format!(
+        "model MemberBranches
+  record R
+    Real x;
+  end R;
+  model Sub
+    input Real n = 0;
+    parameter Real p = 1;
+  end Sub;
+  input Real u = 0;
+  {decls}
+  Real y, z;
+equation
+  if {condition} > 0.5 then
+    y = 1;
+    z = 2;
+  else
+    {{y, z}} = {{0, 0}};
+  end if;
+end MemberBranches;
+"
+    )
+}
+
+/// The same declarations, with branches of different sizes (2 equations
+/// against 1) under `condition > 0.5`: only the then-branch balances.
+fn member_sizes(decls: &str, condition: &str) -> String {
+    format!(
+        "model MemberSizes
+  record R
+    Real x;
+  end R;
+  model Sub
+    input Real n = 0;
+    parameter Real p = 1;
+  end Sub;
+  {decls}
+  Real y, z;
+equation
+  if {condition} > 0.5 then
+    y = 1;
+    z = 2;
+  else
+    y = 0;
+  end if;
+end MemberSizes;
+"
+    )
+}
+
+#[test]
+fn a_record_member_bound_to_an_input_selects_the_branch_at_run_time() {
+    let compiled = compile(&member_branches("R r(x = u);", "r.x"), "MemberBranches")
+        .unwrap_or_else(|error| panic!("equal scalar sizes compile: {error:#}"));
+    assert_eq!(
+        final_values(&compiled, vec![("u".into(), 1.0)], &["y", "z"]),
+        vec![1.0, 2.0],
+        "u = 1 through r.x takes the then-branch"
+    );
+}
+
+#[test]
+fn a_submodel_input_bound_to_an_input_selects_the_branch_at_run_time() {
+    let compiled = compile(
+        &member_branches("Sub sub(n = u);", "sub.n"),
+        "MemberBranches",
+    )
+    .unwrap_or_else(|error| panic!("equal scalar sizes compile: {error:#}"));
+    assert_eq!(
+        final_values(&compiled, vec![("u".into(), 1.0)], &["y", "z"]),
+        vec![1.0, 2.0],
+        "u = 1 through sub.n takes the then-branch"
+    );
+}
+
+#[test]
+fn a_record_variable_does_not_decide_branches_of_different_sizes() {
+    let Err(error) = compile(&member_sizes("R r(x = 1);", "r.x"), "MemberSizes") else {
+        panic!("a record variable's binding is not a translation-time value");
+    };
+    assert!(format!("{error:#}").contains("mismatched equation counts"));
+}
+
+#[test]
+fn a_parameter_of_a_submodel_still_decides_branches_at_translation() {
+    let compiled = compile(&member_sizes("Sub sub;", "sub.p"), "MemberSizes")
+        .unwrap_or_else(|error| panic!("a parameter member selects: {error:#}"));
+    assert_eq!(
+        final_values(&compiled, Vec::new(), &["y", "z"]),
+        vec![1.0, 2.0]
+    );
+}
+
+#[test]
+fn a_member_of_a_parameter_record_still_decides_branches_at_translation() {
+    let compiled = compile(
+        &member_sizes("parameter R pr(x = 1);", "pr.x"),
+        "MemberSizes",
+    )
+    .unwrap_or_else(|error| panic!("a parameter record's member selects: {error:#}"));
+    assert_eq!(
+        final_values(&compiled, Vec::new(), &["y", "z"]),
+        vec![1.0, 2.0]
+    );
 }
