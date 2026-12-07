@@ -116,7 +116,7 @@ impl CraneliftEmitter {
                 output_base += ScalarProgramBlock::program_output_count(row);
             }
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         // The batch allocates nothing itself; each callee that does enters its own frame.
         scratch::elide_unused_frame(&mut context.func);
