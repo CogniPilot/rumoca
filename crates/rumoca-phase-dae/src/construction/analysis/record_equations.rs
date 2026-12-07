@@ -1,4 +1,6 @@
-use super::record_equation_elements::{RecordElement, record_array_operand_elements};
+use super::record_equation_elements::{
+    RecordElement, record_array_operand_elements, record_occurrence,
+};
 use super::*;
 use rumoca_core::DefId;
 
@@ -108,7 +110,10 @@ fn analyze_record_equation(
             equation.span,
         )?,
     };
-    Ok(Some(RecordEquationPlan { fields }))
+    Ok(Some(RecordEquationPlan {
+        fields,
+        aggregate: RecordAggregate::Whole,
+    }))
 }
 
 /// MLS §10.6.1: an equation between two arrays of records is the element-wise
@@ -129,10 +134,15 @@ fn analyze_record_array_equation(
     };
 
     let Some(targets) = record_array_operand_elements(flat, lhs, values) else {
-        return Ok(None);
+        // Record values on the left, `{R(..), ..} = y`: the same equality with
+        // the operands' roles swapped.
+        return match record_array_operand_elements(flat, rhs, values) {
+            Some(targets) => record_array_value_plan(flat, &targets, lhs, equation.span),
+            None => Ok(None),
+        };
     };
-    if let Some(calls) = record_call_elements(rhs) {
-        return record_array_value_fields(flat, &targets, &calls, equation.span).map(Some);
+    if let Some(plan) = record_array_value_plan(flat, &targets, rhs, equation.span)? {
+        return Ok(Some(plan));
     }
     let Some(sources) = record_array_operand_elements(flat, rhs, values) else {
         return Ok(None);
@@ -159,16 +169,35 @@ fn analyze_record_array_equation(
         }
         fields.extend(record_pair_fields(flat, target, source, equation.span)?);
     }
-    Ok(Some(RecordEquationPlan { fields }))
+    Ok(Some(RecordEquationPlan {
+        fields,
+        aggregate: RecordAggregate::Whole,
+    }))
 }
 
-/// The record-valued calls of an array literal `{f(..), R(..), ..}`, or `None`
-/// when any element is something else.
-fn record_call_elements(expression: &Expression) -> Option<Vec<RecordCall<'_>>> {
-    let Expression::Array { elements, .. } = expression else {
+/// One element of a record-value array literal: a record-valued call (with
+/// its expression), or a whole record occurrence.
+enum RecordValueElement<'scope, 'flat> {
+    Call(RecordCall<'scope>, &'scope Expression),
+    Record(RecordElement<'flat>),
+}
+
+/// The elements of an array literal of record values `{f(..), R(..), r, ..}`,
+/// or `None` when it holds no call (an array of records only is an equation
+/// between record operands) or an element that is neither form.
+fn record_value_elements<'scope, 'flat>(
+    flat: &'flat flat::Model,
+    expression: &'scope Expression,
+) -> Option<Vec<RecordValueElement<'scope, 'flat>>> {
+    let Expression::Array {
+        elements,
+        kind: rumoca_core::ArrayConstructor::Array,
+        ..
+    } = expression
+    else {
         return None;
     };
-    elements
+    let values = elements
         .iter()
         .map(|element| match element {
             Expression::FunctionCall {
@@ -176,62 +205,155 @@ fn record_call_elements(expression: &Expression) -> Option<Vec<RecordCall<'_>>> 
                 is_constructor,
                 span,
                 ..
-            } => Some(RecordCall {
-                name,
-                span: *span,
-                is_constructor: *is_constructor,
-            }),
-            _ => None,
+            } => Some(RecordValueElement::Call(
+                RecordCall {
+                    name,
+                    span: *span,
+                    is_constructor: *is_constructor,
+                },
+                element,
+            )),
+            _ => record_occurrence(flat, element).map(RecordValueElement::Record),
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    values
+        .iter()
+        .any(|value| matches!(value, RecordValueElement::Call(..)))
+        .then_some(values)
 }
 
-/// MLS §10.6.1 with §8.3.1: `y = {f(..), R(..), ..}` over an array of element
-/// records equates element `k` of `y` with the `k`-th record value, member-wise.
-/// Every leaf of element `k` reads its field of element `k` of the one lowered
-/// right side, so each call is one occurrence.
-fn record_array_value_fields(
+/// The record-valued call `v` (with its expression) and the count `n` of
+/// `fill(v, n)`, or `None` for any other expression or a count that is not an
+/// integer literal.
+fn record_fill(expression: &Expression) -> Option<(RecordCall<'_>, &Expression, i64)> {
+    let Expression::BuiltinCall {
+        function: rumoca_core::BuiltinFunction::Fill,
+        args,
+        ..
+    } = expression
+    else {
+        return None;
+    };
+    let [
+        value @ Expression::FunctionCall {
+            name,
+            is_constructor,
+            span,
+            ..
+        },
+        Expression::Literal {
+            value: rumoca_core::Literal::Integer(count),
+            ..
+        },
+    ] = args.as_slice()
+    else {
+        return None;
+    };
+    Some((
+        RecordCall {
+            name,
+            span: *span,
+            is_constructor: *is_constructor,
+        },
+        value,
+        *count,
+    ))
+}
+
+/// MLS §10.6.1 with §8.3.1: an array of element records equated with record
+/// values, `y = {f(..), R(..), r, ..}` or `y = fill(R(..), n)`, on either side,
+/// is the member-wise equality of each element pair. The plan holds each
+/// record value once, so each call is one occurrence, and a call's leaves
+/// read their fields of it; a record element pairs with its target leaf by
+/// leaf. `None` when `value` is not a record-value form.
+fn record_array_value_plan(
     flat: &flat::Model,
     targets: &[RecordElement<'_>],
-    calls: &[RecordCall<'_>],
+    value: &Expression,
     span: Span,
-) -> Result<RecordEquationPlan, ToDaeError> {
-    if targets.len() != calls.len() {
-        return Err(ToDaeError::unsupported_flat(
-            "record equation",
-            format!(
-                "record array equality operands have {} and {} elements",
-                targets.len(),
-                calls.len()
-            ),
-            span,
-        ));
-    }
-    let mut fields = Vec::new();
-    for (index, (target, call)) in (1_i64..).zip(targets.iter().zip(calls)) {
-        if !target.record.dims.is_empty() {
-            return Err(ToDaeError::unsupported_flat(
-                "record equation",
-                "arrays of records require a compact record-family owner",
-                span,
-            ));
+) -> Result<Option<RecordEquationPlan>, ToDaeError> {
+    if let Some(elements) = record_value_elements(flat, value) {
+        require_element_count(targets.len(), elements.len(), span)?;
+        let mut fields = Vec::new();
+        let mut values = Vec::new();
+        for (target, element) in targets.iter().zip(&elements) {
+            require_element_record(target, span)?;
+            match element {
+                RecordValueElement::Call(call, expression) => {
+                    fields.extend(record_value_fields(flat, target, call, values.len(), span)?);
+                    values.push((*expression).clone());
+                }
+                RecordValueElement::Record(source) => {
+                    fields.extend(record_pair_fields(flat, target, source, span)?);
+                }
+            }
         }
-        let constructor = equation_constructor(flat, target.record, call.clone(), span)?;
-        validate_constructor_fields(flat, target.record, constructor)?;
-        fields.extend(
-            record_leaves(flat, target.record, &target.name, span)?
-                .into_iter()
-                .map(|leaf| RecordEquationFieldPlan {
-                    target: leaf.coordinate,
-                    value: RecordEquationFieldValue::AggregateProjection(
-                        std::iter::once(RecordProjectionStep::Element(Box::new([index])))
-                            .chain(leaf.projection.into_vec())
-                            .collect(),
-                    ),
-                }),
-        );
+        return Ok(Some(RecordEquationPlan {
+            fields,
+            aggregate: RecordAggregate::Values(values),
+        }));
     }
-    Ok(RecordEquationPlan { fields })
+    let Some((call, expression, count)) = record_fill(value) else {
+        return Ok(None);
+    };
+    let Ok(count) = usize::try_from(count) else {
+        return Ok(None);
+    };
+    require_element_count(targets.len(), count, span)?;
+    let mut fields = Vec::new();
+    for target in targets {
+        require_element_record(target, span)?;
+        fields.extend(record_value_fields(flat, target, &call, 0, span)?);
+    }
+    Ok(Some(RecordEquationPlan {
+        fields,
+        aggregate: RecordAggregate::Values(vec![expression.clone()]),
+    }))
+}
+
+fn require_element_count(targets: usize, values: usize, span: Span) -> Result<(), ToDaeError> {
+    if targets == values {
+        return Ok(());
+    }
+    Err(ToDaeError::unsupported_flat(
+        "record equation",
+        format!("record array equality operands have {targets} and {values} elements"),
+        span,
+    ))
+}
+
+fn require_element_record(target: &RecordElement<'_>, span: Span) -> Result<(), ToDaeError> {
+    if target.record.dims.is_empty() {
+        return Ok(());
+    }
+    Err(ToDaeError::unsupported_flat(
+        "record equation",
+        "arrays of records require a compact record-family owner",
+        span,
+    ))
+}
+
+/// The leaves of `target` equated with their fields of the plan's `value`-th
+/// record value `call`.
+fn record_value_fields(
+    flat: &flat::Model,
+    target: &RecordElement<'_>,
+    call: &RecordCall<'_>,
+    value: usize,
+    span: Span,
+) -> Result<Vec<RecordEquationFieldPlan>, ToDaeError> {
+    let constructor = equation_constructor(flat, target.record, call.clone(), span)?;
+    validate_constructor_fields(flat, target.record, constructor)?;
+    Ok(record_leaves(flat, target.record, &target.name, span)?
+        .into_iter()
+        .map(|leaf| RecordEquationFieldPlan {
+            target: leaf.coordinate,
+            value: RecordEquationFieldValue::ValueProjection {
+                value,
+                projection: leaf.projection,
+            },
+        })
+        .collect())
 }
 
 /// Leaf owners of the whole-record equality `target = source`.

@@ -33,6 +33,28 @@ package V
   equation
     y = {polar(2, 0), polar(3, time), polar(4, 1)};
   end CallArray;
+  model ValuesOnTheLeft
+    Pair y[2];
+  equation
+    {Pair(1, time), Pair(3*time, 2)} = y;
+  end ValuesOnTheLeft;
+  model MixedList
+    Pair a;
+    Pair y[2];
+  equation
+    a = Pair(5, time);
+    y = {Pair(1, time), a};
+  end MixedList;
+  model FilledValues
+    Pair y[3];
+  equation
+    y = fill(Pair(2, time), 3);
+  end FilledValues;
+  model ComprehendedValues
+    Pair y[3];
+  equation
+    y = {Pair(i, i*time) for i in 1:3};
+  end ComprehendedValues;
 end V;
 "#;
 
@@ -96,5 +118,41 @@ fn an_array_of_record_function_results_equates_each_element_field_by_field() {
             4.0 * one.cos(),
             4.0 * one.sin(),
         ],
+    );
+}
+
+#[test]
+fn record_values_on_the_left_equate_each_element_field_by_field() {
+    let names = ["y[1].re", "y[1].im", "y[2].re", "y[2].im"];
+    let values = final_values("V.ValuesOnTheLeft", &names);
+    assert_close("V.ValuesOnTheLeft", &values, &[1.0, 1.0, 3.0, 2.0]);
+}
+
+#[test]
+fn a_list_mixing_record_values_and_records_equates_each_element() {
+    let names = ["y[1].re", "y[1].im", "y[2].re", "y[2].im"];
+    let values = final_values("V.MixedList", &names);
+    assert_close("V.MixedList", &values, &[1.0, 1.0, 5.0, 1.0]);
+}
+
+#[test]
+fn a_filled_record_value_equates_every_element() {
+    let names = [
+        "y[1].re", "y[1].im", "y[2].re", "y[2].im", "y[3].re", "y[3].im",
+    ];
+    let values = final_values("V.FilledValues", &names);
+    assert_close("V.FilledValues", &values, &[2.0, 1.0, 2.0, 1.0, 2.0, 1.0]);
+}
+
+#[test]
+fn a_comprehension_of_record_values_equates_each_element() {
+    let names = [
+        "y[1].re", "y[1].im", "y[2].re", "y[2].im", "y[3].re", "y[3].im",
+    ];
+    let values = final_values("V.ComprehendedValues", &names);
+    assert_close(
+        "V.ComprehendedValues",
+        &values,
+        &[1.0, 1.0, 2.0, 2.0, 3.0, 3.0],
     );
 }

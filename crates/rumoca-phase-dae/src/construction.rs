@@ -68,7 +68,7 @@ use analysis::{
     FunctionRecordFieldAssembly, FunctionRecordFieldAssemblyPlan, FunctionRecordFieldSource,
     FunctionStatementPlan, FunctionValueSeed, HistoryOperatorPlans, ModelAlgorithmPlan,
     ModelEventFunctionCallPlan, ModelEventFunctionOutputPlan, ModelEventTensorLoopPlan,
-    MultiOutputEquationPlan, NativeLapackPlan, PlannedRole, RecordArrayFieldPlan,
+    MultiOutputEquationPlan, NativeLapackPlan, PlannedRole, RecordAggregate, RecordArrayFieldPlan,
     RecordArrayFieldPlans, RecordEquationFieldPlan, RecordEquationFieldValue, RecordEquationPlan,
     RecordProjectionStep, RuntimeVariableRole, SemiLinearRules, StructuredSource, WhenBranchKey,
     WhenFunctionCallKey, analyze_prepared_model, assigned_function_targets,

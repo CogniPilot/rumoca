@@ -510,7 +510,10 @@ fn validate_record_receiver(
         }
         require_owned_receiver(context, &field.target, span)?;
     }
-    Ok(RecordEquationPlan { fields })
+    Ok(RecordEquationPlan {
+        fields,
+        aggregate: RecordAggregate::Whole,
+    })
 }
 
 fn validate_receiver_type_and_shape(
