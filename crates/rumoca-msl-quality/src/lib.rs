@@ -799,7 +799,9 @@ fn transition(
             };
         }
     }
-    if current.stage > previous.stage {
+    // Stages a state shows completed, so a model whose earlier Sim completed
+    // only on its re-measurement is not credited again when it completes on time.
+    if current.completed_stage() > previous.completed_stage() {
         Transition::Progressed
     } else {
         Transition::Unchanged

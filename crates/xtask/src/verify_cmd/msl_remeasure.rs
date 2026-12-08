@@ -192,13 +192,13 @@ pub(crate) fn row_stages(results: &Value) -> Result<BTreeMap<String, ModelStage>
         })
         .collect()
 }
+
 /// The furthest stage each model reached on either old side: the promoted
 /// baseline's states (each one's
 /// [`rumoca_msl_quality::ModelState::completed_stage`], so a model whose Sim
 /// completed only on its re-measurement counts as simulated), and the
 /// tested-main run the PR-vs-main check compares with. A kill is re-measured
 /// when either completed its stage, so both checks judge the same re-measured
-/// evidence.
 /// evidence.
 pub(crate) fn old_side_stages(
     baseline: &ModelStates,

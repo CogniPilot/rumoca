@@ -1175,3 +1175,23 @@ fn a_reviewed_stage_drop_is_stale_once_its_model_runs_well_inside_the_budget() {
     );
     assert!(stale_stage_drops(&reviewed, &completed(18.0, Some(2.0)), 45.0, 0.5).is_empty());
 }
+
+/// A model whose Sim completed only on its re-measurement, now completing it on
+/// time, has gained no stage: it is unchanged, not progressed. A real stage gain
+/// is still progress.
+#[test]
+fn completing_an_already_completed_sim_on_time_is_not_progress() {
+    let mut held = simulated(BandLabel::High, 449);
+    held.stage = ModelStage::Initialized;
+    held.stage_seconds.timeout_phase = Some("Sim".to_string());
+    held.stage_seconds.remeasured = Some(re_measured_sim(3.0));
+    let on_time = simulated(BandLabel::High, 449);
+    assert_eq!(one(held, on_time), Transition::Unchanged);
+    assert_eq!(
+        one(
+            failed(ModelStage::Compiled, "ic_failed"),
+            failed(ModelStage::Initialized, "sim_failed")
+        ),
+        Transition::Progressed
+    );
+}
