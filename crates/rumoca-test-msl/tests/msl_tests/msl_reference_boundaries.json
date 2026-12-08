@@ -11,8 +11,8 @@
   "excluded_non_high_before": 1,
   "exclusions_file": "crates/rumoca-test-msl/tests/msl_tests/msl_trace_compare_exclusions.json",
   "exclusions_sha256": "f14ab81794c56597f2646b62886cbefc1b11047f2a94e5499f3890a4d420bf05",
-  "evidence_git_commit": "b3872e21cd5af02dbe86227d0d2fcef4e38399f2",
-  "evidence_run": "ci-48029160803",
+  "evidence_git_commit": "75f765e7ad7443880d0579155176f7e91694bcef",
+  "evidence_run": "ci-48134140212",
   "policy_excluded_before": 51,
   "previous": {
    "from_quality_gate_version": 17,
