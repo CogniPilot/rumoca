@@ -8,6 +8,9 @@ name: Nightly
 #   * the cross-backend MSL suites (`msl-external-tests`), which exercise
 #     generated Solve targets outside the pull-request critical path;
 #   * a real fuzzing budget for the parser.
+#   * once a week (Sundays, UTC) or on request, a survey of every Buildings
+#     library example and validation model (`buildings-survey`), whose
+#     compiling, simulating models feed the Buildings gate's target list.
 #
 # Every job here is diagnostic. None of them gates a merge, and none of them
 # writes to the committed quality baseline.
@@ -21,6 +24,11 @@ on:
         required: false
         default: '4'
         type: string
+      buildings_survey:
+        description: 'Run the Buildings library survey now (it otherwise runs on Sundays)'
+        required: false
+        default: false
+        type: boolean
 
 env:
   CARGO_TERM_COLOR: always
@@ -406,6 +414,163 @@ jobs:
             target/msl/results/omc_simulation_reference.json
             target/msl/results/sim_trace_comparison.json
             target/msl/results/msl_band_table.json
+          if-no-files-found: warn
+
+  # The Buildings survey runs weekly: a schedule-triggered run on a Sunday
+  # (UTC), or a dispatch that asks for it.
+  buildings-survey-week:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.week.outputs.run }}
+    steps:
+      - id: week
+        shell: bash
+        env:
+          REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.buildings_survey }}
+        run: |
+          if [[ "$REQUESTED" == true || ( "${{ github.event_name }}" == schedule && "$(date -u +%u)" == 7 ) ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Report-only survey of Buildings 14.0.0's example and validation models
+  # (rumoca only, no OMC reference). Never gates anything; its results list the
+  # models that compile and simulate, which grow the Buildings gate's targets.
+  buildings-survey:
+    name: Buildings Survey (shard ${{ matrix.shard }}/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    needs: [msl-sweep-build, buildings-survey-week]
+    if: needs.buildings-survey-week.outputs.run == 'true'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      BUILDINGS_COMMIT: ad48324b74e9751e2e49dac5fe3c4dcb546755a2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          token: ${{ github.token }}
+
+      - name: Install system dependencies
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libudev-dev zstd
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Rust cache (msl-gate)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: msl-gate
+          cache-targets: false
+          save-if: false
+
+      # Restore only: Buildings is copied into this directory below, and the
+      # shared MSL cache must never be saved with it.
+      - name: Restore MSL
+        uses: actions/cache/restore@v5
+        continue-on-error: true
+        with:
+          path: target/msl/ModelicaStandardLibrary-4.1.0
+          key: msl-v4.1.0-release-zip-layout-v3
+
+      - name: Ensure MSL
+        shell: bash
+        run: |
+          set -euo pipefail
+          msl_dir=target/msl/ModelicaStandardLibrary-4.1.0
+          unexpected_entries=$(ls -A "$msl_dir" 2>/dev/null | grep -vxF -e Complex.mo -e LICENSE -e "Modelica 4.1.0" -e "ModelicaReference 4.1.0" -e "ModelicaServices 4.1.0" -e ObsoleteModelica4.mo -e README.md || true)
+          if [[ -f "$msl_dir/Complex.mo" && -f "$msl_dir/Modelica 4.1.0/package.mo" && -z "$unexpected_entries" ]]; then
+            echo "MSL cache is valid at $msl_dir"
+            exit 0
+          fi
+          rm -rf "$msl_dir"
+          mkdir -p "$msl_dir"
+          curl -L -o target/msl/msl-v4.1.0.zip \
+            https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip
+          unzip -q target/msl/msl-v4.1.0.zip -d "$msl_dir"
+          rm target/msl/msl-v4.1.0.zip
+          test -f "$msl_dir/Complex.mo"
+          test -f "$msl_dir/Modelica 4.1.0/package.mo"
+
+      - name: Cache Buildings sources
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: target/msl/buildings-source
+          key: buildings-${{ env.BUILDINGS_COMMIT }}
+
+      - name: Prepare Buildings sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir=target/msl/buildings-source
+          if [[ "$(git -C "$source_dir" rev-parse HEAD 2>/dev/null)" != "$BUILDINGS_COMMIT" ]]; then
+            rm -rf "$source_dir"
+            git init -q "$source_dir"
+            git -C "$source_dir" remote add origin https://github.com/lbl-srg/modelica-buildings.git
+            git -C "$source_dir" fetch --depth 1 origin "$BUILDINGS_COMMIT"
+            git -C "$source_dir" checkout -q --detach FETCH_HEAD
+          fi
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$BUILDINGS_COMMIT"
+          rm -rf target/msl/ModelicaStandardLibrary-4.1.0/Buildings
+          cp -a "$source_dir/Buildings" target/msl/ModelicaStandardLibrary-4.1.0/Buildings
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Download the MSL harness closure
+        uses: actions/download-artifact@v8
+        with:
+          name: msl-artifacts-nix-closure
+          path: target/nix-cache
+
+      - name: Import the MSL harness closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          zstd --decompress --stdout target/nix-cache/msl-artifacts-closure.nar.zst | nix-store --import
+          nix build .#msl-artifacts --out-link result-msl-artifacts
+
+      - name: Survey Buildings shard ${{ matrix.shard }}
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          cargo xtask verify msl-parity \
+            --results-dir target/msl/buildings-survey \
+            --include-library Buildings \
+            --sim-match Buildings. \
+            --sim-set full \
+            --shard "${SHARD_INDEX}/6" \
+            --allow-unmeasured-parity \
+            --no-omc-reference \
+            --no-remote-quality-baseline \
+            --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
+            --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
+            --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
+            --stage-parallelism 3 \
+            --sim-parallelism 3 \
+            --sim-worker-memory-mb 2048 \
+            --sim-total-memory-mb 6144 \
+            --monitor-interval-secs 30
+
+      - name: Upload Buildings survey shard ${{ matrix.shard }}
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: buildings-survey-shard-${{ matrix.shard }}
+          path: target/msl/buildings-survey/msl_results.json
           if-no-files-found: warn
 
   msl-sweep-merge:

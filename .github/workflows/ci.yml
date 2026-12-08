@@ -2486,6 +2486,152 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # Buildings library semantic gate: the committed Buildings target list
+  # (crates/rumoca-test-msl/tests/msl_tests/buildings_targets_ci.json), which
+  # only grows, must compile and simulate. Non-blocking while the list settles:
+  # it is not in any required aggregate and a red does not fail the workflow.
+  # The weekly report-only survey of every Buildings example and validation
+  # model is in nightly.yml.
+  buildings-gate:
+    if: github.event.action != 'closed'
+    name: Buildings Semantic Gate (non-blocking)
+    runs-on: ubuntu-24.04
+    needs: [nix-build-msl]
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      # Buildings 14.0.0 (the tag's commit), which uses MSL 4.1.0.
+      BUILDINGS_COMMIT: ad48324b74e9751e2e49dac5fe3c4dcb546755a2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          token: ${{ github.token }}
+          persist-credentials: false
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libudev-dev zstd
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Rust cache (msl-gate)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: msl-gate
+          cache-targets: false
+          save-if: false
+
+      # Restore only: Buildings is copied into this directory below, and the
+      # shared MSL cache must never be saved with it.
+      - name: Restore MSL
+        uses: actions/cache/restore@v5
+        continue-on-error: true
+        with:
+          path: target/msl/ModelicaStandardLibrary-4.1.0
+          key: msl-v4.1.0-release-zip-layout-v3
+
+      - name: Ensure MSL
+        shell: bash
+        run: |
+          set -euo pipefail
+          msl_dir=target/msl/ModelicaStandardLibrary-4.1.0
+          unexpected_entries=$(ls -A "$msl_dir" 2>/dev/null | grep -vxF -e Complex.mo -e LICENSE -e "Modelica 4.1.0" -e "ModelicaReference 4.1.0" -e "ModelicaServices 4.1.0" -e ObsoleteModelica4.mo -e README.md || true)
+          if [[ -f "$msl_dir/Complex.mo" && -f "$msl_dir/Modelica 4.1.0/package.mo" && -z "$unexpected_entries" ]]; then
+            echo "MSL cache is valid at $msl_dir"
+            exit 0
+          fi
+          rm -rf "$msl_dir"
+          mkdir -p "$msl_dir"
+          curl -L -o target/msl/msl-v4.1.0.zip \
+            https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip
+          unzip -q target/msl/msl-v4.1.0.zip -d "$msl_dir"
+          rm target/msl/msl-v4.1.0.zip
+          test -f "$msl_dir/Complex.mo"
+          test -f "$msl_dir/Modelica 4.1.0/package.mo"
+
+      - name: Cache Buildings sources
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: target/msl/buildings-source
+          key: buildings-${{ env.BUILDINGS_COMMIT }}
+
+      - name: Prepare Buildings sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir=target/msl/buildings-source
+          if [[ "$(git -C "$source_dir" rev-parse HEAD 2>/dev/null)" != "$BUILDINGS_COMMIT" ]]; then
+            rm -rf "$source_dir"
+            git init -q "$source_dir"
+            git -C "$source_dir" remote add origin https://github.com/lbl-srg/modelica-buildings.git
+            git -C "$source_dir" fetch --depth 1 origin "$BUILDINGS_COMMIT"
+            git -C "$source_dir" checkout -q --detach FETCH_HEAD
+          fi
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$BUILDINGS_COMMIT"
+          rm -rf target/msl/ModelicaStandardLibrary-4.1.0/Buildings
+          cp -a "$source_dir/Buildings" target/msl/ModelicaStandardLibrary-4.1.0/Buildings
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Download shared Nix closures
+        uses: actions/download-artifact@v8
+        with:
+          name: msl-artifacts-nix-closure
+          path: target/nix-cache
+
+      - name: Import the MSL harness closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          zstd --decompress --stdout target/nix-cache/msl-artifacts-closure.nar.zst | nix-store --import
+          rm target/nix-cache/msl-artifacts-closure.nar.zst
+          nix build .#msl-artifacts --out-link result-msl-artifacts
+
+      # Rumoca only (no OMC reference): every listed model must compile and
+      # simulate.
+      - name: Run Buildings semantic gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf target/msl/buildings-results
+          cargo xtask verify msl-parity \
+            --results-dir target/msl/buildings-results \
+            --include-library Buildings \
+            --sim-targets-file crates/rumoca-test-msl/tests/msl_tests/buildings_targets_ci.json \
+            --require-selected-targets-success \
+            --sim-set full \
+            --allow-unmeasured-parity \
+            --no-omc-reference \
+            --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
+            --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
+            --prebuilt-sim-worker "$PWD/result-msl-artifacts/bin/rumoca-sim-worker" \
+            --stage-parallelism 3 \
+            --sim-parallelism 3 \
+            --sim-worker-memory-mb 2048 \
+            --sim-total-memory-mb 6144
+
+      - name: Upload Buildings gate results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: buildings-gate-results
+          path: target/msl/buildings-results/msl_results.json
+          if-no-files-found: warn
+
   modelica-models-gate:
     if: github.event.action != 'closed'
     name: modelica_models Compatibility Gate

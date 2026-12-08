@@ -29,6 +29,9 @@ const MSL_HOST_MEMORY_RESERVE_PERCENT: usize = MSL_EARLYOOM_KILL_PERCENT_OF_TOTA
 pub(super) const SIM_SET_LIMIT_DEFAULT: usize = 180;
 pub(super) const DEFAULT_SIM_TARGETS_FILE_REL: &str = "tests/msl_tests/msl_simulation_targets.json";
 const MODELICA_TEST_TARGETS_FILE_REL: &str = "tests/msl_tests/modelica_test_targets_ci.json";
+/// The Buildings semantic gate's committed target list (models that compile and simulate today).
+#[cfg(test)]
+const BUILDINGS_TARGETS_FILE_REL: &str = "tests/msl_tests/buildings_targets_ci.json";
 const GENERATED_SIM_TARGETS_FILE_REL: &str = "msl_simulation_targets.json";
 const PRIOR_RESULTS_FILE_REL: &str = "msl_results.json";
 const MIN_PRIOR_COMPLEXITY_RANKED_MODELS: usize = 32;
@@ -1252,6 +1255,36 @@ mod tests {
             unique.len(),
             names.len(),
             "ModelicaTest CI target list must not contain duplicates"
+        );
+    }
+
+    /// Floor of the Buildings gate's committed list: raise it in the same commit
+    /// that promotes new `sim_ok` targets from the weekly survey; never lower it
+    /// to make a red gate green.
+    const BUILDINGS_CI_TARGET_FLOOR: usize = 60;
+
+    #[test]
+    fn buildings_ci_target_list_only_grows() {
+        let file = msl_crate_manifest_dir().join(BUILDINGS_TARGETS_FILE_REL);
+        let names = load_target_model_names(&file).expect("load Buildings CI targets");
+        assert!(
+            names.len() >= BUILDINGS_CI_TARGET_FLOOR,
+            "Buildings CI target list shrank to {} (floor {BUILDINGS_CI_TARGET_FLOOR}); \
+             the semantic gate may only grow",
+            names.len()
+        );
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted, "Buildings CI target list must stay sorted");
+        let unique = names.iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            unique.len(),
+            names.len(),
+            "Buildings CI target list must not contain duplicates"
+        );
+        assert!(
+            names.iter().all(|name| name.starts_with("Buildings.")),
+            "Buildings CI target list may only name Buildings models"
         );
     }
 
