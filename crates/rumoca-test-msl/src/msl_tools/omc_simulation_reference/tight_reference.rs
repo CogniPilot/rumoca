@@ -22,12 +22,12 @@
 use super::omc_session::{OmcSession, OmcSimSettings};
 use super::session_pool::{SessionJob, run_session_pool};
 use super::simulation_result::build_session_model_result;
+use super::trace_store::{self, TraceStore};
 use super::{
-    Args, MslPaths, SimModelResult, load_omc_csv_trace, resolve_declared_omc_trace_path,
-    resolve_result_file_path, session_pool_config, write_pretty_json,
+    Args, MslPaths, SimModelResult, resolve_declared_omc_trace_path, resolve_result_file_path,
+    session_pool_config,
 };
 use anyhow::Result;
-use rumoca_sim::sim_trace_compare::{SimTrace, load_trace_json, reference_excursion_channels};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -99,8 +99,9 @@ fn tight_simulate_options(settings: &OmcSimSettings) -> Option<String> {
 
 /// Whether `reference`, a model's declared normal trace, needs a tight
 /// reference: it has an excursion channel.
-fn needs_tight_reference(reference: &SimTrace) -> bool {
-    !reference_excursion_channels(reference).is_empty()
+fn needs_tight_reference(reference: &TraceStore) -> Result<bool, String> {
+    trace_store::stored_reference_has_excursion(reference, trace_store::BATCH_BYTES)
+        .map_err(|error| format!("failed to read the reference for excursions: {error:#}"))
 }
 
 /// The declared tight trace of `result` when it is usable: a trace at the
@@ -157,14 +158,17 @@ fn tight_rerun_options(
         println!("OMC tight reference flagging skipped for {model}: no declared normal trace");
         return None;
     };
-    let reference = match load_trace_json(&trace_path) {
-        Ok(reference) => reference,
+    let reference = match TraceStore::from_trace_json(&trace_path, &trace_store::spill_dir(paths))
+        .map_err(|error| format!("{error:#}"))
+        .and_then(|reference| needs_tight_reference(&reference))
+    {
+        Ok(needs) => needs,
         Err(error) => {
             println!("OMC tight reference flagging skipped for {model}: {error}");
             return None;
         }
     };
-    if !needs_tight_reference(&reference) || declared_tight_trace(paths, result).is_ok() {
+    if !reference || declared_tight_trace(paths, result).is_ok() {
         return None;
     }
     Some(options)
@@ -234,8 +238,8 @@ impl TightSimulation<'_> {
             return unavailable("the tight rerun declared no result file".to_string());
         };
         let relative = tight_trace_relative(model);
-        let written = load_omc_csv_trace(model, &csv)
-            .and_then(|trace| write_pretty_json(&self.paths.results_dir.join(&relative), &trace));
+        let written = TraceStore::from_omc_csv(model, &csv, &trace_store::spill_dir(self.paths))
+            .and_then(|trace| trace.write_pretty_json(&self.paths.results_dir.join(&relative)));
         match (written, self.tolerances.get(model)) {
             (Ok(()), Some(tolerance)) => TightReference::Trace {
                 file: relative.to_string_lossy().replace('\\', "/"),
@@ -330,21 +334,23 @@ pub(super) fn simulate_tight_references(
 pub(super) fn required_tight_reference(
     paths: &MslPaths,
     result: &SimModelResult,
-    reference: &SimTrace,
-) -> Result<Option<SimTrace>, String> {
-    if !needs_tight_reference(reference) {
+    reference: &TraceStore,
+) -> Result<Option<TraceStore>, String> {
+    if !needs_tight_reference(reference)? {
         return Ok(None);
     }
     let path = declared_tight_trace(paths, result)
         .map_err(|why| format!("the reference has an excursion channel but {why}"))?;
-    load_trace_json(&path)
+    TraceStore::from_trace_json(&path, &trace_store::spill_dir(paths))
         .map(Some)
-        .map_err(|error| format!("failed to load the declared tight reference: {error}"))
+        .map_err(|error| format!("failed to load the declared tight reference: {error:#}"))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::write_pretty_json;
     use super::*;
+    use rumoca_sim::sim_trace_compare::{SimTrace, load_trace_json};
 
     #[test]
     fn a_tight_rerun_keeps_the_horizon_and_grid_and_tightens_the_tolerance() {
@@ -555,12 +561,13 @@ mod tests {
         let paths = paths_in(temp.path());
         let flat = cached_entry(&paths, "Flat", false);
         assert!(matches!(
-            required_tight_reference(&paths, &flat, &trace(false)),
+            required_tight_reference(&paths, &flat, &stored(&paths, &trace(false))),
             Ok(None)
         ));
 
         let mut event = cached_entry(&paths, "Event", true);
-        let missing = required_tight_reference(&paths, &event, &trace(true)).unwrap_err();
+        let missing =
+            required_tight_reference(&paths, &event, &stored(&paths, &trace(true))).unwrap_err();
         assert!(
             missing.contains("no tight reference is declared"),
             "{missing}"
@@ -573,14 +580,25 @@ mod tests {
             }),
             ..event.clone()
         };
-        let why = required_tight_reference(&paths, &unavailable, &trace(true)).unwrap_err();
+        let why = required_tight_reference(&paths, &unavailable, &stored(&paths, &trace(true)))
+            .unwrap_err();
         assert!(why.contains("timed out"), "{why}");
 
         declare(&paths, &mut event, "Event", 1e-8, true);
-        let tight = required_tight_reference(&paths, &event, &trace(true))
+        let tight = required_tight_reference(&paths, &event, &stored(&paths, &trace(true)))
             .expect("a declared tight trace loads")
             .expect("a flagged reference has one");
-        assert_eq!(tight.data, trace(true).data);
+        assert_eq!(
+            tight.project(&tight.names).expect("read tight").data,
+            trace(true).data
+        );
+    }
+
+    /// `trace` as the store a run reads it through.
+    fn stored(paths: &MslPaths, trace: &SimTrace) -> TraceStore {
+        let path = paths.results_dir.join("stored-reference.json");
+        write_pretty_json(&path, trace).expect("write reference");
+        TraceStore::from_trace_json(&path, &trace_store::spill_dir(paths)).expect("store reference")
     }
 
     fn tight_job<'a>(
