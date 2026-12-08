@@ -279,6 +279,7 @@ mod initial_discrete_row_major_family;
 mod initial_held_discretes;
 mod initial_linear_solve;
 mod initial_parameter_from_an_initial_when;
+mod initial_relation_modes;
 mod initial_value_alias_transfer;
 mod initialization_ordering;
 mod initialization_parameter_scale;
