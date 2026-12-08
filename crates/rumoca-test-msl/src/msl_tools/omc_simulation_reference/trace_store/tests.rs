@@ -43,7 +43,24 @@ fn spill(dir: &Path) -> PathBuf {
 
 /// The entries of a directory, which a spill never adds to.
 fn entries(dir: &Path) -> usize {
-    std::fs::read_dir(dir).map_or(0, |entries| entries.count())
+    names(dir).len()
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .map(|entry| {
+                    entry
+                        .expect("spill entry")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        },
+    )
 }
 
 #[test]
@@ -202,12 +219,25 @@ fn a_spill_is_never_visible_and_leaves_nothing_behind() {
     std::fs::write(&regressed, "time,y\n0.3,1\n0.2999999999999999,1\n").expect("write CSV");
 
     let store = TraceStore::from_omc_csv("M", &csv, &spill(temp.path())).expect("store");
+    let live = names(&spill(temp.path()));
+    // Unix unlinks the spill as soon as it is created. Windows deletes it when
+    // its one handle closes, and lists it until then.
+    #[cfg(unix)]
+    assert!(
+        live.is_empty(),
+        "a live store's spill is already unlinked: {live:?}"
+    );
+    #[cfg(not(unix))]
+    assert!(
+        matches!(live.as_slice(), [name] if name.starts_with(".tmp")),
+        "a live store holds exactly its one delete-on-close spill: {live:?}"
+    );
+    drop(store);
     assert_eq!(
         entries(&spill(temp.path())),
         0,
-        "a live store's spill is already unlinked"
+        "a dropped store leaves nothing"
     );
-    drop(store);
     let error = TraceStore::from_omc_csv("M", &regressed, &spill(temp.path()))
         .err()
         .expect("regression");
