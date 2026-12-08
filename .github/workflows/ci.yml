@@ -2559,8 +2559,9 @@ jobs:
           test -f "$msl_dir/Complex.mo"
           test -f "$msl_dir/Modelica 4.1.0/package.mo"
 
-      - name: Cache Buildings sources
-        uses: actions/cache@v5
+      - name: Restore Buildings sources
+        id: buildings-cache
+        uses: actions/cache/restore@v5
         continue-on-error: true
         with:
           path: target/msl/buildings-source
@@ -2581,6 +2582,16 @@ jobs:
           test "$(git -C "$source_dir" rev-parse HEAD)" = "$BUILDINGS_COMMIT"
           rm -rf target/msl/ModelicaStandardLibrary-4.1.0/Buildings
           cp -a "$source_dir/Buildings" target/msl/ModelicaStandardLibrary-4.1.0/Buildings
+
+      # Saved from a main push only, and only when the entry is missing: other
+      # entries would count against the same 10 GB and evict main's.
+      - name: Save Buildings sources
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.buildings-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: target/msl/buildings-source
+          key: buildings-${{ env.BUILDINGS_COMMIT }}
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v22
