@@ -238,3 +238,24 @@ fn resolve_from_path(bin: &str) -> Option<PathBuf> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One build carries every test-only feature marker: the MSL simulation
+    /// and example smoke markers everywhere, plus the heavy Solve and MSL
+    /// harness markers on Linux, where those jobs run.
+    #[test]
+    fn the_combined_build_carries_each_test_feature_once() {
+        assert_eq!(
+            combined_test_features(false),
+            "rumoca/msl-sim-tests,rumoca/examples-smoke-tests"
+        );
+        assert_eq!(
+            combined_test_features(true),
+            "rumoca/msl-sim-tests,rumoca/examples-smoke-tests,\
+             rumoca/heavy-solve-tests,rumoca-test-msl/msl-full-test"
+        );
+    }
+}
