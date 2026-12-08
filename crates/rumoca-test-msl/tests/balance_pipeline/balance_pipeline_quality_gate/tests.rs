@@ -1919,6 +1919,53 @@ fn quality_context_rejects_partial_migration_field_drift() {
     );
 }
 
+/// The first roster addition anywhere in a baseline's boundary chain.
+fn first_roster_addition(baseline: &mut MslQualityBaseline) -> &mut MslRosterAddition {
+    let mut link = baseline.reference_boundary_migration.as_mut();
+    while let Some(boundary) = link {
+        if !boundary.roster_additions.is_empty() {
+            return &mut boundary.roster_additions[0];
+        }
+        link = boundary.previous.as_deref_mut();
+    }
+    panic!("the reviewed chain names at least one roster addition");
+}
+
+#[test]
+fn quality_context_accepts_a_reworded_roster_addition() {
+    let mut baseline = baseline_quality_template();
+    let addition = first_roster_addition(&mut baseline);
+    addition.cause = format!("{} (reworded)", addition.cause);
+    addition.facts.push("a reworded fact".to_string());
+    addition.owner = format!("{} (reworded)", addition.owner);
+
+    let reason =
+        msl_quality_context_mismatch_reason(gate_input_with_sim_rate(8, 10), &baseline, None);
+    assert!(
+        !reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("reference boundary chain")),
+        "prose is not evidence: {reason:?}"
+    );
+}
+
+#[test]
+fn quality_context_rejects_roster_addition_evidence_drift() {
+    for drift in [
+        (|addition: &mut MslRosterAddition| addition.model_name.push_str(".Other"))
+            as fn(&mut MslRosterAddition),
+        |addition| addition.deviation_channels = Some(addition.deviation_channels.unwrap_or(0) + 1),
+        |addition| addition.severe_channels = Some(addition.severe_channels.unwrap_or(0) + 1),
+    ] {
+        let mut baseline = baseline_quality_template();
+        drift(first_roster_addition(&mut baseline));
+        let reason =
+            msl_quality_context_mismatch_reason(gate_input_with_sim_rate(8, 10), &baseline, None)
+                .expect("evidence drift must fail closed");
+        assert!(reason.contains("reference boundary chain"), "{reason}");
+    }
+}
+
 #[test]
 fn quality_context_rejects_baseline_partial_roster_drift() {
     let mut baseline = baseline_quality_template();
