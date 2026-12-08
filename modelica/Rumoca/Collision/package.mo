@@ -420,6 +420,68 @@ Interacting contacts and friction require a coupled solve.</p>
     annotation(Documentation(info="<html><p>The gap is the minimum signed point-to-box distance along the capsule centreline minus its radius. This gives exact separation outside the box. When the centreline is contained or crosses the box, the contact uses the deepest centreline sphere. Its depth is a local recovery measure, distinct from the minimum translation of the whole capsule.</p></html>"));
   end capsuleBox;
 
+  function cylinderBox "Contact of a flat-capped cylinder (shape a) with an oriented box (shape b): one point"
+    input Real originA[3](each unit = "m") "Origin of the frame that owns a, world frame";
+    input Real centreA[3](each unit = "m") "Centre of the cylinder relative to that origin, resolved in the world frame";
+    input Real axisA[3] "Unit axis of the cylinder, world frame";
+    input Real halfLengthA(unit = "m") "Half the cylinder's length along its axis";
+    input Real radiusA(unit = "m") "Radius of the cylinder";
+    input Real originB[3](each unit = "m") "Origin of the frame that owns b, world frame";
+    input Real centreB[3](each unit = "m") "Centre of the box relative to that origin, resolved in the world frame";
+    input Real TB[3, 3] "Rotation from the world frame to the box frame";
+    input Real halfB[3](each unit = "m") "Half extents of the box along its axes";
+    input Real width(unit = "m") = 1e-3 "Depth over which the witness blends between a cap's centre and its rim, or a side's middle and its end";
+    input Real tolerance(unit = "m") = 1e-10 "Stopping tolerance of the distance and penetration searches";
+    input Integer maxIterations = 64 "Iteration cap of each search; a curved rim or side needs more than a polytope";
+    output ContactPoint point "Signed gap and normal of the convex query; the witness is the blended support of the cylinder";
+    output Boolean converged "False when a search stopped at its cap: the gap is then not certified";
+  protected
+    Real p[3](each unit = "m") "Centre of a relative to the centre of the box, box frame";
+    Real a[3] "Cylinder axis, box frame";
+    Real u[3];
+    Real R[3, 3] "Rotation from the cylinder's frame (axis third) to the box frame";
+    Real gap(unit = "m");
+    Real pointA[3];
+    Real pointB[3];
+    Real n[3] "Unit normal from the box towards a, box frame";
+    Real featureA[3, 3];
+    Real featureB[3, 3];
+    Real along "Component of -n along the axis";
+    Real across[3] "Component of -n across the axis";
+    Real acrossLength;
+    Real witness[3](each unit = "m") "Blended deepest point of a toward the box, box frame";
+  algorithm
+    assert(halfLengthA >= 0 and radiusA >= 0 and width > 0 and tolerance > 0 and maxIterations > 0,
+      "A cylinder-box query needs a nonnegative size and positive search limits");
+    p := TB * ((originA - originB) + (centreA - centreB));
+    a := TB * axisA;
+    u := perpendicular(a);
+    R := transpose({u, cross(a, u), a});
+    (gap, pointA, pointB, n, converged, featureA, featureB) := ConvexPolytope.signedDistanceWithFeatures(
+      zeros(1, 3), zeros(1, 3), p, tolerance, maxIterations, true,
+      shapeA = {0, 0, 0, radiusA, radiusA, halfLengthA, 3}, rotationA = R, originA = p,
+      shapeB = {0, 0, 0, halfB[1], halfB[2], halfB[3], 0});
+    // A flat cap on a face, or a side along one, touches over a whole region, and the search's witness can lie
+    // anywhere in it. Blend toward the region's centre instead, so the contact moment is continuous as a turns.
+    along := -(a * n);
+    across := -n - along * a;
+    acrossLength := sqrt(across * across);
+    witness := p + halfLengthA * max(-1, min(1, halfLengthA * along / width)) * a;
+    if acrossLength > 0 then
+      witness := witness + radiusA * min(1, radiusA * acrossLength / width) * across / acrossLength;
+    end if;
+    point := ContactPoint(gap = gap, n = transpose(TB) * n,
+      armA = centreA + transpose(TB) * (witness - p),
+      armB = centreB + transpose(TB) * (witness - gap * n));
+    annotation(Documentation(info="<html><p>The gap and normal come from the convex distance search (GJK, then EPA when the shapes
+overlap) on the cylinder's exact support function, as in Bullet and FCL. The witness on a is its support point toward the box,
+blended over <code>width</code> between a cap's centre and its rim and between a side's middle and its end, so a cap resting flat
+on a face gives the cap's centre and the point moves continuously as the cylinder tilts. The witness on b is the witness on a
+moved back along the normal by the gap. Inside the blend the witness moves with the normal at a gain of
+<code>radiusA^2/width</code>, so the normal's error from the penetration search, about the square root of
+<code>tolerance/radiusA</code> on a curved rim, sets how closely the witness can be located.</p></html>"));
+  end cylinderBox;
+
   function shapePair "Contact point of a shape a with a shape b, each on its own frame, for the pairs of kinds that have one point"
     input ShapeKind kindA "Kind of a";
     input Real originA[3](each unit = "m") "Origin of the frame that owns a, world frame";
@@ -637,8 +699,9 @@ Interacting contacts and friction require a coupled solve.</p>
         offset[i] := if abs(direction[i])>1e-7 then sign(direction[i])*shape[3+i] else 0;
       end for;
     else
-      offset := direction;
-      offset[axis] := 0;
+      // A new array, not a copy of the input to modify: a tool that shares the copy with direction would
+      // zero direction[axis] too and lose the cap.
+      offset := {if i == axis then 0 else direction[i] for i in 1:3};
       length := sqrt(offset*offset);
       radius := if axis==1 then shape[5] else shape[4];
       offset := if length>1e-7 then (radius/length)*offset else zeros(3);
@@ -855,24 +918,24 @@ Interacting contacts and friction require a coupled solve.</p>
     annotation(Documentation(info="<html><p>Tests face normals and crosses of pairs of edges. The eight vertices use box-corner order, with six consecutive pairs of face triangles. This uses the separating-axis construction described for oriented boxes in Gottschalk, Lin and Manocha (1996), <a href=\"https://doi.org/10.1145/237170.237244\">OBBTree</a>, section 5. The vertex-projection variant also admits convex hexahedra whose quad faces are planar.</p></html>"));
   end hexahedronGap;
 
-  function meanSupportPoint "Average of vertices on the supporting face"
+  function meanSupportPoint "Average of the vertices on the supporting face, continuous as the direction turns"
     input Real vertices[8,3],direction[3];
+    input Real width(unit="m")=1e-3 "Depth below the support plane at which a vertex's weight reaches zero";
     output Real point[3];
   protected
-    Real projection[8],support;
-    Integer count;
+    Real projection[8],support,weight[8];
   algorithm
+    assert(width>0,"The support blending width must be positive");
     projection:=vertices*direction;
     support:=max(projection);
-    point:=zeros(3);
-    count:=0;
     for i in 1:8 loop
-      if support-projection[i]<1e-6 then
-        point:=point+vertices[i,:];
-        count:=count+1;
-      end if;
+      weight[i]:=max(0,1-(support-projection[i])/width)^2;
     end for;
-    point:=point/count;
+    point:=transpose(vertices)*weight/sum(weight);
+    annotation(Documentation(info="<html><p>Vertices on the support plane have weight one, and a vertex's weight falls smoothly to zero at
+<code>width</code> below it. An exactly tied face, edge or vertex gives its centroid, and the point moves continuously as the
+direction turns instead of jumping when a near tie forms or breaks. A contact point that jumps is a jump in the contact moment,
+which an adaptive integrator can only follow with very small steps.</p></html>"));
   end meanSupportPoint;
 
   function closestSegmentPoint "Closest point on a finite line segment"
