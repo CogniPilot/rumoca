@@ -373,6 +373,20 @@ pub struct ModelState {
 }
 
 impl ModelState {
+    /// The furthest stage this state shows completed: its recorded stage, or
+    /// Simulated when its trace was scored, since a trace is scored only from
+    /// a completed simulation. The two differ for a model whose Sim stage was
+    /// killed and completed only on its re-measurement: its record keeps the
+    /// stage of the killed run beside the scored trace. A later Sim kill of
+    /// such a model is a drop from a completed Sim, so it is re-measured and
+    /// judged as a kill like any other.
+    pub fn completed_stage(&self) -> ModelStage {
+        match self.trace {
+            TraceState::Scored(_) => self.stage.max(ModelStage::Simulated),
+            TraceState::Unscored(_) => self.stage,
+        }
+    }
+
     /// A record from before gate version 16, whose certification its own run
     /// decided whatever the runner's speed.
     pub fn decided_by_own_run(mut self) -> Self {
@@ -715,9 +729,12 @@ fn transition(
     current: &ModelState,
     reviewed: &ReviewedChanges,
 ) -> Transition {
-    if current.stage < previous.stage {
-        let timing = &current.stage_seconds;
-        let killed = timing.timeout_phase.is_some();
+    let timing = &current.stage_seconds;
+    let killed = timing.timeout_phase.is_some();
+    // A kill short of a stage the previous state completed is a stage drop,
+    // even where the previous record's own stage is no later than the kill's
+    // (see [`ModelState::completed_stage`]).
+    if current.stage < previous.stage || (killed && current.stage < previous.completed_stage()) {
         let final_kill = timing.remeasured.is_some() && timing.timing_inconclusive.is_none();
         return if killed && !final_kill {
             Transition::Inconclusive("watchdog kill")
@@ -729,7 +746,7 @@ fn transition(
             Transition::Reviewed
         } else {
             Transition::Regressed(Regression::StageDropped {
-                from: previous.stage,
+                from: previous.completed_stage(),
                 to: current.stage,
             })
         };
