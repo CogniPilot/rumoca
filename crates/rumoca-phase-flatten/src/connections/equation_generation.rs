@@ -252,24 +252,22 @@ fn variables_referenced_outside_connections(flat: &flat::Model) -> FxHashSet<rum
             collector.visit_expression(level);
         }
     }
-    for algorithm in flat.algorithms.iter().chain(&flat.initial_algorithms) {
-        for statement in &algorithm.statements {
-            flat::StatementVisitor::visit_statement(&mut collector, statement);
-        }
-    }
-    for chain in &flat.when_chains {
-        for branch in chain.branches() {
-            collector.visit_expression(&branch.condition);
-            for equation in &branch.equations {
-                collector.collect_when_equation(equation);
-            }
-        }
-    }
+    collector.collect_statements(flat);
     for variable in flat.variables.values() {
         if let Some(binding) = &variable.binding {
             collector.visit_expression(binding);
         }
     }
+    collector.into_names()
+}
+
+/// Every base variable name an algorithm section or a when-clause reads or
+/// assigns.
+pub(crate) fn variables_referenced_in_statements(
+    flat: &flat::Model,
+) -> FxHashSet<rumoca_core::VarName> {
+    let mut collector = ReferenceCollector::default();
+    collector.collect_statements(flat);
     collector.into_names()
 }
 
@@ -282,6 +280,21 @@ struct ReferenceCollector {
 impl ReferenceCollector {
     fn into_names(self) -> FxHashSet<rumoca_core::VarName> {
         self.names
+    }
+
+    /// The algorithm sections and when-clauses of `flat`.
+    fn collect_statements(&mut self, flat: &flat::Model) {
+        for algorithm in flat.algorithms.iter().chain(&flat.initial_algorithms) {
+            for statement in &algorithm.statements {
+                flat::StatementVisitor::visit_statement(self, statement);
+            }
+        }
+        for chain in &flat.when_chains {
+            for branch in chain.branches() {
+                self.visit_expression(&branch.condition);
+                self.collect_when_equations(&branch.equations);
+            }
+        }
     }
 
     fn record_component(&mut self, component: &rumoca_core::ComponentReference) {

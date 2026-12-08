@@ -1141,6 +1141,7 @@ pub(crate) fn finalize_flat_model(
     flat.enum_literal_ordinals = collect_enum_literal_ordinals(tree, closure);
     flat.enumeration_declarations = enum_literals::collect_enumeration_declarations(tree, flat);
     flat.package_constant_ambiguities = ctx.take_package_constant_ambiguities();
+    crate::postprocess::split_partly_differentiated_arrays(flat)?;
     if options.simplify_variable_names {
         name_simplify::simplify_flat_names(flat)?;
     }
