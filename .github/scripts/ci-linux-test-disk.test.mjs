@@ -106,10 +106,12 @@ test('predecessor omission and unsafe/target-path mutants fail the same closed-l
   assert.throws(() => reclaimStep(workflow.slice(0, workflow.indexOf(sdkName)) + workflow.slice(workflow.indexOf(sdkName)).replaceAll('/usr/share/dotnet', '/home/runner/.cargo')));
   assert.throws(() => reclaimStep(workflow.slice(0, workflow.indexOf(sdkName)) + workflow.slice(workflow.indexOf(sdkName)).replaceAll('/usr/share/dotnet', 'target/debug')));
 });
-test('nested build-size observations use separate invocations and remain advisory', () => {
+test('the one Linux test build keeps its advisory build-size observation', () => {
+  // The example smoke tests are part of the workspace test build, so the Test
+  // job has one monitored invocation, not two.
   const native = workflow.slice(workflow.indexOf('    name: Test (${{ matrix.os }})'), workflow.indexOf('\n  template-runtime-tests:'));
-  assert.equal((native.match(/du -sh -- "\$path" 2>\/dev\/null \|\| true/g) || []).length, 2);
-  assert.equal((native.match(/target\/debug\/deps target\/debug\/build target\/debug\/incremental/g) || []).length, 2);
+  assert.equal((native.match(/du -sh -- "\$path" 2>\/dev\/null \|\| true/g) || []).length, 1);
+  assert.equal((native.match(/target\/debug\/deps target\/debug\/build target\/debug\/incremental/g) || []).length, 1);
 });
 for (const status of [101, 2, 130, 143]) {
   test(`Cargo failure ${status} is preserved and its redirected diagnostic is surfaced`, () => {
