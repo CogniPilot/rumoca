@@ -717,14 +717,20 @@ pub fn write_pretty_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         .unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent)
         .with_context(|| format!("failed to create '{}'", parent.display()))?;
-    let payload = serde_json::to_string_pretty(value).context("failed to serialize JSON")?;
     // Cache materialization hard-links traces across runs. Replace this path
     // only after the new payload is complete, preserving the other links.
     let mut replacement = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("failed to create replacement for '{}'", path.display()))?;
-    replacement
-        .write_all(payload.as_bytes())
+    // Serialized straight into the file: a trace can be gigabytes of JSON,
+    // which must never be held as one string (the bytes are those of
+    // `to_string_pretty`).
+    let mut writer = std::io::BufWriter::new(replacement.as_file_mut());
+    serde_json::to_writer_pretty(&mut writer, value)
         .with_context(|| format!("failed to write '{}'", path.display()))?;
+    writer
+        .flush()
+        .with_context(|| format!("failed to write '{}'", path.display()))?;
+    drop(writer);
     replacement
         .persist(path)
         .with_context(|| format!("failed to replace '{}'", path.display()))?;

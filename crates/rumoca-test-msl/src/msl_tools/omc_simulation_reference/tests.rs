@@ -1,16 +1,17 @@
 use super::retry_policy::{OMC_FAILURE_RETRY_ATTEMPTS, OMC_TRANSIENT_FAILURE_RETRY_ATTEMPTS};
 use super::*;
-use rumoca_sim::sim_trace_compare::{TraceCertificationProfile, TraceRandomOpKind};
+use rumoca_sim::sim_trace_compare::{
+    SimTrace, TraceRandomOpKind, compare_model_traces, load_trace_json,
+};
 
-fn pointwise_candidate(profile: Option<TraceCertificationProfile>) -> SimTrace {
-    SimTrace {
-        model_name: Some("arbitrary.model.name".to_string()),
-        times: vec![0.0, 1.0],
-        names: vec!["y".to_string()],
-        data: vec![vec![Some(0.0), Some(1.0)]],
-        variable_meta: None,
-        certification_profile: profile,
-    }
+/// An OMC result CSV read through the trace store, back as a whole trace.
+fn load_omc_csv_trace(model_name: &str, csv: &Path) -> Result<SimTrace> {
+    let spill_dir = csv
+        .parent()
+        .expect("CSV in a directory")
+        .join("trace_spill");
+    let store = TraceStore::from_omc_csv(model_name, csv, &spill_dir)?;
+    store.project(&store.names)
 }
 
 #[test]
@@ -46,7 +47,8 @@ fn hydrated_omc_trace_is_normalized_at_the_producer_boundary() {
     };
     write_pretty_json(&path, &trace).expect("write cached trace");
 
-    normalize_omc_trace_artifact(&path).expect("normalize cached trace");
+    normalize_omc_trace_artifact(&path, &temp.path().join("trace_spill"))
+        .expect("normalize cached trace");
     let normalized = load_trace_json(&path).expect("reload normalized trace");
 
     assert_eq!(normalized.times, vec![0.298, 0.3, 0.3, 0.304]);
@@ -93,7 +95,7 @@ fn omc_csv_rejects_a_regressed_row_that_disagrees_with_settled_values() {
 #[test]
 fn typed_stochastic_profile_is_separate_and_never_compared() {
     let profile = TraceCertificationProfile::stochastic(vec![TraceRandomOpKind::RandomResult]);
-    let exit = pointwise_nonidentifiability_exit(&pointwise_candidate(Some(profile.clone())))
+    let exit = pointwise_nonidentifiability_exit(Some(&profile))
         .expect("valid profile")
         .expect("non-identifiable exit");
     assert_eq!(exit.kind, TraceExitKind::TraceNonidentifiable);
@@ -103,7 +105,7 @@ fn typed_stochastic_profile_is_separate_and_never_compared() {
 #[test]
 fn malformed_profile_is_a_comparator_failure_not_an_exclusion() {
     let invalid = TraceCertificationProfile::stochastic(Vec::new());
-    let exit = pointwise_nonidentifiability_exit(&pointwise_candidate(Some(invalid)))
+    let exit = pointwise_nonidentifiability_exit(Some(&invalid))
         .expect_err("empty evidence must fail closed");
     assert_eq!(exit.kind, TraceExitKind::ComparatorFailed);
     assert!(exit.certification_profile.is_none());

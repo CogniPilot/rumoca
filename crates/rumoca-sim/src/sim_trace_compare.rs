@@ -1,3 +1,4 @@
+mod batched;
 mod exact_zero;
 mod excursion;
 mod normalization;
@@ -14,6 +15,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+pub use batched::{
+    PartialComparison, array_group_floors, compare_trace_batch, comparison_batches,
+    finish_model_comparison,
+};
 pub use excursion::{
     ExcursionChannel, ExcursionClass, ExcursionEvidence, reference_excursion_channels,
 };
@@ -488,91 +493,11 @@ pub fn compare_model_traces(
     omc: &SimTrace,
     omc_tight: Option<&SimTrace>,
 ) -> Result<ModelDeviationMetric, TraceCompareError> {
-    if rumoca.times.is_empty() || omc.times.is_empty() {
-        return Err(TraceCompareError::MissingTimes);
-    }
-    validate_trace("Rumoca", rumoca)?;
-    validate_trace("OMC", omc)?;
-    if let Some(tight) = omc_tight {
-        validate_trace("OMC (tight tolerance)", tight)?;
-    }
-
-    let CommonChannels {
-        mut channels,
-        undefined_phasor_channels,
-        unbounded_channels,
-    } = compare_common_channels(rumoca, omc, omc_tight)?;
-    let excursion_channels = channels
-        .iter()
-        .filter_map(|channel| {
-            Some(ExcursionChannel {
-                name: channel.name.clone(),
-                class: channel.reference_excursion?.class,
-            })
-        })
-        .collect::<Vec<_>>();
-    channels.sort_by(|a, b| {
-        b.bounded_normalized_l1_error
-            .partial_cmp(&a.bounded_normalized_l1_error)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-
-    let compared_variables = channels.len();
-    let samples_compared = channels.iter().map(|m| m.samples).sum::<usize>();
-    let mean_channel_bounded_l1 = channels
-        .iter()
-        .map(|m| m.bounded_normalized_l1_error)
-        .sum::<f64>()
-        / compared_variables as f64;
-    let max_channel_bounded_l1 = channels
-        .iter()
-        .map(|m| m.bounded_normalized_l1_error)
-        .fold(0.0_f64, f64::max);
-    let mut channel_scores = channels
-        .iter()
-        .map(|m| m.bounded_normalized_l1_error)
-        .collect::<Vec<_>>();
-    channel_scores.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let bounded_normalized_l1_score = median_of_sorted(&channel_scores).unwrap_or(0.0);
-    let channel_counts = count_channel_agreement_bands_default(
-        channels
-            .iter()
-            .map(|channel| channel.bounded_normalized_l1_error),
-    );
-    let channel_severe_count = channels
-        .iter()
-        .filter(|channel| channel.bounded_normalized_l1_error >= SEVERE_CHANNEL_MAX_THRESHOLD)
-        .count();
-    let channel_violation_mass = channels
-        .iter()
-        .map(|channel| (channel.bounded_normalized_l1_error - BAD_CHANNEL_MAX_THRESHOLD).max(0.0))
-        .sum::<f64>();
-    let initial_condition = initial_condition_stats(&channels);
-    let channel_total = compared_variables.max(1) as f64;
-    let worst_variables = channels.into_iter().take(10).collect();
-
-    Ok(ModelDeviationMetric {
-        model_name: model_name.to_string(),
-        compared_variables,
-        samples_compared,
-        bounded_normalized_l1_score,
-        mean_channel_bounded_normalized_l1: mean_channel_bounded_l1,
-        max_channel_bounded_normalized_l1: max_channel_bounded_l1,
-        channel_high_count: channel_counts.high_agreement,
-        channel_minor_count: channel_counts.minor_agreement,
-        channel_deviation_count: channel_counts.deviation,
-        channel_severe_count,
-        channel_high_percent: channel_counts.high_agreement as f64 / channel_total,
-        channel_minor_percent: channel_counts.minor_agreement as f64 / channel_total,
-        channel_deviation_percent: channel_counts.deviation as f64 / channel_total,
-        channel_severe_percent: channel_severe_count as f64 / channel_total,
-        channel_violation_mass,
-        initial_condition,
-        worst_variables,
-        undefined_phasor_channels,
-        unbounded_channels,
-        excursion_channels,
-    })
+    let metric = compare_trace_batch(rumoca, omc, omc_tight, None)
+        .and_then(|whole| finish_model_comparison(model_name, vec![whole]));
+    #[cfg(test)]
+    batched::assert_every_batching_agrees(model_name, rumoca, omc, omc_tight, &metric);
+    metric
 }
 
 /// Per-channel metrics for every variable the two traces have in common, and
@@ -586,8 +511,9 @@ fn compare_common_channels(
     rumoca: &SimTrace,
     omc: &SimTrace,
     omc_tight: Option<&SimTrace>,
+    floors: Option<&ArrayGroupFloors>,
 ) -> Result<CommonChannels, TraceCompareError> {
-    let pair = TracePair::new(rumoca, omc, omc_tight)?;
+    let pair = TracePair::new(rumoca, omc, omc_tight, floors)?;
     let (unbounded_channels, bounded): (Vec<&String>, Vec<&String>) = pair
         .common
         .iter()
@@ -612,9 +538,6 @@ fn compare_common_channels(
             }
         }
     }
-    if channels.is_empty() {
-        return Err(TraceCompareError::NoComparableSamples);
-    }
     undefined_phasor_channels.sort();
     Ok(CommonChannels {
         channels: channels.into_values().collect(),
@@ -625,6 +548,11 @@ fn compare_common_channels(
 
 /// What comparing the common channels of two traces gives: the scored
 /// channels, and the common channels left out of the bands with the reason.
+/// Each array's normalization floor, by the array's base name: the smallest
+/// usable reference range among its compared elements.
+pub type ArrayGroupFloors = HashMap<String, f64>;
+
+#[derive(Debug)]
 struct CommonChannels {
     channels: Vec<ChannelDeviationMetric>,
     undefined_phasor_channels: Vec<String>,
@@ -646,7 +574,7 @@ struct TracePair<'a> {
     rumoca_discrete_channels: HashSet<String>,
     omc_discrete_channels: HashSet<String>,
     common: BTreeSet<String>,
-    array_group_floors: HashMap<String, f64>,
+    array_group_floors: ArrayGroupFloors,
 }
 
 impl<'a> TracePair<'a> {
@@ -654,6 +582,7 @@ impl<'a> TracePair<'a> {
         rumoca: &'a SimTrace,
         omc: &'a SimTrace,
         omc_tight: Option<&'a SimTrace>,
+        floors: Option<&ArrayGroupFloors>,
     ) -> Result<Self, TraceCompareError> {
         let rumoca_series = series_map(rumoca);
         let omc_series = series_map(omc);
@@ -665,16 +594,22 @@ impl<'a> TracePair<'a> {
         if common.is_empty() {
             return Err(TraceCompareError::NoCommonVariables);
         }
-        let rumoca_discrete_channels = discrete_channel_names(rumoca);
-        let omc_discrete_channels = discrete_channel_names(omc);
-        let array_group_floors = reference_array_group_floors(
-            &omc.times,
-            &omc_series,
-            &common,
-            &rumoca_discrete_channels,
-            &omc_discrete_channels,
-            comparison_window(&rumoca.times, &omc.times),
-        );
+        let rumoca_discrete_channels = discrete_channel_names(rumoca.variable_meta.as_deref());
+        let omc_discrete_channels = discrete_channel_names(omc.variable_meta.as_deref());
+        let array_group_floors = match floors {
+            Some(floors) => floors.clone(),
+            None => reference_array_group_floors(
+                &common,
+                &rumoca_discrete_channels,
+                &omc_discrete_channels,
+                comparison_window(&rumoca.times, &omc.times),
+                |name| {
+                    omc_series
+                        .get(name)
+                        .map(|values| (omc.times.as_slice(), *values))
+                },
+            ),
+        };
         Ok(Self {
             rumoca,
             omc,
@@ -768,35 +703,49 @@ struct ChannelRule<'a> {
 }
 
 fn validate_trace(trace_label: &'static str, trace: &SimTrace) -> Result<(), TraceCompareError> {
-    for (index, time) in trace.times.iter().copied().enumerate() {
+    let column_lens = trace.data.iter().map(Vec::len).collect::<Vec<_>>();
+    validate_trace_shape(trace_label, &trace.times, &trace.names, &column_lens)
+}
+
+/// The comparator's trace validation for a trace known by its time grid, its channel names
+/// and the length of each data column, for a store that keeps the samples
+/// themselves elsewhere: the same checks, in the same order, with the same
+/// errors.
+pub fn validate_trace_shape(
+    trace_label: &'static str,
+    times: &[f64],
+    names: &[String],
+    column_lens: &[usize],
+) -> Result<(), TraceCompareError> {
+    for (index, time) in times.iter().copied().enumerate() {
         if !time.is_finite() {
             return Err(TraceCompareError::MalformedTrace {
                 trace: trace_label,
                 reason: format!("time at row {index} is not finite"),
             });
         }
-        if index > 0 && time < trace.times[index - 1] {
+        if index > 0 && time < times[index - 1] {
             return Err(TraceCompareError::MalformedTrace {
                 trace: trace_label,
                 reason: format!(
                     "time regressed at row {index} from {} to {time}",
-                    trace.times[index - 1]
+                    times[index - 1]
                 ),
             });
         }
     }
-    if trace.names.len() != trace.data.len() {
+    if names.len() != column_lens.len() {
         return Err(TraceCompareError::MalformedTrace {
             trace: trace_label,
             reason: format!(
                 "{} channel names do not match {} data columns",
-                trace.names.len(),
-                trace.data.len()
+                names.len(),
+                column_lens.len()
             ),
         });
     }
-    let mut unique_names = HashSet::with_capacity(trace.names.len());
-    for name in &trace.names {
+    let mut unique_names = HashSet::with_capacity(names.len());
+    for name in names {
         if !unique_names.insert(name) {
             return Err(TraceCompareError::MalformedTrace {
                 trace: trace_label,
@@ -804,14 +753,13 @@ fn validate_trace(trace_label: &'static str, trace: &SimTrace) -> Result<(), Tra
             });
         }
     }
-    for (index, (name, column)) in trace.names.iter().zip(&trace.data).enumerate() {
-        if column.len() != trace.times.len() {
+    for (index, (name, len)) in names.iter().zip(column_lens).enumerate() {
+        if *len != times.len() {
             return Err(TraceCompareError::MalformedTrace {
                 trace: trace_label,
                 reason: format!(
-                    "channel {index} `{name}` has {} values for {} time rows",
-                    column.len(),
-                    trace.times.len()
+                    "channel {index} `{name}` has {len} values for {} time rows",
+                    times.len()
                 ),
             });
         }
@@ -840,50 +788,75 @@ fn comparison_window(rumoca_times: &[f64], omc_times: &[f64]) -> Option<(f64, f6
 /// own range is not, so a channel cannot set its own floor. The floor is
 /// therefore always at least `CONTINUOUS_ABSOLUTE_SCALE_FLOOR`, the value it
 /// replaces.
-fn reference_array_group_floors(
-    omc_times: &[f64],
-    omc_series: &SeriesMap<'_>,
+fn reference_array_group_floors<'v>(
     names: &BTreeSet<String>,
     rumoca_discrete_channels: &HashSet<String>,
     omc_discrete_channels: &HashSet<String>,
     window: Option<(f64, f64)>,
-) -> HashMap<String, f64> {
-    let mut floors: HashMap<String, f64> = HashMap::new();
-    let Some((start, end)) = window else {
-        return floors;
-    };
-    for name in names {
-        if rumoca_discrete_channels.contains(name) || omc_discrete_channels.contains(name) {
-            continue;
+    mut omc_channel: impl FnMut(&str) -> Option<(&'v [f64], &'v [Option<f64>])>,
+) -> ArrayGroupFloors {
+    let mut floors = ArrayGroupFloors::new();
+    for name in reference_floor_channels(
+        names,
+        rumoca_discrete_channels,
+        omc_discrete_channels,
+        window,
+    ) {
+        if let Some((times, values)) = omc_channel(name) {
+            add_reference_floor(&mut floors, name, times, values, window);
         }
-        let Some(base) = array_element_base(name) else {
-            continue;
-        };
-        let Some(values) = omc_series.get(name) else {
-            continue;
-        };
-        let samples = omc_times
-            .iter()
-            .zip(values.iter())
-            .filter(|(time, _)| **time >= start && **time <= end)
-            .filter_map(|(_, value)| value.filter(|value| value.is_finite()))
-            .collect::<Vec<_>>();
-        if samples.len() < 2 {
-            continue;
-        }
-        let Some((p05, p95)) = robust_reference_percentiles(&samples) else {
-            continue;
-        };
-        let range = (p95 - p05).abs();
-        if range_is_degenerate(range) {
-            continue;
-        }
-        floors
-            .entry(base.to_string())
-            .and_modify(|floor| *floor = floor.min(range))
-            .or_insert(range);
     }
     floors
+}
+
+/// The channels whose reference range sets an array-group floor: the common,
+/// non-discrete array elements, when the traces overlap at all.
+fn reference_floor_channels<'n>(
+    names: &'n BTreeSet<String>,
+    rumoca_discrete_channels: &'n HashSet<String>,
+    omc_discrete_channels: &'n HashSet<String>,
+    window: Option<(f64, f64)>,
+) -> impl Iterator<Item = &'n String> {
+    names.iter().filter(move |name| {
+        window.is_some()
+            && !rumoca_discrete_channels.contains(*name)
+            && !omc_discrete_channels.contains(*name)
+            && array_element_base(name).is_some()
+    })
+}
+
+/// Lower `floors` to the reference range of array element `name` (its OMC
+/// samples `values` on `times`) when that range is usable.
+fn add_reference_floor(
+    floors: &mut ArrayGroupFloors,
+    name: &str,
+    times: &[f64],
+    values: &[Option<f64>],
+    window: Option<(f64, f64)>,
+) {
+    let (Some((start, end)), Some(base)) = (window, array_element_base(name)) else {
+        return;
+    };
+    let samples = times
+        .iter()
+        .zip(values.iter())
+        .filter(|(time, _)| **time >= start && **time <= end)
+        .filter_map(|(_, value)| value.filter(|value| value.is_finite()))
+        .collect::<Vec<_>>();
+    if samples.len() < 2 {
+        return;
+    }
+    let Some((p05, p95)) = robust_reference_percentiles(&samples) else {
+        return;
+    };
+    let range = (p95 - p05).abs();
+    if range_is_degenerate(range) {
+        return;
+    }
+    floors
+        .entry(base.to_string())
+        .and_modify(|floor| *floor = floor.min(range))
+        .or_insert(range);
 }
 
 fn initial_condition_stats(channels: &[ChannelDeviationMetric]) -> InitialConditionStats {
@@ -1877,9 +1850,9 @@ fn median_of_sorted(sorted: &[f64]) -> Option<f64> {
     Some(median)
 }
 
-fn discrete_channel_names(trace: &SimTrace) -> HashSet<String> {
+fn discrete_channel_names(meta: Option<&[SimTraceVariableMeta]>) -> HashSet<String> {
     let mut names = HashSet::new();
-    let Some(meta) = trace.variable_meta.as_ref() else {
+    let Some(meta) = meta else {
         return names;
     };
     for entry in meta {
