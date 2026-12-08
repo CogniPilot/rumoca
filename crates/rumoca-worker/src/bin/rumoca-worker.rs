@@ -791,26 +791,6 @@ fn simulation_settings(result: &rumoca_compile::compile::DaeCompilationResult) -
     }
 }
 
-fn root_standalone_example_name(model_name: &str) -> bool {
-    if !model_name.starts_with("Modelica.") || !model_name.contains(".Examples.") {
-        return false;
-    }
-    let Some((_, suffix)) = model_name.split_once(".Examples.") else {
-        return false;
-    };
-    let mut segments = rumoca_core::split_path_with_indices(suffix);
-    if segments.len() <= 1 {
-        return true;
-    }
-    let _ = segments.pop();
-    !segments.iter().any(|segment| {
-        matches!(
-            *segment,
-            "Utilities" | "BaseClasses" | "Internal" | "Interfaces"
-        )
-    })
-}
-
 fn should_simulate(
     request: &ModelWorkerRequest,
     result: &rumoca_compile::compile::DaeCompilationResult,
@@ -819,7 +799,7 @@ fn should_simulate(
         && request.selected_for_simulation
         && !result.flat.is_partial
         && (request.explicit_sim_target
-            || (root_standalone_example_name(&request.model_name)
+            || (request.root_example
                 && !result.dae.inspect(|view| {
                     view.variables().any(|(_, variable)| {
                         variable.role() == VariableRole::Input && variable.scalar_count() != 0

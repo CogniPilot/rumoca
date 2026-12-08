@@ -17,6 +17,7 @@ This directory contains helper includes for `tests/msl_tests.rs`.
 | Knob | xtask flag | Config field |
 |---|---|---|
 | Include ModelicaTest sources | `--include-modelica-test` | `include_modelica_test` |
+| Include an opt-in library beside the MSL (`ModelicaTest`, `Buildings`) | `--include-library NAME` | `include_libraries` |
 | Require every selected target to simulate | `--require-selected-targets-success` | `require_selected_targets_success` |
 | Explicit target list | `--sim-targets-file PATH` | `sim_targets_file` |
 | Subset filter / cap | `--sim-match PAT`, `--sim-limit N` | `sim_match`, `sim_limit` |
@@ -149,6 +150,11 @@ grows the list; never lower it to make a red gate green.
   models matching `Modelica.*.Examples.*` in MSL 4.1.0. Support/helper packages
   under `Examples` (`Utilities`, `BaseClasses`, `Internal`, `Interfaces`) are
   excluded from this root-model set.
+- Opt-in libraries (`ModelicaTest`, `Buildings`) may sit beside the MSL
+  sources; each joins the discovered model set only when the run names it with
+  `--include-library` (or `--include-modelica-test`). An included `Buildings`
+  contributes its `Examples` and `Validation` models as root examples, with the
+  same support-package exclusions as the MSL.
 - `ModelicaTest` is a separate semantic regression gate, not part of the
   default MSL example target set. It uses:
   - `tests/msl_tests/modelica_test_targets_ci.json`

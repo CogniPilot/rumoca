@@ -6,34 +6,46 @@ use std::collections::HashSet;
 // MSL example target discovery
 // =============================================================================
 
-pub(super) fn is_explicit_msl_example_model(model_name: &str) -> bool {
-    model_name.starts_with("Modelica.") && model_name.contains(".Examples.")
-}
-
 /// Package segments that indicate support/helper classes within Examples trees.
 pub(super) const EXAMPLE_SUPPORT_SEGMENTS: &[&str] =
     &["Utilities", "BaseClasses", "Internal", "Interfaces"];
 pub(super) const ROOT_MSL_EXAMPLE_SELECTION_PATTERN: &str = "Modelica.*.Examples.*";
 
-/// Root MSL examples by name:
-/// - under `Modelica.*.Examples.*`
+/// The packages that hold a library's example models: `Examples` for the
+/// MSL, and `Examples` or `Validation` for an included opt-in library that
+/// keeps its runnable models there. Any other library has none.
+pub(super) fn example_packages(library: &str, included: &[String]) -> &'static [&'static str] {
+    match library {
+        "Modelica" => &["Examples"],
+        "Buildings" if included.iter().any(|name| name == library) => &["Examples", "Validation"],
+        _ => &[],
+    }
+}
+
+/// Root examples by name:
+/// - under `Modelica.*.Examples.*`, or an included library's example package
 /// - not nested under support/helper package segments
 pub(super) fn is_root_msl_example_model_name(model_name: &str) -> bool {
-    if !is_explicit_msl_example_model(model_name) {
-        return false;
-    }
-    let Some((_, suffix)) = model_name.split_once(".Examples.") else {
+    is_root_example_model_name(model_name, &parity_config().included_libraries())
+}
+
+pub(super) fn is_root_example_model_name(model_name: &str, included: &[String]) -> bool {
+    let segments: Vec<&str> = rumoca_core::split_path_with_indices(model_name);
+    let Some((library, rest)) = segments.split_first() else {
         return false;
     };
-    let mut segments: Vec<&str> = rumoca_core::split_path_with_indices(suffix);
-    if segments.len() <= 1 {
-        return true;
-    }
-    // Exclude class name itself; only inspect package path under Examples.
-    let _ = segments.pop();
-    !segments
+    let packages = example_packages(library, included);
+    let Some(examples) = rest.iter().position(|segment| packages.contains(segment)) else {
+        return false;
+    };
+    // The package path under the example package, without the class itself.
+    let under = &rest[examples + 1..];
+    let Some((_, package_path)) = under.split_last() else {
+        return false;
+    };
+    !package_path
         .iter()
-        .any(|seg| EXAMPLE_SUPPORT_SEGMENTS.contains(seg))
+        .any(|segment| EXAMPLE_SUPPORT_SEGMENTS.contains(segment))
 }
 
 /// Root standalone MSL examples:
@@ -60,11 +72,20 @@ pub(super) fn root_msl_example_model_names(
     tree: &ast::ClassTree,
     model_names: &[String],
 ) -> Vec<String> {
+    root_example_model_names(tree, model_names, &parity_config().included_libraries())
+}
+
+pub(super) fn root_example_model_names(
+    tree: &ast::ClassTree,
+    model_names: &[String],
+    included: &[String],
+) -> Vec<String> {
     let model_name_set: HashSet<&str> = model_names.iter().map(String::as_str).collect();
     let mut selected = Vec::new();
     let mut path = Vec::new();
     for (name, class) in &tree.definitions.classes {
-        collect_root_example_model(name, class, "", &model_name_set, &mut path, &mut selected);
+        let scope = (&model_name_set, included);
+        collect_root_example_model(name, class, "", scope, &mut path, &mut selected);
     }
     selected.sort();
     selected
@@ -74,7 +95,7 @@ fn collect_root_example_model<'a>(
     name: &'a str,
     class: &'a ast::ClassDef,
     prefix: &str,
-    model_names: &HashSet<&str>,
+    (model_names, included): (&HashSet<&str>, &[String]),
     path: &mut Vec<ClassPathFrame<'a>>,
     selected: &mut Vec<String>,
 ) {
@@ -87,7 +108,7 @@ fn collect_root_example_model<'a>(
         name,
         class_type: &class.class_type,
     });
-    if model_names.contains(full_name.as_str()) && is_root_msl_example_path(path) {
+    if model_names.contains(full_name.as_str()) && is_root_example_path(path, included) {
         selected.push(full_name.clone());
     }
     for (child_name, child_class) in &class.classes {
@@ -95,7 +116,7 @@ fn collect_root_example_model<'a>(
             child_name,
             child_class,
             &full_name,
-            model_names,
+            (model_names, included),
             path,
             selected,
         );
@@ -103,14 +124,15 @@ fn collect_root_example_model<'a>(
     let _ = path.pop();
 }
 
-fn is_root_msl_example_path(path: &[ClassPathFrame<'_>]) -> bool {
-    let Some(examples_index) = path.iter().position(|frame| frame.name == "Examples") else {
-        return false;
-    };
+fn is_root_example_path(path: &[ClassPathFrame<'_>], included: &[String]) -> bool {
     let Some(root) = path.first() else {
         return false;
     };
-    if root.name != "Modelica" || examples_index + 1 >= path.len() {
+    let packages = example_packages(root.name, included);
+    let Some(examples_index) = path.iter().position(|frame| packages.contains(&frame.name)) else {
+        return false;
+    };
+    if examples_index + 1 >= path.len() {
         return false;
     }
     let package_path = &path[examples_index + 1..path.len() - 1];
@@ -269,5 +291,69 @@ mod tests {
             "Modelica.Test.Examples.EmptyBindings",
             &result
         ));
+    }
+
+    #[test]
+    fn an_included_library_selects_its_example_and_validation_models_by_name() {
+        let none: [String; 0] = [];
+        let buildings = ["Buildings".to_string()];
+        for name in [
+            "Buildings.Fluid.Movers.Validation.Pump",
+            "Buildings.Controls.OBC.CDL.Reals.Validation.Add",
+            "Buildings.Fluid.Movers.Examples.ClosedLoop",
+        ] {
+            assert!(is_root_example_model_name(name, &buildings), "{name}");
+            assert!(!is_root_example_model_name(name, &none), "{name}");
+        }
+        for name in [
+            "Buildings.Fluid.Movers.Examples.BaseClasses.Helper",
+            "Buildings.Fluid.Movers.Validation",
+            "Buildings.Fluid.Movers.SpeedControlled_y",
+        ] {
+            assert!(!is_root_example_model_name(name, &buildings), "{name}");
+        }
+        let msl = "Modelica.Blocks.Examples.BooleanNetwork1";
+        assert!(is_root_example_model_name(msl, &none));
+        assert!(is_root_example_model_name(msl, &buildings));
+        assert!(!is_root_example_model_name(
+            "Modelica.Fluid.Examples.Utilities.Helper",
+            &buildings
+        ));
+        assert!(!is_root_example_model_name(
+            "Modelica.Blocks.Validation.Thing",
+            &buildings
+        ));
+    }
+
+    #[test]
+    fn an_included_library_selects_its_example_and_validation_models_in_the_tree() {
+        let mut tree = ast::ClassTree::default();
+        let mut buildings = class("Buildings", rumoca_core::ClassType::Package);
+        let mut fluid = class("Fluid", rumoca_core::ClassType::Package);
+        let mut validation = class("Validation", rumoca_core::ClassType::Package);
+        validation.classes.insert(
+            "Pump".to_string(),
+            class("Pump", rumoca_core::ClassType::Model),
+        );
+        let mut examples = class("Examples", rumoca_core::ClassType::Package);
+        examples.classes.insert(
+            "ClosedLoop".to_string(),
+            class("ClosedLoop", rumoca_core::ClassType::Model),
+        );
+        fluid.classes.insert("Validation".to_string(), validation);
+        fluid.classes.insert("Examples".to_string(), examples);
+        buildings.classes.insert("Fluid".to_string(), fluid);
+        tree.definitions
+            .classes
+            .insert("Buildings".to_string(), buildings);
+        let names = vec![
+            "Buildings.Fluid.Examples.ClosedLoop".to_string(),
+            "Buildings.Fluid.Validation.Pump".to_string(),
+        ];
+        assert_eq!(
+            root_example_model_names(&tree, &names, &["Buildings".to_string()]),
+            names
+        );
+        assert!(root_example_model_names(&tree, &names, &[]).is_empty());
     }
 }

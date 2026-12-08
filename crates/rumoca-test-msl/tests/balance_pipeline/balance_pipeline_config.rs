@@ -100,8 +100,12 @@ pub(crate) struct MslParityConfig {
     /// Explicit simulation-targets file (absolute, or relative to the
     /// workspace / harness crate).
     pub sim_targets_file: Option<PathBuf>,
-    /// Include ModelicaTest sources in the discovered model set.
+    /// Include ModelicaTest sources in the discovered model set (the same as
+    /// naming `ModelicaTest` in `include_libraries`).
     pub include_modelica_test: Option<bool>,
+    /// Opt-in libraries placed beside the MSL sources (`ModelicaTest`,
+    /// `Buildings`) to include in the discovered model set.
+    pub include_libraries: Option<Vec<String>>,
     /// Require every selected simulation target to simulate successfully; used
     /// by the focused CI ModelicaTest gate in place of the baseline gate.
     pub require_selected_targets_success: Option<bool>,
@@ -191,6 +195,18 @@ pub(crate) struct MslParityConfig {
 }
 
 impl MslParityConfig {
+    /// The opt-in libraries this run includes: `include_libraries`, plus
+    /// `ModelicaTest` when `include_modelica_test` is set.
+    pub(crate) fn included_libraries(&self) -> Vec<String> {
+        let mut libraries = self.include_libraries.clone().unwrap_or_default();
+        if self.include_modelica_test == Some(true)
+            && !libraries.iter().any(|library| library == "ModelicaTest")
+        {
+            libraries.push("ModelicaTest".to_string());
+        }
+        libraries
+    }
+
     fn from_json(raw: &str) -> Result<Self, String> {
         let config: Self = serde_json::from_str(raw).map_err(|error| error.to_string())?;
         config.validate_budget_options().map_err(str::to_owned)?;

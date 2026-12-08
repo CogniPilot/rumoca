@@ -79,6 +79,7 @@ fn a_flushing_daemon_refuses_a_request_that_is_not_timing_only() {
         run_simulation: true,
         selected_for_simulation: true,
         explicit_sim_target: true,
+        root_example: false,
         sim_timeout_secs: None,
         emit_json: false,
         nan_trace: false,

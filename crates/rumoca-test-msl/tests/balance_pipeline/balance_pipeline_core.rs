@@ -927,6 +927,7 @@ fn prepare_model_worker_request(
         run_simulation: plan.run_simulation,
         selected_for_simulation: plan.selected_for_simulation,
         explicit_sim_target: plan.explicit_sim_target,
+        root_example: is_root_msl_example_model_name(plan.model_name),
         sim_timeout_secs: Some(solver_timeout_secs()),
         emit_json: false,
         nan_trace: false,
