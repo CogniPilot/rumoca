@@ -238,3 +238,39 @@ equation
 end OwnWhen;";
     assert_eq!(finals(source, "OwnWhen", &["n", "k"]), vec![1.0, 6.0]);
 }
+
+/// A root found again at an instant whose scheduled events are done: at the
+/// tick that `time > 0.5` shares, `when b` reinits `x` to exactly 0 and `x`
+/// rises after, so `x > 0` roots within the time tolerance of t = 0.5, after
+/// the tick and the relation were already processed there. The relation's
+/// pass runs again at that root and changes nothing: the tick counts once
+/// there (`k`, 21 ticks over 0..10), the state's `when` once (`m`), and `late`
+/// integrates from 0.5.
+#[test]
+fn a_root_at_an_instant_already_processed_changes_nothing() {
+    let source = "
+model ReinitAtTick
+  Real x(start = -1, fixed = true);
+  Real late(start = 0, fixed = true);
+  discrete Real k(start = 0, fixed = true);
+  discrete Real m(start = 0, fixed = true);
+  Boolean b;
+equation
+  der(x) = if b then 1 else 0;
+  b = time > 0.5;
+  der(late) = if b then 1 else 0;
+  when sample(0, 0.5) then
+    k = pre(k) + 1;
+  end when;
+  when b then
+    reinit(x, 0);
+  end when;
+  when x > 0 then
+    m = pre(m) + 1;
+  end when;
+end ReinitAtTick;";
+    let values = finals(source, "ReinitAtTick", &["k", "m", "late", "x"]);
+    assert_eq!(values[..2], [21.0, 1.0], "{values:?}");
+    assert!((values[2] - 9.5).abs() < 1e-6, "{values:?}");
+    assert!((values[3] - 9.5).abs() < 1e-6, "{values:?}");
+}
