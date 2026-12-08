@@ -1,5 +1,5 @@
 use super::{MslPaths, TraceQuantification};
-use rumoca_sim::sim_trace_compare::SimTrace;
+use rumoca_sim::sim_trace_compare::SimTraceVariableMeta;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -36,9 +36,9 @@ pub(super) struct StateSelectionSummary {
 pub(super) fn compare_model_state_selection(
     paths: &MslPaths,
     model_name: &str,
-    rumoca_trace: &SimTrace,
+    rumoca_meta: Option<&[SimTraceVariableMeta]>,
 ) -> Option<StateSelectionMetric> {
-    let rumoca_states = rumoca_state_names(rumoca_trace)?;
+    let rumoca_states = rumoca_state_names(rumoca_meta)?;
     let omc_states = load_omc_state_names(paths, model_name)?;
     Some(compare_state_sets(&rumoca_states, &omc_states))
 }
@@ -105,10 +105,8 @@ fn compare_state_sets(
 /// Solve IR state coordinate map equates it to (a formal derivative order `k`
 /// wraps that name in `k` `der`s, which no OMC state name matches), every other
 /// state by its own name.
-fn rumoca_state_names(trace: &SimTrace) -> Option<BTreeSet<String>> {
-    let states = trace
-        .variable_meta
-        .as_ref()?
+fn rumoca_state_names(meta: Option<&[SimTraceVariableMeta]>) -> Option<BTreeSet<String>> {
+    let states = meta?
         .iter()
         .filter(|meta| meta.role.as_deref() == Some("state"))
         .map(|meta| {
@@ -184,6 +182,7 @@ fn xml_unescape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumoca_sim::sim_trace_compare::SimTrace;
 
     #[test]
     fn extracts_omc_selected_states_from_init_xml() {
@@ -252,7 +251,10 @@ mod tests {
     }
 
     fn compare(trace: &SimTrace, omc_states: &[&str]) -> StateSelectionMetric {
-        compare_state_sets(&rumoca_state_names(trace).unwrap(), &omc(omc_states))
+        compare_state_sets(
+            &rumoca_state_names(trace.variable_meta.as_deref()).unwrap(),
+            &omc(omc_states),
+        )
     }
 
     #[test]

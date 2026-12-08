@@ -12,15 +12,15 @@ use super::runtime_ratio::{RuntimeSeconds, model_runtime_ratio};
 use anyhow::{Context, Result, bail};
 use clap::Args as ClapArgs;
 use rumoca_sim::sim_trace_compare::{
-    ModelDeviationMetric, SimTrace, TraceCompareError, compare_model_traces, load_trace_json,
+    ModelDeviationMetric, TraceCertificationProfile, TraceCompareError,
 };
-use rumoca_solver::timeline::sample_time_match_with_tol;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use trace_store::TraceStore;
 
 mod calibration;
 mod omc_session;
@@ -36,6 +36,7 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 mod tight_reference;
+mod trace_store;
 use omc_session::{OmcEvalError, OmcSession, OmcSimOutcome};
 use output::{
     build_sim_output_payload, compute_trace_output_summary, print_summary, write_trace_report,
@@ -1066,7 +1067,9 @@ fn ensure_omc_trace_artifacts(paths: &MslPaths, results: &mut BTreeMap<String, S
         if let Some(trace_path) = resolve_declared_omc_trace_path(paths, model_name, result)
             && trace_path.is_file()
         {
-            if let Err(error) = normalize_omc_trace_artifact(&trace_path) {
+            if let Err(error) =
+                normalize_omc_trace_artifact(&trace_path, &trace_store::spill_dir(paths))
+            {
                 result.trace_file = None;
                 result.trace_error = Some(format!("failed to normalize cached OMC trace: {error}"));
             }
@@ -1079,11 +1082,11 @@ fn ensure_omc_trace_artifacts(paths: &MslPaths, results: &mut BTreeMap<String, S
     }
 }
 
-fn normalize_omc_trace_artifact(trace_path: &Path) -> Result<()> {
-    let mut trace = load_trace_json(trace_path)
+fn normalize_omc_trace_artifact(trace_path: &Path, spill_dir: &Path) -> Result<()> {
+    let trace = TraceStore::from_trace_json(trace_path, spill_dir)
         .with_context(|| format!("failed to load '{}'", trace_path.display()))?;
-    if normalize_omc_trace_rows(&mut trace)? {
-        write_pretty_json(trace_path, &trace)?;
+    if let Some(normalized) = trace.normalized(spill_dir)? {
+        normalized.write_pretty_json(trace_path)?;
     }
     Ok(())
 }
@@ -1147,14 +1150,16 @@ fn write_omc_trace_artifact(
     let Some(csv_path) = resolve_result_file_path(paths, model_name, result_file) else {
         return (None, Some("missing result CSV file".to_string()));
     };
-    let Ok(trace) = load_omc_csv_trace(model_name, &csv_path) else {
-        return (None, Some("failed to load CSV trace".to_string()));
-    };
+    let trace =
+        match TraceStore::from_omc_csv(model_name, &csv_path, &trace_store::spill_dir(paths)) {
+            Ok(trace) => trace,
+            Err(error) => return (None, Some(format!("failed to load CSV trace: {error:#}"))),
+        };
     let relative = PathBuf::from("sim_traces")
         .join("omc")
         .join(format!("{model_name}.json"));
     let trace_path = paths.results_dir.join(&relative);
-    if let Err(error) = write_pretty_json(&trace_path, &trace) {
+    if let Err(error) = trace.write_pretty_json(&trace_path) {
         return (None, Some(format!("failed to write trace JSON: {error}")));
     }
     (Some(relative.to_string_lossy().replace('\\', "/")), None)
@@ -1178,115 +1183,6 @@ fn resolve_result_file_path(
     }
     candidates.push(paths.sim_work_dir.join(format!("{model_name}_res.csv")));
     candidates.into_iter().find(|path| path.is_file())
-}
-
-fn load_omc_csv_trace(model_name: &str, csv_path: &Path) -> Result<SimTrace> {
-    let content = std::fs::read_to_string(csv_path)
-        .with_context(|| format!("failed to read '{}'", csv_path.display()))?;
-    let mut rows = content.lines();
-    let Some(header_row) = rows.next() else {
-        bail!("empty CSV header");
-    };
-    let headers = parse_csv_row(header_row);
-    let Some(time_index) = headers
-        .iter()
-        .position(|name| name.eq_ignore_ascii_case("time"))
-    else {
-        bail!("CSV has no 'time' column");
-    };
-    let value_indices = headers
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != time_index)
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let names = value_indices
-        .iter()
-        .map(|index| headers[*index].to_string())
-        .collect::<Vec<_>>();
-    let mut times = Vec::new();
-    let mut data = vec![Vec::new(); value_indices.len()];
-    for row in rows {
-        let values = parse_csv_row(row);
-        let Some(time_value) = values.get(time_index).and_then(|raw| parse_finite_f64(raw)) else {
-            continue;
-        };
-        times.push(time_value);
-        for (column, source_idx) in data.iter_mut().zip(&value_indices) {
-            column.push(
-                values
-                    .get(*source_idx)
-                    .and_then(|raw| parse_finite_f64(raw)),
-            );
-        }
-    }
-    if times.is_empty() {
-        bail!("no numeric rows in CSV trace");
-    }
-    let mut trace = SimTrace {
-        model_name: Some(model_name.to_string()),
-        times,
-        names,
-        data,
-        variable_meta: None,
-        certification_profile: None,
-    };
-    normalize_omc_trace_rows(&mut trace)?;
-    Ok(trace)
-}
-
-/// Apply SPEC_0050 at the OMC producer boundary, including to hydrated cache
-/// artifacts created by an older producer. The settled row itself is retained
-/// unchanged; only a redundant, roundoff-regressed copy of that evidence is
-/// suppressed.
-fn normalize_omc_trace_rows(trace: &mut SimTrace) -> Result<bool> {
-    if trace
-        .data
-        .iter()
-        .any(|column| column.len() != trace.times.len())
-    {
-        bail!("OMC trace data columns are not rectangular");
-    }
-    let mut times = Vec::with_capacity(trace.times.len());
-    let mut data = trace
-        .data
-        .iter()
-        .map(|_| Vec::with_capacity(trace.times.len()))
-        .collect::<Vec<_>>();
-    let mut preceding_row_is_settled = false;
-    for (index, time) in trace.times.iter().copied().enumerate() {
-        let Some(previous_time) = times.last().copied() else {
-            times.push(time);
-            for (output, input) in data.iter_mut().zip(&trace.data) {
-                output.push(input[index]);
-            }
-            continue;
-        };
-        if time < previous_time {
-            let repeats_settled_values = data
-                .iter()
-                .zip(&trace.data)
-                .all(|(output, input)| output.last() == Some(&input[index]));
-            if preceding_row_is_settled
-                && sample_time_match_with_tol(previous_time, time)
-                && repeats_settled_values
-            {
-                continue;
-            }
-            bail!(
-                "OMC trace time regressed from {previous_time} to {time} without a proven settled same-instant row"
-            );
-        }
-        preceding_row_is_settled = previous_time.to_bits() == time.to_bits();
-        times.push(time);
-        for (output, input) in data.iter_mut().zip(&trace.data) {
-            output.push(input[index]);
-        }
-    }
-    let changed = times.len() != trace.times.len();
-    trace.times = times;
-    trace.data = data;
-    Ok(changed)
 }
 
 fn parse_csv_row(row: &str) -> Vec<String> {
@@ -1491,13 +1387,17 @@ fn compare_one_candidate(
                 "successful Rumoca attempt did not declare a trace file",
             )
         })?;
-    let rumoca_trace = load_trace_json(&rumoca_trace_path).map_err(|error| {
-        TraceExitRecord::new(
-            TraceExitKind::RumocaTraceMissing,
-            format!("failed to load rumoca trace: {error}"),
-        )
-    })?;
-    if let Some(exit) = pointwise_nonidentifiability_exit(&rumoca_trace)? {
+    let spill_dir = trace_store::spill_dir(paths);
+    let rumoca_trace =
+        TraceStore::from_trace_json(&rumoca_trace_path, &spill_dir).map_err(|error| {
+            TraceExitRecord::new(
+                TraceExitKind::RumocaTraceMissing,
+                format!("failed to load rumoca trace: {error:#}"),
+            )
+        })?;
+    if let Some(exit) =
+        pointwise_nonidentifiability_exit(rumoca_trace.certification_profile.as_ref())?
+    {
         return Err(exit);
     }
     let omc_trace_path = resolve_omc_trace_path(paths, model_name, omc_model).ok_or_else(|| {
@@ -1510,32 +1410,44 @@ fn compare_one_candidate(
             },
         )
     })?;
-    let omc_trace = load_trace_json(&omc_trace_path).map_err(|error| {
+    let omc_trace = TraceStore::from_trace_json(&omc_trace_path, &spill_dir).map_err(|error| {
         TraceExitRecord::new(
             TraceExitKind::OmcTraceMissing,
-            format!("failed to load omc trace: {error}"),
+            format!("failed to load omc trace: {error:#}"),
         )
     })?;
     let omc_tight = tight_reference::required_tight_reference(paths, omc_model, &omc_trace)
         .map_err(|why| TraceExitRecord::new(TraceExitKind::TightReferenceMissing, why))?;
-    let metric = compare_model_traces(model_name, &rumoca_trace, &omc_trace, omc_tight.as_ref())
-        .map_err(|error| {
-            // "nothing was comparable" is a property of the two traces; every other
-            // error is a defect in the comparison itself. The distinction is decided
-            // here, where the typed error is in hand, so no reader downstream has to
-            // recover it from the message text.
-            let kind = match error {
-                TraceCompareError::NoComparableSamples => TraceExitKind::NoComparableSamples,
-                _ => TraceExitKind::ComparatorFailed,
-            };
-            TraceExitRecord::new(kind, format!("trace compare failed: {error}"))
-        })?;
+    let metric = trace_store::compare_stored_traces(
+        model_name,
+        &rumoca_trace,
+        &omc_trace,
+        omc_tight.as_ref(),
+        trace_store::BATCH_BYTES,
+    )
+    .map_err(|error| {
+        TraceExitRecord::new(
+            TraceExitKind::ComparatorFailed,
+            format!("trace compare failed: {error:#}"),
+        )
+    })?
+    .map_err(|error| {
+        // "nothing was comparable" is a property of the two traces; every other
+        // error is a defect in the comparison itself. The distinction is decided
+        // here, where the typed error is in hand, so no reader downstream has to
+        // recover it from the message text.
+        let kind = match error {
+            TraceCompareError::NoComparableSamples => TraceExitKind::NoComparableSamples,
+            _ => TraceExitKind::ComparatorFailed,
+        };
+        TraceExitRecord::new(kind, format!("trace compare failed: {error}"))
+    })?;
     Ok(TraceModelMetric {
         metric,
         state_selection: state_selection::compare_model_state_selection(
             paths,
             model_name,
-            &rumoca_trace,
+            rumoca_trace.variable_meta.as_deref(),
         ),
         rumoca_sim_wall_seconds: omc_model.rumoca_sim_wall_seconds,
         rumoca_sim_seconds: omc_model.rumoca_sim_seconds,
@@ -1548,9 +1460,9 @@ fn compare_one_candidate(
 }
 
 fn pointwise_nonidentifiability_exit(
-    rumoca_trace: &SimTrace,
+    certification_profile: Option<&TraceCertificationProfile>,
 ) -> std::result::Result<Option<TraceExitRecord>, TraceExitRecord> {
-    let Some(profile) = rumoca_trace.certification_profile.clone() else {
+    let Some(profile) = certification_profile.cloned() else {
         return Ok(None);
     };
     profile.validate().map_err(|error| {
