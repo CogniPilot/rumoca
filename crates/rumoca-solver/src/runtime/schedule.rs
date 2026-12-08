@@ -17,6 +17,10 @@ pub struct SolveStopSchedule {
     periodic_schedules: Vec<solve::PeriodicEventSchedule>,
     next_idx: usize,
     last_consumed_scheduled_time: Option<f64>,
+    /// The scheduled instant whose time relation was last read past it (the
+    /// relation right-limit pass ran there). A root found again at that instant
+    /// owes no second pass: the coincident event it is handed says so.
+    relation_read_at: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +51,7 @@ impl SolveStopSchedule {
             periodic_schedules: problem.clocks.periodic_event_schedules.clone(),
             next_idx: 0,
             last_consumed_scheduled_time: None,
+            relation_read_at: None,
         };
         schedule.advance_past(t_start);
         schedule
@@ -118,7 +123,13 @@ impl SolveStopSchedule {
     }
 
     pub fn scheduled_event_coincidence_at(&self, time: f64) -> Option<ScheduledEventCoincidence> {
-        let event = self.coincident_event_at(time)?;
+        let mut event = self.coincident_event_at(time)?;
+        if self
+            .relation_read_at
+            .is_some_and(|read| sample_time_match_with_tol(event.time, read))
+        {
+            event.event.relation_right_limit = false;
+        }
         let consumption = if self.last_consumed_scheduled_time.is_some_and(|consumed| {
             event.time < consumed || sample_time_match_with_tol(event.time, consumed)
         }) {
@@ -127,6 +138,12 @@ impl SolveStopSchedule {
             ScheduledEventConsumption::Unconsumed
         };
         Some(ScheduledEventCoincidence { event, consumption })
+    }
+
+    /// Record that the relation right-limit pass ran at the scheduled
+    /// `instant`, so a root found again there is not handed it again.
+    pub fn record_relation_read(&mut self, instant: f64) {
+        self.relation_read_at = Some(instant);
     }
 
     fn coincident_event_at(&self, time: f64) -> Option<CoincidentScheduledEvent> {
@@ -162,6 +179,7 @@ impl SolveStopSchedule {
                 self.last_consumed_scheduled_time,
                 other.last_consumed_scheduled_time,
             )
+            && option_float_bit_eq(self.relation_read_at, other.relation_read_at)
             && self.events.len() == other.events.len()
             && self
                 .events
@@ -481,6 +499,46 @@ mod tests {
         problem.solve_layout.initial_event_parameter_index = Some(0);
 
         assert_eq!(initial_static_event_pre_mode(&problem, 0.0), None);
+    }
+
+    #[test]
+    fn a_root_at_an_instant_whose_relation_was_read_is_not_handed_the_pass_again() {
+        // A clock tick and a scheduled time event share t = 0.5 and t = 1: each
+        // tick is entered at its instant and the relation is read past it.
+        let mut problem = solve::SolveProblem::default();
+        problem.events.scheduled_time_events.extend([0.5, 1.0]);
+        problem
+            .clocks
+            .periodic_event_schedules
+            .push(periodic(0.5, 0.0));
+        let mut schedule = SolveStopSchedule::new(&problem, 0.0, 2.0);
+        let owes = |schedule: &SolveStopSchedule, time: f64| {
+            schedule
+                .scheduled_event_coincidence_at(time)
+                .map(|coincidence| coincidence.event.event.relation_right_limit)
+        };
+
+        assert_eq!(owes(&schedule, 0.5), Some(true));
+        schedule.advance_past(0.5);
+        assert_eq!(owes(&schedule, 0.5), Some(true), "consumed is not read");
+
+        schedule.record_relation_read(0.5);
+        assert_eq!(owes(&schedule, 0.5), Some(false));
+        assert_eq!(
+            owes(&schedule, 0.5 + 1.0e-15),
+            Some(false),
+            "within tolerance"
+        );
+        assert_eq!(
+            owes(&schedule, 1.0),
+            Some(true),
+            "another instant still owes it"
+        );
+        let restored = schedule.clone();
+        assert!(restored.bit_eq(&schedule));
+        let mut unread = SolveStopSchedule::new(&problem, 0.0, 2.0);
+        unread.advance_past(0.5);
+        assert!(!unread.bit_eq(&schedule), "the record is part of the state");
     }
 
     #[test]
