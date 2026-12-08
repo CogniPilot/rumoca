@@ -124,9 +124,9 @@ impl<'a> PhasorRule<'a> {
         }
     }
 
-    /// The channel `name` compared under this rule. An angle whose OMC
-    /// reference contradicts the angle of the reference's own components is
-    /// compared with that angle instead, and `self_inconsistent` records it.
+    /// The channel `name` compared under this rule. If the OMC reference
+    /// exhibits the zero-angle fold, compare against its component angle and
+    /// record it in `self_inconsistent`.
     pub(super) fn compare(
         &self,
         name: &str,
@@ -134,7 +134,7 @@ impl<'a> PhasorRule<'a> {
         self_inconsistent: &mut Vec<String>,
     ) -> Option<ChannelDeviationMetric> {
         let from_components = self
-            .reference_angle_from_components(name, pair)
+            .folded_reference_angle(name, pair)
             .filter(|angle| !self.reference_agrees(name, pair, angle));
         let Some(angle) = from_components else {
             return pair.compare(name, Some(self));
@@ -178,15 +178,11 @@ impl<'a> PhasorRule<'a> {
         }
     }
 
-    /// The reference angle recomputed as `atan2(im, re)` of the OMC
-    /// reference's own component channels, on the reference's time grid, when
-    /// this is an angle channel whose components the reference records.
-    /// A sample missing either component keeps the reported angle.
-    fn reference_angle_from_components(
-        &self,
-        name: &str,
-        pair: &TracePair<'_>,
-    ) -> Option<Vec<Option<f64>>> {
+    /// OMC can fold `atan2(0, re)` to zero even where `re` is negative.
+    /// Reconstruct only that pattern. An observed negative real value must
+    /// have both a reported angle and an imaginary value at the same sample.
+    /// Keep the reported angle wherever either component is missing.
+    fn folded_reference_angle(&self, name: &str, pair: &TracePair<'_>) -> Option<Vec<Option<f64>>> {
         if self.phasor.function != SolvePhasorFunction::Angle {
             return None;
         }
@@ -194,13 +190,21 @@ impl<'a> PhasorRule<'a> {
         let (_, re) = pair.series(&components.re)?;
         let (_, im) = pair.series(&components.im)?;
         let (_, reported) = pair.series(name)?;
+        if reported.values.iter().flatten().any(|&angle| angle != 0.0)
+            || im.values.iter().flatten().any(|&value| value != 0.0)
+        {
+            return None;
+        }
+        let samples = re.values.iter().zip(im.values).zip(reported.values);
+        if !samples.clone().any(|((re, im), reported)| {
+            re.is_some_and(|re| re.is_finite() && re < 0.0) && im.is_some() && reported.is_some()
+        }) {
+            return None;
+        }
         Some(
-            re.values
-                .iter()
-                .zip(im.values)
-                .zip(reported.values)
-                .map(|((re, im), &reported)| match (re, im) {
-                    (Some(re), Some(im)) => Some(im.atan2(*re)),
+            samples
+                .map(|((re, im), &reported)| match (re, im, reported) {
+                    (Some(re), Some(im), Some(_)) if re.is_finite() => Some(im.atan2(*re)),
                     _ => reported,
                 })
                 .collect(),

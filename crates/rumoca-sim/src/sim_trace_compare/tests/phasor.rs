@@ -399,6 +399,40 @@ fn a_wrong_angle_at_missing_reference_components_is_still_scored() {
     assert_eq!(angle.initial_abs_error, Some(PI / 2.0));
 }
 
+#[test]
+fn a_nonzero_reported_angle_prevents_fold_reconstruction() {
+    let (re, im, _) = sign_changing_real_part();
+    let mut reported = column(|_| 0.0);
+    reported[SAMPLES / 2] = 1.0e-12;
+    let rumoca = phasor_trace(
+        "rumoca",
+        [reported.clone(), re.clone(), im.clone()],
+        Some(SolvePhasorFunction::Angle),
+    );
+    let omc = phasor_trace("omc", [reported, re, im], None);
+
+    let metric = compare(&rumoca, &omc);
+    assert_eq!(error_of(&metric, "y"), 0.0);
+    assert!(metric.self_inconsistent_reference_channels.is_empty());
+}
+
+#[test]
+fn a_nonzero_reference_imaginary_component_prevents_fold_reconstruction() {
+    let (re, mut im, _) = sign_changing_real_part();
+    im[SAMPLES / 2] = 1.0e-12;
+    let reported = column(|_| 0.0);
+    let rumoca = phasor_trace(
+        "rumoca",
+        [reported.clone(), re.clone(), im.clone()],
+        Some(SolvePhasorFunction::Angle),
+    );
+    let omc = phasor_trace("omc", [reported, re, im], None);
+
+    let metric = compare(&rumoca, &omc);
+    assert_eq!(error_of(&metric, "y"), 0.0);
+    assert!(metric.self_inconsistent_reference_channels.is_empty());
+}
+
 /// A reference angle that agrees with its own components is compared as
 /// before: a Rumoca angle off by `pi` stays red, and nothing is listed.
 #[test]
