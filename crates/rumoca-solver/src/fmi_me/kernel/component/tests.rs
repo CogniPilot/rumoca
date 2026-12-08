@@ -728,3 +728,48 @@ fn certified_algebraic_delay_inputs_use_owned_values_before_duration_evaluation(
     kernel.commit_delay_point().unwrap();
     assert_eq!(kernel.max_step_duration, Some(0.5));
 }
+
+/// A tick at t = 1 shares its instant with the fixture's scheduled time event,
+/// so the boundary owes the relation pass past the instant. The pass records
+/// itself on the schedule, which then hands a root found again at the instant
+/// an event that no longer asks for it; a boundary whose right limit is
+/// clamped to the instant runs no pass and records nothing.
+#[test]
+fn the_relation_pass_records_itself_on_the_schedule() {
+    let mut model = steep_algebraic_time_event_model();
+    model.problem.clocks.periodic_event_schedules = vec![
+        solve::PeriodicEventSchedule::new(
+            rumoca_core::ClockLattice::from_seconds(1.0, 0.0).unwrap(),
+        )
+        .unwrap(),
+    ];
+    let owes = |kernel: &SolveMeKernel| {
+        kernel
+            .stop_schedule
+            .scheduled_event_coincidence_at(1.0)
+            .map(|coincidence| coincidence.event.event.relation_right_limit)
+    };
+    let event = RuntimeEventStop {
+        pre_mode: EventPreMode::EventEntry,
+        observe_right_limit: false,
+        relation_right_limit: true,
+        terminal: false,
+    };
+
+    let mut clamped = instantiate(&model);
+    clamped.set_time(MeTime::new(1.0, Some(1.0))).unwrap();
+    let outcome = clamped
+        .process_runtime_event_boundary(1.0, 1.0, event)
+        .expect("a boundary at the horizon");
+    assert_eq!(outcome.right_limit_t, None, "no room past the instant");
+    assert_eq!(owes(&clamped), Some(true), "no pass ran, none recorded");
+
+    let mut kernel = instantiate(&model);
+    assert_eq!(owes(&kernel), Some(true));
+    kernel.set_time(MeTime::new(1.0, Some(1.0))).unwrap();
+    let outcome = kernel
+        .process_runtime_event_boundary(1.0, 2.0, event)
+        .expect("the boundary and its relation pass");
+    assert!(outcome.right_limit_t.is_some(), "the relation pass ran");
+    assert_eq!(owes(&kernel), Some(false));
+}

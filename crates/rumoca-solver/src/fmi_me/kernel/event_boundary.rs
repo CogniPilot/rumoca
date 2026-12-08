@@ -44,13 +44,13 @@ impl SolveMeKernel {
             self.apply_event_right_limit(event_time, right_time, event)?;
             Some(right_time)
         } else if event.relation_right_limit
-            && !self.state_time_coincidence.is_consumed()
             && self.termination.is_none()
             && right_time > event_time
         {
-            // (Not where a root is found again at an instant whose scheduled
-            // events are done already: the relation was read then. Nor after
-            // a tick that terminated the simulation: nothing follows it.)
+            // (Not after a tick that terminated the simulation: nothing follows
+            // it. Nor where a root is found again at an instant whose pass ran
+            // already: the schedule records the pass below and hands that root
+            // an event that no longer asks for it.)
             // The instant's own event is done: the clock ticked at the instant.
             // A scheduled time event shares it; its relation (`time > c`) is
             // false at the instant itself and is read past it now, as that
@@ -75,6 +75,7 @@ impl SolveMeKernel {
             self.boundary_event_pre_y = entry_y;
             self.boundary_event_pre_p = entry_p;
             applied?;
+            self.stop_schedule.record_relation_read(event_time);
             Some(right_time)
         } else {
             None
