@@ -566,8 +566,9 @@ mod tests {
         ));
 
         let mut event = cached_entry(&paths, "Event", true);
-        let missing =
-            required_tight_reference(&paths, &event, &stored(&paths, &trace(true))).unwrap_err();
+        let missing = required_tight_reference(&paths, &event, &stored(&paths, &trace(true)))
+            .err()
+            .expect("a flagged reference without its tight trace is refused");
         assert!(
             missing.contains("no tight reference is declared"),
             "{missing}"
@@ -581,7 +582,8 @@ mod tests {
             ..event.clone()
         };
         let why = required_tight_reference(&paths, &unavailable, &stored(&paths, &trace(true)))
-            .unwrap_err();
+            .err()
+            .expect("an unavailable tight reference is refused");
         assert!(why.contains("timed out"), "{why}");
 
         declare(&paths, &mut event, "Event", 1e-8, true);

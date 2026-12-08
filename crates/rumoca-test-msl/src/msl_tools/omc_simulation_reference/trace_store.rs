@@ -18,7 +18,6 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -72,16 +71,6 @@ pub(super) struct TraceStore {
     spill: File,
 }
 
-impl std::fmt::Debug for TraceStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TraceStore")
-            .field("model_name", &self.model_name)
-            .field("rows", &self.times.len())
-            .field("channels", &self.names.len())
-            .finish_non_exhaustive()
-    }
-}
-
 /// A run of consecutive samples of one channel in the spill file.
 #[derive(Clone, Copy, Debug)]
 struct Segment {
@@ -127,12 +116,12 @@ impl SpillWriter {
             return Ok(());
         }
         let need = samples.max((self.limits.block_bytes / 8) as u64) * 8;
-        let stats = nix::sys::statvfs::statvfs(&self.dir)
-            .with_context(|| format!("failed to read free space under '{}'", self.dir.display()))?;
-        // Block counts and the fragment size are u64 here but narrower on
-        // some targets, so the conversions stay.
-        #[allow(clippy::useless_conversion)]
-        let free = u64::from(stats.blocks_available()) * u64::from(stats.fragment_size());
+        let Some(free) = free_bytes(&self.dir)? else {
+            // No free-space query on this platform: a full disk fails the
+            // write itself, with the system's error.
+            self.checked = self.written + need / 8;
+            return Ok(());
+        };
         let reserve = self.limits.disk_reserve;
         if free < need.saturating_add(reserve) {
             bail!(
@@ -168,10 +157,47 @@ impl SpillWriter {
     }
 
     fn finish(self) -> Result<File> {
-        self.file
-            .into_inner()
-            .map_err(|error| error.into_error().into())
+        Ok(self.file.into_inner().map_err(|error| error.into_error())?)
     }
+}
+
+/// Fill `buffer` from `file` at byte `offset`, without a shared cursor.
+#[cfg(unix)]
+fn read_exact_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, buffer, offset)
+}
+
+/// Fill `buffer` from `file` at byte `offset`. Windows' positional read
+/// may return short, so it loops; the store never reads through the cursor
+/// it moves.
+#[cfg(windows)]
+fn read_exact_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    let mut done = 0;
+    while done < buffer.len() {
+        match file.seek_read(&mut buffer[done..], offset + done as u64)? {
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            read => done += read,
+        }
+    }
+    Ok(())
+}
+
+/// Bytes free to this process under `dir`, where the platform can say.
+#[cfg(unix)]
+fn free_bytes(dir: &Path) -> Result<Option<u64>> {
+    let stats = nix::sys::statvfs::statvfs(dir)
+        .with_context(|| format!("failed to read free space under '{}'", dir.display()))?;
+    // Block counts and the fragment size are u64 on Linux but narrower on
+    // other targets, so the conversions stay.
+    #[allow(clippy::useless_conversion)]
+    let free = u64::from(stats.blocks_available()) * u64::from(stats.fragment_size());
+    Ok(Some(free))
+}
+
+#[cfg(not(unix))]
+fn free_bytes(_dir: &Path) -> Result<Option<u64>> {
+    Ok(None)
 }
 
 impl TraceStore {
@@ -287,8 +313,7 @@ impl TraceStore {
         while done < segment.len {
             let take = (segment.len - done).min(CHUNK);
             let buffer = &mut bytes[..(take * 8) as usize];
-            self.spill
-                .read_exact_at(buffer, (segment.offset + done) * 8)
+            read_exact_at(&self.spill, buffer, (segment.offset + done) * 8)
                 .context("failed to read the trace spill")?;
             values.extend(buffer.chunks_exact(8).map(|raw| {
                 let bits = u64::from_le_bytes(raw.try_into().expect("8-byte chunk"));

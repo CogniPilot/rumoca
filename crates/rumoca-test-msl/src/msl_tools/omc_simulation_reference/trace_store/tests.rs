@@ -208,8 +208,9 @@ fn a_spill_is_never_visible_and_leaves_nothing_behind() {
         "a live store's spill is already unlinked"
     );
     drop(store);
-    let error =
-        TraceStore::from_omc_csv("M", &regressed, &spill(temp.path())).expect_err("regression");
+    let error = TraceStore::from_omc_csv("M", &regressed, &spill(temp.path()))
+        .err()
+        .expect("regression");
     assert!(
         format!("{error:#}").contains("without a proven settled same-instant row"),
         "{error:#}"
@@ -221,6 +222,7 @@ fn a_spill_is_never_visible_and_leaves_nothing_behind() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_trace_too_large_for_the_disk_fails_with_that_reason() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -232,7 +234,8 @@ fn a_trace_too_large_for_the_disk_fails_with_that_reason() {
     };
 
     let error = TraceStore::from_omc_csv_with("M", &csv, &spill(temp.path()), no_room)
-        .expect_err("no disk to spare");
+        .err()
+        .expect("no disk to spare");
 
     let message = format!("{error:#}");
     assert!(
@@ -318,22 +321,29 @@ fn a_stored_comparison_is_the_whole_comparison_at_every_batch_size() {
     }
 }
 
+#[cfg(target_os = "linux")]
 /// The test the memory bound is measured in, run in a child process of its
 /// own so no other test's allocations count.
 const PEAK_TEST: &str = "msl_tools::omc_simulation_reference::trace_store::tests::a_large_trace_is_compared_in_bounded_memory";
+#[cfg(target_os = "linux")]
 /// The child is told where the trace is by an extra argument, a directory
 /// with this name; to libtest it is one more test-name filter, matching none.
 const PEAK_DIR_NAME: &str = "trace-store-peak";
+#[cfg(target_os = "linux")]
 /// Channels and rows of the large trace: 8M samples, which a whole trace
 /// holds in 128 MB and a whole comparison in twice that.
 const PEAK_CHANNELS: usize = 400;
+#[cfg(target_os = "linux")]
 const PEAK_ROWS: usize = 20_000;
+#[cfg(target_os = "linux")]
 /// The most the comparison may grow the child's resident memory by.
 const PEAK_GROWTH_LIMIT_MB: u64 = 64;
 
 /// A large OpenModelica CSV is read, written as its trace JSON, read back
 /// as both sides and compared, growing the process by no more than a few
-/// batches: never by the trace.
+/// batches: never by the trace. Linux only: it reads the kernel's peak
+/// resident counter.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_large_trace_is_compared_in_bounded_memory() {
     let child_dir = std::env::args()
@@ -371,6 +381,7 @@ fn a_large_trace_is_compared_in_bounded_memory() {
     );
 }
 
+#[cfg(target_os = "linux")]
 fn write_large_csv(path: &Path) {
     let mut out = BufWriter::new(File::create(path).expect("create CSV"));
     write!(out, "time").expect("write");
@@ -389,6 +400,7 @@ fn write_large_csv(path: &Path) {
     out.flush().expect("flush");
 }
 
+#[cfg(target_os = "linux")]
 /// Resident-memory growth, in MB, of reading, writing and comparing the
 /// large trace, from the kernel's peak counter reset just before.
 fn peak_growth_comparing(dir: &Path) -> u64 {
@@ -410,6 +422,7 @@ fn peak_growth_comparing(dir: &Path) -> u64 {
     (status_kb("VmHWM").saturating_sub(start)) >> 10
 }
 
+#[cfg(target_os = "linux")]
 fn status_kb(field: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .expect("process status")
@@ -417,4 +430,30 @@ fn status_kb(field: &str) -> u64 {
         .find_map(|line| line.strip_prefix(&format!("{field}:")))
         .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
         .unwrap_or_else(|| panic!("no {field} in /proc/self/status"))
+}
+
+/// A trace JSON of the wrong shape is refused with what was expected, at the
+/// trace, at its data and at a column.
+#[test]
+fn a_malformed_trace_json_names_what_it_expected() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let cases = [
+        ("[]", "struct SimTrace"),
+        (
+            r#"{"times": [0.0], "names": ["x"], "data": 5}"#,
+            "a sequence of data columns",
+        ),
+        (
+            r#"{"times": [0.0], "names": ["x"], "data": [5]}"#,
+            "a data column",
+        ),
+    ];
+    for (text, expected) in cases {
+        let path = temp.path().join("malformed.json");
+        std::fs::write(&path, text).expect("write JSON");
+        let error = TraceStore::from_trace_json(&path, &spill(temp.path()))
+            .err()
+            .expect("a malformed trace is refused");
+        assert!(format!("{error:#}").contains(expected), "{text}: {error:#}");
+    }
 }
