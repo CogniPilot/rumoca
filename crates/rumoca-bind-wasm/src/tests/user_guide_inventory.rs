@@ -138,7 +138,7 @@ fn require_execution_owner(owner: &str) {
                 "crates/rumoca/tests/suite_examples_smoke/main.rs",
                 "mod guide_cli_contexts;",
             );
-            require_source(".github/workflows/ci.yml", "cargo xtask verify examples");
+            require_examples_in_ci();
         }
         "package-install" => {
             require_source(
@@ -156,7 +156,7 @@ fn require_execution_owner(owner: &str) {
                 "crates/rumoca/tests/suite_examples_smoke/main.rs",
                 "mod guide_cli_contexts;",
             );
-            require_source(".github/workflows/ci.yml", "cargo xtask verify examples");
+            require_examples_in_ci();
         }
         "guide-toml" => require_config_fragment_owner(
             "fn user_guide_toml_fragments_parse_in_their_documented_configuration_context(",
@@ -327,4 +327,15 @@ fn user_guide_inventory_rejects_unknown_or_missing_execution_owners() {
     let profile = serde_json::json!({"classification": "placeholder", "owner": "displayed-output", "scope": "not proof"});
     assert!(profile_owner(&profile, "python", "tools/python.md").is_err());
     assert!(profile_owner(&serde_json::Value::Null, "bash", "tools/cli.md").is_err());
+}
+
+/// The example smoke tests (the guide's CLI contexts) run in CI as part of the
+/// one workspace test build: ci.yml runs `verify workspace`, and that build
+/// carries the examples-smoke-tests feature.
+fn require_examples_in_ci() {
+    require_source(".github/workflows/ci.yml", "cargo xtask verify workspace");
+    require_source(
+        "crates/xtask/src/test_cmd.rs",
+        "\"rumoca/examples-smoke-tests\"",
+    );
 }

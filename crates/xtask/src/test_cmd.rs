@@ -89,16 +89,37 @@ pub(crate) const COVERAGE_TEST_FEATURES: &[&str] =
 /// in-process lock (LSP server tests, singleton sessions) collapse the whole
 /// lane to one busy core. Measured on the 2026-07-30 tree: 4,831 tests in
 /// 32.7s under nextest versus a many-minute serialized tail under libtest.
+///
+/// The feature-gated suites this OS runs (the example smoke tests everywhere;
+/// on Linux also the heavy Solve regressions and the MSL harness unit tests)
+/// are folded into this one nextest build: their features are test-only
+/// markers, so the test profile compiles once instead of once per feature set.
 pub(crate) fn run_workspace_tests(root: &Path) -> Result<()> {
+    crate::modelica_dependency_cache::ensure_example_libraries(root, false)?;
+    let features = combined_test_features(cfg!(target_os = "linux"));
     let mut args = vec!["nextest", "run", "--workspace"];
     args.extend_from_slice(WORKSPACE_TEST_EXCLUDES);
-    args.extend_from_slice(WORKSPACE_TEST_FEATURES);
+    args.extend_from_slice(&["--features", &features, "-E", MSL_SWEEP_DRIVERS_EXCLUDED]);
     run_cargo(root, &args)?;
-    if cfg!(target_os = "linux") {
-        run_cargo(root, MSL_HARNESS_UNIT_TEST_ARGS)?;
-    }
     run_workspace_doctests(root)
 }
+
+/// The Cargo features of the one workspace test build: the workspace's own
+/// feature-selected regressions, the example smoke tests, and on Linux the
+/// heavy Solve regressions and the MSL harness unit tests. Each is an empty
+/// marker that only enables test targets or tests, never library code.
+pub(crate) fn combined_test_features(linux: bool) -> String {
+    let mut features = vec!["rumoca/msl-sim-tests", "rumoca/examples-smoke-tests"];
+    if linux {
+        features.extend(["rumoca/heavy-solve-tests", "rumoca-test-msl/msl-full-test"]);
+    }
+    features.join(",")
+}
+
+/// The two MSL harness tests that are the MSL sweep itself, not unit tests;
+/// the MSL jobs run them. Every other test of the build runs.
+pub(crate) const MSL_SWEEP_DRIVERS_EXCLUDED: &str = "not (test(=balance_pipeline::balance_pipeline_core::test_msl_all) \
+     | test(=balance_pipeline::balance_pipeline_merge::test_msl_merge_and_gate))";
 
 /// The `rumoca-test-msl` harness unit tests that need no MSL cache: the
 /// checked quality baseline, the quality gate and its migrations, the
@@ -216,4 +237,25 @@ fn resolve_from_path(bin: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One build carries every test-only feature marker: the MSL simulation
+    /// and example smoke markers everywhere, plus the heavy Solve and MSL
+    /// harness markers on Linux, where those jobs run.
+    #[test]
+    fn the_combined_build_carries_each_test_feature_once() {
+        assert_eq!(
+            combined_test_features(false),
+            "rumoca/msl-sim-tests,rumoca/examples-smoke-tests"
+        );
+        assert_eq!(
+            combined_test_features(true),
+            "rumoca/msl-sim-tests,rumoca/examples-smoke-tests,\
+             rumoca/heavy-solve-tests,rumoca-test-msl/msl-full-test"
+        );
+    }
 }

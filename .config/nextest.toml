@@ -1,0 +1,9 @@
+# The MSL harness tests (rumoca-test-msl's msl_tests) share the staged MSL
+# cache under target/msl, which a cold-cache test may reset; nextest runs each
+# test in its own process, so run them one at a time.
+[test-groups]
+msl-harness = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'package(rumoca-test-msl) & binary(msl_tests)'
+test-group = 'msl-harness'
