@@ -477,6 +477,17 @@ impl MeHostState {
         time: f64,
         states: &[f64],
     ) -> Result<(), MeSessionError> {
+        self.record_from_off_point(role, time, time, states)
+    }
+
+    /// Hold a checked event-left value for a nominal within the root bracket.
+    pub(super) fn record_from_off_point(
+        &mut self,
+        role: TraceObservationRole,
+        observation_time: f64,
+        evaluation_time: f64,
+        states: &[f64],
+    ) -> Result<(), MeSessionError> {
         if !self.options.records_trace() {
             return Ok(());
         }
@@ -494,8 +505,8 @@ impl MeHostState {
             time: *accepted_time,
             states: accepted_states,
         };
-        trace.record_with::<MeSessionError, _>(role, time, |names| {
-            anchor.observe_at(time, states, names)
+        trace.record_with::<MeSessionError, _>(role, observation_time, |names| {
+            anchor.observe_at(evaluation_time, states, names)
         })?;
         Ok(())
     }

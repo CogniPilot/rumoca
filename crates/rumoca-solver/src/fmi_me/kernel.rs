@@ -228,6 +228,11 @@ pub struct SolveMeKernel {
     frozen_indicator_positive: Vec<bool>,
     pending_event_pre_y: Option<Vec<f64>>,
     pending_event_pre_p: Option<Vec<f64>>,
+    /// The checked event-left point (time, states) of a located root. The
+    /// event entry reads pre(y) there only when the application-point read
+    /// fails (an arm read past its relation's crossing). Taken by the next
+    /// event entry.
+    event_entry_left: Option<(f64, Vec<f64>)>,
     boundary_event_pre_y: Option<Vec<f64>>,
     boundary_event_pre_p: Option<Vec<f64>>,
 

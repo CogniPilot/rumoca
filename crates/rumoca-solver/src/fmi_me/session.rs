@@ -1440,7 +1440,8 @@ impl MeSimulationSession<'_, '_> {
         // native interval is materialized while it still exists, in coordinate
         // order — pending nominals, then the *checked* event-left point, then
         // the application point.
-        self.materialize_nominals_before(event_time, cursor)?;
+        self.materialize_nominals_before(application.left().time(), cursor)?;
+        self.materialize_nominals_at_left(application.left(), event_time, cursor)?;
         // The row coordinate and the component state/time read are the same
         // point: the checked `MeRootApplication::left()`. Labelling the
         // application observation as left evidence would invent a
@@ -1458,7 +1459,14 @@ impl MeSimulationSession<'_, '_> {
             |backend| backend.truncate_reset(&point),
         )?;
         self.host.retained_interval = None;
-        let completed = self.host.completed_integrator_step()?;
+        self.host
+            .kernel
+            .borrow_mut()?
+            .set_event_entry_left(application.left().time(), application.left().states());
+        let completed = self.host.completed_integrator_step();
+        // Only this root's event entry reads the left point.
+        self.host.kernel.borrow_mut()?.clear_event_entry_left();
+        let completed = completed?;
         if completed.terminate_simulation {
             self.host
                 .record_from_component(TraceObservationRole::Nominal, self.host.time)?;
@@ -1641,11 +1649,34 @@ impl MeSimulationSession<'_, '_> {
 
     // -- observation ownership ---------------------------------------------
 
-    /// Materialize every pending soft observation strictly before `boundary`.
-    ///
-    /// An observation that coincides with `boundary` is deliberately left in
-    /// the cursor: the master loop revisits it after any event at that
-    /// coordinate settles, so the exact coordinate carries the settled value.
+    /// Nominal points from the checked event-left point up to the event lie
+    /// inside the root's localization tolerance. The interpolant there can
+    /// already be past the crossing while the relation still holds its
+    /// pre-event value. Hold the value from the checked left time and states.
+    fn materialize_nominals_at_left(
+        &mut self,
+        left: &MeContinuousPoint,
+        boundary: f64,
+        cursor: &mut MeOutputCursor,
+    ) -> Result<(), MeSessionError> {
+        while let Some(observation) = cursor.peek() {
+            if observation >= boundary {
+                return Ok(());
+            }
+            self.host.record_from_off_point(
+                TraceObservationRole::Nominal,
+                observation,
+                left.time(),
+                left.states(),
+            )?;
+            cursor.advance();
+        }
+        Ok(())
+    }
+
+    /// Materialize pending soft observations strictly before the boundary.
+    /// The master revisits an observation exactly at the boundary after the
+    /// event settles so that it carries the settled value.
     fn materialize_nominals_before(
         &mut self,
         boundary: f64,

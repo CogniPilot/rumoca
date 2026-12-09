@@ -428,10 +428,43 @@ impl SolveMeKernel {
         Ok(())
     }
 
-    /// Capture the component's own pre-event values before relation-memory
-    /// overrides are consumed by Event Mode.
+    /// Name the checked event-left point of the root about to be applied, so
+    /// an invalid pre-event arm can be evaluated on its checked side.
+    pub(crate) fn set_event_entry_left(&mut self, time: f64, states: &[f64]) {
+        self.event_entry_left = Some((time, states.to_vec()));
+    }
+
+    pub(crate) fn clear_event_entry_left(&mut self) {
+        self.event_entry_left = None;
+    }
+
+    /// Capture the component's own pre-event values before Event Mode.
     pub(super) fn capture_event_entry(&mut self) -> Result<(), MeError> {
-        let pre_y = self.solver_y_at_time(self.time)?;
+        use crate::runtime::solve_ops::RuntimeSolveError;
+
+        let left = self.event_entry_left.take();
+        let evaluated =
+            self.with_delay_evaluation_params(self.time, &self.states, |params| {
+                self.evaluate_full_solver_y(self.time, params)
+            })??;
+        let pre_y = match (evaluated, left) {
+            (Ok(pre_y), _) => pre_y,
+            // The application point lies past the crossing; where the
+            // pre-event relations cannot be evaluated there (an arm read past
+            // its relation's crossing), pre() of the non-state lanes is their
+            // left limit at the checked event-left point. The state prefix
+            // stays the application states, the event-entry coordinate the
+            // crossing classification and the right-limit pass take.
+            (Err(RuntimeSolveError::NonFiniteValue { .. }), Some((time, states))) => {
+                let application = std::mem::replace(&mut self.states, states);
+                let pre_y = self.solver_y_at_time(time);
+                self.states = application;
+                let mut pre_y = pre_y?;
+                pre_y[..self.state_count].copy_from_slice(&self.states);
+                pre_y
+            }
+            (Err(error), _) => return Err(error.into()),
+        };
         self.pending_event_pre_y = Some(pre_y);
         self.pending_event_pre_p = Some(self.params.clone());
         Ok(())
@@ -782,13 +815,7 @@ impl SolveMeKernel {
         } = source
             .take()
             .expect("all fallible checks precede source transfer");
-        tracing::debug!(
-            target: "rumoca_solver::root_plan",
-            root = ?root_location,
-            roots = runtime.root_condition_count(),
-            indicators = indicator_plan.len(),
-            "component event-indicator table"
-        );
+        Self::trace_root_plan(&runtime, &root_location, &indicator_plan);
         Ok(Self {
             #[cfg(feature = "native-wasm")]
             native_transport,
@@ -832,6 +859,7 @@ impl SolveMeKernel {
             frozen_indicator_positive: scratch.frozen_indicator_positive,
             pending_event_pre_y: None,
             pending_event_pre_p: None,
+            event_entry_left: None,
             boundary_event_pre_y: None,
             boundary_event_pre_p: None,
             derivative_cache: RefCell::new(None),
@@ -845,6 +873,20 @@ impl SolveMeKernel {
             visible_report: OnceCell::new(),
             settled_initialization_y: None,
         })
+    }
+
+    fn trace_root_plan(
+        runtime: &SolveRuntime,
+        root_location: &rumoca_ir_solve::fmi::RootLocationPlan,
+        indicator_plan: &FmiIndicatorPlan,
+    ) {
+        tracing::debug!(
+            target: "rumoca_solver::root_plan",
+            root = ?root_location,
+            roots = runtime.root_condition_count(),
+            indicators = indicator_plan.len(),
+            "component event-indicator table"
+        );
     }
 
     #[cfg(feature = "native-wasm")]
@@ -1097,13 +1139,27 @@ impl SolveMeKernel {
     }
 
     fn solver_y_at_parameters(&self, time: f64, params: &[f64]) -> Result<Vec<f64>, MeError> {
+        self.evaluate_full_solver_y(time, params)?
+            .map_err(MeError::from)
+    }
+
+    /// Keep failures from refreshing the seed or calling the native component
+    /// separate from failures while evaluating the full solver vector.
+    fn evaluate_full_solver_y(
+        &self,
+        time: f64,
+        params: &[f64],
+    ) -> Result<Result<Vec<f64>, crate::runtime::solve_ops::RuntimeSolveError>, MeError> {
         #[cfg(feature = "native-wasm")]
         if self.native_transport.is_some() {
-            return self.native_coordinate(time, &self.solver_y_guess.borrow(), params);
+            return self
+                .native_coordinate(time, &self.solver_y_guess.borrow(), params)
+                .map(Ok);
         }
         let settle = self.numerics_settle();
         self.with_callback_solver_y(time, |guess, _| {
-            self.runtime
+            Ok(self
+                .runtime
                 .full_solver_y_with_guess_certified(
                     time,
                     &self.states,
@@ -1112,8 +1168,7 @@ impl SolveMeKernel {
                     settle.tol,
                     settle.max_iters,
                 )
-                .map(|()| guess.clone())
-                .map_err(MeError::from)
+                .map(|()| guess.clone()))
         })
     }
 
