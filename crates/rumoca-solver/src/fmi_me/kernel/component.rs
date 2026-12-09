@@ -815,13 +815,7 @@ impl SolveMeKernel {
         } = source
             .take()
             .expect("all fallible checks precede source transfer");
-        tracing::debug!(
-            target: "rumoca_solver::root_plan",
-            root = ?root_location,
-            roots = runtime.root_condition_count(),
-            indicators = indicator_plan.len(),
-            "component event-indicator table"
-        );
+        Self::trace_root_plan(&runtime, &root_location, &indicator_plan);
         Ok(Self {
             #[cfg(feature = "native-wasm")]
             native_transport,
@@ -879,6 +873,20 @@ impl SolveMeKernel {
             visible_report: OnceCell::new(),
             settled_initialization_y: None,
         })
+    }
+
+    fn trace_root_plan(
+        runtime: &SolveRuntime,
+        root_location: &rumoca_ir_solve::fmi::RootLocationPlan,
+        indicator_plan: &FmiIndicatorPlan,
+    ) {
+        tracing::debug!(
+            target: "rumoca_solver::root_plan",
+            root = ?root_location,
+            roots = runtime.root_condition_count(),
+            indicators = indicator_plan.len(),
+            "component event-indicator table"
+        );
     }
 
     #[cfg(feature = "native-wasm")]
