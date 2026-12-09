@@ -403,6 +403,27 @@ impl SolveMeKernel {
         Ok(true)
     }
 
+    /// Whether the component, at its current time and states, lies on the
+    /// other side of a root surface than its last completed point froze.
+    ///
+    /// The indicators reuse the settled view of a derivative evaluation just
+    /// made at that point. `false` where they cannot be read, and before the
+    /// first completed point.
+    pub(crate) fn departs_frozen_domains(&mut self) -> bool {
+        let count = self.indicator_plan.len();
+        if count == 0 || self.frozen_indicator_positive.len() != count {
+            return false;
+        }
+        let mut indicators = std::mem::take(&mut self.indicator_value_scratch);
+        let departs = self.event_indicators_into(&mut indicators).is_ok()
+            && indicators
+                .iter()
+                .zip(&self.frozen_indicator_positive)
+                .any(|(indicator, positive)| (*indicator > 0.0) != *positive);
+        self.indicator_value_scratch = indicators;
+        departs
+    }
+
     /// Seed the domain cache after Event Mode from the settled component state.
     ///
     /// A typed relation-memory target decides an exact-zero `Previous` root;
