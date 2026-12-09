@@ -360,21 +360,22 @@ impl MeIntegratorBackend for Rk45Integrator {
                     "the embedded error estimate is not finite",
                 ));
             }
+            // A stage past a root surface the step's end is not past: the
+            // held relation's model there bent the step back, and neither
+            // end shows the crossing. Retake it shorter, at most up to that
+            // stage, until its end lies past the surface or no stage does.
+            if error_norm <= 1.0
+                && retakes < MAX_DEPARTURE_RETAKES
+                && let Some(abscissa) = departure
+                && let Some(retry) =
+                    bounded_departure_retake(request.current().time(), step, abscissa)
+            {
+                retakes += 1;
+                self.fsal_time = None;
+                step = retry;
+                continue;
+            }
             if error_norm <= 1.0 {
-                // A stage past a root surface the step's end is not past: the
-                // held relation's model there bent the step back, and neither
-                // end shows the crossing. Retake it shorter, at most up to that
-                // stage, until its end lies past the surface or no stage does.
-                if let Some(abscissa) = departure
-                    && retakes < MAX_DEPARTURE_RETAKES
-                    && let Some(retry) =
-                        bounded_departure_retake(request.current().time(), step, abscissa)
-                {
-                    retakes += 1;
-                    self.fsal_time = None;
-                    step = retry;
-                    continue;
-                }
                 return self.retain_interval(request.current(), step, error_norm);
             }
             self.fsal_time = None;
