@@ -51,6 +51,14 @@ pub(super) fn lower_dae_with_host_driven_inputs(
         .map(|lowered| lowered.into_model())
 }
 
+/// Lower the scalar Solve model for an export whose caller owns input writes.
+pub fn lower_correlated_for_host_export<'source>(
+    model: &'source dae::Dae,
+    opts: &SimOptions,
+) -> Result<rumoca_phase_solve::LoweredSolveModel<'source>, SimulationDiagnosticError> {
+    lower_correlated_for_host_driven_inputs(model, opts, RefreshProfile::Scalar)
+}
+
 /// Native and GPU preparation share this explicit host pre-write contract.
 pub(super) fn lower_correlated_for_host_driven_inputs<'source>(
     model: &'source dae::Dae,

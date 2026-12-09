@@ -643,6 +643,34 @@ end K;
 }
 
 #[test]
+fn casadi_ode_keeps_unbound_input_in_rhs_signature() {
+    let result = Compiler::new()
+        .model("Driven")
+        .compile_str(
+            "model Driven input Real u; Real x(start=2, fixed=true); equation der(x)=u; end Driven;",
+            "Driven.mo",
+        )
+        .expect("input-driven model should compile");
+    let bundle = TargetBundle::load("casadi-ode").expect("built-in CasADi target");
+    let manifest = bundle.parse_manifest().expect("CasADi manifest");
+    let out_dir = tempfile::tempdir().expect("temp output dir");
+
+    compile_manifest_target(
+        &result,
+        "Driven",
+        &bundle,
+        &manifest,
+        Some(out_dir.path().to_path_buf()),
+        EmissionPolicy::reviewable(),
+    )
+    .expect("CasADi receives an unbound input from the caller");
+    let generated = std::fs::read_to_string(out_dir.path().join("Driven_casadi_ode.py"))
+        .expect("read generated CasADi source");
+    assert!(generated.contains("N_U = 1"));
+    assert!(generated.contains("def _build_rhs():"));
+}
+
+#[test]
 fn cuda_ode_builtin_target_generates_level_one_scalar_matmul_skeleton() {
     let result = compile_matmul_derivative_target_demo();
     let bundle = TargetBundle::load("cuda-ode").expect("load built-in cuda-ode target");
