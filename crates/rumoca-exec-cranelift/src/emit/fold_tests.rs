@@ -1697,3 +1697,85 @@ fn outlined_directional_conditional_preserves_seed_laziness_and_staged_output() 
         assert_eq!(output, [3.0, 7.0]);
     }
 }
+
+#[test]
+fn outlined_assignment_slices_preserve_commits_and_stop_at_first_fault() {
+    let condition = vec![
+        LinearOp::Const { dst: 0, value: 1.0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let active = vec![
+        LinearOp::LoadY { dst: 0, index: 0 },
+        LinearOp::LoadY { dst: 1, index: 5 },
+        LinearOp::LoadIndexedRegister {
+            dst: 2,
+            base: 0,
+            stride: 1,
+            dimensions: vec![1].into(),
+            indices: vec![rumoca_ir_solve::TensorIndex::Runtime(1)].into(),
+        },
+        LinearOp::StoreOutput { src: 2 },
+    ];
+    let fallback = vec![
+        LinearOp::Const {
+            dst: 0,
+            value: -1.0,
+        },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let conditional = Arc::new(
+        rumoca_ir_solve::FunctionConditionalProgram::checked(
+            0,
+            [1],
+            [(condition, active)],
+            fallback,
+        )
+        .expect("checked assignment conditional"),
+    );
+    let mut conditional_row: Vec<_> = (0..8)
+        .map(|dst_start| LinearOp::FunctionConditional {
+            dst_start,
+            capture_start: 0,
+            program: conditional.clone(),
+        })
+        .collect();
+    conditional_row.push(LinearOp::StoreOutput { src: 7 });
+    let read_first = vec![
+        LinearOp::LoadY { dst: 0, index: 0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let rows = [
+        vec![
+            LinearOp::Const {
+                dst: 0,
+                value: 11.0,
+            },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+        read_first.clone(),
+        read_first.clone(),
+        read_first,
+        conditional_row,
+        vec![
+            LinearOp::LoadY { dst: 0, index: 4 },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+    ];
+    let schedule = compile_assignment_schedule(&rows, &[0, 1, 2, 3, 4, 6]).unwrap();
+    assert_eq!(schedule.slices.len(), 2);
+
+    let mut values = [0.0, 0.0, 0.0, 0.0, 19.0, 2.0, 23.0];
+    let error = schedule.call(&mut values, &[], 0.0).unwrap_err();
+    assert!(matches!(
+        error,
+        CompileError::SourceOperation {
+            kind: crate::NativeSourceFault::TensorIndex,
+            ..
+        }
+    ));
+    assert_eq!(values, [11.0, 11.0, 11.0, 11.0, 19.0, 2.0, 23.0]);
+
+    values[5] = 1.0;
+    schedule.call(&mut values, &[], 0.0).unwrap();
+    assert_eq!(values, [11.0, 11.0, 11.0, 11.0, 11.0, 1.0, 11.0]);
+}

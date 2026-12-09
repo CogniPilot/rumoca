@@ -280,7 +280,7 @@ pub(crate) struct CompiledResidualRows {
 
 pub(crate) struct CompiledAssignmentSchedule {
     _pure_calls: Option<Rc<typed_program::CompiledPureCallTable>>,
-    jit: AssignmentScheduleFn,
+    slices: Vec<AssignmentScheduleFn>,
     scratch: scratch::ScratchOwner,
     input_requirements: InputRequirements,
     required_y_len: usize,
@@ -309,12 +309,15 @@ impl CompiledAssignmentSchedule {
             )));
         }
         with_active_external_tables(external_tables, || {
-            // SAFETY: compilation validates every input load and target offset;
-            // the checks above establish both against these exact slices.
-            let status = self
-                .scratch
-                .invoke(|arena| unsafe { (self.jit)(y.as_mut_ptr(), p.as_ptr(), t, arena) });
-            status::check(status)
+            for slice in &self.slices {
+                // SAFETY: compilation validates every input load and target offset;
+                // the checks above establish both against these exact slices.
+                let status = self
+                    .scratch
+                    .invoke(|arena| unsafe { slice(y.as_mut_ptr(), p.as_ptr(), t, arena) });
+                status::check(status)?;
+            }
+            Ok(())
         })
     }
 
@@ -738,7 +741,7 @@ const RESIDUAL_CHUNK_THRESHOLD: usize = 16_000;
 const RESIDUAL_CHUNK_OPS: usize = 4_000;
 const RESIDUAL_BATCH_OPS: usize = 12_000;
 static NEXT_FOLD_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
-static NEXT_DIRECTIONAL_CONDITIONAL_ID: AtomicUsize = AtomicUsize::new(0);
+static NEXT_OUTLINED_CONDITIONAL_ID: AtomicUsize = AtomicUsize::new(0);
 static NEXT_RESIDUAL_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ASSIGNMENT_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -1078,12 +1081,15 @@ fn compile_assignment_schedule_slices(
         .max()
         .map_or(0, |index| index.saturating_add(1));
     let mut emitter = CraneliftEmitter::new(pure_calls.clone())?;
-    let func_id = emitter.compile_assignment_schedule(rows, target_y_indices)?;
+    let functions = emitter.compile_assignment_schedule(rows, target_y_indices)?;
     finalize_jit_module(&mut emitter.module)?;
-    let jit = finalized_assignment_schedule_fn(&emitter.module, func_id)?;
+    let slices = functions
+        .into_iter()
+        .map(|function| finalized_assignment_schedule_fn(&emitter.module, function))
+        .collect::<Result<_, _>>()?;
     Ok(CompiledAssignmentSchedule {
         _pure_calls: pure_calls,
-        jit,
+        slices,
         scratch: Default::default(),
         input_requirements,
         required_y_len,
@@ -1849,7 +1855,11 @@ impl CraneliftEmitter {
     ) -> Result<FuncId, CompileError> {
         self.ensure_fold_programs(row, kind)?;
         self.ensure_conditional_programs(row, kind)?;
-        let outlined = self.outline_directional_conditionals(row, kind)?;
+        let outlined = if kind.has_seed() {
+            self.outline_closed_conditionals(row, kind)?
+        } else {
+            Vec::new()
+        };
         let pointer_type = self.module.target_config().pointer_type();
 
         let mut signature = self.module.make_signature();
@@ -1937,7 +1947,7 @@ impl CraneliftEmitter {
         Ok(func_id)
     }
 
-    fn outline_directional_conditionals(
+    fn outline_closed_conditionals(
         &mut self,
         row: &[LinearOp],
         kind: RowKind,
@@ -1945,12 +1955,11 @@ impl CraneliftEmitter {
         // Source operation count misses expansion inside directional regions.
         // Split rows that would inline many independent conditional bodies.
         const MIN_OUTLINED_CONDITIONALS: usize = 8;
-        if !kind.has_seed()
-            || row
-                .iter()
-                .filter(|op| matches!(op, LinearOp::FunctionConditional { .. }))
-                .count()
-                < MIN_OUTLINED_CONDITIONALS
+        if row
+            .iter()
+            .filter(|op| matches!(op, LinearOp::FunctionConditional { .. }))
+            .count()
+            < MIN_OUTLINED_CONDITIONALS
         {
             return Ok(Vec::new());
         }
@@ -1966,8 +1975,13 @@ impl CraneliftEmitter {
         }
         eligible
             .map(|(index, program)| {
-                let id = NEXT_DIRECTIONAL_CONDITIONAL_ID.fetch_add(1, Ordering::Relaxed);
-                let name = format!("rumoca_directional_conditional_{id}");
+                let id = NEXT_OUTLINED_CONDITIONAL_ID.fetch_add(1, Ordering::Relaxed);
+                let role = if kind.has_seed() {
+                    "directional"
+                } else {
+                    "assignment"
+                };
+                let name = format!("rumoca_{role}_conditional_{id}");
                 self.compile_conditional_helper(program, kind, &name)
                     .map(|function| (index, function))
             })
@@ -2188,11 +2202,47 @@ impl CraneliftEmitter {
         &mut self,
         rows: &[R],
         target_y_indices: &[usize],
-    ) -> Result<FuncId, CompileError> {
-        for row in rows {
-            self.ensure_fold_programs(row.as_ref(), RowKind::Residual)?;
-            self.ensure_conditional_programs(row.as_ref(), RowKind::Residual)?;
+    ) -> Result<Vec<FuncId>, CompileError> {
+        let outlines = rows
+            .iter()
+            .map(|row| {
+                let row = row.as_ref();
+                self.ensure_fold_programs(row, RowKind::Residual)?;
+                self.ensure_conditional_programs(row, RowKind::Residual)?;
+                self.outline_closed_conditionals(row, RowKind::Residual)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if outlines.iter().all(Vec::is_empty) {
+            return self
+                .compile_assignment_slice(rows, target_y_indices, &outlines)
+                .map(|function| vec![function]);
         }
+        // Expanded schedules keep each issued segment's commit boundary.
+        // A small slice keeps several segments in one native call.
+        const SEGMENTS_PER_SLICE: usize = 4;
+        let mut remaining_targets = target_y_indices;
+        let mut slices = Vec::with_capacity(rows.len().div_ceil(SEGMENTS_PER_SLICE));
+        for (rows, outlines) in rows
+            .chunks(SEGMENTS_PER_SLICE)
+            .zip(outlines.chunks(SEGMENTS_PER_SLICE))
+        {
+            let count = rows
+                .iter()
+                .map(|row| ScalarProgramBlock::program_output_count(row.as_ref()))
+                .sum();
+            let (targets, remaining) = remaining_targets.split_at(count);
+            slices.push(self.compile_assignment_slice(rows, targets, outlines)?);
+            remaining_targets = remaining;
+        }
+        Ok(slices)
+    }
+
+    fn compile_assignment_slice<R: AsRef<[LinearOp]>>(
+        &mut self,
+        rows: &[R],
+        target_y_indices: &[usize],
+        outlines: &[Vec<(usize, FuncId)>],
+    ) -> Result<FuncId, CompileError> {
         let pointer_type = self.module.target_config().pointer_type();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I8));
@@ -2223,7 +2273,7 @@ impl CraneliftEmitter {
             let (y_ptr, p_ptr, t_value) = (params[0], params[1], params[2]);
             let flags = MemFlags::new();
             let mut target_offset = 0usize;
-            for row in rows {
+            for (row, helpers) in rows.iter().zip(outlines) {
                 let row = row.as_ref();
                 // Assignment programs execute sequentially and may overwrite
                 // solver-Y slots read by later programs. Keep load CSE local
@@ -2266,7 +2316,7 @@ impl CraneliftEmitter {
                     fold_carried_versions: Vec::new(),
                     known_constants: HashMap::new(),
                 };
-                row_lower.lower_assignments(row, targets)?;
+                row_lower.lower_assignments(row, targets, helpers)?;
                 target_offset += output_count;
             }
             status::succeed(&mut fb);
@@ -2659,11 +2709,14 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         &mut self,
         row: &[LinearOp],
         targets: &[usize],
+        helpers: &[(usize, FuncId)],
     ) -> Result<(), CompileError> {
         let mut outputs = Vec::with_capacity(targets.len());
-        for op in row {
+        for (index, op) in row.iter().enumerate() {
             self.source_operation = op as *const _;
-            self.lower_assignment_output(op.clone(), &mut outputs)?;
+            if !self.lower_outlined_conditional(index, op, helpers)? {
+                self.lower_assignment_output(op.clone(), &mut outputs)?;
+            }
         }
         if outputs.len() != targets.len() {
             return Err(CompileError::Input(format!(
@@ -2735,26 +2788,36 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         if helpers.is_empty() {
             return self.lower_row_outputs(row, out_ptr);
         }
-        let mut helpers = helpers.iter().peekable();
         let mut out_idx = 0;
         for (index, op) in row.iter().enumerate() {
             self.source_operation = op as *const _;
-            if let Some(&(helper_index, function)) = helpers.peek().copied()
-                && index == helper_index
-                && let LinearOp::FunctionConditional {
-                    dst_start,
-                    capture_start,
-                    program,
-                } = op
-            {
-                helpers.next();
-                let result = self.call_function_conditional(function, *capture_start, program)?;
-                self.load_function_conditional_results(*dst_start, result, program.result_count)?;
-            } else {
+            if !self.lower_outlined_conditional(index, op, helpers)? {
                 out_idx = self.lower_recorded_output(op, out_ptr, out_idx)?;
             }
         }
         Ok(())
+    }
+
+    fn lower_outlined_conditional(
+        &mut self,
+        index: usize,
+        op: &LinearOp,
+        helpers: &[(usize, FuncId)],
+    ) -> Result<bool, CompileError> {
+        let LinearOp::FunctionConditional {
+            dst_start,
+            capture_start,
+            program,
+        } = op
+        else {
+            return Ok(false);
+        };
+        let Ok(slot) = helpers.binary_search_by_key(&index, |&(index, _)| index) else {
+            return Ok(false);
+        };
+        let result = self.call_function_conditional(helpers[slot].1, *capture_start, program)?;
+        self.load_function_conditional_results(*dst_start, result, program.result_count)?;
+        Ok(true)
     }
 
     fn lower_row_outputs_from(
