@@ -74,3 +74,66 @@ fn an_if_equation_without_one_runs_on() {
         "ended at {end} with y {y}"
     );
 }
+
+fn termination(branch: &str) -> (f64, String) {
+    let source = format!(
+        "model Ends\n  Real x(start=0, fixed=true);\nequation\n  der(x)=1;\n{branch}\nend Ends;"
+    );
+    let compiled = Compiler::new()
+        .model("Ends")
+        .compile_str(&source, "review-ends.mo")
+        .expect("compile termination probe");
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 2.0,
+            dt: Some(0.125),
+            ..SimOptions::default()
+        },
+    )
+    .expect("simulate termination probe");
+    let termination = result.termination.expect("model requests termination");
+    (termination.time, termination.message)
+}
+
+#[test]
+fn a_branch_already_true_at_initialization_preserves_message() {
+    let (time, message) =
+        termination("  if x > -1 then terminate(\"already \" + \"true\"); end if;");
+    assert_eq!(time, 0.0);
+    assert_eq!(message, "already true");
+}
+
+#[test]
+fn an_overlapping_elseif_waits_until_the_first_branch_releases_it() {
+    let (time, message) =
+        termination("  if x < 1 then elseif x > 0.25 then terminate(\"second branch\"); end if;");
+    assert!((time - 1.0).abs() < 1e-6, "terminated at {time}");
+    assert_eq!(message, "second branch");
+}
+
+#[test]
+fn a_branch_terminate_in_an_initial_equation_ends_the_run_at_start() {
+    let compiled = Compiler::new()
+        .model("InitialEnds")
+        .compile_str(
+            "model InitialEnds
+              Real x(start=0, fixed=true);
+            initial equation
+              if x > -1 then
+                terminate(\"initial branch\");
+              end if;
+            equation
+              der(x)=1;
+            end InitialEnds;",
+            "review-initial-ends.mo",
+        )
+        .expect("the source has an initial if-equation containing terminate");
+    let result = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+        .expect("simulate initial equation");
+    let termination = result
+        .termination
+        .expect("initial equation requests termination");
+    assert_eq!(termination.time, 0.0);
+    assert_eq!(termination.message, "initial branch");
+}

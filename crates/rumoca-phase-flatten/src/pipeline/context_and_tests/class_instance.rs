@@ -103,6 +103,7 @@ fn process_class_instance_body(
         // Handle other equations (including for-loops that may contain when-equations).
         let mut flattened =
             equations::flatten_equation_with_def_map(ctx, &inst_eq, prefix, def_map)?;
+        flattened.route_branch_terminates(false);
         attach_equation_reference_scopes(&mut flattened, class_data.instance_id)?;
         rewrite_function_overrides_in_flattened(&mut flattened, &rewrite_ctx)?;
         record_component_occurrences(
@@ -158,6 +159,13 @@ fn process_class_instance_body(
 
         let mut flattened =
             equations::flatten_equation_with_def_map(ctx, &inst_eq, prefix, def_map)?;
+        if !flattened.when_chains.is_empty() {
+            return Err(FlattenError::unsupported_equation(
+                "when-equations are not allowed in initial equations (MLS §8.6)",
+                inst_eq.span,
+            ));
+        }
+        flattened.route_branch_terminates(true);
         attach_equation_reference_scopes(&mut flattened, class_data.instance_id)?;
         rewrite_function_overrides_in_flattened(&mut flattened, &rewrite_ctx)?;
         record_component_occurrences(
@@ -178,12 +186,7 @@ fn process_class_instance_body(
             .extend(flattened.assert_equations);
         flat.parameter_branch_selections
             .extend(flattened.parameter_branch_selections);
-        if !flattened.when_chains.is_empty() {
-            return Err(FlattenError::unsupported_equation(
-                "when-equations are not allowed in initial equations (MLS §8.6)",
-                inst_eq.span,
-            ));
-        }
+        flat.when_chains.extend(flattened.when_chains);
     }
 
     // Regular and initial sections have identical lowering semantics; their

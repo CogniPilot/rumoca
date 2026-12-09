@@ -425,12 +425,7 @@ pub(crate) fn flatten_equation_with_def_map(
             Ok(FlattenedEquations {
                 equations: vec![equation],
                 structured_equations,
-                assert_equations: vec![],
-                when_chains: vec![],
-                definite_roots: vec![],
-                branches: vec![],
-                potential_roots: vec![],
-                parameter_branch_selections: vec![],
+                ..Default::default()
             })
         }
 
@@ -1441,7 +1436,7 @@ fn expand_if_equation(
             expand_if_equation(ctx, &rest_blocks, &rest_else, prefix, span, origin, def_map)?;
         for blocks in whens {
             flattened
-                .when_chains
+                .branch_terminates
                 .push(crate::when_equations::flatten_when_blocks(
                     ctx, &blocks, prefix, span, def_map,
                 )?);

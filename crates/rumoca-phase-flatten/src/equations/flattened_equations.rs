@@ -12,6 +12,8 @@ pub(crate) struct FlattenedEquations {
     pub assert_equations: Vec<flat::AssertEquation>,
     /// When-clauses extracted from nested when-equations
     pub when_chains: Vec<flat::WhenChain>,
+    /// Synthesized branch terminates, routed according to the source equation section.
+    pub(super) branch_terminates: Vec<flat::WhenChain>,
     /// Definite roots from Connections.root() calls (MLS §9.4.1).
     /// Stores the qualified path to the overconstrained record.
     pub definite_roots: Vec<String>,
@@ -40,6 +42,7 @@ impl FlattenedEquations {
             .append(&mut other.structured_equations);
         self.assert_equations.append(&mut other.assert_equations);
         self.when_chains.append(&mut other.when_chains);
+        self.branch_terminates.append(&mut other.branch_terminates);
         self.definite_roots.append(&mut other.definite_roots);
         self.branches.append(&mut other.branches);
         self.potential_roots.append(&mut other.potential_roots);
@@ -47,11 +50,40 @@ impl FlattenedEquations {
             .append(&mut other.parameter_branch_selections);
     }
 
+    pub(crate) fn route_branch_terminates(&mut self, initial_section: bool) {
+        for chain in self.branch_terminates.drain(..) {
+            let source = chain.first();
+            let span = source.span;
+            let mut initial = flat::WhenBranch::new(
+                rumoca_core::Expression::BuiltinCall {
+                    function: rumoca_core::BuiltinFunction::Initial,
+                    args: Vec::new(),
+                    span,
+                },
+                span,
+            );
+            // A true branch at startup has no rising edge. Reuse the branch
+            // guard as an action condition on the explicit initial event.
+            initial.add_equation(flat::WhenEquation::conditional(
+                vec![(source.condition.clone(), source.equations.clone())],
+                None,
+                span,
+                "terminate in if-equation",
+            ));
+            self.when_chains
+                .push(flat::WhenChain::new(initial, chain.span()));
+            if !initial_section {
+                self.when_chains.push(chain);
+            }
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.equations.is_empty()
             && self.structured_equations.is_empty()
             && self.assert_equations.is_empty()
             && self.when_chains.is_empty()
+            && self.branch_terminates.is_empty()
             && self.definite_roots.is_empty()
             && self.branches.is_empty()
             && self.potential_roots.is_empty()
