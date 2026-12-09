@@ -63,7 +63,8 @@ mod execution_owners;
 mod owned_parameter_observations;
 mod selected_programs;
 use execution_owners::{
-    DirectionalProgram, EvaluationDirectional, EvaluationPrimal, PrimalProgram, ProgramAnalysis,
+    DerivativeDirectional, DirectionalProgram, EvaluationDirectional, EvaluationPrimal,
+    PrimalProgram, ProgramAnalysis,
 };
 use owned_parameter_observations::OwnedParameterChecks;
 pub(crate) use owned_parameter_observations::{
@@ -334,7 +335,7 @@ struct ScalarExecutionInventory {
     /// (`d(der)/d(y)·v`), lowered to `LinearOp`s with `LoadSeed`. Applied — with a
     /// seed completed by `seed_refresh_derivative_dependencies` — to form
     /// the exact state Jacobian for the state-only BDF path.
-    derivative_jacobian_v: EvaluationDirectional,
+    derivative_jacobian_v: DerivativeDirectional,
     /// Primal state-derivative scalar program `der = f(solver_y, p, t)`. Reversed
     /// by [`Self::reverse_state_derivative_vjp`] to form the reverse-mode VJP
     /// `(∂der/∂[solver_y|p])ᵀ·λ` (Track A scalar reverse core).

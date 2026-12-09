@@ -146,3 +146,42 @@ impl CompiledSolveAssignmentSchedule for Assignment {
         Ok(())
     }
 }
+
+struct CompactDerivative(PreparedComputeBlock);
+
+impl CompiledSolveJacobianExpression for CompactDerivative {
+    fn programs_committing(self: Rc<Self>) -> Option<Rc<dyn crate::CompiledProgramsCommitting>> {
+        None
+    }
+
+    fn call(
+        &self,
+        y: &[f64],
+        p: &[f64],
+        t: f64,
+        seed: &[f64],
+        tables: &[rumoca_core::ExternalTableData],
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        self.0
+            .eval_with_context(
+                y,
+                p,
+                t,
+                RowEvalContext {
+                    seed: Some(seed),
+                    external_tables: Some(tables),
+                    ..Default::default()
+                },
+                out,
+            )
+            .map_err(Into::into)
+    }
+}
+
+pub(crate) fn compute_jacobian(
+    block: &solve::ComputeBlock,
+) -> Result<Rc<dyn CompiledSolveJacobianExpression>, String> {
+    let prepared = PreparedComputeBlock::new(block).map_err(|error| error.to_string())?;
+    Ok(Rc::new(CompactDerivative(prepared)))
+}

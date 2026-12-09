@@ -449,10 +449,8 @@ impl SolveRuntime {
             model,
             execution_backend.as_ref(),
         )?;
-        let derivative_jacobian_v = EvaluationDirectional::prepare(
-            "derivative_jacobian_v",
-            model.artifacts.continuous.full_jacobian_v.clone(),
-            None,
+        let derivative_jacobian_v = DerivativeDirectional::prepare(
+            &model.artifacts.continuous,
             execution_backend.as_ref(),
             primary.map(|primary| &primary.scalar.derivative_jacobian_v),
         )?;

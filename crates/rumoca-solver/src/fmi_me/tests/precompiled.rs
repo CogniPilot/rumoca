@@ -422,3 +422,111 @@ fn precompiled_jacobian_hooks_keep_owner_identity_and_refuse_replacement() {
         "a Jacobian owner does not answer expression requests"
     );
 }
+
+#[test]
+fn compact_derivative_hook_requires_the_exact_owner() {
+    let mut model = model();
+    let source = std::sync::Arc::new(solve::ComputeBlock::from_scalar_program_block(
+        std::mem::take(&mut model.artifacts.continuous.full_jacobian_v),
+    ));
+    model.artifacts.continuous.compact_full_jacobian_v = Some(source.clone());
+    let mut builder = PrecompiledSolveBackendBuilder::new(&model).unwrap();
+    builder
+        .compact_derivative_jacobian(&source, Rc::new(MarkerJacobian))
+        .unwrap();
+    assert!(
+        builder
+            .compact_derivative_jacobian(&source, Rc::new(MarkerJacobian))
+            .is_err()
+    );
+
+    let backend = builder.finish();
+    let retained = model.clone();
+    let hook = backend
+        .compile_compute_jacobian_expression(
+            retained
+                .artifacts
+                .continuous
+                .compact_full_jacobian_v
+                .as_deref()
+                .unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+    let mut out = [0.0; 2];
+    hook.call(&[0.0; 2], &[], 0.0, &[0.0; 2], &[], &mut out)
+        .unwrap();
+    assert_eq!(out, [7.0; 2]);
+    assert!(
+        backend
+            .compile_compute_jacobian_expression(&source.as_ref().clone())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn fmi_directional_uses_the_compact_derivative_or_its_fallback() {
+    use crate::runtime::solve_runtime::test_kernels;
+
+    struct Backend {
+        source: std::sync::Arc<solve::ComputeBlock>,
+        admit: bool,
+        compact_requests: Cell<usize>,
+    }
+    impl SolveExecutionBackend for Backend {
+        fn compile_expression(
+            &self,
+            rows: &solve::ScalarProgramBlock,
+        ) -> Result<Rc<dyn CompiledSolveExpression>, crate::CompileRefusal> {
+            test_kernels::expression(rows).map_err(Into::into)
+        }
+
+        fn compile_jacobian_expression(
+            &self,
+            rows: &solve::ScalarProgramBlock,
+        ) -> Result<Rc<dyn CompiledSolveJacobianExpression>, crate::CompileRefusal> {
+            test_kernels::jacobian(rows).map_err(Into::into)
+        }
+
+        fn compile_compute_jacobian_expression(
+            &self,
+            source: &solve::ComputeBlock,
+        ) -> Result<Option<Rc<dyn CompiledSolveJacobianExpression>>, String> {
+            if !std::ptr::eq(self.source.as_ref(), source) {
+                return Ok(None);
+            }
+            self.compact_requests.set(self.compact_requests.get() + 1);
+            if self.admit {
+                test_kernels::compute_jacobian(source).map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+    }
+    let mut model = model();
+    let source = std::sync::Arc::new(solve::ComputeBlock::from_scalar_program_block(
+        std::mem::take(&mut model.artifacts.continuous.full_jacobian_v),
+    ));
+    model.artifacts.continuous.compact_full_jacobian_v = Some(source.clone());
+    for admit in [true, false] {
+        let backend = Rc::new(Backend {
+            source: source.clone(),
+            admit,
+            compact_requests: Cell::new(0),
+        });
+        let mut kernel = SolveMeKernel::instantiate_with_execution_backend(
+            MeModelSource::fixture(&model),
+            &fixture_instance_config(),
+            Some(MeExecutionBackend::new(backend.clone())),
+        )
+        .unwrap();
+        kernel.set_continuous_states(&[0.25, -1.5]).unwrap();
+        let mut sensitivity = vec![f64::NAN; 2];
+        kernel
+            .get_directional_derivative(&[2.0, -3.0], &mut sensitivity)
+            .unwrap();
+        assert_eq!(sensitivity, [-3.0, -8.0]);
+        assert_eq!(backend.compact_requests.get(), 1);
+    }
+}

@@ -284,3 +284,98 @@ fn evaluation_directional_preserves_compact_lowering_and_explicit_reference() {
         "compact admission must not request a scalar JVP"
     );
 }
+
+pub(super) struct WholeDerivativeBackend {
+    pub(super) admit: Result<bool, &'static str>,
+    pub(super) scalar_preparations: Cell<usize>,
+}
+
+impl SolveExecutionBackend for WholeDerivativeBackend {
+    fn compile_expression(
+        &self,
+        block: &solve::ScalarProgramBlock,
+    ) -> Result<Rc<dyn CompiledSolveExpression>, crate::CompileRefusal> {
+        test_kernels::expression(block).map_err(Into::into)
+    }
+
+    fn compile_assignment_schedule(
+        &self,
+        source: &solve::ComputeBlock,
+        owners: &solve::ContinuousRefreshOwners,
+        schedule: &solve::ExactRefreshAssignmentSchedule,
+    ) -> Result<Rc<dyn CompiledSolveAssignmentSchedule>, String> {
+        test_kernels::ReferenceBackend.compile_assignment_schedule(source, owners, schedule)
+    }
+
+    fn compile_compute_jacobian_expression(
+        &self,
+        block: &solve::ComputeBlock,
+    ) -> Result<Option<Rc<dyn CompiledSolveJacobianExpression>>, String> {
+        if !self.admit.map_err(str::to_owned)? {
+            return Ok(None);
+        }
+        test_kernels::compute_jacobian(block).map(Some)
+    }
+
+    fn compile_jacobian_expression(
+        &self,
+        block: &solve::ScalarProgramBlock,
+    ) -> Result<Rc<dyn CompiledSolveJacobianExpression>, crate::CompileRefusal> {
+        self.scalar_preparations
+            .set(self.scalar_preparations.get() + 1);
+        test_kernels::jacobian(block).map_err(Into::into)
+    }
+}
+
+#[test]
+fn derivative_owner_prepares_only_the_selected_path() {
+    let scalar = spanned_block(
+        vec![vec![
+            solve::LinearOp::LoadSeed { dst: 0, index: 1 },
+            solve::LinearOp::StoreOutput { src: 0 },
+        ]],
+        "derivative-owner.mo",
+    );
+    let artifacts = solve::ContinuousSolveArtifacts {
+        compact_full_jacobian_v: Some(std::sync::Arc::new(
+            solve::ComputeBlock::from_scalar_program_block(scalar),
+        )),
+        ..Default::default()
+    };
+    for (admit, expected_scalar_preparations) in
+        [(Ok(true), 0), (Ok(false), 1), (Err("derivative error"), 0)]
+    {
+        let backend = Rc::new(WholeDerivativeBackend {
+            admit,
+            scalar_preparations: Cell::new(0),
+        });
+        let adapter: Rc<dyn SolveExecutionBackend> = backend.clone();
+        let owner = DerivativeDirectional::prepare(&artifacts, Some(&adapter), None);
+        assert_eq!(
+            backend.scalar_preparations.get(),
+            expected_scalar_preparations
+        );
+        if admit.is_err() {
+            assert!(
+                matches!(owner, Err(EvalSolveError::CompiledExecution { span: Some(span), message })
+                if span == test_span("derivative-owner.mo") && message.contains("derivative error"))
+            );
+            continue;
+        }
+        let mut actual = [0.0];
+        owner
+            .unwrap()
+            .eval(
+                solve_eval::JacobianEvalInputs {
+                    y: &[],
+                    p: &[],
+                    t: 0.0,
+                    seed: &[2.0, -4.0],
+                },
+                RowEvalContext::default(),
+                &mut actual,
+            )
+            .unwrap();
+        assert_eq!(actual, [-4.0]);
+    }
+}

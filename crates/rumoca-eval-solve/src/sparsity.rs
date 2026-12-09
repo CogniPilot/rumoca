@@ -222,11 +222,18 @@ fn derive_structural_artifacts(
             algebraic_invalidates_earlier,
             manifold,
             manifold_projection,
-            derive_optional_scalar_pattern(
-                &artifacts.continuous.full_jacobian_v,
-                problem.continuous.derivative_rhs.len()?,
-                full_columns,
-            )?,
+            match &artifacts.continuous.compact_full_jacobian_v {
+                Some(block) => derive_optional_compute_pattern(
+                    block,
+                    problem.continuous.derivative_rhs.len()?,
+                    full_columns,
+                )?,
+                None => derive_optional_scalar_pattern(
+                    &artifacts.continuous.full_jacobian_v,
+                    problem.continuous.derivative_rhs.len()?,
+                    full_columns,
+                )?,
+            },
         )
         .with_algebraic_output_evaluations(
             &problem.continuous.algebraic_projection_plan,

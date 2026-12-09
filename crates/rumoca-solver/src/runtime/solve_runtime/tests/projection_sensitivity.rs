@@ -682,3 +682,93 @@ fn reverse_implicit_residual_vjp_transposes_forward_jvp() {
         "test point should produce a nonzero pairing"
     );
 }
+
+#[test]
+fn compact_and_scalar_derivative_dispatch_preserve_settled_seeds() {
+    use super::compact_owner_preparation::WholeDerivativeBackend;
+    let mut model = projection_coupled_state_model(2.0);
+    let source = std::mem::take(&mut model.artifacts.continuous.full_jacobian_v);
+    model.artifacts.continuous.compact_full_jacobian_v = Some(std::sync::Arc::new(
+        solve::ComputeBlock::from_scalar_program_block(source),
+    ));
+    for admit in [true, false] {
+        let backend = Rc::new(WholeDerivativeBackend {
+            admit: Ok(admit),
+            scalar_preparations: Default::default(),
+        });
+        let runtime = SolveRuntime::new_fixture_with_backend(&model, backend)
+            .expect("derivative owner prepares");
+        let mut out = [f64::NAN];
+        runtime
+            .eval_state_jacobian_v_ad_into(
+                AlgebraicLinearization {
+                    t: 0.0,
+                    params: &[],
+                    settle: AlgebraicSettle {
+                        tol: 1.0e-12,
+                        max_iters: 32,
+                    },
+                },
+                &[3.0],
+                &[-3.0],
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(out, [-6.0]);
+        let owner = &runtime
+            .scalar_execution()
+            .unwrap()
+            .scalar
+            .derivative_jacobian_v;
+        assert_eq!(
+            matches!(owner, DerivativeDirectional::Compact { .. }),
+            admit
+        );
+    }
+}
+
+#[test]
+fn derivative_owner_applies_a_nonunit_parameter_seed_after_projection() {
+    use super::compact_owner_preparation::WholeDerivativeBackend;
+    use solve::LinearOp::{LoadSeed, LoadY, StoreOutput};
+
+    let mut model = parameter_projection_model();
+    model.problem.continuous.derivative_rhs =
+        solve::ComputeBlock::from_scalar_program_block(spanned_block(
+            vec![vec![LoadY { dst: 0, index: 1 }, StoreOutput { src: 0 }]],
+            "parameter_derivative.mo",
+        ));
+    let jvp = spanned_block(
+        vec![vec![LoadSeed { dst: 0, index: 1 }, StoreOutput { src: 0 }]],
+        "parameter_derivative_jvp.mo",
+    );
+    model.artifacts.continuous.compact_full_jacobian_v = Some(std::sync::Arc::new(
+        solve::ComputeBlock::from_scalar_program_block(jvp),
+    ));
+    derive_test_structural_artifacts(&mut model);
+
+    for admit in [true, false] {
+        let backend = Rc::new(WholeDerivativeBackend {
+            admit: Ok(admit),
+            scalar_preparations: Default::default(),
+        });
+        let runtime = SolveRuntime::new_fixture_with_backend(&model, backend).unwrap();
+        let mut out = [f64::NAN];
+        runtime
+            .eval_full_jacobian_v_ad_into(
+                AlgebraicLinearization {
+                    t: 0.0,
+                    params: &[4.0],
+                    settle: AlgebraicSettle {
+                        tol: 1.0e-12,
+                        max_iters: 8,
+                    },
+                },
+                &[3.0],
+                &[2.0, 0.0, -3.0],
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(out, [-1.0]);
+    }
+}

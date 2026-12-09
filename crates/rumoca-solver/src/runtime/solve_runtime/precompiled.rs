@@ -1,6 +1,6 @@
 //! Retained model hooks for a runtime compiled independently of the model.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use rumoca_ir_solve as solve;
 
@@ -15,6 +15,11 @@ struct Hook<T: ?Sized> {
 }
 
 struct Hooks<T: ?Sized>(Vec<Hook<T>>);
+
+type CompactJacobianHook = (
+    Arc<solve::ComputeBlock>,
+    Rc<dyn CompiledSolveJacobianExpression>,
+);
 
 impl<T: ?Sized> Default for Hooks<T> {
     fn default() -> Self {
@@ -58,6 +63,7 @@ pub struct PrecompiledSolveBackendBuilder {
     calls: solve::SolvePureCallTable,
     expressions: Hooks<dyn CompiledSolveExpression>,
     jacobians: Hooks<dyn CompiledSolveJacobianExpression>,
+    compact_derivative_jacobian: Option<CompactJacobianHook>,
     pure_call_execution: Option<Rc<dyn rumoca_eval_solve::PureCallExecution>>,
 }
 
@@ -78,6 +84,7 @@ impl PrecompiledSolveBackendBuilder {
             calls: model.pure_calls.clone(),
             expressions: Hooks::default(),
             jacobians: Hooks::default(),
+            compact_derivative_jacobian: None,
             pure_call_execution: None,
         })
     }
@@ -96,6 +103,19 @@ impl PrecompiledSolveBackendBuilder {
         callable: Rc<dyn CompiledSolveJacobianExpression>,
     ) -> Result<(), String> {
         self.jacobians.insert(source, callable)
+    }
+
+    /// Bind a whole-output evaluator to an exact compact derivative JVP owner.
+    pub fn compact_derivative_jacobian(
+        &mut self,
+        source: &Arc<solve::ComputeBlock>,
+        callable: Rc<dyn CompiledSolveJacobianExpression>,
+    ) -> Result<(), String> {
+        if self.compact_derivative_jacobian.is_some() {
+            return Err("a precompiled compact derivative Jacobian hook is already bound".into());
+        }
+        self.compact_derivative_jacobian = Some((source.clone(), callable));
+        Ok(())
     }
 
     /// Bind one executor to the exact complete canonical call table retained
@@ -124,6 +144,7 @@ impl PrecompiledSolveBackendBuilder {
             calls: self.calls,
             expressions: self.expressions,
             jacobians: self.jacobians,
+            compact_derivative_jacobian: self.compact_derivative_jacobian,
             pure_call_execution: self.pure_call_execution,
         }
     }
@@ -141,6 +162,7 @@ pub struct PrecompiledSolveBackend {
     calls: solve::SolvePureCallTable,
     expressions: Hooks<dyn CompiledSolveExpression>,
     jacobians: Hooks<dyn CompiledSolveJacobianExpression>,
+    compact_derivative_jacobian: Option<CompactJacobianHook>,
     pure_call_execution: Option<Rc<dyn rumoca_eval_solve::PureCallExecution>>,
 }
 
@@ -178,6 +200,17 @@ impl SolveExecutionBackend for PrecompiledSolveBackend {
         self.jacobians
             .get(source)
             .ok_or_else(|| "no precompiled Jacobian hook for this source owner".into())
+    }
+
+    fn compile_compute_jacobian_expression(
+        &self,
+        block: &solve::ComputeBlock,
+    ) -> Result<Option<Rc<dyn CompiledSolveJacobianExpression>>, String> {
+        Ok(self
+            .compact_derivative_jacobian
+            .as_ref()
+            .filter(|(owner, _)| std::ptr::eq(owner.as_ref(), block))
+            .map(|(_, callable)| callable.clone()))
     }
 
     fn compile_assignment_schedule(

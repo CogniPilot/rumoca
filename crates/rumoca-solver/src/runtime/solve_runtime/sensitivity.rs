@@ -387,7 +387,6 @@ impl ScalarExecutionView<'_> {
         let seed_len = self
             .scalar
             .derivative_jacobian_v
-            .source()
             .requirements()
             .seed_len
             .max(

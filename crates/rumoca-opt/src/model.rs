@@ -219,12 +219,13 @@ fn validate_sensitivity_artifacts(model: &solve::SolveModel) -> Result<(), OptEr
     if model.state_scalar_count() == 0 {
         return Ok(());
     }
-    if model
-        .artifacts
-        .continuous
-        .full_jacobian_v
-        .programs()
-        .is_empty()
+    if model.artifacts.continuous.compact_full_jacobian_v.is_none()
+        && model
+            .artifacts
+            .continuous
+            .full_jacobian_v
+            .programs()
+            .is_empty()
     {
         return Err(OptError::Lowering(
             "differentiable lowering did not produce derivative sensitivity artifacts".to_string(),

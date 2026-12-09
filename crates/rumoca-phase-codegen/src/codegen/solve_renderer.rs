@@ -511,9 +511,12 @@ fn solve_render_context_value_with_handles(
             &artifacts.continuous.implicit_jacobian_v_scalar,
         ))
     };
-    let full_jacobian_rows = Value::from_object(render_solve::SolveRowsValue::from_block(
-        &artifacts.continuous.full_jacobian_v,
-    ));
+    let full_jacobian = match &artifacts.continuous.compact_full_jacobian_v {
+        Some(block) => rumoca_eval_solve::to_scalar_program_block(block)?,
+        None => artifacts.continuous.full_jacobian_v.clone(),
+    };
+    let full_jacobian_rows =
+        Value::from_object(render_solve::SolveRowsValue::from_block(&full_jacobian));
     let uses_real_extremum = super::real_extremum::used_by(
         solve_problem,
         artifacts,

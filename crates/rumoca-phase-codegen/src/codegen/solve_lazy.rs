@@ -1429,7 +1429,13 @@ fn continuous_artifacts_value(handle: SolveRenderHandle) -> Result<Value, Codege
     let manifold_jacobian_v = compute_block_value(Arc::new(
         handle.artifacts().continuous.manifold_jacobian_v.clone(),
     ))?;
-    let full_jacobian_plan = scalar_plan_value(&handle.artifacts().continuous.full_jacobian_v)?;
+    let c = &handle.artifacts().continuous;
+    let full_jacobian = match &c.compact_full_jacobian_v {
+        Some(block) => rumoca_eval_solve::to_scalar_program_block(block)?,
+        None => c.full_jacobian_v.clone(),
+    };
+    let full_jacobian_plan = scalar_plan_value(&full_jacobian)?;
+    let full_jacobian = Arc::new(full_jacobian);
     let implicit_full_jacobian_plan =
         scalar_plan_value(&handle.artifacts().continuous.implicit_jacobian_v_scalar)?;
     Ok(lazy_map(
@@ -1448,9 +1454,7 @@ fn continuous_artifacts_value(handle: SolveRenderHandle) -> Result<Value, Codege
                 "implicit_jacobian_v" => Some(implicit_jacobian_v.clone()),
                 "full_jacobian_plan" => Some(full_jacobian_plan.clone()),
                 "implicit_full_jacobian_plan" => Some(implicit_full_jacobian_plan.clone()),
-                "full_jacobian_v" => Some(scalar_program_block_value(Arc::new(
-                    c.full_jacobian_v.clone(),
-                ))),
+                "full_jacobian_v" => Some(scalar_program_block_value(full_jacobian.clone())),
                 "mass_matrix" => Some(Value::from_serialize(&c.mass_matrix)),
                 _ => None,
             }
