@@ -88,17 +88,22 @@ impl SolveTemplateRenderer {
         })
     }
 
-    /// Render the checked affine derivative path for qualification. Public
-    /// CasADi target admission still requires an explicit continuous refresh.
-    pub fn render_casadi_affine_derivative(&self, template: &str) -> Result<String, CodegenError> {
+    /// Select the numeric CasADi affine refresh path on a complete model.
+    /// The template checks the issued steps and both complete plans before
+    /// emitting either the derivative or algebraic refresh.
+    pub fn with_casadi_affine_refresh(&self) -> Result<Self, CodegenError> {
         self.require_scalar_derivative_programs()?;
-        let mut env = create_environment();
-        env.add_template("casadi_affine_derivative", template)?;
-        let tmpl = env.get_template("casadi_affine_derivative")?;
-        Ok(tmpl.render(minijinja::context! {
-            casadi_affine_derivative => true,
-            ..self.context.clone()
-        })?)
+        Ok(Self {
+            context: minijinja::context! {
+                casadi_affine_derivative => true,
+                ..self.context.clone()
+            },
+            scalar_derivative_programs: self.scalar_derivative_programs,
+        })
+    }
+
+    pub fn render_casadi_affine_derivative(&self, template: &str) -> Result<String, CodegenError> {
+        self.with_casadi_affine_refresh()?.render(template)
     }
 
     pub fn new(

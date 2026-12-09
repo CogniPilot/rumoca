@@ -332,7 +332,7 @@ fn resolve_packaged_context<'model>(
         bail!("target '{target}' does not declare a package");
     }
     ensure_target_has_rendered_files(&manifest)?;
-    let validated = validate_target_requirements(result, &manifest)?;
+    let validated = validate_target_bundle_requirements(result, &manifest, &bundle)?;
     let identity = TargetModelIdentity::new(model);
     // Packaging CI drives the certifiable default; the dial is a `compile`
     // flag, and this entry point deliberately owns packaging only.
@@ -420,7 +420,7 @@ pub fn render_target_files(
     }
     let (bundle, manifest) = resolve_manifest_target(target, phase)?;
     ensure_target_has_rendered_files(&manifest)?;
-    let validated = validate_target_requirements(result, &manifest)?;
+    let validated = validate_target_bundle_requirements(result, &manifest, &bundle)?;
 
     // Algorithm Code package targets render their artifact graph through the
     // generic checksum-web build step. In memory that is
@@ -787,7 +787,7 @@ fn compile_manifest_target(
     emission_policy: EmissionPolicy,
 ) -> Result<()> {
     ensure_target_has_rendered_files(manifest)?;
-    let validated = validate_target_requirements(result, manifest)?;
+    let validated = validate_target_bundle_requirements(result, manifest, bundle)?;
 
     let identity = TargetModelIdentity::new(model);
 
@@ -1236,7 +1236,9 @@ fn print_target_completion_message(
 mod capability_gate;
 mod lane_validation;
 
-use capability_gate::{ValidatedTarget, validate_target_requirements};
+#[cfg(test)]
+use capability_gate::validate_target_requirements;
+use capability_gate::{ValidatedTarget, validate_target_bundle_requirements};
 #[cfg(feature = "scheduled-sim")]
 pub(crate) use capability_gate::{validate_builtin_dump, validate_builtin_flat_dump};
 

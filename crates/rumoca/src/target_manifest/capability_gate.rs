@@ -4,7 +4,6 @@
 //! with parts missing.
 
 use anyhow::{Context, Result};
-#[cfg(feature = "scheduled-sim")]
 use rumoca_compile::codegen::targets::TargetBundle;
 #[cfg(feature = "fmi")]
 use rumoca_compile::codegen::targets::validate_solve_target_capabilities;
@@ -30,9 +29,30 @@ pub(super) struct ValidatedTarget {
     pub(super) fmi_component: Option<rumoca_ir_solve::fmi::FmiComponent>,
 }
 
+pub(super) fn validate_target_bundle_requirements(
+    result: &CompilationResult,
+    manifest: &TargetManifest,
+    bundle: &TargetBundle,
+) -> Result<ValidatedTarget> {
+    let affine_casadi = matches!(
+        bundle,
+        TargetBundle::Builtin { target } if target.name == "casadi-ode"
+    );
+    validate_requirements(result, manifest, affine_casadi)
+}
+
+#[cfg(any(feature = "scheduled-sim", test))]
 pub(super) fn validate_target_requirements(
     result: &CompilationResult,
     manifest: &TargetManifest,
+) -> Result<ValidatedTarget> {
+    validate_requirements(result, manifest, false)
+}
+
+fn validate_requirements(
+    result: &CompilationResult,
+    manifest: &TargetManifest,
+    affine_casadi: bool,
 ) -> Result<ValidatedTarget> {
     let mut validated = ValidatedTarget::default();
     match manifest.ir {
@@ -79,11 +99,12 @@ pub(super) fn validate_target_requirements(
                     .map_err(|error| anyhow::anyhow!(error.to_string()))
                     .context("Lower complete Solve model for target capability validation")?;
                 let model = lowered.model();
-                if initializes_lanes {
+                let affine = if initializes_lanes {
                     lane_validation::validate(model, manifest, capabilities)?;
+                    false
                 } else {
-                    validate_casadi_model(model, manifest, capabilities)?;
-                }
+                    validate_casadi_model(model, manifest, capabilities, affine_casadi)?
+                };
                 let renderer = crate::compiler::solve_model::build_solve_model_template_renderer(
                     std::sync::Arc::new(model.clone()),
                     lowered.prepared_dae(),
@@ -91,7 +112,11 @@ pub(super) fn validate_target_requirements(
                 if casadi && capabilities.scalar_fallback == Some(true) {
                     renderer.require_scalar_derivative_programs()?;
                 }
-                validated.solve_model_renderer = Some(renderer);
+                validated.solve_model_renderer = Some(if affine {
+                    renderer.with_casadi_affine_refresh()?
+                } else {
+                    renderer
+                });
                 return Ok(validated);
             }
             // The renderer inlines pure calls from the owners lowered with
@@ -123,12 +148,13 @@ pub(super) fn validate_target_requirements(
     Ok(validated)
 }
 
-/// CasADi steps an explicit RHS, with a checked projection at initialization.
+/// Select the checked numeric refresh only for the built-in CasADi target.
 fn validate_casadi_model(
     model: &rumoca_ir_solve::SolveModel,
     manifest: &TargetManifest,
     capabilities: &TargetCapabilities,
-) -> Result<()> {
+    allow_affine: bool,
+) -> Result<bool> {
     let problem = &model.problem;
     if !problem.continuous.manifold_projection_plan.is_empty()
         || problem
@@ -142,7 +168,24 @@ fn validate_casadi_model(
             "unsupported-feature:residual_equations: CasADi requires an explicit RHS on a single chart without a state manifold"
         );
     }
+    let affine = allow_affine
+        && !problem.continuous.algebraic_projection_plan.is_empty()
+        && !rumoca_phase_codegen::explicit_algebraic_assignment_complete_with_calls(
+            problem,
+            Some(&model.pure_calls),
+        )
+        && rumoca_phase_codegen::me_refresh_admissible(problem);
     let mut capabilities = capabilities.clone();
+    if affine {
+        if !problem.initialization.update_targets().is_empty() {
+            anyhow::bail!(
+                "unsupported-feature:casadi_affine_derivative: runtime binding updates are not supported by the numeric refresh"
+            );
+        }
+        // The checked template requires affine or exact-singleton blocks
+        // and supported schedules in both staged and complete refresh.
+        capabilities.residual_equations = Some(true);
+    }
     if !problem.initialization.residual().is_empty() {
         // The complete renderer constructs the checked projection view.
         // The template refuses projection shapes its callbacks cannot execute.
@@ -154,7 +197,7 @@ fn validate_casadi_model(
         manifest,
         &capabilities,
     )?;
-    Ok(())
+    Ok(affine)
 }
 
 /// The capability gate of a Flat template, shared by a target render and the

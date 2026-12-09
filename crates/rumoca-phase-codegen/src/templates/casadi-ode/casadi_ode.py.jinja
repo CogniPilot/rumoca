@@ -543,8 +543,7 @@ def algebraic_refresh(t, x, u, p):
 	return ca.Function('rhs', [t, x, u, p], [xdot], ['t', 'x', 'u', 'p'], ['xdot'])
 
 
-rhs = _build_rhs()
-{% endif %}
+rhs = _build_rhs(){% endif %}
 
 
 if __name__ == '__main__':
