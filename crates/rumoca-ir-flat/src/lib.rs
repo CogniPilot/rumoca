@@ -244,6 +244,9 @@ pub struct Model {
     /// the read meant. Reported as a warning, never used for semantics.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub package_constant_ambiguities: Vec<PackageConstantAmbiguity>,
+    /// Standalone calls whose effects could not be represented as flat equations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_call_equations: Vec<IgnoredCallEquation>,
 }
 
 /// One package constant whose value depended on which exposing package was
@@ -273,6 +276,13 @@ pub struct InstanceRelation {
     pub declaration: Option<DefId>,
     pub indices: Box<[i64]>,
     pub kind: InstanceKind,
+}
+
+/// Source provenance for a standalone function-call equation that was omitted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IgnoredCallEquation {
+    pub function: String,
+    pub span: Span,
 }
 
 /// Compact resolved identity for a record container expanded into Flat fields.

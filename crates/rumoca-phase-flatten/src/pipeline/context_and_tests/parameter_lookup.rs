@@ -34,6 +34,7 @@ impl Context {
             constant_values_by_declaration: rustc_hash::FxHashMap::default(),
             constant_exposing_scopes: rustc_hash::FxHashMap::default(),
             package_constant_ambiguities: std::cell::RefCell::default(),
+            ignored_call_equations: std::cell::RefCell::default(),
             constant_values_by_occurrence: rustc_hash::FxHashMap::default(),
             class_owner_components: rustc_hash::FxHashMap::default(),
             class_package_selections: rustc_hash::FxHashMap::default(),

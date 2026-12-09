@@ -1879,3 +1879,52 @@ fn strict_dae_recovery_string_api_matches_detailed_summary() {
         .expect_err("model is unbalanced");
     assert_eq!(detailed_summary, string_summary);
 }
+
+#[test]
+fn omitted_outputless_equations_report_the_reporter_call_once() {
+    let mut session = Session::default();
+    session
+        .add_document(
+            "P1.mo",
+            r#"
+package P1f
+  function check
+    input Real x;
+  algorithm
+    assert(x < 0.5, "x passed 0.5");
+  end check;
+end P1f;
+
+model P1
+  Real x = time;
+equation
+  P1f.check(time);
+end P1;
+
+model TwoInstances
+  P1 first;
+  P1 second;
+end TwoInstances;
+"#,
+        )
+        .unwrap();
+
+    for model in ["P1", "TwoInstances"] {
+        let before_compile = session.compile_model_diagnostics(model);
+        session
+            .compile_model(model)
+            .expect("warnings do not refuse the model");
+        let after_compile = session.compile_model_diagnostics(model);
+        for diagnostics in [before_compile, after_compile] {
+            let warnings: Vec<_> = diagnostics
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.code.as_deref() == Some("WF002"))
+                .collect();
+            assert_eq!(warnings.len(), 1, "{model}: {diagnostics:?}");
+            assert!(!warnings[0].is_error());
+            assert!(warnings[0].message.contains("P1f.check"));
+            assert!(warnings[0].message.contains("its checks do not run"));
+        }
+    }
+}

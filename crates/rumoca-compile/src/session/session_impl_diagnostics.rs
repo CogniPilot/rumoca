@@ -549,6 +549,9 @@ impl Session {
                         &compiled.package_constant_ambiguities,
                         model_span,
                     ))
+                    .chain(ignored_call_equation_warnings(
+                        &compiled.ignored_call_equations,
+                    ))
                     .collect(),
             );
             return merge_model_diagnostics(warnings, merge_model_diagnostics(body, model_stage));
@@ -738,6 +741,21 @@ fn package_constant_ambiguity_warnings(
         .collect()
 }
 
+fn ignored_call_equation_warnings(
+    calls: &[rumoca_ir_flat::IgnoredCallEquation],
+) -> impl Iterator<Item = CommonDiagnostic> + '_ {
+    calls.iter().map(|call| {
+        CommonDiagnostic::warning(
+            "WF002",
+            format!(
+                "standalone function-call equation `{}(...)` is not evaluated; its checks do not run",
+                call.function
+            ),
+            PrimaryLabel::new(call.span).with_message("call omitted from the equation system"),
+        )
+    })
+}
+
 fn build_model_diagnostics_for_dae_model(
     tree: &ast::ClassTree,
     model_name: &str,
@@ -755,6 +773,9 @@ fn build_model_diagnostics_for_dae_model(
             collected.extend(package_constant_ambiguity_warnings(
                 &artifact.flat.package_constant_ambiguities,
                 model_span,
+            ));
+            collected.extend(ignored_call_equation_warnings(
+                &artifact.flat.ignored_call_equations,
             ));
         }
         DaeModelOutcome::NeedsInner {
