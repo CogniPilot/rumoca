@@ -672,7 +672,14 @@ jobs:
           mkdir -p "$msl_dir"
           curl -L -o target/msl/msl-v4.1.0.zip \
             https://github.com/modelica/ModelicaStandardLibrary/releases/download/v4.1.0/ModelicaStandardLibrary_v4.1.0.zip
-          unzip -q target/msl/msl-v4.1.0.zip -d "$msl_dir"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            MSL_EXTRACT_DIR="$msl_dir" powershell.exe -NoProfile -NonInteractive -Command '
+              $ErrorActionPreference = "Stop"
+              Expand-Archive -LiteralPath "target/msl/msl-v4.1.0.zip" -DestinationPath $env:MSL_EXTRACT_DIR -Force
+            '
+          else
+            unzip -q target/msl/msl-v4.1.0.zip -d "$msl_dir"
+          fi
           rm target/msl/msl-v4.1.0.zip
           test -f "$msl_dir/Complex.mo"
           test -f "$msl_dir/Modelica 4.1.0/package.mo"
