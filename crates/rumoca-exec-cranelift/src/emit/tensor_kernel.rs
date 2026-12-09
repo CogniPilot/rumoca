@@ -12,7 +12,7 @@ use super::*;
 use rumoca_eval_solve::AffineKernelPlan;
 
 /// Whether the loop kernel owns a node with this base program: straight-line
-/// scalar arithmetic with exactly one output. Every other program keeps the
+/// scalar arithmetic and supported local branches with exactly one output. Other programs keep the
 /// per-row path, decided when the block is compiled.
 fn tensor_kernel_supported(base_ops: &[LinearOp], kind: RowKind) -> bool {
     let mut outputs = 0usize;
@@ -28,6 +28,39 @@ fn tensor_kernel_supported(base_ops: &[LinearOp], kind: RowKind) -> bool {
             | LinearOp::Compare { .. }
             | LinearOp::Select { .. } => {}
             LinearOp::LoadSeed { .. } if kind.has_seed() => {}
+            LinearOp::FunctionConditional { program, .. }
+                if matches!(kind, RowKind::Residual) && tensor_conditional_supported(program) => {}
+            LinearOp::StoreOutput { .. } => outputs += 1,
+            _ => return false,
+        }
+    }
+    outputs == 1
+}
+
+fn tensor_conditional_supported(program: &rumoca_ir_solve::FunctionConditionalProgram) -> bool {
+    program.owner.is_none()
+        && program.result_count == 1
+        && program.arms.iter().all(|arm| {
+            tensor_conditional_region_supported(&arm.condition)
+                && tensor_conditional_region_supported(&arm.result)
+        })
+        && tensor_conditional_region_supported(&program.fallback)
+}
+
+/// Regions read lane-specific values through captures and invariant parameters
+/// directly. The existing recursive requirements check covers those P slots.
+fn tensor_conditional_region_supported(region: &[LinearOp]) -> bool {
+    let mut outputs = 0;
+    for op in region {
+        match op {
+            LinearOp::Const { .. }
+            | LinearOp::LoadP { .. }
+            | LinearOp::LoadFunctionConditionalCapture { .. }
+            | LinearOp::Move { .. }
+            | LinearOp::Unary { .. }
+            | LinearOp::Binary { .. }
+            | LinearOp::Compare { .. }
+            | LinearOp::Select { .. } => {}
             LinearOp::StoreOutput { .. } => outputs += 1,
             _ => return false,
         }
@@ -464,8 +497,8 @@ impl KernelKind for DirectionalKernels {
     }
 }
 
-/// A base program the loop kernel of `K` owns: straight-line scalar
-/// arithmetic with exactly one output ([`tensor_kernel_supported`]), proved
+/// A base program the loop kernel of `K` owns, with one output. Its
+/// operation support ([`tensor_kernel_supported`]) is checked
 /// once when the program is admitted.
 pub(crate) struct KernelProgram<'a, K> {
     ops: &'a [LinearOp],

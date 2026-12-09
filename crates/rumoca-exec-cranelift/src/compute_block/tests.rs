@@ -338,3 +338,97 @@ fn a_node_whose_plan_reads_below_zero_is_rejected_at_compile_time() {
         Err(CompileError::Input(_))
     ));
 }
+
+#[test]
+fn compact_conditional_preserves_selected_arm_and_invariant_input_checks() {
+    use rumoca_ir_solve::FunctionConditionalProgram;
+    let program = FunctionConditionalProgram::checked(
+        2,
+        [1],
+        [(
+            vec![
+                LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 0 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+            vec![
+                LinearOp::LoadP { dst: 0, index: 1 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+        )],
+        vec![
+            LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 1 },
+            LinearOp::Unary {
+                dst: 1,
+                op: UnaryOp::Sqrt,
+                arg: 0,
+            },
+            LinearOp::StoreOutput { src: 1 },
+        ],
+    )
+    .unwrap();
+    let domain = StructuredIndexDomain {
+        binders: vec![binder(0, 1, 2, 1)],
+    };
+    let block = ComputeBlock {
+        nodes: vec![ComputeNode::AffineStencil {
+            output_map: TensorOutputMap::dense_contiguous(0, &domain).unwrap(),
+            domain,
+            base_ops: vec![
+                LinearOp::LoadY { dst: 0, index: 0 },
+                LinearOp::LoadY { dst: 1, index: 2 },
+                LinearOp::FunctionConditional {
+                    dst_start: 2,
+                    capture_start: 0,
+                    program: std::sync::Arc::new(program),
+                },
+                LinearOp::StoreOutput { src: 2 },
+            ],
+            load_strides: (0..2)
+                .map(|op_position| AffineStencilLoadStride {
+                    op_position,
+                    terms: vec![AffineStencilIndexStrideTerm {
+                        dimension: 0,
+                        stride: 1,
+                    }],
+                })
+                .collect(),
+            const_strides: Vec::new(),
+            metadata: TensorNodeMetadata::default(),
+            span: span(),
+        }],
+    };
+    let scalar = compile_expression_scalar_program_block(
+        &rumoca_eval_solve::to_scalar_program_block(&block).unwrap(),
+    )
+    .unwrap();
+    let compact = compile_expression_compute_block(&block, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(compact.kernel_count(), 1);
+    assert_eq!(compact.compiled_row_count(), 0);
+
+    let mut out = [0.0; 2];
+    let error = compact
+        .call_with_external_tables(&[0.0, 0.0, 4.0, 9.0], &[0.0], 0.0, &[], &mut out)
+        .unwrap_err();
+    assert!(error.to_string().contains("missing p[1]"), "{error}");
+    assert_eq!(out, [0.0; 2]);
+
+    let p = [0.0, 7.0];
+    for (y, expected) in [
+        ([1.0, 0.0, 4.0, 9.0], [7.0, 3.0]),
+        ([1.0, 0.0, -4.0, 9.0], [7.0, 3.0]),
+        ([0.0, 1.0, -4.0, 9.0], [f64::NAN, 7.0]),
+        ([0.0, 1.0, 4.0, -9.0], [2.0, 7.0]),
+    ] {
+        let mut reference = [0.0; 2];
+        scalar.call(&y, &p, 0.0, &mut reference).unwrap();
+        compact
+            .call_with_external_tables(&y, &p, 0.0, &[], &mut out)
+            .unwrap();
+        assert_eq!(bits(&out), bits(&reference));
+        for (actual, expected) in out.into_iter().zip(expected) {
+            assert!(actual == expected || (actual.is_nan() && expected.is_nan()));
+        }
+    }
+}
