@@ -425,12 +425,7 @@ pub(crate) fn flatten_equation_with_def_map(
             Ok(FlattenedEquations {
                 equations: vec![equation],
                 structured_equations,
-                assert_equations: vec![],
-                when_chains: vec![],
-                definite_roots: vec![],
-                branches: vec![],
-                potential_roots: vec![],
-                parameter_branch_selections: vec![],
+                ..Default::default()
             })
         }
 
@@ -498,6 +493,7 @@ fn flatten_function_call_equation(
             args,
         );
     }
+    connections_graph::record_ignored_call_equation(ctx, comp);
     extract_vcg_data_from_function_call(comp, args, prefix)
 }
 
@@ -1441,7 +1437,7 @@ fn expand_if_equation(
             expand_if_equation(ctx, &rest_blocks, &rest_else, prefix, span, origin, def_map)?;
         for blocks in whens {
             flattened
-                .when_chains
+                .branch_terminates
                 .push(crate::when_equations::flatten_when_blocks(
                     ctx, &blocks, prefix, span, def_map,
                 )?);
@@ -1830,16 +1826,17 @@ fn expand_to_simple_equations(
                 }
             }
 
+            ast::Equation::FunctionCall { comp, .. } => {
+                connections_graph::record_ignored_call_equation(ctx, comp);
+            }
             ast::Equation::Empty
             | ast::Equation::Connect { .. }
             | ast::Equation::Assert { .. }
-            | ast::Equation::When(_)
-            | ast::Equation::FunctionCall { .. } => {
+            | ast::Equation::When(_) => {
                 // Skip these - they don't contribute to regular flat equations:
                 // - Connect: handled separately in connections module
                 // - Assert: runtime checks, not equation system
                 // - When: handled separately by flatten_when_equation
-                // - FunctionCall: typically assert(), Modelica.Utilities.*, etc.
             }
         }
     }

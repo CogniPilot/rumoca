@@ -66,6 +66,10 @@ pub(crate) struct Context {
     pub(crate) package_constant_ambiguities: std::cell::RefCell<
         indexmap::IndexMap<rumoca_core::DefId, rumoca_ir_flat::PackageConstantAmbiguity>,
     >,
+    /// First omitted standalone call per resolved callee, in source traversal order.
+    pub(crate) ignored_call_equations: std::cell::RefCell<
+        indexmap::IndexMap<Result<rumoca_core::DefId, String>, rumoca_ir_flat::IgnoredCallEquation>,
+    >,
     /// Component-local overrides keyed by exact instantiated occurrence and
     /// exact Resolve declaration identity.
     pub(crate) constant_values_by_occurrence:

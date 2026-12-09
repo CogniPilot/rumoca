@@ -42,6 +42,22 @@ pub(super) fn extract_vcg_data_from_function_call(
     Ok(result)
 }
 
+/// Remember the first dropped standalone call to this callee for diagnostics.
+pub(super) fn record_ignored_call_equation(ctx: &crate::Context, comp: &ast::ComponentReference) {
+    if super::is_assert_function_call(comp) || is_connections_graph_function(comp) {
+        return;
+    }
+    let function = comp.to_string();
+    let key = comp.target_def_id().ok_or_else(|| function.clone());
+    ctx.ignored_call_equations
+        .borrow_mut()
+        .entry(key)
+        .or_insert(rumoca_ir_flat::IgnoredCallEquation {
+            function,
+            span: comp.span,
+        });
+}
+
 /// Check if a function call is side-effect-only (doesn't contribute equations).
 ///
 /// MLS §8.3.5 explicitly allows these in when-equations:
