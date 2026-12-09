@@ -137,11 +137,36 @@
 {%- endif %}
 {%- endmacro %}
 
+{%- from "fmi-me-projection.jinja" import device_instance, device_kernel, binding_updates %}
+{%- set projection = me_refresh is defined and me_refresh.init.rows > 0 %}
+{%- if projection and (me_refresh.state_manifold or me_refresh.switching) %}
+{{ fail("unsupported-feature:initialization: C ODE projection requires a single chart without a state manifold") }}
+{%- endif %}
+{%- if projection %}
+{%- for block in me_refresh.init.blocks %}
+{%- for slot in me_refresh.init.pool[block.unknowns:block.unknowns + block.n] %}
+{%- if slot >= solve.layout.y_scalars %}
+{{ fail("unsupported-feature:initialization: C ODE init_state cannot publish projected parameter values") }}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+
 #include "{{ model_name }}_ode.h"
 
 #include <math.h>
 #include <string.h>
 {{ real_extremum_prelude("c") }}
+{% if projection %}
+#include <float.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+{{ device_instance(solve, me_refresh, "rmc", device="host_unit") }}
+static rmcStatus update_discrete_equations(ModelInstance* m) { (void)m; return rmcOK; }
+{{ binding_updates(solve, me_bindings, "rmc", device="host_unit") }}
+{{ device_kernel(solve, me_refresh, "rmc", device="host_unit") }}
+{%- endif %}
 {%- set plan = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan %}
 {%- set alg = solve_blocks.continuous.algebraic_assignments %}
 {%- set alg_plan = alg.scalar_plan if alg else none %}
@@ -252,8 +277,20 @@ int {{ model_name | sanitize }}_init_params(double *p)
 
 int {{ model_name | sanitize }}_init_state(const double *p, double *y)
 {
+{%- if projection %}
+    ModelInstance *instance = calloc(1, sizeof(*instance));
+    if (!instance) return 1;
+    memcpy(instance->y, y, sizeof(instance->y));
+{%- if solve.layout.p_scalars > 0 %}
+    memcpy(instance->p, p, {{ solve.layout.p_scalars }} * sizeof(*p));
+{%- endif %}
+    double *caller_y = y;
+    y = instance->y;
+    p = instance->p;
+{%- else %}
     (void)p;
     (void)y;
+{%- endif %}
 {%- set sinit = solve_blocks.state_initialization %}
 {%- if sinit and sinit.output_count > 0 %}
     {
@@ -270,7 +307,14 @@ int {{ model_name | sanitize }}_init_state(const double *p, double *y)
 {%- endfor %}
     }
 {%- endif %}
+{%- if projection %}
+    int failed = rmc_initialize(instance, 0.0) != rmcOK || instance->assertion_failed;
+    if (!failed) memcpy(caller_y, instance->y, sizeof(instance->y));
+    free(instance);
+    return failed;
+{%- else %}
     return 0;
+{%- endif %}
 }
 
 int {{ model_name | sanitize }}_derivative_rhs(
