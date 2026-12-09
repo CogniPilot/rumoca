@@ -1153,7 +1153,8 @@ fn compiled_function_conditional_selects_one_correlated_result_tuple() {
         LinearOp::StoreOutput { src: 1 },
         LinearOp::StoreOutput { src: 2 },
     ];
-    let compiled = compile_residual_rows(&[row]).expect("compile correlated conditional");
+    let compiled =
+        compile_residual_rows(std::slice::from_ref(&row)).expect("compile correlated conditional");
     let mut out = [0.0; 2];
 
     compiled
@@ -1165,6 +1166,24 @@ fn compiled_function_conditional_selects_one_correlated_result_tuple() {
         .call(&[], &[1.0], 0.0, &mut out)
         .expect("evaluate selected tuple");
     assert_eq!(out, [2.0, 2.0]);
+
+    let batched = compile_residual_rows(&vec![row; 8]).expect("outline residual batch");
+    let helpers = batched
+        ._module
+        .declarations()
+        .get_functions()
+        .filter(|(_, decl)| {
+            decl.name
+                .as_deref()
+                .is_some_and(|name| name.starts_with("rumoca_residual_conditional_"))
+        })
+        .count();
+    assert_eq!(helpers, 8);
+    let mut batch_out = [0.0; 16];
+    batched.call(&[], &[0.0], 0.0, &mut batch_out).unwrap();
+    assert_eq!(batch_out, [4.0; 16]);
+    batched.call(&[], &[1.0], 0.0, &mut batch_out).unwrap();
+    assert_eq!(batch_out, [2.0; 16]);
 }
 
 #[test]
