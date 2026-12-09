@@ -142,6 +142,36 @@ struct DerivativeOperands {
     binder_ids: FxHashSet<DefId>,
 }
 
+impl DerivativeOperands {
+    fn record(&mut self, variable: VarName, subscripts: &[Subscript]) {
+        if subscripts.is_empty() {
+            self.whole.insert(variable);
+        } else if let Some(indices) = literal_indices(subscripts) {
+            self.elements.entry(variable).or_default().insert(indices);
+        } else {
+            if let Some(span) = self.first_runtime_index(subscripts) {
+                self.runtime_indices.entry(variable.clone()).or_insert(span);
+            }
+            self.non_literal.insert(variable);
+        }
+    }
+
+    fn first_runtime_index(&self, subscripts: &[Subscript]) -> Option<Span> {
+        subscripts.iter().find_map(|subscript| {
+            let Subscript::Expr { expr, span } = subscript else {
+                return None;
+            };
+            let mut refs = SubscriptReferences {
+                binder_ids: &self.binder_ids,
+                has_binder: false,
+                has_other: false,
+            };
+            refs.visit_expression(expr);
+            (!refs.has_binder || refs.has_other).then_some(*span)
+        })
+    }
+}
+
 impl ExpressionVisitor for DerivativeOperands {
     fn visit_builtin_call(&mut self, function: &BuiltinFunction, args: &[Expression]) {
         if matches!(function, BuiltinFunction::Der)
@@ -151,28 +181,7 @@ impl ExpressionVisitor for DerivativeOperands {
                 },
             ] = args
         {
-            let variable = name.var_name().clone();
-            if subscripts.is_empty() {
-                self.whole.insert(variable);
-            } else if let Some(indices) = literal_indices(subscripts) {
-                self.elements.entry(variable).or_default().insert(indices);
-            } else {
-                if let Some(span) = subscripts.iter().find_map(|subscript| {
-                    let Subscript::Expr { expr, span } = subscript else {
-                        return None;
-                    };
-                    let mut refs = SubscriptReferences {
-                        binder_ids: &self.binder_ids,
-                        has_binder: false,
-                        has_other: false,
-                    };
-                    refs.visit_expression(expr);
-                    (!refs.has_binder || refs.has_other).then_some(*span)
-                }) {
-                    self.runtime_indices.entry(variable.clone()).or_insert(span);
-                }
-                self.non_literal.insert(variable);
-            }
+            self.record(name.var_name().clone(), subscripts);
         }
         self.walk_builtin_call(function, args);
     }
