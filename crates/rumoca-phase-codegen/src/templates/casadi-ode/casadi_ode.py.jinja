@@ -45,6 +45,8 @@
 {{ indent }}__r{{ op.dst }} = t
 {%- elif op.kind == "LoadY" %}
 {{ indent }}__r{{ op.dst }} = {{ y }}[{{ op.index }}]
+{%- elif op.kind == "LoadSeed" %}
+{{ indent }}__r{{ op.dst }} = seed[{{ op.index }}]
 {%- elif op.kind == "LoadP" %}
 {{ indent }}__r{{ op.dst }} = P[{{ op.index }}]
 {%- elif op.kind == "LoadIndexedP" %}
@@ -113,7 +115,8 @@
 #
 # Standalone explicit ODE right-hand side  xdot = rhs(t, x, u, p)  built directly
 # from the scalarized, causalized solve IR (the same source the C / FMI / Rust
-# backends use). No DAE residual, no algebraic projection, no rootfinder.
+# backends use). The continuous RHS stays explicit.
+# When supplied, the checked initialization projection runs in init_state.
 #
 #   x : state vector           ({{ solve.solve_layout.state_scalar_count }})
 #   u : control inputs         ({{ solve.solve_layout.input_scalar_names | length }})
@@ -123,6 +126,10 @@
 # rhs is a ca.Function, so it is differentiable, serializable, and composable.
 
 import casadi as ca
+{% set init = me_refresh.init if me_refresh is defined else none %}
+{% if init and init.rows > 0 %}
+import numpy as np
+{% endif %}
 
 # Bare-name math aliases bound to the CasADi namespace for the solve dialect.
 sin = ca.sin; cos = ca.cos; tan = ca.tan
@@ -178,6 +185,96 @@ def init_params(p):
 	return [float(v) for v in P[:N_P]]
 
 
+{% if init and init.rows > 0 %}
+{%- if init.delays.count > 0 or init.tangent.nupdates > 0 %}
+{{ fail("unsupported-feature:initialization: CasADi checked initialization does not yet support delay or binding tangents") }}
+{%- endif %}
+{%- for block in init.blocks %}
+{%- for slot in init.pool[block.unknowns:block.unknowns + block.n] %}
+{%- if slot >= n_y %}
+{{ fail("unsupported-feature:initialization: CasADi init_state cannot publish a projected parameter or algebraic state") }}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+
+def _build_initial_projection():
+    """Evaluate the checked residual and its JVP on the exact refresh view."""
+    z = ca.MX.sym("initial_coordinate", {{ init.y_len }} + N_P_COMPILED)
+    direction = ca.MX.sym("initial_direction", z.numel())
+    t = 0.0
+    y = [z[i] for i in range({{ init.y_len }})]
+    P = z[{{ init.y_len }}:]
+{%- set alg = solve_blocks.continuous.algebraic_assignments %}
+{%- if init.settled and alg %}
+{%- for program in alg.scalar_plan.programs %}
+{%- for op in program.ops %}
+{{ scalar_op(op, y="y", out="y", indent="    ") }}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+    residual = [None] * {{ init.rows }}
+{%- for program in init.residual.programs %}
+{%- for op in program.ops %}
+{{ scalar_op(op, y="y", out="residual", indent="    ") }}
+{%- endfor %}
+{%- endfor %}
+    seed = ca.jtimes(ca.vertcat(*y, P), z, direction)
+{%- set tangent = init.tangent %}
+    tangent_rows = [None] * {{ init.rows }}
+{%- for row in range(init.rows) %}
+{%- set program_index = init.pool[tangent.residual + 2 * row] %}
+{%- set output_index = init.pool[tangent.residual + 2 * row + 1] %}
+    outputs = [None] * {{ tangent.max_outputs }}
+{%- for op in me_refresh.table.jvp.programs[program_index].ops %}
+{{ scalar_op(op, y="y", out="outputs", indent="    ") }}
+{%- endfor %}
+    tangent_rows[{{ row }}] = outputs[{{ output_index }}]
+{%- endfor %}
+    return (ca.Function("init_residual", [z], [ca.vertcat(*residual)]),
+            ca.Function("init_tangent", [z, direction], [ca.vertcat(*tangent_rows)]))
+
+
+_init_residual, _init_tangent = _build_initial_projection()
+
+
+def _project_initial_state(y, parameters):
+    z = np.concatenate((y, parameters)).astype(float, copy=False)
+    blocks = [
+{%- for block in init.blocks %}
+        ([{% for row in init.pool[block.rows:block.rows + block.n] %}{{ row }}, {% endfor %}],
+         [{% for unknown in init.pool[block.unknowns:block.unknowns + block.n] %}{{ unknown }}, {% endfor %}]),
+{%- endfor %}
+    ]
+    for _ in range(32):
+        changed = False
+        for rows, unknowns in blocks:
+            values = np.asarray(_init_residual(z), dtype=float).reshape(-1)[rows]
+            jacobian = np.empty((len(rows), len(unknowns)))
+            for column, unknown in enumerate(unknowns):
+                direction = np.zeros_like(z)
+                direction[unknown] = 1.0
+                jacobian[:, column] = np.asarray(_init_tangent(z, direction), dtype=float).reshape(-1)[rows]
+            if not np.isfinite(values).all() or not np.isfinite(jacobian).all():
+                raise RuntimeError("non-finite initialization residual or settled tangent")
+            # Zero residual alone does not prove that the unknown is determined.
+            try:
+                correction = np.linalg.solve(jacobian, -values)
+            except np.linalg.LinAlgError as error:
+                raise RuntimeError("singular initialization projection tangent") from error
+            if np.linalg.norm(values, ord=np.inf) <= 1e-10:
+                continue
+            if not np.isfinite(correction).all():
+                raise RuntimeError("non-finite initialization projection step")
+            z[unknowns] += correction
+            if not np.isfinite(z[unknowns]).all():
+                raise RuntimeError("non-finite initialization projection coordinate")
+            changed = True
+        if not changed:
+            return z[:N_Y].tolist()
+    raise RuntimeError("initialization projection did not converge")
+
+
+{% endif %}
 def init_state(p):
 	"""Start values of the states, with those computed from parameters (e.g.
 	trainable weights carried as states) evaluated from p (length N_P, after
@@ -192,7 +289,11 @@ def init_state(p):
 {%- endfor %}
 {%- endfor %}
 {%- endif %}
+{%- if init and init.rows > 0 %}
+	return _project_initial_state(y, P)
+{%- else %}
 	return [float(v) for v in y[:N_Y]]
+{%- endif %}
 
 def _build_rhs():
 	t = ca.MX.sym('t')
@@ -243,5 +344,12 @@ if __name__ == '__main__':
 	print(f"  states ({N_Y}): {STATE_NAMES}")
 	print(f"  inputs ({N_U}): {INPUT_NAMES}")
 	print(f"  params: {N_P}")
+{%- if init and init.rows > 0 %}
+	p0 = init_params(DEFAULT_P)
+	x0 = init_state(p0)
+	xdot0 = np.array(rhs(0.0, x0, np.zeros(N_U), p0)).reshape(-1)
+	print(f"  rhs at the initialized state = {xdot0}")
+{%- else %}
 	xdot0 = np.array(rhs(0.0, np.zeros(N_Y), np.zeros(N_U), np.zeros(N_P))).reshape(-1)
 	print(f"  rhs(0, 0, 0, 0) = {xdot0}")
+{%- endif %}
