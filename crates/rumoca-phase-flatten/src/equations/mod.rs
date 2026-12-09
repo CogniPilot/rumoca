@@ -31,12 +31,14 @@ use crate::{Context, qualify_expression_imports_with_def_map_ctx};
 pub(crate) mod affine;
 pub(crate) mod array_family;
 mod assert_equations;
+mod branch_terminates;
 mod cheapen;
 mod conditional_and_eval;
 mod delay_families;
 mod der_divergent_branches;
 mod if_equation_alignment;
 mod parameter_selections;
+use branch_terminates::split_branch_terminates;
 use cheapen::{CheapenPlan, build_cheapen_plan, cheapen_equation_bodies, placeholder_interiors};
 use der_divergent_branches::{branches_differ_in_der_targets, try_select_parameter_branch};
 pub(crate) use parameter_selections::parameter_branch_selection;
@@ -1425,6 +1427,26 @@ fn expand_if_equation(
 ) -> Result<FlattenedEquations, FlattenError> {
     if cond_blocks.is_empty() {
         return Ok(FlattenedEquations::default());
+    }
+
+    // MLS §8.3.8: `terminate(..)` in a branch ends the simulation where the
+    // branch comes to hold. A branch's equations become conditional
+    // residuals, which a call without a result is none of: it was left out
+    // without a word and the run went on. It is an event of its own, a
+    // when-equation on the branch's condition; the rest is the if-equation
+    // it was.
+    if let Some((rest_blocks, rest_else, whens)) = split_branch_terminates(cond_blocks, else_block)
+    {
+        let mut flattened =
+            expand_if_equation(ctx, &rest_blocks, &rest_else, prefix, span, origin, def_map)?;
+        for blocks in whens {
+            flattened
+                .when_chains
+                .push(crate::when_equations::flatten_when_blocks(
+                    ctx, &blocks, prefix, span, def_map,
+                )?);
+        }
+        return Ok(flattened);
     }
 
     // First, try to evaluate constant conditions at compile time
