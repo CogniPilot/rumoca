@@ -738,6 +738,7 @@ const RESIDUAL_CHUNK_THRESHOLD: usize = 16_000;
 const RESIDUAL_CHUNK_OPS: usize = 4_000;
 const RESIDUAL_BATCH_OPS: usize = 12_000;
 static NEXT_FOLD_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
+static NEXT_DIRECTIONAL_CONDITIONAL_ID: AtomicUsize = AtomicUsize::new(0);
 static NEXT_RESIDUAL_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ASSIGNMENT_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -978,6 +979,25 @@ fn residual_program_cost(program: &[LinearOp]) -> usize {
             _ => 1,
         })
     })
+}
+
+/// A nested inline conditional can read a parent capture frame or result cache.
+fn conditional_regions_are_closed(program: &rumoca_ir_solve::FunctionConditionalProgram) -> bool {
+    fn closed(ops: &[LinearOp]) -> bool {
+        ops.iter().all(|op| match op {
+            LinearOp::FunctionConditional { .. } => false,
+            LinearOp::FunctionFold { program, .. }
+            | LinearOp::GuardedFunctionFold { program, .. }
+            | LinearOp::StoreOutputFunctionFold { program, .. } => program.regions().all(closed),
+            _ => true,
+        })
+    }
+
+    program
+        .arms
+        .iter()
+        .all(|arm| closed(&arm.condition) && closed(&arm.result))
+        && closed(&program.fallback)
 }
 
 pub(crate) fn compile_assignment_schedule(
@@ -1597,6 +1617,19 @@ impl CraneliftEmitter {
         if let Some(&function) = self.conditional_functions.get(&owner) {
             return Ok(function);
         }
+        let name = match self.conditional_scope {
+            Some(scope) => format!("rumoca_scope_{scope}_conditional_owner_{}", owner.get()),
+            None => format!("rumoca_conditional_owner_{}", owner.get()),
+        };
+        self.compile_conditional_helper(&program, kind, &name)
+    }
+
+    fn compile_conditional_helper(
+        &mut self,
+        program: &rumoca_ir_solve::FunctionConditionalProgram,
+        kind: RowKind,
+        name: &str,
+    ) -> Result<FuncId, CompileError> {
         let pointer_type = self.module.target_config().pointer_type();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I8));
@@ -1609,15 +1642,14 @@ impl CraneliftEmitter {
         signature.params.push(AbiParam::new(pointer_type)); // captures
         signature.params.push(AbiParam::new(pointer_type)); // results
         signature.params.push(AbiParam::new(pointer_type)); // caller-owned scratch
-        let name = match self.conditional_scope {
-            Some(scope) => format!("rumoca_scope_{scope}_conditional_owner_{}", owner.get()),
-            None => format!("rumoca_conditional_owner_{}", owner.get()),
-        };
+
         let function = self
             .module
-            .declare_function(&name, Linkage::Local, &signature)
+            .declare_function(name, Linkage::Local, &signature)
             .map_err(to_backend_err)?;
-        self.conditional_functions.insert(owner, function);
+        if let Some(owner) = program.owner {
+            self.conditional_functions.insert(owner, function);
+        }
 
         for arm in &program.arms {
             self.ensure_fold_programs(&arm.condition, kind)?;
@@ -1678,7 +1710,7 @@ impl CraneliftEmitter {
                 fold_carried_versions: Vec::new(),
                 known_constants: HashMap::new(),
             };
-            let result = lower.lower_function_conditional_inline(0, &program)?;
+            let result = lower.lower_function_conditional_inline(0, program)?;
             lower.copy_stack_to_pointer(result, results_ptr, program.result_count)?;
             status::succeed(lower.fb);
             drop(lower);
@@ -1817,6 +1849,7 @@ impl CraneliftEmitter {
     ) -> Result<FuncId, CompileError> {
         self.ensure_fold_programs(row, kind)?;
         self.ensure_conditional_programs(row, kind)?;
+        let outlined = self.outline_directional_conditionals(row, kind)?;
         let pointer_type = self.module.target_config().pointer_type();
 
         let mut signature = self.module.make_signature();
@@ -1893,7 +1926,7 @@ impl CraneliftEmitter {
             };
 
             count_lowered_program_body();
-            row_lower.lower_row_outputs(row, out_ptr)?;
+            row_lower.lower_row_outputs_with_helpers(row, out_ptr, &outlined)?;
             status::succeed(&mut fb);
             fb.finalize();
         }
@@ -1902,6 +1935,43 @@ impl CraneliftEmitter {
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
         Ok(func_id)
+    }
+
+    fn outline_directional_conditionals(
+        &mut self,
+        row: &[LinearOp],
+        kind: RowKind,
+    ) -> Result<Vec<(usize, FuncId)>, CompileError> {
+        // Source operation count misses expansion inside directional regions.
+        // Split rows that would inline many independent conditional bodies.
+        const MIN_OUTLINED_CONDITIONALS: usize = 8;
+        if !kind.has_seed()
+            || row
+                .iter()
+                .filter(|op| matches!(op, LinearOp::FunctionConditional { .. }))
+                .count()
+                < MIN_OUTLINED_CONDITIONALS
+        {
+            return Ok(Vec::new());
+        }
+        let eligible = row.iter().enumerate().filter_map(|(index, op)| {
+            let LinearOp::FunctionConditional { program, .. } = op else {
+                return None;
+            };
+            (program.owner.is_none() && conditional_regions_are_closed(program))
+                .then_some((index, program))
+        });
+        if eligible.clone().take(MIN_OUTLINED_CONDITIONALS).count() < MIN_OUTLINED_CONDITIONALS {
+            return Ok(Vec::new());
+        }
+        eligible
+            .map(|(index, program)| {
+                let id = NEXT_DIRECTIONAL_CONDITIONAL_ID.fetch_add(1, Ordering::Relaxed);
+                let name = format!("rumoca_directional_conditional_{id}");
+                self.compile_conditional_helper(program, kind, &name)
+                    .map(|function| (index, function))
+            })
+            .collect()
     }
 
     fn compile_residual_program(
@@ -2654,6 +2724,37 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         out_ptr: cranelift_codegen::ir::Value,
     ) -> Result<(), CompileError> {
         self.lower_row_outputs_from(row, out_ptr, 0)
+    }
+
+    fn lower_row_outputs_with_helpers(
+        &mut self,
+        row: &[LinearOp],
+        out_ptr: cranelift_codegen::ir::Value,
+        helpers: &[(usize, FuncId)],
+    ) -> Result<(), CompileError> {
+        if helpers.is_empty() {
+            return self.lower_row_outputs(row, out_ptr);
+        }
+        let mut helpers = helpers.iter().peekable();
+        let mut out_idx = 0;
+        for (index, op) in row.iter().enumerate() {
+            self.source_operation = op as *const _;
+            if let Some(&(helper_index, function)) = helpers.peek().copied()
+                && index == helper_index
+                && let LinearOp::FunctionConditional {
+                    dst_start,
+                    capture_start,
+                    program,
+                } = op
+            {
+                helpers.next();
+                let result = self.call_function_conditional(function, *capture_start, program)?;
+                self.load_function_conditional_results(*dst_start, result, program.result_count)?;
+            } else {
+                out_idx = self.lower_recorded_output(op, out_ptr, out_idx)?;
+            }
+        }
+        Ok(())
     }
 
     fn lower_row_outputs_from(

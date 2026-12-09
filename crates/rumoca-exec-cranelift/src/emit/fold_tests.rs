@@ -1605,3 +1605,95 @@ fn long_literal_power_fold(lanes: usize) {
         }
     }
 }
+
+#[test]
+fn outlined_directional_conditional_preserves_seed_laziness_and_staged_output() {
+    fn row(conditionals: u32) -> Vec<LinearOp> {
+        use rumoca_ir_solve::FunctionConditionalProgram;
+        let active = vec![
+            LinearOp::LoadSeed { dst: 0, index: 1 },
+            LinearOp::LoadY { dst: 1, index: 0 },
+            LinearOp::LoadIndexedRegister {
+                dst: 2,
+                base: 0,
+                stride: 1,
+                dimensions: vec![1].into(),
+                indices: vec![rumoca_ir_solve::TensorIndex::Runtime(1)].into(),
+            },
+            LinearOp::StoreOutput { src: 2 },
+        ];
+        let program = FunctionConditionalProgram::checked(
+            1,
+            [1],
+            [(
+                vec![
+                    LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 0 },
+                    LinearOp::StoreOutput { src: 0 },
+                ],
+                active,
+            )],
+            vec![
+                LinearOp::LoadSeed { dst: 0, index: 0 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+        )
+        .expect("checked directional conditional");
+        let mut row = vec![
+            LinearOp::LoadP { dst: 0, index: 0 },
+            LinearOp::LoadSeed { dst: 1, index: 0 },
+            LinearOp::StoreOutput { src: 1 },
+        ];
+        let program = Arc::new(program);
+        row.extend(
+            (0..conditionals).map(|index| LinearOp::FunctionConditional {
+                dst_start: 2 + index,
+                capture_start: 0,
+                program: program.clone(),
+            }),
+        );
+        row.push(LinearOp::StoreOutput {
+            src: 1 + conditionals,
+        });
+        row
+    }
+
+    let ordinary = compile_jacobian_rows(&[row(7)]).unwrap();
+    let outlined = compile_jacobian_rows(&[row(8)]).unwrap();
+    let helpers = |compiled: &CompiledJacobianRows| {
+        compiled
+            ._module
+            .declarations()
+            .get_functions()
+            .filter(|(_, decl)| {
+                decl.name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with("rumoca_directional_conditional_"))
+            })
+            .count()
+    };
+    assert_eq!(helpers(&ordinary), 0);
+    assert_eq!(helpers(&outlined), 8);
+
+    for compiled in [&ordinary, &outlined] {
+        let mut output = [-1.0; 2];
+        compiled
+            .call(&[2.0], &[0.0], 0.0, &[3.0, 7.0], &mut output)
+            .unwrap();
+        assert_eq!(output, [3.0, 3.0]);
+        compiled
+            .call(&[1.0], &[1.0], 0.0, &[3.0, 7.0], &mut output)
+            .unwrap();
+        assert_eq!(output, [3.0, 7.0]);
+        let error = compiled
+            .call(&[2.0], &[1.0], 0.0, &[3.0, 7.0], &mut output)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            CompileError::SourceOperation {
+                kind: crate::NativeSourceFault::TensorIndex,
+                ..
+            }
+        ));
+        assert_eq!(output, [3.0, 7.0]);
+    }
+}
