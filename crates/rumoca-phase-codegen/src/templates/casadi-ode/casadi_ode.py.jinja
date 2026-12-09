@@ -186,6 +186,18 @@ def init_params(p):
 
 
 {% if init and init.rows > 0 %}
+{%- set alg = solve_blocks.continuous.algebraic_assignments %}
+{%- if init.settled and (not alg or alg.scalar_plan.output_count == 0) %}
+{{ fail("unsupported-feature:initialization: settled CasADi projection requires checked exact algebraic assignments") }}
+{%- endif %}
+{%- if init.settled %}
+{%- for i in range(init.tangent.nblocks) %}
+{%- set block = me_refresh.blocks[init.pool[init.tangent.blocks + i]] %}
+{%- if not block.singleton_exact %}
+{{ fail("unsupported-feature:initialization: CasADi cannot propagate an implicit algebraic projection tangent") }}
+{%- endif %}
+{%- endfor %}
+{%- endif %}
 {%- if init.delays.count > 0 or init.tangent.nupdates > 0 %}
 {{ fail("unsupported-feature:initialization: CasADi checked initialization does not yet support delay or binding tangents") }}
 {%- endif %}
@@ -204,8 +216,7 @@ def _build_initial_projection():
     t = 0.0
     y = [z[i] for i in range({{ init.y_len }})]
     P = z[{{ init.y_len }}:]
-{%- set alg = solve_blocks.continuous.algebraic_assignments %}
-{%- if init.settled and alg %}
+{%- if init.settled %}
 {%- for program in alg.scalar_plan.programs %}
 {%- for op in program.ops %}
 {{ scalar_op(op, y="y", out="y", indent="    ") }}
@@ -261,10 +272,10 @@ def _project_initial_state(y, parameters):
                 correction = np.linalg.solve(jacobian, -values)
             except np.linalg.LinAlgError as error:
                 raise RuntimeError("singular initialization projection tangent") from error
-            if np.linalg.norm(values, ord=np.inf) <= 1e-10:
-                continue
             if not np.isfinite(correction).all():
                 raise RuntimeError("non-finite initialization projection step")
+            if np.linalg.norm(values, ord=np.inf) <= 1e-10:
+                continue
             z[unknowns] += correction
             if not np.isfinite(z[unknowns]).all():
                 raise RuntimeError("non-finite initialization projection coordinate")
