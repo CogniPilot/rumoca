@@ -25,6 +25,7 @@ use crate::CompilationResult;
 /// rendered, and the model is lowered once per invocation.
 #[derive(Debug, Default)]
 pub(super) struct ValidatedTarget {
+    pub(super) solve_model_renderer: Option<rumoca_phase_codegen::SolveTemplateRenderer>,
     #[cfg(feature = "fmi")]
     pub(super) fmi_component: Option<rumoca_ir_solve::fmi::FmiComponent>,
 }
@@ -33,9 +34,7 @@ pub(super) fn validate_target_requirements(
     result: &CompilationResult,
     manifest: &TargetManifest,
 ) -> Result<ValidatedTarget> {
-    let validated = ValidatedTarget::default();
-    #[cfg(feature = "fmi")]
-    let mut validated = validated;
+    let mut validated = ValidatedTarget::default();
     match manifest.ir {
         TargetTemplateIr::Dae
         | TargetTemplateIr::AlgorithmCode
@@ -67,8 +66,30 @@ pub(super) fn validate_target_requirements(
                 validated.fmi_component = Some(component);
                 return Ok(validated);
             }
-            if lane_validation::initializes_lanes(manifest) {
-                lane_validation::validate(result, manifest, capabilities)?;
+            let initializes_lanes = lane_validation::initializes_lanes(manifest);
+            let casadi = manifest.ir == TargetTemplateIr::Solve
+                && manifest.name.as_deref() == Some("casadi-ode");
+            if initializes_lanes || casadi {
+                let lowered = rumoca_sim::lower_correlated_for_simulation_with_overrides(
+                    &result.dae,
+                    &rumoca_sim::SimOptions::default(),
+                )
+                .map_err(|error| anyhow::anyhow!(error.to_string()))
+                .context("Lower complete Solve model for target capability validation")?;
+                let model = lowered.model();
+                if initializes_lanes {
+                    lane_validation::validate(model, manifest, capabilities)?;
+                } else {
+                    validate_casadi_model(model, manifest, capabilities)?;
+                }
+                let renderer = crate::compiler::solve_model::build_solve_model_template_renderer(
+                    std::sync::Arc::new(model.clone()),
+                    lowered.prepared_dae(),
+                )?;
+                if casadi && capabilities.scalar_fallback == Some(true) {
+                    renderer.require_scalar_derivative_programs()?;
+                }
+                validated.solve_model_renderer = Some(renderer);
                 return Ok(validated);
             }
             // The renderer inlines pure calls from the owners lowered with
@@ -98,6 +119,40 @@ pub(super) fn validate_target_requirements(
         TargetTemplateIr::Ast => {}
     }
     Ok(validated)
+}
+
+/// CasADi steps an explicit RHS, with a checked projection at initialization.
+fn validate_casadi_model(
+    model: &rumoca_ir_solve::SolveModel,
+    manifest: &TargetManifest,
+    capabilities: &TargetCapabilities,
+) -> Result<()> {
+    let problem = &model.problem;
+    if !problem.continuous.manifold_projection_plan.is_empty()
+        || problem
+            .continuous
+            .reduced_chart_set
+            .charts
+            .iter()
+            .any(|chart| chart.plan.is_some())
+    {
+        anyhow::bail!(
+            "unsupported-feature:residual_equations: CasADi requires an explicit RHS on a single chart without a state manifold"
+        );
+    }
+    let mut capabilities = capabilities.clone();
+    if !problem.initialization.residual().is_empty() {
+        // The complete renderer constructs the checked projection view.
+        // The template refuses projection shapes its callbacks cannot execute.
+        capabilities.initialization = Some(true);
+    }
+    validate_solve_target_capabilities_with_calls(
+        problem,
+        Some(&model.pure_calls),
+        manifest,
+        &capabilities,
+    )?;
+    Ok(())
 }
 
 /// The capability gate of a Flat template, shared by a target render and the

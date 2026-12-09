@@ -604,6 +604,45 @@ scalar_fallback = false
 }
 
 #[test]
+fn casadi_ode_renders_checked_gear_initialization() {
+    let source = r#"
+model K
+  parameter Real ratio = 1.2;
+  Real phi_a(start = 0, fixed = true);
+  Real w_a(start = 0, fixed = true);
+  Real phi_b;
+  Real w_b;
+equation
+  der(phi_a) = w_a;
+  der(w_a) = 1 + time;
+  phi_a = ratio*phi_b;
+  w_b = der(phi_b);
+end K;
+"#;
+    let result = Compiler::new()
+        .model("K")
+        .compile_str(source, "K.mo")
+        .expect("gear model should compile");
+    let bundle = TargetBundle::load("casadi-ode").expect("built-in CasADi target");
+    let manifest = bundle.parse_manifest().expect("CasADi manifest");
+    let out_dir = tempfile::tempdir().expect("temp output dir");
+
+    compile_manifest_target(
+        &result,
+        "K",
+        &bundle,
+        &manifest,
+        Some(out_dir.path().to_path_buf()),
+        EmissionPolicy::reviewable(),
+    )
+    .expect("checked gear initialization should render");
+    let generated = std::fs::read_to_string(out_dir.path().join("K_casadi_ode.py"))
+        .expect("read generated CasADi source");
+    assert!(generated.contains("return _project_initial_state(y, P)"));
+    assert!(generated.contains("def _build_rhs():"));
+}
+
+#[test]
 fn cuda_ode_builtin_target_generates_level_one_scalar_matmul_skeleton() {
     let result = compile_matmul_derivative_target_demo();
     let bundle = TargetBundle::load("cuda-ode").expect("load built-in cuda-ode target");
