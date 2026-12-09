@@ -34,11 +34,11 @@ pub(super) fn validate_target_bundle_requirements(
     manifest: &TargetManifest,
     bundle: &TargetBundle,
 ) -> Result<ValidatedTarget> {
-    let affine_casadi = matches!(
-        bundle,
-        TargetBundle::Builtin { target } if target.name == "casadi-ode"
-    );
-    validate_requirements(result, manifest, affine_casadi)
+    let builtin_name = match bundle {
+        TargetBundle::Builtin { target } => Some(target.name),
+        TargetBundle::Directory { .. } => None,
+    };
+    validate_requirements(result, manifest, builtin_name)
 }
 
 #[cfg(any(feature = "scheduled-sim", test))]
@@ -46,13 +46,13 @@ pub(super) fn validate_target_requirements(
     result: &CompilationResult,
     manifest: &TargetManifest,
 ) -> Result<ValidatedTarget> {
-    validate_requirements(result, manifest, false)
+    validate_requirements(result, manifest, None)
 }
 
 fn validate_requirements(
     result: &CompilationResult,
     manifest: &TargetManifest,
-    affine_casadi: bool,
+    builtin_name: Option<&str>,
 ) -> Result<ValidatedTarget> {
     let mut validated = ValidatedTarget::default();
     match manifest.ir {
@@ -103,7 +103,12 @@ fn validate_requirements(
                     lane_validation::validate(model, manifest, capabilities)?;
                     false
                 } else {
-                    validate_casadi_model(model, manifest, capabilities, affine_casadi)?
+                    validate_casadi_model(
+                        model,
+                        manifest,
+                        capabilities,
+                        builtin_name == Some("casadi-ode"),
+                    )?
                 };
                 let renderer = crate::compiler::solve_model::build_solve_model_template_renderer(
                     std::sync::Arc::new(model.clone()),
@@ -124,6 +129,14 @@ fn validate_requirements(
             // the same pair.
             let solve = rumoca_sim::lower_solve_package(&result.dae)
                 .context("Lower Solve IR for target capability validation")?;
+            if builtin_name == Some("c-ode")
+                && (has_host_c_refresh(&solve.problem, &solve.pure_calls)
+                    || !solve.problem.initialization.residual().is_empty())
+            {
+                validated.solve_model_renderer =
+                    Some(validate_host_c_projection(result, manifest, capabilities)?);
+                return Ok(validated);
+            }
             validate_solve_target_capabilities_with_calls(
                 &solve.problem,
                 Some(&solve.pure_calls),
@@ -198,6 +211,57 @@ fn validate_casadi_model(
         &capabilities,
     )?;
     Ok(affine)
+}
+
+fn has_host_c_refresh(
+    problem: &rumoca_ir_solve::SolveProblem,
+    calls: &rumoca_ir_solve::SolvePureCallTable,
+) -> bool {
+    !problem.continuous.algebraic_projection_plan.is_empty()
+        && !rumoca_phase_codegen::explicit_algebraic_assignment_complete_with_calls(
+            problem,
+            Some(calls),
+        )
+}
+
+fn validate_host_c_projection(
+    result: &CompilationResult,
+    manifest: &TargetManifest,
+    capabilities: &TargetCapabilities,
+) -> Result<rumoca_phase_codegen::SolveTemplateRenderer> {
+    let lowered = rumoca_sim::lower_correlated_for_host_export(&result.dae, &Default::default())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))
+        .context("Lower checked C ODE projection")?;
+    let model = lowered.model();
+    let problem = &model.problem;
+    let mut capabilities = capabilities.clone();
+    let initializes = !problem.initialization.residual().is_empty();
+    let refreshes = has_host_c_refresh(problem, &model.pure_calls);
+    if !initializes && !refreshes {
+        anyhow::bail!(
+            "unsupported-feature:projection-kernel: complete lowering did not retain the required C ODE projection"
+        );
+    }
+    if initializes {
+        capabilities.initialization = Some(true);
+    }
+    if refreshes && rumoca_phase_codegen::me_refresh_admissible(problem) {
+        // The C template further restricts projection blocks to the checked
+        // affine and exact-singleton scope before writing any files.
+        capabilities.residual_equations = Some(true);
+    }
+    validate_solve_target_capabilities_with_calls(
+        problem,
+        Some(&model.pure_calls),
+        manifest,
+        &capabilities,
+    )?;
+    let renderer = rumoca_phase_codegen::SolveTemplateRenderer::new_owned_model_with_me_projection(
+        std::sync::Arc::new(model.clone()),
+        lowered.prepared_dae(),
+    )?;
+    renderer.require_scalar_derivative_programs()?;
+    Ok(renderer)
 }
 
 /// The capability gate of a Flat template, shared by a target render and the

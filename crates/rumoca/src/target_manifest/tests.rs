@@ -603,8 +603,7 @@ scalar_fallback = false
     assert!(message.contains("scalar fallback is disabled"), "{message}");
 }
 
-#[test]
-fn casadi_ode_renders_checked_gear_initialization() {
+fn compile_checked_gear_model() -> CompilationResult {
     let source = r#"
 model K
   parameter Real ratio = 1.2;
@@ -619,10 +618,15 @@ equation
   w_b = der(phi_b);
 end K;
 "#;
-    let result = Compiler::new()
+    Compiler::new()
         .model("K")
         .compile_str(source, "K.mo")
-        .expect("gear model should compile");
+        .expect("gear model should compile")
+}
+
+#[test]
+fn casadi_ode_renders_checked_gear_initialization() {
+    let result = compile_checked_gear_model();
     let bundle = TargetBundle::load("casadi-ode").expect("built-in CasADi target");
     let manifest = bundle.parse_manifest().expect("CasADi manifest");
     let out_dir = tempfile::tempdir().expect("temp output dir");
@@ -668,6 +672,26 @@ fn casadi_ode_keeps_unbound_input_in_rhs_signature() {
         .expect("read generated CasADi source");
     assert!(generated.contains("N_U = 1"));
     assert!(generated.contains("def _build_rhs():"));
+}
+
+#[test]
+fn c_ode_builtin_target_renders_checked_gear_initialization() {
+    let result = compile_checked_gear_model();
+    let bundle = TargetBundle::load("c-ode").expect("built-in C ODE target");
+    let manifest = bundle.parse_manifest().expect("C ODE manifest");
+    let out_dir = tempfile::tempdir().expect("temp output dir");
+    compile_manifest_target(
+        &result,
+        "K",
+        &bundle,
+        &manifest,
+        Some(out_dir.path().to_path_buf()),
+        EmissionPolicy::reviewable(),
+    )
+    .expect("built-in C ODE should render checked gear initialization");
+    let generated =
+        std::fs::read_to_string(out_dir.path().join("K_ode.c")).expect("read generated C");
+    assert!(generated.contains("rmc_initialize(instance, 0.0)"));
 }
 
 #[test]
