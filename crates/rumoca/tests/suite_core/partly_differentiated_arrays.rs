@@ -162,3 +162,72 @@ fn a_partly_differentiated_array_in_a_when_clause_is_refused_by_name() {
         "{error}"
     );
 }
+
+#[test]
+fn a_runtime_derivative_index_is_refused_before_array_role_lowering() {
+    let error = refusal(
+        "model R
+  input Integer k(min=2, max=3);
+  input Real boundary;
+  Real Q[3];
+initial equation
+  Q[1] = 0;
+  Q[k] = 0;
+equation
+  der(Q[1]) = 3;
+  der(Q[k]) = 1;
+  Q[5-k] = boundary;
+end R;",
+    );
+    assert!(
+        error.contains("`Q` is differentiated only in part")
+            && error.contains("a derivative subscript depends on a runtime expression"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_structured_loop_binder_keeps_its_derivative_family() {
+    let compiled = Compiler::new()
+        .model("LoopDerivative")
+        .compile_str(
+            "model LoopDerivative
+  input Real boundary;
+  Real Q[3];
+initial equation
+  for i in 1:2 loop
+    Q[i] = 0;
+  end for;
+equation
+  for i in 1:2 loop
+    der(Q[i]) = i;
+  end for;
+  Q[3] = boundary;
+end LoopDerivative;",
+            "loop_derivative.mo",
+        )
+        .unwrap_or_else(|error| panic!("loop derivative should compile: {error:#}"));
+    assert!(compiled.flat.structured_equations.iter().any(|family| {
+        family.domain.binders.iter().any(|binder| {
+            matches!(
+                binder.provenance,
+                rumoca_core::IndexBinderProvenance::Source(_)
+            )
+        })
+    }));
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            initial_inputs: vec![("boundary".into(), 5.0)],
+            t_end: 0.1,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("loop derivative should simulate: {error:#}"));
+    for (name, expected) in [("Q[1]", 0.1), ("Q[2]", 0.2), ("Q[3]", 5.0)] {
+        assert!(
+            (value_at(&result, name, 0.1) - expected).abs() < 1e-8,
+            "{name}"
+        );
+    }
+}

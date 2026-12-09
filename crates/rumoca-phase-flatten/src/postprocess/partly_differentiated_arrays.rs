@@ -15,15 +15,15 @@
 //! substituted: the variables exist before any equation is flattened, so
 //! `Q` cannot be born as elements.
 //!
-//! An element named by a subscript that is not a literal, or an array used
-//! in an algorithm or a when-clause, is refused by name. An array used in a
-//! structured family whose interior cells are not materialized keeps today's
-//! whole-array role (a limit).
+//! A runtime subscript on an otherwise partially differentiated array is
+//! refused by name. A resolved structured loop binder can keep the whole-array
+//! role for a family whose interior cells are not materialized. Arrays used in
+//! an algorithm or a when-clause are still refused if they need splitting.
 
 use crate::FlattenError;
 use rumoca_core::{
-    BuiltinFunction, ComponentReference, Expression, ExpressionRewriter, ExpressionVisitor,
-    Reference, Span, Subscript, VarName,
+    BuiltinFunction, ComponentReference, DefId, Expression, ExpressionRewriter, ExpressionVisitor,
+    IndexBinderProvenance, Reference, Span, Subscript, VarName,
 };
 use rumoca_ir_flat as flat;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -31,7 +31,20 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub(crate) fn split_partly_differentiated_arrays(
     flat: &mut flat::Model,
 ) -> Result<(), FlattenError> {
-    let mut operands = DerivativeOperands::default();
+    let binder_ids = flat
+        .structured_equations
+        .iter()
+        .chain(&flat.initial_structured_equations)
+        .flat_map(|family| &family.domain.binders)
+        .filter_map(|binder| match binder.provenance {
+            IndexBinderProvenance::Source(id) => Some(id),
+            IndexBinderProvenance::Generated => None,
+        })
+        .collect();
+    let mut operands = DerivativeOperands {
+        binder_ids,
+        ..Default::default()
+    };
     for equation in flat.equations.iter().chain(&flat.initial_equations) {
         operands.visit_expression(&equation.residual);
     }
@@ -41,11 +54,6 @@ pub(crate) fn split_partly_differentiated_arrays(
             continue;
         };
         if operands.whole.contains(&name) || variable.dims.is_empty() {
-            continue;
-        }
-        // An element chosen by a loop binder belongs to a structured family
-        // whose cells are not known here; the array keeps its whole role.
-        if operands.non_literal.contains(&name) {
             continue;
         }
         let Some(count) = element_count(&variable.dims) else {
@@ -64,6 +72,20 @@ pub(crate) fn split_partly_differentiated_arrays(
     if split.is_empty() {
         return Ok(());
     }
+    if let Some((name, span)) = operands
+        .runtime_indices
+        .iter()
+        .filter(|(name, _)| split.contains_key(*name))
+        .min_by_key(|(name, _)| *name)
+    {
+        return Err(refusal(
+            name,
+            "a derivative subscript depends on a runtime expression rather than a structured loop binder",
+            *span,
+        ));
+    }
+    // A retained binder-indexed derivative still belongs to its whole family.
+    split.retain(|name, _| !operands.non_literal.contains(name));
     refuse_statement_uses(flat, &split)?;
     keep_unmaterialized_families_whole(flat, &mut split);
     if split.is_empty() {
@@ -116,6 +138,8 @@ struct DerivativeOperands {
     elements: FxHashMap<VarName, FxHashSet<Vec<i64>>>,
     whole: FxHashSet<VarName>,
     non_literal: FxHashSet<VarName>,
+    runtime_indices: FxHashMap<VarName, Span>,
+    binder_ids: FxHashSet<DefId>,
 }
 
 impl ExpressionVisitor for DerivativeOperands {
@@ -133,10 +157,44 @@ impl ExpressionVisitor for DerivativeOperands {
             } else if let Some(indices) = literal_indices(subscripts) {
                 self.elements.entry(variable).or_default().insert(indices);
             } else {
+                if let Some(span) = subscripts.iter().find_map(|subscript| {
+                    let Subscript::Expr { expr, span } = subscript else {
+                        return None;
+                    };
+                    let mut refs = SubscriptReferences {
+                        binder_ids: &self.binder_ids,
+                        has_binder: false,
+                        has_other: false,
+                    };
+                    refs.visit_expression(expr);
+                    (!refs.has_binder || refs.has_other).then_some(*span)
+                }) {
+                    self.runtime_indices.entry(variable.clone()).or_insert(span);
+                }
                 self.non_literal.insert(variable);
             }
         }
         self.walk_builtin_call(function, args);
+    }
+}
+
+struct SubscriptReferences<'a> {
+    binder_ids: &'a FxHashSet<DefId>,
+    has_binder: bool,
+    has_other: bool,
+}
+
+impl ExpressionVisitor for SubscriptReferences<'_> {
+    fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
+        if name
+            .target_def_id()
+            .is_some_and(|id| self.binder_ids.contains(&id))
+        {
+            self.has_binder = true;
+        } else {
+            self.has_other = true;
+        }
+        self.walk_var_ref(name, subscripts);
     }
 }
 
