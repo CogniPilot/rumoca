@@ -317,13 +317,7 @@ def init_state(p):
 {%- if me_refresh is undefined or me_refresh.switching or me_refresh.state_manifold or (init and init.rows > 0) %}
 {{ fail("unsupported-feature:casadi_affine_derivative: requires a checked single-chart derivative view without manifold or initialization projection") }}
 {%- endif %}
-{%- set plan = me_refresh.derivative %}
-{%- if not plan.complete %}
-{{ fail("unsupported-feature:casadi_affine_derivative: missing complete refresh plan") }}
-{%- endif %}
 {%- set pool = me_refresh.table.pool %}
-{%- set complete_offset = plan.complete[0] %}
-{%- set complete_count = plan.complete[1] %}
 
 {% macro callback(name, program, outputs) %}
 def _build_{{ name }}():
@@ -440,7 +434,13 @@ def _project_affine(block, t, y, P):
         raise RuntimeError("affine derivative projection failed residual check")
     y[slots] = solution
 
-def _complete_derivative(t, y, P):
+{% macro refresh(name, plan) %}
+{%- if not plan.complete %}
+{{ fail("unsupported-feature:casadi_affine_derivative: missing complete refresh plan") }}
+{%- endif %}
+{%- set complete_offset = plan.complete[0] %}
+{%- set complete_count = plan.complete[1] %}
+def _complete_{{ name }}(t, y, P):
 {%- for i in range(complete_count) %}
 {%- if pool[complete_offset + 2 * i + 1] %}
 {{ fail("unsupported-feature:casadi_affine_derivative: complete plan invalidates an earlier block") }}
@@ -449,18 +449,18 @@ def _complete_derivative(t, y, P):
 {%- endfor %}
     return y
 
-def _refresh_derivative(t, y, P):
+def _refresh_{{ name }}(t, y, P):
     incoming = y.copy()
 {%- for step in plan.steps %}
 {%- if step[0] == 0 %}
 {%- for i in range(step[1], step[1] + step[2]) %}
     written, stores = _assign_{{ me_refresh.assign.sequence[i] }}(t, y, P)
     if not np.isfinite(np.asarray(stores, dtype=float)).all():
-        return _complete_derivative(t, incoming, P)
+        return _complete_{{ name }}(t, incoming, P)
     y = np.asarray(written, dtype=float).reshape(-1)
 {%- endfor %}
 {%- elif step[0] == 1 %}
-    return _complete_derivative(t, y, P)
+    return _complete_{{ name }}(t, y, P)
 {%- elif step[0] == 2 and step[5] == 0 %}
 {{ project(step[3]) }}
 {%- else %}
@@ -468,6 +468,10 @@ def _refresh_derivative(t, y, P):
 {%- endif %}
 {%- endfor %}
     return y
+
+{% endmacro %}
+{{ refresh("derivative", me_refresh.derivative) }}
+{{ refresh("algebraic", me_refresh.algebraic) }}
 
 def _build_affine_rhs():
     t = ca.MX.sym("t")
@@ -484,12 +488,20 @@ def _build_affine_rhs():
 
 _affine_rhs = _build_affine_rhs()
 
-def rhs(t, x, u, p):
+def _input_coordinate(x, u, p):
     P = ca.vertcat(p, u, ca.DM.zeros(_PAD))
     y = np.concatenate((np.asarray(x, dtype=float).reshape(N_Y),
                         np.zeros({{ solve.layout.y_scalars }} - N_Y)))
+    return y, P
+
+def rhs(t, x, u, p):
+    y, P = _input_coordinate(x, u, p)
     y = _refresh_derivative(t, y, P)
     return _checked_values(_affine_rhs(t, y, P), "non-finite affine derivative")
+
+def algebraic_refresh(t, x, u, p):
+    y, P = _input_coordinate(x, u, p)
+    return _checked_values(_refresh_algebraic(t, y, P), "non-finite algebraic refresh")
 
 {% else %}def _build_rhs():
 	t = ca.MX.sym('t')
