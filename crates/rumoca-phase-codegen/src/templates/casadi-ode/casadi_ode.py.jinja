@@ -52,6 +52,13 @@
 {%- elif op.kind == "LoadIndexedP" %}
 {{ indent }}__index{{ op.dst }} = fmin(fmax(if_else(__r{{ op.index_ref }} >= 0.0, floor(__r{{ op.index_ref }} + 0.5), ceil(__r{{ op.index_ref }} - 0.5)), 0.0), {{ op.count - 1 if op.count > 0 else 0 }}.0)
 {{ indent }}__r{{ op.dst }} = {% if op.count == 0 %}P[{{ op.base }}]{% else %}{% for offset in range(op.count - 1) %}if_else(__index{{ op.dst }} == {{ offset }}.0, P[{{ op.base + offset }}], {% endfor %}P[{{ op.base + op.count - 1 }}]{% for offset in range(op.count - 1) %}){% endfor %}{% endif %}
+{%- elif op.kind == "TensorLoad" and casadi_affine_derivative is defined %}
+{%- if op.lanes != 1 or op.input not in ["Y", "P"] %}
+{{ fail("unsupported-feature:casadi_affine_derivative: tensor load is not an undifferentiated Y or P span") }}
+{%- endif %}
+{%- for offset in range(op.count) %}
+{{ indent }}__r{{ op.dst + offset }} = {{ y if op.input == "Y" else "P" }}[{{ op.input_start + offset }}]
+{%- endfor %}
 {%- elif op.kind == "Move" %}
 {{ indent }}__r{{ op.dst }} = __r{{ op.src }}
 {%- elif op.kind == "LinearSolveComponent" %}
@@ -127,7 +134,7 @@
 
 import casadi as ca
 {% set init = me_refresh.init if me_refresh is defined else none %}
-{% if init and init.rows > 0 %}
+{% if casadi_affine_derivative is defined or (init and init.rows > 0) %}
 import numpy as np
 {% endif %}
 
@@ -306,7 +313,185 @@ def init_state(p):
 	return [float(v) for v in y[:N_Y]]
 {%- endif %}
 
-def _build_rhs():
+{% if casadi_affine_derivative is defined %}
+{%- if me_refresh is undefined or me_refresh.switching or me_refresh.state_manifold or (init and init.rows > 0) %}
+{{ fail("unsupported-feature:casadi_affine_derivative: requires a checked single-chart derivative view without manifold or initialization projection") }}
+{%- endif %}
+{%- set plan = me_refresh.derivative %}
+{%- if not plan.complete %}
+{{ fail("unsupported-feature:casadi_affine_derivative: missing complete refresh plan") }}
+{%- endif %}
+{%- set pool = me_refresh.table.pool %}
+{%- set complete_offset = plan.complete[0] %}
+{%- set complete_count = plan.complete[1] %}
+
+{% macro callback(name, program, outputs) %}
+def _build_{{ name }}():
+    t = ca.MX.sym("t")
+    Y = ca.MX.sym("Y", {{ solve.layout.y_scalars }})
+    P = ca.MX.sym("P", N_P_COMPILED)
+    y = list(Y.nz)
+    result = [None] * {{ outputs }}
+{%- for op in program.ops %}
+{{ scalar_op(op, y="y", out="result", indent="    ") }}
+{%- endfor %}
+    return ca.Function("{{ name }}", [t, Y, P], [ca.vertcat(*result)])
+_{{ name }} = _build_{{ name }}()
+{% endmacro %}
+
+{%- for program in me_refresh.assign.plan.programs %}
+def _build_assign_{{ loop.index0 }}():
+    t = ca.MX.sym("t")
+    Y = ca.MX.sym("Y", {{ solve.layout.y_scalars }})
+    P = ca.MX.sym("P", N_P_COMPILED)
+    y = list(Y.nz)
+    stores = []
+{%- for op in program.ops %}
+{{ scalar_op(op, y="y", out="y", indent="    ") }}
+{%- if op.kind == "StoreOutput" %}
+    stores.append(y[{{ op.output_index }}])
+{%- elif op.kind == "StoreOutputRange" %}
+{%- for index in op.output_indices %}
+    stores.append(y[{{ index }}])
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+    return ca.Function("assign_{{ loop.index0 }}", [t, Y, P], [ca.vertcat(*y), ca.vertcat(*stores)])
+_assign_{{ loop.index0 }} = _build_assign_{{ loop.index0 }}()
+
+{%- endfor %}
+{%- for program in me_refresh.table.rows.programs %}
+{{ callback("residual_" ~ loop.index0, program, program.output_count) }}
+{%- endfor %}
+{%- for program in me_refresh.table.isolators.programs %}
+{{ callback("isolate_" ~ loop.index0, program, program.output_count) }}
+{%- endfor %}
+
+def _checked_values(value, message):
+    values = np.asarray(value, dtype=float).reshape(-1)
+    if not np.isfinite(values).all():
+        raise RuntimeError(message)
+    return values
+
+{%- macro project(id) %}
+{%- set block = me_refresh.blocks[id] %}
+{%- if not block.affine and not block.singleton_exact %}
+{{ fail("unsupported-feature:casadi_affine_derivative: complete refresh contains a non-affine projection") }}
+{%- endif %}
+{%- if block.singleton_exact %}
+{%- set iso = namespace(kind=pool[block.iso_default], function=0) %}
+{%- for e in range(pool[block.iso_start], pool[block.iso_start + 1]) %}
+{%- if pool[block.iso_entries + 3 * e] == 0 %}
+{%- set iso.kind = pool[block.iso_entries + 3 * e + 1] %}
+{%- set iso.function = pool[block.iso_entries + 3 * e + 2] %}
+{%- endif %}
+{%- endfor %}
+{%- if iso.kind == 1 %}
+    y[{{ pool[block.y] }}] = _checked_values(_residual_{{ pool[block.row_program] }}(t, y, P)[{{ pool[block.row_offset] }}], "non-finite exact projection")[0]
+{%- elif iso.kind == 2 %}
+    y[{{ pool[block.y] }}] = _checked_values(_isolate_{{ me_refresh.table.isolator_group[iso.function] }}(t, y, P)[{{ me_refresh.table.isolator_slot[iso.function] }}], "non-finite exact projection")[0]
+{%- else %}
+{{ fail("unsupported-feature:casadi_affine_derivative: exact singleton has no checked isolator") }}
+{%- endif %}
+{%- else %}
+    _project_affine(_affine_blocks[{{ id }}], t, y, P)
+{%- endif %}
+{%- endmacro %}
+
+def _affine_system(rows, slots):
+    t = ca.MX.sym("t")
+    Y = ca.MX.sym("Y", {{ solve.layout.y_scalars }})
+    P = ca.MX.sym("P", N_P_COMPILED)
+    residual = ca.vertcat(*[function(t, Y, P)[offset] for function, offset in rows])
+    return ca.Function("affine_system", [t, Y, P], [residual, ca.jacobian(residual, Y)[:, slots]])
+
+_affine_blocks = {
+{%- for block in me_refresh.blocks %}
+{%- if block.affine and not block.singleton_exact %}
+{%- set slots = pool[block.y:block.y + block.n] %}
+    {{ loop.index0 }}: ({{ slots }}, _affine_system([
+{%- for row in range(block.n) %}
+        (_residual_{{ pool[block.row_program + row] }}, {{ pool[block.row_offset + row] }}),
+{%- endfor %}
+    ], {{ slots }})),
+{%- endif %}
+{%- endfor %}
+}
+
+def _project_affine(block, t, y, P):
+    slots, system = block
+    origin = y.copy()
+    origin[slots] = 0.0
+    residual, matrix = system(t, origin, P)
+    residual = _checked_values(residual, "non-finite affine projection residual")
+    matrix = np.asarray(matrix, dtype=float)
+    if not np.isfinite(matrix).all():
+        raise RuntimeError("non-finite affine projection Jacobian")
+    try:
+        solution = np.linalg.solve(matrix, -residual)
+    except np.linalg.LinAlgError as error:
+        raise RuntimeError("singular affine derivative projection") from error
+    solution = _checked_values(solution, "non-finite affine projection solution")
+    origin[slots] = solution
+    actual, _ = system(t, origin, P)
+    actual = _checked_values(actual, "non-finite projected residual")
+    scale = np.maximum(1.0, np.maximum(abs(residual), abs(matrix) @ abs(solution)))
+    if not np.isfinite(scale).all() or np.any(abs(actual) > {{ me_refresh.policy.tolerance }} * scale):
+        raise RuntimeError("affine derivative projection failed residual check")
+    y[slots] = solution
+
+def _complete_derivative(t, y, P):
+{%- for i in range(complete_count) %}
+{%- if pool[complete_offset + 2 * i + 1] %}
+{{ fail("unsupported-feature:casadi_affine_derivative: complete plan invalidates an earlier block") }}
+{%- endif %}
+{{ project(pool[complete_offset + 2 * i]) }}
+{%- endfor %}
+    return y
+
+def _refresh_derivative(t, y, P):
+    incoming = y.copy()
+{%- for step in plan.steps %}
+{%- if step[0] == 0 %}
+{%- for i in range(step[1], step[1] + step[2]) %}
+    written, stores = _assign_{{ me_refresh.assign.sequence[i] }}(t, y, P)
+    if not np.isfinite(np.asarray(stores, dtype=float)).all():
+        return _complete_derivative(t, incoming, P)
+    y = np.asarray(written, dtype=float).reshape(-1)
+{%- endfor %}
+{%- elif step[0] == 1 %}
+    return _complete_derivative(t, y, P)
+{%- elif step[0] == 2 and step[5] == 0 %}
+{{ project(step[3]) }}
+{%- else %}
+{{ fail("unsupported-feature:casadi_affine_derivative: unsupported projection seed or step") }}
+{%- endif %}
+{%- endfor %}
+    return y
+
+def _build_affine_rhs():
+    t = ca.MX.sym("t")
+    Y = ca.MX.sym("Y", {{ solve.layout.y_scalars }})
+    P = ca.MX.sym("P", N_P_COMPILED)
+    y = list(Y.nz)
+    out = [None] * N_Y
+{%- for program in (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan.programs %}
+{%- for op in program.ops %}
+{{ scalar_op(op, y="y", indent="    ") }}
+{%- endfor %}
+{%- endfor %}
+    return ca.Function("affine_rhs", [t, Y, P], [ca.vertcat(*out)])
+
+_affine_rhs = _build_affine_rhs()
+
+def rhs(t, x, u, p):
+    P = ca.vertcat(p, u, ca.DM.zeros(_PAD))
+    y = np.concatenate((np.asarray(x, dtype=float).reshape(N_Y),
+                        np.zeros({{ solve.layout.y_scalars }} - N_Y)))
+    y = _refresh_derivative(t, y, P)
+    return _checked_values(_affine_rhs(t, y, P), "non-finite affine derivative")
+
+{% else %}def _build_rhs():
 	t = ca.MX.sym('t')
 	x = ca.MX.sym('x', N_Y)
 	u = ca.MX.sym('u', N_U)
@@ -347,6 +532,7 @@ def _build_rhs():
 
 
 rhs = _build_rhs()
+{% endif %}
 
 
 if __name__ == '__main__':

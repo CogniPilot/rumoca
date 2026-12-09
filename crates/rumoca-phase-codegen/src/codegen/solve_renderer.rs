@@ -88,6 +88,19 @@ impl SolveTemplateRenderer {
         })
     }
 
+    /// Render the checked affine derivative path for qualification. Public
+    /// CasADi target admission still requires an explicit continuous refresh.
+    pub fn render_casadi_affine_derivative(&self, template: &str) -> Result<String, CodegenError> {
+        self.require_scalar_derivative_programs()?;
+        let mut env = create_environment();
+        env.add_template("casadi_affine_derivative", template)?;
+        let tmpl = env.get_template("casadi_affine_derivative")?;
+        Ok(tmpl.render(minijinja::context! {
+            casadi_affine_derivative => true,
+            ..self.context.clone()
+        })?)
+    }
+
     pub fn new(
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
