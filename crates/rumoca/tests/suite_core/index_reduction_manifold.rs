@@ -441,6 +441,21 @@ equation
 end ConservedQuaternion;
 "#;
 
+/// The same kinematics started away from Q[4] = 0. From (1, 0, 0, 0) the
+/// algebraic Q[4] starts on the norm's double root, where neither rumoca nor
+/// OpenModelica can solve it; from here both can.
+const OFFSET_QUATERNION: &str = r#"
+model OffsetQuaternion
+  Real Q[4](start={0.5,0.5,0.5,0.5});
+  parameter Real w1=0.1, w2=0.2, w3=0.3;
+equation
+  der(Q[1]) = 0.5*(-Q[2]*w1 - Q[3]*w2 - Q[4]*w3);
+  der(Q[2]) = 0.5*( Q[1]*w1 + Q[3]*w3 - Q[4]*w2);
+  der(Q[3]) = 0.5*( Q[1]*w2 - Q[2]*w3 + Q[4]*w1);
+  Q*Q = 1;
+end OffsetQuaternion;
+"#;
+
 const PLANAR_LOOP_CLOSURE: &str = r#"
 model PlanarLoopClosure
   Real q[2](start={1,0});
@@ -454,28 +469,80 @@ end PlanarLoopClosure;
 "#;
 
 #[test]
-fn conserved_quaternion_norm_retains_the_source_basis() {
+fn the_quaternion_component_not_differentiated_is_algebraic() {
     let compiled = Compiler::new()
         .model("ConservedQuaternion")
         .compile_str(CONSERVED_QUATERNION, "conserved_quaternion.mo")
         .unwrap();
-    // The unit-norm constraint is a first integral of the kinematic rate
-    // equations, so all four quaternion components are retained as states and
-    // the norm is enforced by the manifold projection rather than reducing the
-    // basis to three folding coordinates.
+    // MLS 3.7 §3.7.4: der applies to the element it is given. Q[1], Q[2] and
+    // Q[3] are states; Q[4] appears in no der and is algebraic, solved from
+    // the norm constraint, as OpenModelica does. No manifold is needed.
+    assert!(compiled.dae.inspect(|view| {
+        let names: Vec<_> = view
+            .variables()
+            .map(|(_, v)| v.name().to_string())
+            .collect();
+        (1..=4).all(|k| names.contains(&format!("Q[{k}]"))) && !names.iter().any(|name| name == "Q")
+    }));
     let prepared = rumoca_phase_structural::prepare_for_solve(&compiled.dae).unwrap();
-    assert!(prepared.inspect(|system| !system.manifold.is_empty()));
+    assert!(prepared.inspect(|system| system.manifold.is_empty()));
     let lowered = rumoca_phase_solve::lower_solve_model(
         &compiled.dae,
         &std::collections::HashMap::new(),
         |_| {},
     )
     .unwrap();
-    assert_eq!(lowered.model().state_scalar_count(), 4);
-    assert!(compiled.dae.inspect(|view| {
-        view.variables()
-            .any(|(_, variable)| variable.name().as_str() == "Q")
-    }));
+    assert_eq!(lowered.model().state_scalar_count(), 3);
+}
+
+/// OpenModelica a96aa1a (tolerance 1e-10) matches the exact solution to 1e-9
+/// on this model: Q(t) = cos(a) Q0 + sin(a) W Q0 / |w|, a = |w| t / 2, where
+/// W is the full quaternion rate matrix (Q[4]'s row included).
+#[test]
+fn the_algebraic_quaternion_component_follows_the_exact_rotation() {
+    let compiled = Compiler::new()
+        .model("OffsetQuaternion")
+        .compile_str(OFFSET_QUATERNION, "offset_quaternion.mo")
+        .unwrap();
+    let (w1, w2, w3) = (0.1f64, 0.2, 0.3);
+    let rate = (w1 * w1 + w2 * w2 + w3 * w3).sqrt();
+    let start = [0.5; 4];
+    let rates = [
+        [0.0, -w1, -w2, -w3],
+        [w1, 0.0, w3, -w2],
+        [w2, -w3, 0.0, w1],
+        [w3, w2, -w1, 0.0],
+    ]
+    .map(|row| row.iter().zip(start).map(|(m, q)| m * q).sum::<f64>());
+    for mode in [SimSolverMode::RkLike, SimSolverMode::Bdf] {
+        let sim = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 5.0,
+                dt: Some(0.5),
+                solver_mode: mode,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("OffsetQuaternion should simulate on {mode:?}: {error}"));
+        for k in 0..4 {
+            let name = format!("Q[{}]", k + 1);
+            let column = sim
+                .names
+                .iter()
+                .position(|candidate| *candidate == name)
+                .unwrap();
+            for (sample, &time) in sim.times.iter().enumerate() {
+                let angle = rate * time / 2.0;
+                let exact = angle.cos() * start[k] + angle.sin() * rates[k] / rate;
+                let got = sim.data[column][sample];
+                assert!(
+                    (got - exact).abs() < 1.0e-4,
+                    "{mode:?} {name}({time}) = {got}, exact {exact}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

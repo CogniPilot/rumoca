@@ -114,14 +114,21 @@ fn pinned_source_values_keep_their_formal_derivative_constraints() {
     });
 }
 
+/// An array differentiated in only one element is split into its elements in
+/// Flat, so its formal derivatives construct (it was refused as a tensor with
+/// incompatible component orders).
+#[test]
+fn an_array_differentiated_in_one_element_constructs_its_formal_derivatives() {
+    let source = compile(
+        "model Mixed Real x[2]; equation {der(x[1]),x[2]}={x[2],0}; end Mixed;",
+        "Mixed",
+    );
+    construct_formal_derivatives(&source).expect("the split elements construct");
+}
+
 #[test]
 fn incompatible_uniform_orders_and_reinit_mapping_are_typed_refusals() {
     for (name, text, expected) in [
-        (
-            "Mixed",
-            "model Mixed Real x[2]; equation {der(x[1]),x[2]}={x[2],0}; end Mixed;",
-            "compatible whole-tensor",
-        ),
         (
             "Reset",
             "model Reset Real x; equation der(x)=1; when time>1 then reinit(x,0); end when; end Reset;",

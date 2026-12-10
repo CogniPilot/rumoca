@@ -344,6 +344,7 @@ mod package_exposed_function_constants;
 mod parameter_comprehension_values;
 mod parameter_inventory;
 mod parameter_relations;
+mod partly_differentiated_arrays;
 mod periodic_source_counter_regression;
 mod phasor_sources;
 mod piecewise_index_reduction;

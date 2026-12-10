@@ -270,15 +270,25 @@ fn rotation_offsets_extend_to_whole_tensors_without_changing_formal_dimension() 
 }
 
 #[test]
-fn a_tensor_with_incompatible_component_orders_keeps_its_scalar_analysis() {
+fn an_array_with_components_of_different_orders_is_split_into_its_elements() {
+    // Only x[1] is differentiated, so Flat makes x[1] and x[2] two variables
+    // (MLS 3.7 §3.7.4.2): no tensor with mixed component orders reaches the
+    // analysis, and each element has its own order.
     let dae = compile(
         "model MixedOrders Real x[2]; equation {der(x[1]),x[2]}={x[2],0}; end MixedOrders;",
         "MixedOrders",
     );
     dae.inspect(|view| {
+        let names: Vec<_> = view
+            .variables()
+            .map(|(_, v)| v.name().to_string())
+            .collect();
+        assert!(
+            names.iter().any(|name| name == "x[1]") && names.iter().any(|name| name == "x[2]"),
+            "{names:?}"
+        );
         let source = analyze_differential_structure(view).unwrap();
         assert_eq!(source.formal_dimension(), 1);
-        assert!(source.tensor_offsets(view).unwrap().is_none());
         assert_eq!(source.variable_orders(), [1, 0]);
     });
 }

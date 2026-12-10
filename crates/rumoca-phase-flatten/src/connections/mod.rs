@@ -102,6 +102,7 @@ use equation_generation::process_connections;
 use equation_generation::*;
 pub(crate) use equation_generation::{
     connection_involves_disabled, process_connections_with_connector_quantity_policy,
+    variables_referenced_in_statements,
 };
 use member_pairing::{
     MemberPairing, classify_connection_member_pair, connection_member_declaration,

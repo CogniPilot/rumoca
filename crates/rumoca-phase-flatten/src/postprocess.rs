@@ -19,6 +19,7 @@ mod index_collapse;
 mod indexed_dimension_recovery;
 mod invariant_bindings;
 mod occurrence_graph;
+mod partly_differentiated_arrays;
 mod record_alias;
 #[cfg(test)]
 mod record_alias_postprocess_tests;
@@ -40,6 +41,7 @@ pub(super) use field_access::{
 pub(crate) use index_collapse::{collapse_index_refs_to_known_varrefs, field_access_flat_path};
 pub(crate) use indexed_dimension_recovery::recover_indexed_lhs_dimensions;
 pub(crate) use invariant_bindings::fold_invariant_bindings;
+pub(crate) use partly_differentiated_arrays::split_partly_differentiated_arrays;
 
 use constant_substituter::{
     substitute_known_constants_expr_with_options, substitute_known_constants_statement,
