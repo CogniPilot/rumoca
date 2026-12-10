@@ -566,6 +566,29 @@ fn chart_records(
 /// The complete ME refresh view of one checked model: an FMI C component, or
 /// a lowered model whose target builds the kernel for a device.
 pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, CodegenError> {
+    me_refresh_view(component).map(|view| view.value)
+}
+
+/// The refresh view and the fact an explicit-RHS target is admitted on.
+pub(super) struct MeRefreshView {
+    pub(super) value: Value,
+    /// Every projection block is affine or an exact singleton, so a host
+    /// without a nonlinear solver settles the refresh explicitly.
+    pub(super) settles_explicitly: bool,
+}
+
+pub(super) fn me_refresh_view(
+    component: &impl RefreshSource,
+) -> Result<MeRefreshView, CodegenError> {
+    let (value, settles_explicitly) = refresh_view_parts(component)?;
+    Ok(MeRefreshView {
+        value,
+        settles_explicitly,
+    })
+}
+
+/// The refresh view's value and whether every block settles explicitly.
+fn refresh_view_parts(component: &impl RefreshSource) -> Result<(Value, bool), CodegenError> {
     let (problem, artifacts) = (component.problem(), component.artifacts());
     require_settleable_bindings(component)?;
     if let Some(reason) = unsupported_runtime_shape(problem, component.projects_state_manifold()) {
@@ -627,6 +650,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         assignments,
         mut records,
     } = tables;
+    let settles_explicitly = records.iter().all(BlockRecord::settles_explicitly);
     let keep = place_retained(&mut records);
     let lane_max = records.iter().map(BlockRecord::lane_max).max().unwrap_or(0);
     let (block_doubles, block_sizes) = block_workspace(&records, seed_len);
@@ -644,7 +668,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         switching.then_some(&switch_records),
     );
     let (doubles, sizes) = with_manifold_arena(component, (doubles, block_sizes + init_sizes))?;
-    Ok(minijinja::context! {
+    let value = minijinja::context! {
         derivative => charts[0].get_attr("derivative")?,
         algebraic => charts[0].get_attr("algebraic")?,
         derivative_remainder => charts[0].get_attr("derivative_remainder")?,
@@ -665,7 +689,8 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         policy => policy_value(),
         seed_rule => seed_rule(component),
         state_manifold => certifies_state_manifold(component),
-    })
+    };
+    Ok((value, settles_explicitly))
 }
 
 fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {

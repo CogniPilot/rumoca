@@ -17,6 +17,9 @@ use crate::views::solve_variables::solve_variables;
 pub struct SolveTemplateRenderer {
     context: Value,
     scalar_derivative_programs: bool,
+    /// Every ME refresh block of this view settles without a nonlinear solve
+    /// (`me_projection::MeRefreshView`); true when the view has none.
+    explicit_refresh: bool,
 }
 
 impl SolveTemplateRenderer {
@@ -55,7 +58,8 @@ impl SolveTemplateRenderer {
         dae_model: &dae::Dae,
     ) -> Result<Self, CodegenError> {
         let admitted = super::me_projection::AdmittedSolveModel::new(model.as_ref())?;
-        let me_refresh = super::me_projection::me_refresh_value(&admitted)?;
+        let refresh = super::me_projection::me_refresh_view(&admitted)?;
+        let me_refresh = refresh.value;
         let me_bindings = Value::from_serialize(admitted.bindings());
         let pure_calls = super::pure_call_families::PureCallFamilies::for_model(
             &model.pure_calls,
@@ -84,6 +88,7 @@ impl SolveTemplateRenderer {
                 fmi_assertion_observations => assertion_observations,
                 ..renderer.context
             },
+            explicit_refresh: refresh.settles_explicitly,
             ..renderer
         })
     }
@@ -99,6 +104,7 @@ impl SolveTemplateRenderer {
                 ..self.context.clone()
             },
             scalar_derivative_programs: self.scalar_derivative_programs,
+            explicit_refresh: self.explicit_refresh,
         })
     }
 
@@ -258,6 +264,20 @@ impl SolveTemplateRenderer {
     /// Admit the derivative programs for a target that requests scalar fallback.
     /// The same checked scalar view is retained in this renderer and consumed
     /// by its templates; admission performs no second expansion.
+    /// Admit the ME refresh of an explicit-RHS host target (the built-in C
+    /// and CasADi ODE targets): every projection block settles without a
+    /// nonlinear solve. A coupled implicit block is refused here, before any
+    /// file is written, with the capability the target lacks.
+    pub fn require_explicit_refresh_blocks(&self) -> Result<(), CodegenError> {
+        if !self.explicit_refresh {
+            return Err(CodegenError::template(
+                "unsupported-feature:residual_equations: an explicit-RHS target settles only \
+                 affine or exact singleton algebraic blocks; this model needs a nonlinear solve",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn require_scalar_derivative_programs(&self) -> Result<(), CodegenError> {
         if !self.scalar_derivative_programs {
             return Err(CodegenError::template(
@@ -582,6 +602,7 @@ fn solve_render_context_value_with_handles(
     Ok(SolveTemplateRenderer {
         context,
         scalar_derivative_programs,
+        explicit_refresh: true,
     })
 }
 

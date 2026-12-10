@@ -118,6 +118,7 @@ fn validate_requirements(
                     renderer.require_scalar_derivative_programs()?;
                 }
                 validated.solve_model_renderer = Some(if affine {
+                    renderer.require_explicit_refresh_blocks()?;
                     renderer.with_casadi_affine_refresh()?
                 } else {
                     renderer
@@ -195,8 +196,8 @@ fn validate_casadi_model(
                 "unsupported-feature:casadi_affine_derivative: runtime binding updates are not supported by the numeric refresh"
             );
         }
-        // The checked template requires affine or exact-singleton blocks
-        // and supported schedules in both staged and complete refresh.
+        // The renderer admits only affine or exact-singleton blocks
+        // (require_explicit_refresh_blocks), before any file is written.
         capabilities.residual_equations = Some(true);
     }
     if !problem.initialization.residual().is_empty() {
@@ -246,8 +247,8 @@ fn validate_host_c_projection(
         capabilities.initialization = Some(true);
     }
     if refreshes && rumoca_phase_codegen::me_refresh_admissible(problem) {
-        // The C template further restricts projection blocks to the checked
-        // affine and exact-singleton scope before writing any files.
+        // Admitted only with the affine and exact-singleton scope the
+        // renderer checks below, before any file is written.
         capabilities.residual_equations = Some(true);
     }
     validate_solve_target_capabilities_with_calls(
@@ -261,6 +262,9 @@ fn validate_host_c_projection(
         lowered.prepared_dae(),
     )?;
     renderer.require_scalar_derivative_programs()?;
+    if refreshes {
+        renderer.require_explicit_refresh_blocks()?;
+    }
     Ok(renderer)
 }
 

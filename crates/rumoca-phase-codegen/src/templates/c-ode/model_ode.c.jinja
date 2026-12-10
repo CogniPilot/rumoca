@@ -145,13 +145,6 @@
 {%- if (projection or shared_refresh) and (me_refresh.state_manifold or me_refresh.switching) %}
 {{ fail("unsupported-feature:initialization: C ODE projection requires a single chart without a state manifold") }}
 {%- endif %}
-{%- if shared_refresh %}
-{%- for block in me_refresh.blocks %}
-{%- if not block.affine and not block.singleton_exact %}
-{{ fail("unsupported-feature:algebraic_projection: C ODE refresh requires affine or exact singleton blocks") }}
-{%- endif %}
-{%- endfor %}
-{%- endif %}
 {%- if projection %}
 {%- for block in me_refresh.init.blocks %}
 {%- for slot in me_refresh.init.pool[block.unknowns:block.unknowns + block.n] %}

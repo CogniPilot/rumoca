@@ -369,9 +369,6 @@ def _checked_values(value, message):
 
 {%- macro project(id) %}
 {%- set block = me_refresh.blocks[id] %}
-{%- if not block.affine and not block.singleton_exact %}
-{{ fail("unsupported-feature:casadi_affine_derivative: complete refresh contains a non-affine projection") }}
-{%- endif %}
 {%- if block.singleton_exact %}
 {%- set iso = namespace(kind=pool[block.iso_default], function=0) %}
 {%- for e in range(pool[block.iso_start], pool[block.iso_start + 1]) %}

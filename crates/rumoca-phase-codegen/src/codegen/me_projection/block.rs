@@ -1424,6 +1424,12 @@ fn program_span(
 }
 
 impl BlockRecord {
+    /// Whether an explicit-RHS host can settle this block without a nonlinear
+    /// solve: an affine block, or an exact singleton its isolator answers.
+    pub(super) fn settles_explicitly(&self) -> bool {
+        self.affine || self.singleton_exact
+    }
+
     /// The instance storage a coupled affine block keeps its factorization
     /// in from one call to the next (the linked `SparseNewtonCache`), as
     /// (doubles, size indices): the bits of the Jacobian and both scale
