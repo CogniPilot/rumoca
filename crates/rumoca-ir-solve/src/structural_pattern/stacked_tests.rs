@@ -71,3 +71,61 @@ fn dense_nodes_in_a_stacked_block_are_full_over_their_own_rows() {
     }
     assert_eq!(pattern.nonzero_upper_bound(), Some(4 * columns));
 }
+
+#[test]
+fn affine_pattern_keeps_indexed_seed_columns_fixed() {
+    let domain = StructuredIndexDomain {
+        binders: vec![crate::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: "i".into(),
+            lower: 1,
+            upper: 3,
+            step: 1,
+        }],
+    };
+    let output_map = TensorOutputMap::dense_contiguous(0, &domain).unwrap();
+    let ops = [
+        LinearOp::LoadSeed { dst: 0, index: 2 },
+        LinearOp::LoadP { dst: 1, index: 0 },
+        LinearOp::LoadIndexedSeed {
+            dst: 2,
+            base: 0,
+            count: 2,
+            index: 1,
+        },
+        LinearOp::Binary {
+            dst: 3,
+            op: BinaryOp::Add,
+            lhs: 0,
+            rhs: 2,
+        },
+        LinearOp::StoreOutput { src: 3 },
+    ];
+    let strides = [AffineStencilLoadStride {
+        op_position: 0,
+        terms: vec![crate::AffineStencilIndexStrideTerm {
+            dimension: 0,
+            stride: 1,
+        }],
+    }];
+    let pattern = StructuralPattern::derive_from_affine_jvp(
+        &domain,
+        &output_map,
+        &ops,
+        &strides,
+        3,
+        5,
+        owner_span(),
+    )
+    .unwrap();
+    for row in 0..3 {
+        for column in 0..5 {
+            assert_eq!(
+                pattern.contains(row, column),
+                column < 2 || column == row + 2,
+                "({row}, {column})"
+            );
+        }
+    }
+}
