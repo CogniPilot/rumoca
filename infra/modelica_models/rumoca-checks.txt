@@ -13,6 +13,7 @@ sim Rumoca.Systems.Multirotor.Rdd2.Test.UkfWaypointMission 0.0
 sim Rumoca.Systems.Multirotor.Rdd2.Test.UkfGlobalWaypointMission 0.0
 sim Rumoca.Systems.GroundVehicle.Defender110.Test.LevelGroundDrive 18.5
 sim Rumoca.Systems.GroundVehicle.Defender110.Test.ScenarioDrive 3.5
+sim Rumoca.Systems.GroundVehicle.Defender110.Test.CityWall 4.5
 dae Rumoca.Systems.GroundVehicle.Defender110.Drive -
 sim Rumoca.Tests.StrapdownEstimatorInterfaceTests 0.02
 sim Rumoca.Tests.StrapdownGpsSeedTests 0.02
@@ -35,5 +36,6 @@ dae Rumoca.Worlds.Ocean.Harbor.TwinSterndriveInWaves -
 dae Rumoca.Systems.Humanoid.Microduck.RollerSkates -
 dae Rumoca.Systems.Humanoid.Microduck.SkateWheels.Wheel -
 sim Rumoca.Tests.RollingContactTests 0.0
+sim Rumoca.Tests.WorldObstacleContractTests 0.0
 sim Rumoca.Tests.YawBoxTests 0.0
 dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.TapComparison -

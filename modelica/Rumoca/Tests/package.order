@@ -94,6 +94,7 @@ MicroduckTests
 MicroduckSceneTests
 CollisionTests
 RollingContactTests
+WorldObstacleContractTests
 YawBoxTests
 WorldContactTests
 MeshContactTests
