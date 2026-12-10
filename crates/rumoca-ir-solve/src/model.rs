@@ -1342,6 +1342,11 @@ fn offset_scalar_slot(base: ScalarSlot, offset: usize) -> Option<ScalarSlot> {
     }
 }
 
+/// MLS §8.5: an event at a static instant (`scheduled_time_events`) reads the
+/// current event-iteration values, and its time relation is observed at the
+/// instant's right limit.
+pub const SCHEDULED_INSTANT_PRE_MODE: DiscreteEventPreMode = DiscreteEventPreMode::FollowCurrent;
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct SolveEventPartition {
     pub root_conditions: ScalarProgramBlock,
@@ -1615,6 +1620,11 @@ pub struct PeriodicEventSchedule {
 }
 
 impl PeriodicEventSchedule {
+    /// MLS §16.5: a clock tick reads `pre` at the start of the tick, its
+    /// instant's left limit, so a time relation that switches at the tick is
+    /// still on its pre-event branch there.
+    pub const ENTRY_PRE_MODE: DiscreteEventPreMode = DiscreteEventPreMode::EventEntry;
+
     /// Construct an exact rational schedule from finite second values.
     ///
     /// This is the external-boundary constructor for solver fixtures and

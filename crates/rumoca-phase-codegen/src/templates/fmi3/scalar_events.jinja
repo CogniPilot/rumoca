@@ -257,6 +257,13 @@ static const double rmc_clock_phase_numerator[{{ [nclock, 1]|max }}] = { {% for 
 static const double rmc_clock_period_numerator[{{ [nclock, 1]|max }}] = { {% for clock in te.clocks %}{{ clock.period_numerator }},{% else %}1.0{% endfor %} };
 static const double rmc_clock_denominator[{{ [nclock, 1]|max }}] = { {% for clock in te.clocks %}{{ clock.denominator }},{% else %}1.0{% endfor %} };
 static const size_t rmc_clock_activation[{{ [nclock, 1]|max }}] = { {% for clock in te.clocks %}{{ clock.activation }},{% else %}0{% endfor %} };
+/* The issued pre mode of each clock tick (EventEntry: the entry is taken at
+   the instant's left limit) and of the static instants (FollowCurrent: their
+   time relations are observed at the right limit). */
+{%- if nclock > 0 %}
+static const bool rmc_clock_entry_left[RMC_CLOCKS] = { {% for clock in te.clocks %}{{ "true" if clock.entry_pre_mode == "EventEntry" else "false" }},{% endfor %} };
+{%- endif %}
+#define RMC_INSTANTS_FOLLOW_CURRENT {{ 1 if te.instant_pre_mode == "FollowCurrent" else 0 }}
 /* timeline.rs sample_time_match_with_tol. */
 static bool rmc_time_match(double a, double b) {
     return fabs(a - b) <= {{ te.match_tolerance }} * (1.0 + fmax(fabs(a), fabs(b)));
@@ -337,6 +344,18 @@ static bool rmc_prepare_clock_lanes(ModelInstance* m, double* occurrences) {
     (void)m; (void)occurrences;
 {%- endif %}
     return active;
+}
+/* Whether a clock whose issued pre mode takes the entry at the left limit
+   ticks at the current instant and has not run there yet, read without
+   writing its activation lane. */
+static bool rmc_entry_at_left_limit(const ModelInstance* m) {
+{%- if nclock > 0 %}
+    for (size_t k = 0; k != RMC_CLOCKS; ++k)
+        if (rmc_clock_entry_left[k] && rmc_matching_clock_tick(k, m->time) > m->rmc_clock_committed[k]) return true;
+{%- else %}
+    (void)m;
+{%- endif %}
+    return false;
 }
 /* solve_ops.rs write_observation_clock_activation_params: outside an event no
    clock ticks. */
@@ -1102,7 +1121,7 @@ static {{ prefix }}Status rmc_events_initialize(ModelInstance* m) {
    is observed at its right limit unless a clock ticks there (EventEntry wins
    the merge of the two owners' pre modes). */
 static bool rmc_observes_right_limit(double t, bool clock_active) {
-    if (clock_active) return false;
+    if (!RMC_INSTANTS_FOLLOW_CURRENT || clock_active) return false;
     bool instant = false;
     for (size_t k = 0; k != RMC_TIME_INSTANTS; ++k) instant |= rmc_time_match(rmc_time_instant[k], t);
     return instant;
@@ -1118,7 +1137,17 @@ static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_ch
     double states[STATE_LEN];
     if (states_changed) memcpy(states, m->y, sizeof(states));
     if (!m->rmc_entry_captured) {
-        if (!entry_settled && settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
+        if (!initial && rmc_entry_at_left_limit(m)) {
+            /* component.rs event_pre (EventEntry): a clock tick reads `pre`
+               at the instant's left limit, the previous representable time,
+               so a time expression that changes at the tick stays on its
+               pre-event branch (MLS §8.5, §16.5). The states are the entry's. */
+            double at = m->time;
+            m->time = nextafter(at, -INFINITY);
+            {{ prefix }}Status settled = settle_values(m);
+            m->time = at;
+            if (settled != {{ prefix }}OK) return {{ prefix }}Error;
+        } else if (!entry_settled && settle_values(m) != {{ prefix }}OK) return {{ prefix }}Error;
         rmc_capture_event_entry(m);
         m->rmc_override_count = 0;
     }

@@ -13,7 +13,9 @@ use serde::Serialize;
 
 use rumoca_core::ClockPhaseAnchor;
 
-use crate::SolveProblem;
+use crate::{
+    DiscreteEventPreMode, PeriodicEventSchedule, SCHEDULED_INSTANT_PRE_MODE, SolveProblem,
+};
 
 /// The largest integer a double holds exactly: every numerator and the
 /// denominator of a tick stay below it, so the C division rounds the tick as
@@ -26,6 +28,8 @@ pub(super) struct TimeEvents {
     /// Static instants of `when time >= c` events and discontinuous time
     /// relations (the problem's scheduled time events).
     instants: Vec<f64>,
+    /// How an event at one of the instants reads `pre`.
+    instant_pre_mode: DiscreteEventPreMode,
     /// The periodic clocks, in clock-owner order.
     clocks: Vec<PeriodicClock>,
     /// The relative tolerance within which two instants are one instant
@@ -43,6 +47,9 @@ struct PeriodicClock {
     denominator: f64,
     /// The hidden parameter that reads 1 while this clock ticks.
     activation: usize,
+    /// How this clock's tick reads `pre`: [`DiscreteEventPreMode::EventEntry`]
+    /// takes the entry at the instant's left limit.
+    entry_pre_mode: DiscreteEventPreMode,
 }
 
 pub(super) fn derive(problem: &SolveProblem) -> Result<TimeEvents, &'static str> {
@@ -75,11 +82,13 @@ pub(super) fn derive(problem: &SolveProblem) -> Result<TimeEvents, &'static str>
                 period_numerator: exact(period.numerator().checked_mul(phase.denominator()))?,
                 denominator: exact(phase.denominator().checked_mul(period.denominator()))?,
                 activation: *activation,
+                entry_pre_mode: PeriodicEventSchedule::ENTRY_PRE_MODE,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(TimeEvents {
         instants: problem.events.scheduled_time_events.clone(),
+        instant_pre_mode: SCHEDULED_INSTANT_PRE_MODE,
         clocks,
         match_tolerance: rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE,
     })
