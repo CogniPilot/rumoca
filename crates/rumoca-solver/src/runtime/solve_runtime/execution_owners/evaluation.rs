@@ -153,7 +153,7 @@ pub(in crate::runtime::solve_runtime) enum DerivativeDirectional {
         requirements: solve_eval::RowInputRequirements,
         code: Rc<dyn CompiledSolveJacobianExpression>,
     },
-    Scalar(EvaluationDirectional),
+    Scalar(Box<EvaluationDirectional>),
 }
 
 impl DerivativeDirectional {
@@ -189,10 +189,12 @@ impl DerivativeDirectional {
             None => artifacts.full_jacobian_v.clone(),
         };
         let primary = match primary {
-            Some(Self::Scalar(owner)) => Some(owner),
+            Some(Self::Scalar(owner)) => Some(owner.as_ref()),
             _ => None,
         };
-        EvaluationDirectional::prepare(LABEL, scalar, None, backend, primary).map(Self::Scalar)
+        EvaluationDirectional::prepare(LABEL, scalar, None, backend, primary)
+            .map(Box::new)
+            .map(Self::Scalar)
     }
 
     pub(in crate::runtime::solve_runtime) fn requirements(
