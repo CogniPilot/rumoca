@@ -1021,7 +1021,11 @@ static {{ prefix }}Status settle_assertion_event(ModelInstance* m, bool update_h
     if (m->assertions_initialized && check_accepted_assertions_at(m, false) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- endif %}
     if (m->assertions_initialized && report_warnings(m) != {{ prefix }}OK) return {{ prefix }}Error;
-    return update_history ? update_assertion_memory(m) : {{ prefix }}OK;
+    if (update_history) return update_assertion_memory(m);
+{%- if fmi.live_interval_history_runs|default(none) is not none %}
+{{- copy_history(fmi.live_interval_history_runs, "m->p", "m->y", "m->p") }}
+{%- endif %}
+    return {{ prefix }}OK;
 }
 {%- endmacro %}
 

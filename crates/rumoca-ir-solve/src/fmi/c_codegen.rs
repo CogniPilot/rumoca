@@ -502,10 +502,23 @@ impl FmiCCodegenView {
                     .problem()
                     .projection_valid_after_history_copy(&self.artifacts().continuous.structural)),
         )?;
-        entries.serialize_entry(
-            "reuse_interval_history",
-            &(no_assertion_memories && self.problem().solve_layout.repeatable_parameter_history()),
-        )?;
+        let history = &self.problem().solve_layout;
+        let history_runs = history.history_runs();
+        let repeatable_history = no_assertion_memories && history.repeatable_parameter_history();
+        entries.serialize_entry("reuse_interval_history", &repeatable_history)?;
+        // Partial reuse may elide the stable runs. The existing whole-history
+        // proof still controls endpoint and trial-coordinate reuse.
+        let live_interval_history_runs = (no_assertion_memories
+            && !repeatable_history
+            && matches!(self.profile, Profile::ScalarEvents(..))
+            && history_runs.iter().any(|run| run.reusable_between_events))
+        .then(|| {
+            history_runs
+                .iter()
+                .filter(|run| !run.reusable_between_events)
+                .collect::<Vec<_>>()
+        });
+        entries.serialize_entry("live_interval_history_runs", &live_interval_history_runs)?;
         let structural = &self.artifacts().continuous.structural;
         let retain_trial_static =
             self.fixed_step.is_none() && self.problem().retains_static_trial_refresh(structural);
@@ -514,7 +527,7 @@ impl FmiCCodegenView {
             "replay_trial_assignments",
             &(retain_trial_static && self.problem().replayable_trial_assignments(structural)),
         )?;
-        entries.serialize_entry("history_runs", &self.problem().solve_layout.history_runs())?;
+        entries.serialize_entry("history_runs", &history_runs)?;
         entries.serialize_entry("update_order", &self.update_order)?;
         entries.serialize_entry("binding_execution", self.binding_execution.programs())?;
         entries.serialize_entry("discrete_equations", &self.discrete_order.equations)?;
