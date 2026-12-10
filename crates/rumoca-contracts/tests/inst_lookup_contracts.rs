@@ -6,8 +6,8 @@
 
 use rumoca_compile::compile::FailedPhase;
 use rumoca_contracts::test_support::{
-    expect_balanced, expect_failure_in_phase_with_code, expect_parse_err_with_code,
-    expect_resolve_failure_with_code, expect_success,
+    expect_balanced, expect_failure_in_phase_with_code, expect_failure_in_phase_with_detail,
+    expect_parse_err_with_code, expect_resolve_failure_with_code, expect_success,
 };
 
 // =============================================================================
@@ -80,8 +80,12 @@ fn inst_013_enclosing_parameter_rejected() {
 }
 
 #[test]
-fn inst_013_short_class_modifier_uses_enclosing_instance_scope() {
-    expect_balanced(
+fn inst_013_replaceable_short_class_reading_its_model_is_refused() {
+    // MLS §4.6 reads `R = R` in Test, so load.R should be 2. A replaceable
+    // short class keeps the class-level path, which would read R in
+    // Resistor and bind load.R to itself; until a replaceable level can be
+    // carried onto the declaration, the read is refused at the modifier.
+    expect_failure_in_phase_with_detail(
         r#"
         model Resistor
             parameter Real R;
@@ -97,6 +101,9 @@ fn inst_013_short_class_modifier_uses_enclosing_instance_scope() {
         end Test;
     "#,
         "Test",
+        FailedPhase::Instantiate,
+        "EI007",
+        "of the model it is defined in",
     );
 }
 
