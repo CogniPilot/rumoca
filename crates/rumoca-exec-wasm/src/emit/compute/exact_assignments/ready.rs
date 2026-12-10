@@ -12,6 +12,9 @@ pub(super) struct Ready {
     pub scratch_report: crate::ScratchReport,
     pub observations: Vec<crate::typed_call::retained_event::InvocationStorage>,
     pub seed_offset: Option<u32>,
+    /// Whether a value-form helper can record a trial fault, so the module
+    /// declares and exports the trial-fault global.
+    pub trial_fault: bool,
 }
 
 impl Ready {
@@ -177,6 +180,7 @@ impl Ready {
             scratch_report,
             observations: Vec::new(),
             seed_offset,
+            trial_fault: linked.helpers.records_trial_faults(),
         };
         Ok((ready, linked))
     }
@@ -260,6 +264,7 @@ impl Ready {
         }
         let calls = calls.with_private_extension_bytes(bytes)?;
         let scratch_report = calls.scratch_report(helpers.owner_scratch(table));
+        let trial_fault = helpers.records_trial_faults();
         Ok(Self {
             plan,
             arena,
@@ -270,6 +275,7 @@ impl Ready {
             faults,
             observations,
             seed_offset,
+            trial_fault,
         })
     }
 }

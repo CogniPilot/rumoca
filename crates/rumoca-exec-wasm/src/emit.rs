@@ -931,3 +931,31 @@ fn local_for_reg(reg: Reg) -> Result<u32, String> {
         .checked_add(reg)
         .ok_or_else(|| format!("WASM local register index overflow for r{reg}"))
 }
+
+/// Declare and export the trial-fault global a value-form helper's failed
+/// check writes, when `records`. It follows the memory section and is global
+/// 0, since no global is imported; a module without one is unchanged.
+pub(crate) fn add_trial_fault_global(
+    module: &mut Module,
+    exports: &mut ExportSection,
+    records: bool,
+) {
+    if !records {
+        return;
+    }
+    let mut globals = wasm_encoder::GlobalSection::new();
+    globals.global(
+        wasm_encoder::GlobalType {
+            val_type: ValType::I64,
+            mutable: true,
+            shared: false,
+        },
+        &wasm_encoder::ConstExpr::i64_const(0),
+    );
+    module.section(&globals);
+    exports.export(
+        crate::typed_call::TRIAL_FAULT_EXPORT,
+        ExportKind::Global,
+        crate::typed_call::TRIAL_FAULT_GLOBAL,
+    );
+}

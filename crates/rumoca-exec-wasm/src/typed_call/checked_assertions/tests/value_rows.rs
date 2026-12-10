@@ -234,25 +234,68 @@ fn absent_assigned_value_reads_publish_neutral_payload_without_reading_old_scrat
     }
 }
 
-/// The wasm value form does not yet record the trial fault Solve IR names for
-/// a failed presence check (the Cranelift form does), so a host's trial-fault
-/// scope sees nothing here and keeps the solver's own error. When wasm records
-/// it, this row changes on purpose.
+/// The wasm value form records the trial fault Solve IR names for a failed
+/// presence check, as the Cranelift form does, so a host's trial-fault scope
+/// sees it (here through the wasmi host engine).
 #[test]
-fn absent_assigned_value_reads_record_no_trial_fault_in_wasm_yet() {
+fn absent_assigned_value_reads_record_their_trial_fault_in_wasm() {
     let table = absent_table();
     let owner = &table.owners()[0];
-    assert!(
-        table.trial_fault_code(owner.id(), 1).is_some(),
-        "Solve IR names it"
-    );
+    let expected = table.trial_fault_code(owner.id(), 1);
+    assert!(expected.is_some(), "Solve IR names it");
     let source = block(owner.call_site());
     let code = compiled(&source, &table, 0, false);
     let mut cells = vec![19.0; code.scratch_bytes() as usize / 8];
     let (called, fault) =
         rumoca_eval_solve::with_trial_fault_scope(|| code.call(&[], &[], 0.0, &mut cells));
     called.unwrap();
-    assert_eq!(fault, None);
+    assert_eq!(fault, expected);
+}
+
+/// Two presence checks fail in one call: the module keeps the first check's
+/// code (Solve IR's rule, the cell is written only while empty), so the scope
+/// sees predicate 1's code and never predicate 3's.
+#[test]
+fn the_first_failed_presence_check_of_a_call_wins_in_wasm() {
+    let table = two_absent_table();
+    let codes = table.trial_fault_codes(&table.owners()[0]);
+    let first = codes[1].and_then(solve::SolveTrialFaultCode::from_bits);
+    let second = codes[3].and_then(solve::SolveTrialFaultCode::from_bits);
+    assert!(first.is_some() && second.is_some() && first != second);
+    let code = compiled(&block(table.owners()[0].call_site()), &table, 0, false);
+    let mut cells = vec![19.0; code.scratch_bytes() as usize / 8];
+    let (called, fault) =
+        rumoca_eval_solve::with_trial_fault_scope(|| code.call(&[], &[], 0.0, &mut cells));
+    called.unwrap();
+    assert_eq!(fault, first);
+}
+
+/// A passing call records nothing, a call made with no scope open (a Jacobian
+/// evaluation) leaves nothing for a later scope, and a nested scope keeps its
+/// own fault: the module's trial-fault global is cleared after every call.
+#[test]
+fn a_failed_presence_check_reaches_only_the_open_evaluation_scope_in_wasm() {
+    let table = presence_table();
+    let owner = &table.owners()[0];
+    let expected = table.trial_fault_code(owner.id(), 1);
+    assert!(expected.is_some(), "Solve IR names it");
+    let code = compiled(&block(owner.call_site()), &table, 1, false);
+    let call = |assigned: f64| {
+        let mut cells = vec![19.0; code.scratch_bytes() as usize / 8];
+        code.call(&[assigned], &[], 0.0, &mut cells).unwrap();
+        cells[1]
+    };
+    let scoped = |assigned: f64| rumoca_eval_solve::with_trial_fault_scope(|| call(assigned));
+    assert_eq!(scoped(1.0), (7.0, None));
+    assert_eq!(scoped(0.0).1, expected);
+    call(0.0);
+    assert_eq!(scoped(1.0).1, None, "no residue");
+    let ((_, inner), outer) = rumoca_eval_solve::with_trial_fault_scope(|| {
+        let inner = scoped(0.0);
+        call(1.0);
+        inner
+    });
+    assert_eq!((inner, outer), (expected, None));
 }
 
 #[test]

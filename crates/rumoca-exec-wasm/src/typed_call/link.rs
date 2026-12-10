@@ -53,6 +53,9 @@ pub(super) struct LinkedOwners {
     pub root_units: BTreeMap<u32, usize>,
     pub math_imports: Vec<MathImport>,
     pub math_indices: BTreeMap<MathImport, u32>,
+    /// For a value form: the trial-fault code (Solve IR's rule) of each output
+    /// of each owner that has one, by owner. Empty in every other mode.
+    pub trial_faults: BTreeMap<u32, Box<[Option<u64>]>>,
 }
 
 impl LinkedOwners {
@@ -197,6 +200,11 @@ impl LinkedOwners {
         }
         linked.math_imports = math_imports;
         linked.math_indices = math_indices;
+        // As in Cranelift, only the primal value form records; a directional
+        // form evaluates no trial point of its own.
+        if assertion_mode == AssertionMode::Value && form == Form::Primal {
+            linked.trial_faults = trial_fault_codes(table, &units);
+        }
         // Admission above excludes SOLVE-C62 groups. The remaining checked
         // calls reference only previously issued owners (SOLVE-C52), so
         // building the units by owner index builds every callee first.
@@ -263,6 +271,7 @@ impl LinkedOwners {
             always,
             order: Vec::new(),
             root_units: BTreeMap::new(),
+            trial_faults: BTreeMap::new(),
         }
     }
 
@@ -533,4 +542,22 @@ fn collect_calls(program: &solve::TypedProgram, pending: &mut Vec<solve::SolvePu
             _ => {}
         }
     }
+}
+
+/// Solve IR's trial-fault codes (`SolvePureCallTable::trial_fault_codes`) of
+/// every owner of `units` with at least one, by owner.
+fn trial_fault_codes(
+    table: &solve::SolvePureCallTable,
+    units: &BTreeSet<(u32, Demand)>,
+) -> BTreeMap<u32, Box<[Option<u64>]>> {
+    units
+        .iter()
+        .filter_map(|(owner, _)| {
+            let codes = table.trial_fault_codes(&table.owners()[*owner as usize]);
+            codes
+                .iter()
+                .any(Option::is_some)
+                .then(|| (*owner, codes.into_boxed_slice()))
+        })
+        .collect()
 }

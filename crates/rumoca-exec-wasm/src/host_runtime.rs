@@ -19,6 +19,8 @@ type Entry = TypedFunc<(i32, i32, f64, i32, i32), i32>;
 struct Instance {
     store: Store<()>,
     memory: Memory,
+    /// The module's trial-fault global, when its helpers can record one.
+    trial_fault: Option<wasmi::Global>,
 }
 
 pub(crate) struct HostKernelRuntime {
@@ -53,7 +55,12 @@ impl HostKernelRuntime {
                     .map_err(|e| backend("missing eval export", e))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let shared = Rc::new(RefCell::new(Instance { store, memory }));
+        let trial_fault = instance.get_global(&store, crate::typed_call::TRIAL_FAULT_EXPORT);
+        let shared = Rc::new(RefCell::new(Instance {
+            store,
+            memory,
+            trial_fault,
+        }));
         Ok(entries
             .into_iter()
             .map(|entry| Self {
@@ -72,7 +79,11 @@ impl HostKernelRuntime {
         lanes: &mut [u64],
     ) -> Result<u32, WasmCompileError> {
         let mut guard = self.instance.borrow_mut();
-        let Instance { store, memory } = &mut *guard;
+        let Instance {
+            store,
+            memory,
+            trial_fault,
+        } = &mut *guard;
         let entry = &self.entry;
         let y_at = 0usize;
         let p_at = y_at + y.len() * 8;
@@ -107,18 +118,18 @@ impl HostKernelRuntime {
         } else {
             pointer(lanes_at)?
         };
-        let status = entry
-            .call(
-                &mut *store,
-                (
-                    pointer(y_at)?,
-                    pointer(p_at)?,
-                    time,
-                    pointer(scratch_at)?,
-                    lanes_ptr,
-                ),
-            )
-            .map_err(|e| backend("native assignment call failed", e))?;
+        let status = entry.call(
+            &mut *store,
+            (
+                pointer(y_at)?,
+                pointer(p_at)?,
+                time,
+                pointer(scratch_at)?,
+                lanes_ptr,
+            ),
+        );
+        take_trial_fault(store, *trial_fault);
+        let status = status.map_err(|e| backend("native assignment call failed", e))?;
         let mut raw = vec![0u8; end];
         memory
             .read(&*store, 0, &mut raw)
@@ -208,6 +219,20 @@ fn define_math(linker: &mut Linker<()>) -> Result<(), WasmCompileError> {
     Ok(())
 }
 
+/// Hand the trial fault a call recorded, on any return path, to the open
+/// evaluation scope, and clear it for the next call.
+fn take_trial_fault(store: &mut Store<()>, global: Option<wasmi::Global>) {
+    let Some(global) = global else {
+        return;
+    };
+    if let wasmi::Val::I64(code) = global.get(&*store)
+        && code != 0
+    {
+        // The global is the module's own mutable i64, so setting it cannot fail.
+        let _ = global.set(&mut *store, wasmi::Val::I64(0));
+        rumoca_eval_solve::forward_trial_fault(code as u64);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::HostKernelRuntime;

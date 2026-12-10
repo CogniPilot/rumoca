@@ -97,7 +97,7 @@ struct TypedProgramCompilation<'a> {
     /// The table a call may inline its callee from (primal forms only).
     table: Option<&'a solve::SolvePureCallTable>,
     /// The trial-fault code of each predicate output whose failed check this
-    /// value form records (`trial_fault_codes`); empty for other forms.
+    /// value form records (`SolvePureCallTable::trial_fault_codes`); empty for other forms.
     trial_faults: &'a [Option<u64>],
     /// Which owners' observation forms can record an assertion
     /// (`SolvePureCallTable::observation_may_record`); empty for other forms.
@@ -560,7 +560,7 @@ impl TableCompiler {
                 recursion: None,
                 observation: None,
                 table: Some(table),
-                trial_faults: &trial_fault_codes(table, owner),
+                trial_faults: &table.trial_fault_codes(owner),
                 observation_records: &[],
             },
             &functions,
@@ -873,20 +873,6 @@ impl TableCompiler {
             _module: self.module,
         })
     }
-}
-
-/// The trial-fault code (Solve IR's rule) of each of `owner`'s outputs.
-fn trial_fault_codes(
-    table: &solve::SolvePureCallTable,
-    owner: &solve::SolvePureCallOwner,
-) -> Vec<Option<u64>> {
-    (0..owner.outputs().len())
-        .map(|output| {
-            table
-                .trial_fault_code(owner.id(), output)
-                .map(solve::SolveTrialFaultCode::bits)
-        })
-        .collect()
 }
 
 fn owner_symbol(table: usize, owner: solve::SolvePureCallOwnerId) -> String {

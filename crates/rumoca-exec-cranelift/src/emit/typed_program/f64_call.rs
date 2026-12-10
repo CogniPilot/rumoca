@@ -300,7 +300,7 @@ impl TableCompiler {
             owner.inputs(),
             slots,
         )?;
-        let trial_faults = super::trial_fault_codes(table, owner);
+        let trial_faults = table.trial_fault_codes(owner);
         let mut lowerer = ProgramLowerer {
             scalar_values: vec![None; layout.registers.len()],
             scalar_forwarding: Some(scalar_forwarding::ScalarForwarding::default()),

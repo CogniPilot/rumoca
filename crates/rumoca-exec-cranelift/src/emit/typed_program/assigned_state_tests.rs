@@ -440,3 +440,63 @@ fn a_failed_presence_check_reaches_only_the_open_evaluation_scope() {
     });
     assert_eq!((inner, outer), (expected, None));
 }
+
+/// Two presence checks of one owner, both failing, the read for output 0
+/// (predicate 1) before the read for output 2 (predicate 3).
+fn two_absent_reads() -> solve::SolvePureCallTable {
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(240),
+            vec![],
+            vec![
+                solve::SolvePureCallOutput::result(real()),
+                solve::SolvePureCallOutput::assertion_predicate(),
+                solve::SolvePureCallOutput::result(real()),
+                solve::SolvePureCallOutput::assertion_predicate(),
+            ],
+            at(1100),
+            |builder, _, outputs| {
+                for (index, (value, predicate)) in [(0, 1), (2, 3)].into_iter().enumerate() {
+                    let base = 1101 + 6 * index;
+                    let absent = builder.absent_assigned_state(real(), at(base))?;
+                    let assertion = builder.assertion_output(predicate, at(base + 1))?;
+                    let read = builder.require_assigned_state(assertion, absent, at(base + 2))?;
+                    let inactive =
+                        builder.constant(solve::SolveValue::boolean(true), at(base + 3))?;
+                    builder.store(outputs[value], read, at(base + 4))?;
+                    builder.store(outputs[predicate], inactive, at(base + 5))?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// Two presence checks fail in one call: the scratch keeps the first check's
+/// code (Solve IR's rule, the cell is written only while empty), so the scope
+/// sees predicate 1's code and never predicate 3's.
+#[test]
+fn the_first_failed_presence_check_of_a_call_wins() {
+    let table = two_absent_reads();
+    let codes = table.trial_fault_codes(&table.owners()[0]);
+    let first = codes[1].and_then(solve::SolveTrialFaultCode::from_bits);
+    let second = codes[3].and_then(solve::SolveTrialFaultCode::from_bits);
+    assert!(first.is_some() && second.is_some() && first != second);
+    let compiled = crate::compile_pure_call_table(&table).unwrap();
+    let site = table.owners()[0].call_site();
+    let mut output = vec![f64::NAN; site.output_scalar_count().unwrap()];
+    let ((), fault) = rumoca_eval_solve::with_trial_fault_scope(|| {
+        compiled
+            .call_scalar_payload(
+                PureCallInvocation::Primal(&site),
+                &[],
+                &mut output,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+    });
+    assert_eq!(fault, first);
+}

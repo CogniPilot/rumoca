@@ -86,6 +86,19 @@ impl SolvePureCallTable {
             .flatten()
     }
 
+    /// The raw cell value each output of `owner` records when its check fails
+    /// (`trial_fault_code`), indexed by output; `None` for an output whose
+    /// check does not record. Every backend's value form prints exactly these.
+    #[must_use]
+    pub fn trial_fault_codes(&self, owner: &SolvePureCallOwner) -> Vec<Option<u64>> {
+        (0..owner.outputs().len())
+            .map(|output| {
+                self.trial_fault_code(owner.id(), output)
+                    .map(SolveTrialFaultCode::bits)
+            })
+            .collect()
+    }
+
     /// The owner and predicate output a recorded code names, when it is one
     /// this table issues.
     #[must_use]

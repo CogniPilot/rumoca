@@ -29,6 +29,7 @@ impl<'a> Emitter<'a> {
         spanned: &'a solve::SolveSpannedOperation,
     ) -> Result<(), TypedCallCompileError> {
         let solve::SolveOperation::CheckAssertion {
+            predicate_output,
             condition,
             captures,
             destinations,
@@ -42,11 +43,32 @@ impl<'a> Emitter<'a> {
         self.push(I::I64Load(CELL));
         self.push(I::I64Eqz);
         self.push(I::If(BlockType::Empty));
+        self.record_trial_fault(*predicate_output);
         self.assertion_failed_payload(index, captures, destinations, message)?;
         self.push(I::Else);
         self.assertion_inactive_payload(destinations)?;
         self.push(I::End);
         Ok(())
+    }
+
+    /// On a failed check Solve IR names a trial fault for, store its code in
+    /// the module's trial-fault global unless one is stored already (the first
+    /// wins). Only the failed branch writes it, so a passing check is unchanged.
+    fn record_trial_fault(&mut self, predicate_output: usize) {
+        let Some(code) = self
+            .linked
+            .trial_faults
+            .get(&self.owner.id().index())
+            .and_then(|codes| codes.get(predicate_output).copied().flatten())
+        else {
+            return;
+        };
+        self.push(I::GlobalGet(super::TRIAL_FAULT_GLOBAL));
+        self.push(I::I64Eqz);
+        self.push(I::If(BlockType::Empty));
+        self.push(I::I64Const(code as i64));
+        self.push(I::GlobalSet(super::TRIAL_FAULT_GLOBAL));
+        self.push(I::End);
     }
 
     pub(super) fn assertion_failed_payload(
