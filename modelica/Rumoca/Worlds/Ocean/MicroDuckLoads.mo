@@ -4,6 +4,45 @@ package MicroDuckLoads "Ocean water and rope loads on the articulated MicroDuck"
   import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
   import Contact = Rumoca.Collision.PyramidalContact;
 
+  function ropeGrip "Rope demand at the beak and the load the two jaw pads can hold"
+    input Real target[3](each unit="m") "Rope anchor";
+    input Real targetVelocity[3](each unit="m/s");
+    input Real beakPosition[3](each unit="m");
+    input Real beakVelocity[3](each unit="m/s");
+    input Real throat[3] "Unit vector into the jaw throat (the head's -z axis) in world axes";
+    input Real jawLength(unit="m");
+    input Boolean active "Apply the rope load";
+    output Real force[3](each unit="N") "Rope force on the beak in world axes; zero when inactive";
+    output Real utilization "Demand divided by the grip capacity; zero when inactive";
+    output Real capacity(unit="N") "Two-pad grip capacity";
+    output Real demand[3](each unit="N") "Spring-damper rope demand";
+    output Real loadMagnitude(unit="N");
+    output Real seating "How far the demand points into the throat, 0 to 1";
+  algorithm
+    demand := 210 * (target - beakPosition) + 5 * (targetVelocity - beakVelocity);
+    loadMagnitude := sqrt(demand * demand);
+    // An inward load seats the bar in the throat. An outward load relies on pad friction.
+    seating := max(0, -demand * throat / max(0.001, loadMagnitude));
+    capacity := 0.346 * 1.0 / jawLength * (1.1 + 0.7 * seating);
+    utilization := if active then loadMagnitude / capacity else 0;
+    force := if active then demand * min(1, capacity / max(0.01, loadMagnitude)) else zeros(3);
+  end ropeGrip;
+
+  function floodedChassis "Estimated displacement and drag of the flooded, open MicroDuck chassis"
+    input Real waterHeight(unit="m") "Free surface";
+    input Real trunkHeight(unit="m") "Trunk origin elevation";
+    input Real relativeVelocity[3](each unit="m/s") "Trunk velocity relative to the water, world axes";
+    input Real angularVelocity[3](each unit="rad/s") "Trunk angular velocity, world axes";
+    output Real force[3](each unit="N") "At the trunk origin, world axes";
+    output Real torque[3](each unit="N.m") "Drag couple, world axes";
+    output Real immersedFraction;
+  algorithm
+    immersedFraction := min(1, max(0, (waterHeight - trunkHeight + 0.09) / 0.18));
+    force := immersedFraction * ({0,0,1025 * 9.80665 * 0.00048}
+      - 7.2 * sqrt(relativeVelocity * relativeVelocity) * relativeVelocity);
+    torque := -immersedFraction * 0.006 * sqrt(angularVelocity * angularVelocity) * angularVelocity;
+  end floodedChassis;
+
   function evaluate "Evaluate the Ocean MicroDuck water and rope coupling in plant ENU"
     input Real jawLength(unit="m") "Calibrated jaw length";
     input Real bodyPosition[A.bodies,3];
@@ -43,13 +82,10 @@ package MicroDuckLoads "Ocean water and rope loads on the articulated MicroDuck"
     waterTorque := zeros(3);
 
     // Preserve the estimated displacement and drag of the flooded, open chassis.
-    immersedFraction := min(1, max(0, (waterHeight - bodyPosition[1,3] + 0.09) / 0.18));
+    relativeVelocity := velocity[1:3] - waterVelocity;
+    angularVelocity := bodyRotation[1,:,:] * velocity[4:6];
+    (waterForce, waterTorque, immersedFraction) := floodedChassis(waterHeight, bodyPosition[1,3], relativeVelocity, angularVelocity);
     if immersedFraction > 0 then
-      relativeVelocity := velocity[1:3] - waterVelocity;
-      angularVelocity := bodyRotation[1,:,:] * velocity[4:6];
-      waterForce := immersedFraction * ({0,0,1025 * 9.80665 * 0.00048}
-        - 7.2 * sqrt(relativeVelocity * relativeVelocity) * relativeVelocity);
-      waterTorque := -immersedFraction * 0.006 * sqrt(angularVelocity * angularVelocity) * angularVelocity;
       effort[1:3] := waterForce;
       effort[4:6] := transpose(bodyRotation[1,:,:]) * waterTorque;
     end if;
@@ -60,14 +96,9 @@ package MicroDuckLoads "Ocean water and rope loads on the articulated MicroDuck"
         A.firstDof, A.dofCount, A.bodyJoint, bodyPosition, bodyRotation,
         bodyPosition[2:A.bodies,:], jointAxis, beakPosition);
       beakVelocity := linearJacobian * velocity;
-      demand := 210 * (gripTarget - beakPosition) + 5 * (gripVelocity - beakVelocity);
-      loadMagnitude := sqrt(demand * demand);
-      // An inward load seats the bar in the throat. An outward load relies on pad friction.
-      seating := max(0, -demand * (bodyRotation[A.headBody,:,:] * {0,0,-1}) / max(0.001, loadMagnitude));
-      gripCapacity := 0.346 * 1.0 / jawLength * (1.1 + 0.7 * seating);
+      (gripForce, gripUtilization, gripCapacity, demand, loadMagnitude, seating) := ropeGrip(gripTarget, gripVelocity,
+        beakPosition, beakVelocity, bodyRotation[A.headBody,:,:] * {0,0,-1}, jawLength, gripActive > 0.5);
       if gripActive > 0.5 then
-        gripUtilization := loadMagnitude / gripCapacity;
-        gripForce := demand * min(1, gripCapacity / max(0.01, loadMagnitude));
         effort := effort + transpose(linearJacobian) * gripForce;
       end if;
     end if;
