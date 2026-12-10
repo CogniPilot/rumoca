@@ -144,6 +144,29 @@ struct IntermediateDefinitionIssue<'a, 'dae> {
     read_boundary: rumoca_phase_structural::SameTickReadBoundary,
 }
 
+/// The order in which an issued coordinate's scalars are refreshed. A
+/// coordinate whose scalars read one another carries its refresh order, so
+/// each row writes its slot before a later row reads it; any other coordinate
+/// is refreshed in index order.
+fn issued_scalar_order(
+    discrete: &DiscreteRows<'_>,
+    variable: dae::VariableId<'_>,
+    scalar_count: usize,
+    span: Span,
+) -> Result<Vec<usize>, LowerError> {
+    match discrete
+        .same_tick_definitions
+        .scalar_order(variable.index())
+    {
+        Some(order) if order.len() == scalar_count => Ok(order.to_vec()),
+        Some(_) => Err(LowerError::contract(
+            "issued intermediate scalar order does not cover its coordinate",
+            span,
+        )),
+        None => Ok((0..scalar_count).collect()),
+    }
+}
+
 fn issue_intermediate_definition<'dae>(
     view: dae::DaeView<'dae>,
     layout: &EventCompilationContext<'_, 'dae>,
@@ -192,7 +215,7 @@ fn issue_intermediate_definition<'dae>(
         .variable(issue.variable)
         .expect("checked intermediate variable resolves")
         .scalar_count();
-    for scalar in 0..scalar_count {
+    for scalar in issued_scalar_order(discrete, issue.variable, scalar_count, definition_span)? {
         let definition = discrete
             .same_tick_definitions
             .scalar_definition(issue.variable.index(), scalar)

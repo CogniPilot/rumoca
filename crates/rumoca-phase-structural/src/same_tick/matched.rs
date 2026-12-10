@@ -10,7 +10,11 @@
 //!
 //! This module admits a coordinate's matched rows as its exact definition when
 //! every scalar has one row that states it explicitly (`x = value`, with
-//! `value` not reading `x`), each at the row's own domain point. Every other
+//! `value` not reading that scalar of `x`), each at the row's own domain point.
+//! A row may read other scalars of its own coordinate (`m[2,:] = m[1,:] + v`):
+//! the coordinate then carries a scalar order in which each scalar is refreshed
+//! after every scalar it reads, and rows that read one another in a cycle are
+//! not admitted. Every other
 //! matched coordinate is recorded as
 //! opaque with the reads of its rows, so a producer that reaches it fails
 //! construction with [`SameTickOrderError::UnrefreshableRead`] instead of
@@ -42,6 +46,7 @@ pub(super) fn admit_matched_algebraic<'dae>(
     matched: impl IntoIterator<Item = MatchedAlgebraicSource<'dae>>,
     exact: &mut BTreeMap<u32, ExactDefinition<'dae>>,
     opaque: &mut BTreeMap<u32, OwnerReadViews>,
+    scalar_orders: &mut BTreeMap<u32, std::rc::Rc<[usize]>>,
 ) -> Result<(), SameTickOrderError> {
     let mut rows = BTreeMap::<u32, Vec<MatchedAlgebraicSource<'dae>>>::new();
     for source in matched {
@@ -52,8 +57,11 @@ pub(super) fn admit_matched_algebraic<'dae>(
     }
     for (variable, rows) in rows {
         match explicit_coordinate_definition(view, &rows) {
-            Some(definition) => {
+            Some((definition, order)) => {
                 exact.insert(variable, definition);
+                if let Some(order) = order {
+                    scalar_orders.insert(variable, order);
+                }
             }
             None => {
                 let mut reads = OwnerReadViews::default();
@@ -69,39 +77,136 @@ pub(super) fn admit_matched_algebraic<'dae>(
 
 /// The exact definition of a coordinate whose every scalar has exactly one
 /// explicit matched row: a plain definition for a scalar coordinate, one
-/// element definition per scalar for an array.
+/// element definition per scalar for an array. A row may read other scalars of
+/// its own coordinate (`m[2,:] = m[1,:] + v`): the scalars are then refreshed
+/// in the returned order, each after every scalar it reads. Rows that read one
+/// another in a cycle form an algebraic loop and are not admitted.
 fn explicit_coordinate_definition<'dae>(
     view: dae::DaeView<'dae>,
     rows: &[MatchedAlgebraicSource<'dae>],
-) -> Option<ExactDefinition<'dae>> {
+) -> Option<(ExactDefinition<'dae>, Option<std::rc::Rc<[usize]>>)> {
     let variable = rows.first()?.variable;
     let scalars = view
         .variable(dae::VariableId::from(variable))?
         .scalar_count();
     let mut elements = vec![None; scalars];
+    let mut own_reads = vec![BTreeSet::new(); scalars];
     for row in rows {
         let slot = elements.get_mut(row.scalar)?;
         if slot.is_some() {
             return None;
         }
-        *slot = Some(explicit_element(view, row)?);
+        let (element, reads) = explicit_element(view, row)?;
+        *slot = Some(element);
+        own_reads[row.scalar] = reads;
     }
     let elements = elements.into_iter().collect::<Option<Vec<_>>>()?;
+    let order = if own_reads.iter().all(BTreeSet::is_empty) {
+        None
+    } else {
+        Some(dependency_order(&own_reads)?.into())
+    };
     let first = *elements.first()?;
-    Some(ExactDefinition {
-        value: first.value,
-        domain: first.domain,
-        point: first.point,
-        elements: Some(elements.into()),
-    })
+    Some((
+        ExactDefinition {
+            value: first.value,
+            domain: first.domain,
+            point: first.point,
+            elements: Some(elements.into()),
+        },
+        order,
+    ))
+}
+
+/// The scalars in an order where each follows every scalar it reads, lowest
+/// index first among those ready; `None` when the reads form a cycle.
+fn dependency_order(reads: &[BTreeSet<usize>]) -> Option<Vec<usize>> {
+    let mut waiting = reads.iter().map(BTreeSet::len).collect::<Vec<_>>();
+    let mut readers = vec![Vec::new(); reads.len()];
+    for (scalar, read) in reads.iter().enumerate() {
+        for &source in read {
+            readers.get_mut(source)?.push(scalar);
+        }
+    }
+    let mut ready = (0..reads.len())
+        .filter(|&scalar| waiting[scalar] == 0)
+        .collect::<BTreeSet<_>>();
+    let mut order = Vec::with_capacity(reads.len());
+    while let Some(scalar) = ready.pop_first() {
+        order.push(scalar);
+        for &reader in &readers[scalar] {
+            waiting[reader] -= 1;
+            if waiting[reader] == 0 {
+                ready.insert(reader);
+            }
+        }
+    }
+    (order.len() == reads.len()).then_some(order)
+}
+
+/// The scalars of `variable` that `value` reads in this instant. An index whose
+/// every scalar projects statically onto `variable` reads exactly those; any
+/// other read of `variable` (a whole-coordinate read or a subscript known only
+/// at run time) reads all of its scalars, so it can never pass for a read of
+/// someone else's scalar.
+fn own_scalar_reads<'dae>(
+    view: dae::DaeView<'dae>,
+    value: dae::ExprId<'dae>,
+    variable: dae::AlgebraicId<'dae>,
+    domain_point: Option<(dae::DomainId<'dae>, &[i64])>,
+) -> Option<BTreeSet<usize>> {
+    let total = view
+        .variable(dae::VariableId::from(variable))?
+        .scalar_count();
+    let mut scalars = BTreeSet::new();
+    dae::ExpressionTraversal::new().visit_pruned(view, [value], |id, node| {
+        match node.operation() {
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(read))
+                if read == variable =>
+            {
+                scalars.extend(0..total);
+                false
+            }
+            dae::ExpressionOperation::Index { .. } => {
+                match static_own_scalars(view, id, node, variable, domain_point) {
+                    Some(projected) => {
+                        scalars.extend(projected);
+                        false
+                    }
+                    None => true,
+                }
+            }
+            _ => true,
+        }
+    });
+    Some(scalars)
+}
+
+/// Every scalar of index `id` projected onto `variable`, when all of them are.
+fn static_own_scalars<'dae>(
+    view: dae::DaeView<'dae>,
+    id: dae::ExprId<'dae>,
+    node: dae::ExpressionView<'dae>,
+    variable: dae::AlgebraicId<'dae>,
+    domain_point: Option<(dae::DomainId<'dae>, &[i64])>,
+) -> Option<Vec<usize>> {
+    (0..node.value_type().scalar_count()?)
+        .map(
+            |scalar| match selected_scalar(view, id, scalar, domain_point) {
+                Some((read, read_scalar)) if read == variable => Some(read_scalar),
+                _ => None,
+            },
+        )
+        .collect()
 }
 
 /// The definition one matched row states for its scalar, if explicit: one
-/// side is exactly that scalar and the other does not read its coordinate.
+/// side is exactly that scalar and the other does not read it, with the other
+/// scalars of its coordinate the other side reads.
 fn explicit_element<'dae>(
     view: dae::DaeView<'dae>,
     row: &MatchedAlgebraicSource<'dae>,
-) -> Option<ElementDefinition<'dae>> {
+) -> Option<(ElementDefinition<'dae>, BTreeSet<usize>)> {
     let (residual, scalar) = expression_component(view, row.expression, row.expression_scalar)?;
     let (lhs, rhs) = equation_sides(view, residual)?;
     let shape = |expression| view.expression(expression).map(|node| node.value_type());
@@ -122,9 +227,15 @@ fn explicit_element<'dae>(
     };
     let mut reads = BTreeSet::new();
     collect_same_instant_reads(view, value, &mut reads);
-    if reads.contains(&dae::VariableId::from(row.variable).index()) {
-        return None;
-    }
+    let own_reads = if reads.contains(&dae::VariableId::from(row.variable).index()) {
+        let own_reads = own_scalar_reads(view, value, row.variable, domain_point)?;
+        if own_reads.contains(&row.scalar) {
+            return None;
+        }
+        own_reads
+    } else {
+        BTreeSet::new()
+    };
     let point = match domain_point {
         Some((domain, binders)) => view
             .domain(domain)?
@@ -133,12 +244,15 @@ fn explicit_element<'dae>(
             .ok()??,
         None => 0,
     };
-    Some(ElementDefinition {
-        value,
-        domain: domain_point.map(|(domain, _)| domain),
-        point,
-        expression_scalar: scalar,
-    })
+    Some((
+        ElementDefinition {
+            value,
+            domain: domain_point.map(|(domain, _)| domain),
+            point,
+            expression_scalar: scalar,
+        },
+        own_reads,
+    ))
 }
 
 /// The leaf expression and local component of an explicit list or tensor row.

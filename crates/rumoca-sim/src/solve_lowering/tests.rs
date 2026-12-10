@@ -15,6 +15,7 @@ mod block_residual_split;
 mod call_dependency_precision;
 #[cfg(feature = "solver-rk45")]
 mod cartesian_euler;
+mod chained_rows;
 mod coincident_strict;
 #[cfg(not(target_arch = "wasm32"))]
 mod compiled_messages;
