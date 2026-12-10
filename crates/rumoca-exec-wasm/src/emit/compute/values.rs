@@ -35,6 +35,7 @@ struct Ready<'a> {
     bodies: Vec<Function>,
     faults: Vec<crate::TypedCallFault>,
     scratch_report: crate::ScratchReport,
+    trial_fault: bool,
 }
 
 impl<'a> Ready<'a> {
@@ -76,6 +77,7 @@ impl<'a> Ready<'a> {
             arena.last_integer_local(),
         )?;
         let scratch_report = calls.scratch_report(helpers.owner_scratch(table));
+        let trial_fault = helpers.records_trial_faults();
         Ok(Self {
             plan,
             arena,
@@ -84,6 +86,7 @@ impl<'a> Ready<'a> {
             bodies,
             faults,
             scratch_report,
+            trial_fault,
         })
     }
 }
@@ -110,6 +113,7 @@ fn emit_values(
     ready.arena.add_memory(&mut module);
     let mut exports = ExportSection::new();
     exports.export("memory", ExportKind::Memory, 0);
+    crate::emit::add_trial_fault_global(&mut module, &mut exports, ready.trial_fault);
     exports.export("eval_values", ExportKind::Func, catalog.eval_function_index);
     module.section(&exports);
     let (function, gather_faults, linear_solve_faults) =

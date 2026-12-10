@@ -247,6 +247,7 @@ fn private_entries_module(
     ready.arena.add_memory(&mut module);
     let mut exports = ExportSection::new();
     exports.export("memory", ExportKind::Memory, 0);
+    crate::emit::add_trial_fault_global(&mut module, &mut exports, ready.trial_fault);
     let names = (0..count)
         .map(|entry| format!("e{entry}"))
         .collect::<Vec<_>>();
@@ -311,6 +312,7 @@ fn emit_module(
     ready.arena.add_memory(&mut module);
     let mut exports = ExportSection::new();
     exports.export("memory", ExportKind::Memory, 0);
+    crate::emit::add_trial_fault_global(&mut module, &mut exports, ready.trial_fault);
     exports.export(
         if private {
             "eval_private"
@@ -413,6 +415,7 @@ fn emit_chunked_module(
     ready.arena.add_memory(&mut module);
     let mut exports = ExportSection::new();
     exports.export("memory", ExportKind::Memory, 0);
+    crate::emit::add_trial_fault_global(&mut module, &mut exports, ready.trial_fault);
     exports.export(
         "eval_assignments",
         ExportKind::Func,

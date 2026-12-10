@@ -31,6 +31,12 @@ mod views;
 pub use checked_assertions::PreparedCheckedAssertionHost;
 pub use runtime::PreparedTypedCallWasm;
 
+/// The module global a value form's failed trial-fault check writes (first
+/// wins); global 0 of a module whose helpers can record one.
+pub(crate) const TRIAL_FAULT_GLOBAL: u32 = 0;
+/// Its export, which the host reads and clears after every entry call.
+pub(crate) const TRIAL_FAULT_EXPORT: &str = "trial_fault";
+
 pub use checked_assertions::{
     CheckedAssertionWasmOutcome, CompiledCheckedAssertionWasm, NativeAssertionCells,
     NativeAssertionFrame, NativeAssertionObservation, compile_checked_assertion_wasm,

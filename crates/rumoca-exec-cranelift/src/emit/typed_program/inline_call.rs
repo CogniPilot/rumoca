@@ -49,7 +49,7 @@ impl ProgramLowerer<'_, '_> {
         let tape = create_tape(self.builder, self.pointer_type, layout.tape_cells)?;
         let table = self.table;
         let callee_faults = table
-            .map(|table| super::trial_fault_codes(table, callee))
+            .map(|table| table.trial_fault_codes(callee))
             .unwrap_or_default();
         let mut nested = ProgramLowerer {
             scalar_values: vec![None; layout.registers.len()],
