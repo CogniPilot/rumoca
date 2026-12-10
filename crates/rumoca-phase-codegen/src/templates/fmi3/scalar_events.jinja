@@ -260,7 +260,9 @@ static const size_t rmc_clock_activation[{{ [nclock, 1]|max }}] = { {% for clock
 /* The issued pre mode of each clock tick (EventEntry: the entry is taken at
    the instant's left limit) and of the static instants (FollowCurrent: their
    time relations are observed at the right limit). */
-static const bool rmc_clock_entry_left[{{ [nclock, 1]|max }}] = { {% for clock in te.clocks %}{{ "true" if clock.entry_pre_mode == "EventEntry" else "false" }},{% else %}false{% endfor %} };
+{%- if nclock > 0 %}
+static const bool rmc_clock_entry_left[RMC_CLOCKS] = { {% for clock in te.clocks %}{{ "true" if clock.entry_pre_mode == "EventEntry" else "false" }},{% endfor %} };
+{%- endif %}
 #define RMC_INSTANTS_FOLLOW_CURRENT {{ 1 if te.instant_pre_mode == "FollowCurrent" else 0 }}
 /* timeline.rs sample_time_match_with_tol. */
 static bool rmc_time_match(double a, double b) {
