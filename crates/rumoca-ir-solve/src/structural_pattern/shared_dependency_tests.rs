@@ -185,7 +185,7 @@ fn every_small_state_has_identical_presence_ordered_iteration_and_public_set() {
             state.elements().collect::<Vec<_>>(),
             expected.iter().copied().collect::<Vec<_>>()
         );
-        assert_eq!(state.with_set(Clone::clone), expected);
+        assert_eq!(state.clone().into_set(), expected);
         assert_eq!(state.into_set(), expected);
     }
 }
