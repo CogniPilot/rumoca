@@ -109,11 +109,9 @@ pub(in crate::fmi_me) trait MeDerivativeComponent {
     /// (SPEC_0040 STRUCT-T07 constraint-fold chart rows).
     fn discards_failed_trials(&self) -> bool;
 
-    /// Whether `(time, states)`, where derivatives were just evaluated, lies on
-    /// the other side of a root surface than the last completed point;
-    /// `false` when the component cannot tell.
-    fn departs_domains(&self, _time: f64, _states: &[f64], _event_boundary: Option<f64>) -> bool {
-        false
+    /// Append ascending identifiers of root domains changed at the last evaluation.
+    fn departed_domains(&self, _out: &mut Vec<usize>) -> Result<(), MeError> {
+        Ok(())
     }
 
     /// Rows per state column of the state Jacobian's structural pattern: a
@@ -194,13 +192,8 @@ impl MeDerivativeComponent for KernelDerivatives {
         kernel.continuous_state_derivatives_into(out)
     }
 
-    fn departs_domains(&self, time: f64, states: &[f64], event_boundary: Option<f64>) -> bool {
-        let Ok(mut kernel) = self.kernel.borrow_mut() else {
-            return false;
-        };
-        kernel.set_time(MeTime::new(time, event_boundary)).is_ok()
-            && kernel.set_continuous_states(states).is_ok()
-            && kernel.departs_frozen_domains()
+    fn departed_domains(&self, out: &mut Vec<usize>) -> Result<(), MeError> {
+        self.kernel.borrow_mut()?.departed_frozen_domains(out)
     }
 
     fn directional_derivative_into(
@@ -275,6 +268,7 @@ struct DerivativeCell {
     /// The time bits and states of the last full evaluation that succeeded in
     /// the current host call; the time is `None` when there is none.
     evaluated: RefCell<(Option<u64>, Vec<f64>)>,
+    root_probe_current: Cell<bool>,
 }
 
 impl DerivativeCell {
@@ -351,12 +345,14 @@ impl DerivativeCell {
         if evaluated.1.try_reserve_exact(states.len()).is_ok() {
             evaluated.1.extend_from_slice(states);
             evaluated.0 = Some(time.to_bits());
+            self.root_probe_current.set(true);
         }
         Ok(())
     }
 
     fn forget_evaluated_point(&self) {
         self.evaluated.borrow_mut().0 = None;
+        self.root_probe_current.set(false);
     }
 
     /// The kinematic derivatives at a point that differs from the last full
@@ -388,6 +384,7 @@ impl DerivativeCell {
                 message: format!("trial state at t={time} is not finite"),
             }));
         }
+        self.root_probe_current.set(false);
         self.component
             .kinematic_derivatives_into(time, states, self.event_boundary.get(), out)
             .map_err(MeIntegrationError::from)
@@ -476,6 +473,7 @@ impl MeDerivativeHandle {
         self.shared
             .require_active("ordinary Float64 evaluation")
             .map_err(|error| self.shared.fail(error))?;
+        self.shared.root_probe_current.set(false);
         self.shared
             .component
             .float64_values_into(
@@ -550,22 +548,28 @@ impl MeDerivativeHandle {
         }
     }
 
-    /// Whether `(time, states)`, a trial point whose derivatives this handle
-    /// just evaluated, lies on the other side of a root surface than the
-    /// step's start (the component's last completed point).
-    ///
-    /// An explicit method evaluates its stages inside the step, where a
-    /// relation is held. A stage past a surface can bend the step back before
-    /// its end, so that neither end shows the crossing the root scan looks
-    /// for; the method then retakes the step shorter. `false` when the
-    /// component cannot tell, and outside an active host call.
-    #[must_use]
-    pub fn departs_start_domains(&self, time: f64, states: &[f64]) -> bool {
-        self.shared.active.get()
-            && self
+    /// Return the changed root identifiers at the last full derivative point.
+    /// Read that point in place, without changing the kernel coordinate.
+    pub fn departed_start_domains(
+        &self,
+        time: f64,
+        out: &mut Vec<usize>,
+    ) -> Result<(), MeDerivativeRefused> {
+        out.clear();
+        self.shared
+            .require_active("a trial root-domain evaluation")
+            .map_err(|error| self.shared.refuse(error))?;
+        if !self.shared.root_probe_current.get()
+            || self.shared.evaluated.borrow().0 != Some(time.to_bits())
+        {
+            return Err(self
                 .shared
-                .component
-                .departs_domains(time, states, self.shared.event_boundary.get())
+                .refuse(MeIntegrationError::NoEvaluatedPoint { time }));
+        }
+        self.shared
+            .component
+            .departed_domains(out)
+            .map_err(|error| self.shared.refuse(error.into()))
     }
 
     /// The infallible-signature form a numerical library's callback needs.
@@ -695,6 +699,7 @@ impl MeDerivativeController {
                 discard: RefCell::new(None),
                 discard_taken: Cell::new(false),
                 evaluated: RefCell::new((None, Vec::new())),
+                root_probe_current: Cell::new(false),
             }),
         }
     }
@@ -865,9 +870,41 @@ pub(in crate::fmi_me) fn detached_handle() -> MeDerivativeHandle {
 mod tests {
     use super::*;
 
+    #[test]
+    fn root_probe_preserves_typed_component_errors() {
+        let controller = MeDerivativeController::over_component(Box::new(DistinctJacobianActions));
+        let handle = controller.issue_handle();
+        let _window = controller.activate();
+        let mut departures = vec![3];
+        assert!(handle.departed_start_domains(1.0, &mut departures).is_err());
+        assert!(matches!(
+            controller.take_error(),
+            Some(MeIntegrationError::NoEvaluatedPoint { .. })
+        ));
+        assert!(departures.is_empty());
+        handle.derivatives_into(1.0, &[2.0], &mut [0.0]);
+        assert!(handle.departed_start_domains(1.0, &mut departures).is_err());
+        assert!(matches!(
+            controller.take_error(),
+            Some(MeIntegrationError::Component(MeError::CompiledExecution {
+                context: "test root probe",
+                ..
+            }))
+        ));
+        assert!(departures.is_empty());
+    }
+
     struct DistinctJacobianActions;
 
     impl MeDerivativeComponent for DistinctJacobianActions {
+        fn departed_domains(&self, _: &mut Vec<usize>) -> Result<(), MeError> {
+            Err(MeError::CompiledExecution {
+                context: "test root probe",
+                message: "probe failed".into(),
+                source_spans: Box::new([]),
+            })
+        }
+
         fn state_count(&self) -> usize {
             1
         }

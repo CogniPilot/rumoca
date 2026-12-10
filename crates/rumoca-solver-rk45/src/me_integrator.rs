@@ -76,6 +76,7 @@ struct Rk45Integrator {
 struct Rk45Work {
     derivatives: [Vec<f64>; 7],
     states: [Vec<f64>; 7],
+    departures: [Vec<usize>; 6],
 }
 
 impl Default for Rk45Work {
@@ -83,6 +84,7 @@ impl Default for Rk45Work {
         Self {
             derivatives: std::array::from_fn(|_| Vec::new()),
             states: std::array::from_fn(|_| Vec::new()),
+            departures: std::array::from_fn(|_| Vec::new()),
         }
     }
 }
@@ -123,7 +125,7 @@ impl Rk45Integrator {
 
     /// One trial step: its embedded error norm, and the abscissa of the
     /// first stage that lay past a root surface where the step's end does not
-    /// ([`MeDerivativeHandle::departs_start_domains`]).
+    /// ([`MeDerivativeHandle::departed_start_domains`]).
     fn trial_step(
         &mut self,
         time: f64,
@@ -140,6 +142,7 @@ impl Rk45Integrator {
         let Rk45Work {
             derivatives: k,
             states: y,
+            departures,
         } = &mut self.work;
 
         if self
@@ -151,18 +154,9 @@ impl Rk45Integrator {
         } else {
             evaluate_derivative(derivatives, time, state, &mut k[0])?;
         }
-        // A stage's derivative, and the first stage past a root surface.
-        let mut departure = None;
-        let mut stage = |abscissa: f64, at: &[f64], out: &mut Vec<f64>| {
-            evaluate_derivative(derivatives, time + step * abscissa, at, out)?;
-            if departure.is_none() && derivatives.departs_start_domains(time + step * abscissa, at)
-            {
-                departure = Some(abscissa);
-            }
-            Ok::<(), MeIntegrationError>(())
-        };
         combine_stage_into(state, step, &[(&k[0], 1.0 / 5.0)], &mut y[0])?;
-        stage(1.0 / 5.0, &y[0], &mut k[1])?;
+        evaluate_derivative(derivatives, time + step * (1.0 / 5.0), &y[0], &mut k[1])?;
+        derivatives.departed_start_domains(time + step * (1.0 / 5.0), &mut departures[0])?;
 
         combine_stage_into(
             state,
@@ -170,7 +164,8 @@ impl Rk45Integrator {
             &[(&k[0], 3.0 / 40.0), (&k[1], 9.0 / 40.0)],
             &mut y[1],
         )?;
-        stage(3.0 / 10.0, &y[1], &mut k[2])?;
+        evaluate_derivative(derivatives, time + step * (3.0 / 10.0), &y[1], &mut k[2])?;
+        derivatives.departed_start_domains(time + step * (3.0 / 10.0), &mut departures[1])?;
 
         combine_stage_into(
             state,
@@ -182,7 +177,8 @@ impl Rk45Integrator {
             ],
             &mut y[2],
         )?;
-        stage(4.0 / 5.0, &y[2], &mut k[3])?;
+        evaluate_derivative(derivatives, time + step * (4.0 / 5.0), &y[2], &mut k[3])?;
+        derivatives.departed_start_domains(time + step * (4.0 / 5.0), &mut departures[2])?;
 
         combine_stage_into(
             state,
@@ -195,7 +191,8 @@ impl Rk45Integrator {
             ],
             &mut y[3],
         )?;
-        stage(8.0 / 9.0, &y[3], &mut k[4])?;
+        evaluate_derivative(derivatives, time + step * (8.0 / 9.0), &y[3], &mut k[4])?;
+        derivatives.departed_start_domains(time + step * (8.0 / 9.0), &mut departures[3])?;
 
         combine_stage_into(
             state,
@@ -209,7 +206,8 @@ impl Rk45Integrator {
             ],
             &mut y[4],
         )?;
-        stage(1.0, &y[4], &mut k[5])?;
+        evaluate_derivative(derivatives, time + step, &y[4], &mut k[5])?;
+        derivatives.departed_start_domains(time + step, &mut departures[4])?;
 
         combine_stage_into(
             state,
@@ -224,9 +222,8 @@ impl Rk45Integrator {
             &mut y[5],
         )?;
         evaluate_derivative(derivatives, time + step, &y[5], &mut k[6])?;
-        // The step's end past the surface too: the root scan finds it there.
-        let departure =
-            departure.filter(|_| !derivatives.departs_start_domains(time + step, &y[5]));
+        derivatives.departed_start_domains(time + step, &mut departures[5])?;
+        let departure = hidden_departure(departures);
         let norm = embedded_error_norm(
             state,
             step,
@@ -363,18 +360,19 @@ impl MeIntegratorBackend for Rk45Integrator {
                     "the embedded error estimate is not finite",
                 ));
             }
-            // A stage past a root surface the step's end is not past: the held
-            // relation's model there bent the step back, and neither end shows
-            // the crossing. Retake it shorter, at most up to that stage, until
-            // its end lies past the surface or no stage does.
-            if let Some(abscissa) = departure
-                && error_norm <= 1.0
+            // A stage past a root surface the step's end is not past: the
+            // held relation's model there bent the step back, and neither
+            // end shows the crossing. Retake it shorter, at most up to that
+            // stage, until its end lies past the surface or no stage does.
+            if error_norm <= 1.0
                 && retakes < MAX_DEPARTURE_RETAKES
-                && step > MIN_STEP
+                && let Some(abscissa) = departure
+                && let Some(retry) =
+                    bounded_departure_retake(request.current().time(), step, abscissa)
             {
                 retakes += 1;
                 self.fsal_time = None;
-                step *= abscissa.min(0.5);
+                step = retry;
                 continue;
             }
             if error_norm <= 1.0 {
@@ -584,6 +582,24 @@ pub(crate) fn try_copied<T: Copy>(
     Ok(copied)
 }
 
+fn bounded_departure_retake(time: f64, step: f64, abscissa: f64) -> Option<f64> {
+    let retry = (step * abscissa.min(0.5)).max(MIN_STEP);
+    (retry < step && time + retry > time).then_some(retry)
+}
+
+fn hidden_departure(departures: &[Vec<usize>; 6]) -> Option<f64> {
+    let endpoint = &departures[5];
+    departures[..5]
+        .iter()
+        .zip([1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0])
+        .find_map(|(stage, abscissa)| {
+            stage
+                .iter()
+                .any(|id| endpoint.binary_search(id).is_err())
+                .then_some(abscissa)
+        })
+}
+
 fn evaluate_derivative(
     derivatives: &MeDerivativeHandle,
     time: f64,
@@ -619,6 +635,28 @@ pub(crate) fn evaluate_derivative_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unrelated_endpoint_crossing_does_not_hide_a_stage_departure() {
+        let mut departures = [vec![3], vec![], vec![], vec![], vec![], vec![8]];
+        assert_eq!(hidden_departure(&departures), Some(0.2));
+        departures[5].insert(0, 3);
+        assert_eq!(hidden_departure(&departures), None);
+    }
+
+    #[test]
+    fn a_departure_retake_respects_the_minimum_step() {
+        assert_eq!(bounded_departure_retake(0.0, MIN_STEP, 0.2), None);
+        assert_eq!(bounded_departure_retake(1.0e5, 2.0 * MIN_STEP, 0.2), None);
+        assert_eq!(
+            bounded_departure_retake(0.0, 2.0 * MIN_STEP, 0.2),
+            Some(MIN_STEP)
+        );
+        assert_eq!(
+            bounded_departure_retake(0.0, 20.0 * MIN_STEP, 0.8),
+            Some(10.0 * MIN_STEP)
+        );
+    }
 
     fn setup() -> MeNumericalSetup {
         MeNumericalSetup::new(1.0e-6, 1.0e-9, vec![1.0], 1, Some(0.01))
