@@ -13,7 +13,7 @@ mod order;
 mod scalar_definitions;
 mod seeds;
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use rumoca_ir_dae as dae;
 
@@ -224,7 +224,7 @@ fn collect_definition_candidates<'dae>(
     let mut candidates = Vec::new();
     let mut aliases = Vec::new();
     let mut indexed_aliases = Vec::new();
-    let mut target_counts = HashMap::<u32, usize>::new();
+    let mut target_counts = HashMap::<u32, usize>::default();
     let mut total_owners = 0usize;
     for continuous in view.continuous_owners() {
         total_owners += 1;
@@ -287,9 +287,9 @@ fn acyclic_target_order<'dae>(
         .iter()
         .map(|(_, target, value)| (target.index(), expression_dependencies(view, *value)))
         .collect::<HashMap<_, _>>();
-    let mut emitted = HashSet::new();
-    let mut closed = HashSet::new();
-    let mut event_held = HashSet::new();
+    let mut emitted = HashSet::default();
+    let mut closed = HashSet::default();
+    let mut event_held = HashSet::default();
     let mut order = Vec::with_capacity(candidates.len());
     for position in order::candidate_order(candidates, &dependencies) {
         let (_, target, _) = &candidates[position];
