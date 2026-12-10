@@ -17,10 +17,12 @@ use crate::views::solve_variables::solve_variables;
 pub struct SolveTemplateRenderer {
     context: Value,
     scalar_derivative_programs: bool,
-    /// The source of each ME refresh block when this renderer was built with
-    /// the refresh view (`me_projection::MeRefreshView`); `None` without one,
-    /// so an explicit-RHS host is refused rather than admitted by default.
-    host_view: Option<std::sync::Arc<[Option<rumoca_core::Span>]>>,
+    /// The typed sources an explicit-RHS host is admitted on: the complete
+    /// model and, when this renderer was built with the refresh view
+    /// (`me_projection::MeRefreshView`), that view's facts; `None` for a
+    /// renderer without a complete model, so an explicit-RHS host is refused
+    /// rather than admitted by default.
+    host: Option<super::explicit_host::HostSources>,
 }
 
 impl SolveTemplateRenderer {
@@ -32,7 +34,7 @@ impl SolveTemplateRenderer {
         dae_model: &dae::Dae,
     ) -> Result<Self, CodegenError> {
         let model_entry = super::solve_lazy::model_value(model.clone())?;
-        let handle = super::solve_lazy::SolveRenderHandle::Model(model);
+        let handle = super::solve_lazy::SolveRenderHandle::Model(model.clone());
         let renderer = solve_render_context_value_with_handles(
             handle,
             None,
@@ -40,6 +42,10 @@ impl SolveTemplateRenderer {
         )?;
         Ok(Self {
             context: minijinja::context! { solve_model => model_entry, ..renderer.context },
+            host: Some(super::explicit_host::HostSources {
+                model,
+                refresh: None,
+            }),
             ..renderer
         })
     }
@@ -76,7 +82,7 @@ impl SolveTemplateRenderer {
             Some(&model.pure_calls),
             None,
         );
-        let renderer = Self::new_owned_model_with_dae(model, dae_model)?;
+        let renderer = Self::new_owned_model_with_dae(model.clone(), dae_model)?;
         Ok(Self {
             context: minijinja::context! {
                 uses_real_extremum => uses_real_extremum,
@@ -89,7 +95,10 @@ impl SolveTemplateRenderer {
                 fmi_assertion_observations => assertion_observations,
                 ..renderer.context
             },
-            host_view: Some(refresh.block_spans.into()),
+            host: Some(super::explicit_host::HostSources {
+                model,
+                refresh: Some(std::sync::Arc::new(refresh.admission)),
+            }),
             ..renderer
         })
     }
@@ -105,7 +114,7 @@ impl SolveTemplateRenderer {
                 ..self.context.clone()
             },
             scalar_derivative_programs: self.scalar_derivative_programs,
-            host_view: self.host_view.clone(),
+            host: self.host.clone(),
         })
     }
 
@@ -265,14 +274,14 @@ impl SolveTemplateRenderer {
     /// Admit the issued view for the built-in C ODE target before any file is
     /// written (`explicit_host::c_ode`); the template only prints it.
     pub fn admit_c_ode_host(&self) -> Result<(), CodegenError> {
-        super::explicit_host::c_ode(&self.context, self.host_view.as_deref())
+        super::explicit_host::c_ode(self.host.as_ref())
     }
 
     /// Admit the issued view for the built-in CasADi ODE target, with or
     /// without its numeric affine refresh, before any file is written
     /// (`explicit_host::casadi`); the template only prints it.
     pub fn admit_casadi_host(&self, affine: bool) -> Result<(), CodegenError> {
-        super::explicit_host::casadi(&self.context, self.host_view.as_deref(), affine)
+        super::explicit_host::casadi(self.host.as_ref(), affine)
     }
 
     /// Admit the derivative programs for a target that requests scalar fallback.
@@ -602,7 +611,7 @@ fn solve_render_context_value_with_handles(
     Ok(SolveTemplateRenderer {
         context,
         scalar_derivative_programs,
-        host_view: None,
+        host: None,
     })
 }
 

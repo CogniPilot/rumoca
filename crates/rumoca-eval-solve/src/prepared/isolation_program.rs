@@ -30,6 +30,22 @@ pub enum TargetIsolationProgram {
 }
 
 impl PreparedScalarProgramBlock {
+    /// Whether the isolation of `target_y_index` from one output has an
+    /// executable form a target can run without this evaluator: the output's
+    /// own value or an isolator program. The same fact for every target.
+    #[must_use]
+    pub fn has_checked_target_isolation(
+        &self,
+        row_idx: usize,
+        output_offset: usize,
+        target_y_index: usize,
+    ) -> bool {
+        matches!(
+            self.target_isolation_output_program(row_idx, output_offset, target_y_index),
+            TargetIsolationProgram::OutputValue | TargetIsolationProgram::Isolator(_)
+        )
+    }
+
     /// Executable form of the unchecked isolation of one output.
     pub fn target_isolation_output_program(
         &self,

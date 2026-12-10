@@ -112,6 +112,7 @@ pub use fault::{FaultClass, FaultKind};
 pub use feature_query::{
     SolveEventClass, solve_event_class, solve_has_clocks, solve_has_events,
     solve_has_initialization, solve_has_runtime_events, solve_initialization_is_explicit,
+    tensor_loads_are_single_lane,
 };
 pub use initial_values::{SolveInitialValueRun, SolveInitialValues, SolveInitialValuesError};
 pub use layout::{
