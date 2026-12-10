@@ -32,7 +32,9 @@ pub use checked_assertions::PreparedCheckedAssertionHost;
 pub use runtime::PreparedTypedCallWasm;
 
 /// The module global a value form's failed trial-fault check writes (first
-/// wins); global 0 of a module whose helpers can record one.
+/// wins): the first global the module defines, which is global 0 while the
+/// import section declares no global. `emit::add_trial_fault_global` refuses
+/// a module where the two would differ.
 pub(crate) const TRIAL_FAULT_GLOBAL: u32 = 0;
 /// Its export, which the host reads and clears after every entry call.
 pub(crate) const TRIAL_FAULT_EXPORT: &str = "trial_fault";

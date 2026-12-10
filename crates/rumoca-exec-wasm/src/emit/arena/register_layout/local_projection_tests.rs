@@ -11,6 +11,7 @@ fn diagnostic_scalar_entry_requires_opt_in_and_refuses_an_address() {
     let imports = ImportCatalog {
         eval_function_index: 0,
         function_indices: Default::default(),
+        imported_globals: 0,
     };
     let mut function = wasm_encoder::Function::new([]);
     let mut emitter = BodyEmitter::new(&imports, &mut function);

@@ -270,6 +270,77 @@ fn the_first_failed_presence_check_of_a_call_wins_in_wasm() {
     assert_eq!(fault, first);
 }
 
+/// The global the helper bodies write is the one the module exports: a
+/// mutable i64 the module itself defines, read and written by every global
+/// access in its code and by nothing else.
+#[test]
+fn the_exported_trial_fault_global_is_the_one_the_bodies_write() {
+    use wasmparser::{Parser, Payload};
+    let table = two_absent_table();
+    let code = compiled(&block(table.owners()[0].call_site()), &table, 0, false);
+    let payloads = Parser::new(0)
+        .parse_all(code.module_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let mut imported_globals = 0;
+    let mut defined = Vec::new();
+    let mut exported = None;
+    let mut accesses = Vec::new();
+    for payload in payloads {
+        match payload {
+            Payload::ImportSection(imports) => imported_globals += global_imports(imports),
+            Payload::GlobalSection(globals) => {
+                defined.extend(globals.into_iter().map(|global| global.unwrap().ty));
+            }
+            Payload::ExportSection(exports) => exported = exported.or(trial_fault_export(exports)),
+            Payload::CodeSectionEntry(body) => accesses.extend(global_accesses(&body)),
+            _ => {}
+        }
+    }
+    let exported = exported.expect("the module exports its trial-fault global");
+    assert_eq!(exported, crate::typed_call::TRIAL_FAULT_GLOBAL);
+    let local = exported
+        .checked_sub(imported_globals)
+        .expect("the trial-fault global is defined, not imported") as usize;
+    let ty = defined[local];
+    assert!(ty.mutable && ty.content_type == wasmparser::ValType::I64);
+    assert!(accesses.iter().any(|(set, _)| *set) && accesses.iter().any(|(set, _)| !*set));
+    assert!(accesses.iter().all(|(_, index)| *index == exported));
+}
+
+fn global_imports(imports: wasmparser::ImportSectionReader<'_>) -> u32 {
+    let globals = imports
+        .into_iter()
+        .filter(|import| matches!(import.as_ref().unwrap().ty, wasmparser::TypeRef::Global(_)))
+        .count();
+    u32::try_from(globals).unwrap()
+}
+
+fn trial_fault_export(exports: wasmparser::ExportSectionReader<'_>) -> Option<u32> {
+    let export = exports
+        .into_iter()
+        .map(Result::unwrap)
+        .find(|export| export.name == crate::typed_call::TRIAL_FAULT_EXPORT)?;
+    assert_eq!(export.kind, wasmparser::ExternalKind::Global);
+    Some(export.index)
+}
+
+/// Every `global.get` (false) and `global.set` (true) in `body`, by index.
+fn global_accesses(body: &wasmparser::FunctionBody<'_>) -> Vec<(bool, u32)> {
+    let mut operators = body.get_operators_reader().unwrap();
+    let mut accesses = Vec::new();
+    while !operators.eof() {
+        match operators.read().unwrap() {
+            wasmparser::Operator::GlobalGet { global_index } => {
+                accesses.push((false, global_index))
+            }
+            wasmparser::Operator::GlobalSet { global_index } => accesses.push((true, global_index)),
+            _ => {}
+        }
+    }
+    accesses
+}
+
 /// A passing call records nothing, a call made with no scope open (a Jacobian
 /// evaluation) leaves nothing for a later scope, and a nested scope keeps its
 /// own fault: the module's trial-fault global is cleared after every call.
