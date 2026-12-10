@@ -116,8 +116,8 @@ fn runtime_post_commit_and_structured_updates_need_event_iteration() {
     });
 }
 
-/// Whole-tensor kernels settle exactly when every operand element settles; a
-/// state operand anywhere in a range keeps the result unsettled.
+/// Arithmetic and concatenation require settled operand ranges. A transpose
+/// preserves the settled status of each source coordinate.
 #[test]
 fn tensor_kernels_settle_from_their_complete_operand_ranges() {
     use crate::{TensorConcatenateSource, TensorInputKind};
@@ -206,7 +206,7 @@ fn tensor_kernels_settle_from_their_complete_operand_ranges() {
     assert_eq!(
         settled,
         Some(vec![
-            false, true, true, false, true, true, true, true, false, false, false, false,
+            false, true, true, false, true, true, true, true, true, true, false, true,
         ])
     );
 }

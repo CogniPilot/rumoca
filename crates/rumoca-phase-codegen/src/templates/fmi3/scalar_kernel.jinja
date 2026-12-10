@@ -176,7 +176,34 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- set bound_callee = fmi_bound_scalar_callee(op.boolean_call) %}
 {%- if bound_callee %}{% set callee = bound_callee %}{% endif -%}
 {%- endif -%}
-{%- if op.borrowed_call_inputs is defined %}
+{%- set reuse = reusable_pure_calls[op.owner]|default(none) if reusable_pure_calls is defined and not device and op.kind == "PureCall" and callee == "rumoca_scalar_pure_" ~ pure_symbol(op.owner) else none -%}
+{%- if reuse %}
+    const double* call_in[]={ {{ scalar_call_arguments(op) }} };
+    double* key=m->pure_{{ op.owner }}_arguments;
+    double* result=m->pure_{{ op.owner }}_results;
+    bool match=m->pure_{{ op.owner }}_ready;
+    size_t offset=0;
+    int status=0;
+    static const size_t widths[]={ {{ reuse.argument_widths|join(", ") }} };
+    for (size_t k=0; match && k<sizeof(widths)/sizeof(widths[0]); ++k) {
+        match=memcmp(key+offset,call_in[k],widths[k]*sizeof(double))==0;
+        offset+=widths[k];
+    }
+    if (match) memcpy(&r[{{ op.dst }}],result,{{ reuse.results }}*sizeof(double));
+    else {
+        m->pure_{{ op.owner }}_ready=false;
+        offset=0;
+        for (size_t k=0; k<sizeof(widths)/sizeof(widths[0]); ++k) {
+            memcpy(key+offset,call_in[k],widths[k]*sizeof(double));
+            offset+=widths[k];
+        }
+        status={{ callee }}(call_in, &r[{{ op.dst }}], &observer);
+        if (!status) {
+            memcpy(result,&r[{{ op.dst }}],{{ reuse.results }}*sizeof(double));
+            m->pure_{{ op.owner }}_ready=true;
+        }
+    }
+{%- elif op.borrowed_call_inputs is defined %}
 #ifdef RMC_CUDA_NUMERIC_LANE
     const double* call_in[]={ {{ scalar_call_arguments(op, op.borrowed_call_inputs) }} };
 #else
@@ -1021,7 +1048,11 @@ static {{ prefix }}Status settle_assertion_event(ModelInstance* m, bool update_h
     if (m->assertions_initialized && check_accepted_assertions_at(m, false) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- endif %}
     if (m->assertions_initialized && report_warnings(m) != {{ prefix }}OK) return {{ prefix }}Error;
-    return update_history ? update_assertion_memory(m) : {{ prefix }}OK;
+    if (update_history) return update_assertion_memory(m);
+{%- if fmi.live_interval_history_runs|default(none) is not none %}
+{{- copy_history(fmi.live_interval_history_runs, "m->p", "m->y", "m->p") }}
+{%- endif %}
+    return {{ prefix }}OK;
 }
 {%- endmacro %}
 
@@ -1135,7 +1166,7 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
 {#- The component's Co-Simulation step rule (ir-solve fmi::CoSimulationStepPlan,
     SPEC_0044 ME-LSW-001): the name of the substep integrator it selects. -#}
 {%- macro cs_integrator(fmi) -%}
-{%- if fmi.co_simulation.method == "DormandPrince54" and fmi.co_simulation.substep == "ErrorControlled" -%}integrate_dopri5
+{%- if fmi.co_simulation.substep == "ErrorControlled" and fmi.co_simulation.adaptive_step -%}integrate_adaptive
 {%- elif fmi.co_simulation.method == "Heun" and fmi.co_simulation.substep == "FixedMaximum" -%}integrate_heun
 {%- else -%}{{ fail("unsupported-feature:fmi.c.co-simulation-step " ~ fmi.co_simulation.method ~ "/" ~ fmi.co_simulation.substep) }}
 {%- endif -%}
@@ -1145,7 +1176,7 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
 {%- if cs_integrator(fmi) == "integrate_heun" %}
 {{- cs_integrator_heun(fmi, solve, me, prefix) }}
 {%- else %}
-{{- cs_integrator_dopri5(fmi, solve, prefix) }}
+{{- cs_integrator_adaptive(fmi, solve, prefix) }}
 {%- endif %}
 {%- endmacro %}
 
@@ -1274,14 +1305,17 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
 
 {#- Adaptive tableau and controller of rumoca-solver-rk45, with the
     controller constants read from the plan. -#}
-{%- macro cs_integrator_dopri5(fmi, solve, prefix) %}
+{%- macro cs_integrator_adaptive(fmi, solve, prefix) %}
 {%- set plan = fmi.co_simulation.controller %}
+{%- set pair = fmi.co_simulation.adaptive_step %}
+{%- set stages = pair.stage_weights|length %}
+{%- set slopes = pair.error_estimate_weights|length %}
 /* Co-Simulation step rule (Solve IR CoSimulationStepPlan): error-controlled
-   Dormand-Prince 5(4) over one communication step [start, start + step].
+   {{ fmi.co_simulation.method }} over one communication step [start, start + step].
    - Substeps start from the step size the previous communication step
      proposed and the last one ends exactly at start + step.
    - A substep is accepted when the max-norm of the difference between the
-     fifth- and embedded fourth-order solutions stays within
+     advancing and embedded solutions stays within
      tol * (1 + max(|y|, |y_new|)); tol is the fmi*SetupExperiment /
      fmi3EnterInitializationMode tolerance, or {{ plan.default_tolerance }} when
      the importer defines none.
@@ -1297,17 +1331,15 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
    Accuracy therefore follows the tolerance, not the importer's communication
    step size: a stiff mode takes as many substeps as its stability needs. */
 static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double start, double step, bool update_history) {
-    static const double a[6][6] = {
-        {1.0 / 5.0},
-        {3.0 / 40.0, 9.0 / 40.0},
-        {44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0},
-        {19372.0 / 6561.0, -25360.0 / 2187.0, 64448.0 / 6561.0, -212.0 / 729.0},
-        {9017.0 / 3168.0, -355.0 / 33.0, 46732.0 / 5247.0, 49.0 / 176.0, -5103.0 / 18656.0},
-        {35.0 / 384.0, 0.0, 500.0 / 1113.0, 125.0 / 192.0, -2187.0 / 6784.0, 11.0 / 84.0}};
-    static const double c[6] = {1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0, 1.0};
-    static const double low[7] = {5179.0 / 57600.0, 0.0, 7571.0 / 16695.0, 393.0 / 640.0, -92097.0 / 339200.0, 187.0 / 2100.0, 1.0 / 40.0};
+    static const double a[{{ stages }}][{{ stages }}] = {
+{%- for row in pair.stage_weights %}
+        { {{ row|join(", ") }} }{{ "," if not loop.last }}
+{%- endfor %}
+    };
+    static const double c[{{ stages }}] = { {{ pair.stage_times|join(", ") }} };
+    static const double low[{{ slopes }}] = { {{ pair.error_estimate_weights|join(", ") }} };
     double y0[STATE_LEN];
-    double k[7][STATE_LEN];
+    double k[{{ slopes }}][STATE_LEN];
     const size_t n = {{ solve.solve_layout.state_scalar_count }};
     const double tol = m->tolerance > 0.0 ? m->tolerance : {{ plan.default_tolerance }};
     const double end = start + step;
@@ -1337,13 +1369,13 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             start_derivative = true;
         }
         bool stage_rejected = false;
-        for (size_t s = 0; s < 6; ++s) {
+        for (size_t s = 0; s < {{ stages }}; ++s) {
             for (size_t i = 0; i < n; ++i) {
                 double sum = 0.0;
                 for (size_t j = 0; j <= s; ++j) sum += a[s][j] * k[j][i];
                 m->y[i] = y0[i] + h * sum;
             }
-            m->time = s >= 4 && last ? end : t + c[s] * h;
+            m->time = s >= {{ pair.first_end_stage }} && last ? end : t + c[s] * h;
             m->rmc_nonfinite = false;
 {%- if fmi.retain_trial_static_refresh %}
             /* The initial stage already populated Solve IR's held-parameter
@@ -1368,7 +1400,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
         double error = 0.0;
         for (size_t i = 0; i < n; ++i) {
             double estimate = 0.0;
-            for (size_t j = 0; j < 7; ++j) estimate += low[j] * k[j][i];
+            for (size_t j = 0; j < {{ slopes }}; ++j) estimate += low[j] * k[j][i];
             estimate = y0[i] + h * estimate;
             double scale = tol + tol * fmax(fabs(y0[i]), fabs(m->y[i]));
             double ratio = fabs(m->y[i] - estimate) / fmax(scale, DBL_MIN);
@@ -1376,9 +1408,9 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
         }
         double factor = error > 0.0 ? fmin(fmax({{ plan.safety }} * pow(error, {{ plan.exponent }}), {{ plan.min_factor }}), {{ plan.max_factor }}) : {{ plan.max_factor }};
         if (error <= 1.0) {
-            /* First same as last: the seventh stage is the derivative at the
+            /* First same as last: the last stage is the derivative at the
                accepted state. */
-            for (size_t i = 0; i < n; ++i) k[0][i] = k[6][i];
+            for (size_t i = 0; i < n; ++i) k[0][i] = k[{{ stages }}][i];
             derivative_at_endpoint = last;
             if (!last) m->rmc_cs_substep = h * factor;
             t = last ? end : t + h;
@@ -1397,6 +1429,14 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
     if (settled == {{ prefix }}Error) RMC_LOG(m, "Co-Simulation step failed to settle its end point");
     return settled;
 }
+{%- endmacro %}
+
+{%- macro pure_call_cache_fields(reusable_calls) %}
+{%- for id, reuse in reusable_calls|default({})|items %}
+    bool pure_{{ id }}_ready;
+    double pure_{{ id }}_arguments[{{ reuse.arguments }}];
+    double pure_{{ id }}_results[{{ reuse.results }}];
+{%- endfor %}
 {%- endmacro %}
 
 {#- Instance storage of the warning sites already reported. -#}

@@ -60,6 +60,7 @@ pub struct TargetManifest {
     fmi_call_precision: Option<FmiCallPrecision>,
     /// Opts in to fixed Heun substeps bounded by this duration in seconds.
     pub fmi_fixed_step: Option<rumoca_ir_solve::fmi::FixedCoSimulationStep>,
+    pub fmi_co_simulation_accuracy: Option<rumoca_ir_solve::fmi::CoSimulationAccuracy>,
     /// Final Solve IR construction profile; templates consume its issued plan.
     pub specialization: Option<rumoca_ir_solve::SolveTargetProfile>,
     pub fmi_deployment: Option<rumoca_ir_solve::fmi::FmiDeploymentCapabilities>,
@@ -1283,6 +1284,9 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     }
     if manifest.fmi_fixed_step.is_some() && manifest.ir != TargetTemplateIr::Fmi {
         bail!("fmi_fixed_step is only valid for ir = \"fmi\" targets");
+    }
+    if manifest.fmi_co_simulation_accuracy.is_some() && manifest.ir != TargetTemplateIr::Fmi {
+        bail!("fmi_co_simulation_accuracy is only valid for ir = \"fmi\" targets");
     }
     if let Some(precision) = manifest.fmi_call_precision {
         if manifest.ir != TargetTemplateIr::Fmi {

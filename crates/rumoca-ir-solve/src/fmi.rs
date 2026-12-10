@@ -40,6 +40,7 @@ pub const FMI3_TIME_VALUE_REFERENCE: u32 = 0;
 mod articulated_bindings;
 pub use articulated_bindings::{FmiArticulatedReduction, FmiFactorChannel};
 mod co_simulation;
+mod co_simulation_accuracy;
 mod dae_dependencies;
 mod dae_mode;
 mod param_attr;
@@ -82,6 +83,7 @@ pub use co_simulation::{
     CoSimulationController, CoSimulationMethod, CoSimulationStepPlan, CoSimulationSubstep,
     FixedCoSimulationStep, FixedCoSimulationStepError,
 };
+pub use co_simulation_accuracy::CoSimulationAccuracy;
 pub use deployment::{
     FmiDeploymentCapabilities, FmiDeploymentError, FmiDeploymentView, FmiInterfaceProfile,
 };

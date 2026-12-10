@@ -3513,7 +3513,12 @@ fn disjoint_register_ranges(
     first + first_count as u64 <= second || second + second_count as u64 <= first
 }
 
-fn transpose_source_offset(index: usize, rows: usize, columns: usize, value_width: usize) -> usize {
+pub(crate) fn transpose_source_offset(
+    index: usize,
+    rows: usize,
+    columns: usize,
+    value_width: usize,
+) -> usize {
     let element = index / value_width;
     let row = element / columns;
     let column = element % columns;

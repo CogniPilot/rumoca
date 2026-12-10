@@ -1,5 +1,6 @@
 //! Consuming C profiles retain the checked component and its indicator order.
 
+mod reusable_pure_calls;
 mod typed_capabilities;
 
 use super::{FmiCodegenView, FmiEventFreeCodegenView, FmiMetadata};
@@ -33,6 +34,7 @@ pub struct FmiCCodegenView {
     profile: Profile,
     deployment: super::FmiDeploymentCapabilities,
     fixed_step: Option<super::FixedCoSimulationStep>,
+    co_simulation_accuracy: super::CoSimulationAccuracy,
     /// The dependency order of the parameter-binding programs.
     update_order: Vec<usize>,
     /// Whole-program evaluation and lifecycle-specific commits share one owner.
@@ -95,6 +97,11 @@ impl FmiCodegenView {
 }
 
 impl FmiCCodegenView {
+    /// Reuse plans for repeated value-only calls with complete buffers.
+    pub fn reusable_pure_calls(&self) -> impl Serialize {
+        reusable_pure_calls::derive(self.model())
+    }
+
     pub(super) fn from_deployment(
         deployment: super::FmiDeploymentView,
     ) -> Result<Self, FmiCCodegenError> {
@@ -115,6 +122,7 @@ impl FmiCCodegenView {
             profile,
             deployment,
             fixed_step: None,
+            co_simulation_accuracy: Default::default(),
             update_order,
             binding_execution,
             update_levels,
@@ -148,6 +156,7 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
             profile: Profile::EventFree(value),
             deployment,
             fixed_step: None,
+            co_simulation_accuracy: Default::default(),
             update_order,
             binding_execution,
             update_levels,
@@ -283,13 +292,30 @@ impl FmiCCodegenView {
         self.co_simulation().has_endpoint_derivative()
     }
 
+    /// Select the target's numerical policy before creating the C template view.
+    pub fn with_co_simulation_accuracy(mut self, accuracy: super::CoSimulationAccuracy) -> Self {
+        self.co_simulation_accuracy = accuracy;
+        self
+    }
+
     fn co_simulation(&self) -> super::CoSimulationStepPlan {
         if let Some(step) = self.fixed_step {
             return super::CoSimulationStepPlan::fixed_step(step);
         }
-        match &self.profile {
+        let plan = match &self.profile {
             Profile::EventFree(v) => v.co_simulation,
             Profile::StaticAssertions(v) | Profile::ScalarEvents(v, _) => v.co_simulation,
+        };
+        plan.with_accuracy(self.co_simulation_accuracy)
+    }
+
+    fn root_location(&self) -> Option<super::RootLocationPlan> {
+        match &self.profile {
+            Profile::ScalarEvents(view, _) => Some(
+                view.root_location
+                    .with_accuracy(self.co_simulation_accuracy),
+            ),
+            _ => None,
         }
     }
 
@@ -473,13 +499,7 @@ impl FmiCCodegenView {
         let indicator_roots = self.event_indicator_roots();
         entries.serialize_entry("event_indicator_roots", &indicator_roots)?;
         entries.serialize_entry("co_simulation", &self.co_simulation())?;
-        entries.serialize_entry(
-            "root_location",
-            &match &self.profile {
-                Profile::ScalarEvents(view, _) => Some(&view.root_location),
-                _ => None,
-            },
-        )?;
+        entries.serialize_entry("root_location", &self.root_location())?;
         entries.serialize_entry(
             "scalar_events",
             &match &self.profile {
@@ -502,10 +522,23 @@ impl FmiCCodegenView {
                     .problem()
                     .projection_valid_after_history_copy(&self.artifacts().continuous.structural)),
         )?;
-        entries.serialize_entry(
-            "reuse_interval_history",
-            &(no_assertion_memories && self.problem().solve_layout.repeatable_parameter_history()),
-        )?;
+        let history = &self.problem().solve_layout;
+        let history_runs = history.history_runs();
+        let repeatable_history = no_assertion_memories && history.repeatable_parameter_history();
+        entries.serialize_entry("reuse_interval_history", &repeatable_history)?;
+        // Partial reuse may elide the stable runs. The existing whole-history
+        // proof still controls endpoint and trial-coordinate reuse.
+        let live_interval_history_runs = (no_assertion_memories
+            && !repeatable_history
+            && matches!(self.profile, Profile::ScalarEvents(..))
+            && history_runs.iter().any(|run| run.reusable_between_events))
+        .then(|| {
+            history_runs
+                .iter()
+                .filter(|run| !run.reusable_between_events)
+                .collect::<Vec<_>>()
+        });
+        entries.serialize_entry("live_interval_history_runs", &live_interval_history_runs)?;
         let structural = &self.artifacts().continuous.structural;
         let retain_trial_static =
             self.fixed_step.is_none() && self.problem().retains_static_trial_refresh(structural);
@@ -514,7 +547,7 @@ impl FmiCCodegenView {
             "replay_trial_assignments",
             &(retain_trial_static && self.problem().replayable_trial_assignments(structural)),
         )?;
-        entries.serialize_entry("history_runs", &self.problem().solve_layout.history_runs())?;
+        entries.serialize_entry("history_runs", &history_runs)?;
         entries.serialize_entry("update_order", &self.update_order)?;
         entries.serialize_entry("binding_execution", self.binding_execution.programs())?;
         entries.serialize_entry("discrete_equations", &self.discrete_order.equations)?;
