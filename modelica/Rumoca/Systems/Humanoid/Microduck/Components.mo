@@ -346,15 +346,17 @@ package Components "Editable component defaults for the Microduck assembly"
     );
   end RightAnkleMount;
   model RevoluteServo "Dynamixel XL330 position servo with identified DC motor, friction and 2-node thermal network"
+    parameter Boolean positionActuator=false
+      "Use the position actuator and passive joint coefficients of Pollen's browser MJCF instead of the electrical servo";
     parameter Real n[3]={0,0,1};
     parameter Real minimum(unit = "rad")=-1.5707963267948966;
     parameter Real maximum(unit = "rad")=1.5707963267948966;
     parameter Real home(unit = "rad")=0;
     parameter Real commandCentre(unit = "rad")=home;
-    parameter Real armature(unit = "kg.m2")=0.001573222677933975;
+    parameter Real armature(unit = "kg.m2")=if positionActuator then 0.0018 else 0.001573222677933975;
     parameter Real kp(unit = "N.m/rad")=0.55;
-    parameter Real damping(unit = "N.m.s/rad")=0.005788445053875673;
-    parameter Real friction(unit = "N.m")=0.011919956825702578;
+    parameter Real damping(unit = "N.m.s/rad")=if positionActuator then 0.053 else 0.005788445053875673;
+    parameter Real friction(unit = "N.m")=if positionActuator then 0.0048 else 0.011919956825702578;
     parameter Real frictionSpeed(unit = "rad/s")=0.005;
     parameter Real torqueLimit(unit = "N.m")=0.96;
     parameter Real positionGain=200;
@@ -403,16 +405,19 @@ package Components "Editable component defaults for the Microduck assembly"
     w=joint.w;
     target=if usePositionTarget then positionTarget else max(minimum,min(maximum,commandCentre+0.5*(maximum-minimum)*max(-1,min(1,action))));
     windingResistance=resistance*(1+alphaCopper*(windingTemperature-ambientTemperature));
-    drive=if armature>0 then max(-1,min(1,errorGain*(target-phi))) else 0;
+    // The MJCF actuator has no motor: no duty, current or copper loss.
+    drive=if armature>0 and not positionActuator then max(-1,min(1,errorGain*(target-phi))) else 0;
     voltage=vSupply*drive;
-    motorCurrent=if armature>0 then (voltage-torqueConstant*w)/windingResistance else 0;
+    motorCurrent=if armature>0 and not positionActuator then (voltage-torqueConstant*w)/windingResistance else 0;
     supplyCurrent=drive*motorCurrent;
-    frictionTorque=if armature>0 then friction*tanh(w/frictionSpeed)+damping*w else 0;
+    frictionTorque=if armature>0 or positionActuator then friction*tanh(w/frictionSpeed)+damping*w else 0;
     copperLoss=windingResistance*motorCurrent^2;
     frictionLoss=frictionTorque*w;
     der(windingTemperature)=(copperLoss-windingToHousingConductance*(windingTemperature-housingTemperature))/windingHeatCapacity;
     der(housingTemperature)=(frictionLoss+windingToHousingConductance*(windingTemperature-housingTemperature)-housingToAmbientConductance*(housingTemperature-ambientTemperature))/housingHeatCapacity;
-    torque=torqueConstant*motorCurrent-frictionTorque;
+    // The MJCF actuator is the articulated plant's law, so the two plants share one definition.
+    torque=if positionActuator then Systems.Humanoid.Microduck.ArticulatedMechanics.positionActuatorTorque(
+      target,phi,w,kp,torqueLimit,friction,frictionSpeed,damping) else torqueConstant*motorCurrent-frictionTorque;
     tauStop=if armature<=0 then 0 else if phi>maximum then -max(0,stopStiffness*(phi-maximum)+stopDamping*w) else if phi<minimum then max(0,stopStiffness*(minimum-phi)-stopDamping*w) else 0;
     rotor.command=torque+tauStop;
   end RevoluteServo;

@@ -132,6 +132,21 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
     value.armature := fill(0.0018, hinges);
   end geometry;
 
+  function positionActuatorTorque "One joint of the browser MJCF position actuator: limited proportional torque less friction"
+    input Real target(unit="rad") "Commanded angle, clamped to +-10 rad";
+    input Real position(unit="rad");
+    input Real velocity(unit="rad/s");
+    input Real kp(unit="N.m/rad");
+    input Real torqueLimit(unit="N.m");
+    input Real dryFriction(unit="N.m") "Coulomb friction, smoothed over frictionSpeed";
+    input Real frictionSpeed(unit="rad/s");
+    input Real viscous(unit="N.m.s/rad");
+    output Real torque(unit="N.m");
+  algorithm
+    torque := max(-torqueLimit, min(torqueLimit, kp * (max(-10, min(10, target)) - position)))
+      - (dryFriction * tanh(velocity / frictionSpeed) + viscous * velocity);
+  end positionActuatorTorque;
+
   function servoEffort "Position servos, passive joint friction and unilateral end stops"
     input Real armature[hinges];
     input Real position[hinges] "Native hinge angles";
@@ -154,15 +169,13 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
     constant Real stopDamping(unit="N.m.s/rad") = 0.9;
     Real centre;
     Real stop;
-    Real frictionTorque;
   algorithm
     for i in 1:hinges loop
       centre := if i == jawJoint then maximum[i] / 2 else home[i];
       target[i] := if usePolicyPosition and i <> jawJoint then policyPosition[i] else
         max(minimum[i], min(maximum[i], centre + 0.5 * (maximum[i] - minimum[i]) * max(-1, min(1, action[i]))));
-      frictionTorque := (if smoothDryFriction and i <> jawJoint then
-        pollenDryFriction * tanh(velocity[i] / frictionSpeed) else 0) + viscous * velocity[i];
-      motorTorque[i] := max(-torqueLimit, min(torqueLimit, kp * (max(-10, min(10, target[i])) - position[i]))) - frictionTorque;
+      motorTorque[i] := positionActuatorTorque(target[i], position[i], velocity[i], kp, torqueLimit,
+        if smoothDryFriction and i <> jawJoint then pollenDryFriction else 0, frictionSpeed, viscous);
       stop := if not penaltyStops or armature[i] <= 0 then 0 else
         if position[i] > maximum[i] then -max(0, stopStiffness * (position[i] - maximum[i]) + stopDamping * velocity[i]) else
         if position[i] < minimum[i] then max(0, stopStiffness * (minimum[i] - position[i]) - stopDamping * velocity[i]) else 0;
