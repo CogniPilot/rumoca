@@ -43,6 +43,7 @@ end Example;
 | `Estimation` | Aided inertial filters and delayed fusion |
 | `GeneralRelativity` | Metric curvature, stress-energy, weak-field perturbation theory, geodesics and field solvers in the (-+++) convention |
 | `Geodesy` | Local-frame and geodetic conversion helpers |
+| `GNSS` | Satellite geometry and receiver observations for a local world |
 | `LieGroups` | Lie group library for rigid body mechanics |
 | `FEA` | Structural finite elements |
 | `LinearAlgebra` | Dimension-generic numerical linear algebra including dense and banded positive-definite solves |
