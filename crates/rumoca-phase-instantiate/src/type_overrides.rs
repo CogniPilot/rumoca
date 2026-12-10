@@ -38,7 +38,7 @@ pub(super) use deferred_references::{
     DynamicExpressionTargetBatch, SelectedComponentTypes, resolve_dynamic_equation_targets,
     resolve_dynamic_expression_targets, resolve_dynamic_statement_targets,
 };
-pub(super) use override_collection::build_type_override_map;
+pub(super) use override_collection::{build_type_override_map, extends_class_redeclarations};
 pub(super) use override_map::{ClassModifierValues, TypeOverrideMap};
 pub(super) use post_materialization::resolve_post_materialization_component_targets;
 pub(super) use redeclare_modifiers::class_redeclare_modifier_args;

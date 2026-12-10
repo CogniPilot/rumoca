@@ -71,6 +71,56 @@ fn a_same_named_modifier_value_is_read_from_the_enclosing_scope() {
     assert!((last("tank.w") - 3.0).abs() < 1e-12);
 }
 
+const EXTENDS_REDECLARE: &str = r#"
+package ExtendsRedeclare
+  model Part
+    parameter Real k = 1;
+    input Real u = 0;
+    Real y = k * u;
+  end Part;
+  model Host
+    replaceable model P = Part;
+    P p;
+  end Host;
+  model Forward
+    extends Host(redeclare model P = Part(k = 3, u = drive));
+    input Real drive = 2;
+  end Forward;
+  model Test
+    Forward a(drive = 5);
+    Forward b;
+  end Test;
+end ExtendsRedeclare;
+"#;
+
+/// MLS §7.3: `extends Host(redeclare model P = Part(k = 3, u = drive))` is
+/// written in `Forward`, so `drive` is the `drive` of each `Forward` instance.
+#[test]
+fn an_extends_redeclare_modifier_is_read_in_the_inheriting_instance() {
+    let compiled = Compiler::new()
+        .model("ExtendsRedeclare.Test")
+        .compile_str(EXTENDS_REDECLARE, "ExtendsRedeclare.mo")
+        .unwrap_or_else(|error| panic!("ExtendsRedeclare.Test compiles: {error:?}"));
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("ExtendsRedeclare.Test simulates: {error}"));
+    let last = |name: &str| {
+        let index = result
+            .names
+            .iter()
+            .position(|candidate| candidate == name)
+            .unwrap_or_else(|| panic!("{name} is recorded"));
+        *result.data[index].last().expect("samples")
+    };
+    assert!((last("a.p.y") - 15.0).abs() < 1e-12);
+    assert!((last("b.p.y") - 6.0).abs() < 1e-12);
+}
+
 fn compile_redeclaration(source: &str) -> Result<CompilationResult, CompilerError> {
     Compiler::new()
         .model("Redecl")
