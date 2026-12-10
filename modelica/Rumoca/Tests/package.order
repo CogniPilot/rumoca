@@ -94,6 +94,8 @@ MicroduckTests
 MicroduckSceneTests
 CollisionTests
 RollingContactTests
+MicroduckBatteryTests
+MicroduckElectricalTests
 WorldContactTests
 MeshContactTests
 MarinePhysicsTests
