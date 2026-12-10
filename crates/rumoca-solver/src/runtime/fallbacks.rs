@@ -10,7 +10,7 @@
 //! exceeds [`rumoca_eval_solve::projection_policy::PROJECTION_FALLBACK_REPORT_RATE`];
 //! a fallback is never silent.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use rumoca_eval_solve::projection_policy::{
@@ -134,6 +134,10 @@ pub struct ProjectionFallbackReport {
     /// they changed was sliding (SPEC_0044 ME-EVENT-005). Counted per
     /// indicator.
     pub sliding_modes: BTreeMap<usize, u64>,
+    /// Initialization refreshes whose literal relations left Newton no
+    /// accepted step and that were solved by iterating the relation modes
+    /// (SPEC_0022 EQN-041).
+    pub initial_relation_modes: u64,
 }
 
 impl ProjectionFallbackReport {
@@ -209,6 +213,12 @@ impl ProjectionFallbackReport {
                 self.sliding_mode_total()
             ));
         }
+        if self.initial_relation_modes > 0 {
+            lines.push(format!(
+                "{} initialization refresh(es) solved by iterating the relation modes",
+                self.initial_relation_modes
+            ));
+        }
         lines
     }
 }
@@ -262,6 +272,7 @@ thread_local! {
     static DIAGNOSTICS: RefCell<ProjectionDiagnostics> = RefCell::new(ProjectionDiagnostics::default());
     static SURFACES: RefCell<BTreeMap<usize, u64>> = const { RefCell::new(BTreeMap::new()) };
     static SLIDING: RefCell<BTreeMap<usize, u64>> = const { RefCell::new(BTreeMap::new()) };
+    static INITIAL_RELATION_MODES: Cell<u64> = const { Cell::new(0) };
 }
 
 /// The projection fallback counts on this thread since the last
@@ -272,6 +283,7 @@ pub fn projection_fallbacks() -> ProjectionFallbackReport {
         sites: DIAGNOSTICS.with(|diagnostics| diagnostics.borrow().report()),
         relation_surfaces: SURFACES.with(|surfaces| surfaces.borrow().clone()),
         sliding_modes: SLIDING.with(|sliding| sliding.borrow().clone()),
+        initial_relation_modes: INITIAL_RELATION_MODES.get(),
     }
 }
 
@@ -279,6 +291,7 @@ pub fn reset_projection_fallbacks() {
     DIAGNOSTICS.with(|diagnostics| diagnostics.borrow_mut().reset());
     SURFACES.with(|surfaces| surfaces.borrow_mut().clear());
     SLIDING.with(|sliding| sliding.borrow_mut().clear());
+    INITIAL_RELATION_MODES.set(0);
 }
 
 /// One projection call at a site, counted when it begins; it ends when this
@@ -366,6 +379,11 @@ pub(crate) fn note_sliding_mode(indicators: &[usize]) {
     });
 }
 
+/// Count one initialization refresh solved by iterating the relation modes.
+pub(crate) fn note_initial_relation_modes() {
+    INITIAL_RELATION_MODES.set(INITIAL_RELATION_MODES.get() + 1);
+}
+
 /// Single-program sharings whose shared-value proof failed in this process;
 /// each ran its program unshared (SPEC_0043 shared-value segments).
 #[must_use]
@@ -419,6 +437,21 @@ mod tests {
         );
         reset_projection_fallbacks();
         assert_eq!(projection_fallbacks().sliding_mode_total(), 0);
+    }
+
+    #[test]
+    fn initialization_relation_mode_solves_are_counted_and_reported() {
+        reset_projection_fallbacks();
+        note_initial_relation_modes();
+        note_initial_relation_modes();
+        let report = projection_fallbacks();
+        assert_eq!(report.initial_relation_modes, 2);
+        assert_eq!(
+            report.warnings(),
+            ["2 initialization refresh(es) solved by iterating the relation modes"]
+        );
+        reset_projection_fallbacks();
+        assert_eq!(projection_fallbacks().initial_relation_modes, 0);
     }
 
     #[test]

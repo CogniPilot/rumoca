@@ -97,6 +97,12 @@ for the expanding polytope algorithm used to recover penetration witnesses.</p>
     input Real tolerance = 1e-12;
     input Integer maxIterations = 35;
     input Boolean requireSeparationDistance = true "Compute an exact closest pair when the hulls are separated";
+    input Real shapeA[7] = {0, 0, 0, 0, 0, 0, -2} "Collision.axialSolidSupport descriptor of A, or kind -2 for the hull of verticesA";
+    input Real rotationA[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}} "Rotation from A's solid frame to the query frame";
+    input Real originA[3] = {0, 0, 0} "Origin of A's solid frame in the query frame";
+    input Real shapeB[7] = {0, 0, 0, 0, 0, 0, -2} "Descriptor of B, or kind -2 for the hull of verticesB";
+    input Real rotationB[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    input Real originB[3] = {0, 0, 0};
     output Real gap;
     output Real pointA[3];
     output Real pointB[3];
@@ -110,12 +116,12 @@ for the expanding polytope algorithm used to recover penetration witnesses.</p>
     Integer count;
   algorithm
     (gap, pointA, pointB, converged, simplexA, simplexB, count, normal) :=
-      gjk(verticesA, verticesB, centerDifference, tolerance, maxIterations, requireSeparationDistance);
+      gjk(verticesA, verticesB, centerDifference, tolerance, maxIterations, requireSeparationDistance, shapeA, rotationA, originA, shapeB, rotationB, originB);
     featureA := zeros(3, 3);
     featureB := zeros(3, 3);
     if converged and gap == 0 and count > 1 then
       (gap, pointA, pointB, normal, converged, featureA, featureB) :=
-        epa(verticesA, verticesB, simplexA, simplexB, count, pointA, pointB, tolerance, maxIterations);
+        epa(verticesA, verticesB, simplexA, simplexB, count, pointA, pointB, tolerance, maxIterations, shapeA, rotationA, originA, shapeB, rotationB, originB);
     end if;
   end signedDistanceWithFeatures;
 
@@ -243,6 +249,34 @@ protected
     end if;
   end simplexWeights;
 
+  function shapeSupport "Extreme point of a vertex hull, or of a sphere, box or cylinder placed in the query frame"
+    input Real vertices[:, 3];
+    input Real shape[7] "Collision.axialSolidSupport descriptor, or kind -2 for the hull of the vertices";
+    input Real rotation[3, 3] "Rotation from the solid's frame to the query frame";
+    input Real origin[3] "Origin of the solid's frame in the query frame";
+    input Real direction[3];
+    input Integer previous "Previous hull vertex, kept on a tie";
+    output Integer index "Hull vertex, or previous for a solid";
+    output Real point[3];
+  protected
+    Integer kind;
+    Real local[3];
+    Real length;
+  algorithm
+    kind := integer(shape[7]);
+    if kind == -2 then
+      index := supportVertex(vertices, direction, previous);
+      point := vertices[index,:];
+    else
+      assert(shape[7] == kind and kind >= -1 and kind <= 3,
+        "Unknown convex shape kind " + String(shape[7]) + ": expected -2 (vertex hull), -1 (sphere), 0 (box) or 1, 2, 3 (cylinder axis)");
+      index := previous;
+      local := transpose(rotation) * direction;
+      length := sqrt(local * local);
+      point := origin + rotation * Collision.axialSolidSupport(shape, if length > 0 then local / length else {1, 0, 0});
+    end if;
+  end shapeSupport;
+
   function gjk "Find convex distance and retain the last simplex for penetration recovery"
     input Real verticesA[:, 3];
     input Real verticesB[:, 3];
@@ -250,6 +284,12 @@ protected
     input Real tolerance;
     input Integer maxIterations;
     input Boolean requireSeparationDistance = true;
+    input Real shapeA[7] = {0, 0, 0, 0, 0, 0, -2} "Collision.axialSolidSupport descriptor of A, or kind -2 for the hull of verticesA";
+    input Real rotationA[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}} "Rotation from A's solid frame to the query frame";
+    input Real originA[3] = {0, 0, 0} "Origin of A's solid frame in the query frame";
+    input Real shapeB[7] = {0, 0, 0, 0, 0, 0, -2} "Descriptor of B, or kind -2 for the hull of verticesB";
+    input Real rotationB[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    input Real originB[3] = {0, 0, 0};
     output Real gap;
     output Real pointA[3];
     output Real pointB[3];
@@ -261,6 +301,8 @@ protected
   protected
     Real nearest[3];
     Real support[3];
+    Real supportA[3];
+    Real supportB[3];
     Real points[4, 3];
     Real weights[4];
     Real lastGap;
@@ -283,9 +325,9 @@ protected
     normal := zeros(3);
     converged := false;
     for iteration in 1:maxIterations loop
-      indexA := supportVertex(verticesA, -nearest, indexA);
-      indexB := supportVertex(verticesB, nearest, indexB);
-      support := verticesA[indexA,:] - verticesB[indexB,:];
+      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, -nearest, indexA);
+      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, nearest, indexB);
+      support := supportA - supportB;
       lastGap := sqrt(nearest * nearest);
       separatingProjection := nearest * support;
       if not requireSeparationDistance and separatingProjection > tolerance * lastGap then
@@ -301,8 +343,8 @@ protected
         converged := true;
         return;
       end if;
-      simplexA[count + 1,:] := verticesA[indexA,:];
-      simplexB[count + 1,:] := verticesB[indexB,:];
+      simplexA[count + 1,:] := supportA;
+      simplexB[count + 1,:] := supportB;
       points := simplexA - simplexB;
       weights := simplexWeights(points, count + 1);
       pointA := weights * simplexA;
@@ -334,12 +376,20 @@ protected
     input Real simplexA[4, 3];
     input Real simplexB[4, 3];
     input Integer simplexCount;
+    input Real shapeA[7] = {0, 0, 0, 0, 0, 0, -2} "Collision.axialSolidSupport descriptor of A, or kind -2 for the hull of verticesA";
+    input Real rotationA[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}} "Rotation from A's solid frame to the query frame";
+    input Real originA[3] = {0, 0, 0} "Origin of A's solid frame in the query frame";
+    input Real shapeB[7] = {0, 0, 0, 0, 0, 0, -2} "Descriptor of B, or kind -2 for the hull of verticesB";
+    input Real rotationB[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    input Real originB[3] = {0, 0, 0};
     output Real seedA[5, 3];
     output Real seedB[5, 3];
     output Integer seedCount;
   protected
     constant Real c = -0.5;
     constant Real s = sqrt(3) / 2;
+    Real supportA[3];
+    Real supportB[3];
     Real edge[3];
     Real normal[3];
     Real tangent[3];
@@ -379,10 +429,10 @@ protected
       if simplexCount + i > seedCount then
         break;
       end if;
-      indexA := supportVertex(verticesA, directions[i,:], indexA);
-      indexB := supportVertex(verticesB, -directions[i,:], indexB);
-      seedA[simplexCount + i,:] := verticesA[indexA,:];
-      seedB[simplexCount + i,:] := verticesB[indexB,:];
+      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, directions[i,:], indexA);
+      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, -directions[i,:], indexB);
+      seedA[simplexCount + i,:] := supportA;
+      seedB[simplexCount + i,:] := supportB;
     end for;
   end seedPolytope;
 
@@ -565,6 +615,12 @@ protected
     input Real gjkPointB[3];
     input Real tolerance;
     input Integer maxIterations;
+    input Real shapeA[7] = {0, 0, 0, 0, 0, 0, -2} "Collision.axialSolidSupport descriptor of A, or kind -2 for the hull of verticesA";
+    input Real rotationA[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}} "Rotation from A's solid frame to the query frame";
+    input Real originA[3] = {0, 0, 0} "Origin of A's solid frame in the query frame";
+    input Real shapeB[7] = {0, 0, 0, 0, 0, 0, -2} "Descriptor of B, or kind -2 for the hull of verticesB";
+    input Real rotationB[3, 3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    input Real originB[3] = {0, 0, 0};
     output Real gap;
     output Real pointA[3];
     output Real pointB[3];
@@ -592,10 +648,12 @@ protected
     Integer indexB;
     Real weights[3];
     Real direction[3];
+    Real supportA[3];
+    Real supportB[3];
     Real lowerBound;
     Real upperBound;
   algorithm
-    (seedA, seedB, seedCount) := seedPolytope(verticesA, verticesB, simplexA, simplexB, simplexCount);
+    (seedA, seedB, seedCount) := seedPolytope(verticesA, verticesB, simplexA, simplexB, simplexCount, shapeA, rotationA, originA, shapeB, rotationB, originB);
     (initialFaces, remainder, valid) := initialTetrahedron(seedA - seedB, seedCount);
     pointA := gjkPointA;
     pointB := gjkPointB;
@@ -636,11 +694,11 @@ protected
           pointB := pointB + weights[j] * pointsB[vertex,:];
         end for;
       end if;
-      indexA := supportVertex(verticesA, direction, indexA);
-      indexB := supportVertex(verticesB, -direction, indexB);
       vertexCount := vertexCount + 1;
-      pointsA[vertexCount,:] := verticesA[indexA,:];
-      pointsB[vertexCount,:] := verticesB[indexB,:];
+      (indexA, supportA) := shapeSupport(verticesA, shapeA, rotationA, originA, direction, indexA);
+      (indexB, supportB) := shapeSupport(verticesB, shapeB, rotationB, originB, -direction, indexB);
+      pointsA[vertexCount,:] := supportA;
+      pointsB[vertexCount,:] := supportB;
       points[vertexCount,:] := pointsA[vertexCount,:] - pointsB[vertexCount,:];
       upperBound := direction * points[vertexCount,:];
       if upperBound - lowerBound <= tolerance then

@@ -938,12 +938,86 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       "An approaching body receives the mesh wrench once");
   end ConvexMeshAssembly;
 
+  model SupportPointBlend "The mean support point is a face, edge or vertex centroid on an exact tie, and continuous as the direction turns"
+    constant Real cube[8,3]={{-.5,-.5,-.5},{.5,-.5,-.5},{-.5,.5,-.5},{.5,.5,-.5},{-.5,-.5,.5},{.5,-.5,.5},{-.5,.5,.5},{.5,.5,.5}};
+    constant Real width=1e-3;
+    Real face[3],edge[3],corner[3],half[3],turning[3],beyond[3],theta,w;
+  equation
+    face=Collision.meanSupportPoint(cube,{0,0,1});
+    edge=Collision.meanSupportPoint(cube,{1,0,1}/sqrt(2));
+    corner=Collision.meanSupportPoint(cube,{1,1,1}/sqrt(3));
+    // Tilted so that the far top edge lies width/2 below the support plane: weight (1/2)^2 there.
+    half=Collision.meanSupportPoint(cube,{.5*width,0,sqrt(1-(.5*width)^2)},width);
+    // A slow tilt through the old 1e-6 m tie tolerance: the far top edge leaves the face gradually.
+    theta=1e-5*time;
+    w=max(0,1-sin(theta)/width)^2;
+    turning=Collision.meanSupportPoint(cube,{sin(theta),0,cos(theta)},width);
+    beyond=Collision.meanSupportPoint(cube,{sin(2*width),0,cos(2*width)},width);
+    assert(max(abs(face-{0,0,.5}))<1e-12 and max(abs(edge-{.5,0,.5}))<1e-12 and max(abs(corner-{.5,.5,.5}))<1e-12,
+      "An exact tie gives the face, edge or vertex centroid");
+    assert(max(abs(half-{.5*(1-.25)/(1+.25),0,.5}))<1e-12,"A vertex halfway through the width has a quarter of the weight");
+    assert(max(abs(turning-{.5*(1-w)/(1+w),0,.5}))<1e-12,
+      "The support point moves continuously as the direction turns through a near tie");
+    assert(max(abs(beyond-{.5,0,.5}))<1e-12,"A vertex deeper than the width has no weight");
+    // The RDD2 propeller envelope resting flat on a launch fitting: an exact tie keeps the face centroid.
+    assert(max(abs(Collision.meanSupportPoint({{-.125,-.125,-.009},{.125,-.125,-.009},{-.125,.125,-.009},{.125,.125,-.009},
+      {-.125,-.125,.009},{.125,-.125,.009},{-.125,.125,.009},{.125,.125,.009}},{0,0,-1})-{0,0,-.009}))<1e-12,
+      "A flat propeller envelope's face keeps its centroid");
+  end SupportPointBlend;
+
+  model CylinderBoxWitnesses "A cylinder against a box: analytic gaps and normals for a cap, a rim, a side and a curved edge contact, a capped search, and a continuous witness through a flat cap"
+    constant Real r=.5,h=.1,width=1e-3,phi=.3;
+    function checkCylinderBox
+      input Real tilt "Cylinder tilt about y through a flat cap, inside the blending width";
+      output Boolean passed;
+    protected
+      constant Real I[3,3]=identity(3);
+      Collision.ContactPoint cap,capClear,rim,side,edge,edgeClear,capped,sweep;
+      Boolean capOk,capClearOk,rimOk,sideOk,edgeOk,edgeClearOk,cappedOk,sweepOk;
+    algorithm
+      (cap,capOk):=Collision.cylinderBox(zeros(3),{0,0,1.05},{0,0,1},h,r,zeros(3),zeros(3),I,{1,1,1});
+      (capClear,capClearOk):=Collision.cylinderBox({0,0,.3},{0,0,1},{0,0,1},h,r,zeros(3),zeros(3),I,{1,1,1});
+      (rim,rimOk):=Collision.cylinderBox(zeros(3),{0,0,1.2},{sin(phi),0,cos(phi)},h,r,zeros(3),zeros(3),I,{1,1,1});
+      (side,sideOk):=Collision.cylinderBox(zeros(3),{0,0,1.45},{1,0,0},h,r,zeros(3),zeros(3),I,{1,1,1});
+      (edge,edgeOk):=Collision.cylinderBox(zeros(3),{1.3,0,1.3},{0,1,0},h,r,zeros(3),zeros(3),I,{1,1,1});
+      (edgeClear,edgeClearOk):=Collision.cylinderBox(zeros(3),{1.4,0,1.4},{0,1,0},h,r,zeros(3),zeros(3),I,{1,1,1});
+      (capped,cappedOk):=Collision.cylinderBox(zeros(3),{1.3,0,1.3},{0,1,0},h,r,zeros(3),zeros(3),I,{1,1,1},maxIterations=3);
+      // Through a flat cap, inside the blending width: the witness slides from one rim side to the other through the centre.
+      (sweep,sweepOk):=Collision.cylinderBox(zeros(3),{0,0,1.05},{sin(tilt),0,cos(tilt)},h,r,zeros(3),zeros(3),I,{1,1,1});
+      assert(capOk and abs(cap.gap+.05)<1e-9 and max(abs(cap.n-{0,0,1}))<1e-9 and
+        max(abs(cap.armA-{0,0,.95}))<1e-9 and max(abs(cap.armB-{0,0,1}))<1e-9,
+        "A cap pressed flat into a face gives its depth and the cap's centre");
+      assert(capClearOk and abs(capClear.gap-.2)<1e-9 and max(abs(capClear.armA-{0,0,.9}))<1e-9,
+        "A separated cap gives its clearance, with the witness relative to its own frame");
+      assert(rimOk and abs(rim.gap-(.2-h*cos(phi)-r*sin(phi)))<1e-9 and max(abs(rim.n-{0,0,1}))<1e-9 and
+        max(abs(rim.armA-({0,0,1.2}-h*{sin(phi),0,cos(phi)}+r*{cos(phi),0,-sin(phi)})))<1e-9,
+        "A tilted cylinder touches with its lowest rim point");
+      assert(sideOk and abs(side.gap+.05)<1e-9 and max(abs(side.armA-{0,0,.95}))<1e-9,
+        "A side lying along a face gives its depth at the middle of the side");
+      // On a curved rim the depth converges to the tolerance, the normal only to about sqrt(tolerance/r).
+      assert(edgeOk and abs(edge.gap-(.3*sqrt(2)-r))<1e-9 and max(abs(edge.n-{1,0,1}/sqrt(2)))<1e-4,
+        "A rim across a box edge gives the curved penetration depth");
+      assert(edgeClearOk and abs(edgeClear.gap-(.4*sqrt(2)-r))<1e-9 and max(abs(edgeClear.n-{1,0,1}/sqrt(2)))<1e-6,
+        "A rim clear of a box edge gives the curved clearance");
+      assert(not cappedOk,"A search stopped at its iteration cap is reported, not a quiet depth");
+      assert(sweepOk and abs(sweep.gap-(.05-h*cos(tilt)-r*abs(sin(tilt))))<1e-9 and
+        // Inside the blend the witness follows the normal with gain r^2/width (250 here), so EPA's normal error of
+        // about 1e-8 moves it by micrometres.
+        max(abs(sweep.armA-({0,0,1.05}-h*{sin(tilt),0,cos(tilt)}+r^2/width*sin(tilt)*{cos(tilt),0,-sin(tilt)})))<1e-5,
+        "Through a flat cap the witness moves continuously across the cap's centre");
+      passed:=true;
+    end checkCylinderBox;
+    Boolean passed=checkCylinderBox(2e-3*(time-.1));
+  end CylinderBoxWitnesses;
+
   model Suite "Plane pairs and the scene tables against the ground wrench; sphere and capsule pairs against analytic cases and at their degenerate poses; two bodies against their pairs; a falling body on both contact models and two colliding bodies"
     StandaloneGeometry standaloneGeometry;
     BoundsAndMesh boundsAndMesh;
     SurfaceWitnesses surfaceWitnesses;
     SweptSpheres sweptSpheres;
     CapsuleBoxWitnesses capsuleBoxWitnesses;
+    SupportPointBlend supportPointBlend;
+    CylinderBoxWitnesses cylinderBoxWitnesses;
     ConvexMeshAssembly convexMeshAssembly;
     PlaneSphereAgainstGroundWrench planeSphere;
     SoleAgainstGroundWrench sole;

@@ -280,7 +280,7 @@ pub(crate) struct CompiledResidualRows {
 
 pub(crate) struct CompiledAssignmentSchedule {
     _pure_calls: Option<Rc<typed_program::CompiledPureCallTable>>,
-    jit: AssignmentScheduleFn,
+    slices: Vec<AssignmentScheduleFn>,
     scratch: scratch::ScratchOwner,
     input_requirements: InputRequirements,
     required_y_len: usize,
@@ -309,12 +309,15 @@ impl CompiledAssignmentSchedule {
             )));
         }
         with_active_external_tables(external_tables, || {
-            // SAFETY: compilation validates every input load and target offset;
-            // the checks above establish both against these exact slices.
-            let status = self
-                .scratch
-                .invoke(|arena| unsafe { (self.jit)(y.as_mut_ptr(), p.as_ptr(), t, arena) });
-            status::check(status)
+            for slice in &self.slices {
+                // SAFETY: compilation validates every input load and target offset;
+                // the checks above establish both against these exact slices.
+                let status = self
+                    .scratch
+                    .invoke(|arena| unsafe { slice(y.as_mut_ptr(), p.as_ptr(), t, arena) });
+                status::check(status)?;
+            }
+            Ok(())
         })
     }
 
@@ -738,6 +741,7 @@ const RESIDUAL_CHUNK_THRESHOLD: usize = 16_000;
 const RESIDUAL_CHUNK_OPS: usize = 4_000;
 const RESIDUAL_BATCH_OPS: usize = 12_000;
 static NEXT_FOLD_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
+static NEXT_OUTLINED_CONDITIONAL_ID: AtomicUsize = AtomicUsize::new(0);
 static NEXT_RESIDUAL_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ASSIGNMENT_KERNEL_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -980,6 +984,25 @@ fn residual_program_cost(program: &[LinearOp]) -> usize {
     })
 }
 
+/// A nested inline conditional can read a parent capture frame or result cache.
+fn conditional_regions_are_closed(program: &rumoca_ir_solve::FunctionConditionalProgram) -> bool {
+    fn closed(ops: &[LinearOp]) -> bool {
+        ops.iter().all(|op| match op {
+            LinearOp::FunctionConditional { .. } => false,
+            LinearOp::FunctionFold { program, .. }
+            | LinearOp::GuardedFunctionFold { program, .. }
+            | LinearOp::StoreOutputFunctionFold { program, .. } => program.regions().all(closed),
+            _ => true,
+        })
+    }
+
+    program
+        .arms
+        .iter()
+        .all(|arm| closed(&arm.condition) && closed(&arm.result))
+        && closed(&program.fallback)
+}
+
 pub(crate) fn compile_assignment_schedule(
     rows: &[Vec<LinearOp>],
     target_y_indices: &[usize],
@@ -1058,12 +1081,15 @@ fn compile_assignment_schedule_slices(
         .max()
         .map_or(0, |index| index.saturating_add(1));
     let mut emitter = CraneliftEmitter::new(pure_calls.clone())?;
-    let func_id = emitter.compile_assignment_schedule(rows, target_y_indices)?;
+    let functions = emitter.compile_assignment_schedule(rows, target_y_indices)?;
     finalize_jit_module(&mut emitter.module)?;
-    let jit = finalized_assignment_schedule_fn(&emitter.module, func_id)?;
+    let slices = functions
+        .into_iter()
+        .map(|function| finalized_assignment_schedule_fn(&emitter.module, function))
+        .collect::<Result<_, _>>()?;
     Ok(CompiledAssignmentSchedule {
         _pure_calls: pure_calls,
-        jit,
+        slices,
         scratch: Default::default(),
         input_requirements,
         required_y_len,
@@ -1430,13 +1456,21 @@ fn row_uses_pure_calls(row: &[LinearOp]) -> bool {
     })
 }
 
+#[derive(Default)]
+struct ConditionalFunctions {
+    owned: HashMap<rumoca_ir_solve::FunctionConditionalOwnerId, FuncId>,
+    // Exact borrowed operation addresses stay live while the emitter prepares
+    // the corresponding functions. The seed flag distinguishes the two ABIs.
+    outlined: HashMap<(usize, bool), FuncId>,
+}
+
 struct CraneliftEmitter {
     _expansion_table_scope: crate::expansion::CallTableScope,
     module: OwnedJitModule,
     math: MathImports,
     fold_functions: HashMap<usize, FuncId>,
     canonical_fold_functions: Vec<(Arc<rumoca_ir_solve::FunctionFoldProgram>, FuncId)>,
-    conditional_functions: HashMap<rumoca_ir_solve::FunctionConditionalOwnerId, FuncId>,
+    conditional_functions: ConditionalFunctions,
     /// Symbol namespace of `conditional_functions`. Conditional owner ids are
     /// local to one scalar-program block, so a module that compiles programs
     /// of several blocks names each block's conditional helpers apart.
@@ -1477,7 +1511,7 @@ impl CraneliftEmitter {
             math: MathImports::default(),
             fold_functions: HashMap::new(),
             canonical_fold_functions: Vec::new(),
-            conditional_functions: HashMap::new(),
+            conditional_functions: ConditionalFunctions::default(),
             conditional_scope: None,
             pure_call_functions: HashMap::new(),
             pure_calls,
@@ -1594,9 +1628,22 @@ impl CraneliftEmitter {
                 "unowned function conditional cannot define a native helper".to_string(),
             )
         })?;
-        if let Some(&function) = self.conditional_functions.get(&owner) {
+        if let Some(&function) = self.conditional_functions.owned.get(&owner) {
             return Ok(function);
         }
+        let name = match self.conditional_scope {
+            Some(scope) => format!("rumoca_scope_{scope}_conditional_owner_{}", owner.get()),
+            None => format!("rumoca_conditional_owner_{}", owner.get()),
+        };
+        self.compile_conditional_helper(&program, kind, &name)
+    }
+
+    fn compile_conditional_helper(
+        &mut self,
+        program: &rumoca_ir_solve::FunctionConditionalProgram,
+        kind: RowKind,
+        name: &str,
+    ) -> Result<FuncId, CompileError> {
         let pointer_type = self.module.target_config().pointer_type();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I8));
@@ -1609,15 +1656,14 @@ impl CraneliftEmitter {
         signature.params.push(AbiParam::new(pointer_type)); // captures
         signature.params.push(AbiParam::new(pointer_type)); // results
         signature.params.push(AbiParam::new(pointer_type)); // caller-owned scratch
-        let name = match self.conditional_scope {
-            Some(scope) => format!("rumoca_scope_{scope}_conditional_owner_{}", owner.get()),
-            None => format!("rumoca_conditional_owner_{}", owner.get()),
-        };
+
         let function = self
             .module
-            .declare_function(&name, Linkage::Local, &signature)
+            .declare_function(name, Linkage::Local, &signature)
             .map_err(to_backend_err)?;
-        self.conditional_functions.insert(owner, function);
+        if let Some(owner) = program.owner {
+            self.conditional_functions.owned.insert(owner, function);
+        }
 
         for arm in &program.arms {
             self.ensure_fold_programs(&arm.condition, kind)?;
@@ -1678,7 +1724,7 @@ impl CraneliftEmitter {
                 fold_carried_versions: Vec::new(),
                 known_constants: HashMap::new(),
             };
-            let result = lower.lower_function_conditional_inline(0, &program)?;
+            let result = lower.lower_function_conditional_inline(0, program)?;
             lower.copy_stack_to_pointer(result, results_ptr, program.result_count)?;
             status::succeed(lower.fb);
             drop(lower);
@@ -1815,8 +1861,7 @@ impl CraneliftEmitter {
         kind: RowKind,
         name: &str,
     ) -> Result<FuncId, CompileError> {
-        self.ensure_fold_programs(row, kind)?;
-        self.ensure_conditional_programs(row, kind)?;
+        self.prepare_row_conditionals(std::iter::once(row), kind)?;
         let pointer_type = self.module.target_config().pointer_type();
 
         let mut signature = self.module.make_signature();
@@ -1904,6 +1949,54 @@ impl CraneliftEmitter {
         Ok(func_id)
     }
 
+    fn prepare_row_conditionals<'a>(
+        &mut self,
+        rows: impl Iterator<Item = &'a [LinearOp]> + Clone,
+        kind: RowKind,
+    ) -> Result<bool, CompileError> {
+        // Outlined operation addresses are only valid for this borrowed row group.
+        self.conditional_functions.outlined.clear();
+        for row in rows.clone() {
+            self.ensure_fold_programs(row, kind)?;
+            self.ensure_conditional_programs(row, kind)?;
+        }
+
+        // Bound repeated expansion of closed unowned conditional bodies in
+        // native row groups. Their source operation counts omit native work.
+        const MAX_INLINE_CLOSED_CONDITIONALS: usize = 7;
+        let eligible = rows.flatten().filter_map(|op| {
+            let LinearOp::FunctionConditional { program, .. } = op else {
+                return None;
+            };
+            (program.owner.is_none() && conditional_regions_are_closed(program))
+                .then_some((op, program))
+        });
+        if eligible
+            .clone()
+            .take(MAX_INLINE_CLOSED_CONDITIONALS + 1)
+            .count()
+            <= MAX_INLINE_CLOSED_CONDITIONALS
+        {
+            return Ok(false);
+        }
+        for (op, program) in eligible {
+            let key = (std::ptr::from_ref(op) as usize, kind.has_seed());
+            if self.conditional_functions.outlined.contains_key(&key) {
+                continue;
+            }
+            let id = NEXT_OUTLINED_CONDITIONAL_ID.fetch_add(1, Ordering::Relaxed);
+            let role = if kind.has_seed() {
+                "directional"
+            } else {
+                "residual"
+            };
+            let name = format!("rumoca_{role}_conditional_{id}");
+            let function = self.compile_conditional_helper(program, kind, &name)?;
+            self.conditional_functions.outlined.insert(key, function);
+        }
+        Ok(true)
+    }
+
     fn compile_residual_program(
         &mut self,
         row: &[LinearOp],
@@ -1950,10 +2043,7 @@ impl CraneliftEmitter {
         rows: &[Vec<LinearOp>],
         kind: RowKind,
     ) -> Result<FuncId, CompileError> {
-        for row in rows {
-            self.ensure_fold_programs(row, kind)?;
-            self.ensure_conditional_programs(row, kind)?;
-        }
+        self.prepare_row_conditionals(rows.iter().map(Vec::as_slice), kind)?;
         let pointer_type = self.module.target_config().pointer_type();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I8));
@@ -2118,11 +2208,34 @@ impl CraneliftEmitter {
         &mut self,
         rows: &[R],
         target_y_indices: &[usize],
-    ) -> Result<FuncId, CompileError> {
-        for row in rows {
-            self.ensure_fold_programs(row.as_ref(), RowKind::Residual)?;
-            self.ensure_conditional_programs(row.as_ref(), RowKind::Residual)?;
+    ) -> Result<Vec<FuncId>, CompileError> {
+        if !self.prepare_row_conditionals(rows.iter().map(AsRef::as_ref), RowKind::Residual)? {
+            return self
+                .compile_assignment_slice(rows, target_y_indices)
+                .map(|function| vec![function]);
         }
+        // Expanded schedules keep each issued segment's commit boundary.
+        // A small slice keeps several segments in one native call.
+        const SEGMENTS_PER_SLICE: usize = 4;
+        let mut remaining_targets = target_y_indices;
+        let mut slices = Vec::with_capacity(rows.len().div_ceil(SEGMENTS_PER_SLICE));
+        for rows in rows.chunks(SEGMENTS_PER_SLICE) {
+            let count = rows
+                .iter()
+                .map(|row| ScalarProgramBlock::program_output_count(row.as_ref()))
+                .sum();
+            let (targets, remaining) = remaining_targets.split_at(count);
+            slices.push(self.compile_assignment_slice(rows, targets)?);
+            remaining_targets = remaining;
+        }
+        Ok(slices)
+    }
+
+    fn compile_assignment_slice<R: AsRef<[LinearOp]>>(
+        &mut self,
+        rows: &[R],
+        target_y_indices: &[usize],
+    ) -> Result<FuncId, CompileError> {
         let pointer_type = self.module.target_config().pointer_type();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I8));
@@ -2407,7 +2520,7 @@ struct RowLowerCtx<'a, 'b> {
     conditional_captures: Option<&'a HashMap<usize, cranelift_codegen::ir::Value>>,
     conditional_captures_ptr: Option<cranelift_codegen::ir::Value>,
     fold_functions: &'a HashMap<usize, FuncId>,
-    conditional_functions: &'a HashMap<rumoca_ir_solve::FunctionConditionalOwnerId, FuncId>,
+    conditional_functions: &'a ConditionalFunctions,
     pure_call_functions:
         &'a HashMap<rumoca_ir_solve::SolvePureCallOwnerId, typed_program::PureCallImport>,
     source_operation: *const LinearOp,
@@ -3427,6 +3540,7 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
         let result_slot = if let Some(owner) = program.owner {
             let function = self
                 .conditional_functions
+                .owned
                 .get(&owner)
                 .copied()
                 .ok_or_else(|| {
@@ -3435,6 +3549,12 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
                         owner.get()
                     ))
                 })?;
+            self.call_function_conditional(function, capture_start, program)?
+        } else if let Some(&function) = self
+            .conditional_functions
+            .outlined
+            .get(&(self.source_operation as usize, self.v_ptr.is_some()))
+        {
             self.call_function_conditional(function, capture_start, program)?
         } else {
             self.lower_function_conditional_inline(capture_start, program)?

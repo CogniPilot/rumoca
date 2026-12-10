@@ -1,6 +1,7 @@
 mod caches;
 
 mod indicators;
+mod instantiation;
 mod kinematic;
 mod observation;
 #[cfg(test)]
@@ -403,6 +404,27 @@ impl SolveMeKernel {
         Ok(true)
     }
 
+    /// Whether the component, at its current time and states, lies on the
+    /// other side of a root surface than its last completed point froze.
+    ///
+    /// The indicators reuse the settled view of a derivative evaluation just
+    /// made at that point. `false` where they cannot be read, and before the
+    /// first completed point.
+    pub(crate) fn departs_frozen_domains(&mut self) -> bool {
+        let count = self.indicator_plan.len();
+        if count == 0 || self.frozen_indicator_positive.len() != count {
+            return false;
+        }
+        let mut indicators = std::mem::take(&mut self.indicator_value_scratch);
+        let departs = self.event_indicators_into(&mut indicators).is_ok()
+            && indicators
+                .iter()
+                .zip(&self.frozen_indicator_positive)
+                .any(|(indicator, positive)| (*indicator > 0.0) != *positive);
+        self.indicator_value_scratch = indicators;
+        departs
+    }
+
     /// Seed the domain cache after Event Mode from the settled component state.
     ///
     /// A typed relation-memory target decides an exact-zero `Previous` root;
@@ -428,10 +450,43 @@ impl SolveMeKernel {
         Ok(())
     }
 
-    /// Capture the component's own pre-event values before relation-memory
-    /// overrides are consumed by Event Mode.
+    /// Name the checked event-left point of the root about to be applied, so
+    /// an invalid pre-event arm can be evaluated on its checked side.
+    pub(crate) fn set_event_entry_left(&mut self, time: f64, states: &[f64]) {
+        self.event_entry_left = Some((time, states.to_vec()));
+    }
+
+    pub(crate) fn clear_event_entry_left(&mut self) {
+        self.event_entry_left = None;
+    }
+
+    /// Capture the component's own pre-event values before Event Mode.
     pub(super) fn capture_event_entry(&mut self) -> Result<(), MeError> {
-        let pre_y = self.solver_y_at_time(self.time)?;
+        use crate::runtime::solve_ops::RuntimeSolveError;
+
+        let left = self.event_entry_left.take();
+        let evaluated =
+            self.with_delay_evaluation_params(self.time, &self.states, |params| {
+                self.evaluate_full_solver_y(self.time, params)
+            })??;
+        let pre_y = match (evaluated, left) {
+            (Ok(pre_y), _) => pre_y,
+            // The application point lies past the crossing; where the
+            // pre-event relations cannot be evaluated there (an arm read past
+            // its relation's crossing), pre() of the non-state lanes is their
+            // left limit at the checked event-left point. The state prefix
+            // stays the application states, the event-entry coordinate the
+            // crossing classification and the right-limit pass take.
+            (Err(RuntimeSolveError::NonFiniteValue { .. }), Some((time, states))) => {
+                let application = std::mem::replace(&mut self.states, states);
+                let pre_y = self.solver_y_at_time(time);
+                self.states = application;
+                let mut pre_y = pre_y?;
+                pre_y[..self.state_count].copy_from_slice(&self.states);
+                pre_y
+            }
+            (Err(error), _) => return Err(error.into()),
+        };
         self.pending_event_pre_y = Some(pre_y);
         self.pending_event_pre_p = Some(self.params.clone());
         Ok(())
@@ -782,13 +837,7 @@ impl SolveMeKernel {
         } = source
             .take()
             .expect("all fallible checks precede source transfer");
-        tracing::debug!(
-            target: "rumoca_solver::root_plan",
-            root = ?root_location,
-            roots = runtime.root_condition_count(),
-            indicators = indicator_plan.len(),
-            "component event-indicator table"
-        );
+        Self::trace_root_plan(&runtime, &root_location, &indicator_plan);
         Ok(Self {
             #[cfg(feature = "native-wasm")]
             native_transport,
@@ -832,6 +881,7 @@ impl SolveMeKernel {
             frozen_indicator_positive: scratch.frozen_indicator_positive,
             pending_event_pre_y: None,
             pending_event_pre_p: None,
+            event_entry_left: None,
             boundary_event_pre_y: None,
             boundary_event_pre_p: None,
             derivative_cache: RefCell::new(None),
@@ -847,47 +897,18 @@ impl SolveMeKernel {
         })
     }
 
-    #[cfg(feature = "native-wasm")]
-    fn finalize_native_transport(
+    fn trace_root_plan(
         runtime: &SolveRuntime,
-        initial_y: &[f64],
-        params: &[f64],
-        adoption: &mut Option<rumoca_exec_wasm::NativeTransport>,
-    ) -> Result<Option<RefCell<rumoca_exec_wasm::NativeTransport>>, MeError> {
-        match adoption.take() {
-            Some(transport) => Ok(Some(RefCell::new(transport))),
-            None => runtime
-                .native_host()
-                .map(|host| {
-                    host.transport_from_source(initial_y, params)
-                        .map(RefCell::new)
-                        .map_err(native_typed::transport_error)
-                })
-                .transpose(),
-        }
-    }
-
-    fn instantiation_coordinates(
-        runtime: &SolveRuntime,
-        #[cfg(feature = "native-wasm")] adoption: Option<&rumoca_exec_wasm::NativeTransport>,
-    ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
-        #[cfg(feature = "native-wasm")]
-        if let Some(transport) = adoption {
-            let host = runtime.native_host().ok_or_else(|| {
-                contract("native adoption requires the actual native runtime owner")
-            })?;
-            if !std::ptr::eq(host.product(), transport.product()) {
-                return Err(contract(
-                    "native adoption transport belongs to another prepared product",
-                ));
-            }
-            let (y, p) = transport.coordinates();
-            return Ok((y.to_vec(), p.to_vec()));
-        }
-        Ok((
-            runtime.model().initial_y.to_vec(),
-            runtime.model().parameters.to_vec(),
-        ))
+        root_location: &rumoca_ir_solve::fmi::RootLocationPlan,
+        indicator_plan: &FmiIndicatorPlan,
+    ) {
+        tracing::debug!(
+            target: "rumoca_solver::root_plan",
+            root = ?root_location,
+            roots = runtime.root_condition_count(),
+            indicators = indicator_plan.len(),
+            "component event-indicator table"
+        );
     }
 
     // -- internal time model ---------------------------------------------
@@ -1097,13 +1118,27 @@ impl SolveMeKernel {
     }
 
     fn solver_y_at_parameters(&self, time: f64, params: &[f64]) -> Result<Vec<f64>, MeError> {
+        self.evaluate_full_solver_y(time, params)?
+            .map_err(MeError::from)
+    }
+
+    /// Keep failures from refreshing the seed or calling the native component
+    /// separate from failures while evaluating the full solver vector.
+    fn evaluate_full_solver_y(
+        &self,
+        time: f64,
+        params: &[f64],
+    ) -> Result<Result<Vec<f64>, crate::runtime::solve_ops::RuntimeSolveError>, MeError> {
         #[cfg(feature = "native-wasm")]
         if self.native_transport.is_some() {
-            return self.native_coordinate(time, &self.solver_y_guess.borrow(), params);
+            return self
+                .native_coordinate(time, &self.solver_y_guess.borrow(), params)
+                .map(Ok);
         }
         let settle = self.numerics_settle();
         self.with_callback_solver_y(time, |guess, _| {
-            self.runtime
+            Ok(self
+                .runtime
                 .full_solver_y_with_guess_certified(
                     time,
                     &self.states,
@@ -1112,8 +1147,7 @@ impl SolveMeKernel {
                     settle.tol,
                     settle.max_iters,
                 )
-                .map(|()| guess.clone())
-                .map_err(MeError::from)
+                .map(|()| guess.clone()))
         })
     }
 
@@ -1169,7 +1203,7 @@ impl SolveMeKernel {
     }
 
     pub(super) fn commit_delay_point(&mut self) -> Result<(), MeError> {
-        self.commit_delay_point_recorded_at(self.time)
+        self.commit_delay_point_recorded_at(self.time, false)
     }
 
     /// Commit the delay sources settled at `self.time` as the history point
@@ -1180,7 +1214,19 @@ impl SolveMeKernel {
     /// superdense right limit) is where the sources are read, not a history
     /// time: two history points an ulp apart would enter the interpolation
     /// stencil with weights of order 1/ulp.
-    fn commit_delay_point_recorded_at(&mut self, recorded_time: f64) -> Result<(), MeError> {
+    ///
+    /// `event` says that the commit is an event's. An event located by a
+    /// root settles at its instant itself, so the two times do not tell it
+    /// from a step's commit; its unchanged right limit must still leave the
+    /// pair, or the stencil crosses the kink the event put into a source's
+    /// slope (a lag whose input a two-point controller switches) and reads
+    /// the whole last step before the event off a cubic bent to the slope
+    /// after it.
+    fn commit_delay_point_recorded_at(
+        &mut self,
+        recorded_time: f64,
+        event: bool,
+    ) -> Result<(), MeError> {
         if !self.runtime.has_delay_channels() {
             return Ok(());
         }
@@ -1237,7 +1283,7 @@ impl SolveMeKernel {
                 left_y,
                 &self.params,
             )?;
-        } else if recorded_time.to_bits() == self.time.to_bits() {
+        } else if !event && recorded_time.to_bits() == self.time.to_bits() {
             self.runtime
                 .commit_delay_history(self.time, &solver_y, &self.params)?;
         } else {
@@ -1517,7 +1563,7 @@ impl SolveMeKernel {
         self.invalidate_continuous_linearization();
         self.cache_algebraic_coordinate(event_time, &self.states, &self.params, &solver_y);
         *self.solver_y_guess.borrow_mut() = solver_y;
-        self.commit_delay_point_recorded_at(history_time)?;
+        self.commit_delay_point_recorded_at(history_time, true)?;
         Ok(())
     }
 

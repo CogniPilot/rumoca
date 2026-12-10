@@ -403,6 +403,15 @@ Event Mode. No sample is requested after truncation. A failure is typed
 or repair evidence. Root-search types and capabilities are host-private and
 have no unchecked constructor.
 
+pre() is the left limit (MLS 3.7.3). The event entry reads it at the
+application point under the pre-event relation values. A non-finite value in
+the full solver-vector evaluation permits reading the non-state lanes of pre()
+at the checked event-left point. The state prefix keeps the application
+states used to classify the crossing. Seed preparation and component errors
+propagate. A nominal observation between the event-left point and the
+application point holds the evaluation at the checked event-left time and
+states.
+
 The generated scalar event profile records the last successfully committed
 ordinal of each periodic schedule. Rounding identifies a candidate ordinal.
 An event grants the activation lane only for a new ordinal, and the guarded

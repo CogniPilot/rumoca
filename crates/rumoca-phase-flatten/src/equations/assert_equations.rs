@@ -90,14 +90,8 @@ pub(super) fn flatten_assert_function_call(
 
 fn assert_equation_result(assert_eq: flat::AssertEquation) -> FlattenedEquations {
     FlattenedEquations {
-        equations: vec![],
-        structured_equations: vec![],
         assert_equations: vec![assert_eq],
-        when_chains: vec![],
-        definite_roots: vec![],
-        branches: vec![],
-        potential_roots: vec![],
-        parameter_branch_selections: vec![],
+        ..Default::default()
     }
 }
 

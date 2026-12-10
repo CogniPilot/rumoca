@@ -194,16 +194,19 @@ pub(crate) fn row_stages(results: &Value) -> Result<BTreeMap<String, ModelStage>
 }
 
 /// The furthest stage each model reached on either old side: the promoted
-/// baseline's states, and the tested-main run the PR-vs-main check compares
-/// with. A kill is re-measured when either completed its stage, so both
-/// checks judge the same re-measured evidence.
+/// baseline's states (each one's
+/// [`rumoca_msl_quality::ModelState::completed_stage`], so a model whose Sim
+/// completed only on its re-measurement counts as simulated), and the
+/// tested-main run the PR-vs-main check compares with. A kill is re-measured
+/// when either completed its stage, so both checks judge the same re-measured
+/// evidence.
 pub(crate) fn old_side_stages(
     baseline: &ModelStates,
     tested_main: Option<&BTreeMap<String, ModelStage>>,
 ) -> BTreeMap<String, ModelStage> {
     let mut stages = baseline
         .iter()
-        .map(|(model, state)| (model.clone(), state.stage))
+        .map(|(model, state)| (model.clone(), state.completed_stage()))
         .collect::<BTreeMap<_, _>>();
     for (model, stage) in tested_main.into_iter().flatten() {
         let entry = stages.entry(model.clone()).or_insert(*stage);
@@ -538,7 +541,9 @@ pub(crate) fn run(root: &Path, args: &VerifyMslRemeasureArgs) -> Result<()> {
 mod tests {
     use super::*;
     use rumoca_msl_quality::speed::{CALIBRATION_MODELS, OmcTiming, bootstrap_references};
-    use rumoca_msl_quality::{BandLabel, ModelStage, ModelState, StageSeconds, TraceState};
+    use rumoca_msl_quality::{
+        BandLabel, ModelStage, ModelState, StageSeconds, TraceState, UnscoredCause,
+    };
 
     fn state(stage: ModelStage) -> ModelState {
         ModelState {
@@ -554,6 +559,15 @@ mod tests {
             ranked_trace_violation_mass: None,
             roster: false,
             stage_seconds: StageSeconds::default(),
+        }
+    }
+
+    /// A model that has never simulated: its trace was never scored.
+    fn never_simulated() -> ModelState {
+        ModelState {
+            trace: TraceState::Unscored(UnscoredCause::NotSimulated),
+            certified: false,
+            ..state(ModelStage::Initialized)
         }
     }
 
@@ -593,7 +607,7 @@ mod tests {
             ("Killed".to_string(), state(ModelStage::Simulated)),
             ("KilledCompiling".to_string(), state(ModelStage::Simulated)),
             // It never got past initialization before: not a lost stage.
-            ("WasKilledToo".to_string(), state(ModelStage::Initialized)),
+            ("WasKilledToo".to_string(), never_simulated()),
             ("Fine".to_string(), state(ModelStage::Simulated)),
         ])
     }
@@ -659,6 +673,36 @@ mod tests {
             assert_eq!(sim.factor, MAX_FACTOR, "speed {speed}");
             assert!((sim.speed.unwrap() - speed).abs() < 1e-9);
         }
+    }
+
+    /// Main 9e020e4b2's MSL gate, shard 2: LightningSegmentedTransmissionLine
+    /// was killed in Sim at 65.9 s against a 47 s budget, and 'msl-remeasure:
+    /// 0 re-measured'. Its promoted state records Initialized (the stage of the
+    /// killed run whose 3x re-measurement completed) beside a strict-high trace,
+    /// so a stage comparison alone saw nothing lost. Its scored trace shows a
+    /// completed Sim: the kill is re-measured at the cap like any Sim kill.
+    #[test]
+    fn a_sim_kill_of_a_model_whose_trace_was_scored_is_re_measured() {
+        let held = ModelStates::from([("Held".to_string(), state(ModelStage::Initialized))]);
+        let killed = json!({ "model_results": [{ "model_name": "Held", "timeout_phase": "Sim" }] });
+        let (chosen, skipped) = candidates(
+            &killed,
+            &old_side_stages(&held, None),
+            Some(&Ok(gauge(2.46))),
+        );
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(chosen.len(), 1);
+        assert_eq!(chosen[0].model, "Held");
+        assert_eq!(chosen[0].remeasurement.stage, "Sim");
+        assert_eq!(chosen[0].remeasurement.factor, MAX_FACTOR);
+        // The same record without a scored trace never simulated: no lost stage.
+        let never = ModelStates::from([("Held".to_string(), never_simulated())]);
+        let (chosen, _) = candidates(
+            &killed,
+            &old_side_stages(&never, None),
+            Some(&Ok(gauge(2.46))),
+        );
+        assert!(chosen.is_empty());
     }
 
     /// Shards under `shard-1` and `shard-2` whose records name `digests`

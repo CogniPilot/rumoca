@@ -193,6 +193,52 @@ impl ScalarExecutionView<'_> {
     pub(super) fn refresh_slots_with_plan(
         &self,
         plan: &solve::RefreshPlan,
+        args: RefreshSlotArgs<'_>,
+    ) -> Result<(), RuntimeSolveError> {
+        let RefreshSlotArgs {
+            t,
+            solver_y,
+            params,
+            tol,
+            max_iters,
+            certify_coordinates,
+        } = args;
+        let literal = self.refresh_slots_at_relation_modes(
+            plan,
+            RefreshSlotArgs {
+                t,
+                solver_y: &mut *solver_y,
+                params,
+                tol,
+                max_iters,
+                certify_coordinates,
+            },
+        );
+        let Err(error) = literal else {
+            return Ok(());
+        };
+        if matches!(&error, RuntimeSolveError::CompiledExecution { .. }) {
+            return Err(error);
+        }
+        let held = RefreshSlotArgs {
+            t,
+            solver_y,
+            params,
+            tol,
+            max_iters,
+            certify_coordinates,
+        };
+        if self.refresh_through_held_relation_modes(plan, held)? {
+            return Ok(());
+        }
+        Err(error)
+    }
+
+    /// Refresh `plan` with every relation read as `args.params` selects it:
+    /// literal while its initialization mode is set, from memory otherwise.
+    pub(super) fn refresh_slots_at_relation_modes(
+        &self,
+        plan: &solve::RefreshPlan,
         mut args: RefreshSlotArgs<'_>,
     ) -> Result<(), RuntimeSolveError> {
         if plan.rows.is_empty() && plan.simultaneous_plan.is_empty() {

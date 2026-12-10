@@ -1153,7 +1153,8 @@ fn compiled_function_conditional_selects_one_correlated_result_tuple() {
         LinearOp::StoreOutput { src: 1 },
         LinearOp::StoreOutput { src: 2 },
     ];
-    let compiled = compile_residual_rows(&[row]).expect("compile correlated conditional");
+    let compiled =
+        compile_residual_rows(std::slice::from_ref(&row)).expect("compile correlated conditional");
     let mut out = [0.0; 2];
 
     compiled
@@ -1165,6 +1166,24 @@ fn compiled_function_conditional_selects_one_correlated_result_tuple() {
         .call(&[], &[1.0], 0.0, &mut out)
         .expect("evaluate selected tuple");
     assert_eq!(out, [2.0, 2.0]);
+
+    let batched = compile_residual_rows(&vec![row; 8]).expect("outline residual batch");
+    let helpers = batched
+        ._module
+        .declarations()
+        .get_functions()
+        .filter(|(_, decl)| {
+            decl.name
+                .as_deref()
+                .is_some_and(|name| name.starts_with("rumoca_residual_conditional_"))
+        })
+        .count();
+    assert_eq!(helpers, 8);
+    let mut batch_out = [0.0; 16];
+    batched.call(&[], &[0.0], 0.0, &mut batch_out).unwrap();
+    assert_eq!(batch_out, [4.0; 16]);
+    batched.call(&[], &[1.0], 0.0, &mut batch_out).unwrap();
+    assert_eq!(batch_out, [2.0; 16]);
 }
 
 #[test]
@@ -1604,4 +1623,178 @@ fn long_literal_power_fold(lanes: usize) {
             );
         }
     }
+}
+
+#[test]
+fn outlined_directional_conditional_preserves_seed_laziness_and_staged_output() {
+    fn row(conditionals: u32) -> Vec<LinearOp> {
+        use rumoca_ir_solve::FunctionConditionalProgram;
+        let active = vec![
+            LinearOp::LoadSeed { dst: 0, index: 1 },
+            LinearOp::LoadY { dst: 1, index: 0 },
+            LinearOp::LoadIndexedRegister {
+                dst: 2,
+                base: 0,
+                stride: 1,
+                dimensions: vec![1].into(),
+                indices: vec![rumoca_ir_solve::TensorIndex::Runtime(1)].into(),
+            },
+            LinearOp::StoreOutput { src: 2 },
+        ];
+        let program = FunctionConditionalProgram::checked(
+            1,
+            [1],
+            [(
+                vec![
+                    LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 0 },
+                    LinearOp::StoreOutput { src: 0 },
+                ],
+                active,
+            )],
+            vec![
+                LinearOp::LoadSeed { dst: 0, index: 0 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+        )
+        .expect("checked directional conditional");
+        let mut row = vec![
+            LinearOp::LoadP { dst: 0, index: 0 },
+            LinearOp::LoadSeed { dst: 1, index: 0 },
+            LinearOp::StoreOutput { src: 1 },
+        ];
+        let program = Arc::new(program);
+        row.extend(
+            (0..conditionals).map(|index| LinearOp::FunctionConditional {
+                dst_start: 2 + index,
+                capture_start: 0,
+                program: program.clone(),
+            }),
+        );
+        row.push(LinearOp::StoreOutput {
+            src: 1 + conditionals,
+        });
+        row
+    }
+
+    let ordinary = compile_jacobian_rows(&[row(7)]).unwrap();
+    let outlined = compile_jacobian_rows(&[row(8)]).unwrap();
+    let helpers = |compiled: &CompiledJacobianRows| {
+        compiled
+            ._module
+            .declarations()
+            .get_functions()
+            .filter(|(_, decl)| {
+                decl.name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with("rumoca_directional_conditional_"))
+            })
+            .count()
+    };
+    assert_eq!(helpers(&ordinary), 0);
+    assert_eq!(helpers(&outlined), 8);
+
+    for compiled in [&ordinary, &outlined] {
+        let mut output = [-1.0; 2];
+        compiled
+            .call(&[2.0], &[0.0], 0.0, &[3.0, 7.0], &mut output)
+            .unwrap();
+        assert_eq!(output, [3.0, 3.0]);
+        compiled
+            .call(&[1.0], &[1.0], 0.0, &[3.0, 7.0], &mut output)
+            .unwrap();
+        assert_eq!(output, [3.0, 7.0]);
+        let error = compiled
+            .call(&[2.0], &[1.0], 0.0, &[3.0, 7.0], &mut output)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            CompileError::SourceOperation {
+                kind: crate::NativeSourceFault::TensorIndex,
+                ..
+            }
+        ));
+        assert_eq!(output, [3.0, 7.0]);
+    }
+}
+
+#[test]
+fn outlined_assignment_slices_preserve_commits_and_stop_at_first_fault() {
+    let condition = vec![
+        LinearOp::Const { dst: 0, value: 1.0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let active = vec![
+        LinearOp::LoadY { dst: 0, index: 0 },
+        LinearOp::LoadY { dst: 1, index: 5 },
+        LinearOp::LoadIndexedRegister {
+            dst: 2,
+            base: 0,
+            stride: 1,
+            dimensions: vec![1].into(),
+            indices: vec![rumoca_ir_solve::TensorIndex::Runtime(1)].into(),
+        },
+        LinearOp::StoreOutput { src: 2 },
+    ];
+    let fallback = vec![
+        LinearOp::Const {
+            dst: 0,
+            value: -1.0,
+        },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let conditional = Arc::new(
+        rumoca_ir_solve::FunctionConditionalProgram::checked(
+            0,
+            [1],
+            [(condition, active)],
+            fallback,
+        )
+        .expect("checked assignment conditional"),
+    );
+    let mut conditional_row: Vec<_> = (0..8)
+        .map(|dst_start| LinearOp::FunctionConditional {
+            dst_start,
+            capture_start: 0,
+            program: conditional.clone(),
+        })
+        .collect();
+    conditional_row.push(LinearOp::StoreOutput { src: 7 });
+    let read_first = vec![
+        LinearOp::LoadY { dst: 0, index: 0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let rows = [
+        vec![
+            LinearOp::Const {
+                dst: 0,
+                value: 11.0,
+            },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+        read_first.clone(),
+        read_first.clone(),
+        read_first,
+        conditional_row,
+        vec![
+            LinearOp::LoadY { dst: 0, index: 4 },
+            LinearOp::StoreOutput { src: 0 },
+        ],
+    ];
+    let schedule = compile_assignment_schedule(&rows, &[0, 1, 2, 3, 4, 6]).unwrap();
+    assert_eq!(schedule.slices.len(), 2);
+
+    let mut values = [0.0, 0.0, 0.0, 0.0, 19.0, 2.0, 23.0];
+    let error = schedule.call(&mut values, &[], 0.0).unwrap_err();
+    assert!(matches!(
+        error,
+        CompileError::SourceOperation {
+            kind: crate::NativeSourceFault::TensorIndex,
+            ..
+        }
+    ));
+    assert_eq!(values, [11.0, 11.0, 11.0, 11.0, 19.0, 2.0, 23.0]);
+
+    values[5] = 1.0;
+    schedule.call(&mut values, &[], 0.0).unwrap();
+    assert_eq!(values, [11.0, 11.0, 11.0, 11.0, 11.0, 1.0, 11.0]);
 }

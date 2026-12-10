@@ -1060,6 +1060,79 @@ fn a_reviewed_stage_drop_excuses_only_a_final_kill_of_that_model_in_that_stage()
     assert!(matches!(other["N"], Transition::Regressed(_)));
 }
 
+fn re_measured_sim(factor: f64) -> Remeasurement {
+    Remeasurement {
+        stage: "Sim".to_string(),
+        factor,
+        speed: Some(1.0),
+        control: None,
+        control_missing: None,
+    }
+}
+
+/// Main 9e020e4b2's MSL gate: LightningSegmentedTransmissionLine's promoted
+/// state records the stage of its killed run (Initialized) beside the
+/// strict-high trace its 3x Sim re-measurement scored. A slow runner killed
+/// its Sim again, and the gate called it 'left scoring: NotSimulated' without
+/// asking whether the kill was final. It is a Sim kill like any other.
+#[test]
+fn a_sim_kill_of_a_model_scored_only_on_a_re_measured_sim_is_judged_as_a_kill() {
+    let mut held = simulated(BandLabel::High, 449);
+    held.stage = ModelStage::Initialized;
+    held.stage_seconds.timeout_phase = Some("Sim".to_string());
+    held.stage_seconds.remeasured = Some(re_measured_sim(3.0));
+    assert_eq!(held.completed_stage(), ModelStage::Simulated);
+    let mut killed = failed(ModelStage::Initialized, "sim_timeout");
+    killed.stage_seconds.timeout_phase = Some("Sim".to_string());
+    // Not yet re-measured: inconclusive, the merge re-measures it.
+    assert_eq!(
+        one(held.clone(), killed.clone()),
+        Transition::Inconclusive("watchdog kill")
+    );
+    // Killed again at 3x: a final drop from the Sim it completed before.
+    killed.stage_seconds.remeasured = Some(re_measured_sim(3.0));
+    assert_eq!(
+        one(held.clone(), killed.clone()),
+        Transition::Regressed(Regression::StageDropped {
+            from: ModelStage::Simulated,
+            to: ModelStage::Initialized,
+        })
+    );
+    // A reviewed drop of its Sim stage excuses that final kill.
+    let mut reviewed = ReviewedChanges::default();
+    reviewed.stage_drops.insert(
+        "M".to_string(),
+        ReviewedStageDrop {
+            phase: "Sim".to_string(),
+            cause: "subnormal cost on one runner class".to_string(),
+            runner_class: true,
+        },
+    );
+    assert_eq!(
+        one_reviewed(held.clone(), killed, &reviewed),
+        Transition::Reviewed
+    );
+    // Without a kill there is nothing to re-measure: the lost trace is judged.
+    assert_eq!(
+        one(held, failed(ModelStage::Initialized, "sim_failed")),
+        Transition::Regressed(Regression::LeftScoring(UnscoredCause::NotSimulated))
+    );
+}
+
+/// The completed stage reads past the recorded one only for a scored trace.
+#[test]
+fn only_a_scored_trace_shows_a_completed_simulation() {
+    let mut held = simulated(BandLabel::Near, 3);
+    held.stage = ModelStage::Initialized;
+    assert_eq!(held.completed_stage(), ModelStage::Simulated);
+    let never = failed(ModelStage::Initialized, "sim_timeout");
+    assert_eq!(never.completed_stage(), ModelStage::Initialized);
+    assert_eq!(
+        simulated(BandLabel::High, 2).completed_stage(),
+        ModelStage::Simulated
+    );
+}
+
 #[test]
 fn a_reviewed_stage_drop_is_stale_once_its_model_runs_well_inside_the_budget() {
     let mut reviewed = ReviewedChanges::default();
@@ -1101,4 +1174,24 @@ fn a_reviewed_stage_drop_is_stale_once_its_model_runs_well_inside_the_budget() {
         },
     );
     assert!(stale_stage_drops(&reviewed, &completed(18.0, Some(2.0)), 45.0, 0.5).is_empty());
+}
+
+/// A model whose Sim completed only on its re-measurement, now completing it on
+/// time, has gained no stage: it is unchanged, not progressed. A real stage gain
+/// is still progress.
+#[test]
+fn completing_an_already_completed_sim_on_time_is_not_progress() {
+    let mut held = simulated(BandLabel::High, 449);
+    held.stage = ModelStage::Initialized;
+    held.stage_seconds.timeout_phase = Some("Sim".to_string());
+    held.stage_seconds.remeasured = Some(re_measured_sim(3.0));
+    let on_time = simulated(BandLabel::High, 449);
+    assert_eq!(one(held, on_time), Transition::Unchanged);
+    assert_eq!(
+        one(
+            failed(ModelStage::Compiled, "ic_failed"),
+            failed(ModelStage::Initialized, "sim_failed")
+        ),
+        Transition::Progressed
+    );
 }

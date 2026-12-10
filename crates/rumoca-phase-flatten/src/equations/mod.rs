@@ -31,12 +31,14 @@ use crate::{Context, qualify_expression_imports_with_def_map_ctx};
 pub(crate) mod affine;
 pub(crate) mod array_family;
 mod assert_equations;
+mod branch_terminates;
 mod cheapen;
 mod conditional_and_eval;
 mod delay_families;
 mod der_divergent_branches;
 mod if_equation_alignment;
 mod parameter_selections;
+use branch_terminates::split_branch_terminates;
 use cheapen::{CheapenPlan, build_cheapen_plan, cheapen_equation_bodies, placeholder_interiors};
 use der_divergent_branches::{branches_differ_in_der_targets, try_select_parameter_branch};
 pub(crate) use parameter_selections::parameter_branch_selection;
@@ -423,12 +425,7 @@ pub(crate) fn flatten_equation_with_def_map(
             Ok(FlattenedEquations {
                 equations: vec![equation],
                 structured_equations,
-                assert_equations: vec![],
-                when_chains: vec![],
-                definite_roots: vec![],
-                branches: vec![],
-                potential_roots: vec![],
-                parameter_branch_selections: vec![],
+                ..Default::default()
             })
         }
 
@@ -496,6 +493,7 @@ fn flatten_function_call_equation(
             args,
         );
     }
+    connections_graph::record_ignored_call_equation(ctx, comp);
     extract_vcg_data_from_function_call(comp, args, prefix)
 }
 
@@ -1427,6 +1425,26 @@ fn expand_if_equation(
         return Ok(FlattenedEquations::default());
     }
 
+    // MLS §8.3.8: `terminate(..)` in a branch ends the simulation where the
+    // branch comes to hold. A branch's equations become conditional
+    // residuals, which a call without a result is none of: it was left out
+    // without a word and the run went on. It is an event of its own, a
+    // when-equation on the branch's condition; the rest is the if-equation
+    // it was.
+    if let Some((rest_blocks, rest_else, whens)) = split_branch_terminates(cond_blocks, else_block)
+    {
+        let mut flattened =
+            expand_if_equation(ctx, &rest_blocks, &rest_else, prefix, span, origin, def_map)?;
+        for blocks in whens {
+            flattened
+                .branch_terminates
+                .push(crate::when_equations::flatten_when_blocks(
+                    ctx, &blocks, prefix, span, def_map,
+                )?);
+        }
+        return Ok(flattened);
+    }
+
     // First, try to evaluate constant conditions at compile time
     // This handles cases like "if false then ... else ... end if"
     // and parameter-dependent conditions that can be resolved
@@ -1808,16 +1826,17 @@ fn expand_to_simple_equations(
                 }
             }
 
+            ast::Equation::FunctionCall { comp, .. } => {
+                connections_graph::record_ignored_call_equation(ctx, comp);
+            }
             ast::Equation::Empty
             | ast::Equation::Connect { .. }
             | ast::Equation::Assert { .. }
-            | ast::Equation::When(_)
-            | ast::Equation::FunctionCall { .. } => {
+            | ast::Equation::When(_) => {
                 // Skip these - they don't contribute to regular flat equations:
                 // - Connect: handled separately in connections module
                 // - Assert: runtime checks, not equation system
                 // - When: handled separately by flatten_when_equation
-                // - FunctionCall: typically assert(), Modelica.Utilities.*, etc.
             }
         }
     }

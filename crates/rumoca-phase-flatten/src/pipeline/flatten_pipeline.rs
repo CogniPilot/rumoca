@@ -1142,6 +1142,7 @@ pub(crate) fn finalize_flat_model(
     flat.enumeration_declarations = enum_literals::collect_enumeration_declarations(tree, flat);
     flat.package_constant_ambiguities = ctx.take_package_constant_ambiguities();
     crate::postprocess::split_partly_differentiated_arrays(flat)?;
+    flat.ignored_call_equations = ctx.ignored_call_equations.take().into_values().collect();
     if options.simplify_variable_names {
         name_simplify::simplify_flat_names(flat)?;
     }
