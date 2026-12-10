@@ -1881,7 +1881,7 @@ fn strict_dae_recovery_string_api_matches_detailed_summary() {
 }
 
 #[test]
-fn omitted_outputless_equations_report_the_reporter_call_once() {
+fn outputless_call_equations_are_evaluated_or_reported_once() {
     let mut session = Session::default();
     session
         .add_document(
@@ -1893,12 +1893,22 @@ package P1f
   algorithm
     assert(x < 0.5, "x passed 0.5");
   end check;
+  function spin
+    input Real x;
+  protected
+    Real y = x;
+  algorithm
+    while y > 1 loop
+      y := y / 2;
+    end while;
+  end spin;
 end P1f;
 
 model P1
   Real x = time;
 equation
   P1f.check(time);
+  P1f.spin(time);
 end P1;
 
 model TwoInstances
@@ -1916,15 +1926,20 @@ end TwoInstances;
             .expect("warnings do not refuse the model");
         let after_compile = session.compile_model_diagnostics(model);
         for diagnostics in [before_compile, after_compile] {
-            let warnings: Vec<_> = diagnostics
-                .diagnostics
-                .iter()
-                .filter(|diagnostic| diagnostic.code.as_deref() == Some("WF002"))
-                .collect();
-            assert_eq!(warnings.len(), 1, "{model}: {diagnostics:?}");
-            assert!(!warnings[0].is_error());
-            assert!(warnings[0].message.contains("P1f.check"));
-            assert!(warnings[0].message.contains("its checks do not run"));
+            let with_code = |code: &str| -> Vec<_> {
+                diagnostics
+                    .diagnostics
+                    .iter()
+                    .filter(|diagnostic| diagnostic.code.as_deref() == Some(code))
+                    .collect()
+            };
+            // `check` is evaluated, so its checks run and it is not reported.
+            assert!(with_code("WF002").is_empty(), "{model}: {diagnostics:?}");
+            let unevaluated = with_code("WD002");
+            assert_eq!(unevaluated.len(), 1, "{model}: {diagnostics:?}");
+            assert!(!unevaluated[0].is_error());
+            assert!(unevaluated[0].message.contains("P1f.spin"));
+            assert!(!unevaluated[0].message.contains("P1f.check"));
         }
     }
 }
