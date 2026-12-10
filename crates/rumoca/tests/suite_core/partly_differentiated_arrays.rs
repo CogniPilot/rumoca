@@ -231,3 +231,53 @@ end LoopDerivative;",
         );
     }
 }
+
+/// Attributes given by a parameter array, or by an expression of one, give
+/// each element variable its own element: `s[2]` for `start = s`, and the
+/// expression indexed for `start = 2 * h`.
+#[test]
+fn element_attributes_bound_to_array_expressions_take_their_element() {
+    let source = "model P
+  parameter Real s[3] = {0, 0.5, 0};
+  parameter Real h[3] = {0, 0.25, 0};
+  Real Q[3](start = s, fixed = {false, true, false});
+  Real G[3](start = 2 * h, fixed = {false, true, false});
+  Real H[2](each start = 1, each fixed = true);
+equation
+  Q[1] = 1;
+  Q[3] = 2 + time;
+  der(Q[2]) = H[1] - H[2];
+  der(H[1]) = Q[1] - Q[2];
+  der(H[2]) = Q[2] - Q[3];
+  G[1] = 0;
+  G[3] = 0;
+  der(G[2]) = 0;
+end P;
+";
+    let compiled = Compiler::new()
+        .model("P")
+        .compile_str(source, "partly_differentiated_attributes.mo")
+        .unwrap_or_else(|error| panic!("P should compile: {error:#}"));
+    let sim = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.5,
+            dt: Some(0.05),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("P should simulate: {error:#}"));
+    for (time, name, value) in [
+        (0.0, "Q[2]", 0.5),
+        (0.5, "Q[2]", 0.7600740600812905),
+        (0.5, "H[2]", 0.1681984642903825),
+        (0.0, "G[2]", 0.5),
+        (0.5, "G[2]", 0.5),
+    ] {
+        let got = value_at(&sim, name, time);
+        assert!(
+            (got - value).abs() < 1.0e-4,
+            "{name}({time}) = {got}, expected {value}"
+        );
+    }
+}
