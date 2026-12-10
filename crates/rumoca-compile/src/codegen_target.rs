@@ -189,6 +189,10 @@ pub struct TargetCapabilities {
     pub events: Option<bool>,
     /// Solve target executes a certified single-pass periodic clock partition.
     pub periodic_sample_events: Option<bool>,
+    /// The target walks the issued clock-partition order, refreshing computed
+    /// clock intermediates before the owners that read them. Without it a
+    /// problem whose intermediates are not seeded literals is refused.
+    pub clock_partition_intermediates: Option<bool>,
     /// A Flat template renders `algorithm` / `initial algorithm` sections.
     /// Declared `false`, a model carrying either is refused instead of being
     /// emitted without them.
@@ -1041,6 +1045,15 @@ pub fn validate_solve_target_capabilities_with_calls(
         && rumoca_ir_solve::solve_has_clocks(solve)
     {
         unsupported_feature(manifest, "clocks", "clock partition entries present")?;
+    }
+    if capabilities.clock_partition_intermediates != Some(true)
+        && rumoca_ir_solve::solve_has_computed_clock_intermediates(solve)
+    {
+        unsupported_feature(
+            manifest,
+            "clock_partition_intermediates",
+            "a clock partition refreshes computed intermediates",
+        )?;
     }
     let mut inventory = solve.compute_node_counts();
     inventory.add_assign(solve.initialization.residual().compute_node_counts());

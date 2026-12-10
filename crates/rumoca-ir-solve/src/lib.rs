@@ -111,8 +111,8 @@ pub use exact_initial_values::{
 pub use fault::{FaultClass, FaultKind};
 pub use feature_query::{
     SolveEventClass, SolveFrameForm, frame_cells_bound, solve_event_class, solve_has_clocks,
-    solve_has_events, solve_has_initialization, solve_has_runtime_events,
-    solve_initialization_is_explicit,
+    solve_has_computed_clock_intermediates, solve_has_events, solve_has_initialization,
+    solve_has_runtime_events, solve_initialization_is_explicit,
 };
 pub use initial_values::{SolveInitialValueRun, SolveInitialValues, SolveInitialValuesError};
 pub use layout::{

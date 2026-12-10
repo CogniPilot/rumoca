@@ -13,6 +13,7 @@
 //! delays, structured updates, and event transactions are refused here.
 
 mod clock_assertions;
+mod clock_walk;
 mod entry;
 mod guarded_settle;
 mod surface;
@@ -38,6 +39,12 @@ pub struct ScalarEventProfile {
     seed_rows: Vec<crate::InitialSeedRow>,
     /// Literals to restore when a host can write the entire parameter vector.
     seeded_clock_literals: Vec<crate::SeededClockLiteral>,
+    /// The clocked pass in issued clock-partition order: guarded owners and
+    /// the intermediates they read, each step seeing what an earlier one wrote.
+    clock_walk: Vec<clock_walk::ClockWalkStep>,
+    /// The clocks of the walk's steps: an instant on which none of them ticks
+    /// runs no step, so the clocked pass is skipped there.
+    clock_walk_clocks: Vec<usize>,
     /// Destination and source of every pre binding, in binding order.
     pre_bindings: Vec<PreLane>,
     /// Event-entry storage for the C projection of this profile.
@@ -102,6 +109,11 @@ pub struct ScalarEventProfile {
     /// The compact input snapshot for a clock whose inner settle can reuse a
     /// successful guarded pass at identical coordinates.
     guarded_settle_replay: Option<guarded_settle::GuardedSettleReplay>,
+    /// The clocked pass runs once per event, in the first settle pass, as the
+    /// runtime solves a clock partition once per tick (MLS App B): the walk
+    /// already reads every same-tick value current, so a later settle pass
+    /// would only recompute it.
+    clocked_once: bool,
     /// The clocked RHS reads the same coordinate on each inner settle pass.
     /// Keep settling derived equations without reevaluating the guarded RHS.
     repeatable_guarded_rhs: bool,
@@ -239,7 +251,11 @@ fn scalar_event_profile_inner(
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
-    let repeatable_guarded_rhs = repeatable_guarded_rhs(problem);
+    let clock_walk = clock_walk::derive(discrete)?;
+    let clocked_once = !clock_walk.is_empty();
+    let clock_walk_clocks = clock_walk::clocks(&clock_walk, discrete);
+    // Running the clocked pass once subsumes reusing its first result.
+    let repeatable_guarded_rhs = !clocked_once && repeatable_guarded_rhs(problem);
     Ok(ScalarEventProfile {
         has_quotient_memory: discrete
             .row_roles
@@ -247,6 +263,8 @@ fn scalar_event_profile_inner(
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
         seed_rows: seed_rows(problem)?,
         seeded_clock_literals,
+        clock_walk,
+        clock_walk_clocks,
         surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,
         entry: entry::EventEntryStorage::new(
@@ -286,11 +304,12 @@ fn scalar_event_profile_inner(
         condition_memories: events.condition_memory_parameter_indices.clone(),
         schedule: discrete.event_iteration_plan.schedule.clone(),
         single_pass: problem.single_pass_clock_partition(),
-        guarded_settle_replay: if repeatable_guarded_rhs {
+        guarded_settle_replay: if repeatable_guarded_rhs || clocked_once {
             None
         } else {
             guarded_settle::GuardedSettleReplay::derive(problem)
         },
+        clocked_once,
         repeatable_guarded_rhs,
         covered_clock_assertion_programs: clock_assertions::covered_programs(problem),
         root_neighborhoods: crate::root_neighborhoods(&events.root_conditions)
@@ -508,21 +527,21 @@ fn action_clock_lanes(problem: &crate::SolveProblem) -> Result<Vec<Option<usize>
     Ok(owners.into_iter().map(Option::flatten).collect())
 }
 
+/// The seeded literals a host that rewrites the whole parameter vector
+/// restores. The clocked walk refreshes every intermediate on its tick, so a
+/// computed intermediate needs none; a target that does not run the walk is
+/// refused at its `clock_partition_intermediates` capability.
 fn admitted_clock_literals(
     problem: &SolveProblem,
     seeds_before_initial_event: bool,
 ) -> Result<Vec<crate::SeededClockLiteral>, &'static str> {
-    if problem.discrete.clock_partition_intermediates.is_empty() {
+    if problem.discrete.clock_partition_intermediates.is_empty() || !seeds_before_initial_event {
         return Ok(Vec::new());
     }
-    let refusal = "the scalar event profile requires a seeded literal for each clock intermediate";
-    if !seeds_before_initial_event {
-        return Err(refusal);
-    }
-    problem
+    Ok(problem
         .seeded_clock_literals()
         .map_err(|_| "the clock partition order is not checked")?
-        .ok_or(refusal)
+        .unwrap_or_default())
 }
 
 fn refuse_unsupported_owners(problem: &SolveProblem) -> Result<(), &'static str> {

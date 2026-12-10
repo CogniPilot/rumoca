@@ -46,6 +46,9 @@ events = false
 static_assertions = true
 runtime_events = false
 clocks = true
+# The shared scalar-events template walks the issued clock-partition order,
+# refreshing computed intermediates before their readers (clock_walk).
+clock_partition_intermediates = true
 dynamic_ranges = false
 dynamic_derivative_subscripts = false
 forward_ad = false

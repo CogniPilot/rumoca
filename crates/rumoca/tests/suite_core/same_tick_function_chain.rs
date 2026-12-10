@@ -110,20 +110,29 @@ fn nested_sampled_input_reads_the_current_external_value() {
 }
 
 #[test]
-fn a_computed_discrete_input_still_requires_its_tick_refresh() {
+fn a_computed_discrete_input_is_refreshed_by_the_clocked_walk() {
+    let model = "NestedSampledInput";
     let compiled = nested_input_source(
         &SAMPLED_INPUT_ALIAS.replace("child(enabled=enabled)", "child(enabled=not enabled)"),
     );
     let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
     assert!(!problem.discrete.clock_partition_intermediates.is_empty());
     assert_eq!(problem.seeded_clock_literals().unwrap(), None);
-    assert!(rumoca_ir_solve::fmi::scalar_event_profile(&problem).is_err());
+    // The C profile walks the issued order and refreshes the intermediate on
+    // its tick, so no seeded literal is needed.
+    rumoca_ir_solve::fmi::scalar_event_profile(&problem)
+        .expect("the clocked walk refreshes the computed intermediate");
+    rumoca_sim::lower_fmi_c_export_component(&compiled.dae)
+        .unwrap()
+        .into_codegen_view()
+        .try_c()
+        .expect("the C component runs the clocked walk");
+    // A target that does not declare the walk is refused, not left stale.
+    let refusal = rumoca::render_target_files(&compiled, model, "rust-fixed-ode", None)
+        .expect_err("rust-fixed-ode does not walk clock intermediates");
     assert!(
-        rumoca_sim::lower_fmi_c_export_component(&compiled.dae)
-            .unwrap()
-            .into_codegen_view()
-            .try_c()
-            .is_err()
+        format!("{refusal:#}").contains("clock_partition_intermediates"),
+        "refused for an unexpected reason: {refusal:#}"
     );
 }
 
@@ -154,9 +163,11 @@ fn nested_sampled_input_accepts_its_seeded_literal_binding() {
     let mut shared = problem.clone();
     shared.events.delays.value_parameter_indices.push(index);
     assert_eq!(shared.seeded_clock_literals().unwrap(), None);
-    // Generic profile consumers do not necessarily seed their storage before
-    // the first event (which may include a sample at the start time).
-    assert!(rumoca_ir_solve::fmi::scalar_event_profile(&problem).is_err());
+    // A profile consumer that does not seed its storage before the first event
+    // (which may include a sample at the start time) still reads the literal
+    // current: the clocked walk refreshes it on its tick.
+    rumoca_ir_solve::fmi::scalar_event_profile(&problem)
+        .expect("the clocked walk refreshes the literal intermediate");
     rumoca_sim::lower_fmi_c_export_component(&compiled.dae)
         .unwrap()
         .into_codegen_view()

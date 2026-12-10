@@ -103,6 +103,14 @@ pub fn solve_has_clocks(problem: &SolveProblem) -> bool {
             .any(|update| update.clock_owner.is_some())
 }
 
+/// Whether a clock partition refreshes an intermediate that is not a seeded
+/// literal, so a target must run the issued clocked walk to read it current.
+#[must_use]
+pub fn solve_has_computed_clock_intermediates(problem: &SolveProblem) -> bool {
+    !problem.discrete.clock_partition_intermediates.is_empty()
+        && !matches!(problem.seeded_clock_literals(), Ok(Some(_)))
+}
+
 /// Whether the checked problem carries an initialization owner.
 #[must_use]
 pub fn solve_has_initialization(problem: &SolveProblem) -> bool {

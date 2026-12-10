@@ -109,6 +109,20 @@ equation
   end when;
 end RootJustBeforeTimeEvent;
 
+model TickRefresh
+  discrete Real a(start = 0, fixed = true);
+  discrete Real r(start = 0, fixed = true);
+  Integer k;
+equation
+  when sample(0, 0.1) then
+    a = pre(a) + 1;
+  end when;
+  k = integer(a) + 1;
+  when sample(0, 0.2) then
+    r = k;
+  end when;
+end TickRefresh;
+
 model AssertOnTime
   Real x(start = 0, fixed = true);
 equation
@@ -498,4 +512,20 @@ fn packaged_fmi_assertions_on_time_and_states_hold_and_fail_like_the_simulation(
             );
         }
     }
+}
+
+/// An always-active discrete definition read by a sampled producer at the same
+/// tick is a clock-partition intermediate: the component refreshes it in the
+/// issued order before the reader, on the reader's clock only, so `r` takes
+/// this tick's `k` (MLS 8.6), as the simulation does.
+#[test]
+fn packaged_fmi_clock_intermediates_are_refreshed_before_their_readers() {
+    assert_cases_agree(&[Case {
+        model: "TickRefresh",
+        variables: &["a", "k", "r"],
+        stop: 1.0,
+        interval: 0.05,
+        input: &[],
+        reference: Reference::Simulation,
+    }]);
 }

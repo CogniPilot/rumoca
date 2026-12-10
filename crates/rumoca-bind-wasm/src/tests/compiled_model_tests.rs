@@ -270,7 +270,7 @@ fn compiled_model_exposes_checked_clock_intermediates() {
     let _guard = session_test_guard();
     let source = "model Alias Real x(start=0,fixed=true); discrete Integer fast(start=0,fixed=true); Integer alias; Integer slow(start=0,fixed=true); equation der(x)=1; alias=fast+10; when sample(0,.1) then fast=pre(fast)+1; end when; when sample(0,.2) then slow=alias; end when; end Alias;";
     let model = compile_with_options(source, "Alias", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"intermediates.json\"\ntemplate = \"intermediates.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\nclock_partition_intermediates = true\n[[files]]\npath = \"intermediates.json\"\ntemplate = \"intermediates.jinja\"\n";
     let template = "{{ solve.discrete.clock_partition_intermediate_plan.stored_output_count }}\n{{ solve.discrete.clock_partition_intermediate_targets|tojson }}\n{{ solve.discrete.clock_partition_intermediate_clocks|tojson }}";
     let files = model
         .render_files(
