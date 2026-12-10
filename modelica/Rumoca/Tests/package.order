@@ -52,6 +52,7 @@ PositionLoopStabilityTests
 ManualGuidanceTests
 ManualGuidanceDynamics
 GeodesyTests
+GNSSTests
 GeneralRelativityTests
 GeneralRelativityCurvatureTests
 GeneralRelativityGeometryTests

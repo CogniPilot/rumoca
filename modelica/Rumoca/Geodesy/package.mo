@@ -8,6 +8,39 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     Real altitude_m = 0.0 "Reference altitude above the datum [m]";
   end GeodeticOrigin;
 
+  function wgs84Ecef "Position in the WGS84 Earth-centered, Earth-fixed frame"
+    input GeodeticOrigin origin;
+    output Real position[3](each unit="m");
+  protected
+    constant Real a(unit="m") = 6378137.0;
+    constant Real flattening = 1/298.257223563;
+    constant Real eSquared = flattening*(2-flattening);
+    Real latitude(unit="rad");
+    Real longitude(unit="rad");
+    Real primeVertical(unit="m");
+  algorithm
+    latitude := origin.latitude_deg*Modelica.Constants.pi/180;
+    longitude := origin.longitude_deg*Modelica.Constants.pi/180;
+    primeVertical := a/sqrt(1-eSquared*sin(latitude)^2);
+    position := {(primeVertical+origin.altitude_m)*cos(latitude)*cos(longitude),
+                 (primeVertical+origin.altitude_m)*cos(latitude)*sin(longitude),
+                 ((1-eSquared)*primeVertical+origin.altitude_m)*sin(latitude)};
+  end wgs84Ecef;
+
+  function ecefToEnuRotation "Rotate ECEF displacement into local east, north, up"
+    input GeodeticOrigin origin;
+    output Real rotation[3,3];
+  protected
+    Real latitude(unit="rad");
+    Real longitude(unit="rad");
+  algorithm
+    latitude := origin.latitude_deg*Modelica.Constants.pi/180;
+    longitude := origin.longitude_deg*Modelica.Constants.pi/180;
+    rotation := [-sin(longitude),cos(longitude),0;
+                 -sin(latitude)*cos(longitude),-sin(latitude)*sin(longitude),cos(latitude);
+                  cos(latitude)*cos(longitude), cos(latitude)*sin(longitude),sin(latitude)];
+  end ecefToEnuRotation;
+
   function localNorthEastToLatLon
     "Great-circle projection of a local north/east offset to geodetic lat/lon"
     input Real lat0_deg "Reference latitude [deg]";

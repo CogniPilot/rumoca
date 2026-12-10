@@ -36,6 +36,7 @@ model All "Complete Modelica assertion suite"
   Tests.BezierTests bezier;
   Tests.OptimizationTests optimization;
   Tests.GeodesyTests geodesy;
+  Tests.GNSSTests gnss;
   Tests.MultirotorInnerLoopTests multirotorInnerLoop;
   Tests.Cubs2EstimatorTests cubs2Estimator;
   Tests.DynamicsTests.Suite dynamics;
