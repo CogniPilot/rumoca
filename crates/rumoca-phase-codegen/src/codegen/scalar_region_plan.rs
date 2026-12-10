@@ -225,6 +225,7 @@ impl Object for PlanRegionOpValue {
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         let op = &self.region.region.ops()[self.index];
+        let targets = self.region.targets[self.index].as_deref();
         match key.as_str()? {
             "boolean_call" => self
                 .region
@@ -242,11 +243,16 @@ impl Object for PlanRegionOpValue {
                 self.index,
                 op,
             )),
-            field => super::scalar_program_plan::op_field(
-                op,
-                self.region.targets[self.index].as_deref(),
-                field,
-            ),
+            "output_span" if matches!(op, solve::LinearOp::StoreOutputRange { .. }) => {
+                let targets = targets?;
+                Some(minijinja::context! {
+                    start => *targets.first()?,
+                    stride => 1,
+                    descending => false,
+                    count => targets.len(),
+                })
+            }
+            field => super::scalar_program_plan::op_field(op, targets, field),
         }
     }
 
@@ -347,6 +353,50 @@ mod tests {
             ),
             "1|condition,result|ops,register_count:3;true;true;true;true\
              |ops,register_count:1;true;true|2|0|true"
+        );
+    }
+
+    #[test]
+    fn nested_ranges_issue_compact_local_output_spans() {
+        use solve::LinearOp as Op;
+
+        let condition = vec![Op::Const { dst: 0, value: 1.0 }, Op::StoreOutput { src: 0 }];
+        let result = vec![
+            Op::TensorLoad {
+                dst_start: 0,
+                input: solve::TensorInputKind::P,
+                input_start: 0,
+                count: 16,
+                seed_start: None,
+                lanes: 1,
+            },
+            Op::StoreOutput { src: 1 },
+            Op::StoreOutputRange {
+                start: 0,
+                count: 8,
+                stride: 2,
+            },
+        ];
+        let program = solve::FunctionConditionalProgram::checked(
+            0,
+            [9],
+            [(condition, result.clone())],
+            result,
+        )
+        .unwrap();
+        assert_eq!(
+            render(
+                Arc::new(program),
+                concat!(
+                    "{% for region in [arms[0].result, fallback] %}",
+                    "{% set op = region.ops[2] %}",
+                    "{{ region.ops[1].output_span is undefined }}:{{ op.output_span.start }}",
+                    ":{{ op.output_span.stride }}:{{ op.output_span.descending }}",
+                    ":{{ op.output_span.count }}:{{ op.stride }};",
+                    "{% endfor %}",
+                )
+            ),
+            "true:1:1:false:8:2;true:1:1:false:8:2;"
         );
     }
 
