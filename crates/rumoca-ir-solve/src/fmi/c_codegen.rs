@@ -1,6 +1,5 @@
 //! Consuming C profiles retain the checked component and its indicator order.
 
-#[path = "reusable_pure_calls.rs"]
 mod reusable_pure_calls;
 mod typed_capabilities;
 
