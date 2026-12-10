@@ -23,12 +23,15 @@ model RollerSkates "Rigid-jaw MicroDuck with passive Pollen inline skates"
     parameter Real axleRotation(unit="deg")=0 "Fixed rotation about the ankle Y axis";
     parameter Real radius(unit="m")=.015;
     parameter Real halfWidth(unit="m")=.004;
-    input Real groundHeight(unit="m");
+    parameter Real bearingDamping(unit="N.m.s/rad")=0 "Viscous bearing loss between the tire and its axle";
+    input Real groundHeight(unit="m") "World z intercept of the ground plane at x = y = 0";
+    input Real groundSlope[2]={0,0} "dz/dx and dz/dy of the ground plane; zero is horizontal";
     input Real additionalForce[3](each unit="N")=zeros(3);
     input Real additionalMoment[3](each unit="N.m")=zeros(3);
     MB.Interfaces.Frame_a ankle;
     MB.Parts.FixedRotation axle(r=axlePosition,n={0,1,0},angle=axleRotation,animation=false);
     MB.Joints.Revolute bearing(n={0,0,1},armature=1e-4,phi(fixed=true),w(fixed=true),animation=false);
+    Modelica.Mechanics.Rotational.Components.Damper bearingLoss(d=bearingDamping);
     MB.Parts.Body tire(m=.00447401,I_11=2.8556e-7,I_22=2.8556e-7,I_33=5.3687e-7,I_31=-6e-12,animation=false);
     MB.Forces.WorldForceAndTorque contact(animation=false);
     output Real centre[3](each unit="m") "Wheel centre in ENU";
@@ -40,6 +43,8 @@ model RollerSkates "Rigid-jaw MicroDuck with passive Pollen inline skates"
   equation
     connect(ankle,axle.frame_a);
     connect(axle.frame_b,bearing.frame_a);
+    connect(bearingLoss.flange_a,bearing.axis);
+    connect(bearingLoss.flange_b,bearing.support);
     connect(bearing.frame_b,tire.frame_a);
     connect(tire.frame_a,contact.frame_b);
     centre=tire.r_0;
@@ -47,12 +52,11 @@ model RollerSkates "Rigid-jaw MicroDuck with passive Pollen inline skates"
     velocity=tire.v_0;
     angularVelocity=toWorld*tire.frame_a.R.w;
     axis=toWorld[:,3];
-    (arm,force)=Collision.rollingCylinderContact(centre,axis,velocity,angularVelocity,
-      groundHeight,radius,halfWidth,1500,7,.0001,.035,.012);
+    (arm,force,normalForce)=Collision.rollingCylinderContact(centre,axis,velocity,angularVelocity,
+      groundHeight,radius,halfWidth,1500,7,.0001,.035,.012,groundSlope);
     probe=centre+arm;
     contact.force=force+additionalForce;
     contact.torque=cross(arm,force)+additionalMoment;
-    normalForce=force[3];
     axleRate=bearing.w;
   end PassiveWheel;
 equation

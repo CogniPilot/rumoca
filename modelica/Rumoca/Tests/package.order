@@ -93,6 +93,7 @@ MultiBodyLieTests
 MicroduckTests
 MicroduckSceneTests
 CollisionTests
+RollingContactTests
 WorldContactTests
 MeshContactTests
 MarinePhysicsTests

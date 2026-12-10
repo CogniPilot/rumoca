@@ -794,30 +794,37 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
     end for;
   end convexMeshSceneWrench;
 
-  function rollingCylinderContact "Compliant tread contact against a horizontal plane"
+  function rollingCylinderContact "Compliant tread contact against a terrain plane"
     input Real centre[3](each unit="m"), axis[3] "Wheel centre and unit axle in world axes";
     input Real velocity[3](each unit="m/s"), angularVelocity[3](each unit="rad/s");
-    input Real groundHeight(unit="m"), radius(unit="m"), halfWidth(unit="m");
+    input Real groundHeight(unit="m") "World z intercept of the ground plane at x = y = 0";
+    input Real radius(unit="m"), halfWidth(unit="m");
     input Real stiffness(unit="N/m"), damping(unit="s/m"), eps(unit="m");
     input Real rollSpeed(unit="m/s"), lateralSpeed(unit="m/s") "Slip scales in the two tread directions";
+    input Real groundSlope[2] "dz/dx and dz/dy of the ground plane; zero is horizontal";
     output Real arm[3](each unit="m"), force[3](each unit="N");
+    output Real normal(unit="N") "Load along the ground normal";
   protected
-    Real radial[3], rolling[3], lateral[3], contactVelocity[3];
-    Real horizontal, penetration, normal, slipForward, slipSide;
+    Real n[3], radial[3], rolling[3], lateral[3], contactVelocity[3];
+    Real axial, span, penetration, slipForward, slipSide;
   algorithm
-    horizontal := sqrt(axis[1]^2+axis[2]^2+1e-10);
-    radial := {0,0,1}-axis[3]*axis;
-    arm := -radius*radial/horizontal-halfWidth*axis[3]*axis/sqrt(axis[3]^2+.04^2);
-    penetration := groundHeight-centre[3]-arm[3];
+    n := {-groundSlope[1],-groundSlope[2],1}/sqrt(1+groundSlope*groundSlope);
+    axial := axis*n;
+    radial := n-axial*axis;
+    span := sqrt(radial*radial+1e-10);
+    // Support of the tire cylinder in the plane-normal direction.
+    arm := -radius*radial/span-halfWidth*axial*axis/sqrt(axial^2+.04^2);
+    penetration := groundHeight*n[3]-(centre+arm)*n;
     force := zeros(3);
+    normal := 0;
     if penetration> -50*eps then
       contactVelocity := velocity+cross(angularVelocity,arm);
-      normal := stiffness*contactSoftplus(penetration,eps)*contactSoftplus(1-damping*contactVelocity[3],.05);
-      rolling := {axis[2],-axis[1],0}/horizontal;
-      lateral := {-rolling[2],rolling[1],0};
+      normal := stiffness*contactSoftplus(penetration,eps)*contactSoftplus(1-damping*(contactVelocity*n),.05);
+      rolling := cross(axis,n)/span;
+      lateral := cross(n,rolling);
       slipForward := (contactVelocity*rolling)/rollSpeed;
       slipSide := (contactVelocity*lateral)/lateralSpeed;
-      force := {0,0,normal}-normal*(slipForward*rolling+slipSide*lateral)/sqrt(1+slipForward^2+slipSide^2);
+      force := normal*n-normal*(slipForward*rolling+slipSide*lateral)/sqrt(1+slipForward^2+slipSide^2);
     end if;
   end rollingCylinderContact;
 

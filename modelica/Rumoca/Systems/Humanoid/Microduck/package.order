@@ -20,3 +20,6 @@ RollerSkates
 PolicyInterface
 WalkingSignals
 System
+ObstacleContact
+SelfContact
+SkateWheels
