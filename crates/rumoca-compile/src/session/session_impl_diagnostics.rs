@@ -756,6 +756,38 @@ fn ignored_call_equation_warnings(
     })
 }
 
+/// One WD002 warning per discrete-valued definition that the DAE accepted as
+/// an observation (SPEC_0022 EXPR-012): its value is not a discrete-time
+/// expression and nothing reads the variable, so it is evaluated at every
+/// output point instead of changing only at events (MLS 3.7 §3.8.5).
+fn observed_definition_warnings(model: &dae::Dae) -> Vec<CommonDiagnostic> {
+    model.inspect(|view| {
+        (0..view.discrete_value_owner_count())
+            .filter_map(|index| view.discrete_value_owner(view.discrete_value_owner_id(index)?))
+            .filter(|owner| owner.observed())
+            .map(|owner| {
+                let names = owner
+                    .targets()
+                    .iter()
+                    .filter_map(|target| view.variable(target.variable().into()))
+                    .map(|variable| format!("`{}`", variable.name()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                CommonDiagnostic::warning(
+                    "WD002",
+                    format!(
+                        "{names} is discrete-valued, but its definition is not a discrete-time \
+                         expression and nothing reads it, so it is an observation evaluated at \
+                         every output point and generates no event (MLS 3.7 §3.8.5)"
+                    ),
+                    PrimaryLabel::new(owner.provenance().span())
+                        .with_message("continuous-time definition of a discrete-valued variable"),
+                )
+            })
+            .collect()
+    })
+}
+
 fn build_model_diagnostics_for_dae_model(
     tree: &ast::ClassTree,
     model_name: &str,
@@ -777,6 +809,7 @@ fn build_model_diagnostics_for_dae_model(
             collected.extend(ignored_call_equation_warnings(
                 &artifact.flat.ignored_call_equations,
             ));
+            collected.extend(observed_definition_warnings(&artifact.dae));
         }
         DaeModelOutcome::NeedsInner {
             missing_inners,
