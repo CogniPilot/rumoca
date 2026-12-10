@@ -116,7 +116,7 @@ impl ProjectionModuleState {
         };
         let emitter = &mut state.emitter;
         emitter.conditional_scope = Some(scope);
-        emitter.conditional_functions = std::mem::take(&mut state.scopes[scope].functions);
+        emitter.conditional_functions.owned = std::mem::take(&mut state.scopes[scope].functions);
         let name = format!(
             "rumoca_projection_{}_application_{}",
             application.block_index(),
@@ -124,7 +124,7 @@ impl ProjectionModuleState {
         );
         state.applications += 1;
         let defined = define_projection_application(emitter, application, &name);
-        state.scopes[scope].functions = std::mem::take(&mut emitter.conditional_functions);
+        state.scopes[scope].functions = std::mem::take(&mut emitter.conditional_functions.owned);
         defined
     }
 }
