@@ -357,9 +357,19 @@ fn compiled_model_exposes_checked_delay_programs() {
 #[test]
 fn compiled_model_exposes_checked_manifold_derivatives() {
     let _guard = session_test_guard();
-    let source = r#"model Quaternion Real Q[4](start={1,0,0,0}); parameter Real w1=0.1,w2=0.2,w3=0.3; equation der(Q[1])=0.5*(-Q[2]*w1-Q[3]*w2-Q[4]*w3); der(Q[2])=0.5*(Q[1]*w1+Q[3]*w3-Q[4]*w2); der(Q[3])=0.5*(Q[1]*w2-Q[2]*w3+Q[4]*w1); Q*Q=1; end Quaternion;"#;
-    let model =
-        compile_with_options(source, "Quaternion", r#"{"representations":["solve"]}"#).unwrap();
+    // A balanced, fully differentiated model with a retained state constraint.
+    let source = r#"
+model Pinned
+  Real x(start=1,fixed=true);
+  Real z(start=0,fixed=true);
+  Real lambda;
+equation
+  der(x) = lambda*x;
+  der(z) = 1 - z;
+  x*x*x = 1;
+end Pinned;
+"#;
+    let model = compile_with_options(source, "Pinned", r#"{"representations":["solve"]}"#).unwrap();
     let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\n[[files]]\npath = \"manifold.json\"\ntemplate = \"manifold.jinja\"\n";
     let template = "{{ solve.continuous.manifold_residual.scalar_plan.stored_output_count }}|{{ solve.artifacts.continuous.manifold_jacobian_v.scalar_plan.stored_output_count }}|{{ solve.continuous.manifold_projection_plan.blocks|length }}";
     let files = model

@@ -41,8 +41,14 @@ pub(crate) fn split_partly_differentiated_arrays(
             IndexBinderProvenance::Generated => None,
         })
         .collect();
+    let translation_parameters = flat
+        .parameter_branch_selections
+        .iter()
+        .flat_map(|selection| selection.declared_references(flat))
+        .collect();
     let mut operands = DerivativeOperands {
         binder_ids,
+        translation_parameters,
         ..Default::default()
     };
     for equation in flat.equations.iter().chain(&flat.initial_equations) {
@@ -80,7 +86,7 @@ pub(crate) fn split_partly_differentiated_arrays(
     {
         return Err(refusal(
             name,
-            "a derivative subscript depends on a runtime expression rather than a structured loop binder",
+            "a derivative subscript depends on a runtime expression rather than a structured loop binder or translation-fixed parameter",
             *span,
         ));
     }
@@ -140,6 +146,7 @@ struct DerivativeOperands {
     non_literal: FxHashSet<VarName>,
     runtime_indices: FxHashMap<VarName, Span>,
     binder_ids: FxHashSet<DefId>,
+    translation_parameters: FxHashSet<VarName>,
 }
 
 impl DerivativeOperands {
@@ -163,11 +170,12 @@ impl DerivativeOperands {
             };
             let mut refs = SubscriptReferences {
                 binder_ids: &self.binder_ids,
-                has_binder: false,
+                translation_parameters: &self.translation_parameters,
+                has_static_reference: false,
                 has_other: false,
             };
             refs.visit_expression(expr);
-            (!refs.has_binder || refs.has_other).then_some(*span)
+            (!refs.has_static_reference || refs.has_other).then_some(*span)
         })
     }
 }
@@ -189,7 +197,8 @@ impl ExpressionVisitor for DerivativeOperands {
 
 struct SubscriptReferences<'a> {
     binder_ids: &'a FxHashSet<DefId>,
-    has_binder: bool,
+    translation_parameters: &'a FxHashSet<VarName>,
+    has_static_reference: bool,
     has_other: bool,
 }
 
@@ -198,8 +207,9 @@ impl ExpressionVisitor for SubscriptReferences<'_> {
         if name
             .target_def_id()
             .is_some_and(|id| self.binder_ids.contains(&id))
+            || self.translation_parameters.contains(name.var_name())
         {
-            self.has_binder = true;
+            self.has_static_reference = true;
         } else {
             self.has_other = true;
         }
