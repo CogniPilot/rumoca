@@ -154,3 +154,10 @@ Both scenes derive from Bundle Lab (Apache-2.0) and USGS survey data.
 The park uses Indiana GIO leaf-on imagery (CC0). The farm includes Quaternius
 Farm Buildings and Poly Haven Tree Small 02 (CC0). See each world's
 Resources/README.md for the data, scene and preview credits.
+
+City
+----
+City includes materials and geometry from Quaternius Downtown City MegaKit,
+Standard edition (CC0 1.0). See Rumoca/Worlds/City/Resources/README.md for the
+scene layout, archive checksum, and build instructions.
+https://quaternius.com/packs/downtowncitymegakit.html
