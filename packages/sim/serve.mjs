@@ -131,7 +131,9 @@ async function handle(request, response) {
     if (await sendFile(library, file, request, response, 'library')) return;
   }
   if (url.pathname.startsWith('/sim/')) {
-    const file = decodeURIComponent(url.pathname.slice(5));
+    const path = decodeURIComponent(url.pathname.slice(5));
+    // A directory address is its index page.
+    const file = path.endsWith('/') ? path + 'index.html' : path;
     if (file.split('/').some(part => part === '..' || part.startsWith('.'))) {
       response.writeHead(404).end();
       return;

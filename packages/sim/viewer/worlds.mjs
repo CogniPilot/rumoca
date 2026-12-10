@@ -21,6 +21,13 @@ export const worlds = Object.freeze({
       microduck: 'Humanoid.Microduck',
     },
   },
+  city: {
+    model: 'Rumoca.Worlds.City.World',
+    page: './worlds/city/',
+    systems: {
+      defender: 'GroundVehicle.Defender110',
+    },
+  },
 });
 
 const root = new URL('./', import.meta.url);

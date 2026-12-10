@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>City · Rumoca Sim</title>
+<link rel="manifest" href="../../manifest.webmanifest">
+<link rel="stylesheet" href="./city.css">
+</head>
+<body>
+<canvas id="view" aria-label="City simulation"></canvas>
+<main id="startup" aria-live="polite">
+  <h1>City</h1>
+  <p id="startupStatus">Loading the simulation…</p>
+  <a id="startupBack" href="../../" hidden>Back to setup</a>
+</main>
+<output id="readout" aria-label="Vehicle state" hidden></output>
+<p id="keys" hidden>W or ↑ accelerate · S or ↓ brake · A D or ← → steer · Shift boost · R reverse · <a href="../../">Setup</a></p>
+<script type="module" src="./city.mjs"></script>
+</body>
+</html>

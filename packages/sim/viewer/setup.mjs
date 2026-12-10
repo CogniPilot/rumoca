@@ -1,5 +1,5 @@
 import {readScenario, simWorlds, writeScenario} from './scenario.mjs';
-import {launchAddress} from './worlds.mjs';
+import {launchAddress, pageWorld} from './worlds.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('vehiclePicker');
@@ -118,10 +118,19 @@ function initialize(worlds) {
     if (!listed) option.remove();
     else Object.assign(option, {hidden: false, disabled: false, textContent: listed.name});
   }
+  // A world that another page presents has no option in this page's markup.
+  for (const listed of worlds) {
+    if (![...world.options].some(option => option.value === listed.id)) world.add(new Option(listed.name, listed.id));
+  }
+  const here = pageWorld();
 
   function setAvailableSystems() {
     if (!dialog.open) return;
-    const bindings = selected().bindings;
+    const {id, bindings, labels} = selected();
+    // This page's markup lists the systems of its own world only.
+    if (id !== here && ![...vehicles.options].every(option => bindings.has(option.value))) {
+      vehicles.replaceChildren(...[...bindings.keys()].map(system => new Option(labels.get(system), system)));
+    }
     for (const option of vehicles.options) option.disabled = !bindings.has(option.value);
     if (!bindings.has(vehicles.value)) change(vehicles, bindings.keys().next().value);
   }
@@ -131,6 +140,7 @@ function initialize(worlds) {
   const observer = new MutationObserver(setAvailableSystems);
   observer.observe(dialog, {attributes: true, attributeFilter: ['open']});
   observer.observe(vehicles, {childList: true});
+  world.addEventListener('change', setAvailableSystems);
   setAvailableSystems();
   dialog.querySelector('form').addEventListener('submit', event => {
     // A world presented by another page starts there; this page's world starts here.

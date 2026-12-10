@@ -18,8 +18,8 @@ const readSource = entry => {
   return readFile(join(library, entry.source), 'utf8');
 };
 
-// The world table names exactly the systems the pinned viewer presents in each world.
-for (const [id, world] of Object.entries(presented)) {
+// The world table names exactly the systems the pinned viewer presents in each world it presents.
+for (const [id, world] of Object.entries(presented).filter(([, world]) => world.page === './')) {
   assert.deepEqual(Object.keys(world.systems).sort(),
     Object.values(vehicleCatalog).filter(vehicle => vehicle.world === id).map(vehicle => vehicle.id).sort(),
     id + ' lists the systems the viewer presents in it');
@@ -33,6 +33,11 @@ assert.ok(ocean, 'Ocean is launchable');
 assert.equal(ocean.model, 'Rumoca.Worlds.Ocean.World');
 assert.deepEqual([...ocean.bindings.keys()].sort(), Object.keys(presented.ocean.systems).sort(),
   'every Ocean system of the viewer has a catalog system');
+const city = worlds.find(world => world.id === 'city');
+assert.ok(city, 'City is launchable');
+assert.deepEqual([...city.bindings], [['defender', 'Rumoca.Systems.GroundVehicle.Defender110.System']]);
+assert.deepEqual([...city.labels], [['defender', 'Defender 110']]);
+assert.equal(ocean.labels.get('hobie'), 'Hobie 16');
 for (const world of worlds) {
   for (const system of world.bindings.keys()) {
     for (const multiplayer of [false, true]) {

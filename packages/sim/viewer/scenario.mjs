@@ -7,7 +7,8 @@ const environmentContract = /\bextends\s+Rumoca\.Simulation\.PartialEnvironment\
 // systems in the catalog. `readSource` returns the Modelica text of a catalog
 // entry; it is asked only about worlds that have a system.
 export async function simWorlds(catalog, readSource, table = presented) {
-  const variants = new Set(catalog.flatMap(entry => entry.variants.map(variant => variant.model)));
+  // Each system model in the catalog, with the name the catalog gives it.
+  const variants = new Map(catalog.flatMap(entry => entry.variants.map(variant => [variant.model, entry.name])));
   const worlds = await Promise.all(catalog.map(async entry => {
     const id = entry.kind === 'Worlds' && Object.keys(table).find(world => table[world].model === entry.model);
     if (!id) return [];
@@ -16,7 +17,8 @@ export async function simWorlds(catalog, readSource, table = presented) {
       return variants.has(model) ? [[system, model]] : [];
     }));
     if (!bindings.size || !environmentContract.test(await readSource(entry))) return [];
-    return [{id, name: entry.name, model: entry.model, bindings}];
+    const labels = new Map([...bindings].map(([system, model]) => [system, variants.get(model)]));
+    return [{id, name: entry.name, model: entry.model, bindings, labels}];
   }));
   return worlds.flat();
 }
