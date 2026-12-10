@@ -460,27 +460,27 @@ pub(super) unsafe extern "C" fn observe(
     if kind == CALL_ENTER {
         CALL_ENTERS.with(|count| count.set(count.get() + 1));
     }
-    ACTIVE.with(|active| {
-        let pointer = active.get();
-        if pointer.is_null() {
-            return 0;
-        }
-        // SAFETY: execute's guard pins the exclusive carrier until generated code returns.
-        let carrier = unsafe { &mut *pointer };
-        // SAFETY: emitted code passes a pinned source operation or a null root marker.
-        let operation = unsafe { operation.as_ref() };
-        let bits = if width == 0 {
-            &[]
-        } else {
-            // SAFETY: the native compiler proves this initialized tape's exact width.
-            unsafe { std::slice::from_raw_parts(bits, width) }
-        };
-        if carrier.event(kind, owner, operation, bits, ordinal).is_ok() {
-            0
-        } else {
-            super::scratch::FAILURE
-        }
-    })
+    // Only the pointer is read inside the thread-local access, so that access
+    // stays a load on this per-event path instead of a call around the body.
+    let pointer = ACTIVE.with(Cell::get);
+    if pointer.is_null() {
+        return 0;
+    }
+    // SAFETY: execute's guard pins the exclusive carrier until generated code returns.
+    let carrier = unsafe { &mut *pointer };
+    // SAFETY: emitted code passes a pinned source operation or a null root marker.
+    let operation = unsafe { operation.as_ref() };
+    let bits = if width == 0 {
+        &[]
+    } else {
+        // SAFETY: the native compiler proves this initialized tape's exact width.
+        unsafe { std::slice::from_raw_parts(bits, width) }
+    };
+    if carrier.event(kind, owner, operation, bits, ordinal).is_ok() {
+        0
+    } else {
+        super::scratch::FAILURE
+    }
 }
 
 pub(super) fn emit(

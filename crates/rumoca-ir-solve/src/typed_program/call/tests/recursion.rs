@@ -97,6 +97,32 @@ fn mutual_recursion_forms_one_checked_group_that_replays() {
     assert_eq!(replayed, table);
 }
 
+/// The issued frame facts: an owner outside any group reserves its own frame
+/// plus its callees'; a recursive group reserves its depth limit times its
+/// largest member frame (these members call nothing outside the group), and
+/// the table's largest reservation is the largest of them.
+#[test]
+fn frame_reservations_cover_a_recursive_group_at_its_depth_limit() {
+    let table = mutual_table();
+    let [group] = table.recursive_groups() else {
+        panic!("one recursive group");
+    };
+    let passthrough = table.owners()[0].id();
+    assert_eq!(
+        table.frame_reservation(passthrough),
+        table.frame_cells(passthrough)
+    );
+    let bound = u64::from(group.depth_limit()) * group.frame_cells();
+    for owner in &table.owners()[1..] {
+        assert!(table.frame_cells(owner.id()).unwrap() <= group.frame_cells());
+        assert_eq!(table.frame_reservation(owner.id()), Some(bound));
+    }
+    assert_eq!(
+        table.largest_frame_reservation(),
+        bound.max(table.frame_cells(passthrough).unwrap())
+    );
+}
+
 #[test]
 fn deployment_admission_does_not_require_c_execution_admission() {
     use crate::fmi::{FmiComponent, FmiDeploymentCapabilities};
@@ -327,4 +353,32 @@ fn group_identity_reuse_is_refused() {
         error,
         SolveProgramConstructionError::DuplicateCallIdentity { .. }
     ));
+}
+
+/// The issued frame bound of a program counts its registers, each written
+/// range and each pure call's argument tape, and the tangent form doubles it.
+#[test]
+fn a_program_frame_bound_counts_registers_written_ranges_and_argument_tapes() {
+    let table = mutual_table();
+    let program = [
+        crate::LinearOp::LoadY { dst: 0, index: 0 },
+        crate::LinearOp::PureCall {
+            dst_start: 1,
+            input_starts: vec![0].into(),
+            site: table.owners()[1].call_site(),
+        },
+        crate::LinearOp::StoreOutput { src: 1 },
+    ];
+    // Registers 0..2, the load's cell, the call's result and its one-cell
+    // argument tape.
+    let value = crate::frame_cells_bound(&program, crate::SolveFrameForm::Value);
+    assert_eq!(value, 2 + 1 + 1 + 1);
+    assert_eq!(
+        crate::frame_cells_bound(&program, crate::SolveFrameForm::Tangent),
+        2 * value
+    );
+    assert_eq!(
+        crate::frame_cells_bound(&[], crate::SolveFrameForm::Value),
+        0
+    );
 }
