@@ -15,6 +15,9 @@
 //! substituted: the variables exist before any equation is flattened, so
 //! `Q` cannot be born as elements.
 //!
+//! A subscript fixed at translation, such as `Q[n + 1]` or `Q[2:n]` with a
+//! parameter `n`, is evaluated and picks its element variables.
+//!
 //! A runtime subscript on an otherwise partially differentiated array is
 //! refused by name. A resolved structured loop binder can keep the whole-array
 //! role for a family whose interior cells are not materialized. Arrays used in
@@ -103,6 +106,7 @@ pub(crate) fn split_partly_differentiated_arrays(
     if split.is_empty() {
         return Ok(());
     }
+    fold_static_subscripts(flat, &split);
     drop_families_of_split_arrays(flat, &split);
     let elements = split_variables(flat, &split)?;
     let mut rewriter = ElementRewriter {
@@ -544,6 +548,139 @@ fn indexed(expression: &Expression, indices: &[i64], span: Span) -> Expression {
             subscripts,
             span,
         },
+    }
+}
+
+/// Makes the subscripts of a split array literal where the structural
+/// parameters fix them: `Q[n + 1]` becomes `Q[3]`, and a slice `Q[2:n]` or
+/// `Q[:]` the array of the elements it selects.
+struct SubscriptFolder<'a> {
+    flat: &'a flat::Model,
+    split: &'a FxHashMap<VarName, Vec<i64>>,
+}
+
+impl SubscriptFolder<'_> {
+    fn value(&self, expression: &Expression) -> Option<i64> {
+        rumoca_eval_flat::flat_int::try_eval_flat_expr_i64(expression, self.flat, 0)
+    }
+
+    /// The indices that one subscript selects along an axis of `extent`
+    /// elements, and whether it is a slice; `None` if it is not fixed at
+    /// translation or leaves the axis.
+    fn selection(&self, subscript: &Subscript, extent: i64) -> Option<(Vec<i64>, bool)> {
+        let (indices, slice) = self.indices(subscript, extent)?;
+        let inside = indices.iter().all(|index| (1..=extent).contains(index));
+        inside.then_some((indices, slice))
+    }
+
+    fn indices(&self, subscript: &Subscript, extent: i64) -> Option<(Vec<i64>, bool)> {
+        match subscript {
+            Subscript::Index { value, .. } => Some((vec![*value], false)),
+            Subscript::Colon { .. } => Some(((1..=extent).collect(), true)),
+            Subscript::Expr { expr, .. } => match expr.as_ref() {
+                Expression::Range {
+                    start, step, end, ..
+                } => {
+                    let first = self.value(start)?;
+                    let last = self.value(end)?;
+                    let step = match step {
+                        Some(step) => self.value(step)?,
+                        None => 1,
+                    };
+                    if step == 0 {
+                        return None;
+                    }
+                    let mut indices = Vec::new();
+                    let mut index = first;
+                    while (step > 0 && index <= last) || (step < 0 && index >= last) {
+                        indices.push(index);
+                        index += step;
+                    }
+                    Some((indices, true))
+                }
+                other => Some((vec![self.value(other)?], false)),
+            },
+        }
+    }
+}
+
+/// The elements selected by `selections`, one list of indices per axis: one
+/// element reference, or nested array constructors over the sliced axes.
+fn selected(
+    name: &Reference,
+    selections: &[(Vec<i64>, bool)],
+    prefix: &mut Vec<i64>,
+    span: Span,
+) -> Expression {
+    let Some(((indices, slice), rest)) = selections.split_first() else {
+        return Expression::VarRef {
+            name: name.clone(),
+            subscripts: prefix
+                .iter()
+                .map(|index| Subscript::index(*index, span))
+                .collect(),
+            span,
+        };
+    };
+    let element = |index: i64, prefix: &mut Vec<i64>| {
+        prefix.push(index);
+        let expression = selected(name, rest, prefix, span);
+        prefix.pop();
+        expression
+    };
+    if !*slice {
+        return element(indices[0], prefix);
+    }
+    Expression::Array {
+        elements: indices
+            .iter()
+            .map(|index| element(*index, prefix))
+            .collect(),
+        kind: rumoca_core::ArrayConstructor::Array,
+        span,
+    }
+}
+
+impl ExpressionRewriter for SubscriptFolder<'_> {
+    fn rewrite_var_ref_expression(
+        &mut self,
+        name: &Reference,
+        subscripts: &[Subscript],
+        span: Span,
+    ) -> Expression {
+        let Some(shape) = self.split.get(name.var_name()) else {
+            return self.walk_var_ref_expression(name, subscripts, span);
+        };
+        if subscripts.len() != shape.len() || literal_indices(subscripts).is_some() {
+            return self.walk_var_ref_expression(name, subscripts, span);
+        }
+        let selections: Option<Vec<_>> = subscripts
+            .iter()
+            .zip(shape)
+            .map(|(subscript, extent)| self.selection(subscript, *extent))
+            .collect();
+        match selections {
+            Some(selections) => selected(name, &selections, &mut Vec::new(), span),
+            None => self.walk_var_ref_expression(name, subscripts, span),
+        }
+    }
+}
+
+fn fold_static_subscripts(flat: &mut flat::Model, split: &FxHashMap<VarName, Vec<i64>>) {
+    let fold = |equations: &[flat::Equation], flat: &flat::Model| -> Vec<Expression> {
+        let mut folder = SubscriptFolder { flat, split };
+        equations
+            .iter()
+            .map(|equation| folder.rewrite_expression(&equation.residual))
+            .collect()
+    };
+    let equations = fold(&flat.equations, flat);
+    let initial = fold(&flat.initial_equations, flat);
+    for (equation, residual) in flat.equations.iter_mut().zip(equations) {
+        equation.residual = residual;
+    }
+    for (equation, residual) in flat.initial_equations.iter_mut().zip(initial) {
+        equation.residual = residual;
     }
 }
 

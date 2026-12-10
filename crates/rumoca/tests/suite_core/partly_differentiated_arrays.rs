@@ -231,3 +231,67 @@ end LoopDerivative;",
         );
     }
 }
+
+/// A subscript fixed at translation, here a parameter expression, picks its
+/// element variable as the literal subscript would.
+#[test]
+fn a_parameter_expression_subscript_picks_its_element() {
+    let source = |last: &str| {
+        format!(
+            "model B\n  parameter Integer n = 2;\n  Real Q[n + 1];\n  Real H(start = 1, fixed = true);\nequation\n  Q[1] = 1;\n  der(Q[2]) = H - Q[2];\n  {last} = 2 * Q[2];\n  der(H) = Q[1] - {last};\nend B;\n"
+        )
+    };
+    let simulate = |source: String| {
+        let compiled = Compiler::new()
+            .model("B")
+            .compile_str(&source, "parameter_subscript.mo")
+            .unwrap_or_else(|error| panic!("B should compile: {error}"));
+        rumoca::render_target_files(&compiled, "B", "fmi3", None)
+            .unwrap_or_else(|error| panic!("B should export to fmi3: {error:#}"));
+        simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 1.0,
+                dt: Some(0.1),
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("B should simulate: {error}"))
+    };
+    let folded = simulate(source("Q[n + 1]"));
+    let literal = simulate(source("Q[3]"));
+    for name in ["Q[2]", "Q[3]", "H"] {
+        let (got, want) = (value_at(&folded, name, 1.0), value_at(&literal, name, 1.0));
+        assert!(
+            (got - want).abs() < 1.0e-9,
+            "{name}(1) = {got}, literal {want}"
+        );
+    }
+}
+
+/// A slice with bounds fixed at translation is the array of its element
+/// variables.
+#[test]
+fn a_slice_fixed_at_translation_is_the_array_of_its_elements() {
+    let compiled = Compiler::new()
+        .model("S")
+        .compile_str(
+            "model S\n  parameter Integer n = 3;\n  input Real u;\n  Real Q[n + 1];\n  Real H[n](each start = 1, each fixed = true);\ninitial equation\n  Q[2:n] = fill(u, n - 1);\nequation\n  Q[1] = u;\n  Q[4] = 2 * H[3];\n  der(Q[2]) = H[2] - H[1] - Q[2];\n  der(Q[3]) = H[3] - H[2] - Q[3];\n  der(H[1]) = Q[1] - Q[2];\n  der(H[2]) = Q[2] - Q[3];\n  der(H[3]) = Q[3] - Q[4];\nend S;\n",
+            "slice.mo",
+        )
+        .unwrap_or_else(|error| panic!("S should compile: {error}"));
+    let sim = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            initial_inputs: vec![("u".into(), 0.5)],
+            t_end: 0.1,
+            dt: Some(0.05),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("S should simulate: {error}"));
+    for name in ["Q[2]", "Q[3]"] {
+        let got = value_at(&sim, name, 0.0);
+        assert!((got - 0.5).abs() < 1.0e-9, "{name}(0) = {got}");
+    }
+}
