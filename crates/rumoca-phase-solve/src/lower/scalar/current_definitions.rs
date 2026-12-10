@@ -82,6 +82,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         self.same_tick_definitions = parent.same_tick_definitions.clone();
         self.project_current_definitions = parent.project_current_definitions;
         self.active_current_definitions = parent.active_current_definitions.clone();
+        self.active_current_scalars = parent.active_current_scalars.clone();
     }
 
     pub(super) fn current_definition(
@@ -177,10 +178,30 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         }) {
             return self.expression(source, scalar);
         }
+        if self.has_scalar_order(variable) {
+            // Its rows read other scalars of the same coordinate, in an issued
+            // acyclic order, so only re-entering the same scalar is a loop.
+            if self.active_current_scalars.contains(&(variable, scalar)) {
+                return Err(LowerError::non_computable(
+                    "same-tick algebraic definitions require a coupled owner",
+                    span,
+                ));
+            }
+            self.active_current_scalars.push((variable, scalar));
+            let value = self.current_definition_scalar(variable, scalar, span);
+            self.active_current_scalars.pop();
+            return value;
+        }
         self.begin_current_definition(variable, span)?;
         let value = self.current_definition_scalar(variable, scalar, span);
         self.active_current_definitions.pop();
         value
+    }
+
+    fn has_scalar_order(&self, variable: u32) -> bool {
+        self.same_tick_definitions
+            .as_ref()
+            .is_some_and(|owner| owner.definitions.scalar_order(variable).is_some())
     }
 
     pub(super) fn pack_current_definition(

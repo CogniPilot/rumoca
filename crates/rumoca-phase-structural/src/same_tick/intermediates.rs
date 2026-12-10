@@ -24,6 +24,11 @@ fn intermediate_reads<'dae>(
                 for value in definitions.definition_values(variable) {
                     collect_same_instant_reads(view, value, &mut reads);
                 }
+                // A coordinate whose scalars read one another is refreshed in
+                // its issued scalar order, so that read is not an edge.
+                if definitions.scalar_order(variable).is_some() {
+                    reads.remove(&variable);
+                }
                 Some(reads)
             }
             None => definitions
