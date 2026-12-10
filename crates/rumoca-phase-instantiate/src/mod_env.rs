@@ -9,7 +9,9 @@ use super::inheritance::{
     resolve_effective_components_for_eval,
 };
 use super::nested_scope::{SelectedClassModifiers, target_path};
-use super::type_overrides::{ClassModifierValues, TypeOverrideMap, extends_class_redeclarations};
+use super::type_overrides::{
+    ClassModifierValues, TypeOverrideMap, build_type_override_map, extends_class_redeclarations,
+};
 use super::{InstantiateContext, InstantiateError, InstantiateResult};
 use rumoca_eval_ast::eval_instantiate::{
     InstantiateEvalCtx, evaluate_component_condition, try_eval_integer_expr, try_eval_string_expr,
@@ -170,13 +172,38 @@ pub(super) fn populate_modification_environment(
     Ok(selected_modifiers)
 }
 
+/// The class selections in force inside one class instance (MLS §7.3).
+///
+/// The class's own redeclarations come first, with the modifiers its
+/// extends-redeclarations wrote; a selection made by an enclosing occurrence
+/// then replaces them with its own modifiers.
+pub(super) fn class_type_overrides(
+    tree: &ast::ClassTree,
+    class: &ast::ClassDef,
+    effective_components: &IndexMap<String, ast::Component>,
+    imports: &[(String, String)],
+    ctx: &mut InstantiateContext,
+) -> InstantiateResult<TypeOverrideMap> {
+    let mut type_overrides = build_type_override_map(tree, class, Some(ctx.mod_env()));
+    attach_extends_redeclare_class_modifiers(
+        ctx,
+        tree,
+        class,
+        effective_components,
+        imports,
+        &mut type_overrides,
+    )?;
+    type_overrides.extend_from(&ctx.active_type_override_map());
+    Ok(type_overrides)
+}
+
 /// Evaluate the modifiers of the class redeclarations in this class's
 /// extends-clauses and attach them to the selections they made.
 ///
 /// MLS §7.3: `extends Host(redeclare model P = Part(k = 3))` selects `Part`
 /// for `P` and modifies it. The modifiers are written in the inheriting class,
 /// so their values are read in the scope of the instance being built.
-pub(super) fn attach_extends_redeclare_class_modifiers(
+fn attach_extends_redeclare_class_modifiers(
     ctx: &mut InstantiateContext,
     tree: &ast::ClassTree,
     class: &ast::ClassDef,

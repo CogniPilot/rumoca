@@ -104,7 +104,7 @@ use instance_sections::{
     equations_to_instance_without_connections, parameter_branch_selections,
 };
 use mod_env::{
-    PopulateModEnvInput, RecordBindingProjection, attach_extends_redeclare_class_modifiers,
+    PopulateModEnvInput, RecordBindingProjection, class_type_overrides,
     populate_modification_environment, propagate_record_binding_to_fields,
 };
 use nested_scope::{
@@ -128,7 +128,7 @@ use type_lookup::{
 };
 use type_overrides::{
     DynamicExpressionTargetBatch, SelectedComponentTypes, TypeOverrideMap, apply_type_override,
-    build_type_override_map, resolve_dynamic_equation_targets, resolve_dynamic_expression_targets,
+    resolve_dynamic_equation_targets, resolve_dynamic_expression_targets,
     resolve_dynamic_statement_targets, resolve_post_materialization_component_targets,
 };
 
@@ -922,31 +922,6 @@ fn extract_instance_connections(
 }
 
 /// Instantiate a class and all its components.
-/// The class selections in force inside one class instance (MLS §7.3).
-///
-/// The class's own redeclarations come first, with the modifiers its
-/// extends-redeclarations wrote; a selection made by an enclosing occurrence
-/// then replaces them with its own modifiers.
-fn class_type_overrides(
-    tree: &ast::ClassTree,
-    class: &ast::ClassDef,
-    effective_components: &IndexMap<String, ast::Component>,
-    imports: &[(String, String)],
-    ctx: &mut InstantiateContext,
-) -> InstantiateResult<TypeOverrideMap> {
-    let mut type_overrides = build_type_override_map(tree, class, Some(ctx.mod_env()));
-    attach_extends_redeclare_class_modifiers(
-        ctx,
-        tree,
-        class,
-        effective_components,
-        imports,
-        &mut type_overrides,
-    )?;
-    type_overrides.extend_from(&ctx.active_type_override_map());
-    Ok(type_overrides)
-}
-
 fn instantiate_class(
     tree: &ast::ClassTree,
     class: &ast::ClassDef,
