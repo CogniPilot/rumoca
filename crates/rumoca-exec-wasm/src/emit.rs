@@ -8,6 +8,8 @@ mod gather;
 mod linear_solve;
 mod seed;
 mod tensor;
+#[cfg(test)]
+mod trial_fault_tests;
 pub(super) use compute::{
     AdmissionCache, AdmittedEntry, admit_private_entry, emit_event_program_module,
     emit_exact_assignment_module, emit_issued_assignment_module, emit_private_entries_modules,
@@ -121,6 +123,9 @@ impl MathImport {
 struct ImportCatalog {
     function_indices: BTreeMap<MathImport, u32>,
     eval_function_index: u32,
+    /// Globals the import section declares; a module-defined global
+    /// follows them in the global index space.
+    imported_globals: u32,
 }
 
 pub(super) fn emit_residual_module(rows: &[Vec<LinearOp>]) -> Result<Vec<u8>, String> {
@@ -218,6 +223,7 @@ fn add_import_section(
     ImportCatalog {
         eval_function_index: function_indices.len() as u32,
         function_indices,
+        imported_globals: 0,
     }
 }
 
@@ -933,15 +939,27 @@ fn local_for_reg(reg: Reg) -> Result<u32, String> {
 }
 
 /// Declare and export the trial-fault global a value-form helper's failed
-/// check writes, when `records`. It follows the memory section and is global
-/// 0, since no global is imported; a module without one is unchanged.
-pub(crate) fn add_trial_fault_global(
+/// check writes, when `records`, and return its index: the first global the
+/// module defines, after the ones `imports` declares. The helper bodies are
+/// compiled before the import section is written, against
+/// [`TRIAL_FAULT_GLOBAL`](crate::typed_call::TRIAL_FAULT_GLOBAL), so a module
+/// whose imports would move the global is refused here rather than emitted
+/// with bodies writing a different global than the one exported.
+fn add_trial_fault_global(
     module: &mut Module,
     exports: &mut ExportSection,
+    imports: &ImportCatalog,
     records: bool,
-) {
+) -> Result<Option<u32>, String> {
     if !records {
-        return;
+        return Ok(None);
+    }
+    let index = imports.imported_globals;
+    if index != crate::typed_call::TRIAL_FAULT_GLOBAL {
+        return Err(format!(
+            "WASM trial-fault global would be global {index}, but the helper bodies write global {}",
+            crate::typed_call::TRIAL_FAULT_GLOBAL
+        ));
     }
     let mut globals = wasm_encoder::GlobalSection::new();
     globals.global(
@@ -956,6 +974,7 @@ pub(crate) fn add_trial_fault_global(
     exports.export(
         crate::typed_call::TRIAL_FAULT_EXPORT,
         ExportKind::Global,
-        crate::typed_call::TRIAL_FAULT_GLOBAL,
+        index,
     );
+    Ok(Some(index))
 }

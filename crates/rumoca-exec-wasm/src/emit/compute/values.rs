@@ -113,7 +113,7 @@ fn emit_values(
     ready.arena.add_memory(&mut module);
     let mut exports = ExportSection::new();
     exports.export("memory", ExportKind::Memory, 0);
-    crate::emit::add_trial_fault_global(&mut module, &mut exports, ready.trial_fault);
+    crate::emit::add_trial_fault_global(&mut module, &mut exports, &catalog, ready.trial_fault)?;
     exports.export("eval_values", ExportKind::Func, catalog.eval_function_index);
     module.section(&exports);
     let (function, gather_faults, linear_solve_faults) =
