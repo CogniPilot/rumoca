@@ -2,7 +2,8 @@
 //! (SPEC_0044 ME-LSW-001).
 //!
 //! The component owns the default step plan. An export target can opt into
-//! a fixed step for the shared C executor used by FMI 2, FMI 3 and fmi-ls-wasm.
+//! a different adaptive pair or a fixed step for the shared C executor used
+//! by FMI 2, FMI 3 and fmi-ls-wasm.
 //!
 //! # References
 //!
@@ -14,6 +15,7 @@
 //! Differential Equations I: Nonstiff Problems", 2nd rev. ed., Springer 1993,
 //! section II.4 (equations II.4.12 and II.4.13), with the same constants.
 
+use super::co_simulation_accuracy::AdaptiveMethod;
 use super::fixed_step_tableau::{HEUN_PREDICTOR, HEUN_UPDATE};
 use serde::Serialize;
 
@@ -24,6 +26,8 @@ pub enum CoSimulationMethod {
     /// fourth-order solution estimates the local error, and the last stage is
     /// the next substep's first (first same as last).
     DormandPrince54,
+    /// Bogacki-Shampine 3(2), also first same as last.
+    BogackiShampine32,
     /// The explicit two-stage, second-order trapezoidal rule.
     Heun,
 }
@@ -71,7 +75,7 @@ pub struct CoSimulationController {
     default_tolerance: f64,
     /// `safety` of `factor = safety * err^exponent`.
     safety: f64,
-    /// `-1 / (p - 1)` for the fifth-order pair.
+    /// Negative reciprocal of the local error estimate's order in the step.
     exponent: f64,
     /// Smallest and largest factor one substep may change the step size by.
     min_factor: f64,
@@ -88,7 +92,98 @@ pub struct CoSimulationStepPlan {
     substep: CoSimulationSubstep,
     controller: CoSimulationController,
     #[serde(skip_serializing_if = "Option::is_none")]
+    adaptive_step: Option<AdaptiveStepPlan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     fixed_step: Option<HeunStepPlan>,
+}
+
+/// An embedded explicit Runge-Kutta pair with first same as last. The first
+/// derivative is at the step start. The issued rows include the final blend
+/// that advances the state, with its derivative available to the lower blend.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+struct AdaptiveStepPlan {
+    stage_weights: &'static [&'static [f64]],
+    stage_times: &'static [f64],
+    error_estimate_weights: &'static [f64],
+    first_end_stage: usize,
+}
+
+impl AdaptiveStepPlan {
+    const DORMAND_PRINCE: Self = Self::construct(
+        &[
+            &[1.0 / 5.0],
+            &[3.0 / 40.0, 9.0 / 40.0],
+            &[44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0],
+            &[
+                19372.0 / 6561.0,
+                -25360.0 / 2187.0,
+                64448.0 / 6561.0,
+                -212.0 / 729.0,
+            ],
+            &[
+                9017.0 / 3168.0,
+                -355.0 / 33.0,
+                46732.0 / 5247.0,
+                49.0 / 176.0,
+                -5103.0 / 18656.0,
+            ],
+            &[
+                35.0 / 384.0,
+                0.0,
+                500.0 / 1113.0,
+                125.0 / 192.0,
+                -2187.0 / 6784.0,
+                11.0 / 84.0,
+            ],
+        ],
+        &[1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0, 1.0],
+        &[
+            5179.0 / 57600.0,
+            0.0,
+            7571.0 / 16695.0,
+            393.0 / 640.0,
+            -92097.0 / 339200.0,
+            187.0 / 2100.0,
+            1.0 / 40.0,
+        ],
+    );
+
+    // P. Bogacki and L. F. Shampine, "A 3(2) pair of Runge-Kutta formulas",
+    // Applied Mathematics Letters 2(4):321–325, 1989.
+    const BOGACKI_SHAMPINE: Self = Self::construct(
+        &[&[0.5], &[0.0, 0.75], &[2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0]],
+        &[0.5, 0.75, 1.0],
+        &[7.0 / 24.0, 0.25, 1.0 / 3.0, 0.125],
+    );
+
+    const fn construct(
+        stage_weights: &'static [&'static [f64]],
+        stage_times: &'static [f64],
+        error_estimate_weights: &'static [f64],
+    ) -> Self {
+        let count = stage_weights.len();
+        assert!(count > 0 && stage_times.len() == count);
+        assert!(error_estimate_weights.len() == count + 1);
+        let mut first_end_stage = count;
+        let mut stage = 0;
+        while stage < count {
+            assert!(stage_weights[stage].len() == stage + 1);
+            let time = stage_times[stage];
+            assert!(time > 0.0 && time <= 1.0);
+            if time == 1.0 && first_end_stage == count {
+                first_end_stage = stage;
+            }
+            assert!(stage < first_end_stage || time == 1.0);
+            stage += 1;
+        }
+        assert!(first_end_stage < count);
+        Self {
+            stage_weights,
+            stage_times,
+            error_estimate_weights,
+            first_end_stage,
+        }
+    }
 }
 
 /// The two issued Heun folds and the maximum duration of their substep.
@@ -101,7 +196,19 @@ struct HeunStepPlan {
 
 impl CoSimulationStepPlan {
     pub(super) const fn has_endpoint_derivative(&self) -> bool {
-        matches!(self.method, CoSimulationMethod::DormandPrince54)
+        self.adaptive_step.is_some()
+    }
+
+    pub(super) fn with_accuracy(mut self, accuracy: super::CoSimulationAccuracy) -> Self {
+        if let Some(AdaptiveMethod::BogackiShampine32) = accuracy.adaptive_method() {
+            self.method = CoSimulationMethod::BogackiShampine32;
+            self.adaptive_step = Some(AdaptiveStepPlan::BOGACKI_SHAMPINE);
+            self.controller.exponent = -1.0 / 3.0;
+        }
+        if let Some(tolerance) = accuracy.integration_tolerance() {
+            self.controller.default_tolerance = tolerance;
+        }
+        self
     }
 
     #[must_use]
@@ -123,6 +230,7 @@ impl CoSimulationStepPlan {
             max_factor: 5.0,
             max_substeps: 100_000,
         },
+        adaptive_step: Some(AdaptiveStepPlan::DORMAND_PRINCE),
         fixed_step: None,
     };
 
@@ -130,6 +238,7 @@ impl CoSimulationStepPlan {
         Self {
             method: CoSimulationMethod::Heun,
             substep: CoSimulationSubstep::FixedMaximum,
+            adaptive_step: None,
             fixed_step: Some(HeunStepPlan {
                 max_step_seconds: max_step,
                 predictor_weight: HEUN_PREDICTOR[0],
@@ -149,19 +258,18 @@ mod tests {
     #[test]
     fn the_standard_plan_serializes_the_names_templates_read() {
         let plan = serde_json::to_value(CoSimulationStepPlan::STANDARD).expect("serializes");
+        assert_eq!(plan["method"], "DormandPrince54");
+        assert_eq!(plan["substep"], "ErrorControlled");
+        assert_eq!(plan["adaptive_step"]["first_end_stage"], 4);
         assert_eq!(
-            plan,
+            plan["controller"],
             serde_json::json!({
-                "method": "DormandPrince54",
-                "substep": "ErrorControlled",
-                "controller": {
-                    "default_tolerance": 1.0e-6,
-                    "safety": 0.9,
-                    "exponent": -0.2,
-                    "min_factor": 0.2,
-                    "max_factor": 5.0,
-                    "max_substeps": 100_000,
-                },
+                "default_tolerance": 1.0e-6,
+                "safety": 0.9,
+                "exponent": -0.2,
+                "min_factor": 0.2,
+                "max_factor": 5.0,
+                "max_substeps": 100_000,
             })
         );
     }
@@ -194,5 +302,27 @@ mod tests {
             serde_json::to_value(view).unwrap()["co_simulation"],
             standard
         );
+    }
+
+    #[test]
+    fn a_target_can_set_the_adaptive_default_tolerance() {
+        let accuracy =
+            serde_json::from_value(serde_json::json!({"integration_tolerance": 1e-5})).unwrap();
+        let plan = CoSimulationStepPlan::STANDARD.with_accuracy(accuracy);
+        assert_eq!(plan.default_tolerance(), 1e-5);
+        assert_eq!(plan.method, CoSimulationMethod::DormandPrince54);
+    }
+
+    #[test]
+    fn a_target_can_select_the_embedded_three_two_pair() {
+        let accuracy =
+            serde_json::from_value(serde_json::json!({"adaptive_method": "bogacki_shampine32"}))
+                .unwrap();
+        let plan = CoSimulationStepPlan::STANDARD.with_accuracy(accuracy);
+        assert_eq!(plan.method, CoSimulationMethod::BogackiShampine32);
+        assert_eq!(plan.controller.exponent, -1.0 / 3.0);
+        let pair = plan.adaptive_step.unwrap();
+        assert_eq!(pair.stage_times, [0.5, 0.75, 1.0]);
+        assert_eq!(pair.first_end_stage, 2);
     }
 }

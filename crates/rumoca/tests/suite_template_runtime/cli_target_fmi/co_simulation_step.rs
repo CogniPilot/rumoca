@@ -8,7 +8,11 @@
 use super::*;
 
 fn fixed_target(work: &Path, step: f64) -> PathBuf {
-    let target = work.join("fixed-fmi3");
+    custom_target(work, &format!("fmi_fixed_step = {step}\n"), "")
+}
+
+fn custom_target(work: &Path, fields: &str, tables: &str) -> PathBuf {
+    let target = work.join("custom-fmi3");
     fs::create_dir(&target).unwrap();
     let builtin = workspace_root().join("crates/rumoca-phase-codegen/src/templates/fmi3");
     for entry in fs::read_dir(builtin).unwrap() {
@@ -20,12 +24,55 @@ fn fixed_target(work: &Path, step: f64) -> PathBuf {
             let manifest = fs::read_to_string(entry.path()).unwrap();
             fs::write(
                 target.join("target.toml"),
-                format!("fmi_fixed_step = {step}\n{manifest}"),
+                format!("{fields}{manifest}\n{tables}"),
             )
             .unwrap();
         }
     }
     target
+}
+
+#[test]
+fn adaptive_co_simulation_uses_the_issued_three_two_tableau() {
+    let work = tempdir().unwrap();
+    let target = custom_target(
+        work.path(),
+        "",
+        concat!(
+            "[fmi_co_simulation_accuracy]\n",
+            "adaptive_method = \"bogacki_shampine32\"\n",
+            "integration_tolerance = 0.001\n",
+        ),
+    );
+    let compiled = rumoca::Compiler::new()
+        .model("Plain")
+        .compile_str(FIXED_MODELS, "StepProbes.mo")
+        .unwrap();
+    let output = work.path().join("out");
+    rumoca::compile_packaged_target(&compiled, "Plain", target.to_str().unwrap(), output.clone())
+        .expect("package adaptive FMI3");
+    let root = output.join("Plain");
+    let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    let driver = root.join("driver.c");
+    let step: f64 = 0.12;
+    let expected = 1.0 + step + step.powi(2) / 2.0 + step.powi(3) / 6.0;
+    fs::write(
+        &driver,
+        FIXED_DRIVER
+            .replace(
+                "@IDENTIFIER@",
+                lifecycle::attribute(&xml, "modelIdentifier"),
+            )
+            .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+            .replace(
+                "@REFERENCE@",
+                lifecycle::attribute(xml.split_once("name=\"x\"").unwrap().1, "valueReference"),
+            )
+            .replace("@STATUS@", "fmi3OK")
+            .replace("@EXPECTED@", &format!("{expected:.17e}")),
+    )
+    .unwrap();
+    run_fmi_driver(&root, &driver, "Plain");
 }
 
 #[test]

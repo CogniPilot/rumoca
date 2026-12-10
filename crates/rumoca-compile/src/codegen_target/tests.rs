@@ -256,6 +256,44 @@ template = "model.c.jinja"
     assert!(error.to_string().contains("only valid for"));
 }
 
+#[test]
+fn fmi_accuracy_requires_positive_finite_values_and_an_fmi_target() {
+    let source = |ir, field, value| {
+        format!(
+            r#"
+version = 1
+ir = "{ir}"
+
+[capabilities]
+
+[fmi_co_simulation_accuracy]
+{field} = {value}
+
+[[files]]
+path = "model.c"
+template = "model.c.jinja"
+"#
+        )
+    };
+    for field in [
+        "integration_tolerance",
+        "max_root_scan_seconds",
+        "root_refinement_seconds",
+    ] {
+        assert!(parse_target_manifest(&source("fmi", field, "0.01")).is_ok());
+        for invalid in ["0.0", "-0.01", "inf", "nan"] {
+            let error = parse_target_manifest(&source("fmi", field, invalid)).unwrap_err();
+            assert!(format!("{error:#}").contains("must be finite and positive"));
+        }
+        let error = parse_target_manifest(&source("solve", field, "0.01")).unwrap_err();
+        assert!(error.to_string().contains("only valid for"));
+    }
+    for method in [r#""dormand_prince54""#, r#""bogacki_shampine32""#] {
+        assert!(parse_target_manifest(&source("fmi", "adaptive_method", method)).is_ok());
+    }
+    assert!(parse_target_manifest(&source("fmi", "adaptive_method", "\"heun\"")).is_err());
+}
+
 fn solve_with_issued_exact_algebraic_assignment() -> rumoca_ir_solve::SolveProblem {
     bulk_owner_union::fixture(1)
 }

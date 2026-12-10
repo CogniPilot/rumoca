@@ -1094,7 +1094,10 @@ fn resolve_manifest_renderer(
             let c_profile = deployment
                 .try_c()
                 .context("Project checked FMI component for a storage-backed target")?
-                .with_fixed_co_simulation_step(manifest.fmi_fixed_step);
+                .with_fixed_co_simulation_step(manifest.fmi_fixed_step)
+                .with_co_simulation_accuracy(
+                    manifest.fmi_co_simulation_accuracy.unwrap_or_default(),
+                );
             let renderer =
                 rumoca_phase_codegen::SolveTemplateRenderer::new_owned_with_fmi(c_profile)?;
             let artifact = crate::packaging::ArtifactSession::new(&manifest.files)?;

@@ -30,6 +30,17 @@ checked component state.
   back and returns Discard. The FMI 2 target shares this rule.
   A custom FMI manifest can set `fmi_fixed_step` to a positive duration in
   seconds to select explicit Heun substeps with that maximum size.
+- A custom FMI manifest can set `[fmi_co_simulation_accuracy]` to control
+  the generated Co-Simulation integrator. `adaptive_method` selects
+  `dormand_prince54` (the default) or `bogacki_shampine32` for adaptive
+  substeps. `integration_tolerance` is the adaptive default when the
+  importer supplies no tolerance.
+  `max_root_scan_seconds` bounds the interval between state-indicator samples
+  and supplies the resolution for an open-ended experiment.
+  `root_refinement_seconds` sets the minimum search tolerance for state
+  crossings. It is capped by the current bracket width. Scheduled-event
+  coincidence still uses interval roundoff. Supplied tolerances and
+  durations must be positive and finite.
 
 ## Unsupported
 

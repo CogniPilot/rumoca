@@ -47,6 +47,10 @@ pub struct RootLocationPlan {
     scan_fraction: f64,
     /// The scan resolution of an experiment without a finite positive width.
     fallback_scan_resolution: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    maximum_scan_resolution: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minimum_refinement_tolerance: Option<f64>,
     refinement_method: RootRefinementMethod,
     /// Evaluations the refinement may take beyond the bisection count of its
     /// bracket: the `n0` of the minmax projection.
@@ -72,6 +76,8 @@ impl RootLocationPlan {
     pub const STANDARD: Self = Self {
         scan_fraction: 1.0 / 8.0,
         fallback_scan_resolution: 1.0e-3,
+        maximum_scan_resolution: None,
+        minimum_refinement_tolerance: None,
         refinement_method: RootRefinementMethod::IllinoisMinmax,
         minmax_slack: 4,
         refinement_iteration_cap: 128,
@@ -81,12 +87,23 @@ impl RootLocationPlan {
         sliding_gap_fraction: 1.0e-5,
     };
 
+    pub(super) fn with_accuracy(mut self, accuracy: super::CoSimulationAccuracy) -> Self {
+        if let Some(scan) = accuracy.max_root_scan_seconds() {
+            self.fallback_scan_resolution = scan;
+            self.maximum_scan_resolution = Some(scan);
+        }
+        self.minimum_refinement_tolerance = accuracy.root_refinement_seconds();
+        self
+    }
+
     /// The adjacent-sample bound for an experiment of `experiment_width`.
     #[must_use]
     pub fn scan_resolution(&self, experiment_width: f64) -> f64 {
         let width = experiment_width.abs();
         if width.is_finite() && width > 0.0 {
-            (width * self.scan_fraction).max(f64::MIN_POSITIVE)
+            (width * self.scan_fraction)
+                .max(f64::MIN_POSITIVE)
+                .min(self.maximum_scan_resolution.unwrap_or(f64::INFINITY))
         } else {
             self.fallback_scan_resolution
         }
@@ -194,6 +211,23 @@ mod tests {
         assert_eq!(plan.tie_break(), RootTieBreak::ToleranceWindow);
         assert_eq!(plan.sliding_streak(), 8);
         assert_eq!(plan.sliding_gap(0.125), 1.25e-6);
+    }
+
+    #[test]
+    fn an_explicit_scan_bounds_finite_and_open_ended_experiments() {
+        let accuracy = serde_json::from_value(serde_json::json!({
+            "max_root_scan_seconds": 0.02,
+            "root_refinement_seconds": 0.00001,
+        }))
+        .unwrap();
+        let plan = RootLocationPlan::STANDARD.with_accuracy(accuracy);
+        assert_eq!(plan.scan_resolution(0.0), 0.02);
+        assert_eq!(plan.scan_resolution(8.0), 0.02);
+        assert_eq!(plan.scan_resolution(0.08), 0.01);
+        let view = serde_json::to_value(plan).unwrap();
+        assert_eq!(view["maximum_scan_resolution"], 0.02);
+        assert_eq!(view["minimum_refinement_tolerance"], 0.00001);
+        assert!(!plan.coincides_with_time_event(1.0 - 1.0e-6, 1.0, 0.99, 0.01));
     }
 
     /// The cap covers the minmax bound of the widest bracket the standard

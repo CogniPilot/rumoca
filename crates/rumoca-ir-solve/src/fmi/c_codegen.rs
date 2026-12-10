@@ -1,5 +1,7 @@
 //! Consuming C profiles retain the checked component and its indicator order.
 
+#[path = "reusable_pure_calls.rs"]
+mod reusable_pure_calls;
 mod typed_capabilities;
 
 use super::{FmiCodegenView, FmiEventFreeCodegenView, FmiMetadata};
@@ -33,6 +35,7 @@ pub struct FmiCCodegenView {
     profile: Profile,
     deployment: super::FmiDeploymentCapabilities,
     fixed_step: Option<super::FixedCoSimulationStep>,
+    co_simulation_accuracy: super::CoSimulationAccuracy,
     /// The dependency order of the parameter-binding programs.
     update_order: Vec<usize>,
     /// Whole-program evaluation and lifecycle-specific commits share one owner.
@@ -95,6 +98,11 @@ impl FmiCodegenView {
 }
 
 impl FmiCCodegenView {
+    /// Reuse plans for repeated value-only calls with complete buffers.
+    pub fn reusable_pure_calls(&self) -> impl Serialize {
+        reusable_pure_calls::derive(self.model())
+    }
+
     pub(super) fn from_deployment(
         deployment: super::FmiDeploymentView,
     ) -> Result<Self, FmiCCodegenError> {
@@ -115,6 +123,7 @@ impl FmiCCodegenView {
             profile,
             deployment,
             fixed_step: None,
+            co_simulation_accuracy: Default::default(),
             update_order,
             binding_execution,
             update_levels,
@@ -148,6 +157,7 @@ impl TryFrom<FmiEventFreeCodegenView> for FmiCCodegenView {
             profile: Profile::EventFree(value),
             deployment,
             fixed_step: None,
+            co_simulation_accuracy: Default::default(),
             update_order,
             binding_execution,
             update_levels,
@@ -283,13 +293,30 @@ impl FmiCCodegenView {
         self.co_simulation().has_endpoint_derivative()
     }
 
+    /// Select the target's numerical policy before creating the C template view.
+    pub fn with_co_simulation_accuracy(mut self, accuracy: super::CoSimulationAccuracy) -> Self {
+        self.co_simulation_accuracy = accuracy;
+        self
+    }
+
     fn co_simulation(&self) -> super::CoSimulationStepPlan {
         if let Some(step) = self.fixed_step {
             return super::CoSimulationStepPlan::fixed_step(step);
         }
-        match &self.profile {
+        let plan = match &self.profile {
             Profile::EventFree(v) => v.co_simulation,
             Profile::StaticAssertions(v) | Profile::ScalarEvents(v, _) => v.co_simulation,
+        };
+        plan.with_accuracy(self.co_simulation_accuracy)
+    }
+
+    fn root_location(&self) -> Option<super::RootLocationPlan> {
+        match &self.profile {
+            Profile::ScalarEvents(view, _) => Some(
+                view.root_location
+                    .with_accuracy(self.co_simulation_accuracy),
+            ),
+            _ => None,
         }
     }
 
@@ -473,13 +500,7 @@ impl FmiCCodegenView {
         let indicator_roots = self.event_indicator_roots();
         entries.serialize_entry("event_indicator_roots", &indicator_roots)?;
         entries.serialize_entry("co_simulation", &self.co_simulation())?;
-        entries.serialize_entry(
-            "root_location",
-            &match &self.profile {
-                Profile::ScalarEvents(view, _) => Some(&view.root_location),
-                _ => None,
-            },
-        )?;
+        entries.serialize_entry("root_location", &self.root_location())?;
         entries.serialize_entry(
             "scalar_events",
             &match &self.profile {

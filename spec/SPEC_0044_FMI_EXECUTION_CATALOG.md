@@ -136,7 +136,16 @@ Failure still follows the original refresh rollback and diagnostic path.
 Accepted-point, event and warning checks keep their own execution boundaries.
 The proof adds no retained runtime state across retries or public requests.
 
-The shared C Co-Simulation executor also accepts this target-level option.
+The shared C Co-Simulation executor accepts a target-level
+`[fmi_co_simulation_accuracy]` policy. An optional finite, positive maximum
+scan interval also supplies the interval when the experiment duration is
+unknown. An optional finite, positive minimum refinement tolerance applies
+to the state-root bracket and is bounded by its width. Scheduled-event
+coincidence still uses interval roundoff. An importer-supplied integration
+tolerance takes precedence over the target's adaptive default. Solve IR
+issues the tableau, endpoint stages and error controller for the selected
+embedded pair, either Dormand–Prince 5(4) or Bogacki–Shampine 3(2). Both pairs
+share the step acceptance, event handling and rollback executor.
 
 During an adaptive Co-Simulation interval, Solve IR can admit retention of
 the derivative refresh's first parameter-static schedule. The first derivative

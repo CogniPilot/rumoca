@@ -1251,7 +1251,11 @@ static void rmc_root_narrow(RmcRootBracket* b, double trial, bool entered) {
 /* RootLocationPlan::scan_resolution. */
 static double rmc_scan_resolution(double width) {
     width = fabs(width);
+{%- if plan.maximum_scan_resolution is defined %}
+    return isfinite(width) && width > 0.0 ? fmin(fmax(width * {{ plan.scan_fraction }}, DBL_MIN), {{ plan.maximum_scan_resolution }}) : {{ plan.fallback_scan_resolution }};
+{%- else %}
     return isfinite(width) && width > 0.0 ? fmax(width * {{ plan.scan_fraction }}, DBL_MIN) : {{ plan.fallback_scan_resolution }};
+{%- endif %}
 }
 /* RootLocationPlan::interval_roundoff. */
 static double rmc_interval_roundoff(double start, double duration) {
@@ -1298,7 +1302,11 @@ static double rmc_scan_now(const ModelInstance* m) {
 static {{ prefix }}Status rmc_cs_locate(ModelInstance* m, double t, double h, const double* y0, double* z_low, double* z_high, double* application) {
     double z[{{ [fmi.event_indicator_roots|length, 1]|max }}] = {0};
     bool changed = false;
+{%- if plan.minimum_refinement_tolerance is defined %}
+    RmcRootBracket bracket = rmc_root_open(0.0, h, fmin(fmax(rmc_interval_roundoff(t, h), {{ plan.minimum_refinement_tolerance }}), h));
+{%- else %}
     RmcRootBracket bracket = rmc_root_open(0.0, h, rmc_location_tolerance(t, h));
+{%- endif %}
     bool exhausted = true;
     for (size_t iter = 0; iter < {{ plan.refinement_iteration_cap }}; ++iter) {
         double least = 1.0, trial = 0.0;
