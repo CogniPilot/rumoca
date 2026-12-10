@@ -177,13 +177,19 @@ impl EventPreMode {
     }
 }
 
-impl From<solve::DiscreteEventPreMode> for EventPreMode {
-    fn from(value: solve::DiscreteEventPreMode) -> Self {
+impl EventPreMode {
+    pub const fn from_solve(value: solve::DiscreteEventPreMode) -> Self {
         match value {
             solve::DiscreteEventPreMode::EventEntry => Self::EventEntry,
             solve::DiscreteEventPreMode::Fixed => Self::Fixed,
             solve::DiscreteEventPreMode::FollowCurrent => Self::FollowCurrent,
         }
+    }
+}
+
+impl From<solve::DiscreteEventPreMode> for EventPreMode {
+    fn from(value: solve::DiscreteEventPreMode) -> Self {
+        Self::from_solve(value)
     }
 }
 

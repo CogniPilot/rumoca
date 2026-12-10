@@ -1,6 +1,13 @@
 use rumoca_ir_solve as solve;
 
 use super::solve_ops::EventPreMode;
+
+/// The Solve IR states how each scheduled event kind reads `pre`; the runtime
+/// and the generated components read the same two facts.
+const CLOCK_TICK_PRE_MODE: EventPreMode =
+    EventPreMode::from_solve(solve::PeriodicEventSchedule::ENTRY_PRE_MODE);
+const SCHEDULED_INSTANT_PRE_MODE: EventPreMode =
+    EventPreMode::from_solve(solve::SCHEDULED_INSTANT_PRE_MODE);
 use crate::timeline::{
     ScheduledTimeEvents, next_periodic_event_time, periodic_schedule_matches_time,
     sample_time_match_with_tol, schedule_tick_time, scheduled_time_in_horizon,
@@ -77,7 +84,7 @@ impl SolveStopSchedule {
                 &mut next,
                 StopEvent {
                     time,
-                    pre_mode: EventPreMode::EventEntry,
+                    pre_mode: CLOCK_TICK_PRE_MODE,
                     time_relation: false,
                     terminal: false,
                 },
@@ -159,7 +166,7 @@ impl SolveStopSchedule {
                     &mut found,
                     StopEvent {
                         time: tick_time,
-                        pre_mode: EventPreMode::EventEntry,
+                        pre_mode: CLOCK_TICK_PRE_MODE,
                         time_relation: false,
                         terminal: false,
                     },
@@ -293,12 +300,12 @@ pub fn initial_static_event_pre_mode(
     let mut mode = None;
     for event_t in &problem.events.scheduled_time_events {
         if sample_time_match_with_tol(*event_t, t_start) {
-            merge_initial_event_mode(&mut mode, EventPreMode::FollowCurrent);
+            merge_initial_event_mode(&mut mode, SCHEDULED_INSTANT_PRE_MODE);
         }
     }
     for schedule in &problem.clocks.periodic_event_schedules {
         if periodic_schedule_matches_time(schedule, t_start) {
-            merge_initial_event_mode(&mut mode, EventPreMode::EventEntry);
+            merge_initial_event_mode(&mut mode, CLOCK_TICK_PRE_MODE);
         }
     }
     mode
@@ -323,12 +330,12 @@ pub fn coincident_scheduled_event(
     let mut found: Option<CoincidentScheduledEvent> = None;
     for event_t in &problem.events.scheduled_time_events {
         if sample_time_match_with_tol(*event_t, t) {
-            merge_coincident_event(&mut found, *event_t, EventPreMode::FollowCurrent);
+            merge_coincident_event(&mut found, *event_t, SCHEDULED_INSTANT_PRE_MODE);
         }
     }
     for schedule in &problem.clocks.periodic_event_schedules {
         if let Some(tick_time) = periodic_tick_time_at(schedule, t) {
-            merge_coincident_event(&mut found, tick_time, EventPreMode::EventEntry);
+            merge_coincident_event(&mut found, tick_time, CLOCK_TICK_PRE_MODE);
         }
     }
     found
@@ -410,7 +417,7 @@ fn collect_static_ode_events(
         .filter(|event_t| scheduled_time_in_horizon(*event_t, t_start, t_end))
         .map(|time| StopEvent {
             time,
-            pre_mode: EventPreMode::FollowCurrent,
+            pre_mode: SCHEDULED_INSTANT_PRE_MODE,
             time_relation: true,
             terminal: false,
         })

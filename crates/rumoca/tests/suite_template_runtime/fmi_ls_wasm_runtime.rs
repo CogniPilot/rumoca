@@ -779,6 +779,70 @@ end SampledOutput;
     }
 }
 
+/// MLS §8.5 and §16.5: a clock tick reads `pre` at the instant's left limit.
+/// A time relation that switches at the tick's instant is still on its
+/// pre-event branch there, whether the instant ends a communication step or
+/// falls inside one.
+const PRE_AT_TICK_MODEL: &str = r#"
+model PreAtTick
+  Real rising = if time >= 0.5 then 1 else 0;
+  Real falling = if time < 0.5 then 1 else 0;
+  output Real held(start = 0, fixed = true);
+  output Real released(start = 1, fixed = true);
+equation
+  when sample(0.1, 0.1) then
+    held = pre(rising);
+    released = pre(falling);
+  end when;
+end PreAtTick;
+"#;
+
+#[test]
+fn fmi_ls_wasm_clock_tick_reads_pre_at_the_left_limit_of_its_instant() {
+    if !wasm_prerequisites("FMI-LS-Wasm clock tick left limit check") {
+        return;
+    }
+    let model = "PreAtTick";
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(PRE_AT_TICK_MODEL, "PreAtTick.mo")
+        .expect("compile clock tick left-limit fixture");
+    // 0.1 ends a step on every tick, the switching instant included; 0.04
+    // puts that instant inside a step.
+    for dt in [0.1, 0.04] {
+        let (_work, rows) = assert_tracks_native(
+            &result,
+            Track {
+                model,
+                channels: &[("held", "held"), ("released", "released")],
+                inputs: &[],
+                t_start: 0.0,
+                t_end: 1.0,
+                dt,
+                solver_mode: SimSolverMode::RkLike,
+                scale: 1.0,
+                rate: 1.0,
+            },
+        );
+        for row in &rows {
+            let (time, held, released) = (row[0], row[1], row[2]);
+            // The tick at 0.5 still reads the pre-event branch; the tick at
+            // 0.6 is the first to read the new one.
+            let switched = time > 0.6 - 1.0e-9;
+            assert_eq!(
+                held,
+                if switched { 1.0 } else { 0.0 },
+                "held at t={time}, dt={dt}"
+            );
+            assert_eq!(
+                released,
+                if switched { 0.0 } else { 1.0 },
+                "released at t={time}, dt={dt}"
+            );
+        }
+    }
+}
+
 #[test]
 fn fmi_ls_wasm_clocked_call_checks_the_rhs_that_executed() {
     if !wasm_prerequisites("FMI-LS-Wasm sampled RHS assertion check") {

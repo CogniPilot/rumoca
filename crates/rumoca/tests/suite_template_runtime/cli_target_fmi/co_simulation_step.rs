@@ -758,3 +758,96 @@ int main(void) {
     fmi3FreeInstance(model);
 }
 "#;
+
+/// MLS §8.5 and §16.5: a clock tick reads `pre` at the instant's left limit,
+/// so a time relation that switches at the tick's instant is still on its
+/// pre-event branch there. Communication steps of 0.5, 0.25 and 0.1 end on
+/// the switching instant; 0.04 puts it inside a step.
+#[test]
+fn co_simulation_clock_tick_reads_pre_at_the_left_limit_of_its_instant() {
+    let work = tempdir().expect("clock tick left-limit work directory");
+    let model = "PreAtTick";
+    let compiled = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(PRE_AT_TICK_MODEL, "PreAtTick.mo")
+        .unwrap();
+    let output = work.path().join("out");
+    rumoca::compile_packaged_target(&compiled, model, "fmi3", output.clone())
+        .expect("package clock tick left-limit FMI3");
+    let root = output.join(model);
+    let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    let reference = |name: &str| {
+        lifecycle::attribute(
+            xml.split_once(&format!("name=\"{name}\"")).unwrap().1,
+            "valueReference",
+        )
+    };
+    let driver = root.join("driver.c");
+    fs::write(
+        &driver,
+        PRE_AT_TICK_DRIVER
+            .replace(
+                "@IDENTIFIER@",
+                lifecycle::attribute(&xml, "modelIdentifier"),
+            )
+            .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+            .replace("@HELD@", reference("held"))
+            .replace("@RELEASED@", reference("released")),
+    )
+    .unwrap();
+    run_fmi_driver(&root, &driver, model);
+}
+
+const PRE_AT_TICK_MODEL: &str = r#"
+model PreAtTick
+  Real rising = if time >= 0.5 then 1 else 0;
+  Real falling = if time < 0.5 then 1 else 0;
+  discrete Real held(start = 0, fixed = true);
+  discrete Real released(start = 1, fixed = true);
+equation
+  when sample(0.1, 0.1) then
+    held = pre(rising);
+    released = pre(falling);
+  end when;
+end PreAtTick;
+"#;
+
+const PRE_AT_TICK_DRIVER: &str = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <stdio.h>
+
+#define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "check failed at %d (h=%g, t=%.17g)\n", __LINE__, h, t); return __LINE__; } } while (0)
+
+static int run(double h) {
+    const fmi3ValueReference refs[] = {@HELD@, @RELEASED@};
+    double t = 0.0, values[2], last;
+    fmi3Boolean event, terminate, early;
+    fmi3Instance m = fmi3InstantiateCoSimulation("pre-at-tick", "@TOKEN@", NULL,
+        false, false, false, false, NULL, 0, NULL, NULL, NULL);
+    CHECK(m != NULL);
+    CHECK(fmi3EnterInitializationMode(m, false, 0, 0, true, 1.0) == fmi3OK);
+    CHECK(fmi3ExitInitializationMode(m) == fmi3OK);
+    while (t < 0.75) {
+        CHECK(fmi3DoStep(m, t, h, true, &event, &terminate, &early, &last) == fmi3OK);
+        t = last;
+        CHECK(fmi3GetFloat64(m, refs, 2, values, 2) == fmi3OK);
+        /* The tick at 0.5 reads the pre-event branch; 0.6 is the first to
+           read the new one. */
+        int switched = t > 0.6 - 1e-9;
+        CHECK(values[0] == (switched ? 1.0 : 0.0));
+        CHECK(values[1] == (switched ? 0.0 : 1.0));
+    }
+    fmi3FreeInstance(m);
+    return 0;
+}
+
+int main(void) {
+    const double steps[] = {0.5, 0.25, 0.1, 0.04};
+    for (int k = 0; k < 4; ++k) {
+        int failed = run(steps[k]);
+        if (failed) return failed;
+    }
+    return 0;
+}
+"#;
