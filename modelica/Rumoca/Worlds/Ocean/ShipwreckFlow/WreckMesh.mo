@@ -18,7 +18,9 @@ package WreckMesh "Fluid mesh fitted to a cleaned wreck surface in local ENU met
     Real moved[:,3],original[:,3],volumes[:],d,maxMove=0;
     // Grid sizing is dyadic. Count only the lower corner of each fluid leaf.
     Integer movedCount=0,leafCounts[levels+1]=fill(0,levels+1),s,ratio;
+    Real width[3](each unit="m")=(upper-lower)./base "Base cell edges";
   algorithm
+    assert(max(width)-min(width)<=1e-9*max(width),"The base cells must be cubes: the box gives edges of "+String(width[1])+", "+String(width[2])+" and "+String(width[3])+" m");
     for f in 1:n loop
       for v in 1:3 loop triangles[f,v,:]:=p[3*(f-1)+v,:]; end for;
     end for;
@@ -39,7 +41,7 @@ package WreckMesh "Fluid mesh fitted to a cleaned wreck surface in local ENU met
       end for;
     end for;
     for l in 0:levels loop
-      Modelica.Utilities.Streams.print(String((upper[1]-lower[1])/base[1]/2.0^(levels-l))+" m: "+String(leafCounts[l+1])+" fluid cells","sizes.txt");
+      Modelica.Utilities.Streams.print(String(width[1]/2.0^(levels-l))+" m: "+String(leafCounts[l+1])+" fluid cells","sizes.txt");
     end for;
     ratio:=Rumoca.Meshing.maxAdjacentStrideRatio(stride);
     assert(ratio<=2,"Adjacent fluid cell widths must differ by at most one refinement level");
@@ -65,5 +67,5 @@ package WreckMesh "Fluid mesh fitted to a cleaned wreck surface in local ENU met
     assert(Modelica.Utilities.Streams.writeRealMatrix(outputFile+".patch","patch",matrix(mesh.patch)),"Could not write patch");
     Modelica.Utilities.Streams.print(String(cells)+" cells; "+String(movedCount)+" moved vertices; maximum displacement "+String(maxMove)+" m; minimum volume "+String(min(volumes))+" m3");
   end writeSectionData;
-  annotation(Documentation(info="<html><p>One recipe serves every wreck: the box, its base grid and the number of halvings are inputs. The Yatush mesh uses the box from {-16,-8,-1} to {16,8,7} m with 16 by 8 by 4 base cells of 2 m and five halvings, which gives 6.25 cm cells at the wall.</p></html>"));
+  annotation(Documentation(info="<html><p>One recipe serves every wreck: the box, its base grid and the number of halvings are inputs. The base cells must be cubes, so one width describes each refinement level. The Yatush mesh uses the box from {-16,-8,-1} to {16,8,7} m with 16 by 8 by 4 base cells of 2 m and five halvings, which gives 6.25 cm cells at the wall.</p></html>"));
 end WreckMesh;
