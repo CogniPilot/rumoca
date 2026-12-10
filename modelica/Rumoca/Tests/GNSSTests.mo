@@ -20,6 +20,10 @@ model GNSSTests "GPS orbit, open sky, image geometry and receiver tracking contr
     GNSS.L1Observation observation;
     Real paths[3,6];
     Integer casts;
+    Real truth[3] = {18,-6,2};
+    Real satellites[5,3] = {{2e7,0,1e7},{-2e7,0,1e7},{0,2e7,1e7},{0,-2e7,1e7},{0,0,2e7}};
+    Real measurements[5,5],separation[3];
+    GNSS.GpsFix fix;
   algorithm
     (orbit,clockBias) := GNSS.propagateGps(ephemeris,2347,302400);
     assert(Tests.Assertions.maxAbsVector(orbit-{-17312041.042,-3826598.069,20359737.880}) < 4,
@@ -51,6 +55,19 @@ model GNSSTests "GPS orbit, open sky, image geometry and receiver tracking contr
       "An absorbing obstruction with no reflected path should yield no measurement");
     (observation,casts) := GNSS.receiveL1(sky,antenna,{GNSS.packSurface(wall)},elevationMask=pi/4);
     assert(not observation.available and casts == 0,"The horizon mask must reject low satellites before tracing");
+
+    for i in 1:5 loop
+      separation := satellites[i,:]-truth;
+      measurements[i,:] := cat(1,satellites[i,:],{sqrt(separation*separation)+120,1});
+    end for;
+    fix := GNSS.solvePosition(measurements,zeros(3));
+    assert(fix.valid and fix.satellites == 5 and Tests.Assertions.maxAbsVector(fix.antennaEnu-truth) < 1e-3 and
+      abs(fix.clockBias*GNSS.lightSpeed-120) < 1e-3 and fix.residualRms < 1e-3,
+      "Weighted pseudoranges did not recover the known ENU position and clock bias");
+    fix := GNSS.solvePosition(measurements[1:3,:],zeros(3));
+    assert(not fix.valid and fix.satellites == 3,"Fewer than four satellites cannot resolve position and clock");
+    fix := GNSS.solvePosition(cat(1,measurements[1:3,:],measurements[1:1,:]),zeros(3));
+    assert(not fix.valid,"Repeated satellites cannot make an underdetermined geometry valid");
 
     passed := true;
   end run;

@@ -9,10 +9,12 @@ block GpsL1Satellite "A sampled receiver channel for one GPS satellite"
   input Real antennaEnu[3](each unit="m");
   input Real receiverClockBias(unit="s");
   output L1Observation observation;
+  output Real navigation[5] "Known satellite orbit, corrected pseudorange, and weight";
   output Integer casts;
 equation
   when sample(0,samplePeriod) then
     (observation,casts) = receiveL1(sky,antennaEnu,surfaces,elevationMask,
       receiverClockBias,receiverSensitivity);
+    navigation = navigationObservation(antennaEnu+sky.range*sky.lineOfSightEnu,sky,observation);
   end when;
 end GpsL1Satellite;

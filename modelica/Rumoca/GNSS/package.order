@@ -14,6 +14,9 @@ surfaceIntersection
 blockedSegment
 traceL1Paths
 L1Observation
+GpsFix
+navigationObservation
+solvePosition
 l1Correlation
 l1CodeTracking
 receiveL1

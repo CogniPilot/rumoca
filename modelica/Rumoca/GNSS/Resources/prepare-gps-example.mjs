@@ -92,9 +92,14 @@ const channels = selected.map(({nav}, index) => `  GpsL1Satellite gps${String(na
     enuRotation=enuRotation,antennaEcef=antennaEcef,antennaEnu=antennaEnu,
     nSurfaces=nSurfaces,surfaces=surfaces,samplePeriod=samplePeriod,
     elevationMask=elevationMask,receiverSensitivity=receiverSensitivity,receiverClockBias=receiverClockBias);`);
+const navigation = selected.map(({nav}, index) =>
+  `  navigation[${index + 1},:] = gps${String(nav.prn).padStart(2, '0')}.navigation;`);
 await writeFile(join(dirname(output), 'ReferenceReceiver.mo'), `within Rumoca.GNSS.Examples;
 block ReferenceReceiver "GPS receiver for the archived broadcast constellation"
   extends UrbanGpsReceiver(week=ReferenceNavigation.week,startTow=ReferenceNavigation.startTow);
+  output Real navigation[ReferenceNavigation.nSatellites,5];
 ${channels.join('\n')}
+equation
+${navigation.join('\n')}
 end ReferenceReceiver;
 `);
