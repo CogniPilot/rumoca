@@ -6,7 +6,7 @@ mod tests;
 
 use super::inheritance::{
     find_class_in_tree, get_effective_components, is_type_subtype, nested_arguments,
-    resolve_effective_components_for_eval,
+    resolve_effective_components_for_eval, written_in_short_class,
 };
 use super::nested_scope::{SelectedClassModifiers, target_path};
 use super::type_overrides::{
@@ -443,10 +443,13 @@ fn apply_component_modifier(
         component_type_allows_string_modifier(&target_comp.type_name.to_string())
     });
 
-    // INST-010: Check if target component is final in the target class (MLS §7.2.6)
+    // INST-010: Check if target component is final in the target class (MLS §7.2.6).
+    // A short class's own `final x = e`, carried onto its declaration so `e`
+    // is read where it is written (§4.6), is not an override of `x`.
     if target_component
         .as_ref()
         .is_some_and(|target_comp| target_comp.is_final)
+        && !written_in_short_class(eval_ctx.tree, eval_ctx.target_class, mod_expr)
     {
         let span = required_modifier_expr_span(mod_expr, "final component modifier")?;
         return Err(Box::new(InstantiateError::redeclare_final(

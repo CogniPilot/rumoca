@@ -594,6 +594,16 @@ impl Default for ClassDef {
     }
 }
 
+impl ClassDef {
+    /// MLS §4.6: a short class definition `class A = B(m)` introduces no
+    /// lexical scope for its modifiers, so a name in `m` is looked up in the
+    /// class that encloses `A`. The parser keeps no end-name on a short
+    /// definition; an encapsulated one keeps lookup inside its own boundary.
+    pub fn reads_modifiers_in_enclosing_class(&self) -> bool {
+        self.end_name_token.is_none() && !self.encapsulated
+    }
+}
+
 /// MLS §7.1: Extends clause for inheritance.
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Extend {

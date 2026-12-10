@@ -27,6 +27,9 @@ use in_place::{InPlace, Place};
 mod function_interfaces;
 mod nested_modifications;
 mod redeclaration;
+mod short_class_modifiers;
+use short_class_modifiers::adopt_short_class_modifiers;
+pub(crate) use short_class_modifiers::written_in_short_class;
 
 pub(super) use constraining::nested_arguments;
 pub(crate) use function_interfaces::function_reference_compatible;
@@ -1804,6 +1807,7 @@ pub fn get_effective_components_with_cache(
     // itself, not only to a redeclaration.
     for comp in inherited.components.values_mut() {
         activate_constrainedby_defaults(tree, comp)?;
+        adopt_short_class_modifiers(tree, comp)?;
     }
 
     Ok(inherited.components)
