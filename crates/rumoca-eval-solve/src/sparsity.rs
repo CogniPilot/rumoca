@@ -222,18 +222,11 @@ fn derive_structural_artifacts(
             algebraic_invalidates_earlier,
             manifold,
             manifold_projection,
-            match &artifacts.continuous.compact_full_jacobian_v {
-                Some(block) => derive_optional_compute_pattern(
-                    block,
-                    problem.continuous.derivative_rhs.len()?,
-                    full_columns,
-                )?,
-                None => derive_optional_scalar_pattern(
-                    &artifacts.continuous.full_jacobian_v,
-                    problem.continuous.derivative_rhs.len()?,
-                    full_columns,
-                )?,
-            },
+            derive_derivative_pattern(
+                &artifacts.continuous,
+                problem.continuous.derivative_rhs.len()?,
+                full_columns,
+            )?,
         )
         .with_algebraic_output_evaluations(
             &problem.continuous.algebraic_projection_plan,
@@ -394,6 +387,17 @@ fn derive_projection_pattern(
     source
         .project(rows, columns)
         .map_err(|error| from_pattern_error(error, Some(span)))
+}
+
+fn derive_derivative_pattern(
+    artifacts: &rumoca_ir_solve::ContinuousSolveArtifacts,
+    rows: usize,
+    columns: usize,
+) -> Result<Option<StructuralPattern>, EvalSolveError> {
+    match &artifacts.compact_full_jacobian_v {
+        Some(block) => derive_optional_compute_pattern(block, rows, columns),
+        None => derive_optional_scalar_pattern(&artifacts.full_jacobian_v, rows, columns),
+    }
 }
 
 fn derive_optional_compute_pattern(
