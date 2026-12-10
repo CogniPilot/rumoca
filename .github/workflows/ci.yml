@@ -1048,6 +1048,31 @@ jobs:
           fi
           EOF
 
+      - name: Run the /sim runtime checks on components built from Modelica
+        if: matrix.backend == 'wasm'
+        run: |
+          nix develop .#${{ matrix.nix_shell }} --command bash <<'EOF'
+          set -euo pipefail
+          cargo build -p rumoca
+          rumoca="$PWD/target/debug/rumoca"
+          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          export JCO_TRANSPILE="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
+          # The library root loads worlds that use the Modelica Standard Library.
+          export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
+          work="${RUNNER_TEMP:?}/sim-runtime"
+          export SIM_TEST_FIXTURES="$work/fixtures"
+          node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
+          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs
+          "$rumoca" compile modelica/Rumoca/package.mo --source-root modelica \
+            -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+          node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE"
+          node packages/sim/check-runtime.mjs "$rumoca" modelica "$work/city-runtime"
+          node packages/sim/check-worlds.mjs
+          node packages/sim/check-co-simulation.mjs
+          node packages/sim/check-fleet-timeline.mjs
+          node packages/sim/check-fleet-peer-expectation.mjs
+          EOF
+
       - name: Hash retained workshop Modelica evidence
         if: always() && matrix.backend == 'modelica'
         shell: bash
