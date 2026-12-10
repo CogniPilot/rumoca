@@ -146,3 +146,59 @@ int main(void) {
     return status ? status : read(1);
 }
 "#;
+
+const SLICE_BOUNDS: &str = r#"
+model SliceBounds
+  parameter Integer n = 2;
+  parameter Integer r = 1;
+  parameter Integer k = 1;
+  Real x[5](each fixed = true, start = {1, 2, 3, 4, 5});
+  Real s;
+  Real t;
+  Real y;
+equation
+  der(x) = -x;
+  s = sum(x[3-r:3+r]);
+  t = sum(x[k:k+1]);
+  y = x[n];
+end SliceBounds;
+"#;
+
+/// A parameter a slice's bounds read is structural: the slice keeps the extent
+/// translation gave it, so retuning the parameter would read a shifted window
+/// of that extent, not the retuned model. `r` (which sets the extent) and `k`
+/// (which only shifts it) are both exported as fixed; the single index `n`
+/// stays tunable and keeps its run-time selection.
+#[test]
+fn a_parameter_in_a_slice_bound_is_structural_and_a_single_index_stays_tunable() {
+    let compiled = Compiler::new()
+        .model("SliceBounds")
+        .compile_str(SLICE_BOUNDS, "SliceBounds.mo")
+        .expect("SliceBounds compiles");
+    let files = rumoca::render_target_files(&compiled, "SliceBounds", "fmi3", None)
+        .unwrap_or_else(|error| panic!("fmi3: {error:#}"));
+    let description = &files
+        .iter()
+        .find(|file| file.path == "modelDescription.xml")
+        .expect("metadata")
+        .content;
+    let element = |name: &str| {
+        description
+            .split('<')
+            .find(|element| element.contains(&format!("name=\"{name}\"")))
+            .unwrap_or_else(|| panic!("{name} is exported"))
+            .to_string()
+    };
+    assert!(
+        element("n").contains("variability=\"tunable\""),
+        "the single index stays settable: {}",
+        element("n")
+    );
+    for name in ["r", "k"] {
+        assert!(
+            !element(name).contains("variability=\"tunable\""),
+            "{name} bounds a slice, so it is not settable: {}",
+            element(name)
+        );
+    }
+}

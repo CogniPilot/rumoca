@@ -55,6 +55,7 @@ mod scalar_types;
 pub(super) use scalar_types::{
     declared_parameter_value, effective_function_scalar_type, effective_variable_scalar_type,
 };
+mod slice_bound_parameters;
 mod source_balance;
 mod structural_selections;
 mod structured_families;
