@@ -1,13 +1,20 @@
 within Rumoca.Systems.GroundVehicle.Defender110;
-model System "World-coupled Defender110"
+model System "World-coupled Defender110 with driver commands"
   extends Rumoca.Simulation.PartialSystem(final nSites=4);
   parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
   parameter Real initialState[21]=zeros(21);
+  input Real drive=0 "Accelerator pedal, 0 to 1";
+  input Real brake=0 "Brake pedal, 0 to 1";
+  input Real steering=0 "Steering wheel, -1 full left to 1 full right";
+  input Real boost=0 "Share of the remaining engine torque, 0 to 1";
+  input Real reverseRequest=0 "Above 0.5 selects reverse once the vehicle has stopped";
   discrete Real held[21](start=initialState,each fixed=true);
-  Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=0,brake=0,steering=0,boost=0);
+  Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive,brake=brake,
+    steering=steering,boost=boost,reverseRequest=reverseRequest);
 equation
   when sample(stepTime,stepTime) then
     held=pre(plant.state);
   end when;
   sites=plant.wheelsENU;
+  annotation(Documentation(info="<html><p>The four sites are the wheel centers, and the world's terrain elevation at each one is the road height under that wheel. The driver commands default to a parked vehicle. Bind them where the system is instantiated.</p></html>"));
 end System;
