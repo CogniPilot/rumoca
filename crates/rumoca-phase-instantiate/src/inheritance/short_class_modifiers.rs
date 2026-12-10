@@ -11,21 +11,118 @@ use rumoca_ir_ast as ast;
 
 /// Apply the modifiers of the short class chain that is `comp`'s type to
 /// `comp` itself, each level below the declaration and the levels above it.
+///
+/// A level is adopted only while the short class is a member of `instance`,
+/// the class `comp` is instantiated in, or of a class it extends: only then
+/// is the class enclosing the short class the instance `comp` sits in, so a
+/// modifier read there names the right element. Any other level keeps the
+/// class-level path, which reads its modifiers in the base; there a read of
+/// an element of an enclosing model instance would bind to a different
+/// element or to none, so it is refused at the modifier.
 pub(super) fn adopt_short_class_modifiers(
     tree: &ast::ClassTree,
+    instance: &ast::ClassDef,
     comp: &mut ast::Component,
 ) -> InstantiateResult<()> {
+    let members_of = super::constraining::inheritance_chain(tree, instance);
+    let mut adopting = true;
     let mut class = comp
         .type_def_id
         .and_then(|def_id| tree.get_class_by_def_id(def_id));
-    while let Some(short) = class.filter(|class| reads_modifiers_where_defined(tree, class)) {
+    while let Some(short) = class.filter(|class| is_short_class(class)) {
         let [base] = short.extends.as_slice() else {
             return Ok(());
         };
-        adopt_level(tree, comp, short, base)?;
+        let defined_here = defined_in(tree, short, &members_of);
+        adopting &= defined_here && reads_modifiers_where_defined(tree, short);
+        if adopting {
+            adopt_level(tree, comp, short, base)?;
+        } else if !defined_here || short.is_replaceable {
+            // A type alias or short array class defined here keeps the
+            // class-level path in the same instance scope, so it reads the
+            // right elements; only a class defined elsewhere, or one a
+            // redeclaration may replace, can read the wrong ones.
+            refuse_enclosing_reads(tree, short, base)?;
+        }
         class = base
             .base_def_id
             .and_then(|def_id| tree.get_class_by_def_id(def_id));
+    }
+    Ok(())
+}
+
+/// A short class definition `class A = B(m)`, read in its enclosing class:
+/// one base and no elements of its own.
+fn is_short_class(class: &ast::ClassDef) -> bool {
+    class.reads_modifiers_in_enclosing_class()
+        && class.extends.len() == 1
+        && class.components.is_empty()
+}
+
+/// Whether `short` is declared in one of the classes named in `members_of`.
+fn defined_in(
+    tree: &ast::ClassTree,
+    short: &ast::ClassDef,
+    members_of: &indexmap::IndexSet<String>,
+) -> bool {
+    short
+        .def_id
+        .and_then(|def_id| tree.def_map.get(&def_id))
+        .and_then(|name| crate::path_utils::class_scope_split(name))
+        .is_some_and(|(owner, _)| members_of.contains(owner))
+}
+
+/// A class a redeclaration selects (`redeclare model P = Driven`) is read on
+/// the class-level path, in the instance of the redeclared element, so a
+/// short class along its chain that reads an element of the model it is
+/// defined in would bind it to the wrong element. Refuse such a read at the
+/// modifier, as for a short class used outside its model.
+pub(crate) fn refuse_redeclared_short_class_reads(
+    tree: &ast::ClassTree,
+    replacement: &ast::ClassDef,
+) -> InstantiateResult<()> {
+    let mut class = Some(replacement);
+    while let Some(short) = class.filter(|class| is_short_class(class)) {
+        let [base] = short.extends.as_slice() else {
+            return Ok(());
+        };
+        refuse_enclosing_reads(tree, short, base)?;
+        class = base
+            .base_def_id
+            .and_then(|def_id| tree.get_class_by_def_id(def_id));
+    }
+    Ok(())
+}
+/// Refuse a modifier of a short class level kept on the class-level path
+/// that reads an element of an enclosing model instance (MLS §4.6: the
+/// modifier names the element where the short class is defined, which is
+/// not the instance this component sits in). Package constants and classes
+/// read the same anywhere, so they stay.
+fn refuse_enclosing_reads(
+    tree: &ast::ClassTree,
+    short: &ast::ClassDef,
+    base: &ast::Extend,
+) -> InstantiateResult<()> {
+    let Some(base_class) = base
+        .base_def_id
+        .and_then(|def_id| tree.get_class_by_def_id(def_id))
+    else {
+        return Ok(());
+    };
+    for modification in base.modifications.iter().filter(|m| !m.redeclare) {
+        if let Some(read) =
+            super::constraining::enclosing_instance_read(tree, base_class, &modification.expr)
+        {
+            return Err(Box::new(InstantiateError::redeclare_error(
+                short.name.text.to_string(),
+                format!(
+                    "its modifier reads `{read}` of the model it is defined in, but this \
+                     component is not declared in that model or a class extending it, so the \
+                     value cannot be read where the short class says"
+                ),
+                modification.expr.span(),
+            )));
+        }
     }
     Ok(())
 }

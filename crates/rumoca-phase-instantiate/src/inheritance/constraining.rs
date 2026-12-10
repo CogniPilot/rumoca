@@ -152,7 +152,7 @@ pub(crate) fn nested_arguments(
 /// than its base's. Instantiation reads a short class's modifiers in the
 /// base, so such a value would silently change (MLS §7.2: it belongs to the
 /// enclosing class). Package constants and classes read the same anywhere.
-fn enclosing_instance_read(
+pub(super) fn enclosing_instance_read(
     tree: &ast::ClassTree,
     base_class: &ast::ClassDef,
     expr: &ast::Expression,
@@ -176,7 +176,7 @@ fn enclosing_instance_read(
 }
 
 /// The qualified names of `class` and every class it extends.
-fn inheritance_chain(tree: &ast::ClassTree, class: &ast::ClassDef) -> IndexSet<String> {
+pub(super) fn inheritance_chain(tree: &ast::ClassTree, class: &ast::ClassDef) -> IndexSet<String> {
     let mut chain = IndexSet::new();
     let mut pending = vec![class];
     while let Some(current) = pending.pop() {

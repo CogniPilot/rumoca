@@ -29,7 +29,9 @@ mod nested_modifications;
 mod redeclaration;
 mod short_class_modifiers;
 use short_class_modifiers::adopt_short_class_modifiers;
-pub(crate) use short_class_modifiers::written_in_short_class;
+pub(crate) use short_class_modifiers::{
+    refuse_redeclared_short_class_reads, written_in_short_class,
+};
 
 pub(super) use constraining::nested_arguments;
 pub(crate) use function_interfaces::function_reference_compatible;
@@ -1426,6 +1428,16 @@ fn collect_redeclarations(
             ) {
                 validation_error = Some(err);
             }
+            let replacement = new_type
+                .as_deref()
+                .and_then(|name| tree.name_map.get(name))
+                .and_then(|def_id| tree.get_class_by_def_id(*def_id));
+            if validation_error.is_none()
+                && let Some(replacement) = replacement
+                && let Err(err) = refuse_redeclared_short_class_reads(tree, replacement)
+            {
+                validation_error = Some(err);
+            }
             return;
         };
 
@@ -1807,7 +1819,7 @@ pub fn get_effective_components_with_cache(
     // itself, not only to a redeclaration.
     for comp in inherited.components.values_mut() {
         activate_constrainedby_defaults(tree, comp)?;
-        adopt_short_class_modifiers(tree, comp)?;
+        adopt_short_class_modifiers(tree, class, comp)?;
     }
 
     Ok(inherited.components)
