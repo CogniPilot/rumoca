@@ -32,3 +32,4 @@ dae Rumoca.Worlds.Ocean.Harbor.TwinSterndriveInWaves -
 dae Rumoca.Systems.Humanoid.Microduck.RollerSkates -
 dae Rumoca.Systems.Humanoid.Microduck.SkateWheels.Wheel -
 sim Rumoca.Tests.RollingContactTests 0.0
+dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.TapComparison -
