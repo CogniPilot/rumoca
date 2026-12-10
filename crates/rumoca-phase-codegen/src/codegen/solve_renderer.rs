@@ -102,10 +102,6 @@ impl SolveTemplateRenderer {
         })
     }
 
-    pub fn render_casadi_affine_derivative(&self, template: &str) -> Result<String, CodegenError> {
-        self.with_casadi_affine_refresh()?.render(template)
-    }
-
     pub fn new(
         problem: &solve::SolveProblem,
         artifacts: &solve::SolveArtifacts,
