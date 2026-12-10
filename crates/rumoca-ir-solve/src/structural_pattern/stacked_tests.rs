@@ -75,7 +75,7 @@ fn dense_nodes_in_a_stacked_block_are_full_over_their_own_rows() {
 #[test]
 fn affine_pattern_keeps_indexed_seed_columns_fixed() {
     let domain = StructuredIndexDomain {
-        binders: vec![crate::StructuredIndexBinder {
+        binders: vec![rumoca_core::StructuredIndexBinder {
             provenance: rumoca_core::IndexBinderProvenance::Generated,
             id: 0,
             display_name: "i".into(),
