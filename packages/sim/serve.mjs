@@ -1,6 +1,6 @@
 import {createServer} from 'node:https';
 import {createReadStream} from 'node:fs';
-import {readFile, stat} from 'node:fs/promises';
+import {readdir, readFile, stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {extname, join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -35,6 +35,14 @@ if (revision !== expectedOcean) throw new Error('Check out Ocean Web ' + expecte
 await stat(join(library, 'catalog.json'));
 const launchMarkup = await readFile(join(packageDir, 'scenario-controls.html'), 'utf8');
 
+// Viewer files that live in this package. Each is served from here and never
+// from the Ocean Web checkout; every other viewer file is served from the
+// checkout and never from here.
+const shell = join(packageDir, 'viewer');
+const moved = new Set((await readdir(shell, {recursive: true, withFileTypes: true}))
+  .filter(entry => entry.isFile())
+  .map(entry => join(entry.parentPath, entry.name).slice(shell.length + 1).split(sep).join('/')));
+
 function insert(html, marker, insertion) {
   if (!html.includes(marker)) throw new Error('Ocean viewer markup changed: ' + marker);
   return html.replace(marker, insertion + marker);
@@ -68,12 +76,14 @@ function inside(root, file) {
   return full.startsWith(root + sep) ? full : null;
 }
 
-async function sendFile(root, file, request, response) {
+async function sendFile(root, file, request, response, source) {
   const full = inside(root, file);
   if (!full) return false;
   const info = await stat(full).catch(() => null);
   if (!info?.isFile()) return false;
-  response.writeHead(200, {'Content-Type': types[extname(full)] || 'application/octet-stream', 'Content-Length': info.size});
+  response.writeHead(200, {
+    'Content-Type': types[extname(full)] || 'application/octet-stream', 'Content-Length': info.size, 'X-Sim-Source': source,
+  });
   if (request.method === 'HEAD') response.end();
   else await pipeline(createReadStream(full), response);
   return true;
@@ -90,7 +100,9 @@ async function remote(file, request, response) {
   url.pathname += file;
   const asset = await fetch(url, {method: request.method, redirect: 'error', signal: AbortSignal.timeout(30000)});
   if (!asset.ok) return false;
-  response.writeHead(asset.status, {'Content-Type': asset.headers.get('content-type') ?? 'application/octet-stream'});
+  response.writeHead(asset.status, {
+    'Content-Type': asset.headers.get('content-type') ?? 'application/octet-stream', 'X-Sim-Source': 'ocean-web-pages',
+  });
   if (asset.body) await pipeline(Readable.fromWeb(asset.body), response);
   else response.end();
   return true;
@@ -107,12 +119,13 @@ async function handle(request, response) {
     return;
   }
   if (url.pathname === '/sim/' || url.pathname === '/sim/index.html') {
-    response.writeHead(200, {'Content-Type': types['.html']}).end(request.method === 'HEAD' ? undefined : index);
+    response.writeHead(200, {'Content-Type': types['.html'], 'X-Sim-Source': 'ocean-web'})
+      .end(request.method === 'HEAD' ? undefined : index);
     return;
   }
   if (url.pathname.startsWith('/library/')) {
     const file = decodeURIComponent(url.pathname.slice(9)) || 'index.html';
-    if (await sendFile(library, file, request, response)) return;
+    if (await sendFile(library, file, request, response, 'library')) return;
   }
   if (url.pathname.startsWith('/sim/')) {
     const file = decodeURIComponent(url.pathname.slice(5));
@@ -121,21 +134,25 @@ async function handle(request, response) {
       return;
     }
     if (['scenario.mjs', 'setup.mjs', 'setup.css', 'manifest.webmanifest'].includes(file)) {
-      if (await sendFile(resolve(packageDir), file, request, response)) return;
+      if (await sendFile(resolve(packageDir), file, request, response, 'sim')) return;
     }
-    const brandModules = ['sailing-live.mjs', 'wreck-volume.mjs', 'fleet-repository-catalog.mjs'];
+    if (moved.has(file)) {
+      if (await sendFile(shell, file, request, response, 'sim')) return;
+      throw new Error('A moved viewer file could not be read: ' + file);
+    }
+    const brandModules = ['sailing-live.mjs', 'wreck-volume.mjs'];
     if (file.endsWith('.html') || brandModules.includes(file)) {
       const full = inside(viewer, file);
       const info = full && await stat(full).catch(() => null);
       if (info?.isFile()) {
         const content = rumocaBrand(await readFile(full, 'utf8'));
-        response.writeHead(200, {'Content-Type': types[extname(file)]})
+        response.writeHead(200, {'Content-Type': types[extname(file)], 'X-Sim-Source': 'ocean-web'})
           .end(request.method === 'HEAD' ? undefined : content);
         return;
       }
     }
-    if (await sendFile(viewer, file, request, response)) return;
-    if (pages && await sendFile(pages, file, request, response)) return;
+    if (await sendFile(viewer, file, request, response, 'ocean-web')) return;
+    if (pages && await sendFile(pages, file, request, response, 'ocean-web-pages')) return;
     if (!pages && generatedRoots.has(file.split('/')[0]) && await remote(file, request, response)) return;
   }
   response.writeHead(404).end('File not found');

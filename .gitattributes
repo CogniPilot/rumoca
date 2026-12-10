@@ -10,3 +10,6 @@
 
 # Preserve the licensed upstream schema bytes pinned in its UPSTREAM.md.
 crates/rumoca/tests/fixtures/fmi-ls-wasm-schema/fmi3LayeredStandardManifest.xsd whitespace=-trailing-space
+# Vendored libraries are kept byte for byte, trailing whitespace included.
+packages/sim/viewer/vendor/** -text whitespace=-trailing-space
+packages/sim/viewer/licenses/** -text
