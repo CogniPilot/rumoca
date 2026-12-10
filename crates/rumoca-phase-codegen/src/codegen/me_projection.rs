@@ -572,23 +572,21 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
 /// The refresh view and the fact an explicit-RHS target is admitted on.
 pub(super) struct MeRefreshView {
     pub(super) value: Value,
-    /// Every projection block is affine or an exact singleton, so a host
-    /// without a nonlinear solver settles the refresh explicitly.
-    pub(super) settles_explicitly: bool,
+    /// The source of each projection block, in the order of `blocks`.
+    pub(super) block_spans: Vec<Option<rumoca_core::Span>>,
 }
 
 pub(super) fn me_refresh_view(
     component: &impl RefreshSource,
 ) -> Result<MeRefreshView, CodegenError> {
-    let (value, settles_explicitly) = refresh_view_parts(component)?;
-    Ok(MeRefreshView {
-        value,
-        settles_explicitly,
-    })
+    let (value, block_spans) = refresh_view_parts(component)?;
+    Ok(MeRefreshView { value, block_spans })
 }
 
-/// The refresh view's value and whether every block settles explicitly.
-fn refresh_view_parts(component: &impl RefreshSource) -> Result<(Value, bool), CodegenError> {
+/// The refresh view's value and the source of each of its blocks.
+fn refresh_view_parts(
+    component: &impl RefreshSource,
+) -> Result<(Value, Vec<Option<rumoca_core::Span>>), CodegenError> {
     let (problem, artifacts) = (component.problem(), component.artifacts());
     require_settleable_bindings(component)?;
     if let Some(reason) = unsupported_runtime_shape(problem, component.projects_state_manifold()) {
@@ -650,7 +648,7 @@ fn refresh_view_parts(component: &impl RefreshSource) -> Result<(Value, bool), C
         assignments,
         mut records,
     } = tables;
-    let settles_explicitly = records.iter().all(BlockRecord::settles_explicitly);
+    let block_spans = records.iter().map(BlockRecord::span).collect();
     let keep = place_retained(&mut records);
     let lane_max = records.iter().map(BlockRecord::lane_max).max().unwrap_or(0);
     let (block_doubles, block_sizes) = block_workspace(&records, seed_len);
@@ -690,7 +688,7 @@ fn refresh_view_parts(component: &impl RefreshSource) -> Result<(Value, bool), C
         seed_rule => seed_rule(component),
         state_manifold => certifies_state_manifold(component),
     };
-    Ok((value, settles_explicitly))
+    Ok((value, block_spans))
 }
 
 fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {

@@ -142,18 +142,6 @@
 {%- set alg_plan = alg.scalar_plan if alg else none %}
 {%- set projection = me_refresh is defined and me_refresh.init.rows > 0 %}
 {%- set shared_refresh = me_refresh is defined and me_refresh.blocks|length > 0 and not alg_plan %}
-{%- if (projection or shared_refresh) and (me_refresh.state_manifold or me_refresh.switching) %}
-{{ fail("unsupported-feature:initialization: C ODE projection requires a single chart without a state manifold") }}
-{%- endif %}
-{%- if projection %}
-{%- for block in me_refresh.init.blocks %}
-{%- for slot in me_refresh.init.pool[block.unknowns:block.unknowns + block.n] %}
-{%- if slot >= solve.layout.y_scalars %}
-{{ fail("unsupported-feature:initialization: C ODE init_state cannot publish projected parameter values") }}
-{%- endif %}
-{%- endfor %}
-{%- endfor %}
-{%- endif %}
 
 #include "{{ model_name }}_ode.h"
 

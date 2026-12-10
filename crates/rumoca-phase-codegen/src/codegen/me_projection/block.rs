@@ -66,6 +66,9 @@ pub(super) struct BlockRecord {
     max_outputs: usize,
     affine: bool,
     singleton_exact: bool,
+    /// Source of the block's first row, anchoring a refusal of the block.
+    #[serde(skip)]
+    span: Option<Span>,
     has_tearing: bool,
     row_ptr: usize,
     col_idx: usize,
@@ -555,6 +558,7 @@ pub(super) fn block_record(
         fold: block_fold(sources.problem, block),
         affine,
         singleton_exact,
+        span: program_span(sources.implicit.block(), canonical, positions[0].0).ok(),
         has_tearing: block.tearing.is_some(),
         y: table.push(block.y_indices.iter().copied()),
         row_target: table.push(
@@ -1424,10 +1428,9 @@ fn program_span(
 }
 
 impl BlockRecord {
-    /// Whether an explicit-RHS host can settle this block without a nonlinear
-    /// solve: an affine block, or an exact singleton its isolator answers.
-    pub(super) fn settles_explicitly(&self) -> bool {
-        self.affine || self.singleton_exact
+    /// The source of the block's first row.
+    pub(super) fn span(&self) -> Option<Span> {
+        self.span
     }
 
     /// The instance storage a coupled affine block keeps its factorization

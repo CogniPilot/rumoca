@@ -17,9 +17,10 @@ use crate::views::solve_variables::solve_variables;
 pub struct SolveTemplateRenderer {
     context: Value,
     scalar_derivative_programs: bool,
-    /// Every ME refresh block of this view settles without a nonlinear solve
-    /// (`me_projection::MeRefreshView`); true when the view has none.
-    explicit_refresh: bool,
+    /// The source of each ME refresh block when this renderer was built with
+    /// the refresh view (`me_projection::MeRefreshView`); `None` without one,
+    /// so an explicit-RHS host is refused rather than admitted by default.
+    host_view: Option<std::sync::Arc<[Option<rumoca_core::Span>]>>,
 }
 
 impl SolveTemplateRenderer {
@@ -88,14 +89,14 @@ impl SolveTemplateRenderer {
                 fmi_assertion_observations => assertion_observations,
                 ..renderer.context
             },
-            explicit_refresh: refresh.settles_explicitly,
+            host_view: Some(refresh.block_spans.into()),
             ..renderer
         })
     }
 
     /// Select the numeric CasADi affine refresh path on a complete model.
-    /// The template checks the issued steps and both complete plans before
-    /// emitting either the derivative or algebraic refresh.
+    /// The gate admits the issued steps and both complete plans first
+    /// (`admit_casadi_host`); the template only prints them.
     pub fn with_casadi_affine_refresh(&self) -> Result<Self, CodegenError> {
         self.require_scalar_derivative_programs()?;
         Ok(Self {
@@ -104,7 +105,7 @@ impl SolveTemplateRenderer {
                 ..self.context.clone()
             },
             scalar_derivative_programs: self.scalar_derivative_programs,
-            explicit_refresh: self.explicit_refresh,
+            host_view: self.host_view.clone(),
         })
     }
 
@@ -261,23 +262,22 @@ impl SolveTemplateRenderer {
         Ok(tmpl.render(&self.context)?)
     }
 
+    /// Admit the issued view for the built-in C ODE target before any file is
+    /// written (`explicit_host::c_ode`); the template only prints it.
+    pub fn admit_c_ode_host(&self) -> Result<(), CodegenError> {
+        super::explicit_host::c_ode(&self.context, self.host_view.as_deref())
+    }
+
+    /// Admit the issued view for the built-in CasADi ODE target, with or
+    /// without its numeric affine refresh, before any file is written
+    /// (`explicit_host::casadi`); the template only prints it.
+    pub fn admit_casadi_host(&self, affine: bool) -> Result<(), CodegenError> {
+        super::explicit_host::casadi(&self.context, self.host_view.as_deref(), affine)
+    }
+
     /// Admit the derivative programs for a target that requests scalar fallback.
     /// The same checked scalar view is retained in this renderer and consumed
     /// by its templates; admission performs no second expansion.
-    /// Admit the ME refresh of an explicit-RHS host target (the built-in C
-    /// and CasADi ODE targets): every projection block settles without a
-    /// nonlinear solve. A coupled implicit block is refused here, before any
-    /// file is written, with the capability the target lacks.
-    pub fn require_explicit_refresh_blocks(&self) -> Result<(), CodegenError> {
-        if !self.explicit_refresh {
-            return Err(CodegenError::template(
-                "unsupported-feature:residual_equations: an explicit-RHS target settles only \
-                 affine or exact singleton algebraic blocks; this model needs a nonlinear solve",
-            ));
-        }
-        Ok(())
-    }
-
     pub fn require_scalar_derivative_programs(&self) -> Result<(), CodegenError> {
         if !self.scalar_derivative_programs {
             return Err(CodegenError::template(
@@ -602,7 +602,7 @@ fn solve_render_context_value_with_handles(
     Ok(SolveTemplateRenderer {
         context,
         scalar_derivative_programs,
-        explicit_refresh: true,
+        host_view: None,
     })
 }
 

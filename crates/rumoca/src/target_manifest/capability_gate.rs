@@ -117,8 +117,10 @@ fn validate_requirements(
                 if casadi && capabilities.scalar_fallback == Some(true) {
                     renderer.require_scalar_derivative_programs()?;
                 }
+                if casadi {
+                    renderer.admit_casadi_host(affine)?;
+                }
                 validated.solve_model_renderer = Some(if affine {
-                    renderer.require_explicit_refresh_blocks()?;
                     renderer.with_casadi_affine_refresh()?
                 } else {
                     renderer
@@ -196,13 +198,13 @@ fn validate_casadi_model(
                 "unsupported-feature:casadi_affine_derivative: runtime binding updates are not supported by the numeric refresh"
             );
         }
-        // The renderer admits only affine or exact-singleton blocks
-        // (require_explicit_refresh_blocks), before any file is written.
+        // admit_casadi_host admits only affine or exact-singleton blocks,
+        // before any file is written.
         capabilities.residual_equations = Some(true);
     }
     if !problem.initialization.residual().is_empty() {
         // The complete renderer constructs the checked projection view.
-        // The template refuses projection shapes its callbacks cannot execute.
+        // admit_casadi_host refuses projection shapes its callbacks cannot execute.
         capabilities.initialization = Some(true);
     }
     validate_solve_target_capabilities_with_calls(
@@ -247,8 +249,8 @@ fn validate_host_c_projection(
         capabilities.initialization = Some(true);
     }
     if refreshes && rumoca_phase_codegen::me_refresh_admissible(problem) {
-        // Admitted only with the affine and exact-singleton scope the
-        // renderer checks below, before any file is written.
+        // Admitted only with the affine and exact-singleton scope
+        // admit_c_ode_host checks below, before any file is written.
         capabilities.residual_equations = Some(true);
     }
     validate_solve_target_capabilities_with_calls(
@@ -262,9 +264,7 @@ fn validate_host_c_projection(
         lowered.prepared_dae(),
     )?;
     renderer.require_scalar_derivative_programs()?;
-    if refreshes {
-        renderer.require_explicit_refresh_blocks()?;
-    }
+    renderer.admit_c_ode_host()?;
     Ok(renderer)
 }
 

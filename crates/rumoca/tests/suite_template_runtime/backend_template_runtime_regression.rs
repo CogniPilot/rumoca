@@ -107,6 +107,23 @@ end ImplicitAlgebraic;
                 .contains("unsupported-feature:residual_equations"),
             "target {target} returned the wrong diagnostic: {error:#}"
         );
+        if matches!(target, "c-ode" | "casadi-ode") {
+            // Refused by the capability gate on the issued view, anchored on
+            // the implicit block's source, never by the template.
+            let refusal = error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<rumoca_phase_codegen::CodegenError>());
+            assert!(
+                matches!(
+                    refusal,
+                    Some(rumoca_phase_codegen::CodegenError::DaePreparationFailed {
+                        span: Some(_),
+                        ..
+                    })
+                ),
+                "target {target} must refuse at the gate with the block's source: {error:#}"
+            );
+        }
     }
 }
 

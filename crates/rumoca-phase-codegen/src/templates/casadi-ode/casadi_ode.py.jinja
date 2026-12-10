@@ -53,9 +53,6 @@
 {{ indent }}__index{{ op.dst }} = fmin(fmax(if_else(__r{{ op.index_ref }} >= 0.0, floor(__r{{ op.index_ref }} + 0.5), ceil(__r{{ op.index_ref }} - 0.5)), 0.0), {{ op.count - 1 if op.count > 0 else 0 }}.0)
 {{ indent }}__r{{ op.dst }} = {% if op.count == 0 %}P[{{ op.base }}]{% else %}{% for offset in range(op.count - 1) %}if_else(__index{{ op.dst }} == {{ offset }}.0, P[{{ op.base + offset }}], {% endfor %}P[{{ op.base + op.count - 1 }}]{% for offset in range(op.count - 1) %}){% endfor %}{% endif %}
 {%- elif op.kind == "TensorLoad" and casadi_affine_derivative is defined %}
-{%- if op.lanes != 1 or op.input not in ["Y", "P"] %}
-{{ fail("unsupported-feature:casadi_affine_derivative: tensor load is not an undifferentiated Y or P span") }}
-{%- endif %}
 {%- for offset in range(op.count) %}
 {{ indent }}__r{{ op.dst + offset }} = {{ y if op.input == "Y" else "P" }}[{{ op.input_start + offset }}]
 {%- endfor %}
@@ -194,27 +191,6 @@ def init_params(p):
 
 {% if init and init.rows > 0 %}
 {%- set alg = solve_blocks.continuous.algebraic_assignments %}
-{%- if init.settled and (not alg or alg.scalar_plan.output_count == 0) %}
-{{ fail("unsupported-feature:initialization: settled CasADi projection requires checked exact algebraic assignments") }}
-{%- endif %}
-{%- if init.settled %}
-{%- for i in range(init.tangent.nblocks) %}
-{%- set block = me_refresh.blocks[init.pool[init.tangent.blocks + i]] %}
-{%- if not block.singleton_exact %}
-{{ fail("unsupported-feature:initialization: CasADi cannot propagate an implicit algebraic projection tangent") }}
-{%- endif %}
-{%- endfor %}
-{%- endif %}
-{%- if init.delays.count > 0 or init.tangent.nupdates > 0 %}
-{{ fail("unsupported-feature:initialization: CasADi checked initialization does not yet support delay or binding tangents") }}
-{%- endif %}
-{%- for block in init.blocks %}
-{%- for slot in init.pool[block.unknowns:block.unknowns + block.n] %}
-{%- if slot >= n_y %}
-{{ fail("unsupported-feature:initialization: CasADi init_state cannot publish a projected parameter or algebraic state") }}
-{%- endif %}
-{%- endfor %}
-{%- endfor %}
 
 def _build_initial_projection():
     """Evaluate the checked residual and its JVP on the exact refresh view."""
@@ -314,9 +290,6 @@ def init_state(p):
 {%- endif %}
 
 {% if casadi_affine_derivative is defined %}
-{%- if me_refresh is undefined or me_refresh.switching or me_refresh.state_manifold or (init and init.rows > 0) %}
-{{ fail("unsupported-feature:casadi_affine_derivative: requires a checked single-chart derivative view without manifold or initialization projection") }}
-{%- endif %}
 {%- set pool = me_refresh.table.pool %}
 
 {% macro callback(name, program, outputs) %}
@@ -381,8 +354,6 @@ def _checked_values(value, message):
     y[{{ pool[block.y] }}] = _checked_values(_residual_{{ pool[block.row_program] }}(t, y, P)[{{ pool[block.row_offset] }}], "non-finite exact projection")[0]
 {%- elif iso.kind == 2 %}
     y[{{ pool[block.y] }}] = _checked_values(_isolate_{{ me_refresh.table.isolator_group[iso.function] }}(t, y, P)[{{ me_refresh.table.isolator_slot[iso.function] }}], "non-finite exact projection")[0]
-{%- else %}
-{{ fail("unsupported-feature:casadi_affine_derivative: exact singleton has no checked isolator") }}
 {%- endif %}
 {%- else %}
     _project_affine(_affine_blocks[{{ id }}], t, y, P)
@@ -432,16 +403,10 @@ def _project_affine(block, t, y, P):
     y[slots] = solution
 
 {% macro refresh(name, plan) %}
-{%- if not plan.complete %}
-{{ fail("unsupported-feature:casadi_affine_derivative: missing complete refresh plan") }}
-{%- endif %}
 {%- set complete_offset = plan.complete[0] %}
 {%- set complete_count = plan.complete[1] %}
 def _complete_{{ name }}(t, y, P):
 {%- for i in range(complete_count) %}
-{%- if pool[complete_offset + 2 * i + 1] %}
-{{ fail("unsupported-feature:casadi_affine_derivative: complete plan invalidates an earlier block") }}
-{%- endif %}
 {{ project(pool[complete_offset + 2 * i]) }}
 {%- endfor %}
     return y
@@ -460,8 +425,6 @@ def _refresh_{{ name }}(t, y, P):
     return _complete_{{ name }}(t, y, P)
 {%- elif step[0] == 2 and step[5] == 0 %}
 {{ project(step[3]) }}
-{%- else %}
-{{ fail("unsupported-feature:casadi_affine_derivative: unsupported projection seed or step") }}
 {%- endif %}
 {%- endfor %}
     return y
