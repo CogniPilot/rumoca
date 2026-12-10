@@ -1,0 +1,33 @@
+within Rumoca.Systems.GroundVehicle.Defender110.Test;
+model LevelGroundDrive "Pull away, turn right, brake to a stop and reverse on level ground"
+  Rumoca.Systems.GroundVehicle.Defender110.System system(
+    drive=if time<6 or time>=14 then 1 else 0,
+    steering=if time>=3 and time<6 then 1 else 0,
+    brake=if time>=6 and time<14 then 1 else 0,
+    reverseRequest=if time>=12 then 1 else 0,
+    air=zeros(4,3),water=zeros(4,3),surface=zeros(4),terrain=zeros(4));
+  Real east(unit="m")=system.plant.chassisENU[1];
+  Real north(unit="m")=system.plant.chassisENU[2];
+  Real heading(unit="rad")=system.plant.attitude[1] "Clockwise from north";
+  Real speed(unit="m/s")=system.plant.state[4] "Negative in reverse";
+equation
+  // Each check falls between two plant steps, just before the commands change.
+  when time>=2.99 then
+    assert(north>15 and speed>10,"Full accelerator pulls away: more than 15 m and 10 m/s after three seconds");
+    assert(east==0 and heading==0,"Centered steering holds the vehicle straight north");
+  end when;
+  when time>=5.99 then
+    assert(heading>1.5 and east>30,"Right steering turns the vehicle clockwise, toward the east");
+  end when;
+  when time>=11.99 then
+    assert(speed==0,"Full brake stops the vehicle and holds it");
+    assert(system.plant.gear>0,"The vehicle stays in a forward gear until reverse is requested");
+  end when;
+  when time>=17.99 then
+    assert(system.plant.gear<0 and speed<-4.9,"Reverse is selected from rest and the vehicle backs up");
+    assert(speed>=-5,"Reverse stays under its 5 m/s limit");
+    assert(min(system.plant.wheelNormal)>3000,"All four wheels carry load on level ground");
+    assert(abs(system.plant.chassisENU[3])<1e-3,"The chassis stays at ride height on level ground");
+  end when;
+  annotation(experiment(StopTime=18.5));
+end LevelGroundDrive;
