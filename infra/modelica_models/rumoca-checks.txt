@@ -28,3 +28,11 @@ dae Rumoca.Systems.Multirotor.Rdd2.Plant -
 dae Rumoca.Systems.Multirotor.Rdd2.AvionicsSystem -
 dae Rumoca.Systems.Multirotor.Rdd2.Test.WaypointMission -
 dae Rumoca.Systems.Multirotor.Rdd2.Test.ManualFlightMission -
+dae Rumoca.Systems.Multirotor.Rdd2.ArduPilotPlant -
+dae Rumoca.Systems.Multirotor.Rdd2.TaxiRope -
+dae Rumoca.Worlds.Ocean.BoardwalkCocktail -
+dae Rumoca.Worlds.Ocean.Harbor.TwinSterndriveInWaves -
+dae Rumoca.Systems.Humanoid.Microduck.RollerSkates -
+dae Rumoca.Systems.Humanoid.Microduck.SkateWheels.Wheel -
+sim Rumoca.Tests.RollingContactTests 0.0
+dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.TapComparison -

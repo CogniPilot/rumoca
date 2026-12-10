@@ -1,14 +1,15 @@
 within Rumoca.Worlds.Ocean.ShipwreckFlow;
-package YatushMesh "Inspect the fluid mesh generated from the cleaned Yatush surface in local ENU metres"
+package WreckMesh "Fluid mesh fitted to a cleaned wreck surface in local ENU metres"
   impure function writeSectionData
     input String inputFile "MAT matrix P, one row per triangle corner in ENU metres";
     input String outputFile "MAT matrices of moved points, face corners and wall tags";
     input Integer n "Number of surface triangles";
-    input Integer levels(min=1)=5 "Five halvings of a 2 m base cell give 6.25 cm wall cells";
+    input Integer levels(min=1) "Halvings of a base cell; the last gives the cells at the wall";
+    input Real lower[3](each unit="m") "Low corner of the box";
+    input Real upper[3](each unit="m") "High corner of the box";
+    input Integer base[3](each min=1) "Base cells along each axis";
     output Integer cells;
   protected
-    constant Real lower[3]={-16,-8,-1},upper[3]={16,8,7};
-    constant Integer base[3]={16,8,4};
     Integer shape[3]=base*integer(2^levels);
     Real p[3*n,3]=Modelica.Utilities.Streams.readRealMatrix(inputFile,"P",3*n,3,false);
     Real triangles[n,3,3];
@@ -17,7 +18,9 @@ package YatushMesh "Inspect the fluid mesh generated from the cleaned Yatush sur
     Real moved[:,3],original[:,3],volumes[:],d,maxMove=0;
     // Grid sizing is dyadic. Count only the lower corner of each fluid leaf.
     Integer movedCount=0,leafCounts[levels+1]=fill(0,levels+1),s,ratio;
+    Real width[3](each unit="m")=(upper-lower)./base "Base cell edges";
   algorithm
+    assert(max(width)-min(width)<=1e-9*max(width),"The base cells must be cubes: the box gives edges of "+String(width[1])+", "+String(width[2])+" and "+String(width[3])+" m");
     for f in 1:n loop
       for v in 1:3 loop triangles[f,v,:]:=p[3*(f-1)+v,:]; end for;
     end for;
@@ -38,7 +41,7 @@ package YatushMesh "Inspect the fluid mesh generated from the cleaned Yatush sur
       end for;
     end for;
     for l in 0:levels loop
-      Modelica.Utilities.Streams.print(String(2.0^(1+l-levels))+" m: "+String(leafCounts[l+1])+" fluid cells","sizes.txt");
+      Modelica.Utilities.Streams.print(String(width[1]/2.0^(levels-l))+" m: "+String(leafCounts[l+1])+" fluid cells","sizes.txt");
     end for;
     ratio:=Rumoca.Meshing.maxAdjacentStrideRatio(stride);
     assert(ratio<=2,"Adjacent fluid cell widths must differ by at most one refinement level");
@@ -64,4 +67,5 @@ package YatushMesh "Inspect the fluid mesh generated from the cleaned Yatush sur
     assert(Modelica.Utilities.Streams.writeRealMatrix(outputFile+".patch","patch",matrix(mesh.patch)),"Could not write patch");
     Modelica.Utilities.Streams.print(String(cells)+" cells; "+String(movedCount)+" moved vertices; maximum displacement "+String(maxMove)+" m; minimum volume "+String(min(volumes))+" m3");
   end writeSectionData;
-end YatushMesh;
+  annotation(Documentation(info="<html><p>One recipe serves every wreck: the box, its base grid and the number of halvings are inputs. The base cells must be cubes, so one width describes each refinement level. The Yatush mesh uses the box from {-16,-8,-1} to {16,8,7} m with 16 by 8 by 4 base cells of 2 m and five halvings, which gives 6.25 cm cells at the wall.</p></html>"));
+end WreckMesh;
