@@ -291,6 +291,12 @@ template = "model.c.jinja"
     for method in [r#""dormand_prince54""#, r#""bogacki_shampine32""#] {
         assert!(parse_target_manifest(&source("fmi", "adaptive_method", method)).is_ok());
     }
+    let subresolution_scan = source("fmi", "max_root_scan_seconds", "1e-30");
+    let error = parse_target_manifest(&subresolution_scan).unwrap_err();
+    let parse_error = error.downcast_ref::<toml::de::Error>().unwrap();
+    assert!(parse_error.message().contains("too small to advance"));
+    let span = parse_error.span().expect("source span for the scan cap");
+    assert_eq!(&subresolution_scan[span], "1e-30");
     assert!(parse_target_manifest(&source("fmi", "adaptive_method", "\"heun\"")).is_err());
 }
 

@@ -1494,6 +1494,10 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
         if (next == RMC_EVENT_UNRESOLVED) { RMC_LOG(m, "a clock tick is finer than the time resolution"); return {{ prefix }}Error; }
         bool at_event = next == RMC_EVENT;
         if (at_event) h = fmin(event, t + h) - t;
+        if (!(t + h > t)) {
+            RMC_LOG(m, "Co-Simulation scan interval is below the time resolution");
+            return {{ prefix }}Discard;
+        }
 {%- if fmi.accepted_assertions %}
         bool endpoint_settled = false;
 {%- endif %}

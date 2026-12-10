@@ -139,7 +139,9 @@ The proof adds no retained runtime state across retries or public requests.
 The shared C Co-Simulation executor accepts a target-level
 `[fmi_co_simulation_accuracy]` policy. An optional finite, positive maximum
 scan interval also supplies the interval when the experiment duration is
-unknown. An optional finite, positive minimum refinement tolerance applies
+unknown. Construction requires it to advance a one-second coordinate.
+The C executor discards a step if its scan interval cannot advance the
+current coordinate. An optional finite, positive minimum refinement tolerance applies
 to the state-root bracket and is bounded by its width. Scheduled-event
 coincidence still uses interval roundoff. An importer-supplied integration
 tolerance takes precedence over the target's adaptive default. Solve IR

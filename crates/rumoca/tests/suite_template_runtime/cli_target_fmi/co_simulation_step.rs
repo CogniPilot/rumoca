@@ -76,6 +76,74 @@ fn adaptive_co_simulation_uses_the_issued_three_two_tableau() {
 }
 
 #[test]
+#[cfg(unix)]
+fn co_simulation_discards_a_scan_below_the_current_time_resolution() {
+    let work = tempdir().unwrap();
+    let target = custom_target(
+        work.path(),
+        "",
+        "[fmi_co_simulation_accuracy]\nmax_root_scan_seconds = 1e-12\n",
+    );
+    let compiled = rumoca::Compiler::new()
+        .model("Crossing")
+        .compile_str(FIXED_MODELS, "ScanResolution.mo")
+        .unwrap();
+    let output = work.path().join("out");
+    rumoca::compile_packaged_target(
+        &compiled,
+        "Crossing",
+        target.to_str().unwrap(),
+        output.clone(),
+    )
+    .expect("package FMI3 with a scan cap");
+    let root = output.join("Crossing");
+    let xml = fs::read_to_string(root.join("modelDescription.xml")).unwrap();
+    assert!(xml.contains("<EventIndicator "));
+    let driver = root.join("driver.c");
+    let source = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <unistd.h>
+
+#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+
+int main(void) {
+    fmi3Instance m = fmi3InstantiateCoSimulation("scan", "@TOKEN@", NULL, false,
+        false, false, false, NULL, 0, NULL, NULL, NULL);
+    const double start = 1e6;
+    CHECK(m != NULL);
+    CHECK(fmi3EnterInitializationMode(m, false, 0, start, false, 0) == fmi3OK);
+    CHECK(fmi3ExitInitializationMode(m) == fmi3OK);
+    const fmi3ValueReference refs[] = {0, @REFERENCE@};
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        fmi3Boolean event, terminate, early;
+        double last, values[2];
+        alarm(5);
+        fmi3Status status = fmi3DoStep(m, start, 0.125, true, &event, &terminate, &early, &last);
+        alarm(0);
+        CHECK(status == fmi3Discard);
+        CHECK(last == start && !event && !terminate && !early);
+        CHECK(fmi3GetFloat64(m, refs, 2, values, 2) == fmi3OK);
+        CHECK(values[0] == start && values[1] == 0.0);
+    }
+    fmi3FreeInstance(m);
+    return 0;
+}
+"#
+    .replace(
+        "@IDENTIFIER@",
+        lifecycle::attribute(&xml, "modelIdentifier"),
+    )
+    .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken"))
+    .replace(
+        "@REFERENCE@",
+        lifecycle::attribute(xml.split_once("name=\"x\"").unwrap().1, "valueReference"),
+    );
+    fs::write(&driver, source).unwrap();
+    run_fmi_driver(&root, &driver, "Crossing");
+}
+
+#[test]
 fn modelica_solver_trials_preserve_hybrid_fmi_lifecycle() {
     for solver in ["dormandPrinceStep", "bogackiShampineStep"] {
         check_modelica_solver_lifecycle(solver);

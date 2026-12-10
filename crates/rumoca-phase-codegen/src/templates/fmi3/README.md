@@ -36,7 +36,9 @@ checked component state.
   substeps. `integration_tolerance` is the adaptive default when the
   importer supplies no tolerance.
   `max_root_scan_seconds` bounds the interval between state-indicator samples
-  and supplies the resolution for an open-ended experiment.
+  and supplies the resolution for an open-ended experiment. It must advance a
+  one-second coordinate. If the scan cannot advance time at the current
+  coordinate, the step returns Discard.
   `root_refinement_seconds` sets the minimum search tolerance for state
   crossings. It is capped by the current bracket width. Scheduled-event
   coincidence still uses interval roundoff. Supplied tolerances and
