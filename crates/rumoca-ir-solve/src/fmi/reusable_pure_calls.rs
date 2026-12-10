@@ -98,20 +98,21 @@ pub(super) fn derive(model: &SolveModel) -> BTreeMap<u32, ReusablePureCall> {
         let results = output_types
             .map(|value| value.scalar_count())
             .try_fold(0u32, u32::checked_add);
-        if let (Some(arguments), Some(results)) = (arguments, results) {
-            if let Some(cells) = arguments.checked_add(results) {
-                if arguments != 0 && (64..=512).contains(&cells) && cells <= available_cells {
-                    available_cells -= cells;
-                    result.insert(
-                        id,
-                        ReusablePureCall {
-                            argument_widths,
-                            arguments,
-                            results,
-                        },
-                    );
-                }
-            }
+        if let (Some(arguments), Some(results)) = (arguments, results)
+            && let Some(cells) = arguments.checked_add(results)
+            && arguments != 0
+            && (64..=512).contains(&cells)
+            && cells <= available_cells
+        {
+            available_cells -= cells;
+            result.insert(
+                id,
+                ReusablePureCall {
+                    argument_widths,
+                    arguments,
+                    results,
+                },
+            );
         }
     }
     result

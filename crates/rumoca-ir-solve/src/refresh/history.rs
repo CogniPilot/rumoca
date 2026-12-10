@@ -102,16 +102,20 @@ fn repeated_interval_preserves_live_and_chained_history_in_order() {
     for step in 0..4 {
         let y = [step as f64, (step + 1) as f64];
         for run in &runs {
-            for lane in 0..run.count {
-                let src = run.src + lane;
-                let dst = run.dst + lane;
-                full[dst] = if run.from_y { y[src] } else { full[src] };
-                if step == 0 || !run.reusable_between_events {
-                    reused[dst] = if run.from_y { y[src] } else { reused[src] };
-                }
+            replay_history_run(run, &y, &mut full);
+            if step == 0 || !run.reusable_between_events {
+                replay_history_run(run, &y, &mut reused);
             }
         }
         assert_eq!(reused, full);
+    }
+}
+
+#[cfg(test)]
+fn replay_history_run(run: &HistoryRun, y: &[f64], parameters: &mut [f64]) {
+    for lane in 0..run.count {
+        let src = run.src + lane;
+        parameters[run.dst + lane] = if run.from_y { y[src] } else { parameters[src] };
     }
 }
 
