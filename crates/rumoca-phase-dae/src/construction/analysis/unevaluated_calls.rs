@@ -29,7 +29,8 @@ use super::*;
 use rumoca_core::ExpressionRewriter;
 
 /// A function-call equation (MLS §8.3) whose function is not evaluated,
-/// because its body is outside what ToDAE can replay as checks.
+/// because its body is outside what ToDAE can replay as checks. Reported once
+/// per call site, however many instances repeat it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnevaluatedCallEquation {
     /// The called function.
@@ -97,10 +98,13 @@ pub(super) fn split_unevaluated_calls(
                     retired.insert(name);
                 }
                 (Some(name), None) => {
-                    reports.push(UnevaluatedCallEquation {
-                        function: unreplayed[&name].clone(),
-                        span: assertion.span,
-                    });
+                    report_once(
+                        &mut reports,
+                        UnevaluatedCallEquation {
+                            function: unreplayed[&name].clone(),
+                            span: assertion.span,
+                        },
+                    );
                     retired.insert(name);
                 }
             }
@@ -119,6 +123,14 @@ pub(super) fn split_unevaluated_calls(
         model.functions.shift_remove(name);
     }
     (flat, reports)
+}
+
+/// Adds `report` unless its call site is already reported: every instance of
+/// a class repeats its call equation at the same source span.
+fn report_once(reports: &mut Vec<UnevaluatedCallEquation>, report: UnevaluatedCallEquation) {
+    if !reports.contains(&report) {
+        reports.push(report);
+    }
 }
 
 /// The checks `assertion`'s call raises, replayed with the call's own
