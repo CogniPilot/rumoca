@@ -104,8 +104,8 @@ use instance_sections::{
     equations_to_instance_without_connections, parameter_branch_selections,
 };
 use mod_env::{
-    PopulateModEnvInput, RecordBindingProjection, populate_modification_environment,
-    propagate_record_binding_to_fields,
+    PopulateModEnvInput, RecordBindingProjection, class_type_overrides,
+    populate_modification_environment, propagate_record_binding_to_fields,
 };
 use nested_scope::{
     NestedClassTypeSelection, collect_shifted_parent_mod_keys, collect_targeted_mod_keys,
@@ -128,7 +128,7 @@ use type_lookup::{
 };
 use type_overrides::{
     DynamicExpressionTargetBatch, SelectedComponentTypes, TypeOverrideMap, apply_type_override,
-    build_type_override_map, resolve_dynamic_equation_targets, resolve_dynamic_expression_targets,
+    resolve_dynamic_equation_targets, resolve_dynamic_expression_targets,
     resolve_dynamic_statement_targets, resolve_post_materialization_component_targets,
 };
 
@@ -946,11 +946,19 @@ fn instantiate_class(
             .apply(&template.effective_components);
         let effective_components = effective_components.as_ref();
         let all_equations = &template.effective_equations;
+        let active_package_constant_aliases = ctx.active_package_constant_aliases();
+        let component_imports = resolved_imports_with_active_package_constants(
+            tree,
+            &template.resolved_imports,
+            &active_package_constant_aliases,
+        );
+        let resolved_imports =
+            resolved_imports_with_enclosing_package_constants(tree, class, &component_imports);
         // MLS §7.3: Build type override map for replaceable type redeclarations.
         // When a record type like ThermodynamicState is redeclared in the enclosing
         // package, components referencing the old type need to use the redeclared version.
-        let mut type_overrides = build_type_override_map(tree, class, Some(ctx.mod_env()));
-        type_overrides.extend_from(&ctx.active_type_override_map());
+        let type_overrides =
+            class_type_overrides(tree, class, effective_components, &resolved_imports, ctx)?;
         let class_overrides = type_overrides.class_overrides(tree);
 
         // Extract boolean parameter values for conditional connection evaluation
@@ -984,15 +992,6 @@ fn instantiate_class(
         // When a conditional component is disabled, we skip it entirely - its variables and
         // equations should not exist in the flat model.
         // MLS §10.1: Array components of structured types are expanded to indexed instances.
-        let active_package_constant_aliases = ctx.active_package_constant_aliases();
-        let component_imports = resolved_imports_with_active_package_constants(
-            tree,
-            &template.resolved_imports,
-            &active_package_constant_aliases,
-        );
-        let resolved_imports =
-            resolved_imports_with_enclosing_package_constants(tree, class, &component_imports);
-
         instantiate_effective_components(
             tree,
             effective_components,

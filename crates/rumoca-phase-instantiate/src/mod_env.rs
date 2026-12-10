@@ -9,13 +9,16 @@ use super::inheritance::{
     resolve_effective_components_for_eval,
 };
 use super::nested_scope::{SelectedClassModifiers, target_path};
-use super::type_overrides::ClassModifierValues;
+use super::type_overrides::{
+    ClassModifierValues, TypeOverrideMap, build_type_override_map, extends_class_redeclarations,
+};
 use super::{InstantiateContext, InstantiateError, InstantiateResult};
 use rumoca_eval_ast::eval_instantiate::{
     InstantiateEvalCtx, evaluate_component_condition, try_eval_integer_expr, try_eval_string_expr,
 };
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::AstIndexMap as IndexMap;
+use std::sync::Arc;
 
 pub(super) use record_projection::{RecordBindingProjection, propagate_record_binding_to_fields};
 
@@ -167,6 +170,83 @@ pub(super) fn populate_modification_environment(
         }
     }
     Ok(selected_modifiers)
+}
+
+/// The class selections in force inside one class instance (MLS §7.3).
+///
+/// The class's own redeclarations come first, with the modifiers its
+/// extends-redeclarations wrote; a selection made by an enclosing occurrence
+/// then replaces them with its own modifiers.
+pub(super) fn class_type_overrides(
+    tree: &ast::ClassTree,
+    class: &ast::ClassDef,
+    effective_components: &IndexMap<String, ast::Component>,
+    imports: &[(String, String)],
+    ctx: &mut InstantiateContext,
+) -> InstantiateResult<TypeOverrideMap> {
+    let mut type_overrides = build_type_override_map(tree, class, Some(ctx.mod_env()));
+    attach_extends_redeclare_class_modifiers(
+        ctx,
+        tree,
+        class,
+        effective_components,
+        imports,
+        &mut type_overrides,
+    )?;
+    type_overrides.extend_from(&ctx.active_type_override_map());
+    Ok(type_overrides)
+}
+
+/// Evaluate the modifiers of the class redeclarations in this class's
+/// extends-clauses and attach them to the selections they made.
+///
+/// MLS §7.3: `extends Host(redeclare model P = Part(k = 3))` selects `Part`
+/// for `P` and modifies it. The modifiers are written in the inheriting class,
+/// so their values are read in the scope of the instance being built.
+fn attach_extends_redeclare_class_modifiers(
+    ctx: &mut InstantiateContext,
+    tree: &ast::ClassTree,
+    class: &ast::ClassDef,
+    effective_components: &IndexMap<String, ast::Component>,
+    imports: &[(String, String)],
+    overrides: &mut TypeOverrideMap,
+) -> InstantiateResult<()> {
+    let source_scope = ctx.current_path();
+    let level = u32::try_from(source_scope.parts.len() + 1).unwrap_or(u32::MAX);
+    let nested_ctx = NestedModificationContext {
+        effective_components,
+        tree,
+        source_scope: Some(source_scope),
+        level,
+        imports,
+    };
+    for redeclaration in extends_class_redeclarations(tree, class, Some(ctx.mod_env())) {
+        let mut written = ClassModifierValues::default();
+        process_nested_modifications_recursive(
+            ctx,
+            &ast::QualifiedName::new(),
+            redeclaration.modifications,
+            &nested_ctx,
+            NestedModificationFlags {
+                prefixes: ModifierPrefixes {
+                    final_: redeclaration.prefixes.final_,
+                    each: redeclaration.prefixes.each,
+                },
+                each_flags: redeclaration.each_flags,
+                final_flags: redeclaration.final_flags,
+            },
+            Some(&mut written),
+        )?;
+        let written = Arc::new(written);
+        for alias_def_id in redeclaration.alias_def_ids {
+            overrides.attach_class_modifier_values(
+                alias_def_id,
+                redeclaration.target_def_id,
+                &written,
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Evaluate the written arguments inside their resolved selection's own

@@ -337,6 +337,75 @@ end Redecl;
     }
 }
 
+/// MLS §7.3: a class redeclaration in an extends-modification modifies the
+/// class it selects, as the same redeclaration on a component does.
+#[test]
+fn extends_redeclare_modifier_binds_the_inherited_instance() {
+    let source = r"
+model Redecl
+  model Part
+    parameter Real k = 1;
+    Real u = 0;
+  end Part;
+  model Other
+    extends Part(k = 8);
+  end Other;
+  model Host
+    replaceable model P = Part;
+    P p;
+  end Host;
+  model Modified
+    extends Host(redeclare model P = Part(k = 3, u = 2));
+  end Modified;
+  model StillReplaceable
+    extends Host(redeclare replaceable model P = Part(k = 4));
+  end StillReplaceable;
+  model Inherited
+    extends Modified;
+  end Inherited;
+  model Forwarding
+    extends Host(redeclare model P = Part(u = drive));
+    input Real drive;
+  end Forwarding;
+  Host untouched;
+  Modified modified;
+  StillReplaceable replaceable_;
+  Inherited inherited;
+  Modified overridden(p(k = 6));
+  StillReplaceable reselected(redeclare model P = Other);
+  Forwarding forwarding;
+end Redecl;
+";
+    let tree = resolved_tree(source);
+    let overlay = crate::instantiate_model(&tree, "Redecl").expect("fixture instantiates");
+    let binding = |name: &str| {
+        overlay
+            .components
+            .values()
+            .find(|component| component.qualified_name.to_flat_string() == name)
+            .unwrap_or_else(|| panic!("{name} is instantiated"))
+            .binding
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name} is bound"))
+            .to_string()
+    };
+    for (name, expected) in [
+        ("untouched.p.k", 1.0),
+        ("modified.p.k", 3.0),
+        ("modified.p.u", 2.0),
+        ("replaceable_.p.k", 4.0),
+        ("inherited.p.k", 3.0),
+        // The occurrence's own modifier precedes the redeclared class's.
+        ("overridden.p.k", 6.0),
+        ("overridden.p.u", 2.0),
+        // An enclosing selection replaces the class and its modifiers.
+        ("reselected.p.k", 8.0),
+    ] {
+        assert_eq!(binding(name).parse::<f64>().ok(), Some(expected), "{name}");
+    }
+    assert_eq!(binding("forwarding.p.u"), "drive");
+}
+
 #[test]
 fn qualified_type_uses_the_exact_redeclared_terminal_alias_modifiers() {
     let source = r"

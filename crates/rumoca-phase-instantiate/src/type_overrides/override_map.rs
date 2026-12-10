@@ -101,6 +101,23 @@ impl TypeOverrideMap {
         );
     }
 
+    /// Attach the modifiers written with an extends-redeclaration to the
+    /// selection it made (MLS §7.3). The first writer of a selection keeps
+    /// its values, so a derived class's redeclaration precedes its bases'.
+    pub(crate) fn attach_class_modifier_values(
+        &mut self,
+        alias_def_id: DefId,
+        target_def_id: DefId,
+        values: &Arc<ClassModifierValues>,
+    ) {
+        if let Some(selection) = self.targets_by_alias_def_id.get_mut(&alias_def_id)
+            && selection.target_def_id == target_def_id
+            && selection.modifier_values.is_none()
+        {
+            selection.modifier_values = Some(Arc::clone(values));
+        }
+    }
+
     pub(crate) fn extend_from(&mut self, other: &TypeOverrideMap) {
         for (alias_def_id, selection) in &other.targets_by_alias_def_id {
             self.targets_by_alias_def_id
