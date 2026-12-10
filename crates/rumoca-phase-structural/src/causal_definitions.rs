@@ -34,8 +34,16 @@ pub struct CausalDefinitions<'dae> {
     remaining_owners: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only count of whole-view causal derivations.
+    pub(crate) static CAUSAL_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<'dae> CausalDefinitions<'dae> {
     pub fn derive(view: dae::DaeView<'dae>) -> Self {
+        #[cfg(test)]
+        CAUSAL_DERIVATIONS.with(|count| count.set(count.get() + 1));
         let (candidates, total_owners) = collect_definition_candidates(view);
         let CausalOrder {
             emitted,
