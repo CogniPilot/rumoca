@@ -169,13 +169,19 @@ impl ProjectionBatch {
         shared: &SharedProjectionModule,
     ) -> Result<Vec<Self>, CompileError> {
         let module = shared.module(pure_calls)?;
+        let reservation = pure_calls.map_or(0, |calls| {
+            calls.expansion_source().largest_frame_reservation()
+        });
         match module.compile_all(applications) {
             Ok(functions) => Ok(functions
                 .into_iter()
-                .map(|function| Self {
+                .zip(applications)
+                .map(|(function, application)| Self {
                     usage: Default::default(),
                     function,
-                    scratch: Default::default(),
+                    scratch: scratch::ScratchOwner::with_first_chunk(
+                        application_frame_cells(application).saturating_add(reservation),
+                    ),
                     _module: module.clone(),
                 })
                 .collect()),
@@ -429,4 +435,17 @@ pub(super) fn compact_placements(
                 })
         })
         .collect()
+}
+
+/// The issued frame bound of one projection application: its source rows in
+/// tangent form, which its one native function runs together.
+fn application_frame_cells(application: &ProjectionJacobianApplication) -> u64 {
+    application
+        .source()
+        .programs()
+        .iter()
+        .map(|program| {
+            rumoca_ir_solve::frame_cells_bound(program, rumoca_ir_solve::SolveFrameForm::Tangent)
+        })
+        .fold(0, u64::saturating_add)
 }

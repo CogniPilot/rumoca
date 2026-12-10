@@ -546,6 +546,9 @@ impl<K: KernelKind> CompiledTensorKernels<K> {
         let mut input_requirements = InputRequirements::default();
         let mut output_len = 0usize;
         let mut ids = Vec::with_capacity(nodes.len());
+        // The kernels run one at a time on one arena, so the largest frame
+        // bound among them sizes its first chunk.
+        let mut frame_cells = 0u64;
         for node in nodes {
             let Some((plan, program)) = node else {
                 ids.push(None);
@@ -558,6 +561,10 @@ impl<K: KernelKind> CompiledTensorKernels<K> {
                 program,
                 &format!("rumoca_tensor_kernel_{profile_id}"),
             )?);
+            frame_cells = frame_cells.max(rumoca_ir_solve::frame_cells_bound(
+                program.ops,
+                frame_form(K::ROW_KIND),
+            ));
             input_requirements =
                 input_requirements.merge(tensor_kernel_input_requirements(plan, program.ops)?);
             output_len = output_len.max(plan.output_count());
@@ -569,7 +576,7 @@ impl<K: KernelKind> CompiledTensorKernels<K> {
             .collect::<Result<Vec<_>, _>>()?;
         Ok((
             Self {
-                scratch: Default::default(),
+                scratch: scratch::ScratchOwner::with_first_chunk(frame_cells),
                 kernels,
                 input_requirements,
                 output_len,

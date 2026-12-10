@@ -143,3 +143,73 @@ pub fn solve_initialization_is_explicit(problem: &SolveProblem) -> bool {
                 _ => false,
             })
 }
+
+/// The form a backend compiles a program in, for its frame bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolveFrameForm {
+    /// The program's values.
+    Value,
+    /// Its values with a tangent beside each one (a directional derivative),
+    /// so each cell, written range and argument tape may carry a twin.
+    Tangent,
+}
+
+/// The scratch cells one native frame of `ops` is issued in `form`: its
+/// registers, plus every operation's written range and every pure call's
+/// argument tape, over all nested regions, doubled for the tangent form. The
+/// frame stack a backend gives a program starts at this size plus the call
+/// table's `largest_frame_reservation`. It is an initial reservation, not a
+/// bound: a run that needs more links further chunks and stays correct.
+#[must_use]
+pub fn frame_cells_bound(ops: &[crate::LinearOp], form: SolveFrameForm) -> u64 {
+    let value = value_frame_cells(ops);
+    match form {
+        SolveFrameForm::Value => value,
+        SolveFrameForm::Tangent => value.saturating_mul(2),
+    }
+}
+
+fn value_frame_cells(ops: &[crate::LinearOp]) -> u64 {
+    let registers = ops
+        .iter()
+        .filter_map(|op| {
+            let dst = u64::from(op.dst_register()?);
+            Some(dst.saturating_add(op.dst_register_count() as u64))
+        })
+        .max()
+        .unwrap_or(0);
+    ops.iter()
+        .fold(registers, |cells, op| cells.saturating_add(op_cells(op)))
+}
+
+/// One operation's written range and argument tape, with its nested regions.
+fn op_cells(op: &crate::LinearOp) -> u64 {
+    use crate::LinearOp;
+    let written = op.dst_register_count() as u64;
+    let inputs = |types: &[crate::SolveValueType]| {
+        types
+            .iter()
+            .map(|value| u64::from(value.scalar_count()))
+            .sum::<u64>()
+    };
+    let nested = match op {
+        LinearOp::PureCall { site, .. } => inputs(site.inputs()),
+        LinearOp::PureCallObservation { site, .. } => inputs(site.value_site().inputs()),
+        LinearOp::PureCallDirectional { site, .. } => inputs(site.inputs()).saturating_mul(2),
+        LinearOp::FunctionConditional { program, .. } => program
+            .arms
+            .iter()
+            .map(|arm| {
+                value_frame_cells(&arm.condition).saturating_add(value_frame_cells(&arm.result))
+            })
+            .fold(value_frame_cells(&program.fallback), u64::saturating_add),
+        LinearOp::FunctionFold { program, .. }
+        | LinearOp::GuardedFunctionFold { program, .. }
+        | LinearOp::StoreOutputFunctionFold { program, .. } => program
+            .regions()
+            .map(value_frame_cells)
+            .fold(0, u64::saturating_add),
+        _ => 0,
+    };
+    written.saturating_add(nested)
+}

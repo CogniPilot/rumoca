@@ -4,7 +4,7 @@
 //! one reusable buffer in the active call frame. Moving frame/buffer descriptors
 //! never moves their separately allocated cells; an active buffer cannot resize.
 
-use super::{CompileError, status};
+use super::CompileError;
 use cranelift_codegen::ir::{
     AbiParam, InstBuilder, MemFlags, Signature, StackSlot, StackSlotData, StackSlotKind, Type,
     Value, types,
@@ -15,111 +15,139 @@ use std::collections::HashMap;
 
 pub(super) const FAILURE: u8 = 9;
 
-#[derive(Default)]
+/// One owner's frame stack. Generated code reads and writes `top` and `end`
+/// in place (at [`TOP_OFFSET`] and [`END_OFFSET`]): a frame is `cells` cells
+/// bumped from `top` while they fit before `end`, and given back by restoring
+/// both on return. Only a frame that does not fit calls the host
+/// ([`grow_native`]), which moves `top` to the next chunk. Chunks are never
+/// moved or freed while the owner lives, so a live frame never moves.
+#[repr(C)]
 pub(crate) struct NativeScratch {
-    root: Frame,
-    frames: Vec<Frame>,
-    depth: usize,
-    invalid: bool,
+    top: usize,
+    end: usize,
+    chunks: Vec<Box<[u64]>>,
+    /// Cells of the first chunk: the issued initial reservation for the
+    /// programs this owner runs. A run that needs more links further chunks.
+    first_chunk_cells: usize,
+    /// Chunks added after the first, for the growth-count row.
+    grown: usize,
     /// The trial-fault code a value-form check of this invocation recorded
     /// (see `rumoca_ir_solve::SolveTrialFaultCode`); zero when none. Only the
-    /// first fault of an invocation is kept. A struct field, never an arena
-    /// cell, so no frame reset discards it.
+    /// first fault of an invocation is kept. A struct field, never a frame
+    /// cell, so no frame reuse discards it.
     trial_fault: u64,
 }
 
-#[derive(Default)]
-struct Frame {
-    buffers: Vec<Buffer>,
-}
+/// Offsets of `top` and `end` in [`NativeScratch`], read by generated code.
+const TOP_OFFSET: i32 = std::mem::offset_of!(NativeScratch, top) as i32;
+const END_OFFSET: i32 = std::mem::offset_of!(NativeScratch, end) as i32;
 
-#[derive(Default)]
-struct Buffer {
-    cells: Vec<u64>,
-    active: bool,
+/// Storage with no issued size grows to exactly what its first frame asks.
+impl Default for NativeScratch {
+    fn default() -> Self {
+        Self::with_first_chunk(0)
+    }
 }
 
 impl NativeScratch {
-    fn enter(&mut self) -> Option<()> {
-        let next = self.depth.checked_add(1)?;
-        if next > 1 && self.frames.len() < next - 1 {
-            self.frames.try_reserve(1).ok()?;
-            self.frames.push(Frame::default());
-        }
-        self.depth = next;
-        for buffer in &mut self.frame()?.buffers {
-            buffer.active = false;
-        }
-        Some(())
-    }
-
-    fn frame(&mut self) -> Option<&mut Frame> {
-        match self.depth {
-            0 => None,
-            1 => Some(&mut self.root),
-            depth => self.frames.get_mut(depth - 2),
+    /// Point `top` and `end` at the first chunk, so an invocation's outermost
+    /// frame bumps there inline instead of taking the growth path. Nothing to
+    /// do before the first chunk exists: that invocation grows it.
+    fn rewind(&mut self) {
+        if let Some(first) = self.chunks.first_mut() {
+            let cells = first.as_mut_ptr_range();
+            self.top = cells.start as usize;
+            self.end = cells.end as usize;
         }
     }
 
-    fn allocate(&mut self, site: u64, cells: u64) -> Option<*mut u64> {
-        let frame = self.frame()?;
-        let site = usize::try_from(site).ok()?;
-        let cells = usize::try_from(cells).ok()?;
-        let slots = site.checked_add(1)?;
-        cells.checked_mul(std::mem::size_of::<u64>())?;
-        if frame.buffers.len() < slots {
-            frame
-                .buffers
-                .try_reserve(slots - frame.buffers.len())
-                .ok()?;
-            frame.buffers.resize_with(slots, Buffer::default);
+    fn with_first_chunk(cells: usize) -> Self {
+        Self {
+            top: 0,
+            end: 0,
+            chunks: Vec::new(),
+            first_chunk_cells: cells.max(1),
+            grown: 0,
+            trial_fault: 0,
         }
-        let buffer = frame.buffers.get_mut(site)?;
-        // A buffer only grows: a smaller request reuses its leading cells, so
-        // functions that share a call depth do not refill it on each call.
-        if buffer.active && buffer.cells.len() < cells {
-            return None;
-        }
-        if !buffer.active && buffer.cells.len() < cells {
-            buffer
-                .cells
-                .try_reserve(cells.saturating_sub(buffer.cells.len()))
-                .ok()?;
-            buffer.cells.resize(cells, 0);
-        }
-        buffer.active = true;
-        Some(buffer.cells.as_mut_ptr())
     }
 
-    fn leave(&mut self) {
-        match self.depth.checked_sub(1) {
-            Some(depth) => self.depth = depth,
-            None => self.invalid = true,
+    /// A frame of `cells` cells in the chunk after the one `end` closes, or
+    /// in a new chunk placed there when that one is too small. Returns the
+    /// frame's base and leaves `top` and `end` on the chunk.
+    fn grow(&mut self, cells: usize) -> Option<*mut u64> {
+        let next = self
+            .chunks
+            .iter()
+            .position(|chunk| chunk.as_ptr_range().end as usize == self.end)
+            .map_or(0, |current| current + 1);
+        if self
+            .chunks
+            .get(next)
+            .is_none_or(|chunk| chunk.len() < cells)
+        {
+            let previous = next.checked_sub(1).and_then(|index| self.chunks.get(index));
+            let len = cells
+                .max(self.first_chunk_cells)
+                .max(previous.map_or(0, |chunk| chunk.len().saturating_mul(2)));
+            let mut chunk = Vec::new();
+            chunk.try_reserve_exact(len).ok()?;
+            chunk.resize(len, 0u64);
+            if !self.chunks.is_empty() {
+                self.grown += 1;
+                #[cfg(test)]
+                GROWN_CHUNKS.with(|count| count.set(count.get() + 1));
+            }
+            self.chunks.insert(next, chunk.into_boxed_slice());
         }
+        let chunk = self.chunks.get_mut(next)?;
+        let base = chunk.as_mut_ptr();
+        self.top = base as usize + cells.checked_mul(8)?;
+        self.end = chunk.as_ptr_range().end as usize;
+        Some(base)
     }
 }
 
-/// One compiled owner's physical storage; a lease excludes overlapping entry.
+/// One compiled owner's physical storage; a lease excludes overlapping entry,
+/// so one owner's frame stack is never entered twice at once.
 #[derive(Default)]
 pub(crate) struct ScratchOwner(RefCell<NativeScratch>);
 
 impl ScratchOwner {
+    /// Storage whose first chunk holds `cells` cells (the table's issued
+    /// frame reservation).
+    pub(crate) fn with_first_chunk(cells: u64) -> Self {
+        let cells = usize::try_from(cells).unwrap_or(usize::MAX);
+        Self(RefCell::new(NativeScratch::with_first_chunk(cells)))
+    }
+
     #[inline]
+    /// The issued size of the first chunk.
+    #[cfg(test)]
+    pub(crate) fn first_chunk_cells(&self) -> usize {
+        self.0.borrow().first_chunk_cells
+    }
+
     pub(super) fn invoke(&self, call: impl FnOnce(*mut NativeScratch) -> u8) -> u8 {
-        super::native_fault::clear();
+        // A refused entry runs nothing, so it leaves the fault record of the
+        // invocation that holds this owner as it is.
         let Ok(scratch) = self.0.try_borrow_mut() else {
             return FAILURE;
         };
+        super::native_fault::clear();
         let mut lease = ScratchLease {
             scratch,
             completed: false,
         };
+        lease.scratch.rewind();
         let result = call(&mut *lease.scratch);
         if lease.scratch.trial_fault != 0 {
             forward_trial_fault(&mut lease.scratch);
         }
-        lease.completed = lease.scratch.depth == 0 && !lease.scratch.invalid;
-        if lease.completed { result } else { FAILURE }
+        // Every return restores the frame stack it entered with, so only a
+        // panic leaves the lease incomplete.
+        lease.completed = true;
+        result
     }
 }
 
@@ -139,7 +167,8 @@ struct ScratchLease<'a> {
 impl Drop for ScratchLease<'_> {
     fn drop(&mut self) {
         if !self.completed {
-            *self.scratch = NativeScratch::default();
+            let first = self.scratch.first_chunk_cells;
+            *self.scratch = NativeScratch::with_first_chunk(first);
         }
     }
 }
@@ -167,32 +196,14 @@ pub(super) fn record_trial_fault(builder: &mut FunctionBuilder<'_>, code: u64) {
     );
 }
 
-unsafe extern "C" fn enter_native(scratch: *mut NativeScratch) -> u8 {
-    // SAFETY: private entry wrappers own this arena throughout the invocation;
-    // generated calls borrow it exclusively only while this callback runs.
-    match unsafe { scratch.as_mut() }.and_then(NativeScratch::enter) {
-        Some(()) => 0,
-        None => FAILURE,
-    }
-}
-
-unsafe extern "C" fn allocate_native(
-    scratch: *mut NativeScratch,
-    site: u64,
-    cells: u64,
-) -> *mut u64 {
-    // SAFETY: the private ABI passes its live caller-owned arena. Cell pointers
-    // refer to separate allocations and are never borrowed by this callback.
+unsafe extern "C" fn grow_native(scratch: *mut NativeScratch, cells: u64) -> *mut u64 {
+    #[cfg(test)]
+    GROWTH_CALLS.with(|count| count.set(count.get() + 1));
+    // SAFETY: the private ABI passes its live caller-owned arena; generated
+    // code reads `top` and `end` again only after this callback returns.
     unsafe { scratch.as_mut() }
-        .and_then(|scratch| scratch.allocate(site, cells))
+        .and_then(|scratch| scratch.grow(usize::try_from(cells).ok()?))
         .unwrap_or(std::ptr::null_mut())
-}
-
-unsafe extern "C" fn leave_native(scratch: *mut NativeScratch) {
-    // SAFETY: generated success and failure returns end exactly their own frame.
-    if let Some(scratch) = unsafe { scratch.as_mut() } {
-        scratch.leave();
-    }
 }
 
 pub(super) fn parameter(builder: &FunctionBuilder<'_>) -> Value {
@@ -234,21 +245,34 @@ fn host_call(
     result.map(|_| builder.inst_results(call)[0])
 }
 
-/// The arena site of a function's whole frame. Every slot is a compile-time
-/// offset into it, so a call makes one allocation request, at entry, however
-/// many slots its body uses or how often a loop reaches them.
-const FRAME_SITE: i64 = 0;
-
 /// The frame of the function being built: the entry's cell-count constant
-/// (rewritten as slots are added), the frame's base pointer (defined in the
-/// entry's body block, so it dominates every later slot), and the cells laid
-/// out so far.
-#[derive(Clone, Copy)]
+/// (rewritten as slots are added), the frame's base (a parameter of the
+/// entry's body block, so it dominates every later slot), the `top` and
+/// `end` read at entry (stored back on every return), the cells laid out so
+/// far, and the instructions [`finalize`] removes when the frame stays empty.
+#[derive(Clone)]
 struct FrameLayout {
     cells: cranelift_codegen::ir::Inst,
     base: Value,
+    top: Value,
+    end: Value,
     used: i64,
     generation: u64,
+    entry: EntryInsts,
+    restores: Vec<cranelift_codegen::ir::Inst>,
+}
+
+/// What [`enter`] emitted before the body: the instructions in the entry
+/// block from the `top` load to the overflow branch, and the blocks only an
+/// overflow reaches.
+#[derive(Clone)]
+struct EntryInsts {
+    insts: Vec<cranelift_codegen::ir::Inst>,
+    branch: cranelift_codegen::ir::Inst,
+    body: cranelift_codegen::ir::Block,
+    bumped: cranelift_codegen::ir::Block,
+    grow: cranelift_codegen::ir::Block,
+    failed: cranelift_codegen::ir::Block,
 }
 
 thread_local! {
@@ -286,13 +310,42 @@ impl Drop for FrameGuard {
     }
 }
 
-/// Finish building a native function: drop its frame layout, then finalize.
+/// Finish building a native function: remove a frame that stayed empty,
+/// drop its frame layout, then finalize.
 pub(super) fn finalize(builder: FunctionBuilder<'_>) {
     let key = function_key(&builder);
-    FRAME_LAYOUTS.with(|layouts| {
-        layouts.borrow_mut().remove(&key);
-    });
+    let layout = FRAME_LAYOUTS.with(|layouts| layouts.borrow_mut().remove(&key));
+    if let Some(layout) = layout
+        && layout.used == 0
+    {
+        remove_empty_frame(builder.func, &layout);
+    }
     builder.finalize();
+}
+
+/// Remove the frame of a body that laid out no slot: its entry bump, the
+/// overflow blocks and every restore. The entry jumps straight to the body,
+/// whose base parameter then reads no cell.
+fn remove_empty_frame(func: &mut cranelift_codegen::ir::Function, layout: &FrameLayout) {
+    let entry = &layout.entry;
+    let null = func.dfg.first_result(entry.insts[0]);
+    func.dfg
+        .replace(entry.branch)
+        .jump(entry.body, &[null.into()]);
+    for inst in layout.restores.iter().chain(&entry.insts[1..]) {
+        func.layout.remove_inst(*inst);
+    }
+    let pointer_type = func.dfg.value_type(null);
+    func.dfg.replace(entry.insts[0]).iconst(pointer_type, 0);
+    for block in [entry.bumped, entry.grow, entry.failed] {
+        let insts = func.layout.block_insts(block).collect::<Vec<_>>();
+        for inst in insts {
+            func.layout.remove_inst(inst);
+        }
+        func.layout.remove_block(block);
+    }
+    #[cfg(test)]
+    ELIDED_FRAMES.with(|count| count.set(count.get() + 1));
 }
 
 /// The frame layouts of functions still being built on this thread.
@@ -305,7 +358,13 @@ fn function_key(builder: &FunctionBuilder<'_>) -> usize {
     std::ptr::from_ref::<cranelift_codegen::ir::Function>(builder.func) as usize
 }
 
+/// Open the frame of the function being built: bump `cells` cells from the
+/// arena's `top` while they fit before `end`, or ask the host for the next
+/// chunk ([`grow_native`]) when they do not. `cells` starts at zero and is
+/// rewritten as the body lays out slots; a frame that stays empty is removed
+/// by [`finalize`].
 pub(super) fn enter(builder: &mut FunctionBuilder<'_>) -> FrameGuard {
+    use cranelift_codegen::ir::condcodes::IntCC;
     // Only entry acquisition uses the construction block. All later accesses
     // use parameter() and therefore retain the actual layout entry identity.
     let entry = builder.current_block().expect("native entry is selected");
@@ -313,45 +372,60 @@ pub(super) fn enter(builder: &mut FunctionBuilder<'_>) -> FrameGuard {
         .block_params(entry)
         .last()
         .expect("native entry has its scratch parameter");
-    let result = host_call(
-        builder,
-        enter_native as *const () as usize,
-        &[arena],
-        Some(types::I8),
-    )
-    .expect("native frame entry returns status");
-    // Entry failure has not acquired a frame, so it must not execute leave.
+    let pointer_type = builder.func.dfg.value_type(arena);
+    let flags = MemFlags::trusted();
+    let top = builder.ins().load(pointer_type, flags, arena, TOP_OFFSET);
+    let end = builder.ins().load(pointer_type, flags, arena, END_OFFSET);
+    let cells = builder.ins().iconst(types::I64, 0);
+    let bytes = builder.ins().ishl_imm(cells, 3);
+    let bytes = if pointer_type == types::I64 {
+        bytes
+    } else {
+        builder.ins().ireduce(pointer_type, bytes)
+    };
+    let bumped_top = builder.ins().iadd(top, bytes);
+    let over = builder
+        .ins()
+        .icmp(IntCC::UnsignedGreaterThan, bumped_top, end);
+    let bumped = builder.create_block();
+    let grow = builder.create_block();
     let failed = builder.create_block();
     let body = builder.create_block();
-    builder.ins().brif(result, failed, &[], body, &[]);
+    let base = builder.append_block_param(body, pointer_type);
+    let branch = builder.ins().brif(over, grow, &[], bumped, &[]);
+    let insts = [top, end, cells, bytes, bumped_top, over]
+        .iter()
+        .filter_map(|value| builder.func.dfg.value_def(*value).inst())
+        .collect::<Vec<_>>();
+    builder.set_cold_block(grow);
+    builder.switch_to_block(bumped);
+    builder.seal_block(bumped);
+    builder.ins().store(flags, bumped_top, arena, TOP_OFFSET);
+    builder.ins().jump(body, &[top.into()]);
+    builder.switch_to_block(grow);
+    builder.seal_block(grow);
+    let grown = host_call(
+        builder,
+        grow_native as *const () as usize,
+        &[arena, cells],
+        Some(pointer_type),
+    )
+    .expect("native frame growth returns a pointer");
+    builder
+        .ins()
+        .brif(grown, body, &[grown.into()], failed, &[]);
     builder.switch_to_block(failed);
     builder.seal_block(failed);
-    builder.ins().return_(&[result]);
+    let failure = builder.ins().iconst(types::I8, i64::from(FAILURE));
+    builder.ins().return_(&[failure]);
     builder.switch_to_block(body);
     builder.seal_block(body);
-    // The frame's single allocation. Its cell count starts at zero and grows as
-    // the body creates slots; a frame that stays empty is removed with the
-    // rest of the frame by [`elide_unused_frame`].
-    let pointer_type = builder.func.dfg.value_type(arena);
-    let site = builder.ins().iconst(types::I64, FRAME_SITE);
-    let cells = builder.ins().iconst(types::I64, 0);
     let cells_inst = builder
         .func
         .dfg
         .value_def(cells)
         .inst()
         .expect("an iconst result has its instruction");
-    let base = host_call(
-        builder,
-        allocate_native as *const () as usize,
-        &[arena, site, cells],
-        Some(pointer_type),
-    )
-    .expect("native frame allocation returns a pointer");
-    let valid = builder
-        .ins()
-        .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, base, 0);
-    status::require_scratch(builder, valid);
     let key = function_key(builder);
     let generation = FRAME_GENERATION.with(|next| {
         let generation = next.get();
@@ -364,17 +438,46 @@ pub(super) fn enter(builder: &mut FunctionBuilder<'_>) -> FrameGuard {
             FrameLayout {
                 cells: cells_inst,
                 base,
+                top,
+                end,
                 used: 0,
                 generation,
+                entry: EntryInsts {
+                    insts,
+                    branch,
+                    body,
+                    bumped,
+                    grow,
+                    failed,
+                },
+                restores: Vec::new(),
             },
         );
     });
     FrameGuard { key, generation }
 }
 
+/// Give the frame back on a return: restore the `top` and `end` read at
+/// entry. A function without a frame has nothing to restore.
 pub(super) fn leave(builder: &mut FunctionBuilder<'_>) {
     let arena = parameter(builder);
-    let _ = host_call(builder, leave_native as *const () as usize, &[arena], None);
+    let key = function_key(builder);
+    let Some((top, end)) = FRAME_LAYOUTS.with(|layouts| {
+        layouts
+            .borrow()
+            .get(&key)
+            .map(|layout| (layout.top, layout.end))
+    }) else {
+        return;
+    };
+    let flags = MemFlags::trusted();
+    let restore_top = builder.ins().store(flags, top, arena, TOP_OFFSET);
+    let restore_end = builder.ins().store(flags, end, arena, END_OFFSET);
+    FRAME_LAYOUTS.with(|layouts| {
+        if let Some(layout) = layouts.borrow_mut().get_mut(&key) {
+            layout.restores.extend([restore_top, restore_end]);
+        }
+    });
 }
 
 pub(super) fn create_slot(
@@ -399,42 +502,21 @@ pub(super) fn create_slot(
         let layout = layouts.get_mut(&key)?;
         let offset = layout.used;
         layout.used = offset.checked_add(cells)?;
-        Some((*layout, offset))
+        Some((layout.cells, layout.base, layout.used, offset))
     });
-    if let Some((layout, offset)) = layout {
+    if let Some((cells_inst, base, used, offset)) = layout {
         builder
             .func
             .dfg
-            .replace(layout.cells)
-            .iconst(types::I64, layout.used);
-        let pointer = builder.ins().iadd_imm(layout.base, offset * 8);
+            .replace(cells_inst)
+            .iconst(types::I64, used);
+        let pointer = builder.ins().iadd_imm(base, offset * 8);
         builder.ins().stack_store(pointer, slot, 0);
         return Ok(slot);
     }
-    // A function without a frame layout allocates each slot on its own, at a
-    // site past the frame's.
-    let arena = parameter(builder);
-    let site = builder
-        .ins()
-        .iconst(types::I64, i64::from(slot.as_u32()) + FRAME_SITE + 1);
-    let cells = builder
-        .ins()
-        .iconst(types::I64, i64::from(bytes.max(8) / 8));
-    let pointer = host_call(
-        builder,
-        allocate_native as *const () as usize,
-        &[arena, site, cells],
-        Some(pointer_type),
-    )
-    .expect("native tape allocation returns a pointer");
-    let valid = builder.ins().icmp_imm(
-        cranelift_codegen::ir::condcodes::IntCC::NotEqual,
-        pointer,
-        0,
-    );
-    status::require_scratch(builder, valid);
-    builder.ins().stack_store(pointer, slot, 0);
-    Ok(slot)
+    Err(CompileError::Backend(
+        "a native tape slot outside an entered frame has no storage".into(),
+    ))
 }
 
 pub(super) fn stack_addr(
@@ -477,142 +559,32 @@ thread_local! {
     static ELIDED_FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Frames removed by [`elide_unused_frame`] on this thread (tests run one per thread).
+#[cfg(test)]
+thread_local! {
+    static GROWTH_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Host growth calls generated code made on this thread: frames that did not
+/// fit where `top` and `end` pointed.
+#[cfg(test)]
+pub(crate) fn growth_calls_on_this_thread() -> usize {
+    GROWTH_CALLS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    static GROWN_CHUNKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Chunks linked after an arena's first on this thread: a run whose frames
+/// fit the issued first chunk links none.
+#[cfg(test)]
+pub(crate) fn grown_chunks_on_this_thread() -> usize {
+    GROWN_CHUNKS.with(std::cell::Cell::get)
+}
+
+/// Empty frames [`finalize`] removed on this thread (tests run one per thread).
 #[cfg(test)]
 pub(crate) fn elided_frames_on_this_thread() -> usize {
     ELIDED_FRAMES.with(std::cell::Cell::get)
-}
-
-/// Remove the frame of a finished function whose body never allocates scratch.
-/// Its enter and leave callbacks only move the arena's depth and reset that
-/// frame's buffers, which such a body never touches; a callee it calls that
-/// does allocate enters a frame of its own. Decided from the emitted body
-/// itself: the frame stays when any call allocates, or when the entry does not
-/// have the shape [`enter`] emits. Returns whether the frame was removed.
-/// Remove an empty frame allocation and the check after it: the allocation,
-/// its null comparison, the branch (now a jump to its continuation), and the
-/// failure block. With no slot, nothing else reads the base. Returns false, changing nothing,
-/// when the code after the allocation does not have the shape [`enter`] emits.
-fn remove_empty_frame_allocation(
-    func: &mut cranelift_codegen::ir::Function,
-    allocation: cranelift_codegen::ir::Inst,
-) -> bool {
-    use cranelift_codegen::ir::InstructionData;
-    let base = func.dfg.first_result(allocation);
-    let Some(compare) = func.layout.next_inst(allocation) else {
-        return false;
-    };
-    let InstructionData::IntCompareImm { arg, .. } = func.dfg.insts[compare] else {
-        return false;
-    };
-    if arg != base {
-        return false;
-    }
-    let valid = func.dfg.first_result(compare);
-    let Some(branch) = func.layout.next_inst(compare) else {
-        return false;
-    };
-    let InstructionData::Brif { arg, blocks, .. } = func.dfg.insts[branch] else {
-        return false;
-    };
-    if arg != valid {
-        return false;
-    }
-    let continuation = blocks[0].block(&func.dfg.value_lists);
-    let failed = blocks[1].block(&func.dfg.value_lists);
-    func.dfg.replace(branch).jump(continuation, &[]);
-    func.layout.remove_inst(compare);
-    func.layout.remove_inst(allocation);
-    let failed_insts = func.layout.block_insts(failed).collect::<Vec<_>>();
-    for inst in failed_insts {
-        func.layout.remove_inst(inst);
-    }
-    func.layout.remove_block(failed);
-    true
-}
-
-pub(super) fn elide_unused_frame(func: &mut cranelift_codegen::ir::Function) -> bool {
-    use cranelift_codegen::ir::{InstructionData, Opcode};
-    let enter_address = enter_native as *const () as usize as i64;
-    let allocate_address = allocate_native as *const () as usize as i64;
-    let leave_address = leave_native as *const () as usize as i64;
-    let insts = func
-        .layout
-        .blocks()
-        .flat_map(|block| func.layout.block_insts(block))
-        .collect::<Vec<_>>();
-    let mut constants = std::collections::HashMap::new();
-    let mut callbacks = Vec::new();
-    for inst in insts {
-        match &func.dfg.insts[inst] {
-            InstructionData::UnaryImm {
-                opcode: Opcode::Iconst,
-                imm,
-            } => {
-                constants.insert(func.dfg.first_result(inst), imm.bits());
-            }
-            InstructionData::CallIndirect { args, .. } => {
-                let callee = args.as_slice(&func.dfg.value_lists)[0];
-                callbacks.extend(constants.get(&callee).map(|address| (inst, *address)));
-            }
-            _ => {}
-        }
-    }
-    // The frame allocation [`enter`] emits stays at zero cells when the body
-    // created no slot; it goes with the frame, together with its check.
-    let empty_frame = callbacks.iter().find_map(|(inst, address)| {
-        let args = func.dfg.inst_args(*inst);
-        (*address == allocate_address
-            && constants.get(&args[2]) == Some(&FRAME_SITE)
-            && constants.get(&args[3]) == Some(&0))
-        .then_some(*inst)
-    });
-    if callbacks
-        .iter()
-        .any(|(inst, address)| *address == allocate_address && Some(*inst) != empty_frame)
-    {
-        return false;
-    }
-    if let Some(allocation) = empty_frame {
-        if !remove_empty_frame_allocation(func, allocation) {
-            return false;
-        }
-        // The failure block it removed held a leave callback.
-        callbacks.retain(|(inst, _)| func.layout.inst_block(*inst).is_some());
-    }
-    let enters = callbacks
-        .iter()
-        .filter(|(_, address)| *address == enter_address)
-        .map(|(inst, _)| *inst)
-        .collect::<Vec<_>>();
-    let [enter_call] = enters[..] else {
-        return false;
-    };
-    let status = func.dfg.first_result(enter_call);
-    let Some(branch) = func.layout.next_inst(enter_call) else {
-        return false;
-    };
-    let InstructionData::Brif { arg, blocks, .. } = func.dfg.insts[branch] else {
-        return false;
-    };
-    if arg != status {
-        return false;
-    }
-    let failed = blocks[0].block(&func.dfg.value_lists);
-    let body = blocks[1].block(&func.dfg.value_lists);
-    for (inst, address) in &callbacks {
-        if *address == leave_address {
-            func.layout.remove_inst(*inst);
-        }
-    }
-    func.dfg.replace(branch).jump(body, &[]);
-    func.layout.remove_inst(enter_call);
-    let failed_insts = func.layout.block_insts(failed).collect::<Vec<_>>();
-    for inst in failed_insts {
-        func.layout.remove_inst(inst);
-    }
-    func.layout.remove_block(failed);
-    #[cfg(test)]
-    ELIDED_FRAMES.with(|count| count.set(count.get() + 1));
-    true
 }

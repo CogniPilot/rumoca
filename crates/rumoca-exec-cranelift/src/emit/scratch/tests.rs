@@ -1,149 +1,118 @@
 use super::*;
 
+/// A frame of `cells` cells taken the way generated code takes it: bumped
+/// from `top` while it fits before `end`, or grown. Returns the frame's base
+/// and the `top` and `end` to restore.
+fn take(scratch: &mut NativeScratch, cells: usize) -> (*mut u64, usize, usize) {
+    let (top, end) = (scratch.top, scratch.end);
+    let bumped = top + cells * 8;
+    if bumped <= end && top != 0 {
+        scratch.top = bumped;
+        return (top as *mut u64, top, end);
+    }
+    (scratch.grow(cells).unwrap(), top, end)
+}
+
+fn give_back(scratch: &mut NativeScratch, (top, end): (usize, usize)) {
+    scratch.top = top;
+    scratch.end = end;
+}
+
 #[test]
-fn parent_cells_stay_stable_across_site_and_nested_frame_growth() {
-    let mut scratch = NativeScratch::default();
-    scratch.enter().unwrap();
-    let parent = scratch.allocate(0, 512 * 512).unwrap();
+fn live_frames_keep_their_cells_while_deeper_frames_grow_new_chunks() {
+    let mut scratch = NativeScratch::with_first_chunk(16);
+    let (parent, top, end) = take(&mut scratch, 3);
     let exact = [i64::MAX as u64, (-0.0_f64).to_bits(), 0x7ff8_0000_0000_0123];
-    // SAFETY: the active site's allocation contains these three cells. Arena
-    // metadata growth below never moves or borrows that allocation's elements.
+    // SAFETY: the parent frame holds these three cells.
     unsafe { std::ptr::copy_nonoverlapping(exact.as_ptr(), parent, exact.len()) };
-    for site in 1..257 {
-        scratch.allocate(site, 1).unwrap();
+    let mut restores = Vec::new();
+    for depth in 1..64 {
+        let (_, top, end) = take(&mut scratch, depth);
+        restores.push((top, end));
     }
-    for depth in 0..128 {
-        scratch.enter().unwrap();
-        scratch.allocate(0, depth + 1).unwrap();
+    assert!(scratch.grown > 0, "deep frames needed further chunks");
+    for restore in restores.into_iter().rev() {
+        give_back(&mut scratch, restore);
     }
-    for _ in 0..128 {
-        scratch.leave();
-    }
-    assert_eq!(scratch.allocate(0, 512 * 512), Some(parent));
-    assert!(scratch.allocate(0, 512 * 512 + 1).is_none());
-    // SAFETY: the parent frame is still active with the same exact extent.
+    // SAFETY: the parent frame is still live; no chunk moved under it.
     assert_eq!(
         unsafe { std::slice::from_raw_parts(parent, exact.len()) },
         exact
     );
-    scratch.leave();
-    assert_eq!(scratch.depth, 0);
-    assert!(!scratch.invalid);
+    give_back(&mut scratch, (top, end));
 }
 
 #[test]
-fn repeated_fold_sites_reuse_storage_and_inactive_frames_only_grow() {
-    let mut scratch = NativeScratch::default();
-    scratch.enter().unwrap();
-    let first = scratch.allocate(0, 4096).unwrap();
-    for _ in 0..10_000 {
-        assert_eq!(scratch.allocate(0, 4096), Some(first));
+fn growth_reuses_the_chunks_an_earlier_invocation_linked() {
+    let mut scratch = NativeScratch::with_first_chunk(8);
+    let (_, top, end) = take(&mut scratch, 8);
+    let (second, inner_top, inner_end) = take(&mut scratch, 4);
+    give_back(&mut scratch, (inner_top, inner_end));
+    give_back(&mut scratch, (top, end));
+    let grown = scratch.grown;
+    for _ in 0..1_000 {
+        let (_, top, end) = take(&mut scratch, 8);
+        let (again, inner_top, inner_end) = take(&mut scratch, 4);
+        assert_eq!(again, second);
+        give_back(&mut scratch, (inner_top, inner_end));
+        give_back(&mut scratch, (top, end));
     }
-    assert!(scratch.frames.is_empty());
-    assert_eq!(scratch.root.buffers.len(), 1);
-    scratch.leave();
-    // A smaller request on a later entry reuses the buffer as it is: functions
-    // that share a call depth do not refill it on each call.
-    scratch.enter().unwrap();
-    assert_eq!(scratch.allocate(0, 17), Some(first));
-    assert_eq!(scratch.root.buffers[0].cells.len(), 4096);
-    scratch.leave();
-    // A larger one grows it.
-    scratch.enter().unwrap();
-    scratch.allocate(0, 8192).unwrap();
-    assert_eq!(scratch.root.buffers[0].cells.len(), 8192);
-    scratch.leave();
+    assert_eq!(scratch.grown, grown, "no chunk is linked twice");
 }
 
 #[test]
-fn invalid_physical_requests_refuse_without_losing_the_active_frame() {
-    let mut scratch = NativeScratch::default();
-    assert!(scratch.allocate(0, 1).is_none());
-    scratch.enter().unwrap();
-    assert!(scratch.allocate(0, u64::MAX).is_none());
-    assert!(scratch.allocate(u64::MAX, 1).is_none());
-    assert_eq!(scratch.depth, 1);
-    scratch.leave();
-    let owner = ScratchOwner::default();
-    assert_eq!(owner.invoke(|_| 3), 3);
-    assert_eq!(
-        owner.invoke(|arena| unsafe { enter_native(arena) }),
-        FAILURE
-    );
-    assert_eq!(unsafe { enter_native(std::ptr::null_mut()) }, FAILURE);
+fn a_frame_larger_than_any_chunk_gets_a_chunk_of_its_own() {
+    let mut scratch = NativeScratch::with_first_chunk(4);
+    let (base, ..) = take(&mut scratch, 100_000);
+    assert!(!base.is_null());
+    assert!(scratch.end - (base as usize) >= 100_000 * 8);
+    assert!(scratch.grow(usize::MAX).is_none());
+    // SAFETY: a null arena is refused, not dereferenced.
+    assert!(unsafe { grow_native(std::ptr::null_mut(), 1) }.is_null());
 }
 
-#[test]
-fn zero_slot_calls_need_no_backing_allocation() {
-    let owner = ScratchOwner::default();
-    for _ in 0..100 {
-        assert_eq!(
-            owner.invoke(|arena| {
-                // SAFETY: the owner holds the arena's exclusive invocation lease.
-                unsafe {
-                    enter_native(arena);
-                    leave_native(arena);
-                }
-                0
-            }),
-            0
-        );
-    }
-    let arena = owner.0.borrow();
-    assert!(arena.frames.is_empty());
-    assert!(arena.root.buffers.is_empty());
-}
-
-#[test]
-fn retained_calls_reuse_cells_after_success_and_balanced_source_failure() {
-    let owner = ScratchOwner::default();
-    let mut original: *mut u64 = std::ptr::null_mut();
-    for status in [0, 3, 0] {
-        assert_eq!(
-            owner.invoke(|arena| {
-                // SAFETY: these private callbacks borrow the exclusively leased arena.
-                unsafe {
-                    assert_eq!(enter_native(arena), 0);
-                    let cells = allocate_native(arena, 0, 3);
-                    assert!(!cells.is_null());
-                    if original.is_null() {
-                        original = cells;
-                    } else {
-                        assert_eq!(cells, original);
-                    }
-                    leave_native(arena);
-                }
-                status
-            }),
-            status
-        );
-    }
-}
-
+/// The frame stack is reachable only through `invoke`'s exclusive lease: a
+/// nested invoke on the same owner is refused before its callback runs, and
+/// the outer invocation's live frame and result are unchanged by the attempt.
 #[test]
 fn active_owner_refuses_reentry_and_other_owners_remain_independent() {
     let owner = ScratchOwner::default();
     let other = ScratchOwner::default();
+    let exact = [7_u64, (-0.0_f64).to_bits(), u64::MAX];
     assert_eq!(
         owner.invoke(|arena| {
-            // SAFETY: the outer lease stays live while the inner lease is refused.
-            unsafe {
-                assert_eq!(enter_native(arena), 0);
-            }
+            // SAFETY: this closure holds the arena's exclusive lease.
+            let scratch = unsafe { &mut *arena };
+            let (frame, top, end) = take(scratch, exact.len());
+            // SAFETY: the frame holds these cells.
+            unsafe { std::ptr::copy_nonoverlapping(exact.as_ptr(), frame, exact.len()) };
+            let live_top = scratch.top;
+            super::super::native_fault::foreign("the outer invocation's fault");
             assert_eq!(
                 owner.invoke(|_| panic!("overlapping callback must not run")),
                 FAILURE
             );
+            assert!(
+                matches!(
+                    super::super::native_fault::take(5),
+                    Some(CompileError::SourceOperation { message, .. })
+                        if message == "the outer invocation's fault"
+                ),
+                "a refused entry keeps the holder's fault record"
+            );
             assert_eq!(other.invoke(|_| 0), 0);
-            // SAFETY: reentry did not acquire or change the parent arena.
-            unsafe {
-                leave_native(arena);
-            }
-            0
+            // SAFETY: the outer frame is still live.
+            assert_eq!(
+                unsafe { std::slice::from_raw_parts(frame, exact.len()) },
+                exact
+            );
+            assert_eq!(scratch.top, live_top, "the refused entry moved no frame");
+            give_back(scratch, (top, end));
+            5
         }),
-        0
+        5
     );
-    assert_eq!(owner.invoke(|_| 0), 0);
+    assert_eq!(owner.invoke(|_| 3), 3);
 }
 
 #[test]
@@ -163,24 +132,16 @@ fn run_concurrent_owner(barrier: &std::sync::Barrier, lane: u64) {
         assert_eq!(
             owner.invoke(|arena| {
                 let value = (lane << 32) | call;
-                // SAFETY: this thread owns this exclusively leased arena and cell.
-                let cell = unsafe {
-                    assert_eq!(enter_native(arena), 0);
-                    let cell = allocate_native(arena, 0, 1);
-                    assert!(!cell.is_null());
-                    cell.write(value);
-                    cell
-                };
+                // SAFETY: this thread owns this exclusively leased arena.
+                let scratch = unsafe { &mut *arena };
+                let (cell, top, end) = take(scratch, 1);
+                // SAFETY: the frame holds this cell.
+                unsafe { cell.write(value) };
                 barrier.wait();
                 // SAFETY: the other owner cannot acquire or mutate this cell.
-                unsafe {
-                    assert_eq!(cell.read(), value);
-                }
+                unsafe { assert_eq!(cell.read(), value) };
                 barrier.wait();
-                // SAFETY: both checks finished while this frame stayed active.
-                unsafe {
-                    leave_native(arena);
-                }
+                give_back(scratch, (top, end));
                 0
             }),
             0
@@ -189,32 +150,17 @@ fn run_concurrent_owner(barrier: &std::sync::Barrier, lane: u64) {
 }
 
 #[test]
-fn damaged_and_unwound_leases_discard_storage_and_release_entry() {
+fn an_unwound_lease_discards_storage_and_releases_entry() {
     let owner = ScratchOwner::default();
-    assert_eq!(
-        owner.invoke(|arena| {
-            // SAFETY: callback deliberately leaves its private frame unbalanced.
-            unsafe {
-                enter_native(arena);
-                allocate_native(arena, 0, 8);
-            }
-            0
-        }),
-        FAILURE
-    );
-    assert!(owner.0.borrow().root.buffers.is_empty());
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         owner.invoke(|arena| {
-            // SAFETY: unwind happens in this Rust test closure, outside generated C ABI.
-            unsafe {
-                enter_native(arena);
-                allocate_native(arena, 0, 8);
-            }
+            // SAFETY: unwind happens in this Rust test closure, outside generated code.
+            take(unsafe { &mut *arena }, 8);
             panic!("test cancellation");
         });
     }));
     assert!(unwound.is_err());
-    assert!(owner.0.borrow().root.buffers.is_empty());
+    assert!(owner.0.borrow().chunks.is_empty());
     assert_eq!(owner.invoke(|_| 0), 0);
 }
 
@@ -308,7 +254,7 @@ fn materialized_tensor_extents_only_allocate_pointer_sized_stack_handles() {
     create_slot(&mut builder, 512 * 512 * 8).unwrap();
     create_slot(&mut builder, 8).unwrap();
     assert!(create_slot(&mut builder, 7).is_err());
-    status::succeed(&mut builder);
+    super::super::status::succeed(&mut builder);
     builder.finalize();
     assert_eq!(context.func.sized_stack_slots.len(), 2);
     assert!(
@@ -343,7 +289,7 @@ fn with_native_function(
     builder.seal_block(entry);
     let _frame = enter(&mut builder);
     body(&mut builder);
-    status::succeed(&mut builder);
+    super::super::status::succeed(&mut builder);
     finalize(builder);
     context.func
 }
@@ -374,25 +320,22 @@ fn callbacks(func: &cranelift_codegen::ir::Function) -> Vec<i64> {
 }
 
 #[test]
-fn a_frame_makes_one_allocation_request_however_many_slots_it_lays_out() {
-    let allocate = allocate_native as *const () as usize as i64;
+fn a_frame_calls_the_host_only_on_its_cold_growth_path() {
+    let grow = grow_native as *const () as usize as i64;
     let func = with_native_function(|builder| {
         for bytes in [8, 64, 512 * 8, 8] {
             create_slot(builder, bytes).unwrap();
         }
     });
-    let requests = callbacks(&func)
-        .into_iter()
-        .filter(|address| *address == allocate)
-        .count();
-    assert_eq!(requests, 1);
+    assert_eq!(callbacks(&func), vec![grow]);
 }
 
 #[test]
-fn a_frame_without_slots_is_elided_with_its_empty_allocation() {
-    let mut func = with_native_function(|_| {});
-    assert!(elide_unused_frame(&mut func));
+fn a_frame_without_slots_is_removed_at_finalize() {
+    let before = elided_frames_on_this_thread();
+    let func = with_native_function(|_| {});
     assert!(callbacks(&func).is_empty());
+    assert_eq!(elided_frames_on_this_thread(), before + 1);
 }
 
 /// A function's frame layout lives only while the function is built:
@@ -435,7 +378,7 @@ fn a_failed_lowering_leaves_no_frame_layout_behind() {
         builder.seal_block(entry);
         let _frame = enter(&mut builder);
         create_slot(&mut builder, 3)?;
-        status::succeed(&mut builder);
+        super::super::status::succeed(&mut builder);
         finalize(builder);
         Ok(())
     }
@@ -474,4 +417,32 @@ fn a_stale_frame_guard_keeps_the_newer_layout() {
     assert_eq!(open_frame_layouts(), before + 1);
     drop(newer);
     assert_eq!(open_frame_layouts(), before);
+}
+
+/// Every live frame owns its cells: each frame is filled with its own value as
+/// it is taken, and after the deepest one every frame still holds only its
+/// own value. A growth that handed out a chunk a live frame is in, or a frame
+/// that overlapped its parent, fails here.
+#[test]
+fn live_frames_never_share_a_cell() {
+    let mut scratch = NativeScratch::with_first_chunk(16);
+    let mut frames = Vec::new();
+    for depth in 1..64_usize {
+        let (base, top, end) = take(&mut scratch, depth);
+        // SAFETY: the frame just taken holds `depth` cells.
+        unsafe { std::slice::from_raw_parts_mut(base, depth) }.fill(depth as u64);
+        frames.push((base, depth, top, end));
+    }
+    assert!(scratch.grown > 0, "deep frames needed further chunks");
+    for &(base, depth, ..) in &frames {
+        // SAFETY: every frame is still live.
+        let cells = unsafe { std::slice::from_raw_parts(base, depth) };
+        assert!(
+            cells.iter().all(|&cell| cell == depth as u64),
+            "frame {depth} was overwritten: {cells:?}"
+        );
+    }
+    for &(.., top, end) in frames.iter().rev() {
+        give_back(&mut scratch, (top, end));
+    }
 }

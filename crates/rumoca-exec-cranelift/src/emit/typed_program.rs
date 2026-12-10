@@ -861,7 +861,7 @@ impl TableCompiler {
             .map(|symbol| (symbol.name.clone(), symbol.address as usize))
             .collect();
         Ok(CompiledPureCallTable {
-            scratch: Default::default(),
+            scratch: scratch::ScratchOwner::with_first_chunk(table.largest_frame_reservation()),
             symbols: symbols.into_boxed_slice(),
             directional_symbols: directional_symbols.into_boxed_slice(),
             observation_symbols: observation_symbols.into_boxed_slice(),
