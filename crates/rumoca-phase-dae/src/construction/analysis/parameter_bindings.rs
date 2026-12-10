@@ -11,7 +11,10 @@ impl ParameterBindings {
     pub(super) fn evaluate(flat: &flat::Model) -> Result<Self, ToDaeError> {
         Ok(Self {
             constants: fold_parameter_bindings(flat)?,
-            evaluable: evaluable_parameters(flat),
+            evaluable: evaluable_parameters(flat)
+                .into_iter()
+                .chain(super::slice_bound_parameters::slice_bound_parameters(flat))
+                .collect(),
         })
     }
 }
