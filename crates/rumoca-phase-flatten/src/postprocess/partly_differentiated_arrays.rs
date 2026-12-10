@@ -23,7 +23,7 @@
 use crate::FlattenError;
 use rumoca_core::{
     BuiltinFunction, ComponentReference, DefId, Expression, ExpressionRewriter, ExpressionVisitor,
-    IndexBinderProvenance, Reference, Span, Subscript, VarName,
+    IndexBinderProvenance, Reference, Span, Subscript, VarName, Variability,
 };
 use rumoca_ir_flat as flat;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -45,6 +45,12 @@ pub(crate) fn split_partly_differentiated_arrays(
         .parameter_branch_selections
         .iter()
         .flat_map(|selection| selection.declared_references(flat))
+        .filter(|name| {
+            matches!(
+                flat.variables[name].variability,
+                Variability::Parameter(_) | Variability::Constant(_)
+            )
+        })
         .collect();
     let mut operands = DerivativeOperands {
         binder_ids,
