@@ -438,23 +438,63 @@ fn validate_affine_jvp_domain(
     Ok(())
 }
 
+fn affine_seed_dependencies(
+    base_ops: &[LinearOp],
+    columns: usize,
+    owner_span: Span,
+) -> Result<Vec<DependencyState>, StructuralPatternError> {
+    let span = Some(owner_span);
+    // Indexed and nested seed reads retain their real columns. Place the
+    // symbolic IDs for stride-adjusted loads beyond that column space.
+    let real_outputs = program_output_dependencies(base_ops, span)?;
+    let [real_dependencies] = real_outputs.as_slice() else {
+        return Err(dependency_error(
+            format!(
+                "affine Jacobian base program must produce exactly one output, found {}",
+                real_outputs.len()
+            ),
+            span,
+        ));
+    };
+    if let Some(column) = real_dependencies
+        .intervals()
+        .last()
+        .map(|range| *range.end())
+        && column >= columns
+    {
+        return Err(dependency_error(
+            format!("affine Jacobian seed column {column} exceeds {columns} columns"),
+            span,
+        ));
+    }
+    let mut symbolic_ops = base_ops.to_vec();
+    for (position, operation) in symbolic_ops.iter_mut().enumerate() {
+        if let LinearOp::LoadSeed { index, .. } = operation {
+            *index = columns.checked_add(position).ok_or_else(|| {
+                dependency_error("affine Jacobian symbolic column overflow", span)
+            })?;
+        }
+    }
+    program_output_dependencies(&symbolic_ops, span)
+}
+
 fn derive_affine_column_maps(
-    dependencies: &BTreeSet<usize>,
-    seed_positions: &[usize],
+    dependencies: &DependencyState,
+    affine_start: usize,
     base_ops: &[LinearOp],
     load_strides: &[AffineStencilLoadStride],
     dimension_count: usize,
     owner_span: Span,
 ) -> Result<Vec<AffineColumnMap>, StructuralPatternError> {
     dependencies
-        .iter()
-        .map(|&position| {
-            if !seed_positions.contains(&position) {
-                return Err(dependency_error(
-                    format!("affine dependency {position} is not a seed-load owner"),
-                    Some(owner_span),
-                ));
-            }
+        .elements()
+        .map(|dependency| {
+            let Some(position) = dependency.checked_sub(affine_start) else {
+                return Ok(AffineColumnMap {
+                    start: checked_dimension(dependency)?,
+                    strides: vec![0; dimension_count].into_boxed_slice(),
+                });
+            };
             let Some(LinearOp::LoadSeed { index: start, .. }) = base_ops.get(position) else {
                 return Err(dependency_error(
                     format!("affine dependency operation {position} is not LoadSeed"),
@@ -641,34 +681,22 @@ impl StructuralPattern {
     ) -> Result<Self, StructuralPatternError> {
         validate_affine_jvp_domain(domain, output_map, rows, owner_span)?;
 
-        let mut symbolic_ops = base_ops.to_vec();
-        let mut seed_positions = Vec::new();
-        for (position, operation) in symbolic_ops.iter_mut().enumerate() {
-            if let LinearOp::LoadSeed { index, .. } = operation {
-                *index = position;
-                seed_positions.push(position);
-            }
-        }
-        let outputs = program_output_dependencies(&symbolic_ops, Some(owner_span))?;
-        let [dependencies] = outputs.as_slice() else {
+        let span = Some(owner_span);
+        let symbolic_outputs = affine_seed_dependencies(base_ops, columns, owner_span)?;
+        let [symbolic_dependencies] = symbolic_outputs.as_slice() else {
             return Err(dependency_error(
-                format!(
-                    "affine Jacobian base program must produce exactly one output, found {}",
-                    outputs.len()
-                ),
-                Some(owner_span),
+                "affine Jacobian symbolic output changed shape",
+                span,
             ));
         };
-        let mut column_maps = dependencies.with_set(|dependencies| {
-            derive_affine_column_maps(
-                dependencies,
-                &seed_positions,
-                base_ops,
-                load_strides,
-                domain.binders.len(),
-                owner_span,
-            )
-        })?;
+        let mut column_maps = derive_affine_column_maps(
+            symbolic_dependencies,
+            columns,
+            base_ops,
+            load_strides,
+            domain.binders.len(),
+            owner_span,
+        )?;
         column_maps.sort_by(|lhs, rhs| {
             (lhs.start, lhs.strides.as_ref()).cmp(&(rhs.start, rhs.strides.as_ref()))
         });
@@ -1735,8 +1763,18 @@ impl DependencyState {
             .chain(shared.into_iter().flat_map(|indices| indices.iter()))
     }
 
-    fn with_set<T>(&self, use_set: impl FnOnce(&BTreeSet<usize>) -> T) -> T {
-        use_set(&self.clone().into_set())
+    fn intervals(&self) -> impl Iterator<Item = std::ops::RangeInclusive<usize>> + '_ {
+        let singleton = match self {
+            Self::Singleton(index) => Some(*index..=*index),
+            _ => None,
+        };
+        let shared = match self {
+            Self::Known(indices) => Some(indices),
+            _ => None,
+        };
+        singleton
+            .into_iter()
+            .chain(shared.into_iter().flat_map(|indices| indices.intervals()))
     }
 
     pub(crate) fn union(self, other: Self) -> Self {

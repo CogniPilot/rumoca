@@ -1291,6 +1291,10 @@ impl PreparedComputeBlock {
         self.len == 0
     }
 
+    pub fn requirements(&self) -> RowInputRequirements {
+        self.requirements
+    }
+
     pub fn eval_with_context(
         &self,
         y: &[f64],

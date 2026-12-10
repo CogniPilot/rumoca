@@ -87,8 +87,24 @@ fn lower_artifacts(
         let implicit_rhs = crate::to_scalar_program_block(&problem.continuous.implicit_rhs)?;
         let implicit_jacobian_v_scalar =
             full_jvp_scalar_view(&problem.continuous.implicit_rhs, &problem.layout)?;
-        let full_jacobian_v =
-            full_jvp_scalar_view(&problem.continuous.derivative_rhs, &problem.layout)?;
+        let derivative_jvp = lower_compute_block_full_jvp(
+            &problem.continuous.derivative_rhs,
+            problem.layout.y_scalars(),
+        )?;
+        let (compact_full_jacobian_v, full_jacobian_v) =
+            if derivative_jvp.nodes.iter().any(|node| {
+                matches!(
+                    node,
+                    solve::ComputeNode::Map { .. } | solve::ComputeNode::AffineStencil { .. }
+                )
+            }) {
+                (
+                    Some(std::sync::Arc::new(derivative_jvp)),
+                    solve::ScalarProgramBlock::default(),
+                )
+            } else {
+                (None, crate::to_scalar_program_block(&derivative_jvp)?)
+            };
         let implicit_jacobian_v = lower_compute_block_jvp(&problem.continuous.implicit_rhs)?;
         let manifold_jacobian_v = lower_compute_block_jvp(&problem.continuous.manifold_residual)?;
         (
@@ -98,6 +114,7 @@ fn lower_artifacts(
                 implicit_jacobian_v,
                 implicit_jacobian_v_scalar,
                 manifold_jacobian_v,
+                compact_full_jacobian_v,
                 full_jacobian_v,
             },
             Some(implicit_rhs),

@@ -320,7 +320,10 @@ pub fn walk_continuous_artifacts<V: SolveVisitor + ?Sized>(
 ) -> Result<(), V::Error> {
     visitor.visit_compute_block(&artifacts.implicit_jacobian_v)?;
     visitor.visit_compute_block(&artifacts.manifold_jacobian_v)?;
-    visitor.visit_scalar_program_block(&artifacts.full_jacobian_v)
+    match &artifacts.compact_full_jacobian_v {
+        Some(block) => visitor.visit_compute_block(block),
+        None => visitor.visit_scalar_program_block(&artifacts.full_jacobian_v),
+    }
 }
 
 pub fn walk_initialization_artifacts<V: SolveVisitor + ?Sized>(

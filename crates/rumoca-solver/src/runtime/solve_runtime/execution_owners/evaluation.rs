@@ -146,6 +146,86 @@ impl ReferenceEvaluation<'_> {
     }
 }
 
+/// The derivative evaluator consumes the entire state-derivative JVP.
+#[derive(Clone)]
+pub(in crate::runtime::solve_runtime) enum DerivativeDirectional {
+    Compact {
+        requirements: solve_eval::RowInputRequirements,
+        code: Rc<dyn CompiledSolveJacobianExpression>,
+    },
+    Scalar(Box<EvaluationDirectional>),
+}
+
+impl DerivativeDirectional {
+    pub(in crate::runtime::solve_runtime) fn prepare(
+        artifacts: &solve::ContinuousSolveArtifacts,
+        backend: Option<&Rc<dyn SolveExecutionBackend>>,
+        primary: Option<&Self>,
+    ) -> Result<Self, EvalSolveError> {
+        const LABEL: &str = "derivative_jacobian_v";
+        if let (Some(block), Some(backend)) = (&artifacts.compact_full_jacobian_v, backend) {
+            let compiled = backend.compile_compute_jacobian_expression(block);
+            let spans = block
+                .nodes
+                .iter()
+                .filter_map(|node| match node {
+                    solve::ComputeNode::ScalarPrograms(rows) => rows.first_source_span(),
+                    solve::ComputeNode::Map { span, .. }
+                    | solve::ComputeNode::AffineStencil { span, .. }
+                    | solve::ComputeNode::MatMul { span, .. }
+                    | solve::ComputeNode::LinSolve { span, .. } => Some(*span),
+                })
+                .collect::<Vec<_>>();
+            if let Some(code) = support::required_compiled(LABEL, &spans, compiled)? {
+                let source = PreparedComputeBlock::new_with_label(block, LABEL)?;
+                return Ok(Self::Compact {
+                    requirements: source.requirements(),
+                    code,
+                });
+            }
+        }
+        let scalar = match &artifacts.compact_full_jacobian_v {
+            Some(block) => to_scalar_program_block(block)?,
+            None => artifacts.full_jacobian_v.clone(),
+        };
+        let primary = match primary {
+            Some(Self::Scalar(owner)) => Some(owner.as_ref()),
+            _ => None,
+        };
+        EvaluationDirectional::prepare(LABEL, scalar, None, backend, primary)
+            .map(Box::new)
+            .map(Self::Scalar)
+    }
+
+    pub(in crate::runtime::solve_runtime) fn requirements(
+        &self,
+    ) -> solve_eval::RowInputRequirements {
+        match self {
+            Self::Compact { requirements, .. } => *requirements,
+            Self::Scalar(owner) => owner.source().requirements(),
+        }
+    }
+
+    pub(in crate::runtime::solve_runtime) fn eval(
+        &self,
+        inputs: solve_eval::JacobianEvalInputs<'_>,
+        context: RowEvalContext<'_>,
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        match self {
+            Self::Compact { code, .. } => code.call(
+                inputs.y,
+                inputs.p,
+                inputs.t,
+                inputs.seed,
+                context.external_tables.unwrap_or(&[]),
+                out,
+            ),
+            Self::Scalar(owner) => owner.eval(inputs, context, out),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::runtime::solve_runtime) struct EvaluationDirectional {
     source: PreparedEvaluationBlock,

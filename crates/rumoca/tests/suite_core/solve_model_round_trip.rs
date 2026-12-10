@@ -27,6 +27,19 @@ fn replay_wire(wire: &serde_json::Value) -> Result<rumoca_ir_solve::SolveModel, 
     rumoca_eval_solve::model_wire::deserialize_solve_model(&mut deserializer)
 }
 
+fn assert_array_decay_owns_compact_jvp(model: &rumoca_ir_solve::SolveModel) {
+    let directional = &model.artifacts.continuous;
+    let compact = directional
+        .compact_full_jacobian_v
+        .as_ref()
+        .expect("ArrayDecay must retain its reconstructed compact JVP");
+    assert_eq!(compact.len().expect("compact JVP output width"), 3);
+    assert!(
+        directional.full_jacobian_v.is_empty(),
+        "the compact owner must not duplicate its scalar programs"
+    );
+}
+
 #[test]
 fn solve_model_round_trip_simulates_identically() {
     let compiled = Compiler::new()
@@ -58,14 +71,7 @@ fn solve_model_round_trip_simulates_identically() {
     let round_tripped = rumoca_eval_solve::fmi_wire::deserialize_fmi_component(&mut deserializer)
         .expect("replay FMI component");
     let round_tripped_model = round_tripped.runtime_view().model();
-    assert!(
-        !round_tripped_model
-            .artifacts
-            .continuous
-            .full_jacobian_v
-            .is_empty(),
-        "checked replay must mechanically reconstruct the JVP"
-    );
+    assert_array_decay_owns_compact_jvp(round_tripped_model);
     assert!(
         round_tripped_model
             .artifacts
@@ -123,10 +129,7 @@ fn solve_model_wire_rejects_caller_supplied_jvp_artifacts() {
         .expect("compile ArrayDecay");
     let model =
         lower_dae_for_simulation(&compiled.dae, &SimOptions::default()).expect("lower solve model");
-    assert!(
-        !model.artifacts.continuous.full_jacobian_v.is_empty(),
-        "fixture must carry a mechanically derived JVP"
-    );
+    assert_array_decay_owns_compact_jvp(&model);
 
     let model_wire =
         rumoca_eval_solve::model_wire::solve_model_wire(&model).expect("construct SolveModel wire");

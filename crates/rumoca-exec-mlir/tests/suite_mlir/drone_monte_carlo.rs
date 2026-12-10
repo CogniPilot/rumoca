@@ -215,6 +215,7 @@ fn drone_prepared_model(m: f64, j: f64, f: f64, g: f64) -> rumoca_ir_solve::Solv
                     implicit_jacobian_v: zero_block,
                     implicit_jacobian_v_scalar: zero_rb.clone(),
                     manifold_jacobian_v: ComputeBlock::default(),
+                    compact_full_jacobian_v: None,
                     full_jacobian_v: zero_rb.clone(),
                 },
                 ..Default::default()

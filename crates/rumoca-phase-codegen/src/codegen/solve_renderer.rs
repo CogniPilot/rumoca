@@ -511,9 +511,7 @@ fn solve_render_context_value_with_handles(
             &artifacts.continuous.implicit_jacobian_v_scalar,
         ))
     };
-    let full_jacobian_rows = Value::from_object(render_solve::SolveRowsValue::from_block(
-        &artifacts.continuous.full_jacobian_v,
-    ));
+    let full_jacobian_rows = solve_full_jacobian_rows(&artifacts.continuous)?;
     let uses_real_extremum = super::real_extremum::used_by(
         solve_problem,
         artifacts,
@@ -569,6 +567,18 @@ fn solve_render_context_value_with_handles(
         context,
         scalar_derivative_programs,
     })
+}
+
+fn solve_full_jacobian_rows(
+    artifacts: &solve::ContinuousSolveArtifacts,
+) -> Result<Value, CodegenError> {
+    let rows = match &artifacts.compact_full_jacobian_v {
+        Some(block) => render_solve::SolveRowsValue::from_block(
+            &rumoca_eval_solve::to_scalar_program_block(block)?,
+        ),
+        None => render_solve::SolveRowsValue::from_block(&artifacts.full_jacobian_v),
+    };
+    Ok(Value::from_object(rows))
 }
 
 /// The `solve_events` render entry: the scalar event profile of a problem

@@ -892,6 +892,9 @@ pub struct ContinuousSolveArtifacts {
     /// Forward-mode state Jacobian-vector product for
     /// [`ContinuousSolveSystem::manifold_residual`].
     pub manifold_jacobian_v: ComputeBlock,
+    /// Full state-derivative JVP over solver Y followed by parameters.
+    pub compact_full_jacobian_v: Option<std::sync::Arc<ComputeBlock>>,
+    /// Scalar-only derivative JVP, used when there is no compact owner.
     pub full_jacobian_v: ScalarProgramBlock,
 }
 

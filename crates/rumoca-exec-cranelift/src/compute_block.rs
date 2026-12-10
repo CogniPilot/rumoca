@@ -1,8 +1,8 @@
 //! Whole-block native execution of a Solve `ComputeBlock` that keeps its
 //! affine tensor nodes compact (SPEC_0032 §4).
 //!
-//! Each `Map`/`AffineStencil` node whose base program is straight-line scalar
-//! arithmetic runs as one native loop kernel; every other node is compiled
+//! Each `Map`/`AffineStencil` node with a supported base program runs as
+//! one native loop kernel; every other node is compiled
 //! row by row exactly as its scalar view. Nodes execute in block order, so the
 //! result is the scalar view's result, slot for slot and bit for bit. A block
 //! compiles either for its values or for its directional derivative along a

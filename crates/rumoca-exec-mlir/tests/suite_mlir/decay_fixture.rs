@@ -122,6 +122,7 @@ pub(crate) fn decay_model() -> rumoca_ir_solve::SolveModel {
                     implicit_jacobian_v: zero_block,
                     implicit_jacobian_v_scalar: zero_rb.clone(),
                     manifold_jacobian_v: ComputeBlock::default(),
+                    compact_full_jacobian_v: None,
                     full_jacobian_v: zero_rb.clone(),
                 },
                 ..Default::default()

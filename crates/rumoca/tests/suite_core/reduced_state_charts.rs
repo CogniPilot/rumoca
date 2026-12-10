@@ -330,15 +330,29 @@ fn circle_chart_alternate_chart_carries_runtime_executable_artifacts() {
         "the alternate implicit JVP covers every alternate residual row"
     );
 
-    // The per-row scalar JVP and the full state-derivative Jacobian kernel used by
-    // the state-only path are both present.
+    // The implicit JVP also has a scalar, per-row view for projection.
     assert!(
         artifacts.implicit_jacobian_v_scalar.row_count() > 0,
         "the alternate carries a per-row scalar implicit JVP"
     );
+    // The alternate's derivative JVP uses the compact owner, with one output
+    // per derivative row and no duplicate scalar programs.
+    let derivative_jvp = artifacts
+        .compact_full_jacobian_v
+        .as_ref()
+        .expect("the alternate carries a compact state-derivative JVP");
+    let derivative_rows = plan
+        .derivative_rhs
+        .len()
+        .expect("the alternate derivative RHS is shaped");
+    assert!(derivative_rows > 0);
+    assert_eq!(
+        derivative_jvp.len().expect("the derivative JVP is shaped"),
+        derivative_rows,
+    );
     assert!(
-        artifacts.full_jacobian_v.row_count() > 0,
-        "the alternate carries a full state-derivative Jacobian kernel"
+        artifacts.full_jacobian_v.is_empty(),
+        "the compact JVP is the sole state-derivative owner"
     );
 
     // The derived structural artifacts are present and cover every alternate
