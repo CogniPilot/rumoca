@@ -9,6 +9,7 @@ use super::session_impl::{
     collect_navigation_class_rename_locations_in_definition, navigation_location_contains_position,
     record_query_class_lookup_match,
 };
+use super::session_impl_source_root_loads::EmbeddedNumericsAccess;
 use super::*;
 use crate::instrumentation::{
     record_declaration_index_query_hit, record_declaration_index_query_miss,
