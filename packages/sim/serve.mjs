@@ -35,9 +35,9 @@ if (revision !== expectedOcean) throw new Error('Check out Ocean Web ' + expecte
 await stat(join(library, 'catalog.json'));
 const launchMarkup = await readFile(join(packageDir, 'scenario-controls.html'), 'utf8');
 
-// Viewer files that live in this package. Each is served from here and never
-// from the Ocean Web checkout; every other viewer file is served from the
-// checkout and never from here.
+// packages/sim/viewer is /sim/ as served. Each file in it is served from here
+// and never from the Ocean Web checkout; every other viewer file is served
+// from the checkout and never from here.
 const shell = join(packageDir, 'viewer');
 const moved = new Set((await readdir(shell, {recursive: true, withFileTypes: true}))
   .filter(entry => entry.isFile())
@@ -132,9 +132,6 @@ async function handle(request, response) {
     if (file.split('/').some(part => part === '..' || part.startsWith('.'))) {
       response.writeHead(404).end();
       return;
-    }
-    if (['scenario.mjs', 'setup.mjs', 'setup.css', 'manifest.webmanifest'].includes(file)) {
-      if (await sendFile(resolve(packageDir), file, request, response, 'sim')) return;
     }
     if (moved.has(file)) {
       if (await sendFile(shell, file, request, response, 'sim')) return;

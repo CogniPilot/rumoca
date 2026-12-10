@@ -1,5 +1,5 @@
-import {vehicleCatalog} from './vehicle-catalog.mjs';
 import {readScenario, simWorlds, writeScenario} from './scenario.mjs';
+import {launchAddress} from './worlds.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('vehiclePicker');
@@ -16,7 +16,7 @@ async function loadWorlds() {
   const response = await fetch('../library/catalog.json');
   if (!response.ok) throw new Error('The model catalog could not be loaded.');
   const catalog = await response.json();
-  const worlds = await simWorlds(catalog, Object.values(vehicleCatalog), async entry => {
+  const worlds = await simWorlds(catalog, async entry => {
     const source = await fetch(new URL('../library/' + entry.source, location.href));
     if (!source.ok) throw new Error('The catalog’s ' + entry.name + ' model could not be loaded.');
     return source.text();
@@ -133,10 +133,13 @@ function initialize(worlds) {
   observer.observe(vehicles, {childList: true});
   setAvailableSystems();
   dialog.querySelector('form').addEventListener('submit', event => {
-    if (selected().bindings.has(vehicles.value)) return;
+    // A world presented by another page starts there; this page's world starts here.
+    const address = selected().bindings.has(vehicles.value) ? launchAddress(world.value, vehicles.value, spawn.value) : undefined;
+    if (address === null) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    $('fleetLaunchStatus').textContent = 'Choose a compatible system before launching.';
+    if (address) location.assign(address);
+    else $('fleetLaunchStatus').textContent = 'Choose a compatible system before launching.';
   }, {capture: true});
 
   download.disabled = load.disabled = false;
