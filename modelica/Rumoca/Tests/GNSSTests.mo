@@ -5,6 +5,7 @@ model GNSSTests "GPS orbit, open sky, image geometry and receiver tracking contr
   protected
     constant Real pi = Modelica.Constants.pi;
     constant GNSS.GpsEphemeris ephemeris = GNSS.Examples.ReferenceNavigation.nav[2];
+    constant Geodesy.GeodeticOrigin equator = Geodesy.GeodeticOrigin();
     // IGS0OPSFIN_20250010000_01D_15M_ORB.SP3, G02 at noon GPS time.
     Real orbit[3],rollover[3];
     Real clockBias,clockAtRollover;
@@ -15,6 +16,7 @@ model GNSSTests "GPS orbit, open sky, image geometry and receiver tracking contr
     GNSS.GpsSky sky = GNSS.GpsSky(2,true,true,pi/2,Modelica.Math.atan2(99,990),
       lineOfSight/directRange,directRange,0);
     GNSS.GpsSky expired;
+    GNSS.GpsSky referenceLook;
     GNSS.ReflectingSurface wall = GNSS.ReflectingSurface(corner={0,-20,0},edgeU={0,40,0},edgeV={0,0,30});
     GNSS.ReflectingSurface screen = GNSS.ReflectingSurface(corner={20,-5,0},edgeU={0,10,0},edgeV={0,0,2.5},amplitude=0);
     GNSS.L1Observation observation;
@@ -34,6 +36,18 @@ model GNSSTests "GPS orbit, open sky, image geometry and receiver tracking contr
     expired := GNSS.gpsLook(ephemeris,2347,350000,{6378137,0,0},
       Geodesy.ecefToEnuRotation(Geodesy.GeodeticOrigin()));
     assert(not expired.inFitInterval,"A stale GPS broadcast record remained in its curve-fit interval");
+
+    // IGS final SP3, G23 at noon GPS time on 2025-01-01. Interpolate at
+    // transmission and rotate the equatorial receiver into that ECEF frame.
+    // Allow broadcast orbit error. Reversing Earth rotation moves the range by 63 m.
+    referenceLook := GNSS.gpsLook(GNSS.Examples.ReferenceNavigation.nav[23],
+      2347,302400,Geodesy.wgs84Ecef(equator),Geodesy.ecefToEnuRotation(equator));
+    assert(referenceLook.healthy and referenceLook.inFitInterval and
+      abs(referenceLook.range-22906690.85938467) < 6,
+      "GPS geometric range did not match the IGS reference with Earth rotation");
+    assert(abs(referenceLook.azimuth-4.671953549501361) < 5e-7 and
+      abs(referenceLook.elevation-0.47340793330342457) < 5e-7,
+      "GPS azimuth or elevation did not match the IGS reference");
 
     (observation,casts) := GNSS.receiveL1(sky,antenna,zeros(0,15));
     assert(observation.available and observation.directVisible and observation.reflections == 0 and

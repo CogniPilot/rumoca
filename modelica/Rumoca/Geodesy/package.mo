@@ -1,6 +1,11 @@
 within Rumoca;
 package Geodesy "Local-frame and geodetic conversion helpers"
 
+  constant Real Wgs84A_m(unit="m") = 6378137.0 "WGS84 semi-major axis";
+  constant Real Wgs84Flattening = 1.0/298.257223563;
+  constant Real Wgs84EccentricitySquared =
+    Wgs84Flattening*(2 - Wgs84Flattening);
+
   record GeodeticOrigin
     "Reference point anchoring a local East-North-Up tangent frame"
     Real latitude_deg = 0.0 "Reference latitude [deg]";
@@ -12,19 +17,16 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     input GeodeticOrigin origin;
     output Real position[3](each unit="m");
   protected
-    constant Real a(unit="m") = 6378137.0;
-    constant Real flattening = 1/298.257223563;
-    constant Real eSquared = flattening*(2-flattening);
     Real latitude(unit="rad");
     Real longitude(unit="rad");
     Real primeVertical(unit="m");
   algorithm
     latitude := origin.latitude_deg*Modelica.Constants.pi/180;
     longitude := origin.longitude_deg*Modelica.Constants.pi/180;
-    primeVertical := a/sqrt(1-eSquared*sin(latitude)^2);
+    primeVertical := Wgs84A_m/sqrt(1-Wgs84EccentricitySquared*sin(latitude)^2);
     position := {(primeVertical+origin.altitude_m)*cos(latitude)*cos(longitude),
                  (primeVertical+origin.altitude_m)*cos(latitude)*sin(longitude),
-                 ((1-eSquared)*primeVertical+origin.altitude_m)*sin(latitude)};
+                 ((1-Wgs84EccentricitySquared)*primeVertical+origin.altitude_m)*sin(latitude)};
   end wgs84Ecef;
 
   function ecefToEnuRotation "Rotate ECEF displacement into local east, north, up"
@@ -47,7 +49,7 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     input Real lon0_deg "Reference longitude [deg]";
     input Real north_m "Local north displacement [m]";
     input Real east_m "Local east displacement [m]";
-    input Real earth_radius_m = 6378137.0 "Spherical Earth radius [m]";
+    input Real earth_radius_m = Wgs84A_m "Spherical Earth radius [m]";
     output Real lat_lon_deg[2] "Latitude and longitude [deg]";
   protected
     constant Real pi = 3.141592653589793;
@@ -88,7 +90,7 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     input Real lon0_deg "Reference longitude [deg]";
     input Real lat_deg "Target latitude [deg]";
     input Real lon_deg "Target longitude [deg]";
-    input Real earth_radius_m = 6378137.0 "Spherical Earth radius [m]";
+    input Real earth_radius_m = Wgs84A_m "Spherical Earth radius [m]";
     output Real north_east_m[2] "Local north and east displacement [m]";
   protected
     constant Real pi = 3.141592653589793;
@@ -137,7 +139,7 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     input Real lat_deg "Target latitude [deg]";
     input Real lon_deg "Target longitude [deg]";
     input Real alt_m "Target altitude above the datum [m]";
-    input Real earth_radius_m = 6378137.0 "Spherical Earth radius [m]";
+    input Real earth_radius_m = Wgs84A_m "Spherical Earth radius [m]";
     output Real enu_m[3] "East, north, and up displacement [m]";
   protected
     Real north_east_m[2];
@@ -154,7 +156,7 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     input Real east_m "Local east displacement [m]";
     input Real north_m "Local north displacement [m]";
     input Real up_m "Local up displacement [m]";
-    input Real earth_radius_m = 6378137.0 "Spherical Earth radius [m]";
+    input Real earth_radius_m = Wgs84A_m "Spherical Earth radius [m]";
     output Real geodetic[3] "Latitude [deg], longitude [deg], altitude [m]";
   protected
     Real lat_lon_deg[2];
@@ -170,7 +172,7 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     input GeodeticOrigin origin "Local frame reference point";
     input Real globalWaypoints[:, 3]
       "Route rows are [latitude_deg, longitude_deg, altitude_m]";
-    input Real earth_radius_m = 6378137.0 "Spherical Earth radius [m]";
+    input Real earth_radius_m = Wgs84A_m "Spherical Earth radius [m]";
     output Real localWaypoints[size(globalWaypoints, 1), 3]
       "Route rows are [east_m, north_m, up_m]";
   protected
@@ -193,7 +195,7 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     input GeodeticOrigin origin "Local frame reference point";
     input Real localWaypoints[:, 3]
       "Route rows are [east_m, north_m, up_m]";
-    input Real earth_radius_m = 6378137.0 "Spherical Earth radius [m]";
+    input Real earth_radius_m = Wgs84A_m "Spherical Earth radius [m]";
     output Real globalWaypoints[size(localWaypoints, 1), 3]
       "Route rows are [latitude_deg, longitude_deg, altitude_m]";
   protected
