@@ -96,6 +96,7 @@ CollisionTests
 WorldContactTests
 MeshContactTests
 MarinePhysicsTests
+SailingTacticsTests
 SailVortexLatticeTests
 MeshingTests
 PolyhedralFlowTests
