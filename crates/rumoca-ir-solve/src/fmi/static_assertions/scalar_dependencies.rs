@@ -355,11 +355,22 @@ fn tensor_kernel(op: &Op, r: &mut [bool]) -> Option<()> {
             element_width,
             lanes,
         } => {
-            let count = rows
-                .checked_mul(*columns)?
-                .checked_mul(*element_width)?
-                .checked_mul(*lanes)?;
-            settle_from_ranges(r, &[(*src_start, count)], *dst_start, count)
+            let width = element_width.checked_mul(*lanes)?;
+            let count = rows.checked_mul(*columns)?.checked_mul(width)?;
+            let src = *src_start as usize;
+            let dst = *dst_start as usize;
+            let values = r.get(src..src.checked_add(count)?)?.to_vec();
+            for (index, value) in r
+                .get_mut(dst..dst.checked_add(count)?)?
+                .iter_mut()
+                .enumerate()
+            {
+                let source = crate::structural_pattern::transpose_source_offset(
+                    index, *rows, *columns, width,
+                );
+                *value = values[source];
+            }
+            Some(())
         }
         _ => None,
     }
