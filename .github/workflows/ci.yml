@@ -2871,6 +2871,18 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/model-browser/build.mjs') != ''
         run: nix develop .#docs --command node packages/model-browser/build.mjs gh-pages/library
 
+      - name: Build /sim into the Pages tree
+        # After the library: the radio plays the library's recordings, and the
+        # build refuses when they are not there. The pinned Ocean Web checkout
+        # and its generated folders are fetched and checked by fetch-inputs.mjs.
+        if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
+        run: |
+          nix develop .#docs --command bash <<'EOF'
+          set -euo pipefail
+          node packages/sim/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
+          node packages/sim/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated"
+          EOF
+
       - name: Prepare GitHub Pages content
         if: github.event_name != 'pull_request'
         env:
@@ -2935,6 +2947,11 @@ jobs:
 
           echo "=== GitHub Pages content ==="
           find gh-pages -type f
+
+          # The whole site against the host's size limit, before it is uploaded.
+          if [ -f packages/sim/site-size.mjs ]; then
+            node packages/sim/site-size.mjs gh-pages
+          fi
           EOF
 
       - name: Upload WASM artifact

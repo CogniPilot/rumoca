@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 
 const packageDir = fileURLToPath(new URL('.', import.meta.url));
 export const pinnedOcean = 'abbde1a61cb44de3579c8c23f4d504054557f307';
+export const oceanRepository = 'https://github.com/CogniPilot/ocean_web.git';
 
 // The folders Ocean Web's build generates: one runtime per system, plain and
 // for races, and the shared services. They are not in its checkout.
@@ -23,6 +24,7 @@ export const generatedRoots = Object.freeze([
 // archive. unpack-generated.mjs refuses an archive with any other digest.
 export const generatedArchive = Object.freeze({
   file: 'sim-generated-abbde1a6.tar.gz',
+  address: 'https://github.com/CogniPilot/rumoca/releases/download/sim-generated-abbde1a6/sim-generated-abbde1a6.tar.gz',
   sha256: '104ef8eaf08d80e2dad41f54b59c5872666e78743a766bb16491b7c07882c2f6',
 });
 
