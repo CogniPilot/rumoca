@@ -188,10 +188,11 @@ const storefront = storefronts && {
 };
 const trees = nature ? [await importMesh('Birch_1', nature), await importMesh('Birch_2', nature)] : [];
 const treePit = flatPatch('Square tree pit', 0.57, 0.57, [0.096, 0.079, 0.055, 1]);
-const lotHalfWidth = (avenueHalfSpan - 2 * laneWidth) / 2;
-const lotHalfDepth = (sideStreetHalfSpan - 2 * laneWidth) / 2;
+const curbOffset = dimension('curbOffset');
+const lotHalfWidth = (avenueHalfSpan - curbOffset) / 2;
+const lotHalfDepth = (sideStreetHalfSpan - curbOffset) / 2;
 const blockPaving = flatPatch('Block paving', lotHalfWidth, lotHalfDepth, [0.4, 0.38, 0.34, 1]);
-const frontage = 3 * laneWidth;
+const frontage = dimension('frontageOffset');
 
 function facadeWidth({bounds: {min, max}}) {
   return max[0] - min[0];

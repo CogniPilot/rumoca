@@ -95,10 +95,13 @@ MicroduckTests
 MicroduckSceneTests
 CollisionTests
 RollingContactTests
+WorldObstacleContractTests
+YawBoxTests
 MicroduckBatteryTests
 MicroduckElectricalTests
 MicroDuckLoadsTests
 WorldContactTests
+CityWall
 MeshContactTests
 MarinePhysicsTests
 SailVortexLatticeTests
