@@ -290,6 +290,7 @@ mod inline_calls;
 mod integer_builtin_checked;
 mod integer_elementwise_operators;
 mod integer_step_events;
+mod integer_step_indicator_sign;
 mod interface_flow_balance;
 mod invariant_pure_call_frames;
 mod jacobian_admission_battery;

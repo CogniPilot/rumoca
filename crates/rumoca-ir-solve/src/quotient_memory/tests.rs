@@ -8,7 +8,7 @@ fn block(program: Vec<LinearOp>) -> ScalarProgramBlock {
 
 fn fixture() -> SolveProblem {
     let prefix = vec![LinearOp::LoadTime { dst: 0 }];
-    let root = ratio_indicator(&prefix, 0).unwrap();
+    let root = ratio_indicator(&prefix, 0, UnaryOp::Floor).unwrap();
     let mut producer = prefix;
     producer.extend([
         LinearOp::Unary {
@@ -43,7 +43,8 @@ fn fixture() -> SolveProblem {
 fn quotient_certificate_binds_the_exact_live_ratio() {
     let mut problem = fixture();
     validate(&problem).unwrap();
-    let wrong_root = ratio_indicator(&[LinearOp::LoadP { dst: 0, index: 0 }], 0).unwrap();
+    let wrong_root =
+        ratio_indicator(&[LinearOp::LoadP { dst: 0, index: 0 }], 0, UnaryOp::Floor).unwrap();
     problem.events.root_conditions = block(wrong_root);
     let error = validate(&problem).unwrap_err().to_string();
     assert!(error.contains("exact live ratio"), "{error}");
@@ -153,7 +154,7 @@ fn activated_fixture() -> SolveProblem {
         vec![1],
         [(
             condition,
-            ratio_indicator(&[LinearOp::LoadTime { dst: 0 }], 0).unwrap(),
+            ratio_indicator(&[LinearOp::LoadTime { dst: 0 }], 0, UnaryOp::Floor).unwrap(),
         )],
         vec![
             LinearOp::Const { dst: 0, value: 1.0 },
@@ -199,7 +200,7 @@ fn activated_quotient_certificate_requires_the_same_guard_and_private_hold() {
     );
     let mut wrong_root = problem;
     wrong_root.events.root_conditions =
-        block(ratio_indicator(&[LinearOp::LoadTime { dst: 0 }], 0).unwrap());
+        block(ratio_indicator(&[LinearOp::LoadTime { dst: 0 }], 0, UnaryOp::Floor).unwrap());
     assert!(
         validate(&wrong_root)
             .unwrap_err()

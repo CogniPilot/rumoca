@@ -1328,6 +1328,7 @@ fn lower_builtin_call<'dae>(
     integer_steps::own_integer_step(
         construction,
         symbols,
+        builtin,
         source_arguments,
         &arguments,
         provenance,

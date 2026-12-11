@@ -64,6 +64,34 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         self.root_expression_program(expression, guard, span)
     }
 
+    /// The signed indicator of a model quotient's relation: the parity of the
+    /// owner's step on the exact ratio gives the sign (+1 when odd), and
+    /// `|sin(pi * ratio)|` the magnitude. The sine alone cannot place an exact
+    /// integer ratio: in doubles it keeps the sign it had before the integer.
+    /// `rumoca_ir_solve` validates this program against its producer.
+    pub(super) fn quotient_indicator(
+        &mut self,
+        memory: crate::layout::QuotientMemory<'dae>,
+        span: Span,
+    ) -> Result<solve::Reg, LowerError> {
+        let ratio = self.expression(memory.ratio, 0)?;
+        let stepped = self.solve_unary(memory.step(), ratio, span)?;
+        let half = self.constant(0.5, span)?;
+        let halved = self.binary(dae::BinaryOperator::Multiply, stepped, half, span)?;
+        let floored = self.solve_unary(solve::UnaryOp::Floor, halved, span)?;
+        let two = self.constant(2.0, span)?;
+        let doubled = self.binary(dae::BinaryOperator::Multiply, two, floored, span)?;
+        let parity = self.binary(dae::BinaryOperator::Subtract, stepped, doubled, span)?;
+        let twice_parity = self.binary(dae::BinaryOperator::Multiply, two, parity, span)?;
+        let one = self.constant(1.0, span)?;
+        let sign = self.binary(dae::BinaryOperator::Subtract, twice_parity, one, span)?;
+        let pi = self.constant(std::f64::consts::PI, span)?;
+        let phase = self.binary(dae::BinaryOperator::Multiply, pi, ratio, span)?;
+        let sine = self.solve_unary(solve::UnaryOp::Sin, phase, span)?;
+        let magnitude = self.solve_unary(solve::UnaryOp::Abs, sine, span)?;
+        self.binary(dae::BinaryOperator::Multiply, sign, magnitude, span)
+    }
+
     pub(super) fn quotient_memory_read(
         &mut self,
         memory: crate::layout::QuotientMemory<'dae>,

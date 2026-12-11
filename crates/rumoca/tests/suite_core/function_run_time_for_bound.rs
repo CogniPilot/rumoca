@@ -81,18 +81,61 @@ fn simulate() -> SimResult {
     .expect("the model simulates")
 }
 
+/// The value of `name` at `time`, after any event there.
 fn at(result: &SimResult, name: &str, time: f64) -> f64 {
     let column = result
         .names
         .iter()
         .position(|candidate| candidate == name)
         .expect("the result records the column");
-    let row = result
+    result.data[column][sample_at(&result.times, time)]
+}
+
+/// The sample at the instant `time`. `integer(8 + 8*time)` switches exactly
+/// at every 0.125 s, and the trace records each event's left limit about
+/// 1e-15 before its instant, then the instant itself. So: the sample at
+/// exactly `time` (the last one, after the event, if there are several);
+/// else the one nearest within 1e-9, refusing a tie.
+fn sample_at(times: &[f64], time: f64) -> usize {
+    if let Some(exact) = times.iter().rposition(|sample| *sample == time) {
+        return exact;
+    }
+    let mut near = times
+        .iter()
+        .enumerate()
+        .filter(|(_, sample)| (*sample - time).abs() < 1e-9)
+        .map(|(row, sample)| (row, (sample - time).abs()));
+    let (row, distance) = near.next().expect("the result has a sample at the time");
+    let (row, distance) = near.fold((row, distance), |nearest, candidate| {
+        if candidate.1 < nearest.1 {
+            candidate
+        } else {
+            nearest
+        }
+    });
+    let tied = times
+        .iter()
+        .enumerate()
+        .any(|(other, sample)| other != row && (sample - time).abs() == distance);
+    assert!(!tied, "two samples are equally near {time}");
+    row
+}
+
+#[test]
+fn a_sample_is_read_at_its_instant() {
+    // An event at the instant: its left limit just before, then the instant.
+    assert_eq!(sample_at(&[0.875, 0.9999999999999987, 1.0], 1.0), 2);
+    // No event: the one sample there, exact or within roundoff.
+    assert_eq!(sample_at(&[0.25, 0.5, 0.75], 0.5), 1);
+    assert_eq!(sample_at(&[0.25, 0.5000000000000001, 0.75], 0.5), 1);
+    // The real trace holds both samples at t = 1.
+    let result = simulate();
+    let near_one = result
         .times
         .iter()
-        .position(|sample| (sample - time).abs() < 1e-9)
-        .expect("the result has a sample at the time");
-    result.data[column][row]
+        .filter(|sample| (*sample - 1.0).abs() < 1e-9)
+        .count();
+    assert_eq!(near_one, 2, "the left limit and the instant at t = 1");
 }
 
 /// Whether the function has a fold with an exit test, and whether it reads

@@ -283,6 +283,9 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         expression: dae::ExprId<'dae>,
         span: Span,
     ) -> Result<solve::Reg, LowerError> {
+        if let Some(memory) = self.layout.buffered_quotients.by_relation(expression) {
+            return self.quotient_indicator(memory, span);
+        }
         let node = self.node(expression);
         if node.value_type().scalar_type() == dae::ScalarType::Boolean
             && let Some(condition) = self.exact_integer_expression(expression, 0)?
