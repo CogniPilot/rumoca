@@ -53,6 +53,18 @@ pub fn compile_to_gpu_blob(
             compile_cuda(&mlir_text, &chip, solve.row_arithmetic.real_format(), opts)
         }
         MlirTarget::GpuRocm => {
+            // No row checks a binary32 GCN kernel against the CPU module yet, so
+            // binary32 is refused here rather than run unverified.
+            if solve.row_arithmetic.real_format() != SolveRealFormat::Binary64 {
+                return Err(MlirError::InvalidInput {
+                    operation: "compile_to_gpu_blob",
+                    message: format!(
+                        "{:?} rows are not supported on ROCm: no agreement row checks a GCN \
+                         kernel in that format against the CPU module",
+                        solve.row_arithmetic.real_format()
+                    ),
+                });
+            }
             let chip = opts
                 .gpu_chip
                 .clone()
@@ -175,6 +187,9 @@ fn compile_rocm(
     chip: &str,
     real_format: SolveRealFormat,
 ) -> Result<GpuCompiledBlob, MlirError> {
+    let denormal_mode = match real_format.subnormals() {
+        SolveSubnormals::Kept => "ieee",
+    };
     let tmpdir = TempDir::new()?;
     let mlir_path = tmpdir.path().join("model.mlir");
     let opt_path = tmpdir.path().join("model_opt.mlir");
@@ -220,6 +235,9 @@ fn compile_rocm(
         Command::new("llc-18")
             .arg("--march=amdgcn")
             .arg(format!("--mcpu={chip}"))
+            // Subnormals as the Solve problem issued them, as on CUDA.
+            .arg(format!("--denormal-fp-math={denormal_mode}"))
+            .arg(format!("--denormal-fp-math-f32={denormal_mode}"))
             .arg("-filetype=asm")
             .arg(&ll_path)
             .arg("-o")

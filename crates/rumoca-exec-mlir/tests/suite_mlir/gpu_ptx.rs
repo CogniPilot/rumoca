@@ -252,3 +252,27 @@ fn cuda_ptx_of_a_binary32_problem_is_f32_without_flush_to_zero() {
     );
     assert!(!ptx.contains(".ftz"), "a flush-to-zero instruction:\n{ptx}");
 }
+
+/// No row checks a binary32 GCN kernel against the CPU module, so ROCm refuses
+/// binary32 rows by name instead of compiling an unverified kernel.
+#[test]
+fn rocm_refuses_a_binary32_problem() {
+    let mut solve = decay_solve();
+    solve.row_arithmetic = rumoca_ir_solve::SolveArithmeticProfile::construct(
+        rumoca_ir_solve::SolveRealFormat::Binary32,
+        rumoca_ir_solve::SolveIntegerDomain::FULL,
+    );
+    let opts = MlirBackendOptions {
+        target: MlirTarget::GpuRocm,
+        ..Default::default()
+    };
+    let Err(error) = compile_to_gpu_blob(&solve, "binary32_rocm", &opts) else {
+        panic!("binary32 is not supported on ROCm");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("Binary32 rows are not supported on ROCm"),
+        "{error}"
+    );
+}
