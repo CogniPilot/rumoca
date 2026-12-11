@@ -182,5 +182,48 @@ fn an_integer_vector_is_one_declared_integer() {
         let var = vector(name, type_id.unwrap_or(rumoca_core::TypeId::UNKNOWN));
         model.variables.insert(var.name.clone(), var.clone());
         assert_eq!(structural_integer_vector(&var, &model), expected, "{name}");
+        let shared = StructuralValues::new(&model);
+        assert_eq!(shared.integer_vector(&var.name), expected, "{name}");
+    }
+}
+
+/// `StructuralValues` evaluates each binding once and gives every variable
+/// the same answer as asking afresh, whatever order they are asked in: on a
+/// chain `p0 = 1, p1 = p0, …, p9 = p8` the depth limit still ends it at `p7`,
+/// and a binding cycle still fails.
+#[test]
+fn shared_structural_values_answer_as_asking_afresh_in_any_order() {
+    let mut model = flat::Model::default();
+    let names: Vec<String> = (0..10).map(|i| format!("p{i}")).collect();
+    for (i, name) in names.iter().enumerate() {
+        let binding = match i {
+            0 => literal(Literal::Integer(1)),
+            _ => reference(&names[i - 1]),
+        };
+        model
+            .variables
+            .insert(VarName::new(name), parameter(name, binding));
+    }
+    for (name, other) in [("a", "b"), ("b", "a")] {
+        model
+            .variables
+            .insert(VarName::new(name), parameter(name, reference(other)));
+    }
+    let mut order: Vec<&str> = names.iter().map(String::as_str).chain(["a", "b"]).collect();
+    let afresh =
+        |name: &str| structural_integer_value(&model.variables[&VarName::new(name)], &model);
+    assert_eq!(afresh("p7"), Some(1));
+    assert_eq!(afresh("p8"), None);
+    assert_eq!(afresh("a"), None);
+    for _ in 0..2 {
+        let shared = StructuralValues::new(&model);
+        for &name in &order {
+            assert_eq!(
+                shared.integer_value(&VarName::new(name)),
+                afresh(name),
+                "{name}"
+            );
+        }
+        order.reverse();
     }
 }
