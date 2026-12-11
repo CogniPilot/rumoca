@@ -10,27 +10,30 @@
 
 use super::*;
 
-/// A constant read through a class path: the class the path starts at and
-/// the declaration it resolves to.
+/// A constant read through a class path: the class that names it (`None` for
+/// an unqualified read, which reaches only an enclosing package's constant
+/// here) and the declaration it resolves to.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(crate) struct ConstantRead {
-    root: DefId,
+    class: Option<DefId>,
     target: DefId,
 }
 
 impl TypeChecker {
-    /// Remember a reference read by a checked expression; the drain keeps
-    /// the ones whose path starts at a class and names a component of one.
+    /// Remember each segment of a reference read by a checked expression,
+    /// with the segment before it: the drain keeps the ones that name a
+    /// constant of a class (`L.r` in `L.r.a`).
     pub(crate) fn queue_constant_binding(&mut self, reference: &rumoca_ir_ast::ComponentReference) {
-        let (Some(pending), Some(root), Some(target)) = (
-            self.reachable_constant_bindings.as_mut(),
-            reference.root_def_id(),
-            reference.target_def_id(),
-        ) else {
+        let Some(pending) = self.reachable_constant_bindings.as_mut() else {
             return;
         };
-        if root != target {
-            pending.push(ConstantRead { root, target });
+        let mut class = None;
+        for part in &reference.parts {
+            let Some(target) = part.def_id else {
+                return;
+            };
+            pending.push(ConstantRead { class, target });
+            class = Some(target);
         }
     }
 
@@ -40,6 +43,7 @@ impl TypeChecker {
         &mut self,
         tree: &ClassTree,
         types: &TypeTable,
+        checked: &mut HashSet<ConstantRead>,
     ) {
         let declarations = std::mem::take(&mut self.current_declaration_semantics);
         let instances = std::mem::take(&mut self.current_instance_semantics);
@@ -48,7 +52,6 @@ impl TypeChecker {
         let domain = std::mem::take(&mut self.current_instance_domain_shape);
         let iterators = std::mem::take(&mut self.current_iterators);
         let overrides = std::mem::take(&mut self.current_call_type_overrides);
-        let mut checked = HashSet::new();
         while let Some(read) = self.reachable_constant_bindings.as_mut().and_then(Vec::pop) {
             if checked.insert(read) {
                 self.check_class_constant_read(tree, read, types);
@@ -69,11 +72,6 @@ impl TypeChecker {
         read: ConstantRead,
         types: &TypeTable,
     ) {
-        // The path must start at a class: a reference rooted at a component
-        // is an instance read, which the instance walk already checks.
-        if tree.get_class_by_def_id(read.root).is_none() {
-            return;
-        }
         let Some((owner_name, member)) = tree
             .def_map
             .get(&read.target)
@@ -84,6 +82,17 @@ impl TypeChecker {
         let Some(owner) = tree.get_class_by_qualified_name(owner_name) else {
             return;
         };
+        // A segment named through a component (`sub.x`) is an instance read,
+        // which the instance walk checks; so is an unqualified read of the
+        // model's own component. An unqualified read here reaches only an
+        // enclosing package's constant.
+        let named_through_class = match read.class {
+            Some(class) => tree.get_class_by_def_id(class).is_some(),
+            None => owner.class_type == rumoca_core::ClassType::Package,
+        };
+        if !named_through_class {
+            return;
+        }
         let Some(component) = owner.components.get(member) else {
             return;
         };
@@ -99,10 +108,12 @@ impl TypeChecker {
             self.install_class_scope(tree, owner, owner_name, types);
             self.check_binding_expression(expected, binding, &component.location, types);
         }
-        self.check_extends_modifications_of(tree, read.root, member, expected, types);
+        if let Some(class) = read.class {
+            self.check_extends_modifications_of(tree, class, member, expected, types);
+        }
     }
 
-    /// `extends P(c = v)` along the class the path starts at replaces `c`'s
+    /// `extends P(c = v)` along the class the path names replaces `c`'s
     /// binding with `v`, written in the extending class's scope.
     fn check_extends_modifications_of(
         &mut self,

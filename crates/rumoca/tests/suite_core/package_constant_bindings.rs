@@ -323,3 +323,80 @@ end Q;
         "{rendered}"
     );
 }
+
+/// A field read (`L.r.a`) checks the record constant it reads through
+/// (`L.r`), and so does a whole-record read.
+#[test]
+fn a_record_constant_read_by_field_or_whole_is_checked() {
+    let source = |read: &str| {
+        format!(
+            "package Q
+  record R
+    Real a;
+  end R;
+  package L
+    constant Boolean t = true;
+    constant R r = R(a = t + 1);
+  end L;
+  model M
+    {read}
+  end M;
+end Q;
+"
+        )
+    };
+    for read in ["Real x = L.r.a;", "R y = L.r;"] {
+        assert_refused_at(
+            &source(read),
+            "constant R r = R(a = t + 1);",
+            "found `Boolean`",
+        );
+    }
+}
+
+/// A constant read only from a function the model calls is checked: from an
+/// input's default, a protected constant, or the algorithm.
+#[test]
+fn a_constant_read_from_a_called_function_is_checked() {
+    for (declarations, body) in [
+        ("    input Real u = L.c;\n    output Real y;", "y := u;"),
+        (
+            "    input Real u;\n    output Real y;\n  protected\n    constant Real k = L.c;",
+            "y := u + k;",
+        ),
+        ("    input Real u;\n    output Real y;", "y := u + L.c;"),
+    ] {
+        let source = format!(
+            "package Q
+  package L
+    constant Boolean t = true;
+    constant Real c = t + 1;
+  end L;
+  function f
+{declarations}
+  algorithm
+    {body}
+  end f;
+  model M
+    Real x = f(1);
+  end M;
+end Q;
+"
+        );
+        assert_refused_at(&source, "constant Real c = t + 1;", "found `Boolean`");
+    }
+}
+
+/// A model nested in a package reads the package's constant unqualified.
+#[test]
+fn an_enclosing_package_constant_read_unqualified_is_checked() {
+    let source = "package Q
+  constant Boolean t = true;
+  constant Real k = t + 1;
+  model M
+    Real x = k;
+  end M;
+end Q;
+";
+    assert_refused_at(source, "constant Real k = t + 1;", "found `Boolean`");
+}

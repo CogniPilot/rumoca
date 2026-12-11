@@ -6,6 +6,20 @@ pub(crate) struct FunctionCalls<'a>(pub(crate) &'a mut TypeChecker);
 impl TypeCheckTraversalCallbacks for FunctionCalls<'_> {
     fn on_simple_equation(&mut self, _lhs: &Expression, _rhs: &Expression, _types: &TypeTable) {}
 
+    fn on_component_reference(
+        &mut self,
+        reference: &rumoca_ir_ast::ComponentReference,
+        context: rumoca_ir_ast::ComponentReferenceContext,
+        _types: &TypeTable,
+    ) {
+        if matches!(
+            context,
+            rumoca_ir_ast::ComponentReferenceContext::Expression
+        ) {
+            self.0.queue_constant_binding(reference);
+        }
+    }
+
     fn push_iterator(&mut self, index: &rumoca_ir_ast::ForIndex, types: &TypeTable) {
         TypeCheckTraversalCallbacks::push_iterator(self.0, index, types);
     }
@@ -91,6 +105,7 @@ impl TypeChecker {
         &mut self,
         tree: &ClassTree,
         types: &TypeTable,
+        checked: &mut HashSet<FunctionBindingContext>,
     ) {
         let declarations = std::mem::take(&mut self.current_declaration_semantics);
         let instances = std::mem::take(&mut self.current_instance_semantics);
@@ -99,7 +114,6 @@ impl TypeChecker {
         let domain = std::mem::take(&mut self.current_instance_domain_shape);
         let iterators = std::mem::take(&mut self.current_iterators);
         let overrides = std::mem::take(&mut self.current_call_type_overrides);
-        let mut checked = HashSet::new();
         while let Some(context) = self.reachable_function_bindings.as_mut().and_then(Vec::pop) {
             if !checked.insert(context.clone()) {
                 continue;
