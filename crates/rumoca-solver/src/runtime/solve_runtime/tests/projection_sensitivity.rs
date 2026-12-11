@@ -593,12 +593,20 @@ fn seed_refresh_reports_singular_coupled_algebraic_loop() {
         )
         .expect_err("singular seed system should report an invalid gradient");
 
+    let message = error.to_string();
     assert!(
-        error
-            .to_string()
-            .contains("algebraic projection sensitivity matrix is singular"),
-        "{error}"
+        message.contains("algebraic projection sensitivity matrix is singular"),
+        "{message}"
     );
+    // The error names the block: its unknowns, its residual rows, and why a
+    // block matching proved regular can still be singular.
+    for part in [
+        "the block over ",
+        " from residual rows ",
+        "the model's index may be higher",
+    ] {
+        assert!(message.contains(part), "missing `{part}`: {message}");
+    }
     assert_eq!(
         seed, original_seed,
         "failed seed refresh should restore the caller's seed buffer"

@@ -114,6 +114,81 @@ pub(super) fn rebuild_derivative_aliases(
         .map_err(construction_failure)
 }
 
+/// The source model with one scalar residual replaced by an exact combination
+/// of its rows: `constant + Σ coefficient·term`, where each term is a source
+/// expression reading a variable (see [`super::lc_repair`]).
+pub(super) fn rebuild_with_replaced_row(
+    model: &dae::Dae,
+    repair: &super::lc_repair::PlacedRepair,
+) -> Result<dae::Dae, StructuralError> {
+    model
+        .inspect(|source| {
+            construct_replay(model, |target| {
+                let facts = DifferentiationFacts::collect(source);
+                prepare_rebuild(
+                    source,
+                    target,
+                    &facts,
+                    RebuildRequest::default(),
+                    |prepared| {
+                        let PreparedRebuild {
+                            context,
+                            target,
+                            variables,
+                            expressions,
+                            quotients,
+                            ..
+                        } = prepared;
+                        let replacement = target
+                            .expressions(|target| repaired_row(target, repair, &expressions))?;
+                        define_variables(source, target, &expressions, variables)?;
+                        rebuild_semantic_owners(
+                            source,
+                            target,
+                            &expressions,
+                            RebuiltOwnerIdentities {
+                                variables,
+                                domains: context.domains,
+                                conditions: context.conditions,
+                                clocks: context.clocks,
+                            },
+                            &[super::semantic_owners::EquationReplacement {
+                                owner_ordinal: repair.owner_ordinal,
+                                body_ordinal: None,
+                                residual: repair.residual,
+                                replacement,
+                            }],
+                            quotients,
+                        )
+                    },
+                )
+            })
+        })
+        .map_err(construction_failure)
+}
+
+/// `constant + Σ coefficient·term` for [`rebuild_with_replaced_row`], made by
+/// index reduction at the replaced row's span.
+fn repaired_row<'target>(
+    target: &mut dae::Expressions<'_, 'target>,
+    repair: &super::lc_repair::PlacedRepair,
+    expressions: &[dae::ExprId<'target>],
+) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+    use dae::BinaryOperator::{Add, Multiply};
+    let at = dae::DaeProvenance::generated(dae::DaeGeneration::IndexReduction, repair.owner_span)?;
+    let mut sum = target
+        .at(at)
+        .literal(dae::DaeLiteral::Real(repair.constant))?;
+    for &(term, coefficient) in &repair.terms {
+        let factor = target.at(at).literal(dae::DaeLiteral::Real(coefficient))?;
+        let product = target
+            .at(at)
+            .binary(Multiply, factor, expressions[term as usize])?;
+        sum = target.at(at).binary(Add, sum, product)?;
+    }
+    Ok(sum)
+}
+
 pub(super) fn rebuild_requested_states(
     model: &dae::Dae,
 ) -> Result<Option<dae::Dae>, StructuralError> {
