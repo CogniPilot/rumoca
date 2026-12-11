@@ -1,8 +1,8 @@
 use crate::compiled::CompiledMlirResidual;
 use crate::error::MlirError;
 use crate::options::{MlirBackendOptions, MlirTarget};
-use rumoca_ir_solve::{SolveArtifacts, SolveProblem};
-use rumoca_phase_codegen::{render_solve_template_with_name, templates};
+use rumoca_ir_solve::{SolveArtifacts, SolveProblem, SolvePureCallTable};
+use rumoca_phase_codegen::templates;
 use std::path::PathBuf;
 use std::process::Command;
 use tempfile::TempDir;
@@ -59,9 +59,16 @@ struct CpuCompileArtifacts {
 pub fn compile_derivative_rhs(
     solve: &SolveProblem,
     artifacts: &SolveArtifacts,
+    pure_calls: Option<&SolvePureCallTable>,
     model_name: &str,
 ) -> Result<CompiledMlirResidual, MlirError> {
-    compile_derivative_rhs_with_opts(solve, artifacts, model_name, &MlirBackendOptions::default())
+    compile_derivative_rhs_with_opts(
+        solve,
+        artifacts,
+        pure_calls,
+        model_name,
+        &MlirBackendOptions::default(),
+    )
 }
 
 /// Compile `solve.continuous.derivative_rhs` to a native shared library via MLIR toolchain
@@ -73,6 +80,7 @@ pub fn compile_derivative_rhs(
 pub fn compile_derivative_rhs_with_opts(
     solve: &SolveProblem,
     artifacts: &SolveArtifacts,
+    pure_calls: Option<&SolvePureCallTable>,
     model_name: &str,
     opts: &MlirBackendOptions,
 ) -> Result<CompiledMlirResidual, MlirError> {
@@ -97,17 +105,17 @@ pub fn compile_derivative_rhs_with_opts(
         }
         _ => {}
     }
-    compile_cpu(solve, artifacts, model_name, opts)
+    compile_cpu(solve, artifacts, pure_calls, model_name, opts)
 }
 
 fn compile_cpu(
     solve: &SolveProblem,
     artifacts: &SolveArtifacts,
+    pure_calls: Option<&SolvePureCallTable>,
     model_name: &str,
     opts: &MlirBackendOptions,
 ) -> Result<CompiledMlirResidual, MlirError> {
-    let mlir_text = render_solve_template_with_name(solve, artifacts, mlir_template()?, model_name)
-        .map_err(|e| MlirError::Template(e.to_string()))?;
+    let mlir_text = crate::render::render_mlir_text(solve, artifacts, pure_calls, model_name)?;
     let rows = solve
         .continuous
         .derivative_rhs
@@ -119,15 +127,6 @@ fn compile_cpu(
     let artifacts = compile_cpu_shared_library(&mlir_text, opts)?;
 
     load_compiled_residual(artifacts, rows, implicit_rows)
-}
-
-fn mlir_template() -> Result<&'static str, MlirError> {
-    templates::builtin_target("mlir")
-        .and_then(|target| target.template_source("mlir.mlir.jinja"))
-        .ok_or(MlirError::MissingBuiltinTemplate {
-            target: "mlir",
-            template: "mlir.mlir.jinja",
-        })
 }
 
 fn mlir_asset(path: &'static str) -> Result<&'static [u8], MlirError> {

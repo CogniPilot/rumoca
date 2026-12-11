@@ -45,8 +45,13 @@ pub fn build_ode_model_with_opts(
     model_name: &str,
     opts: &MlirBackendOptions,
 ) -> Result<CompiledOdeModel, MlirError> {
-    let compiled =
-        compile_derivative_rhs_with_opts(&model.problem, &model.artifacts, model_name, opts)?;
+    let compiled = compile_derivative_rhs_with_opts(
+        &model.problem,
+        &model.artifacts,
+        Some(&model.pure_calls),
+        model_name,
+        opts,
+    )?;
     Ok(CompiledOdeModel {
         compiled,
         parameters: model.parameters.to_vec(),

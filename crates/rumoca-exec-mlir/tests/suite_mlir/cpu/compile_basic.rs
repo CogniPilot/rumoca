@@ -3,7 +3,8 @@ use rumoca_exec_mlir::{
     CompiledMlirResidual, MlirError, compile_derivative_rhs as exec_compile_derivative_rhs,
 };
 use rumoca_ir_solve::{
-    BinaryOp, ComputeBlock, LinearOp, ScalarProgramBlock, SolveProblem, UnaryOp, VarLayout,
+    BinaryOp, ComputeBlock, LinearOp, ScalarProgramBlock, SolveProblem, TensorInputKind, UnaryOp,
+    VarLayout,
 };
 
 use super::super::support;
@@ -14,7 +15,7 @@ fn compile_derivative_rhs(
 ) -> Result<CompiledMlirResidual, MlirError> {
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(solve)
         .expect("test solve artifacts lower");
-    exec_compile_derivative_rhs(solve, &artifacts, name)
+    exec_compile_derivative_rhs(solve, &artifacts, None, name)
 }
 
 /// The storage each fixture program addresses.
@@ -169,4 +170,105 @@ fn mlir_derivative_rhs_trig() {
     let mut out = [0.0f64];
     compiled.call(&y, &p, 0.0, &mut out).expect("call failed");
     assert!((out[0] - 1.0).abs() < 1e-10, "expected 1.0 got {}", out[0]);
+}
+
+/// `xdot = (Aᵀ y) ⊙ y`, written with the tensor register ops Solve IR issues
+/// for array equations: loads of `y` and of the row-major matrix `A` in `p`,
+/// a transpose, a matrix product and an elementwise product. The MLIR target
+/// prints scalar ops only, so it receives these rows through the shared
+/// scalar lowering; before that it refused them (`mlir.op.TensorLoad`).
+fn tensor_rows_solve() -> SolveProblem {
+    let row = vec![
+        LinearOp::TensorLoad {
+            dst_start: 0,
+            input: TensorInputKind::Y,
+            input_start: 0,
+            count: 2,
+            seed_start: None,
+            lanes: 1,
+        },
+        LinearOp::TensorLoad {
+            dst_start: 2,
+            input: TensorInputKind::P,
+            input_start: 0,
+            count: 4,
+            seed_start: None,
+            lanes: 1,
+        },
+        LinearOp::TensorTranspose {
+            dst_start: 6,
+            src_start: 2,
+            rows: 2,
+            columns: 2,
+            element_width: 1,
+            lanes: 1,
+        },
+        LinearOp::MatrixMultiply {
+            dst_start: 10,
+            lhs_start: 6,
+            rhs_start: 0,
+            rows: 2,
+            inner: 2,
+            columns: 1,
+            lanes: 1,
+        },
+        LinearOp::TensorBinary {
+            dst_start: 12,
+            op: BinaryOp::Mul,
+            lhs_start: 10,
+            rhs_start: 0,
+            count: 2,
+            lhs_stride: 1,
+            rhs_stride: 1,
+            lanes: 1,
+        },
+        LinearOp::StoreOutputRange {
+            start: 12,
+            count: 2,
+            stride: 1,
+        },
+    ];
+    derivative_problem(
+        ComputeBlock::from_scalar_program_block(scalar_program_block(
+            vec![row],
+            "compile_basic_tensor_rows.mo",
+        )),
+        fixture_layout(2, 4),
+    )
+}
+
+#[test]
+fn tensor_register_rows_compile_and_match_the_cpu_evaluator() {
+    let solve = tensor_rows_solve();
+    let compiled = match compile_derivative_rhs(&solve, "tensor_rows") {
+        Ok(c) => c,
+        Err(MlirError::ToolNotFound { tool, .. }) => {
+            support::missing_cpu_tool(tool);
+            return;
+        }
+        Err(e) => panic!("compile failed: {e}"),
+    };
+    assert_eq!(compiled.rows(), 2);
+
+    // Dyadic inputs keep every product and sum exact, so the comparison is
+    // bit for bit whatever the backend fuses.
+    let p = [1.5, -2.0, 0.25, 3.0];
+    let ComputeBlock { nodes } = &solve.continuous.derivative_rhs;
+    let [rumoca_ir_solve::ComputeNode::ScalarPrograms(block)] = nodes.as_slice() else {
+        panic!("the fixture is one scalar program block");
+    };
+    for y in [[0.5, -1.25], [-3.0, 0.75], [0.0, 2.0]] {
+        let mut mlir = [0.0; 2];
+        compiled.call(&y, &p, 0.0, &mut mlir).expect("call failed");
+        let mut cpu = [0.0; 2];
+        rumoca_eval_solve::eval_scalar_program_block(block, &y, &p, 0.0, None, &mut cpu)
+            .expect("CPU evaluation");
+        assert_eq!(mlir.map(f64::to_bits), cpu.map(f64::to_bits), "y = {y:?}");
+        // Aᵀ y with A = [[1.5, -2], [0.25, 3]], then times y.
+        let expected = [
+            (1.5 * y[0] + 0.25 * y[1]) * y[0],
+            (-2.0 * y[0] + 3.0 * y[1]) * y[1],
+        ];
+        assert_eq!(mlir, expected, "y = {y:?}");
+    }
 }

@@ -102,9 +102,12 @@ fn scalar_block_value(
         .collect::<Result<Vec<_>, _>>()?;
     let block = solve::ScalarProgramBlock::with_output_indices(lowered, spans, outputs)
         .map_err(|error| CodegenError::template(error.to_string()))?;
-    super::solve_template_compute_block_json(&solve::ComputeBlock {
-        nodes: vec![solve::ComputeNode::ScalarPrograms(block)],
-    })
+    super::solve_template_compute_block_json(
+        &solve::ComputeBlock {
+            nodes: vec![solve::ComputeNode::ScalarPrograms(block)],
+        },
+        None,
+    )
 }
 
 /// The view of a block without programs.

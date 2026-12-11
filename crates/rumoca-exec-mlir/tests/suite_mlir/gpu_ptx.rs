@@ -20,7 +20,7 @@ fn compile_to_gpu_blob(
 ) -> Result<GpuCompiledBlob, MlirError> {
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(solve)
         .expect("test solve artifacts lower");
-    backend_compile_to_gpu_blob(solve, &artifacts, model_name, opts)
+    backend_compile_to_gpu_blob(solve, &artifacts, None, model_name, opts)
 }
 
 fn decay_solve() -> SolveProblem {

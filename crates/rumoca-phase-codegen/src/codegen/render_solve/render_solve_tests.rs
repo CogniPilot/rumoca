@@ -458,7 +458,7 @@ fn mlir_compact_projection_keeps_large_products_shaped() {
             span,
         }],
     };
-    let derivative = super::super::solve_template_compute_block_json(&block).unwrap();
+    let derivative = super::super::solve_template_compute_block_json(&block, None).unwrap();
     let plan = derivative.get_attr("mlir_partition").unwrap();
     assert_eq!(
         plan.get_attr("scalar_fallback_rows").unwrap().len(),

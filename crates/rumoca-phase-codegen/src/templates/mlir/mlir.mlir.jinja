@@ -89,6 +89,7 @@
 {%- elif op == "Ge" -%}oge
 {%- elif op == "Eq" -%}oeq
 {%- elif op == "Ne" -%}une
+{%- else -%}{{ fail("unsupported-feature:mlir.compare." ~ op) }}
 {%- endif -%}
 {%- endmacro %}
 

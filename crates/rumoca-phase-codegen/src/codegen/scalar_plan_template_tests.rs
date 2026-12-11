@@ -190,7 +190,8 @@ fn textual_targets_fail_closed_on_an_unsupported_semantic_op() {
 
     // The MLIR template once dropped an operation it had no arm for, then
     // stored a register nothing computed: the text failed in mlir-opt, not
-    // in the compiler. It refuses the operation by name instead.
+    // in the compiler. Its rows now arrive through the shared scalar
+    // lowering, which refuses this row by name before the template sees it.
     let error = render_solve_template_with_name(
         &problem,
         &solve::SolveArtifacts::default(),
@@ -200,7 +201,8 @@ fn textual_targets_fail_closed_on_an_unsupported_semantic_op() {
     .expect_err("MLIR must not skip an operation it cannot print")
     .to_string();
     assert!(
-        error.contains("unsupported-feature:mlir.op.TableNextEvent"),
+        error.contains("unsupported-feature:mlir.unlowerable-row")
+            && error.contains("TableNextEvent"),
         "{error}"
     );
 }

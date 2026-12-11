@@ -28,7 +28,7 @@ pub fn render_wgsl_value_function(
         }
         stages.push(minijinja::context! {
             start => range.start,
-            block => solve_template_compute_block_json(&kernel)?
+            block => solve_template_compute_block_json(&kernel, None)?
         });
     }
     let context = minijinja::context! {

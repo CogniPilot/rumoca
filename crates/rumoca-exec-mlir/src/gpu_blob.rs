@@ -1,8 +1,8 @@
 use crate::error::MlirError;
 use crate::libdevice::{find_libdevice, link_libdevice, ll_needs_libdevice};
 use crate::options::{MlirBackendOptions, MlirTarget};
-use rumoca_ir_solve::{SolveArtifacts, SolveProblem};
-use rumoca_phase_codegen::{render_solve_template_with_name, templates};
+use crate::render::render_mlir_text;
+use rumoca_ir_solve::{SolveArtifacts, SolveProblem, SolvePureCallTable};
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -37,20 +37,23 @@ impl GpuCompiledBlob {
 pub fn compile_to_gpu_blob(
     solve: &SolveProblem,
     artifacts: &SolveArtifacts,
+    pure_calls: Option<&SolvePureCallTable>,
     model_name: &str,
     opts: &MlirBackendOptions,
 ) -> Result<GpuCompiledBlob, MlirError> {
     match &opts.target {
         MlirTarget::GpuCuda => {
             let chip = opts.gpu_chip.clone().unwrap_or_else(|| "sm_75".to_string());
-            compile_cuda(solve, artifacts, model_name, &chip, opts)
+            let mlir_text = render_mlir_text(solve, artifacts, pure_calls, model_name)?;
+            compile_cuda(&mlir_text, &chip, opts)
         }
         MlirTarget::GpuRocm => {
             let chip = opts
                 .gpu_chip
                 .clone()
                 .unwrap_or_else(|| "gfx906".to_string());
-            compile_rocm(solve, artifacts, model_name, &chip)
+            let mlir_text = render_mlir_text(solve, artifacts, pure_calls, model_name)?;
+            compile_rocm(&mlir_text, &chip)
         }
         other => Err(MlirError::ToolNotFound {
             tool: "GPU target not supported by compile_to_gpu_blob",
@@ -72,22 +75,17 @@ pub fn compile_to_gpu_blob(
 /// internalised with `opt-18 --nvvm-reflect`.  If not found it returns
 /// `MlirError::LibdeviceNotFound` with install instructions.
 fn compile_cuda(
-    solve: &SolveProblem,
-    artifacts: &SolveArtifacts,
-    model_name: &str,
+    mlir_text: &str,
     chip: &str,
     opts: &MlirBackendOptions,
 ) -> Result<GpuCompiledBlob, MlirError> {
-    let mlir_text = render_solve_template_with_name(solve, artifacts, mlir_template()?, model_name)
-        .map_err(|e| MlirError::Template(e.to_string()))?;
-
     let tmpdir = TempDir::new()?;
     let mlir_path = tmpdir.path().join("model.mlir");
     let opt_path = tmpdir.path().join("model_opt.mlir");
     let ll_path = tmpdir.path().join("model.ll");
     let ptx_path = tmpdir.path().join("model.ptx");
 
-    std::fs::write(&mlir_path, &mlir_text)?;
+    std::fs::write(&mlir_path, mlir_text)?;
 
     // Lower to LLVM dialect (same passes as CPU path).
     run_tool_gpu(
@@ -155,22 +153,14 @@ fn compile_cuda(
 
 /// Compile to AMDGPU ISA via: CPU MLIR template → mlir-opt (CPU lowering) →
 /// mlir-translate → inject amdgpu_kernel calling convention → llc (amdgcn) → GCN text.
-fn compile_rocm(
-    solve: &SolveProblem,
-    artifacts: &SolveArtifacts,
-    model_name: &str,
-    chip: &str,
-) -> Result<GpuCompiledBlob, MlirError> {
-    let mlir_text = render_solve_template_with_name(solve, artifacts, mlir_template()?, model_name)
-        .map_err(|e| MlirError::Template(e.to_string()))?;
-
+fn compile_rocm(mlir_text: &str, chip: &str) -> Result<GpuCompiledBlob, MlirError> {
     let tmpdir = TempDir::new()?;
     let mlir_path = tmpdir.path().join("model.mlir");
     let opt_path = tmpdir.path().join("model_opt.mlir");
     let ll_path = tmpdir.path().join("model.ll");
     let gcn_path = tmpdir.path().join("model.s");
 
-    std::fs::write(&mlir_path, &mlir_text)?;
+    std::fs::write(&mlir_path, mlir_text)?;
 
     run_tool_gpu(
         "mlir-opt-18",
@@ -222,15 +212,6 @@ fn compile_rocm(
         target: MlirTarget::GpuRocm,
         chip: chip.to_string(),
     })
-}
-
-fn mlir_template() -> Result<&'static str, MlirError> {
-    templates::builtin_target("mlir")
-        .and_then(|target| target.template_source("mlir.mlir.jinja"))
-        .ok_or(MlirError::MissingBuiltinTemplate {
-            target: "mlir",
-            template: "mlir.mlir.jinja",
-        })
 }
 
 /// Append the NVVM metadata that marks `fn_name` as a CUDA kernel.

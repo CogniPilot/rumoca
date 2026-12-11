@@ -54,7 +54,13 @@ fn cuda_models_reuse_parameters_across_state_and_time_changes() {
     };
     let mut make = |gain| {
         model.parameters = vec![gain].into();
-        let blob = compile_to_gpu_blob(&model.problem, &model.artifacts, "gain", &opts)?;
+        let blob = compile_to_gpu_blob(
+            &model.problem,
+            &model.artifacts,
+            Some(&model.pure_calls),
+            "gain",
+            &opts,
+        )?;
         build_cuda_ode_model(blob, &model)
     };
     let a = match make(2.0) {

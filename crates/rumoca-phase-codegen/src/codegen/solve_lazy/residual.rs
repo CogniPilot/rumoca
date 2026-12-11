@@ -26,7 +26,10 @@ impl ContinuousBlocks {
                 &self.handle.problem().continuous.residual,
                 self.handle.inlined_pure_calls(),
             )? {
-                Some(block) => super::super::solve_template_compute_block_json(&block),
+                Some(block) => super::super::solve_template_compute_block_json(
+                    &block,
+                    Some(self.handle.clone()),
+                ),
                 None => Ok(Value::from(())),
             }
         });

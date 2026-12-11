@@ -31,6 +31,7 @@ pub mod euler_kernel;
 pub mod gpu_blob;
 pub mod libdevice;
 pub mod options;
+mod render;
 pub mod sim;
 
 pub use compile::{compile_derivative_rhs, compile_derivative_rhs_with_opts};

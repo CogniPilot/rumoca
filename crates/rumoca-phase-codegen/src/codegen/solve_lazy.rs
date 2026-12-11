@@ -816,6 +816,32 @@ pub(super) fn scalar_lowered_block(
         .transpose()
 }
 
+/// Every row lowered to scalar ops for a template that prints scalar ops only
+/// (MLIR): tensor register ops expand and each `PureCall` is inlined from
+/// `pure_calls`. A row the shared lowering cannot expand is refused here, by
+/// name, so the template never meets an op it has no arm for.
+pub(super) fn scalar_lowered_rows(
+    rows: Vec<Vec<solve::LinearOp>>,
+    pure_calls: Option<&solve::SolvePureCallTable>,
+    target: &str,
+) -> Result<Vec<Vec<solve::LinearOp>>, CodegenError> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            rumoca_eval_solve::lower_scalar_ops(&row, pure_calls).ok_or_else(|| {
+                let ops = row
+                    .iter()
+                    .map(solve::LinearOp::kind_name)
+                    .collect::<std::collections::BTreeSet<_>>();
+                CodegenError::template(format!(
+                    "unsupported-feature:{target}.unlowerable-row: row {index} cannot be \
+                     lowered to scalar operations (ops: {ops:?})"
+                ))
+            })
+        })
+        .collect()
+}
+
 /// One node with its scalar programs lowered; `None` when a program cannot be.
 fn scalar_lowered_node(
     node: &solve::ComputeNode,
