@@ -7,14 +7,19 @@ model Plant "Defender 110 P300 S with four wheel terrain-height inputs"
   input Real reverseRequest=0;
   input Real dt(unit="s",min=0);
   input Real roof[3](each unit="m") "Right, forward and up from the vehicle body origin";
+  input Real obstacles[:,7]=zeros(0,7) "Static solid boxes in the world, Collision box rows";
   output Real state[21], wheelsENU[4,3], wheelSpin[4], wheelSteer[2];
   output Real chassisENU[3], attitude[3], cameraENU[3];
   output Real engineRPM, gear, braking;
   output Real suspensionENU[4,3], wheelNormal[4], driveBrakeENU[2,3];
+  output Real groundSites[4,3](each unit="m")
+    "Wheel centers at rest in the previous sample's pose: where the ground input is read";
 
   final parameter Real wheelbase(unit="m")=3.0226;
   final parameter Real halfTrack(unit="m")=.853;
   final parameter Real wheelRadius(unit="m")=.407 "Visual and rigid terrain-contact radius";
+  final parameter Real bodyHalfLength(unit="m")=4.758/2 "Body length without the spare wheel, centred between the axles";
+  final parameter Real bodyHalfWidth(unit="m")=1.996/2 "Body width with the mirrors folded";
 protected
   constant Real pi=3.141592653589793;
   constant Real gravity(unit="m/s2")=9.80665;
@@ -52,6 +57,9 @@ protected
   Real previousWheelHeight[4], previousVerticalScale, supportedTravel[4], wheelVerticalRate[4];
   Real driveRatio, effectiveMass;
   Real wheelRest[4,3], wheelOffset[4,3], jounce[4], heightFloor[4];
+  Real freeEast(unit="m"), freeNorth(unit="m") "Body position before static solids act";
+  Real wallDepth(unit="m") "Plan overlap with the deepest static solid";
+  Real wallNormal[2] "Plan push out of that solid";
   Real verticalScale, unconstrainedHeight, unconstrainedHeaveRate, pitchMoment, rollMoment;
   Real previousGear, nextGear, direction, previousSpeed, averageSpeed;
   Real steerAtWheel[4];
@@ -146,10 +154,16 @@ equation
   yaw = previous[3]+dt*turnRate;
   midYaw = (yaw+previous[3])/2;
   averageSpeed = (speed+previous[4])/2;
-  state[1] = previous[1]+dt*(speed+previous[4])/2*sin(midYaw);
-  state[2] = previous[2]+dt*(speed+previous[4])/2*cos(midYaw);
+  // Static solids stop the body inelastically: it is moved out along the shallowest
+  // separating axis, and a speed that would carry it back into the wall is removed.
+  freeEast = previous[1]+dt*(speed+previous[4])/2*sin(midYaw);
+  freeNorth = previous[2]+dt*(speed+previous[4])/2*cos(midYaw);
+  (wallDepth, wallNormal) = Rumoca.Collision.yawBoxDeepest(
+    {freeEast, freeNorth, 0, bodyHalfLength, bodyHalfWidth, 1, pi/2-yaw}, obstacles);
+  state[1] = freeEast+wallDepth*wallNormal[1];
+  state[2] = freeNorth+wallDepth*wallNormal[2];
   state[3] = yaw;
-  state[4] = speed;
+  state[4] = if noEvent(wallDepth > 0 and speed*(sin(yaw)*wallNormal[1]+cos(yaw)*wallNormal[2]) < 0) then 0 else speed;
   state[6] = previous[6]+dt*(speed+previous[4])/2;
 
   previousVerticalScale = max(.1,cos(previous[12])*cos(previous[14]));
@@ -166,6 +180,12 @@ equation
         -damperRate[k]*wheelVerticalRate[k]));
     wheelRest[k,:] = Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),attitude,
       {side[k],along[k],wheelRadius});
+    // The ground is read under the previous pose, as the rest of the step is
+    // computed from it. Reading it under this step's wheels would close a loop
+    // through the attitude, which a step in the terrain, such as a curb, can
+    // leave without a solution.
+    groundSites[k,:] = {previous[1],previous[2],previous[7]}+Rumoca.RigidBody.Ground.bodyOffsetPointENU(
+      zeros(3),{previous[3],previous[12],previous[14]},{side[k],along[k],wheelRadius});
     heightFloor[k] = ground[k]+wheelRadius-wheelRest[k,3]-jounceLimit*verticalScale;
     jounce[k] = max(-reboundLimit,min(jounceLimit,
       (ground[k]+wheelRadius-state[7]-wheelRest[k,3])/verticalScale));

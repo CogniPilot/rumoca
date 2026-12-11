@@ -6,14 +6,12 @@ package ObstacleContact "Static island obstacle contact on the MicroDuck's artic
     input Real body[7],box[7];
     output Rumoca.Collision.ContactPoint point;
   protected
-    Real direction[3],length,c,s,toBox[3,3];
+    Real direction[3],length;
   algorithm
-    c:=cos(box[7]);s:=sin(box[7]);
-    toBox:=[c,s,0;-s,c,0;0,0,1];
     direction:=body[4:6]-body[1:3];
     length:=sqrt(direction*direction);
     point:=Rumoca.Collision.capsuleBox(zeros(3),body[1:3]+.5*direction,if length>0 then direction/length else {0,0,1},
-      .5*length,body[7],zeros(3),box[1:3],toBox,box[4:6]);
+      .5*length,body[7],zeros(3),box[1:3],Rumoca.Collision.yawBoxRotation(box),box[4:6]);
   end boxContact;
 
   function loads
@@ -32,8 +30,7 @@ package ObstacleContact "Static island obstacle contact on the MicroDuck's artic
     for obstacle in 1:slots loop
       trunkBounds[obstacle,:]:=Rumoca.Collision.capsuleAabb(trunks[obstacle,:]);
       box:=boxes[obstacle,:];
-      boxBound[obstacle,:]:={abs(cos(box[7]))*box[4]+abs(sin(box[7]))*box[5],
-        abs(sin(box[7]))*box[4]+abs(cos(box[7]))*box[5],box[6]};
+      boxBound[obstacle,:]:=Rumoca.Collision.yawBoxHalfBounds(box);
     end for;
     for link in 1:size(shapes,1) loop
       body:=shapes[link,:];

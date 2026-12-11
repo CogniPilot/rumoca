@@ -668,6 +668,68 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
     annotation(Documentation(info="<html><p>Compares squared centre distance with the squared sum of the radii. Equality is a candidate. See Ericson, <a href=\"https://realtimecollisiondetection.net/books/rtcd/toc/index.html\">Real-Time Collision Detection</a>, section 4.3.</p></html>"));
   end sphereBoundsOverlap;
 
+  function yawBoxRotation "World-to-box rotation of a box row: centre[3], half extents[3], then yaw about the world z axis"
+    input Real row[7] "Centre, half extents, yaw [rad]";
+    output Real toBox[3,3];
+  protected
+    Real c, s;
+  algorithm
+    c := cos(row[7]); s := sin(row[7]);
+    toBox := [c,s,0; -s,c,0; 0,0,1];
+  end yawBoxRotation;
+
+  function yawBoxHalfBounds "Half extents of the world axis-aligned bounds of a box row"
+    input Real row[7] "Centre, half extents, yaw [rad]";
+    output Real half[3];
+  algorithm
+    half := {abs(cos(row[7]))*row[4]+abs(sin(row[7]))*row[5], abs(sin(row[7]))*row[4]+abs(cos(row[7]))*row[5], row[6]};
+  end yawBoxHalfBounds;
+
+  function yawBoxSeparation "Plan-view overlap of two box rows by separating axes, with the push that frees box a"
+    input Real a[7] "Moving box row: centre, half extents, yaw [rad]";
+    input Real b[7] "Fixed box row";
+    output Real depth(unit="m") "Smallest overlap over the four plan axes; zero or less when separate";
+    output Real normal[2] "Unit plan direction that moves a out of b along that smallest overlap";
+  protected
+    Real axes[4,2], offset[2], extentA, extentB, overlap, along;
+  algorithm
+    // Each box's local x and y axes in plan, as the rows of yawBoxRotation.
+    axes := {{cos(a[7]),sin(a[7])},{-sin(a[7]),cos(a[7])},{cos(b[7]),sin(b[7])},{-sin(b[7]),cos(b[7])}};
+    offset := a[1:2]-b[1:2];
+    depth := Modelica.Constants.inf;
+    normal := {1,0};
+    for k in 1:4 loop
+      extentA := a[4]*abs(axes[k,:]*axes[1,:])+a[5]*abs(axes[k,:]*axes[2,:]);
+      extentB := b[4]*abs(axes[k,:]*axes[3,:])+b[5]*abs(axes[k,:]*axes[4,:]);
+      along := offset*axes[k,:];
+      overlap := extentA+extentB-abs(along);
+      if overlap < depth then
+        depth := overlap;
+        normal := if along >= 0 then axes[k,:] else -axes[k,:];
+      end if;
+    end for;
+    annotation(Documentation(info="<html><p>Both boxes extend over the full height of interest, so the test is in plan only. The yaw turns each box's local x axis from east towards north. The four candidate axes are the two boxes' edge normals; for two rectangles they decide overlap exactly.</p></html>"));
+  end yawBoxSeparation;
+
+  function yawBoxDeepest "Deepest plan-view overlap of a moving box row with any of a set of fixed box rows"
+    input Real a[7] "Moving box row";
+    input Real boxes[:,7] "Fixed box rows";
+    output Real depth(unit="m") "Deepest overlap; zero when there is none";
+    output Real normal[2] "Push that frees a from that box";
+  protected
+    Real d, n[2];
+  algorithm
+    depth := 0;
+    normal := {0,0};
+    for k in 1:size(boxes,1) loop
+      (d, n) := yawBoxSeparation(a, boxes[k,:]);
+      if d > depth then
+        depth := d;
+        normal := n;
+      end if;
+    end for;
+  end yawBoxDeepest;
+
   function aabbOverlap "Inclusive intersection test for two closed axis-aligned boxes"
     input Real lowerA[3](each unit="m"),upperA[3](each unit="m");
     input Real lowerB[3](each unit="m"),upperB[3](each unit="m");

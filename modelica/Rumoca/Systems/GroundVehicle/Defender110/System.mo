@@ -10,11 +10,11 @@ model System "World-coupled Defender110 with driver commands"
   input Real reverseRequest=0 "Above 0.5 selects reverse once the vehicle has stopped";
   discrete Real held[21](start=initialState,each fixed=true);
   Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive,brake=brake,
-    steering=steering,boost=boost,reverseRequest=reverseRequest);
+    steering=steering,boost=boost,reverseRequest=reverseRequest,obstacles=obstacles);
 equation
   when sample(stepTime,stepTime) then
     held=pre(plant.state);
   end when;
-  sites=plant.wheelsENU;
-  annotation(Documentation(info="<html><p>The four sites are the wheel centers, and the world's terrain elevation at each one is the road height under that wheel. The driver commands default to a parked vehicle. Bind them where the system is instantiated, or use Drive to set them as the inputs of a simulation.</p></html>"));
+  sites=plant.groundSites;
+  annotation(Documentation(info="<html><p>The four sites are the wheel centers at rest in the previous sample's pose, and the world's terrain elevation at each one is the road height under that wheel for the next step. The driver commands default to a parked vehicle. Bind them where the system is instantiated, or use Drive to set them as the inputs of a simulation.</p></html>"));
 end System;

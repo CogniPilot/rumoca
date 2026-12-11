@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 const [trial] = process.argv.slice(2);
 if (!trial) throw new Error('Usage: node packages/sim/check-branding.mjs SIM_URL');
 const base = new URL(trial);
-const pages = ['.', 'index.html', 'yru-tunnel.html', 'wreck-mesh.html', 'wreck-volume.html',
-  'onrt.html', 'fw/index.html', 'sitl/index.html'];
+const pages = ['.', 'index.html', 'wreck-mesh.html', 'wreck-volume.html', 'fw/index.html', 'sitl/index.html'];
+// The model basin and the wind tunnel are not part of /sim.
+const unpublished = ['onrt.html', 'onrt-propeller.html', 'yru-tunnel.html', 'assets/onrt/open-water.json', 'assets/yru-tunnel/'];
 const modules = ['sailing-live.mjs', 'wreck-volume.mjs', 'fleet-repository-catalog.mjs', 'setup.mjs'];
 
 async function get(path) {
@@ -23,6 +24,9 @@ for (const path of [...pages, ...modules]) {
     assert.match(text, /rel="manifest"/);
   }
   if (path === 'setup.mjs') assert.match(text, /RumocaSimScenario\.mo/);
+}
+for (const path of unpublished) {
+  assert.equal((await fetch(new URL(path, base))).status, 404, path + ' is not published');
 }
 const manifest = await (await get('manifest.webmanifest')).json();
 assert.equal(manifest.name, 'Rumoca Sim');
