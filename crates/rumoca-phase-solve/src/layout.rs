@@ -107,6 +107,7 @@ pub(crate) fn lower_layout_with_call_arithmetic<'dae>(
     view: dae::DaeView<'dae>,
     arithmetic: solve::SolveArithmeticProfile,
 ) -> Result<LoweredLayout<'dae>, LowerError> {
+    refuse_integer_row_targets_without_domain(view, arithmetic)?;
     let mut bindings = IndexMap::new();
     let mut shapes = IndexMap::new();
     let mut shape_spans = IndexMap::new();
@@ -257,6 +258,44 @@ fn solve_variable_storage_role(variable: dae::VariableView<'_>) -> solve::SolveV
         dae::VariableRole::Output => solve::SolveVariableStorageRole::Output,
         dae::VariableRole::DiscreteReal => solve::SolveVariableStorageRole::DiscreteReal,
         dae::VariableRole::DiscreteValue => solve::SolveVariableStorageRole::DiscreteValue,
+    }
+}
+
+/// Binary32 rows hold an Integer exactly only within ±2^24. Until the row
+/// format declares an Integer domain within that range, a binary32 problem
+/// whose rows compute an Integer variable is refused at that variable, so an
+/// Integer value is never silently changed. Integer inputs and parameters are
+/// storage, not row targets.
+fn refuse_integer_row_targets_without_domain(
+    view: dae::DaeView<'_>,
+    arithmetic: solve::SolveArithmeticProfile,
+) -> Result<(), LowerError> {
+    let format = arithmetic.real_format();
+    if format == solve::SolveRealFormat::Binary64 {
+        return Ok(());
+    }
+    let target = view
+        .variables()
+        .map(|(_, variable)| variable)
+        .find(|variable| {
+            variable.value_type().scalar_type() == dae::ScalarType::Integer
+                && variable.causality() != dae::VariableCausality::Input
+                && matches!(
+                    variable.role(),
+                    dae::VariableRole::Algebraic
+                        | dae::VariableRole::Output
+                        | dae::VariableRole::DiscreteValue
+                )
+        });
+    match target {
+        Some(variable) => Err(LowerError::unsupported(
+            format!(
+                "Integer arithmetic in {format:?} rows needs a declared domain within ±2^24; the rows compute Integer variable {}",
+                variable.name()
+            ),
+            variable.declaration().span(),
+        )),
+        None => Ok(()),
     }
 }
 

@@ -198,3 +198,32 @@ end Scaled;
     assert!(error.contains("Integer constant 16777217"), "{error}");
     lower_at(&source("16777217"), SolveRealFormat::Binary64).expect("binary64 holds 2^24 + 1");
 }
+
+/// Until binary32 rows declare an Integer domain within ±2^24, a binary32
+/// problem whose rows compute an Integer is refused by name, at the variable:
+/// `k = j + 16777217` would otherwise silently change an Integer value.
+#[test]
+fn binary32_rows_refuse_an_integer_row_target() {
+    let source = "model Scaled
+  parameter Integer j = 0;
+  Integer k;
+  Real x(start = 1, fixed = true);
+equation
+  k = j + 16777217;
+  der(x) = -x;
+end Scaled;
+";
+    let error = lower_at(source, SolveRealFormat::Binary32)
+        .expect_err("binary32 rows have no declared Integer domain");
+    assert!(
+        error.contains("Integer arithmetic in Binary32 rows needs a declared domain"),
+        "{error}"
+    );
+    assert!(error.contains("Integer variable k"), "{error}");
+    let binary64 = lower_at(source, SolveRealFormat::Binary64).expect("binary64 holds 2^24 + 1");
+    assert!(
+        row_constants(&binary64).contains(&16_777_217.0),
+        "{:?}",
+        row_constants(&binary64)
+    );
+}
