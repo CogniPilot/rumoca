@@ -22,6 +22,9 @@ assert.ok(moved.length > 0, 'the package holds viewer files');
 const edits = new Map([
   // The name of the application in a message.
   ['fleet-repository-catalog.mjs', [['an Ocean Web', 'a Rumoca Sim']]],
+  // The radio plays the library's copy of each recording the library publishes.
+  ['music-radio.mjs', [["    media.src=new URL('./assets/audio/'+track.file,import.meta.url).href;",
+    "    // The library publishes the same recordings, so /sim does not publish them again. One track is only here.\n    media.src=new URL((track.file==='Pirate1_Theme1.mp3'?'./assets/audio/':'../library/audio/Music/')+track.file,import.meta.url).href;"]]],
   // A room is named within the page's world.
   ['fleet-room.mjs', [
     ["import {mpLog,", "import {pageWorld,worldChannel} from './worlds.mjs';\nimport {mpLog,"],
@@ -103,6 +106,12 @@ async function served(path) {
   return {source: response.headers.get('x-sim-source'), bytes: Buffer.from(await response.arrayBuffer())};
 }
 
+// The server writes the site's version into every module address a page or
+// module loads (site.mjs). A file is compared as stored, before that.
+const version = /sailing-live\.mjs\?v=([0-9a-f]{16})"/.exec((await served('index.html')).bytes.toString('utf8'))?.[1];
+assert.ok(version, 'the entry page carries the site version');
+const unversioned = bytes => Buffer.from(bytes.toString('latin1').replaceAll('?v=' + version, ''), 'latin1');
+
 const count = {own: 0, unchanged: 0, edited: 0};
 for (const path of moved) {
   const here = await readFile(join(shell, path));
@@ -119,7 +128,7 @@ for (const path of moved) {
   }
   const response = await served(path);
   assert.equal(response.source, 'sim', path + ' is served from this package');
-  assert.ok(response.bytes.equals(here), path + ' is served as stored');
+  assert.ok(unversioned(response.bytes).equals(here), path + ' is served as stored');
 }
 for (const path of ['index.html', 'sailing-live.mjs', 'fleet.mjs']) {
   assert.ok(!moved.includes(path), path + ' has not moved');
