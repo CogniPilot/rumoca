@@ -18,9 +18,16 @@ export const generatedRoots = Object.freeze([
   'race-whaler', 'race-habitat', 'electrode', 'network-config.json',
 ]);
 
+// The radio's recordings that the library publishes too. The radio plays the
+// library's copy (viewer/music-radio.mjs), so /sim does not publish its own.
+export const libraryMusic = Object.freeze(['tiki-bar-mixer.mp3', 'moonlight-beach.mp3', 'thief-in-the-night.mp3', 'maccary-bay.mp3',
+  'mandeville.mp3', 'secret-of-tiki-island.mp3', 'vibing-over-venus.mp3', 'wholesome.mp3']);
+
 // Not published: the model basin and the wind tunnel, which /sim does not
-// offer. Their data is the largest part of Ocean Web's assets.
-const unpublished = [/^assets\/onrt\//, /^assets\/yru-tunnel\//, /^onrt(-propeller)?\.html$/, /^yru-tunnel\.html$/];
+// offer (their data is the largest part of Ocean Web's assets), the
+// recordings the library publishes, and any hidden file.
+const unpublished = [/(^|\/)\./, /^assets\/onrt\//, /^assets\/yru-tunnel\//, /^onrt(-propeller)?\.html$/, /^yru-tunnel\.html$/,
+  path => libraryMusic.some(track => path === 'assets/audio/' + track)];
 
 function rumocaBrand(content) {
   return content.replaceAll(/Ocean Web/gi, 'Rumoca Sim')
@@ -60,7 +67,9 @@ export async function describeSite({ocean, generated}) {
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
   const shell = join(packageDir, 'viewer');
   const entries = new Map();
-  const add = (path, entry) => { if (!unpublished.some(pattern => pattern.test(path))) entries.set(path, entry); };
+  const add = (path, entry) => {
+    if (!unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path))) entries.set(path, entry);
+  };
 
   // Ocean Web publishes the files its list names, one module its packaging
   // step writes beside them, and two folders whole.
@@ -90,6 +99,8 @@ export async function describeSite({ocean, generated}) {
 
   return {
     hasGenerated: Boolean(generated),
+    // The checkout's copy of a recording the library is relied on for.
+    pinnedMusic: track => join(viewer, 'assets/audio', track),
     paths: () => [...entries.keys()].sort(),
     // The entry for a path, with a directory address meaning its index page.
     entry(path) {

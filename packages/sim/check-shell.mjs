@@ -22,6 +22,9 @@ assert.ok(moved.length > 0, 'the package holds viewer files');
 const edits = new Map([
   // The name of the application in a message.
   ['fleet-repository-catalog.mjs', [['an Ocean Web', 'a Rumoca Sim']]],
+  // The radio plays the library's copy of each recording the library publishes.
+  ['music-radio.mjs', [["    media.src=new URL('./assets/audio/'+track.file,import.meta.url).href;",
+    "    // The library publishes the same recordings, so /sim does not publish them again. One track is only here.\n    media.src=new URL((track.file==='Pirate1_Theme1.mp3'?'./assets/audio/':'../library/audio/Music/')+track.file,import.meta.url).href;"]]],
   // A room is named within the page's world.
   ['fleet-room.mjs', [
     ["import {mpLog,", "import {pageWorld,worldChannel} from './worlds.mjs';\nimport {mpLog,"],

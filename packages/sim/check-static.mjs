@@ -5,6 +5,7 @@ import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {extname, join, resolve, sep} from 'node:path';
 import {pipeline} from 'node:stream/promises';
+import {libraryMusic} from './site.mjs';
 
 // The built site as a static host serves it: plain files under a path
 // prefix, with no rule of this package's server. The setup page must load
@@ -66,6 +67,14 @@ try {
   assert.equal(outcome, 'started');
   assert.deepEqual(failures, [], 'every request of the Ocean start is answered');
   assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
+
+  // The radio's recordings are published once, by the library, at the address the radio asks for.
+  const radio = await (await fetch(origin + prefix + 'sim/music-radio.mjs')).text();
+  assert.match(radio, /'\.\.\/library\/audio\/Music\/'/);
+  for (const track of libraryMusic) {
+    assert.equal((await fetch(origin + prefix + 'library/audio/Music/' + track, {method: 'HEAD'})).status, 200, track + ' is in the library');
+    assert.equal((await fetch(origin + prefix + 'sim/assets/audio/' + track, {method: 'HEAD'})).status, 404, track + ' is not published twice');
+  }
   console.log('Static site passed under ' + prefix + ': the setup page loaded ' + setup + ' files and Ocean started after ' + loaded.size
     + ', every one a plain file under the prefix; cross-origin isolated: ' + await page.evaluate(() => crossOriginIsolated) + '.');
 } finally {
