@@ -177,6 +177,17 @@ impl RowReal for f32 {
     }
 }
 
+/// `host` as a binary32 device buffer: rounded once, a finite overflow or an
+/// Integer slot that is not exact refused by name. The GPU path stages through
+/// the same check as the CPU module.
+pub(crate) fn stage_binary32(
+    operation: &'static str,
+    host: &[f64],
+    integers: &IntegerSlots,
+) -> Result<Vec<f32>, MlirError> {
+    <f32 as RowReal>::stage(operation, host, integers).map(Cow::into_owned)
+}
+
 fn call_eval<R: RowReal>(
     operation: &'static str,
     f: EvalFn<R>,

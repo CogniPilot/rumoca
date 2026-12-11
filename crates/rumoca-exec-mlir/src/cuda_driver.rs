@@ -4,6 +4,8 @@
 /// or compile-time link against libcuda is required — fails gracefully at
 /// runtime with `MlirError::ToolNotFound` when the library is absent.
 use crate::error::MlirError;
+use crate::gpu_blob::GpuCompiledBlob;
+use rumoca_ir_solve::SolveRealFormat;
 use std::ffi::{CString, c_void};
 
 pub type CUresult = i32;
@@ -26,6 +28,39 @@ pub struct CUstream(CUstreamRaw);
 impl CUstream {
     pub const fn null() -> Self {
         Self(std::ptr::null_mut())
+    }
+}
+
+/// A real a device buffer holds: binary32 or binary64. Byte counts come from
+/// `size_of`, so a copy moves exactly the slice it is given.
+pub trait DeviceReal: Copy {}
+impl DeviceReal for f32 {}
+impl DeviceReal for f64 {}
+
+/// A loaded kernel and the real it computes in, as its blob issued it.
+#[derive(Clone, Copy)]
+pub struct GpuKernel {
+    func: CUfunction,
+    real_format: SolveRealFormat,
+}
+
+impl GpuKernel {
+    pub fn real_format(&self) -> SolveRealFormat {
+        self.real_format
+    }
+
+    /// The kernel, for a caller whose buffers are binary64. A binary32 kernel
+    /// is refused before any driver work, so its buffers are never misread.
+    pub fn require_binary64(&self, operation: &'static str) -> Result<CUfunction, MlirError> {
+        match self.real_format {
+            SolveRealFormat::Binary64 => Ok(self.func),
+            SolveRealFormat::Binary32 => Err(MlirError::InvalidInput {
+                operation,
+                message: "batch Euler runs binary64 kernels and buffers; this kernel is Binary32 \
+                          (accumulating state in binary32 belongs to the state-update card)"
+                    .to_string(),
+            }),
+        }
     }
 }
 
@@ -214,11 +249,19 @@ impl CudaDriver {
         Ok(CUfunction(func))
     }
 
-    /// Allocate `n` f64 values on the device and return the device pointer.
-    pub fn alloc_f64(&self, n: usize) -> Result<CUdeviceptr, MlirError> {
+    /// The kernel `blob` names in `module`, carrying the real the blob issued.
+    pub fn kernel(&self, module: CUmodule, blob: &GpuCompiledBlob) -> Result<GpuKernel, MlirError> {
+        Ok(GpuKernel {
+            func: self.get_function(module, &blob.entry_point)?,
+            real_format: blob.real_format,
+        })
+    }
+
+    /// Allocate `n` values of `T` on the device and return the device pointer.
+    pub fn alloc<T: DeviceReal>(&self, n: usize) -> Result<CUdeviceptr, MlirError> {
         let mut ptr: CUdeviceptr = 0;
         let bytes =
-            n.checked_mul(std::mem::size_of::<f64>())
+            n.checked_mul(std::mem::size_of::<T>())
                 .ok_or_else(|| MlirError::InvalidInput {
                     operation: "cuMemAlloc",
                     message: format!("allocation length {n} overflows byte count"),
@@ -230,19 +273,35 @@ impl CudaDriver {
         Ok(ptr)
     }
 
-    /// Copy a host f64 slice to device memory.
-    pub fn copy_h2d(&self, dst: CUdeviceptr, src: &[f64]) -> Result<(), MlirError> {
+    /// Copy a host slice to device memory.
+    pub fn copy_h2d<T: DeviceReal>(&self, dst: CUdeviceptr, src: &[T]) -> Result<(), MlirError> {
         cuda_check(
-            unsafe { (self.cu_memcpy_h2d)(dst, src.as_ptr() as *const c_void, src.len() * 8) },
+            unsafe {
+                (self.cu_memcpy_h2d)(
+                    dst,
+                    src.as_ptr() as *const c_void,
+                    std::mem::size_of_val(src),
+                )
+            },
             "cuMemcpyHtoD",
         )?;
         Ok(())
     }
 
-    /// Copy device memory to a host f64 slice.
-    pub fn copy_d2h(&self, dst: &mut [f64], src: CUdeviceptr) -> Result<(), MlirError> {
+    /// Copy device memory to a host slice.
+    pub fn copy_d2h<T: DeviceReal>(
+        &self,
+        dst: &mut [T],
+        src: CUdeviceptr,
+    ) -> Result<(), MlirError> {
         cuda_check(
-            unsafe { (self.cu_memcpy_d2h)(dst.as_mut_ptr() as *mut c_void, src, dst.len() * 8) },
+            unsafe {
+                (self.cu_memcpy_d2h)(
+                    dst.as_mut_ptr() as *mut c_void,
+                    src,
+                    std::mem::size_of_val(dst),
+                )
+            },
             "cuMemcpyDtoH",
         )?;
         Ok(())
@@ -425,5 +484,35 @@ pub fn cuda_check(result: CUresult, op: &'static str) -> Result<(), MlirError> {
             code: result,
             stderr: format!("CUDA error code {result}"),
         })
+    }
+}
+
+#[cfg(test)]
+mod kernel_format_tests {
+    use super::*;
+
+    fn kernel(real_format: SolveRealFormat) -> GpuKernel {
+        GpuKernel {
+            func: CUfunction(std::ptr::null_mut()),
+            real_format,
+        }
+    }
+
+    /// The batch guard refuses a binary32 kernel with no driver loaded, so it
+    /// runs on any host.
+    #[test]
+    fn a_binary64_caller_refuses_a_binary32_kernel() {
+        assert!(
+            kernel(SolveRealFormat::Binary64)
+                .require_binary64("batch")
+                .is_ok()
+        );
+        let Err(error) = kernel(SolveRealFormat::Binary32).require_binary64("batch") else {
+            panic!("a binary32 kernel must be refused");
+        };
+        assert!(
+            error.to_string().contains("this kernel is Binary32"),
+            "{error}"
+        );
     }
 }

@@ -255,7 +255,7 @@ fn run_tool(tool: &'static str, cmd: &mut Command) -> Result<(), MlirError> {
 /// The Integer slots of the `y` and `p` columns, named, as the problem's layout
 /// declares them: every value a module receives is checked against these at the
 /// host boundary.
-fn integer_columns(solve: &SolveProblem) -> IntegerColumns {
+pub(crate) fn integer_columns(solve: &SolveProblem) -> IntegerColumns {
     let mut y = Vec::new();
     let mut p = Vec::new();
     for run in &solve.solve_layout.variable_storage_runs {

@@ -2,7 +2,9 @@ use crate::error::MlirError;
 use crate::libdevice::{find_libdevice, link_libdevice, ll_needs_libdevice};
 use crate::options::{MlirBackendOptions, MlirTarget};
 use crate::render::render_mlir_text;
-use rumoca_ir_solve::{SolveArtifacts, SolveProblem, SolvePureCallTable, SolveSubnormals};
+use rumoca_ir_solve::{
+    SolveArtifacts, SolveProblem, SolvePureCallTable, SolveRealFormat, SolveSubnormals,
+};
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -19,6 +21,9 @@ pub struct GpuCompiledBlob {
     pub entry_point: String,
     pub target: MlirTarget,
     pub chip: String,
+    /// The real the kernel computes in, as the Solve problem issued it. Device
+    /// buffers for this kernel are allocated in this format.
+    pub real_format: SolveRealFormat,
 }
 
 impl GpuCompiledBlob {
@@ -45,8 +50,7 @@ pub fn compile_to_gpu_blob(
         MlirTarget::GpuCuda => {
             let chip = opts.gpu_chip.clone().unwrap_or_else(|| "sm_75".to_string());
             let mlir_text = render_mlir_text(solve, artifacts, pure_calls, model_name)?;
-            let subnormals = solve.row_arithmetic.real_format().subnormals();
-            compile_cuda(&mlir_text, &chip, subnormals, opts)
+            compile_cuda(&mlir_text, &chip, solve.row_arithmetic.real_format(), opts)
         }
         MlirTarget::GpuRocm => {
             let chip = opts
@@ -54,7 +58,7 @@ pub fn compile_to_gpu_blob(
                 .clone()
                 .unwrap_or_else(|| "gfx906".to_string());
             let mlir_text = render_mlir_text(solve, artifacts, pure_calls, model_name)?;
-            compile_rocm(&mlir_text, &chip)
+            compile_rocm(&mlir_text, &chip, solve.row_arithmetic.real_format())
         }
         other => Err(MlirError::ToolNotFound {
             tool: "GPU target not supported by compile_to_gpu_blob",
@@ -78,11 +82,11 @@ pub fn compile_to_gpu_blob(
 fn compile_cuda(
     mlir_text: &str,
     chip: &str,
-    subnormals: SolveSubnormals,
+    real_format: SolveRealFormat,
     opts: &MlirBackendOptions,
 ) -> Result<GpuCompiledBlob, MlirError> {
     // What the problem issued for subnormals, as llc names it.
-    let denormal_mode = match subnormals {
+    let denormal_mode = match real_format.subnormals() {
         SolveSubnormals::Kept => "ieee",
     };
     let tmpdir = TempDir::new()?;
@@ -160,12 +164,17 @@ fn compile_cuda(
         entry_point: "eval_derivative".to_string(),
         target: MlirTarget::GpuCuda,
         chip: chip.to_string(),
+        real_format,
     })
 }
 
 /// Compile to AMDGPU ISA via: CPU MLIR template → mlir-opt (CPU lowering) →
 /// mlir-translate → inject amdgpu_kernel calling convention → llc (amdgcn) → GCN text.
-fn compile_rocm(mlir_text: &str, chip: &str) -> Result<GpuCompiledBlob, MlirError> {
+fn compile_rocm(
+    mlir_text: &str,
+    chip: &str,
+    real_format: SolveRealFormat,
+) -> Result<GpuCompiledBlob, MlirError> {
     let tmpdir = TempDir::new()?;
     let mlir_path = tmpdir.path().join("model.mlir");
     let opt_path = tmpdir.path().join("model_opt.mlir");
@@ -223,6 +232,7 @@ fn compile_rocm(mlir_text: &str, chip: &str) -> Result<GpuCompiledBlob, MlirErro
         entry_point: "eval_derivative".to_string(),
         target: MlirTarget::GpuRocm,
         chip: chip.to_string(),
+        real_format,
     })
 }
 
