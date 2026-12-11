@@ -1,11 +1,12 @@
 // The worlds this viewer presents. Each has the library model it stands for,
-// the page that presents it, and the library system behind each system the
-// page offers. A page that is not listed here is not a world and cannot join
+// the page that presents it, the module that states its multiplayer protocol
+// id, and the library system behind each system the page offers. A page that is not listed here is not a world and cannot join
 // a multiplayer room.
 export const worlds = Object.freeze({
   ocean: {
     model: 'Rumoca.Worlds.Ocean.World',
     page: './',
+    protocol: './fleet-protocol.mjs',
     systems: {
       hobie: 'Sailboat.Hobie16',
       sloop: 'Sailboat.PilothouseSloop',
@@ -24,6 +25,7 @@ export const worlds = Object.freeze({
   city: {
     model: 'Rumoca.Worlds.City.World',
     page: './worlds/city/',
+    protocol: './worlds/city/protocol.mjs',
     systems: {
       defender: 'GroundVehicle.Defender110',
     },
@@ -50,6 +52,14 @@ function known(world, table) {
 export function worldChannel(world, name, table = worlds) {
   if (typeof name !== 'string' || !name) throw new Error('A room needs a name.');
   return known(world, table) + '/' + name;
+}
+
+// A world's multiplayer protocol id. Players whose ids differ cannot share a
+// room; the server list shows such a server as another version.
+export async function worldProtocol(world, table = worlds) {
+  const {fleetProtocol} = await import(new URL(table[known(world, table)].protocol, root).href);
+  if (typeof fleetProtocol !== 'string' || !fleetProtocol) throw new Error('This world states no multiplayer protocol.');
+  return fleetProtocol;
 }
 
 // Where a chosen setup starts: null when this page presents the world, and

@@ -31,12 +31,15 @@ const edits = new Map([
   ]],
   // The server directory is kept per world.
   ['fleet-directory.mjs', [
+    // The protocol id comes from the world, not from Ocean's vehicle catalog.
+    ["import {fleetProtocol} from './fleet-protocol.mjs';\n", ''],
+    ["    send({...fleet,protocol:fleetProtocol},only);", "    void protocol.then(id=>send({...fleet,protocol:id},only)).catch(()=>{});"],
     ["import {defaultDiscoveryRelays,fleetNetwork} from './fleet-network.mjs';\n",
-      "import {defaultDiscoveryRelays,fleetNetwork} from './fleet-network.mjs';\nimport {pageWorld,worldChannel} from './worlds.mjs';\n"],
+      "import {defaultDiscoveryRelays,fleetNetwork} from './fleet-network.mjs';\nimport {pageWorld,worldChannel,worldProtocol} from './worlds.mjs';\n"],
     ["export function observeDirectory({signal,onList,getFleet,onStatus,network=fleetNetwork()}){\n  const topic=",
       "// The directory is kept per world: a page lists and announces only its own world's servers.\n"
       + "export function observeDirectory({signal,onList,getFleet,onStatus,network=fleetNetwork(),world=pageWorld()}){\n  const topic=worldChannel(world,"],
-    ["'ocean-web-public-fleets-v1';", "'ocean-web-public-fleets-v1');"],
+    ["'ocean-web-public-fleets-v1';", "'ocean-web-public-fleets-v1');\n  // A listing carries its world's protocol id, read once when this page announces a server.\n  const protocol=getFleet?worldProtocol(world):undefined;"],
   ]],
 ]);
 function edited(text, path) {

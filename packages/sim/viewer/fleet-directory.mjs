@@ -1,8 +1,7 @@
-import {fleetProtocol} from './fleet-protocol.mjs';
 import {validRoomName} from './vendor/names.js';
 
 import {defaultDiscoveryRelays,fleetNetwork} from './fleet-network.mjs';
-import {pageWorld,worldChannel} from './worlds.mjs';
+import {pageWorld,worldChannel,worldProtocol} from './worlds.mjs';
 
 export const fleetRelays=defaultDiscoveryRelays;
 export const publicRoom='regatta';
@@ -44,6 +43,8 @@ export function publicChannel(number){
 // The directory is kept per world: a page lists and announces only its own world's servers.
 export function observeDirectory({signal,onList,getFleet,onStatus,network=fleetNetwork(),world=pageWorld()}){
   const topic=worldChannel(world,network.signaling==='torrent'?'ocean-web-tracker-fleets-v1':'ocean-web-public-fleets-v1');
+  // A listing carries its world's protocol id, read once when this page announces a server.
+  const protocol=getFleet?worldProtocol(world):undefined;
   const active=new Map(),sockets=new Set(),relays=network.discoveryRelays;
   const listening=new Set(),pending=new Map(),confirmed=new Map();
   const started=Date.now();
@@ -84,7 +85,7 @@ export function observeDirectory({signal,onList,getFleet,onStatus,network=fleetN
     const fleet=getFleet?.();
     if(!fleet)return;
     lastAnswer=Date.now();
-    send({...fleet,protocol:fleetProtocol},only);
+    void protocol.then(id=>send({...fleet,protocol:id},only)).catch(()=>{});
   }
   function receive(row){
     if(row==='list'){
