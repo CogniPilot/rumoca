@@ -23,6 +23,8 @@ mod budget_tests;
 mod fold_tests;
 mod pure_calls;
 #[cfg(test)]
+mod selected_tests;
+#[cfg(test)]
 mod snapshot_tests;
 mod snapshots;
 
@@ -887,7 +889,12 @@ pub fn lower_scalar_ops(
     for op in program {
         lowering.lower_with_snapshot(op)?;
     }
-    Some(rumoca_ir_solve::prune_dead_constants(lowering.out))
+    // A selected operation that Solve IR issued in the row can leave a load
+    // unread: its arms read the same slot themselves. A C compiler reports
+    // that as an unused variable, so unread pure operations are dropped.
+    Some(rumoca_ir_solve::prune_unread_pure_operations(
+        rumoca_ir_solve::prune_dead_constants(lowering.out),
+    ))
 }
 
 /// The register frame and binder point of one unrolled fold pass.

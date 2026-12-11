@@ -15,28 +15,53 @@ algorithm
     y := 1;
   end if;
 end clip;
+function clipTo
+  input Real u;
+  input Real limit;
+  output Real y;
+algorithm
+  y := u;
+  if u > limit then
+    y := limit;
+  end if;
+end clipTo;
 model Probe
   Real x(start = 2, fixed = true);
+  Real z(start = 1.5, fixed = true);
 equation
   der(x) = -clip(x);
+  der(z) = -clipTo(2 * z, 3 * x);
 end Probe;
 "#;
 
-/// The state on each side of the branch, with the derivative there.
-const POINTS: [(f64, f64); 4] = [(0.5, -0.5), (1.0, -1.0), (2.0, -1.0), (-3.0, 3.0)];
+/// The states x and z, with der(x) = -clip(x) and
+/// der(z) = -clipTo(2 * z, 3 * x): both rows on each side of their branch
+/// and at it. The second branch captures two values computed in the row.
+const POINTS: [([f64; 2], [f64; 2]); 5] = [
+    ([0.5, 0.25], [-0.5, -0.5]),
+    ([1.0, 1.0], [-1.0, -2.0]),
+    ([2.0, 3.0], [-1.0, -6.0]),
+    ([-3.0, -1.0], [3.0, 9.0]),
+    ([0.75, 4.0], [-0.75, -2.25]),
+];
 
 fn render(target: &str) -> (tempfile::TempDir, Vec<RenderedTargetFile>) {
     let compiled = Compiler::new()
         .model("Probe")
         .compile_str(SOURCE, "in_row_selected.mo")
         .expect("the model compiles");
-    for (x, derivative) in POINTS {
-        let overrides = [("x".to_owned(), x)];
+    for ([x, z], derivatives) in POINTS {
+        let overrides = [("x".to_owned(), x), ("z".to_owned(), z)];
         let native = rumoca_sim::eval_dae_at(&compiled.dae, &Default::default(), &overrides, 0.0)
             .expect("the native runtime prepares the model")
             .report;
         assert!(native.error.is_none(), "{:?}", native.error);
-        assert_eq!(native.derivatives[0].value, derivative, "native, x = {x}");
+        let values = native
+            .derivatives
+            .iter()
+            .map(|derivative| derivative.value)
+            .collect::<Vec<_>>();
+        assert_eq!(values, derivatives, "native, x = {x}, z = {z}");
     }
     let files = rumoca::render_target_files(&compiled, "Probe", target, None)
         .expect("the scalar target prints a branch issued in the row");
@@ -52,9 +77,9 @@ fn c_ode_evaluates_a_branch_issued_in_the_row_on_both_sides() {
     let (directory, _) = render("c-ode");
     let checks = POINTS
         .iter()
-        .map(|(x, derivative)| {
+        .map(|([x, z], [dx, dz])| {
             format!(
-                "    y[0] = {x:?};\n    if (Probe_derivative_rhs(0, y, NULL, out) != 0) return 2;\n    if (out[0] != {derivative:?}) return 3;\n"
+                "    y[0] = {x:?}; y[1] = {z:?};\n    if (Probe_derivative_rhs(0, y, NULL, out) != 0) return 2;\n    if (out[0] != {dx:?} || out[1] != {dz:?}) return 3;\n"
             )
         })
         .collect::<String>();
@@ -96,8 +121,8 @@ fn rust_ode_evaluates_a_branch_issued_in_the_row_on_both_sides() {
     fs::write(
         &harness,
         format!(
-            "mod generated; fn main() {{ for (x, derivative) in {POINTS:?} {{ let mut out = [0.0]; \
-             generated::derivative_rhs(0.0, &[x], &[], &mut out).unwrap(); assert_eq!(out, [derivative]); }} }}"
+            "mod generated; fn main() {{ for (y, derivatives) in {POINTS:?} {{ let mut out = [0.0; 2]; \
+             generated::derivative_rhs(0.0, &y, &[], &mut out).unwrap(); assert_eq!(out, derivatives); }} }}"
         ),
     )
     .unwrap();
