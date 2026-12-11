@@ -227,3 +227,23 @@ end Scaled;
         row_constants(&binary64)
     );
 }
+
+/// A parameter with `fixed = false` is computed by initial rows, so an Integer
+/// one is a row target despite its role, and binary32 refuses it the same way.
+#[test]
+fn binary32_rows_refuse_an_integer_parameter_computed_at_initialization() {
+    let source = "model Scaled
+  parameter Integer j = 0;
+  parameter Integer n(fixed = false);
+  Real x(start = 1, fixed = true);
+initial equation
+  n = j + 16777217;
+equation
+  der(x) = -x;
+end Scaled;
+";
+    let error = lower_at(source, SolveRealFormat::Binary32)
+        .expect_err("binary32 rows have no declared Integer domain");
+    assert!(error.contains("Integer variable n"), "{error}");
+    lower_at(source, SolveRealFormat::Binary64).expect("binary64 holds 2^24 + 1");
+}

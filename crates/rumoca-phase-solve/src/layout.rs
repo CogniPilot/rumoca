@@ -280,12 +280,7 @@ fn refuse_integer_row_targets_without_domain(
         .find(|variable| {
             variable.value_type().scalar_type() == dae::ScalarType::Integer
                 && variable.causality() != dae::VariableCausality::Input
-                && matches!(
-                    variable.role(),
-                    dae::VariableRole::Algebraic
-                        | dae::VariableRole::Output
-                        | dae::VariableRole::DiscreteValue
-                )
+                && rows_compute(*variable)
         });
     match target {
         Some(variable) => Err(LowerError::unsupported(
@@ -296,6 +291,23 @@ fn refuse_integer_row_targets_without_domain(
             variable.declaration().span(),
         )),
         None => Ok(()),
+    }
+}
+
+/// Whether rows compute `variable`'s value, by its role. Every role is listed,
+/// so a role added later is decided here rather than slipping past the
+/// refusal. A parameter with `fixed = false` is computed by initial rows.
+fn rows_compute(variable: dae::VariableView<'_>) -> bool {
+    match variable.role() {
+        dae::VariableRole::Algebraic
+        | dae::VariableRole::Output
+        | dae::VariableRole::DiscreteValue
+        | dae::VariableRole::State
+        | dae::VariableRole::DiscreteReal => true,
+        dae::VariableRole::Parameter => variable
+            .fixed()
+            .is_some_and(|fixed| fixed.iter().any(|fixed| !fixed)),
+        dae::VariableRole::Constant | dae::VariableRole::Input => false,
     }
 }
 
