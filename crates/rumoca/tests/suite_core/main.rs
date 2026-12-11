@@ -32,6 +32,7 @@ mod inactive_when_assertion;
 mod initial_boolean_parameter;
 mod initial_relation_refresh_owner;
 mod initial_start_priority;
+mod initialization_array_parameter_call;
 mod initialization_parameter_conditionals;
 mod model_jacobian_product;
 mod nested_function_receiver;

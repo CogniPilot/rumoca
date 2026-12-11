@@ -169,7 +169,9 @@ pub use visitor::{
 };
 
 pub use initial_seed_rows::InitialSeedRow;
-pub use initialization::{InitializationSolveSystem, InitializationSystemInput};
+pub use initialization::{
+    InitializationAssignment, InitializationSolveSystem, InitializationSystemInput,
+};
 
 /// 78 checks lazy quotient root/step activation and exact inactive private holds.
 /// 79 to 88 carry this lineage's native-product Solve rows on top of that.

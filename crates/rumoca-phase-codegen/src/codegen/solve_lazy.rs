@@ -841,23 +841,57 @@ fn scalar_lowered_node(
 }
 
 /// Whether the explicit initialization's ordered parameter and state updates
-/// each assign one output and admit the final scalar projection, including
-/// the model's pure-call owners.
+/// admit the final scalar projection, including the model's pure-call owners
+/// (see [`explicit_initialization_updates`]).
 #[must_use]
 pub fn explicit_initialization_renderable_with_calls(
     problem: &solve::SolveProblem,
     pure_calls: Option<&solve::SolvePureCallTable>,
 ) -> bool {
     solve::solve_initialization_is_explicit(problem)
-        && problem
-            .initialization
-            .update_rhs()
-            .programs()
-            .iter()
-            .all(|program| {
-                solve::ScalarProgramBlock::program_output_count(program) == 1
-                    && rumoca_eval_solve::lower_scalar_ops(program, pure_calls).is_some()
-            })
+        && explicit_initialization_updates(problem, pure_calls).is_some()
+}
+
+/// Which storage one explicit initialization update assigns.
+enum InitializationColumn {
+    Parameters,
+    States,
+}
+
+/// The explicit initialization's updates in order, each lowered to scalar
+/// ops with the slot index of every output it stores. One update may assign
+/// several slots (an array-valued binding evaluates its call once), all of
+/// them parameters or all states. `None` when an update does not lower or
+/// assigns both.
+fn explicit_initialization_updates(
+    problem: &solve::SolveProblem,
+    pure_calls: Option<&solve::SolvePureCallTable>,
+) -> Option<Vec<(InitializationColumn, MaterializedAssignment)>> {
+    problem
+        .initialization
+        .update_assignments()?
+        .into_iter()
+        .map(|assignment| {
+            let lowered = rumoca_eval_solve::lower_scalar_ops(assignment.program, pure_calls)?;
+            let (columns, indices): (Vec<_>, Vec<_>) = assignment
+                .targets
+                .iter()
+                .map(|target| match target {
+                    solve::ScalarSlot::P { index, .. } => Some((true, *index)),
+                    solve::ScalarSlot::Y { index, .. } => Some((false, *index)),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .unzip();
+            let column = match columns.as_slice() {
+                [true, rest @ ..] if rest.iter().all(|p| *p) => InitializationColumn::Parameters,
+                [false, rest @ ..] if rest.iter().all(|p| !*p) => InitializationColumn::States,
+                _ => return None,
+            };
+            Some((column, (lowered, assignment.span, indices)))
+        })
+        .collect()
 }
 
 /// The algebraic refresh as one scalar block a pure-RHS template can execute.
@@ -910,29 +944,15 @@ pub(super) fn initialization_blocks(
     if !solve::solve_initialization_is_explicit(problem) {
         return Ok(absent());
     }
-    let initialization = &problem.initialization;
-    let update = initialization.update_rhs();
+    let Some(updates) = explicit_initialization_updates(problem, pure_calls) else {
+        return Ok(absent());
+    };
     let mut parameters = Vec::new();
     let mut states = Vec::new();
-    for (index, (program, target)) in update
-        .programs()
-        .iter()
-        .zip(initialization.update_targets())
-        .enumerate()
-    {
-        if solve::ScalarProgramBlock::program_output_count(program) != 1 {
-            return Ok(absent());
-        }
-        let Some(lowered) = rumoca_eval_solve::lower_scalar_ops(program, pure_calls) else {
-            return Ok(absent());
-        };
-        let span = update.program_span(index).ok_or_else(|| {
-            CodegenError::template("initialization program has no provenance".to_string())
-        })?;
-        match target {
-            solve::ScalarSlot::P { index, .. } => parameters.push((lowered, span, vec![*index])),
-            solve::ScalarSlot::Y { index, .. } => states.push((lowered, span, vec![*index])),
-            _ => return Ok(absent()),
+    for (column, update) in updates {
+        match column {
+            InitializationColumn::Parameters => parameters.push(update),
+            InitializationColumn::States => states.push(update),
         }
     }
     Ok(ScalarInitializationBlocks {
