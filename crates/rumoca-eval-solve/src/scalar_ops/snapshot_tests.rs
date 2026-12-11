@@ -116,7 +116,7 @@ fn scalar_projection_snapshot_admission_is_compact_and_bounded() {
         lhs_stride: 1,
         rhs_stride: 0,
     };
-    assert!(lower_scalar_ops(&[op], None, crate::AssertionLowering::TypedCall).is_none());
+    assert!(lower_scalar_ops(&[op], None, crate::AssertionLowering::TypedCall).is_err());
     let overflow = LinearOp::TensorBinary {
         dst_start: 0,
         op: BinaryOp::Add,
@@ -127,7 +127,7 @@ fn scalar_projection_snapshot_admission_is_compact_and_bounded() {
         lhs_stride: usize::MAX,
         rhs_stride: 1,
     };
-    assert!(lower_scalar_ops(&[overflow], None, crate::AssertionLowering::TypedCall).is_none());
+    assert!(lower_scalar_ops(&[overflow], None, crate::AssertionLowering::TypedCall).is_err());
 }
 
 #[test]

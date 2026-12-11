@@ -171,5 +171,5 @@ fn a_fold_with_a_continuation_predicate_is_not_unrolled() {
         },
         LinearOp::StoreOutput { src: 2 },
     ];
-    assert!(lower_scalar_ops(&ops, None, crate::AssertionLowering::TypedCall).is_none());
+    assert!(lower_scalar_ops(&ops, None, crate::AssertionLowering::TypedCall).is_err());
 }

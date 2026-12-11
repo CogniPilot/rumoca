@@ -88,7 +88,7 @@ fn scalar_dense_solve_final_operand_expansion_refuses_before_large_template_outp
             None,
             crate::AssertionLowering::TypedCall
         )
-        .is_none(),
+        .is_err(),
         "final scalar solve operands exceed the existing projection budget"
     );
 }
@@ -102,7 +102,7 @@ fn scalar_dense_solve_operand_budget_also_applies_to_scalar_only_programs() {
         n: 2000,
         component: 0,
     };
-    assert!(lower_scalar_ops(&[op], None, crate::AssertionLowering::TypedCall).is_none());
+    assert!(lower_scalar_ops(&[op], None, crate::AssertionLowering::TypedCall).is_err());
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn scalar_dense_solve_operand_cost_refuses_overflow_and_preserves_exact_limit() 
             None,
             crate::AssertionLowering::TypedCall
         )
-        .is_none()
+        .is_err()
     );
     let mut budget = ExpansionBudget { used: 0 };
     assert!(budget.reserve(EXPANSION_LIMIT).is_some());

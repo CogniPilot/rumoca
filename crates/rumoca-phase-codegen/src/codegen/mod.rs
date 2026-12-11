@@ -283,7 +283,8 @@ fn render_solve_context(
 
 struct PreparedSolveBlocks {
     value: Value,
-    scalar_derivative_programs: bool,
+    /// The derivative program that has no scalar expansion, when one has none.
+    unlowered_derivative: Option<solve_lazy::UnloweredRow>,
 }
 
 fn solve_template_blocks_value(
@@ -294,7 +295,7 @@ fn solve_template_blocks_value(
     let pure_calls = handle.inlined_pure_calls();
     let derivative_scalar =
         solve_lazy::scalar_lowered_block(&solve_problem.continuous.derivative_rhs, pure_calls)?;
-    let scalar_derivative_programs = derivative_scalar.is_some();
+    let unlowered_derivative = derivative_scalar.as_ref().err().copied();
     let initialization = solve_lazy::initialization_blocks(solve_problem, pure_calls)?;
     let value = minijinja::context! {
         continuous => solve_lazy::continuous_blocks(minijinja::context! {
@@ -305,8 +306,8 @@ fn solve_template_blocks_value(
             // scalar ops, for templates that render scalar ops only. Absent
             // (none) when a program holds an op no scalar template renders.
             derivative_rhs_scalar => match derivative_scalar {
-                Some(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
-                None => Value::from(()),
+                Ok(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
+                Err(_) => Value::from(()),
             },
             // Exact algebraic refresh for pure-RHS targets: render before
             // `derivative_rhs` so every algebraic `y` slot it reads is set.
@@ -346,7 +347,7 @@ fn solve_template_blocks_value(
     };
     Ok(PreparedSolveBlocks {
         value,
-        scalar_derivative_programs,
+        unlowered_derivative,
     })
 }
 

@@ -176,7 +176,7 @@ fn an_asserting_call_is_not_inlined_unless_its_predicates_are_published() {
                 Some(&table),
                 AssertionLowering::TypedCall
             )
-            .is_none()
+            .is_err()
         );
     }
 }
@@ -192,7 +192,7 @@ fn a_read_of_a_state_known_absent_is_refused() {
             Some(&table),
             AssertionLowering::InlinePredicates
         )
-        .is_none()
+        .is_err()
     );
 }
 
@@ -242,6 +242,6 @@ fn an_assertion_with_a_message_value_is_not_inlined() {
             Some(&table),
             AssertionLowering::InlinePredicates
         )
-        .is_none()
+        .is_err()
     );
 }

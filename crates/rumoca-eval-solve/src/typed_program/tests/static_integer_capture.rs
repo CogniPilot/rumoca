@@ -101,13 +101,14 @@ fn overwritten_literal_integer_capture_remains_runtime_refusal() {
         ],
         0,
     );
-    assert!(
+    // The refusal names the argument: the row's last write to it is a load.
+    assert_eq!(
         crate::lower_scalar_ops(
             &original.programs()[0],
             Some(&table),
             crate::AssertionLowering::TypedCall
-        )
-        .is_none()
+        ),
+        Err(crate::ScalarLoweringRefusal::RunTimeIntegerArgument { argument: 1 })
     );
     for (input, expected) in [(-2.0, 0.0), (1.0, 1.0)] {
         let mut output = [f64::NAN];
@@ -132,13 +133,14 @@ fn invalid_literal_integer_capture_preserves_checked_domain_refusal() {
     let table = comparison_table();
     for value in [0.5, f64::NAN, f64::INFINITY, -4.0, 4.0] {
         let original = comparison_row(&table, vec![LinearOp::Const { dst: 0, value }], 0);
-        assert!(
+        // A literal outside the Integer domain is not a run-time argument.
+        assert_eq!(
             crate::lower_scalar_ops(
                 &original.programs()[0],
                 Some(&table),
                 crate::AssertionLowering::TypedCall
-            )
-            .is_none()
+            ),
+            Err(crate::ScalarLoweringRefusal::Other)
         );
         let mut output = [f64::NAN];
         assert!(

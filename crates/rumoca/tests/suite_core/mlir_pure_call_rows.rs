@@ -120,3 +120,54 @@ end Clipped;
         "{message}"
     );
 }
+
+/// A function is expanded for the values of its Integer arguments. One that
+/// the model sets at run time (here an input) cannot be expanded, and the
+/// refusal says which argument, at the equation that makes the call.
+#[test]
+fn a_run_time_integer_argument_is_refused_by_name() {
+    const PICKED: &str = r#"
+function pick
+  input Real v[3];
+  input Integer i;
+  output Real y;
+algorithm
+  y := v[i];
+end pick;
+model Picked
+  input Integer which = 1;
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = -pick({x, 2 * x, 3 * x}, which);
+end Picked;
+"#;
+    let compiled = Compiler::new()
+        .model("Picked")
+        .compile_str(PICKED, "MlirPicked.mo")
+        .unwrap_or_else(|error| panic!("Picked compiles: {error:?}"));
+    let error = rumoca::render_target_files(&compiled, "Picked", "mlir", None)
+        .expect_err("a function cannot be expanded for an Integer known only at run time");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("unsupported-feature:scalar.derivative_rhs")
+            && message.contains("Integer argument 2 of a function call is not a constant"),
+        "{message}"
+    );
+    // The refusal is located at the equation that makes the call.
+    let located = error
+        .chain()
+        .find_map(
+            |cause| match cause.downcast_ref::<rumoca::CompilerError>() {
+                Some(rumoca::CompilerError::TemplateError(
+                    rumoca_phase_codegen::CodegenError::SolveScalarizationFailed { span, .. },
+                )) => *span,
+                _ => None,
+            },
+        )
+        .expect("the refusal carries a source span");
+    let source = &PICKED[located.start.0..located.end.0];
+    assert!(
+        source.contains("pick({x, 2 * x, 3 * x}, which)"),
+        "{source}"
+    );
+}

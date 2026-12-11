@@ -163,6 +163,7 @@ impl Inliner<'_> {
             budget: self.budget,
             provenance: Some(region.provenance()),
             assertions: self.assertions,
+            named: self.named,
         };
         let mut index = 1;
         let arguments = captures

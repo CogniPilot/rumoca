@@ -212,15 +212,57 @@ pub enum AssertionLowering {
     InlinePredicates,
 }
 
+/// Why a program has no scalar expansion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarLoweringRefusal {
+    /// An Integer argument of a call, counted from 1, is not a literal in the
+    /// row. A function is expanded for the values of its Integer arguments:
+    /// they size its loops and select its subscripts.
+    RunTimeIntegerArgument { argument: usize },
+    /// Any other operation or value with no scalar form, or an expansion past
+    /// the op budget.
+    Other,
+}
+
+impl std::fmt::Display for ScalarLoweringRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RunTimeIntegerArgument { argument } => write!(
+                f,
+                "Integer argument {argument} of a function call is not a constant, and the \
+                 function is expanded for the values of its Integer arguments"
+            ),
+            Self::Other => f.write_str(
+                "an operation has no scalar form, or its expansion exceeds the scalar projection \
+                 budget",
+            ),
+        }
+    }
+}
+
 struct Lowering<'a> {
     out: Vec<LinearOp>,
     budget: ExpansionBudget,
     next: Reg,
     pure_calls: Option<&'a rumoca_ir_solve::SolvePureCallTable>,
     assertions: AssertionLowering,
+    /// The refusal a lowering step could name; the first one stands.
+    named: &'a mut Option<ScalarLoweringRefusal>,
 }
 
 impl Lowering<'_> {
+    /// The call inliner over this lowering's output; `None` without a table.
+    fn inliner(&mut self) -> Option<pure_calls::Inliner<'_>> {
+        Some(pure_calls::Inliner::new(
+            self.pure_calls?,
+            &mut self.out,
+            &mut self.next,
+            &mut self.budget,
+            self.assertions,
+            self.named,
+        ))
+    }
+
     fn fresh(&mut self) -> Option<Reg> {
         let reg = self.next;
         self.next = self.next.checked_add(1)?;
@@ -746,22 +788,15 @@ impl Lowering<'_> {
                 dst_start,
                 input_starts,
                 site,
-            } => pure_calls::Inliner::new(
-                self.pure_calls?,
-                &mut self.out,
-                &mut self.next,
-                &mut self.budget,
-                self.assertions,
-            )
-            .call_site(*dst_start, input_starts, site)?,
+            } => self.inliner()?.call_site(*dst_start, input_starts, site)?,
             _ => return None,
         }
         Some(())
     }
 }
 
-/// The scalar expansion of `program`, or `None` when it contains an op no
-/// scalar template can render.
+/// The scalar expansion of `program`, or why it has none: it contains an op
+/// no scalar template can render.
 ///
 /// Each `PureCall` is inlined from `pure_calls`; without a table, a program
 /// holding one is unlowerable. `assertions` says what happens to a call whose
@@ -772,6 +807,17 @@ pub fn lower_scalar_ops(
     program: &[LinearOp],
     pure_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
     assertions: AssertionLowering,
+) -> Result<Vec<LinearOp>, ScalarLoweringRefusal> {
+    let mut named = None;
+    lowered(program, pure_calls, assertions, &mut named)
+        .ok_or(named.unwrap_or(ScalarLoweringRefusal::Other))
+}
+
+fn lowered(
+    program: &[LinearOp],
+    pure_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
+    assertions: AssertionLowering,
+    named: &mut Option<ScalarLoweringRefusal>,
 ) -> Option<Vec<LinearOp>> {
     let mut budget = ExpansionBudget { used: 0 };
     let cost = program.iter().try_fold(program.len(), |total, op| {
@@ -803,6 +849,7 @@ pub fn lower_scalar_ops(
         next,
         pure_calls,
         assertions,
+        named,
     };
     for op in program {
         lowering.lower_with_snapshot(op)?;
@@ -1041,7 +1088,7 @@ mod tests {
                         None,
                         crate::AssertionLowering::TypedCall
                     )
-                    .is_none()
+                    .is_err()
                 );
             }
         }
@@ -1054,7 +1101,7 @@ mod tests {
             lanes: 1,
         }];
         assert!(rumoca_ir_solve::ScalarProgramRegisterFlow::derive(&program).is_err());
-        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_err());
     }
 
     #[test]
@@ -1083,7 +1130,7 @@ mod tests {
                 stride: 0,
             },
         ];
-        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_err());
     }
 
     #[test]
@@ -1094,7 +1141,7 @@ mod tests {
             count: 4_000_001,
             lanes: 1,
         }];
-        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_err());
     }
 
     #[test]
@@ -1108,7 +1155,7 @@ mod tests {
             columns: 2,
             lanes: 1,
         }];
-        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_err());
     }
 
     #[test]
@@ -1170,6 +1217,6 @@ mod tests {
             seed_start: None,
             lanes: 2,
         }];
-        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_err());
     }
 }

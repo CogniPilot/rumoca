@@ -793,31 +793,53 @@ fn materialized_assignment_programs(
             ops,
             pure_calls,
             rumoca_eval_solve::AssertionLowering::TypedCall,
-        )?;
+        )
+        .ok()?;
         programs.push((lowered, span, program.target_indices().to_vec()));
     }
     Some(programs)
 }
 
+/// One scalar program of a block that has no scalar expansion.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct UnloweredRow {
+    refusal: rumoca_eval_solve::ScalarLoweringRefusal,
+    span: rumoca_core::Span,
+}
+
+impl UnloweredRow {
+    /// The refusal of `feature` at this row's equation.
+    pub(super) fn error(&self, feature: &str) -> CodegenError {
+        CodegenError::SolveScalarizationFailed {
+            message: unlowered_message(feature, self.refusal),
+            span: Some(self.span),
+        }
+    }
+}
+
+fn unlowered_message(feature: &str, refusal: rumoca_eval_solve::ScalarLoweringRefusal) -> String {
+    format!(
+        "unsupported-feature:{feature}: this equation cannot be lowered to scalar operations: \
+         {refusal}"
+    )
+}
+
 /// `block` with every scalar-program node's tensor register ops lowered to
 /// scalar ops; other nodes (MatMul, LinSolve, maps) are left for the
-/// template's scalar view. `None` when a program cannot be lowered.
+/// template's scalar view. The inner error is the first program that cannot
+/// be lowered.
 pub(super) fn scalar_lowered_block(
     block: &solve::ComputeBlock,
     pure_calls: Option<&solve::SolvePureCallTable>,
-) -> Result<Option<solve::ComputeBlock>, CodegenError> {
-    block
-        .nodes
-        .iter()
-        .map(|node| scalar_lowered_node(node, pure_calls))
-        .collect::<Option<Vec<_>>>()
-        .map(|nodes| {
-            nodes
-                .into_iter()
-                .collect::<Result<Vec<_>, _>>()
-                .map(|nodes| solve::ComputeBlock { nodes })
-        })
-        .transpose()
+) -> Result<Result<solve::ComputeBlock, UnloweredRow>, CodegenError> {
+    let mut nodes = Vec::with_capacity(block.nodes.len());
+    for node in &block.nodes {
+        match scalar_lowered_node(node, pure_calls)? {
+            Ok(node) => nodes.push(node),
+            Err(row) => return Ok(Err(row)),
+        }
+    }
+    Ok(Ok(solve::ComputeBlock { nodes }))
 }
 
 /// Every row lowered to scalar ops for a template that prints scalar ops only
@@ -843,15 +865,15 @@ pub(super) fn scalar_lowered_rows(
                 pure_calls,
                 rumoca_eval_solve::AssertionLowering::TypedCall,
             )
-            .ok_or_else(|| {
+            .map_err(|refusal| {
                 let ops = row
                     .iter()
                     .map(solve::LinearOp::kind_name)
                     .collect::<std::collections::BTreeSet<_>>();
                 CodegenError::SolveScalarizationFailed {
                     message: format!(
-                        "unsupported-feature:{target}.unlowerable-row: this equation cannot \
-                         be lowered to scalar operations (ops: {ops:?})"
+                        "{} (ops: {ops:?})",
+                        unlowered_message(&format!("{target}.unlowerable-row"), refusal)
                     ),
                     span: Some(*span),
                 }
@@ -860,34 +882,38 @@ pub(super) fn scalar_lowered_rows(
         .collect()
 }
 
-/// One node with its scalar programs lowered; `None` when a program cannot be.
+/// One node with its scalar programs lowered; the inner error is the first
+/// program that cannot be.
 fn scalar_lowered_node(
     node: &solve::ComputeNode,
     pure_calls: Option<&solve::SolvePureCallTable>,
-) -> Option<Result<solve::ComputeNode, CodegenError>> {
+) -> Result<Result<solve::ComputeNode, UnloweredRow>, CodegenError> {
     let solve::ComputeNode::ScalarPrograms(programs) = node else {
-        return Some(Ok(node.clone()));
+        return Ok(Ok(node.clone()));
     };
-    let lowered = programs
-        .programs()
-        .iter()
-        .map(|program| {
-            rumoca_eval_solve::lower_scalar_ops(
-                program,
-                pure_calls,
-                rumoca_eval_solve::AssertionLowering::TypedCall,
-            )
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(
-        solve::ScalarProgramBlock::with_output_indices(
-            lowered,
-            programs.program_spans().to_vec(),
-            programs.output_indices().to_vec(),
-        )
-        .map(solve::ComputeNode::ScalarPrograms)
-        .map_err(|error| CodegenError::template(error.to_string())),
+    let mut lowered = Vec::with_capacity(programs.programs().len());
+    for (index, program) in programs.programs().iter().enumerate() {
+        match rumoca_eval_solve::lower_scalar_ops(
+            program,
+            pure_calls,
+            rumoca_eval_solve::AssertionLowering::TypedCall,
+        ) {
+            Ok(row) => lowered.push(row),
+            Err(refusal) => {
+                let span = programs.program_span(index).ok_or_else(|| {
+                    CodegenError::template("a scalar program has no source provenance")
+                })?;
+                return Ok(Err(UnloweredRow { refusal, span }));
+            }
+        }
+    }
+    solve::ScalarProgramBlock::with_output_indices(
+        lowered,
+        programs.program_spans().to_vec(),
+        programs.output_indices().to_vec(),
     )
+    .map(|block| Ok(solve::ComputeNode::ScalarPrograms(block)))
+    .map_err(|error| CodegenError::template(error.to_string()))
 }
 
 /// Whether the explicit initialization's ordered parameter and state updates
@@ -911,7 +937,7 @@ pub fn explicit_initialization_renderable_with_calls(
                         pure_calls,
                         rumoca_eval_solve::AssertionLowering::TypedCall,
                     )
-                    .is_some()
+                    .is_ok()
             })
 }
 
@@ -978,7 +1004,7 @@ pub(super) fn initialization_blocks(
         if solve::ScalarProgramBlock::program_output_count(program) != 1 {
             return Ok(absent());
         }
-        let Some(lowered) = rumoca_eval_solve::lower_scalar_ops(
+        let Ok(lowered) = rumoca_eval_solve::lower_scalar_ops(
             program,
             pure_calls,
             rumoca_eval_solve::AssertionLowering::TypedCall,

@@ -156,8 +156,8 @@ pub(super) fn casadi(host: Option<&HostSources>, affine: bool) -> Result<(), Cod
     let pure_calls = Some(&model.pure_calls);
     let derivative = &model.problem.continuous.derivative_rhs;
     let single_lane = match super::solve_lazy::scalar_lowered_block(derivative, pure_calls)? {
-        Some(scalar) => block_loads_single_lane(&scalar)?,
-        None => block_loads_single_lane(derivative)?,
+        Ok(scalar) => block_loads_single_lane(&scalar)?,
+        Err(_) => block_loads_single_lane(derivative)?,
     };
     single_lane_loads(single_lane, span)
 }

@@ -28,7 +28,7 @@ mod conditional;
 mod number;
 mod shape;
 
-use super::{AssertionLowering, ExpansionBudget};
+use super::{AssertionLowering, ExpansionBudget, ScalarLoweringRefusal};
 use crate::typed_program::element_matches_type;
 use admission::program_work;
 use assigned::Assigned;
@@ -90,6 +90,7 @@ pub(super) struct Inliner<'a> {
     budget: &'a mut ExpansionBudget,
     provenance: Option<Span>,
     assertions: AssertionLowering,
+    named: &'a mut Option<ScalarLoweringRefusal>,
 }
 
 impl<'a> Inliner<'a> {
@@ -99,6 +100,7 @@ impl<'a> Inliner<'a> {
         next: &'a mut Reg,
         budget: &'a mut ExpansionBudget,
         assertions: AssertionLowering,
+        named: &'a mut Option<ScalarLoweringRefusal>,
     ) -> Self {
         Self {
             table,
@@ -108,6 +110,7 @@ impl<'a> Inliner<'a> {
             budget,
             provenance: None,
             assertions,
+            named,
         }
     }
 
@@ -140,7 +143,8 @@ impl<'a> Inliner<'a> {
             .inputs()
             .iter()
             .zip(input_starts)
-            .map(|(value_type, start)| self.input_value(value_type, *start))
+            .enumerate()
+            .map(|(index, (value_type, start))| self.input_value(value_type, *start, index + 1))
             .collect::<Option<Vec<_>>>()?;
         let results = self.owner(site.owner(), arguments)?;
         let mut dst = dst_start;
@@ -152,7 +156,13 @@ impl<'a> Inliner<'a> {
         Some(())
     }
 
-    fn input_value(&mut self, value_type: &solve::SolveValueType, start: Reg) -> Option<Val> {
+    /// Argument `argument` of the call, counted from 1, as its registers.
+    fn input_value(
+        &mut self,
+        value_type: &solve::SolveValueType,
+        start: Reg,
+        argument: usize,
+    ) -> Option<Val> {
         let elems = (0..value_type.scalar_count())
             .map(|offset| {
                 let register = start.checked_add(offset)?;
@@ -160,7 +170,7 @@ impl<'a> Inliner<'a> {
                     value_type.element_type(),
                     solve::SolveScalarType::Integer(_)
                 ) {
-                    self.literal_input(register, value_type)
+                    self.literal_input(register, value_type, argument)
                 } else {
                     Some(Elem::Reg(register))
                 }
@@ -180,6 +190,7 @@ impl<'a> Inliner<'a> {
         &mut self,
         mut register: Reg,
         value_type: &solve::SolveValueType,
+        argument: usize,
     ) -> Option<Elem> {
         for operation in self.out.iter().rev() {
             self.budget.reserve(1)?;
@@ -196,9 +207,11 @@ impl<'a> Inliner<'a> {
                     return Some(constant(kind));
                 }
                 LinearOp::Move { src, .. } => register = *src,
-                _ => return None,
+                _ => break,
             }
         }
+        self.named
+            .get_or_insert(ScalarLoweringRefusal::RunTimeIntegerArgument { argument });
         None
     }
 

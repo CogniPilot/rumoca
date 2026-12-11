@@ -16,7 +16,7 @@ use crate::views::solve_variables::solve_variables;
 #[derive(Debug)]
 pub struct SolveTemplateRenderer {
     context: Value,
-    scalar_derivative_programs: bool,
+    unlowered_derivative: Option<super::solve_lazy::UnloweredRow>,
     /// The typed sources an explicit-RHS host is admitted on: the complete
     /// model and, when this renderer was built with the refresh view
     /// (`me_projection::MeRefreshView`), that view's facts; `None` for a
@@ -113,7 +113,7 @@ impl SolveTemplateRenderer {
                 casadi_affine_derivative => true,
                 ..self.context.clone()
             },
-            scalar_derivative_programs: self.scalar_derivative_programs,
+            unlowered_derivative: self.unlowered_derivative,
             host: self.host.clone(),
         })
     }
@@ -288,13 +288,10 @@ impl SolveTemplateRenderer {
     /// The same checked scalar view is retained in this renderer and consumed
     /// by its templates; admission performs no second expansion.
     pub fn require_scalar_derivative_programs(&self) -> Result<(), CodegenError> {
-        if !self.scalar_derivative_programs {
-            return Err(CodegenError::template(
-                "unsupported-feature:scalar.derivative_rhs: checked derivative programs \
-                 cannot be represented faithfully within the scalar projection budget",
-            ));
+        match &self.unlowered_derivative {
+            Some(row) => Err(row.error("scalar.derivative_rhs")),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     pub fn render_with_name(
@@ -531,7 +528,7 @@ fn solve_render_context_value_with_handles(
     let artifacts_value = super::solve_lazy::artifacts_value(handle.clone())?;
     let prepared_blocks = solve_template_blocks_value(&handle)?;
     let solve_events = solve_events_value(&handle);
-    let scalar_derivative_programs = prepared_blocks.scalar_derivative_programs;
+    let unlowered_derivative = prepared_blocks.unlowered_derivative;
     let solve_blocks = prepared_blocks.value;
     let derivative_nodes = Value::from_object(LazyDerivativeNodesValue::new(
         solve_problem.continuous.derivative_rhs.clone(),
@@ -610,7 +607,7 @@ fn solve_render_context_value_with_handles(
     };
     Ok(SolveTemplateRenderer {
         context,
-        scalar_derivative_programs,
+        unlowered_derivative,
         host: None,
     })
 }

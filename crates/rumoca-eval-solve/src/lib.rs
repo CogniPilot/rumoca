@@ -71,7 +71,7 @@ pub mod reverse;
 mod scalar_ops;
 #[cfg(test)]
 mod scalar_program_contract_tests;
-pub use scalar_ops::{AssertionLowering, lower_scalar_ops};
+pub use scalar_ops::{AssertionLowering, ScalarLoweringRefusal, lower_scalar_ops};
 mod sparsity;
 mod table_runtime;
 mod tangent_lanes;

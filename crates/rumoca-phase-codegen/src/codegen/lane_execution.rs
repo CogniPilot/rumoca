@@ -79,6 +79,7 @@ fn scalar_block_value(
                 pure_calls,
                 rumoca_eval_solve::AssertionLowering::TypedCall,
             )
+            .ok()
             .or_else(|| {
                 program
                     .iter()
