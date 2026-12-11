@@ -553,23 +553,33 @@ fn the_c_fmi_targets_refuse_a_call_that_carries_field_states() {
     }
 }
 
-/// So are the Solve text targets, at the entry all of their renderers share:
-/// `cuda-ode` prints typed functions from its own template, which has no
-/// carried states.
+/// So is `cuda-ode`, which prints typed functions from its own template: its
+/// gate refuses the function that keeps the carried states, at the call,
+/// before the entry all Solve text renderers share would refuse the table.
 #[test]
-fn the_solve_text_targets_refuse_a_call_that_carries_field_states() {
+fn cuda_ode_refuses_a_call_that_carries_field_states_at_the_call() {
     let compiled = Compiler::new()
         .model("PassedOn")
         .compile_str(&PASSED_ON.replace("READER", "pick"), "PassedOn.mo")
         .unwrap_or_else(|error| panic!("PassedOn compiles: {error:?}"));
-    let error = match rumoca::render_target_files(&compiled, "PassedOn", "cuda-ode", None) {
-        Ok(_) => panic!("cuda-ode: a carried field state has no generated form"),
-        Err(error) => format!("{error:#}"),
+    let error = rumoca::render_target_files(&compiled, "PassedOn", "cuda-ode", None)
+        .expect_err("cuda-ode: a carried field state has no generated form");
+    let Some(rumoca::CompilerError::SourceDiagnosticsError { diagnostics, .. }) =
+        error.downcast_ref::<rumoca::CompilerError>()
+    else {
+        panic!("the refusal lost its source diagnostic: {error:#}");
+    };
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one refusal, got {}", diagnostics.len());
     };
     assert!(
-        error.contains("unsupported-feature:call_assigned_states"),
-        "{error}"
+        diagnostic
+            .message
+            .starts_with("unsupported-feature:lane.op.AssignedState:"),
+        "{}",
+        diagnostic.message
     );
+    assert_eq!(diagnostic.labels.len(), 1);
 }
 
 /// Two coupled algebraic rows, each reading a carried field through its own
