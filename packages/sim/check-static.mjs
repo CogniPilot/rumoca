@@ -68,9 +68,13 @@ const browser = await chromium.launch({
 try {
   // A fresh browser's first visit registers the site's worker and reloads
   // under it; the checks below then measure a page that runs under it.
+  // The reloaded page is left to finish loading: a check that opens its own
+  // page next would otherwise cut off what this one was still loading, and
+  // count it as a failed request.
   async function enroll(page, address = origin + prefix + 'sim/') {
     await page.goto(address);
     await page.waitForFunction(() => navigator.serviceWorker?.controller, null, {timeout: 60000});
+    await page.waitForLoadState('networkidle');
   }
 
   // Starts one system of Ocean from the setup page, in a fresh browser context.
@@ -142,6 +146,9 @@ try {
     await page.goto(origin + prefix + 'sim/');
     await page.waitForSelector('#vehiclePicker[open]');
     await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
+    // The setup page is left for another page: a module it was still loading
+    // would be cut off and counted as a failed request.
+    await page.waitForLoadState('networkidle');
     await page.selectOption('#worldType', 'city');
     await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
     await Promise.all([page.waitForURL(url => url.pathname === prefix + 'sim/worlds/city/'), page.click('#launchFleet')]);
@@ -178,6 +185,9 @@ try {
     await page.goto(origin + prefix + 'sim/');
     await page.waitForSelector('#vehiclePicker[open]');
     await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
+    // The setup page is left for another page: a module it was still loading
+    // would be cut off and counted as a failed request.
+    await page.waitForLoadState('networkidle');
     await page.selectOption('#worldType', 'basin');
     await page.waitForFunction(() => document.getElementById('vehicleType').value === 'vessel');
     await Promise.all([page.waitForURL(url => url.pathname === prefix + 'sim/onrt.html'), page.click('#launchFleet')]);
