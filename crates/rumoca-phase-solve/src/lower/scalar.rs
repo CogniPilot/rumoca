@@ -15,6 +15,7 @@ mod contiguous_ranges;
 mod coordinates;
 pub(in crate::lower) use coordinates::integer_is_exact_binary64;
 mod current_definitions;
+mod issued_constants;
 pub(in crate::lower) use current_definitions::DefinitionOwner;
 mod family_calls;
 mod functions;
@@ -1410,6 +1411,8 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         if !matches!(node.operation(), dae::ExpressionOperation::Literal(_))
             && let Some(value) = self.exact_literal(expression, scalar)
         {
+            // A folded value is used by Real row arithmetic, so it rounds to the
+            // row format; Integer uses (indices, extents) issue exactly elsewhere.
             let result = self.constant(value, node.provenance().span())?;
             self.expression_cache.insert(key, result);
             return Ok(result);
@@ -1667,7 +1670,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             }
             solve::ScalarSlot::Time => self.emit(solve::LinearOp::LoadTime { dst })?,
             solve::ScalarSlot::Constant(value) => {
-                let value = self.issued_constant(value, span)?;
+                let value = self.issued_constant(value, false, span)?;
                 self.emit(solve::LinearOp::Const { dst, value })?;
                 self.ledger.set_real(dst, value)?;
             }
@@ -1698,46 +1701,6 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             None => None,
         };
         self.set_integer_register(dst, value)?;
-        Ok(dst)
-    }
-
-    /// The Real format the problem's rows are issued in.
-    pub(super) fn real_format(&self) -> solve::SolveRealFormat {
-        self.layout.pure_calls.borrow().arithmetic().real_format()
-    }
-
-    /// `value` as the problem's row arithmetic holds it (rounded to binary32
-    /// when the rows are binary32); a finite value beyond that format's range
-    /// is refused at its source.
-    fn issued_constant(&self, value: f64, span: Span) -> Result<f64, LowerError> {
-        let format = self.real_format();
-        let issued = format.issue(value).map_err(|overflow| {
-            LowerError::unsupported(
-                format!(
-                    "constant {} overflows the {:?} row arithmetic",
-                    overflow.value, overflow.format
-                ),
-                span,
-            )
-        })?;
-        // A whole-number constant is an Integer, a Boolean or an index as often
-        // as a Real; the row format holds it exactly or refuses it, never
-        // rounds it to a different whole number.
-        if value.is_finite() && value.fract() == 0.0 && issued != value {
-            return Err(LowerError::unsupported(
-                format!("whole-number constant {value} is not exactly a {format:?} value"),
-                span,
-            ));
-        }
-        Ok(issued)
-    }
-
-    fn constant(&mut self, value: f64, span: Span) -> Result<solve::Reg, LowerError> {
-        let value = self.issued_constant(value, span)?;
-        let dst = self.register(span)?;
-        self.emit(solve::LinearOp::Const { dst, value })?;
-        self.ledger.set_real(dst, value)?;
-        self.set_integer_register(dst, exact_i64(value))?;
         Ok(dst)
     }
 

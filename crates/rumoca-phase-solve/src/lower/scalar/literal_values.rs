@@ -59,7 +59,7 @@ impl<'dae> ScalarCompiler<'_, 'dae> {
         }
         let registers = values
             .into_iter()
-            .map(|value| self.constant(value, span))
+            .map(|value| self.integer_constant(value, span))
             .collect::<Result<Vec<_>, _>>()?;
         self.pack_registers(&registers, span).map(Some)
     }

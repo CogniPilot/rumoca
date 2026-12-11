@@ -210,7 +210,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let value = start
             .checked_add(scaled)
             .ok_or_else(|| LowerError::contract("range scalar addition overflow", span))?;
-        self.constant(integer_as_real(value, span)?, span)
+        self.integer_constant(integer_as_real(value, span)?, span)
     }
 
     pub(super) fn literal(
@@ -219,7 +219,9 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         span: Span,
     ) -> Result<solve::Reg, LowerError> {
         let value = match value {
-            dae::DaeLiteral::Real(value) => *value,
+            // A literal is used by Real row arithmetic (an Integer one under the
+            // implicit Integer-to-Real conversion), so it rounds to the row format.
+            dae::DaeLiteral::Real(value) => return self.constant(*value, span),
             dae::DaeLiteral::Integer(value) | dae::DaeLiteral::Enumeration(value) => {
                 integer_as_real(*value, span)?
             }
@@ -328,7 +330,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                     LowerError::contract("binder ordinal is out of range", span)
                 }
             })?;
-        self.constant(integer_as_real(value, span)?, span)
+        self.integer_constant(integer_as_real(value, span)?, span)
     }
 
     // SPEC_0021: Exception - exhaustive coordinate dispatch, including scoped binders.

@@ -116,18 +116,6 @@ fn binary32_rows_hold_constants_as_binary32_values() {
     lower_at(&scaled("1e39"), SolveRealFormat::Binary64).expect("1e39 fits binary64");
 }
 
-/// A whole-number constant (an Integer, a Boolean, an index) is never rounded
-/// to a different whole number: binary32 holds it exactly or refuses it.
-#[test]
-fn binary32_rows_refuse_a_whole_number_they_cannot_hold() {
-    let exact = lower_at(&scaled("16777216"), SolveRealFormat::Binary32).expect("2^24 is exact");
-    assert!(row_constants(&exact).contains(&16_777_216.0));
-    let error = lower_at(&scaled("16777217"), SolveRealFormat::Binary32)
-        .expect_err("2^24 + 1 is not a binary32 value");
-    assert!(error.contains("whole-number constant 16777217"), "{error}");
-    lower_at(&scaled("16777217"), SolveRealFormat::Binary64).expect("binary64 holds 2^24 + 1");
-}
-
 /// Row-format bounds (the finiteness clamp of an affine derivative) are the
 /// format's own largest finite value, so binary32 rows lower.
 #[test]
@@ -142,4 +130,71 @@ end Scaled;
 ";
     let binary32 = lower_at(source, SolveRealFormat::Binary32).expect("lower at binary32");
     assert!(!row_constants(&binary32).contains(&f64::MAX));
+}
+
+/// A Real constant rounds to binary32 even when it is a whole number: the
+/// speed of light issues as 299792448, not refused.
+#[test]
+fn binary32_rows_round_a_whole_real_constant() {
+    let binary32 =
+        lower_at(&scaled("299792458.0"), SolveRealFormat::Binary32).expect("a Real rounds");
+    let constants = row_constants(&binary32);
+    assert!(constants.contains(&299_792_448.0), "{constants:?}");
+    assert!(!constants.contains(&299_792_458.0), "{constants:?}");
+}
+
+/// An Integer literal bound to a Real (MSL writes `c = 299792458`) is a Real
+/// constant where it is used, after the implicit Integer-to-Real conversion,
+/// so binary32 rounds it rather than refusing it.
+#[test]
+fn binary32_rows_round_an_integer_literal_used_as_a_real() {
+    let source = "model Scaled
+  constant Real c = 299792458;
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = -x / c;
+end Scaled;
+";
+    let binary32 = lower_at(source, SolveRealFormat::Binary32).expect("a Real use rounds");
+    let constants = row_constants(&binary32);
+    assert_eq!(constants, vec![299_792_448.0], "{constants:?}");
+}
+
+/// An Integer literal in Real arithmetic is a Real where it is used (the
+/// implicit Integer-to-Real conversion), so binary32 rounds it.
+#[test]
+fn binary32_rows_round_an_integer_literal_in_real_arithmetic() {
+    let binary32 =
+        lower_at(&scaled("16777217"), SolveRealFormat::Binary32).expect("a Real use rounds");
+    let constants = row_constants(&binary32);
+    assert!(constants.contains(&16_777_216.0), "{constants:?}");
+    assert!(!constants.contains(&16_777_217.0), "{constants:?}");
+}
+
+/// An Integer used as an Integer (a function's Integer input) is never rounded
+/// to a different Integer: binary32 holds it exactly or refuses it.
+#[test]
+fn binary32_rows_refuse_an_integer_use_they_cannot_hold() {
+    let source = |n: &str| {
+        format!(
+            "function f
+  input Integer n;
+  input Real x;
+  output Real y;
+algorithm
+  y := x * n;
+end f;
+model Scaled
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = -1e-8 * f({n}, x);
+end Scaled;
+"
+        )
+    };
+    lower_at(&source("16777216"), SolveRealFormat::Binary32).expect("2^24 is exact");
+    let error = lower_at(&source("16777217"), SolveRealFormat::Binary32)
+        .expect_err("2^24 + 1 is not a binary32 value");
+    assert!(error.contains("Integer constant 16777217"), "{error}");
+    lower_at(&source("16777217"), SolveRealFormat::Binary64).expect("binary64 holds 2^24 + 1");
 }
