@@ -2,12 +2,10 @@ import {createServer} from 'node:https';
 import {createReadStream} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {extname, join, resolve, sep} from 'node:path';
-import {Readable} from 'node:stream';
 import {parseArgs} from 'node:util';
 import {pipeline} from 'node:stream/promises';
-import {describeSite, generatedRoots} from './site.mjs';
+import {describeSite} from './site.mjs';
 
-const remoteAssets = new URL('https://cognipilot.github.io/ocean_web/');
 const {positionals, values} = parseArgs({
   allowPositionals: true,
   options: {
@@ -19,8 +17,8 @@ const {positionals, values} = parseArgs({
 const [viewerPath, libraryPath, pagesPath] = positionals;
 const {host, cert, key} = values;
 const tls = cert && key ? {cert: await readFile(cert), key: await readFile(key)} : undefined;
-if (!viewerPath || !libraryPath || !cert || !key) {
-  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD [OCEAN_PAGES_BUILD] [--host ADDRESS] --cert FILE --key FILE');
+if (!viewerPath || !libraryPath || !pagesPath || !cert || !key) {
+  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER [--host ADDRESS] --cert FILE --key FILE');
 }
 
 const library = resolve(libraryPath);
@@ -43,19 +41,6 @@ async function sendFile(full, request, response, source) {
   });
   if (request.method === 'HEAD') response.end();
   else await pipeline(createReadStream(full), response);
-  return true;
-}
-
-async function remote(file, request, response) {
-  const url = new URL(remoteAssets);
-  url.pathname += file;
-  const asset = await fetch(url, {method: request.method, redirect: 'error', signal: AbortSignal.timeout(30000)});
-  if (!asset.ok) return false;
-  response.writeHead(asset.status, {
-    'Content-Type': asset.headers.get('content-type') ?? 'application/octet-stream', 'X-Sim-Source': 'ocean-web-pages',
-  });
-  if (asset.body) await pipeline(Readable.fromWeb(asset.body), response);
-  else response.end();
   return true;
 }
 
@@ -86,8 +71,6 @@ async function handle(request, response) {
         .end(request.method === 'HEAD' ? undefined : await entry.text());
       return;
     }
-    // Without a local copy, Ocean Web's generated folders come from its published site.
-    if (!site.hasGenerated && generatedRoots.includes(path.split('/')[0]) && await remote(path, request, response)) return;
   }
   response.writeHead(404).end('File not found');
 }
@@ -103,5 +86,5 @@ const listener = (request, response) => {
 const server = createServer(tls, listener);
 server.listen(port, host, () => {
   console.log('Open https://' + host + ':' + port + '/sim/');
-  console.log(site.hasGenerated ? 'Generated folders: ' + resolve(pagesPath) : 'Generated folders: Ocean Web’s published site');
+  console.log('Site version ' + site.version);
 });

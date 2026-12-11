@@ -56,6 +56,12 @@ async function served(path) {
   return {source: response.headers.get('x-sim-source'), bytes: Buffer.from(await response.arrayBuffer())};
 }
 
+// The server writes the site's version into every module address a page or
+// module loads (site.mjs). A file is compared as stored, before that.
+const version = /sailing-live\.mjs\?v=([0-9a-f]{16})"/.exec((await served('index.html')).bytes.toString('utf8'))?.[1];
+assert.ok(version, 'the entry page carries the site version');
+const unversioned = bytes => Buffer.from(bytes.toString('latin1').replaceAll('?v=' + version, ''), 'latin1');
+
 const count = {own: 0, unchanged: 0, edited: 0};
 for (const path of moved) {
   const here = await readFile(join(shell, path));
@@ -72,7 +78,7 @@ for (const path of moved) {
   }
   const response = await served(path);
   assert.equal(response.source, 'sim', path + ' is served from this package');
-  assert.ok(response.bytes.equals(here), path + ' is served as stored');
+  assert.ok(unversioned(response.bytes).equals(here), path + ' is served as stored');
 }
 for (const path of ['index.html', 'sailing-live.mjs', 'fleet-menu.mjs']) {
   assert.ok(!moved.includes(path), path + ' has not moved');

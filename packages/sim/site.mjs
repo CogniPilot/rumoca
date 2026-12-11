@@ -1,4 +1,5 @@
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {readdir, readFile, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -12,7 +13,7 @@ export const pinnedOcean = 'abbde1a61cb44de3579c8c23f4d504054557f307';
 
 // The folders Ocean Web's build generates: one runtime per system, plain and
 // for races, and the shared services. They are not in its checkout.
-export const generatedRoots = Object.freeze([
+const generatedRoots = Object.freeze([
   'world', 'sailing', 'sloop', 'submarine', 'flight', 'motorboat', 'whaler', 'habitat', 'microduck',
   'race-world', 'race-sailing', 'race-sloop', 'race-submarine', 'race-flight', 'race-motorboat',
   'race-whaler', 'race-habitat', 'electrode', 'network-config.json',
@@ -53,14 +54,33 @@ async function entryPage(viewer) {
   return replaceOnce(page, 'name="ocean-electrode-url" content=""', 'name="ocean-electrode-url" content="./electrode/"', 'electrode address');
 }
 
+// The pages and modules that carry the site's version in every address they
+// load a module or stylesheet from: the pages and modules beside the entry
+// page, the board's, the two FMI loader modules, and each generated runtime's
+// worker, which imports modules of the page. A browser then never mixes
+// modules of two deployments, however long it caches a file.
+const runtimeWorker = path => /^[^/]+\/ocean-world-worker\.mjs$/.test(path);
+const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^board\/[^/]+\.m?js$/.test(path)
+  || path === 'fmi3/instance.mjs' || path === 'fmi3/co-simulation.mjs' || runtimeWorker(path);
+
+function withVersion(path, text, version) {
+  // A runtime's worker: only the page's modules it imports. The files beside it are named by their digests
+  // or loaded by its own unversioned siblings, and a module must have one address.
+  if (runtimeWorker(path)) return text.replace(/(['"])(\.\.\/[^'"\s?]+\.m?js)(?:\?[^'"\s]*)?\1/g, '$1$2?v=' + version + '$1');
+  return path.endsWith('.html')
+    ? text.replace(/(<script\b[^>]*\bsrc=")([^"?]+\.m?js)(?:\?[^"]*)?"/g, '$1$2?v=' + version + '"')
+      .replace(/(<link\b[^>]*\bhref=")([^"?:]+\.css)(?:\?[^"]*)?"/g, '$1$2?v=' + version + '"')
+    : text.replace(/(['"])(\.{1,2}\/[^'"\s?]+\.m?js)(?:\?[^'"\s]*)?\1/g, '$1$2?v=' + version + '$1');
+}
+
 async function filesUnder(root, prefix = '') {
   const entries = await readdir(join(root, prefix), {recursive: true, withFileTypes: true});
   return entries.filter(entry => entry.isFile())
     .map(entry => join(entry.parentPath, entry.name).slice(root.length + 1).split(sep).join('/'));
 }
 
-// Describes /sim from this package, the pinned Ocean Web checkout and,
-// when given, a folder holding Ocean Web's generated folders.
+// Describes /sim from this package, the pinned Ocean Web checkout and a
+// folder holding Ocean Web's generated folders.
 export async function describeSite({ocean, generated}) {
   const checkout = resolve(ocean), viewer = join(checkout, 'viewer');
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
@@ -88,17 +108,33 @@ export async function describeSite({ocean, generated}) {
   // A file in this package replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
 
-  if (generated) {
-    const folder = resolve(generated);
-    for (const root of generatedRoots) {
-      const info = await stat(join(folder, root)).catch(() => null);
-      if (!info) throw new Error('The generated folder has no ' + root + '.');
-      for (const path of info.isFile() ? [root] : await filesUnder(folder, root)) add(path, {source: 'ocean-web-pages', file: join(folder, path)});
-    }
+  const folder = resolve(generated);
+  for (const root of generatedRoots) {
+    const info = await stat(join(folder, root)).catch(() => null);
+    if (!info) throw new Error('The generated folder has no ' + root + '.');
+    for (const path of info.isFile() ? [root] : await filesUnder(folder, root)) add(path, {source: 'ocean-web-pages', file: join(folder, path)});
+  }
+
+  // The version is a digest of everything published: the bytes of this
+  // package's and the checkout's files, and the names and sizes of the
+  // generated files, whose names already carry their digests.
+  const digest = createHash('sha256');
+  for (const path of [...entries.keys()].sort()) {
+    const entry = entries.get(path);
+    digest.update(path).update('\0');
+    if (entry.source === 'ocean-web-pages') digest.update(String((await stat(entry.file)).size));
+    else digest.update(await contentOf(entry));
+    digest.update('\0');
+  }
+  const version = digest.digest('hex').slice(0, 16);
+  for (const [path, entry] of entries) {
+    if (!versioned(path)) continue;
+    entries.set(path, {source: entry.source, unversioned: entry,
+      text: async () => withVersion(path, (await contentOf(entry)).toString('utf8'), version)});
   }
 
   return {
-    hasGenerated: Boolean(generated),
+    version,
     // The checkout's copy of a recording the library is relied on for.
     pinnedMusic: track => join(viewer, 'assets/audio', track),
     paths: () => [...entries.keys()].sort(),

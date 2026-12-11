@@ -38,13 +38,14 @@ const browser = await chromium.launch({
 });
 try {
   const page = await (await browser.newContext({viewport: {width: 960, height: 640}})).newPage();
-  const loaded = new Set(), failures = [];
+  const loaded = new Set(), failures = [], addresses = new Map();
   page.on('response', response => {
     // A blob is made by the page itself, not fetched from the host.
     const url = new URL(response.url());
     if (url.protocol === 'blob:' || url.origin !== origin) return;
     if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
     else loaded.add(url.pathname);
+    if (/\.m?js$/.test(url.pathname)) addresses.set(url.pathname, (addresses.get(url.pathname) ?? new Set()).add(url.search));
   });
   page.on('requestfailed', request => failures.push('failed ' + request.url()));
   page.on('pageerror', error => failures.push('page error ' + error.message));
@@ -67,6 +68,12 @@ try {
   assert.equal(outcome, 'started');
   assert.deepEqual(failures, [], 'every request of the Ocean start is answered');
   assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
+
+  // A module is loaded from one address: a second address would be a second copy of it with its own state.
+  const twice = [...addresses].filter(([, searches]) => searches.size > 1).map(([path, searches]) => path + ' as ' + [...searches].join(' and '));
+  assert.deepEqual(twice, [], 'no module is loaded from two addresses');
+  const stamped = [...addresses].filter(([, searches]) => [...searches][0].startsWith('?v=')).length;
+  assert.ok(stamped > 100, 'the modules carry the site version, ' + stamped + ' of ' + addresses.size);
 
   // The radio's recordings are published once, by the library, at the address the radio asks for.
   const radio = await (await fetch(origin + prefix + 'sim/music-radio.mjs')).text();
