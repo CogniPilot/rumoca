@@ -30,6 +30,7 @@
 //! - Structural parameters are identified before Flat is produced
 //! - Array sizes for for-loops can be computed at compile time
 
+mod constant_bindings;
 mod constant_collection;
 mod enum_context;
 mod function_bindings;
@@ -290,6 +291,10 @@ pub struct TypeChecker {
     /// effective instance type DefId.
     current_call_type_overrides: function_signatures::CallTypeOverrides,
     reachable_function_bindings: Option<Vec<function_bindings::FunctionBindingContext>>,
+    /// Package constants the checked model reads (MLS 4.4.4): a package
+    /// constant is not an instance component, so its binding is checked
+    /// here, in its own package scope, when a checked expression reaches it.
+    reachable_constant_bindings: Option<Vec<constant_bindings::ConstantRead>>,
     /// Type aliases whose targets could not be resolved during type-table
     /// construction (e.g. an MSL alias into a library that is not loaded).
     ///
@@ -326,6 +331,7 @@ impl TypeChecker {
             function_signatures: HashMap::new(),
             current_call_type_overrides: function_signatures::CallTypeOverrides::default(),
             reachable_function_bindings: None,
+            reachable_constant_bindings: None,
             deferred_alias_errors: HashMap::new(),
         }
     }

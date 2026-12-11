@@ -139,7 +139,7 @@ impl TypeChecker {
         }
     }
 
-    fn install_function_scope_hierarchy(
+    pub(crate) fn install_function_scope_hierarchy(
         &mut self,
         tree: &ClassTree,
         class: &ClassDef,
