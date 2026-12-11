@@ -29,14 +29,64 @@ const edits = new Map([
       "// The room is named within the page's world, so players in different worlds never share one.\n"
       + "export function joinFleetRoom(transport,config,title,callbacks,world=pageWorld()){\n  const name=worldChannel(world,title);\n"],
   ]],
+  // The picker serves every world: what it asks a world for, it asks through the world table.
+  ['fleet-menu.mjs', [
+    ["import {fleetProtocol} from './fleet-protocol.mjs';\nimport {harborMap} from './harbor-map.mjs';\nimport {chartNavigation} from './harbor-map-input.mjs';\n"
+      + "import {vehicleCatalog} from './vehicle-catalog.mjs';\nimport {fixedSpawnPoints} from './spawn-sites.mjs';\n",
+      "import {launchAddress,pageWorld,worldPicker,worldProtocol,worlds} from './worlds.mjs';\n"],
+    // Each world's protocol id and its own spawn points and map, read before the picker opens.
+    ["  const world=$('worldType'),oceanVehicles=[...vehicles.options],tumblehome=new Option(vehicleCatalog.onrt.label,vehicleCatalog.onrt.id);\n",
+      "  const world=$('worldType'),protocols={},pickers={};\n"
+      + "  for(const id of Object.keys(worlds)){protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}\n"
+      + "  const protocol=()=>protocols[world.value],elsewhere=()=>pageWorld()!==world.value;\n"],
+    ["    const points=fixedSpawnPoints(vehicles.value),previous=spawn.value;\n    mapped=world.value==='ocean'?points.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)):[];\n"
+      + "    const options=points.map(p=>new Option(p.label,p.id));\n"
+      + "    if(multi&&vehicles.value==='sub')options.push(new Option('Choose a cruiser hoist in this fleet…','choose-hoist'));\n"
+      + "    if(multi&&vehicles.value==='diver')options.push(new Option('Dive alongside a cruiser in this fleet…','choose-hoist'));\n",
+      "    const points=pickers[world.value].spawnPoints?.(vehicles.value,multi)??[],previous=spawn.value;\n"
+      + "    mapped=points.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y));\n"
+      + "    const options=points.map(p=>new Option(p.label,p.id));\n"],
+    ["      map=harborMap(canvas,null,null,null,undefined,mapLifetime.signal);\n      chartNavigation(canvas,map,id=>{mapChoice.value=id;drawMap();},mapLifetime.signal);\n",
+      "      map=pickers[world.value].map(canvas,id=>{mapChoice.value=id;drawMap();},mapLifetime.signal);\n"],
+    ["  let multi,discovery,rows=[],busy=false,inviteFull=false,oceanVehicle=vehicles.value;", "  let multi,discovery,rows=[],busy=false,inviteFull=false;"],
+    ["rows.find(row=>!row.id&&row.protocol===fleetProtocol&&row.count<10)", "rows.find(row=>!row.id&&row.protocol===protocol()&&row.count<10)"],
+    // A room in a world on another page is joined there, so its password is asked for there.
+    ["    const host=choice()==='host',locked=host?access.value==='private':privateRoom(target.room);",
+      "    const host=choice()==='host',locked=!elsewhere()&&(host?access.value==='private':privateRoom(target.room));"],
+    ["    const differentVersion=!host&&listed&&listed.protocol!==fleetProtocol;", "    const differentVersion=!host&&listed&&listed.protocol!==protocol();"],
+    ["    }else launch.textContent=world.value==='basin'?'Open model basin':world.value==='tunnel'?'Open wind tunnel':'Start simulation';\n    const chooseSpawn=world.value==='ocean'&&mapped.length>0;",
+      "    }else launch.textContent='Start simulation';\n    const chooseSpawn=mapped.length>0;"],
+    ["    vehicles.hidden=world.value==='tunnel';\n    dialog.querySelector('label[for=\"vehicleType\"]').hidden=vehicles.hidden;\n    vehicles.disabled=busy||vehicles.hidden;\n    $('entryModelTraining').hidden=vehicles.hidden;\n",
+      "    vehicles.disabled=busy;\n"],
+    ["    $('pickFleet').disabled=busy||world.value!=='ocean';", "    $('pickFleet').disabled=busy;"],
+    ["        radio.disabled=count===10||entry.protocol!==fleetProtocol;", "        radio.disabled=count===10||entry.protocol!==protocol();"],
+    ["        row.insertCell().textContent=entry.protocol!==fleetProtocol?", "        row.insertCell().textContent=entry.protocol!==protocol()?"],
+    // The list is the selected world's directory.
+    ["    observeDirectory({signal,onList:", "    observeDirectory({signal,world:world.value,onList:"],
+    ["    discovery?.abort();multi=requested&&world.value==='ocean';listSpawns();\n    for(const option of world.options)if(option.value!=='ocean')option.disabled=multi;\n",
+      "    discovery?.abort();multi=requested;listSpawns();\n"],
+    ["  world.onchange=()=>{\n    if(world.value==='basin'){\n      if(oceanVehicles.includes(vehicles.selectedOptions[0]))oceanVehicle=vehicles.value;\n      vehicles.replaceChildren(tumblehome);\n"
+      + "    }else if(!oceanVehicles.includes(vehicles.selectedOptions[0])){\n      vehicles.replaceChildren(...oceanVehicles);vehicles.value=oceanVehicle;\n    }\n"
+      + "    $('basinInfo').hidden=world.value!=='basin';mode(multi);\n  };\n",
+      "  world.onchange=()=>{directoryRows=[];serviceRows=[];mode(multi);};\n"],
+    // A world on another page starts there, alone or in the chosen room.
+    ["    if(!multi){dialog.close();finish({world:world.value,vehicle,spawnPoint:spawn.value});return;}",
+      "    if(!multi){\n      if(elsewhere()){location.assign(launchAddress(world.value,vehicle,spawn.value));return;}\n      dialog.close();finish({world:world.value,vehicle,spawnPoint:spawn.value});return;\n    }"],
+    ["    if(privateRoom(target.room)&&!password.value){",
+      "    if(elsewhere()){\n      location.assign(launchAddress(world.value,vehicle,spawnPoint,{room:target.room,fleet:target.fleet,name:target.named?.name,host:target.named?.host}));\n      return;\n    }\n"
+      + "    if(privateRoom(target.room)&&!password.value){"],
+  ]],
   // The server directory is kept per world.
   ['fleet-directory.mjs', [
+    // The protocol id comes from the world, not from Ocean's vehicle catalog.
+    ["import {fleetProtocol} from './fleet-protocol.mjs';\n", ''],
+    ["    send({...fleet,protocol:fleetProtocol},only);", "    void protocol.then(id=>send({...fleet,protocol:id},only)).catch(()=>{});"],
     ["import {defaultDiscoveryRelays,fleetNetwork} from './fleet-network.mjs';\n",
-      "import {defaultDiscoveryRelays,fleetNetwork} from './fleet-network.mjs';\nimport {pageWorld,worldChannel} from './worlds.mjs';\n"],
+      "import {defaultDiscoveryRelays,fleetNetwork} from './fleet-network.mjs';\nimport {pageWorld,worldChannel,worldProtocol} from './worlds.mjs';\n"],
     ["export function observeDirectory({signal,onList,getFleet,onStatus,network=fleetNetwork()}){\n  const topic=",
       "// The directory is kept per world: a page lists and announces only its own world's servers.\n"
       + "export function observeDirectory({signal,onList,getFleet,onStatus,network=fleetNetwork(),world=pageWorld()}){\n  const topic=worldChannel(world,"],
-    ["'ocean-web-public-fleets-v1';", "'ocean-web-public-fleets-v1');"],
+    ["'ocean-web-public-fleets-v1';", "'ocean-web-public-fleets-v1');\n  // A listing carries its world's protocol id, read once when this page announces a server.\n  const protocol=getFleet?worldProtocol(world):undefined;"],
   ]],
 ]);
 function edited(text, path) {
@@ -71,7 +121,7 @@ for (const path of moved) {
   assert.equal(response.source, 'sim', path + ' is served from this package');
   assert.ok(response.bytes.equals(here), path + ' is served as stored');
 }
-for (const path of ['index.html', 'sailing-live.mjs', 'fleet-menu.mjs']) {
+for (const path of ['index.html', 'sailing-live.mjs', 'fleet.mjs']) {
   assert.ok(!moved.includes(path), path + ' has not moved');
   assert.equal((await served(path)).source, 'ocean-web', path + ' is served from the pinned checkout');
 }

@@ -17,13 +17,16 @@ const {positionals, values} = parseArgs({
     host: {type: 'string', default: '127.0.0.1'},
     cert: {type: 'string'},
     key: {type: 'string'},
+    runtime: {type: 'string'},
   },
 });
 const [viewerPath, libraryPath, pagesPath] = positionals;
 const {host, cert, key} = values;
+// A runtime built by build-runtime.mjs, served at /sim/runtime/.
+const runtime = values.runtime ? resolve(values.runtime) : null;
 const tls = cert && key ? {cert: await readFile(cert), key: await readFile(key)} : undefined;
 if (!viewerPath || !libraryPath || !cert || !key) {
-  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD [OCEAN_PAGES_BUILD] [--host ADDRESS] --cert FILE --key FILE');
+  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD [OCEAN_PAGES_BUILD] [--host ADDRESS] [--runtime RUNTIME_BUILD] --cert FILE --key FILE');
 }
 
 const ocean = resolve(viewerPath);
@@ -128,9 +131,16 @@ async function handle(request, response) {
     if (await sendFile(library, file, request, response, 'library')) return;
   }
   if (url.pathname.startsWith('/sim/')) {
-    const file = decodeURIComponent(url.pathname.slice(5));
+    const path = decodeURIComponent(url.pathname.slice(5));
+    // A directory address is its index page.
+    const file = path.endsWith('/') ? path + 'index.html' : path;
     if (file.split('/').some(part => part === '..' || part.startsWith('.'))) {
       response.writeHead(404).end();
+      return;
+    }
+    if (runtime && file.startsWith('runtime/')) {
+      if (await sendFile(runtime, file.slice(8), request, response, 'runtime')) return;
+      response.writeHead(404).end('File not found');
       return;
     }
     if (moved.has(file)) {
