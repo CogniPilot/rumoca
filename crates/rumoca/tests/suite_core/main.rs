@@ -442,6 +442,7 @@ mod terminate_in_an_if_equation;
 mod terminate_when_regression;
 mod text_record_fields;
 mod tiered_models;
+mod time_event_at_a_clock_tick;
 mod time_event_when_activation;
 mod time_relation_at_a_sample_instant;
 mod top_level_package_constant_dimensions;

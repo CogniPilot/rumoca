@@ -45,6 +45,9 @@ pub struct ScalarEventProfile {
     /// The clocks of the walk's steps: an instant on which none of them ticks
     /// runs no step, so the clocked pass is skipped there.
     clock_walk_clocks: Vec<usize>,
+    /// The steps of every event, in order: the settles and, when the profile
+    /// has a clocked pass, the one walk between them.
+    event_steps: Vec<clock_walk::ClockedEventStep>,
     /// Destination and source of every pre binding, in binding order.
     pre_bindings: Vec<PreLane>,
     /// Event-entry storage for the C projection of this profile.
@@ -251,9 +254,8 @@ fn scalar_event_profile_inner(
     let iteration_lanes = iteration_lanes(discrete, layout, pre_bindings.len())?;
     let (pulse_rows, pulse_programs) = pulse_producers(discrete)?;
     let guarded_clocks = guarded_clocks(discrete, problem.clocks.periodic_event_schedules.len())?;
-    let clock_walk = clock_walk::derive(discrete)?;
-    let clocked_once = !clock_walk.is_empty();
-    let clock_walk_clocks = clock_walk::clocks(&clock_walk, discrete);
+    let clocked_pass = clock_walk::issue(discrete, problem)?;
+    let clocked_once = !clocked_pass.walk.is_empty();
     // Running the clocked pass once subsumes reusing its first result.
     let repeatable_guarded_rhs = !clocked_once && repeatable_guarded_rhs(problem);
     Ok(ScalarEventProfile {
@@ -263,8 +265,9 @@ fn scalar_event_profile_inner(
             .any(|role| matches!(role, DiscreteRowRole::QuotientMemory { .. })),
         seed_rows: seed_rows(problem)?,
         seeded_clock_literals,
-        clock_walk,
-        clock_walk_clocks,
+        clock_walk: clocked_pass.walk,
+        clock_walk_clocks: clocked_pass.clocks,
+        event_steps: clocked_pass.event_steps,
         surface: surface::SurfaceParameters::new(problem, &roots)?,
         roots,
         entry: entry::EventEntryStorage::new(

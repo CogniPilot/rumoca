@@ -65,7 +65,7 @@ static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, siz
 {%- if fmi.scalar_events %} bool rmc_domain[{{ [fmi.event_indicator_roots|length, 1]|max }}]; bool rmc_domain_valid; double rmc_indicator[{{ [fmi.event_indicator_roots|length, 1]|max }}];
 {%- if fmi.scalar_events.entry.scalar_count > 0 %} double rmc_entry_values[{{ fmi.scalar_events.entry.scalar_count }}];{% endif -%}
 {%- if fmi.scalar_events.time_events.clocks|length > 0 %} double rmc_clock_committed[{{ fmi.scalar_events.time_events.clocks|length }}];{% endif -%}
-{%- if fmi.scalar_events.clocked_once %} double rmc_walk_y[Y_LEN]; double rmc_walk_p[P_LEN]; bool rmc_walk_done;{% endif -%}
+{%- if fmi.scalar_events.clocked_once %} double rmc_walk_y[Y_LEN]; double rmc_walk_p[P_LEN];{% endif -%}
 {%- if fmi.scalar_events.entry.full_parameters %} double rmc_entry_p[P_LEN];{% endif %} bool rmc_entry_captured; bool rmc_initial_event; double rmc_scan; size_t rmc_override_root[{{ [fmi.scalar_events.roots|length, 1]|max }}]; double rmc_override_value[{{ [fmi.scalar_events.roots|length, 1]|max }}]; size_t rmc_override_count; size_t rmc_pass; double rmc_input_seen[{{ [fmi.scalar_events.discrete_input_runs.scalar_count, 1]|max }}]; bool rmc_right_valid; double rmc_anchor; double rmc_right; {{ sliding_modes_struct([fmi.event_indicator_roots|length, 1]|max) }} rmc_slide; bool rmc_slide_logged;{% endif -%}
 {%- endmacro %}
 
@@ -89,7 +89,7 @@ static inline double rmc_now(const ModelInstance* m) { return m->time; }
 {%- endmacro %}
 
 {%- macro event_reset(fmi) -%}
-{%- if fmi.scalar_events %} m->rmc_domain_valid=false; m->rmc_entry_captured=false; m->rmc_initial_event=false; m->rmc_override_count=0; m->rmc_scan=0.0; m->rmc_pass=0; m->rmc_right_valid=false;{% if fmi.scalar_events.clocked_once %} m->rmc_walk_done=false;{% endif %} {{ sliding_modes_reset("m->rmc_slide", [fmi.event_indicator_roots|length, 1]|max) }} m->rmc_slide_logged = false;{% endif -%}
+{%- if fmi.scalar_events %} m->rmc_domain_valid=false; m->rmc_entry_captured=false; m->rmc_initial_event=false; m->rmc_override_count=0; m->rmc_scan=0.0; m->rmc_pass=0; m->rmc_right_valid=false; {{ sliding_modes_reset("m->rmc_slide", [fmi.event_indicator_roots|length, 1]|max) }} m->rmc_slide_logged = false;{% endif -%}
 {%- if fmi.scalar_events and fmi.scalar_events.time_events.clocks|length > 0 %} for (size_t k = 0; k < {{ fmi.scalar_events.time_events.clocks|length }}; ++k) m->rmc_clock_committed[k] = -1.0;{% endif -%}
 {%- endmacro %}
 
@@ -195,25 +195,41 @@ static RMC_EVENT_FRAME {{ prefix }}Status rmc_clock_walk(ModelInstance* m, doubl
 }
 {%- endmacro %}
 
-{#- The clocked pass on an instant where one of its clocks ticks: save the
-    coordinates, seed the located relation memories, walk, and restore on
-    every exit before reporting the status. -#}
-{%- macro clock_walk(ev, prefix) %}
-    if (enable_clocked && m->rmc_pass == 0 && !m->rmc_walk_done && ({% for clock in ev.clock_walk_clocks %}m->p[rmc_clock_activation[{{ clock }}]] != 0.0{% if not loop.last %} || {% endif %}{% endfor %})) {
-        memcpy(m->rmc_walk_y, m->y, sizeof m->y);
-        memcpy(m->rmc_walk_p, m->p, sizeof m->p);
-        for (size_t k = 0; k < m->rmc_override_count; ++k) {
-            long memory = rmc_root_memory[m->rmc_override_root[k]];
-            if (memory >= 0) m->p[memory] = m->rmc_override_value[k];
-        }
-        m->rmc_walk_done = true;
-        walked = true;
-        {{ prefix }}Status status = rmc_clock_walk(m, gvalues);
-        memcpy(m->y, m->rmc_walk_y, sizeof m->y);
-        memcpy(m->p, m->rmc_walk_p, sizeof m->p);
-        if (status != {{ prefix }}OK) return status;
+{#- The issued ClockWalk step (clock_walk.rs ClockedEventStep): on an instant
+    where one of its clocks ticks, walk the clocked pass once on a work image
+    of the settled coordinate, with the pre lanes at the event entry and the
+    located relation memories seeded, then restore the coordinates on every
+    exit and commit the guarded owners of the clocks that ticked. -#}
+{%- macro clocked_pass(ev, prefix) %}
+{%- set nguard = ev.guarded_targets|length %}
+static {{ prefix }}Status rmc_clocked_pass(ModelInstance* m) {
+    if (!({% for clock in ev.clock_walk_clocks %}m->p[rmc_clock_activation[{{ clock }}]] != 0.0{% if not loop.last %} || {% endif %}{% endfor %})) return {{ prefix }}OK;
+    double gvalues[{{ [nguard, 1]|max }}];
+    memcpy(m->rmc_walk_y, m->y, sizeof m->y);
+    memcpy(m->rmc_walk_p, m->p, sizeof m->p);
+{{- entry_transfer(ev.entry.seed_history, "p") }}
+    for (size_t k = 0; k < m->rmc_override_count; ++k) {
+        long memory = rmc_root_memory[m->rmc_override_root[k]];
+        if (memory >= 0) m->p[memory] = m->rmc_override_value[k];
     }
+    {{ prefix }}Status status = rmc_clock_walk(m, gvalues);
+    memcpy(m->y, m->rmc_walk_y, sizeof m->y);
+    memcpy(m->p, m->rmc_walk_p, sizeof m->p);
+    if (status != {{ prefix }}OK) return status;
+{%- for run in ev.guarded_clock_runs %}
+{%- set end = nguard if loop.last else ev.guarded_clock_runs[loop.index][0] %}
+{%- if run[1] is not none %}
+    if (m->p[rmc_clock_activation[{{ run[1] }}]] != 0.0) {
+{%- for g in range(run[0], end) %}
+        m->{{ ev.guarded_targets[g].column }}[{{ ev.guarded_targets[g].index }}] = gvalues[{{ g }}];
+{%- endfor %}
+    }
+{%- endif %}
+{%- endfor %}
+    return {{ prefix }}OK;
+}
 {%- endmacro %}
+
 
 {%- macro discrete_input_history(inputs) %}
 /* The discrete inputs as the last event saw them. */
@@ -611,7 +627,6 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     };
     static const bool gin_y[{{ nguard }}] = { {% for slot in ev.guarded_targets %}{{ "true" if slot.column == "y" else "false" }},{% endfor %} };
     double gvalues[{{ nguard }}];
-    bool walked = false; (void)walked;
     if (!memories_only) {
 {%- for program in guarded_programs %}
 {%- if ev.guarded_clocks[program.output_indices[0]] is none %}
@@ -620,9 +635,6 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     }
 {%- endif %}
 {%- endfor %}
-{%- if ev.clocked_once %}
-{{ clock_walk(ev, prefix) }}
-{%- endif %}
     }
 {%- endif %}
 {%- if ndisc > 0 %}
@@ -647,7 +659,7 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
         for (size_t run = 0; run + 1 < sizeof(runs)/sizeof(runs[0]); ++run) {
             long clock = runs[run].clock;
 {%- if ev.clocked_once %}
-            if (clock >= 0 && (!walked || m->p[rmc_clock_activation[clock]] == 0.0)) continue;
+            if (clock >= 0) continue;
 {%- else %}
             if (clock >= 0 && (!enable_clocked || m->rmc_pass != 0 || m->p[rmc_clock_activation[clock]] == 0.0)) continue;
 {%- endif %}
@@ -661,6 +673,9 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
 {%- endif %}
     return {{ prefix }}OK;
 }
+{%- if ev.clocked_once %}
+{{ clocked_pass(ev, prefix) }}
+{%- endif %}
 
 {%- if ev.pulse_rows|length > 0 %}
 /* discrete_rows.rs release_condition_pulses: evaluate the issued pulse
@@ -1032,10 +1047,10 @@ static {{ prefix }}Status rmc_event_pass(ModelInstance* m, bool* changed) {
     return {{ prefix }}OK;
 }
 
-/* relation_memory.rs apply_projected_event_update, eval_event_actions, and
-   component.rs commit_event_runtime_state. Pre values are seeded from the
-   event entry; each later pass reads the previous pass (Appendix B). */
-static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canonicalize) {
+/* relation_memory.rs apply_projected_event_update: the event passes to their
+   fixed point. Pre values are seeded from the event entry; each later pass
+   reads the previous pass (Appendix B). */
+static {{ prefix }}Status rmc_event_settle(ModelInstance* m) {
 {{- entry_transfer(ev.entry.seed_history, "p") }}
     bool settled = false;
     RmcSurface surface = {0};
@@ -1056,6 +1071,19 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
     }
     rmc_surface_close(&surface);
     if (!settled) { RMC_LOG(m, "event update iteration did not converge"); return {{ prefix }}Error; }
+    return {{ prefix }}OK;
+}
+
+/* The issued event steps (clock_walk.rs ClockedEventStep), then
+   eval_event_actions and component.rs commit_event_runtime_state. */
+static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canonicalize) {
+{%- for step in ev.event_steps %}
+{%- if step == "Settle" %}
+    if (rmc_event_settle(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- elif step == "ClockWalk" %}
+    if (rmc_clocked_pass(m) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- else %}{{ fail("unsupported-feature:fmi.c.event-step " ~ step) }}{% endif %}
+{%- endfor %}
 {%- if ev.condition_memories|length > 0 %}
     /* solve_events.rs event_action_params: actions read each condition memory
        at its event-entry value. */
@@ -1108,9 +1136,6 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
 static {{ prefix }}Status rmc_event_iterate(ModelInstance* m, bool canonicalize) {
     {{ prefix }}Status status = rmc_event_iterate_passes(m, canonicalize);
     rmc_clear_clock_lanes(m);
-{%- if ev.clocked_once %}
-    m->rmc_walk_done = false;
-{%- endif %}
     m->rmc_pass = 0;
     return status;
 }

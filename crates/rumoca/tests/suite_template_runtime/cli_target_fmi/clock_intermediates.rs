@@ -3,11 +3,13 @@
 //! reads it, on the reader's clock only, and never commits it.
 //!
 //! Each case steps the fmi3 Co-Simulation component every 0.05 s for 1.0 s
-//! and compares three variables with the `rumoca sim` trace at those points,
-//! bit for bit: a producer `a`, a reader `r`, and the intermediate `k` it
-//! reads at the same tick. A stale read lags one tick. The clocked pass runs
-//! once per tick, as the runtime solves a clock partition once per tick: the
-//! driver counts the walks the component performs and expects one per tick.
+//! and compares three variables at those points, bit for bit, with expected
+//! values each case writes as a formula: a producer, a reader `r`, and the
+//! intermediate `k` it reads at the same tick. Each formula was checked
+//! against the `rumoca sim` trace of its model when the case was written; the
+//! cases do not run the simulation. A stale read lags one tick. The clocked
+//! pass runs once per tick, as the runtime solves a clock partition once per
+//! tick: the driver counts the walks the component performs.
 
 use super::*;
 
@@ -19,6 +21,7 @@ fn assert_component_trace(
     model: &str,
     names: [&str; 3],
     expected: &Trace,
+    walks: usize,
     refreshes: usize,
 ) {
     let work = tempdir().unwrap();
@@ -55,7 +58,7 @@ fn assert_component_trace(
             .replace("@R@", reference(names[1]))
             .replace("@K@", reference(names[2]))
             .replace("@EXPECTED@", &rows)
-            .replace("@WALKS@", "11")
+            .replace("@WALKS@", &walks.to_string())
             .replace("@REFRESHES@", &refreshes.to_string()),
     )
     .unwrap();
@@ -79,7 +82,7 @@ fn assert_component_trace(
 /// globals the driver reads.
 fn count_walks(implementation: &std::path::Path) {
     let source = fs::read_to_string(implementation).unwrap();
-    let walk = "        memcpy(m->rmc_walk_y, m->y, sizeof m->y);";
+    let walk = "    memcpy(m->rmc_walk_y, m->y, sizeof m->y);";
     // Declared ahead of the walk, the first function that counts.
     let walk_function = "static RMC_EVENT_FRAME fmi3Status rmc_clock_walk(";
     assert_eq!(
@@ -91,7 +94,7 @@ fn count_walks(implementation: &std::path::Path) {
     assert_eq!(source.matches(walk_function).count(), 1);
     let refresh = "        double ivalues[";
     let counted = source
-        .replace(walk, &format!("        ++rmc_walks;\n{walk}"))
+        .replace(walk, &format!("    ++rmc_walks;\n{walk}"))
         .replace(refresh, &format!("        ++rmc_refreshes;\n{refresh}"))
         .replace(
             walk_function,
@@ -109,7 +112,14 @@ fn generated_fmi_refreshes_clock_intermediates_before_their_readers() {
         let r = (2 * (i / 4) + 2) as f64;
         (a, r, a as i64 + 1)
     });
-    assert_component_trace(TICK_REFRESH, "TickRefresh", ["a", "r", "k"], &expected, 6);
+    assert_component_trace(
+        TICK_REFRESH,
+        "TickRefresh",
+        ["a", "r", "k"],
+        &expected,
+        11,
+        6,
+    );
 }
 
 /// Thirty-three links `k_i = integer(r_{i-1}) + 1`, each read by its own
@@ -128,6 +138,7 @@ fn generated_fmi_walks_a_chain_deeper_than_the_round_cap() {
         "DeepChain",
         ["r0", "r33", "k33"],
         &expected,
+        11,
         33 * 11,
     );
 }
@@ -143,7 +154,7 @@ fn generated_fmi_walks_on_ticks_only_when_an_intermediate_reads_time() {
         let a = if i >= 6 { 2.0 } else { 0.0 };
         (a, (i / 2) as f64, (i / 2) as i64)
     });
-    assert_component_trace(TIME_READ, "TimeRead", ["a", "r", "k"], &expected, 11);
+    assert_component_trace(TIME_READ, "TimeRead", ["a", "r", "k"], &expected, 11, 11);
 }
 
 const TIME_READ: &str = r#"
@@ -236,7 +247,7 @@ int main(void) {
         CHECK(!terminate);
         time = last;
     }
-    /* Eleven ticks over [0, 1]: one clocked walk each. */
+    /* One clocked walk per tick over [0, 1]. */
     if (rmc_walks != @WALKS@) {
         fprintf(stderr, "%lu clocked walks, expected @WALKS@\n", rmc_walks);
         return 1;
@@ -272,9 +283,93 @@ fn generated_fmi_restores_the_coordinates_before_reporting_a_walk_status() {
     assert_eq!(implementation.matches(call).count(), 1);
     let (before, after) = implementation.split_once(call).unwrap();
     assert!(before.ends_with(
-        "memcpy(m->rmc_walk_y, m->y, sizeof m->y);\n        memcpy(m->rmc_walk_p, m->p, sizeof m->p);\n        for (size_t k = 0; k < m->rmc_override_count; ++k) {\n            long memory = rmc_root_memory[m->rmc_override_root[k]];\n            if (memory >= 0) m->p[memory] = m->rmc_override_value[k];\n        }\n        m->rmc_walk_done = true;\n        walked = true;\n        "
+        "    for (size_t k = 0; k < m->rmc_override_count; ++k) {\n        long memory = rmc_root_memory[m->rmc_override_root[k]];\n        if (memory >= 0) m->p[memory] = m->rmc_override_value[k];\n    }\n    "
+    ));
+    assert!(before.contains(
+        "    memcpy(m->rmc_walk_y, m->y, sizeof m->y);\n    memcpy(m->rmc_walk_p, m->p, sizeof m->p);\n"
     ));
     assert!(after.starts_with(
-        "\n        memcpy(m->y, m->rmc_walk_y, sizeof m->y);\n        memcpy(m->p, m->rmc_walk_p, sizeof m->p);\n        if (status != fmi3OK) return status;\n"
+        "\n    memcpy(m->y, m->rmc_walk_y, sizeof m->y);\n    memcpy(m->p, m->rmc_walk_p, sizeof m->p);\n    if (status != fmi3OK) return status;\n"
     ));
 }
+
+/// An unclocked `when x >= 0` sets `b` at the state event t = 0.2, where the
+/// 0.2 s clock ticks, and the tick reads `k = integer(b) + 1`. The two share
+/// one event, and the simulation solves its equations together (the
+/// suite_core row `time_event_at_a_clock_tick`), so that tick already reads
+/// b = 5: r = 6 from 0.2 on. A walk that ran before the unclocked owners
+/// settled would read b = 0 and hold r = 1 until the tick at 0.4.
+#[test]
+fn generated_fmi_tick_reads_an_unclocked_owner_of_the_same_instant() {
+    let expected: Trace = std::array::from_fn(|i| match i {
+        0..4 => (0.0, 1.0, 1),
+        4..8 => (5.0, 6.0, 6),
+        _ => (5.0, 11.0, 6),
+    });
+    assert_component_trace(
+        STATE_AND_TICK,
+        "StateAndTick",
+        ["b", "r", "k"],
+        &expected,
+        6,
+        6,
+    );
+}
+
+const STATE_AND_TICK: &str = r#"
+model StateAndTick
+  Real x(start = -0.2, fixed = true);
+  discrete Real b(start = 0, fixed = true);
+  discrete Real r(start = 0, fixed = true);
+  Integer k;
+equation
+  der(x) = 1;
+  when x >= 0 then
+    b = pre(b) + 5;
+  end when;
+  k = integer(b) + 1;
+  when sample(0, 0.2) then
+    r = k + pre(b);
+  end when;
+end StateAndTick;
+"#;
+
+/// The same reader where a time relation switches `b` at 0.4, on a tick. The
+/// component observes a scheduled instant that coincides with a tick on its
+/// pre-event side, so `b` would switch one tick late and the intermediate
+/// would carry the late value into `r`. The profile refuses the model rather
+/// than print that trace.
+#[test]
+fn generated_fmi_refuses_an_intermediate_read_on_a_tick_at_a_time_event() {
+    let compiled = rumoca::Compiler::new()
+        .model("EventAndTick")
+        .compile_str(EVENT_AND_TICK, "EventAndTick.mo")
+        .unwrap();
+    let work = tempdir().unwrap();
+    let error =
+        rumoca::compile_packaged_target(&compiled, "EventAndTick", "fmi3", work.path().join("out"))
+            .expect_err("the profile refuses the model");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("coincides with a scheduled time event"),
+        "{message}"
+    );
+}
+
+const EVENT_AND_TICK: &str = r#"
+model EventAndTick
+  Real x(start = 0, fixed = true);
+  discrete Real b(start = 0, fixed = true);
+  discrete Real r(start = 0, fixed = true);
+  Integer k;
+equation
+  der(x) = 1;
+  when time >= 0.4 then
+    b = pre(b) + 5;
+  end when;
+  k = integer(b) + 1;
+  when sample(0, 0.2) then
+    r = k;
+  end when;
+end EventAndTick;
+"#;
