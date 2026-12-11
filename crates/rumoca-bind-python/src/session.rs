@@ -270,3 +270,19 @@ pub fn validate_source(
     let _ = model;
     crate::diagnostics_for_source(source, filename.unwrap_or("input.mo"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Session;
+
+    /// `Session(numerics=...)` reaches the compile session: user documents may
+    /// load the embedded numerics packages exactly when the switch is on.
+    #[test]
+    fn the_numerics_switch_reaches_the_compile_session() {
+        for numerics in [false, true] {
+            let session = Session::build(Vec::new(), numerics);
+            assert_eq!(session.numerics, numerics);
+            assert_eq!(session.session.user_numerics(), numerics);
+        }
+    }
+}
