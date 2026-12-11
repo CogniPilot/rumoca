@@ -64,10 +64,10 @@ impl SolveVisitor for RowConstantArithmetic {
 }
 
 /// A family's constant at a point is base + Σ position · stride (positions are
-/// zero-based along each dimension, summed in dimension order, as the evaluator
-/// expands it). At binary32 every such value must be a binary32 value, and the
-/// format's own evaluation of that sum must give it exactly; otherwise the
-/// family is refused, never rounded.
+/// zero-based along each dimension; the evaluator sums the strides per dimension,
+/// a printed kernel adds one stride term at a time). At binary32 the exact value
+/// must be a binary32 value and the kernel's binary32 evaluation must give it
+/// bit for bit; otherwise the family is refused, never rounded.
 fn check_family_constants(
     format: SolveRealFormat,
     domain: &StructuredIndexDomain,
@@ -104,11 +104,17 @@ fn check_family_constants(
             continue;
         }
         loop {
+            // The value the evaluator expands (strides summed per dimension)...
             let mut exact = *base;
-            let mut narrow = *base as f32;
             for (position, step) in point.iter().zip(&per_dimension) {
                 exact += *position as f64 * step;
-                narrow += *position as f32 * *step as f32;
+            }
+            // ...and the value a printed kernel computes in the format, one
+            // stride term at a time in their issued order.
+            let mut narrow = *base as f32;
+            for term in &stride.terms {
+                let position = point.get(term.dimension).copied().unwrap_or(0);
+                narrow += position as f32 * term.stride as f32;
             }
             if !format.represents(exact) || f64::from(narrow).to_bits() != exact.to_bits() {
                 return Err(refused(&point));
@@ -193,5 +199,53 @@ mod tests {
         };
         assert_eq!(point, &vec![1], "the first inexact point");
         family(SolveRealFormat::Binary64, 0.1).expect("binary64 holds the f64 sums");
+    }
+}
+
+#[cfg(test)]
+mod term_order_tests {
+    use super::*;
+    use crate::AffineStencilConstStrideTerm;
+    use rumoca_core::StructuredIndexBinder;
+
+    /// Two stride terms on one dimension (0.1 then -0.1) sum to zero, so the
+    /// evaluator's value is the base at every point. A kernel that adds them one
+    /// at a time in binary32 rounds k·0.1 first, so the family is refused.
+    #[test]
+    fn binary32_checks_the_kernels_term_by_term_sum() {
+        let domain = StructuredIndexDomain {
+            binders: vec![StructuredIndexBinder {
+                provenance: rumoca_core::IndexBinderProvenance::Generated,
+                id: 0,
+                display_name: "i".to_string(),
+                lower: 1,
+                upper: 64,
+                step: 1,
+            }],
+        };
+        let terms = |strides: &[f64]| AffineStencilConstStride {
+            op_position: 0,
+            terms: strides
+                .iter()
+                .map(|&stride| AffineStencilConstStrideTerm {
+                    dimension: 0,
+                    stride,
+                })
+                .collect(),
+        };
+        let check = |stride: AffineStencilConstStride| {
+            check_family_constants(
+                SolveRealFormat::Binary32,
+                &domain,
+                &[
+                    LinearOp::Const { dst: 0, value: 1.0 },
+                    LinearOp::StoreOutput { src: 0 },
+                ],
+                &[stride],
+                Span::DUMMY,
+            )
+        };
+        check(terms(&[0.5, -0.5])).expect("k/2 - k/2 is exact in binary32");
+        check(terms(&[0.1, -0.1])).expect_err("binary32 rounds k·0.1 before it cancels");
     }
 }
