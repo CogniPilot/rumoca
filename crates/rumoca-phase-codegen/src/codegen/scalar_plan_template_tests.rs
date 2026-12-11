@@ -443,3 +443,38 @@ op:{{ op is mapping }}:{% for key in op %}{{ key }}={{ op[key] is defined }},{% 
     );
     assert!(ops[5].contains("src=true,output_index=true"), "{rendered}");
 }
+
+/// The MLIR refusal of a row the scalar lowering cannot expand names the
+/// source span of that row's equation, not a row index.
+#[test]
+fn an_unlowerable_mlir_row_is_refused_at_its_equation() {
+    let span = rumoca_core::Span::from_offsets(
+        rumoca_core::SourceId::from_source_name("unlowerable_row.mo"),
+        10,
+        42,
+    );
+    let row = vec![
+        solve::LinearOp::Const { dst: 0, value: 0.0 },
+        solve::LinearOp::TableNextEvent {
+            dst: 1,
+            table_id: 0,
+            time: 0,
+        },
+        solve::LinearOp::StoreOutput { src: 1 },
+    ];
+    let error = super::solve_lazy::scalar_lowered_rows(vec![row], &[span], None, "mlir")
+        .expect_err("a table event has no scalar expansion");
+    let CodegenError::SolveScalarizationFailed {
+        message,
+        span: Some(located),
+    } = &error
+    else {
+        panic!("the refusal lost its span: {error}");
+    };
+    assert_eq!(*located, span);
+    assert!(
+        message.starts_with("unsupported-feature:mlir.unlowerable-row:")
+            && message.contains("TableNextEvent"),
+        "{message}"
+    );
+}

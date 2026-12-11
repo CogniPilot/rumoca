@@ -83,12 +83,14 @@ fn mlir_prints_a_function_call_inlined_from_the_models_call_owners() {
     );
 }
 
-/// A function whose output is reassigned in a branch keeps assigned state,
-/// which has no scalar expansion yet, so the MLIR target refuses the model at
-/// admission, before anything is printed. The assigned-state lowering turns
-/// this into a printed row.
+/// Solve lowering issues this function's branch as a `FunctionConditional`
+/// directly in the derivative row, and the scalar lowering has no arm for one
+/// that is already in the row, so the MLIR target refuses the model at
+/// admission, before anything is printed. (The body holds no assigned state.)
+/// Passing such a conditional through the lowering turns this into a printed
+/// row.
 #[test]
-fn mlir_refuses_a_call_whose_body_keeps_assigned_state() {
+fn an_in_row_function_conditional_is_refused_at_admission() {
     // The relation is inside the function body, so it generates no event.
     const CLIPPED: &str = r#"
 function clip
@@ -111,7 +113,7 @@ end Clipped;
         .compile_str(CLIPPED, "MlirClipped.mo")
         .unwrap_or_else(|error| panic!("Clipped compiles: {error:?}"));
     let error = rumoca::render_target_files(&compiled, "Clipped", "mlir", None)
-        .expect_err("a body with assigned state has no scalar expansion yet");
+        .expect_err("the lowering does not yet pass an in-row conditional through");
     let message = format!("{error:#}");
     assert!(
         message.contains("unsupported-feature:scalar.derivative_rhs"),

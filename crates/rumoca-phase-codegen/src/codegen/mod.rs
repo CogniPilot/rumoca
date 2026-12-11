@@ -503,9 +503,7 @@ fn partition_view(
         }
         match cached.get_or_init(|| partition_json(&block, fallback, &rows)) {
             Ok(value) => value.get_attr(key).ok(),
-            Err(error) => Some(Value::from(
-                render_err(error.to_string()).with_source(error.clone()),
-            )),
+            Err(error) => Some(Value::from(dae_diagnostics::located_render_error(error))),
         }
     })
 }
@@ -520,6 +518,7 @@ fn partition_json(
         RowForm::AsIssued => partition.fallback_programs,
         RowForm::Scalar(calls) => solve_lazy::scalar_lowered_rows(
             partition.fallback_programs,
+            &partition.fallback_program_spans,
             calls
                 .as_ref()
                 .and_then(solve_lazy::SolveRenderHandle::inlined_pure_calls),

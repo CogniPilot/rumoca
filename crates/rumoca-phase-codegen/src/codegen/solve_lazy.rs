@@ -822,21 +822,30 @@ pub(super) fn scalar_lowered_block(
 /// name, so the template never meets an op it has no arm for.
 pub(super) fn scalar_lowered_rows(
     rows: Vec<Vec<solve::LinearOp>>,
+    spans: &[rumoca_core::Span],
     pure_calls: Option<&solve::SolvePureCallTable>,
     target: &str,
 ) -> Result<Vec<Vec<solve::LinearOp>>, CodegenError> {
+    if rows.len() != spans.len() {
+        return Err(CodegenError::template(
+            "scalar rows and their source spans are not aligned",
+        ));
+    }
     rows.into_iter()
-        .enumerate()
-        .map(|(index, row)| {
+        .zip(spans)
+        .map(|(row, span)| {
             rumoca_eval_solve::lower_scalar_ops(&row, pure_calls).ok_or_else(|| {
                 let ops = row
                     .iter()
                     .map(solve::LinearOp::kind_name)
                     .collect::<std::collections::BTreeSet<_>>();
-                CodegenError::template(format!(
-                    "unsupported-feature:{target}.unlowerable-row: row {index} cannot be \
-                     lowered to scalar operations (ops: {ops:?})"
-                ))
+                CodegenError::SolveScalarizationFailed {
+                    message: format!(
+                        "unsupported-feature:{target}.unlowerable-row: this equation cannot \
+                         be lowered to scalar operations (ops: {ops:?})"
+                    ),
+                    span: Some(*span),
+                }
             })
         })
         .collect()

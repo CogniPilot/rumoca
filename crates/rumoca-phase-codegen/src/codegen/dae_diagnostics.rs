@@ -56,6 +56,24 @@ fn semantic_error(error: &minijinja::Error) -> Option<&TemplateSemanticError> {
     None
 }
 
+/// The render error for a lazily built view that failed. A refusal that
+/// carries its equation's source span fails the render at that span, as
+/// `fail_at` does, so the diagnostic points at the model; any other error
+/// keeps its message.
+pub(super) fn located_render_error(error: &CodegenError) -> minijinja::Error {
+    let message = error.to_string();
+    let base = minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, message.clone());
+    match error {
+        CodegenError::SolveScalarizationFailed {
+            span: Some(span), ..
+        } => base.with_source(TemplateSemanticError {
+            message,
+            span: *span,
+        }),
+        _ => base.with_source(error.clone()),
+    }
+}
+
 /// Fail template rendering at an exact checked-IR provenance span.
 ///
 /// This preserves the target-neutral capability message while diagnostics
