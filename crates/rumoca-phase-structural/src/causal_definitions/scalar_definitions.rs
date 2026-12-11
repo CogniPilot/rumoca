@@ -13,7 +13,7 @@ pub(super) fn append_indexed_aliases<'dae>(
         .iter()
         .map(|(_, target, _)| target.index())
         .collect::<HashSet<_>>();
-    let mut counts = HashMap::<u32, usize>::new();
+    let mut counts = HashMap::<u32, usize>::default();
     for (_, target, _) in &aliases {
         *counts.entry(target.index()).or_default() += 1;
     }
@@ -37,7 +37,7 @@ pub(super) fn derive_scalar_definitions<'dae>(
     HashSet<u32>,
 ) {
     let mut candidates = Vec::new();
-    let mut counts = HashMap::<(u32, u32), usize>::new();
+    let mut counts = HashMap::<(u32, u32), usize>::default();
     for owner in view.continuous_owners() {
         let dae::ContinuousOwnerView::Residual { id, equation } = owner else {
             continue;
