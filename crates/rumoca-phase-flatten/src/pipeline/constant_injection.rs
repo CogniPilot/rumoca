@@ -584,6 +584,38 @@ pub(crate) fn eval_const_real_function_with_scope(
     }
 }
 
+/// The negation of a constant operand. A negated literal folds; a negated
+/// compound constant expression (`-a/2`, `-(a + b)`) is kept as the operator
+/// over its constant operand, like `not` and the binary operators
+/// (MLS 3.7 §3.5). A negated non-numeric literal is not a constant.
+fn negated_constant(
+    operand: rumoca_core::Expression,
+    span: rumoca_core::Span,
+) -> Option<rumoca_core::Expression> {
+    match operand {
+        rumoca_core::Expression::Literal {
+            value: Literal::Real(v),
+            ..
+        } => Some(rumoca_core::Expression::Literal {
+            value: Literal::Real(-v),
+            span,
+        }),
+        rumoca_core::Expression::Literal {
+            value: Literal::Integer(v),
+            ..
+        } => Some(rumoca_core::Expression::Literal {
+            value: Literal::Integer(-v),
+            span,
+        }),
+        rumoca_core::Expression::Literal { .. } => None,
+        operand => Some(rumoca_core::Expression::Unary {
+            op: OpUnary::Minus,
+            rhs: Box::new(operand),
+            span,
+        }),
+    }
+}
+
 pub(crate) fn try_eval_const_flat_expr_with_scope(
     expr: &ast::Expression,
     ctx: &Context,
@@ -601,23 +633,16 @@ pub(crate) fn try_eval_const_flat_expr_with_scope(
             op: OpUnary::Minus,
             rhs,
             ..
-        } => match try_eval_const_flat_expr_with_scope(rhs, ctx, scope)? {
-            rumoca_core::Expression::Literal {
-                value: Literal::Real(v),
-                ..
-            } => Some(rumoca_core::Expression::Literal {
-                value: Literal::Real(-v),
-                span: expr.span(),
-            }),
-            rumoca_core::Expression::Literal {
-                value: Literal::Integer(v),
-                ..
-            } => Some(rumoca_core::Expression::Literal {
-                value: Literal::Integer(-v),
-                span: expr.span(),
-            }),
-            _ => None,
-        },
+        } => negated_constant(
+            try_eval_const_flat_expr_with_scope(rhs, ctx, scope)?,
+            expr.span(),
+        ),
+        // Unary plus is the identity on a constant operand (MLS 3.7 §3.4).
+        ast::Expression::Unary {
+            op: OpUnary::Plus,
+            rhs,
+            ..
+        } => try_eval_const_flat_expr_with_scope(rhs, ctx, scope),
         // MLS 3.7 §3.5: `not` of a constant expression is a constant
         // expression, kept as the operator over its constant operand like a
         // binary operator below.

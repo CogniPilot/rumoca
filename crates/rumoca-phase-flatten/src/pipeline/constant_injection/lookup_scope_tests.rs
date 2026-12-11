@@ -228,6 +228,37 @@ fn const_array_builtin_lowers_to_array_literal() {
     assert_eq!(elements.len(), 2);
 }
 
+/// A negated compound constant expression stays the operator over its
+/// constant operand instead of dropping the whole constant (`-(2 * 3)`).
+#[test]
+fn const_negation_of_a_compound_operand_keeps_the_operator() {
+    let product = ast::Expression::Binary {
+        op: OpBinary::Mul,
+        lhs: Arc::new(real_expr("2.0")),
+        rhs: Arc::new(real_expr("3.0")),
+        span: rumoca_core::Span::DUMMY,
+    };
+    let negated = ast::Expression::Unary {
+        op: rumoca_core::OpUnary::Minus,
+        rhs: Arc::new(product),
+        span: test_span(),
+    };
+
+    let lowered = try_eval_const_flat_expr_with_scope(&negated, &Context::new(), "")
+        .expect("a negated constant product is a constant expression");
+    let rumoca_core::Expression::Unary { op, rhs, .. } = lowered else {
+        panic!("the negation of a compound operand stays a unary minus, got {lowered:?}");
+    };
+    assert_eq!(op, rumoca_core::OpUnary::Minus);
+    assert!(matches!(
+        *rhs,
+        rumoca_core::Expression::Binary {
+            op: OpBinary::Mul,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn const_integer_div_operator_requires_exact_quotient() {
     let expr = ast::Expression::Binary {
