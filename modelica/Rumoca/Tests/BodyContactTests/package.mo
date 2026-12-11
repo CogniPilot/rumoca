@@ -114,6 +114,25 @@ package BodyContactTests "Contact between a Defender and other vehicles' body ro
     annotation(experiment(StopTime=1));
   end SameSpot;
 
+  model FacingSameSpot "Two vehicles at the same place and facing each other still part, along the first one's length"
+    Car first(others={second.body, zeros(8)}) "Heading north";
+    Car second(id=2, initialState=cat(1, {0, 0, pi}, zeros(18)), others={zeros(8), first.body}) "Heading south";
+    Real gap(unit="m") = (second.north - halfLength) - (first.north + halfLength) "Positive while apart";
+  equation
+    // The lower id backs out along its own length, south. The other is moved along that same line, north,
+    // though north is behind it.
+    assert(abs(first.east) < 1e-9 and abs(second.east) < 1e-9, "Neither slides sideways");
+    assert(abs(first.north + halfLength) < 1e-9 and abs(second.north - halfLength) < 1e-9, "The first step parts them, one each way");
+    assert(abs(gap) < 1e-9, "and they stay where it put them");
+    annotation(experiment(StopTime=1));
+  end FacingSameSpot;
+
+  model SharedId "Two vehicles with the same id are refused: nothing would tell them apart"
+    Car first(others={second.body, zeros(8)});
+    Car second(others={zeros(8), first.body}) "Left at the same id as the first";
+    annotation(experiment(StopTime=0.1));
+  end SharedId;
+
   model WallAndBody "A vehicle pressed toward a wall by another vehicle stays out of the wall"
     extends Rumoca.Simulation.Scenario(
       redeclare model Environment = Rumoca.Worlds.City.World,

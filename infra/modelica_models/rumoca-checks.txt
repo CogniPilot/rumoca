@@ -24,6 +24,8 @@ sim Rumoca.Tests.BodyContactTests.ParkedBody 6.5
 sim Rumoca.Tests.BodyContactTests.HeadOn 5.5
 sim Rumoca.Tests.BodyContactTests.LinedUp 1.0
 sim Rumoca.Tests.BodyContactTests.SameSpot 1.0
+sim Rumoca.Tests.BodyContactTests.FacingSameSpot 1.0
+sim Rumoca.Tests.BodyContactTests.SharedId 0.1
 sim Rumoca.Tests.BodyContactTests.WallAndBody 4.5
 dae Rumoca.Systems.GroundVehicle.Defender110.Drive -
 dae Rumoca.Worlds.City.DefenderDrive -

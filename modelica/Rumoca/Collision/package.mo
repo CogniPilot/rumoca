@@ -717,10 +717,16 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
         end if;
       end for;
       if depth >= Modelica.Constants.inf then
-        // Centred on each other: no axis parts them, so their order does. The first backs out along its
-        // own length and the second goes forward along its own.
-        depth := a[4]+b[4]*abs(axes[1,:]*axes[3,:])+b[5]*abs(axes[1,:]*axes[4,:]);
-        normal := if order < 0 then -axes[1,:] else axes[1,:];
+        // Centred on each other: no axis parts them, so their order does, along the first one's length
+        // whichever way the second is turned. The first backs out along it and the second goes forward
+        // along it, each by the overlap measured on that one axis, which is the same from both sides.
+        if order < 0 then
+          depth := a[4]+b[4]*abs(axes[1,:]*axes[3,:])+b[5]*abs(axes[1,:]*axes[4,:]);
+          normal := -axes[1,:];
+        else
+          depth := b[4]+a[4]*abs(axes[3,:]*axes[1,:])+a[5]*abs(axes[3,:]*axes[2,:]);
+          normal := axes[3,:];
+        end if;
       end if;
     end if;
     annotation(Documentation(info="<html><p>Both boxes extend over the full height of interest, so the test is in plan only. The yaw turns each box's local x axis from east towards north. The four candidate axes are the two boxes' edge normals; for two rectangles they decide overlap exactly.</p></html>"));
@@ -740,6 +746,9 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
     depth := 0;
     normal := {0,0};
     for k in 1:size(boxes,1) loop
+      // Two moving boxes are told apart by their ids alone when nothing else parts them.
+      assert(not moving or id <> ids[k] or boxes[k,4] <= 0 or boxes[k,5] <= 0,
+        "Two moving boxes have the same id " + String(id) + ": each vehicle needs an id no other vehicle has");
       (d, n) := yawBoxSeparation(a, boxes[k,:], if not moving then 0 elseif id < ids[k] then -1 else 1);
       if d > depth then
         depth := d;

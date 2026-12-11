@@ -7,4 +7,6 @@ ParkedBody
 HeadOn
 LinedUp
 SameSpot
+FacingSameSpot
+SharedId
 WallAndBody
