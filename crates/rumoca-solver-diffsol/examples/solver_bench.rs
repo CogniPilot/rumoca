@@ -13,8 +13,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use diffsol::{
-    FaerLU, FaerMat, FaerVec, OdeBuilder, OdeEquations, OdeSolverMethod, OdeSolverStopReason,
-    VectorHost,
+    FaerMat, FaerVec, OdeBuilder, OdeEquations, OdeSolverMethod, OdeSolverStopReason, VectorHost,
 };
 
 type Matrix = FaerMat<f64>;
@@ -79,27 +78,11 @@ fn solve(p: &Problem, method: &str, rtol: f64) -> (Vec<f64>, usize, usize) {
     let problem = OdeBuilder::<Matrix>::new()
         .rtol(rtol)
         .atol(vec![rtol; n])
-        .rhs_implicit(
-            |x, _p, _t, out| {
-                evaluations.set(evaluations.get() + 1);
-                rhs(x.as_slice(), out.as_mut_slice());
-            },
-            // J·v by central difference; the explicit method never calls it.
-            move |x, _p, _t, v, out| {
-                let h = 1e-7;
-                let xs = x.as_slice();
-                let vs = v.as_slice();
-                let xp: Vec<f64> = xs.iter().zip(vs).map(|(a, b)| a + h * b).collect();
-                let xm: Vec<f64> = xs.iter().zip(vs).map(|(a, b)| a - h * b).collect();
-                let mut plus = vec![0.0; xs.len()];
-                let mut minus = vec![0.0; xs.len()];
-                rhs(&xp, &mut plus);
-                rhs(&xm, &mut minus);
-                for (o, (a, b)) in out.as_mut_slice().iter_mut().zip(plus.iter().zip(&minus)) {
-                    *o = (a - b) / (2.0 * h);
-                }
-            },
-        )
+        // The explicit method needs no Jacobian, so the problem carries none.
+        .rhs(|x, _p, _t, out| {
+            evaluations.set(evaluations.get() + 1);
+            rhs(x.as_slice(), out.as_mut_slice());
+        })
         .init(
             move |_p, _t, out| out.as_mut_slice().copy_from_slice(&x0),
             n,
@@ -108,13 +91,7 @@ fn solve(p: &Problem, method: &str, rtol: f64) -> (Vec<f64>, usize, usize) {
         .expect("problem");
     let (x, steps) = match method {
         "tsit45" => run(problem.tsit45().expect("tsit45"), p.t_end),
-        "bdf" => run(problem.bdf::<FaerLU<f64>>().expect("bdf"), p.t_end),
-        "esdirk34" => run(
-            problem.esdirk34::<FaerLU<f64>>().expect("esdirk34"),
-            p.t_end,
-        ),
-        "tr_bdf2" => run(problem.tr_bdf2::<FaerLU<f64>>().expect("tr_bdf2"), p.t_end),
-        other => panic!("unknown method {other}"),
+        other => panic!("unknown method {other}: the bench compares explicit methods only"),
     };
     (x, steps, evaluations.get())
 }
