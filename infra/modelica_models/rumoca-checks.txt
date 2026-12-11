@@ -4,6 +4,7 @@ dae Rumoca.Tests.All -
 dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.AC33Wake -
 sim Rumoca.Tests.MicroduckTests.InitialPose 0.0
 sim Rumoca.Tests.MicroduckTests.ArticulatedBeak 0.0
+sim Rumoca.Tests.MicroduckTests.PositionActuator 0.0
 sim Rumoca.Tests.MathUtilitiesTests 0.0
 sim Rumoca.Tests.DifferentialEquationTests 0.0
 sim Rumoca.Tests.LieGroupTests.SO2 0.0
@@ -14,6 +15,7 @@ sim Rumoca.Systems.Multirotor.Rdd2.Test.UkfGlobalWaypointMission 0.0
 sim Rumoca.Systems.GroundVehicle.Defender110.Test.LevelGroundDrive 18.5
 sim Rumoca.Systems.GroundVehicle.Defender110.Test.ScenarioDrive 3.5
 dae Rumoca.Systems.GroundVehicle.Defender110.Drive -
+dae Rumoca.Worlds.City.DefenderDrive -
 sim Rumoca.Tests.StrapdownEstimatorInterfaceTests 0.02
 sim Rumoca.Tests.StrapdownGpsSeedTests 0.02
 sim Rumoca.Tests.StrapdownGpsSeedTimestampTests 0.02
@@ -31,8 +33,12 @@ dae Rumoca.Systems.Multirotor.Rdd2.Test.ManualFlightMission -
 dae Rumoca.Systems.Multirotor.Rdd2.ArduPilotPlant -
 dae Rumoca.Systems.Multirotor.Rdd2.TaxiRope -
 dae Rumoca.Worlds.Ocean.BoardwalkCocktail -
+dae Rumoca.Worlds.Ocean.MicroDuckRollerSystem -
 dae Rumoca.Worlds.Ocean.Harbor.TwinSterndriveInWaves -
 dae Rumoca.Systems.Humanoid.Microduck.RollerSkates -
 dae Rumoca.Systems.Humanoid.Microduck.SkateWheels.Wheel -
 sim Rumoca.Tests.RollingContactTests 0.0
+sim Rumoca.Tests.MicroduckBatteryTests 30
+sim Rumoca.Tests.MicroduckElectricalTests 0.5
+sim Rumoca.Tests.MicroDuckLoadsTests 0.0
 dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.TapComparison -

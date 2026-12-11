@@ -40,6 +40,9 @@ msl
 # Rumoca web ships viewer shells as bundled assets; unignore them specifically.
 !packages/rumoca-web/*.html
 !packages/rumoca-web/viz/*.html
+# The simulation viewer's pages and markup are source.
+!packages/sim/*.html
+!packages/sim/viewer/**/*.html
 !modelica/GeneralRelativity/Visualization/threejs/index.html
 .rumoca
 !examples/.rumoca/
@@ -72,3 +75,4 @@ crates/*/proptest-regressions/
 
 # rustc internal-compiler-error dumps (written on a crash, never source)
 rustc-ice-*.txt
+packages/sim/node_modules

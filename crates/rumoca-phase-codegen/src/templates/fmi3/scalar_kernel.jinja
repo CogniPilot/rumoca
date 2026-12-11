@@ -2,7 +2,7 @@
     is local to its unit, callable on the device, and may go uncalled by the
     lane kernel that includes it; a host function is exported or static. -#}
 {%- macro device_qualifier(device, exported=false) -%}
-{{ "RMC_UNUSED static __device__" if device else ("RMC_API" if exported else "static") }}
+{{ "RMC_UNUSED static" if device == "host_unit" else ("RMC_UNUSED static __device__" if device else ("RMC_API" if exported else "static")) }}
 {%- endmacro %}
 {#- The names a component's translation units share carry the model
     identifier the component names (RMC_MODEL_PREFIX), so two components link

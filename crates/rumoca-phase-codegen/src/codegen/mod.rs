@@ -23,6 +23,7 @@ mod dae_diagnostics;
 #[cfg(test)]
 mod discrete_input_render_tests;
 mod discrete_render_view;
+mod explicit_host;
 mod expr_config;
 mod flat_family_loops;
 mod fmi_c_assertions;

@@ -1,25 +1,18 @@
-//! The renderer over the complete lowered model, for `cuda-ode`, which
-//! seeds its own lanes (`solve_model`).
+//! The renderer over the complete lowered model (`solve_model`).
 
 use std::sync::Arc;
 
-use rumoca_compile::codegen::{CodegenError, SolveTemplateRenderer};
+use rumoca_compile::codegen::SolveTemplateRenderer;
 use rumoca_compile::compile::Dae;
 
 use crate::error::CompilerError;
 
 /// A renderer over the complete lowered model: the same checked problem a
 /// solve target renders, plus the model's start values (`solve_model`).
-pub(super) fn build_solve_model_template_renderer(
-    dae_model: &Dae,
+pub(crate) fn build_solve_model_template_renderer(
+    model: Arc<rumoca_ir_solve::SolveModel>,
+    prepared: &Dae,
 ) -> Result<SolveTemplateRenderer, CompilerError> {
-    let lowered = rumoca_sim::lower_correlated_for_simulation_with_overrides(
-        dae_model,
-        &rumoca_sim::SimOptions::default(),
-    )
-    .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
-    let prepared = lowered.prepared_dae();
-    let model = Arc::new(lowered.model().clone());
     // A refresh made of exact assignments and an initialization made of
     // bindings need no projection kernel; one that retains a projection
     // stage, initialization residual rows or a state manifold is rendered with

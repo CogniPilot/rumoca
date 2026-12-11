@@ -65,11 +65,11 @@ async function entryPage(viewer) {
 
 // The pages and modules that carry the site's version in every address they
 // load a module or stylesheet from: the pages and modules beside the entry
-// page, the board's, the two FMI loader modules, and each generated runtime's
+// page, the board's, every world's, the two FMI loader modules, and each generated runtime's
 // worker, which imports modules of the page. A browser then never mixes
 // modules of two deployments, however long it caches a file.
 const runtimeWorker = path => /^[^/]+\/ocean-world-worker\.mjs$/.test(path);
-const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^board\/[^/]+\.m?js$/.test(path)
+const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^(board|worlds)\/.+\.(html|m?js)$/.test(path)
   || path === 'fmi3/instance.mjs' || path === 'fmi3/co-simulation.mjs' || runtimeWorker(path);
 
 function withVersion(path, text, version) {
@@ -88,9 +88,10 @@ async function filesUnder(root, prefix = '') {
     .map(entry => join(entry.parentPath, entry.name).slice(root.length + 1).split(sep).join('/'));
 }
 
-// Describes /sim from this package, the pinned Ocean Web checkout and a
-// folder holding Ocean Web's generated folders.
-export async function describeSite({ocean, generated}) {
+// Describes /sim from this package, the pinned Ocean Web checkout, a folder
+// holding Ocean Web's generated folders, and the folder of runtimes built
+// from the library by build-runtime.mjs, published as runtime/.
+export async function describeSite({ocean, generated, runtime}) {
   const checkout = resolve(ocean), viewer = join(checkout, 'viewer');
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
@@ -123,6 +124,8 @@ export async function describeSite({ocean, generated}) {
     if (!info) throw new Error('The generated folder has no ' + root + '.');
     for (const path of info.isFile() ? [root] : await filesUnder(folder, root)) add(path, {source: 'ocean-web-pages', file: join(folder, path)});
   }
+
+  for (const path of await filesUnder(resolve(runtime))) add('runtime/' + path, {source: 'runtime', file: join(resolve(runtime), path)});
 
   // The version is a digest of everything published: the bytes of this
   // package's and the checkout's files, and the pinned archive's digest with

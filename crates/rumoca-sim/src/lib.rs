@@ -175,7 +175,7 @@ pub use solve_lowering::{
     SingularityDiagnosis, StateAndParameterJacobianProbe, SteadyStateSensitivityProbe,
     StructuralReport, TearingReport, UnmatchedEquationDiagnosis, UnmatchedUnknownDiagnosis,
     diagnose_structural_singularity, eval_dae_at, jacobian_for_dae,
-    lower_correlated_for_native_execution_with_overrides,
+    lower_correlated_for_host_export, lower_correlated_for_native_execution_with_overrides,
     lower_correlated_for_simulation_with_overrides, lower_dae_for_gpu_preparation,
     lower_dae_for_native_preparation, lower_dae_for_simulation,
     lower_for_differentiation_with_overrides, lower_for_simulation_with_overrides,

@@ -1,0 +1,23 @@
+within Rumoca.GNSS;
+record GpsEphemeris "GPS LNAV broadcast ephemeris and clock, in SI units and full GPS weeks"
+  Integer prn(min=1,max=32);
+  Integer week(min=0) "Unwrapped GPS week of toe";
+  Real toe(unit="s") "GPS seconds into week at orbit reference";
+  Real toc(unit="s") "Clock reference in the same week coordinate as toe";
+  Real fitHalfSpan(unit="s",min=0) = 7200 "Half the broadcast curve-fit interval";
+  Boolean healthy = true;
+  Real sqrtA(min=0) "Square root of the semi-major axis in square-root metres";
+  Real e(min=0,max=0.5);
+  Real meanAnomaly0(unit="rad");
+  Real meanMotionCorrection(unit="rad/s");
+  Real argumentOfPerigee(unit="rad");
+  Real ascendingNode0(unit="rad");
+  Real ascendingNodeRate(unit="rad/s");
+  Real inclination0(unit="rad");
+  Real inclinationRate(unit="rad/s");
+  Real latitudeCos(unit="rad"),latitudeSin(unit="rad");
+  Real radiusCos(unit="m"),radiusSin(unit="m");
+  Real inclinationCos(unit="rad"),inclinationSin(unit="rad");
+  Real af0(unit="s"),af1(unit="1"),af2(unit="1/s");
+  Real groupDelay(unit="s") "Broadcast L1 group delay";
+end GpsEphemeris;

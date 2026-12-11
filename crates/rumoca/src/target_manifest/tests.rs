@@ -603,6 +603,97 @@ scalar_fallback = false
     assert!(message.contains("scalar fallback is disabled"), "{message}");
 }
 
+fn compile_checked_gear_model() -> CompilationResult {
+    let source = r#"
+model K
+  parameter Real ratio = 1.2;
+  Real phi_a(start = 0, fixed = true);
+  Real w_a(start = 0, fixed = true);
+  Real phi_b;
+  Real w_b;
+equation
+  der(phi_a) = w_a;
+  der(w_a) = 1 + time;
+  phi_a = ratio*phi_b;
+  w_b = der(phi_b);
+end K;
+"#;
+    Compiler::new()
+        .model("K")
+        .compile_str(source, "K.mo")
+        .expect("gear model should compile")
+}
+
+#[test]
+fn casadi_ode_renders_checked_gear_initialization() {
+    let result = compile_checked_gear_model();
+    let bundle = TargetBundle::load("casadi-ode").expect("built-in CasADi target");
+    let manifest = bundle.parse_manifest().expect("CasADi manifest");
+    let out_dir = tempfile::tempdir().expect("temp output dir");
+
+    compile_manifest_target(
+        &result,
+        "K",
+        &bundle,
+        &manifest,
+        Some(out_dir.path().to_path_buf()),
+        EmissionPolicy::reviewable(),
+    )
+    .expect("checked gear initialization should render");
+    let generated = std::fs::read_to_string(out_dir.path().join("K_casadi_ode.py"))
+        .expect("read generated CasADi source");
+    assert!(generated.contains("return _project_initial_state(y, P)"));
+    assert!(generated.contains("def _build_rhs():"));
+}
+
+#[test]
+fn casadi_ode_keeps_unbound_input_in_rhs_signature() {
+    let result = Compiler::new()
+        .model("Driven")
+        .compile_str(
+            "model Driven input Real u; Real x(start=2, fixed=true); equation der(x)=u; end Driven;",
+            "Driven.mo",
+        )
+        .expect("input-driven model should compile");
+    let bundle = TargetBundle::load("casadi-ode").expect("built-in CasADi target");
+    let manifest = bundle.parse_manifest().expect("CasADi manifest");
+    let out_dir = tempfile::tempdir().expect("temp output dir");
+
+    compile_manifest_target(
+        &result,
+        "Driven",
+        &bundle,
+        &manifest,
+        Some(out_dir.path().to_path_buf()),
+        EmissionPolicy::reviewable(),
+    )
+    .expect("CasADi receives an unbound input from the caller");
+    let generated = std::fs::read_to_string(out_dir.path().join("Driven_casadi_ode.py"))
+        .expect("read generated CasADi source");
+    assert!(generated.contains("N_U = 1"));
+    assert!(generated.contains("def _build_rhs():"));
+}
+
+#[test]
+fn c_ode_builtin_target_renders_checked_gear_initialization() {
+    let result = compile_checked_gear_model();
+    let bundle = TargetBundle::load("c-ode").expect("built-in C ODE target");
+    let manifest = bundle.parse_manifest().expect("C ODE manifest");
+    let out_dir = tempfile::tempdir().expect("temp output dir");
+    compile_manifest_target(
+        &result,
+        "K",
+        &bundle,
+        &manifest,
+        Some(out_dir.path().to_path_buf()),
+        EmissionPolicy::reviewable(),
+    )
+    .expect("built-in C ODE should render checked gear initialization");
+    let generated =
+        std::fs::read_to_string(out_dir.path().join("K_ode.c")).expect("read generated C");
+    assert!(generated.contains("rmc_initialize(instance, 0.0)"));
+}
+
 #[test]
 fn cuda_ode_builtin_target_generates_level_one_scalar_matmul_skeleton() {
     let result = compile_matmul_derivative_target_demo();

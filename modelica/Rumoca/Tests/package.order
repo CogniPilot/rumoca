@@ -52,6 +52,7 @@ PositionLoopStabilityTests
 ManualGuidanceTests
 ManualGuidanceDynamics
 GeodesyTests
+GNSSTests
 GeneralRelativityTests
 GeneralRelativityCurvatureTests
 GeneralRelativityGeometryTests
@@ -94,6 +95,9 @@ MicroduckTests
 MicroduckSceneTests
 CollisionTests
 RollingContactTests
+MicroduckBatteryTests
+MicroduckElectricalTests
+MicroDuckLoadsTests
 WorldContactTests
 MeshContactTests
 MarinePhysicsTests

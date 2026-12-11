@@ -81,6 +81,13 @@ impl AssignmentCatalog {
 
     /// The emitted programs (each storing into its solver-Y targets) and the
     /// shared call sequence.
+    /// Every tensor load of the emitted segments reads a single lane.
+    pub(in crate::codegen) fn tensor_loads_are_single_lane(&self) -> bool {
+        self.programs
+            .iter()
+            .all(|program| solve::tensor_loads_are_single_lane(program))
+    }
+
     pub(in crate::codegen) fn into_value(self) -> Result<Value, CodegenError> {
         let programs = self
             .programs

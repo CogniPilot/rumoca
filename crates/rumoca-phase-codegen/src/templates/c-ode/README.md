@@ -13,12 +13,15 @@ experiments, foreign-function prototypes, and numerical differential tests.
 - Algebraic variables: when every algebraic slot has an issued exact
   assignment (`exact_algebraic_assignments`), the function assigns them
   in-function, in checked order, before the derivative rows. Only the state
-  slots of the input are read. Coupled or implicit algebraic blocks, and
-  tensor-affine assignments, are still rejected (`residual_equations`).
+  slots of the input are read. For supported single-chart affine and exact
+  singleton schedules, the shared projection kernel refreshes solver Y from
+  caller Y and P.
 - Output: a C header and C11 implementation of `derivative_rhs(t, y, p, out)`,
-  `refresh_algebraics(t, y, p)`, which applies the same exact assignments to the
-  host's `y`, and `y_slot(name)` / `p_slot(name)`, which return the base slot of
+  `refresh_algebraics(t, y, p)`, which settles the complete algebraic
+  coordinate, and `y_slot(name)` / `p_slot(name)`, which return the base slot of
   a named variable, parameter, or input, or -1.
+- `init_state(p, y)` can also execute supported checked initialization
+  projections. It preserves caller P and commits Y only on success.
 - The ABI returns an error for numerical helper failures and writes outputs in
   the checked Solve layout.
 - Tensor nodes are scalar views derived by the evaluator; Solve IR remains
@@ -27,8 +30,9 @@ experiments, foreign-function prototypes, and numerical differential tests.
 ## Unsupported
 
 This is not an FMI component, an integrator, or an embedded application.
-Events, initialization, residual systems, host callbacks, and unsupported
-tensor operations are rejected before files are written.
+Events, unsupported projection schedules, retained state manifolds,
+chart switching, host callbacks and unsupported tensor operations are refused
+before files are written.
 
 ## Verification
 

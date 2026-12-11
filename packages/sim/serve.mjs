@@ -12,19 +12,21 @@ const {positionals, values} = parseArgs({
     host: {type: 'string', default: '127.0.0.1'},
     cert: {type: 'string'},
     key: {type: 'string'},
+    // The runtimes built by build-runtime.mjs, published as /sim/runtime/.
+    runtime: {type: 'string'},
   },
 });
 const [viewerPath, libraryPath, pagesPath] = positionals;
 const {host, cert, key} = values;
 const tls = cert && key ? {cert: await readFile(cert), key: await readFile(key)} : undefined;
-if (!viewerPath || !libraryPath || !pagesPath || !cert || !key) {
-  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER [--host ADDRESS] --cert FILE --key FILE');
+if (!viewerPath || !libraryPath || !pagesPath || !values.runtime || !cert || !key) {
+  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER --runtime RUNTIME_BUILD [--host ADDRESS] --cert FILE --key FILE');
 }
 
 const library = resolve(libraryPath);
 await stat(join(library, 'catalog.json'));
 // What /sim holds, shared with the static build (site.mjs).
-const site = await describeSite({ocean: viewerPath, generated: pagesPath});
+const site = await describeSite({ocean: viewerPath, generated: pagesPath, runtime: values.runtime});
 
 const types = {
   '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

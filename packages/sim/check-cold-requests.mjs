@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {worlds} from './viewer/worlds.mjs';
 
 // Loads the setup page in a fresh browser and checks where every file of the
 // page came from: nothing unexpected is requested, and nothing fails to load.
@@ -37,8 +38,9 @@ try {
   for (const path of ['/sim/vendor/three.module.mjs', '/sim/fleet-network.mjs', '/sim/fmi3/instance.mjs']) {
     assert.ok(fromShell.includes(path), path + ' is loaded from this package');
   }
-  assert.deepEqual((bySource.library ?? []).filter(path => !/\/library\/(catalog\.json|models\/Worlds\.Ocean\.World\/World\.mo)$/.test(path)), [],
-    'the setup page reads only the catalog and the entry world from the library');
+  // From the library the setup page reads the catalog and the model of each world it presents, nothing else.
+  assert.deepEqual((bySource.library ?? []).sort(), ['/library/catalog.json',
+    ...Object.values(worlds).map(world => '/library/models/' + world.model.replace(/^Rumoca\./, '') + '/World.mo')].sort());
   console.log('Cold requests passed: ' + sources.size + ' files; ' + Object.entries(bySource).map(([source, paths]) => paths.length + ' from ' + source).join(', ') + '.');
 } finally {
   await browser.close();

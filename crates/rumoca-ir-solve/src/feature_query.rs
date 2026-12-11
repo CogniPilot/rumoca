@@ -143,3 +143,21 @@ pub fn solve_initialization_is_explicit(problem: &SolveProblem) -> bool {
                 _ => false,
             })
 }
+
+/// Whether every tensor load of `ops`, the arms and fallback of nested
+/// function conditionals included, reads a single lane: a plain span of Y or
+/// P, which a target printing scalar reads can express without a tangent lane.
+#[must_use]
+pub fn tensor_loads_are_single_lane(ops: &[crate::LinearOp]) -> bool {
+    ops.iter().all(|op| match op {
+        crate::LinearOp::TensorLoad { lanes, .. } => *lanes == 1,
+        crate::LinearOp::FunctionConditional { program, .. } => {
+            tensor_loads_are_single_lane(&program.fallback)
+                && program.arms.iter().all(|arm| {
+                    tensor_loads_are_single_lane(&arm.condition)
+                        && tensor_loads_are_single_lane(&arm.result)
+                })
+        }
+        _ => true,
+    })
+}

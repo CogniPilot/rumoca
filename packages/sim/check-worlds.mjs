@@ -47,10 +47,13 @@ assert.throws(() => joined(undefined), /does not present a world/);
 assert.throws(() => joined('quarry'), /does not present a world/);
 
 // A setup starts on this page when it presents the chosen world, and on the world's page otherwise.
-assert.equal(launchAddress('ocean', 'hobie', 'harbor-1', sim + '?menu=1', table), null);
-assert.equal(launchAddress('quarry', 'drone', 'pad-2', sim, table), sim + 'worlds/quarry/?system=drone&spawn=pad-2');
-assert.equal(launchAddress('quarry', 'drone', '', sim + 'index.html', table), sim + 'worlds/quarry/?system=drone');
-assert.throws(() => launchAddress('quarry', 'hobie', '', sim, table), /system is unavailable/);
-assert.throws(() => launchAddress('basin', 'onrt', '', sim, table), /does not present a world/);
+assert.equal(launchAddress('ocean', 'hobie', 'harbor-1', undefined, sim + '?menu=1', table), null);
+assert.equal(launchAddress('quarry', 'drone', 'pad-2', undefined, sim, table), sim + 'worlds/quarry/?system=drone&spawn=pad-2');
+assert.equal(launchAddress('quarry', 'drone', '', {room: 'regatta', fleet: 3}, sim, table), sim + 'worlds/quarry/?system=drone&room=regatta&join=1&fleet=3');
+assert.equal(launchAddress('quarry', 'drone', '', {room: 'n-abc', fleet: 1, name: 'Pit lane', host: true}, sim, table),
+  sim + 'worlds/quarry/?system=drone&room=n-abc&join=1&fleet=1&fleetName=Pit+lane&host=1');
+assert.equal(launchAddress('quarry', 'drone', '', undefined, sim + 'index.html', table), sim + 'worlds/quarry/?system=drone');
+assert.throws(() => launchAddress('quarry', 'hobie', '', undefined, sim, table), /system is unavailable/);
+assert.throws(() => launchAddress('basin', 'onrt', '', undefined, sim, table), /does not present a world/);
 
 console.log('Worlds passed: pages, room names and launch addresses for ' + Object.keys(table).join(' and ') + '.');

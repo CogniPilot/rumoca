@@ -9,7 +9,8 @@ import {libraryMusic} from './site.mjs';
 
 // The built site as a static host serves it: plain files under a path
 // prefix, with no rule of this package's server. The setup page must load
-// with every request answered from under the prefix, and Ocean must start.
+// with every request answered from under the prefix, and Ocean and City must
+// start.
 const [sitePath, prefix = '/rumoca/'] = process.argv.slice(2);
 if (!sitePath) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-static.mjs SITE_FOLDER [PREFIX]');
 const root = resolve(sitePath);
@@ -85,6 +86,41 @@ try {
   // A boat, and the system whose runtime is the largest and comes with a threaded build.
   const started = [];
   for (const system of ['hobie', 'microduck']) started.push(await start(system));
+
+  // City starts on its own page from the same static files: its modules, its
+  // runtime built from the library, and its scene from the library beside /sim.
+  async function startCity() {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    const loaded = new Set(), failures = [];
+    page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.protocol === 'blob:' || url.origin !== origin) return;
+      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      else loaded.add(url.pathname);
+    });
+    page.on('requestfailed', request => failures.push('failed ' + request.url()));
+    page.on('pageerror', error => failures.push('page error ' + error.message));
+
+    await page.goto(origin + prefix + 'sim/');
+    await page.waitForSelector('#vehiclePicker[open]');
+    await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
+    await page.selectOption('#worldType', 'city');
+    await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
+    await Promise.all([page.waitForURL(url => url.pathname === prefix + 'sim/worlds/city/'), page.click('#launchFleet')]);
+    const speed = () => Number(document.getElementById('readout').dataset.speed);
+    await page.waitForFunction(() => !document.getElementById('readout').hidden, null, {timeout: 120000, polling: 250});
+    await page.keyboard.down('KeyW');
+    await page.waitForFunction('(' + speed + ')() > 4', null, {timeout: 120000, polling: 250});
+    await page.keyboard.up('KeyW');
+    assert.deepEqual(failures, [], 'every request of the City start is answered');
+    assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
+    assert.ok(loaded.has(prefix + 'sim/runtime/manifest.json'), 'City runs the runtime published with /sim');
+    assert.ok([...loaded].some(path => path.startsWith(prefix + 'library/models/Worlds.City.World/')), 'City shows the scene from the library beside /sim');
+    await context.close();
+    return 'City started and the Defender drove after ' + loaded.size + ' files';
+  }
+  started.push(await startCity());
 
   // The radio's recordings are published once, by the library, at the address the radio asks for.
   const radio = await (await fetch(origin + prefix + 'sim/music-radio.mjs')).text();

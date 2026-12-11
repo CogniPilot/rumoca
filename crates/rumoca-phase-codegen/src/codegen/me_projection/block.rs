@@ -66,6 +66,12 @@ pub(super) struct BlockRecord {
     max_outputs: usize,
     affine: bool,
     singleton_exact: bool,
+    /// Source of the block's first row, anchoring a refusal of the block.
+    #[serde(skip)]
+    span: Option<Span>,
+    /// An exact singleton's isolation has an executable form.
+    #[serde(skip)]
+    checked_isolator: bool,
     has_tearing: bool,
     row_ptr: usize,
     col_idx: usize,
@@ -549,12 +555,20 @@ pub(super) fn block_record(
             positions[0].1,
             block.y_indices[0],
         );
+    let checked_isolator = singleton_exact
+        && sources.implicit.has_checked_target_isolation(
+            positions[0].0,
+            positions[0].1,
+            block.y_indices[0],
+        );
     let mut record = BlockRecord {
         canonical,
         n,
         fold: block_fold(sources.problem, block),
         affine,
         singleton_exact,
+        checked_isolator,
+        span: program_span(sources.implicit.block(), canonical, positions[0].0).ok(),
         has_tearing: block.tearing.is_some(),
         y: table.push(block.y_indices.iter().copied()),
         row_target: table.push(
@@ -1424,6 +1438,16 @@ fn program_span(
 }
 
 impl BlockRecord {
+    /// The facts an explicit-RHS host is admitted on.
+    pub(super) fn admission(&self) -> super::admission::BlockAdmission {
+        super::admission::BlockAdmission {
+            affine: self.affine,
+            singleton_exact: self.singleton_exact,
+            checked_isolator: self.checked_isolator,
+            span: self.span,
+        }
+    }
+
     /// The instance storage a coupled affine block keeps its factorization
     /// in from one call to the next (the linked `SparseNewtonCache`), as
     /// (doubles, size indices): the bits of the Jacobian and both scale
