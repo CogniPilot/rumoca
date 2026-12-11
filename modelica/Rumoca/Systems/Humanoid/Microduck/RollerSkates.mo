@@ -10,12 +10,14 @@ model RollerSkates "Rigid-jaw MicroDuck with passive Pollen inline skates"
       I_33=8.22663e-6,I_21=3.18865e-7,I_31=-6.7107e-8,I_32=1.66791e-7));
 
   input Real wheelGroundHeight[4](each unit="m")=zeros(4) "World support elevations for left front, left rear, right front, right rear";
+  input Real wheelGroundSlope[4,2]=zeros(4,2) "dz/dx and dz/dy of each wheel's support plane; zero is horizontal";
   input Real wheelForce[4,3](each unit="N")=zeros(4,3) "Additional force per wheel, world axes";
   input Real wheelMoment[4,3](each unit="N.m")=zeros(4,3) "Additional moment about each axle, world axes";
   PassiveWheel wheel[4](
     axlePosition={{-.0395,-.0325,-.0147},{.0255,-.0325,-.0147},{.0395,-.0325,-.0144819},{-.0255,-.0325,-.0144819}},
     axleRotation={0,0,180,180},
     groundHeight=wheelGroundHeight,
+    groundSlope=wheelGroundSlope,
     additionalForce=wheelForce,
     additionalMoment=wheelMoment);
   model PassiveWheel "A passive wheel with a compliant finite-width tread contact"

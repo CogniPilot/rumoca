@@ -4,6 +4,7 @@ dae Rumoca.Tests.All -
 dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.AC33Wake -
 sim Rumoca.Tests.MicroduckTests.InitialPose 0.0
 sim Rumoca.Tests.MicroduckTests.ArticulatedBeak 0.0
+sim Rumoca.Tests.MicroduckTests.PositionActuator 0.0
 sim Rumoca.Tests.MathUtilitiesTests 0.0
 sim Rumoca.Tests.DifferentialEquationTests 0.0
 sim Rumoca.Tests.LieGroupTests.SO2 0.0
@@ -31,8 +32,12 @@ dae Rumoca.Systems.Multirotor.Rdd2.Test.ManualFlightMission -
 dae Rumoca.Systems.Multirotor.Rdd2.ArduPilotPlant -
 dae Rumoca.Systems.Multirotor.Rdd2.TaxiRope -
 dae Rumoca.Worlds.Ocean.BoardwalkCocktail -
+dae Rumoca.Worlds.Ocean.MicroDuckRollerSystem -
 dae Rumoca.Worlds.Ocean.Harbor.TwinSterndriveInWaves -
 dae Rumoca.Systems.Humanoid.Microduck.RollerSkates -
 dae Rumoca.Systems.Humanoid.Microduck.SkateWheels.Wheel -
 sim Rumoca.Tests.RollingContactTests 0.0
+sim Rumoca.Tests.MicroduckBatteryTests 30
+sim Rumoca.Tests.MicroduckElectricalTests 0.5
+sim Rumoca.Tests.MicroDuckLoadsTests 0.0
 dae Rumoca.Worlds.AucklandTwistedWindTunnel.PressureRig.TapComparison -
