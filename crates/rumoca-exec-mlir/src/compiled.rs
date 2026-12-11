@@ -1,52 +1,206 @@
+use std::borrow::Cow;
+
 use crate::error::MlirError;
+use rumoca_ir_solve::SolveRealFormat;
 use tempfile::TempDir;
 
-// MLIR lowers each memref<?xf64> arg to 5 LLVM params:
+// MLIR lowers each memref<?xR> arg to 5 LLVM params:
 //   (alloc_ptr, aligned_ptr, offset: i64, size: i64, stride: i64)
+// where R is the row arithmetic's issued real (f64 or f32). Time stays binary64
+// on the host and in the signature; the module converts it per evaluation.
 // @eval_derivative(y, p, t, out):  5 + 5 + 1 + 5 = 16 LLVM params.
-type EvalFn = unsafe extern "C" fn(
-    *const f64,
-    *const f64,
+pub(crate) type EvalFn<R> = unsafe extern "C" fn(
+    *const R,
+    *const R,
     i64,
     i64,
     i64, // y
-    *const f64,
-    *const f64,
+    *const R,
+    *const R,
     i64,
     i64,
     i64, // p
     f64, // t
-    *mut f64,
-    *mut f64,
+    *mut R,
+    *mut R,
     i64,
     i64,
     i64, // out
 );
 
 // @eval_jacobian_v(y, p, seed, t, out): 5 + 5 + 5 + 1 + 5 = 21 LLVM params.
-type JvpFn = unsafe extern "C" fn(
-    *const f64,
-    *const f64,
+pub(crate) type JvpFn<R> = unsafe extern "C" fn(
+    *const R,
+    *const R,
     i64,
     i64,
     i64, // y
-    *const f64,
-    *const f64,
+    *const R,
+    *const R,
     i64,
     i64,
     i64, // p
-    *const f64,
-    *const f64,
+    *const R,
+    *const R,
     i64,
     i64,
     i64, // seed
     f64, // t
-    *mut f64,
-    *mut f64,
+    *mut R,
+    *mut R,
     i64,
     i64,
     i64, // out
 );
+
+/// The entry points of one compiled module, typed by its row real.
+pub(crate) struct RowFunctions<R> {
+    pub(crate) eval: EvalFn<R>,
+    pub(crate) implicit: Option<EvalFn<R>>,
+    pub(crate) jvp: Option<JvpFn<R>>,
+}
+
+/// The entry points in the format the Solve problem issued for its rows.
+pub(crate) enum IssuedFunctions {
+    Binary64(RowFunctions<f64>),
+    Binary32(RowFunctions<f32>),
+}
+
+impl IssuedFunctions {
+    fn format(&self) -> SolveRealFormat {
+        match self {
+            Self::Binary64(_) => SolveRealFormat::Binary64,
+            Self::Binary32(_) => SolveRealFormat::Binary32,
+        }
+    }
+}
+
+/// A row real the host converts to and from at the module boundary. The host
+/// API stays binary64; a binary32 module gets its inputs rounded once here and
+/// its outputs widened exactly.
+trait RowReal: Copy {
+    /// The host values in this format, borrowed when they already are.
+    fn stage<'a>(operation: &'static str, host: &'a [f64]) -> Result<Cow<'a, [Self]>, MlirError>
+    where
+        [Self]: ToOwned<Owned = Vec<Self>>;
+    /// Run `body` on `out` in this format, writing the results back widened.
+    fn with_out(out: &mut [f64], body: impl FnOnce(&mut [Self]));
+}
+
+impl RowReal for f64 {
+    fn stage<'a>(_: &'static str, host: &'a [f64]) -> Result<Cow<'a, [f64]>, MlirError> {
+        Ok(Cow::Borrowed(host))
+    }
+
+    fn with_out(out: &mut [f64], body: impl FnOnce(&mut [f64])) {
+        body(out);
+    }
+}
+
+impl RowReal for f32 {
+    fn stage<'a>(operation: &'static str, host: &'a [f64]) -> Result<Cow<'a, [f32]>, MlirError> {
+        host.iter()
+            .enumerate()
+            .map(|(index, &value)| {
+                // Round to nearest, ties to even: the rule the module's
+                // constants were issued with.
+                #[allow(clippy::cast_possible_truncation)]
+                let narrowed = value as f32;
+                if value.is_finite() && !narrowed.is_finite() {
+                    return Err(MlirError::InvalidInput {
+                        operation,
+                        message: format!(
+                            "value {value:e} at index {index} overflows the Binary32 row arithmetic"
+                        ),
+                    });
+                }
+                Ok(narrowed)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Cow::Owned)
+    }
+
+    fn with_out(out: &mut [f64], body: impl FnOnce(&mut [f32])) {
+        let mut staged = vec![0.0_f32; out.len()];
+        body(&mut staged);
+        for (host, value) in out.iter_mut().zip(staged) {
+            *host = f64::from(value);
+        }
+    }
+}
+
+fn call_eval<R: RowReal>(
+    operation: &'static str,
+    f: EvalFn<R>,
+    y: &[f64],
+    p: &[f64],
+    t: f64,
+    out: &mut [f64],
+) -> Result<(), MlirError> {
+    let y = R::stage(operation, y)?;
+    let p = R::stage(operation, p)?;
+    R::with_out(out, |out: &mut [R]| unsafe {
+        f(
+            y.as_ptr(),
+            y.as_ptr(),
+            0,
+            y.len() as i64,
+            1,
+            p.as_ptr(),
+            p.as_ptr(),
+            0,
+            p.len() as i64,
+            1,
+            t,
+            out.as_mut_ptr(),
+            out.as_mut_ptr(),
+            0,
+            out.len() as i64,
+            1,
+        );
+    });
+    Ok(())
+}
+
+fn call_jvp<R: RowReal>(
+    f: JvpFn<R>,
+    y: &[f64],
+    p: &[f64],
+    seed: &[f64],
+    t: f64,
+    out: &mut [f64],
+) -> Result<(), MlirError> {
+    let operation = "eval_jacobian_v";
+    let y = R::stage(operation, y)?;
+    let p = R::stage(operation, p)?;
+    let seed = R::stage(operation, seed)?;
+    R::with_out(out, |out: &mut [R]| unsafe {
+        f(
+            y.as_ptr(),
+            y.as_ptr(),
+            0,
+            y.len() as i64,
+            1,
+            p.as_ptr(),
+            p.as_ptr(),
+            0,
+            p.len() as i64,
+            1,
+            seed.as_ptr(),
+            seed.as_ptr(),
+            0,
+            seed.len() as i64,
+            1,
+            t,
+            out.as_mut_ptr(),
+            out.as_mut_ptr(),
+            0,
+            out.len() as i64,
+            1,
+        );
+    });
+    Ok(())
+}
 
 /// A compiled residual function loaded from an MLIR-generated shared library.
 ///
@@ -57,11 +211,7 @@ type JvpFn = unsafe extern "C" fn(
 pub struct CompiledMlirResidual {
     _lib: libloading::Library,
     _tmpdir: TempDir,
-    eval_fn: EvalFn,
-    /// Optional implicit residual function (`@eval_implicit_rhs`).
-    implicit_fn: Option<EvalFn>,
-    /// Optional Jacobian-vector product function (`@eval_jacobian_v`).
-    jvp_fn: Option<JvpFn>,
+    functions: IssuedFunctions,
     rows: usize,
     /// Row count for the implicit residual (may differ from `rows`).
     implicit_rows: usize,
@@ -71,47 +221,34 @@ impl CompiledMlirResidual {
     pub(crate) fn new(
         lib: libloading::Library,
         tmpdir: TempDir,
-        eval_fn: EvalFn,
-        implicit_fn: Option<EvalFn>,
-        jvp_fn: Option<JvpFn>,
+        functions: IssuedFunctions,
         rows: usize,
         implicit_rows: usize,
     ) -> Self {
         Self {
             _lib: lib,
             _tmpdir: tmpdir,
-            eval_fn,
-            implicit_fn,
-            jvp_fn,
+            functions,
             rows,
             implicit_rows,
         }
     }
 
+    /// The real format the module's rows were issued and compiled in. The host
+    /// API is binary64 either way; a binary32 module is fed rounded inputs and
+    /// returns its outputs widened.
+    pub fn real_format(&self) -> SolveRealFormat {
+        self.functions.format()
+    }
+
     /// Evaluate the compiled derivative RHS: `out[i] = f_i(y, p, t)`.
     pub fn call(&self, y: &[f64], p: &[f64], t: f64, out: &mut [f64]) -> Result<(), MlirError> {
-        validate_output_len("eval_derivative", self.rows, out.len())?;
-        unsafe {
-            (self.eval_fn)(
-                y.as_ptr(),
-                y.as_ptr(),
-                0,
-                y.len() as i64,
-                1,
-                p.as_ptr(),
-                p.as_ptr(),
-                0,
-                p.len() as i64,
-                1,
-                t,
-                out.as_mut_ptr(),
-                out.as_mut_ptr(),
-                0,
-                out.len() as i64,
-                1,
-            );
+        let operation = "eval_derivative";
+        validate_output_len(operation, self.rows, out.len())?;
+        match &self.functions {
+            IssuedFunctions::Binary64(f) => call_eval(operation, f.eval, y, p, t, out),
+            IssuedFunctions::Binary32(f) => call_eval(operation, f.eval, y, p, t, out),
         }
-        Ok(())
     }
 
     /// Evaluate the implicit residual: `out[i] = g_i(y, p, t)`.
@@ -125,31 +262,17 @@ impl CompiledMlirResidual {
         t: f64,
         out: &mut [f64],
     ) -> Option<Result<(), MlirError>> {
-        let f = self.implicit_fn?;
-        if let Err(err) = validate_output_len("eval_implicit_rhs", self.implicit_rows, out.len()) {
+        let operation = "eval_implicit_rhs";
+        if !self.has_implicit_rhs() {
+            return None;
+        }
+        if let Err(err) = validate_output_len(operation, self.implicit_rows, out.len()) {
             return Some(Err(err));
         }
-        unsafe {
-            f(
-                y.as_ptr(),
-                y.as_ptr(),
-                0,
-                y.len() as i64,
-                1,
-                p.as_ptr(),
-                p.as_ptr(),
-                0,
-                p.len() as i64,
-                1,
-                t,
-                out.as_mut_ptr(),
-                out.as_mut_ptr(),
-                0,
-                out.len() as i64,
-                1,
-            );
+        match &self.functions {
+            IssuedFunctions::Binary64(f) => Some(call_eval(operation, f.implicit?, y, p, t, out)),
+            IssuedFunctions::Binary32(f) => Some(call_eval(operation, f.implicit?, y, p, t, out)),
         }
-        Some(Ok(()))
     }
 
     /// Evaluate the Jacobian-vector product: `out[i] = sum_j (dg_i/dy_j) * seed[j]`.
@@ -163,36 +286,30 @@ impl CompiledMlirResidual {
         t: f64,
         out: &mut [f64],
     ) -> Option<Result<(), MlirError>> {
-        let f = self.jvp_fn?;
+        if !self.has_jacobian_v() {
+            return None;
+        }
         if let Err(err) = validate_output_len("eval_jacobian_v", self.implicit_rows, out.len()) {
             return Some(Err(err));
         }
-        unsafe {
-            f(
-                y.as_ptr(),
-                y.as_ptr(),
-                0,
-                y.len() as i64,
-                1,
-                p.as_ptr(),
-                p.as_ptr(),
-                0,
-                p.len() as i64,
-                1,
-                seed.as_ptr(),
-                seed.as_ptr(),
-                0,
-                seed.len() as i64,
-                1,
-                t,
-                out.as_mut_ptr(),
-                out.as_mut_ptr(),
-                0,
-                out.len() as i64,
-                1,
-            );
+        match &self.functions {
+            IssuedFunctions::Binary64(f) => Some(call_jvp(f.jvp?, y, p, seed, t, out)),
+            IssuedFunctions::Binary32(f) => Some(call_jvp(f.jvp?, y, p, seed, t, out)),
         }
-        Some(Ok(()))
+    }
+
+    fn has_implicit_rhs(&self) -> bool {
+        match &self.functions {
+            IssuedFunctions::Binary64(f) => f.implicit.is_some(),
+            IssuedFunctions::Binary32(f) => f.implicit.is_some(),
+        }
+    }
+
+    fn has_jacobian_v(&self) -> bool {
+        match &self.functions {
+            IssuedFunctions::Binary64(f) => f.jvp.is_some(),
+            IssuedFunctions::Binary32(f) => f.jvp.is_some(),
+        }
     }
 
     pub fn rows(&self) -> usize {

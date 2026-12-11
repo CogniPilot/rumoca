@@ -1,54 +1,11 @@
-use crate::compiled::CompiledMlirResidual;
+use crate::compiled::{CompiledMlirResidual, EvalFn, IssuedFunctions, JvpFn, RowFunctions};
 use crate::error::MlirError;
 use crate::options::{MlirBackendOptions, MlirTarget};
-use rumoca_ir_solve::{SolveArtifacts, SolveProblem, SolvePureCallTable};
+use rumoca_ir_solve::{SolveArtifacts, SolveProblem, SolvePureCallTable, SolveRealFormat};
 use rumoca_phase_codegen::templates;
 use std::path::PathBuf;
 use std::process::Command;
 use tempfile::TempDir;
-
-type EvalFnRaw = unsafe extern "C" fn(
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // y
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // p
-    f64, // t
-    *mut f64,
-    *mut f64,
-    i64,
-    i64,
-    i64, // out
-);
-
-type JvpFnRaw = unsafe extern "C" fn(
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // y
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // p
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // seed
-    f64, // t
-    *mut f64,
-    *mut f64,
-    i64,
-    i64,
-    i64, // out
-);
 
 struct CpuCompileArtifacts {
     tmpdir: TempDir,
@@ -126,7 +83,12 @@ fn compile_cpu(
         .output_count("mlir implicit_rhs output count")?;
     let artifacts = compile_cpu_shared_library(&mlir_text, opts)?;
 
-    load_compiled_residual(artifacts, rows, implicit_rows)
+    load_compiled_residual(
+        artifacts,
+        solve.row_arithmetic.real_format(),
+        rows,
+        implicit_rows,
+    )
 }
 
 fn mlir_asset(path: &'static str) -> Result<&'static [u8], MlirError> {
@@ -227,35 +189,44 @@ fn compile_cpu_shared_library(
 
 fn load_compiled_residual(
     artifacts: CpuCompileArtifacts,
+    format: SolveRealFormat,
     rows: usize,
     implicit_rows: usize,
 ) -> Result<CompiledMlirResidual, MlirError> {
     let lib = unsafe { libloading::Library::new(&artifacts.so_path) }?;
-
-    let eval_fn: libloading::Symbol<EvalFnRaw> = unsafe {
-        lib.get(b"eval_derivative\0")
-            .map_err(|_| MlirError::MissingSymbol("eval_derivative".into()))?
+    // The module's memrefs carry the row arithmetic it was rendered in, so the
+    // entry points are loaded with that element type.
+    let functions = match format {
+        SolveRealFormat::Binary64 => IssuedFunctions::Binary64(row_functions::<f64>(&lib)?),
+        SolveRealFormat::Binary32 => IssuedFunctions::Binary32(row_functions::<f32>(&lib)?),
     };
-    let eval_fn = *eval_fn;
-
-    // Optional functions: present only when the model has non-empty implicit_rhs / jacobian_v.
-    let implicit_fn: Option<EvalFnRaw> = unsafe {
-        lib.get::<EvalFnRaw>(b"eval_implicit_rhs\0")
-            .ok()
-            .map(|s| *s)
-    };
-    let jvp_fn: Option<JvpFnRaw> =
-        unsafe { lib.get::<JvpFnRaw>(b"eval_jacobian_v\0").ok().map(|s| *s) };
-
     Ok(CompiledMlirResidual::new(
         lib,
         artifacts.tmpdir,
-        eval_fn,
-        implicit_fn,
-        jvp_fn,
+        functions,
         rows,
         implicit_rows,
     ))
+}
+
+fn row_functions<R>(lib: &libloading::Library) -> Result<RowFunctions<R>, MlirError> {
+    let eval: EvalFn<R> = unsafe {
+        *lib.get::<EvalFn<R>>(b"eval_derivative\0")
+            .map_err(|_| MlirError::MissingSymbol("eval_derivative".into()))?
+    };
+    // Optional functions: present only when the model has non-empty implicit_rhs / jacobian_v.
+    let implicit: Option<EvalFn<R>> = unsafe {
+        lib.get::<EvalFn<R>>(b"eval_implicit_rhs\0")
+            .ok()
+            .map(|s| *s)
+    };
+    let jvp: Option<JvpFn<R>> =
+        unsafe { lib.get::<JvpFn<R>>(b"eval_jacobian_v\0").ok().map(|s| *s) };
+    Ok(RowFunctions {
+        eval,
+        implicit,
+        jvp,
+    })
 }
 
 fn run_tool(tool: &'static str, cmd: &mut Command) -> Result<(), MlirError> {
