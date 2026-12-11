@@ -52,9 +52,11 @@ impl TypeChecker {
         let domain = std::mem::take(&mut self.current_instance_domain_shape);
         let iterators = std::mem::take(&mut self.current_iterators);
         let overrides = std::mem::take(&mut self.current_call_type_overrides);
+        let mut owners = None;
         while let Some(read) = self.reachable_constant_bindings.as_mut().and_then(Vec::pop) {
             if checked.insert(read) {
-                self.check_class_constant_read(tree, read, types);
+                let owners = owners.get_or_insert_with(|| component_owners(tree));
+                self.check_class_constant_read(tree, owners, read, types);
             }
         }
         self.current_declaration_semantics = declarations;
@@ -69,17 +71,14 @@ impl TypeChecker {
     fn check_class_constant_read(
         &mut self,
         tree: &ClassTree,
+        owners: &ComponentOwners<'_>,
         read: ConstantRead,
         types: &TypeTable,
     ) {
-        let Some((owner_name, member)) = tree
-            .def_map
-            .get(&read.target)
-            .and_then(|name| name.rsplit_once('.'))
-        else {
+        let Some(&(owner, member, component)) = owners.get(&read.target) else {
             return;
         };
-        let Some(owner) = tree.get_class_by_qualified_name(owner_name) else {
+        let Some(owner_name) = owner.def_id.and_then(|id| tree.def_map.get(&id)) else {
             return;
         };
         // A segment named through a component (`sub.x`) is an instance read,
@@ -93,9 +92,6 @@ impl TypeChecker {
         if !named_through_class {
             return;
         }
-        let Some(component) = owner.components.get(member) else {
-            return;
-        };
         if !matches!(component.variability, rumoca_core::Variability::Constant(_)) {
             return;
         }
@@ -184,4 +180,24 @@ fn modifications_of<'a>(
         }
         Some((value.as_ref(), value.get_location()?))
     })
+}
+
+/// Each component's declaring class, its name there and the declaration,
+/// keyed by the component's `DefId`.
+type ComponentOwners<'a> = HashMap<DefId, (&'a ClassDef, &'a str, &'a Component)>;
+
+/// Find every component's declaring class by walking the class tree, so a
+/// constant's owner comes from the tree's structure, not from its name.
+fn component_owners(tree: &ClassTree) -> ComponentOwners<'_> {
+    let mut owners = HashMap::new();
+    let mut pending: Vec<&ClassDef> = tree.definitions.classes.values().collect();
+    while let Some(class) = pending.pop() {
+        for (name, component) in &class.components {
+            if let Some(id) = component.def_id {
+                owners.insert(id, (class, name.as_str(), component));
+            }
+        }
+        pending.extend(class.classes.values());
+    }
+    owners
 }
