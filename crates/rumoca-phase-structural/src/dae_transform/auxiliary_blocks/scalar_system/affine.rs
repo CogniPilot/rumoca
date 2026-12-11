@@ -72,8 +72,12 @@ impl<'dae, 'facts, 'sources> AffineProof<'dae, 'facts, 'sources> {
     }
 
     /// The decomposition already proved for `expression`, if it is affine.
+    /// The walk proves every operand before the expression that reads it, so
+    /// a slot read here has always been proved.
     fn proved(&self, expression: dae::ExprId<'dae>) -> Option<Rc<AffineExpression>> {
-        self.cache[expression.index() as usize].clone().flatten()
+        let slot = &self.cache[expression.index() as usize];
+        debug_assert!(slot.is_some(), "an operand is proved before its reader");
+        slot.clone().flatten()
     }
 
     fn operation(
