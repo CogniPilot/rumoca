@@ -161,3 +161,16 @@ City includes materials and geometry from Quaternius Downtown City MegaKit,
 Standard edition (CC0 1.0). See Rumoca/Worlds/City/Resources/README.md for the
 scene layout, archive checksum, and build instructions.
 https://quaternius.com/packs/downtowncitymegakit.html
+
+Simulation viewer (packages/sim/viewer)
+---------------------------------------
+The viewer modules were moved from CogniPilot/ocean_web (Apache-2.0).
+Vendored libraries keep their own terms, in packages/sim/viewer/vendor and
+packages/sim/viewer/licenses:
+Three.js r160 and its glTF loader, MIT (THREE-LICENSE).
+three-mesh-bvh by Garrett Johnson, MIT (MESH-BVH-LICENSE).
+QR Code Generator by Kazuhiko Arase, MIT (QRCODE-LICENSE).
+The player name check bundles obscenity by Joseph Liu, MIT (OBSCENITY-LICENSE).
+Trystero and the bundled noble-secp256k1, MIT (Trystero.txt, Noble-secp256k1.txt).
+AprilTag, BSD-2-Clause (AprilTag.txt), and the CONIX WebAssembly build of it,
+BSD-3-Clause (CONIX-AprilTag-WASM.txt).

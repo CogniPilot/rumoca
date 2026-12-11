@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {joinFleetRoom} from './viewer/fleet-room.mjs';
+import {launchAddress, pageWorld, worldChannel, worlds} from './viewer/worlds.mjs';
+
+// A second world, as the table will hold one: its own page and systems.
+const table = {...worlds, quarry: {model: 'Rumoca.Worlds.Quarry.World', page: './worlds/quarry/', systems: {drone: 'Multirotor.Rdd2'}}};
+const sim = new URL('./viewer/', import.meta.url).href;
+
+// A page presents the world whose page it is, and no other page presents one.
+assert.equal(pageWorld(sim, table), 'ocean');
+assert.equal(pageWorld(sim + 'index.html?menu=1#top', table), 'ocean');
+assert.equal(pageWorld(sim + 'worlds/quarry/', table), 'quarry');
+assert.equal(pageWorld(sim + 'worlds/quarry/index.html', table), 'quarry');
+for (const other of ['onrt.html', 'yru-tunnel.html', 'worlds/', 'worlds/quarry/extra.html', 'sitl/']) {
+  assert.equal(pageWorld(sim + other, table), undefined, other + ' is not a world');
+}
+assert.equal(pageWorld(undefined, table), undefined);
+
+// A room or topic is named within its world.
+assert.equal(worldChannel('ocean', 'regatta', table), 'ocean/regatta');
+assert.notEqual(worldChannel('ocean', 'regatta', table), worldChannel('quarry', 'regatta', table));
+assert.throws(() => worldChannel(undefined, 'regatta', table), /does not present a world/);
+assert.throws(() => worldChannel('basin', 'regatta', table), /does not present a world/);
+assert.throws(() => worldChannel('toString', 'regatta', table), /does not present a world/);
+assert.throws(() => worldChannel('ocean', '', table), /needs a name/);
+
+// The room module joins the network room and the same-browser channel under that name.
+function joined(world) {
+  const names = {};
+  const Native = globalThis.BroadcastChannel;
+  globalThis.BroadcastChannel = function (name) {
+    names.local = name;
+    return {postMessage() {}, close() {}};
+  };
+  try {
+    const network = {getPeers: () => ({}), reannounce() {}, leave() {}};
+    const transport = {selfId: 'a', joinRoom: (config, name) => { names.network = name; return network; }};
+    joinFleetRoom(transport, {appId: 'check'}, 'regatta', undefined, world).leave();
+  } finally {
+    globalThis.BroadcastChannel = Native;
+  }
+  return names;
+}
+assert.deepEqual(joined('ocean'), {local: 'ocean-web/check/ocean/regatta', network: 'ocean/regatta'});
+// Node has no page, so a room without a stated world is refused, as it is on a page that is not a world.
+assert.throws(() => joined(undefined), /does not present a world/);
+assert.throws(() => joined('quarry'), /does not present a world/);
+
+// A setup starts on this page when it presents the chosen world, and on the world's page otherwise.
+assert.equal(launchAddress('ocean', 'hobie', 'harbor-1', sim + '?menu=1', table), null);
+assert.equal(launchAddress('quarry', 'drone', 'pad-2', sim, table), sim + 'worlds/quarry/?system=drone&spawn=pad-2');
+assert.equal(launchAddress('quarry', 'drone', '', sim + 'index.html', table), sim + 'worlds/quarry/?system=drone');
+assert.throws(() => launchAddress('quarry', 'hobie', '', sim, table), /system is unavailable/);
+assert.throws(() => launchAddress('basin', 'onrt', '', sim, table), /does not present a world/);
+
+console.log('Worlds passed: pages, room names and launch addresses for ' + Object.keys(table).join(' and ') + '.');
