@@ -149,3 +149,67 @@ fn a_binary32_module_refuses_a_host_value_it_cannot_hold() {
         "{error}"
     );
 }
+
+/// The scaled problem with its parameter declared as `parameter Integer n`,
+/// the way lowering declares an Integer slot.
+fn integer_parameter_problem() -> SolveProblem {
+    let mut solve = scaled_problem(SolveRealFormat::Binary32);
+    let mut bindings: Vec<(String, rumoca_ir_solve::ScalarSlot)> = solve
+        .layout
+        .bindings()
+        .iter()
+        .map(|(name, slot)| (name.to_string(), *slot))
+        .collect();
+    bindings.push(("n".to_string(), rumoca_ir_solve::scalar_slot_p(0)));
+    solve.layout = VarLayout::from_parts(bindings.into_iter().collect(), 1, 1);
+    solve.solve_layout.variable_storage_runs = vec![
+        rumoca_ir_solve::SolveVariableStorageRun {
+            base: rumoca_ir_solve::scalar_slot_y(0),
+            scalar_count: 1,
+            role: rumoca_ir_solve::SolveVariableStorageRole::State,
+            value_kind: rumoca_ir_solve::SolveVariableValueKind::Real,
+        },
+        rumoca_ir_solve::SolveVariableStorageRun {
+            base: rumoca_ir_solve::scalar_slot_p(0),
+            scalar_count: 1,
+            role: rumoca_ir_solve::SolveVariableStorageRole::Parameter,
+            value_kind: rumoca_ir_solve::SolveVariableValueKind::Integer,
+        },
+    ];
+    solve
+}
+
+/// Every Integer value a binary32 module receives (a binding, a start value or
+/// one computed at initialization, all of which reach it through the host's
+/// parameter buffer) is exact in binary32 or refused by name, never rounded to
+/// a different Integer.
+#[test]
+fn a_binary32_module_refuses_an_integer_it_cannot_hold_exactly() {
+    let solve = integer_parameter_problem();
+    let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(&solve)
+        .expect("test solve artifacts lower");
+    let compiled = match compile_derivative_rhs(&solve, &artifacts, None, "integer_parameter") {
+        Ok(compiled) => compiled,
+        Err(MlirError::ToolNotFound { tool, .. }) => {
+            support::missing_cpu_tool(tool);
+            return;
+        }
+        Err(error) => panic!("compile failed: {error}"),
+    };
+    let mut out = [0.0];
+    compiled
+        .call(&[0.0], &[16_777_216.0], 0.0, &mut out)
+        .expect("2^24 is exact in binary32");
+    assert_eq!(out[0], 16_777_216.0);
+    let error = compiled
+        .call(&[0.0], &[16_777_217.0], 0.0, &mut out)
+        .expect_err("2^24 + 1 is not a binary32 value");
+    assert!(
+        error.to_string().contains("Integer variable n = 16777217"),
+        "{error}"
+    );
+    // A Real slot holding the same value rounds, as Real arithmetic does.
+    compiled
+        .call(&[16_777_217.0], &[0.0], 0.0, &mut out)
+        .expect("a Real state rounds");
+}

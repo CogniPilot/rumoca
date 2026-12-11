@@ -75,12 +75,41 @@ impl IssuedFunctions {
     }
 }
 
+/// The slots of one storage column (`y` or `p`) that hold an Integer value,
+/// each with its variable's name, as the Solve problem's layout declares them.
+/// The driver reads this; it never decides which slots are Integer.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct IntegerSlots(Vec<Option<String>>);
+
+impl IntegerSlots {
+    pub(crate) fn new(names: Vec<Option<String>>) -> Self {
+        Self(names)
+    }
+
+    fn name(&self, index: usize) -> Option<&str> {
+        self.0.get(index).and_then(Option::as_deref)
+    }
+}
+
+/// The Integer slots of the `y` and `p` columns.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct IntegerColumns {
+    pub(crate) y: IntegerSlots,
+    pub(crate) p: IntegerSlots,
+}
+
 /// A row real the host converts to and from at the module boundary. The host
 /// API stays binary64; a binary32 module gets its inputs rounded once here and
 /// its outputs widened exactly.
 trait RowReal: Copy {
-    /// The host values in this format, borrowed when they already are.
-    fn stage<'a>(operation: &'static str, host: &'a [f64]) -> Result<Cow<'a, [Self]>, MlirError>
+    /// The host values in this format, borrowed when they already are. Every
+    /// value the module receives passes through here, so an Integer slot whose
+    /// value this format cannot hold exactly is refused here, by name.
+    fn stage<'a>(
+        operation: &'static str,
+        host: &'a [f64],
+        integers: &IntegerSlots,
+    ) -> Result<Cow<'a, [Self]>, MlirError>
     where
         [Self]: ToOwned<Owned = Vec<Self>>;
     /// Run `body` on `out` in this format, writing the results back widened.
@@ -88,7 +117,11 @@ trait RowReal: Copy {
 }
 
 impl RowReal for f64 {
-    fn stage<'a>(_: &'static str, host: &'a [f64]) -> Result<Cow<'a, [f64]>, MlirError> {
+    fn stage<'a>(
+        _: &'static str,
+        host: &'a [f64],
+        _: &IntegerSlots,
+    ) -> Result<Cow<'a, [f64]>, MlirError> {
         Ok(Cow::Borrowed(host))
     }
 
@@ -98,7 +131,11 @@ impl RowReal for f64 {
 }
 
 impl RowReal for f32 {
-    fn stage<'a>(operation: &'static str, host: &'a [f64]) -> Result<Cow<'a, [f32]>, MlirError> {
+    fn stage<'a>(
+        operation: &'static str,
+        host: &'a [f64],
+        integers: &IntegerSlots,
+    ) -> Result<Cow<'a, [f32]>, MlirError> {
         host.iter()
             .enumerate()
             .map(|(index, &value)| {
@@ -111,6 +148,17 @@ impl RowReal for f32 {
                         operation,
                         message: format!(
                             "value {value:e} at index {index} overflows the Binary32 row arithmetic"
+                        ),
+                    });
+                }
+                // An Integer is never changed to a different Integer.
+                if let Some(name) = integers.name(index)
+                    && f64::from(narrowed) != value
+                {
+                    return Err(MlirError::InvalidInput {
+                        operation,
+                        message: format!(
+                            "Integer variable {name} = {value} is not exact in the Binary32 row arithmetic (within ±2^24)"
                         ),
                     });
                 }
@@ -132,13 +180,14 @@ impl RowReal for f32 {
 fn call_eval<R: RowReal>(
     operation: &'static str,
     f: EvalFn<R>,
+    integers: &IntegerColumns,
     y: &[f64],
     p: &[f64],
     t: f64,
     out: &mut [f64],
 ) -> Result<(), MlirError> {
-    let y = R::stage(operation, y)?;
-    let p = R::stage(operation, p)?;
+    let y = R::stage(operation, y, &integers.y)?;
+    let p = R::stage(operation, p, &integers.p)?;
     R::with_out(out, |out: &mut [R]| unsafe {
         f(
             y.as_ptr(),
@@ -164,6 +213,7 @@ fn call_eval<R: RowReal>(
 
 fn call_jvp<R: RowReal>(
     f: JvpFn<R>,
+    integers: &IntegerColumns,
     y: &[f64],
     p: &[f64],
     seed: &[f64],
@@ -171,9 +221,10 @@ fn call_jvp<R: RowReal>(
     out: &mut [f64],
 ) -> Result<(), MlirError> {
     let operation = "eval_jacobian_v";
-    let y = R::stage(operation, y)?;
-    let p = R::stage(operation, p)?;
-    let seed = R::stage(operation, seed)?;
+    let y = R::stage(operation, y, &integers.y)?;
+    let p = R::stage(operation, p, &integers.p)?;
+    // A seed is a tangent direction, not stored values: no Integer slots.
+    let seed = R::stage(operation, seed, &IntegerSlots::default())?;
     R::with_out(out, |out: &mut [R]| unsafe {
         f(
             y.as_ptr(),
@@ -212,6 +263,7 @@ pub struct CompiledMlirResidual {
     _lib: libloading::Library,
     _tmpdir: TempDir,
     functions: IssuedFunctions,
+    integers: IntegerColumns,
     rows: usize,
     /// Row count for the implicit residual (may differ from `rows`).
     implicit_rows: usize,
@@ -222,6 +274,7 @@ impl CompiledMlirResidual {
         lib: libloading::Library,
         tmpdir: TempDir,
         functions: IssuedFunctions,
+        integers: IntegerColumns,
         rows: usize,
         implicit_rows: usize,
     ) -> Self {
@@ -229,6 +282,7 @@ impl CompiledMlirResidual {
             _lib: lib,
             _tmpdir: tmpdir,
             functions,
+            integers,
             rows,
             implicit_rows,
         }
@@ -246,8 +300,12 @@ impl CompiledMlirResidual {
         let operation = "eval_derivative";
         validate_output_len(operation, self.rows, out.len())?;
         match &self.functions {
-            IssuedFunctions::Binary64(f) => call_eval(operation, f.eval, y, p, t, out),
-            IssuedFunctions::Binary32(f) => call_eval(operation, f.eval, y, p, t, out),
+            IssuedFunctions::Binary64(f) => {
+                call_eval(operation, f.eval, &self.integers, y, p, t, out)
+            }
+            IssuedFunctions::Binary32(f) => {
+                call_eval(operation, f.eval, &self.integers, y, p, t, out)
+            }
         }
     }
 
@@ -270,8 +328,24 @@ impl CompiledMlirResidual {
             return Some(Err(err));
         }
         match &self.functions {
-            IssuedFunctions::Binary64(f) => Some(call_eval(operation, f.implicit?, y, p, t, out)),
-            IssuedFunctions::Binary32(f) => Some(call_eval(operation, f.implicit?, y, p, t, out)),
+            IssuedFunctions::Binary64(f) => Some(call_eval(
+                operation,
+                f.implicit?,
+                &self.integers,
+                y,
+                p,
+                t,
+                out,
+            )),
+            IssuedFunctions::Binary32(f) => Some(call_eval(
+                operation,
+                f.implicit?,
+                &self.integers,
+                y,
+                p,
+                t,
+                out,
+            )),
         }
     }
 
@@ -293,8 +367,12 @@ impl CompiledMlirResidual {
             return Some(Err(err));
         }
         match &self.functions {
-            IssuedFunctions::Binary64(f) => Some(call_jvp(f.jvp?, y, p, seed, t, out)),
-            IssuedFunctions::Binary32(f) => Some(call_jvp(f.jvp?, y, p, seed, t, out)),
+            IssuedFunctions::Binary64(f) => {
+                Some(call_jvp(f.jvp?, &self.integers, y, p, seed, t, out))
+            }
+            IssuedFunctions::Binary32(f) => {
+                Some(call_jvp(f.jvp?, &self.integers, y, p, seed, t, out))
+            }
         }
     }
 

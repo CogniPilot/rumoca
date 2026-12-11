@@ -1,7 +1,13 @@
-use crate::compiled::{CompiledMlirResidual, EvalFn, IssuedFunctions, JvpFn, RowFunctions};
+use crate::compiled::{
+    CompiledMlirResidual, EvalFn, IntegerColumns, IntegerSlots, IssuedFunctions, JvpFn,
+    RowFunctions,
+};
 use crate::error::MlirError;
 use crate::options::{MlirBackendOptions, MlirTarget};
-use rumoca_ir_solve::{SolveArtifacts, SolveProblem, SolvePureCallTable, SolveRealFormat};
+use rumoca_ir_solve::{
+    ScalarSlot, SolveArtifacts, SolveProblem, SolvePureCallTable, SolveRealFormat,
+    SolveVariableValueKind,
+};
 use rumoca_phase_codegen::templates;
 use std::path::PathBuf;
 use std::process::Command;
@@ -86,6 +92,7 @@ fn compile_cpu(
     load_compiled_residual(
         artifacts,
         solve.row_arithmetic.real_format(),
+        integer_columns(solve),
         rows,
         implicit_rows,
     )
@@ -190,6 +197,7 @@ fn compile_cpu_shared_library(
 fn load_compiled_residual(
     artifacts: CpuCompileArtifacts,
     format: SolveRealFormat,
+    integers: IntegerColumns,
     rows: usize,
     implicit_rows: usize,
 ) -> Result<CompiledMlirResidual, MlirError> {
@@ -204,6 +212,7 @@ fn load_compiled_residual(
         lib,
         artifacts.tmpdir,
         functions,
+        integers,
         rows,
         implicit_rows,
     ))
@@ -241,6 +250,53 @@ fn run_tool(tool: &'static str, cmd: &mut Command) -> Result<(), MlirError> {
         });
     }
     Ok(())
+}
+
+/// The Integer slots of the `y` and `p` columns, named, as the problem's layout
+/// declares them: every value a module receives is checked against these at the
+/// host boundary.
+fn integer_columns(solve: &SolveProblem) -> IntegerColumns {
+    let mut y = Vec::new();
+    let mut p = Vec::new();
+    for run in &solve.solve_layout.variable_storage_runs {
+        if run.value_kind != SolveVariableValueKind::Integer {
+            continue;
+        }
+        let (column, base) = match run.base {
+            ScalarSlot::Y { index, .. } => (&mut y, index),
+            ScalarSlot::P { index, .. } => (&mut p, index),
+            ScalarSlot::Time | ScalarSlot::Constant(_) => continue,
+        };
+        let name = solve
+            .layout
+            .bindings()
+            .iter()
+            .find(|(_, slot)| same_slot(slot, &run.base))
+            .map_or_else(|| format!("at slot {base}"), |(name, _)| name.to_string());
+        for element in 0..run.scalar_count {
+            let index = base + element;
+            if column.len() <= index {
+                column.resize(index + 1, None);
+            }
+            column[index] = Some(if run.scalar_count == 1 {
+                name.clone()
+            } else {
+                format!("{name}[{}]", element + 1)
+            });
+        }
+    }
+    IntegerColumns {
+        y: IntegerSlots::new(y),
+        p: IntegerSlots::new(p),
+    }
+}
+
+fn same_slot(a: &ScalarSlot, b: &ScalarSlot) -> bool {
+    match (a, b) {
+        (ScalarSlot::Y { index: a, .. }, ScalarSlot::Y { index: b, .. })
+        | (ScalarSlot::P { index: a, .. }, ScalarSlot::P { index: b, .. }) => a == b,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
