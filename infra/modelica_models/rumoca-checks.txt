@@ -15,6 +15,7 @@ sim Rumoca.Systems.Multirotor.Rdd2.Test.UkfGlobalWaypointMission 0.0
 sim Rumoca.Systems.GroundVehicle.Defender110.Test.LevelGroundDrive 18.5
 sim Rumoca.Systems.GroundVehicle.Defender110.Test.ScenarioDrive 3.5
 sim Rumoca.Tests.CityWall 4.5
+sim Rumoca.Tests.CityCurbTurn 12.5
 dae Rumoca.Systems.GroundVehicle.Defender110.Drive -
 dae Rumoca.Worlds.City.DefenderDrive -
 sim Rumoca.Tests.StrapdownEstimatorInterfaceTests 0.02

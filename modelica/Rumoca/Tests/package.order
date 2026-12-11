@@ -102,6 +102,7 @@ MicroduckElectricalTests
 MicroDuckLoadsTests
 WorldContactTests
 CityWall
+CityCurbTurn
 MeshContactTests
 MarinePhysicsTests
 SailVortexLatticeTests

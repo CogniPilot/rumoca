@@ -26,6 +26,25 @@ fn candidate_reconstructions_share_facts_only_within_their_source_round() {
 }
 
 #[test]
+fn holonomic_candidates_reuse_the_causal_definitions_of_their_facts() {
+    let model = shared_constraint_model(4, vec![]);
+    model.inspect(|view| {
+        crate::causal_definitions::CAUSAL_DERIVATIONS.set(0);
+        let facts = constraints::DifferentiationFacts::collect(view);
+        let candidates = constraints::index_reduction_constraints(view, &facts);
+        assert!(
+            !candidates.is_empty(),
+            "the constraint x = f(y) is holonomic"
+        );
+        assert_eq!(
+            crate::causal_definitions::CAUSAL_DERIVATIONS.get(),
+            1,
+            "the candidates read the causal definitions their facts derived"
+        );
+    });
+}
+
+#[test]
 fn index_reduction_preserves_shared_expression_growth() {
     for dimensions in [vec![], vec![3]] {
         let counts = [4, 8].map(|depth| {

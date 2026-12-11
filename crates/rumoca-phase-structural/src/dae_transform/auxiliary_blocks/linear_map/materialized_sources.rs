@@ -18,6 +18,10 @@ pub(in crate::dae_transform::auxiliary_blocks) struct MaterializedSources<'dae, 
     pub(in crate::dae_transform::auxiliary_blocks) facts: &'facts DifferentiationFacts,
     witnesses: MaterializedAnchors<'facts>,
     anchors: BTreeMap<SourceValue, Option<Arc<[u32]>>>,
+    /// Per expression ordinal, the anchors [`Self::value_anchors`] already
+    /// returned in the model context: the same memo as `anchors`, without
+    /// building a scoped context and a key for every leaf.
+    model_anchors: Vec<Option<Option<Arc<[u32]>>>>,
 }
 
 impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
@@ -30,6 +34,7 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
             facts,
             witnesses: MaterializedAnchors::new(facts),
             anchors: BTreeMap::new(),
+            model_anchors: vec![None; view.expression_count()],
         }
     }
 
@@ -56,8 +61,16 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
         &mut self,
         expression: u32,
     ) -> Option<Arc<[u32]>> {
-        let expression = self.view.expression_id(expression as usize)?;
-        self.state_anchors(expression, &FunctionCallContext::default())
+        let index = expression as usize;
+        if let Some(Some(anchors)) = self.model_anchors.get(index) {
+            return anchors.clone();
+        }
+        let expression = self.view.expression_id(index)?;
+        let anchors = self.state_anchors(expression, &FunctionCallContext::default());
+        if let Some(slot) = self.model_anchors.get_mut(index) {
+            *slot = Some(anchors.clone());
+        }
+        anchors
     }
 
     pub(in crate::dae_transform::auxiliary_blocks) fn can_materialize(

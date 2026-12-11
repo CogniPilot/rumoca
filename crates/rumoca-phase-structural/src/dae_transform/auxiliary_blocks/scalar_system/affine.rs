@@ -1,6 +1,7 @@
 //! Exact scalar affine decomposition over a closed arithmetic profile.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rumoca_ir_dae as dae;
@@ -17,27 +18,29 @@ pub(super) struct AffineExpression {
 pub(super) struct AffineProof<'dae, 'facts, 'sources> {
     view: dae::DaeView<'dae>,
     sources: &'sources mut MaterializedSources<'dae, 'facts>,
-    cache: BTreeMap<u32, Option<AffineExpression>>,
+    /// Per expression ordinal: not yet proved (`None`), not affine
+    /// (`Some(None)`), or its shared decomposition.
+    cache: Vec<Option<Option<Rc<AffineExpression>>>>,
 }
 
 impl<'dae, 'facts, 'sources> AffineProof<'dae, 'facts, 'sources> {
     pub(super) fn new(sources: &'sources mut MaterializedSources<'dae, 'facts>) -> Self {
         Self {
             view: sources.view,
+            cache: vec![None; sources.view.expression_count()],
             sources,
-            cache: BTreeMap::new(),
         }
     }
 
     pub(super) fn expression(&mut self, root: dae::ExprId<'dae>) -> Option<AffineExpression> {
         let mut pending = vec![(root, false)];
         while let Some((expression, operands_ready)) = pending.pop() {
-            if self.cache.contains_key(&expression.index()) {
+            if self.cache[expression.index() as usize].is_some() {
                 continue;
             }
             let node = self.view.expression(expression).unwrap();
             if !node.value_type().is_scalar() || node.binder_domain().is_some() {
-                self.cache.insert(expression.index(), None);
+                self.cache[expression.index() as usize] = Some(None);
                 continue;
             }
             if !operands_ready {
@@ -61,10 +64,20 @@ impl<'dae, 'facts, 'sources> AffineProof<'dae, 'facts, 'sources> {
             }
             let value = self
                 .operation(expression, node.operation())
-                .map(|value| value.shared(expression.index()));
-            self.cache.insert(expression.index(), value);
+                .map(|value| Rc::new(value.shared(expression.index())));
+            self.cache[expression.index() as usize] = Some(value);
         }
-        self.cache.get(&root.index()).cloned().flatten()
+        self.proved(root)
+            .map(|value| AffineExpression::clone(&value))
+    }
+
+    /// The decomposition already proved for `expression`, if it is affine.
+    /// The walk proves every operand before the expression that reads it, so
+    /// a slot read here has always been proved.
+    fn proved(&self, expression: dae::ExprId<'dae>) -> Option<Rc<AffineExpression>> {
+        let slot = &self.cache[expression.index() as usize];
+        debug_assert!(slot.is_some(), "an operand is proved before its reader");
+        slot.clone().flatten()
     }
 
     fn operation(
@@ -77,7 +90,7 @@ impl<'dae, 'facts, 'sources> AffineProof<'dae, 'facts, 'sources> {
                 operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
                 operand,
             } => {
-                let value = self.cache[&operand.index()].clone()?;
+                let value = self.proved(operand)?;
                 if matches!(
                     operation,
                     dae::ExpressionOperation::Unary {
@@ -85,9 +98,9 @@ impl<'dae, 'facts, 'sources> AffineProof<'dae, 'facts, 'sources> {
                         ..
                     }
                 ) {
-                    Some(value.scale(TensorExpression::Negate(Box::new(TensorExpression::One))))
+                    Some(value.scale(&TensorExpression::Negate(Box::new(TensorExpression::One))))
                 } else {
-                    Some(value)
+                    Some(AffineExpression::clone(&value))
                 }
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs }
@@ -98,20 +111,20 @@ impl<'dae, 'facts, 'sources> AffineProof<'dae, 'facts, 'sources> {
                         | dae::BinaryOperator::Multiply
                 ) =>
             {
-                let lhs = self.cache[&lhs.index()].clone()?;
-                let rhs = self.cache[&rhs.index()].clone()?;
+                let lhs = self.proved(lhs)?;
+                let rhs = self.proved(rhs)?;
                 if lhs.terms.is_empty() && rhs.terms.is_empty() {
                     return Some(constant(expression));
                 }
                 match operator {
                     dae::BinaryOperator::Multiply if lhs.terms.is_empty() => {
-                        Some(rhs.scale(lhs.offset))
+                        Some(rhs.scale(&lhs.offset))
                     }
                     dae::BinaryOperator::Multiply if rhs.terms.is_empty() => {
-                        Some(lhs.scale(rhs.offset))
+                        Some(lhs.scale(&rhs.offset))
                     }
                     dae::BinaryOperator::Multiply => None,
-                    _ => Some(lhs.sum(operator, rhs)),
+                    _ => Some(lhs.sum(operator, &rhs)),
                 }
             }
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable))
@@ -162,27 +175,32 @@ impl AffineExpression {
         }
     }
 
-    fn scale(self, factor: TensorExpression) -> Self {
-        let product = |value| TensorExpression::product(Product::Multiply, factor.clone(), value);
+    fn scale(&self, factor: &TensorExpression) -> Self {
+        let product = |value: &TensorExpression| {
+            TensorExpression::product(Product::Multiply, factor.clone(), value.clone())
+        };
         Self {
-            terms: self
-                .terms
-                .into_iter()
-                .map(|(v, c)| (v, product(c)))
-                .collect(),
-            offset: product(self.offset),
+            terms: self.terms.iter().map(|(&v, c)| (v, product(c))).collect(),
+            offset: product(&self.offset),
         }
     }
 
-    fn sum(mut self, operator: dae::BinaryOperator, rhs: Self) -> Self {
-        for (variable, coefficient) in rhs.terms {
-            let lhs = self.terms.remove(&variable).unwrap_or_else(zero);
-            self.terms.insert(
+    fn sum(&self, operator: dae::BinaryOperator, rhs: &Self) -> Self {
+        let mut terms = self.terms.clone();
+        for (&variable, coefficient) in &rhs.terms {
+            let lhs = terms.remove(&variable).unwrap_or_else(zero);
+            terms.insert(
                 variable,
-                TensorExpression::Sum(operator, Box::new(lhs), Box::new(coefficient)),
+                TensorExpression::Sum(operator, Box::new(lhs), Box::new(coefficient.clone())),
             );
         }
-        self.offset = TensorExpression::Sum(operator, Box::new(self.offset), Box::new(rhs.offset));
-        self
+        Self {
+            terms,
+            offset: TensorExpression::Sum(
+                operator,
+                Box::new(self.offset.clone()),
+                Box::new(rhs.offset.clone()),
+            ),
+        }
     }
 }

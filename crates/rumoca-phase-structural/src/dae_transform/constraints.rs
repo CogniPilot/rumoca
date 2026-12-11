@@ -72,6 +72,9 @@ pub(super) struct DifferentiationFacts {
     additive_values: lifted_values::AdditiveValueFacts,
     pub(super) derivative_definitions: Vec<Option<ExplicitDerivativeDefinition>>,
     pub(super) algebraic_definitions: Vec<Option<u32>>,
+    /// Per variable ordinal: an event holds it, so no continuous causal
+    /// definition may be differentiated for it (`CausalDefinitions`).
+    event_held: Vec<bool>,
     pub(super) component_definitions: Vec<Option<std::sync::Arc<ComponentConstraint>>>,
     pub(super) auxiliary_blocks:
         Vec<Option<std::sync::Arc<super::auxiliary_blocks::AuxiliaryBlock>>>,
@@ -107,6 +110,10 @@ impl DifferentiationFacts {
             additive_values: lifted_values::AdditiveValueFacts::collect(view),
             derivative_definitions: explicit_derivative_definitions(view),
             algebraic_definitions,
+            event_held: view
+                .variables()
+                .map(|(id, _)| causal.event_holds_variable(id))
+                .collect(),
             component_definitions: vec![None; view.variable_count()],
             auxiliary_blocks: vec![None; view.variable_count()],
             invariance: crate::time_invariant::TimeInvariance::derive_with_causal(view, &causal),
@@ -987,7 +994,6 @@ pub(super) fn index_reduction_constraints(
     view: dae::DaeView<'_>,
     facts: &DifferentiationFacts,
 ) -> Vec<HolonomicConstraint> {
-    let causal = CausalDefinitions::derive(view);
     let mut scratch = HolonomicProofScratch::new(view.expression_count());
     view.continuous_owners()
         .enumerate()
@@ -1029,7 +1035,7 @@ pub(super) fn index_reduction_constraints(
                                 proof,
                                 lifted_algebraic: None,
                             });
-                    let lifted = causal_definition(view, &causal, residual).and_then(
+                    let lifted = causal_definition(view, facts, residual).and_then(
                         |(algebraic, definition)| {
                             let proof = prove_algebraic_lift_differentiation(
                                 view,
@@ -1200,9 +1206,11 @@ fn prove_holonomic_differentiation<'dae>(
     })
 }
 
+/// The causal definition `residual` states for an algebraic, read from the
+/// facts collected on this view (the same `CausalDefinitions` collect derived).
 fn causal_definition<'dae>(
     view: dae::DaeView<'dae>,
-    causal: &CausalDefinitions<'dae>,
+    facts: &DifferentiationFacts,
     residual: dae::ExprId<'dae>,
 ) -> Option<(dae::AlgebraicId<'dae>, dae::ExprId<'dae>)> {
     let (lhs, rhs) = equation_sides(view, residual)?;
@@ -1219,11 +1227,12 @@ fn causal_definition<'dae>(
                 || variable.variability() != dae::ExpressionVariability::Continuous
                 || variable.value_type().scalar_type() != dae::ScalarType::Real
                 || variable.fixed_any_true()
-                || causal.event_holds_variable(algebraic.into())
+                || facts.event_held[algebraic.index() as usize]
             {
                 return None;
             }
-            (causal.definition(algebraic) == Some(value)).then_some((algebraic, value))
+            (facts.algebraic_definitions[algebraic.index() as usize] == Some(value.index()))
+                .then_some((algebraic, value))
         })
 }
 
