@@ -41,8 +41,10 @@ try {
   assert.equal(await first.evaluate(() => window.peers.size), 1, 'and is not seen from the first room');
 
   const basin = await open('./onrt.html');
-  await assert.rejects(basin.evaluate(join, room), /does not present a world/, 'a page that is not a world cannot join a room');
-  console.log('World rooms passed: two Ocean pages met in ocean/' + room + '; another room and a page that is not a world did not join them.');
+  await assert.rejects(basin.evaluate(join, room), /no multiplayer rooms/, 'the model basin, which holds its vessel, cannot join a room');
+  const other = await open('./wreck-mesh.html');
+  await assert.rejects(other.evaluate(join, room), /does not present a world/, 'a page that is not a world cannot join a room');
+  console.log('World rooms passed: two Ocean pages met in ocean/' + room + '; another room, the model basin and a page that is not a world did not join them.');
 } finally {
   await browser.close();
 }

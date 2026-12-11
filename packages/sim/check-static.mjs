@@ -9,8 +9,8 @@ import {libraryMusic} from './site.mjs';
 
 // The built site as a static host serves it: plain files under a path
 // prefix, with no rule of this package's server. The setup page must load
-// with every request answered from under the prefix, and Ocean and City must
-// start.
+// with every request answered from under the prefix, and Ocean, City and the
+// model basin must start.
 const [sitePath, prefix = '/rumoca/'] = process.argv.slice(2);
 if (!sitePath) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-static.mjs SITE_FOLDER [PREFIX]');
 const root = resolve(sitePath);
@@ -121,6 +121,44 @@ try {
     return 'City started and the Defender drove after ' + loaded.size + ' files';
   }
   started.push(await startCity());
+
+  // The model basin opens on its own page from the same static files: its two
+  // components, the hull and the experiment records, and its clock runs.
+  async function startBasin() {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    const loaded = new Set(), failures = [];
+    page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.protocol === 'blob:' || url.origin !== origin) return;
+      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      else loaded.add(url.pathname);
+    });
+    page.on('requestfailed', request => failures.push('failed ' + request.url()));
+    page.on('pageerror', error => failures.push('page error ' + error.message));
+
+    await page.goto(origin + prefix + 'sim/');
+    await page.waitForSelector('#vehiclePicker[open]');
+    await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
+    await page.selectOption('#worldType', 'basin');
+    await page.waitForFunction(() => document.getElementById('vehicleType').value === 'vessel');
+    await Promise.all([page.waitForURL(url => url.pathname === prefix + 'sim/onrt.html'), page.click('#launchFleet')]);
+    // The readout shows the run's clock once the vessel and the wave solver have loaded.
+    const clock = () => Number(/^([\d.]+) \//.exec(document.getElementById('readout').textContent)?.[1]);
+    await page.waitForFunction('(' + clock + ')() > 0', null, {timeout: 120000, polling: 250});
+    const before = await page.evaluate(clock);
+    await page.waitForFunction('(' + clock + ')() > ' + before, null, {timeout: 120000, polling: 250});
+    assert.deepEqual(failures, [], 'every request of the basin start is answered');
+    assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
+    for (const file of ['fmi3/OnrTumblehome.wasm', 'fmi3/OnrtWake.wasm', 'assets/onrt/geometry.bin', 'assets/onrt/Case3.12-000_EFD.dat']) {
+      assert.ok(loaded.has(prefix + 'sim/' + file), 'the basin loads ' + file);
+    }
+    assert.equal(await page.locator('a[href*="onrt-propeller"]').count(), 0, 'the basin page offers no page that is not published');
+    if (process.env.SIM_BASIN_SCREENSHOT) await page.screenshot({path: process.env.SIM_BASIN_SCREENSHOT});
+    await context.close();
+    return 'the model basin opened and its run advanced after ' + loaded.size + ' files';
+  }
+  started.push(await startBasin());
 
   // The radio's recordings are published once, by the library, at the address the radio asks for.
   const radio = await (await fetch(origin + prefix + 'sim/music-radio.mjs')).text();

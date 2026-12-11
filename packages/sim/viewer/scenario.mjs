@@ -1,23 +1,26 @@
-import {worlds as presented} from './worlds.mjs';
+import {heldVessel, worlds as presented} from './worlds.mjs';
 
 const environmentContract = /\bextends\s+Rumoca\.Simulation\.PartialEnvironment\b/;
 
 // The worlds this viewer can launch: the worlds it presents whose model is in
 // the catalog, declares the environment contract, and has at least one of its
-// systems in the catalog. `readSource` returns the Modelica text of a catalog
-// entry; it is asked only about worlds that have a system.
+// systems in the catalog. A world that holds its vessel needs no system: its
+// one choice is that vessel. `readSource` returns the Modelica text of a
+// catalog entry; it is asked only about worlds that have something to launch.
 export async function simWorlds(catalog, readSource, table = presented) {
   // Each system model in the catalog, with the name the catalog gives it.
   const variants = new Map(catalog.flatMap(entry => entry.variants.map(variant => [variant.model, entry.name])));
   const worlds = await Promise.all(catalog.map(async entry => {
     const id = entry.kind === 'Worlds' && Object.keys(table).find(world => table[world].model === entry.model);
     if (!id) return [];
-    const bindings = new Map(Object.entries(table[id].systems).flatMap(([system, library]) => {
+    const {vessel} = table[id];
+    // No library system stands behind a held vessel.
+    const bindings = vessel ? new Map([[heldVessel, null]]) : new Map(Object.entries(table[id].systems).flatMap(([system, library]) => {
       const model = 'Rumoca.Systems.' + library + '.System';
       return variants.has(model) ? [[system, model]] : [];
     }));
     if (!bindings.size || !environmentContract.test(await readSource(entry))) return [];
-    const labels = new Map([...bindings].map(([system, model]) => [system, variants.get(model)]));
+    const labels = new Map([...bindings].map(([system, model]) => [system, vessel ?? variants.get(model)]));
     return [{id, name: entry.name, model: entry.model, bindings, labels}];
   }));
   return worlds.flat();
@@ -28,6 +31,7 @@ const scenario = /^model\s+RumocaSimScenario\s+extends\s+Rumoca\.Simulation\.Sce
 
 export function writeScenario(world, system, multiplayer, spawnPoint) {
   const model = world?.bindings.get(system);
+  if (model === null) throw new Error('This world holds its own vessel, so it has no scenario file.');
   if (!model || !spawnId.test(spawnPoint)) throw new Error('Choose a world, a compatible system and a spawn point.');
   return [
     'model RumocaSimScenario',

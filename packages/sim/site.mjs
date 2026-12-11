@@ -33,11 +33,23 @@ export const generatedArchive = Object.freeze({
 export const libraryMusic = Object.freeze(['tiki-bar-mixer.mp3', 'moonlight-beach.mp3', 'thief-in-the-night.mp3', 'maccary-bay.mp3',
   'mandeville.mp3', 'secret-of-tiki-island.mp3', 'vibing-over-venus.mp3', 'wholesome.mp3']);
 
-// Not published: the model basin and the wind tunnel, which /sim does not
-// offer (their data is the largest part of Ocean Web's assets), the
-// recordings the library publishes, and any hidden file.
-const unpublished = [/(^|\/)\./, /^assets\/onrt\//, /^assets\/yru-tunnel\//, /^onrt(-propeller)?\.html$/, /^yru-tunnel\.html$/,
+// The model basin's page loads these files of assets/onrt/. The rest of that
+// folder is the recorded flow fields of the basin's propeller page: 118 MB,
+// more than the site has room for (site-size.mjs).
+const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake\.json$|rumoca-logo-color\.svg$|(Case3\.12-000|ONRT_1\.1-2)_EFD\.dat$)/;
+
+// Not published: the basin's propeller page and the wind tunnel, with their
+// data, the recordings the library publishes, and any hidden file.
+const unpublished = [/(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
+  /^onrt-propeller\.html$/, /^yru-tunnel\.html$/,
   path => libraryMusic.some(track => path === 'assets/audio/' + track)];
+const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));
+
+// A published page's link to a page that is not published. The page is
+// published without it, so /sim offers nothing it cannot open.
+const withheldLinks = Object.freeze({
+  'onrt.html': {to: 'onrt-propeller.html', link: '<a class="flow-link" href="./onrt-propeller.html">Explore 3D propeller flow <span aria-hidden="true">→</span></a>\n'},
+});
 
 function rumocaBrand(content) {
   return content.replaceAll(/Ocean Web/gi, 'Rumoca Sim')
@@ -98,7 +110,7 @@ export async function describeSite({ocean, generated, runtime}) {
   const shell = join(packageDir, 'viewer');
   const entries = new Map();
   const add = (path, entry) => {
-    if (!unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path))) entries.set(path, entry);
+    if (published(path)) entries.set(path, entry);
   };
 
   // Ocean Web publishes the files its list names, one module its packaging
@@ -107,6 +119,11 @@ export async function describeSite({ocean, generated, runtime}) {
   for (const path of [...listed, ...await filesUnder(viewer, 'assets'), ...await filesUnder(viewer, 'licenses')]) {
     add(path, branded(path) ? {source: 'ocean-web', text: async () => rumocaBrand(await readFile(join(viewer, path), 'utf8'))}
       : {source: 'ocean-web', file: join(viewer, path)});
+  }
+  for (const [path, {to, link}] of Object.entries(withheldLinks)) {
+    if (published(to)) throw new Error(path + ' would lose its link to ' + to + ', which is published.');
+    const page = entries.get(path);
+    entries.set(path, {source: page.source, text: async () => replaceOnce(await page.text(), link, '', 'link to ' + to)});
   }
   // The checkout's link to its licence, from where the notices are published.
   add('board/UPSTREAM-NOTICES.md', {source: 'ocean-web', text: async () =>

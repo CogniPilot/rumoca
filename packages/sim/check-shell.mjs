@@ -36,12 +36,12 @@ const edits = new Map([
   ['fleet-menu.mjs', [
     ["import {fleetProtocol} from './fleet-protocol.mjs';\nimport {harborMap} from './harbor-map.mjs';\nimport {chartNavigation} from './harbor-map-input.mjs';\n"
       + "import {vehicleCatalog} from './vehicle-catalog.mjs';\nimport {fixedSpawnPoints} from './spawn-sites.mjs';\n",
-      "import {launchAddress,pageWorld,worldPicker,worldProtocol,worlds} from './worlds.mjs';\n"],
+      "import {launchAddress,pageWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';\n"],
     // Each world's protocol id and its own spawn points and map, read before the picker opens.
     ["  const world=$('worldType'),oceanVehicles=[...vehicles.options],tumblehome=new Option(vehicleCatalog.onrt.label,vehicleCatalog.onrt.id);\n",
       "  const world=$('worldType'),protocols={},pickers={};\n"
-      + "  for(const id of Object.keys(worlds)){protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}\n"
-      + "  const protocol=()=>protocols[world.value],elsewhere=()=>pageWorld()!==world.value;\n"],
+      + "  for(const id of Object.keys(worlds)){if(worldRooms(id))protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}\n"
+      + "  const protocol=()=>protocols[world.value],rooms=()=>worldRooms(world.value),elsewhere=()=>pageWorld()!==world.value;\n"],
     ["    const points=fixedSpawnPoints(vehicles.value),previous=spawn.value;\n    mapped=world.value==='ocean'?points.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)):[];\n"
       + "    const options=points.map(p=>new Option(p.label,p.id));\n"
       + "    if(multi&&vehicles.value==='sub')options.push(new Option('Choose a cruiser hoist in this fleet…','choose-hoist'));\n"
@@ -61,13 +61,13 @@ const edits = new Map([
       "    }else launch.textContent='Start simulation';\n    const chooseSpawn=mapped.length>0;"],
     ["    vehicles.hidden=world.value==='tunnel';\n    dialog.querySelector('label[for=\"vehicleType\"]').hidden=vehicles.hidden;\n    vehicles.disabled=busy||vehicles.hidden;\n    $('entryModelTraining').hidden=vehicles.hidden;\n",
       "    vehicles.disabled=busy;\n"],
-    ["    $('pickFleet').disabled=busy||world.value!=='ocean';", "    $('pickFleet').disabled=busy;"],
+    ["    $('pickFleet').disabled=busy||world.value!=='ocean';", "    $('pickFleet').disabled=busy||!rooms();"],
     ["        radio.disabled=count===10||entry.protocol!==fleetProtocol;", "        radio.disabled=count===10||entry.protocol!==protocol();"],
     ["        row.insertCell().textContent=entry.protocol!==fleetProtocol?", "        row.insertCell().textContent=entry.protocol!==protocol()?"],
     // The list is the selected world's directory.
     ["    observeDirectory({signal,onList:", "    observeDirectory({signal,world:world.value,onList:"],
     ["    discovery?.abort();multi=requested&&world.value==='ocean';listSpawns();\n    for(const option of world.options)if(option.value!=='ocean')option.disabled=multi;\n",
-      "    discovery?.abort();multi=requested;listSpawns();\n"],
+      "    discovery?.abort();multi=requested&&rooms();listSpawns();\n"],
     ["  world.onchange=()=>{\n    if(world.value==='basin'){\n      if(oceanVehicles.includes(vehicles.selectedOptions[0]))oceanVehicle=vehicles.value;\n      vehicles.replaceChildren(tumblehome);\n"
       + "    }else if(!oceanVehicles.includes(vehicles.selectedOptions[0])){\n      vehicles.replaceChildren(...oceanVehicles);vehicles.value=oceanVehicle;\n    }\n"
       + "    $('basinInfo').hidden=world.value!=='basin';mode(multi);\n  };\n",

@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 const [trial] = process.argv.slice(2);
 if (!trial) throw new Error('Usage: node packages/sim/check-branding.mjs SIM_URL');
 const base = new URL(trial);
-const pages = ['.', 'index.html', 'wreck-mesh.html', 'wreck-volume.html', 'fw/index.html', 'sitl/index.html'];
-// The model basin and the wind tunnel are not part of /sim.
-const unpublished = ['onrt.html', 'onrt-propeller.html', 'yru-tunnel.html', 'assets/onrt/open-water.json', 'assets/yru-tunnel/'];
+const pages = ['.', 'index.html', 'onrt.html', 'wreck-mesh.html', 'wreck-volume.html', 'fw/index.html', 'sitl/index.html'];
+// The model basin's page is part of /sim with the files it loads. Its propeller page, that page's flow
+// fields and the wind tunnel are not.
+const basin = ['assets/onrt/geometry.bin', 'assets/onrt/parts.json', 'assets/onrt/wake.json', 'assets/onrt/Case3.12-000_EFD.dat',
+  'assets/onrt/ONRT_1.1-2_EFD.dat', 'assets/onrt/materials/epoxy-diff.webp', 'assets/onrt/rumoca-logo-color.svg'];
+const unpublished = ['onrt-propeller.html', 'yru-tunnel.html', 'assets/onrt/open-water.json', 'assets/onrt/port-surface.bin.gz',
+  'assets/onrt/startup-rumoca/turn-velocity.bin.gz', 'assets/onrt/blade-normal/turn-velocity.bin', 'assets/yru-tunnel/'];
 const modules = ['sailing-live.mjs', 'wreck-volume.mjs', 'fleet-repository-catalog.mjs', 'setup.mjs'];
 
 async function get(path) {
@@ -24,7 +28,12 @@ for (const path of [...pages, ...modules]) {
     assert.match(text, /rel="manifest"/);
   }
   if (path === 'setup.mjs') assert.match(text, /RumocaSimScenario\.mo/);
+  if (path === 'onrt.html') {
+    assert.match(text, /<title>ONR Tumblehome · Rumoca Sim<\/title>/);
+    assert.ok(!text.includes('onrt-propeller.html'), 'the basin page links to no page that is not published');
+  }
 }
+for (const path of basin) await get(path);
 for (const path of unpublished) {
   assert.equal((await fetch(new URL(path, base))).status, 404, path + ' is not published');
 }

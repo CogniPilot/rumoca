@@ -40,9 +40,9 @@ try {
     await page.setInputFiles('#scenario-file', join(work, name));
   };
 
-  // Both worlds are offered, and every Ocean system is enabled.
+  // The three worlds are offered, and every Ocean system is enabled.
   const first = await state();
-  assert.deepEqual(first.worlds, [['ocean', 'Ocean', false, false], ['city', 'City', false, false]]);
+  assert.deepEqual(first.worlds, [['ocean', 'Ocean', false, false], ['basin', 'IIHR Wave Basin', false, false], ['city', 'City', false, false]]);
   assert.ok(first.systems.length >= 12 && first.systems.every(([, disabled]) => !disabled), 'all Ocean systems enabled');
 
   // A saved Ocean scenario names its world and system, and loads back.
@@ -76,8 +76,28 @@ try {
   await page.waitForFunction(() => document.getElementById('worldType').value === 'city' && document.getElementById('vehicleType').value === 'defender');
   assert.deepEqual((await state()).systems, [['defender', false]]);
 
+  // The model basin holds its vessel: one choice, no multiplayer and no scenario file. Chosen while
+  // Multiplayer is on, it puts the page back in Solo.
+  await page.selectOption('#worldType', 'ocean');
+  await page.click('#pickFleet');
+  await page.waitForFunction(() => document.getElementById('pickFleet').getAttribute('aria-pressed') === 'true');
+  await page.selectOption('#worldType', 'basin');
+  await page.waitForFunction(() => document.getElementById('vehicleType').value === 'vessel');
+  assert.deepEqual(await page.$$eval('#vehicleType option', options => options.map(option => [option.value, option.textContent, option.disabled])),
+    [['vessel', 'ONR Tumblehome', false]]);
+  assert.deepEqual(await page.evaluate(() => ['pickSolo', 'pickFleet'].map(id => {
+    const button = document.getElementById(id);
+    return [button.getAttribute('aria-pressed'), button.disabled];
+  })), [['true', false], ['false', true]], 'the basin is entered alone');
+  await advanced();
+  await page.click('#scenario-download');
+  await status(/holds its own vessel/);
+  // Starting it opens the basin's page.
+  await Promise.all([page.waitForURL(url => url.pathname.endsWith('/sim/onrt.html') && url.search === ''), page.click('#launchFleet')]);
+  assert.equal(await page.title(), 'ONR Tumblehome · Rumoca Sim');
+
   assert.deepEqual(errors, []);
-  console.log('Setup passed: Ocean and City offered with their systems; scenarios saved, loaded and refused.');
+  console.log('Setup passed: Ocean, the model basin and City offered with their systems; scenarios saved, loaded and refused; the basin opens its page.');
 } finally {
   await rm(work, {recursive: true, force: true});
   await browser.close();

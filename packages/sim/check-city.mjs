@@ -33,7 +33,7 @@ try {
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
   assert.deepEqual(await page.$$eval('#worldType option', options => options.map(option => [option.value, option.textContent])),
-    [['ocean', 'Ocean'], ['city', 'City']]);
+    [['ocean', 'Ocean'], ['basin', 'IIHR Wave Basin'], ['city', 'City']]);
   await page.selectOption('#worldType', 'city');
   await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
   assert.deepEqual(await page.$$eval('#vehicleType option', options => options.map(option => [option.value, option.textContent, option.disabled])),
