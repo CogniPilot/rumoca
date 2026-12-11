@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+
+// City multiplayer in one headless browser: two City pages given one room see
+// each other move; a page of another world given the same room name does not
+// join them; and a page that speaks another protocol version is refused in
+// words.
+const [trial] = process.argv.slice(2);
+if (!trial) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-city-rooms.mjs SIM_URL');
+const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
+const browser = await chromium.launch({
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+  args: (process.env.PLAYWRIGHT_CHROMIUM_ARGS ?? '').split(' ').filter(Boolean),
+});
+
+// Joins a room through the served room module on a blank page at an address, without a signaling service:
+// pages of one browser find each other on the same-browser channel. Says hello with the given protocol id.
+async function joinBare([room, protocol]) {
+  const {joinFleetRoom} = await import(new URL('/sim/fleet-room.mjs', location.href).href);
+  const network = {getPeers: () => ({}), reannounce() {}, leave() {}, makeAction: () => ({send: async () => {}})};
+  const transport = {selfId: crypto.randomUUID(), joinRoom: () => network};
+  window.met = new Set();
+  const joined = joinFleetRoom(transport, {appId: 'rumoca-sim'}, room);
+  const hello = joined.makeAction('city-hello');
+  joined.onPeerJoin = peer => { window.met.add(peer); if (protocol) void hello.send(protocol, {target: peer}); };
+}
+
+try {
+  const context = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 800, height: 500}});
+  const errors = [];
+  const room = 'check-' + Date.now().toString(36);
+  const city = async () => {
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(new URL('./worlds/city/?system=defender&room=' + room + '&join=1', trial).href);
+    await page.waitForFunction(() => !document.getElementById('readout').hidden, null, {timeout: 120000, polling: 250});
+    return page;
+  };
+  const bare = async (path, protocol) => {
+    const page = await context.newPage();
+    await page.route(url => url.pathname.endsWith('/'), route => route.fulfill({contentType: 'text/html', body: '<title>Room check</title>'}));
+    await page.goto(new URL(path, trial).href);
+    await page.evaluate(joinBare, [room, protocol]);
+    return page;
+  };
+  const state = page => page.$eval('#readout', readout => ({...readout.dataset, text: readout.textContent}));
+
+  // Two City pages in one room see each other, and each sees the other move.
+  const first = await city(), second = await city();
+  for (const page of [first, second]) {
+    await page.waitForFunction(() => document.getElementById('readout').dataset.players === '2' && document.getElementById('readout').dataset.peerNorth !== '',
+      null, {timeout: 120000, polling: 250});
+  }
+  const before = await state(second);
+  await first.bringToFront();
+  await first.keyboard.down('KeyW');
+  await second.waitForFunction(north => Math.abs(Number(document.getElementById('readout').dataset.peerNorth) - north) > 2,
+    Number(before.peerNorth), {timeout: 120000, polling: 250});
+  await first.keyboard.up('KeyW');
+  const driver = await state(first), watcher = await state(second);
+  assert.ok(Math.abs(watcher.peerNorth - driver.north) < 5 && Math.abs(watcher.peerEast - driver.east) < 5,
+    'the watcher draws the driver near where the driver is: ' + JSON.stringify([watcher.peerEast, watcher.peerNorth, driver.east, driver.north]));
+  assert.match(watcher.text, /2 players/);
+
+  // A page of another world given the same room name joins a different room.
+  const ocean = await bare('./');
+  await ocean.waitForTimeout(4000);
+  assert.equal(await ocean.evaluate(() => window.met.size), 0, 'the Ocean page meets nobody');
+  assert.equal((await state(first)).players, '2', 'and City still has its two players');
+
+  // A City page that speaks another protocol version is not let in, and both sides are told why.
+  const old = await bare('./worlds/city/', 'city-pose@0:defender@0');
+  await first.waitForFunction(() => /another version of Rumoca Sim/.test(document.getElementById('readout').textContent), null, {timeout: 60000, polling: 250});
+  assert.equal((await state(first)).players, '2', 'the other version is not counted as a player');
+
+  assert.deepEqual(errors, []);
+  console.log('City rooms passed: two City pages met in ' + room + ' and one saw the other drive; an Ocean page with the same room name met nobody; another protocol version was refused in words.');
+} finally {
+  await browser.close();
+}

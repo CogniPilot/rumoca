@@ -2,6 +2,7 @@ import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
 import {loadFmuIndex, openFmuSession} from '../../fmu-session.mjs';
 import {pageWorld, worlds} from '../../worlds.mjs';
+import {frame, joinCity, requestedRoom} from './peers.mjs';
 
 // The City page: the library's City scene, and the Defender 110 driven in it.
 // The model runs in the built runtime; this page sets its five driver inputs
@@ -20,6 +21,15 @@ const outputs = [
 const at = Object.fromEntries(outputs.map((name, index) => [name, index]));
 // Modelica east, north, up to glTF: east, up, negative north.
 const scenePoint = (values, first, target) => target.set(values[first], values[first + 2], -values[first + 1]);
+
+// A private server's password, asked for on this page.
+function askPassword() {
+  const dialog = $('serverPassword'), field = $('serverPasswordField');
+  dialog.showModal();
+  return new Promise((resolve, reject) => {
+    dialog.onclose = () => dialog.returnValue === 'join' && field.value ? resolve(field.value) : reject(new Error('This server needs its password.'));
+  });
+}
 
 function fail(error) {
   $('startupStatus').textContent = error.message;
@@ -57,13 +67,16 @@ async function loadScene(scene) {
   return lenses;
 }
 
-// A body and four wheels, sized from the model's wheel centers at rest.
-function vehicle(scene, values) {
+// The vehicle's size, from the model's wheel centers at rest.
+function dimensions(values) {
   const wheels = [0, 1, 2, 3].map(wheel => scenePoint(values, at['wheelsENU[' + (wheel + 1) + ',1]'], new T.Vector3()));
-  const track = wheels[0].distanceTo(wheels[1]), wheelbase = wheels[0].distanceTo(wheels[2]);
-  const radius = wheels[0].y - 0;
+  return {track: wheels[0].distanceTo(wheels[1]), wheelbase: wheels[0].distanceTo(wheels[2]), radius: wheels[0].y};
+}
+
+// A body and four wheels.
+function vehicle(scene, {track, wheelbase, radius}, color = 0x6f7f5a) {
   const body = new T.Mesh(new T.BoxGeometry(track - 0.2, 1.0, wheelbase + 1.45),
-    new T.MeshStandardMaterial({color: 0x6f7f5a, roughness: 0.55, metalness: 0.2}));
+    new T.MeshStandardMaterial({color, roughness: 0.55, metalness: 0.2}));
   const cabin = new T.Mesh(new T.BoxGeometry(track - 0.3, 0.75, wheelbase * 0.9),
     new T.MeshStandardMaterial({color: 0x1b222b, roughness: 0.2, metalness: 0.6}));
   cabin.position.set(0, 0.85, 0.35);
@@ -74,9 +87,27 @@ function vehicle(scene, values) {
   const tyre = new T.CylinderGeometry(radius, radius, 0.28, 24).rotateZ(Math.PI / 2);
   const rubber = new T.MeshStandardMaterial({color: 0x16181b, roughness: 0.9});
   const hub = new T.Mesh(new T.BoxGeometry(0.3, radius * 1.1, 0.12), new T.MeshStandardMaterial({color: 0xb8bcc2, metalness: 0.7, roughness: 0.4}));
-  const meshes = wheels.map(() => { const wheel = new T.Mesh(tyre, rubber); wheel.add(hub.clone()); scene.add(wheel); return wheel; });
+  const meshes = [0, 1, 2, 3].map(() => { const wheel = new T.Mesh(tyre, rubber); wheel.add(hub.clone()); scene.add(wheel); return wheel; });
   scene.add(body);
-  return {body, stop: stop.material, wheels: meshes, radius};
+  return {body, stop: stop.material, wheels: meshes, radius, track, wheelbase,
+    remove() { scene.remove(body, ...meshes); }};
+}
+
+// Another player's vehicle, from a pose frame. Its wheels sit where the body's pose puts them on level road.
+const wheelSides = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
+function placePeer(car, pose) {
+  const heading = pose[frame.attitude];
+  const east = pose[frame.position], north = pose[frame.position + 1], up = pose[frame.position + 2];
+  car.body.position.set(east, up + car.radius + 0.6, -north);
+  car.body.rotation.set(pose[frame.attitude + 1], Math.PI - heading, pose[frame.attitude + 2], 'YXZ');
+  car.stop.emissiveIntensity = pose[frame.braking] > 0.5 ? 2 : 0;
+  car.wheels.forEach((wheel, index) => {
+    const [side, along] = wheelSides[index];
+    const right = side * car.track / 2, forward = along * car.wheelbase / 2;
+    wheel.position.set(east + forward * Math.sin(heading) + right * Math.cos(heading), up + car.radius,
+      -(north + forward * Math.cos(heading) - right * Math.sin(heading)));
+    wheel.rotation.set(-pose[frame.spin + index], Math.PI - heading - (index < 2 ? pose[frame.steer + index] : 0), 0, 'YXZ');
+  });
 }
 
 async function run() {
@@ -98,7 +129,16 @@ async function run() {
   const [session, lenses] = await Promise.all([openRuntime(), loadScene(scene)]);
   const written = session.bind_inputs(JSON.stringify(inputs)), read = session.bind_outputs(JSON.stringify(outputs));
   let values = session.read_bound(read);
-  const car = vehicle(scene, values);
+  const size = dimensions(values);
+  const car = vehicle(scene, size);
+
+  // With an invitation in the address, join its room; other players are drawn as their poses arrive.
+  const invitation = requestedRoom(location.href);
+  const others = new Map();
+  const room = invitation && await joinCity(invitation, {
+    host: new URL(location.href).searchParams.get('host') === '1',
+    password: askPassword,
+  });
 
   const held = new Set();
   let reverse = false;
@@ -116,6 +156,7 @@ async function run() {
     pressed('ShiftLeft', 'ShiftRight'), reverse ? 1 : 0);
 
   const position = new T.Vector3(), eye = new T.Vector3(), look = new T.Vector3();
+  let peerShown;
   const aspects = ['', 'Red', 'Amber', 'Green'];
   function draw(elapsed = Infinity) {
     const heading = values[at['attitude[1]']], pitch = values[at['attitude[2]']], roll = values[at['attitude[3]']];
@@ -138,6 +179,22 @@ async function run() {
     eye.set(position.x - Math.sin(heading) * 9, position.y + 4.2, position.z + Math.cos(heading) * 9);
     camera.position.lerp(eye, 1 - Math.exp(-elapsed * 3));
     camera.lookAt(look.copy(position).setY(position.y + 1.4));
+    if (room) {
+      const now = performance.now(), seen = new Set(), blended = new Float32Array(frame.length);
+      for (const [id, left, right, fraction] of room.poses(now)) {
+        seen.add(id);
+        if (!others.has(id)) others.set(id, vehicle(scene, size, 0x4f6f9a));
+        for (let index = 0; index < frame.length; index++) {
+          // An angle of the body goes the short way round between samples.
+          const change = right[index] - left[index], angle = index >= frame.attitude && index < frame.spin;
+          blended[index] = left[index] + fraction * (angle ? Math.atan2(Math.sin(change), Math.cos(change)) : change);
+        }
+        placePeer(others.get(id), blended);
+        peerShown = [blended[frame.position], blended[frame.position + 1]];
+      }
+      for (const [id, peer] of others) if (!seen.has(id)) { peer.remove(); others.delete(id); }
+      if (!seen.size) peerShown = undefined;
+    }
     renderer.render(scene, camera);
 
     const readout = $('readout');
@@ -145,9 +202,10 @@ async function run() {
       time: session.time().toFixed(2), east: values[at['chassisENU[1]']].toFixed(3), north: values[at['chassisENU[2]']].toFixed(3),
       heading: heading.toFixed(4), speed: values[at.speed].toFixed(3), gear: String(values[at.gear]),
       northSouth: aspects[values[at.northSouthSignal]], eastWest: aspects[values[at.eastWestSignal]],
+      players: String(room?.count ?? 1), peerEast: peerShown?.[0].toFixed(3) ?? '', peerNorth: peerShown?.[1].toFixed(3) ?? '',
     });
     readout.textContent = Math.abs(values[at.speed] * 3.6).toFixed(0) + ' km/h · gear ' + (values[at.gear] < 0 ? 'R' : values[at.gear])
-      + ' · ' + values[at.engineRPM].toFixed(0) + ' rpm' + (reverse ? ' · reverse selected' : '');
+      + ' · ' + values[at.engineRPM].toFixed(0) + ' rpm' + (reverse ? ' · reverse selected' : '') + (room ? '\n' + room.status : '');
   }
 
   function resize() {
@@ -162,7 +220,7 @@ async function run() {
 
   // Simulated time follows the clock in whole steps; a long pause is not replayed.
   let last = performance.now(), owed = 0;
-  function frame(now) {
+  function tick(now) {
     const elapsed = (now - last) / 1000;
     owed = Math.min(owed + elapsed, 0.25);
     last = now;
@@ -172,13 +230,17 @@ async function run() {
       owed -= step;
     }
     values = session.read_bound(read);
+    room?.send([values[at['chassisENU[1]']], values[at['chassisENU[2]']], values[at['chassisENU[3]']],
+      values[at['attitude[1]']], values[at['attitude[2]']], values[at['attitude[3]']],
+      ...[1, 2, 3, 4].map(wheel => values[at['wheelSpin[' + wheel + ']']]), values[at['wheelSteer[1]']], values[at['wheelSteer[2]']],
+      values[at.braking]], now);
     draw(elapsed);
-    requestAnimationFrame(frame);
+    requestAnimationFrame(tick);
   }
   draw();
   $('startup').hidden = true;
   $('readout').hidden = $('keys').hidden = false;
-  requestAnimationFrame(frame);
+  requestAnimationFrame(tick);
 }
 
 run().catch(fail);
