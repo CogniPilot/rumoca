@@ -38,7 +38,7 @@ try {
   await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
   assert.deepEqual(await page.$$eval('#vehicleType option', options => options.map(option => [option.value, option.textContent, option.disabled])),
     [['defender', 'Defender 110', false]]);
-  assert.equal(await page.$eval('#pickFleet', button => button.disabled), true, 'City is solo until its multiplayer is added');
+  assert.equal(await page.$eval('#pickFleet', button => button.disabled), false, 'City offers multiplayer');
   record = true;
   await Promise.all([page.waitForURL(url => url.pathname.endsWith('/sim/worlds/city/')), page.click('#launchFleet')]);
   assert.equal(new URL(page.url()).searchParams.get('system'), 'defender');

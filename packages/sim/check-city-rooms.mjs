@@ -3,8 +3,9 @@ import {createRequire} from 'node:module';
 
 // City multiplayer in one headless browser: two City pages given one room see
 // each other move; a page of another world given the same room name does not
-// join them; and a page that speaks another protocol version is refused in
-// words.
+// join them; a page that speaks another protocol version is refused in words;
+// and a City server hosted from the setup page is listed there under City
+// only, and joining it from the list lands on the City page in that room.
 const [trial] = process.argv.slice(2);
 if (!trial) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-city-rooms.mjs SIM_URL');
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
@@ -73,8 +74,47 @@ try {
   await first.waitForFunction(() => /another version of Rumoca Sim/.test(document.getElementById('readout').textContent), null, {timeout: 60000, polling: 250});
   assert.equal((await state(first)).players, '2', 'the other version is not counted as a player');
 
+  // Host a City server from the setup page.
+  const setup = async () => {
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(trial);
+    await page.waitForSelector('#vehiclePicker[open]');
+    await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
+    await page.selectOption('#worldType', 'city');
+    await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
+    await page.click('#pickFleet');
+    return page;
+  };
+  const server = 'Check ' + room.slice(-4);
+  const host = await setup();
+  await host.check('#fleetBrowser input[value="host"]');
+  await host.fill('#fleetName', server);
+  await Promise.all([host.waitForURL(url => url.pathname.endsWith('/sim/worlds/city/')), host.click('#launchFleet')]);
+  const hosted = new URL(host.url()).searchParams;
+  assert.equal(hosted.get('join'), '1');
+  assert.equal(hosted.get('fleetName'), server);
+  await host.waitForFunction(() => /waiting for other players/.test(document.getElementById('readout').textContent), null, {timeout: 120000, polling: 250});
+
+  // The setup page lists it under City and not under Ocean, and joining it lands in the host's room.
+  const guest = await setup();
+  const listed = name => [...document.querySelectorAll('#publicFleets label')].some(label => label.textContent === name);
+  await guest.waitForFunction(listed, server, {timeout: 60000, polling: 250});
+  await guest.selectOption('#worldType', 'ocean');
+  await guest.waitForTimeout(15000);
+  assert.equal(await guest.evaluate(listed, server), false, 'Ocean\'s list does not show the City server');
+  await guest.selectOption('#worldType', 'city');
+  await guest.waitForFunction(listed, server, {timeout: 60000, polling: 250});
+  await guest.check('#publicFleets input[value="' + hosted.get('room') + '"]');
+  await Promise.all([guest.waitForURL(url => url.pathname.endsWith('/sim/worlds/city/')), guest.click('#launchFleet')]);
+  assert.equal(new URL(guest.url()).searchParams.get('room'), hosted.get('room'));
+  for (const page of [host, guest]) {
+    await page.waitForFunction(() => /2 players/.test(document.getElementById('readout').textContent), null, {timeout: 120000, polling: 250});
+  }
+
   assert.deepEqual(errors, []);
-  console.log('City rooms passed: two City pages met in ' + room + ' and one saw the other drive; an Ocean page with the same room name met nobody; another protocol version was refused in words.');
+  console.log('City rooms passed: two City pages met in ' + room + ' and one saw the other drive; an Ocean page with the same room name met nobody; another protocol version was refused in words; '
+    + 'a City server hosted from the setup page was listed under City and not under Ocean, and a guest joined it from the list.');
 } finally {
   await browser.close();
 }
