@@ -40,9 +40,7 @@ impl Resolver<'_, '_, '_> {
         args: &[Expression],
         span: Span,
     ) -> Option<VectorizedCall> {
-        if !self.scope.resolves_vectorized_calls() {
-            return None;
-        }
+        self.scope.vector_shapes()?;
         let super::OperandType::Record(owner) = self.call_type(name) else {
             return None;
         };
@@ -203,7 +201,9 @@ impl Resolver<'_, '_, '_> {
             Expression::VarRef {
                 name, subscripts, ..
             } => match (
-                self.scope.variable_dims(name.as_str()),
+                self.scope
+                    .vector_shapes()
+                    .and_then(|shapes| shapes.variable_dims(name.as_str())),
                 subscripts.as_slice(),
             ) {
                 (Some([]), []) => Extent::Scalar,
@@ -269,7 +269,7 @@ impl Resolver<'_, '_, '_> {
             } => Some(*value),
             Expression::VarRef {
                 name, subscripts, ..
-            } if subscripts.is_empty() => self.scope.integer_value(name.as_str()),
+            } if subscripts.is_empty() => self.scope.vector_shapes()?.integer_value(name.as_str()),
             Expression::Binary { op, lhs, rhs, .. } => {
                 let (lhs, rhs) = (self.integer(lhs)?, self.integer(rhs)?);
                 match op {

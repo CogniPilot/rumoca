@@ -114,12 +114,6 @@ pub(in crate::fmi_me) trait MeDerivativeComponent {
         Ok(())
     }
 
-    /// The authored message a recorded trial fault reports; `None` when the
-    /// component has none for it (the solver's own error then stands).
-    fn trial_fault_message(&self, _code: rumoca_ir_solve::SolveTrialFaultCode) -> Option<String> {
-        None
-    }
-
     /// Rows per state column of the state Jacobian's structural pattern: a
     /// superset of the nonzeros of every directional derivative, or `None`
     /// when the component proves none.
@@ -220,10 +214,6 @@ impl MeDerivativeComponent for KernelDerivatives {
         self.discards_failed_trials
     }
 
-    fn trial_fault_message(&self, code: rumoca_ir_solve::SolveTrialFaultCode) -> Option<String> {
-        self.kernel.borrow().ok()?.trial_fault_message(code)
-    }
-
     fn solver_jacobian_action_into(
         &self,
         time: f64,
@@ -260,6 +250,11 @@ impl MeDerivativeComponent for KernelDerivatives {
     }
 }
 
+/// The authored message for a recorded trial fault's code, or `None` when its
+/// author has none for that code.
+pub(in crate::fmi_me) type TrialFaultMessages =
+    Box<dyn Fn(rumoca_ir_solve::SolveTrialFaultCode) -> Option<String>>;
+
 /// The activation state and the latched failure the handle and the controller
 /// share.
 ///
@@ -268,6 +263,9 @@ impl MeDerivativeComponent for KernelDerivatives {
 /// the boundary can observe.
 struct DerivativeCell {
     component: Box<dyn MeDerivativeComponent>,
+    /// The authored messages a recorded trial fault reports, from a component
+    /// that has them; `None` leaves the solver's own error standing.
+    trial_fault_messages: Option<TrialFaultMessages>,
     active: Cell<bool>,
     event_boundary: Cell<Option<f64>>,
     pending: RefCell<Option<MeIntegrationError>>,
@@ -701,20 +699,37 @@ impl MeDerivativeController {
         let discards_failed_trials = kernel.borrow()?.switches_reduced_charts();
         let kinematic_states = Rc::from(kernel.borrow()?.kinematic_state_indices());
         let cartesian_partition = MeCartesianPartition::from_kernel(&*(kernel.borrow()?));
-        Ok(Self::over_component(Box::new(KernelDerivatives {
-            kernel,
-            state_count,
-            state_jacobian_columns,
-            kinematic_states,
-            discards_failed_trials,
-            cartesian_partition,
-        })))
+        let messages = Rc::clone(&kernel);
+        Ok(Self::with_trial_fault_messages(
+            Box::new(KernelDerivatives {
+                kernel,
+                state_count,
+                state_jacobian_columns,
+                kinematic_states,
+                discards_failed_trials,
+                cartesian_partition,
+            }),
+            Some(Box::new(move |code| {
+                messages.borrow().ok()?.trial_fault_message(code)
+            })),
+        ))
     }
 
+    /// A controller over a component that authors no trial-fault messages.
     pub(in crate::fmi_me) fn over_component(component: Box<dyn MeDerivativeComponent>) -> Self {
+        Self::with_trial_fault_messages(component, None)
+    }
+
+    /// A controller over `component`, reporting a recorded trial fault with
+    /// the message `messages` authors for its code.
+    pub(in crate::fmi_me) fn with_trial_fault_messages(
+        component: Box<dyn MeDerivativeComponent>,
+        trial_fault_messages: Option<TrialFaultMessages>,
+    ) -> Self {
         Self {
             shared: Rc::new(DerivativeCell {
                 component,
+                trial_fault_messages,
                 active: Cell::new(false),
                 event_boundary: Cell::new(None),
                 pending: RefCell::new(None),
@@ -791,7 +806,7 @@ impl MeDerivativeController {
     /// trial fault is held or the component has no message for it.
     pub(in crate::fmi_me) fn trial_fault_report(&self, after: &str) -> Option<(f64, String)> {
         let (code, time) = self.shared.trial_fault.get()?;
-        let authored = self.shared.component.trial_fault_message(code)?;
+        let authored = self.shared.trial_fault_messages.as_ref()?(code)?;
         Some((
             time,
             format!("{authored} (at rejected trial t={time}; after: {after})"),
@@ -1370,7 +1385,6 @@ mod trial_fault_tests {
     /// trial-fault scope. Its Jacobian action reads it too.
     struct CrossingRead {
         crossing: f64,
-        message: bool,
     }
 
     impl CrossingRead {
@@ -1423,28 +1437,29 @@ mod trial_fault_tests {
         fn discards_failed_trials(&self) -> bool {
             false
         }
-        fn trial_fault_message(
-            &self,
-            code: rumoca_ir_solve::SolveTrialFaultCode,
-        ) -> Option<String> {
-            (self.message && code.bits() == CODE).then(|| "`r.b` is used without a value".into())
-        }
         fn state_jacobian_columns(&self) -> Option<&[Vec<usize>]> {
             None
         }
     }
 
+    /// A controller over [`CrossingRead`] whose author has a message for its
+    /// code when `message` is set.
     fn controller(message: bool) -> MeDerivativeController {
-        MeDerivativeController::over_component(Box::new(CrossingRead {
-            crossing: 0.44,
-            message,
-        }))
+        MeDerivativeController::with_trial_fault_messages(
+            Box::new(CrossingRead { crossing: 0.44 }),
+            Some(Box::new(
+                move |code: rumoca_ir_solve::SolveTrialFaultCode| {
+                    (message && code.bits() == CODE).then(|| "`r.b` is used without a value".into())
+                },
+            )),
+        )
     }
 
     fn evaluate(controller: &MeDerivativeController, time: f64) {
         let handle = controller.issue_handle();
         let _window = controller.activate();
-        handle.derivatives_into(time, &[1.0], &mut [0.0]);
+        let width = handle.state_count();
+        handle.derivatives_into(time, &vec![1.0; width], &mut vec![0.0; width]);
     }
 
     #[test]
@@ -1494,6 +1509,10 @@ mod trial_fault_tests {
         let controller = controller(true);
         let handle = controller.issue_handle();
         let _window = controller.activate();
+        assert!(
+            handle.state_jacobian_columns().is_none(),
+            "no pattern: the dense action is evaluated"
+        );
         handle.solver_jacobian_action_into(0.6, &[1.0], &[1.0], &mut [0.0]);
         handle.directional_derivative_into(0.6, &[1.0], &[1.0], &mut [0.0]);
         assert_eq!(controller.trial_fault_report("x"), None);

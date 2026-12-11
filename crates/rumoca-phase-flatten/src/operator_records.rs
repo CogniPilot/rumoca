@@ -141,18 +141,10 @@ trait Scope {
     }
     /// Whether the scope declares `name`; a `for` index is not declared by it.
     fn declares(&self, name: &str) -> bool;
-    /// Whether a vectorized record call (MLS §12.4.6) is expanded element by
-    /// element here, which needs every vector length at translation; a scope
-    /// that cannot tell keeps the call whole.
-    fn resolves_vectorized_calls(&self) -> bool {
-        false
-    }
-    /// The resolved dimensions of variable `name`.
-    fn variable_dims(&self, _name: &str) -> Option<&[i64]> {
-        None
-    }
-    /// The structural value of Integer parameter or constant `name`.
-    fn integer_value(&self, _name: &str) -> Option<i64> {
+    /// The shapes a vectorized record call (MLS §12.4.6) is expanded with,
+    /// element by element, which needs every vector length at translation; a
+    /// scope that cannot tell has none and keeps the call whole.
+    fn vector_shapes(&self) -> Option<&dyn VectorShapes> {
         None
     }
     /// The scalar type and rank of a Real or Integer variable `name` of any
@@ -241,17 +233,28 @@ impl ModelScope {
     }
 }
 
-impl Scope for ModelScope {
-    fn resolves_vectorized_calls(&self) -> bool {
-        true
-    }
+/// The lengths a vectorized record call needs, known only where a model's
+/// variables are resolved.
+trait VectorShapes {
+    /// The resolved dimensions of variable `name`.
+    fn variable_dims(&self, name: &str) -> Option<&[i64]>;
+    /// The structural value of Integer parameter or constant `name`.
+    fn integer_value(&self, name: &str) -> Option<i64>;
+}
 
+impl VectorShapes for ModelScope {
     fn variable_dims(&self, name: &str) -> Option<&[i64]> {
         self.dims.get(name).map(Vec::as_slice)
     }
 
     fn integer_value(&self, name: &str) -> Option<i64> {
         self.integers.get(name).copied()
+    }
+}
+
+impl Scope for ModelScope {
+    fn vector_shapes(&self) -> Option<&dyn VectorShapes> {
+        Some(self)
     }
 
     fn declares(&self, name: &str) -> bool {
