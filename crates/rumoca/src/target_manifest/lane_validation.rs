@@ -6,6 +6,8 @@ use rumoca_compile::codegen::targets::{
     validate_solve_target_capabilities_with_calls,
 };
 
+use crate::{CompilationResult, CompilerError};
+
 /// Only CUDA applies the lane capability override.
 pub(super) fn initializes_lanes(manifest: &TargetManifest) -> bool {
     manifest.ir == TargetTemplateIr::Solve && manifest.name.as_deref() == Some("cuda-ode")
@@ -14,6 +16,7 @@ pub(super) fn initializes_lanes(manifest: &TargetManifest) -> bool {
 /// `cuda-ode` renders the per-scalar refresh owners of the scalar simulation
 /// profile. Validate the model the shared renderer receives.
 pub(super) fn validate(
+    result: &CompilationResult,
     model: &rumoca_ir_solve::SolveModel,
     manifest: &TargetManifest,
     capabilities: &TargetCapabilities,
@@ -24,6 +27,26 @@ pub(super) fn validate(
     // (SPEC_0044 ME-PROJ-001), so neither needs residual export. That kernel
     // also projects the lane's states onto a retained state manifold.
     let problem = &model.problem;
+    // A lane kernel prints each function body itself and has no form for an
+    // evaluator-only operation, so the function is refused at its own source
+    // before anything is printed.
+    if let Some((name, span)) = model.pure_calls.first_evaluator_only_operation() {
+        let message = format!(
+            "unsupported-feature:lane.op.{name}: Target 'cuda-ode' cannot execute this call: the function's \
+             body holds a {name} operation, which only the typed evaluator carries out"
+        );
+        return Err(CompilerError::SourceDiagnosticsError {
+            summary: "Target 'cuda-ode' refused the model before any output".to_string(),
+            diagnostics: vec![rumoca_core::Diagnostic::error(
+                // The code every lane refusal carries (`CodegenError::DaePreparationFailed`).
+                "EC006",
+                message,
+                rumoca_core::PrimaryLabel::new(span).with_message("this call"),
+            )],
+            source_map: Box::new(result.resolved.inner().source_map.clone()),
+        }
+        .into());
+    }
     // A lane refreshes on the primary chart alone: no lane kernel switches
     // among the executable alternate charts of a reduced chart set (SPEC_0040
     // STRUCT-T07), so such a model is refused rather than integrated on one.

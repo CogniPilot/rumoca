@@ -100,7 +100,7 @@ fn validate_requirements(
                     .context("Lower complete Solve model for target capability validation")?;
                 let model = lowered.model();
                 let affine = if initializes_lanes {
-                    lane_validation::validate(model, manifest, capabilities)?;
+                    lane_validation::validate(result, model, manifest, capabilities)?;
                     false
                 } else {
                     validate_casadi_model(
