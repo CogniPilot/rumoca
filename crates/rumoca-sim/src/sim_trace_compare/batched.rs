@@ -96,10 +96,12 @@ pub fn finish_model_comparison(
 ) -> Result<ModelDeviationMetric, TraceCompareError> {
     let mut channels = Vec::new();
     let mut undefined_phasor_channels = Vec::new();
+    let mut self_inconsistent_reference_channels = Vec::new();
     let mut unbounded_channels = Vec::new();
     for PartialComparison(part) in parts {
         channels.extend(part.channels);
         undefined_phasor_channels.extend(part.undefined_phasor_channels);
+        self_inconsistent_reference_channels.extend(part.self_inconsistent_reference_channels);
         unbounded_channels.extend(part.unbounded_channels);
     }
     if channels.is_empty() {
@@ -107,6 +109,7 @@ pub fn finish_model_comparison(
     }
     channels.sort_by(|a, b| a.name.cmp(&b.name));
     undefined_phasor_channels.sort();
+    self_inconsistent_reference_channels.sort();
     unbounded_channels.sort();
     let excursion_channels = channels
         .iter()
@@ -176,6 +179,7 @@ pub fn finish_model_comparison(
         initial_condition,
         worst_variables,
         undefined_phasor_channels,
+        self_inconsistent_reference_channels,
         unbounded_channels,
         excursion_channels,
     })

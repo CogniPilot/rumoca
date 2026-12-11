@@ -38,6 +38,27 @@ pub(in super::super) struct MslReferenceBoundaryMigration {
     pub(super) previous: Option<Box<MslReferenceBoundaryMigration>>,
 }
 
+impl MslReferenceBoundaryMigration {
+    /// The chain as evidence: every link's metric, evidence, models, channel
+    /// counts and digests, with each roster addition's prose (cause, facts,
+    /// owner) left blank. Rewording a reviewed defect changes no evidence, so
+    /// the merge gate compares chains by this identity; the prose must still
+    /// be present (`roster_additions_are_reviewed`).
+    pub(in super::super) fn evidence_identity(&self) -> Self {
+        let mut chain = self.clone();
+        let mut link = Some(&mut chain);
+        while let Some(boundary) = link {
+            for addition in &mut boundary.roster_additions {
+                addition.cause.clear();
+                addition.facts.clear();
+                addition.owner.clear();
+            }
+            link = boundary.previous.as_deref_mut();
+        }
+        chain
+    }
+}
+
 /// A reviewed roster addition: a completion that is neither strict-high nor
 /// covered by a typed exception because of an open Rumoca defect, which the
 /// roster names instead of an exception row hiding it.

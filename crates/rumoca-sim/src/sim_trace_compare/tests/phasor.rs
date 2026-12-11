@@ -326,3 +326,82 @@ fn a_power_factor_takes_only_the_zero_rule() {
     );
     assert!(!is_high(error_of(&compare(&shifted, &omc), "y")));
 }
+
+/// A real phasor whose real part changes sign: `atan2(0, re)` is `0` where
+/// `re > 0` and `pi` where `re < 0`.
+fn sign_changing_real_part() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let re = column(|t| (2.0 * PI * 2.0 * t + 0.3).cos());
+    let im = column(|_| 0.0);
+    let angle = re.iter().map(|re| 0.0_f64.atan2(*re)).collect();
+    (re, im, angle)
+}
+
+/// OMC folds `atan2(0, x)` to `0` whatever the sign of `x`, so its angle
+/// channel contradicts its own components wherever the real part is
+/// negative. Rumoca's angle is scored against the angle of the reference's
+/// components, and the channel is listed as a self-inconsistent reference.
+#[test]
+fn a_folded_reference_angle_is_scored_against_its_own_components() {
+    let (re, im, angle) = sign_changing_real_part();
+    let folded = column(|_| 0.0);
+    let rumoca = phasor_trace(
+        "rumoca",
+        [angle, re.clone(), im.clone()],
+        Some(SolvePhasorFunction::Angle),
+    );
+    let omc = phasor_trace("omc", [folded, re, im], None);
+
+    let metric = compare(&rumoca, &omc);
+    assert!(is_high(error_of(&metric, "y")), "{metric:#?}");
+    assert_eq!(metric.self_inconsistent_reference_channels, ["y"]);
+}
+
+/// Matching the folded reference is no credit: against the angle of the
+/// reference's own components, a Rumoca angle that is also folded is off by
+/// `pi` wherever the real part is negative.
+#[test]
+fn a_rumoca_angle_that_matches_a_folded_reference_is_red() {
+    let (re, im, _) = sign_changing_real_part();
+    let rumoca = phasor_trace(
+        "rumoca",
+        [column(|_| 0.0), re.clone(), im.clone()],
+        Some(SolvePhasorFunction::Angle),
+    );
+    let omc = phasor_trace("omc", [column(|_| 0.0), re, im], None);
+
+    let metric = compare(&rumoca, &omc);
+    assert!(!is_high(error_of(&metric, "y")), "{metric:#?}");
+    assert_eq!(metric.self_inconsistent_reference_channels, ["y"]);
+}
+
+/// A reference angle that agrees with its own components is compared as
+/// before: a Rumoca angle off by `pi` stays red, and nothing is listed.
+#[test]
+fn a_self_consistent_reference_keeps_an_angle_off_by_pi_red() {
+    let (re, im, angle) = sign_changing_real_part();
+    let shifted = angle.iter().map(|angle| angle + PI).collect();
+    let rumoca = phasor_trace(
+        "rumoca",
+        [shifted, re.clone(), im.clone()],
+        Some(SolvePhasorFunction::Angle),
+    );
+    let omc = phasor_trace("omc", [angle, re, im], None);
+
+    let metric = compare(&rumoca, &omc);
+    assert!(!is_high(error_of(&metric, "y")), "{metric:#?}");
+    assert!(metric.self_inconsistent_reference_channels.is_empty());
+}
+
+/// Only a channel Solve records as a phasor angle is tested: the same
+/// folded reference against a channel without that record is scored
+/// pointwise, and nothing is listed.
+#[test]
+fn a_channel_not_recorded_as_a_phasor_angle_is_never_excused() {
+    let (re, im, angle) = sign_changing_real_part();
+    let rumoca = phasor_trace("rumoca", [angle, re.clone(), im.clone()], None);
+    let omc = phasor_trace("omc", [column(|_| 0.0), re, im], None);
+
+    let metric = compare(&rumoca, &omc);
+    assert!(!is_high(error_of(&metric, "y")), "{metric:#?}");
+    assert!(metric.self_inconsistent_reference_channels.is_empty());
+}

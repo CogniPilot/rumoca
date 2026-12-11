@@ -399,6 +399,9 @@ pub struct ModelDeviationMetric {
     /// verdict (see the `phasor` module).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub undefined_phasor_channels: Vec<String>,
+    /// Phasor angles scored against their reference's own components (`phasor`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub self_inconsistent_reference_channels: Vec<String>,
     /// Common channels whose every sample is at or above
     /// [`UNBOUNDED_MAGNITUDE`] in both traces: each tool's `inf` constant
     /// (MSL's ModelicaServices 1.8e308, OpenModelica's 1e60), which is
@@ -523,12 +526,13 @@ fn compare_common_channels(
         .filter_map(|name| Some((name.clone(), pair.compare(name, None)?)))
         .collect::<BTreeMap<_, _>>();
     let mut undefined_phasor_channels = Vec::new();
+    let mut self_inconsistent_reference_channels = Vec::new();
     for (name, recorded) in phasor::recorded_phasors(rumoca) {
         if !channels.contains_key(name) {
             continue;
         }
         let rule = phasor::PhasorRule::new(recorded, &pair, &channels);
-        match pair.compare(name, Some(&rule)) {
+        match rule.compare(name, &pair, &mut self_inconsistent_reference_channels) {
             Some(metric) => {
                 channels.insert(name.clone(), metric);
             }
@@ -539,9 +543,11 @@ fn compare_common_channels(
         }
     }
     undefined_phasor_channels.sort();
+    self_inconsistent_reference_channels.sort();
     Ok(CommonChannels {
         channels: channels.into_values().collect(),
         undefined_phasor_channels,
+        self_inconsistent_reference_channels,
         unbounded_channels: unbounded_channels.into_iter().cloned().collect(),
     })
 }
@@ -556,6 +562,7 @@ pub type ArrayGroupFloors = HashMap<String, f64>;
 struct CommonChannels {
     channels: Vec<ChannelDeviationMetric>,
     undefined_phasor_channels: Vec<String>,
+    self_inconsistent_reference_channels: Vec<String>,
     unbounded_channels: Vec<String>,
 }
 

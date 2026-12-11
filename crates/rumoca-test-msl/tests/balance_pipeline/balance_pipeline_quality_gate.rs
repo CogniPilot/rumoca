@@ -1205,8 +1205,11 @@ pub(super) fn msl_quality_context_mismatch_reason(
     if let Some(reason) = partial_classification_context_mismatch_reason(baseline) {
         return Some(reason);
     }
-    if baseline.reference_boundary_migration.as_ref()
-        != Some(&reviewed_reference_boundary_migration())
+    if baseline
+        .reference_boundary_migration
+        .as_ref()
+        .map(MslReferenceBoundaryMigration::evidence_identity)
+        != Some(reviewed_reference_boundary_migration().evidence_identity())
     {
         return Some(
             "oracle policy migration differs from the reviewed reference boundary chain"
