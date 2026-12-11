@@ -3090,7 +3090,24 @@ jobs:
     name: Deploy asset site
     if: github.event.action != 'closed' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    # A deployment replaces the whole site, so two must never overlap, and an
+    # older commit must never deploy after a newer one: deployments run one at
+    # a time, and each first checks that main is still its commit.
+    concurrency:
+      group: deploy-assets
+      cancel-in-progress: false
     steps:
+      - name: Check whether this commit is still main's head
+        id: main-head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::main has moved to $main_sha; its own run deploys the asset site."
+          fi
+
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
@@ -3108,11 +3125,13 @@ jobs:
           node-version: '22'
 
       - name: Build the asset site
+        if: steps.main-head.outputs.superseded != 'true'
         run: |
           npm ci --prefix packages/asset-site --ignore-scripts --no-audit --no-fund
           node packages/asset-site/build.mjs packages/asset-site/dist
 
       - name: Deploy the asset site
+        if: steps.main-head.outputs.superseded != 'true'
         working-directory: packages/asset-site
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -3126,6 +3145,7 @@ jobs:
           npx --no-install wrangler deploy
 
       - name: Check the asset site as a page would fetch it
+        if: steps.main-head.outputs.superseded != 'true'
         run: node packages/asset-site/check.mjs packages/asset-site/dist.manifest.json
 
   # ============================================================================

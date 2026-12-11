@@ -93,6 +93,14 @@ test('only a push to main deploys the asset site, and it names a missing setting
   assert.match(deploy, /npx --no-install wrangler deploy\n/);
   assert.ok(!/echo[^\n]*\$CLOUDFLARE_API_TOKEN|echo[^\n]*\$\{CLOUDFLARE_API_TOKEN/.test(job), 'the token is never printed');
   assert.match(job, /persist-credentials: false/);
+  // Deployments run one at a time, and a commit main has moved past deploys nothing.
+  assert.match(job, /\n    concurrency:\n      group: deploy-assets\n      cancel-in-progress: false\n/);
+  const guard = job.indexOf('      - name: Check whether this commit is still main\'s head\n        id: main-head\n');
+  assert.ok(guard > 0 && guard < job.indexOf('actions/checkout'), 'the guard is the first step');
+  assert.match(job, /if \[\[ "\$main_sha" != "\$GITHUB_SHA" \]\]; then\n            echo "superseded=true" >> "\$GITHUB_OUTPUT"/);
+  for (const name of ['Build the asset site', 'Deploy the asset site', 'Check the asset site as a page would fetch it']) {
+    assert.ok(job.includes(`      - name: ${name}\n        if: steps.main-head.outputs.superseded != 'true'\n`), name);
+  }
   assert.match(job, /node packages\/asset-site\/check\.mjs packages\/asset-site\/dist\.manifest\.json\n/);
   // The deployed name and folder are the ones the build writes, and the address is the one the check asks.
   const wrangler = readFileSync(join(repo, 'packages/asset-site/wrangler.jsonc'), 'utf8');
