@@ -595,14 +595,14 @@
       "roster_additions": [
         {
           "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator",
-          "cause": "Rumoca stator-loss magnitude defect in the quasi-static electrically excited synchronous machine: its winding loss is about 1e10 W where OMC's is 1.76 kW; 2608 of its 2898 channels are high",
+          "cause": "OMC reference defect in the quasi-static electrically excited synchronous machine: two corrupt samples in the OMC reference (stator current about 1e8 A at t=7.5 s and t=22.5 s) give its stator-loss channels a winding loss of about 1e14 W there, which the comparator scores as severe; Rumoca's winding loss stays within about 2 kW; 2608 of its 2898 channels are high",
           "facts": [
             "newly simulated with main ac419bdb7 (CI run 47674301689, merge 8e6d0d043); not simulated in the v16 asset or the v17 baseline",
             "2898 compared channels: 2608 high, 18 deviation and 272 severe; the ten worst, all at bounded error 1.0, are stator-loss quantities (stator.heatPortWinding Q_flow, stator.resistor LossPower and heat ports, powerBalance.lossPower*, thermalAmbient Q_flow*); the run's comparison names only those ten",
-            "OMC a96aa1a-cmake gives a stator winding loss of about 1.76 kW (reference range 1755 W); Rumoca's mean absolute error on those channels is 1.15e10 W over 68284 samples",
-            "a loss this large is a Rumoca defect, not OMC's argument folding, so it is not a reference_failure exception"
+            "the OMC reference regenerated with CI's tool and OMC build (a96aa1a-cmake) has 30,004 points and agrees with Rumoca to 3-4 digits at every other sample, but at t=7.5 s is[1] = 9.155e7 A (neighbours -170.4 A and -65.2 A, stator winding Q_flow -2.515e14 W) and at t=22.5 s is[1] = -5.624e7 A (neighbours -75.6 A and -177.8 A, Q_flow -9.490e13 W)",
+            "Rumoca, with CI's settings (BDF, cranelift), keeps stator.heatPortWinding[1].Q_flow within +-1,971 W with is[1] peaking at 256 A, consistent with R*i^2 at R = 0.03 ohm; the comparator on the two traces reproduces CI's normalized L1 of 6.578e6 on that channel, and the two corrupt samples alone account for it ((2.5146e14 + 0.9490e14) W x 0.001 s = 3.46e11 against CI's integral_abs_error 3.4636e11), so the model stays on the roster as an OMC reference defect rather than a Rumoca defect"
           ],
-          "owner": "electrical/loss lane (QS FundamentalWave SMEE stator winding loss ≈1e10 W vs 1.76 kW)",
+          "owner": "OMC reference (two corrupt samples in the QS FundamentalWave SMEE stator current; Rumoca matches the reference elsewhere)",
           "deviation_channels": 290,
           "severe_channels": 272
         }
