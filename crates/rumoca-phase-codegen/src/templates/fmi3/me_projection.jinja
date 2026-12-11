@@ -85,7 +85,7 @@
     function holding every program would be the size of the model, past what
     ptxas allocates. The call block renders one item, a block that returns -1
     on error; `voids` silences the unused parameters. -#}
-{%- macro device_runs(name, items, params, args, voids, programs=none) %}
+{%- macro device_runs(name, items, params, args, voids, programs=none, device=true) %}
 {%- set runs = namespace(done=[], open=[], ops=0) %}
 {%- for item in items %}
 {%- set ops = (programs[item.program_index] if programs is not none else item).ops|length %}
@@ -94,7 +94,7 @@
 {%- endfor %}
 {%- if runs.open|length > 0 %}{% set runs.done = runs.done + [runs.open] %}{% endif %}
 {%- for run in runs.done %}
-static __device__ RMC_NOINLINE int {{ name }}_k{{ loop.index0 }}({{ params }}) {
+{{ "static" if device == "host_unit" else "static __device__" }} RMC_NOINLINE int {{ name }}_k{{ loop.index0 }}({{ params }}) {
     {{ voids }}
 {%- for item in run %}
 {{- caller(item) }}
@@ -102,7 +102,7 @@ static __device__ RMC_NOINLINE int {{ name }}_k{{ loop.index0 }}({{ params }}) {
     return 0;
 }
 {%- endfor %}
-static __device__ int {{ name }}({{ params }}) {
+{{ "static" if device == "host_unit" else "static __device__" }} int {{ name }}({{ params }}) {
     {{ voids }}
 {%- for run in runs.done %}
     if ({{ name }}_k{{ loop.index0 }}({{ args }}) != 0) return -1;
@@ -117,7 +117,7 @@ static __device__ int {{ name }}({{ params }}) {
     rmc_device_chunk_max_ops / rmc_inline_program_max_ops, and the function
     `name(params)` that selects the group (`pass` forwards its parameters);
     any other key answers `fallback`. -#}
-{%- macro grouped_switch(decl, name, key, ids, callee, params, args, pass, fallback) %}
+{%- macro grouped_switch(decl, name, key, ids, callee, params, args, pass, fallback, device=true) %}
 {%- set group = rmc_device_chunk_max_ops // rmc_inline_program_max_ops %}
 {%- set g = namespace(open=-1, groups=[]) %}
 {%- for id in ids %}
@@ -128,7 +128,7 @@ static __device__ int {{ name }}({{ params }}) {
 }
 {%- endif %}
 {%- set g.open = id // group %}{% set g.groups = g.groups + [g.open] %}
-static __device__ RMC_NOINLINE int {{ name }}_g{{ g.open }}({{ params }}) {
+{{ "static" if device == "host_unit" else "static __device__" }} RMC_NOINLINE int {{ name }}_g{{ g.open }}({{ params }}) {
     switch ({{ key }}) {
 {%- endif %}
     case {{ id }}: return {{ callee }}{{ id }}({{ args }});
@@ -158,7 +158,7 @@ static __device__ RMC_NOINLINE int {{ name }}_g{{ g.open }}({{ params }}) {
 {%- macro dispatcher(api, family, count, params, args, device=false) %}
 {%- set group = rmc_device_chunk_max_ops // rmc_inline_program_max_ops %}
 {%- if device and count > group -%}
-{{ grouped_switch(api, "rmc_" ~ family ~ "_call", "program", range(count), "rmc_" ~ family ~ "_p", params, args, "program, " ~ args, "rmc_bad_program(m, program)")|trim }}
+{{ grouped_switch(api, "rmc_" ~ family ~ "_call", "program", range(count), "rmc_" ~ family ~ "_p", params, args, "program, " ~ args, "rmc_bad_program(m, program)", device=device)|trim }}
 {%- else -%}
 {{ api }} {% if device %}RMC_NOINLINE {% endif %}int rmc_{{ family }}_call({{ params }}) {
     switch (program) {
@@ -2294,7 +2294,7 @@ typedef struct { size_t m; size_t n; size_t rows; size_t y; } RmcManifoldBlock;
 {{ q }} const double rmc_mf_scale[RMC_MF_STATES] = { {% for value in mf.state_scales %}{{ value }},{% endfor %} };
 /* manifold_execution.rs: eval_residual, every retained row. -1 error */
 {%- if device %}
-{%- call(program) device_runs("rmc_mf_residual", mf.residual.programs, "ModelInstance* m, double* o", "m, o", "(void)m; (void)o;") %}
+{%- call(program) device_runs("rmc_mf_residual", mf.residual.programs, "ModelInstance* m, double* o", "m, o", "(void)m; (void)o;", device=device) %}
 {{- program_block(program, "o") }}
 {%- endcall %}
 {%- else %}
@@ -2314,7 +2314,7 @@ typedef struct { size_t m; size_t n; size_t rows; size_t y; } RmcManifoldBlock;
 /* manifold_execution.rs: eval_directional, every retained row's derivative
    along the state direction `seed`. -1 error */
 {%- if device %}
-{%- call(program) device_runs("rmc_mf_jvp", mf.jvp.programs, "ModelInstance* m, const double* seed, double* o", "m, seed, o", "(void)m; (void)seed; (void)o;") %}
+{%- call(program) device_runs("rmc_mf_jvp", mf.jvp.programs, "ModelInstance* m, const double* seed, double* o", "m, seed, o", "(void)m; (void)seed; (void)o;", device=device) %}
 {{- program_block(program, "o") }}
 {%- endcall %}
 {%- else %}
@@ -2972,7 +2972,7 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
 {%- set programs = solve.initialization.update_plan.programs %}
 /* The bindings, in their execution order, as out-of-line runs (device_runs)
    into the caller's `binding_output`, one slot per binding target. */
-{%- call(execution) device_runs("rmc_binding_runs", fmi.binding_execution, "ModelInstance* m, bool initializing, double* binding_output", "m, initializing, binding_output", "(void)m; (void)initializing; (void)binding_output;", programs) %}
+{%- call(execution) device_runs("rmc_binding_runs", fmi.binding_execution, "ModelInstance* m, bool initializing, double* binding_output", "m, initializing, binding_output", "(void)m; (void)initializing; (void)binding_output;", programs, device=device) %}
 {{- binding_program(execution, programs[execution.program_index], targets, false, device) }}
 {%- endcall %}
 {%- endif %}
@@ -3384,7 +3384,7 @@ typedef struct { size_t n; size_t rows; size_t unknowns; size_t fallback; size_t
 {{ q }} const size_t rmc_init_row_target[RMC_INIT_ROWS] = { {% for value in init.row_targets %}{{ value }},{% endfor %} };
 /* The complete initialization residual, one output per row. -1 error */
 {%- if device %}
-{%- call(program) device_runs("rmc_init_residual", init.residual.programs, "ModelInstance* m, double* o", "m, o", "(void)m; (void)o;") %}
+{%- call(program) device_runs("rmc_init_residual", init.residual.programs, "ModelInstance* m, double* o", "m, o", "(void)m; (void)o;", device=device) %}
 {{- program_block(program, "o") }}
 {%- endcall %}
 {%- else %}
@@ -3893,7 +3893,7 @@ RMC_COLD {{ q }} int rmc_init_project(ModelInstance* m) {
    delay time and maximum delay at the instance coordinate. -1 error */
 {%- if device %}
 {%- for rows in [(delays.source, "source"), (delays.delay_time, "delay_time"), (delays.delay_max, "delay_max")] %}
-{%- call(program) device_runs("rmc_init_delay_" ~ rows[1], rows[0].programs, "ModelInstance* m, double* " ~ rows[1], "m, " ~ rows[1], "(void)m; (void)" ~ rows[1] ~ ";") %}
+{%- call(program) device_runs("rmc_init_delay_" ~ rows[1], rows[0].programs, "ModelInstance* m, double* " ~ rows[1], "m, " ~ rows[1], "(void)m; (void)" ~ rows[1] ~ ";", device=device) %}
 {{- program_block(program, rows[1]) }}
 {%- endcall %}
 {%- endfor %}
@@ -4150,8 +4150,8 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
 {%- set group = rmc_device_chunk_max_ops // rmc_inline_program_max_ops %}
 {%- if device and (sharing.own|length > group or nshapes > group) %}
 {#- A device build bounds both switches as a dispatcher does. -#}
-{{ grouped_switch(q, "rmc_row_shape_call", "shape", range(nshapes), "rmc_row_s", "size_t shape, ModelInstance* m, double* out, const size_t* a", "m, out, a", "shape, m, out, a", "rmc_bad_program(m, shape)")|trim }}
-{{ grouped_switch(q, "rmc_row_own_call", "program", sharing.own, "rmc_row_p", "size_t program, ModelInstance* m, double* out", "m, out", "program, m, out", "rmc_bad_program(m, program)")|trim }}
+{{ grouped_switch(q, "rmc_row_shape_call", "shape", range(nshapes), "rmc_row_s", "size_t shape, ModelInstance* m, double* out, const size_t* a", "m, out, a", "shape, m, out, a", "rmc_bad_program(m, shape)", device=device)|trim }}
+{{ grouped_switch(q, "rmc_row_own_call", "program", sharing.own, "rmc_row_p", "size_t program, ModelInstance* m, double* out", "m, out", "program, m, out", "rmc_bad_program(m, program)", device=device)|trim }}
 {{ api }} RMC_NOINLINE int rmc_row_call(size_t program, ModelInstance* m, double* out) {
     if (program < {{ sharing.shape_of|length }}) {
         const size_t shape = rmc_row_shape[program];
@@ -4351,7 +4351,7 @@ RMC_API extern const size_t rmc_iso_slot[{{ me.table.isolator_slot|length }}];
     for the lane's fallback and fault reports; a model with neither a
     projection kernel nor assignment programs has no report, and its unit no
     `rmc_lane_report`. -#}
-{%- macro device_instance(solve, me, prefix, views=false, settled=false) %}
+{%- macro device_instance(solve, me, prefix, views=false, settled=false, device=true) %}
 #include <stdio.h>
 typedef enum { {{ prefix }}OK, {{ prefix }}Warning, {{ prefix }}Discard, {{ prefix }}Error, {{ prefix }}Fatal } {{ prefix }}Status;
 {{ storage_lengths(solve) }}
@@ -4375,7 +4375,7 @@ typedef enum { {{ prefix }}OK, {{ prefix }}Warning, {{ prefix }}Discard, {{ pref
     (`rmc_fixed_*`, which cuda-ode records and reads); with `settled` too,
     the instance holds a coordinate of its own (`rmc_settled_y`) for an entry
     that settles a copy of the caller's. #}
-typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_failed; double time;{% if views %} double* y; double* p;{% if settled %} double rmc_settled_y[Y_LEN];{% endif %}{% else %} double y[Y_LEN]; double p[P_LEN];{% endif %}{% if bindings > 0 %} double rmc_bind_before[{{ bindings }}]; double rmc_bind_output[{{ bindings }}];{% endif %}{{ workspace_fields(me, device=true) }}{% if views %} bool rmc_fixed_valid; bool rmc_fixed_certify; double rmc_fixed_time; double rmc_fixed_tol; size_t rmc_fixed_chart; double rmc_fixed_y[Y_LEN]; double rmc_fixed_p[P_LEN];{% endif %} } ModelInstance;
+typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_failed; double time;{% if views %} double* y; double* p;{% if settled %} double rmc_settled_y[Y_LEN];{% endif %}{% else %} double y[Y_LEN]; double p[P_LEN];{% endif %}{% if bindings > 0 %} double rmc_bind_before[{{ bindings }}]; double rmc_bind_output[{{ bindings }}];{% endif %}{{ workspace_fields(me, device=device) }}{% if views %} bool rmc_fixed_valid; bool rmc_fixed_certify; double rmc_fixed_time; double rmc_fixed_tol; size_t rmc_fixed_chart; double rmc_fixed_y[Y_LEN]; double rmc_fixed_p[P_LEN];{% endif %} } ModelInstance;
 #define RMC_INFO(m, category, message) ((void)(m), (void)(category), (void)(message))
 /* The unit is a library: a lane kernel calls only the entries it needs, so
    every device function carries the unused attribute (RMC_UNUSED, which the
@@ -4385,16 +4385,17 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
 #else
 #define RMC_UNUSED
 #endif
-{{ device_qualifier(true) }} inline double rmc_now(const ModelInstance* m) { return m->time; }
+{{ device_qualifier(device) }} inline double rmc_now(const ModelInstance* m) { return m->time; }
+{%- if device != "host_unit" %}
 /* The device library has no formatted output, so the chart switch trace the
    kernel formats is left empty (the host's report formats with the library
    `(snprintf)`); and no `memcmp`, which the kernel uses to compare values
    bit for bit. */
-{{ device_qualifier(true) }} inline int rmc_device_format(char* text, size_t size) { if (size > 0) text[0] = '\0'; return 0; }
+{{ device_qualifier(device) }} inline int rmc_device_format(char* text, size_t size) { if (size > 0) text[0] = '\0'; return 0; }
 #pragma push_macro("snprintf")
 #undef snprintf
 #define snprintf(text, size, ...) rmc_device_format((text), (size))
-{{ device_qualifier(true) }} inline int rmc_device_memcmp(const void* a, const void* b, size_t n) {
+{{ device_qualifier(device) }} inline int rmc_device_memcmp(const void* a, const void* b, size_t n) {
     const unsigned char* x = (const unsigned char*)a; const unsigned char* y = (const unsigned char*)b;
     size_t i = 0;
     /* Whole aligned words first (the kernel compares doubles), in runs of 8
@@ -4415,16 +4416,17 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
 #pragma push_macro("memcmp")
 #undef memcmp
 #define memcmp rmc_device_memcmp
-{{ kernel_declarations(me, device=true) }}{{ linear_solve_kernel(device=true) }}
-{{ typed_function_prototypes(typed_pure_calls, typed_directional_calls if me.blocks|length > 0 or me.table.jvp.programs|length > 0 else [], device=true) }}
+{%- endif %}
+{{ kernel_declarations(me, device=device) }}{{ linear_solve_kernel(device=device) }}
+{{ typed_function_prototypes(typed_pure_calls, typed_directional_calls if me.blocks|length > 0 or me.table.jvp.programs|length > 0 else [], device=device) }}
 {%- endmacro %}
-{%- macro device_kernel(solve, me, prefix, manifold=none) %}
+{%- macro device_kernel(solve, me, prefix, manifold=none, device=true) %}
 /* A pure call's assertion, as the component's observer answers it
    (scalar_kernel.jinja: observers) without its messages: an observation the
    model does not issue, or one with another capture count, fails the call;
    an error-level action observed for its error marks the lane; a warning
    records no notice. */
-{{ device_qualifier(true) }} int rmc_model_assertion(void* context, size_t predicate, const void* const captures[], size_t count) {
+{{ device_qualifier(device) }} int rmc_model_assertion(void* context, size_t predicate, const void* const captures[], size_t count) {
 {%- if fmi_assertion_observations %}
     RmcModelAssertionContext* observed = (RmcModelAssertionContext*)context;
 {%- else %}
@@ -4443,7 +4445,7 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
 {%- endfor %}
     return 1;
 }
-{{ device_qualifier(true) }} void rmc_finish_assertion_observation(RmcModelAssertionContext* context, int status) { (void)context; (void)status; }
+{{ device_qualifier(device) }} void rmc_finish_assertion_observation(RmcModelAssertionContext* context, int status) { (void)context; (void)status; }
 /* A lane as a new instance starts it, but for its time, coordinate,
    parameters and `parameters_dirty`, which the caller sets: no fault or
    failed assertion, and the projection workspace zeroed as the host
@@ -4453,20 +4455,22 @@ typedef struct { bool parameters_dirty; bool rmc_nonfinite; bool assertion_faile
    `rmc_salloc` zero what they hand out, a raw buffer is written before it
    is read, and the reset clears each retained key flag, so a factor is
    formed again before it is read. */
-{{ device_qualifier(true) }} void rmc_lane_reset(ModelInstance* m) {
+{{ device_qualifier(device) }} void rmc_lane_reset(ModelInstance* m) {
     m->rmc_nonfinite = false; m->assertion_failed = false;
     unsigned char* workspace = (unsigned char*){{ "&m->rmc_dtop" if me.kernel else "(&m->p + 1)" }};
-    memset(workspace, 0, (size_t)((unsigned char*)(m + 1) - workspace));{{ workspace_reset(me, device=true) }}
+    memset(workspace, 0, (size_t)((unsigned char*)(m + 1) - workspace));{{ workspace_reset(me, device=device) }}
 }
-{{ typed_functions(typed_pure_calls, typed_directional_calls if me.blocks|length > 0 or me.table.jvp.programs|length > 0 else [], device=true) }}
-{{- isolators_unit(me, device=true) }}
-{{ rows_unit(me, device=true) }}
-{{ jacobian_unit(me, device=true) }}
-{{ assignment_functions(me, device=true) }}
-{{ refresh_entries(solve, me, prefix, device=true) }}
+{{ typed_functions(typed_pure_calls, typed_directional_calls if me.blocks|length > 0 or me.table.jvp.programs|length > 0 else [], device=device) }}
+{{- isolators_unit(me, device=device) }}
+{{ rows_unit(me, device=device) }}
+{{ jacobian_unit(me, device=device) }}
+{{ assignment_functions(me, device=device) }}
+{{ refresh_entries(solve, me, prefix, device=device) }}
 {%- if manifold %}
-{{ manifold_kernel(manifold, device=true) }}
+{{ manifold_kernel(manifold, device=device) }}
 {%- endif %}
+{%- if device != "host_unit" %}
 #pragma pop_macro("memcmp")
 #pragma pop_macro("snprintf")
+{%- endif %}
 {%- endmacro %}

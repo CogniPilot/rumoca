@@ -384,8 +384,14 @@ impl ProgramTable {
     pub(super) fn into_value(
         self,
         implicits: &[rumoca_eval_solve::PreparedScalarProgramBlock],
-    ) -> Result<Value, CodegenError> {
+    ) -> Result<(Value, bool), CodegenError> {
         let (isolators, isolator_group, isolator_slot) = self.isolators.into_groups(implicits)?;
+        let single_lane = self
+            .rows
+            .programs
+            .iter()
+            .chain(&isolators.programs)
+            .all(|(program, _)| solve::tensor_loads_are_single_lane(program));
         let row_max_outputs = (0..self.rows.programs.len())
             .map(|id| self.rows.output_count(id))
             .max()
@@ -401,7 +407,7 @@ impl ProgramTable {
         } else {
             self.pool
         };
-        Ok(minijinja::context! {
+        let value = minijinja::context! {
             rows => rows,
             row_sharing => row_sharing,
             jvp => self.jvp.into_plan()?,
@@ -416,7 +422,8 @@ impl ProgramTable {
             iso_max_outputs => iso_max_outputs,
             row_max_outputs => row_max_outputs,
             pool => pool,
-        })
+        };
+        Ok((value, single_lane))
     }
 }
 

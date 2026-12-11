@@ -17,6 +17,12 @@ use crate::views::solve_variables::solve_variables;
 pub struct SolveTemplateRenderer {
     context: Value,
     scalar_derivative_programs: bool,
+    /// The typed sources an explicit-RHS host is admitted on: the complete
+    /// model and, when this renderer was built with the refresh view
+    /// (`me_projection::MeRefreshView`), that view's facts; `None` for a
+    /// renderer without a complete model, so an explicit-RHS host is refused
+    /// rather than admitted by default.
+    host: Option<super::explicit_host::HostSources>,
 }
 
 impl SolveTemplateRenderer {
@@ -28,7 +34,7 @@ impl SolveTemplateRenderer {
         dae_model: &dae::Dae,
     ) -> Result<Self, CodegenError> {
         let model_entry = super::solve_lazy::model_value(model.clone())?;
-        let handle = super::solve_lazy::SolveRenderHandle::Model(model);
+        let handle = super::solve_lazy::SolveRenderHandle::Model(model.clone());
         let renderer = solve_render_context_value_with_handles(
             handle,
             None,
@@ -36,6 +42,10 @@ impl SolveTemplateRenderer {
         )?;
         Ok(Self {
             context: minijinja::context! { solve_model => model_entry, ..renderer.context },
+            host: Some(super::explicit_host::HostSources {
+                model,
+                refresh: None,
+            }),
             ..renderer
         })
     }
@@ -55,7 +65,8 @@ impl SolveTemplateRenderer {
         dae_model: &dae::Dae,
     ) -> Result<Self, CodegenError> {
         let admitted = super::me_projection::AdmittedSolveModel::new(model.as_ref())?;
-        let me_refresh = super::me_projection::me_refresh_value(&admitted)?;
+        let refresh = super::me_projection::me_refresh_view(&admitted)?;
+        let me_refresh = refresh.value;
         let me_bindings = Value::from_serialize(admitted.bindings());
         let pure_calls = super::pure_call_families::PureCallFamilies::for_model(
             &model.pure_calls,
@@ -71,7 +82,7 @@ impl SolveTemplateRenderer {
             Some(&model.pure_calls),
             None,
         );
-        let renderer = Self::new_owned_model_with_dae(model, dae_model)?;
+        let renderer = Self::new_owned_model_with_dae(model.clone(), dae_model)?;
         Ok(Self {
             context: minijinja::context! {
                 uses_real_extremum => uses_real_extremum,
@@ -84,7 +95,26 @@ impl SolveTemplateRenderer {
                 fmi_assertion_observations => assertion_observations,
                 ..renderer.context
             },
+            host: Some(super::explicit_host::HostSources {
+                model,
+                refresh: Some(std::sync::Arc::new(refresh.admission)),
+            }),
             ..renderer
+        })
+    }
+
+    /// Select the numeric CasADi affine refresh path on a complete model.
+    /// The gate admits the issued steps and both complete plans first
+    /// (`admit_casadi_host`); the template only prints them.
+    pub fn with_casadi_affine_refresh(&self) -> Result<Self, CodegenError> {
+        self.require_scalar_derivative_programs()?;
+        Ok(Self {
+            context: minijinja::context! {
+                casadi_affine_derivative => true,
+                ..self.context.clone()
+            },
+            scalar_derivative_programs: self.scalar_derivative_programs,
+            host: self.host.clone(),
         })
     }
 
@@ -239,6 +269,19 @@ impl SolveTemplateRenderer {
         env.add_template("inline", template)?;
         let tmpl = env.get_template("inline")?;
         Ok(tmpl.render(&self.context)?)
+    }
+
+    /// Admit the issued view for the built-in C ODE target before any file is
+    /// written (`explicit_host::c_ode`); the template only prints it.
+    pub fn admit_c_ode_host(&self) -> Result<(), CodegenError> {
+        super::explicit_host::c_ode(self.host.as_ref())
+    }
+
+    /// Admit the issued view for the built-in CasADi ODE target, with or
+    /// without its numeric affine refresh, before any file is written
+    /// (`explicit_host::casadi`); the template only prints it.
+    pub fn admit_casadi_host(&self, affine: bool) -> Result<(), CodegenError> {
+        super::explicit_host::casadi(self.host.as_ref(), affine)
     }
 
     /// Admit the derivative programs for a target that requests scalar fallback.
@@ -568,6 +611,7 @@ fn solve_render_context_value_with_handles(
     Ok(SolveTemplateRenderer {
         context,
         scalar_derivative_programs,
+        host: None,
     })
 }
 

@@ -10,6 +10,7 @@
 //! numerical policy (`rumoca_eval_solve::projection_policy`) both executors
 //! read. It derives execution views only; it never records canonical IR.
 
+mod admission;
 mod assign;
 mod block;
 mod chart;
@@ -31,6 +32,11 @@ use rumoca_eval_solve::{
 use rumoca_ir_solve as solve;
 
 use crate::errors::CodegenError;
+#[cfg(test)]
+pub(super) use admission::BlockAdmission;
+pub(super) use admission::{
+    CompleteEntry, InitAdmission, PlanAdmission, RefreshAdmission, StepAdmission,
+};
 use assign::AssignmentCatalog;
 use block::{BlockRecord, BlockSources, block_record};
 pub(super) use manifold::StateManifoldBlocks;
@@ -283,19 +289,24 @@ impl BlockCatalog<'_> {
 
     /// The complete simultaneous plan a failed seed or exact-assignment stage
     /// falls back to, as pool pairs of (block id, invalidates-earlier flag).
-    fn complete_plan(&mut self, plan: &solve::RefreshPlan) -> Result<(usize, usize), CodegenError> {
+    fn complete_plan(
+        &mut self,
+        plan: &solve::RefreshPlan,
+    ) -> Result<(usize, Vec<CompleteEntry>), CodegenError> {
         let structural = &self.sources.artifacts.continuous.structural;
-        let mut entries = Vec::with_capacity(2 * plan.simultaneous_block_indices.len());
+        let mut entries = Vec::with_capacity(plan.simultaneous_block_indices.len());
         for &canonical in &plan.simultaneous_block_indices {
-            let invalidates = structural
-                .algebraic_invalidates_earlier(canonical)
-                .unwrap_or(true);
-            entries.extend([self.intern(canonical)?, usize::from(invalidates)]);
+            entries.push(CompleteEntry {
+                block: self.intern(canonical)?,
+                invalidates_earlier: structural
+                    .algebraic_invalidates_earlier(canonical)
+                    .unwrap_or(true),
+            });
         }
-        Ok((
-            self.table.push(entries),
-            plan.simultaneous_block_indices.len(),
-        ))
+        let pooled = entries
+            .iter()
+            .flat_map(|entry| [entry.block, usize::from(entry.invalidates_earlier)]);
+        Ok((self.table.push(pooled.collect::<Vec<_>>()), entries))
     }
 }
 
@@ -313,7 +324,7 @@ fn plan_value(
     steps: &[solve::StagedRefreshStep<'_>],
     catalog: &mut BlockCatalog<'_>,
     assignments: &mut AssignmentCatalog,
-) -> Result<Value, CodegenError> {
+) -> Result<(Value, PlanAdmission), CodegenError> {
     let rollback = catalog
         .sources
         .problem
@@ -326,11 +337,16 @@ fn plan_value(
             )
         })?;
     let mut rows = Vec::with_capacity(steps.len());
+    let mut admitted = PlanAdmission::default();
     let mut fallback = false;
     for step in steps {
         rows.push(match step {
-            solve::StagedRefreshStep::ProjectComplete => [STEP_COMPLETE, 0, 0, 0, 0, 0, 0, 0],
+            solve::StagedRefreshStep::ProjectComplete => {
+                admitted.steps.push(StepAdmission::ProjectComplete);
+                [STEP_COMPLETE, 0, 0, 0, 0, 0, 0, 0]
+            }
             solve::StagedRefreshStep::Assignments(schedule) => {
+                admitted.steps.push(StepAdmission::Assignments);
                 fallback = true;
                 let (first, count) = assignments
                     .schedule((catalog.sources.chart, catalog.sources.problem), schedule)?;
@@ -352,6 +368,10 @@ fn plan_value(
                     }
                     None => (0, 0),
                 };
+                admitted.steps.push(StepAdmission::Project {
+                    block,
+                    seeded: seed_count > 0,
+                });
                 [
                     STEP_PROJECT,
                     0,
@@ -367,17 +387,21 @@ fn plan_value(
     }
     let staged = !steps.is_empty() && !plan.causal_solution_certified;
     let complete = if staged {
-        Some(catalog.complete_plan(plan)?)
+        let (offset, entries) = catalog.complete_plan(plan)?;
+        let count = entries.len();
+        admitted.complete = Some(entries);
+        Some((offset, count))
     } else {
         None
     };
-    Ok(minijinja::context! {
+    let value = minijinja::context! {
         steps => rows,
         backup_runs => rollback.runs(),
         backup_size => rollback.scalar_count(),
         complete => complete,
         fallback => fallback && complete.is_some(),
-    })
+    };
+    Ok((value, admitted))
 }
 
 fn float_literal(value: f64) -> String {
@@ -472,7 +496,7 @@ fn chart_value(
     tables: &mut ComponentTables,
     seed_blocks: Option<&mut Vec<(usize, usize)>>,
     endpoint_derivative: bool,
-) -> Result<Value, CodegenError> {
+) -> Result<(Value, [PlanAdmission; 2]), CodegenError> {
     let plans = chart_plans(&system.problem, &system.artifacts)?;
     let tangent_jvp = rumoca_eval_solve::to_scalar_program_block(
         &system.artifacts.continuous.implicit_jacobian_v,
@@ -491,8 +515,10 @@ fn chart_value(
         records: &mut tables.records,
     };
     let assignments = &mut tables.assignments;
-    let derivative = plan_value(plans[0].0, &plans[0].1, &mut catalog, assignments)?;
-    let algebraic = plan_value(plans[1].0, &plans[1].1, &mut catalog, assignments)?;
+    let (derivative, derivative_admission) =
+        plan_value(plans[0].0, &plans[0].1, &mut catalog, assignments)?;
+    let (algebraic, algebraic_admission) =
+        plan_value(plans[1].0, &plans[1].1, &mut catalog, assignments)?;
     let owners = &system.problem.continuous.refresh_owners;
     let remainder = if endpoint_derivative
         && let Some(steps) = system
@@ -502,12 +528,7 @@ fn chart_value(
         let relation = owners
             .algebraic_after_derivative()
             .expect("checked remainder");
-        Some(plan_value(
-            relation.remainder(),
-            &steps,
-            &mut catalog,
-            assignments,
-        )?)
+        Some(plan_value(relation.remainder(), &steps, &mut catalog, assignments)?.0)
     } else {
         None
     };
@@ -521,21 +542,26 @@ fn chart_value(
     } else {
         Some(alternate_derivative(&system.problem)?)
     };
-    Ok(minijinja::context! {
+    let value = minijinja::context! {
         derivative => derivative,
         algebraic => algebraic,
         rhs => rhs,
         derivative_remainder => remainder,
-    })
+    };
+    Ok((value, [derivative_admission, algebraic_admission]))
 }
 
-/// The switching descriptors of every chart, in chart order.
+/// The switching descriptors of every chart, in chart order; none for a
+/// component with one chart.
 fn chart_records(
     component: &impl RefreshSource,
     systems: &[chart::ChartSystem<'_>],
     (implicits, seed_len): (&[PreparedScalarProgramBlock], usize),
     table: &mut ProgramTable,
 ) -> Result<Vec<chart::ChartRecord>, CodegenError> {
+    if systems.len() <= 1 {
+        return Ok(Vec::new());
+    }
     let problem = component.problem();
     let (y, p) = component.instantiation_point();
     let point = chart::BindingPoint {
@@ -566,14 +592,41 @@ fn chart_records(
 /// The complete ME refresh view of one checked model: an FMI C component, or
 /// a lowered model whose target builds the kernel for a device.
 pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, CodegenError> {
-    let (problem, artifacts) = (component.problem(), component.artifacts());
+    me_refresh_view(component).map(|view| view.value)
+}
+
+/// The refresh view and the fact an explicit-RHS target is admitted on.
+pub(super) struct MeRefreshView {
+    pub(super) value: Value,
+    /// The typed facts of the same view.
+    pub(super) admission: RefreshAdmission,
+}
+
+pub(super) fn me_refresh_view(
+    component: &impl RefreshSource,
+) -> Result<MeRefreshView, CodegenError> {
+    let (value, admission) = refresh_view_parts(component)?;
+    Ok(MeRefreshView { value, admission })
+}
+
+/// The refresh view's value and its typed admission facts.
+/// The component's bindings settle and the linked runtime runs its shape.
+fn require_runtime_shape(component: &impl RefreshSource) -> Result<(), CodegenError> {
     require_settleable_bindings(component)?;
-    if let Some(reason) = unsupported_runtime_shape(problem, component.projects_state_manifold()) {
-        return Err(CodegenError::dae_preparation_failed(
+    match unsupported_runtime_shape(component.problem(), component.projects_state_manifold()) {
+        Some(reason) => Err(CodegenError::dae_preparation_failed(
             format!("unsupported-feature:algebraic_projection: {reason}"),
             None,
-        ));
+        )),
+        None => Ok(()),
     }
+}
+
+fn refresh_view_parts(
+    component: &impl RefreshSource,
+) -> Result<(Value, RefreshAdmission), CodegenError> {
+    let (problem, artifacts) = (component.problem(), component.artifacts());
+    require_runtime_shape(component)?;
     let systems = chart::chart_systems(problem, artifacts);
     let switching = systems.len() > 1;
     let implicits = systems
@@ -594,7 +647,7 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
     // algebraic plan.
     let settled_init = has_initialization_residual(problem);
     let mut seed_blocks = Vec::new();
-    let charts = systems
+    let (charts, mut plan_admissions): (Vec<_>, Vec<_>) = systems
         .iter()
         .zip(&implicits)
         .enumerate()
@@ -608,17 +661,11 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
                 !switching && component.uses_endpoint_derivative(),
             )
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let switch_records = if switching {
-        chart_records(
-            component,
-            &systems,
-            (&implicits, seed_len),
-            &mut tables.table,
-        )?
-    } else {
-        Vec::new()
-    };
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .unzip();
+    let tables_ref = &mut tables.table;
+    let switch_records = chart_records(component, &systems, (&implicits, seed_len), tables_ref)?;
     let variable_scales = (0..y_len)
         .map(|index| float_literal(component.solver_variable_scale(index)))
         .collect::<Vec<_>>();
@@ -627,15 +674,16 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         assignments,
         mut records,
     } = tables;
+    let blocks = records.iter().map(BlockRecord::admission).collect();
     let keep = place_retained(&mut records);
     let lane_max = records.iter().map(BlockRecord::lane_max).max().unwrap_or(0);
     let (block_doubles, block_sizes) = block_workspace(&records, seed_len);
-    let (init, init_doubles) =
+    let (init, init_doubles, init_admission) =
         initial::initialization_value(problem, artifacts, (&mut table, &seed_blocks, seed_len))?;
     let init_sizes = init.get_attr("sizes")?.as_usize().unwrap_or(0);
     let kernel = !records.is_empty() || init_doubles > 0;
     let lane_seed = table.lane_seed_storage(seed_len, lane_max)?;
-    let table = table.into_value(&implicits)?;
+    let (table, table_single_lane) = table.into_value(&implicits)?;
     let iso_doubles = table.get_attr("iso_max_outputs")?.as_usize().unwrap_or(1);
     let doubles = arena_doubles(
         problem.layout.y_scalars(),
@@ -644,7 +692,15 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         switching.then_some(&switch_records),
     );
     let (doubles, sizes) = with_manifold_arena(component, (doubles, block_sizes + init_sizes))?;
-    Ok(minijinja::context! {
+    let admission = RefreshAdmission {
+        blocks,
+        switching,
+        state_manifold: certifies_state_manifold(component),
+        init: init_admission,
+        plans: plan_admissions.swap_remove(0),
+        single_lane_loads: table_single_lane && assignments.tensor_loads_are_single_lane(),
+    };
+    let value = minijinja::context! {
         derivative => charts[0].get_attr("derivative")?,
         algebraic => charts[0].get_attr("algebraic")?,
         derivative_remainder => charts[0].get_attr("derivative_remainder")?,
@@ -664,8 +720,9 @@ pub(super) fn me_refresh_value(component: &impl RefreshSource) -> Result<Value, 
         variable_scales => variable_scales,
         policy => policy_value(),
         seed_rule => seed_rule(component),
-        state_manifold => certifies_state_manifold(component),
-    })
+        state_manifold => admission.state_manifold,
+    };
+    Ok((value, admission))
 }
 
 fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {

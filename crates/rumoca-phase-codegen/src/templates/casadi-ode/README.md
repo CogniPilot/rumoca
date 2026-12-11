@@ -13,18 +13,25 @@ linearization while retaining Rumoca's checked variable layout.
 - Algebraic variables: when every algebraic slot has an issued exact
   assignment (`exact_algebraic_assignments`), the function assigns them
   in-function, in checked order, before the derivative rows. Only the state
-  slots of the input are read. Coupled or implicit algebraic blocks, and
-  tensor-affine assignments, are still rejected (`residual_equations`).
-- Output: a Python module exporting a CasADi `rhs(t, x, u, p)` expression.
+  slots of the input are read.
+- Output for exact-assignment models is a Python module exporting a CasADi
+  `rhs(t, x, u, p)` expression.
+- For supported single-chart affine projections, the module exports a
+  numeric `rhs(t, x, u, p)` and `algebraic_refresh(t, x, u, p)`. They use
+  CasADi residual and Jacobian functions with checked numeric solves.
+  The algebraic refresh returns the full solver coordinate in Y-slot order.
+  The host supplies inputs and parameters for each call.
 - Indexed reads and scalar tensor views remain CasADi operations so automatic
   differentiation sees the actual computation.
 - The host owns integration and optimization policy.
 
 ## Unsupported
 
-Implicit residual equations, runtime events, initialization, callbacks, and
-unsupported Solve operations fail rendering. The target does not emit an FMU
-or choose an optimizer.
+Non-affine residual blocks, unsupported refresh schedules, runtime events,
+callbacks, and unsupported Solve operations fail rendering. Models using the
+numeric affine refresh cannot also request initialization projection, chart
+switching, or a retained state manifold. The target does not emit an FMU or
+choose an optimizer.
 
 ## Verification
 

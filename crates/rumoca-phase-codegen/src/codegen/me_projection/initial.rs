@@ -26,6 +26,7 @@ use rumoca_ir_solve as solve;
 use serde::Serialize;
 
 use super::super::scalar_program_plan::ScalarProgramPlan;
+use super::admission::InitAdmission;
 use super::block::check_seed_loads;
 use super::table::{FunctionFamily, ProgramTable};
 use crate::errors::CodegenError;
@@ -140,15 +141,16 @@ pub(super) fn initialization_value(
     problem: &solve::SolveProblem,
     artifacts: &solve::SolveArtifacts,
     tangent: (&mut ProgramTable, &[(usize, usize)], usize),
-) -> Result<(Value, usize), CodegenError> {
+) -> Result<(Value, usize, Option<InitAdmission>), CodegenError> {
     let init = &problem.initialization;
     let rows = init
         .residual()
         .len()
         .map_err(|error| refuse(&error.to_string()))?;
     if rows == 0 {
-        return Ok((minijinja::context! { rows => 0 }, 0));
+        return Ok((minijinja::context! { rows => 0 }, 0, None));
     }
+    let seed_blocks = tangent.1;
     let y_len = problem.solve_layout.solver_scalar_count();
     if y_len != problem.layout.y_scalars() {
         return Err(refuse("the solver coordinates do not fill the Y storage"));
@@ -173,7 +175,7 @@ pub(super) fn initialization_value(
     let structures = artifacts.initialization.structural.projection();
     let mut pool = Vec::new();
     let mut blocks = Vec::with_capacity(init.projection_plan().blocks.len());
-    let (mut max_n, mut unknown_count) = (1, 0);
+    let (mut max_n, mut unknown_count, mut max_unknown) = (1, 0, None);
     for (index, block) in init.projection_plan().blocks.iter().enumerate() {
         let n = block.rows.len();
         if n != block.unknowns.len() || block.rows.iter().any(|&row| row >= rows) {
@@ -186,6 +188,7 @@ pub(super) fn initialization_value(
             .iter()
             .map(|&slot| combined(slot))
             .collect::<Result<Vec<_>, _>>()?;
+        max_unknown = max_unknown.max(unknowns.iter().copied().max());
         let relax = block.rows.iter().map(|&row| {
             let target = row_target(row);
             (target != 0)
@@ -209,7 +212,7 @@ pub(super) fn initialization_value(
         blocks.push(record);
     }
     let (nominal_indices, nominal_values) = parameter_nominals(init.projection_plan());
-    let ((tangent, tangent_doubles), (delays, delay_doubles)) = (
+    let ((tangent, tangent_doubles, binding_updates), (delays, delay_doubles)) = (
         tangent_value(problem, artifacts, tangent, settled, &mut pool)?,
         delay_value(problem)?,
     );
@@ -220,6 +223,7 @@ pub(super) fn initialization_value(
         y_len + 2 * problem.layout.p_scalars() + 5 * rows + 5 * max_n * max_n + 12 * max_n + 64;
     let doubles = doubles + tangent_doubles + delay_doubles;
     let pool = if pool.is_empty() { vec![0] } else { pool };
+    let admission = init_admission(problem, settled, max_unknown, binding_updates, seed_blocks);
     Ok((
         minijinja::context! {
             rows => rows,
@@ -239,7 +243,31 @@ pub(super) fn initialization_value(
             delays => delays,
         },
         doubles,
+        Some(admission),
     ))
+}
+
+/// The facts of an initialization whose largest unknown slot is
+/// `max_unknown` and whose tangent has `binding_updates` binding updates.
+fn init_admission(
+    problem: &solve::SolveProblem,
+    settled: bool,
+    max_unknown: Option<usize>,
+    binding_updates: usize,
+    seed_blocks: &[(usize, usize)],
+) -> InitAdmission {
+    let (states, y_len) = (
+        problem.solve_layout.state_scalar_count(),
+        problem.solve_layout.solver_scalar_count(),
+    );
+    InitAdmission {
+        settled,
+        publishes_parameter: max_unknown.is_some_and(|slot| slot >= y_len),
+        publishes_non_state: max_unknown.is_some_and(|slot| slot >= states),
+        refreshes_delays: !problem.events.delays.value_parameter_indices.is_empty(),
+        binding_tangents: binding_updates > 0,
+        tangent_blocks: seed_blocks.iter().map(|&(id, _)| id).collect(),
+    }
 }
 
 /// The delay channels the initialization refreshes (MLS §3.7.2: `delay(u,
@@ -409,7 +437,7 @@ fn tangent_value(
     (table, seed_blocks, seed_len): (&mut ProgramTable, &[(usize, usize)], usize),
     settled: bool,
     pool: &mut Vec<usize>,
-) -> Result<(Value, usize), CodegenError> {
+) -> Result<(Value, usize, usize), CodegenError> {
     let init = &problem.initialization;
     let mut max_outputs = 1;
     let full = JvpRows::new(
@@ -508,6 +536,7 @@ fn tangent_value(
             max_n => max_n,
         },
         doubles,
+        nupdates,
     ))
 }
 

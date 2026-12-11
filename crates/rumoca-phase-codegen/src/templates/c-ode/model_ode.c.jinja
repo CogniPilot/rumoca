@@ -137,14 +137,45 @@
 {%- endif %}
 {%- endmacro %}
 
+{%- from "fmi-me-projection.jinja" import device_instance, device_kernel, binding_updates %}
+{%- set alg = solve_blocks.continuous.algebraic_assignments %}
+{%- set alg_plan = alg.scalar_plan if alg else none %}
+{%- set projection = me_refresh is defined and me_refresh.init.rows > 0 %}
+{%- set shared_refresh = me_refresh is defined and me_refresh.blocks|length > 0 and not alg_plan %}
+
 #include "{{ model_name }}_ode.h"
 
 #include <math.h>
 #include <string.h>
 {{ real_extremum_prelude("c") }}
+{% if projection or shared_refresh %}
+#include <float.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+{{ device_instance(solve, me_refresh, "rmc", device="host_unit") }}
+static rmcStatus update_discrete_equations(ModelInstance* m) { (void)m; return rmcOK; }
+{{ binding_updates(solve, me_bindings, "rmc", device="host_unit") }}
+{{ device_kernel(solve, me_refresh, "rmc", device="host_unit") }}
+
+static ModelInstance *rmc_host_instance(double time, const double *y, const double *p)
+{
+    ModelInstance *instance = calloc(1, sizeof(*instance));
+    if (!instance) return NULL;
+    instance->time = time;
+    instance->parameters_dirty = true;
+    instance->rmc_tol = RMC_TOL;
+    instance->rmc_certify = true;
+    memcpy(instance->y, y, {{ solve.layout.y_scalars }} * sizeof(*y));
+{%- if solve.layout.p_scalars > 0 %}
+    memcpy(instance->p, p, {{ solve.layout.p_scalars }} * sizeof(*p));
+{%- else %}
+    (void)p;
+{%- endif %}
+    return instance;
+}
+{%- endif %}
 {%- set plan = (solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs).scalar_plan %}
-{%- set alg = solve_blocks.continuous.algebraic_assignments %}
-{%- set alg_plan = alg.scalar_plan if alg else none %}
 {%- set pinit_plan = solve_blocks.parameter_initialization.scalar_plan if solve_blocks.parameter_initialization else none %}
 {%- if plan.uses_linear_solve_component or (alg_plan and alg_plan.uses_linear_solve_component) or (pinit_plan and pinit_plan.uses_linear_solve_component) %}
 static int __rumoca_solve_linear_component(
@@ -252,8 +283,15 @@ int {{ model_name | sanitize }}_init_params(double *p)
 
 int {{ model_name | sanitize }}_init_state(const double *p, double *y)
 {
+{%- if projection %}
+    double local_y[Y_LEN];
+    double *caller_y = y;
+    memcpy(local_y, y, sizeof(local_y));
+    y = local_y;
+{%- else %}
     (void)p;
     (void)y;
+{%- endif %}
 {%- set sinit = solve_blocks.state_initialization %}
 {%- if sinit and sinit.output_count > 0 %}
     {
@@ -270,7 +308,16 @@ int {{ model_name | sanitize }}_init_state(const double *p, double *y)
 {%- endfor %}
     }
 {%- endif %}
+{%- if projection %}
+    ModelInstance *instance = rmc_host_instance(0.0, y, p);
+    if (!instance) return 1;
+    int failed = rmc_initialize(instance, 0.0) != rmcOK || instance->assertion_failed;
+    if (!failed) memcpy(caller_y, instance->y, sizeof(instance->y));
+    free(instance);
+    return failed;
+{%- else %}
     return 0;
+{%- endif %}
 }
 
 int {{ model_name | sanitize }}_derivative_rhs(
@@ -281,7 +328,20 @@ int {{ model_name | sanitize }}_derivative_rhs(
 {
     (void)time;
     (void)p;
-{%- if alg_plan and alg_plan.output_count > 0 %}
+{%- if shared_refresh %}
+    ModelInstance *instance = rmc_host_instance(time, y_in, p);
+    if (!instance) return 1;
+    if (refresh_derivative_values(instance) != rmcOK || instance->assertion_failed) {
+        free(instance);
+        return 1;
+    }
+    double y[Y_LEN];
+    double parameters[P_LEN];
+    memcpy(y, instance->y, sizeof(y));
+    memcpy(parameters, instance->p, sizeof(parameters));
+    free(instance);
+    p = parameters;
+{%- elif alg_plan and alg_plan.output_count > 0 %}
     /* Algebraic refresh: the derivative rows read algebraic slots of y. Only
      * the state slots of y_in are inputs; every algebraic slot is assigned
      * here first, in checked exact-assignment order. */
@@ -320,6 +380,11 @@ int {{ model_name | sanitize }}_derivative_rhs(
 {%- endfor %}
     }
 {%- endfor %}
+{%- if shared_refresh %}
+    for (int i = 0; i < STATE_LEN; ++i) {
+        if (!isfinite(__out[i])) return 1;
+    }
+{%- endif %}
     for (int i = 0; i < RUMOCA_{{ model_name | upper | replace("-", "_") }}_DERIVATIVE_LEN; ++i) {
         out[i] = __out[i];
     }
@@ -334,7 +399,14 @@ int {{ model_name | sanitize }}_refresh_algebraics(double time, double *y, const
     (void)time;
     (void)y;
     (void)p;
-{%- if alg_plan and alg_plan.output_count > 0 %}
+{%- if shared_refresh %}
+    ModelInstance *instance = rmc_host_instance(time, y, p);
+    if (!instance) return 1;
+    int failed = refresh_algebraics(instance) != rmcOK || instance->assertion_failed;
+    if (!failed) memcpy(y, instance->y, {{ solve.layout.y_scalars }} * sizeof(*y));
+    free(instance);
+    return failed;
+{%- elif alg_plan and alg_plan.output_count > 0 %}
     {
         double *__out = y;
 {%- for program in alg_plan.programs %}

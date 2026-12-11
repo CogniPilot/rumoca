@@ -263,3 +263,18 @@ fn test_solve_template_state_names_report_is_an_explicit_argument_free_call() {
         "{error}"
     );
 }
+
+/// Selecting the numeric CasADi affine refresh sets the one context flag the
+/// CasADi template branches on, and leaves a renderer without it unchanged.
+#[test]
+fn casadi_affine_refresh_selection_sets_its_template_flag() {
+    let (problem, artifacts) = implicit_problem_with_artifacts();
+    let renderer = SolveTemplateRenderer::new(&problem, &artifacts, "AffineFlag")
+        .expect("the renderer builds");
+    let template = "{{ casadi_affine_derivative | default(false) }}";
+    assert_eq!(renderer.render(template).unwrap().trim(), "false");
+    let affine = renderer
+        .with_casadi_affine_refresh()
+        .expect("the scalar derivative programs are representable");
+    assert_eq!(affine.render(template).unwrap().trim(), "true");
+}

@@ -332,7 +332,7 @@ fn resolve_packaged_context<'model>(
         bail!("target '{target}' does not declare a package");
     }
     ensure_target_has_rendered_files(&manifest)?;
-    let validated = validate_target_requirements(result, &manifest)?;
+    let validated = validate_target_bundle_requirements(result, &manifest, &bundle)?;
     let identity = TargetModelIdentity::new(model);
     // Packaging CI drives the certifiable default; the dial is a `compile`
     // flag, and this entry point deliberately owns packaging only.
@@ -420,7 +420,7 @@ pub fn render_target_files(
     }
     let (bundle, manifest) = resolve_manifest_target(target, phase)?;
     ensure_target_has_rendered_files(&manifest)?;
-    let validated = validate_target_requirements(result, &manifest)?;
+    let validated = validate_target_bundle_requirements(result, &manifest, &bundle)?;
 
     // Algorithm Code package targets render their artifact graph through the
     // generic checksum-web build step. In memory that is
@@ -787,7 +787,7 @@ fn compile_manifest_target(
     emission_policy: EmissionPolicy,
 ) -> Result<()> {
     ensure_target_has_rendered_files(manifest)?;
-    let validated = validate_target_requirements(result, manifest)?;
+    let validated = validate_target_bundle_requirements(result, manifest, bundle)?;
 
     let identity = TargetModelIdentity::new(model);
 
@@ -1026,9 +1026,8 @@ enum ManifestRenderer {
     Ir(TemplateIr),
     /// `wgsl-ode` renders Solve kernels without the DAE JSON context.
     WgslSolve,
-    /// `cuda-ode` initializes its own lanes: it renders against the complete
-    /// lowered model, so its lanes can be seeded with the model's start values.
-    SolveModel,
+    /// Checked renderer over the complete lowered Solve model.
+    SolveModel(rumoca_phase_codegen::SolveTemplateRenderer),
     /// One checked tensor-native FMI component plus its lazy Solve program.
     #[cfg(feature = "fmi")]
     Fmi {
@@ -1056,13 +1055,11 @@ fn resolve_manifest_renderer(
     emission_policy: EmissionPolicy,
     validated: ValidatedTarget,
 ) -> Result<ManifestRenderer> {
-    #[cfg(not(feature = "fmi"))]
-    let ValidatedTarget {} = validated;
     if manifest.ir == TargetTemplateIr::Solve && manifest.name.as_deref() == Some("wgsl-ode") {
         return Ok(ManifestRenderer::WgslSolve);
     }
-    if lane_validation::initializes_lanes(manifest) {
-        return Ok(ManifestRenderer::SolveModel);
+    if let Some(renderer) = validated.solve_model_renderer {
+        return Ok(ManifestRenderer::SolveModel(renderer));
     }
     if matches!(
         manifest.ir,
@@ -1133,8 +1130,8 @@ impl ManifestRenderer {
             Self::WgslSolve => result
                 .render_solve_template_str_without_dae(template, model_identifier)
                 .map_err(Into::into),
-            Self::SolveModel => result
-                .render_solve_model_template_str(template, model_identifier)
+            Self::SolveModel(renderer) => renderer
+                .render_with_name(template, model_identifier)
                 .map_err(Into::into),
             #[cfg(feature = "fmi")]
             Self::Fmi { renderer, artifact } => renderer
@@ -1172,8 +1169,8 @@ impl ManifestRenderer {
             Self::WgslSolve => result
                 .render_solve_template_str_without_dae(template, model_identifier)
                 .map_err(Into::into),
-            Self::SolveModel => result
-                .render_solve_model_template_str(template, model_identifier)
+            Self::SolveModel(renderer) => renderer
+                .render_with_name(template, model_identifier)
                 .map_err(Into::into),
             #[cfg(feature = "fmi")]
             Self::Fmi { renderer, .. } => renderer
@@ -1239,7 +1236,9 @@ fn print_target_completion_message(
 mod capability_gate;
 mod lane_validation;
 
-use capability_gate::{ValidatedTarget, validate_target_requirements};
+#[cfg(test)]
+use capability_gate::validate_target_requirements;
+use capability_gate::{ValidatedTarget, validate_target_bundle_requirements};
 #[cfg(feature = "scheduled-sim")]
 pub(crate) use capability_gate::{validate_builtin_dump, validate_builtin_flat_dump};
 
