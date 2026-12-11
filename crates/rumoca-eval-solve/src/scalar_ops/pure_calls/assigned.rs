@@ -2,21 +2,93 @@
 //!
 //! A local of a function that is assigned along the way is an assigned state:
 //! present with a payload, or absent. Here its presence is an element like
-//! any other, and every presence this module accepts is known at expansion
-//! time, so the state forms emit no scalar operation: a present state is its
-//! payload, and a read of an absent state refuses the expansion instead of
-//! yielding a value the function never assigned.
+//! any other. While it is known at expansion time the state forms emit no
+//! scalar operation: a present state is its payload. A branch on a run-time
+//! condition whose arms disagree leaves a presence known only at run time
+//! (see `conditional`). A read of a state that is not known present refuses
+//! the expansion instead of yielding a value the function never assigned.
 
 use super::*;
 use solve::{SolveAssignedConditional, SolveAssignedStateId, SolveAssignedStateOperation};
 
-/// One assigned state: `payload` is the assigned value when present.
+/// One assigned state.
 #[derive(Clone)]
 pub(super) struct Assigned {
+    /// A Boolean element: known at expansion time, or a run-time register.
+    presence: Elem,
+    /// The assigned value; `None` exactly when the state is known absent.
+    /// Under a run-time presence it holds the type's neutral value where the
+    /// state is absent.
     payload: Option<Val>,
 }
 
 impl Assigned {
+    pub(super) const fn absent() -> Self {
+        Self {
+            presence: boolean(false),
+            payload: None,
+        }
+    }
+
+    pub(super) const fn present(payload: Val) -> Self {
+        Self {
+            presence: boolean(true),
+            payload: Some(payload),
+        }
+    }
+
+    pub(super) const fn at_run_time(presence: Elem, payload: Val) -> Self {
+        Self {
+            presence,
+            payload: Some(payload),
+        }
+    }
+
+    /// The presence when it is known at expansion time.
+    pub(super) const fn known_presence(&self) -> Option<bool> {
+        match self.presence {
+            Elem::Const(SolveValueKind::Boolean(value)) => Some(value),
+            Elem::Const(_) | Elem::Reg(_) => None,
+        }
+    }
+
+    /// The presence, then the payload's elements: the order a branch
+    /// captures them in.
+    pub(super) fn elements(&self) -> impl Iterator<Item = Elem> + '_ {
+        let payload = self.payload.iter().flat_map(|value| value.elems.iter());
+        std::iter::once(self.presence).chain(payload.copied())
+    }
+
+    /// This state as an arm of a run-time branch sees it.
+    pub(super) fn captured(&self, arm: &mut Inliner<'_>, index: &mut usize) -> Option<Self> {
+        let presence = arm.region_capture_element(self.presence, index)?;
+        let payload = match &self.payload {
+            Some(value) => Some(arm.region_capture(value, index)?),
+            None => None,
+        };
+        Some(Self { presence, payload })
+    }
+
+    /// Store this state as an output of a run-time branch's arm: its
+    /// presence, then its payload, neutral when absent.
+    pub(super) fn store(
+        &self,
+        arm: &mut Inliner<'_>,
+        payload: &solve::SolveValueType,
+    ) -> Option<()> {
+        if !self.matches(payload) {
+            return None;
+        }
+        arm.store_elements(&[self.presence])?;
+        match &self.payload {
+            Some(value) => arm.store_elements(&value.elems),
+            None => {
+                let neutral = identity_element(payload.element_type(), false);
+                arm.store_elements(&vec![neutral; payload.scalar_count() as usize])
+            }
+        }
+    }
+
     fn matches(&self, value_type: &solve::SolveValueType) -> bool {
         self.payload
             .as_ref()
@@ -82,14 +154,14 @@ impl Inliner<'_> {
     ) -> Option<()> {
         match operation {
             SolveAssignedStateOperation::Absent { destination, .. } => {
-                frame.write_assigned(*destination, Assigned { payload: None })
+                frame.write_assigned(*destination, Assigned::absent())
             }
             SolveAssignedStateOperation::Present {
                 destination,
                 source,
             } => {
-                let payload = Some(frame.read(*source)?.clone());
-                frame.write_assigned(*destination, Assigned { payload })
+                let payload = frame.read(*source)?.clone();
+                frame.write_assigned(*destination, Assigned::present(payload))
             }
             SolveAssignedStateOperation::Input { destination, input } => {
                 let state = frame.state_inputs.get(*input)?.clone();
@@ -108,48 +180,65 @@ impl Inliner<'_> {
                 destination,
                 source,
             } => {
-                let present = frame.read_assigned(*source)?.payload.is_some();
-                frame.write(*destination, vec![boolean(present)])
+                let presence = frame.read_assigned(*source)?.presence;
+                frame.write(*destination, vec![presence])
             }
             SolveAssignedStateOperation::AllPresent {
                 destination,
                 sources,
             } => {
-                let present = frame
-                    .reads_assigned(sources)?
-                    .iter()
-                    .all(|state| state.payload.is_some());
-                frame.write(*destination, vec![boolean(present)])
+                let mut all = boolean(true);
+                for state in frame.reads_assigned(sources)? {
+                    all = self.binary(BinaryOp::And, all, state.presence)?;
+                }
+                frame.write(*destination, vec![all])
             }
-            // The read of an absent state refuses the expansion: the scalar
-            // program has no assertion to report it through.
+            // The read of a state that is not known present refuses the
+            // expansion: the scalar program has no assertion to report an
+            // absent read through.
             SolveAssignedStateOperation::ProjectChecked {
                 destination,
                 source,
                 ..
             } => {
-                let payload = frame.read_assigned(*source)?.payload.clone()?;
+                let state = frame.read_assigned(*source)?;
+                if state.known_presence() != Some(true) {
+                    return None;
+                }
+                let payload = state.payload.clone()?;
                 frame.write_val(*destination, payload)
             }
         }
     }
 
     /// A branch that assigns states. With its condition known at expansion
-    /// time only the selected arm is expanded; a run-time condition is
-    /// refused.
+    /// time only the selected arm is expanded; on a run-time condition both
+    /// arms become regions of one selected operation.
     pub(super) fn assigned_conditional(
         &mut self,
         frame: &mut Frame<'_>,
         program: &SolveAssignedConditional,
     ) -> Option<()> {
-        let selected = match frame.read(program.condition())?.one()? {
-            Elem::Const(SolveValueKind::Boolean(true)) => program.if_true(),
-            Elem::Const(SolveValueKind::Boolean(false)) => program.if_false(),
-            Elem::Const(_) | Elem::Reg(_) => return None,
-        };
+        let condition = frame.read(program.condition())?.one()?;
         let captures = frame.reads(program.captures())?;
         let states = frame.reads_assigned(program.state_captures())?;
-        let (values, states) = self.region_with_states(selected, captures, states)?;
+        let (values, states) = match condition {
+            Elem::Const(SolveValueKind::Boolean(value)) => {
+                let selected = if value {
+                    program.if_true()
+                } else {
+                    program.if_false()
+                };
+                self.region_with_states(selected, captures, states)?
+            }
+            Elem::Const(_) => return None,
+            Elem::Reg(condition) => self.selected_assigned_regions(
+                condition,
+                (captures, states),
+                program.if_true(),
+                program.if_false(),
+            )?,
+        };
         if values.len() != program.destinations().len()
             || states.len() != program.state_destinations().len()
         {

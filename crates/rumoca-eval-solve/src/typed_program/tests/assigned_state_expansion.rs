@@ -1,11 +1,11 @@
 //! Scalar expansion of a function body that holds assigned states gives the
-//! values the typed evaluator gives, while every presence is known at
-//! expansion time.
+//! values the typed evaluator gives, whether each presence is known at
+//! expansion time or only at run time.
 use super::*;
 use rumoca_ir_solve::{LinearOp, ScalarProgramBlock};
 
 /// What the top owner returns, in order.
-const OUTPUTS: [&str; 7] = [
+const OUTPUTS: [&str; 8] = [
     "the selected arm's value",
     "the fold over a captured state",
     "a present state is present",
@@ -13,6 +13,7 @@ const OUTPUTS: [&str; 7] = [
     "the callee saw the absent state it was handed",
     "the state the callee returned is present",
     "the selected arm published a present state",
+    "the captured state and the published one are both present",
 ];
 
 /// Where the assigned conditional reads its condition from.
@@ -71,7 +72,7 @@ fn states_table(branch: Branch) -> SolvePureCallTable {
     SolvePureCallTable::construct(arithmetic, |table| {
         let callee = add_callee(table, arithmetic)?;
         let mut results = vec![SolvePureCallOutput::result(real.clone()); 2];
-        results.extend(vec![SolvePureCallOutput::result(boolean.clone()); 5]);
+        results.extend(vec![SolvePureCallOutput::result(boolean.clone()); 6]);
         table.add_owner(
             identity(1502),
             vec![real.clone()],
@@ -117,6 +118,8 @@ fn states_table(branch: Branch) -> SolvePureCallTable {
                     },
                 )?;
                 let published = builder.assigned_state_is_present(states[0], span(1532))?;
+                let both =
+                    builder.assigned_states_all_present(&[present, states[0]], span(1542))?;
                 // Adds one per pass while the captured state is present.
                 let folded = builder.fold_with_assigned(
                     counted(3),
@@ -143,6 +146,7 @@ fn states_table(branch: Branch) -> SolvePureCallTable {
                     call.registers()[0],
                     returned,
                     published,
+                    both,
                 ];
                 for (output, value) in outputs.iter().zip(stored) {
                     builder.store(*output, value, span(1541))?;
@@ -218,7 +222,16 @@ fn states_with_known_presence_expand_to_the_evaluator_s_values() {
             "the expansion holds no call"
         );
         for x in [-1.5, 0.0, 4.0] {
-            let expected = [factor * x, x + 3.0, 1.0, 0.0, 0.0, 1.0, published];
+            let expected = [
+                factor * x,
+                x + 3.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                published,
+                published,
+            ];
             assert_eq!(
                 evaluate(&table, original.clone(), x),
                 expected,
@@ -233,13 +246,54 @@ fn states_with_known_presence_expand_to_the_evaluator_s_values() {
     }
 }
 
+/// On a run-time condition both arms become regions of one selected
+/// operation, and the state they publish has a presence known only at run
+/// time: present where the true arm ran, absent where the false arm ran.
 #[test]
-fn an_assigned_conditional_on_a_run_time_condition_is_refused() {
+fn a_run_time_assigned_conditional_expands_to_one_selected_operation() {
     let table = states_table(Branch::RunTime);
-    for row in rows(&table) {
-        assert!(crate::lower_scalar_ops(&row, Some(&table)).is_none());
+    let original = rows(&table);
+    let expanded = original
+        .iter()
+        .map(|row| crate::lower_scalar_ops(row, Some(&table)).expect("the branch expands"))
+        .collect::<Vec<_>>();
+    let selected = |row: &Vec<LinearOp>| {
+        row.iter()
+            .filter(|op| matches!(op, LinearOp::FunctionConditional { .. }))
+            .count()
+    };
+    assert!(expanded.iter().all(|row| {
+        !row.iter().any(|op| matches!(op, LinearOp::PureCall { .. })) && selected(row) <= 1
+    }));
+    // The rows of the branch's value and of both presences keep the branch.
+    for output in [0, 6, 7] {
+        assert_eq!(selected(&expanded[output]), 1, "{}", OUTPUTS[output]);
     }
-    // The typed evaluator still carries it out.
-    assert_eq!(evaluate(&table, rows(&table), 4.0)[0], 8.0);
-    assert_eq!(evaluate(&table, rows(&table), -4.0)[0], -12.0);
+    for (x, factor, published) in [
+        (4.0, 2.0, 1.0),
+        (0.5, 2.0, 1.0),
+        (0.0, 3.0, 0.0),
+        (-4.0, 3.0, 0.0),
+    ] {
+        let expected = [
+            factor * x,
+            x + 3.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            published,
+            published,
+        ];
+        assert_eq!(
+            evaluate(&table, original.clone(), x),
+            expected,
+            "typed evaluator, x = {x}: {OUTPUTS:?}"
+        );
+        assert_eq!(
+            evaluate(&table, expanded.clone(), x),
+            expected,
+            "scalar expansion, x = {x}: {OUTPUTS:?}"
+        );
+    }
 }
