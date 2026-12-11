@@ -10,17 +10,10 @@ emits them. Errors are defined close to the code that produces them, not in a
 central location.
 
 ## Motivation
-A monolithic error enum has problems:
-- Grows unboundedly as features are added
-- Every phase depends on every error type
-- Hard to find which phase produces which error
-- Error codes become inconsistent
-
-Phase-local errors provide:
-- Errors next to the code that emits them
-- Clear ownership and responsibility
-- Independent evolution per phase
-- Consistent error code ranges
+A monolithic error enum grows without bound, makes every phase depend on every
+error type, hides which phase produces an error, and lets codes drift.
+Phase-local errors give clear ownership, independent evolution per phase and
+consistent code ranges.
 
 ## Specification
 
@@ -88,9 +81,9 @@ native index context. Error text cannot determine category or provenance.
 ### Option vs Result in Semantic Code
 
 `Option<T>` is allowed only when absence is a valid semantic outcome or when a
-helper is explicitly a non-authoritative pattern recognizer. Examples include
-"this expression is not a record constructor", "this optional annotation is not
-present", or "this backend display hook has no configured label".
+helper is explicitly a non-authoritative pattern recognizer, for example "this
+expression is not a record constructor" or "this optional annotation is not
+present".
 
 Required semantic data MUST use `Result<T, PhaseError>` or an invariant
 `expect(...)`/`panic!(...)` instead of `Option<T>` when absence would mean one
@@ -264,7 +257,7 @@ and `to_miette_with_source_map` render a diagnostic for terminal display.
 
 ### Exceptions
 
-**CodegenError** does not implement `PhaseError` because:
+**CodegenError** (`crates/rumoca-phase-codegen/src/errors.rs`, `EC0xx` codes) does not implement `PhaseError` because:
 - Code generation errors occur during template rendering, not source analysis
 - Most variants carry at most a rendered-template `SourceSpan`; the four
   Solve/DAE projection variants (`EC005` `SolveScalarizationFailed`, `EC006`
@@ -274,10 +267,6 @@ and `to_miette_with_source_map` render a diagnostic for terminal display.
   `PhaseError` label contract
 - They need to implement `std::error::Error` for Result-based error handling
 - They wrap external errors (e.g., minijinja template errors)
-
-`CodegenError` in `crates/rumoca-phase-codegen/src/errors.rs` is a
-`thiserror::Error` + `miette::Diagnostic` enum carrying `EC0xx` codes, with
-`impl From<minijinja::Error>`; it implements no `PhaseError`.
 
 ### Source Traceability
 
@@ -306,8 +295,8 @@ and `to_miette_with_source_map` render a diagnostic for terminal display.
 ## Rationale
 
 Follows the Rust compiler pattern: each pass owns local errors with
-mnemonic-prefixed codes (ER/ET/EI/EF/ED/EC). Codes are grep-discoverable;
-phases evolve independently; `PhaseError` enables polymorphic handling.
+mnemonic-prefixed codes (ER/ET/EI/EF/ED/EC). Codes are grep-discoverable and
+`PhaseError` enables polymorphic handling.
 
 ## References
 - [SPEC_0025](SPEC_0025_PR_REVIEW_PROCESS.md) §3 — where a PR records an
