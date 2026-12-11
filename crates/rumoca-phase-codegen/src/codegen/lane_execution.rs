@@ -74,30 +74,34 @@ fn scalar_block_value(
             // A conditional the lowering leaves compact, and a call whose
             // body cannot be inlined (a data-dependent loop), render natively:
             // the latter as a call to its typed device function.
-            lower_scalar_ops(program, pure_calls)
-                .or_else(|| {
-                    program
-                        .iter()
-                        .any(|op| {
-                            matches!(
-                                op,
-                                solve::LinearOp::FunctionConditional { .. }
-                                    | solve::LinearOp::PureCall { .. }
-                                    | solve::LinearOp::PureCallObservation { .. }
-                            )
-                        })
-                        .then(|| program.clone())
-                })
-                .ok_or_else(|| {
-                    let ops = program
-                        .iter()
-                        .map(solve::LinearOp::kind_name)
-                        .collect::<std::collections::BTreeSet<_>>();
-                    refuse(
-                        feature,
-                        format!("a program holds an op no scalar kernel renders (ops: {ops:?})"),
-                    )
-                })
+            lower_scalar_ops(
+                program,
+                pure_calls,
+                rumoca_eval_solve::AssertionLowering::TypedCall,
+            )
+            .or_else(|| {
+                program
+                    .iter()
+                    .any(|op| {
+                        matches!(
+                            op,
+                            solve::LinearOp::FunctionConditional { .. }
+                                | solve::LinearOp::PureCall { .. }
+                                | solve::LinearOp::PureCallObservation { .. }
+                        )
+                    })
+                    .then(|| program.clone())
+            })
+            .ok_or_else(|| {
+                let ops = program
+                    .iter()
+                    .map(solve::LinearOp::kind_name)
+                    .collect::<std::collections::BTreeSet<_>>();
+                refuse(
+                    feature,
+                    format!("a program holds an op no scalar kernel renders (ops: {ops:?})"),
+                )
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     let block = solve::ScalarProgramBlock::with_output_indices(lowered, spans, outputs)

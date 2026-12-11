@@ -120,7 +120,8 @@ fn program(guarded: bool) -> Vec<LinearOp> {
 #[test]
 fn unrolled_fold_matches_the_fold_op_and_leaves_no_fold_behind() {
     let canonical = program(false);
-    let lowered = lower_scalar_ops(&canonical, None).expect("a counted fold unrolls");
+    let lowered = lower_scalar_ops(&canonical, None, crate::AssertionLowering::TypedCall)
+        .expect("a counted fold unrolls");
     assert!(
         lowered
             .iter()
@@ -143,7 +144,8 @@ fn unrolled_fold_matches_the_fold_op_and_leaves_no_fold_behind() {
 #[test]
 fn unrolled_guarded_fold_keeps_the_initial_tuple_while_inactive() {
     let canonical = program(true);
-    let lowered = lower_scalar_ops(&canonical, None).expect("a guarded fold unrolls");
+    let lowered = lower_scalar_ops(&canonical, None, crate::AssertionLowering::TypedCall)
+        .expect("a guarded fold unrolls");
     for (activation, expected) in [(1.0, 13.0), (0.0, 1.0)] {
         assert_eq!(run(&canonical, &[2.0, activation]), expected);
         assert_eq!(run(&lowered, &[2.0, activation]), expected);
@@ -169,5 +171,5 @@ fn a_fold_with_a_continuation_predicate_is_not_unrolled() {
         },
         LinearOp::StoreOutput { src: 2 },
     ];
-    assert!(lower_scalar_ops(&ops, None).is_none());
+    assert!(lower_scalar_ops(&ops, None, crate::AssertionLowering::TypedCall).is_none());
 }

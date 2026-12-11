@@ -789,7 +789,11 @@ fn materialized_assignment_programs(
             return None;
         };
         let span = block.program_span(0)?;
-        let lowered = rumoca_eval_solve::lower_scalar_ops(ops, pure_calls)?;
+        let lowered = rumoca_eval_solve::lower_scalar_ops(
+            ops,
+            pure_calls,
+            rumoca_eval_solve::AssertionLowering::TypedCall,
+        )?;
         programs.push((lowered, span, program.target_indices().to_vec()));
     }
     Some(programs)
@@ -834,7 +838,12 @@ pub(super) fn scalar_lowered_rows(
     rows.into_iter()
         .zip(spans)
         .map(|(row, span)| {
-            rumoca_eval_solve::lower_scalar_ops(&row, pure_calls).ok_or_else(|| {
+            rumoca_eval_solve::lower_scalar_ops(
+                &row,
+                pure_calls,
+                rumoca_eval_solve::AssertionLowering::TypedCall,
+            )
+            .ok_or_else(|| {
                 let ops = row
                     .iter()
                     .map(solve::LinearOp::kind_name)
@@ -862,7 +871,13 @@ fn scalar_lowered_node(
     let lowered = programs
         .programs()
         .iter()
-        .map(|program| rumoca_eval_solve::lower_scalar_ops(program, pure_calls))
+        .map(|program| {
+            rumoca_eval_solve::lower_scalar_ops(
+                program,
+                pure_calls,
+                rumoca_eval_solve::AssertionLowering::TypedCall,
+            )
+        })
         .collect::<Option<Vec<_>>>()?;
     Some(
         solve::ScalarProgramBlock::with_output_indices(
@@ -891,7 +906,12 @@ pub fn explicit_initialization_renderable_with_calls(
             .iter()
             .all(|program| {
                 solve::ScalarProgramBlock::program_output_count(program) == 1
-                    && rumoca_eval_solve::lower_scalar_ops(program, pure_calls).is_some()
+                    && rumoca_eval_solve::lower_scalar_ops(
+                        program,
+                        pure_calls,
+                        rumoca_eval_solve::AssertionLowering::TypedCall,
+                    )
+                    .is_some()
             })
 }
 
@@ -958,7 +978,11 @@ pub(super) fn initialization_blocks(
         if solve::ScalarProgramBlock::program_output_count(program) != 1 {
             return Ok(absent());
         }
-        let Some(lowered) = rumoca_eval_solve::lower_scalar_ops(program, pure_calls) else {
+        let Some(lowered) = rumoca_eval_solve::lower_scalar_ops(
+            program,
+            pure_calls,
+            rumoca_eval_solve::AssertionLowering::TypedCall,
+        ) else {
             return Ok(absent());
         };
         let span = update.program_span(index).ok_or_else(|| {

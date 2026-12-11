@@ -45,7 +45,12 @@ fn checked_identity_solve(size: usize) -> ScalarProgramBlock {
 #[test]
 fn scalar_dense_solve_small_control_matches_checked_native_and_independent_solution() {
     let original = checked_identity_solve(2);
-    let lowered = lower_scalar_ops(&original.programs()[0], None).expect("bounded solve");
+    let lowered = lower_scalar_ops(
+        &original.programs()[0],
+        None,
+        crate::AssertionLowering::TypedCall,
+    )
+    .expect("bounded solve");
     let projected = ScalarProgramBlock::with_output_indices(
         vec![lowered],
         original.program_spans().to_vec(),
@@ -78,7 +83,12 @@ fn scalar_dense_solve_final_operand_expansion_refuses_before_large_template_outp
     assert_eq!(references, 8_040_000);
     assert!(references > EXPANSION_LIMIT);
     assert!(
-        lower_scalar_ops(&original.programs()[0], None).is_none(),
+        lower_scalar_ops(
+            &original.programs()[0],
+            None,
+            crate::AssertionLowering::TypedCall
+        )
+        .is_none(),
         "final scalar solve operands exceed the existing projection budget"
     );
 }
@@ -92,7 +102,7 @@ fn scalar_dense_solve_operand_budget_also_applies_to_scalar_only_programs() {
         n: 2000,
         component: 0,
     };
-    assert!(lower_scalar_ops(&[op], None).is_none());
+    assert!(lower_scalar_ops(&[op], None, crate::AssertionLowering::TypedCall).is_none());
 }
 
 #[test]
@@ -106,7 +116,14 @@ fn scalar_dense_solve_operand_cost_refuses_overflow_and_preserves_exact_limit() 
     };
     assert_eq!(expansion_cost(&solve(2)), Some(7));
     assert_eq!(expansion_cost(&solve(usize::MAX)), None);
-    assert!(lower_scalar_ops(&[solve(usize::MAX)], None).is_none());
+    assert!(
+        lower_scalar_ops(
+            &[solve(usize::MAX)],
+            None,
+            crate::AssertionLowering::TypedCall
+        )
+        .is_none()
+    );
     let mut budget = ExpansionBudget { used: 0 };
     assert!(budget.reserve(EXPANSION_LIMIT).is_some());
     assert!(budget.reserve(1).is_none());

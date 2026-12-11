@@ -5,8 +5,9 @@
 //! any other. While it is known at expansion time the state forms emit no
 //! scalar operation: a present state is its payload. A branch on a run-time
 //! condition whose arms disagree leaves a presence known only at run time
-//! (see `conditional`). A read of a state that is not known present refuses
-//! the expansion instead of yielding a value the function never assigned.
+//! (see `conditional`). A read of a state known absent refuses the expansion
+//! instead of yielding a value the function never assigned; a read under a
+//! run-time presence happens only in an owner whose assertions are published.
 
 use super::*;
 use solve::{SolveAssignedConditional, SolveAssignedStateId, SolveAssignedStateOperation};
@@ -193,19 +194,18 @@ impl Inliner<'_> {
                 }
                 frame.write(*destination, vec![all])
             }
-            // The read of a state that is not known present refuses the
-            // expansion: the scalar program has no assertion to report an
-            // absent read through.
+            // A state known absent has no payload: reading it fails on every
+            // evaluation, and refuses the expansion. Under a run-time presence
+            // the payload is neutral where the state is absent, and the
+            // assertion the builder placed before this read publishes that
+            // absence: an owner with a checked read is inlined only with its
+            // predicates published (`publishes`).
             SolveAssignedStateOperation::ProjectChecked {
                 destination,
                 source,
                 ..
             } => {
-                let state = frame.read_assigned(*source)?;
-                if state.known_presence() != Some(true) {
-                    return None;
-                }
-                let payload = state.payload.clone()?;
+                let payload = frame.read_assigned(*source)?.payload.clone()?;
                 frame.write_val(*destination, payload)
             }
         }

@@ -212,7 +212,10 @@ fn states_with_known_presence_expand_to_the_evaluator_s_values() {
         let original = rows(&table);
         let expanded = original
             .iter()
-            .map(|row| crate::lower_scalar_ops(row, Some(&table)).expect("the states expand"))
+            .map(|row| {
+                crate::lower_scalar_ops(row, Some(&table), crate::AssertionLowering::TypedCall)
+                    .expect("the states expand")
+            })
             .collect::<Vec<_>>();
         assert!(
             expanded
@@ -255,7 +258,10 @@ fn a_run_time_assigned_conditional_expands_to_one_selected_operation() {
     let original = rows(&table);
     let expanded = original
         .iter()
-        .map(|row| crate::lower_scalar_ops(row, Some(&table)).expect("the branch expands"))
+        .map(|row| {
+            crate::lower_scalar_ops(row, Some(&table), crate::AssertionLowering::TypedCall)
+                .expect("the branch expands")
+        })
         .collect::<Vec<_>>();
     let selected = |row: &Vec<LinearOp>| {
         row.iter()

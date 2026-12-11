@@ -213,7 +213,8 @@ fn primal_values_match_the_chain_on_every_evaluator() {
             &prepared(chain.clone(), &BASES, None),
         );
         let scalar = |row: &[LinearOp]| {
-            crate::lower_scalar_ops(row, None).expect("the program expands to scalar ops")
+            crate::lower_scalar_ops(row, None, crate::AssertionLowering::TypedCall)
+                .expect("the program expands to scalar ops")
         };
         assert_bits(
             "scalar expansion",

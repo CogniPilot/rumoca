@@ -199,11 +199,25 @@ fn is_scalar_op(op: &LinearOp) -> bool {
     )
 }
 
+/// How the scalar lowering treats a pure call whose function asserts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssertionLowering {
+    /// The call stays a typed call in the row and the row is not lowered: the
+    /// generated function reports its own assertions.
+    TypedCall,
+    /// The call is inlined and each assertion predicate is published in the
+    /// call's result registers, after its ordinary results, as the row
+    /// operation documents. The consumer reads every one of them on every
+    /// evaluation of the row; nothing else reports a failed assertion.
+    InlinePredicates,
+}
+
 struct Lowering<'a> {
     out: Vec<LinearOp>,
     budget: ExpansionBudget,
     next: Reg,
     pure_calls: Option<&'a rumoca_ir_solve::SolvePureCallTable>,
+    assertions: AssertionLowering,
 }
 
 impl Lowering<'_> {
@@ -737,6 +751,7 @@ impl Lowering<'_> {
                 &mut self.out,
                 &mut self.next,
                 &mut self.budget,
+                self.assertions,
             )
             .call_site(*dst_start, input_starts, site)?,
             _ => return None,
@@ -749,12 +764,14 @@ impl Lowering<'_> {
 /// scalar template can render.
 ///
 /// Each `PureCall` is inlined from `pure_calls`; without a table, a program
-/// holding one is unlowerable. The checked typed arithmetic profile must be
+/// holding one is unlowerable. `assertions` says what happens to a call whose
+/// function asserts. The checked typed arithmetic profile must be
 /// representable by the binary64 scalar ABI; unsupported checked faults are
 /// refused. Expansion is bounded before scalar allocations and tensor loops.
 pub fn lower_scalar_ops(
     program: &[LinearOp],
     pure_calls: Option<&rumoca_ir_solve::SolvePureCallTable>,
+    assertions: AssertionLowering,
 ) -> Option<Vec<LinearOp>> {
     let mut budget = ExpansionBudget { used: 0 };
     let cost = program.iter().try_fold(program.len(), |total, op| {
@@ -785,6 +802,7 @@ pub fn lower_scalar_ops(
         budget,
         next,
         pure_calls,
+        assertions,
     };
     for op in program {
         lowering.lower_with_snapshot(op)?;
@@ -909,7 +927,8 @@ mod tests {
             lanes: 1,
         });
         program.extend((0..3).map(|src| LinearOp::StoreOutput { src }));
-        let lowered = lower_scalar_ops(&program, None).expect("bounded primal cross projection");
+        let lowered = lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall)
+            .expect("bounded primal cross projection");
         // {1,2,3} x {4,5,6} = {-3,6,-3}; both operands are read before
         // writing the overlapping destination aggregate.
         for (label, ops) in [
@@ -964,7 +983,8 @@ mod tests {
             },
         ]);
         program.extend((12..36).map(|src| LinearOp::StoreOutput { src }));
-        let lowered = lower_scalar_ops(&program, None).expect("bounded primal tensor views");
+        let lowered = lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall)
+            .expect("bounded primal tensor views");
         let expected = [
             1.0, 2.0, 7.0, 8.0, 3.0, 4.0, 9.0, 10.0, 5.0, 6.0, 11.0, 12.0, -3.0, 6.0, -3.0, 1.0,
             0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
@@ -1015,7 +1035,14 @@ mod tests {
                     rumoca_ir_solve::ScalarProgramRegisterFlow::derive(std::slice::from_ref(op))
                         .is_err()
                 );
-                assert!(lower_scalar_ops(std::slice::from_ref(op), None).is_none());
+                assert!(
+                    lower_scalar_ops(
+                        std::slice::from_ref(op),
+                        None,
+                        crate::AssertionLowering::TypedCall
+                    )
+                    .is_none()
+                );
             }
         }
         let program = [LinearOp::TensorTranspose {
@@ -1027,7 +1054,7 @@ mod tests {
             lanes: 1,
         }];
         assert!(rumoca_ir_solve::ScalarProgramRegisterFlow::derive(&program).is_err());
-        assert!(lower_scalar_ops(&program, None).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
     }
 
     #[test]
@@ -1056,7 +1083,7 @@ mod tests {
                 stride: 0,
             },
         ];
-        assert!(lower_scalar_ops(&program, None).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
     }
 
     #[test]
@@ -1067,7 +1094,7 @@ mod tests {
             count: 4_000_001,
             lanes: 1,
         }];
-        assert!(lower_scalar_ops(&program, None).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
     }
 
     #[test]
@@ -1081,7 +1108,7 @@ mod tests {
             columns: 2,
             lanes: 1,
         }];
-        assert!(lower_scalar_ops(&program, None).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
     }
 
     #[test]
@@ -1106,7 +1133,8 @@ mod tests {
             LinearOp::StoreOutput { src: 6 },
             LinearOp::StoreOutput { src: 7 },
         ];
-        let lowered = lower_scalar_ops(&program, None).expect("primal matmul lowers");
+        let lowered = lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall)
+            .expect("primal matmul lowers");
         assert!(lowered.iter().all(is_scalar_op));
         let mut regs = std::collections::HashMap::new();
         let mut outputs = Vec::new();
@@ -1142,6 +1170,6 @@ mod tests {
             seed_start: None,
             lanes: 2,
         }];
-        assert!(lower_scalar_ops(&program, None).is_none());
+        assert!(lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall).is_none());
     }
 }

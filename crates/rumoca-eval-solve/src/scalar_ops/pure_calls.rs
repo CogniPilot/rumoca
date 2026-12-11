@@ -17,7 +17,8 @@
 //! The semantics mirror the reference evaluator (`rumoca-eval-solve`
 //! `typed_program`). Anything that cannot be expanded faithfully — a subscript
 //! that stays a runtime value, a runtime `while` predicate, a linear solve, a
-//! native body, an assertion output, or an expansion past the op budget —
+//! native body, an assertion the caller did not ask to have published
+//! ([`AssertionLowering`]), or an expansion past the op budget —
 //! makes the whole call unexpandable, so the caller refuses the model at the
 //! capability gate instead of emitting a different function.
 
@@ -27,7 +28,7 @@ mod conditional;
 mod number;
 mod shape;
 
-use super::ExpansionBudget;
+use super::{AssertionLowering, ExpansionBudget};
 use crate::typed_program::element_matches_type;
 use admission::program_work;
 use assigned::Assigned;
@@ -88,6 +89,7 @@ pub(super) struct Inliner<'a> {
     depth: usize,
     budget: &'a mut ExpansionBudget,
     provenance: Option<Span>,
+    assertions: AssertionLowering,
 }
 
 impl<'a> Inliner<'a> {
@@ -96,6 +98,7 @@ impl<'a> Inliner<'a> {
         out: &'a mut Vec<LinearOp>,
         next: &'a mut Reg,
         budget: &'a mut ExpansionBudget,
+        assertions: AssertionLowering,
     ) -> Self {
         Self {
             table,
@@ -104,6 +107,7 @@ impl<'a> Inliner<'a> {
             depth: 0,
             budget,
             provenance: None,
+            assertions,
         }
     }
 
@@ -123,16 +127,6 @@ impl<'a> Inliner<'a> {
         }
         let owner = self.table.owner(site.owner())?;
         if input_starts.len() != owner.inputs().len() {
-            return None;
-        }
-        // Call-scoped assertions are observed through the owner, so an owner that
-        // holds one stays a typed call in the row: inlining its body would drop
-        // the observation the generated products report from.
-        if owner
-            .outputs()
-            .iter()
-            .any(|output| output.assertion_level().is_some())
-        {
             return None;
         }
         self.budget
@@ -222,10 +216,10 @@ impl<'a> Inliner<'a> {
         states: Vec<Assigned>,
     ) -> Option<(Vec<Val>, Vec<Assigned>)> {
         let owner = self.table.owner(id)?;
-        if owner
+        if !owner
             .outputs()
             .iter()
-            .any(|output| output.kind() != SolvePureCallOutputKind::Result)
+            .all(|output| self.publishes(output.kind()))
             || self.depth >= CALL_DEPTH
         {
             return None;
@@ -234,6 +228,21 @@ impl<'a> Inliner<'a> {
         let results = self.program(owner.body(), arguments, states, owner.outputs().len());
         self.depth -= 1;
         results
+    }
+
+    /// Whether an inlined owner may hold an output of this kind. A predicate
+    /// is an ordinary Boolean output of the body, published only when the
+    /// caller asked for it: under `TypedCall` the generated function reports
+    /// its own assertions, and inlining its body would drop that report. A
+    /// message value has no scalar form.
+    fn publishes(&self, kind: SolvePureCallOutputKind) -> bool {
+        match kind {
+            SolvePureCallOutputKind::Result => true,
+            SolvePureCallOutputKind::AssertionPredicate => {
+                self.assertions == AssertionLowering::InlinePredicates
+            }
+            SolvePureCallOutputKind::AssertionMessageValue => false,
+        }
     }
 
     fn region(&mut self, region: &SolveProgramRegion, arguments: Vec<Val>) -> Option<Vec<Val>> {
@@ -914,10 +923,13 @@ impl Inliner<'_> {
             SolveOperation::AssignedConditional { program } => {
                 self.assigned_conditional(frame, program)
             }
-            // An assertion is observed through the typed call; a linear solve
-            // and a native body have no scalar expansion.
-            SolveOperation::CheckAssertion { .. }
-            | SolveOperation::CheckFinite { .. }
+            // Reached only in an owner whose predicates are published and
+            // that has no message value (`publishes`). The body stores each
+            // predicate to its output like any other value, so the check
+            // itself emits nothing.
+            SolveOperation::CheckAssertion { .. } => Some(()),
+            // A linear solve and a native body have no scalar expansion.
+            SolveOperation::CheckFinite { .. }
             | SolveOperation::LinearSolve { .. }
             | SolveOperation::Native { .. } => None,
         }
