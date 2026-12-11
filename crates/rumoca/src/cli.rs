@@ -17,6 +17,7 @@ mod cli_tests;
 mod compile_selectors;
 mod compile_summary;
 mod debug_tracing;
+mod exclusions;
 mod model_resolution;
 mod point_inspection;
 mod projection_report;
@@ -33,6 +34,9 @@ use sim_defaults::{direct_sim_options, direct_sim_window, sim_window};
 use compile_summary::print_summary;
 
 pub use compile_selectors::{CompilePhase, EmissionPolicyArg, InlinePolicyArg, ScalarizePolicyArg};
+use exclusions::{
+    COMPILE_INSPECT_EXCLUDES, COMPILE_TARGET_EXCLUDES, SERVE_STDIO_EXCLUDES, SIM_INSPECT_EXCLUDES,
+};
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -339,7 +343,7 @@ pub struct CompileArgs {
     /// Code-generation target: a built-in target, a raw .jinja template, or a
     /// directory containing target.toml. Run `rumoca targets` to list them. For
     /// an IR/Modelica dump use --emit instead.
-    #[arg(long, value_name = "TARGET")]
+    #[arg(long, value_name = "TARGET", conflicts_with_all = COMPILE_TARGET_EXCLUDES)]
     pub target: Option<String>,
 
     /// Write the portable standard Modelica this source expands to: every
@@ -352,7 +356,7 @@ pub struct CompileArgs {
     /// Pick which IR a raw template `--target` receives (default dae). Only
     /// meaningful when --target is a `.jinja` file, e.g. `--target my.jinja
     /// --phase flat`.
-    #[arg(long, value_enum, requires = "target")]
+    #[arg(long, value_enum, requires = "target", conflicts_with_all = COMPILE_TARGET_EXCLUDES)]
     pub phase: Option<CompilePhase>,
 
     /// How much call structure a GALEC-derived target keeps (default `none`, so
@@ -362,7 +366,8 @@ pub struct CompileArgs {
         long,
         value_enum,
         requires = "target",
-        conflicts_with = "emission_policy"
+        conflicts_with = "emission_policy",
+        conflicts_with_all = COMPILE_TARGET_EXCLUDES
     )]
     pub inline_policy: Option<InlinePolicyArg>,
 
@@ -373,7 +378,8 @@ pub struct CompileArgs {
         long,
         value_enum,
         requires = "target",
-        conflicts_with = "emission_policy"
+        conflicts_with = "emission_policy",
+        conflicts_with_all = COMPILE_TARGET_EXCLUDES
     )]
     pub scalarize_policy: Option<ScalarizePolicyArg>,
 
@@ -381,7 +387,7 @@ pub struct CompileArgs {
     /// space: `reviewable` = (none, never), `balanced` = (cost-model, never),
     /// `flat` = (all, all). A preset is never the only way to name a point: the
     /// useful combinations it does not name need the two axes.
-    #[arg(long, value_enum, requires = "target")]
+    #[arg(long, value_enum, requires = "target", conflicts_with_all = COMPILE_TARGET_EXCLUDES)]
     pub emission_policy: Option<EmissionPolicyArg>,
 
     /// Output path. For an `--emit` IR dump this is a file (defaults to stdout);
@@ -392,25 +398,25 @@ pub struct CompileArgs {
     /// Inspect the lowered model instead of emitting/compiling. `structure`
     /// needs no point; `eval`/`jacobian` take one via `--at` (same as `sim
     /// --inspect`).
-    #[arg(long, value_enum, conflicts_with_all = ["emit", "target"])]
+    #[arg(long, value_enum, conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub inspect: Option<InspectKind>,
 
     /// Evaluation point for `--inspect eval|jacobian`: `<name=value,...@t>`
     /// (states by name; unset states keep their initial value; default t = 0).
-    #[arg(long, value_name = "POINT", requires = "inspect")]
+    #[arg(long, value_name = "POINT", requires = "inspect", conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub at: Option<String>,
 
     /// Output format for `--inspect jacobian|objective-gradient` (`human`/`json`).
-    #[arg(long, value_enum, default_value_t = InspectFormat::Human, requires = "inspect")]
+    #[arg(long, value_enum, default_value_t = InspectFormat::Human, requires = "inspect", conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub format: InspectFormat,
 
     /// Objective variable for `--inspect objective-gradient`: the state or solver
     /// algebraic whose steady gradient `d(objective)/dp` is computed.
-    #[arg(long, value_name = "NAME", requires = "inspect")]
+    #[arg(long, value_name = "NAME", requires = "inspect", conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub objective: Option<String>,
 
     /// Gradient method for `--inspect objective-gradient` (`forward` or `adjoint`).
-    #[arg(long, value_enum, default_value_t = GradMode::Forward, requires = "inspect")]
+    #[arg(long, value_enum, default_value_t = GradMode::Forward, requires = "inspect", conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub grad_mode: GradMode,
 
     #[command(flatten)]
@@ -456,9 +462,6 @@ impl EmitTarget {
         )
     }
 }
-
-/// Batch-only arguments: `--serve-stdio` and its `--input` values refuse each.
-const SERVE_STDIO_EXCLUDES: [&str; 3] = ["inspect", "output", "config"];
 
 // clap enforces "MODELICA_FILE or --config" natively (so the error carries the
 // `try --help` hint), bare `rumoca sim` prints help, and the check/init/bench
@@ -543,27 +546,27 @@ pub struct SimCommandArgs {
 
     /// Inspect the lowered model instead of simulating (see possible values
     /// below). `eval`/`jacobian` take a point via --at. Analyzes only.
-    #[arg(long = "inspect", value_enum)]
+    #[arg(long = "inspect", value_enum, conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub inspect: Option<InspectKind>,
 
     /// Evaluation point for `--inspect eval|jacobian`: `<name=value,...@t>`
     /// (states by name; unset states keep their initial value; time after `@`,
     /// default 0). With no --at, evaluates at the model's initial state (which
     /// also discovers the state names).
-    #[arg(long = "at", value_name = "NAME=VALUE,...@T", requires = "inspect")]
+    #[arg(long = "at", value_name = "NAME=VALUE,...@T", requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub at: Option<String>,
 
     /// Output format for `--inspect jacobian|objective-gradient` (`human`/`json`).
-    #[arg(long, value_enum, default_value_t = InspectFormat::Human, requires = "inspect")]
+    #[arg(long, value_enum, default_value_t = InspectFormat::Human, requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub format: InspectFormat,
 
     /// Objective variable for `--inspect objective-gradient`: the state or solver
     /// algebraic whose steady gradient `d(objective)/dp` is computed.
-    #[arg(long, value_name = "NAME", requires = "inspect")]
+    #[arg(long, value_name = "NAME", requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub objective: Option<String>,
 
     /// Gradient method for `--inspect objective-gradient` (`forward` or `adjoint`).
-    #[arg(long, value_enum, default_value_t = GradMode::Forward, requires = "inspect")]
+    #[arg(long, value_enum, default_value_t = GradMode::Forward, requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub grad_mode: GradMode,
 
     /// Parameters `--inspect trajectory-sensitivity|objective-gradient`
@@ -573,7 +576,7 @@ pub struct SimCommandArgs {
     /// a requested parameter is refused: one-sided sensitivities across a switching
     /// surface are not constructed. Models are advanced with the `rk-like` solver
     /// only; `--solver bdf` is refused.
-    #[arg(long, value_name = "NAME", value_delimiter = ',', requires = "inspect")]
+    #[arg(long, value_name = "NAME", value_delimiter = ',', requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub wrt: Vec<String>,
 
     /// Running objective term `integral NAME dt` over the run (a state or solver
@@ -583,6 +586,7 @@ pub struct SimCommandArgs {
         long,
         value_name = "NAME",
         requires = "inspect",
+        conflicts_with_all = SIM_INSPECT_EXCLUDES,
         conflicts_with = "objective"
     )]
     pub integral: Vec<String>,
@@ -593,6 +597,7 @@ pub struct SimCommandArgs {
         long,
         value_name = "NAME",
         requires = "inspect",
+        conflicts_with_all = SIM_INSPECT_EXCLUDES,
         conflicts_with = "objective"
     )]
     pub terminal: Vec<String>,
@@ -608,6 +613,7 @@ pub struct SimCommandArgs {
         long,
         value_name = "CSV",
         requires = "inspect",
+        conflicts_with_all = SIM_INSPECT_EXCLUDES,
         conflicts_with = "objective"
     )]
     pub fit_data: Option<PathBuf>,
@@ -616,7 +622,7 @@ pub struct SimCommandArgs {
     /// storing the forward path, in bytes (default 1073741824, one GiB). A run that
     /// needs more is refused with a typed error; loosen the tolerance, shorten the
     /// window, or raise this budget.
-    #[arg(long, value_name = "BYTES", requires = "inspect")]
+    #[arg(long, value_name = "BYTES", requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub checkpoint_budget: Option<u64>,
 
     #[command(flatten)]

@@ -986,3 +986,94 @@ fn simulation_input_releases_the_flat_model_and_keeps_the_dae() {
     assert!(std::sync::Arc::ptr_eq(&input.dae, &dae));
     assert_eq!(input.experiment_stop_time, Some(2.0));
 }
+
+/// clap drops `requires = OWNER` when OWNER conflicts with an argument that is
+/// present. Every flag that requires an owner is therefore refused next to each
+/// of the owner's conflicts, instead of being accepted and never read; with its
+/// owner it still parses.
+#[test]
+fn a_dependent_flag_is_refused_next_to_its_owners_conflicts() {
+    fn parse(command: &str, args: &[&str]) -> Result<Cli, clap::Error> {
+        let mut argv = vec!["rumoca", command, "model.mo", "-m", "M"];
+        argv.extend_from_slice(args);
+        Cli::try_parse_from(argv)
+    }
+    struct Owner {
+        command: &'static str,
+        owner: &'static [&'static str],
+        dependents: &'static [&'static [&'static str]],
+        conflicts: &'static [&'static [&'static str]],
+    }
+    let cases = [
+        Owner {
+            command: "compile",
+            owner: &["--target", "c-ode"],
+            dependents: &[
+                &["--phase", "flat"],
+                &["--inline-policy", "none"],
+                &["--scalarize-policy", "never"],
+                &["--emission-policy", "flat"],
+            ],
+            conflicts: &[
+                &["--emit", "dae-json"],
+                &["--emit-standard-modelica"],
+                &["--inspect", "structure"],
+            ],
+        },
+        Owner {
+            command: "compile",
+            owner: &["--inspect", "eval"],
+            dependents: &[
+                &["--at", "x=1@0"],
+                &["--format", "json"],
+                &["--objective", "x"],
+                &["--grad-mode", "adjoint"],
+            ],
+            conflicts: &[
+                &["--emit", "dae-json"],
+                &["--target", "c-ode"],
+                &["--emit-standard-modelica"],
+            ],
+        },
+        Owner {
+            command: "sim",
+            owner: &["--inspect", "eval"],
+            dependents: &[
+                &["--at", "x=1@0"],
+                &["--format", "json"],
+                &["--objective", "x"],
+                &["--grad-mode", "adjoint"],
+                &["--wrt", "x"],
+                &["--integral", "x"],
+                &["--terminal", "x"],
+                &["--fit-data", "data.csv"],
+                &["--checkpoint-budget", "1024"],
+            ],
+            conflicts: &[&["--serve-stdio"]],
+        },
+    ];
+    for Owner {
+        command,
+        owner,
+        dependents,
+        conflicts,
+    } in cases
+    {
+        for dependent in dependents {
+            let with_owner = [owner, *dependent].concat();
+            parse(command, &with_owner)
+                .unwrap_or_else(|error| panic!("{command} {with_owner:?}: {error}"));
+            for conflict in conflicts {
+                let args = [*dependent, *conflict].concat();
+                let error = parse(command, &args)
+                    .err()
+                    .unwrap_or_else(|| panic!("{command} {args:?} must be refused"));
+                assert_eq!(
+                    error.kind(),
+                    clap::error::ErrorKind::ArgumentConflict,
+                    "{command} {args:?}: {error}"
+                );
+            }
+        }
+    }
+}
