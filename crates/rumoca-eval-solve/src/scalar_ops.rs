@@ -956,10 +956,30 @@ fn lowered(
     }
     // A selected operation that Solve IR issued in the row can leave a load
     // unread: its arms read the same slot themselves. A C compiler reports
-    // that as an unused variable, so unread pure operations are dropped.
-    Some(rumoca_ir_solve::prune_unread_pure_operations(
+    // that as an unused variable, so unread pure operations are dropped. The
+    // predicates of an inlined call are read by the row's consumer, not by
+    // the row, and are kept.
+    Some(rumoca_ir_solve::prune_unread_pure_operations_publishing(
         rumoca_ir_solve::prune_dead_constants(lowering.out),
+        &published_predicates(program, assertions)?,
     ))
+}
+
+/// The registers in which the row's inlined calls publish their assertion
+/// predicates: none unless the caller asked for them.
+fn published_predicates(program: &[LinearOp], assertions: AssertionLowering) -> Option<Vec<Reg>> {
+    let mut registers = Vec::new();
+    if assertions == AssertionLowering::InlinePredicates {
+        for op in program {
+            if let LinearOp::PureCall {
+                dst_start, site, ..
+            } = op
+            {
+                registers.extend(site.predicate_registers(*dst_start)?);
+            }
+        }
+    }
+    Some(registers)
 }
 
 /// The register frame and binder point of one unrolled fold pass.

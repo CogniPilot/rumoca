@@ -134,8 +134,8 @@ pub use linear_op::{
     RandomGenerator, Reg, ScalarProgramRegisterError, ScalarProgramRegisterFlow, StridedOperand,
     TargetAssignmentShape, TensorConcatenateSource, TensorIndex, TensorInputKind,
     TensorUpdateSubscript, UnaryOp, load_index_classes, pack_registers, passed_pure_call_inputs,
-    prune_dead_constants, prune_unread_pure_operations, resolve_indexed_slot, slice_to_output,
-    slice_to_outputs,
+    prune_dead_constants, prune_unread_pure_operations, prune_unread_pure_operations_publishing,
+    resolve_indexed_slot, slice_to_output, slice_to_outputs,
 };
 pub use model::*;
 pub use parameter_classification::{ExcludedParameter, ExclusionReason, ParameterClassification};

@@ -463,6 +463,22 @@ impl SolvePureCallSite {
         output_scalar_count(&self.outputs)
     }
 
+    /// The registers that hold this call's assertion predicates when its
+    /// outputs are written consecutively from `dst_start`, as `PureCall`
+    /// writes them. `None` when a register number overflows.
+    pub fn predicate_registers(&self, dst_start: crate::Reg) -> Option<Vec<crate::Reg>> {
+        let mut next = dst_start;
+        let mut registers = Vec::new();
+        for output in self.outputs.iter() {
+            let end = next.checked_add(output.value_type().scalar_count())?;
+            if output.assertion_level().is_some() {
+                registers.extend(next..end);
+            }
+            next = end;
+        }
+        Some(registers)
+    }
+
     #[must_use]
     pub fn directional(&self) -> Option<&SolvePureCallDirectionalSite> {
         self.directional.as_deref()
