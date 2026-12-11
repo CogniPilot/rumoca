@@ -345,7 +345,13 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         let mut prior = Vec::with_capacity(branch_count);
         for ordinal in 0..branch_count {
             let branch = self.dynamic_guarded_branches(&targets[0])[ordinal];
-            let owner = Self::guarded_activation_owner(clock, targets[0].clock.is_some(), branch);
+            // A target owned by periodic clocks (one, or one per branch of a
+            // when/elsewhen over different clocks) runs in the clock-partition
+            // schedule on its ticks, so each branch is active at the level of
+            // its periodic guard; an unclocked one activates on its trigger's
+            // rise.
+            let periodic = !targets[0].clock_owners.is_empty();
+            let owner = Self::guarded_activation_owner(clock, periodic, branch);
             let condition =
                 self.guarded_assignment_condition_region(&prior, owner, targets[0].span)?;
             let mut selected = prior.clone();

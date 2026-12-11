@@ -140,7 +140,7 @@ fn guarded_range_owner(span: rumoca_core::Span) -> solve::GuardedAssignmentProgr
         solve::DiscreteEventPreMode::FollowCurrent,
         false,
         solve::IntegratorHistoryEffect::Preserve,
-        None,
+        Vec::new(),
     )
     .expect("guarded owner is checked")
 }

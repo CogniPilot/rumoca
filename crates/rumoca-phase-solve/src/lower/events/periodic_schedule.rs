@@ -44,6 +44,49 @@ pub(super) fn ordinary_update_clocks<'dae>(
     schedules
 }
 
+/// The owning clocks of each ordinary target whose branches are each activated
+/// by a periodic clock, though not all by the same one: a `when`/`elsewhen`
+/// over different sample schedules. MLS §8.6 makes the branch's equation hold
+/// with every equation of the instant, so the target is owned by each clock
+/// and issued in the clock-partition schedule after the same-tick producers
+/// it reads, instead of settling with the unclocked rows before the tick. A
+/// target with any branch not activated by a periodic clock is absent.
+pub(super) fn ordinary_update_clock_sets<'dae>(
+    view: dae::DaeView<'dae>,
+    clocks: &LoweredClocks<'dae>,
+    updates: &[EventUpdate<'dae>],
+) -> BTreeMap<u32, Vec<solve::PeriodicClockId>> {
+    let mut sets = BTreeMap::<u32, Option<BTreeSet<solve::PeriodicClockId>>>::new();
+    for update in updates {
+        if !is_ordinary_target(clocks, update.variable) {
+            continue;
+        }
+        let clock = update
+            .clock
+            .filter(|&clock| {
+                view.clock(clock).is_some_and(|clock| {
+                    matches!(clock.operation(), dae::ClockOperation::Periodic(_))
+                })
+            })
+            .and_then(|clock| clocks.clock(clock).ok());
+        let entry = sets
+            .entry(update.variable.index())
+            .or_insert_with(|| Some(BTreeSet::new()));
+        match (entry.as_mut(), clock) {
+            (Some(set), Some(clock)) => {
+                set.insert(clock);
+            }
+            _ => *entry = None,
+        }
+    }
+    sets.into_iter()
+        .filter_map(|(variable, set)| {
+            set.filter(|set| set.len() > 1)
+                .map(|set| (variable, set.into_iter().collect()))
+        })
+        .collect()
+}
+
 pub(super) fn checked_discrete_real_activation_clock<'dae>(
     view: dae::DaeView<'dae>,
     clocks: &LoweredClocks<'dae>,

@@ -110,7 +110,7 @@ impl SolveVisitor for ModeReads<'_> {
                 && discrete
                     .guarded_assignments
                     .get(i)
-                    .is_some_and(|g| g.clock_owner().is_some()))
+                    .is_some_and(|g| g.is_clock_owned()))
                 || (condition_rows
                     && discrete
                         .rhs
@@ -147,7 +147,7 @@ impl SolveVisitor for ModeReads<'_> {
         op: &LinearOp,
     ) -> Result<(), Self::Error> {
         let sampled = self.in_sample
-            || matches!(kind, LinearOpSliceKind::GuardedAssignmentProgram { program_index, .. } if self.model.is_some_and(|(problem, _)| problem.discrete.guarded_assignments[program_index].clock_owner().is_some()));
+            || matches!(kind, LinearOpSliceKind::GuardedAssignmentProgram { program_index, .. } if self.model.is_some_and(|(problem, _)| problem.discrete.guarded_assignments[program_index].is_clock_owned()));
         if sampled && matches!(op, LinearOp::LoadP { index, .. } if *index == self.flag) {
             return Ok(());
         }

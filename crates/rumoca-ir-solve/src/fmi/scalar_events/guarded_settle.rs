@@ -40,7 +40,7 @@ impl GuardedSettleReplay {
         if problem.clocks.periodic_event_schedules.len() != 1
             || guards.is_empty()
             || guards.iter().any(|guard| {
-                guard.clock_owner() != Some(clock) || guard.role() != DiscreteRowRole::Equation
+                guard.clock_owners() != [clock] || guard.role() != DiscreteRowRole::Equation
             })
         {
             return None;
@@ -250,7 +250,7 @@ mod tests {
                 DiscreteEventPreMode::Fixed,
                 false,
                 IntegratorHistoryEffect::Preserve,
-                clock,
+                clock.into_iter().collect(),
             )
             .unwrap()
         };

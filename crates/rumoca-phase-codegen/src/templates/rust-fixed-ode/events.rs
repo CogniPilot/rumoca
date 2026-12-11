@@ -865,13 +865,12 @@ fn ev_is_reinit(slot: Slot) -> bool {
     slot.in_y && slot.index < DERIVATIVE_LEN
 }
 
-/// Whether guarded owner `g` runs: a clocked one on its tick in the first
-/// pass only.
+/// Whether guarded owner `g` runs: an unclocked one always, a clocked one in
+/// the first pass of a tick of any of its clocks (a `when`/`elsewhen` over
+/// different periodic clocks is owned by each).
 fn ev_guard_runs(events: &EventMemory, g: usize) -> bool {
-    match GUARDED_CLOCK[g] {
-        Some(clock) => events.pass == 0 && events.ticking[clock],
-        None => true,
-    }
+    let clocks = GUARDED_CLOCK[g];
+    clocks.is_empty() || (events.pass == 0 && clocks.iter().any(|&clock| events.ticking[clock]))
 }
 
 /// Evaluate the discrete owners on one snapshot, then write: the discrete

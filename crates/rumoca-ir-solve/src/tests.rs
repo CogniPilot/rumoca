@@ -906,7 +906,7 @@ fn guarded_assignment_program_owns_compact_target_ranges() {
         DiscreteEventPreMode::Fixed,
         false,
         IntegratorHistoryEffect::Restart,
-        None,
+        Vec::new(),
     )
     .expect("one compact guarded range is valid");
 
@@ -927,7 +927,7 @@ fn guarded_assignment_program_rejects_overlapping_target_ranges() {
         DiscreteEventPreMode::Fixed,
         false,
         IntegratorHistoryEffect::Restart,
-        None,
+        Vec::new(),
     )
     .expect_err("overlapping target ranges cannot be constructed");
 
@@ -950,7 +950,7 @@ fn guarded_assignment_wire_replays_output_width_proof() {
         DiscreteEventPreMode::FollowCurrent,
         false,
         IntegratorHistoryEffect::Preserve,
-        None,
+        Vec::new(),
     )
     .expect("guarded fixture is valid");
     let mut wire = serde_json::to_value(program).expect("serialize guarded fixture");
@@ -2461,7 +2461,7 @@ fn single_pass_clock_certificate_admits_one_ordered_clocked_partition() {
             DiscreteEventPreMode::FollowCurrent,
             false,
             IntegratorHistoryEffect::Preserve,
-            Some(clock),
+            vec![clock],
         )
         .expect("guarded fixture is valid"),
     ];
@@ -2680,21 +2680,21 @@ fn an_event_iteration_run_reports_the_clock_of_its_owner() {
         owner,
     };
     assert_eq!(
-        discrete.event_iteration_run_clock(&run(EventIterationOwner::Hold)),
-        Ok(None)
+        discrete.event_iteration_run_clocks(&run(EventIterationOwner::Hold)),
+        Ok(Vec::new())
     );
     assert_eq!(
-        discrete.event_iteration_run_clock(&run(EventIterationOwner::ScalarRows { start_row: 0 })),
-        Ok(None)
+        discrete.event_iteration_run_clocks(&run(EventIterationOwner::ScalarRows { start_row: 0 })),
+        Ok(Vec::new())
     );
     assert!(
         discrete
-            .event_iteration_run_clock(&run(EventIterationOwner::ScalarRows { start_row: 1 }))
+            .event_iteration_run_clocks(&run(EventIterationOwner::ScalarRows { start_row: 1 }))
             .is_err()
     );
     assert!(
         discrete
-            .event_iteration_run_clock(&run(EventIterationOwner::GuardedAssignment {
+            .event_iteration_run_clocks(&run(EventIterationOwner::GuardedAssignment {
                 program_index: 0,
                 target_range_index: 0,
             }))

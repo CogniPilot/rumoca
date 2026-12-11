@@ -75,10 +75,11 @@ pub struct ScalarEventProfile {
     runtime_targets: Vec<Slot>,
     /// Per guarded-assignment output, in program order: its target.
     guarded_targets: Vec<Slot>,
-    /// Per guarded-assignment output: the periodic clock that owns it, which
-    /// gates it to that clock's ticks and to the first pass of an event.
-    guarded_clocks: Vec<Option<usize>>,
-    guarded_clock_runs: Vec<(usize, Option<usize>)>,
+    /// Per guarded-assignment output: the periodic clocks that own it (empty
+    /// when unclocked), which gate it to a tick of any of them and to the
+    /// first pass of an event.
+    guarded_clocks: Vec<Vec<usize>>,
+    guarded_clock_runs: Vec<(usize, Vec<usize>)>,
     /// The time events the component announces and stops at.
     /// The activation parameter of each clock-owned assertion program.
     action_clock_lanes: Vec<Option<usize>>,
@@ -274,9 +275,9 @@ fn scalar_event_profile_inner(
         guarded_targets: guarded_targets(discrete)?,
         guarded_clock_runs: guarded_clocks
             .iter()
-            .copied()
             .enumerate()
-            .filter(|&(i, clock)| i == 0 || guarded_clocks[i - 1] != clock)
+            .filter(|&(i, clocks)| i == 0 || &guarded_clocks[i - 1] != clocks)
+            .map(|(i, clocks)| (i, clocks.clone()))
             .collect(),
         guarded_clocks,
         action_clock_lanes: action_clock_lanes(problem)?,
@@ -434,7 +435,7 @@ fn iteration_lanes(
 ) -> Result<Vec<usize>, &'static str> {
     let mut iteration_lanes = Vec::new();
     for run in &discrete.event_iteration_plan.runs {
-        if discrete.event_iteration_run_clock(run)?.is_some()
+        if !discrete.event_iteration_run_clocks(run)?.is_empty()
             && layout
                 .pre_param_bindings
                 .get(run.pre_binding_start)
@@ -626,16 +627,20 @@ fn guarded_targets(discrete: &crate::DiscreteSolveSystem) -> Result<Vec<Slot>, &
     Ok(targets)
 }
 
-/// The periodic clock of every guarded-assignment output, in the order of
+/// The periodic clocks of every guarded-assignment output, in the order of
 /// [`guarded_targets`].
 fn guarded_clocks(
     discrete: &crate::DiscreteSolveSystem,
     clock_count: usize,
-) -> Result<Vec<Option<usize>>, &'static str> {
+) -> Result<Vec<Vec<usize>>, &'static str> {
     let mut clocks = Vec::new();
     for program in &discrete.guarded_assignments {
-        let clock = program.clock_owner().map(crate::PeriodicClockId::index);
-        if clock.is_some_and(|clock| clock >= clock_count) {
+        let clock = program
+            .clock_owners()
+            .iter()
+            .map(|clock| clock.index())
+            .collect::<Vec<_>>();
+        if clock.iter().any(|&clock| clock >= clock_count) {
             return Err("a guarded assignment names a clock outside the clock partition");
         }
         let outputs: usize = program

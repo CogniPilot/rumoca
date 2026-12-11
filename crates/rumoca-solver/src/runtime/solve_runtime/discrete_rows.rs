@@ -16,7 +16,10 @@ use super::support::{
     resize_runtime_values,
 };
 
+mod clock_sets;
 mod tick_presettle;
+
+pub(super) use clock_sets::clock_partition_clocks;
 
 #[derive(Clone)]
 pub(super) struct PreparedStructuredDiscreteRows {
@@ -231,9 +234,7 @@ impl ScalarExecutionView<'_> {
                 continue;
             }
             if ordered_clocked
-                && self.model.problem.discrete.guarded_assignments[program_index]
-                    .clock_owner()
-                    .is_some()
+                && self.model.problem.discrete.guarded_assignments[program_index].is_clock_owned()
             {
                 continue;
             }
@@ -359,7 +360,7 @@ fn advances_between_passes(
 /// pass the state keeps its value and the assignment is never an equation in
 /// the reinitialized state.
 pub(super) fn reinitializes_between_passes(owner: &solve::GuardedAssignmentProgram) -> bool {
-    owner.role() == solve::DiscreteRowRole::EventAction && owner.clock_owner().is_none()
+    owner.role() == solve::DiscreteRowRole::EventAction && !owner.is_clock_owned()
 }
 
 #[derive(Clone, Copy)]
@@ -898,54 +899,6 @@ impl ScalarExecutionView<'_> {
         }
         Ok(false)
     }
-}
-
-/// The periodic clocks the issued clock-partition order carries, in issued
-/// order and deduplicated.
-/// Append `clock` to `clocks` if it is not already present.
-///
-/// The partition order is small and already deterministic, so a linear check
-/// keeps first-seen order without a second index.
-fn push_unique_clock(clocks: &mut Vec<solve::PeriodicClockId>, clock: solve::PeriodicClockId) {
-    if !clocks.contains(&clock) {
-        clocks.push(clock);
-    }
-}
-
-pub(super) fn clock_partition_clocks(
-    discrete: &solve::DiscreteSolveSystem,
-) -> Vec<solve::PeriodicClockId> {
-    let mut clocks = Vec::new();
-    for step in &discrete.clock_partition_order {
-        let owner = match *step {
-            solve::ClockPartitionStep::ScalarRows { start_row, .. } => {
-                discrete.clock_owners.get(start_row).copied().flatten()
-            }
-            solve::ClockPartitionStep::GuardedAssignment { program_index } => discrete
-                .guarded_assignments
-                .get(program_index)
-                .and_then(solve::GuardedAssignmentProgram::clock_owner),
-            solve::ClockPartitionStep::StructuredUpdate { update_index } => discrete
-                .structured_updates
-                .get(update_index)
-                .and_then(|update| update.clock_owner),
-            solve::ClockPartitionStep::EventTransaction { .. } => None,
-            solve::ClockPartitionStep::Intermediate { .. } => None,
-        };
-        if let Some(owner) = owner
-            && !clocks.contains(&owner)
-        {
-            clocks.push(owner);
-        }
-        if let solve::ClockPartitionStep::EventTransaction { program_index } = *step
-            && let Some(transaction) = discrete.event_transactions.get(program_index)
-        {
-            for &clock in transaction.clock_owners() {
-                push_unique_clock(&mut clocks, clock);
-            }
-        }
-    }
-    clocks
 }
 
 /// One structured-update index -> its prepared structured row indices.
@@ -1604,7 +1557,7 @@ impl ScalarExecutionView<'_> {
                 continue;
             }
             let owner = &self.model.problem.discrete.guarded_assignments[program_index];
-            if ordered_clocked && owner.clock_owner().is_some() {
+            if ordered_clocked && owner.is_clock_owned() {
                 continue;
             }
             if input.scope.observation_only && !owner.observation_refresh() {

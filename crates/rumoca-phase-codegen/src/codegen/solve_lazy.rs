@@ -1155,7 +1155,7 @@ fn discrete_row_field(d: &solve::DiscreteSolveSystem, key: &str) -> Option<Value
         "guarded_assignment_clock_owners" => Value::from_serialize(
             d.guarded_assignments
                 .iter()
-                .map(|program| program.clock_owner())
+                .map(|program| program.clock_owners())
                 .collect::<Vec<_>>(),
         ),
         "structured_clock_owners" => Value::from_serialize(

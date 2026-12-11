@@ -233,7 +233,8 @@ fn compiled_model_exposes_clock_owners_and_exact_render_schedule() {
     assert_eq!(schedule[0]["period_den"], "10");
     assert_eq!(schedule[0]["phase_num"], "0");
     assert_eq!(schedule[0]["anchor"], "absolute");
-    assert_eq!(lines[1], "[0]");
+    // Each guarded owner's clocks, a set: this one is owned by clock 0 alone.
+    assert_eq!(lines[1], "[[0]]");
     assert_eq!(lines[2], "[0]");
 }
 

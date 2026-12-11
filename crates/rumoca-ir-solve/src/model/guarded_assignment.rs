@@ -38,7 +38,10 @@ pub struct GuardedAssignmentProgram {
     pre_mode: DiscreteEventPreMode,
     observation_refresh: bool,
     integrator_history_effect: IntegratorHistoryEffect,
-    clock_owner: Option<PeriodicClockId>,
+    /// The periodic clocks whose ticks run this program, sorted and distinct;
+    /// empty for an unclocked owner. A `when`/`elsewhen` whose branches are
+    /// guarded by different periodic clocks is owned by each of them.
+    clock_owners: Box<[PeriodicClockId]>,
 }
 
 #[derive(Deserialize)]
@@ -51,7 +54,7 @@ struct GuardedAssignmentProgramWire {
     pre_mode: DiscreteEventPreMode,
     observation_refresh: bool,
     integrator_history_effect: IntegratorHistoryEffect,
-    clock_owner: Option<PeriodicClockId>,
+    clock_owners: Vec<PeriodicClockId>,
 }
 
 #[derive(Deserialize)]
@@ -81,7 +84,7 @@ impl<'de> Deserialize<'de> for GuardedAssignmentProgram {
             wire.pre_mode,
             wire.observation_refresh,
             wire.integrator_history_effect,
-            wire.clock_owner,
+            wire.clock_owners,
         )
         .map_err(serde::de::Error::custom)
     }
@@ -98,9 +101,16 @@ impl GuardedAssignmentProgram {
         pre_mode: DiscreteEventPreMode,
         observation_refresh: bool,
         integrator_history_effect: IntegratorHistoryEffect,
-        clock_owner: Option<PeriodicClockId>,
+        clock_owners: Vec<PeriodicClockId>,
     ) -> Result<Self, SolveProblemShapeContractError> {
         let span = provenance.span();
+        if clock_owners.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(SolveProblemShapeContractError::GuardedAssignmentProgram {
+                program_index: 0,
+                detail: "clock owners are not sorted and distinct",
+                span: Some(span),
+            });
+        }
         let target_ranges = target_ranges
             .into_iter()
             .map(|(base, count)| GuardedAssignmentTargetRange { base, count })
@@ -145,7 +155,7 @@ impl GuardedAssignmentProgram {
             pre_mode,
             observation_refresh,
             integrator_history_effect,
-            clock_owner,
+            clock_owners: clock_owners.into(),
         })
     }
 
@@ -181,8 +191,19 @@ impl GuardedAssignmentProgram {
         self.integrator_history_effect
     }
 
-    pub const fn clock_owner(&self) -> Option<PeriodicClockId> {
-        self.clock_owner
+    /// The periodic clocks whose ticks run this program; empty when unclocked.
+    pub fn clock_owners(&self) -> &[PeriodicClockId] {
+        &self.clock_owners
+    }
+
+    /// Whether a periodic clock owns this program.
+    pub fn is_clock_owned(&self) -> bool {
+        !self.clock_owners.is_empty()
+    }
+
+    /// Whether `clock` is one of this program's owners.
+    pub fn owns_clock(&self, clock: PeriodicClockId) -> bool {
+        self.clock_owners.contains(&clock)
     }
 
     pub const fn output_count(&self) -> usize {

@@ -39,7 +39,7 @@ use messages::{MessageActionContext, push_message_action};
 use observation_refresh::derive_observation_refresh;
 use periodic_schedule::{
     checked_discrete_real_activation_clock, common_periodic_clock, is_ordinary_target,
-    ordinary_update_clocks,
+    ordinary_update_clock_sets, ordinary_update_clocks,
 };
 use pre_mode::{condition_pre_mode, expression_pre_mode, merge_pre_mode};
 
@@ -352,7 +352,7 @@ struct PendingGuardedAssignment {
     target_ranges: Vec<(solve::ScalarSlot, usize)>,
     role: solve::DiscreteRowRole,
     pre_mode: solve::DiscreteEventPreMode,
-    clock_owner: Option<solve::PeriodicClockId>,
+    clock_owners: Vec<solve::PeriodicClockId>,
 }
 
 /// The post-commit plan under construction and the runtime targets it copies.
@@ -943,7 +943,7 @@ impl<'dae> DiscreteRows<'dae> {
                 .collect(),
             role,
             pre_mode: first.pre_mode,
-            clock_owner: first.clock.map(|(_, clock)| clock),
+            clock_owners: first.clock_owners.clone(),
         };
         if role == solve::DiscreteRowRole::Equation {
             for (target_range_index, target) in targets.iter().enumerate() {
@@ -1076,7 +1076,7 @@ impl<'dae> DiscreteRows<'dae> {
                     pending.pre_mode,
                     false,
                     effect,
-                    pending.clock_owner,
+                    pending.clock_owners,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -1569,6 +1569,12 @@ pub(in crate::lower) struct GuardedTarget<'dae> {
     pub(in crate::lower) branches: Vec<GuardedAssignment<'dae>>,
     pub(in crate::lower) pre_mode: solve::DiscreteEventPreMode,
     pub(in crate::lower) clock: Option<(dae::ClockId<'dae>, solve::PeriodicClockId)>,
+    /// The periodic clocks that own the target, sorted and distinct: `clock`'s
+    /// alone, or, for an ordinary `when`/`elsewhen` whose branches are each
+    /// activated by a periodic clock though not all by one, every branch's
+    /// clock (MLS §8.6). Empty when unclocked. The owners issue the target in
+    /// the clock-partition schedule, after the same-tick producers it reads.
+    pub(in crate::lower) clock_owners: Vec<solve::PeriodicClockId>,
     /// The MLS §16.3 event clock whose tick guards the target: the program is
     /// compiled under it, though it has no periodic schedule.
     pub(in crate::lower) event_clock: Option<dae::ClockId<'dae>>,
@@ -1601,6 +1607,7 @@ fn guarded_targets_of<'dae>(
 ) -> Result<Vec<GuardedTarget<'dae>>, LowerError> {
     let mut targets = Vec::<GuardedTarget<'dae>>::new();
     let ordinary_clocks = ordinary_update_clocks(view, clocks, updates);
+    let ordinary_clock_sets = ordinary_update_clock_sets(view, clocks, updates);
     for update in updates {
         let expression = view
             .expression(update.value)
@@ -1630,6 +1637,12 @@ fn guarded_targets_of<'dae>(
         {
             clock = None;
         }
+        let clock_set = match clock {
+            Some(_) => &[][..],
+            None => ordinary_clock_sets
+                .get(&update.variable.index())
+                .map_or(&[][..], Vec::as_slice),
+        };
         let trigger_memory = condition_memory(layout, update.trigger, update.span)?;
         let branch = (update.trigger, update.guard, update.value, trigger_memory);
         record_guarded_target(
@@ -1645,6 +1658,7 @@ fn guarded_targets_of<'dae>(
             },
             branch,
             clock,
+            clock_set,
         )?;
     }
     Ok(targets)
@@ -1720,14 +1734,14 @@ fn lower_guarded_targets<'dae>(
         )?;
         let program_index = rows.guarded_assignments.len();
         rows.push_group(program, group, role)?;
-        if let Some((_, clock_owner)) = clock {
+        if !group[0].clock_owners.is_empty() {
             let (value_reads, condition_reads) = guarded_group_same_tick_reads(group);
             let span = group[0].span;
             let group_targets = group.iter().map(|target| target.variable).collect();
             rows.clocked_producers.push(PendingClockedProducer {
                 step: PendingClockedStep::GuardedAssignment { program_index },
                 read_context: exchange.group_read_context(&order, first, end),
-                clock_owners: vec![clock_owner],
+                clock_owners: group[0].clock_owners.clone(),
                 targets: group_targets,
                 value_reads,
                 condition_reads,
@@ -1744,7 +1758,15 @@ fn record_guarded_target<'dae>(
     target: GuardedTargetMetadata<'dae>,
     branch: GuardedAssignment<'dae>,
     clock: Option<(dae::ClockId<'dae>, solve::PeriodicClockId)>,
+    clock_set: &[solve::PeriodicClockId],
 ) -> Result<(), LowerError> {
+    // `clock` (one periodic clock, also the compile context) and
+    // `clock_owners` are set together here only, so `clock_owners` is
+    // `[clock]` whenever `clock` is set, and a multi-clock set otherwise.
+    let clock_owners = match clock {
+        Some((_, clock)) => vec![clock],
+        None => clock_set.to_vec(),
+    };
     let GuardedTargetMetadata {
         variable,
         target_base,
@@ -1766,6 +1788,7 @@ fn record_guarded_target<'dae>(
             branches: vec![branch],
             pre_mode,
             clock,
+            clock_owners,
             event_clock,
             sampled,
             dynamic_branch_count: 0,
@@ -1785,7 +1808,11 @@ fn record_guarded_target<'dae>(
             span,
         ));
     }
-    if group.clock != clock || group.event_clock != event_clock || group.sampled != sampled {
+    if group.clock != clock
+        || group.clock_owners != clock_owners
+        || group.event_clock != event_clock
+        || group.sampled != sampled
+    {
         return Err(LowerError::non_computable(
             "one event target has incompatible clock activation owners",
             span,
@@ -1824,6 +1851,7 @@ fn same_guarded_group<'dae>(
     rhs: &GuardedTarget<'dae>,
 ) -> bool {
     lhs.clock == rhs.clock
+        && lhs.clock_owners == rhs.clock_owners
         && lhs.event_clock == rhs.event_clock
         && lhs.pre_mode == rhs.pre_mode
         && is_ordinary_target(clocks, lhs.variable) == is_ordinary_target(clocks, rhs.variable)
