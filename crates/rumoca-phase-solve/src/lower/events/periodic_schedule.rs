@@ -44,6 +44,41 @@ pub(super) fn ordinary_update_clocks<'dae>(
     schedules
 }
 
+/// The periodic Solve clock that activates one update, if a periodic clock
+/// does.
+fn periodic_update_clock<'dae>(
+    view: dae::DaeView<'dae>,
+    clocks: &LoweredClocks<'dae>,
+    update: &EventUpdate<'dae>,
+) -> Option<solve::PeriodicClockId> {
+    update
+        .clock
+        .filter(|&clock| {
+            view.clock(clock)
+                .is_some_and(|clock| matches!(clock.operation(), dae::ClockOperation::Periodic(_)))
+        })
+        .and_then(|clock| clocks.clock(clock).ok())
+}
+
+/// The periodic clocks of each ordinary target's branches, per target: every
+/// branch's clock, `None` for a branch no periodic clock activates.
+fn ordinary_branch_clocks<'dae>(
+    view: dae::DaeView<'dae>,
+    clocks: &LoweredClocks<'dae>,
+    updates: &[EventUpdate<'dae>],
+) -> BTreeMap<u32, Vec<Option<solve::PeriodicClockId>>> {
+    let mut branches = BTreeMap::<u32, Vec<Option<solve::PeriodicClockId>>>::new();
+    for update in updates {
+        if is_ordinary_target(clocks, update.variable) {
+            branches
+                .entry(update.variable.index())
+                .or_default()
+                .push(periodic_update_clock(view, clocks, update));
+        }
+    }
+    branches
+}
+
 /// The owning clocks of each ordinary target whose branches are each activated
 /// by a periodic clock, though not all by the same one: a `when`/`elsewhen`
 /// over different sample schedules. MLS §8.6 makes the branch's equation hold
@@ -56,34 +91,31 @@ pub(super) fn ordinary_update_clock_sets<'dae>(
     clocks: &LoweredClocks<'dae>,
     updates: &[EventUpdate<'dae>],
 ) -> BTreeMap<u32, Vec<solve::PeriodicClockId>> {
-    let mut sets = BTreeMap::<u32, Option<BTreeSet<solve::PeriodicClockId>>>::new();
-    for update in updates {
-        if !is_ordinary_target(clocks, update.variable) {
-            continue;
-        }
-        let clock = update
-            .clock
-            .filter(|&clock| {
-                view.clock(clock).is_some_and(|clock| {
-                    matches!(clock.operation(), dae::ClockOperation::Periodic(_))
-                })
-            })
-            .and_then(|clock| clocks.clock(clock).ok());
-        let entry = sets
-            .entry(update.variable.index())
-            .or_insert_with(|| Some(BTreeSet::new()));
-        match (entry.as_mut(), clock) {
-            (Some(set), Some(clock)) => {
-                set.insert(clock);
-            }
-            _ => *entry = None,
-        }
-    }
-    sets.into_iter()
-        .filter_map(|(variable, set)| {
-            set.filter(|set| set.len() > 1)
-                .map(|set| (variable, set.into_iter().collect()))
+    ordinary_branch_clocks(view, clocks, updates)
+        .into_iter()
+        .filter_map(|(variable, branches)| {
+            let set = branches.into_iter().collect::<Option<BTreeSet<_>>>()?;
+            (set.len() > 1).then(|| (variable, set.into_iter().collect()))
         })
+        .collect()
+}
+
+/// The ordinary targets with a branch a periodic clock activates and a branch
+/// none does (`when sample(..) then .. elsewhen x > 1 then ..`). Such a target
+/// settles with the unclocked rows before a tick, so its periodic branch reads
+/// a same-tick producer's value of before the instant. It is accepted as on
+/// main and reported as a warning until it is issued correctly.
+pub(super) fn ordinary_mixed_clock_targets<'dae>(
+    view: dae::DaeView<'dae>,
+    clocks: &LoweredClocks<'dae>,
+    updates: &[EventUpdate<'dae>],
+) -> BTreeSet<u32> {
+    ordinary_branch_clocks(view, clocks, updates)
+        .into_iter()
+        .filter(|(_, branches)| {
+            branches.iter().any(Option::is_some) && branches.iter().any(Option::is_none)
+        })
+        .map(|(variable, _)| variable)
         .collect()
 }
 

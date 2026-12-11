@@ -138,6 +138,7 @@ pub enum TemplateIr {
 fn build_solve_template_renderer(dae_model: &Dae) -> Result<SolveTemplateRenderer, CompilerError> {
     let package = lower_solve_package(dae_model)
         .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
+    rumoca_sim::report_solve_lowering_warnings(&package.warnings);
     let artifacts = lower_solve_artifacts(&package.problem)
         .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
     SolveTemplateRenderer::new_owned_with_dae_and_calls(
@@ -154,6 +155,7 @@ fn build_solve_template_renderer_without_dae(
 ) -> Result<SolveTemplateRenderer, CompilerError> {
     let package = lower_solve_package(dae_model)
         .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
+    rumoca_sim::report_solve_lowering_warnings(&package.warnings);
     SolveTemplateRenderer::new_owned_with_calls(
         package.problem,
         rumoca_ir_solve::SolveArtifacts::default(),

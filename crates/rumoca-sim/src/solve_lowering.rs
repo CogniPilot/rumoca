@@ -29,7 +29,7 @@ pub use diagnostics::{
 };
 pub use entry::{
     lower_correlated_for_host_export, lower_dae_for_gpu_preparation,
-    lower_dae_for_native_preparation, lower_dae_for_simulation,
+    lower_dae_for_native_preparation, lower_dae_for_simulation, report_solve_lowering_warnings,
 };
 #[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
 pub(crate) use fmi::{admit_runtime_component, finish_component};

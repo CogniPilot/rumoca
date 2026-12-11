@@ -39,7 +39,7 @@ use messages::{MessageActionContext, push_message_action};
 use observation_refresh::derive_observation_refresh;
 use periodic_schedule::{
     checked_discrete_real_activation_clock, common_periodic_clock, is_ordinary_target,
-    ordinary_update_clock_sets, ordinary_update_clocks,
+    ordinary_mixed_clock_targets, ordinary_update_clock_sets, ordinary_update_clocks,
 };
 use pre_mode::{condition_pre_mode, expression_pre_mode, merge_pre_mode};
 
@@ -64,6 +64,7 @@ pub(super) fn lower_discrete_and_events<'dae>(
         solve::DiscreteSolveSystem,
         solve::SolveEventPartition,
         Vec<super::typed_functions::model_events::PendingEventTransaction<'dae>>,
+        Vec<crate::SolveLoweringWarning>,
     ),
     LowerError,
 > {
@@ -106,6 +107,7 @@ pub(super) fn lower_discrete_and_events<'dae>(
     }
     issue_clock_partition_order(view, layout, clocks, &mut discrete)?;
     let event_iteration_plan = build_event_iteration_plan(view, layout, &discrete)?;
+    let warnings = std::mem::take(&mut discrete.warnings);
     let mut discrete = discrete.finish(
         &roots.relation_memory_targets,
         (
@@ -138,7 +140,7 @@ pub(super) fn lower_discrete_and_events<'dae>(
         delays,
         ..solve::SolveEventPartition::default()
     };
-    Ok((discrete, events, event_transactions))
+    Ok((discrete, events, event_transactions, warnings))
 }
 
 fn build_event_iteration_plan<'dae>(
@@ -326,6 +328,8 @@ struct DiscreteRows<'dae> {
     /// Every guarded equation target, retained until B.1b and B.1c have both
     /// contributed their owners. SOLVE-C58 order spans source value kinds.
     guarded_equation_targets: Vec<GuardedTarget<'dae>>,
+    /// Constructions accepted with a known deviation, reported to the user.
+    warnings: Vec<crate::SolveLoweringWarning>,
     /// Clock-owned producers pending SOLVE-C57 same-tick order issuance.
     clocked_producers: Vec<PendingClockedProducer<'dae>>,
     /// The issued clock-partition schedule (SOLVE-C57), filled by
@@ -1575,6 +1579,10 @@ pub(in crate::lower) struct GuardedTarget<'dae> {
     /// clock (MLS §8.6). Empty when unclocked. The owners issue the target in
     /// the clock-partition schedule, after the same-tick producers it reads.
     pub(in crate::lower) clock_owners: Vec<solve::PeriodicClockId>,
+    /// An ordinary target with a branch a periodic clock activates and a
+    /// branch none does: accepted as before and reported as a warning
+    /// ([`periodic_schedule::ordinary_mixed_clock_targets`]).
+    pub(in crate::lower) mixed_clock_branches: bool,
     /// The MLS §16.3 event clock whose tick guards the target: the program is
     /// compiled under it, though it has no periodic schedule.
     pub(in crate::lower) event_clock: Option<dae::ClockId<'dae>>,
@@ -1608,6 +1616,7 @@ fn guarded_targets_of<'dae>(
     let mut targets = Vec::<GuardedTarget<'dae>>::new();
     let ordinary_clocks = ordinary_update_clocks(view, clocks, updates);
     let ordinary_clock_sets = ordinary_update_clock_sets(view, clocks, updates);
+    let mixed_clock_targets = ordinary_mixed_clock_targets(view, clocks, updates);
     for update in updates {
         let expression = view
             .expression(update.value)
@@ -1661,6 +1670,9 @@ fn guarded_targets_of<'dae>(
             clock_set,
         )?;
     }
+    for target in &mut targets {
+        target.mixed_clock_branches = mixed_clock_targets.contains(&target.variable.index());
+    }
     Ok(targets)
 }
 
@@ -1677,6 +1689,17 @@ fn lower_guarded_targets<'dae>(
     // proof at this single boundary prevents a new DAE owner route from
     // silently constructing a hold-only program with the default plan fields.
     plan_guarded_targets(view, targets)?;
+    rows.warnings.extend(
+        targets
+            .iter()
+            .filter(|target| target.mixed_clock_branches)
+            .map(|target| {
+                let name = view
+                    .variable(target.variable)
+                    .map_or("", |variable| variable.name().as_str());
+                crate::SolveLoweringWarning::mixed_clock_when(name, target.span)
+            }),
+    );
     // SOLVE-C58 / MLS §8.5: the equations of one event instant are simultaneous, so a
     // producer is issued before every target that reads its current value, and
     // the runtime evaluates the issued programs in that order.
@@ -1789,6 +1812,7 @@ fn record_guarded_target<'dae>(
             pre_mode,
             clock,
             clock_owners,
+            mixed_clock_branches: false,
             event_clock,
             sampled,
             dynamic_branch_count: 0,
