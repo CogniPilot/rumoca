@@ -868,7 +868,6 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
         undefined_phasor_channels: Vec::new(),
-        self_inconsistent_reference_channels: Vec::new(),
         unbounded_channels: Vec::new(),
         excursion_channels: Vec::new(),
     };
@@ -902,7 +901,6 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
         undefined_phasor_channels: Vec::new(),
-        self_inconsistent_reference_channels: Vec::new(),
         unbounded_channels: Vec::new(),
         excursion_channels: Vec::new(),
     };
@@ -936,7 +934,6 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
         undefined_phasor_channels: Vec::new(),
-        self_inconsistent_reference_channels: Vec::new(),
         unbounded_channels: Vec::new(),
         excursion_channels: Vec::new(),
     };
@@ -1108,7 +1105,6 @@ fn channel_distribution_metric(
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
         undefined_phasor_channels: Vec::new(),
-        self_inconsistent_reference_channels: Vec::new(),
         unbounded_channels: Vec::new(),
         excursion_channels: Vec::new(),
     }
