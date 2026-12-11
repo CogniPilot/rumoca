@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {createReadStream} from 'node:fs';
+import {stat} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
+import {extname, join, resolve, sep} from 'node:path';
+import {pipeline} from 'node:stream/promises';
+
+// The built site as a static host serves it: plain files under a path
+// prefix, with no rule of this package's server. The setup page must load
+// with every request answered from under the prefix, and Ocean must start.
+const [sitePath, prefix = '/rumoca/'] = process.argv.slice(2);
+if (!sitePath) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-static.mjs SITE_FOLDER [PREFIX]');
+const root = resolve(sitePath);
+const types = {
+  '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+};
+const server = createServer((request, response) => {
+  void (async () => {
+    const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const inside = path.startsWith(prefix) && resolve(root, path.slice(prefix.length) + (path.endsWith('/') ? 'index.html' : ''));
+    const info = inside && inside.startsWith(root + sep) ? await stat(inside).catch(() => null) : null;
+    if (!info?.isFile()) { response.writeHead(404).end('Not found'); return; }
+    response.writeHead(200, {'Content-Type': types[extname(inside)] ?? 'application/octet-stream', 'Content-Length': info.size});
+    await pipeline(createReadStream(inside), response);
+  })().catch(() => response.destroy());
+});
+await new Promise(done => server.listen(0, '127.0.0.1', done));
+const origin = 'http://127.0.0.1:' + server.address().port;
+
+const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
+const browser = await chromium.launch({
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+  args: (process.env.PLAYWRIGHT_CHROMIUM_ARGS ?? '').split(' ').filter(Boolean),
+});
+try {
+  const page = await (await browser.newContext({viewport: {width: 960, height: 640}})).newPage();
+  const loaded = new Set(), failures = [];
+  page.on('response', response => {
+    // A blob is made by the page itself, not fetched from the host.
+    const url = new URL(response.url());
+    if (url.protocol === 'blob:' || url.origin !== origin) return;
+    if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+    else loaded.add(url.pathname);
+  });
+  page.on('requestfailed', request => failures.push('failed ' + request.url()));
+  page.on('pageerror', error => failures.push('page error ' + error.message));
+
+  await page.goto(origin + prefix + 'sim/');
+  await page.waitForSelector('#vehiclePicker[open]');
+  await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(failures, [], 'every request of the setup page is answered');
+  const setup = loaded.size;
+  assert.ok(loaded.has(prefix + 'library/catalog.json'), 'the setup page reads the library catalog beside /sim');
+
+  // Ocean starts: its runtime and scene come from the same static files.
+  await page.click('#launchFleet');
+  const outcome = await (await page.waitForFunction(() => {
+    const retry = document.getElementById('startupRetry');
+    if (retry && !retry.hidden) return 'failed: ' + document.getElementById('startupStatus')?.textContent;
+    return document.getElementById('startupScreen')?.hidden && !document.getElementById('vehiclePicker').open && document.querySelector('canvas#view') ? 'started' : false;
+  }, null, {timeout: 240000, polling: 700})).jsonValue();
+  assert.equal(outcome, 'started');
+  assert.deepEqual(failures, [], 'every request of the Ocean start is answered');
+  assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
+  console.log('Static site passed under ' + prefix + ': the setup page loaded ' + setup + ' files and Ocean started after ' + loaded.size
+    + ', every one a plain file under the prefix; cross-origin isolated: ' + await page.evaluate(() => crossOriginIsolated) + '.');
+} finally {
+  await browser.close();
+  server.close();
+}
