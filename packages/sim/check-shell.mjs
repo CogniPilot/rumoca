@@ -20,6 +20,26 @@ assert.ok(moved.length > 0, 'the package holds viewer files');
 
 // Every edit made to a moved file, as text replaced once.
 const edits = new Map([
+  // The firmware and SITL isolation workers are registered under the address that names the gzip-loading version.
+  ["firmware-mode.mjs", [
+    ["  const registration = await navigator.serviceWorker.register(new URL('fw/sw.js', base), {scope: new URL('fw/', base).pathname});", "  // ?gz=1 names the worker that fetches the site's gzipped WebAssembly; an older one at fw/sw.js is replaced.\n  const registration = await navigator.serviceWorker.register(new URL('fw/sw.js?gz=1', base), {scope: new URL('fw/', base).pathname});"],
+  ]],
+  ["sitl/sitl.mjs", [
+    ["  if (crossOriginIsolated) { sessionStorage.removeItem('sitl-isolating'); return true; }", "  // The isolation worker that fetches the site's gzipped WebAssembly is registered as sw.js?gz=1; a page under an\n  // older one is isolated but cannot load the site's modules.\n  const current = navigator.serviceWorker?.controller;\n  if (crossOriginIsolated && current && new URL(current.scriptURL).searchParams.get('gz') === '1') { sessionStorage.removeItem('sitl-isolating'); return true; }"],
+    ["  await navigator.serviceWorker.register(new URL('sw.js', import.meta.url), {scope: './'});\n  await navigator.serviceWorker.ready;", "  const registration = await navigator.serviceWorker.register(new URL('sw.js?gz=1', import.meta.url), {scope: './'});\n  const worker = registration.installing ?? registration.waiting ?? registration.active;\n  if (worker.state !== 'activated') await new Promise(done => worker.addEventListener('statechange', () => { if (worker.state === 'activated') done(); }));"],
+  ]],
+  // The folder's isolation workers fetch the site's modules through the site's gzip loader (packages/playground/wasm-gzip.js).
+  ['fw/sw.js', [
+    ["const scope = new URL('./', self.location).href, root", "// The site publishes its WebAssembly gzipped: fetchModule answers x.wasm from x.wasm.gz.\nimportScripts('../../wasm-gzip.js');\nconst scope = new URL('./', self.location).href, root"],
+    ["  event.respondWith(fetch(target, {", "  event.respondWith(self.fetchModule(target, {"],
+    ["    if (response.type !== 'basic' || new URL(response.url).origin !== self.location.origin) return Response.error();",
+      "    // fetchModule builds a decompressed module's answer itself ('default'), from such a plain same-origin answer.\n"
+      + "    if (response.type !== 'default' && (response.type !== 'basic' || new URL(response.url).origin !== self.location.origin)) return Response.error();"],
+  ]],
+  ['sitl/sw.js', [
+    ["self.addEventListener('install'", "// The site publishes its WebAssembly gzipped: fetchModule answers x.wasm from x.wasm.gz.\nimportScripts('../../wasm-gzip.js');\nself.addEventListener('install'"],
+    ["  event.respondWith(fetch(request).then(", "  event.respondWith(self.fetchModule(request).then("],
+  ]],
   // The name of the application in a message.
   ['fleet-repository-catalog.mjs', [['an Ocean Web', 'a Rumoca Sim']]],
   // The radio plays the library's copy of each recording the library publishes.

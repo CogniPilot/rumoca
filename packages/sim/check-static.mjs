@@ -10,7 +10,11 @@ import {libraryMusic, librarySounds} from './site.mjs';
 // The built site as a static host serves it: plain files under a path
 // prefix, with no rule of this package's server. The setup page must load
 // with every request answered from under the prefix, and Ocean, City and the
-// model basin must start.
+// model basin must start. The site publishes its WebAssembly only as .wasm.gz,
+// and its worker decompresses it: every page here runs under that worker, the
+// playground is cross-origin isolated and /sim is not, an invitation link
+// survives the first visit's reload, and a browser without service workers is
+// told so.
 const [sitePath, prefix = '/rumoca/'] = process.argv.slice(2);
 if (!sitePath) throw new Error('Usage: PLAYWRIGHT_MODULE=... node packages/sim/check-static.mjs SITE_FOLDER [PREFIX]');
 const root = resolve(sitePath);
@@ -18,10 +22,34 @@ const types = {
   '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+  '.gz': 'application/gzip',
 };
+// Requests for a plain module: there is none to serve, and the worker never asks for one.
+const plainModules = new Set();
+// Today's workers, as a returning visitor has them: at their plain addresses,
+// isolating every page they control (as the deployed ones do) and asking the
+// host for x.wasm as it is. While a check installs one, the server answers its
+// address with this stand-in.
+const standIn = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', event => event.respondWith(fetch(event.request).then(response => {
+  if (response.status === 0) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+  return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
+})));`;
+let standInFor = null;
 const server = createServer((request, response) => {
   void (async () => {
-    const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const url = new URL(request.url, 'http://localhost');
+    const path = decodeURIComponent(url.pathname);
+    if (path === standInFor && !url.search) {
+      response.writeHead(200, {'Content-Type': 'text/javascript', 'Content-Length': Buffer.byteLength(standIn)}).end(standIn);
+      return;
+    }
+    if (path.endsWith('.wasm')) plainModules.add(path);
     const inside = path.startsWith(prefix) && resolve(root, path.slice(prefix.length) + (path.endsWith('/') ? 'index.html' : ''));
     const info = inside && inside.startsWith(root + sep) ? await stat(inside).catch(() => null) : null;
     if (!info?.isFile()) { response.writeHead(404).end('Not found'); return; }
@@ -38,10 +66,18 @@ const browser = await chromium.launch({
   args: (process.env.PLAYWRIGHT_CHROMIUM_ARGS ?? '').split(' ').filter(Boolean),
 });
 try {
+  // A fresh browser's first visit registers the site's worker and reloads
+  // under it; the checks below then measure a page that runs under it.
+  async function enroll(page, address = origin + prefix + 'sim/') {
+    await page.goto(address);
+    await page.waitForFunction(() => navigator.serviceWorker?.controller, null, {timeout: 60000});
+  }
+
   // Starts one system of Ocean from the setup page, in a fresh browser context.
   async function start(system) {
     const context = await browser.newContext({viewport: {width: 960, height: 640}});
     const page = await context.newPage();
+    await enroll(page);
     const loaded = new Set(), failures = [], addresses = new Map();
     page.on('response', response => {
       // A blob is made by the page itself, not fetched from the host.
@@ -79,9 +115,9 @@ try {
     assert.deepEqual(twice, [], 'no module is loaded from two addresses');
     const stamped = [...addresses].filter(([, searches]) => [...searches][0].startsWith('?v=')).length;
     assert.ok(stamped > 100, 'the modules carry the site version, ' + stamped + ' of ' + addresses.size);
-    const isolated = await page.evaluate(() => crossOriginIsolated);
+    assert.equal(await page.evaluate(() => crossOriginIsolated), false, '/sim is not cross-origin isolated');
     await context.close();
-    return system + ' started after ' + loaded.size + ' files (' + setup + ' for the setup page)' + (isolated ? ', cross-origin isolated' : '');
+    return system + ' started after ' + loaded.size + ' files (' + setup + ' for the setup page)';
   }
   // A boat, and the system whose runtime is the largest and comes with a threaded build.
   const started = [];
@@ -92,6 +128,7 @@ try {
   async function startCity() {
     const context = await browser.newContext({viewport: {width: 960, height: 640}});
     const page = await context.newPage();
+    await enroll(page);
     const loaded = new Set(), failures = [];
     page.on('response', response => {
       const url = new URL(response.url());
@@ -127,6 +164,7 @@ try {
   async function startBasin() {
     const context = await browser.newContext({viewport: {width: 960, height: 640}});
     const page = await context.newPage();
+    await enroll(page);
     const loaded = new Set(), failures = [];
     page.on('response', response => {
       const url = new URL(response.url());
@@ -160,6 +198,129 @@ try {
   }
   started.push(await startBasin());
 
+  // A page and what it loads, in a fresh browser that enrolls first.
+  async function visit(address, ready, timeout = 180000) {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    await enroll(page, address);
+    const failures = [], modules = [];
+    page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.protocol === 'blob:' || url.origin !== origin) return;
+      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      else if (url.pathname.endsWith('.wasm')) modules.push(url.pathname);
+    });
+    page.on('pageerror', error => failures.push('page error ' + error.message));
+    await page.goto(address);
+    await page.waitForFunction(ready, null, {timeout, polling: 500});
+    await page.waitForLoadState('networkidle');
+    const isolated = await page.evaluate(() => crossOriginIsolated);
+    assert.deepEqual(failures, [], 'every request of ' + address + ' is answered');
+    await context.close();
+    return {modules, isolated};
+  }
+
+  // The playground compiles with the compiler's module, cross-origin isolated as before.
+  const playground = await visit(origin + prefix, () => document.getElementById('outputRuntimeStatus')?.dataset.tone === 'ready');
+  assert.equal(playground.isolated, true, 'the playground is cross-origin isolated');
+  assert.ok(playground.modules.length > 0, 'the playground loads its compiler module');
+  started.push('the playground ran its compiler (' + playground.modules.length + ' modules), cross-origin isolated');
+
+  // A user guide page registers the worker from its book's head and loads its
+  // widgets' modules and the compiler's from the gzipped files.
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const guide = origin + prefix + 'user-guide/language/arrays-pde.html';
+    await enroll(page, guide);
+    const compiled = await page.evaluate(async () => Promise.all(['../assets/naca-flow/flow.wasm', '../../pkg/release-full-web/rumoca_bind_wasm_bg.wasm']
+      .map(async path => { const reply = await fetch(new URL(path, document.baseURI)); return reply.ok && WebAssembly.compile(await reply.arrayBuffer()).then(() => path); })));
+    assert.deepEqual(compiled, ['../assets/naca-flow/flow.wasm', '../../pkg/release-full-web/rumoca_bind_wasm_bg.wasm'], 'the guide compiles its modules');
+    assert.equal(await page.evaluate(() => crossOriginIsolated), false, 'the guide is not cross-origin isolated');
+    await context.close();
+    started.push('a user guide page compiled its flow and compiler modules');
+  }
+
+  // A returning visitor: the browser already has today's worker for the site,
+  // for fw/ and for sitl/, at their plain addresses. Each page must come up
+  // under the version that loads gzipped modules, and /sim must compile the
+  // compiler's module on its first load.
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const install = async (address, scope) => {
+      standInFor = new URL(address).pathname;
+      await page.evaluate(async ([address, scope]) => {
+        const registration = await navigator.serviceWorker.register(address, {scope});
+        const worker = registration.installing ?? registration.waiting ?? registration.active;
+        if (worker.state !== 'activated') await new Promise(done => worker.addEventListener('statechange', () => worker.state === 'activated' && done()));
+      }, [address, scope]);
+      standInFor = null;
+    };
+    await page.goto(origin + prefix + 'library/');
+    await install(origin + prefix + 'coi-serviceworker.js', prefix);
+    await install(origin + prefix + 'sim/fw/sw.js', prefix + 'sim/fw/');
+    await install(origin + prefix + 'sim/sitl/sw.js', prefix + 'sim/sitl/');
+    const gz = address => new URL(address).searchParams.get('gz') === '1';
+    await page.goto(origin + prefix + 'sim/');
+    await page.waitForFunction(() => new URL(navigator.serviceWorker?.controller?.scriptURL ?? location.href).searchParams.get('gz') === '1', null, {timeout: 60000});
+    const module = await page.evaluate(async () => {
+      const reply = await fetch(new URL('../pkg/release-full-web/rumoca_bind_wasm_bg.wasm', location.href));
+      return reply.ok && WebAssembly.compile(await reply.arrayBuffer()).then(() => 'compiled');
+    });
+    assert.equal(module, 'compiled', 'a returning visitor compiles the site\'s modules on the first visit');
+    const firmware = await page.evaluate(async () => {
+      const {installIsolation} = await import(new URL('firmware-mode.mjs', location.href).href);
+      await installIsolation(new URL('./', location.href));
+      return (await navigator.serviceWorker.getRegistration(new URL('fw/', location.href).href)).active.scriptURL;
+    });
+    assert.ok(gz(firmware), 'entering a firmware replaces the older fw/ worker: ' + firmware);
+    await page.goto(origin + prefix + 'sim/sitl/');
+    await page.waitForFunction(() => new URL(navigator.serviceWorker?.controller?.scriptURL ?? location.href).searchParams.get('gz') === '1', null, {timeout: 60000});
+    assert.ok(gz(await page.evaluate(() => navigator.serviceWorker.controller.scriptURL)), 'the SITL page replaces the older sitl/ worker');
+    await context.close();
+    started.push('a returning visitor with the older workers was moved onto the new ones and compiled the modules');
+  }
+
+  // An invitation opened in a fresh browser: the first visit's reload keeps the
+  // address with its room, and City starts under the worker.
+  {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    const invitation = origin + prefix + 'sim/worlds/city/?system=defender&room=check-room&join=1';
+    await page.goto(invitation);
+    await page.waitForFunction(() => navigator.serviceWorker?.controller, null, {timeout: 60000});
+    assert.equal(page.url(), invitation, 'the reload keeps the invitation');
+    await page.waitForFunction(() => !document.getElementById('readout').hidden, null, {timeout: 180000, polling: 250});
+    await context.close();
+    started.push('an invitation link survived the first visit');
+  }
+
+  // Every page under the worker asked for modules through it. (Without a
+  // worker, below, a book's live example asks the host and fails.)
+  assert.deepEqual([...plainModules], [], 'no page asks the host for a plain module');
+
+  // Without service workers, a page says so instead of failing on a missing module.
+  {
+    const context = await browser.newContext({serviceWorkers: 'block'});
+    const page = await context.newPage();
+    await page.goto(origin + prefix + 'sim/', {waitUntil: 'commit'});
+    const note = await page.waitForSelector('[role="alert"]', {timeout: 30000});
+    assert.match(await note.textContent(), /needs a service worker/);
+    // A book's page is read without the worker: it keeps its text, and the
+    // note speaks of its live examples.
+    for (const book of ['user-guide/', 'dev-guide/']) {
+      await page.goto(origin + prefix + book, {waitUntil: 'load'});
+      const bookNote = await page.waitForSelector('[role="alert"]', {timeout: 30000});
+      assert.match(await bookNote.textContent(), /live examples on this page need a service worker/, book);
+      const headings = await page.locator('main h1, main h2').count();
+      assert.ok(headings > 0, book + ' keeps its headings without a worker: ' + headings);
+    }
+    await context.close();
+    started.push('a book page without service workers kept its headings');
+  }
+
+
   // The radio's recordings are published once, by the library, at the address the radio asks for.
   const radio = await (await fetch(origin + prefix + 'sim/music-radio.mjs')).text();
   assert.match(radio, /'\.\.\/library\/audio\/Music\/'/);
@@ -173,7 +334,7 @@ try {
     assert.equal((await fetch(origin + prefix + 'library/' + library, {method: 'HEAD'})).status, 200, file + ' is in the library');
     assert.equal((await fetch(origin + prefix + 'sim/assets/audio/' + file, {method: 'HEAD'})).status, 404, file + ' is not published twice');
   }
-  console.log('Static site passed under ' + prefix + ', every file a plain file under the prefix and the page not cross-origin isolated: ' + started.join('; ') + '.');
+  console.log('Static site passed under ' + prefix + ', every file a plain file under the prefix, every module gzipped and /sim not cross-origin isolated: ' + started.join('; ') + '.');
 } finally {
   await browser.close();
   server.close();

@@ -12,7 +12,7 @@ const {positionals: [sitePath], values} = parseArgs({
 if (!sitePath || !values.ocean || !values.generated || !values.runtime) {
   throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --ocean OCEAN_CHECKOUT --generated GENERATED_FOLDER --runtime RUNTIME_BUILD');
 }
-const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime});
+const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime, gzipped: true});
 const out = join(resolve(sitePath), 'sim');
 
 // /sim plays these from the library beside it. Each must be there, and be the recording Ocean Web has.

@@ -102,6 +102,26 @@ function withVersion(path, text, version) {
     : text.replace(/(['"])(\.{1,2}\/[^'"\s?]+\.m?js)(?:\?[^'"\s]*)?\1/g, '$1$2?v=' + version + '$1');
 }
 
+// The site's worker (packages/playground/coi-serviceworker.js) and the gzip
+// loader it shares with fw/ and sitl/ (wasm-gzip.js) are published at the
+// site's root, the folder above /sim.
+export const siteWorker = 'coi-serviceworker.js';
+export const siteRootFiles = Object.freeze([siteWorker, 'wasm-gzip.js']);
+
+// fw/ and sitl/ each install a worker of their own, which serves their pages
+// and fetches the site's modules through the same gzip loader.
+const ownWorker = path => /^(fw|sitl)\//.test(path);
+
+// The worker's script, first in the page: after <head>, or where the head
+// begins when the page leaves out its tag.
+function withSiteWorker(path, page) {
+  const start = /<head\b[^>]*>/i.exec(page) ?? /<html\b[^>]*>/i.exec(page) ?? /<!doctype\b[^>]*>/i.exec(page);
+  if (!start) throw new Error(path + ' has no head, html or doctype to register the site worker from.');
+  const address = '../'.repeat(path.split('/').length) + siteWorker;
+  const at = start.index + start[0].length;
+  return page.slice(0, at) + '<script src="' + address + '"></script>' + page.slice(at);
+}
+
 async function filesUnder(root, prefix = '') {
   const entries = await readdir(join(root, prefix), {recursive: true, withFileTypes: true});
   return entries.filter(entry => entry.isFile())
@@ -110,8 +130,10 @@ async function filesUnder(root, prefix = '') {
 
 // Describes /sim from this package, the pinned Ocean Web checkout, a folder
 // holding Ocean Web's generated folders, and the folder of runtimes built
-// from the library by build-runtime.mjs, published as runtime/.
-export async function describeSite({ocean, generated, runtime}) {
+// from the library by build-runtime.mjs, published as runtime/. `gzipped`
+// is the site as Pages serves it, whose WebAssembly is gzipped (build.mjs);
+// the development server serves the files as they are stored.
+export async function describeSite({ocean, generated, runtime, gzipped = false}) {
   const checkout = resolve(ocean), viewer = join(checkout, 'viewer');
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
@@ -179,6 +201,15 @@ export async function describeSite({ocean, generated, runtime}) {
     if (!versioned(path)) continue;
     entries.set(path, {source: entry.source, unversioned: entry,
       text: async () => withVersion(path, (await contentOf(entry)).toString('utf8'), version)});
+  }
+  // In the published site every page registers the site's worker before it
+  // loads anything else: the site publishes its WebAssembly gzipped, and the
+  // worker decompresses it. The worker's address carries no version, so every
+  // page of the site, and the playground, registers the one same script.
+  for (const [path, entry] of gzipped ? entries : []) {
+    if (!path.endsWith('.html') || ownWorker(path)) continue;
+    entries.set(path, {source: entry.source, unversioned: entry.unversioned,
+      text: async () => withSiteWorker(path, (await contentOf(entry)).toString('utf8'))});
   }
 
   return {

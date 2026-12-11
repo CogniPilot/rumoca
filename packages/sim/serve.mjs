@@ -4,7 +4,8 @@ import {readFile, stat} from 'node:fs/promises';
 import {extname, join, resolve, sep} from 'node:path';
 import {parseArgs} from 'node:util';
 import {pipeline} from 'node:stream/promises';
-import {describeSite} from './site.mjs';
+import {fileURLToPath} from 'node:url';
+import {describeSite, siteRootFiles} from './site.mjs';
 
 const {positionals, values} = parseArgs({
   allowPositionals: true,
@@ -24,6 +25,7 @@ if (!viewerPath || !libraryPath || !pagesPath || !values.runtime || !cert || !ke
 }
 
 const library = resolve(libraryPath);
+const playground = fileURLToPath(new URL('../playground/', import.meta.url));
 await stat(join(library, 'catalog.json'));
 // What /sim holds, shared with the static build (site.mjs).
 const site = await describeSite({ocean: viewerPath, generated: pagesPath, runtime: values.runtime});
@@ -56,6 +58,11 @@ async function handle(request, response) {
     response.writeHead(302, {Location: (url.pathname.startsWith('/library') ? '/library/' : '/sim/') + url.search}).end();
     return;
   }
+  // The gzip loader that fw/ and sitl/'s workers import, at the site's root as
+  // on Pages (with the site's worker). Here the modules are served plain, and
+  // the loader passes them through.
+  const rootFile = siteRootFiles.find(file => url.pathname === '/' + file);
+  if (rootFile && await sendFile(join(playground, rootFile), request, response, 'playground')) return;
   if (url.pathname.startsWith('/library/')) {
     const file = decodeURIComponent(url.pathname.slice(9)) || 'index.html';
     const full = resolve(library, file);

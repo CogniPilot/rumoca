@@ -2997,7 +2997,7 @@ jobs:
 
           mkdir -p gh-pages/assets/brand
           cp assets/brand/rumoca.svg gh-pages/assets/brand/
-          cp packages/playground/coi-serviceworker.js gh-pages/
+          cp packages/playground/coi-serviceworker.js packages/playground/wasm-gzip.js gh-pages/
           cp -r packages/playground/src gh-pages/
           cp -r examples gh-pages/examples/
           mkdir -p gh-pages/modelica/Rumoca
@@ -3024,6 +3024,9 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/gh-pages/user-guide" "$GITHUB_WORKSPACE/gh-pages/dev-guide"
           cp -a docs/user-guide/book/. "$GITHUB_WORKSPACE/gh-pages/user-guide/"
           cp -a docs/dev-guide/book/. "$GITHUB_WORKSPACE/gh-pages/dev-guide/"
+
+          # Every .wasm ships as .wasm.gz; the site's worker decompresses it.
+          node packages/sim/precompress-wasm.mjs gh-pages
 
           echo "=== GitHub Pages content ==="
           find gh-pages -type f
