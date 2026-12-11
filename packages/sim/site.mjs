@@ -38,11 +38,19 @@ export const libraryMusic = Object.freeze(['tiki-bar-mixer.mp3', 'moonlight-beac
 // which /sim leaves out to keep room under the site's budget (site-size.mjs).
 const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake\.json$|rumoca-logo-color\.svg$|(Case3\.12-000|ONRT_1\.1-2)_EFD\.dat$)/;
 
+// A sound the library publishes too, which a module of the pinned viewer loads
+// by its own address. /sim does not publish its copy: the module is published
+// with the library's address in place of that one.
+export const librarySounds = Object.freeze([
+  {file: 'dark-rainy-night.mp3', library: 'audio/Effects/dark-rainy-night.mp3', module: 'regatta.mjs',
+    address: "new URL('./assets/audio/dark-rainy-night.mp3',import.meta.url)"},
+]);
+
 // Not published: the basin's propeller page and the wind tunnel, with their
-// data, the recordings the library publishes, and any hidden file.
+// data, the recordings and sounds the library publishes, and any hidden file.
 const unpublished = [/(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
   /^onrt-propeller\.html$/, /^yru-tunnel\.html$/,
-  path => libraryMusic.some(track => path === 'assets/audio/' + track)];
+  path => [...libraryMusic, ...librarySounds.map(sound => sound.file)].some(file => path === 'assets/audio/' + file)];
 const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));
 
 // A published page's link to a page that is not published. The page is
@@ -120,10 +128,19 @@ export async function describeSite({ocean, generated, runtime}) {
     add(path, branded(path) ? {source: 'ocean-web', text: async () => rumocaBrand(await readFile(join(viewer, path), 'utf8'))}
       : {source: 'ocean-web', file: join(viewer, path)});
   }
+  // A file of the pinned viewer that is published with one piece of its text replaced.
+  const edited = (path, why, edit) => {
+    const pinned = entries.get(path);
+    if (!pinned) throw new Error(path + ' is not published, so it cannot be published ' + why + '.');
+    entries.set(path, {source: pinned.source, text: async () => edit((await contentOf(pinned)).toString('utf8'))});
+  };
   for (const [path, {to, link}] of Object.entries(withheldLinks)) {
     if (published(to)) throw new Error(path + ' would lose its link to ' + to + ', which is published.');
-    const page = entries.get(path);
-    entries.set(path, {source: page.source, text: async () => replaceOnce(await page.text(), link, '', 'link to ' + to)});
+    edited(path, 'without its link to ' + to, text => replaceOnce(text, link, '', 'link to ' + to));
+  }
+  for (const {file, library, module, address} of librarySounds) {
+    edited(module, "with the library's address of " + file, text =>
+      replaceOnce(text, address, address.replace('./assets/audio/' + file, '../library/' + library), 'address of ' + file));
   }
   // The checkout's link to its licence, from where the notices are published.
   add('board/UPSTREAM-NOTICES.md', {source: 'ocean-web', text: async () =>
@@ -166,8 +183,8 @@ export async function describeSite({ocean, generated, runtime}) {
 
   return {
     version,
-    // The checkout's copy of a recording the library is relied on for.
-    pinnedMusic: track => join(viewer, 'assets/audio', track),
+    // The checkout's copy of a recording or sound the library is relied on for.
+    pinnedAudio: file => join(viewer, 'assets/audio', file),
     paths: () => [...entries.keys()].sort(),
     // The entry for a path, with a directory address meaning its index page.
     entry(path) {

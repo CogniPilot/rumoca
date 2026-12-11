@@ -1,7 +1,7 @@
 import {copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {contentOf, describeSite, libraryMusic} from './site.mjs';
+import {contentOf, describeSite, libraryMusic, librarySounds} from './site.mjs';
 
 // Writes /sim as plain files into a folder that is published as a static
 // site. site-size.mjs measures the finished folder against the host's limit.
@@ -15,11 +15,11 @@ if (!sitePath || !values.ocean || !values.generated || !values.runtime) {
 const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime});
 const out = join(resolve(sitePath), 'sim');
 
-// The radio plays these from the library beside /sim. Each must be there, and be the recording Ocean Web has.
-for (const track of libraryMusic) {
-  const published = await readFile(join(resolve(sitePath), 'library/audio/Music', track)).catch(() => null);
-  if (!published?.equals(await readFile(site.pinnedMusic(track)))) {
-    throw new Error('The library beside /sim does not publish ' + track + ' as Ocean Web has it. Build the library into ' + join(sitePath, 'library') + ' first.');
+// /sim plays these from the library beside it. Each must be there, and be the recording Ocean Web has.
+for (const [file, library] of [...libraryMusic.map(track => [track, 'audio/Music/' + track]), ...librarySounds.map(sound => [sound.file, sound.library])]) {
+  const published = await readFile(join(resolve(sitePath), 'library', library)).catch(() => null);
+  if (!published?.equals(await readFile(site.pinnedAudio(file)))) {
+    throw new Error('The library beside /sim does not publish ' + file + ' as Ocean Web has it. Build the library into ' + join(sitePath, 'library') + ' first.');
   }
 }
 await rm(out, {recursive: true, force: true});

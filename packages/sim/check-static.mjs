@@ -5,7 +5,7 @@ import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {extname, join, resolve, sep} from 'node:path';
 import {pipeline} from 'node:stream/promises';
-import {libraryMusic} from './site.mjs';
+import {libraryMusic, librarySounds} from './site.mjs';
 
 // The built site as a static host serves it: plain files under a path
 // prefix, with no rule of this package's server. The setup page must load
@@ -166,6 +166,12 @@ try {
   for (const track of libraryMusic) {
     assert.equal((await fetch(origin + prefix + 'library/audio/Music/' + track, {method: 'HEAD'})).status, 200, track + ' is in the library');
     assert.equal((await fetch(origin + prefix + 'sim/assets/audio/' + track, {method: 'HEAD'})).status, 404, track + ' is not published twice');
+  }
+  // So is each sound a module of the pinned viewer asks the library for.
+  for (const {file, library, module} of librarySounds) {
+    assert.ok((await (await fetch(origin + prefix + 'sim/' + module)).text()).includes("'../library/" + library + "'"), module + ' asks the library for ' + file);
+    assert.equal((await fetch(origin + prefix + 'library/' + library, {method: 'HEAD'})).status, 200, file + ' is in the library');
+    assert.equal((await fetch(origin + prefix + 'sim/assets/audio/' + file, {method: 'HEAD'})).status, 404, file + ' is not published twice');
   }
   console.log('Static site passed under ' + prefix + ', every file a plain file under the prefix and the page not cross-origin isolated: ' + started.join('; ') + '.');
 } finally {
