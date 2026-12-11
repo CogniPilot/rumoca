@@ -457,6 +457,9 @@ impl EmitTarget {
     }
 }
 
+/// Batch-only arguments: `--serve-stdio` and its `--input` values refuse each.
+const SERVE_STDIO_EXCLUDES: [&str; 3] = ["inspect", "output", "config"];
+
 // clap enforces "MODELICA_FILE or --config" natively (so the error carries the
 // `try --help` hint), bare `rumoca sim` prints help, and the check/init/bench
 // subcommands are exempt from the requirement.
@@ -521,13 +524,21 @@ pub struct SimCommandArgs {
     /// `input_names`, `variable_names`, `close`) and write a JSON event per
     /// line on stdout. Diagnostics go to stderr; `--t-end` is the initial
     /// horizon and the session extends it on demand.
-    #[arg(long, conflicts_with_all = ["inspect", "output", "config"])]
+    #[arg(long, conflicts_with_all = SERVE_STDIO_EXCLUDES)]
     pub serve_stdio: bool,
 
     /// Initial value of a model input for `--serve-stdio` (repeatable). Needed for
     /// each input that has no binding equation default, because initialization
-    /// reads inputs before the controller has written any.
-    #[arg(long = "input", value_name = "NAME=VALUE", requires = "serve_stdio", value_parser = parse_initial_input)]
+    /// reads inputs before the controller has written any. A batch run has no
+    /// input channel, so `--input` refuses the batch-only flags itself: clap
+    /// drops a `requires` whose target conflicts with a present argument.
+    #[arg(
+        long = "input",
+        value_name = "NAME=VALUE",
+        requires = "serve_stdio",
+        conflicts_with_all = SERVE_STDIO_EXCLUDES,
+        value_parser = parse_initial_input
+    )]
     pub initial_inputs: Vec<(String, f64)>,
 
     /// Inspect the lowered model instead of simulating (see possible values
