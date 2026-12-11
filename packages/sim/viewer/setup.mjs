@@ -1,5 +1,5 @@
 import {readScenario, simWorlds, writeScenario} from './scenario.mjs';
-import {launchAddress} from './worlds.mjs';
+import {pageWorld} from './worlds.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('vehiclePicker');
@@ -118,10 +118,24 @@ function initialize(worlds) {
     if (!listed) option.remove();
     else Object.assign(option, {hidden: false, disabled: false, textContent: listed.name});
   }
+  // A world that another page presents has no option in this page's markup.
+  for (const listed of worlds) {
+    if (![...world.options].some(option => option.value === listed.id)) world.add(new Option(listed.name, listed.id));
+  }
+  const here = pageWorld();
+  let own;
 
   function setAvailableSystems() {
     if (!dialog.open) return;
-    const bindings = selected().bindings;
+    const {id, bindings, labels} = selected();
+    // This page's markup lists the systems of its own world only: another
+    // world's are listed from the table, and this world's are put back.
+    if (id === here) {
+      if (own && vehicles.options[0] !== own[0]) vehicles.replaceChildren(...own);
+    } else if (![...vehicles.options].every(option => bindings.has(option.value))) {
+      own ??= [...vehicles.options];
+      vehicles.replaceChildren(...[...bindings.keys()].map(system => new Option(labels.get(system), system)));
+    }
     for (const option of vehicles.options) option.disabled = !bindings.has(option.value);
     if (!bindings.has(vehicles.value)) change(vehicles, bindings.keys().next().value);
   }
@@ -131,15 +145,13 @@ function initialize(worlds) {
   const observer = new MutationObserver(setAvailableSystems);
   observer.observe(dialog, {attributes: true, attributeFilter: ['open']});
   observer.observe(vehicles, {childList: true});
+  world.addEventListener('change', setAvailableSystems);
   setAvailableSystems();
   dialog.querySelector('form').addEventListener('submit', event => {
-    // A world presented by another page starts there; this page's world starts here.
-    const address = selected().bindings.has(vehicles.value) ? launchAddress(world.value, vehicles.value, spawn.value) : undefined;
-    if (address === null) return;
+    if (selected().bindings.has(vehicles.value)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (address) location.assign(address);
-    else $('fleetLaunchStatus').textContent = 'Choose a compatible system before launching.';
+    $('fleetLaunchStatus').textContent = 'Choose a compatible system before launching.';
   }, {capture: true});
 
   download.disabled = load.disabled = false;
