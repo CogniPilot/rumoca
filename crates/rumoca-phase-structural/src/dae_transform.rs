@@ -45,6 +45,7 @@ mod equalities;
 mod equation_activity;
 mod evaluable_parameters;
 mod event_owners;
+mod exact_linear;
 mod expressions;
 mod formal_derivatives;
 mod function_derivatives;
@@ -53,6 +54,7 @@ mod inert_states;
 mod initial_pins;
 mod inline_calls;
 mod input_derivatives;
+mod lc_repair;
 mod loop_guards;
 pub use loop_guards::{UnlocalizableGuard, own_loop_guarded_relations, unlocalizable_loop_guards};
 mod observation;
@@ -621,7 +623,7 @@ fn prepare_for_solve_with_observer<'source>(
     model: &'source dae::Dae,
     observer: &mut impl ReductionObserver,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    prepare_with_source_round(model, None, observer)
+    lc_repair::prepare_with_dependence_repair(model, None, observer)
 }
 
 /// [`prepare_for_solve_with_observer`] given the source system's first

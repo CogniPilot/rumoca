@@ -269,6 +269,7 @@ mod index_reduction_fill_sum;
 mod index_reduction_geometry;
 mod index_reduction_inert_states;
 mod index_reduction_input_derivatives;
+mod index_reduction_linear_dependence;
 mod index_reduction_manifold;
 mod index_reduction_parameter_branch;
 mod indexed_function_constraint;
