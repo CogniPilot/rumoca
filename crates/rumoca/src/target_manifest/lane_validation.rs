@@ -27,10 +27,10 @@ pub(super) fn validate(
     // (SPEC_0044 ME-PROJ-001), so neither needs residual export. That kernel
     // also projects the lane's states onto a retained state manifold.
     let problem = &model.problem;
-    // A lane kernel prints each function body itself and has no form for an
-    // evaluator-only operation, so the function is refused at its own source
+    // A lane kernel prints each function body itself, so a function holding
+    // an operation its printer has no form for is refused at its own source
     // before anything is printed.
-    if let Some((name, span)) = model.pure_calls.first_evaluator_only_operation() {
+    if let Some((name, span)) = model.pure_calls.first_operation_no_lane_prints() {
         let message = format!(
             "unsupported-feature:lane.op.{name}: Target 'cuda-ode' cannot execute this call: the function's \
              body holds a {name} operation, which only the typed evaluator carries out"

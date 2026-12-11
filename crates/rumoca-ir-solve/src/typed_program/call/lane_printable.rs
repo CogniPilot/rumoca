@@ -1,9 +1,9 @@
-//! Operations of a typed function body that have no straight-line form.
+//! Which operations of a typed function body the typed lane printer prints.
 //!
-//! The typed evaluator carries out every operation. A consumer that prints or
-//! expands a body as straight-line code over registers has no form for the
-//! ones named here, so it asks before it starts and refuses at the function's
-//! own source span.
+//! The cuda-ode target prints each function body into its lane kernel. Its
+//! printer has no form for the kinds refused here, so its gate asks before
+//! rendering and refuses at the function's own source span. Other consumers
+//! (the scalar expansion, the FMI C printer) state their own kinds themselves.
 
 use super::SolvePureCallTable;
 use super::recursion::visit_programs;
@@ -11,22 +11,21 @@ use crate::typed_program::program::{SolveOperation, TypedProgram};
 use rumoca_core::Span;
 
 impl SolveOperation {
-    /// The operation's name when only the typed evaluator carries it out, and
-    /// `None` when it has a straight-line form over registers.
+    /// `Ok` when the typed lane printer has a form for this operation, and
+    /// otherwise the operation's name.
     ///
     /// Every kind is listed, so a new kind is classified here before the
     /// crate compiles.
-    #[must_use]
-    pub const fn evaluator_only(&self) -> Option<&'static str> {
+    pub const fn typed_lane_printable(&self) -> Result<(), &'static str> {
         match self {
             // A local assigned along the way, kept as ordered state.
-            Self::AssignedState { .. } => Some("AssignedState"),
+            Self::AssignedState { .. } => Err("AssignedState"),
             // A branch that assigns such locals.
-            Self::AssignedConditional { .. } => Some("AssignedConditional"),
+            Self::AssignedConditional { .. } => Err("AssignedConditional"),
             // A Real-domain guard with no result register.
-            Self::CheckFinite { .. } => Some("CheckFinite"),
+            Self::CheckFinite { .. } => Err("CheckFinite"),
             // A compiler-defined foreign body.
-            Self::Native { .. } => Some("Native"),
+            Self::Native { .. } => Err("Native"),
             Self::CheckAssertion { .. }
             | Self::Constant { .. }
             | Self::Load { .. }
@@ -59,17 +58,18 @@ impl SolveOperation {
             | Self::UpdateSlice { .. }
             | Self::UpdateView { .. }
             | Self::Call { .. }
-            | Self::LinearSolve { .. } => None,
+            | Self::LinearSolve { .. } => Ok(()),
         }
     }
 }
 
 impl SolvePureCallTable {
     /// The first owner, in table order, whose body or a region nested in it
-    /// holds an evaluator-only operation: that operation's name and the
-    /// owner's source span. `None` when every body is free of them.
+    /// holds an operation the typed lane printer cannot print: that
+    /// operation's name and the owner's source span. `None` when the printer
+    /// can print every body.
     #[must_use]
-    pub fn first_evaluator_only_operation(&self) -> Option<(&'static str, Span)> {
+    pub fn first_operation_no_lane_prints(&self) -> Option<(&'static str, Span)> {
         self.owners().iter().find_map(|owner| {
             let mut found = None;
             visit_programs(owner.body(), &mut |program| {
@@ -84,5 +84,5 @@ fn first_in(program: &TypedProgram) -> Option<&'static str> {
     program
         .operations()
         .iter()
-        .find_map(|issued| issued.operation().evaluator_only())
+        .find_map(|issued| issued.operation().typed_lane_printable().err())
 }
