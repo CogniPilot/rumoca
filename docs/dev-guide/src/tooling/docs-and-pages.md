@@ -18,6 +18,21 @@ the playground and both books alongside it. Pull requests build the catalog.
 Pushes to `main` publish the complete site. When a release tag is pushed with
 the same commit, the tag run handles deployment. See [the CI workflow](https://github.com/CogniPilot/rumoca/blob/main/.github/workflows/ci.yml).
 
+## Asset Site
+
+GitHub Pages refuses a site over 1 GB. Files too heavy for it are served from a second host, described by
+`packages/asset-site`: every file sits at an address that carries a digest of its bytes, is served with
+`Access-Control-Allow-Origin: *` so that pages of the site may fetch it, and never changes. A push to `main`
+deploys it (the `Deploy asset site` job, which needs the repository secret `CLOUDFLARE_API_TOKEN` and the
+variable `CLOUDFLARE_ACCOUNT_ID`) and then fetches every file back as a page would. A pull request has no
+token; `.github/scripts/asset-site.test.mjs` checks the built folder and the check itself against a local
+host.
+
+```bash
+node packages/asset-site/build.mjs packages/asset-site/dist                 # the folder that is deployed
+node packages/asset-site/check.mjs packages/asset-site/dist.manifest.json   # the deployed site, as a page fetches it
+```
+
 ## Books
 
 Both books are mdBook projects (`docs/user-guide`, `docs/dev-guide`).

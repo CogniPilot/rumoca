@@ -293,8 +293,9 @@ fn resolve_pages_static_path(root: &Path, relative: &str) -> Option<PathBuf> {
         Some(("examples", rest)) => (root.join("examples"), rest),
         Some(("target", rest)) => (root.join("target"), rest),
         Some((_, _)) => (root.to_path_buf(), relative),
-        None if relative == "coi-serviceworker.js" => {
-            return Some(root.join("packages/playground/coi-serviceworker.js"));
+        // The site's worker and the gzip loader it imports.
+        None if relative == "coi-serviceworker.js" || relative == "wasm-gzip.js" => {
+            return Some(root.join("packages/playground").join(relative));
         }
         None => (root.to_path_buf(), relative),
     };

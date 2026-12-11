@@ -33,11 +33,31 @@ export const generatedArchive = Object.freeze({
 export const libraryMusic = Object.freeze(['tiki-bar-mixer.mp3', 'moonlight-beach.mp3', 'thief-in-the-night.mp3', 'maccary-bay.mp3',
   'mandeville.mp3', 'secret-of-tiki-island.mp3', 'vibing-over-venus.mp3', 'wholesome.mp3']);
 
-// Not published: the model basin and the wind tunnel, which /sim does not
-// offer (their data is the largest part of Ocean Web's assets), the
-// recordings the library publishes, and any hidden file.
-const unpublished = [/(^|\/)\./, /^assets\/onrt\//, /^assets\/yru-tunnel\//, /^onrt(-propeller)?\.html$/, /^yru-tunnel\.html$/,
-  path => libraryMusic.some(track => path === 'assets/audio/' + track)];
+// The model basin's page loads these files of assets/onrt/. The rest of that
+// folder is the recorded flow fields of the basin's propeller page, 118 MB,
+// which /sim leaves out to keep room under the site's budget (site-size.mjs).
+const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake\.json$|rumoca-logo-color\.svg$|(Case3\.12-000|ONRT_1\.1-2)_EFD\.dat$)/;
+
+// A sound the library publishes too, which a module of the pinned viewer loads
+// by its own address. /sim does not publish its copy: the module is published
+// with the library's address in place of that one.
+export const librarySounds = Object.freeze([
+  {file: 'dark-rainy-night.mp3', library: 'audio/Effects/dark-rainy-night.mp3', module: 'regatta.mjs',
+    address: "new URL('./assets/audio/dark-rainy-night.mp3',import.meta.url)"},
+]);
+
+// Not published: the basin's propeller page and the wind tunnel, with their
+// data, the recordings and sounds the library publishes, and any hidden file.
+const unpublished = [/(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
+  /^onrt-propeller\.html$/, /^yru-tunnel\.html$/,
+  path => [...libraryMusic, ...librarySounds.map(sound => sound.file)].some(file => path === 'assets/audio/' + file)];
+const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));
+
+// A published page's link to a page that is not published. The page is
+// published without it, so /sim offers nothing it cannot open.
+const withheldLinks = Object.freeze({
+  'onrt.html': {to: 'onrt-propeller.html', link: '<a class="flow-link" href="./onrt-propeller.html">Explore 3D propeller flow <span aria-hidden="true">→</span></a>\n'},
+});
 
 function rumocaBrand(content) {
   return content.replaceAll(/Ocean Web/gi, 'Rumoca Sim')
@@ -82,6 +102,26 @@ function withVersion(path, text, version) {
     : text.replace(/(['"])(\.{1,2}\/[^'"\s?]+\.m?js)(?:\?[^'"\s]*)?\1/g, '$1$2?v=' + version + '$1');
 }
 
+// The site's worker (packages/playground/coi-serviceworker.js) and the gzip
+// loader it shares with fw/ and sitl/ (wasm-gzip.js) are published at the
+// site's root, the folder above /sim.
+export const siteWorker = 'coi-serviceworker.js';
+export const siteRootFiles = Object.freeze([siteWorker, 'wasm-gzip.js']);
+
+// fw/ and sitl/ each install a worker of their own, which serves their pages
+// and fetches the site's modules through the same gzip loader.
+const ownWorker = path => /^(fw|sitl)\//.test(path);
+
+// The worker's script, first in the page: after <head>, or where the head
+// begins when the page leaves out its tag.
+function withSiteWorker(path, page) {
+  const start = /<head\b[^>]*>/i.exec(page) ?? /<html\b[^>]*>/i.exec(page) ?? /<!doctype\b[^>]*>/i.exec(page);
+  if (!start) throw new Error(path + ' has no head, html or doctype to register the site worker from.');
+  const address = '../'.repeat(path.split('/').length) + siteWorker;
+  const at = start.index + start[0].length;
+  return page.slice(0, at) + '<script src="' + address + '"></script>' + page.slice(at);
+}
+
 async function filesUnder(root, prefix = '') {
   const entries = await readdir(join(root, prefix), {recursive: true, withFileTypes: true});
   return entries.filter(entry => entry.isFile())
@@ -90,15 +130,17 @@ async function filesUnder(root, prefix = '') {
 
 // Describes /sim from this package, the pinned Ocean Web checkout, a folder
 // holding Ocean Web's generated folders, and the folder of runtimes built
-// from the library by build-runtime.mjs, published as runtime/.
-export async function describeSite({ocean, generated, runtime}) {
+// from the library by build-runtime.mjs, published as runtime/. `gzipped`
+// is the site as Pages serves it, whose WebAssembly is gzipped (build.mjs);
+// the development server serves the files as they are stored.
+export async function describeSite({ocean, generated, runtime, gzipped = false}) {
   const checkout = resolve(ocean), viewer = join(checkout, 'viewer');
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
   const shell = join(packageDir, 'viewer');
   const entries = new Map();
   const add = (path, entry) => {
-    if (!unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path))) entries.set(path, entry);
+    if (published(path)) entries.set(path, entry);
   };
 
   // Ocean Web publishes the files its list names, one module its packaging
@@ -107,6 +149,20 @@ export async function describeSite({ocean, generated, runtime}) {
   for (const path of [...listed, ...await filesUnder(viewer, 'assets'), ...await filesUnder(viewer, 'licenses')]) {
     add(path, branded(path) ? {source: 'ocean-web', text: async () => rumocaBrand(await readFile(join(viewer, path), 'utf8'))}
       : {source: 'ocean-web', file: join(viewer, path)});
+  }
+  // A file of the pinned viewer that is published with one piece of its text replaced.
+  const edited = (path, why, edit) => {
+    const pinned = entries.get(path);
+    if (!pinned) throw new Error(path + ' is not published, so it cannot be published ' + why + '.');
+    entries.set(path, {source: pinned.source, text: async () => edit((await contentOf(pinned)).toString('utf8'))});
+  };
+  for (const [path, {to, link}] of Object.entries(withheldLinks)) {
+    if (published(to)) throw new Error(path + ' would lose its link to ' + to + ', which is published.');
+    edited(path, 'without its link to ' + to, text => replaceOnce(text, link, '', 'link to ' + to));
+  }
+  for (const {file, library, module, address} of librarySounds) {
+    edited(module, "with the library's address of " + file, text =>
+      replaceOnce(text, address, address.replace('./assets/audio/' + file, '../library/' + library), 'address of ' + file));
   }
   // The checkout's link to its licence, from where the notices are published.
   add('board/UPSTREAM-NOTICES.md', {source: 'ocean-web', text: async () =>
@@ -146,11 +202,20 @@ export async function describeSite({ocean, generated, runtime}) {
     entries.set(path, {source: entry.source, unversioned: entry,
       text: async () => withVersion(path, (await contentOf(entry)).toString('utf8'), version)});
   }
+  // In the published site every page registers the site's worker before it
+  // loads anything else: the site publishes its WebAssembly gzipped, and the
+  // worker decompresses it. The worker's address carries no version, so every
+  // page of the site, and the playground, registers the one same script.
+  for (const [path, entry] of gzipped ? entries : []) {
+    if (!path.endsWith('.html') || ownWorker(path)) continue;
+    entries.set(path, {source: entry.source, unversioned: entry.unversioned,
+      text: async () => withSiteWorker(path, (await contentOf(entry)).toString('utf8'))});
+  }
 
   return {
     version,
-    // The checkout's copy of a recording the library is relied on for.
-    pinnedMusic: track => join(viewer, 'assets/audio', track),
+    // The checkout's copy of a recording or sound the library is relied on for.
+    pinnedAudio: file => join(viewer, 'assets/audio', file),
     paths: () => [...entries.keys()].sort(),
     // The entry for a path, with a directory address meaning its index page.
     entry(path) {
