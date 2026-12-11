@@ -46,6 +46,6 @@ try {
   if(!response.ok) throw Error(response.status);
   items=await response.json();tab();
   const release=await (await fetch("./release.json")).json();
-  $("download").href=release.archive;$("download").download="";$("download").hidden=false;
+  $("download").href=release.archive;$("download").textContent='Download release '+release.version;$("download").hidden=false;
   $('search').addEventListener('input',render);$('category').addEventListener('change',render);window.addEventListener('hashchange',tab);
 }catch{ $('count').textContent='The catalog could not be loaded. Reload the page to try again.'; }

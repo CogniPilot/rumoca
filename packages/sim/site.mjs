@@ -34,8 +34,8 @@ export const libraryMusic = Object.freeze(['tiki-bar-mixer.mp3', 'moonlight-beac
   'mandeville.mp3', 'secret-of-tiki-island.mp3', 'vibing-over-venus.mp3', 'wholesome.mp3']);
 
 // The model basin's page loads these files of assets/onrt/. The rest of that
-// folder is the recorded flow fields of the basin's propeller page: 118 MB,
-// more than the site has room for (site-size.mjs).
+// folder is the recorded flow fields of the basin's propeller page, 118 MB,
+// which /sim leaves out to keep room under the site's budget (site-size.mjs).
 const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake\.json$|rumoca-logo-color\.svg$|(Case3\.12-000|ONRT_1\.1-2)_EFD\.dat$)/;
 
 // Not published: the basin's propeller page and the wind tunnel, with their
