@@ -432,3 +432,219 @@ fn compact_conditional_preserves_selected_arm_and_invariant_input_checks() {
         }
     }
 }
+
+/// A directional (JVP) stencil whose point program holds a local conditional,
+/// as a derivative calling `max`/`abs` through a user function lowers to,
+/// keeps one loop kernel. Before, seeded kernels refused the conditional, the
+/// whole block declined, and the directional ran per scalar row.
+#[test]
+fn directional_conditional_keeps_one_kernel_and_matches_the_scalar_view_bit_for_bit() {
+    use rumoca_ir_solve::FunctionConditionalProgram;
+    // Captures: [y, tangent]. Returns the tangent where y >= 0, else -tangent:
+    // the directional derivative of abs(y) away from zero.
+    let program = FunctionConditionalProgram::checked(
+        2,
+        [1],
+        [(
+            vec![
+                LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 0 },
+                LinearOp::Const { dst: 1, value: 0.0 },
+                LinearOp::Compare {
+                    dst: 2,
+                    op: rumoca_ir_solve::CompareOp::Ge,
+                    lhs: 0,
+                    rhs: 1,
+                },
+                LinearOp::StoreOutput { src: 2 },
+            ],
+            vec![
+                LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 1 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+        )],
+        vec![
+            LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 1 },
+            LinearOp::Unary {
+                dst: 1,
+                op: UnaryOp::Neg,
+                arg: 0,
+            },
+            LinearOp::StoreOutput { src: 1 },
+        ],
+    )
+    .unwrap();
+    let domain = StructuredIndexDomain {
+        binders: vec![binder(0, 1, 4, 1)],
+    };
+    let unit = || {
+        vec![AffineStencilIndexStrideTerm {
+            dimension: 0,
+            stride: 1,
+        }]
+    };
+    let block = ComputeBlock {
+        nodes: vec![ComputeNode::AffineStencil {
+            output_map: TensorOutputMap::dense_contiguous(0, &domain).unwrap(),
+            domain,
+            base_ops: vec![
+                LinearOp::LoadY { dst: 0, index: 0 },
+                LinearOp::LoadSeed { dst: 1, index: 1 },
+                LinearOp::FunctionConditional {
+                    dst_start: 2,
+                    capture_start: 0,
+                    program: std::sync::Arc::new(program),
+                },
+                LinearOp::StoreOutput { src: 2 },
+            ],
+            load_strides: (0..2)
+                .map(|op_position| AffineStencilLoadStride {
+                    op_position,
+                    terms: unit(),
+                })
+                .collect(),
+            const_strides: Vec::new(),
+            metadata: TensorNodeMetadata::default(),
+            span: span(),
+        }],
+    };
+    let rows = compile_jacobian_scalar_program_block(
+        &rumoca_eval_solve::to_scalar_program_block(&block).unwrap(),
+    )
+    .unwrap();
+    let compact = compile_jacobian_compute_block(&block, None)
+        .unwrap()
+        .expect("the conditional stencil owns a directional loop kernel");
+    assert_eq!(compact.kernel_count(), 1);
+    assert_eq!(compact.compiled_row_count(), 0);
+
+    let y = [3.0, -2.0, 0.0, -0.0, 5.0];
+    let seed = [0.0, 0.25, -1.5, 2.0, 7.0];
+    let mut expected = [f64::NAN; 4];
+    let mut actual = [f64::NAN; 4];
+    rows.call(&y, &[], 0.0, &seed, &mut expected).unwrap();
+    compact
+        .call_with_external_tables(&y, &[], 0.0, &seed, &[], &mut actual)
+        .unwrap();
+    assert_eq!(bits(&actual), bits(&expected));
+    // y[0] = 3 and y[3] = -0.0 take the tangent arm; y[1] = -2 takes the
+    // negated fallback; y[2] = 0.0 is >= 0, so the tangent arm.
+    assert_eq!(actual, [0.25, 1.5, 2.0, 7.0]);
+}
+
+/// Captures: [condition input, value]. Returns p[0] * value where the
+/// condition input is >= 0, else sqrt(value).
+fn scaled_or_sqrt_conditional() -> rumoca_ir_solve::FunctionConditionalProgram {
+    rumoca_ir_solve::FunctionConditionalProgram::checked(
+        2,
+        [1],
+        [(
+            vec![
+                LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 0 },
+                LinearOp::Const { dst: 1, value: 0.0 },
+                LinearOp::Compare {
+                    dst: 2,
+                    op: rumoca_ir_solve::CompareOp::Ge,
+                    lhs: 0,
+                    rhs: 1,
+                },
+                LinearOp::StoreOutput { src: 2 },
+            ],
+            vec![
+                LinearOp::LoadP { dst: 0, index: 0 },
+                LinearOp::LoadFunctionConditionalCapture { dst: 1, index: 1 },
+                LinearOp::Binary {
+                    dst: 2,
+                    op: BinaryOp::Mul,
+                    lhs: 0,
+                    rhs: 1,
+                },
+                LinearOp::StoreOutput { src: 2 },
+            ],
+        )],
+        vec![
+            LinearOp::LoadFunctionConditionalCapture { dst: 0, index: 1 },
+            LinearOp::Unary {
+                dst: 1,
+                op: UnaryOp::Sqrt,
+                arg: 0,
+            },
+            LinearOp::StoreOutput { src: 1 },
+        ],
+    )
+    .unwrap()
+}
+
+/// The directional block the AD lowering derives from a conditional stencil
+/// keeps one kernel: its derived conditional returns a (value, tangent) pair
+/// per result, and its arm's parameter read becomes that parameter's seed,
+/// read inside the region at the same slot for every point. The kernel equals
+/// the scalar view bit for bit, for seeds on both the state and the parameter.
+#[test]
+fn derived_conditional_jvp_keeps_one_kernel_and_matches_the_scalar_view_bit_for_bit() {
+    let program = scaled_or_sqrt_conditional();
+    let domain = StructuredIndexDomain {
+        binders: vec![binder(0, 1, 4, 1)],
+    };
+    let unit = || {
+        vec![AffineStencilIndexStrideTerm {
+            dimension: 0,
+            stride: 1,
+        }]
+    };
+    let primal = ComputeBlock {
+        nodes: vec![ComputeNode::AffineStencil {
+            output_map: TensorOutputMap::dense_contiguous(0, &domain).unwrap(),
+            domain,
+            base_ops: vec![
+                LinearOp::LoadY { dst: 0, index: 0 },
+                LinearOp::LoadY { dst: 1, index: 4 },
+                LinearOp::FunctionConditional {
+                    dst_start: 2,
+                    capture_start: 0,
+                    program: std::sync::Arc::new(program),
+                },
+                LinearOp::StoreOutput { src: 2 },
+            ],
+            load_strides: (0..2)
+                .map(|op_position| AffineStencilLoadStride {
+                    op_position,
+                    terms: unit(),
+                })
+                .collect(),
+            const_strides: Vec::new(),
+            metadata: TensorNodeMetadata::default(),
+            span: span(),
+        }],
+    };
+    // Seeds: y[0..8] then p[0].
+    let jvp = rumoca_eval_solve::ad::lower_compute_block_full_jvp(&primal, 8).unwrap();
+    let rows = compile_jacobian_scalar_program_block(
+        &rumoca_eval_solve::to_scalar_program_block(&jvp).unwrap(),
+    )
+    .unwrap();
+    let compact = compile_jacobian_compute_block(&jvp, None)
+        .unwrap()
+        .expect("the derived conditional stencil owns a directional loop kernel");
+    assert_eq!(compact.kernel_count(), 1);
+    assert_eq!(compact.compiled_row_count(), 0);
+
+    let y = [2.0, -1.0, 0.0, 3.0, 4.0, 9.0, 16.0, 25.0];
+    let p = [1.5];
+    for seed in [
+        [1.0, 0.5, -2.0, 0.25, 3.0, -1.0, 0.5, 2.0, 0.0],
+        [0.0; 8]
+            .into_iter()
+            .chain([1.0])
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap(),
+    ] {
+        let mut expected = [f64::NAN; 4];
+        let mut actual = [f64::NAN; 4];
+        rows.call(&y, &p, 0.0, &seed, &mut expected).unwrap();
+        compact
+            .call_with_external_tables(&y, &p, 0.0, &seed, &[], &mut actual)
+            .unwrap();
+        assert_eq!(bits(&actual), bits(&expected), "seed {seed:?}");
+    }
+}

@@ -29,7 +29,7 @@ fn tensor_kernel_supported(base_ops: &[LinearOp], kind: RowKind) -> bool {
             | LinearOp::Select { .. } => {}
             LinearOp::LoadSeed { .. } if kind.has_seed() => {}
             LinearOp::FunctionConditional { program, .. }
-                if matches!(kind, RowKind::Residual) && tensor_conditional_supported(program) => {}
+                if tensor_conditional_supported(program, kind) => {}
             LinearOp::StoreOutput { .. } => outputs += 1,
             _ => return false,
         }
@@ -37,19 +37,25 @@ fn tensor_kernel_supported(base_ops: &[LinearOp], kind: RowKind) -> bool {
     outputs == 1
 }
 
-fn tensor_conditional_supported(program: &rumoca_ir_solve::FunctionConditionalProgram) -> bool {
+fn tensor_conditional_supported(
+    program: &rumoca_ir_solve::FunctionConditionalProgram,
+    kind: RowKind,
+) -> bool {
     program.owner.is_none()
-        && program.result_count == 1
         && program.arms.iter().all(|arm| {
-            tensor_conditional_region_supported(&arm.condition)
-                && tensor_conditional_region_supported(&arm.result)
+            tensor_conditional_region_supported(&arm.condition, 1, kind)
+                && tensor_conditional_region_supported(&arm.result, program.result_count, kind)
         })
-        && tensor_conditional_region_supported(&program.fallback)
+        && tensor_conditional_region_supported(&program.fallback, program.result_count, kind)
 }
 
-/// Regions read lane-specific values through captures and invariant parameters
-/// directly. The existing recursive requirements check covers those P slots.
-fn tensor_conditional_region_supported(region: &[LinearOp]) -> bool {
+/// Regions read lane-specific values through captures; what they load directly
+/// is the same at every point: invariant parameters and, in a directional
+/// kernel, a parameter's seed (a derived region's tangent of `LoadP`). Their
+/// input lengths are covered by the recursive requirements check. A region
+/// stores exactly the values it returns: one for a condition, the program's
+/// result count for a result or fallback (two per value in a derived program).
+fn tensor_conditional_region_supported(region: &[LinearOp], results: usize, kind: RowKind) -> bool {
     let mut outputs = 0;
     for op in region {
         match op {
@@ -61,11 +67,12 @@ fn tensor_conditional_region_supported(region: &[LinearOp]) -> bool {
             | LinearOp::Binary { .. }
             | LinearOp::Compare { .. }
             | LinearOp::Select { .. } => {}
+            LinearOp::LoadSeed { .. } if kind.has_seed() => {}
             LinearOp::StoreOutput { .. } => outputs += 1,
             _ => return false,
         }
     }
-    outputs == 1
+    outputs == results
 }
 
 /// The input lengths a kernel reads: the base program with every strided load
