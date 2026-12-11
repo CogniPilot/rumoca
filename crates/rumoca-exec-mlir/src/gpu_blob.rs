@@ -2,7 +2,7 @@ use crate::error::MlirError;
 use crate::libdevice::{find_libdevice, link_libdevice, ll_needs_libdevice};
 use crate::options::{MlirBackendOptions, MlirTarget};
 use crate::render::render_mlir_text;
-use rumoca_ir_solve::{SolveArtifacts, SolveProblem, SolvePureCallTable};
+use rumoca_ir_solve::{SolveArtifacts, SolveProblem, SolvePureCallTable, SolveSubnormals};
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -45,7 +45,8 @@ pub fn compile_to_gpu_blob(
         MlirTarget::GpuCuda => {
             let chip = opts.gpu_chip.clone().unwrap_or_else(|| "sm_75".to_string());
             let mlir_text = render_mlir_text(solve, artifacts, pure_calls, model_name)?;
-            compile_cuda(&mlir_text, &chip, opts)
+            let subnormals = solve.row_arithmetic.real_format().subnormals();
+            compile_cuda(&mlir_text, &chip, subnormals, opts)
         }
         MlirTarget::GpuRocm => {
             let chip = opts
@@ -77,8 +78,13 @@ pub fn compile_to_gpu_blob(
 fn compile_cuda(
     mlir_text: &str,
     chip: &str,
+    subnormals: SolveSubnormals,
     opts: &MlirBackendOptions,
 ) -> Result<GpuCompiledBlob, MlirError> {
+    // What the problem issued for subnormals, as llc names it.
+    let denormal_mode = match subnormals {
+        SolveSubnormals::Kept => "ieee",
+    };
     let tmpdir = TempDir::new()?;
     let mlir_path = tmpdir.path().join("model.mlir");
     let opt_path = tmpdir.path().join("model_opt.mlir");
@@ -136,12 +142,12 @@ fn compile_cuda(
         Command::new("llc-18")
             .arg("--march=nvptx64")
             .arg(format!("--mcpu={chip}"))
-            // Subnormals are kept, never flushed to zero, so a binary32 module
-            // agrees with the same rows on the CPU (pinned, not left to the
-            // backend's default). libdevice's __CUDA_FTZ reflection reads 0
-            // because no nvvm-reflect-ftz module flag is set.
-            .arg("--denormal-fp-math=ieee")
-            .arg("--denormal-fp-math-f32=ieee")
+            // Subnormals as the Solve problem issued them (kept, so a binary32
+            // module agrees with the same rows on the CPU), pinned rather than
+            // left to the backend's default. libdevice's __CUDA_FTZ
+            // reflection reads 0 because no nvvm-reflect-ftz flag is set.
+            .arg(format!("--denormal-fp-math={denormal_mode}"))
+            .arg(format!("--denormal-fp-math-f32={denormal_mode}"))
             .arg("-filetype=asm")
             .arg(&llc_input)
             .arg("-o")

@@ -14,7 +14,23 @@ pub struct SolveConstantOverflow {
     pub format: SolveRealFormat,
 }
 
+/// How rows in a Real format treat subnormal values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SolveSubnormals {
+    /// IEEE 754 gradual underflow: a subnormal result is kept, never flushed
+    /// to zero, so every backend evaluates the same values.
+    Kept,
+}
+
 impl SolveRealFormat {
+    /// How rows in this format treat subnormals. Both formats keep them; a
+    /// backend whose hardware could flush them is told not to from this.
+    pub const fn subnormals(self) -> SolveSubnormals {
+        match self {
+            Self::Binary32 | Self::Binary64 => SolveSubnormals::Kept,
+        }
+    }
+
     /// `value` as this format holds it: rounded to nearest, ties to even, and
     /// stored exactly in an f64. A finite value beyond the format's range is
     /// refused rather than turned into an infinity.

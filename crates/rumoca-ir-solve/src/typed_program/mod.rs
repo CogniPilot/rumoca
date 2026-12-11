@@ -70,7 +70,8 @@ pub use program::{
 };
 pub use types::{
     SolveArithmeticProfile, SolveConstantOverflow, SolveIntegerDomain, SolveRealFormat,
-    SolveScalarType, SolveTypeConstructionError, SolveValue, SolveValueKind, SolveValueType,
+    SolveScalarType, SolveSubnormals, SolveTypeConstructionError, SolveValue, SolveValueKind,
+    SolveValueType,
 };
 
 pub use target_specialization::{
