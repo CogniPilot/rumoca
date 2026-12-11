@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ComputeBlock, InitializationProjectionPlan, InitializationRowRole, ScalarProgramBlock,
-    ScalarSlot, SolveProblemShapeContractError, projection_unknown_key, validate_count,
-    validate_initial_projection_plan,
+    ComputeBlock, InitializationProjectionPlan, InitializationRowRole, LinearOp,
+    ScalarProgramBlock, ScalarSlot, SolveProblemShapeContractError, projection_unknown_key,
+    validate_count, validate_initial_projection_plan,
 };
 
 /// Inputs to one checked initialization system. Plans address the full residual,
@@ -163,6 +163,30 @@ impl InitializationSolveSystem {
     pub fn update_targets(&self) -> &[ScalarSlot] {
         &self.update_targets
     }
+    /// Each update program with the slot of every output it stores, in store
+    /// order. One program may assign several slots: an array-valued binding
+    /// evaluates its call once and stores each element. `None` only if the
+    /// block and its targets disagree, which construction rules out.
+    #[must_use]
+    pub fn update_assignments(&self) -> Option<Vec<InitializationAssignment<'_>>> {
+        let update = &self.update_rhs;
+        (0..update.programs().len())
+            .map(|index| {
+                let targets = update
+                    .program_output_ordinals(index)?
+                    .map(|ordinal| {
+                        let row = update.output_index_at(ordinal)?;
+                        self.update_targets.get(row).copied()
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(InitializationAssignment {
+                    program: update.program(index)?,
+                    span: update.program_span(index)?,
+                    targets,
+                })
+            })
+            .collect()
+    }
     pub fn row_targets(&self) -> &[Option<ScalarSlot>] {
         &self.row_targets
     }
@@ -192,4 +216,13 @@ impl InitializationSolveSystem {
 
 fn invalid(detail: &'static str) -> SolveProblemShapeContractError {
     SolveProblemShapeContractError::InitializationOwnership { detail }
+}
+
+/// One program of the explicit initialization update and the slots its
+/// stored outputs assign, in store order.
+#[derive(Clone, Debug)]
+pub struct InitializationAssignment<'a> {
+    pub program: &'a [LinearOp],
+    pub span: rumoca_core::Span,
+    pub targets: Vec<ScalarSlot>,
 }
