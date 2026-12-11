@@ -64,10 +64,7 @@ fn assert_trigger_memory(owned: bool) {
     let [guarded] = solve.discrete.guarded_assignments.as_slice() else {
         panic!("one compact guarded owner");
     };
-    assert!(
-        guarded.clock_owner().is_some(),
-        "both use the periodic task"
-    );
+    assert!(guarded.is_clock_owned(), "both use the periodic task");
     let memory = solve.events.condition_memory_parameter_indices[trigger];
     let target = rumoca_ir_solve::scalar_slot_p(memory);
     let buffer = solve

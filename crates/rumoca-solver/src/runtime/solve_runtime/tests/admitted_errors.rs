@@ -144,7 +144,7 @@ fn guarded_assignment_fault_preserves_output_length_and_exact_bits() {
         solve::DiscreteEventPreMode::FollowCurrent,
         false,
         solve::IntegratorHistoryEffect::Preserve,
-        None,
+        Vec::new(),
     )
     .unwrap();
     let model = solve::SolveModel {

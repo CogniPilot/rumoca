@@ -83,7 +83,7 @@ mod model {
     const OBSERVATION_READS_Y: bool = false;
     const PULSE_ROWS: &[usize] = &[];
     const GUARDED_TARGETS: &[Slot] = &[];
-    const GUARDED_CLOCK: &[Option<usize>] = &[];
+    const GUARDED_CLOCK: &[&[usize]] = &[];
     const RUNTIME_TARGETS: &[Slot] = &[];
     const POST_COMMIT_TARGETS: &[Slot] = &[];
     const SEEDED_CLOCK_LITERALS: &[(usize, Scalar)] = &[];

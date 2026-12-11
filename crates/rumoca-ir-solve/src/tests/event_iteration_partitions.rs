@@ -37,7 +37,7 @@ fn fixture(guarded: bool) -> SolveProblem {
                 DiscreteEventPreMode::Fixed,
                 false,
                 IntegratorHistoryEffect::Preserve,
-                None,
+                Vec::new(),
             )
             .unwrap(),
         ];
@@ -95,8 +95,8 @@ fn one_declaration_admits_exact_mixed_scalar_and_guarded_partitions() {
         assert_eq!(
             problem
                 .discrete
-                .event_iteration_run_clock(&problem.discrete.event_iteration_plan.runs[0]),
-            Ok(None)
+                .event_iteration_run_clocks(&problem.discrete.event_iteration_plan.runs[0]),
+            Ok(Vec::new())
         );
         let json = serde_json::to_string(&problem).unwrap();
         let decoded: SolveProblem = serde_json::from_str(&json).unwrap();
@@ -216,7 +216,7 @@ fn guarded_partition_must_match_the_exact_sliced_storage_range() {
         DiscreteEventPreMode::Fixed,
         false,
         IntegratorHistoryEffect::Preserve,
-        None,
+        Vec::new(),
     )
     .unwrap();
     let error = problem.validate_shape_contract().unwrap_err();
@@ -238,7 +238,7 @@ fn partition_clock_query_checks_every_leaf_and_rejects_nesting() {
     problem.discrete.clock_owners[1] = problem.clocks.periodic_clock_id(0);
     problem.discrete.clock_owners[2] = problem.clocks.periodic_clock_id(0);
     let run = problem.discrete.event_iteration_plan.runs[0];
-    assert!(problem.discrete.event_iteration_run_clock(&run).is_err());
+    assert!(problem.discrete.event_iteration_run_clocks(&run).is_err());
     let error = validate_event_iteration_plan(&problem).unwrap_err();
     assert!(
         error
@@ -249,7 +249,7 @@ fn partition_clock_query_checks_every_leaf_and_rejects_nesting() {
     problem.discrete.clock_owners[1] = None;
     problem.discrete.clock_owners[2] = None;
     problem.discrete.event_iteration_plan.partitions[1].owner = run.owner;
-    assert!(problem.discrete.event_iteration_run_clock(&run).is_err());
+    assert!(problem.discrete.event_iteration_run_clocks(&run).is_err());
 }
 
 #[test]

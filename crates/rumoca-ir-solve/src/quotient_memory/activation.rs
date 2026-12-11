@@ -23,7 +23,7 @@ pub(super) fn indicator(
         && *op == step
         && dst == src
     {
-        return ratio_indicator(prefix, *arg).ok_or_else(|| failure(row));
+        return ratio_indicator(prefix, *arg, step).ok_or_else(|| failure(row));
     }
     let [
         prefix @ ..,
@@ -58,7 +58,8 @@ pub(super) fn indicator(
         return Err(failure(row));
     }
     let first = Reg::try_from(arm.result_register_count).map_err(|_| failure(row))?;
-    let selected = ratio_indicator_at(selected_prefix, *arg, first).ok_or_else(|| failure(row))?;
+    let selected =
+        ratio_indicator_at(selected_prefix, *arg, first, step).ok_or_else(|| failure(row))?;
     let expected = conditional_program(conditional, selected, constant_output(1.0))
         .ok_or_else(|| failure(row))?;
     let actual_hold = conditional_program(

@@ -7,7 +7,13 @@ model CityWall "Driving at a City block: the curb lifts the front wheels and the
   import Layout = Rumoca.Worlds.City.Layout;
   constant Real tolerance(unit="m") = 1e-9;
   Real nose(unit="m") = system.plant.chassisENU[2] + system.plant.bodyHalfLength "Front of the body, heading north";
+  Boolean lagging = abs(world.terrain[1] - Layout.elevation(system.plant.wheelsENU[1,1], system.plant.wheelsENU[1,2]))
+    > Layout.sidewalkRise/2 "The front left wheel is past the curb before its terrain is";
+  Boolean lagged(start=false, fixed=true) "The terrain has followed a wheel over the curb a sample late";
 equation
+  when lagging then
+    lagged = true;
+  end when;
   // 20 m east of the junction on the avenue, heading north over its sidewalk toward the north-east block.
   assert(nose <= Layout.frontageOffset + tolerance, "The body never enters the block");
   when time >= 4 then
@@ -16,6 +22,7 @@ equation
     assert(world.terrain[1] == Layout.roadElevation + Layout.sidewalkRise and world.terrain[2] == Layout.roadElevation + Layout.sidewalkRise,
       "The front wheels stand on the raised sidewalk past the curb");
     assert(world.terrain[3] == Layout.roadElevation and world.terrain[4] == Layout.roadElevation, "The rear wheels are still on the road");
+    assert(lagged, "The terrain is read under the previous sample's pose: the front wheel crosses the curb a sample before its terrain rises");
   end when;
   annotation(experiment(StopTime=4.5));
 end CityWall;

@@ -145,7 +145,7 @@ pub(super) fn accepted_step_assertion_dependencies(
         update.clock_owner.is_none() && update.observation_refresh
     })?;
     extend_guarded_assignment_dependencies(&mut reads, problem, state_count, |program| {
-        program.clock_owner().is_none() && program.observation_refresh()
+        !program.is_clock_owned() && program.observation_refresh()
     })?;
     Ok(reads.y)
 }
@@ -187,7 +187,10 @@ pub(super) fn extend_event_consumer_reads(
         update.clock_owner == clock_owner
     })?;
     extend_guarded_assignment_dependencies(dependencies, problem, state_count, |program| {
-        program.clock_owner() == clock_owner
+        match clock_owner {
+            Some(clock) => program.owns_clock(clock),
+            None => !program.is_clock_owned(),
+        }
     })?;
     extend_transaction_dependencies(dependencies, problem, state_count, clock_owner)?;
     extend_action_message_dependencies(dependencies, problem, state_count, clock_owner)

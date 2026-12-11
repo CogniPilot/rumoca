@@ -1177,14 +1177,16 @@ pub struct StructuredDiscreteTargetMap {
 }
 
 impl DiscreteSolveSystem {
-    /// The periodic clock that owns one event-iteration run, `None` for a run
-    /// that iterates with the event (SPEC_0044 ME-EVENT-006). Clock-owned runs
-    /// advance their `previous()` history on their tick when the event commits
-    /// and take no part in the pass-to-pass fixed point.
-    pub fn event_iteration_run_clock(
+    /// The periodic clocks that own one event-iteration run, sorted and
+    /// distinct; empty for a run that iterates with the event (SPEC_0044
+    /// ME-EVENT-006). A guarded `when`/`elsewhen` over different periodic
+    /// clocks is owned by each. Clock-owned runs advance their `previous()`
+    /// history on their tick when the event commits and take no part in the
+    /// pass-to-pass fixed point.
+    pub fn event_iteration_run_clocks(
         &self,
         run: &EventIterationRun,
-    ) -> Result<Option<PeriodicClockId>, &'static str> {
+    ) -> Result<Vec<PeriodicClockId>, &'static str> {
         match run.owner {
             EventIterationOwner::Partitioned {
                 first_partition,
@@ -1198,7 +1200,7 @@ impl DiscreteSolveSystem {
         &self,
         first_partition: usize,
         partition_count: usize,
-    ) -> Result<Option<PeriodicClockId>, &'static str> {
+    ) -> Result<Vec<PeriodicClockId>, &'static str> {
         if partition_count == 0 {
             return Err("event-iteration partition owner is empty");
         }
@@ -1222,23 +1224,23 @@ impl DiscreteSolveSystem {
     fn event_iteration_leaf_clock(
         &self,
         owner: EventIterationOwner,
-    ) -> Result<Option<PeriodicClockId>, &'static str> {
+    ) -> Result<Vec<PeriodicClockId>, &'static str> {
         match owner {
-            EventIterationOwner::Hold => Ok(None),
+            EventIterationOwner::Hold => Ok(Vec::new()),
             EventIterationOwner::ScalarRows { start_row } => self
                 .clock_owners
                 .get(start_row)
-                .copied()
+                .map(|clock| clock.iter().copied().collect())
                 .ok_or("event-iteration scalar owner clock is out of bounds"),
             EventIterationOwner::StructuredUpdate { update_index } => self
                 .structured_updates
                 .get(update_index)
-                .map(|update| update.clock_owner)
+                .map(|update| update.clock_owner.into_iter().collect())
                 .ok_or("event-iteration structured owner clock is out of bounds"),
             EventIterationOwner::GuardedAssignment { program_index, .. } => self
                 .guarded_assignments
                 .get(program_index)
-                .map(GuardedAssignmentProgram::clock_owner)
+                .map(|program| program.clock_owners().to_vec())
                 .ok_or("event-iteration guarded owner clock is out of bounds"),
             EventIterationOwner::EventTransaction {
                 program_index,
@@ -1247,7 +1249,7 @@ impl DiscreteSolveSystem {
                 .event_transactions
                 .get(program_index)
                 .and_then(|transaction| transaction.targets().get(target_index))
-                .map(EventTransactionTarget::clock_owner)
+                .map(|target| target.clock_owner().into_iter().collect())
                 .ok_or("event-iteration transaction owner clock is out of bounds"),
             EventIterationOwner::Partitioned { .. } => {
                 Err("event-iteration partitions cannot contain partitioned owners")

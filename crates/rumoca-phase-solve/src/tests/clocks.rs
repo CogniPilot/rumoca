@@ -461,7 +461,7 @@ fn clock_owned_b1c_branch_lowers_its_value_instead_of_a_self_hold() {
         panic!("one compact guarded owner expected");
     };
     assert_eq!(guarded.target_ranges()[0].base(), target);
-    assert!(guarded.clock_owner().is_some());
+    assert!(guarded.is_clock_owned());
     assert!(
         guarded
             .program()
@@ -586,7 +586,7 @@ fn mixed_initial_and_clock_activation_needs_no_target_clock_owner() {
         .iter()
         .find(|program| program.role() == rumoca_ir_solve::DiscreteRowRole::Equation)
         .expect("one guarded event equation owner");
-    assert_eq!(equation.clock_owner(), None);
+    assert!(!equation.is_clock_owned());
     let activation = solve.clocks.activation_parameter_indices[0];
     let conditional = equation
         .program()

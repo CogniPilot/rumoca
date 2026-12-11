@@ -207,6 +207,7 @@ fn lower_correlated_with_input_policy<'source>(
     .map_err(model_lowering_error)?;
     report_unlocalizable_guards(&lowered.model().problem.continuous.unlocalizable_guards);
     report_withheld_state_preferences(model, lowered.withheld_state_preferences());
+    report_solve_lowering_warnings(lowered.warnings());
     let timings = crate::BuildSimulationTimings {
         ir_solve_seconds: lowered.program_seconds() + lowered.runtime_value_seconds(),
         ir_solve_structural_dae_seconds: lowered.runtime_value_seconds(),
@@ -238,6 +239,14 @@ fn report_withheld_state_preferences(
             rumoca_phase_structural::diagnostic_codes::ES017_WITHHELD_STATE_PREFERENCE,
             request.message(model)
         );
+    }
+}
+
+/// Warn, before any integration or code generation, about every construction
+/// Solve lowering accepted with a known deviation from the specification.
+pub fn report_solve_lowering_warnings(warnings: &[impl std::fmt::Display]) {
+    for warning in warnings {
+        eprintln!("{warning}");
     }
 }
 

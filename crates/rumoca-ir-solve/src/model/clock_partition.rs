@@ -134,7 +134,7 @@ impl SolveProblem {
         if discrete
             .guarded_assignments
             .iter()
-            .any(|program| program.clock_owner() != Some(clock))
+            .any(|program| program.clock_owners() != [clock])
             || discrete.validate_clock_partition_order().is_err()
         {
             return false;
@@ -259,7 +259,7 @@ impl DiscreteSolveSystem {
             .guarded_assignments
             .get(program_index)
             .ok_or_else(|| order_error(program_index, "guarded step out of bounds"))?;
-        if owner.clock_owner().is_none() {
+        if !owner.is_clock_owned() {
             return Err(order_error(
                 program_index,
                 "guarded step names an unclocked owner",
@@ -348,7 +348,7 @@ impl DiscreteSolveSystem {
             }
         }
         for (program_index, owner) in self.guarded_assignments.iter().enumerate() {
-            if owner.clock_owner().is_some()
+            if owner.is_clock_owned()
                 && !excluded.guarded[program_index]
                 && !covered.guarded[program_index]
             {
