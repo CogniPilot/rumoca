@@ -1,6 +1,6 @@
 within Rumoca.Systems.GroundVehicle.Defender110;
 model System "World-coupled Defender110 with driver commands"
-  extends Rumoca.Simulation.PartialSystem(final nSites=4);
+  extends Rumoca.Simulation.PartialSystem(final nSites=4,body=plant.body);
   parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
   parameter Real initialState[21]=zeros(21);
   input Real drive=0 "Accelerator pedal, 0 to 1";
@@ -10,7 +10,7 @@ model System "World-coupled Defender110 with driver commands"
   input Real reverseRequest=0 "Above 0.5 selects reverse once the vehicle has stopped";
   discrete Real held[21](start=initialState,each fixed=true);
   Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive,brake=brake,
-    steering=steering,boost=boost,reverseRequest=reverseRequest,obstacles=obstacles);
+    steering=steering,boost=boost,reverseRequest=reverseRequest,obstacles=obstacles,bodies=bodies,bodyId=bodyId);
 equation
   when sample(stepTime,stepTime) then
     held=pre(plant.state);

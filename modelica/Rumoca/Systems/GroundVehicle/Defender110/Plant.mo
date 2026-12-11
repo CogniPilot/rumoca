@@ -8,12 +8,15 @@ model Plant "Defender 110 P300 S with four wheel terrain-height inputs"
   input Real dt(unit="s",min=0);
   input Real roof[3](each unit="m") "Right, forward and up from the vehicle body origin";
   input Real obstacles[:,7]=zeros(0,7) "Static solid boxes in the world, Collision box rows";
+  input Real bodies[:,8]=zeros(0,8) "Other vehicles' body rows, each a Collision box row then that vehicle's id; a row of zero extent is no body";
+  input Real bodyId=0 "This vehicle's id, which no other vehicle has";
   output Real state[21], wheelsENU[4,3], wheelSpin[4], wheelSteer[2];
   output Real chassisENU[3], attitude[3], cameraENU[3];
   output Real engineRPM, gear, braking;
   output Real suspensionENU[4,3], wheelNormal[4], driveBrakeENU[2,3];
   output Real groundSites[4,3](each unit="m")
     "Wheel centers at rest in the previous sample's pose: where the ground input is read";
+  output Real body[8] "The body as a Collision box row, where it was at the start of this step, then its id";
 
   final parameter Real wheelbase(unit="m")=3.0226;
   final parameter Real halfTrack(unit="m")=.853;
@@ -57,7 +60,10 @@ protected
   Real previousWheelHeight[4], previousVerticalScale, supportedTravel[4], wheelVerticalRate[4];
   Real driveRatio, effectiveMass;
   Real wheelRest[4,3], wheelOffset[4,3], jounce[4], heightFloor[4];
-  Real freeEast(unit="m"), freeNorth(unit="m") "Body position before static solids act";
+  Real freeEast(unit="m"), freeNorth(unit="m") "Body position before any solid acts";
+  Real bodyDepth(unit="m") "Plan overlap with the deepest other body";
+  Real bodyNormal[2] "Plan push out of that body";
+  Real clearEast(unit="m"), clearNorth(unit="m") "Body position after its share of that overlap";
   Real wallDepth(unit="m") "Plan overlap with the deepest static solid";
   Real wallNormal[2] "Plan push out of that solid";
   Real verticalScale, unconstrainedHeight, unconstrainedHeaveRate, pitchMoment, rollMoment;
@@ -154,16 +160,26 @@ equation
   yaw = previous[3]+dt*turnRate;
   midYaw = (yaw+previous[3])/2;
   averageSpeed = (speed+previous[4])/2;
-  // Static solids stop the body inelastically: it is moved out along the shallowest
-  // separating axis, and a speed that would carry it back into the wall is removed.
+  // Solids stop the body inelastically: it is moved out along the shallowest separating
+  // axis, and a speed that would carry it back in is removed. Against another vehicle it
+  // moves out by half the overlap, because that vehicle moves out by the other half in its
+  // own step. Static solids act last and in full, so the body never ends a step inside one.
   freeEast = previous[1]+dt*(speed+previous[4])/2*sin(midYaw);
   freeNorth = previous[2]+dt*(speed+previous[4])/2*cos(midYaw);
+  (bodyDepth, bodyNormal) = Rumoca.Collision.yawBoxDeepest(
+    {freeEast, freeNorth, 0, bodyHalfLength, bodyHalfWidth, 1, pi/2-yaw}, bodies[:,1:7], true, bodyId, bodies[:,8]);
+  clearEast = freeEast+bodyDepth/2*bodyNormal[1];
+  clearNorth = freeNorth+bodyDepth/2*bodyNormal[2];
   (wallDepth, wallNormal) = Rumoca.Collision.yawBoxDeepest(
-    {freeEast, freeNorth, 0, bodyHalfLength, bodyHalfWidth, 1, pi/2-yaw}, obstacles);
-  state[1] = freeEast+wallDepth*wallNormal[1];
-  state[2] = freeNorth+wallDepth*wallNormal[2];
+    {clearEast, clearNorth, 0, bodyHalfLength, bodyHalfWidth, 1, pi/2-yaw}, obstacles);
+  state[1] = clearEast+wallDepth*wallNormal[1];
+  state[2] = clearNorth+wallDepth*wallNormal[2];
   state[3] = yaw;
-  state[4] = if noEvent(wallDepth > 0 and speed*(sin(yaw)*wallNormal[1]+cos(yaw)*wallNormal[2]) < 0) then 0 else speed;
+  state[4] = if noEvent((wallDepth > 0 and speed*(sin(yaw)*wallNormal[1]+cos(yaw)*wallNormal[2]) < 0)
+    or (bodyDepth > 0 and speed*(sin(yaw)*bodyNormal[1]+cos(yaw)*bodyNormal[2]) < 0)) then 0 else speed;
+  // The row other vehicles receive is this step's starting pose, so two vehicles wired to
+  // each other each read a pose that is already known.
+  body = {previous[1], previous[2], previous[7], bodyHalfLength, bodyHalfWidth, 1, pi/2-previous[3], bodyId};
   state[6] = previous[6]+dt*(speed+previous[4])/2;
 
   previousVerticalScale = max(.1,cos(previous[12])*cos(previous[14]));
