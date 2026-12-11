@@ -41,3 +41,105 @@ fn a_problem_issues_the_requested_row_arithmetic() {
         SolveArithmeticProfile::construct(SolveRealFormat::Binary32, SolveIntegerDomain::FULL);
     assert_eq!(lowered_format(Some(binary32)), SolveRealFormat::Binary32);
 }
+
+/// Every row constant a lowered problem holds.
+fn row_constants(problem: &rumoca_ir_solve::SolveProblem) -> Vec<f64> {
+    struct Constants(Vec<f64>);
+    impl rumoca_ir_solve::SolveVisitor for Constants {
+        type Error = std::convert::Infallible;
+        fn visit_linear_op(
+            &mut self,
+            _kind: rumoca_ir_solve::LinearOpSliceKind,
+            _op_index: usize,
+            op: &rumoca_ir_solve::LinearOp,
+        ) -> Result<(), Self::Error> {
+            if let rumoca_ir_solve::LinearOp::Const { value, .. } = op {
+                self.0.push(*value);
+            }
+            Ok(())
+        }
+    }
+    let mut constants = Constants(Vec::new());
+    let Ok(()) = rumoca_ir_solve::SolveVisitor::visit_solve_problem(&mut constants, problem);
+    constants.0
+}
+
+fn lower_at(
+    source: &str,
+    format: SolveRealFormat,
+) -> Result<rumoca_ir_solve::SolveProblem, String> {
+    let dae = Compiler::new()
+        .model("Scaled")
+        .compile_str(source, "Scaled.mo")
+        .expect("compile Scaled")
+        .dae;
+    rumoca_phase_solve::lower_solve_model_with_call_arithmetic(
+        &dae,
+        &std::collections::HashMap::new(),
+        rumoca_ir_dae::InputInitializationPolicy::default(),
+        rumoca_ir_solve::RefreshProfile::default(),
+        SolveArithmeticProfile::construct(format, SolveIntegerDomain::FULL),
+        |_| {},
+    )
+    .map(|lowered| lowered.model().problem.clone())
+    .map_err(|error| format!("{error:?}"))
+}
+
+fn scaled(factor: &str) -> String {
+    format!(
+        "model Scaled
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = -{factor} * x;
+end Scaled;
+"
+    )
+}
+
+/// A binary32 problem holds each literal as binary32 rounds it, and refuses a
+/// literal binary32 cannot hold, at its source.
+#[test]
+fn binary32_rows_hold_constants_as_binary32_values() {
+    let binary32 = lower_at(&scaled("0.1"), SolveRealFormat::Binary32).expect("lower at binary32");
+    let constants = row_constants(&binary32);
+    assert!(constants.contains(&f64::from(0.1_f32)), "{constants:?}");
+    assert!(!constants.contains(&0.1), "{constants:?}");
+    let binary64 = lower_at(&scaled("0.1"), SolveRealFormat::Binary64).expect("lower at binary64");
+    assert!(row_constants(&binary64).contains(&0.1));
+
+    let error =
+        lower_at(&scaled("1e39"), SolveRealFormat::Binary32).expect_err("1e39 is beyond binary32");
+    assert!(
+        error.contains("overflows the Binary32 row arithmetic"),
+        "{error}"
+    );
+    lower_at(&scaled("1e39"), SolveRealFormat::Binary64).expect("1e39 fits binary64");
+}
+
+/// A whole-number constant (an Integer, a Boolean, an index) is never rounded
+/// to a different whole number: binary32 holds it exactly or refuses it.
+#[test]
+fn binary32_rows_refuse_a_whole_number_they_cannot_hold() {
+    let exact = lower_at(&scaled("16777216"), SolveRealFormat::Binary32).expect("2^24 is exact");
+    assert!(row_constants(&exact).contains(&16_777_216.0));
+    let error = lower_at(&scaled("16777217"), SolveRealFormat::Binary32)
+        .expect_err("2^24 + 1 is not a binary32 value");
+    assert!(error.contains("whole-number constant 16777217"), "{error}");
+    lower_at(&scaled("16777217"), SolveRealFormat::Binary64).expect("binary64 holds 2^24 + 1");
+}
+
+/// Row-format bounds (the finiteness clamp of an affine derivative) are the
+/// format's own largest finite value, so binary32 rows lower.
+#[test]
+fn binary32_rows_bound_by_their_own_largest_finite_value() {
+    let source = "model Scaled
+  Real x(start = 1, fixed = true);
+  Real y(start = 0, fixed = true);
+equation
+  der(x) = -x;
+  2 * der(y) = x;
+end Scaled;
+";
+    let binary32 = lower_at(source, SolveRealFormat::Binary32).expect("lower at binary32");
+    assert!(!row_constants(&binary32).contains(&f64::MAX));
+}

@@ -52,6 +52,7 @@ mod projection_stages;
 mod quotient_memory;
 mod refresh;
 mod root_search;
+mod row_constants;
 mod runtime_flags;
 mod scalar_names;
 mod scalar_output_placements;
@@ -1144,6 +1145,7 @@ impl SolveProblem {
             .validate_shape_contract()
             .map_err(SolveProblemShapeContractError::Layout)?;
         validate_variable_storage_runs(self)?;
+        row_constants::validate_row_constants(self)?;
         runtime_flags::validate(self)?;
         self.validate_solver_storage()?;
         validate_event_iteration_plan(self)?;
