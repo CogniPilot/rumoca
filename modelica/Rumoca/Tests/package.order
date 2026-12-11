@@ -52,6 +52,7 @@ PositionLoopStabilityTests
 ManualGuidanceTests
 ManualGuidanceDynamics
 GeodesyTests
+GNSSTests
 GeneralRelativityTests
 GeneralRelativityCurvatureTests
 GeneralRelativityGeometryTests
@@ -96,6 +97,9 @@ CollisionTests
 RollingContactTests
 WorldObstacleContractTests
 YawBoxTests
+MicroduckBatteryTests
+MicroduckElectricalTests
+MicroDuckLoadsTests
 WorldContactTests
 CityWall
 MeshContactTests

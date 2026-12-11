@@ -1,0 +1,8 @@
+# FMI co-simulation accuracy for the sailing scenes, appended to the fmi-ls-wasm
+# target.toml when they are exported. Moved from Ocean Web compiler/sailing-solver.toml.
+
+[fmi_co_simulation_accuracy]
+integration_tolerance = 0.00001
+max_root_scan_seconds = 0.02
+root_refinement_seconds = 0.00001
+adaptive_method = "bogacki_shampine32"

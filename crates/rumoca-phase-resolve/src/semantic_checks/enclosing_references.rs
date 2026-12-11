@@ -81,7 +81,7 @@ impl Visitor for EnclosingReferenceVisitor<'_> {
         );
         let previous_short = std::mem::replace(
             &mut self.current_class_is_short,
-            class.end_name_token.is_none() && !class.encapsulated,
+            class.reads_modifiers_in_enclosing_class(),
         );
         let result = walk_class_def_default(self, class);
         self.current_class_is_short = previous_short;

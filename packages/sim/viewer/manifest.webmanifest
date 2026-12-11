@@ -1,0 +1,7 @@
+{
+  "name": "Rumoca Sim",
+  "short_name": "Rumoca Sim",
+  "start_url": "./",
+  "display": "standalone",
+  "icons": [{"src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml"}]
+}

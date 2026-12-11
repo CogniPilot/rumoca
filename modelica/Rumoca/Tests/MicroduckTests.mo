@@ -66,4 +66,21 @@ package MicroduckTests "MicroDuck tree kinematics and independent jaw mechanics"
     assert(A.viewerBody[15] == 16 and max(abs(rig.mountRotation[15,:,:] - [0,1,0;1,0,0;0,0,-1])) < 1e-12,
       "The authored right ankle rotation must be retained in the last viewer body");
   end ArticulatedBeak;
+
+  model PositionActuator "With positionActuators the composed servos apply the articulated plant's MJCF position law"
+    import A = Rumoca.Systems.Humanoid.Microduck.ArticulatedMechanics;
+    constant Real offset[15] = {.2,-.15,.3,-.4,.25,-.1,.35,-.3,.12,0,-.2,.15,-.3,.4,-.25}
+      "Targets off home within the linear range of the 0.96 N.m limit";
+    Systems.Humanoid.Microduck.Robot robot(positionActuators=true, usePolicyPosition=true, policyPosition=A.home + offset);
+    Real target[15], motorTorque[15], effort[15], damping[15];
+  equation
+    (target, motorTorque, effort, damping) = A.servoEffort(fill(robot.jawServo.armature, 15), A.home, zeros(15),
+      zeros(15), true, A.home + offset);
+    assert(not initial() or max({(if i == A.jawJoint then 0 else 1)*abs(robot.motorTorque[i] - motorTorque[i]) for i in 1:15}) < 1e-12,
+      "the composed MJCF servo torque matches the articulated plant's at the start pose");
+    assert(not initial() or abs(robot.leftKnee.armature - .0018) < 1e-15 and abs(robot.leftKnee.damping - .053) < 1e-15
+      and abs(robot.leftKnee.friction - .0048) < 1e-15, "the MJCF passive coefficients replace the identified ones");
+    assert(not initial() or (robot.terminalVoltage == 0 and robot.stateOfCharge == 0 and max(abs(robot.estimatedCurrent)) == 0),
+      "electrical telemetry reads zero");
+  end PositionActuator;
 end MicroduckTests;

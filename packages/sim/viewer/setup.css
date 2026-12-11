@@ -1,0 +1,183 @@
+#vehiclePicker.sim-setup {
+  --setup-edge: clamp(20px, 4vw, 36px);
+  width: min(640px, calc(100% - 32px));
+  max-width: none;
+  max-height: min(860px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: calc(72px + var(--setup-edge));
+  color: #edf8f7;
+  background: #0d2936;
+  border-color: #426773;
+  border-radius: 20px;
+}
+
+#vehiclePicker.sim-setup[open] { display: block; }
+#vehiclePicker.sim-setup form { display: block; }
+#vehiclePicker.sim-setup button { font: 600 .875rem/1.25 system-ui, sans-serif; }
+#vehiclePicker.sim-setup .entry-fields {
+  overflow: visible;
+  margin: 0;
+  padding: var(--setup-edge) var(--setup-edge) 0;
+}
+
+#vehiclePicker.sim-setup h2 {
+  font-size: clamp(29px, 5.8vw, 40px);
+  line-height: 1.1;
+  margin: 0 0 26px;
+}
+
+.sim-setup .sim-mode-label,
+.sim-setup .sim-field label,
+.sim-setup #entryOptions label[for] {
+  font: 600 .875rem/1.4 system-ui, sans-serif;
+}
+
+.sim-setup .sim-mode-label { margin: 0 0 6px; }
+#vehiclePicker.sim-setup .mode-switch {
+  gap: 4px;
+  margin-bottom: 20px;
+  padding: 4px;
+  border: 1px solid #3e6673;
+  border-radius: 12px;
+  background: #10212d;
+}
+#vehiclePicker.sim-setup .mode-switch button {
+  min-width: 0;
+  border-radius: 8px;
+  background: transparent;
+  border-color: transparent;
+}
+#vehiclePicker.sim-setup .mode-switch [aria-pressed=true] {
+  color: #d9fffa;
+  background: #235565;
+  border-color: #659b9e;
+  box-shadow: none;
+}
+
+.sim-setup .sim-selection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+#vehiclePicker.sim-setup .sim-field label,
+#vehiclePicker.sim-setup #entryOptions label[for]:not([hidden], .sim-network) {
+  display: block;
+  margin: 0 0 6px;
+}
+#vehiclePicker.sim-setup :is(select, input:not([type=radio], [type=file])) {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  margin: 0;
+  color: inherit;
+  background: #153b49;
+  border: 1px solid #557985;
+  border-radius: 8px;
+  padding: 0 12px;
+  font: 1rem system-ui, sans-serif;
+}
+#vehiclePicker.sim-setup #entryOptions {
+  margin-top: 22px;
+  border-top: 1px solid #3b5b68;
+}
+#vehiclePicker.sim-setup #entryOptions > summary {
+  min-height: 48px;
+  justify-content: space-between;
+  color: #d3ebed;
+}
+#vehiclePicker.sim-setup #entryOptions > summary::before { order: 1; }
+#vehiclePicker.sim-setup #entryOptions[open] > summary { margin-bottom: 12px; }
+.sim-setup #entryOptions > :is(fieldset, button, div, label) { margin-bottom: 18px; }
+.sim-setup #entryOptions :is(#entryPlayerName, #fleetPassword, #fleetAccess, #fleetSort) { margin-top: 6px; }
+.sim-setup #fleetHostFields #fleetName { margin-bottom: 12px; }
+.sim-setup #fleetBrowser label { min-height: 44px; }
+.sim-setup #fleetBrowser { margin: 20px 0 0; }
+.sim-setup #fleetBrowser legend {
+  margin-bottom: 4px;
+  font: 650 1rem system-ui, sans-serif;
+}
+.sim-setup #fleetHostFields label[for="fleetName"] { display: block; }
+.sim-setup #fleetPasswordLabel:not([hidden]) {
+  display: block;
+  margin-top: 12px;
+}
+.sim-setup #fleetPassword { margin-top: 6px; }
+#vehiclePicker.sim-setup #serverTable {
+  max-height: 340px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sim-setup #sim-server-scroll-hint {
+  margin: 4px 0 0;
+  color: #b5d5d6;
+  font-size: .8125rem;
+}
+.sim-setup #serverTable:not(:has(tbody tr)) { display: none; }
+.sim-setup #serverTable thead {
+  position: sticky;
+  top: 0;
+  background: #0d2936;
+}
+.sim-setup #serverTable :is(th, td) { overflow-wrap: anywhere; }
+.sim-setup #serverTable :is(th, td):nth-child(2) { white-space: nowrap; }
+#vehiclePicker.sim-setup .sim-network { display: none; }
+#vehiclePicker.sim-setup:has(#pickFleet[aria-pressed=true]) .sim-network { display: block; }
+.sim-setup #entryModelTraining { display: none; }
+.sim-setup .entry-spawn-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0;
+}
+#vehiclePicker.sim-setup #entrySpawn { border-radius: 8px 0 0 8px; }
+#vehiclePicker.sim-setup #entryMapOpen {
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+}
+
+.sim-setup .scenario-tools {
+  padding-top: 16px;
+  border-top: 1px solid #3b5b68;
+}
+.sim-setup .scenario-tools h3 { margin: 0 0 10px; font: 600 1rem system-ui, sans-serif; }
+.sim-setup .scenario-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.sim-setup .scenario-tools a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #a7e7de;
+}
+#vehiclePicker.sim-setup :is(output, #entryOptions) {
+  font: .875rem/1.45 system-ui, sans-serif;
+}
+#vehiclePicker.sim-setup output:empty { display: none; }
+#vehiclePicker.sim-setup #scenario-status { display: block; margin-top: 8px; }
+#vehiclePicker.sim-setup #scenario-status:empty { display: none; }
+
+#vehiclePicker.sim-setup .entry-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 12px var(--setup-edge) var(--setup-edge);
+  background: #0d2936;
+  box-shadow: 0 -1px #3b5b68;
+}
+#vehiclePicker.sim-setup #launchFleet {
+  margin: 0;
+  min-height: 48px;
+  font-size: 1rem;
+  border-color: #a0e7d9;
+  border-radius: 10px;
+  background: #a0e7d9;
+  color: #09262e;
+}
+#vehiclePicker.sim-setup :focus-visible { outline: 2px solid #d0fcf3; outline-offset: 2px; }
+
+@media (max-width: 520px) {
+  .sim-setup .sim-selection { grid-template-columns: minmax(0, 1fr); }
+  #vehiclePicker.sim-setup #serverTable { max-height: 184px; }
+}
