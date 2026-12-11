@@ -151,7 +151,9 @@ if len(sys.argv) > 5 and sys.argv[5]:
 for interface in ["ModelExchange", "CoSimulation"]:
     rows = simulate_fmu(archive, fmi_type=interface, stop_time=stop, output_interval=interval, output=names, input=signal)
     for row in rows:
-        print(interface + "," + ",".join(repr(float(value)) for value in row))
+        # FMPy records columns in its own order (by type, then model-description
+        # order); print them in the order the case names them.
+        print(interface + "," + ",".join(repr(float(row[name])) for name in ["time"] + names))
 "#;
 
 /// The value of every compared variable at one output point.
