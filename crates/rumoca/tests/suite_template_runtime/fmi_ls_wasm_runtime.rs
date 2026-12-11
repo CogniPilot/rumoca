@@ -664,6 +664,46 @@ end FmiLsTypedArrays;
     assert!(output.contains("OK typed arrays"), "{output}");
 }
 
+#[test]
+fn fmi_ls_wasm_string_parameters_are_read_set_and_serialized() {
+    if !wasm_prerequisites("FMI-LS-Wasm String check") {
+        return;
+    }
+    let model = "FmiLsStrings";
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model FmiLsStrings
+  parameter String label = "start";
+  parameter String names[2] = {"left", "right"};
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = -x;
+end FmiLsStrings;
+"#,
+            "FmiLsStrings.mo",
+        )
+        .expect("compile String fixture");
+    let work = tempdir().expect("String component work");
+    let (crate_root, package_root, component) = prepare_build_publish(work.path(), &result, model);
+    let host = host_dir(work.path(), &crate_root);
+    let refs = value_reference_map(&package_root);
+    let output = run_host(
+        &host,
+        work.path(),
+        &[
+            "strings",
+            &component.to_string_lossy(),
+            &instantiation_token(&package_root),
+            &refs["label"].to_string(),
+            &refs["names"].to_string(),
+            &refs["x"].to_string(),
+        ],
+    );
+    assert!(output.contains("OK strings"), "{output}");
+}
+
 const DECAY_SOURCE: &str = r#"
 model FmiLsDecay
   input Real u(start = 0.0);
@@ -1132,7 +1172,7 @@ fn fourbar1_native_multibody_trace_matches_pinned_omc() {
 }
 
 #[test]
-fn fmi_ls_wasm_fourbar1_refuses_unsupported_published_strings() {
+fn fmi_ls_wasm_fourbar1_publishes_its_strings() {
     let Some(result) = fourbar1() else { return };
     let component = rumoca_sim::lower_fmi_export_component(&result.dae)
         .expect("canonical complete public Fourbar inventory");
@@ -1169,18 +1209,17 @@ fn fmi_ls_wasm_fourbar1_refuses_unsupported_published_strings() {
         .collect::<std::collections::BTreeMap<_, _>>();
     assert_eq!(actual.len(), 27);
     assert_eq!(actual, expected);
-    let preparation = rumoca::prepare_packaged_target(&result, "Fourbar1Wrap", "fmi-ls-wasm")
-        .err()
-        .expect("the complete public inventory requires unsupported String access");
-    assert!(format!("{preparation:#}").contains("unsupported-feature:fmi-variable-access-string"));
-    let work = tempdir().expect("owned refusal product parent");
-    let output = work.path().join("product");
-    let export =
-        rumoca::compile_packaged_target(&result, "Fourbar1Wrap", "fmi-ls-wasm", output.clone())
-            .expect_err("public export must refuse before creating a product");
-    assert!(format!("{export:#}").contains("unsupported-feature:fmi-variable-access-string"));
-    assert!(!output.exists());
-    assert_eq!(fs::read_dir(work.path()).unwrap().count(), 0);
+    let prepared = rumoca::prepare_packaged_target(&result, "Fourbar1Wrap", "fmi-ls-wasm")
+        .expect("the complete public inventory, Strings included, is deployable");
+    let request = prepared.build_request("component").unwrap();
+    let xml =
+        String::from_utf8(request.files()[Path::new("modelDescription.xml")].clone()).unwrap();
+    for name in expected.keys() {
+        assert!(
+            xml.contains(&format!("<String name=\"{name}\"")),
+            "{name} is published as a String"
+        );
+    }
 }
 
 #[test]

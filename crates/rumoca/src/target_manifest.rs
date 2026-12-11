@@ -1250,24 +1250,22 @@ mod deployment_admission_tests {
     use super::*;
 
     #[test]
-    fn fmi_deployment_refuses_published_string_before_creating_a_product() {
-        let source = r#"model UnmappedString parameter String label = "sensor"; output Real y; equation y = 1; end UnmappedString;"#;
+    fn fmi_ls_wasm_deployment_publishes_string_access() {
+        let source = r#"model PublishedString parameter String label = "sensor"; output Real y; equation y = 1; end PublishedString;"#;
         let result = crate::Compiler::new()
-            .model("UnmappedString")
-            .compile_str(source, "UnmappedString.mo")
+            .model("PublishedString")
+            .compile_str(source, "PublishedString.mo")
             .unwrap();
-        render_target_files(&result, "UnmappedString", "fmi3", None)
-            .expect("the shared C kernel supports literal String metadata/access");
-        let output = tempfile::tempdir().unwrap();
-        let error = compile_packaged_target(
-            &result,
-            "UnmappedString",
-            "fmi-ls-wasm",
-            output.path().to_path_buf(),
-        )
-        .expect_err("the WIT deployment has no String accessor");
-        assert!(format!("{error:#}").contains("unsupported-feature:fmi-variable-access-string"));
-        assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
+        let prepared = prepare_packaged_target(&result, "PublishedString", "fmi-ls-wasm")
+            .expect("the WIT deployment admits String access");
+        let request = prepared.build_request("component").unwrap();
+        let file = |path: &str| {
+            String::from_utf8(request.files()[Path::new(path)].clone()).expect("UTF-8 build input")
+        };
+        assert!(file("modelDescription.xml").contains("<String name=\"label\""));
+        let adapter = file("src/lib.rs");
+        assert!(adapter.contains("_fmi3GetString\""));
+        assert!(adapter.contains("_fmi3SetString\""));
     }
 }
 

@@ -83,10 +83,13 @@ selection through `CC_wasm32_wasip2` and `AR_wasm32_wasip2` remains supported.
   sampled-output models
   against the native linked runtime, plus typed-array access,
   transactional rejection, and reset through the shared FMI 3 accessors.
-- MSL `Fourbar1` retains an independent native BDF trace against pinned OMC,
-  and an explicit export refusal for its 27 published String variables. This
-  profile has no String accessor; that refusal gives no component trace credit.
-  Fourbar component qualification remains pending implemented String support.
+- String parameters are read and set through the shared FMI 3 String accessors,
+  and a serialized FMU state carries their values: a fresh instance restored
+  from it reads the same texts. A text with an interior NUL, or one that is not
+  UTF-8, is refused, never altered.
+- MSL `Fourbar1` retains an independent native BDF trace against pinned OMC.
+  Its 27 published String variables are admitted for export; its component
+  trace remains a separate qualification.
 - Focused gate: `cargo xtask verify template-runtimes --backend wasm`.
 
 ## Example
@@ -103,4 +106,5 @@ The archive contains Co-Simulation-only metadata,
 `extra/org.modelica.fmi-ls-wasm/manifest.xml`, and
 `binaries/wasm32-wasip2/<modelIdentifier>.wasm`. Source-only preparation is explicit
 through `prepare_packaged_target`; it does not produce a successful FMU export.
-Published String variables are refused because this profile has no String accessor.
+Published String variables use the FMI 3 String accessors. In a serialized state each
+String value follows the fixed fields as its byte length and its bytes.

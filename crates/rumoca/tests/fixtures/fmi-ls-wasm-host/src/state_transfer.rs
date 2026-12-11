@@ -71,7 +71,7 @@ fn references(args: &[String]) -> Result<[u32; 4]> {
     ])
 }
 
-fn save(fmu: &mut Fmu) -> Result<Vec<u8>> {
+pub(crate) fn save(fmu: &mut Fmu) -> Result<Vec<u8>> {
     fmu.world
         .fmi_fmi3_co_simulation()
         .co_simulation_instance()
@@ -80,7 +80,7 @@ fn save(fmu: &mut Fmu) -> Result<Vec<u8>> {
         .context("state capability did not capture")
 }
 
-fn restore(fmu: &mut Fmu, bytes: &[u8]) -> Result<Status> {
+pub(crate) fn restore(fmu: &mut Fmu, bytes: &[u8]) -> Result<Status> {
     Ok(fmu
         .world
         .fmi_fmi3_co_simulation()
@@ -108,7 +108,7 @@ fn reject_partial_states(fmu: &mut Fmu, captured: &[u8], unchanged: &[u8]) -> Re
     Ok(())
 }
 
-fn enter_initialization(fmu: &mut Fmu) -> Result<()> {
+pub(crate) fn enter_initialization(fmu: &mut Fmu) -> Result<()> {
     let interface = fmu.world.fmi_fmi3_co_simulation().co_simulation_instance();
     ensure!(
         interface.call_enter_initialization_mode(
@@ -122,7 +122,7 @@ fn enter_initialization(fmu: &mut Fmu) -> Result<()> {
     Ok(())
 }
 
-fn finish_initialization(fmu: &mut Fmu) -> Result<()> {
+pub(crate) fn finish_initialization(fmu: &mut Fmu) -> Result<()> {
     let interface = fmu.world.fmi_fmi3_co_simulation().co_simulation_instance();
     ensure!(interface.call_exit_initialization_mode(&mut fmu.store, fmu.instance)? == Status::Ok);
     Ok(())
