@@ -1,10 +1,10 @@
-import {copyFile, mkdir, readdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {contentOf, describeSite, libraryMusic} from './site.mjs';
 
 // Writes /sim as plain files into a folder that is published as a static
-// site, then measures that whole folder against the host's size limit.
+// site. site-size.mjs measures the finished folder against the host's limit.
 const {positionals: [sitePath], values} = parseArgs({
   allowPositionals: true,
   options: {ocean: {type: 'string'}, generated: {type: 'string'}},
@@ -12,10 +12,6 @@ const {positionals: [sitePath], values} = parseArgs({
 if (!sitePath || !values.ocean || !values.generated) {
   throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --ocean OCEAN_CHECKOUT --generated GENERATED_FOLDER');
 }
-// GitHub Pages publishes at most 1 GB. The build stops short of it so that a
-// site which only just fits is not published.
-const budget = 950e6;
-
 const site = await describeSite({ocean: values.ocean, generated: values.generated});
 const out = join(resolve(sitePath), 'sim');
 
@@ -38,18 +34,7 @@ for (const path of site.paths()) {
   part.bytes += (await stat(target)).size;
 }
 
-async function bytesUnder(folder) {
-  let total = 0;
-  for (const entry of await readdir(folder, {recursive: true, withFileTypes: true})) {
-    if (entry.isFile()) total += (await stat(join(entry.parentPath, entry.name))).size;
-  }
-  return total;
-}
 const megabytes = bytes => (bytes / 1e6).toFixed(1) + ' MB';
-const sim = await bytesUnder(out), whole = await bytesUnder(resolve(sitePath));
-console.log('/sim: ' + megabytes(sim) + ' in ' + site.paths().length + ' files. '
+const total = Object.values(bySource).reduce((sum, part) => sum + part.bytes, 0);
+console.log('/sim version ' + site.version + ': ' + megabytes(total) + ' in ' + site.paths().length + ' files. '
   + Object.entries(bySource).map(([source, part]) => source + ' ' + megabytes(part.bytes) + ' (' + part.files + ')').join(', ') + '.');
-console.log('Whole site: ' + megabytes(whole) + ' of a ' + megabytes(budget) + ' budget; the rest of the site is ' + megabytes(whole - sim) + '.');
-if (whole > budget) {
-  throw new Error('The site is ' + megabytes(whole - budget) + ' over its budget. Publish less, or the host will refuse it.');
-}

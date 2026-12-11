@@ -13,11 +13,18 @@ export const pinnedOcean = 'abbde1a61cb44de3579c8c23f4d504054557f307';
 
 // The folders Ocean Web's build generates: one runtime per system, plain and
 // for races, and the shared services. They are not in its checkout.
-const generatedRoots = Object.freeze([
+export const generatedRoots = Object.freeze([
   'world', 'sailing', 'sloop', 'submarine', 'flight', 'motorboat', 'whaler', 'habitat', 'microduck',
   'race-world', 'race-sailing', 'race-sloop', 'race-submarine', 'race-flight', 'race-motorboat',
   'race-whaler', 'race-habitat', 'electrode', 'network-config.json',
 ]);
+
+// Those folders as Ocean Web published them at the pinned commit, in one
+// archive. unpack-generated.mjs refuses an archive with any other digest.
+export const generatedArchive = Object.freeze({
+  file: 'sim-generated-abbde1a6.tar.gz',
+  sha256: '104ef8eaf08d80e2dad41f54b59c5872666e78743a766bb16491b7c07882c2f6',
+});
 
 // The radio's recordings that the library publishes too. The radio plays the
 // library's copy (viewer/music-radio.mjs), so /sim does not publish its own.
