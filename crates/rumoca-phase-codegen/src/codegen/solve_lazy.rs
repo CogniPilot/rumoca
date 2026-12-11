@@ -842,7 +842,7 @@ fn scalar_lowered_node(
 
 /// Whether the explicit initialization's ordered parameter and state updates
 /// admit the final scalar projection, including the model's pure-call owners
-/// (see [`explicit_initialization_updates`]).
+/// (see `explicit_initialization_updates`).
 #[must_use]
 pub fn explicit_initialization_renderable_with_calls(
     problem: &solve::SolveProblem,
