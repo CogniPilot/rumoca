@@ -997,6 +997,34 @@ fn the_frame_of_a_deeply_nested_owner_is_declared() {
     );
 }
 
+/// The CLI runs its command on a stack it sets itself, so the long chain
+/// compiles under the 1 MiB main-thread stack Windows gives a process, here
+/// imposed with `ulimit -s` (the chain's nested regions need more than that).
+#[cfg(unix)]
+#[test]
+fn the_long_chain_compiles_under_a_one_mebibyte_main_stack() {
+    let dir = tempdir().expect("tempdir");
+    let file = write_fixture(
+        dir.path(),
+        ELSE_IF_CHAIN_MODEL,
+        &else_if_chain_fixture(LONG_ELSE_IF_CHAIN_LINKS),
+    );
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -s 1024 && exec \"$0\" compile \"$1\" --target embedded-c-galec -o \"$2\"")
+        .arg(env!("CARGO_BIN_EXE_rumoca"))
+        .arg(&file)
+        .arg(dir.path().join("out"))
+        .output()
+        .expect("run rumoca under a 1 MiB main stack");
+    assert!(
+        output.status.success(),
+        "status {:?}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 const PARTIAL_BRANCH_MODEL: &str = "EmbeddedGalecPartialBranchWrites";
 
 /// Branches whose write sets *overlap partially*: the `then` branch writes
