@@ -150,6 +150,7 @@
     %sglt{{ r }}_{{ dst }} = arith.cmpf olt, %r{{ r }}_{{ arg }}, %sgz{{ r }}_{{ dst }} : f64
     %sgsl{{ r }}_{{ dst }} = arith.select %sglt{{ r }}_{{ dst }}, %sgn{{ r }}_{{ dst }}, %sgz{{ r }}_{{ dst }} : f64
     %r{{ r }}_{{ dst }} = arith.select %sggt{{ r }}_{{ dst }}, %sgo{{ r }}_{{ dst }}, %sgsl{{ r }}_{{ dst }} : f64
+{%- else %}{{ fail("unsupported-feature:mlir.unary." ~ op.Unary.op) }}
 {%- endif %}
 {%- elif op.Binary is defined %}
 {%- set dst = op.Binary.dst %}
@@ -172,6 +173,7 @@
     %orrb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ rhs }}, %orz{{ r }}_{{ dst }} : f64
     %orob{{ r }}_{{ dst }} = arith.ori %orlb{{ r }}_{{ dst }}, %orrb{{ r }}_{{ dst }} : i1
     %r{{ r }}_{{ dst }} = arith.uitofp %orob{{ r }}_{{ dst }} : i1 to f64
+{%- else %}{{ fail("unsupported-feature:mlir.binary." ~ op.Binary.op) }}
 {%- endif %}
 {%- elif op.Compare is defined %}
 {%- set dst = op.Compare.dst %}
@@ -215,6 +217,7 @@
     memref.dealloc %{{ pfx }}_A : memref<{{ n2 }}xf64>
 {%- elif op.StoreOutput is defined %}
 {{ emit_store_output(op.StoreOutput.src, r, i, name_i) }}
+{%- else %}{{ fail("unsupported-feature:mlir.op." ~ (op | items | first)[0]) }}
 {%- endif %}
 {%- endmacro %}
 
