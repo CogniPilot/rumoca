@@ -339,3 +339,143 @@ fn an_attribute_modifier_reference_is_scoped_where_it_is_written() {
     );
     assert_ne!(identity, port_class, "not the port's own class scope");
 }
+
+const SHORT_CLASS_ENCLOSING_READ: &str =
+    include_str!("../fixtures/short_class_modifiers/ShortClassEnclosingRead.mo");
+
+fn compile_short_class_model(model: &str) -> CompilationResult {
+    Compiler::new()
+        .model(model)
+        .compile_str(SHORT_CLASS_ENCLOSING_READ, "ShortClassEnclosingRead.mo")
+        .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"))
+}
+
+/// A short class definition introduces no lexical scope for its modifiers
+/// (MLS 3.7 §4.6): in `model Q = Part(u = v); Q q;` the value `v` is the
+/// enclosing model's `v`, so `q.u` follows it. Reading it inside `q` named
+/// `q.v`, which does not exist, and flattened without a diagnostic. The same
+/// held for an enclosing parameter whose value is only known at
+/// initialization.
+#[test]
+fn a_short_class_modifier_is_read_in_the_enclosing_class() {
+    for (model, name, expected) in [
+        ("S.D", "q.u", 0.25),
+        ("S.F", "q.y", 3.0),
+        ("S.G", "q.u", 0.5),
+        ("S.W", "d.q.u", 0.25),
+        ("S.H", "q.u", 0.25),
+        ("S.R", "l.y", 3.0),
+        ("S.Y", "q[2].u", 0.25),
+        ("S.O", "q.y", 2.0),
+    ] {
+        let compiled = compile_short_class_model(model);
+        let mut simulation = SimulationSession::new(&compiled.dae, SimOptions::default())
+            .unwrap_or_else(|error| panic!("{model} initializes: {error}"));
+        simulation
+            .advance_to(0.25)
+            .unwrap_or_else(|error| panic!("{model} advances: {error}"));
+        let value = simulation
+            .get(name)
+            .unwrap_or_else(|error| panic!("{model}: read {name}: {error}"))
+            .unwrap_or_else(|| panic!("{model}: {name} is a variable"));
+        assert!(
+            (value - expected).abs() < 1e-9,
+            "{model}: {name} = {value}, expected {expected}"
+        );
+    }
+}
+
+/// A constant or a literal-valued parameter the modifier reads folds to its
+/// enclosing value, for a short class and for a nested long class alike.
+#[test]
+fn a_folded_short_class_modifier_takes_the_enclosing_value() {
+    for (model, name, expected) in [
+        ("S.A", "i.k", 2.0_f64),
+        ("S.B", "q.k", 5.0),
+        ("S.C", "q.k", 2.0),
+        ("S.E", "q.k", 7.0),
+    ] {
+        let compiled = compile_short_class_model(model);
+        let value = bound_value(&compiled, model, name);
+        assert_eq!(
+            value.to_bits(),
+            expected.to_bits(),
+            "{model}: {name} = {value}"
+        );
+    }
+}
+
+/// The value `name` binds, following a binding that names another variable
+/// (an enclosing parameter or constant) to that variable's own value.
+fn bound_value(compiled: &CompilationResult, model: &str, name: &str) -> f64 {
+    let variable = compiled
+        .flat
+        .variables
+        .get(&VarName::new(name))
+        .unwrap_or_else(|| panic!("{model}: {name} is declared"));
+    match variable.binding.as_ref() {
+        Some(Expression::Literal {
+            value: Literal::Real(value),
+            ..
+        }) => *value,
+        Some(Expression::Literal {
+            value: Literal::Integer(value),
+            ..
+        }) => *value as f64,
+        Some(Expression::VarRef { name: bound, .. }) => {
+            bound_value(compiled, model, bound.as_str())
+        }
+        other => panic!("{model}: {name} binds a value: {other:?}"),
+    }
+}
+
+const SHORT_CLASS_OUTSIDE_ITS_MODEL: &str =
+    include_str!("../fixtures/short_class_modifiers/ShortClassOutsideItsModel.mo");
+
+fn compile_outside(model: &str) -> Result<CompilationResult, CompilerError> {
+    Compiler::new().model(model).compile_str(
+        SHORT_CLASS_OUTSIDE_ITS_MODEL,
+        "ShortClassOutsideItsModel.mo",
+    )
+}
+
+/// A short class's modifiers name elements of the class that defines it
+/// (MLS 3.7 §4.6). They are read on the declaration only when the component
+/// is instantiated in that class or a class extending it, where the two are
+/// the same instance (K3, J3). A package constant reads the same anywhere
+/// (K4). Used anywhere else, a modifier that reads an element of the
+/// defining model has no instance to read it in, so it is refused at the
+/// modifier instead of binding to a same-named element of the component or
+/// its new surroundings (K1, K2, J1, J2, J4: silent wrong values before).
+#[test]
+fn a_short_class_used_outside_its_model_refuses_a_read_of_that_model() {
+    let k3 = compile_outside("K.K3").unwrap_or_else(|error| panic!("K.K3 compiles: {error:?}"));
+    let mut simulation = SimulationSession::new(&k3.dae, SimOptions::default())
+        .unwrap_or_else(|error| panic!("K.K3 initializes: {error}"));
+    simulation.advance_to(0.25).expect("K.K3 advances");
+    let u = simulation
+        .get("q.u")
+        .expect("read q.u")
+        .expect("q.u is a variable");
+    assert!((u - 0.25).abs() < 1e-9, "K.K3: q.u = {u}, expected 0.25");
+    for (model, name, expected) in [("K.K4", "q.k", 6.0_f64), ("J.J3", "d.u", 5.0)] {
+        let compiled =
+            compile_outside(model).unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
+        let value = bound_value(&compiled, model, name);
+        assert_eq!(
+            value.to_bits(),
+            expected.to_bits(),
+            "{model}: {name} = {value}"
+        );
+    }
+    for model in ["K.K1", "K.K2", "J.J1", "J.J2", "J.J4"] {
+        let error = match compile_outside(model) {
+            Ok(_) => panic!("{model} must be refused, not flattened"),
+            Err(error) => format!("{error:?}"),
+        };
+        assert!(
+            error.contains("of the model it is defined in"),
+            "{model}: refused for its short class's read: {error}"
+        );
+    }
+}

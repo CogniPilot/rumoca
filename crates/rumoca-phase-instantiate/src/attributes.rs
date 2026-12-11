@@ -385,7 +385,9 @@ pub(super) fn validate_final_type_attribute_overrides(
     // MLS §7.2.6: the declaration's own modifier is a modification too, so it
     // cannot override an attribute the declared type made final.
     for attr_name in &final_attrs {
-        if let Some(value) = comp.modifications.get(attr_name) {
+        if let Some(value) = comp.modifications.get(attr_name)
+            && !crate::inheritance::written_in_short_class(tree, class_def, value)
+        {
             return Err(final_override_error(
                 format!("{}.{}", comp.name, attr_name),
                 value,

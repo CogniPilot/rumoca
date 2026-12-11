@@ -140,8 +140,9 @@ impl Resolver {
             constrainedby.def_id = Some(def_id);
         }
 
-        let short_class_modifier_scope =
-            (class.end_name_token.is_none() && !class.encapsulated).then_some(enclosing_scope);
+        let short_class_modifier_scope = class
+            .reads_modifiers_in_enclosing_class()
+            .then_some(enclosing_scope);
         for ext in class.extends.iter_mut() {
             for modification in ext.modifications.iter_mut() {
                 Self::resolve_extend_modification(
