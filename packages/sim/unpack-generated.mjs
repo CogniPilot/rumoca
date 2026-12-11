@@ -8,13 +8,19 @@ import {generatedArchive, generatedRoots} from './site.mjs';
 
 // Unpacks the pinned archive of Ocean Web's generated folders, after
 // checking that it is the pinned one. Returns a line saying what it did.
-export async function unpackGenerated(archivePath, outPath) {
+// `pinned` is the archive expected; only the check of this function names another.
+export async function unpackGenerated(archivePath, outPath, pinned = generatedArchive) {
   const digest = createHash('sha256');
   for await (const chunk of createReadStream(archivePath)) digest.update(chunk);
   const found = digest.digest('hex');
-  if (found !== generatedArchive.sha256) {
-    throw new Error('This is not the pinned archive: its SHA-256 is ' + found + ', and ' + generatedArchive.file + ' has ' + generatedArchive.sha256 + '.');
+  if (found !== pinned.sha256) {
+    throw new Error('This is not the pinned archive: its SHA-256 is ' + found + ', and ' + pinned.file + ' has ' + pinned.sha256 + '.');
   }
+  // Every member is a file or a folder: a link could name a place outside the folder it is unpacked into.
+  // The first character of a verbose listing line is the member's type.
+  const types = execFileSync('tar', ['-tvzf', archivePath], {encoding: 'utf8', maxBuffer: 1 << 26}).split('\n').filter(Boolean);
+  const link = types.find(line => line[0] !== '-' && line[0] !== 'd');
+  if (link) throw new Error('The archive holds a member that is neither a file nor a folder: ' + link);
   // Every member is inside one of the generated folders.
   const members = execFileSync('tar', ['-tzf', archivePath], {encoding: 'utf8', maxBuffer: 1 << 26}).split('\n').filter(Boolean);
   const outside = members.filter(member => member.startsWith('/') || member.split('/').includes('..') || !generatedRoots.includes(member.split('/')[0]));

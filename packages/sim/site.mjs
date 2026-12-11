@@ -125,9 +125,11 @@ export async function describeSite({ocean, generated}) {
   }
 
   // The version is a digest of everything published: the bytes of this
-  // package's and the checkout's files, and the names and sizes of the
-  // generated files, whose names already carry their digests.
-  const digest = createHash('sha256');
+  // package's and the checkout's files, and the pinned archive's digest with
+  // the names and sizes of the generated files. Not every generated file
+  // carries a digest in its name, so a newly pinned archive changes the
+  // version even when its files keep their names and sizes.
+  const digest = createHash('sha256').update(generatedArchive.sha256).update('\0');
   for (const path of [...entries.keys()].sort()) {
     const entry = entries.get(path);
     digest.update(path).update('\0');

@@ -2879,8 +2879,13 @@ jobs:
         run: |
           nix develop .#docs --command bash <<'EOF'
           set -euo pipefail
+          node packages/sim/check-unpack.mjs
           node packages/sim/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
           node packages/sim/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated"
+          # Fail here, on a pull request too, when the library and /sim leave no
+          # room for what this job stages later (the playground package, the two
+          # books and the examples: 176 MB on Dec 10 2026, counted as 200).
+          node packages/sim/site-size.mjs gh-pages 200
           EOF
 
       - name: Prepare GitHub Pages content
