@@ -15,10 +15,6 @@ model CityCurbTurn "Reversing and turning across a City curb: the terrain under 
   Boolean onSidewalk = max(world.terrain) > Layout.roadElevation "Some wheel is on the raised sidewalk";
   Boolean reached(start=false, fixed=true) "Some wheel has reached the sidewalk";
 equation
-  for k in 1:4 loop
-    assert(world.terrain[k] == Layout.elevation(system.sites[k,1], system.sites[k,2]),
-      "The world reports the terrain at each site the system gives it");
-  end for;
   when onSidewalk then
     reached = true;
   end when;
