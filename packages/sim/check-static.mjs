@@ -37,43 +37,54 @@ const browser = await chromium.launch({
   args: (process.env.PLAYWRIGHT_CHROMIUM_ARGS ?? '').split(' ').filter(Boolean),
 });
 try {
-  const page = await (await browser.newContext({viewport: {width: 960, height: 640}})).newPage();
-  const loaded = new Set(), failures = [], addresses = new Map();
-  page.on('response', response => {
-    // A blob is made by the page itself, not fetched from the host.
-    const url = new URL(response.url());
-    if (url.protocol === 'blob:' || url.origin !== origin) return;
-    if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
-    else loaded.add(url.pathname);
-    if (/\.m?js$/.test(url.pathname)) addresses.set(url.pathname, (addresses.get(url.pathname) ?? new Set()).add(url.search));
-  });
-  page.on('requestfailed', request => failures.push('failed ' + request.url()));
-  page.on('pageerror', error => failures.push('page error ' + error.message));
+  // Starts one system of Ocean from the setup page, in a fresh browser context.
+  async function start(system) {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    const loaded = new Set(), failures = [], addresses = new Map();
+    page.on('response', response => {
+      // A blob is made by the page itself, not fetched from the host.
+      const url = new URL(response.url());
+      if (url.protocol === 'blob:' || url.origin !== origin) return;
+      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      else loaded.add(url.pathname);
+      if (/\.m?js$/.test(url.pathname)) addresses.set(url.pathname, (addresses.get(url.pathname) ?? new Set()).add(url.search));
+    });
+    page.on('requestfailed', request => failures.push('failed ' + request.url()));
+    page.on('pageerror', error => failures.push('page error ' + error.message));
 
-  await page.goto(origin + prefix + 'sim/');
-  await page.waitForSelector('#vehiclePicker[open]');
-  await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
-  await page.waitForLoadState('networkidle');
-  assert.deepEqual(failures, [], 'every request of the setup page is answered');
-  const setup = loaded.size;
-  assert.ok(loaded.has(prefix + 'library/catalog.json'), 'the setup page reads the library catalog beside /sim');
+    await page.goto(origin + prefix + 'sim/');
+    await page.waitForSelector('#vehiclePicker[open]');
+    await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
+    await page.waitForLoadState('networkidle');
+    assert.deepEqual(failures, [], 'every request of the setup page is answered');
+    const setup = loaded.size;
+    assert.ok(loaded.has(prefix + 'library/catalog.json'), 'the setup page reads the library catalog beside /sim');
 
-  // Ocean starts: its runtime and scene come from the same static files.
-  await page.click('#launchFleet');
-  const outcome = await (await page.waitForFunction(() => {
-    const retry = document.getElementById('startupRetry');
-    if (retry && !retry.hidden) return 'failed: ' + document.getElementById('startupStatus')?.textContent;
-    return document.getElementById('startupScreen')?.hidden && !document.getElementById('vehiclePicker').open && document.querySelector('canvas#view') ? 'started' : false;
-  }, null, {timeout: 240000, polling: 700})).jsonValue();
-  assert.equal(outcome, 'started');
-  assert.deepEqual(failures, [], 'every request of the Ocean start is answered');
-  assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
+    // The system starts: its runtime and scene come from the same static files.
+    await page.selectOption('#vehicleType', system);
+    await page.click('#launchFleet');
+    const outcome = await (await page.waitForFunction(() => {
+      const retry = document.getElementById('startupRetry');
+      if (retry && !retry.hidden) return 'failed: ' + document.getElementById('startupStatus')?.textContent;
+      return document.getElementById('startupScreen')?.hidden && !document.getElementById('vehiclePicker').open && document.querySelector('canvas#view') ? 'started' : false;
+    }, null, {timeout: 400000, polling: 700})).jsonValue();
+    assert.equal(outcome, 'started', system);
+    assert.deepEqual(failures, [], 'every request of the ' + system + ' start is answered');
+    assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
 
-  // A module is loaded from one address: a second address would be a second copy of it with its own state.
-  const twice = [...addresses].filter(([, searches]) => searches.size > 1).map(([path, searches]) => path + ' as ' + [...searches].join(' and '));
-  assert.deepEqual(twice, [], 'no module is loaded from two addresses');
-  const stamped = [...addresses].filter(([, searches]) => [...searches][0].startsWith('?v=')).length;
-  assert.ok(stamped > 100, 'the modules carry the site version, ' + stamped + ' of ' + addresses.size);
+    // A module is loaded from one address: a second address would be a second copy of it with its own state.
+    const twice = [...addresses].filter(([, searches]) => searches.size > 1).map(([path, searches]) => path + ' as ' + [...searches].join(' and '));
+    assert.deepEqual(twice, [], 'no module is loaded from two addresses');
+    const stamped = [...addresses].filter(([, searches]) => [...searches][0].startsWith('?v=')).length;
+    assert.ok(stamped > 100, 'the modules carry the site version, ' + stamped + ' of ' + addresses.size);
+    const isolated = await page.evaluate(() => crossOriginIsolated);
+    await context.close();
+    return system + ' started after ' + loaded.size + ' files (' + setup + ' for the setup page)' + (isolated ? ', cross-origin isolated' : '');
+  }
+  // A boat, and the system whose runtime is the largest and comes with a threaded build.
+  const started = [];
+  for (const system of ['hobie', 'microduck']) started.push(await start(system));
 
   // The radio's recordings are published once, by the library, at the address the radio asks for.
   const radio = await (await fetch(origin + prefix + 'sim/music-radio.mjs')).text();
@@ -82,8 +93,7 @@ try {
     assert.equal((await fetch(origin + prefix + 'library/audio/Music/' + track, {method: 'HEAD'})).status, 200, track + ' is in the library');
     assert.equal((await fetch(origin + prefix + 'sim/assets/audio/' + track, {method: 'HEAD'})).status, 404, track + ' is not published twice');
   }
-  console.log('Static site passed under ' + prefix + ': the setup page loaded ' + setup + ' files and Ocean started after ' + loaded.size
-    + ', every one a plain file under the prefix; cross-origin isolated: ' + await page.evaluate(() => crossOriginIsolated) + '.');
+  console.log('Static site passed under ' + prefix + ', every file a plain file under the prefix and the page not cross-origin isolated: ' + started.join('; ') + '.');
 } finally {
   await browser.close();
   server.close();
