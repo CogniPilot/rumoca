@@ -1,4 +1,4 @@
-within Rumoca.Systems.GroundVehicle.Defender110.Test;
+within Rumoca.Tests;
 model CityWall "Driving at a City block: the curb lifts the front wheels and the block wall stops the body"
   extends Rumoca.Simulation.Scenario(
     redeclare model Environment = Rumoca.Worlds.City.World,

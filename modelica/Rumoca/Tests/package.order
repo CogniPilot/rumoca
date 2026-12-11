@@ -97,6 +97,7 @@ RollingContactTests
 WorldObstacleContractTests
 YawBoxTests
 WorldContactTests
+CityWall
 MeshContactTests
 MarinePhysicsTests
 SailVortexLatticeTests
