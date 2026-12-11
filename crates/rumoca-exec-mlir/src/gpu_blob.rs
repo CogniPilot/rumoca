@@ -136,6 +136,12 @@ fn compile_cuda(
         Command::new("llc-18")
             .arg("--march=nvptx64")
             .arg(format!("--mcpu={chip}"))
+            // Subnormals are kept, never flushed to zero, so a binary32 module
+            // agrees with the same rows on the CPU (pinned, not left to the
+            // backend's default). libdevice's __CUDA_FTZ reflection reads 0
+            // because no nvvm-reflect-ftz module flag is set.
+            .arg("--denormal-fp-math=ieee")
+            .arg("--denormal-fp-math-f32=ieee")
             .arg("-filetype=asm")
             .arg(&llc_input)
             .arg("-o")

@@ -92,11 +92,20 @@ fn a_binary32_module_evaluates_its_rows_in_binary32() {
     assert_eq!(binary64.real_format(), SolveRealFormat::Binary64);
 
     let mut out = [0.0];
-    binary32.call(&[3.0], &[0.25], 0.0, &mut out).expect("binary32 call");
+    binary32
+        .call(&[3.0], &[0.25], 0.0, &mut out)
+        .expect("binary32 call");
     let expected = f64::from(0.1_f32 * 3.0_f32 + 0.25_f32);
-    assert_eq!(out[0].to_bits(), expected.to_bits(), "{} vs {expected}", out[0]);
+    assert_eq!(
+        out[0].to_bits(),
+        expected.to_bits(),
+        "{} vs {expected}",
+        out[0]
+    );
 
-    binary64.call(&[3.0], &[0.25], 0.0, &mut out).expect("binary64 call");
+    binary64
+        .call(&[3.0], &[0.25], 0.0, &mut out)
+        .expect("binary64 call");
     assert_eq!(out[0], f64::from(0.1_f32) * 3.0 + 0.25);
     assert_ne!(out[0].to_bits(), expected.to_bits());
 }
@@ -109,10 +118,17 @@ fn a_binary32_module_reads_time_converted_from_the_host() {
     };
     let mut out = [0.0];
     let t = 1000.1_f64;
-    binary32.call(&[0.0], &[0.0], t, &mut out).expect("binary32 call");
+    binary32
+        .call(&[0.0], &[0.0], t, &mut out)
+        .expect("binary32 call");
     #[allow(clippy::cast_possible_truncation)]
     let expected = f64::from(0.0_f32 + t as f32);
-    assert_eq!(out[0].to_bits(), expected.to_bits(), "{} vs {expected}", out[0]);
+    assert_eq!(
+        out[0].to_bits(),
+        expected.to_bits(),
+        "{} vs {expected}",
+        out[0]
+    );
 }
 
 /// A host value binary32 cannot hold is refused by name at the boundary, never
@@ -127,7 +143,9 @@ fn a_binary32_module_refuses_a_host_value_it_cannot_hold() {
         .call(&[1e39], &[0.0], 0.0, &mut out)
         .expect_err("1e39 overflows binary32");
     assert!(
-        error.to_string().contains("overflows the Binary32 row arithmetic"),
+        error
+            .to_string()
+            .contains("overflows the Binary32 row arithmetic"),
         "{error}"
     );
 }
