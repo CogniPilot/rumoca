@@ -849,6 +849,9 @@ fn register_template_filters(env: &mut Environment<'static>) {
     env.add_filter("xml_escape", xml_escape_filter);
     env.add_filter("xs_double", xs_double_filter);
     env.add_filter("c_hex_real", c_hex_real);
+    // An MLIR float attribute in the issued row format: binary64 prints the
+    // value as it always has; binary32 prints its exact bit pattern.
+    env.add_filter("mlir_real", mlir_real_filter);
     // Declared-range decisions in a target's own numeric domain: a template
     // picks the domain its type denotes, Rust owns whether that bound is
     // unbounded (`none`), representable (literal text), or unrepresentable
@@ -1595,3 +1598,23 @@ pub use algorithm_code_renderer::AlgorithmCodeTemplateRenderer;
 pub use solve_block_renderer::SolveBlockTemplateRenderer;
 pub use solve_renderer::SolveTemplateRenderer;
 use solve_renderer::solve_render_context_value;
+
+/// An MLIR float attribute for a row constant in the issued format. Binary64
+/// returns the value unchanged, so binary64 renders keep their text. Binary32
+/// prints the exact bit pattern (`0x3DCCCCCD`), which MLIR reads as the bits
+/// themselves; Solve IR issued the constant as a binary32 value already, and a
+/// value that is not one is refused rather than rounded here.
+fn mlir_real_filter(value: Value, bits: u32) -> Result<Value, minijinja::Error> {
+    if bits == 64 {
+        return Ok(value);
+    }
+    let real = f64::try_from(value.clone())
+        .map_err(|_| render_err(format!("mlir_real expects a Real constant, found {value}")))?;
+    let narrow = real as f32;
+    if bits != 32 || !(real.is_nan() || f64::from(narrow).to_bits() == real.to_bits()) {
+        return Err(render_err(format!(
+            "unsupported-feature:mlir.real-constant: {real} is not a binary{bits} value"
+        )));
+    }
+    Ok(Value::from(format!("0x{:08X}", narrow.to_bits())))
+}

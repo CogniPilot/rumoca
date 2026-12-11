@@ -606,7 +606,7 @@ fn solve_render_context_value_with_handles(
         },
     };
     Ok(SolveTemplateRenderer {
-        context,
+        context: with_row_real(context, solve_problem.row_arithmetic.real_format()),
         unlowered_derivative,
         host: None,
     })
@@ -657,4 +657,20 @@ pub(super) fn c_renderable_derivative_nodes(
     } else {
         Ok(vec![solve::ComputeNode::ScalarPrograms(scalar)])
     }
+}
+
+/// The issued Real type of the problem's rows, as templates print it:
+/// `real.mlir` is the MLIR element type, `real.bits` its width, and
+/// `real.mlir_helpers` the real-extremum helper set printed in that type.
+fn row_real_value(format: solve::SolveRealFormat) -> Value {
+    let (mlir, bits, mlir_helpers) = match format {
+        solve::SolveRealFormat::Binary32 => ("f32", 32, "mlir-f32"),
+        solve::SolveRealFormat::Binary64 => ("f64", 64, "mlir"),
+    };
+    minijinja::context! { mlir => mlir, bits => bits, mlir_helpers => mlir_helpers }
+}
+
+/// `context` with the problem's issued Real type as `real`.
+fn with_row_real(context: Value, format: solve::SolveRealFormat) -> Value {
+    minijinja::context! { real => row_real_value(format), ..context }
 }
