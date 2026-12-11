@@ -267,7 +267,15 @@ fn projected_block(refresh: &RefreshAdmission, index: usize) -> Result<(), Codeg
 
 #[cfg(test)]
 mod tests {
-    use super::{c_ode, casadi};
+    use std::sync::Arc;
+
+    use rumoca_ir_solve as solve;
+
+    use super::super::me_projection::{
+        BlockAdmission, CompleteEntry, PlanAdmission, RefreshAdmission, StepAdmission,
+    };
+    use super::{HostSources, c_ode, casadi, shape};
+    use crate::errors::CodegenError;
 
     /// A renderer without a complete model issues no facts, and an absent
     /// fact refuses: neither target is admitted by default.
@@ -276,5 +284,177 @@ mod tests {
         assert!(c_ode(None).is_err());
         assert!(casadi(None, false).is_err());
         assert!(casadi(None, true).is_err());
+    }
+
+    fn block_span(index: usize) -> rumoca_core::Span {
+        rumoca_core::Span::from_offsets(
+            rumoca_core::SourceId::from_source_name("explicit_host_fixture.mo"),
+            10 * index,
+            10 * index + 5,
+        )
+    }
+
+    fn affine_block(index: usize) -> BlockAdmission {
+        BlockAdmission {
+            affine: true,
+            singleton_exact: false,
+            checked_isolator: false,
+            span: Some(block_span(index)),
+        }
+    }
+
+    /// A complete plan over every block, each projected unseeded.
+    fn plan(blocks: usize) -> PlanAdmission {
+        PlanAdmission {
+            complete: Some(
+                (0..blocks)
+                    .map(|block| CompleteEntry {
+                        block,
+                        invalidates_earlier: false,
+                    })
+                    .collect(),
+            ),
+            steps: std::iter::once(StepAdmission::Assignments)
+                .chain((0..blocks).map(|block| StepAdmission::Project {
+                    block,
+                    seeded: false,
+                }))
+                .chain(std::iter::once(StepAdmission::ProjectComplete))
+                .collect(),
+        }
+    }
+
+    fn view(blocks: Vec<BlockAdmission>) -> RefreshAdmission {
+        let count = blocks.len();
+        RefreshAdmission {
+            blocks,
+            switching: false,
+            state_manifold: false,
+            init: None,
+            plans: [plan(count), plan(count)],
+            single_lane_loads: true,
+        }
+    }
+
+    fn host(refresh: RefreshAdmission) -> HostSources {
+        HostSources {
+            model: Arc::new(solve::SolveModel::default()),
+            refresh: Some(Arc::new(refresh)),
+        }
+    }
+
+    /// The refusal's source span: the gate anchors it on the offending block.
+    fn refusal_span(error: CodegenError) -> Option<rumoca_core::Span> {
+        match error {
+            CodegenError::DaePreparationFailed { span, .. } => span,
+            other => panic!("expected a located refusal, got {other}"),
+        }
+    }
+
+    /// The numeric CasADi refresh admits a single-chart view whose every
+    /// projected block settles explicitly (affine, or an exact singleton with a
+    /// checked isolator), and refuses each other fact at its own block.
+    #[test]
+    fn casadi_affine_refresh_admits_explicit_blocks_and_refuses_each_other_fact() {
+        let isolated = BlockAdmission {
+            affine: false,
+            singleton_exact: true,
+            checked_isolator: true,
+            span: Some(block_span(1)),
+        };
+        casadi(Some(&host(view(vec![affine_block(0), isolated]))), true)
+            .expect("affine and isolated exact singleton blocks are admitted");
+
+        let implicit = BlockAdmission {
+            affine: false,
+            ..affine_block(1)
+        };
+        let error = casadi(Some(&host(view(vec![affine_block(0), implicit]))), true).unwrap_err();
+        assert!(error.to_string().contains("residual_equations"), "{error}");
+        assert_eq!(refusal_span(error), Some(block_span(1)));
+
+        let unisolated = BlockAdmission {
+            checked_isolator: false,
+            ..isolated
+        };
+        let error = casadi(Some(&host(view(vec![affine_block(0), unisolated]))), true).unwrap_err();
+        assert!(error.to_string().contains("no checked isolator"), "{error}");
+        assert_eq!(refusal_span(error), Some(block_span(1)));
+
+        let mut invalidating = view(vec![affine_block(0), affine_block(1)]);
+        if let Some(complete) = invalidating.plans[0].complete.as_mut() {
+            complete[1].invalidates_earlier = true;
+        }
+        let error = casadi(Some(&host(invalidating)), true).unwrap_err();
+        assert!(
+            error.to_string().contains("invalidates an earlier block"),
+            "{error}"
+        );
+        assert_eq!(refusal_span(error), Some(block_span(1)));
+
+        let mut seeded = view(vec![affine_block(0)]);
+        seeded.plans[1].steps = vec![StepAdmission::Project {
+            block: 0,
+            seeded: true,
+        }];
+        let error = casadi(Some(&host(seeded)), true).unwrap_err();
+        assert!(error.to_string().contains("projection seed"), "{error}");
+
+        let mut incomplete = view(vec![affine_block(0)]);
+        incomplete.plans[0].complete = None;
+        let error = casadi(Some(&host(incomplete)), true).unwrap_err();
+        assert!(
+            error.to_string().contains("missing complete refresh plan"),
+            "{error}"
+        );
+
+        let mut multi_lane = view(vec![affine_block(0)]);
+        multi_lane.single_lane_loads = false;
+        let error = casadi(Some(&host(multi_lane)), true).unwrap_err();
+        assert!(error.to_string().contains("tensor load"), "{error}");
+        assert_eq!(refusal_span(error), Some(block_span(0)));
+    }
+
+    /// A projected block the refresh view does not hold refuses as implicit.
+    #[test]
+    fn casadi_affine_refresh_refuses_a_plan_step_naming_a_missing_block() {
+        let mut dangling = view(vec![affine_block(0)]);
+        dangling.plans[0].steps.push(StepAdmission::Project {
+            block: 7,
+            seeded: false,
+        });
+        let error = casadi(Some(&host(dangling)), true).unwrap_err();
+        assert!(error.to_string().contains("residual_equations"), "{error}");
+        assert_eq!(refusal_span(error), None);
+    }
+
+    /// The C ODE target refreshes a shared view only when every block settles
+    /// explicitly; an implicit block refuses at that block's source.
+    #[test]
+    fn c_ode_refuses_an_implicit_shared_refresh_block_at_its_source() {
+        c_ode(Some(&host(view(vec![affine_block(0)])))).expect("an affine refresh is admitted");
+        let implicit = BlockAdmission {
+            affine: false,
+            ..affine_block(1)
+        };
+        let error = c_ode(Some(&host(view(vec![affine_block(0), implicit])))).unwrap_err();
+        assert!(error.to_string().contains("residual_equations"), "{error}");
+        assert_eq!(refusal_span(error), Some(block_span(1)));
+    }
+
+    /// A shape contract error from an issued block becomes a template error
+    /// carrying its text.
+    #[test]
+    fn a_shape_contract_error_is_reported_as_a_template_error() {
+        let contract = solve::SolveProblemShapeContractError::SchemaVersion {
+            actual: 1,
+            expected: 2,
+        };
+        let text = contract.to_string();
+        let error = shape(contract);
+        let CodegenError::TemplateError { message } = error else {
+            panic!("expected a template error, got {error}");
+        };
+        assert_eq!(message, text);
     }
 }

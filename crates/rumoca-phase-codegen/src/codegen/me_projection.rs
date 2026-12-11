@@ -32,8 +32,11 @@ use rumoca_eval_solve::{
 use rumoca_ir_solve as solve;
 
 use crate::errors::CodegenError;
-use admission::CompleteEntry;
-pub(super) use admission::{InitAdmission, PlanAdmission, RefreshAdmission, StepAdmission};
+#[cfg(test)]
+pub(super) use admission::BlockAdmission;
+pub(super) use admission::{
+    CompleteEntry, InitAdmission, PlanAdmission, RefreshAdmission, StepAdmission,
+};
 use assign::AssignmentCatalog;
 use block::{BlockRecord, BlockSources, block_record};
 pub(super) use manifold::StateManifoldBlocks;
