@@ -84,13 +84,13 @@ fn mlir_prints_a_function_call_inlined_from_the_models_call_owners() {
 }
 
 /// Solve lowering issues this function's branch as a `FunctionConditional`
-/// directly in the derivative row, and the scalar lowering has no arm for one
-/// that is already in the row, so the MLIR target refuses the model at
-/// admission, before anything is printed. (The body holds no assigned state.)
-/// Passing such a conditional through the lowering turns this into a printed
-/// row.
+/// directly in the derivative row, and the scalar lowering keeps it there with
+/// its arms lowered. The MLIR template prints no selected region yet, so the
+/// model is refused by the name of that operation, not printed without its
+/// branch. (The body holds no assigned state.) Printing the region turns this
+/// into a printed row.
 #[test]
-fn an_in_row_function_conditional_is_refused_at_admission() {
+fn an_in_row_function_conditional_is_refused_by_name() {
     // The relation is inside the function body, so it generates no event.
     const CLIPPED: &str = r#"
 function clip
@@ -113,10 +113,10 @@ end Clipped;
         .compile_str(CLIPPED, "MlirClipped.mo")
         .unwrap_or_else(|error| panic!("Clipped compiles: {error:?}"));
     let error = rumoca::render_target_files(&compiled, "Clipped", "mlir", None)
-        .expect_err("the lowering does not yet pass an in-row conditional through");
+        .expect_err("the MLIR template does not yet print a selected region");
     let message = format!("{error:#}");
     assert!(
-        message.contains("unsupported-feature:scalar.derivative_rhs"),
+        message.contains("unsupported-feature:mlir.op.FunctionConditional"),
         "{message}"
     );
 }
