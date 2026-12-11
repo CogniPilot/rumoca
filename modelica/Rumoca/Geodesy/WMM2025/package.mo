@@ -5,10 +5,6 @@ package WMM2025
 
   constant Integer MaximumDegree = 12;
   constant Real pi = 3.1415926535897932384626433832795;
-  constant Real Wgs84A_m = 6378137.0;
-  constant Real Wgs84Flattening = 1.0 / 298.257223563;
-  constant Real Wgs84EccentricitySquared =
-    Wgs84Flattening * (2.0 - Wgs84Flattening);
   constant Real GeomagneticReferenceRadius_m = 6371200.0;
   // NOAA WMM.COF, epoch 2025.0. Hoisted to package scope so Modelica
   // runtimes materialize the immutable table once rather than rebuilding a
@@ -117,11 +113,7 @@ package WMM2025
   protected
     Real latitudeGeodetic_rad;
     Real longitude_rad;
-    Real sinLatitudeGeodetic;
-    Real cosLatitudeGeodetic;
-    Real primeVerticalRadius_m;
-    Real cylindricalRadius_m;
-    Real z_m;
+    Real ecef_m[3];
     Real radius_m;
     Real latitudeSpherical_rad;
     Real sinLatitudeSpherical;
@@ -148,17 +140,11 @@ package WMM2025
   algorithm
     latitudeGeodetic_rad := latitude_deg * pi / 180.0;
     longitude_rad := longitude_deg * pi / 180.0;
-    sinLatitudeGeodetic := sin(latitudeGeodetic_rad);
-    cosLatitudeGeodetic := cos(latitudeGeodetic_rad);
-    primeVerticalRadius_m := Wgs84A_m / sqrt(1.0
-      - Wgs84EccentricitySquared * sinLatitudeGeodetic
-        * sinLatitudeGeodetic);
-    cylindricalRadius_m := (primeVerticalRadius_m + altitudeEllipsoid_m)
-      * cosLatitudeGeodetic;
-    z_m := (primeVerticalRadius_m * (1.0 - Wgs84EccentricitySquared)
-      + altitudeEllipsoid_m) * sinLatitudeGeodetic;
-    radius_m := sqrt(cylindricalRadius_m * cylindricalRadius_m + z_m * z_m);
-    latitudeSpherical_rad := asin(z_m / radius_m);
+    ecef_m := Rumoca.Geodesy.wgs84Ecef(Rumoca.Geodesy.GeodeticOrigin(
+      latitude_deg=latitude_deg, longitude_deg=longitude_deg,
+      altitude_m=altitudeEllipsoid_m));
+    radius_m := sqrt(ecef_m * ecef_m);
+    latitudeSpherical_rad := asin(ecef_m[3] / radius_m);
     sinLatitudeSpherical := sin(latitudeSpherical_rad);
     cosLatitudeSpherical := cos(latitudeSpherical_rad);
     deltaYear := decimalYear - 2025.0;
