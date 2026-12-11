@@ -122,6 +122,100 @@ fn expansion_cost(op: &LinearOp) -> Option<usize> {
         }
         // Typed bodies reserve their scalar storage and domain work separately.
         LinearOp::PureCall { .. } => Some(0),
+        LinearOp::FunctionConditional { program, .. } => selected_cost(program),
+        _ => None,
+    }
+}
+
+/// The work of a selected operation Solve IR issued directly in the row: the
+/// scalar operations of every arm. `None` when an arm holds an operation no
+/// scalar template prints, so the row stays unlowerable.
+fn selected_cost(program: &rumoca_ir_solve::FunctionConditionalProgram) -> Option<usize> {
+    program
+        .arms
+        .iter()
+        .flat_map(|arm| [&arm.condition, &arm.result])
+        .chain(std::iter::once(&program.fallback))
+        .flatten()
+        .try_fold(1usize, |total, op| total.checked_add(selected_op_cost(op)?))
+}
+
+/// The selected operation `op` with every arm lowered: a range load of
+/// captures becomes one scalar load per capture, and a nested selection is
+/// lowered in turn. It keeps its registers.
+fn lowered_selection(op: &LinearOp) -> Option<LinearOp> {
+    let LinearOp::FunctionConditional {
+        dst_start,
+        capture_start,
+        program,
+    } = op
+    else {
+        return None;
+    };
+    let arms = program
+        .arms
+        .iter()
+        .map(|arm| {
+            Some((
+                lowered_region(&arm.condition)?,
+                lowered_region(&arm.result)?,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let fallback = lowered_region(&program.fallback)?;
+    let widths = program.target_widths.clone();
+    let program = match program.owner {
+        Some(owner) => rumoca_ir_solve::FunctionConditionalProgram::checked_owned(
+            owner,
+            program.capture_count,
+            widths,
+            arms,
+            fallback,
+        ),
+        None => rumoca_ir_solve::FunctionConditionalProgram::checked(
+            program.capture_count,
+            widths,
+            arms,
+            fallback,
+        ),
+    }
+    .ok()?;
+    Some(LinearOp::FunctionConditional {
+        dst_start: *dst_start,
+        capture_start: *capture_start,
+        program: std::sync::Arc::new(program),
+    })
+}
+
+fn lowered_region(region: &[LinearOp]) -> Option<Vec<LinearOp>> {
+    let mut lowered = Vec::with_capacity(region.len());
+    for op in region {
+        match op {
+            LinearOp::LoadFunctionConditionalCaptureRange {
+                dst_start,
+                index_start,
+                count,
+            } => {
+                for offset in 0..*count {
+                    lowered.push(LinearOp::LoadFunctionConditionalCapture {
+                        dst: dst_start.checked_add(Reg::try_from(offset).ok()?)?,
+                        index: index_start.checked_add(offset)?,
+                    });
+                }
+            }
+            LinearOp::FunctionConditional { .. } => lowered.push(lowered_selection(op)?),
+            _ => lowered.push(op.clone()),
+        }
+    }
+    Some(lowered)
+}
+
+fn selected_op_cost(op: &LinearOp) -> Option<usize> {
+    match op {
+        LinearOp::LoadFunctionConditionalCapture { .. } => Some(1),
+        LinearOp::LoadFunctionConditionalCaptureRange { count, .. } => Some(*count),
+        LinearOp::FunctionConditional { program, .. } => selected_cost(program),
+        _ if is_scalar_op(op) => expansion_cost(op),
         _ => None,
     }
 }
@@ -739,6 +833,10 @@ impl Lowering<'_> {
                 &mut self.budget,
             )
             .call_site(*dst_start, input_starts, site)?,
+            // A branch Solve IR issued in the row itself. It keeps its
+            // registers; its arms are lowered to the scalar forms the
+            // templates print. Admission checked what the arms hold.
+            LinearOp::FunctionConditional { .. } => self.out.push(lowered_selection(op)?),
             _ => return None,
         }
         Some(())
