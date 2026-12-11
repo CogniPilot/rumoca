@@ -185,7 +185,7 @@ pub use initialization::{InitializationSolveSystem, InitializationSystemInput};
 /// equation occurrence names its declaring class instead of a scope id.
 /// 97 carries the assigned states a pure call hands over and receives, so a
 /// record field is checked where it is read (#686).
-pub const SOLVE_SCHEMA_VERSION: u16 = 97;
+pub const SOLVE_SCHEMA_VERSION: u16 = 98;
 
 pub fn source_span_from_offsets(source: u64, start: usize, end: usize) -> Span {
     Span::from_offsets(SourceId(source), start, end)
@@ -987,6 +987,9 @@ pub struct SolveProblem {
     pub discrete: DiscreteSolveSystem,
     pub events: SolveEventPartition,
     pub clocks: SolveClockPartition,
+    /// The arithmetic every row program is evaluated in (its Real format and
+    /// Integer domain), issued at lowering from the compile request.
+    pub row_arithmetic: SolveArithmeticProfile,
 }
 
 #[derive(Deserialize)]
@@ -1002,6 +1005,7 @@ struct SolveProblemWire {
     discrete: DiscreteSolveSystem,
     events: SolveEventPartition,
     clocks: SolveClockPartition,
+    row_arithmetic: SolveArithmeticProfile,
 }
 
 impl Default for SolveProblem {
@@ -1017,6 +1021,7 @@ impl Default for SolveProblem {
             discrete: DiscreteSolveSystem::default(),
             events: SolveEventPartition::default(),
             clocks: SolveClockPartition::default(),
+            row_arithmetic: SolveArithmeticProfile::BINARY64,
         }
     }
 }
@@ -1045,6 +1050,7 @@ impl<'de> Deserialize<'de> for SolveProblem {
             discrete: wire.discrete,
             events: wire.events,
             clocks: wire.clocks,
+            row_arithmetic: wire.row_arithmetic,
         };
         problem
             .continuous

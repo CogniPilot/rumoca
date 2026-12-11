@@ -691,6 +691,7 @@ fn representative_solve_problem_fixture() -> SolveProblem {
         discrete: representative_discrete_system(),
         events: representative_event_partition(),
         clocks: representative_clock_partition(),
+        row_arithmetic: SolveArithmeticProfile::BINARY64,
     }
 }
 

@@ -373,6 +373,7 @@ mod replaceable_function_selection;
 mod replaceable_package_members;
 mod requested_states;
 mod root_time_event_coincidence;
+mod row_arithmetic_profile;
 mod sample_tick_pulses;
 mod sampled_extrema_conditions;
 mod sampled_integral_consistency;

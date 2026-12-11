@@ -122,6 +122,9 @@ pub(crate) fn lower_solve_problem(
         discrete,
         events,
         clocks: clocks.partition,
+        // One arithmetic for the problem: its rows are evaluated in the
+        // profile the compile request issued for its calls.
+        row_arithmetic: pure_calls.arithmetic(),
     };
     solve::validate_problem_call_references(&problem, &pure_calls)?;
     crate::proven_tearing::retear_unproven_blocks(&mut problem).map_err(eval_error)?;
