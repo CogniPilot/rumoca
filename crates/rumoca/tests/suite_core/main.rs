@@ -400,6 +400,7 @@ mod sampled_integral_consistency;
 mod sampled_timer_accuracy;
 mod selected_package_vectorization;
 mod semi_linear_zero_flow;
+mod shared_default_replaceable_functions;
 mod sign_integer_result;
 mod stage_past_root_surface;
 mod state_coordinate_sources;

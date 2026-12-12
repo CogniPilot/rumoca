@@ -177,6 +177,33 @@ fn exact_function_exposure(
             ));
         }
     }
+    // MLS 7.3/12.4: each replaceable function is its own element. When two
+    // of the owner's functions select the same implementation (two
+    // replaceable functions sharing one default), the declaration the call
+    // names is the exposure; the others are not ambiguous with it.
+    if exposures.len() > 1 && exposures.contains(&current_target) {
+        return Ok(current_target);
+    }
+    // Resolve may have taken the call to the shared implementation rather
+    // than to the declaration; the call's last part still names that
+    // declaration (`world.air` is the function `air`), so it settles which
+    // exposure the call makes.
+    if exposures.len() > 1
+        && let Some(leaf) = component_ref.parts().last()
+    {
+        let named: Vec<rumoca_core::DefId> = exposures
+            .iter()
+            .copied()
+            .filter(|exposure| {
+                ctx.class_index
+                    .get(*exposure)
+                    .is_some_and(|class| class.name.text.as_ref() == leaf.ident.as_str())
+            })
+            .collect();
+        if let [exposure] = named.as_slice() {
+            return Ok(*exposure);
+        }
+    }
     if current_target != implementation {
         exposures.insert(current_target);
     }
