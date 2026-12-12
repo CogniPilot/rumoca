@@ -1468,9 +1468,12 @@ end FmiLsStrings;
     let run = |driver: &Path| {
         Command::new(driver)
             .args([token.as_str(), label.as_str()])
+            // Out-of-bounds reads are what this row checks, not leaks. LeakSanitizer
+            // needs ptrace and aborts fatally in containers that deny it, which
+            // would fail the row for a reason unrelated to the decoder.
             .env(
                 "ASAN_OPTIONS",
-                "detect_leaks=1:halt_on_error=1:abort_on_error=0",
+                "detect_leaks=0:halt_on_error=1:abort_on_error=0",
             )
             .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
             .output()
