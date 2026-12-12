@@ -74,3 +74,98 @@ fn the_whole_binding_is_one_update_with_both_elements() {
         "one update assigns both elements of g: {widths:?}"
     );
 }
+
+/// The rendered initialization computes the call's value, not only a program
+/// that compiles: c-ode's `init_params`, from the declared defaults, gives
+/// g = doubled({1, 2}) = {2, 4} for both bindings.
+#[test]
+fn the_rendered_c_ode_initialization_gives_the_called_array() {
+    for model in ["ArrayParameterCall.Whole", "ArrayParameterCall.PerElement"] {
+        let files = rumoca::render_target_files(&compiled(model), model, "c-ode", None)
+            .unwrap_or_else(|error| panic!("{model} on c-ode: {error:#}"));
+        let work = tempfile::tempdir().expect("work directory");
+        let mut units = Vec::new();
+        let mut header = None;
+        for file in &files {
+            let path = work.path().join(&file.path);
+            std::fs::create_dir_all(path.parent().expect("rendered file directory")).unwrap();
+            std::fs::write(&path, &file.content).unwrap();
+            if file.path.ends_with(".c") {
+                units.push(path);
+            } else if file.path.ends_with("_ode.h") {
+                header = Some(path);
+            }
+        }
+        let header = header.unwrap_or_else(|| panic!("{model}: rendered c-ode header"));
+        let prefix = header
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix("_ode.h"))
+            .expect("header named <model>_ode.h")
+            .to_string();
+        let driver = INIT_DRIVER
+            .replace("@HEADER@", &format!("{prefix}_ode.h"))
+            .replace(
+                "@P_LEN@",
+                &format!("RUMOCA_{}_P_LEN", prefix.to_uppercase()),
+            )
+            .replace("@M@", &prefix);
+        let input = work.path().join("init.c");
+        let binary = work.path().join("init");
+        std::fs::write(&input, driver).unwrap();
+        let compilation = std::process::Command::new("cc")
+            .args([
+                "-std=c11",
+                "-ffp-contract=off",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+            ])
+            .arg(format!(
+                "-I{}",
+                header.parent().expect("header directory").display()
+            ))
+            .arg(&input)
+            .args(&units)
+            .args(["-lm", "-o"])
+            .arg(&binary)
+            .output()
+            .expect("run cc");
+        assert!(
+            compilation.status.success(),
+            "{model}: {}",
+            String::from_utf8_lossy(&compilation.stderr)
+        );
+        let run = std::process::Command::new(&binary)
+            .output()
+            .expect("run the driver");
+        assert!(run.status.success(), "{model}: {run:?}");
+        // Windows writes stdout in text mode, so a line ends in CRLF there.
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+            "g 2 4\n",
+            "{model}"
+        );
+    }
+}
+
+/// Copies the declared defaults, runs the parameter initialization and prints
+/// both elements of g.
+const INIT_DRIVER: &str = r#"
+#include <stdio.h>
+#include <string.h>
+#include "@HEADER@"
+int main(void) {
+    double p[@P_LEN@];
+    memcpy(p, @M@_default_p, sizeof p);
+    if (@M@_init_params(p) != 0) {
+        return 2;
+    }
+    int g = @M@_p_slot("g");
+    if (g < 0) {
+        return 3;
+    }
+    printf("g %.17g %.17g\n", p[g], p[g + 1]);
+    return 0;
+}
+"#;
