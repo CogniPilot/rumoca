@@ -270,20 +270,19 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
             extent: contraction.extent,
             span,
         };
-        // The retirement assertion for the loop-fission pass this node
-        // replaced: with the intermediate carried from the checked DAE, no
-        // emitted body may still hold a split the recognizer can find.
-        #[cfg(debug_assertions)]
-        {
-            let split = fission_contraction_body(&body, &contraction.rhs_outer, &product);
-            assert!(
-                split.is_none(),
-                "contraction body still fissions after the composed contraction \
-                 carried its intermediate: {}",
-                split
-                    .as_ref()
-                    .map_or_else(String::new, ContractionFission::describe)
-            );
+        // The retirement check for the loop-fission pass this node replaced:
+        // with the intermediate carried from the checked DAE, no emitted body
+        // may still hold a split the recognizer can find. It runs in every
+        // build and refuses by name, so a body that still splits stops the
+        // lowering instead of running on with an unbounded body.
+        if let Some(split) = fission_contraction_body(&body, &contraction.rhs_outer, &product) {
+            return Err(GalecTargetError::LoweringInternal {
+                detail: format!(
+                    "contraction body still fissions after the composed contraction \
+                     carried its intermediate: {}",
+                    ContractionFission::describe(&split)
+                ),
+            });
         }
         if let Some(fill) = intermediate {
             self.pending_prefix_statements.push(contraction_loop(

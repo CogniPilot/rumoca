@@ -2,7 +2,6 @@
 
 mod composed_contraction;
 mod contraction;
-#[cfg(debug_assertions)]
 mod contraction_fission;
 mod materialized_contraction;
 mod selector_axis;
@@ -13,7 +12,6 @@ use composed_contraction::{
     composed_left_contraction, intermediate_element,
 };
 use contraction::{TensorContraction, contraction_indices, sum_terms, tensor_contraction};
-#[cfg(debug_assertions)]
 use contraction_fission::{ContractionFission, fission_contraction_body};
 pub(in crate::lower) use selector_axis::{AxisBounds, collapse_selector_axes};
 
