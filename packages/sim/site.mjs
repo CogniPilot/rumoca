@@ -47,6 +47,19 @@ export const librarySounds = Object.freeze([
     address: "new URL('./assets/audio/dark-rainy-night.mp3',import.meta.url)"},
 ]);
 
+// The Hobie 16's rigging as James picked it (Dec 7, "Both"): its jib sheets
+// were a braid of mostly cream on a white base and read as white flashes at
+// a distance, and the stainless traveler fittings beside the mainsheet were
+// glossy enough to flip from dark to white between frames. The jib sheets are
+// solid red rope with a darker tracer, and the deck hardware's metal is rougher.
+export const hobieJibSheetRed = 0xb5372c;
+const hobieJibSheetHex = '0x' + hobieJibSheetRed.toString(16);
+export const hobieRigging = Object.freeze([
+  {what: 'the jib sheet colour', from: 'const sheetColor=0xd6c388;', to: 'const sheetColor=' + hobieJibSheetHex + ';'},
+  {what: 'the jib sheet tracer', from: "color===mainSheetColor?'#4f4c52':", to: "color===mainSheetColor?'#4f4c52':color===" + hobieJibSheetHex + "?'#6a1a14':"},
+  {what: 'the deck hardware metal roughness', from: 'roughness:metal>.5?.31:.63', to: 'roughness:metal>.5?.58:.63'},
+]);
+
 // Not published: the basin's propeller page and the wind tunnel, with their
 // data, the recordings and sounds the library publishes, and any hidden file.
 const unpublished = [/(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
@@ -174,6 +187,8 @@ export async function describeSite({ocean, generated, runtime, microduck, gzippe
     edited(module, "with the library's address of " + file, text =>
       replaceOnce(text, address, address.replace('./assets/audio/' + file, '../library/' + library), 'address of ' + file));
   }
+  edited('board/boat.mjs', 'with the Hobie 16 rigging James picked', text =>
+    hobieRigging.reduce((edited, {what, from, to}) => replaceOnce(edited, from, to, what), text));
   // The checkout's link to its licence, from where the notices are published.
   add('board/UPSTREAM-NOTICES.md', {source: 'ocean-web', text: async () =>
     replaceOnce(await readFile(join(viewer, 'board/UPSTREAM-NOTICES.md'), 'utf8'), '](../../LICENSE)', '](../LICENSE-ocean_web)', 'licence link')});

@@ -204,6 +204,41 @@ try {
   }
   started.push(await startRollers());
 
+  // The Hobie 16's rigging as James picked it: in the running scene the jib
+  // sheets' braid is red throughout (it was mostly cream, and read as white
+  // flashes), and the deck hardware's steel is rough enough not to flip from
+  // dark to white between frames. The page shares its own boat under mpdebug=1.
+  async function checkHobieRigging() {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    await enroll(page);
+    await page.goto(origin + prefix + 'sim/?boat=Hobie16&spawn=launch&mpdebug=1');
+    await page.waitForFunction(() => globalThis.oceanOwnBoat, null, {timeout: 400000, polling: 700});
+    const rigging = await page.evaluate(() => {
+      const steel = 0xacb7bb, roughness = [];
+      let jib;
+      globalThis.oceanOwnBoat.group.traverse(object => {
+        if (!object.isMesh) return;
+        if (object.name === 'Jib sheets') jib = object.material;
+        for (const material of [object.material].flat()) if (material?.color?.getHex() === steel) roughness.push(material.roughness);
+      });
+      const canvas = jib?.map?.image;
+      if (!canvas?.getContext) return {jib: Boolean(jib), roughness};
+      const {data} = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      let red = 0;
+      for (let at = 0; at < data.length; at += 4) if (data[at] - data[at + 1] > 60 && data[at] - data[at + 2] > 60) red++;
+      return {jib: true, red: red / (data.length / 4), roughness};
+    });
+    assert.ok(rigging.jib, 'the Hobie has its jib sheets');
+    assert.ok(rigging.red > 0.95, 'the jib sheets are red rope throughout (red fraction ' + rigging.red + ')');
+    assert.ok(rigging.roughness.length > 0, 'the Hobie has its deck hardware steel');
+    assert.ok(rigging.roughness.every(value => value >= 0.5), 'the deck hardware steel is rough (' + rigging.roughness.join(', ') + ')');
+    await context.close();
+    return 'the Hobie 16 has red jib sheets (' + (100 * rigging.red).toFixed(1) + '% red) and rough deck hardware ('
+      + Math.min(...rigging.roughness) + ' or more)';
+  }
+  started.push(await checkHobieRigging());
+
   // The model basin opens on its own page from the same static files: its two
   // components, the hull and the experiment records, and its clock runs.
   async function startBasin() {
