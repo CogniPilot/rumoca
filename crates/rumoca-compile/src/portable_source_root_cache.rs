@@ -183,19 +183,25 @@ pub fn write_portable_source_root_cache(
 /// Parse `roots` and write a cache of only the documents a strict compile
 /// of `model` reads (`Session::strict_target_source_files`). A client loading
 /// it compiles `model` exactly as from the whole roots, without loading the
-/// rest. A model that isn't a class in the roots is refused by name.
+/// rest.
+///
+/// `entries` are files the client supplies itself (an editable example and
+/// its neighbours): they're read to find the closure but left out of the
+/// cache. A model that is in neither the roots nor the entries, or an entry
+/// that doesn't parse, is refused by name.
 pub fn write_model_source_root_cache(
     output: &Path,
     roots: &[PortableSourceRoot],
     model: &str,
+    entries: &[PathBuf],
 ) -> Result<PortableSourceRootCacheReport> {
-    write_source_root_cache(output, roots, Some(model))
+    write_source_root_cache(output, roots, Some((model, entries)))
 }
 
 fn write_source_root_cache(
     output: &Path,
     roots: &[PortableSourceRoot],
-    model: Option<&str>,
+    model: Option<(&str, &[PathBuf])>,
 ) -> Result<PortableSourceRootCacheReport> {
     let mut files = Vec::new();
     let mut issues = Vec::new();
@@ -221,11 +227,14 @@ fn write_source_root_cache(
         }
     }
 
-    if let Some(model) = model {
-        definitions = model_closure(definitions, model)?;
+    if let Some((model, entries)) = model {
+        definitions = model_closure(definitions, &parse_entries(entries)?, model)?;
     }
 
-    if definitions.is_empty() {
+    // A model's cache is written even when empty: it then says the model
+    // reads none of the roots, which a client can rely on. Only a whole-roots
+    // cache with nothing in it is left unwritten.
+    if definitions.is_empty() && model.is_none() {
         if output.is_file() {
             fs::remove_file(output)
                 .with_context(|| format!("failed to remove stale {}", output.display()))?;
@@ -265,30 +274,50 @@ fn write_source_root_cache(
     })
 }
 
-/// The documents among `documents` that a strict compile of `model` reads.
+/// The entry files, parsed under their own `entry:` URIs so none can be
+/// mistaken for a root document.
+fn parse_entries(entries: &[PathBuf]) -> Result<Vec<ParsedSourceDocument>> {
+    entries
+        .iter()
+        .map(|path| {
+            let source = fs::read_to_string(path)
+                .with_context(|| format!("failed to read entry {}", path.display()))?;
+            ParsedSourceDocument::parse(format!("entry:{}", path.display()), source)
+                .with_context(|| format!("entry {} does not parse", path.display()))
+        })
+        .collect()
+}
+
+/// The root documents among `documents` that a strict compile of `model`
+/// reads, with `entries` loaded beside them and left out of the result.
 fn model_closure(
     documents: Vec<ParsedSourceDocument>,
+    entries: &[ParsedSourceDocument],
     model: &str,
 ) -> Result<Vec<ParsedSourceDocument>> {
     let mut session = crate::Session::new(crate::SessionConfig::default());
-    session.add_in_memory_parsed_batch(documents.clone());
+    session.add_in_memory_parsed_batch(documents.iter().chain(entries).cloned().collect());
     let files: std::collections::BTreeSet<String> = session
         .strict_target_source_files(model)?
         .into_iter()
         .collect();
     ensure!(
         !files.is_empty(),
-        "{model} is not a class in these source roots"
+        "{model} is not a class in these source roots or entries"
     );
+    let from_entries = entries
+        .iter()
+        .filter(|entry| files.contains(entry.uri()))
+        .count();
     let kept: Vec<_> = documents
         .into_iter()
         .filter(|document| files.contains(document.uri()))
         .collect();
     ensure!(
-        kept.len() == files.len(),
-        "{model} reads {} files, but only {} are documents of these source roots",
+        kept.len() + from_entries == files.len(),
+        "{model} reads {} files, but only {} are documents of these source roots or entries",
         files.len(),
-        kept.len()
+        kept.len() + from_entries
     );
     Ok(kept)
 }
@@ -520,7 +549,7 @@ mod tests {
         write_portable_source_root_cache(&whole, std::slice::from_ref(&spec)).unwrap();
         assert_eq!(has_trees(&read(&whole)), [false, false]);
         let scoped = temp.path().join("plant.bin.gz");
-        write_model_source_root_cache(&scoped, &[spec], "Lib.Plant").unwrap();
+        write_model_source_root_cache(&scoped, &[spec], "Lib.Plant", &[]).unwrap();
         assert_eq!(has_trees(&read(&scoped)), [true, true]);
     }
 
@@ -680,7 +709,7 @@ mod tests {
         let spec = PortableSourceRoot::new("lib", &root).unwrap();
         let output = temp.path().join("plant.bin.gz");
         let report =
-            write_model_source_root_cache(&output, std::slice::from_ref(&spec), "Lib.Plant")
+            write_model_source_root_cache(&output, std::slice::from_ref(&spec), "Lib.Plant", &[])
                 .unwrap();
         assert!(report.wrote_cache);
         let mut bytes = Vec::new();
@@ -693,10 +722,81 @@ mod tests {
             .map(|document| document.uri().to_owned())
             .collect();
         assert_eq!(uris, ["lib/Gain.mo", "lib/Plant.mo", "lib/package.mo"]);
-        let missing = write_model_source_root_cache(&output, &[spec], "Lib.Missing").unwrap_err();
+        let missing =
+            write_model_source_root_cache(&output, &[spec], "Lib.Missing", &[]).unwrap_err();
         assert!(
             format!("{missing:#}").contains("Lib.Missing is not a class"),
             "{missing:#}"
+        );
+    }
+
+    #[test]
+    fn model_cache_leaves_out_the_entries_the_client_supplies() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("Lib");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("package.mo"), "package Lib end Lib;").unwrap();
+        fs::write(
+            root.join("Gain.mo"),
+            "within Lib; block Gain parameter Real k = 2; end Gain;",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Unused.mo"),
+            "within Lib; model Unused Real y; equation y = 1; end Unused;",
+        )
+        .unwrap();
+        let example = temp.path().join("Example.mo");
+        fs::write(
+            &example,
+            "model Example Lib.Gain g; Real x(start = 1); equation der(x) = -g.k * x; end Example;",
+        )
+        .unwrap();
+        let spec = PortableSourceRoot::new("lib", &root).unwrap();
+        let output = temp.path().join("example.bin.gz");
+        write_model_source_root_cache(
+            &output,
+            std::slice::from_ref(&spec),
+            "Example",
+            std::slice::from_ref(&example),
+        )
+        .unwrap();
+        let mut bytes = Vec::new();
+        GzDecoder::new(fs::File::open(&output).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
+        let uris: Vec<_> = decode_source_root_snapshot(&bytes)
+            .unwrap()
+            .iter()
+            .map(|document| document.uri().to_owned())
+            .collect();
+        assert_eq!(uris, ["lib/Gain.mo", "lib/package.mo"]);
+        // A model that reads none of the roots still gets its (empty) cache.
+        let alone = temp.path().join("Alone.mo");
+        fs::write(
+            &alone,
+            "model Alone Real x(start = 1); equation der(x) = -x; end Alone;",
+        )
+        .unwrap();
+        let empty = temp.path().join("alone.bin.gz");
+        let report =
+            write_model_source_root_cache(&empty, std::slice::from_ref(&spec), "Alone", &[alone])
+                .unwrap();
+        assert!(report.wrote_cache && report.definition_count == 0);
+        let mut bytes = Vec::new();
+        GzDecoder::new(fs::File::open(&empty).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert!(decode_source_root_snapshot(&bytes).unwrap().is_empty());
+        // An entry that doesn't parse is refused by name.
+        let broken = temp.path().join("Broken.mo");
+        fs::write(&broken, "model").unwrap();
+        let refusal =
+            write_model_source_root_cache(&output, &[spec], "Example", &[example, broken])
+                .unwrap_err();
+        assert!(
+            format!("{refusal:#}").contains("Broken.mo does not parse"),
+            "{refusal:#}"
         );
     }
 

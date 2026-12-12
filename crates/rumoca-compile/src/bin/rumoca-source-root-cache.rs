@@ -12,11 +12,12 @@ use rumoca_compile::source_roots::{
 fn main() -> Result<()> {
     let Args {
         model,
+        entries,
         output,
         roots,
     } = parse_args(std::env::args_os().skip(1))?;
     let report = match &model {
-        Some(model) => write_model_source_root_cache(&output, &roots, model)?,
+        Some(model) => write_model_source_root_cache(&output, &roots, model, &entries)?,
         None => write_portable_source_root_cache(&output, &roots)?,
     };
     for issue in report.issues {
@@ -51,11 +52,14 @@ fn main() -> Result<()> {
 struct Args {
     /// Only the documents a strict compile of this model reads.
     model: Option<String>,
+    /// Files the client supplies itself: read for the closure, not cached.
+    entries: Vec<PathBuf>,
     output: PathBuf,
     roots: Vec<PortableSourceRoot>,
 }
 
-const USAGE: &str = "usage: rumoca-source-root-cache [--model CLASS] OUTPUT [KEY PATH]...";
+const USAGE: &str =
+    "usage: rumoca-source-root-cache [--model CLASS [--entry FILE]...] OUTPUT [KEY PATH]...";
 
 fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Args> {
     let mut args = args.peekable();
@@ -70,6 +74,14 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Args> {
     } else {
         None
     };
+    let mut entries = Vec::new();
+    while args.peek().is_some_and(|arg| arg == "--entry") {
+        args.next();
+        entries.push(PathBuf::from(args.next().context(USAGE)?));
+    }
+    if !entries.is_empty() && model.is_none() {
+        bail!("--entry needs --model");
+    }
     let output = args.next().map(PathBuf::from).context(USAGE)?;
     let mut roots = Vec::new();
     while let Some(key) = args.next() {
@@ -86,6 +98,7 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Args> {
     }
     Ok(Args {
         model,
+        entries,
         output,
         roots,
     })
@@ -99,6 +112,7 @@ mod tests {
     fn parses_output_and_source_root_pairs() {
         let Args {
             model,
+            entries,
             output,
             roots,
         } = parse_args(
@@ -108,6 +122,7 @@ mod tests {
         )
         .expect("parse args");
         assert_eq!(model, None);
+        assert!(entries.is_empty());
         assert_eq!(output, PathBuf::from("cache.bin.gz"));
         assert_eq!(roots.len(), 2);
         assert_eq!(roots[0].key(), "msl");
@@ -125,6 +140,31 @@ mod tests {
         assert_eq!(args.model.as_deref(), Some("Lib.Plant"));
         assert_eq!(args.output, PathBuf::from("plant.bin.gz"));
         assert!(parse_args(["--model"].into_iter().map(OsString::from)).is_err());
+        let args = parse_args(
+            [
+                "--model",
+                "Example",
+                "--entry",
+                "a.mo",
+                "--entry",
+                "b.mo",
+                "out.bin.gz",
+                "lib",
+                "/tmp/lib",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        )
+        .expect("parse args");
+        assert_eq!(args.entries, [PathBuf::from("a.mo"), PathBuf::from("b.mo")]);
+        assert!(
+            parse_args(
+                ["--entry", "a.mo", "out.bin.gz", "lib", "/tmp/lib"]
+                    .into_iter()
+                    .map(OsString::from)
+            )
+            .is_err()
+        );
     }
 
     #[test]

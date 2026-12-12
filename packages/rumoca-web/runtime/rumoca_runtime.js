@@ -53,6 +53,17 @@ export function createSourceRootCacheResolver({ manifestUrl, fetchImpl = fetch }
   }
 
   return {
+    // The cache of only the library files a staged scenario's model reads
+    // (with their parsed trees), or '' when the scenario has none.
+    async closureUrlFor(scenario) {
+      const name = trimMaybeString(scenario);
+      if (!name) {
+        return '';
+      }
+      const { url, payload } = await loadManifest();
+      const closure = trimMaybeString(payload?.scenarios?.[name]);
+      return closure ? new URL(encodeUrlPath(closure), url).href : '';
+    },
     async cacheUrlFor(sourceRoots) {
       const roots = normalizeStringArray(sourceRoots);
       if (roots.length === 0) {

@@ -389,6 +389,11 @@
         return sourceRootCacheResolverPromise;
     }
 
+    async function loadScenarioClosureUrl(scenario) {
+        const resolver = await loadSourceRootCacheResolver();
+        return resolver.closureUrlFor(scenario);
+    }
+
     async function loadSourceRootCacheUrlForRoots(sourceRoots) {
         if (sourceRoots.length === 0) {
             return '';
@@ -2429,14 +2434,35 @@ self.onmessage = async (event) => {
                 }
                 return sourceRoots;
             },
+            // An unedited example compiles from its scenario's closure: only
+            // the library files its model reads, already parsed. The reader's
+            // first edit switches the widget, for good, to the whole-roots
+            // cache, so anything they add resolves and completes. Nothing is
+            // retried on an error, so no error is hidden or reported twice.
             sourceRootCacheUrl(wasm) {
+                const unedited = !widget.wholeSourceRoots
+                    && (sourceLoading || editor.getValue() === originalSource);
+                if (!unedited) {
+                    widget.wholeSourceRoots = true;
+                }
+                const mode = unedited ? 'closure' : 'whole';
+                if (widget.sourceRootCacheMode !== mode) {
+                    widget.sourceRootCacheMode = mode;
+                    widget.sourceRootCacheUrlPromise = null;
+                }
                 if (!widget.sourceRootCacheUrlPromise) {
-                    widget.sourceRootCacheUrlPromise = widget.sourceRootPaths(wasm)
-                        .then(loadSourceRootCacheUrlForRoots)
-                        .catch((error) => {
-                            widget.sourceRootCacheUrlPromise = null;
-                            throw error;
-                        });
+                    widget.sourceRootCacheUrlPromise = (async () => {
+                        const closure = mode === 'closure'
+                            ? await loadScenarioClosureUrl(scenarioWorkspacePath())
+                            : '';
+                        // Which library the widget's session loads: the example's
+                        // closure, or the whole roots.
+                        container.dataset.sourceRoots = closure ? 'closure' : 'whole';
+                        return closure || loadSourceRootCacheUrlForRoots(await widget.sourceRootPaths(wasm));
+                    })().catch((error) => {
+                        widget.sourceRootCacheUrlPromise = null;
+                        throw error;
+                    });
                 }
                 return widget.sourceRootCacheUrlPromise;
             },
