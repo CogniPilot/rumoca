@@ -588,3 +588,52 @@ end DerivedDerivative;"#;
         );
     }
 }
+
+/// A clock intermediate that is constant only by folding (`noEvent(c > .5 and
+/// v*v > .01)` with a constant `c = 0`) lowers to a literal row, so the C
+/// profile's seeded-literal check admits it (the Ocean world's `hasExternalGate`).
+#[test]
+fn a_constant_clock_intermediate_folds_to_the_literal_the_c_profile_admits() {
+    let source = r#"
+model ConstantGate
+  constant Real externalCourse = 0;
+  discrete Real gate[2](each start=0, each fixed=true);
+  Boolean hasGate;
+  discrete Real count(start=0, fixed=true);
+equation
+  hasGate = noEvent(externalCourse > .5 and gate*gate > .01);
+  when sample(0, .05) then
+    gate = {pre(gate[1]) + 1, 0};
+    count = pre(count) + (if hasGate then 1 else 0);
+  end when;
+end ConstantGate;
+"#;
+    let compiled = Compiler::new()
+        .model("ConstantGate")
+        .compile_str(source, "ConstantGate.mo")
+        .unwrap();
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    let intermediates = &problem.discrete.clock_partition_intermediates;
+    assert_eq!(
+        problem.discrete.clock_partition_intermediate_targets.len(),
+        1
+    );
+    assert_eq!(intermediates.finite_literal_output(0), Some(0.0));
+    rumoca_sim::lower_fmi_c_export_component(&compiled.dae)
+        .unwrap()
+        .into_codegen_view()
+        .try_c()
+        .expect("a folded constant intermediate is a seeded literal");
+
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.2,
+            dt: Some(0.05),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    session.advance_to(0.2).unwrap();
+    assert_eq!(session.state().unwrap().values["count"], 0.0);
+}

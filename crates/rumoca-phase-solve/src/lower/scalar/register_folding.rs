@@ -2,10 +2,11 @@
 //!
 //! A fold issues no op only when the folded result is bitwise the value the
 //! op would compute for every operand value: an operation on two literal
-//! registers, `x * 1`, `1 * x`, `x / 1`, `x - (+0)`, and `-(-x)`. `x + 0` is not
-//! folded, because `-0 + 0` is `+0`, and a product with a literal zero factor is
-//! not folded here, because `0 * x` is NaN for a non-finite `x`; only the
-//! structural incidence proof may drop such a term (see `sparse_product`).
+//! registers (arithmetic, or a comparison no event observes), `x * 1`,
+//! `1 * x`, `x / 1`, `x - (+0)`, and `-(-x)`. `x + 0` is not folded, because
+//! `-0 + 0` is `+0`, and a product with a literal zero factor is not folded
+//! here, because `0 * x` is NaN for a non-finite `x`; only the structural
+//! incidence proof may drop such a term (see `sparse_product`).
 
 use super::*;
 
@@ -61,6 +62,18 @@ impl<'dae> ScalarCompiler<'_, 'dae> {
                 }
                 dae::BinaryOperator::Divide | dae::BinaryOperator::ElementwiseDivide => {
                     left / right
+                }
+                // A relation an event observes keeps its Compare: its memory and
+                // root plan are issued from that op, even on literal operands.
+                comparison @ (dae::BinaryOperator::Equal
+                | dae::BinaryOperator::NotEqual
+                | dae::BinaryOperator::Less
+                | dae::BinaryOperator::LessEqual
+                | dae::BinaryOperator::Greater
+                | dae::BinaryOperator::GreaterEqual)
+                    if !self.relation_observation_enabled() =>
+                {
+                    crate::lower::compare_operator(comparison).compare_as_f64(left, right)
                 }
                 _ => return Ok(None),
             },
