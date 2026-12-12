@@ -1,0 +1,27 @@
+name: Authenticate cargo's GitHub git dependencies
+description: >-
+  Fetch the workspace's git dependencies (diffsol, the only one in Cargo.lock)
+  with the job's token through the git CLI. An anonymous clone from a runner can
+  be refused with HTTP 403 by GitHub's rate limit; an authenticated one is not.
+  The credential is scoped to that one repository, so it never adds a second
+  Authorization header to the checkout's own fetches. The token is never printed.
+inputs:
+  token:
+    description: Token for the authenticated fetch.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Authenticate the diffsol git dependency
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        repository=https://github.com/CogniPilot/diffsol
+        if ! grep -q "source = \"git+$repository?" Cargo.lock; then
+          echo "Cargo.lock no longer takes diffsol from $repository; update this action" >&2
+          exit 1
+        fi
+        git config --global "url.https://x-access-token:${TOKEN}@github.com/CogniPilot/diffsol.insteadOf" "$repository"
+        echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"

@@ -185,6 +185,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)" --component rustfmt,clippy
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (lint)
         uses: Swatinem/rust-cache@v2
         with:
@@ -599,6 +602,9 @@ jobs:
         with:
           tool: nextest
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (native)
         uses: Swatinem/rust-cache@v2
         with:
@@ -890,6 +896,9 @@ jobs:
           use-flakehub: false
           diagnostic-endpoint: ''
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (template-runtime)
         uses: Swatinem/rust-cache@v2
         with:
@@ -1162,6 +1171,9 @@ jobs:
           # when none is installed.
           "$browser" --version
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (editor-msl)
         uses: Swatinem/rust-cache@v2
         with:
@@ -1276,6 +1288,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           rustup component add llvm-tools-preview
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (coverage / llvm-cov instrumented)
         uses: Swatinem/rust-cache@v2
@@ -1630,6 +1645,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (msl-gate)
         uses: Swatinem/rust-cache@v2
         with:
@@ -1863,6 +1881,9 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (msl-gate)
         uses: Swatinem/rust-cache@v2
@@ -2328,6 +2349,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (msl-gate)
         uses: Swatinem/rust-cache@v2
         with:
@@ -2530,6 +2554,9 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (msl-gate)
         uses: Swatinem/rust-cache@v2
@@ -2758,6 +2785,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (docs)
         uses: Swatinem/rust-cache@v2
         with:
@@ -2813,6 +2843,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (vscode)
         uses: Swatinem/rust-cache@v2
         with:
@@ -2856,6 +2889,9 @@ jobs:
         with:
           use-flakehub: false
           diagnostic-endpoint: ''
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (wasm)
         uses: Swatinem/rust-cache@v2
@@ -3196,6 +3232,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (playground)
         uses: Swatinem/rust-cache@v2
         with:
@@ -3349,6 +3388,9 @@ jobs:
           echo "CC_${target_env_suffix}=musl-gcc" >> $GITHUB_ENV
           echo "CARGO_TARGET_${target_env_upper}_LINKER=musl-gcc" >> $GITHUB_ENV
           bash "$RUNNER_TEMP/fixed-packaging/prepare-musl-libudev.sh"
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (release ${{ matrix.target }})
         uses: Swatinem/rust-cache@v2
