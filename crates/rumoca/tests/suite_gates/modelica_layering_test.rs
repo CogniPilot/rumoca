@@ -390,6 +390,16 @@ fn without_annotations(code: &str) -> String {
     out
 }
 
+/// The segments of a dotted class name as written in Modelica source (`A.B.C`).
+/// These gates read library source text, not an AST, so this is their one
+/// boundary parser for a written name; nothing else here splits on the dot.
+fn written_name_segments(name: &str) -> std::str::Split<'_, fn(char) -> bool> {
+    fn is_name_separator(c: char) -> bool {
+        c == '.'
+    }
+    name.split(is_name_separator as fn(char) -> bool)
+}
+
 /// What `Simulation.Core`'s code names that a domain-neutral core must not: a class
 /// outside Core and the Modelica Standard Library, or a word of the robotics layer or
 /// of an Earth world (its packages, its frame, its fields).
@@ -428,7 +438,7 @@ fn core_offences(code: &str) -> Vec<String> {
     let own = declared_classes(code);
     let mut offences = Vec::new();
     for name in qualified_identifiers(code) {
-        let mut segments = name.split('.');
+        let mut segments = written_name_segments(name);
         let first = segments.next().unwrap_or_default();
         // An unqualified class name counts too: Core's enclosing scope would resolve it
         // (MLS 5.3), so `extends PartialSystem;` reaches whatever Simulation holds by that name.
@@ -437,7 +447,7 @@ fn core_offences(code: &str) -> Vec<String> {
             && !name.starts_with("Rumoca.Simulation.Core.")
             && !(segments.next().is_none() && PREDEFINED.contains(&first))
             && !own.iter().any(|class| class == first);
-        let earthly = name.split('.').any(|segment| EARTHLY.contains(&segment));
+        let earthly = written_name_segments(name).any(|segment| EARTHLY.contains(&segment));
         if outside || earthly {
             offences.push(name.to_string());
         }
