@@ -1,8 +1,11 @@
 within Rumoca.Worlds.Ocean;
-model OceanMotorboat "2025 Sea Ray Sundancer 320 with twin sterndrives"
-  extends OceanMission(race(racerState={1,yaw,roll,pitch,z,der(east),der(north),yawRate,vertical,rollRate,pitchRate},
-    hullStations=cruiserStations,hullWidths=2*halfStripBeam),waves(localHull=true,heading=yaw,heel=roll,pitch=pitch,
-    stations=cruiserStations,beamHalf=halfStripBeam,separation=stripOffset,volume=stripVolume));
+model SeaRay "A 2025 Sea Ray Sundancer 320 with twin sterndrives in the Ocean world: hull, wake, lift, anchor and contact"
+  outer Rumoca.Worlds.Ocean.World world;
+  input Real omitWake(start=0) "Leave this hull's wake out of the shared sea";
+  Real focus[3] "The cruiser's origin, ENU [m]";
+  input Real raceLoad[6] "The race's load on the cruiser (racers alongside), ENU";
+  input Real committeeVessel[9] "The committee launch as a scene vessel row: active, east, north, deck state and pose";
+  input Real committeeTilt[2] "The committee launch's roll and pitch";
   // Brochure displacement is 6,890 kg water-ready, including both drives.
   parameter Real referenceMass=6890;
   final parameter Real stripOffset=.65;
@@ -15,73 +18,8 @@ model OceanMotorboat "2025 Sea Ray Sundancer 320 with twin sterndrives"
   final parameter Integer cabinContactFaces[46,3]=Rumoca.Marine.Sailing.Shore.cruiserCabinFaces();
   final parameter Real cruiserShellVertices[134,3]=cat(1,cruiserContactVertices,cabinContactVertices);
   final parameter Integer cruiserShellFaces[234,3]=cat(1,cruiserContactFaces,cabinContactFaces+fill(96,46,3));
-  function panelElevations "Incident sea elevations at the buoyancy strips"
-    input Real tile[32,32],east[2,6],north[2,6],tide;
-    output Real elevations[2,6];
-  algorithm
-    for h in 1:2 loop
-      for j in 1:6 loop
-        elevations[h,j]:=tide+Rumoca.Marine.Wreck.Perception.seaHeight(tile,east[h,j],north[h,j]);
-      end for;
-    end for;
-  end panelElevations;
-  function immersedVolume "V-section displacement below the chine and linear topsides above it"
-    input Real designVolume,waterplane,immersion;
-    output Real volume;
-  protected
-    Real draft,wet;
-  algorithm
-    // A triangular half-section has V=A*d/2 at the design waterline.
-    // The value and slope match the topsides at the transition.
-    draft:=2*designVolume/waterplane;
-    wet:=max(0,draft+immersion);
-    volume:=min(2.5*designVolume,if noEvent(immersion<0) then designVolume*(wet/draft)^2
-      else designVolume+waterplane*immersion);
-  end immersedVolume;
   final parameter Real wakeInterval=.1;
-  function contactQuadrature "Unique triangle vertices and centroids with summed tributary damping"
-    input Real vertices[:,3];
-    input Integer faces[:,3];
-    output Real sites[size(vertices,1)+size(faces,1),4];
-  protected
-    Real a[3],b[3],c[3],area[3],weight;
-    Integer centroid;
-  algorithm
-    sites:=zeros(size(vertices,1)+size(faces,1),4);
-    sites[1:size(vertices,1),1:3]:=vertices;
-    for face in 1:size(faces,1) loop
-      a:=vertices[faces[face,1],:];b:=vertices[faces[face,2],:];c:=vertices[faces[face,3],:];
-      area:=cross(b-a,c-a);weight:=75*sqrt(area*area);
-      centroid:=size(vertices,1)+face;
-      sites[centroid,:]:=cat(1,(a+b+c)/3,{weight});
-      // All terms in skinContact's force law scale linearly with damping.
-      for corner in 1:3 loop
-        sites[faces[face,corner],4]:=sites[faces[face,corner],4]+weight;
-      end for;
-    end for;
-  end contactQuadrature;
   final parameter Real contactSites[368,4]=contactQuadrature(cruiserShellVertices,cruiserShellFaces);
-  function hullContact "Integrate terrain contact pressure over the cruiser shell triangles"
-    input Real pos[3],cy,sy,rotation[3,3],velocity[3],spin[3],sites[:,4];
-    output Real wrench[6];
-  protected
-    Real arm[3],point[3],contact[5],lowest;
-  algorithm
-    wrench:=zeros(6);
-    // Project the local bounds of the hull and pilothouse into vertical ENU.
-    lowest:=pos[3]-5.51*abs(rotation[3,1])-1.615*abs(rotation[3,2])+
-      min(-.80*rotation[3,3],2.18*rotation[3,3]);
-    if Rumoca.Marine.Sailing.Shore.clearOfShore(pos[1],pos[2],lowest,5.7) then return;end if;
-    for site in 1:size(sites,1) loop
-      arm:=rotation*sites[site,1:3];
-      point:=pos+{cy*arm[1]-sy*arm[2],sy*arm[1]+cy*arm[2],arm[3]};
-      if not Rumoca.Marine.Sailing.Shore.clearOfShore(point[1],point[2],point[3],0) then
-        contact:=Rumoca.Marine.Sailing.Shore.skinContact(point,cy,sy,velocity+cross(spin,arm),sites[site,4]);
-        wrench[1:3]:=wrench[1:3]+contact[1:3];
-        wrench[4:6]:=wrench[4:6]+cross(arm,contact[1:3]);
-      end if;
-    end for;
-  end hullContact;
   final parameter Real stripArea[6]={(cruiserStations[j+1]-cruiserStations[j])*(halfStripBeam[j]+halfStripBeam[j+1]) for j in 1:6};
   final parameter Real stripX[6]={.5*(cruiserStations[j]+cruiserStations[j+1]) for j in 1:6};
   final parameter Real floatX=sum(stripArea.*stripX)/sum(stripArea);
@@ -92,7 +30,7 @@ model OceanMotorboat "2025 Sea Ray Sundancer 320 with twin sterndrives"
   Real rollRate(start=0,fixed=true),pitchRate(start=0,fixed=true);
   Real panelSignal;
   Rumoca.Marine.Environment.SurfaceHullWake hullWake(stations=cruiserStations,halfBeam=halfStripBeam,speed={surge,sway},
-    strips=waves.sourceStrips,pose=boatPose,drift={waves.driftE,waves.driftN},sternArea=sternArea,
+    strips=world.waves.sourceStrips,pose=boatPose,drift={world.waves.driftE,world.waves.driftN},sternArea=sternArea,
     sternDraft=sternDraft,diskInduction=propulsion.diskInduction,surfaceAccess=1-submergedDrag,omitWake=omitWake);
   output Real bowSources[14,6]=hullWake.sources,bowSpeed[2]=hullWake.velocity,bowFrame[4]=hullWake.frame;
   output Real sternFoamTrail[44,4]=hullWake.foam;
@@ -137,13 +75,13 @@ model OceanMotorboat "2025 Sea Ray Sundancer 320 with twin sterndrives"
   Real bowRollerArm[3],bowRoller[3],anchorMoment[3],anchorForce[3];
   output Real anchorHolding[2] "Fluke embedment fraction and rode tension [N]";
   Rumoca.Worlds.Ocean.Harbor.CruiserAnchor anchor(bowX=5.51,sternX=-4.53,halfBeam=1.615,gunwale=-.53,stowed={initialEast+5.51*cos(initialHeading),initialNorth+5.51*sin(initialHeading),1.38},
-    lower=lowerAnchor,sea=boatWater.tide,bowMount=bowRoller,boatRotation=yawRotation*rotation,
+    lower=lowerAnchor,sea=world.boatWater.tide,bowMount=bowRoller,boatRotation=yawRotation*rotation,
     angularVelocity=yawRotation*spin,
     bowVelocity={der(east),der(north),vertical}+cross(yawRotation*spin,bowRollerArm),
-    current=boatWater.profile[1,2:3]);
+    current=world.boatWater.profile[1,2:3]);
   input Real encounterTargets[Rumoca.Worlds.Ocean.BreakwaterEncounter.targetCount,7]=zeros(Rumoca.Worlds.Ocean.BreakwaterEncounter.targetCount,7);
   Rumoca.Worlds.Ocean.BreakwaterEncounter encounter(bilgePump=bilgePump,hullVertices=cruiserContactVertices,hullFaces=cruiserContactFaces,
-    cabinVertices=cabinContactVertices,cabinFaces=cabinContactFaces,activate=startEncounter,tide=boatWater.tide,boat=boatPose,
+    cabinVertices=cabinContactVertices,cabinFaces=cabinContactFaces,activate=startEncounter,tide=world.boatWater.tide,boat=boatPose,
     vesselVelocity={der(east),der(north),vertical},angularVelocity=yawRotation*spin,
     vesselMass=wetMass,panelSurface=damageSurface,targets=encounterTargets);
   output Real encounterShark[10],structuralImpact[8],hullIntegrity[6],flooding[6,5],damagePanels[6,3],
@@ -177,24 +115,90 @@ model OceanMotorboat "2025 Sea Ray Sundancer 320 with twin sterndrives"
   parameter Real shaftRpmAhead=2900,shaftRpmAstern=1100 "Governed shaft speed limits [rev/min]";
   Real driveForce[3](each unit="N"),driveMoment[3](each unit="N.m");
   Rumoca.Worlds.Ocean.Harbor.TwinSterndrive propulsion(rpm=if starterRemaining>1e-8 then 0 else shaftRPM,
-    helm=helmLever,surge=surge,focus=focus,yaw=yaw,rotation=rotation,tile=boatWater.tile,tide=boatWater.tide,swell=swell);
+    helm=helmLever,surge=surge,focus=focus,yaw=yaw,rotation=rotation,tile=world.boatWater.tile,tide=world.boatWater.tide,swell=world.swell);
   output Real propellerWetFraction=propulsion.wetFraction;
   output Real driveGeometry[5]={propulsion.diameter,propulsion.halfSpacing,propulsion.transomX,propulsion.shaftZ,.37};
   output Real propulsorLoads[2,6]=propulsion.loads;
   discrete output Real peerForce[3](each start=0,each fixed=true),peerContact[4](each start=0,each fixed=true);
   discrete output Real sceneForce[3](each start=0,each fixed=true),sceneContact[6](each start=0,each fixed=true),committeeReaction[3](each start=0,each fixed=true);
   discrete output Real shoreWrench[6](each start=0,each fixed=true) "Terrain force and moment in level heading axes";
+  function panelElevations "Incident sea elevations at the buoyancy strips"
+    input Real tile[32,32],east[2,6],north[2,6],tide;
+    output Real elevations[2,6];
+  algorithm
+    for h in 1:2 loop
+      for j in 1:6 loop
+        elevations[h,j]:=tide+Rumoca.Marine.Wreck.Perception.seaHeight(tile,east[h,j],north[h,j]);
+      end for;
+    end for;
+  end panelElevations;
+  function immersedVolume "V-section displacement below the chine and linear topsides above it"
+    input Real designVolume,waterplane,immersion;
+    output Real volume;
+  protected
+    Real draft,wet;
+  algorithm
+    // A triangular half-section has V=A*d/2 at the design waterline.
+    // The value and slope match the topsides at the transition.
+    draft:=2*designVolume/waterplane;
+    wet:=max(0,draft+immersion);
+    volume:=min(2.5*designVolume,if noEvent(immersion<0) then designVolume*(wet/draft)^2
+      else designVolume+waterplane*immersion);
+  end immersedVolume;
+  function contactQuadrature "Unique triangle vertices and centroids with summed tributary damping"
+    input Real vertices[:,3];
+    input Integer faces[:,3];
+    output Real sites[size(vertices,1)+size(faces,1),4];
+  protected
+    Real a[3],b[3],c[3],area[3],weight;
+    Integer centroid;
+  algorithm
+    sites:=zeros(size(vertices,1)+size(faces,1),4);
+    sites[1:size(vertices,1),1:3]:=vertices;
+    for face in 1:size(faces,1) loop
+      a:=vertices[faces[face,1],:];b:=vertices[faces[face,2],:];c:=vertices[faces[face,3],:];
+      area:=cross(b-a,c-a);weight:=75*sqrt(area*area);
+      centroid:=size(vertices,1)+face;
+      sites[centroid,:]:=cat(1,(a+b+c)/3,{weight});
+      // All terms in skinContact's force law scale linearly with damping.
+      for corner in 1:3 loop
+        sites[faces[face,corner],4]:=sites[faces[face,corner],4]+weight;
+      end for;
+    end for;
+  end contactQuadrature;
+  function hullContact "Integrate terrain contact pressure over the cruiser shell triangles"
+    input Real pos[3],cy,sy,rotation[3,3],velocity[3],spin[3],sites[:,4];
+    output Real wrench[6];
+  protected
+    Real arm[3],point[3],contact[5],lowest;
+  algorithm
+    wrench:=zeros(6);
+    // Project the local bounds of the hull and pilothouse into vertical ENU.
+    lowest:=pos[3]-5.51*abs(rotation[3,1])-1.615*abs(rotation[3,2])+
+      min(-.80*rotation[3,3],2.18*rotation[3,3]);
+    if Rumoca.Marine.Sailing.Shore.clearOfShore(pos[1],pos[2],lowest,5.7) then return;end if;
+    for site in 1:size(sites,1) loop
+      arm:=rotation*sites[site,1:3];
+      point:=pos+{cy*arm[1]-sy*arm[2],sy*arm[1]+cy*arm[2],arm[3]};
+      if not Rumoca.Marine.Sailing.Shore.clearOfShore(point[1],point[2],point[3],0) then
+        contact:=Rumoca.Marine.Sailing.Shore.skinContact(point,cy,sy,velocity+cross(spin,arm),sites[site,4]);
+        wrench[1:3]:=wrench[1:3]+contact[1:3];
+        wrench[4:6]:=wrench[4:6]+cross(arm,contact[1:3]);
+      end if;
+    end for;
+  end hullContact;
 initial equation
-  z=boatWater.tide;
+  z=world.boatWater.tide;
 equation
+  focus={east,north,z};
   panelSignal=sum(abs(swimmerWater[j]) for j in 1:12);
   for h in 1:2 loop
     for j in 1:6 loop
       stripEast[h,j]=east+cos(yaw)*stripX[j]*cos(pitch)-sin(yaw)*(3-2*h)*stripOffset*cos(roll);
       stripNorth[h,j]=north+sin(yaw)*stripX[j]*cos(pitch)+cos(yaw)*(3-2*h)*stripOffset*cos(roll);
       stripZ[h,j]=z-(stripX[j]-floatX)*sin(pitch)+(3-2*h)*stripOffset*sin(roll)*cos(pitch);
-      immersion[h,j]=(1-waterFraction)*previousSea[h,j]+waterFraction*panelSea[h,j]
-        +swell[1]*sin(swell[2]+stripEast[h,j]*swell[3]+stripNorth[h,j]*swell[4])+encounter.waveSurge[h]-stripZ[h,j]
+      immersion[h,j]=(1-world.waterFraction)*previousSea[h,j]+world.waterFraction*panelSea[h,j]
+        +world.swell[1]*sin(world.swell[2]+stripEast[h,j]*world.swell[3]+stripNorth[h,j]*world.swell[4])+encounter.waveSurge[h]-stripZ[h,j]
         +(if noEvent(panelSignal>1e-9) then swimmerWater[(h-1)*6+j] else swimmerWater[13]+stripX[j]*swimmerWater[14]+(3-2*h)*stripOffset*swimmerWater[15]);
       stripVolume[h,j]=(1-.30*max(0,1-encounter.integrity[(h-1)*3+div(j-1,2)+1]/45))*
         immersedVolume(.5*(referenceMass/1025)*displacementFraction[j],stripArea[j],immersion[h,j]);
@@ -207,15 +211,14 @@ equation
   when sample(0,wakeInterval) then
     // The strips radiate from their changing displacement. Their radiation
     // reaction is represented by the heave and angular damping below.
-    liftSea=boatWater.tide+Rumoca.Marine.Wreck.Perception.seaHeight(boatWater.tile,tip[1],tip[2]);
+    liftSea=world.boatWater.tide+Rumoca.Marine.Wreck.Perception.seaHeight(world.boatWater.tile,tip[1],tip[2]);
     priorLiftSea=if initial() then liftSea else pre(liftSea);
-    panelSea=panelElevations(boatWater.tile,stripEast,stripNorth,boatWater.tide);
+    panelSea=panelElevations(world.boatWater.tile,stripEast,stripNorth,world.boatWater.tide);
     previousSea=if initial() then panelSea else pre(panelSea);
   end when;
   when sample(0,.025) then
     animalWrench=WildlifeContact(animals,boatPose,{der(east),der(north),yawRate},referenceMass,9.22,1.615,.0,.58,animalTraffic,animalJoints);
   end when;
-  focus={east,north,z}; committeeLoad={committeeReaction[1],committeeReaction[2],0,0,0,committeeReaction[3]};
   rotation=[cos(pitch),sin(pitch)*sin(roll),sin(pitch)*cos(roll);
     0,cos(roll),-sin(roll);
     -sin(pitch),cos(pitch)*sin(roll),cos(pitch)*cos(roll)];
@@ -246,13 +249,13 @@ equation
     hoistState[4:6]-Rumoca.Marine.Harbor.PortLift.bridleHeight*cross(liftOmega,liftNormal),liftForward,liftNormal,liftOmega);
   sternHoistCable=cat(1,tip,hoistState[1:3],{hoistGeometry[4],hoistState[13]});
   sternHoistSeated=if sternLiftOccupied>.5 then hoistState[14] else 0;
-  liftWaterline=(1-waterFraction)*priorLiftSea+waterFraction*liftSea+.5*sum(encounter.waveSurge)
-    +swell[1]*sin(swell[2]+tip[1]*swell[3]+tip[2]*swell[4])
+  liftWaterline=(1-world.waterFraction)*priorLiftSea+world.waterFraction*liftSea+.5*sum(encounter.waveSurge)
+    +world.swell[1]*sin(world.swell[2]+tip[1]*world.swell[3]+tip[2]*world.swell[4])
     +swimmerWater[13]+hoistGeometry[1]*swimmerWater[14]+hoistGeometry[2]*swimmerWater[15];
-  liftPhase=swell[2]+tip[1]*swell[3]+tip[2]*swell[4];
-  liftOrbitalSpeed=swell[1]*swellOmega*exp(min(0,swellK*(tip[3]-hoistGeometry[4]-liftWaterline)));
-  liftWaterVelocity={boatWater.profile[1,2],boatWater.profile[1,3],0}+
-    liftOrbitalSpeed*{cos(swellBearing)*sin(liftPhase),sin(swellBearing)*sin(liftPhase),-cos(liftPhase)};
+  liftPhase=world.swell[2]+tip[1]*world.swell[3]+tip[2]*world.swell[4];
+  liftOrbitalSpeed=world.swell[1]*world.swellOmega*exp(min(0,world.swellK*(tip[3]-hoistGeometry[4]-liftWaterline)));
+  liftWaterVelocity={world.boatWater.profile[1,2],world.boatWater.profile[1,3],0}+
+    liftOrbitalSpeed*{cos(world.swellBearing)*sin(liftPhase),sin(world.swellBearing)*sin(liftPhase),-cos(liftPhase)};
   when sample(0,.02) then
     liftWaterWrench=Rumoca.Marine.Wreck.portLiftWaterLoad(liftHydroGeometry,liftLevel,liftRate,focus,liftRotation,
       {der(east),der(north),vertical},liftOmega,liftWaterline,liftWaterVelocity,liftFormCd,liftForkExposure);
@@ -263,7 +266,7 @@ equation
     peerHullWrench=Rumoca.Marine.Wreck.peerHullLoad(cat(1,{1},focus,Rumoca.LieGroups.SO3.Quat.from_DCM(liftRotation),
       {der(east),der(north),vertical},liftOmega),peerSubs,false,sternLiftState);
   end when;
-  deckLoad=droneLandingLoad+sternLiftWrench+liftWaterWrench+race.racerLoad+peerHullWrench;
+  deckLoad=droneLandingLoad+sternLiftWrench+liftWaterWrench+raceLoad+peerHullWrench;
   landingMoment=transpose(yawRotation)*deckLoad[4:6];
   animalMoment=transpose(yawRotation)*animalWrench[4:6];
   landingDeck=cat(1,{east,north,z,yaw,roll,-pitch,der(east),der(north),vertical},yawRotation*spin);
@@ -287,14 +290,14 @@ equation
   fuelMassChange=powerplant.fuelMass-.740*fuelCapacity;
   wetMass=referenceMass+encounter.waterMass+fuelMassChange;
   fuelMoment=cross(rotation*fuelCenter,{0,0,-9.80665*fuelMassChange});
-  submergedDrag=max(0,min(1,(boatWater.tide-z-.65)/1.05));
+  submergedDrag=max(0,min(1,(world.boatWater.tide-z-.65)/1.05));
   damageMoment=transpose(yawRotation)*encounter.collisionMoment;
   for p in 1:6 loop
-    damageSurface[p]=.5*((1-waterFraction)*(previousSea[div(p-1,3)+1,2*mod(p-1,3)+1]+
-      previousSea[div(p-1,3)+1,2*mod(p-1,3)+2])+waterFraction*(panelSea[div(p-1,3)+1,2*mod(p-1,3)+1]+
+    damageSurface[p]=.5*((1-world.waterFraction)*(previousSea[div(p-1,3)+1,2*mod(p-1,3)+1]+
+      previousSea[div(p-1,3)+1,2*mod(p-1,3)+2])+world.waterFraction*(panelSea[div(p-1,3)+1,2*mod(p-1,3)+1]+
       panelSea[div(p-1,3)+1,2*mod(p-1,3)+2]))+
-      swell[1]*sin(swell[2]+(east+cos(yaw)*encounter.bodyPoints[p,1]-sin(yaw)*encounter.bodyPoints[p,2])*swell[3]+
-      (north+sin(yaw)*encounter.bodyPoints[p,1]+cos(yaw)*encounter.bodyPoints[p,2])*swell[4]);
+      world.swell[1]*sin(world.swell[2]+(east+cos(yaw)*encounter.bodyPoints[p,1]-sin(yaw)*encounter.bodyPoints[p,2])*world.swell[3]+
+      (north+sin(yaw)*encounter.bodyPoints[p,1]+cos(yaw)*encounter.bodyPoints[p,2])*world.swell[4]);
   end for;
   encounterShark=encounter.shark;
   structuralImpact=encounter.impact;
@@ -306,14 +309,14 @@ equation
   // A 100 Hz contact sample resolves the compliant bed independently of solver stages.
   when sample(0,.01) then
     shoreWrench=hullContact(focus,cos(yaw),sin(yaw),rotation,
-    {surge+cos(yaw)*boatWater.profile[1,2]+sin(yaw)*boatWater.profile[1,3],
-    sway-sin(yaw)*boatWater.profile[1,2]+cos(yaw)*boatWater.profile[1,3],vertical},spin,contactSites);
+    {surge+cos(yaw)*world.boatWater.profile[1,2]+sin(yaw)*world.boatWater.profile[1,3],
+    sway-sin(yaw)*world.boatWater.profile[1,2]+cos(yaw)*world.boatWater.profile[1,3],vertical},spin,contactSites);
   end when;
   when sample(0,.02) then
     (peerForce,peerContact)=Rumoca.Marine.Sailing.Sailboat.contactWrench({east,north,yaw,der(east),der(north),yawRate,z},traffic,2,{roll,pitch},trafficTilt);
     (sceneForce,sceneContact,committeeReaction)=Rumoca.Marine.Sailing.Sailboat.contactWrench({east,north,yaw,der(east),der(north),yawRate,z},
-      cat(1,npcVessels,[1,race.committeeEast,race.committeeNorth,race.deckState[4],race.deckState[7],race.deckState[8],race.deckState[12],race.launchPose[1],3]),
-      2,{roll,pitch},cat(1,npcTilt,[race.launchPose[2],-race.launchPose[3]]));
+      cat(1,npcVessels,{committeeVessel}),
+      2,{roll,pitch},cat(1,npcTilt,{committeeTilt}));
   end when;
   effectiveThrottle=if encounter.waterMass>1650 then 0 else powerplant.engineRunning*powerplant.throttle;
   planingFraction=noEvent(max(0,min(1,(surge-4)/7)));
@@ -326,8 +329,8 @@ equation
   der(yawRate)=-yawRate/.9+(driveMoment[3]+animalWrench[6]+shoreWrench[6]+peerForce[3]+sceneForce[3]+damageMoment[3]+anchorMoment[3]+landingMoment[3])/(34000+3.6*encounter.waterMass+fuelMassChange*fuelCenter[1]^2);
   der(yaw)=yawRate;
   der(sway)=-surge*yawRate+(driveForce[2]-sin(yaw)*(animalWrench[1]+peerForce[1]+sceneForce[1]+encounter.collisionForce[1]+anchorForce[1]+deckLoad[1])+cos(yaw)*(animalWrench[2]+peerForce[2]+sceneForce[2]+encounter.collisionForce[2]+anchorForce[2]+deckLoad[2])+shoreWrench[2])/wetMass-(1.5+.45*abs(sway))*sway;
-  der(east)=surge*cos(yaw)-sway*sin(yaw)+boatWater.profile[1,2];
-  der(north)=surge*sin(yaw)+sway*cos(yaw)+boatWater.profile[1,3];
+  der(east)=surge*cos(yaw)-sway*sin(yaw)+world.boatWater.profile[1,2];
+  der(north)=surge*sin(yaw)+sway*cos(yaw)+world.boatWater.profile[1,3];
   der(vertical)=(sum(stripForce)+animalWrench[3]+driveForce[3]+shoreWrench[3]+encounter.collisionForce[3]+anchorForce[3]+deckLoad[3]-9.80665*(encounter.waterMass+fuelMassChange)
     -16500*vertical)/(wetMass+addedHeaveMass);der(z)=vertical;
   // Restoring moments about the centre of flotation. Roll stiffness accounts
@@ -338,4 +341,4 @@ equation
     +driveMoment[2]+animalMoment[2]+shoreWrench[5]+damageMoment[2]+anchorMoment[2]+landingMoment[2]+encounter.pitchMoment+fuelMoment[2]-(47000+52000*submergedDrag)*pitchRate)/(pitchInertia+3.5*encounter.waterMass+fuelMassChange*(fuelCenter[1]^2+fuelCenter[3]^2));der(pitch)=pitchRate;
   boatPose={east,north,z,roll,pitch,yaw};
   engine={shaftRPM,sqrt(surge^2+sway^2),thrust,propulsion.steering};
-end OceanMotorboat;
+end SeaRay;
