@@ -954,7 +954,11 @@ fn join_algorithm_if_values<'dae>(
         // the enclosing value environment deliberately remains unchanged.
         return Ok(Vec::new());
     };
-    let mut targets = HashSet::new();
+    // Ordered by name: each target's joined conditional is issued in this
+    // order, so a hash order (an interned id, which depends on what the
+    // process interned before) would renumber the expressions between
+    // compiles of the same model (SPEC_0021, deterministic output).
+    let mut targets = std::collections::BTreeSet::new();
     targets.extend(input.fallback.iter().filter_map(|(target, value)| {
         (input.incoming.get(target) != Some(value)).then_some(target.clone())
     }));
