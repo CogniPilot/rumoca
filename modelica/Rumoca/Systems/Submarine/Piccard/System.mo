@@ -1,12 +1,21 @@
 within Rumoca.Systems.Submarine.Piccard;
-model System "Piccard sampling the water at the hull and its seven propulsors"
-  extends Rumoca.Simulation.PartialSystem(final nSites=8);
-  Plant plant(ambientVelocity=water[1,:],ambientWind=air[1,:],
-    ambientPressure=Rumoca.Marine.Wreck.rho*Rumoca.Marine.Wreck.g*max(0,surface[1]-sites[1,3]),
-    centerElevation=surface[1],propElevation=surface[2:8],useWreckContact=false,floorElevation=terrain[1],
+model System "Piccard sampling the water at the hull and its six propulsors"
+  extends Rumoca.Simulation.PartialSystem(final nSites=7);
+  // The world's water reaches the plant as its mapped current (coverage flag, then ENU
+  // velocity), the same input a host uses to supply a mapped current, so the plant adds
+  // its own wave orbital on top. The world's surface height offsets the plant's sea at the
+  // hull and at each propulsor. Pressure and the floor come from the plant's own sea and
+  // bathymetry.
+  Plant plant(mappedCurrent=cat(1,{1},water[1,:]),
+    hullSurfaceOffset=surface[1],propSurfaceOffset=surface[2:7],
     windSpeed=sqrt(sum(air[1,:].^2)),windDirection=atan2(air[1,2],air[1,1]+1e-12),
-    sensor=zeros(91),navigationUp=0,navigationUpValid=0,elevationRanges=zeros(100),manual=1,pilot=zeros(4));
+    sensor=zeros(91),navigationUp=0,navigationUpValid=0,elevationRanges=zeros(100),manual=1,pilot=zeros(4),
+    // A lone system: no host traffic, peers or scan contacts, no flood, automatic trim,
+    // position mode.
+    animalTraffic=zeros(10,9),animalJoints=zeros(10,4),stationCurrent=zeros(6,4),
+    scanConstraints=zeros(8,10),peerCruisers=zeros(9,14),peerLiftStates=zeros(9,2),
+    flood=0,ballastTrim=-1,manualMode=0,attitudePilot=zeros(2));
 equation
   sites[1,:]=plant.position;
-  sites[2:8,:]=plant.propPosition;
+  sites[2:7,:]=plant.propPosition;
 end System;
