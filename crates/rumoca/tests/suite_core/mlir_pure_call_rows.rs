@@ -85,12 +85,11 @@ fn mlir_prints_a_function_call_inlined_from_the_models_call_owners() {
 
 /// Solve lowering issues this function's branch as a `FunctionConditional`
 /// directly in the derivative row, and the scalar lowering keeps it there with
-/// its arms lowered. The MLIR template prints no selected region yet, so the
-/// model is refused by the name of that operation, not printed without its
-/// branch. (The body holds no assigned state.) Printing the region turns this
-/// into a printed row.
+/// its arms lowered. The MLIR template prints it as a selected region
+/// (`scf.if`), so the model renders with its branch. (The body holds no
+/// assigned state.)
 #[test]
-fn an_in_row_function_conditional_is_refused_by_name() {
+fn an_in_row_function_conditional_prints_as_a_region() {
     // The relation is inside the function body, so it generates no event.
     const CLIPPED: &str = r#"
 function clip
@@ -112,13 +111,14 @@ end Clipped;
         .model("Clipped")
         .compile_str(CLIPPED, "MlirClipped.mo")
         .unwrap_or_else(|error| panic!("Clipped compiles: {error:?}"));
-    let error = rumoca::render_target_files(&compiled, "Clipped", "mlir", None)
-        .expect_err("the MLIR template does not yet print a selected region");
-    let message = format!("{error:#}");
-    assert!(
-        message.contains("unsupported-feature:mlir.op.FunctionConditional"),
-        "{message}"
-    );
+    let files = rumoca::render_target_files(&compiled, "Clipped", "mlir", None)
+        .unwrap_or_else(|error| panic!("the conditional prints: {error:#}"));
+    let text = files
+        .iter()
+        .map(|file| file.content.as_str())
+        .collect::<String>();
+    assert!(text.contains("scf.if"), "{text}");
+    assert!(!text.contains("unsupported-feature"), "{text}");
 }
 
 /// A function is expanded for the values of its Integer arguments. One that

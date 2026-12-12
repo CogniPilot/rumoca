@@ -99,11 +99,30 @@
     memref.store %r{{ r }}_{{ src }}, %out[%outi{{ name_i }}] : memref<?x{{ real.mlir }}>
 {%- endmacro %}
 
+{#- ── Macro: the registers a function-conditional region stores, in order ───
+    A region's stores (StoreOutput, or StoreOutputRange for a run of them)
+    are the values its scf.if yields. Prints them as SSA values with the
+    region's prefix, refusing a region that stores other than `width`. -#}
+{%- macro region_stores(region, prefix, width) -%}
+{%- set ns = namespace(srcs=[]) -%}
+{%- for child in region -%}
+{%- if child.StoreOutput is defined -%}
+{%- set ns.srcs = ns.srcs + [child.StoreOutput.src] -%}
+{%- elif child.StoreOutputRange is defined -%}
+{%- for k in range(child.StoreOutputRange.count) -%}
+{%- set ns.srcs = ns.srcs + [child.StoreOutputRange.start + k * child.StoreOutputRange.stride] -%}
+{%- endfor -%}
+{%- endif -%}
+{%- endfor -%}
+{%- if ns.srcs | length != width -%}{{ fail("unsupported-feature:mlir.function_conditional.store_width") }}{%- endif -%}
+{%- for src in ns.srcs -%}%r{{ prefix }}_{{ src }}{{ ", " if not loop.last else "" }}{%- endfor -%}
+{%- endmacro %}
+
 {#- ── Macro: emit MLIR SSA instructions for one LinearOp ─────────────────────
     r — row index (unique across all rows in the enclosing function)
     i — output index written by StoreOutput
     name_i — ordinal used only for SSA value naming -#}
-{%- macro emit_op(op, r, i, name_i) %}
+{%- macro emit_op(op, r, i, name_i, outer=none, cap=none) %}
 {%- if op.Const is defined %}
     %r{{ r }}_{{ op.Const.dst }} = arith.constant {{ op.Const.value | mlir_real(real.bits) }} : {{ real.mlir }}
 {%- elif op.LoadTime is defined %}
@@ -222,6 +241,60 @@
     %r{{ r }}_{{ dst }} = func.call @rumoca_solve_linear_component(%{{ pfx }}_Ai64, %{{ pfx }}_bi64, %{{ pfx }}_n, %{{ pfx }}_comp) : (i64, i64, i64, i64) -> f64
     memref.dealloc %{{ pfx }}_b : memref<{{ nn }}xf64>
     memref.dealloc %{{ pfx }}_A : memref<{{ n2 }}xf64>
+{%- elif op.FunctionConditional is defined %}
+{#- A function's runtime conditional (if/elseif/else on its own inputs): one
+    nested scf.if per arm, each yielding the arm's stored results. An arm's
+    condition is evaluated only when every earlier arm's was false, as the
+    source orders them. A region's registers get a prefix of their own, since
+    a region may not redefine a value its enclosing region names; its
+    captures read the enclosing row's registers, which dominate it. -#}
+{%- set fc = op.FunctionConditional %}
+{%- set arms = fc.program.arms %}
+{%- set width = fc.program.result_count %}
+{%- set ty = (["f64"] * width) | join(", ") %}
+{%- set pfx = r ~ "f" ~ fc.dst_start %}
+{%- if arms | length == 0 or width == 0 %}{{ fail("unsupported-feature:mlir.function_conditional.shape") }}{% endif %}
+{%- for arm in arms %}
+{%- set cr = pfx ~ "a" ~ loop.index0 ~ "c" %}
+{%- for child in arm.condition %}
+{{ emit_op(child, cr, none, none, outer=r, cap=fc.capture_start) }}
+{%- endfor %}
+    %fcz{{ cr }} = arith.constant 0.0 : f64
+    %fcb{{ cr }} = arith.cmpf une, {{ region_stores(arm.condition, cr, 1) }}, %fcz{{ cr }} : f64
+    %fcv{{ pfx }}a{{ loop.index0 }}:{{ width }} = scf.if %fcb{{ cr }} -> ({{ ty }}) {
+{%- set br = pfx ~ "a" ~ loop.index0 ~ "b" %}
+{%- for child in arm.result %}
+{{ emit_op(child, br, none, none, outer=r, cap=fc.capture_start) }}
+{%- endfor %}
+      scf.yield {{ region_stores(arm.result, br, width) }} : {{ ty }}
+    } else {
+{%- endfor %}
+{%- set er = pfx ~ "e" %}
+{%- for child in fc.program.fallback %}
+{{ emit_op(child, er, none, none, outer=r, cap=fc.capture_start) }}
+{%- endfor %}
+      scf.yield {{ region_stores(fc.program.fallback, er, width) }} : {{ ty }}
+    }
+{%- for k in range(arms | length - 1, 0, -1) %}
+      scf.yield {% for j in range(width) %}%fcv{{ pfx }}a{{ k }}#{{ j }}{{ ", " if not loop.last else "" }}{% endfor %} : {{ ty }}
+    }
+{%- endfor %}
+    %fco{{ pfx }} = arith.constant 1.0 : f64
+{%- for j in range(width) %}
+    %r{{ r }}_{{ fc.dst_start + j }} = arith.mulf %fcv{{ pfx }}a0#{{ j }}, %fco{{ pfx }} : f64
+{%- endfor %}
+{%- elif op.LoadFunctionConditionalCapture is defined and outer is not none %}
+{%- set c = op.LoadFunctionConditionalCapture %}
+    %fcco{{ r }}_{{ c.dst }} = arith.constant 1.0 : f64
+    %r{{ r }}_{{ c.dst }} = arith.mulf %r{{ outer }}_{{ cap + c.index }}, %fcco{{ r }}_{{ c.dst }} : f64
+{%- elif op.LoadFunctionConditionalCaptureRange is defined and outer is not none %}
+{%- set c = op.LoadFunctionConditionalCaptureRange %}
+    %fcco{{ r }}_{{ c.dst_start }} = arith.constant 1.0 : f64
+{%- for k in range(c.count) %}
+    %r{{ r }}_{{ c.dst_start + k }} = arith.mulf %r{{ outer }}_{{ cap + c.index_start + k }}, %fcco{{ r }}_{{ c.dst_start }} : f64
+{%- endfor %}
+{%- elif (op.StoreOutput is defined or op.StoreOutputRange is defined) and outer is not none %}
+{#- A region's stores are the values its scf.if yields, printed there. #}
 {%- elif op.StoreOutput is defined %}
 {{ emit_store_output(op.StoreOutput.src, r, i, name_i) }}
 {%- else %}{{ fail("unsupported-feature:mlir.op." ~ (op | items | first)[0]) }}
