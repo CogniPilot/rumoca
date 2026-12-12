@@ -8,12 +8,12 @@ import {fleetProtocol} from './protocol.mjs';
 // entity's Rendered rows ten times a second, and holds each other player's on a
 // timeline so they are drawn between samples.
 
-// A pose frame is one entity's Rendered rows, as rendered.mjs reads them: the
-// pose {e, n, u, qw, qx, qy, qz}, the active link count, `maxLinks` link rows
-// of the same layout, and last the sender's clock in seconds. Nothing in it
-// names a vehicle.
+// A pose frame is one entity's Rendered rows, in rendered.mjs's read order:
+// its id, the pose {e, n, u, qw, qx, qy, qz}, the active link count, `maxLinks`
+// link rows of the same layout, and last the sender's clock in seconds.
+// Nothing in it names a vehicle.
 export function renderFrame(maxLinks) {
-  return Object.freeze({length: 7 + 1 + 7 * maxLinks + 1, pose: 0, nLinks: 7, links: 8, stamp: 8 + 7 * maxLinks, maxLinks});
+  return Object.freeze({length: 1 + 7 + 1 + 7 * maxLinks + 1, id: 0, pose: 1, nLinks: 8, links: 9, stamp: 9 + 7 * maxLinks, maxLinks});
 }
 const sendPeriod = 100;
 

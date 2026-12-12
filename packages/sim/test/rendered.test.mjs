@@ -16,6 +16,7 @@ const variables = [
   {name: 'render.linkPose', causality: 'local', dimensions: [2, 4, 7]},
   {name: 'render.meshId', causality: 'parameter', type: 'Int64', dimensions: [2], start: ['3', '0']},
   {name: 'render.scale', causality: 'parameter', dimensions: [2], start: [2, 1]},
+  {name: 'system.render.id', causality: 'local', dimensions: [1]},
   {name: 'system.render.pose', causality: 'local', dimensions: [1, 7]},
 ];
 
@@ -58,24 +59,27 @@ test('poses, ids and only the active links come from one read', () => {
   assert.deepEqual(entityLinks(layout, values, 1), []);
 });
 
-test('a world without ids, links, meshes or scales still renders', () => {
-  const layout = renderedLayout([{name: 'render.pose', dimensions: [3, 7]}]);
-  assert.equal(layout.names.length, 21);
+test('a world without links, meshes or scales still renders', () => {
+  const layout = renderedLayout([{name: 'render.id', dimensions: [3]}, {name: 'render.pose', dimensions: [3, 7]}]);
+  assert.equal(layout.names.length, 3 + 21);
   assert.equal(layout.maxLinks, 0);
-  const values = new Float64Array(21);
-  assert.equal(entityPose(layout, values, 2).id, 3, 'ids default to 1..n');
+  const values = new Float64Array(24);
+  values[2] = 12;
+  assert.equal(entityPose(layout, values, 2).id, 12);
   assert.deepEqual(entityLinks(layout, values, 0), []);
   assert.deepEqual(layout.entities[0], {meshId: 0, scale: 1});
 });
 
 test('a malformed Render System is refused by name', () => {
   assert.throws(() => renderedLayout([{name: 'chassisENU', dimensions: [3]}]), /no render\.pose/);
+  const id = {name: 'render.id', dimensions: [2]};
   assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 6]}]), /render\.pose must be \[n,7\]; it is \[2,6\]/);
+  assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 7]}]), /no render\.id/);
   assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 7]}, {name: 'render.id', dimensions: [3]}]),
     /render\.id must be \[2\]; it is \[3\]/);
-  assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 7]}, {name: 'render.linkPose', dimensions: [2, 4, 7]}]),
+  assert.throws(() => renderedLayout([id, {name: 'render.pose', dimensions: [2, 7]}, {name: 'render.linkPose', dimensions: [2, 4, 7]}]),
     /needs render\.nLinks/);
-  assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 7]}, {name: 'render.nLinks', dimensions: [2]},
+  assert.throws(() => renderedLayout([id, {name: 'render.pose', dimensions: [2, 7]}, {name: 'render.nLinks', dimensions: [2]},
     {name: 'render.linkPose', dimensions: [2, 4, 6]}]), /render\.linkPose must be \[2,4,7\]; it is \[2,4,6\]/);
 });
 
@@ -108,11 +112,14 @@ test('a meshId the world computes is read each step; a parameter one comes from 
   const scene = new T.Scene();
   const drawn = renderedScene(scene, layout, {loadMesh: id => { asked.push(id); return Promise.reject(new Error('none')); }});
   const values = new Float64Array(layout.names.length);
-  values[3] = values[10] = 1;
-  values[layout.offsets.meshId] = 4;
+  values[layout.offsets.pose + 3] = values[layout.offsets.pose + 7 + 3] = 1;
+  // A computed meshId arrives as a Real; it is rounded, and asked for once it names a mesh.
+  drawn.update(values);
+  assert.deepEqual(asked, [], 'no mesh named at the first step');
+  values[layout.offsets.meshId] = 3.9999999;
   drawn.update(values);
   drawn.update(values);
-  assert.deepEqual(asked, [4], 'entity 1 asks once for mesh 4; entity 2 (0) keeps its placeholder');
+  assert.deepEqual(asked, [4], 'entity 1 asks once, at the step that names mesh 4; entity 2 (0) keeps its placeholder');
   assert.equal(renderedLayout(variables).offsets.meshId, -1, 'a parameter meshId is not read');
 });
 

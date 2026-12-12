@@ -70,6 +70,7 @@ async function loadScene(scene) {
 // The followed entity's Rendered rows as a peer frame (peers.mjs renderFrame).
 function frameOf(layout, values, frame) {
   const rows = new Float64Array(frame.stamp);
+  rows[frame.id] = values[layout.offsets.id + followed];
   const pose = layout.offsets.pose + followed * 7;
   rows.set(values.subarray(pose, pose + 7), frame.pose);
   if (layout.offsets.links >= 0) {
@@ -92,6 +93,7 @@ function blendFrame(left, right, fraction, frame) {
     for (let j = 3; j < 7; j++) { blended[row + j] = left[row + j] + fraction * (sign * right[row + j] - left[row + j]); norm += blended[row + j] ** 2; }
     for (let j = 3; j < 7; j++) blended[row + j] /= Math.sqrt(norm) || 1;
   }
+  blended[frame.id] = right[frame.id];
   blended[frame.nLinks] = fraction < 0.5 ? left[frame.nLinks] : right[frame.nLinks];
   return blended;
 }
@@ -161,7 +163,7 @@ async function run() {
 
   // With an invitation in the address, join its room; other players are drawn as their poses arrive.
   const frame = renderFrame(layout.maxLinks);
-  const peerLayout = renderedLayout([{name: 'render.pose', dimensions: [1, 7]},
+  const peerLayout = renderedLayout([{name: 'render.id', dimensions: [1]}, {name: 'render.pose', dimensions: [1, 7]},
     ...(layout.maxLinks ? [{name: 'render.nLinks', dimensions: [1]}, {name: 'render.linkPose', dimensions: [1, layout.maxLinks, 7]}] : [])]);
   const invitation = requestedRoom(location.href);
   const others = new Map();
