@@ -43,6 +43,24 @@ fn test_production_rust_files_stay_under_action_required_size() {
     let mut files = Vec::new();
     collect_rust_files(&root.join("crates"), &mut files);
 
+    // A file over the threshold is held at its listed ceiling (SPEC_0021).
+    let ceilings: std::collections::BTreeMap<String, usize> =
+        fs::read_to_string(root.join("crates/rumoca/tests/fixtures/file_size_ceilings.tsv"))
+            .expect("read the SPEC_0021 file-size ceilings")
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+            // Strict, as span_debt parses it: a malformed row fails here, so a typo
+            // can't silently drop a file's ceiling from one of the two gates.
+            .map(|line| {
+                let (lines, path) = line
+                    .split_once('\t')
+                    .unwrap_or_else(|| panic!("a ceilings row is lines<TAB>path: {line:?}"));
+                let lines = lines
+                    .parse()
+                    .unwrap_or_else(|_| panic!("a ceiling is a line count: {line:?}"));
+                (path.to_string(), lines)
+            })
+            .collect();
     let mut offenders = Vec::new();
     for path in files {
         if is_generated(&path) || is_test_source(&path) {
@@ -50,10 +68,20 @@ fn test_production_rust_files_stay_under_action_required_size() {
         }
         let content = fs::read_to_string(&path).expect("read rust file");
         let lines = content.lines().count();
-        if lines > ACTION_REQUIRED_LINES && !has_spec_0021_file_size_exception(&content) {
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let allowed = ceilings.get(&rel).copied().unwrap_or(ACTION_REQUIRED_LINES);
+        if lines > allowed {
             offenders.push(format!(
-                "{}: {lines} lines exceeds SPEC_0021 action threshold of {ACTION_REQUIRED_LINES}",
-                path.strip_prefix(&root).unwrap_or(&path).display()
+                "{rel}: {lines} lines exceeds {} ({allowed})",
+                if allowed > ACTION_REQUIRED_LINES {
+                    "its SPEC_0021 file-size ceiling"
+                } else {
+                    "the SPEC_0021 action threshold"
+                }
             ));
         }
     }
@@ -63,8 +91,4 @@ fn test_production_rust_files_stay_under_action_required_size() {
         "production Rust files exceed SPEC_0021 size budget:\n  {}",
         offenders.join("\n  "),
     );
-}
-
-fn has_spec_0021_file_size_exception(content: &str) -> bool {
-    content.contains("SPEC_0021") && content.contains("file-size") && content.contains("split plan")
 }

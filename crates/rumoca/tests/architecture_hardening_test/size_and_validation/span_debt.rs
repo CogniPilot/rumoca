@@ -3,31 +3,127 @@
 use super::super::*;
 use super::helpers::*;
 
+/// SPEC_0021's action threshold: a Rust file over it is listed in the
+/// file-size ceilings and may only shrink.
+const SPEC_0021_ACTION_LINES: usize = 2000;
+
+/// The ceilings file: one `lines<TAB>path` row per Rust file over the
+/// threshold, its line count when it was listed; `#` lines are comments.
+fn file_size_ceilings(text: &str) -> std::collections::BTreeMap<String, usize> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let (lines, path) = line
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("a ceilings row is lines<TAB>path: {line:?}"));
+            let lines = lines
+                .parse()
+                .unwrap_or_else(|_| panic!("a ceiling is a line count: {line:?}"));
+            (path.to_string(), lines)
+        })
+        .collect()
+}
+
+/// What breaks the ceilings, for `files` (each workspace-relative path with its
+/// line count): a file over the threshold that is not listed, a listed file over
+/// its ceiling, a listed file under its ceiling (the ceiling must come down to it,
+/// so a shrink is recorded and can't be grown back silently), and a listed file
+/// at or under the threshold or gone (its row must be removed). Each is named with its path and counts.
+fn file_size_findings(
+    files: &[(String, usize)],
+    ceilings: &std::collections::BTreeMap<String, usize>,
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    for (path, lines) in files {
+        match ceilings.get(path) {
+            None if *lines > SPEC_0021_ACTION_LINES => findings.push(format!(
+                "{path}: {lines} lines is over {SPEC_0021_ACTION_LINES} and not in the ceilings"
+            )),
+            Some(ceiling) if lines > ceiling => findings.push(format!(
+                "{path}: {lines} lines is over its ceiling of {ceiling}; it may only shrink"
+            )),
+            Some(_) if *lines <= SPEC_0021_ACTION_LINES => findings.push(format!(
+                "{path}: {lines} lines is at or under {SPEC_0021_ACTION_LINES}; remove its ceiling"
+            )),
+            Some(ceiling) if lines < ceiling => findings.push(format!(
+                "{path}: shrank to {lines} lines; lower its ceiling from {ceiling} to {lines}"
+            )),
+            _ => {}
+        }
+    }
+    for path in ceilings.keys() {
+        if !files.iter().any(|(file, _)| file == path) {
+            findings.push(format!(
+                "{path}: has a ceiling but no longer exists; remove it"
+            ));
+        }
+    }
+    findings
+}
+
 #[test]
 fn test_rs_files_stay_under_spec_0021_hard_limit() {
     let root = workspace_root();
     let mut rs_files = Vec::new();
     collect_rs_files(&root.join("crates"), &mut rs_files);
-
-    let offenders: Vec<String> = rs_files
+    let files: Vec<(String, usize)> = rs_files
         .into_iter()
         .filter(|path| is_line_count_checked_source_file(path))
         .filter_map(|path| {
-            let content = fs::read_to_string(&path).ok()?;
-            let line_count = content.lines().count();
-            let has_exception = content.contains("SPEC_0021")
-                && content.contains("file-size")
-                && content.contains("split plan");
-            (line_count > 2000 && !has_exception)
-                .then(|| format!("{} ({line_count} lines)", path.display()))
+            let lines = fs::read_to_string(&path).ok()?.lines().count();
+            let rel = path
+                .strip_prefix(&root)
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/");
+            Some((rel, lines))
         })
         .collect();
-
-    assert!(
-        offenders.is_empty(),
-        "Rust files over the SPEC_0021 hard action threshold of 2,000 lines need \
-an explicit SPEC_0021 file-size exception and split plan: {offenders:#?}"
+    let ceilings = file_size_ceilings(
+        &fs::read_to_string(root.join("crates/rumoca/tests/fixtures/file_size_ceilings.tsv"))
+            .expect("read the SPEC_0021 file-size ceilings"),
     );
+    let findings = file_size_findings(&files, &ceilings);
+    assert!(
+        findings.is_empty(),
+        "SPEC_0021 file-size ceilings (crates/rumoca/tests/fixtures/file_size_ceilings.tsv): \
+{findings:#?}"
+    );
+}
+
+#[test]
+fn file_size_ceilings_refuse_growth_unlisted_files_and_stale_rows() {
+    let ceilings = file_size_ceilings(
+        "# comment\n3000\tcrates/a.rs\n2500\tcrates/b.rs\n2400\tcrates/gone.rs\n2600\tcrates/d.rs\n",
+    );
+    let files = [
+        ("crates/a.rs".to_string(), 3001),     // grew past its ceiling
+        ("crates/b.rs".to_string(), 1990),     // shrank under the threshold: stale row
+        ("crates/c.rs".to_string(), 2001),     // over the threshold, unlisted
+        ("crates/small.rs".to_string(), 1999), // under the threshold, unlisted: fine
+        ("crates/d.rs".to_string(), 2550),     // shrank, still over: lower the ceiling
+    ];
+    let findings = file_size_findings(&files, &ceilings);
+    assert_eq!(findings.len(), 5, "{findings:#?}");
+    assert!(findings[0].contains("crates/a.rs") && findings[0].contains("may only shrink"));
+    assert!(findings[1].contains("crates/b.rs") && findings[1].contains("remove its ceiling"));
+    assert!(findings[2].contains("crates/c.rs") && findings[2].contains("not in the ceilings"));
+    assert!(
+        findings[3].contains("crates/d.rs")
+            && findings[3].contains("lower its ceiling from 2600 to 2550"),
+        "{}",
+        findings[3]
+    );
+    assert!(findings[4].contains("crates/gone.rs") && findings[4].contains("no longer exists"));
+    // A listed file passes only exactly at its ceiling.
+    let holding = [
+        ("crates/a.rs".to_string(), 3000),
+        ("crates/b.rs".to_string(), 2500),
+        ("crates/d.rs".to_string(), 2600),
+    ];
+    let mut both = ceilings.clone();
+    both.remove("crates/gone.rs");
+    assert!(file_size_findings(&holding, &both).is_empty());
 }
 
 #[test]

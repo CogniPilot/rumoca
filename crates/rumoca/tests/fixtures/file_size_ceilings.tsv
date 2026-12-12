@@ -1,0 +1,22 @@
+# SPEC_0021 file-size ceilings: every Rust file under crates/ over the 2,000-line
+# action threshold, each held at its line count when it was listed. A listed file
+# may only shrink: lower its ceiling (never raise it) as it does, and remove its
+# line once it is at or under 2,000 lines. A file over 2,000 lines that is not
+# listed, or over its ceiling, fails span_debt and code_size_budget.
+# Generated sources (under a generated/ folder) are not counted.
+# lines	path
+4261	crates/rumoca-eval-solve/src/lib.rs
+2126	crates/rumoca-eval-solve/src/prepared.rs
+2330	crates/rumoca-eval-solve/src/tests.rs
+9494	crates/rumoca-exec-cranelift/src/emit.rs
+3349	crates/rumoca-ir-solve/src/lib.rs
+3321	crates/rumoca-ir-solve/src/linear_op.rs
+4398	crates/rumoca-ir-solve/src/structural_pattern.rs
+2810	crates/rumoca-ir-solve/src/tests.rs
+2317	crates/rumoca-phase-codegen/src/codegen/render_solve.rs
+2700	crates/rumoca-phase-dae/src/construction/function_shapes/mod.rs
+2185	crates/rumoca-phase-dae/src/construction/tests/discrete.rs
+2424	crates/rumoca-phase-galec/src/lower/user_functions.rs
+2876	crates/rumoca-phase-solve/src/lower.rs
+4810	crates/rumoca-phase-solve/src/lower/scalar/functions.rs
+4694	crates/rumoca/tests/suite_galec_fmu/galec_equivalence.rs

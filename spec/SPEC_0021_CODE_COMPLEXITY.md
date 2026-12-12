@@ -140,12 +140,17 @@ fn check_expr(&mut self, expr: &ResolvedExpr) -> TypedExpr {
 **Note:** Clippy has no file-level lint, so the >2000 row is enforced by the
 workspace test `crates/rumoca/tests/suite_gates/code_size_budget_test.rs`, which fails
 `cargo test --workspace` for any production Rust file over 2000 lines unless
-that file's text contains all three of `SPEC_0021`, `file-size`, and
-`split plan`. Use the script below for the earlier warning bands.
+it is listed in `crates/rumoca/tests/fixtures/file_size_ceilings.tsv`, and
+`span_debt.rs` (architecture hardening) checks every Rust file the same way.
+A listed file is held at its ceiling, the line count it had when listed, and
+may only shrink. A change that shrinks it lowers its ceiling to the new count in
+the same change (the check fails until it does, so a shrink can't be grown back
+silently), and its row is removed once it is at or under 2000 lines. Use the
+script below for the earlier warning bands.
 
-**Exceptions:** Generated code (any `generated/` path) and test sources are
-skipped outright; every other file needs the three-phrase marker above, written
-as a comment that states the split plan.
+**Exceptions:** Generated code (any `generated/` path) is skipped outright,
+and test sources by the production check; every other file over 2000 lines
+needs a ceiling row, which a change may lower but never raise.
 
 ### Module Decomposition (Content-Based Paths Only)
 
