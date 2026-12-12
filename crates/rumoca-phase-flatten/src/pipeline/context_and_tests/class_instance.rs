@@ -46,6 +46,11 @@ fn process_class_instance_body(
     let class_scope = class_data.qualified_name.to_component_path();
     let (override_packages, override_functions) =
         override_context_for_component_path(&class_scope, component_override_map);
+    // MLS §5.4: a call through an `outer` receiver takes its function's
+    // modifier actuals from the matching inner. Without the instance members
+    // the receiver falls back to its bare spelling and reads a same-named
+    // top-level element or the outer class's defaults.
+    let component_members = std::sync::Arc::clone(&ctx.component_members);
     let rewrite_ctx = FunctionOverrideRewriteContext::new(
         tree,
         class_index,
@@ -53,6 +58,7 @@ fn process_class_instance_body(
         &override_functions,
     )
     .with_active_scope(class_scope.clone())
+    .with_component_member_scope(&component_members)
     .with_component_overrides(component_override_map);
     let override_package_names = override_package_names(&override_packages);
     let override_aliases =

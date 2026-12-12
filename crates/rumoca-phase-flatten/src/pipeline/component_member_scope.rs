@@ -6,10 +6,6 @@ pub(crate) struct ComponentMemberScopes {
 }
 
 impl ComponentMemberScopes {
-    pub(crate) fn clear(&mut self) {
-        self.members.clear();
-    }
-
     pub(crate) fn insert_component_member_path(&mut self, path: &rumoca_core::ComponentPath) {
         let parts = path.parts();
         for child_index in 0..parts.len() {
@@ -40,12 +36,12 @@ impl ComponentMemberScopes {
 
 impl Context {
     pub(crate) fn seed_component_member_scopes(&mut self, overlay: &InstanceOverlay) {
-        self.component_members.clear();
+        let mut component_members = ComponentMemberScopes::default();
         self.class_owner_components.clear();
         self.component_instance_references.clear();
         self.root_class_instance = None;
         for instance_data in overlay.components.values() {
-            self.component_members
+            component_members
                 .insert_component_member_path(&instance_data.qualified_name.to_component_path());
             if let Some(component_ref) = instance_data.component_ref.as_ref() {
                 self.component_instance_references
@@ -53,7 +49,7 @@ impl Context {
             }
         }
         for class_data in overlay.classes.values() {
-            self.component_members
+            component_members
                 .insert_component_member_path(&class_data.qualified_name.to_component_path());
             if let Some(owner_component) = class_data.owner_component_id {
                 self.class_owner_components
@@ -62,6 +58,7 @@ impl Context {
                 self.root_class_instance = Some(class_data.instance_id);
             }
         }
+        self.component_members = std::sync::Arc::new(component_members);
         self.seed_package_selections(overlay);
     }
 
