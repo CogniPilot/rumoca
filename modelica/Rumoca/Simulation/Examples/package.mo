@@ -53,4 +53,28 @@ package Examples "Scenarios: a world, entities and the connects between them"
     Drifter drifter(id=1);
     annotation(experiment(StopTime=1));
   end DrifterOnLand;
+  model Turntable "An entity turning in place at 0.5 rad/s"
+    extends Interfaces.Entity;
+  equation
+    rendered.pose.r = {2, 3, 1};
+    rendered.pose.q = {cos(0.25*time), 0, 0, sin(0.25*time)};
+    rendered.nLinks = 0;
+  end Turntable;
+
+  model Camera "A camera with no motion of its own"
+    extends Interfaces.MountedEntity;
+  equation
+    rendered.nLinks = 0;
+  end Camera;
+
+  model MountedCamera "Mountable: a camera 0.5 m forward and 0.2 m up on a turning parent, both rendered"
+    Turntable base(id=1);
+    Camera camera(id=2, offset={0.5, 0, 0.2});
+    Systems.Render render(nEntities=2);
+  equation
+    connect(base.rendered, camera.mount);
+    connect(base.rendered, render.entities[1]);
+    connect(camera.rendered, render.entities[2]);
+    annotation(experiment(StopTime=4));
+  end MountedCamera;
 end Examples;

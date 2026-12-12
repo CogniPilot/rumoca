@@ -36,4 +36,18 @@ package Interfaces "Entity, Component connectors and their shared types (roadmap
   equation
     assert(abs(quaternionNorm - 1) < 1e-9, "entity " + String(id) + ": pose quaternion is not a unit quaternion");
   end Entity;
+
+  partial model MountedEntity "An entity carried by a parent entity at a fixed offset (the Mountable Component)"
+    extends Entity;
+    parameter Modelica.Units.SI.Position offset[3] = zeros(3)
+      "Mount point in the parent's body frame (forward, left, up)";
+    parameter Real offsetRotation[4] = {1, 0, 0, 0}
+      "Unit quaternion, scalar first, rotating this entity's body frame into the parent's";
+    RenderedSlot mount "Connect the parent's rendered port here";
+  equation
+    // The pose is the parent's composed with the mount: no state of its own, so a chain
+    // of mounts is acyclic by construction (a cycle is an algebraic loop).
+    rendered.pose.r = mount.pose.r + Rumoca.LieGroups.SO3.Quat.rotate(mount.pose.q, offset);
+    rendered.pose.q = Rumoca.LieGroups.SO3.Quat.product(mount.pose.q, offsetRotation);
+  end MountedEntity;
 end Interfaces;
