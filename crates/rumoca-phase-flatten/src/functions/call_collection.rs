@@ -281,25 +281,29 @@ fn collect_from_statement(
 /// The value names in scope of a collection (model variables, or a function's
 /// formals and locals), by root identifier, so an argument that reads a value
 /// is never requested as a function.
+/// The names that denote values: every flat variable, and every structured
+/// prefix of one (a record or array component whose fields or elements are
+/// the variables). A name inside a component that is none of these, such as
+/// the component's local function `c.f`, is not a value.
 struct ValueNames {
-    roots: HashSet<String>,
+    names: HashSet<String>,
 }
 
 impl ValueNames {
     fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        Self {
-            roots: names
-                .into_iter()
-                .map(|name| root(name).to_string())
-                .collect(),
+        let mut values = HashSet::new();
+        for name in names {
+            let prefixes = name
+                .char_indices()
+                .filter(|(_, separator)| matches!(separator, '.' | '['))
+                .map(|(index, _)| name[..index].to_string());
+            values.extend(prefixes);
+            values.insert(name.to_string());
         }
+        Self { names: values }
     }
 
     fn names(&self, name: &str) -> bool {
-        name == "time" || self.roots.contains(root(name))
+        name == "time" || self.names.contains(name)
     }
-}
-
-fn root(name: &str) -> &str {
-    name.split(['.', '[']).next().unwrap_or(name)
 }

@@ -139,7 +139,11 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
         else {
             return None;
         };
-        let args = self.rewrite_expressions(args);
+        let args = self
+            .rewrite_expressions(args)
+            .into_iter()
+            .map(|arg| self.rewrite_function_value(arg))
+            .collect::<Vec<_>>();
         if reference_targets_function_local_def(name, self.ctx) {
             return Some(function_call(name.clone(), args, *is_constructor, *span));
         }
@@ -152,6 +156,44 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
             }
         };
         Some(self.rewrite_selected_call(name, args, *is_constructor, *span, &rewrite))
+    }
+
+    /// An argument naming a function (a function value for a functional
+    /// input, MLS 12.4.2.1) selects its implementation the way a call's own
+    /// name does: a replaceable function redeclared in this instance is the
+    /// redeclaration, not the declaring class's default.
+    fn rewrite_function_value(&mut self, arg: Expression) -> Expression {
+        let Expression::VarRef {
+            name,
+            subscripts,
+            span,
+        } = &arg
+        else {
+            return arg;
+        };
+        let names_function = subscripts.is_empty()
+            && !reference_targets_function_local_def(name, self.ctx)
+            && name.target_def_id().is_some_and(|def_id| {
+                self.ctx
+                    .tree
+                    .get_class_by_def_id(def_id)
+                    .is_some_and(|class| class.class_type == rumoca_core::ClassType::Function)
+            });
+        if !names_function {
+            return arg;
+        }
+        match resolve_exact_function_rewrite(name, false, self.ctx, *span) {
+            Ok(Some(rewrite)) => Expression::VarRef {
+                name: rewritten_selected_function_reference(name, &rewrite, self.ctx.class_index),
+                subscripts: Vec::new(),
+                span: *span,
+            },
+            Ok(None) => arg,
+            Err(error) => {
+                self.error.get_or_insert(error);
+                arg
+            }
+        }
     }
 
     fn rewrite_selected_call(

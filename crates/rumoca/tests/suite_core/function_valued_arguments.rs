@@ -339,3 +339,98 @@ fn a_generic_step_takes_the_right_hand_side_in_a_binding_and_in_equations() {
         );
     }
 }
+
+const REPLACEABLE_SOURCE: &str = r#"
+package ReplaceableArg
+  partial function Shape
+    input Real x;
+    output Real y;
+  end Shape;
+  function square
+    extends Shape;
+  algorithm
+    y := x * x;
+  end square;
+  function cube
+    extends Shape;
+  algorithm
+    y := x * x * x;
+  end cube;
+  function apply
+    input Shape f;
+    input Real x;
+    output Real y;
+  algorithm
+    y := f(x);
+  end apply;
+  model Recorder
+    replaceable function shape = square constrainedby Shape;
+    Real z = apply(shape, time + 2);
+  end Recorder;
+  model Plain
+    function shape = square;
+    Real z = apply(shape, time + 2);
+  end Plain;
+  model LongForm
+    replaceable function shape
+      extends Shape;
+    algorithm
+      y := 0;
+    end shape;
+    Real z = apply(shape, time + 2);
+  end LongForm;
+  model Top
+    Recorder byDefault;
+    Recorder redeclared(redeclare function shape = cube);
+    Plain plain;
+    LongForm longDefault;
+    LongForm longRedeclared(redeclare function shape = cube);
+  end Top;
+end ReplaceableArg;
+"#;
+
+/// A replaceable local function is a function name (MLS 12.4.2.1), so it can be
+/// passed to a functional input like any other, with or without a redeclare;
+/// the argument is the function the instance selects.
+#[test]
+fn a_replaceable_local_function_is_a_function_argument() {
+    let compiled = Compiler::new()
+        .model("ReplaceableArg.Top")
+        .compile_str(REPLACEABLE_SOURCE, "ReplaceableArg.mo")
+        .unwrap_or_else(|error| panic!("ReplaceableArg.Top compiles: {error:?}"));
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("ReplaceableArg.Top simulates: {error}"));
+    let column = |name: &str| {
+        let index = result.names.iter().position(|n| n == name).expect(name);
+        &result.data[index]
+    };
+    for (row, &time) in result.times.iter().enumerate() {
+        let x = time + 2.0;
+        assert!(
+            (column("byDefault.z")[row] - x * x).abs() < 1e-9,
+            "default shape is square"
+        );
+        assert!(
+            (column("redeclared.z")[row] - x * x * x).abs() < 1e-9,
+            "redeclared shape is cube"
+        );
+        assert!(
+            (column("plain.z")[row] - x * x).abs() < 1e-9,
+            "non-replaceable local function"
+        );
+        assert!(
+            column("longDefault.z")[row].abs() < 1e-9,
+            "long-form default body"
+        );
+        assert!(
+            (column("longRedeclared.z")[row] - x * x * x).abs() < 1e-9,
+            "a redeclared long-form function runs the redeclaration, not the base body"
+        );
+    }
+}
