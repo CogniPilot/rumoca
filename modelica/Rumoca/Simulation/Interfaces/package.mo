@@ -40,6 +40,20 @@ package Interfaces "Entity, Component connectors and their shared types (roadmap
     input Real u[n];
   end CommandedSlot;
 
+  connector SensedPort "Entity side of the Sensed Component: the sensor's pose out, its ground truth in"
+    extends PartialComponent(kind="Sensed", version=1);
+    parameter Integer nTruth(min=0)=0 "Ground-truth values the System returns";
+    output Pose pose "Sensor pose";
+    input Real truth[nTruth] "Ground truth for this sensor, in the order and units the System documents";
+  end SensedPort;
+
+  connector SensedSlot "System side of the Sensed Component"
+    extends PartialComponent(kind="Sensed", version=1);
+    parameter Integer nTruth(min=0)=0;
+    input Pose pose;
+    output Real truth[nTruth];
+  end SensedSlot;
+
   partial model Entity "Anything placed in a world: a stable id and a rendered pose"
     parameter Integer id(min=0) = 0 "Unique per scenario; the master's entity id (0 for a lone entity)";
     RenderedPort rendered "Every entity is rendered";

@@ -96,4 +96,40 @@ package Examples "Scenarios: a world, entities and the connects between them"
     connect(drone.rendered, render.entities[1]);
     annotation(experiment(StopTime=2));
   end CommandedDrone;
+  model Glider "An entity flying east at 2 m/s, 10 m up"
+    extends Interfaces.Entity;
+  equation
+    rendered.pose.r = {2*time, 0, 10};
+    rendered.pose.q = {1, 0, 0, 0};
+    rendered.nLinks = 0;
+  end Glider;
+
+  model Altimeter "A Sensed entity: reports its height above terrain"
+    extends Interfaces.MountedEntity;
+    Interfaces.SensedPort sensed(nTruth=1);
+    output Real height(unit="m") = sensed.truth[1];
+  equation
+    sensed.pose = rendered.pose;
+    rendered.nLinks = 0;
+  end Altimeter;
+
+  model HillWorld "A world whose terrain is a 3 m Gaussian hill at 10 m east"
+    extends Resources.World(redeclare function terrain = hill);
+    function hill
+      extends Resources.Fields.ScalarField;
+    algorithm
+      value := 3*exp(-((r[1] - 10)/4)^2);
+    end hill;
+  end HillWorld;
+
+  model AltimeterOverHill "Sensed: an altimeter 0.5 m under a glider reads its height over a hill"
+    inner HillWorld world;
+    Glider glider(id=1);
+    Altimeter altimeter(id=2, offset={0, 0, -0.5});
+    Systems.Altimetry altimetry(nSensors=1);
+  equation
+    connect(glider.rendered, altimeter.mount);
+    connect(altimeter.sensed, altimetry.sensors[1]);
+    annotation(experiment(StopTime=10));
+  end AltimeterOverHill;
 end Examples;

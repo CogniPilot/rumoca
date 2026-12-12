@@ -12,4 +12,13 @@ package Systems "ECS Systems: models over Component connector arrays (roadmap P1
       poses[i,:] = cat(1, entities[i].pose.r, entities[i].pose.q);
     end for;
   end Render;
+  model Altimetry "Height above the world's terrain for every Sensed altimeter"
+    parameter Integer nSensors(min=0)=0;
+    Interfaces.SensedSlot sensors[nSensors](each nTruth=1) "truth[1]: height above terrain [m]";
+    outer Resources.World world;
+  equation
+    for i in 1:nSensors loop
+      sensors[i].truth[1] = sensors[i].pose.r[3] - world.terrain(sensors[i].pose.r, time);
+    end for;
+  end Altimetry;
 end Systems;
