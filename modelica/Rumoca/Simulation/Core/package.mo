@@ -83,10 +83,12 @@ where they need them.</p></html>"));
       parameter Integer maxLinks(min=0) = 0 "Link-pose capacity per slot";
       parameter Real scale[nEntities] = fill(1, nEntities) "Uniform display scale per slot";
       RenderedSlot entities[nEntities](each maxLinks=maxLinks);
-      output Integer id[nEntities] "Entity ids, one per slot";
-      output Integer meshId[nEntities] "Mesh index per slot into the world manifest; 0 is a placeholder";
+      // id, meshId and nLinks are Real here although the slots carry Integers: an FMI C build refuses
+      // Integer array copies of the slots' Integers today (compiler issue 09). Values are whole numbers.
+      output Real id[nEntities] "Entity ids, one per slot";
+      output Real meshId[nEntities] "Mesh index per slot into the world manifest; 0 is a placeholder";
       output Real pose[nEntities,7] "Root poses {r1,r2,r3,qw,qx,qy,qz}, one row per slot";
-      output Integer nLinks[nEntities] "Active link rows per slot";
+      output Real nLinks[nEntities] "Active link rows per slot";
       output Real linkPose[nEntities,maxLinks,7] "Link poses per slot";
     equation
       for i in 1:nEntities loop
