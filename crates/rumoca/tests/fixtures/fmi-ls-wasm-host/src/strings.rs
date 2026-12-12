@@ -38,10 +38,65 @@ pub(crate) fn run(component: &str, token: &str, args: &[String]) -> Result<()> {
     ensure!(texts(&mut receiver, &[label, names])? == [renamed, "", "b"]);
     ensure!(real(&mut receiver, state)? == real(&mut sender, state)?);
     ensure!(save(&mut receiver)? == captured);
-    // The text section is length-checked against the checksummed image.
+    // A cut image is refused by its checksum.
     ensure!(restore(&mut receiver, &captured[..captured.len() - 1])? == Status::Error);
+    reject_forged_texts(&mut receiver, &captured, renamed, label, names)?;
     println!("OK strings");
     Ok(())
+}
+
+/// Re-signed images, so the text checks and not the checksum must refuse each one. A refused image leaves the
+/// receiver's texts as they were.
+fn reject_forged_texts(
+    fmu: &mut Fmu,
+    captured: &[u8],
+    text: &str,
+    label: u32,
+    names: u32,
+) -> Result<()> {
+    let checksum = captured.len() - 8;
+    let mut word = (text.len() as u64).to_le_bytes().to_vec();
+    word.extend_from_slice(text.as_bytes());
+    let at = captured
+        .windows(word.len())
+        .position(|window| window == word)
+        .context("the label's length word and bytes in the image")?;
+    let before = texts(fmu, &[label, names])?;
+
+    // A length one past the bytes that remain before the checksum.
+    let mut long = captured.to_vec();
+    let remaining = (checksum - (at + 8)) as u64;
+    long[at..at + 8].copy_from_slice(&(remaining + 1).to_le_bytes());
+    // One byte more after the last text, before the checksum.
+    let mut trailing = captured[..checksum].to_vec();
+    trailing.push(b'x');
+    trailing.extend_from_slice(&[0; 8]);
+    // A NUL inside the text, at the same length.
+    let mut nul = captured.to_vec();
+    nul[at + 8] = 0;
+
+    for (name, mut forged) in [("long", long), ("trailing", trailing), ("nul", nul)] {
+        resign(&mut forged);
+        ensure!(
+            restore(fmu, &forged)? == Status::Error,
+            "forged image {name} was accepted"
+        );
+        ensure!(
+            texts(fmu, &[label, names])? == before,
+            "forged image {name} changed the texts"
+        );
+    }
+    Ok(())
+}
+
+/// The image's own checksum, FNV-1a over everything before it.
+fn resign(image: &mut [u8]) {
+    let checksum = image.len() - 8;
+    let mut hash = 14695981039346656037u64;
+    for &byte in &image[..checksum] {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
+    }
+    image[checksum..].copy_from_slice(&hash.to_le_bytes());
 }
 
 fn references(args: &[String]) -> Result<[u32; 3]> {
