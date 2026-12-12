@@ -851,3 +851,126 @@ int main(void) {
     return 0;
 }
 "#;
+
+#[test]
+fn simulation_examples_restore_and_continue_bit_for_bit() {
+    for model in [
+        "Rumoca.Simulation.Examples.DrifterInCurrent",
+        "Rumoca.Simulation.Examples.BallsCollide",
+    ] {
+        check_example_continuation(model);
+    }
+}
+
+fn check_example_continuation(model: &str) {
+    let root = workspace_root();
+    let msl = std::env::var_os("MODELICAPATH")
+        .and_then(|raw| std::env::split_paths(&raw).next())
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(|| root.join("target/msl/ModelicaStandardLibrary-4.1.0"));
+    assert!(
+        msl.is_dir(),
+        "the ECS replay gate requires pinned MSL 4.1.0"
+    );
+    let compiled = rumoca::Compiler::new()
+        .source_root(root.join("modelica/Rumoca").to_str().unwrap())
+        .source_root(msl.join("Modelica 4.1.0").to_str().unwrap())
+        .source_root(msl.join("ModelicaServices 4.1.0").to_str().unwrap())
+        .model(model)
+        .compile_file(
+            root.join("modelica/Rumoca/Simulation/Examples/package.mo")
+                .to_str()
+                .unwrap(),
+        )
+        .unwrap_or_else(|error| panic!("compile {model}: {error:?}"));
+    let work = tempdir().expect("ECS replay work directory");
+    let target = custom_target(
+        work.path(),
+        "",
+        "[fmi_deployment]\ninterfaces = \"co-simulation\"\nvariable_kinds = [\"Real\", \"Integer\", \"Enumeration\", \"Boolean\"]\nfmu_state = true\nserialize_fmu_state = true\n",
+    );
+    let output = work.path().join("out");
+    rumoca::compile_packaged_target(&compiled, model, target.to_str().unwrap(), output.clone())
+        .unwrap_or_else(|error| panic!("package {model} for replay: {error:#}"));
+    let package = fs::read_dir(&output)
+        .expect("read replay package output")
+        .map(|entry| entry.expect("replay package entry").path())
+        .find(|path| path.is_dir())
+        .expect("one unpacked replay FMU");
+    let xml = fs::read_to_string(package.join("modelDescription.xml")).unwrap();
+    assert!(xml.contains("canGetAndSetFMUState=\"true\""));
+    assert!(xml.contains("canSerializeFMUState=\"true\""));
+    let driver = package.join("replay-driver.c");
+    fs::write(
+        &driver,
+        EXAMPLE_REPLAY_DRIVER
+            .replace(
+                "@IDENTIFIER@",
+                lifecycle::attribute(&xml, "modelIdentifier"),
+            )
+            .replace("@TOKEN@", lifecycle::attribute(&xml, "instantiationToken")),
+    )
+    .unwrap();
+    run_fmi_driver(&package, &driver, model);
+}
+
+const EXAMPLE_REPLAY_DRIVER: &str = r#"
+#define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
+#include "fmi3Functions.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+
+static fmi3FMUState capture(fmi3Instance instance) {
+    fmi3FMUState state = NULL;
+    assert(fmi3GetFMUState(instance, &state) == fmi3OK);
+    return state;
+}
+
+static fmi3Byte* serialize(fmi3Instance instance, fmi3FMUState state, size_t* size) {
+    assert(fmi3SerializedFMUStateSize(instance, state, size) == fmi3OK);
+    fmi3Byte* bytes = malloc(*size);
+    assert(bytes != NULL);
+    assert(fmi3SerializeFMUState(instance, state, bytes, *size) == fmi3OK);
+    return bytes;
+}
+
+static void advance(fmi3Instance instance, double time, double step) {
+    fmi3Boolean event, terminate, early;
+    double last;
+    assert(fmi3DoStep(instance, time, step, false, &event, &terminate, &early, &last) == fmi3OK);
+    assert(!event && !terminate && !early && last == time + step);
+}
+
+int main(void) {
+    const double step = 0.01;
+    fmi3Instance instance = fmi3InstantiateCoSimulation("ecs-replay", "@TOKEN@", NULL,
+        false, false, false, false, NULL, 0, NULL, NULL, NULL);
+    assert(instance != NULL);
+    assert(fmi3EnterInitializationMode(instance, true, 1e-9, 0, false, 0) == fmi3OK);
+    assert(fmi3ExitInitializationMode(instance) == fmi3OK);
+
+    advance(instance, 0, step);
+    fmi3FMUState checkpoint = capture(instance);
+    advance(instance, step, step);
+    fmi3FMUState first = capture(instance);
+    size_t first_size;
+    fmi3Byte* first_bytes = serialize(instance, first, &first_size);
+
+    assert(fmi3SetFMUState(instance, checkpoint) == fmi3OK);
+    advance(instance, step, step);
+    fmi3FMUState second = capture(instance);
+    size_t second_size;
+    fmi3Byte* second_bytes = serialize(instance, second, &second_size);
+
+    assert(second_size == first_size);
+    assert(memcmp(first_bytes, second_bytes, first_size) == 0);
+    free(first_bytes);
+    free(second_bytes);
+    assert(fmi3FreeFMUState(instance, &checkpoint) == fmi3OK);
+    assert(fmi3FreeFMUState(instance, &first) == fmi3OK);
+    assert(fmi3FreeFMUState(instance, &second) == fmi3OK);
+    fmi3FreeInstance(instance);
+    return 0;
+}
+"#;
