@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RDD2 with ArduPilot</title>
+<style>
+:root{--bg:#0b2938;--panel:#103540;--text:#ecf6f5;--muted:#9fc3c4;--ok:#7ad7c0;--warn:#ffc371}
+body{font:15px system-ui,sans-serif;margin:0;padding:16px;background:var(--bg);color:var(--text)}
+h1{font:600 20px system-ui;margin:0 0 4px}p{margin:4px 0 12px;color:var(--muted);max-width:60em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;max-width:760px}
+.cell{background:var(--panel);border-radius:8px;padding:10px}.cell b{display:block;font:600 22px ui-monospace,monospace}.cell span{color:var(--muted);font-size:12px}
+.buttons{margin:12px 0;display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid #659995;background:#1d4b55;color:var(--text);cursor:pointer}
+button:disabled{opacity:.45;cursor:default}#log{background:var(--panel);border-radius:8px;padding:8px;max-width:760px;height:9em;overflow:auto;font:12px ui-monospace,monospace;white-space:pre-wrap}
+</style></head>
+<body>
+<h1>RDD2 with ArduPilot</h1>
+<p>Unmodified upstream ArduPilot or Betaflight (WebAssembly) flies the rumoca RDD2 quadrotor model. The firmware runs alone in its own
+Worker and the rumoca plant in another; they exchange only the firmware's own simulator protocol (and, for ArduPilot, MAVLink), as bytes.
+<a href="../">Back to ocean_web</a></p>
+<p id="build">Loading the firmware from the published builds…</p>
+<div class="grid">
+  <div class="cell"><span>Mode</span><b id="mode">…</b></div>
+  <div class="cell"><span>Motors</span><b id="armed">…</b></div>
+  <div class="cell"><span>Height</span><b id="height">…</b></div>
+  <div class="cell"><span>Tilt</span><b id="tilt">…</b></div>
+  <div class="cell"><span>Sim time</span><b id="time">…</b></div>
+  <div class="cell"><span>Speed</span><b id="rtf">…</b></div>
+</div>
+<div class="buttons">
+  <button id="takeoff" disabled>Take off to 10 m</button>
+  <button id="land" disabled>Land</button>
+  <button id="rtl" disabled>Return to launch</button>
+  <button id="groundStation" hidden>Ground station</button>
+</div>
+<div id="log"></div>
+<script type="module" src="./sitl.mjs"></script>
+</body></html>

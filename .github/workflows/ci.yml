@@ -1078,6 +1078,7 @@ jobs:
             --built-from "$(git rev-parse HEAD)" --library modelica
           node packages/sim/check-runtime.mjs "$rumoca" modelica "$work/city-runtime"
           node packages/sim/check-worlds.mjs
+          node packages/sim/check-viewer-provenance.mjs
           node packages/sim/check-co-simulation.mjs
           node packages/sim/check-fleet-timeline.mjs
           node packages/sim/check-fleet-peer-expectation.mjs

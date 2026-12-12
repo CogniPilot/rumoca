@@ -1,0 +1,316 @@
+/* Small stable HUD in the world view. Vehicle-specific details open on demand. */
+:root {
+  --hud-edge:color-mix(in srgb,#a2d6d0 33%,transparent);
+  --hud-accent:#f8a441;
+  --hud-surface:#071f2be8;
+  --hud-radius:5px;
+}
+.hud-panel {
+  color:#eff7f5;background:var(--hud-surface);
+  border:1px solid var(--hud-edge);border-left:3px solid var(--hud-accent);
+  border-radius:var(--hud-radius);box-shadow:0 2px 9px #03141c36;
+}
+body > header,body > header:has(#dial:not([hidden])) {
+  top:max(12px,env(safe-area-inset-top));left:max(var(--hud-gutter),env(safe-area-inset-left));
+  width:fit-content;min-width:0;max-width:min(390px,60vw);padding:8px 12px;
+}
+body > header>small:first-child {display:none}
+#fleetNameplates {position:fixed;inset:0;z-index:6;overflow:hidden;pointer-events:none}
+.fleet-nameplate {
+  position:absolute;top:0;left:0;box-sizing:border-box;width:max-content;max-width:min(220px,calc(100vw - 12px));
+  padding:5px 10px;border:1px solid #86b9bd;border-radius:5px;background:#071e2bf5;
+  color:#ddf5f3;box-shadow:0 2px 7px #03141c90;text-align:center;
+  font:14px/1.26 system-ui,sans-serif;overflow-wrap:anywhere;
+}
+.fleet-nameplate strong {display:block;color:#fff;font-size:16px;font-weight:700}
+.fleet-nameplate span {display:block}
+.fleet-nameplate span:last-child {color:#b7e4dc}
+.fleet-nameplate::after {
+  content:"";position:absolute;top:100%;left:clamp(4px,var(--stem-x),calc(100% - 4px));
+  height:var(--stem-height);width:1px;background:#badbdce0;
+}
+#flightModeLabel:not([hidden]) {
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  margin-top:6px;color:#b6e1db;font:12px/1.3 system-ui,sans-serif;
+}
+#flightModeStatus:empty {display:none}
+#flightModeLabel :is(select,button) {pointer-events:auto}
+.drone-sensor-feeds {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.drone-sensor-feeds figure {margin:0;min-width:0}
+.drone-sensor-feeds canvas {position:static;display:block;width:100%;height:auto;image-rendering:pixelated}
+.drone-sensor-feeds output {display:block;overflow-wrap:anywhere}
+#groundStation[open] {box-sizing:border-box;display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:min(1120px,calc(100vw - 24px));height:min(720px,calc(100dvh - 24px));max-width:none;max-height:none;overflow:hidden;padding:10px;background:#102b36;color:#e3f5f6;border:1px solid #4f7279;border-radius:8px}
+#groundStation header {position:static;display:flex;align-items:center;gap:8px;max-width:none;background:none;border:0;padding:0 0 8px;pointer-events:auto}
+#groundStation h2 {flex:1;margin:0;font-size:1.05rem}
+#electrodeFrame {min-height:0}
+#electrodeFrame iframe {display:block;border:0;width:100%;height:100%;background:#161d1f}
+#groundCameraFeeds summary {padding:8px 0 2px;cursor:pointer}
+#groundStation .drone-sensor-feeds {width:min(220px,100%)}
+#groundStation.ground-station-side {position:fixed;inset:12px 12px auto auto;margin:0;width:min(510px,calc(100vw - 24px));z-index:20}
+@media(max-width:650px){
+  #groundStation[open] {width:calc(100vw - 12px);height:calc(100dvh - 12px);padding:6px}
+  #groundStation header {flex-wrap:wrap}
+  #groundStation header button,#groundCameraFeeds summary {min-height:44px}
+}
+.drone-range {display:flex;gap:8px;flex-wrap:wrap;padding:5px 0}
+body > header h1,body > header:has(#dial:not([hidden])) h1 {font:normal 21px/1.12 Georgia,serif;margin:0 0 3px;color:#f2f8f5}
+header :is(#hudBrief,#readout,#runStats,#subBattery,#subAim) {font:12px/1.4 ui-monospace,monospace;color:#b6e1db}
+header :is(#hudRaceStatus,#feedingHeat):not([hidden]) {display:block;font:11px/1.45 ui-monospace,monospace;color:#f6d696}
+header #feedingHeat:not([hidden]) {color:#b6e1db}
+header #hudBrief:not(:empty) {display:block}
+header #hudBrief:empty {display:none}
+body[data-hud-telemetry=true] header #hudBrief {display:none}
+body[data-hud-telemetry=false] header:has(#hudBrief:not(:empty)) #readout,
+body[data-hud-telemetry=false] header :is(#subBattery,#subAim,#droneCovariance),
+body[data-hud-performance=false] #runStats,
+body[data-hud-fpv=false] #flightHud {display:none}
+body[data-hud-telemetry=true] header #readout {display:block}
+header #dial {width:205px}
+header #dial.race-navigation {width:270px}
+body > footer {left:max(var(--hud-gutter),env(safe-area-inset-left));right:auto;bottom:max(12px,env(safe-area-inset-bottom));width:fit-content;max-width:calc(100vw - 2 * var(--hud-gutter))}
+body:not([data-hud-compact=true]) > footer:has(#vehiclePanel:not([hidden])) {min-width:min(450px,calc(100vw - 2 * var(--hud-gutter)))}
+.control-toolbar {padding:3px}
+.control-toolbar .control-row {display:flex;gap:2px;flex-wrap:wrap}
+.control-toolbar #collapsePanel {margin:0}
+.control-toolbar .control-row button {background:transparent;border:1px solid transparent;min-height:38px;padding:6px 12px;color:#eaf7f2;white-space:nowrap}
+.control-toolbar .control-row button:hover,.control-toolbar .control-row button[aria-expanded=true] {background:#19434d;border-color:#3b656b}
+body > footer .control-toolbar {position:relative;z-index:2;order:1;flex-shrink:0;border-bottom:0}
+body > footer:has(#vehiclePanel:not([hidden])) .control-toolbar {border-top:1px solid var(--hud-edge)}
+#vehiclePanel {scroll-padding-top:56px;isolation:isolate;contain:inline-size}
+#vehiclePanel .hud-drawer-head {position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 10px;background:#0d2834;border-bottom:1px solid var(--hud-edge)}
+#hudMenuTitle {margin:0;color:#a4e4d9;font:12px/1.2 ui-monospace,monospace;text-transform:uppercase}
+#hudDone {min-width:48px;min-height:38px}
+#hudCustomize,#hudActions {padding:9px 10px 12px}
+#hudActions {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#hudCustomize fieldset {margin:0 0 10px;border:0;padding:0}
+#hudCustomize legend {color:#9fd3c9;font-weight:650;font-size:13px;margin:3px 0}
+#hudWidgets,#hudPanels {display:grid}
+#hudCustomize label {display:flex;align-items:center;gap:.65em;min-height:32px;cursor:pointer}
+#hudCustomize input {accent-color:#83d4c2;width:16px;height:16px;margin:0}
+#hudActions button,#hudReset {min-height:36px}
+#hudActions a {display:grid;place-items:center;min-height:36px;border:1px solid #659995;border-radius:5px;background:#103540;color:#effdf9;text-decoration:none;padding:7px}
+@media(prefers-reduced-motion:no-preference){
+  #vehiclePanel > :is(#vehicleControls,#setup,#hudCustomize,#hudActions):not([hidden]) {animation:hud-drawer-enter 140ms ease-out}
+  @keyframes hud-drawer-enter {from{opacity:.55;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+}
+body aside:not(:has(details[open]:not([hidden]),:is(#racePanel,#fleetRoster):not([hidden],[data-hud-dismissed=true]),#mastPanel:not([hidden]))),
+body :is(#subPanel,#motorSensors,#animalSensors):not(:has(details[open]:not([hidden]),:is(#racePanel,#fleetRoster):not([hidden],[data-hud-dismissed=true]))),
+body #roomChat:not([open]) {display:none}
+:is(#subPanel,#motorSensors,#animalSensors,aside) > details:not([open],#racePanel,#fleetRoster),:is(#racePanel,#fleetRoster)[data-hud-dismissed=true] {display:none}
+body #subPanel:has(details[open],:is(#racePanel,#fleetRoster):not([hidden],[data-hud-dismissed=true])) {top:max(12px,env(safe-area-inset-top));right:max(var(--hud-gutter),env(safe-area-inset-right));max-height:calc(100dvh - 90px);overflow:auto}
+@media(max-width:650px){
+  body > header,body > header:has(#dial:not([hidden])),body:has(#motorSensors:not([hidden])) > header {top:max(6px,env(safe-area-inset-top));max-width:calc(100vw - 2 * var(--hud-gutter));padding:6px 10px}
+  body > header h1,body > header:has(#dial:not([hidden])) h1 {font-size:18px}
+  header #dial {width:162px}
+  header #dial.race-navigation {width:238px}
+  body > footer {bottom:max(6px,env(safe-area-inset-bottom))}
+  .control-toolbar .control-row button {min-height:44px;padding:6px 10px}
+  body :is(#subPanel,#motorSensors,#animalSensors,aside):has(details[open],:is(#racePanel,#fleetRoster):not([hidden],[data-hud-dismissed=true])) {top:max(calc(var(--hud-header-bottom,54px) + 6px),env(safe-area-inset-top));max-height:min(42dvh,calc(100dvh - var(--panel-height,54px) - var(--hud-header-bottom,54px) - 20px));max-width:calc(100vw - 2 * var(--hud-gutter));width:min(300px,calc(100vw - 2 * var(--hud-gutter)));overflow:auto}
+  #hudCustomize label,#hudActions :is(button,a),#hudDone,#hudReset {min-height:44px}
+}
+#hudShortcutSettings {margin:4px 0 14px}
+#hudShortcutSettings summary {cursor:pointer;padding:.35em 0;color:#9fd3c9;font-size:13px;font-weight:650}
+#hudShortcutOptions {display:grid;grid-template-columns:1fr 1fr;padding-top:4px}
+body > footer:has(#vehiclePanel[hidden]) .control-toolbar {border-bottom:0}
+@media(pointer:coarse){
+  .control-toolbar .control-row button,#hudCustomize label,#hudActions button,#hudDone,#hudReset {min-height:44px}
+}
+
+@media(max-width:390px){
+  .control-toolbar .control-row button {font-size:13px;padding-inline:5px;min-width:44px}
+}
+@media(max-width:350px){
+  .control-toolbar .control-row {gap:1px}
+  .control-toolbar .control-row button {font-size:12px;padding-inline:3px}
+}
+
+.hud-instrument-panel {position:relative}
+.hud-instrument-panel > summary output {pointer-events:none}
+#racePanel:not([open]) > summary {padding-block:5px}
+:is(#subPanel,#motorSensors,#animalSensors,aside) .hud-instrument-panel[open] > summary {padding-inline-end:54px;min-height:30px}
+.hud-instrument-panel > .hud-instrument-close {position:absolute;right:0;top:0;min-height:28px;padding:3px 7px;font:12px system-ui,sans-serif}
+#mastClose {float:right;margin-inline-start:8px}
+#hudCustomize :is(#showCompass,#mastCapture) {margin-top:4px}
+@media(pointer:coarse){
+  :is(#subPanel,#motorSensors,#animalSensors,aside) .hud-instrument-panel[open] > summary,
+  .hud-instrument-panel > .hud-instrument-close,#mastClose {min-height:44px}
+  .hud-instrument-panel > .hud-instrument-close,#mastClose {min-width:44px}
+  #racePanel:not([open]) > summary {min-height:44px;line-height:34px}
+}
+
+.hud-heading {display:flex;align-items:center;gap:6px}
+.hud-heading h1 {flex:1}
+#hudMinimize {pointer-events:auto;display:grid;place-items:center;min-width:26px;min-height:32px;padding:0;border:1px solid transparent;background:transparent;color:#a4e4d9;font:15px/1 system-ui,sans-serif}
+#hudMinimize::before {content:"▾"}
+#hudMinimize[aria-expanded=false]::before {content:"▸"}
+#hudShortcuts {display:flex;gap:2px;pointer-events:auto;flex:none}
+#hudShortcuts:not(:has(button:not([hidden]))) {display:none}
+#hudShortcuts button {display:grid;place-items:center;min-width:32px;min-height:32px;padding:0;border:1px solid transparent;background:transparent;color:#bed9da;font:19px/1 system-ui,sans-serif;touch-action:manipulation}
+#hudMinimize:is(:hover,:focus-visible),#hudShortcuts button:is(:hover,:focus-visible),#hudShortcuts button[aria-pressed=true] {background:#19434d;border-color:#3b656b;color:#edfff9}
+#hudActions #hudMusic::after {content:" Radio"}
+#hudShortcuts #hudMusic[aria-expanded=true] {background:#19434d;border-color:#3b656b;color:#edfff9}
+#showPlayerNames span {position:relative;width:16px;height:16px}
+#showPlayerNames span::before,#showPlayerNames span::after {content:"";position:absolute;left:50%;translate:-50% 0;background:currentColor}
+#showPlayerNames span::before {top:0;width:7px;height:7px;border-radius:50%}
+#showPlayerNames span::after {bottom:0;width:15px;height:8px;border-radius:8px 8px 2px 2px}
+@media(pointer:coarse){#hudMinimize,#hudShortcuts button {min-width:44px;min-height:44px}}
+@media(pointer:coarse){#flightMode,#cutMotors {min-height:44px}}
+
+body:has(#hobieCockpit:not([hidden])) > header {max-width:min(278px,calc(100vw - 2 * var(--hud-gutter)))}
+body:has(#hobieCockpit:not([hidden])) #raceSidebar {
+  top:max(12px,env(safe-area-inset-top));right:max(var(--hud-gutter),env(safe-area-inset-right));
+  width:fit-content;max-width:min(248px,calc(100vw - 2 * var(--hud-gutter)));padding:8px 10px;
+}
+body:has(#hobieCockpit:not([hidden])) #bestLaps label {display:grid;gap:4px}
+body:has(#hobieCockpit:not([hidden])) #bestLaps select {width:100%;min-width:0}
+#crewTrim[data-hud-dismissed=true]{display:none}
+@media(min-width:1000px){
+  body:has(#hobieCockpit:not([hidden])) #harborMap {right:calc(290px + 2 * var(--hud-gutter))}
+}
+
+#hudCompactReadout,.compact-race-title,#hudRaceClock {display:none}
+/* Under its clock the race panel lists the start sequence, the legs, the order of the boats and the penalties. */
+#raceDetail {margin:4px 0}
+#raceDetail > summary {cursor:pointer;color:#a4e4d9;font:11px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.04em}
+#raceDetail > div {display:grid;gap:6px;margin-top:4px}
+#raceDetail h3 {margin:0;color:#a4e4d9;font:11px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.04em}
+#raceDetail :is(ol,ul) {margin:2px 0 0;padding:0;list-style:none;display:grid;gap:1px;font-size:12px;line-height:1.35}
+#raceDetail p {margin:2px 0 0;font-size:12px;color:#b9d3d3}
+#raceDetail li[data-state=done] {color:#8fb0b1}
+#raceDetail li[data-state=done]::before {content:'✓ '}
+#raceDetail li[data-state=now],#racePositions li[aria-current] {color:#ffc371;font-weight:600}
+#raceDetail li[data-state=now]::before {content:'▸ '}
+#raceDetail li[data-state=next]::before {content:'· '}
+#raceFouls li[data-state=owed] {color:#ffc371}
+#raceFouls li[data-state=owed]::before {content:'🚩 '}
+body[data-hud-compact=true] {
+  --hud-gutter:8px;
+  --hud-left:max(var(--hud-gutter),env(safe-area-inset-left));
+  --hud-right:max(var(--hud-gutter),env(safe-area-inset-right));
+  --hud-top:max(var(--hud-gutter),env(safe-area-inset-top));
+  --hud-bottom:max(var(--hud-gutter),env(safe-area-inset-bottom));
+}
+body[data-hud-compact=true] > header:has(#hudReadouts) {
+  top:var(--hud-top);padding:2px 9px 5px;max-width:calc(100vw - var(--hud-left) - var(--hud-right));
+}
+body[data-hud-compact=true]:has(#raceSidebar:not([hidden]) #racePanel:not([data-hud-dismissed=true]):not([open])) > header {
+  max-width:calc(100vw - var(--hud-left) - var(--hud-right) - 108px);
+}
+body[data-hud-compact=true] .hud-heading {gap:2px}
+body[data-hud-compact=true] .hud-heading h1 {font:600 16px/1.15 system-ui,sans-serif;margin:0;min-width:0;overflow-wrap:anywhere}
+body[data-hud-compact=true] #hudMinimize {min-width:44px;min-height:44px;margin-inline-start:-8px}
+body[data-hud-compact=true] #hudCompactReadout:not(:empty) {display:block;margin:0;font-size:12px;line-height:1.3;pointer-events:auto;cursor:pointer}
+/* Closed, the header is that one line beside the button that opens it. The vehicle's name, the audio
+   buttons and the compass are in the open header. */
+body[data-hud-compact=true] > header:has(#hudReadouts[hidden]) {display:flex;align-items:center;gap:2px;padding:0 9px 0 4px}
+body[data-hud-compact=true] > header:has(#hudReadouts[hidden]) :is(h1,#hudShortcuts) {display:none}
+body[data-hud-compact=true] > header:has(#hudReadouts[hidden]) #hudMinimize {margin-inline-start:0}
+/* The button that opens the header is itself a small compass: heading under the bow mark, and where the wind is from. */
+#hudMiniCompass {display:none}
+body[data-hud-compact=true] > header:has(#hudReadouts[hidden]) #hudMiniCompass:not([hidden]) {display:block;position:static;width:42px;height:42px}
+body[data-hud-compact=true] > header:has(#hudReadouts[hidden]) #hudMinimize:has(#hudMiniCompass:not([hidden]))::before {content:none}
+/* With the race clock in that one line, the header may use the width the clock's own strip took. */
+body[data-hud-compact=true]:has(#hobieCockpit:not([hidden])) > header {max-width:calc(100vw - var(--hud-left) - var(--hud-right))}
+/* On a small screen the frame rate belongs to the timing panel, and the dial already names the mark and the start. */
+body[data-hud-compact=true]:not(:has(#performanceTimeline:not([hidden]))) #runStats {display:none}
+body[data-hud-compact=true] header:has(#dial:not([hidden])) #hudRaceStatus {display:none}
+body[data-hud-compact=true] header:has(#hudReadouts:not([hidden])) #hudCompactReadout {display:none}
+/* The time to the start is a button at the end of the closed header's line. A tap on it opens the race panel. */
+body[data-hud-compact=true] > header:has(#hudReadouts[hidden]) #hudRaceClock:not([hidden]) {
+  display:block;flex:none;margin-inline-start:auto;min-width:44px;min-height:44px;padding:0 8px;pointer-events:auto;cursor:pointer;
+  border:1px solid #6f9a96;border-radius:8px;background:#0d2f3acc;color:#ffc371;font:600 13px/1.1 ui-monospace,monospace;white-space:nowrap}
+body[data-hud-compact=true] #hudRaceClock[aria-expanded=true] {background:#1d4b55;border-color:#ffc371}
+body[data-hud-compact=true] > header:has(#hudReadouts[hidden]) #hudCompactReadout {min-width:0}
+body[data-hud-compact=true][data-hud-performance=false] #stallWarning {display:none}
+
+body[data-hud-compact=true] > footer:has(#vehiclePanel) {
+  inset:auto var(--hud-right) var(--hud-bottom) var(--hud-left);width:auto;max-width:none;max-height:68dvh;padding:0;
+}
+body[data-hud-compact=true] .control-toolbar {padding:3px}
+body[data-hud-compact=true] .control-toolbar .control-row {min-width:100%}
+body[data-hud-compact=true] .control-toolbar button {flex:1 0 auto;min-height:44px;font-size:13px}
+body[data-hud-compact=true] #hudActions > button {min-height:44px}
+body[data-hud-compact=true] #sticks {inset-inline:var(--hud-left) var(--hud-right)}
+body[data-hud-compact=true]:has(#vehiclePanel:not([hidden])) :is(#sticks,#hobieCockpit) {visibility:hidden}
+
+body[data-hud-compact=true] #hobieCockpit {
+  inset:auto var(--hud-right) calc(var(--hud-bottom) + var(--panel-height,52px) + 4px) var(--hud-left);
+  width:auto;gap:4px;grid-template-columns:minmax(0,1fr);
+}
+/* The rudder and the mainsheet are one row each, as tall as a touch target. Each row's name and value
+   are drawn inside it, above the track, and take no touches. */
+body[data-hud-compact=true] #hobieCockpit #hobieRudderPanel,
+body[data-hud-compact=true] #hobieQuickTrim {position:relative;width:auto;min-width:0;padding:1px 8px}
+body[data-hud-compact=true] #hobieRudder,body[data-hud-compact=true] #hobieQuickTrim input {height:44px;touch-action:none}
+body[data-hud-compact=true] #hobieQuickTrim .trim-control {display:block}
+body[data-hud-compact=true] #hobieRudderPanel .control-label,
+body[data-hud-compact=true] #hobieQuickTrim .trim-control > :is(label,output) {
+  position:absolute;top:2px;z-index:1;font-size:10.5px;line-height:1;pointer-events:none;
+}
+body[data-hud-compact=true] #hobieRudderPanel .control-label,
+body[data-hud-compact=true] #hobieQuickTrim .trim-control > label {left:66px}
+body[data-hud-compact=true] #hobieQuickTrim .trim-control > output {right:66px}
+/* The Trim button belongs to the Hobie's controls and sits on the bottom bar. */
+body:not(:has(#hobieCockpit:not([hidden]))) #hobieTrimButton {display:none}
+body[data-hud-compact=true] :is(#hobieQuickTrim,#hobieRudderPanel) .trim-stepper {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px}
+body[data-hud-compact=true] :is(#hobieQuickTrim,#hobieRudderPanel) .trim-stepper button {display:block;min-height:44px;touch-action:manipulation}
+body[data-hud-compact=true] #crewTrim {grid-column:1/-1;padding:5px 8px;max-height:42dvh;overflow:auto;overscroll-behavior:contain}
+body[data-hud-compact=true] #crewTrim:not([open]) {display:none}
+body[data-hud-compact=true] #crewTrim > summary {min-height:44px;padding-top:12px}
+body[data-hud-compact=true] #crewTrim .hud-instrument-close {top:0;min-height:44px}
+body[data-hud-compact=true] #crewTrim .trim-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+body[data-hud-compact=true] #crewTrim .trim-stepper input,
+body[data-hud-compact=true] #crewTrim .trim-stepper button {height:36px}
+body[data-hud-compact=true] #crewTrim .trim-assists .control-check {min-height:40px}
+
+body[data-hud-compact=true]:has(#hobieCockpit) #raceSidebar {
+  inset:var(--hud-top) var(--hud-right) auto auto;
+  padding:0 7px;max-width:calc(100vw - var(--hud-left) - var(--hud-right));
+}
+body[data-hud-compact=true] #raceSidebar:has(details[open],#mastPanel:not([hidden])) {
+  top:calc(var(--hud-header-bottom,60px) + 6px);padding:8px 10px;max-height:42dvh;overflow:auto;
+}
+/* Asked for from the race clock, the race panel may use the height down to the controls. */
+body[data-hud-compact=true] #raceSidebar:has(#racePanel[open]:not([data-hud-dismissed=true])) {max-height:calc(100dvh - var(--hud-header-bottom,60px) - 190px)}
+body[data-hud-compact=true] #raceDetail > summary {min-height:32px;line-height:32px}
+body[data-hud-compact=true] #raceSidebar #racePanel:not([open])>summary {min-height:44px;line-height:32px;white-space:nowrap}
+body[data-hud-compact=true] #raceSidebar #racePanel:not([open]) .race-title {display:none}
+body[data-hud-compact=true] #raceSidebar #racePanel:not([open]) .compact-race-title {display:inline}
+body[data-hud-compact=true] :is(#subPanel,#motorSensors,#animalSensors):has(details[open]) {
+  inset:calc(var(--hud-header-bottom,60px) + 6px) var(--hud-right) auto auto;
+  max-width:calc(100vw - var(--hud-left) - var(--hud-right));max-height:42dvh;overflow:auto;
+}
+body[data-hud-compact=true]:has(#vehiclePanel:not([hidden])) :is(#raceSidebar,#subPanel,#motorSensors,#animalSensors) {
+  visibility:hidden;
+}
+@media(orientation:landscape){
+  /* A phone held on its side is steered with two thumbs: the rudder under the left, the mainsheet
+     under the right, and the bar out of their way at the top right, with its drawer opening below it. */
+  body[data-hud-compact=true] > footer:has(#vehiclePanel) {
+    inset:var(--hud-top) var(--hud-right) auto auto;width:fit-content;max-width:calc(100vw - var(--hud-left) - var(--hud-right));
+  }
+  body[data-hud-compact=true] > footer:has(#vehiclePanel:not([hidden])) {width:min(360px,calc(100vw - var(--hud-left) - var(--hud-right)))}
+  body[data-hud-compact=true] > footer .control-toolbar {order:0}
+  body[data-hud-compact=true] > footer #vehiclePanel {order:1}
+  body[data-hud-compact=true] .control-toolbar .control-row {min-width:0}
+  body[data-hud-compact=true] .control-toolbar button {flex:0 0 auto;padding-inline:10px}
+  /* The cockpit spans the foot of the screen and takes touches only on its own controls. */
+  body[data-hud-compact=true] #hobieCockpit {
+    inset:auto var(--hud-right) var(--hud-bottom) var(--hud-left);width:auto;pointer-events:none;
+    grid-template-columns:minmax(0,min(300px,42vw)) minmax(0,1fr) minmax(0,min(300px,42vw));
+  }
+  body[data-hud-compact=true] #hobieCockpit > * {pointer-events:auto}
+  body[data-hud-compact=true] #hobieCockpit #hobieRudderPanel {grid-column:1}
+  body[data-hud-compact=true] #hobieQuickTrim {grid-column:3}
+  /* The header leaves the top right to the bar. */
+  body[data-hud-compact=true]:has(#hobieCockpit:not([hidden])) > header {max-width:calc(100vw - var(--hud-left) - var(--hud-right) - 340px)}
+  /* The race clock and the list of players open on the left, under the header. */
+  body[data-hud-compact=true]:has(#hobieCockpit:not([hidden])) #raceSidebar {
+    inset:calc(var(--hud-header-bottom,60px) + 6px) auto auto var(--hud-left);max-width:min(320px,46vw);
+  }
+  /* Sideways there is width to spare and little height: the open race panel is wider and its lists stand in two columns. */
+  body[data-hud-compact=true]:has(#hobieCockpit:not([hidden])) #raceSidebar:has(#racePanel[open]:not([data-hud-dismissed=true])) {
+    max-width:min(470px,62vw);max-height:calc(100dvh - var(--hud-header-bottom,60px) - 76px);
+  }
+  body[data-hud-compact=true] #raceDetail > div {grid-template-columns:1fr 1fr;column-gap:14px}
+}

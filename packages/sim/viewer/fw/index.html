@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Served only when this browser has no isolation worker for fw/ yet (a link or bookmark into fw/, or the
+     worker was cleared): install it and load again, which the worker then serves as the isolated game. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ocean Web · starting the firmware</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px system-ui,sans-serif;background:#07141f;color:#e6f1f7}main{max-width:32rem;padding:16px}a{color:#8fd3ff}</style>
+<main><p id="status">Preparing an isolated copy of the game for the firmware…</p><p><a id="back" href="../index.html">Play without the firmware</a></p></main>
+<script type="module">
+import {installIsolation, isolationBlocker, usualAddress} from '../firmware-mode.mjs';
+const status = document.getElementById('status');
+document.getElementById('back').href = usualAddress(location.href);
+const blocker = isolationBlocker();
+if (blocker) status.textContent = blocker;
+else if (sessionStorage.getItem('ocean-fw-installing')) {
+  sessionStorage.removeItem('ocean-fw-installing');
+  status.textContent = 'This browser installed the isolation worker but did not use it, so the firmware cannot run here.';
+} else {
+  installIsolation(new URL('../', import.meta.url)).then(() => {
+    sessionStorage.setItem('ocean-fw-installing', '1');
+    location.reload();
+  }, error => { status.textContent = error.message; });
+}
+</script>
+</html>

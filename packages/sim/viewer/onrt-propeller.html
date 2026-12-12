@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="favicon.svg" type="image/svg+xml"><title>ONRT propeller · Flow analysis</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+body{margin:0;height:100dvh;display:grid;grid-template-columns:min(23rem,36vw) minmax(0,1fr);color:#e8f3f4;background:#071d27;font:15px system-ui,sans-serif}
+[hidden]{display:none!important}
+#flowViews{grid-column:2;grid-row:1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);min-height:0}
+.flow-pane{position:relative;min-width:0;min-height:0}
+.flow-pane+.flow-pane{border-left:1px solid #9ad7d530}
+.flow-pane canvas{display:block;width:100%;height:100%;touch-action:none}
+.pane-caption{position:absolute;inset:.85rem .85rem auto;pointer-events:none;color:#b1e5dc;font:12px/1.5 ui-monospace,monospace}
+.pane-caption strong{display:block;color:#e8f3f4;font:1.2rem Georgia,serif;margin-bottom:.15rem}
+.pane-clock{display:block;font-variant-numeric:tabular-nums}
+.flow-pane.empty:after{content:'No region at this threshold';position:absolute;bottom:.6rem;left:.75rem;font-size:.78rem;color:#b1e5dc}
+aside{grid-column:1;grid-row:1;align-self:start;margin:1rem;padding:1rem;max-height:calc(100dvh - 2rem);overflow:auto;background:#102933f2;border-radius:.5rem;box-shadow:0 2px 16px #112f3840}
+h1{font:1.7rem Georgia,serif;margin:0 0 .2rem}
+#metrics{font:.8rem/1.55 ui-monospace,monospace;margin:.4rem 0;font-variant-numeric:tabular-nums}
+a,summary,.hint{color:#b1e5dc}
+summary,button{cursor:pointer}
+aside>details{margin-top:5px;border:1px solid #9ad7d530;border-radius:6px;background:#0c2b36}
+aside>details>summary{padding:8px 10px;min-height:36px;font-size:14px;font-weight:600}
+aside>details[open]>summary{border-bottom:1px solid #9ad7d530}
+.pane-body{padding:8px 10px}.pane-body>:first-child{margin-top:0}.pane-body>:last-child{margin-bottom:0}
+label{display:block;margin:.5rem 0}select,button{font:inherit}button,select{background:#20414b;color:white;border:1px solid #648f94;border-radius:.25rem;padding:.35rem;max-width:100%}
+input{accent-color:#7ad7c0}input[type=range]{width:100%;margin-inline:0}output,#fieldUnit{float:right;font-variant-numeric:tabular-nums}
+.flow-link{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:.5rem .75rem;margin:.5rem 0 .65rem;border-radius:5px;background:#a4e4d7;color:#102e36;font-weight:650;text-decoration:none}
+.flow-link:hover{background:#c4f2e9}.flow-link:active{background:#84d1c2}
+:focus-visible{outline:2px solid #ffca7f;outline-offset:2px}
+.hint{font-size:.8rem;line-height:1.45;margin:.45rem 0}.scale{height:8px;border-radius:2px;margin:4px 0}.ticks{display:flex;justify-content:space-between;font:11px ui-monospace,monospace}
+#loadComparison table{width:100%;border-collapse:collapse}
+#loadComparison th,#loadComparison td{text-align:right}#loadComparison th:first-child{text-align:left}
+@media(max-width:760px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}#flowViews{grid-column:1;grid-row:1}aside{grid-column:1;grid-row:2;margin:.5rem;padding:.65rem;max-height:46dvh}aside>details>summary{min-height:42px}.pane-caption{inset:.5rem .45rem auto;font-size:11px}}
+#errorPlot{max-width:38rem;font-size:.83rem}
+.error-axis,.error-series{display:grid;grid-template-columns:6rem minmax(0,1fr);column-gap:.45rem;align-items:center}
+.error-axis>div{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+.error-series{width:100%;appearance:none;border:0;background:none;color:inherit;text-align:left;font:inherit;padding:2px 0;cursor:pointer}
+.error-series:focus-visible{outline:2px solid #267f81}.bar-track{position:relative;height:15px;border-inline:1px solid #456874;background:linear-gradient(to right,transparent calc(50% - .5px),#b8cfd2 calc(50% - .5px),#b8cfd2 calc(50% + .5px),transparent calc(50% + .5px))}
+.bar-track i{position:absolute;top:3px;bottom:3px;border-radius:2px;background:#72d3c3}.error-series.foam i{background:#efac6f}
+#errorPlot h4{margin:.4rem 0 .05rem}#errorValue{display:block;float:none;min-height:2.6em;font:12px/1.3 system-ui;color:#d3e3e5;margin:.35rem 0}
+#loadComparison table{font:13px/1.5 system-ui;font-variant-numeric:tabular-nums}#loadComparison td,#loadComparison th{padding:4px 8px;border-bottom:1px solid #355661}
+#shaftLoads svg{display:block;width:100%;background:#0b222b;border-radius:3px}
+#shaftLoads svg text{fill:#bad7d6;font:10px system-ui}
+.shaft-legend{display:flex;gap:.8rem;font-size:.8rem;margin-bottom:.4rem}
+#shaftLoads strong{display:block;font-size:.85rem;margin:.45rem 0 .15rem}
+.shaft-values,.shaft-time{font:.75rem/1.5 ui-monospace,monospace;color:#c7e0df}
+#benchmarks table{width:100%;border-collapse:collapse;font-size:.79rem;font-variant-numeric:tabular-nums}
+#benchmarks th,#benchmarks td{padding:.3rem .12rem;text-align:right;border-bottom:1px solid #355661}
+#benchmarks th:first-child{text-align:left}
+</style></head><body><main id="flowViews" aria-label="Propeller flow comparison"></main>
+<aside aria-label="Propeller flow controls"><h1>Port propeller in open water</h1>
+<div id="metrics" role="status">Loading flow solution…</div>
+<label for="solver">Solver <select id="solver"><option value="compare">Side by side</option><option value="rumoca">Rumoca</option><option value="openfoam">OpenFOAM</option></select></label>
+<label>Recording <select id="recording"><option value="startup">From rest</option><option value="final-turn">Final shaft revolution</option><option value="steady">Steady operating point</option><option value="reference">Steady OpenFOAM reference</option></select></label>
+<label><input type="checkbox" id="animate" checked> Play animation</label>
+<a class="flow-link" href="./onrt.html">Return to Iowa basin <span aria-hidden="true">→</span></a>
+<label><input type="checkbox" id="showMesh"> Show solver mesh</label>
+<div id="meshOptions" hidden><label>Mesh view <select id="meshMode"><option value="section">Section through shaft</option><option value="volume">Full volume</option></select></label><small>Native cell edges. The transient OpenFOAM mesh rotates with the shaft.</small></div>
+<small id="meshStatus" role="status"></small>
+<details id="shaftLoads"><summary>Thrust and shaft torque</summary><div class="pane-body"></div></details>
+<details><summary>Flow field</summary><div class="pane-body">
+<label>Quantity <select id="quantity"></select></label>
+<label>3D display <select id="volumeMode"><option value="surface">Threshold surface</option><option value="samples">Colored samples ≥ threshold</option><option value="off">Off</option></select></label>
+<div id="thresholdPanel"><label for="threshold">Threshold <output id="level"></output></label><input type="range" id="threshold"></div>
+<span id="fieldUnit"></span><small>Color scale</small><div class="scale" id="fieldScale"></div><div class="ticks" id="fieldTicks"></div>
+<p class="hint" id="fieldNote"></p>
+<label><input type="checkbox" id="cut"> Cross-section</label>
+<div id="section" hidden><label for="station">Shaft position <output id="x"></output></label><input type="range" id="station" min="0"></div></div></details>
+<details><summary>Propeller pressure</summary><div class="pane-body"><label><input type="checkbox" checked id="bladePressure"> <span id="pressureLabel">Blade pressure</span> <output>kPa</output></label>
+<label>Blade surface <select id="bladeSurface"><option value="cad">Repaired CAD</option><option value="wall">Recorded solver wall</option></select></label>
+<label>Pressure color range <select id="bladeRange"><option value=".2">±0.2 kPa</option><option value=".5">±0.5 kPa</option><option value="1">±1 kPa</option><option value="2" selected>±2 kPa</option><option value="4">±4 kPa</option></select></label>
+<div class="scale" style="background:linear-gradient(90deg,#204477,#e5ebd8,#b33220)"></div><div class="ticks" id="pressureTicks"></div>
+<div class="hint">Rumoca samples the nearby lattice pressure. OpenFOAM samples its blade wall. The repaired CAD view interpolates those pressures onto the smooth blade. Blade and flow pressure share this range across solvers. Values beyond its limits use the end colors.</div>
+<label id="spinControl"><input type="checkbox" id="spin" checked> Spin propeller</label></div></details>
+<details><summary>Streamlines and tracers</summary><div class="pane-body">
+<label><input type="checkbox" id="paths" checked> Streamlines by speed (m/s)</label>
+<div class="scale" style="background:linear-gradient(90deg,#4485ad,#289790,#efc54a)"></div><div class="ticks" id="speedTicks"></div>
+<label><input type="checkbox" id="tracers" checked> Flow tracers</label>
+</div></details><details><summary>Playback</summary><div class="pane-body"><div id="phaseControl" hidden><label for="phase">Solver time <output id="phaseLabel"></output></label><input id="phase" type="range" min="0" value="0" step="1"></div>
+
+<label>Playback speed <select id="rate"><option value=".025">0.025×</option><option value=".1" selected>0.1×</option><option value=".25">0.25×</option><option value="1">1×</option></select></label>
+<p id="fieldClock" class="hint"></p></div></details>
+<details id="loadComparison"><summary>Open-water comparison</summary>
+<div class="pane-body">
+<label for="loadCase">Advance ratio <select id="loadCase"></select></label>
+<b>Error relative to IIHR</b>
+<div id="errorPlot"></div><output id="errorValue" aria-live="polite">Hover, tap or focus a bar for the values.</output>
+<details><summary>Measured and computed coefficients</summary><table aria-label="Isolated port propeller coefficients"><thead><tr><th scope="col">Quantity</th><th scope="col">IIHR</th><th scope="col">OpenFOAM</th><th scope="col">Rumoca</th></tr></thead><tbody id="loads"></tbody></table></details>
+<div class="hint" id="loadBasis"></div>
+<a href="https://simman2020.kr/download/propeller_IIHR2%28ONRT%29.zip">IIHR open-water data</a>
+</div></details>
+<details id="benchmarks"><summary>Compute benchmarks</summary><div class="pane-body">
+<table aria-label="Startup benchmark wall times in seconds">
+<thead><tr><th scope="col">Solver</th><th scope="col">Build</th><th scope="col">First<br>0.223 s</th><th scope="col">Full<br>1.338 s</th></tr></thead>
+<tbody>
+<tr><th scope="row">Rumoca CPU</th><td>8.84 s</td><td>114.94 s</td><td id="rumocaCpuFull">Pending</td></tr>
+<tr><th scope="row">Rumoca GPU</th><td>68.68 s</td><td>6.57 s</td><td>39.87 s</td></tr>
+<tr><th scope="row">OpenFOAM CPU</th><td>Prebuilt</td><td>102 s</td><td>744 s</td></tr>
+<tr><th scope="row">OpenFOAM GPU-assisted</th><td>17.4 s</td><td>434 s*</td><td id="foamGpuFull">Pending</td></tr>
+</tbody></table>
+<p class="hint">Ryzen 9 5950X and RTX 3090. Rumoca uses a uniform 144 × 64 × 64 lattice with 16 cells per diameter. It ran on 10 CPU threads or the GPU. OpenFOAM refines its 52,953-cell mesh near the rotor and blade walls. It ran on four CPU ranks or one rank with GPU velocity and turbulence solves.</p>
+<p class="hint">Build times cover the Rumoca native executable, or 2.66 s for source generation plus 66.02 s for a cold OpenCL build. OpenFOAM used the v2412 binary. Its GPU build time covers the adapter compilation. Solve times exclude visualization export.</p>
+<p class="hint">*Another job shared the GPU during this interval. For the same later 60 steps with that job stopped, four CPU ranks took 12 s, one CPU rank took 54 s, and the GPU-assisted run took 53 s.</p>
+</div></details>
+<details><summary>Camera controls</summary><div class="pane-body"><p class="hint">Drag to orbit · right-drag to pan · scroll to zoom</p><button id="recenter">Re-center view</button></div></details></aside>
+<script type="module" src="onrt-propeller.mjs"></script></body></html>

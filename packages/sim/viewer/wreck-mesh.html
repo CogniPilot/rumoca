@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="favicon.svg" type="image/svg+xml">
+<title>Yatush mesh comparison · Ocean Web</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a1b24;color:#e5f0f0;font:15px system-ui,sans-serif}main{max-width:1720px;margin:auto;padding:clamp(8px,2vw,28px)}a{color:#96ded1}h1{font:normal clamp(26px,4vw,40px) Georgia,serif;margin:.35em 0}
+fieldset{display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px;border:0;padding:8px 0 14px}label{display:flex;align-items:center;gap:6px}input[type=range]{width:clamp(110px,20vw,340px)}input{accent-color:#85d7c2}
+select{padding:5px;color:inherit;background:#183944;border:1px solid #5f8289;font:inherit}.plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(6px,1vw,16px)}
+figure{margin:0;min-width:0}h2{font-size:clamp(15px,1.6vw,21px);margin:0 0 6px}canvas{display:block;width:100%;height:clamp(210px,36vw,540px);background:#142f39}figcaption{font-size:clamp(12px,1.25vw,15px);margin-top:9px;line-height:1.4}output{font-variant-numeric:tabular-nums}#legend{color:#b7ced0;margin:.7em 0}.wall{color:#ffa7c1}.survey{color:#ffc16d}.fluid{color:#69c3bf}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:clamp(10px,1vw,14px)}th,td{text-align:left;padding:1px 1em 1px 0}th{color:#9fd7d4}#sizeNote{margin-bottom:2px}.counts{overflow-x:auto}
+
+body.flow .plots{grid-template-columns:1fr}body.flow #section{height:clamp(320px,59vh,760px)}
+body.flow #referenceFigure,body.flow #stageControl,body.flow #meshNotes,body.flow #doorway-flow,body.flow #meshLegend{display:none}
+#flowLegend{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ramp{display:inline-block;width:100px;height:.65em;background:linear-gradient(90deg,#56a6f0,#51e0ba,#f8d86a,#ff784f)}
+[hidden]{display:none!important}
+</style></head><body><main>
+<a id="volumeLink" href="./wreck-volume.html">Back to Wreck Flow CFD</a>
+<h1>Yatush mesh comparison</h1>
+<fieldset aria-label="Shared section controls">
+<label>View <select id="display"><option value="mesh">Mesh comparison</option><option value="flow">Startup flow</option></select></label>
+<label>Height <input id="height" type="range" min="0" max="63" value="39" step="1"> <output id="heightValue"></output></label>
+<label>Region <select id="region"><option value="hull">Whole hull</option><option value="door">Cabin entrance</option><option value="outer">Outer water</option></select></label>
+<label id="stageControl">Modelica stage <select id="stage"><option value="snapped">After snapping</option><option value="original">Before snapping</option></select></label>
+<label><input type="checkbox" id="walls" checked> Survey outline</label>
+<label id="spacingControl" hidden>Arrow spacing <select id="spacing"><option value="24">Sparse</option><option value="15" selected>Balanced</option><option value="9">Dense</option><option value="all">Every cell</option></select></label>
+<label id="edgesControl" hidden><input type="checkbox" id="edges"> Cell edges</label>
+</fieldset>
+<div class="plots">
+<figure><h2 id="modelicaTitle">Modelica</h2><canvas id="section" aria-label="Modelica mesh section"></canvas><figcaption><output id="status" role="status">Loading mesh…</output><div id="meshNotes"><div id="sizeNote">Nominal cell width and count across the volume</div><div class="counts"><table aria-label="Fluid cells by starting edge length"><tbody id="sizes"></tbody></table></div><output id="grading"></output></div></figcaption></figure>
+<figure id="referenceFigure"><h2>OpenFOAM</h2><canvas id="reference" aria-label="OpenFOAM mesh at the same height and scale"></canvas><figcaption><output id="referenceStatus">Loading reference…</output></figcaption></figure>
+</div>
+<div id="flowLegend" hidden><b>3D speed</b> 0 <span class="ramp"></span> ≥0.5 m/s · Arrows point in the horizontal flow direction.</div>
+<p id="flowNote" hidden>Initial pressure projection on the snapped volume, recorded with an experimental offline backend. This snapshot precedes transient wake development.</p>
+<p id="meshLegend"><span class="fluid">Teal · fluid cell edges</span> &nbsp; <span class="wall">Pink · mesh wall</span> &nbsp; <span class="survey">Gold · cleaned hull triangles</span></p>
+<section id="doorway-flow" aria-labelledby="doorway-heading">
+<h2 id="doorway-heading">Doorway flow check</h2>
+<p>Two snapped cells at the Yatush cabin entrance. At each inlet setting Rumoca takes one startup step and measures flow through their shared face.</p>
+<table aria-label="Doorway probe results"><thead><tr><th>Sample time</th><th>Measured passage flow</th></tr></thead><tbody id="doorway-samples"></tbody></table>
+<p id="doorway-result" role="status">Loading measurements…</p>
+<a href="./assets/wreck-flow/mesh-inspection/yatush-doorway-flux.csv" download>Download simulation output (CSV)</a>
+</section>
+</main><script type="module" src="./wreck-mesh.mjs"></script></body></html>

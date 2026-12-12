@@ -161,6 +161,11 @@ export async function describeSite({ocean, generated, runtime, microduck, gzippe
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
   const shell = join(packageDir, 'viewer');
+  // The viewer code taken from Ocean Web into this package (viewer-provenance.json):
+  // read from here, not from the checkout.
+  const imported = new Set(Object.keys(JSON.parse(await readFile(join(packageDir, 'viewer-provenance.json'), 'utf8')).files));
+  const from = path => join(imported.has(path) ? shell : viewer, path);
+  const source = path => imported.has(path) ? 'sim' : 'ocean-web';
   const entries = new Map();
   const add = (path, entry) => {
     if (published(path)) entries.set(path, entry);
@@ -170,8 +175,8 @@ export async function describeSite({ocean, generated, runtime, microduck, gzippe
   // step writes beside them, and two folders whole.
   const listed = [...(await readFile(join(checkout, 'xtask/src/pages-files.txt'), 'utf8')).split('\n').filter(Boolean), 'fish-collision-shapes.mjs'];
   for (const path of [...listed, ...await filesUnder(viewer, 'assets'), ...await filesUnder(viewer, 'licenses')]) {
-    add(path, branded(path) ? {source: 'ocean-web', text: async () => rumocaBrand(await readFile(join(viewer, path), 'utf8'))}
-      : {source: 'ocean-web', file: join(viewer, path)});
+    add(path, branded(path) ? {source: source(path), text: async () => rumocaBrand(await readFile(from(path), 'utf8'))}
+      : {source: source(path), file: from(path)});
   }
   // A file of the pinned viewer that is published with one piece of its text replaced.
   const edited = (path, why, edit) => {
@@ -190,14 +195,14 @@ export async function describeSite({ocean, generated, runtime, microduck, gzippe
   edited('board/boat.mjs', 'with the Hobie 16 rigging James picked', text =>
     hobieRigging.reduce((edited, {what, from, to}) => replaceOnce(edited, from, to, what), text));
   // The checkout's link to its licence, from where the notices are published.
-  add('board/UPSTREAM-NOTICES.md', {source: 'ocean-web', text: async () =>
-    replaceOnce(await readFile(join(viewer, 'board/UPSTREAM-NOTICES.md'), 'utf8'), '](../../LICENSE)', '](../LICENSE-ocean_web)', 'licence link')});
-  add('index.html', {source: 'ocean-web', text: () => entryPage(viewer)});
+  add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: async () =>
+    replaceOnce(await readFile(from('board/UPSTREAM-NOTICES.md'), 'utf8'), '](../../LICENSE)', '](../LICENSE-ocean_web)', 'licence link')});
+  add('index.html', {source: 'sim', text: () => entryPage(shell)});
   add('LICENSE-ocean_web', {source: 'ocean-web', file: join(checkout, 'LICENSE')});
   add('NOTICE-ocean_web', {source: 'ocean-web', text: async () => (await readFile(join(checkout, 'NOTICE'), 'utf8')).replaceAll('viewer/', '')});
 
-  // A file in this package replaces the checkout's file of the same path.
-  for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
+  // A file of this package's own replaces the checkout's file of the same path.
+  for (const path of await filesUnder(shell)) if (!imported.has(path)) add(path, {source: 'sim', file: join(shell, path)});
 
   const folder = resolve(generated);
   for (const root of generatedRoots) {
