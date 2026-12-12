@@ -74,7 +74,16 @@ impl ParsedSourceDocument {
         &self.uri
     }
 
-    pub(super) fn from_parsed(
+    /// The retained (expanded) text the definition's spans address.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn definition(&self) -> &ast::StoredDefinition {
+        &self.definition
+    }
+
+    pub(crate) fn from_parsed(
         uri: String,
         source: Arc<str>,
         definition: ast::StoredDefinition,

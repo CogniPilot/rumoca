@@ -1,48 +1,117 @@
 //! Portable source-root cache construction for detached compiler clients.
 //!
 //! Unlike the compiler's fingerprinted on-disk cache, this cache is a
-//! self-contained, versioned source-text snapshot wrapped in gzip. Detached
-//! clients parse the retained text through the compiler's document constructor.
+//! self-contained, versioned snapshot wrapped in gzip. It carries each
+//! document's retained text and, optionally, its parsed tree:
+//! - a cache scoped to one model (`write_model_source_root_cache`) keeps the
+//!   trees, so a client loads that model's library without parsing it;
+//! - a whole-roots cache keeps text only (trees are about 8 times the text,
+//!   and a library-wide download would grow by that much), and its documents
+//!   are parsed on load.
+//!
+//! Either way the snapshot is keyed to the compiler that wrote it, and one
+//! from any other compiler is refused by name, never re-parsed in silence.
+//!
+//! Trust boundary: a decoded tree is taken as is. Its spans aren't checked
+//! against the text it carries. That holds while a snapshot comes from the
+//! same build as the compiler reading it and is served beside it (the tree
+//! key, plus the manifest's digest of the file). A snapshot from anywhere
+//! else is not an input this module validates.
 
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use bincode::Options;
 use flate2::{Compression, write::GzEncoder};
 use rayon::prelude::*;
+use rumoca_ir_ast::StoredDefinition;
 
-use crate::parse::parse_source_to_ast;
 use crate::session::ParsedSourceDocument;
 
-const SNAPSHOT_HEADER: &[u8] = b"rumoca-source-roots\0\x01";
+const SNAPSHOT_HEADER: &[u8] = b"rumoca-source-roots\0\x02";
 
-/// Encode portable source text in the current compiler-owned wire format.
+// The compiler identity a snapshot's parsed trees belong to: the compiler
+// version and a digest of the syntax tree and parser crates (build.rs).
+include!(concat!(env!("OUT_DIR"), "/snapshot_tree_key.rs"));
+
+/// Whether a snapshot keeps each document's parsed tree beside its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotTrees {
+    /// Text only: small, and parsed on load (a whole-roots cache).
+    Text,
+    /// Text and trees: loaded without parsing (a cache scoped to one model).
+    Parsed,
+}
+
+/// Parse `sources` (uri, text), refusing any that doesn't parse, and encode
+/// their text in the current wire format.
 pub fn encode_source_root_snapshot(sources: &[(String, String)]) -> Result<Vec<u8>> {
+    let documents = sources
+        .iter()
+        .map(|(uri, source)| ParsedSourceDocument::parse(uri.clone(), source.clone()))
+        .collect::<Result<Vec<_>>>()?;
+    encode_parsed_source_documents(&documents, SnapshotTrees::Text)
+}
+
+/// Encode parsed documents in the current wire format, with their trees or not.
+pub fn encode_parsed_source_documents(
+    documents: &[ParsedSourceDocument],
+    trees: SnapshotTrees,
+) -> Result<Vec<u8>> {
+    let entries: Vec<(&str, &str, Option<&StoredDefinition>)> = documents
+        .iter()
+        .map(|document| {
+            let tree = (trees == SnapshotTrees::Parsed).then(|| document.definition());
+            (document.uri(), document.source(), tree)
+        })
+        .collect();
     let mut bytes = SNAPSHOT_HEADER.to_vec();
-    bytes.extend(bincode::serialize(sources).context("encode source-root snapshot")?);
+    bytes.extend(
+        bincode::serialize(&(SNAPSHOT_TREE_KEY, entries)).context("encode source-root snapshot")?,
+    );
     Ok(bytes)
 }
 
-/// Decode a current snapshot and construct every document before publication.
+/// Decode a current snapshot into its documents. An entry with a tree is
+/// taken as is; one without is parsed, and if any fails to parse the whole
+/// snapshot is refused and none of its documents is returned.
 pub fn decode_source_root_snapshot(bytes: &[u8]) -> Result<Vec<ParsedSourceDocument>> {
     let payload = bytes
         .strip_prefix(SNAPSHOT_HEADER)
         .context("unsupported source-root snapshot format; rebuild the source-root cache")?;
-    let sources: Vec<(String, String)> = bincode::DefaultOptions::new()
+    let options = bincode::DefaultOptions::new()
         .with_fixint_encoding()
-        .with_limit(payload.len() as u64)
+        .with_limit(payload.len() as u64);
+    // The key comes first, so a snapshot from another compiler is refused
+    // before any entry is read, whether it carries trees or text only.
+    let key: String = options
+        .deserialize_from(&mut &payload[..])
+        .context("decode source-root snapshot key")?;
+    ensure!(
+        key == SNAPSHOT_TREE_KEY,
+        "source-root snapshot was written by {key}, and this is {SNAPSHOT_TREE_KEY}; rebuild the source-root cache"
+    );
+    let (_, entries): (String, Vec<(String, String, Option<StoredDefinition>)>) = options
         .reject_trailing_bytes()
         .deserialize(payload)
         .context("decode source-root snapshot")?;
     let mut seen = std::collections::BTreeSet::new();
-    sources
+    entries
         .into_iter()
-        .map(|(uri, source)| {
+        .map(|(uri, source, definition)| {
             ensure!(seen.insert(uri.clone()), "duplicate source-root URI: {uri}");
-            ParsedSourceDocument::parse(uri, source)
+            match definition {
+                Some(definition) => Ok(ParsedSourceDocument::from_parsed(
+                    uri,
+                    Arc::from(source),
+                    definition,
+                )),
+                None => ParsedSourceDocument::parse(uri, source),
+            }
         })
         .collect()
 }
@@ -108,6 +177,26 @@ pub fn write_portable_source_root_cache(
     output: &Path,
     roots: &[PortableSourceRoot],
 ) -> Result<PortableSourceRootCacheReport> {
+    write_source_root_cache(output, roots, None)
+}
+
+/// Parse `roots` and write a cache of only the documents a strict compile
+/// of `model` reads (`Session::strict_target_source_files`). A client loading
+/// it compiles `model` exactly as from the whole roots, without loading the
+/// rest. A model that isn't a class in the roots is refused by name.
+pub fn write_model_source_root_cache(
+    output: &Path,
+    roots: &[PortableSourceRoot],
+    model: &str,
+) -> Result<PortableSourceRootCacheReport> {
+    write_source_root_cache(output, roots, Some(model))
+}
+
+fn write_source_root_cache(
+    output: &Path,
+    roots: &[PortableSourceRoot],
+    model: Option<&str>,
+) -> Result<PortableSourceRootCacheReport> {
     let mut files = Vec::new();
     let mut issues = Vec::new();
     for root in roots {
@@ -132,6 +221,10 @@ pub fn write_portable_source_root_cache(
         }
     }
 
+    if let Some(model) = model {
+        definitions = model_closure(definitions, model)?;
+    }
+
     if definitions.is_empty() {
         if output.is_file() {
             fs::remove_file(output)
@@ -152,7 +245,14 @@ pub fn write_portable_source_root_cache(
         .with_context(|| format!("failed to create {}", output.display()))?;
     let mut encoder = GzEncoder::new(file, Compression::best());
     encoder
-        .write_all(&encode_source_root_snapshot(&definitions)?)
+        .write_all(&encode_parsed_source_documents(
+            &definitions,
+            if model.is_some() {
+                SnapshotTrees::Parsed
+            } else {
+                SnapshotTrees::Text
+            },
+        )?)
         .with_context(|| format!("failed to write {}", output.display()))?;
     encoder
         .finish()
@@ -163,6 +263,34 @@ pub fn write_portable_source_root_cache(
         wrote_cache: true,
         issues,
     })
+}
+
+/// The documents among `documents` that a strict compile of `model` reads.
+fn model_closure(
+    documents: Vec<ParsedSourceDocument>,
+    model: &str,
+) -> Result<Vec<ParsedSourceDocument>> {
+    let mut session = crate::Session::new(crate::SessionConfig::default());
+    session.add_in_memory_parsed_batch(documents.clone());
+    let files: std::collections::BTreeSet<String> = session
+        .strict_target_source_files(model)?
+        .into_iter()
+        .collect();
+    ensure!(
+        !files.is_empty(),
+        "{model} is not a class in these source roots"
+    );
+    let kept: Vec<_> = documents
+        .into_iter()
+        .filter(|document| files.contains(document.uri()))
+        .collect();
+    ensure!(
+        kept.len() == files.len(),
+        "{model} reads {} files, but only {} are documents of these source roots",
+        files.len(),
+        kept.len()
+    );
+    Ok(kept)
 }
 
 fn collect_modelica_sources(
@@ -207,7 +335,7 @@ fn collect_modelica_sources(
 }
 
 enum ParsedFile {
-    Definition((String, String)),
+    Definition(ParsedSourceDocument),
     Failed { uri: String, message: String },
 }
 
@@ -218,13 +346,15 @@ fn parse_modelica_files(files: &[PortableModelicaFile]) -> Result<Vec<ParsedFile
 fn parse_modelica_file(file: &PortableModelicaFile) -> Result<ParsedFile> {
     let source = fs::read_to_string(&file.source_path)
         .with_context(|| format!("failed to read {}", file.source_path.display()))?;
-    Ok(match parse_source_to_ast(&source, &file.uri) {
-        Ok(_) => ParsedFile::Definition((file.uri.clone(), source)),
-        Err(error) => ParsedFile::Failed {
-            uri: file.uri.clone(),
-            message: error.to_string(),
+    Ok(
+        match ParsedSourceDocument::parse(file.uri.clone(), source) {
+            Ok(document) => ParsedFile::Definition(document),
+            Err(error) => ParsedFile::Failed {
+                uri: file.uri.clone(),
+                message: error.to_string(),
+            },
         },
-    })
+    )
 }
 
 fn normalize_source_root_path(relative: &Path) -> PathBuf {
@@ -312,14 +442,127 @@ mod tests {
     use super::*;
 
     #[test]
+    fn text_only_snapshot_is_small_and_parses_to_the_same_trees() {
+        let source = "model A Real x(start = 1); equation der(x) = -x; end A;";
+        let parsed = ParsedSourceDocument::parse("A.mo", source).unwrap();
+        let text =
+            encode_parsed_source_documents(std::slice::from_ref(&parsed), SnapshotTrees::Text)
+                .unwrap();
+        let trees =
+            encode_parsed_source_documents(std::slice::from_ref(&parsed), SnapshotTrees::Parsed)
+                .unwrap();
+        assert!(
+            text.len() < trees.len(),
+            "{} vs {}",
+            text.len(),
+            trees.len()
+        );
+        for bytes in [&text, &trees] {
+            let documents = decode_source_root_snapshot(bytes).unwrap();
+            assert_eq!(documents[0].source(), parsed.source());
+            assert_eq!(documents[0].definition(), parsed.definition());
+        }
+        // A text-only snapshot is keyed to its compiler too.
+        let mut foreign = SNAPSHOT_HEADER.to_vec();
+        foreign.extend(
+            bincode::serialize(&(
+                "rumoca-compile/0.0.0/ast:other",
+                [("A.mo", source, None::<StoredDefinition>)].as_slice(),
+            ))
+            .unwrap(),
+        );
+        assert!(decode_source_root_snapshot(&foreign).is_err());
+        // A text entry that doesn't parse refuses the whole snapshot.
+        let mut broken = SNAPSHOT_HEADER.to_vec();
+        broken.extend(
+            bincode::serialize(&(
+                SNAPSHOT_TREE_KEY,
+                vec![
+                    ("A.mo", source, None::<StoredDefinition>),
+                    ("Bad.mo", "model", None),
+                ],
+            ))
+            .unwrap(),
+        );
+        let refusal = format!("{:#}", decode_source_root_snapshot(&broken).unwrap_err());
+        assert!(refusal.contains("Bad.mo"), "{refusal}");
+    }
+
+    #[test]
+    fn whole_roots_cache_keeps_text_and_model_cache_keeps_trees() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("Lib");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("package.mo"), "package Lib end Lib;").unwrap();
+        fs::write(
+            root.join("Plant.mo"),
+            "within Lib; model Plant Real x(start = 1); equation der(x) = -x; end Plant;",
+        )
+        .unwrap();
+        let spec = PortableSourceRoot::new("lib", &root).unwrap();
+        let read = |path: &Path| {
+            let mut bytes = Vec::new();
+            GzDecoder::new(fs::File::open(path).unwrap())
+                .read_to_end(&mut bytes)
+                .unwrap();
+            bytes
+        };
+        let has_trees = |bytes: &[u8]| {
+            let payload = bytes.strip_prefix(SNAPSHOT_HEADER).unwrap();
+            let (_, entries): (String, Vec<(String, String, Option<StoredDefinition>)>) =
+                bincode::deserialize(payload).unwrap();
+            entries
+                .iter()
+                .map(|entry| entry.2.is_some())
+                .collect::<Vec<_>>()
+        };
+        let whole = temp.path().join("whole.bin.gz");
+        write_portable_source_root_cache(&whole, std::slice::from_ref(&spec)).unwrap();
+        assert_eq!(has_trees(&read(&whole)), [false, false]);
+        let scoped = temp.path().join("plant.bin.gz");
+        write_model_source_root_cache(&scoped, &[spec], "Lib.Plant").unwrap();
+        assert_eq!(has_trees(&read(&scoped)), [true, true]);
+    }
+
+    #[test]
+    fn snapshot_carries_trees_so_loading_does_not_parse() {
+        let parsed = ParsedSourceDocument::parse(
+            "A.mo",
+            "model A Real x(start = 1); equation der(x) = -x; end A;",
+        )
+        .unwrap();
+        let documents = decode_source_root_snapshot(
+            &encode_parsed_source_documents(std::slice::from_ref(&parsed), SnapshotTrees::Parsed)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].source(), parsed.source());
+        assert_eq!(documents[0].definition(), parsed.definition());
+    }
+
+    #[test]
     fn rejects_obsolete_malformed_and_ambiguous_snapshots() {
         let sources = vec![("A.mo".to_string(), "model A end A;".to_string())];
         let bytes = encode_source_root_snapshot(&sources).unwrap();
         assert!(decode_source_root_snapshot(&bytes).is_ok());
         assert!(decode_source_root_snapshot(&[0; 8]).is_err());
-        let mut unknown_version = bytes.clone();
-        unknown_version[SNAPSHOT_HEADER.len() - 1] = 2;
-        assert!(decode_source_root_snapshot(&unknown_version).is_err());
+        let mut obsolete_text_only = bytes.clone();
+        obsolete_text_only[SNAPSHOT_HEADER.len() - 1] = 1;
+        assert!(decode_source_root_snapshot(&obsolete_text_only).is_err());
+        let mut foreign = SNAPSHOT_HEADER.to_vec();
+        foreign.extend(
+            bincode::serialize(&(
+                "rumoca-compile/0.0.0/ast:other",
+                Vec::<(String, String, StoredDefinition)>::new(),
+            ))
+            .unwrap(),
+        );
+        let refusal = format!("{:#}", decode_source_root_snapshot(&foreign).unwrap_err());
+        assert!(
+            refusal.contains("written by rumoca-compile/0.0.0/ast:other"),
+            "{refusal}"
+        );
         assert!(decode_source_root_snapshot(&bytes[..bytes.len() - 1]).is_err());
         let mut trailing = bytes;
         trailing.push(0);
@@ -410,6 +653,50 @@ mod tests {
                 "package Library end Library;".to_string()
             )])
             .unwrap()
+        );
+    }
+
+    #[test]
+    fn model_cache_keeps_only_the_files_the_model_reads() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("Lib");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("package.mo"), "package Lib end Lib;").unwrap();
+        fs::write(
+            root.join("Gain.mo"),
+            "within Lib; block Gain parameter Real k = 2; end Gain;",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Unused.mo"),
+            "within Lib; model Unused Real y; equation y = 1; end Unused;",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Plant.mo"),
+            "within Lib; model Plant Lib.Gain g; Real x(start = 1); equation der(x) = -g.k * x; end Plant;",
+        )
+        .unwrap();
+        let spec = PortableSourceRoot::new("lib", &root).unwrap();
+        let output = temp.path().join("plant.bin.gz");
+        let report =
+            write_model_source_root_cache(&output, std::slice::from_ref(&spec), "Lib.Plant")
+                .unwrap();
+        assert!(report.wrote_cache);
+        let mut bytes = Vec::new();
+        GzDecoder::new(fs::File::open(&output).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
+        let uris: Vec<_> = decode_source_root_snapshot(&bytes)
+            .unwrap()
+            .iter()
+            .map(|document| document.uri().to_owned())
+            .collect();
+        assert_eq!(uris, ["lib/Gain.mo", "lib/Plant.mo", "lib/package.mo"]);
+        let missing = write_model_source_root_cache(&output, &[spec], "Lib.Missing").unwrap_err();
+        assert!(
+            format!("{missing:#}").contains("Lib.Missing is not a class"),
+            "{missing:#}"
         );
     }
 

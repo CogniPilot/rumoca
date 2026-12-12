@@ -538,6 +538,17 @@ pub fn export_parsed_source_roots_binary(uris_json: &str) -> Result<Vec<u8>, Was
         .map_err(|error| WasmError::new(format!("Binary cache serialization error: {error:#}")))
 }
 
+/// The loaded documents a strict compile of `model_name` reads, as JSON URIs.
+#[wasm_bindgen]
+pub fn strict_target_source_files(model_name: &str) -> Result<String, WasmError> {
+    super::with_singleton_session(|session| {
+        let files = session
+            .strict_target_source_files(model_name)
+            .map_err(|error| WasmError::new(format!("{error:#}")))?;
+        serde_json::to_string(&files).map_err(|error| WasmError::new(error.to_string()))
+    })
+}
+
 #[wasm_bindgen]
 pub fn clear_source_root_cache() -> Result<(), WasmError> {
     super::clear_singleton_session()

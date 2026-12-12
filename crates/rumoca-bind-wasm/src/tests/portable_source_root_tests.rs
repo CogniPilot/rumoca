@@ -41,11 +41,12 @@ fn malformed_portable_cache_does_not_publish_a_partial_source_root() {
     clear_source_root_cache().unwrap();
     load_source_roots(&mini_modelica_source_root_json()).unwrap();
     let before = get_source_root_document_count().unwrap();
-    let bytes = encode_source_root_snapshot(&[
-        ("Fresh.mo".into(), "model Fresh end Fresh;".into()),
-        ("Bad.mo".into(), "model".into()),
-    ])
-    .unwrap();
+    // Text that doesn't parse can't be written into a snapshot at all.
+    assert!(encode_source_root_snapshot(&[("Bad.mo".into(), "model".into())]).is_err());
+    // A snapshot that fails as a whole (here, one URI twice) publishes none
+    // of its documents, not even the first.
+    let fresh = ("Fresh.mo".to_string(), "model Fresh end Fresh;".to_string());
+    let bytes = encode_source_root_snapshot(&[fresh.clone(), fresh]).unwrap();
     assert!(merge_parsed_source_roots_binary(&bytes).is_err());
     assert_eq!(get_source_root_document_count().unwrap(), before);
     clear_source_root_cache().unwrap();

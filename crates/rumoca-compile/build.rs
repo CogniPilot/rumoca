@@ -55,6 +55,93 @@ fn main() -> Result<(), Box<dyn Error>> {
         PathBuf::from(env::var("OUT_DIR")?).join("embedded_packages.rs"),
         generated,
     )?;
+    ast_fingerprint(&manifest_dir)?;
+    Ok(())
+}
+
+/// A digest of the syntax tree's types and the parser that builds it, so a
+/// source-root snapshot carrying parsed trees is read only by a compiler that
+/// would have built and encoded the same trees (rule 7: refuse, never decode
+/// wrong). It covers the sources and manifest of rumoca-ir-ast and
+/// rumoca-phase-parse and of every in-workspace crate they depend on, found
+/// from their manifests, so a new dependency can't be left out. A package
+/// built without the repository keys on its version alone.
+fn ast_fingerprint(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let crates = manifest_dir.join("..");
+    let mut closure = std::collections::BTreeSet::new();
+    let mut pending = vec!["rumoca-ir-ast".to_owned(), "rumoca-phase-parse".to_owned()];
+    while let Some(name) = pending.pop() {
+        let manifest = crates.join(&name).join("Cargo.toml");
+        if !manifest.is_file() || !closure.insert(name) {
+            continue;
+        }
+        pending.extend(workspace_dependencies(&fs::read_to_string(&manifest)?));
+    }
+    let mut files = Vec::new();
+    for name in &closure {
+        let manifest = crates.join(name).join("Cargo.toml");
+        let source = crates.join(name).join("src");
+        println!("cargo:rerun-if-changed={}", manifest.display());
+        println!("cargo:rerun-if-changed={}", source.display());
+        files.push(manifest);
+        rust_files(&source, &mut files)?;
+    }
+    let fingerprint = if files.is_empty() {
+        "packaged".to_owned()
+    } else {
+        // FNV-1a over each file's path below crates/ and its bytes.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for file in &files {
+            let relative = file.strip_prefix(&crates).unwrap_or(file);
+            for byte in relative.to_string_lossy().bytes().chain(fs::read(file)?) {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        format!("{hash:016x}")
+    };
+    // A generated constant, not an environment variable (the repository allows
+    // no RUMOCA_* variables).
+    let key = format!(
+        "rumoca-compile/{}/ast:{fingerprint}",
+        env::var("CARGO_PKG_VERSION")?
+    );
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR")?).join("snapshot_tree_key.rs"),
+        format!("pub(crate) const SNAPSHOT_TREE_KEY: &str = {key:?};\n"),
+    )?;
+    Ok(())
+}
+
+/// The rumoca crates a manifest's `[dependencies]` table names.
+fn workspace_dependencies(manifest: &str) -> Vec<String> {
+    let mut in_dependencies = false;
+    let mut names = Vec::new();
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_dependencies = line == "[dependencies]";
+        } else if in_dependencies {
+            let name = line.split(['=', ' ', '.']).next().unwrap_or_default();
+            if name.starts_with("rumoca-") {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// The `.rs` files under `directory`, in path order.
+fn rust_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
+    let mut paths = fs::read_dir(directory)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            rust_files(&path, files)?;
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
     Ok(())
 }
 

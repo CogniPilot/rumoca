@@ -5,12 +5,20 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use rumoca_compile::source_roots::{
-    PortableSourceRoot, PortableSourceRootCacheIssue, write_portable_source_root_cache,
+    PortableSourceRoot, PortableSourceRootCacheIssue, write_model_source_root_cache,
+    write_portable_source_root_cache,
 };
 
 fn main() -> Result<()> {
-    let (output, roots) = parse_args(std::env::args_os().skip(1))?;
-    let report = write_portable_source_root_cache(&output, &roots)?;
+    let Args {
+        model,
+        output,
+        roots,
+    } = parse_args(std::env::args_os().skip(1))?;
+    let report = match &model {
+        Some(model) => write_model_source_root_cache(&output, &roots, model)?,
+        None => write_portable_source_root_cache(&output, &roots)?,
+    };
     for issue in report.issues {
         match issue {
             PortableSourceRootCacheIssue::MissingRoot { key, path } => {
@@ -39,13 +47,30 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn parse_args(
-    mut args: impl Iterator<Item = OsString>,
-) -> Result<(PathBuf, Vec<PortableSourceRoot>)> {
-    let output = args
-        .next()
-        .map(PathBuf::from)
-        .context("usage: rumoca-source-root-cache OUTPUT [KEY PATH]...")?;
+#[derive(Debug)]
+struct Args {
+    /// Only the documents a strict compile of this model reads.
+    model: Option<String>,
+    output: PathBuf,
+    roots: Vec<PortableSourceRoot>,
+}
+
+const USAGE: &str = "usage: rumoca-source-root-cache [--model CLASS] OUTPUT [KEY PATH]...";
+
+fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Args> {
+    let mut args = args.peekable();
+    let model = if args.peek().is_some_and(|arg| arg == "--model") {
+        args.next();
+        let class = args.next().context(USAGE)?;
+        Some(
+            class
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("--model CLASS must be valid UTF-8"))?,
+        )
+    } else {
+        None
+    };
+    let output = args.next().map(PathBuf::from).context(USAGE)?;
     let mut roots = Vec::new();
     while let Some(key) = args.next() {
         let path = args
@@ -59,7 +84,11 @@ fn parse_args(
     if roots.is_empty() {
         bail!("at least one source-root KEY PATH pair is required");
     }
-    Ok((output, roots))
+    Ok(Args {
+        model,
+        output,
+        roots,
+    })
 }
 
 #[cfg(test)]
@@ -68,16 +97,34 @@ mod tests {
 
     #[test]
     fn parses_output_and_source_root_pairs() {
-        let (output, roots) = parse_args(
+        let Args {
+            model,
+            output,
+            roots,
+        } = parse_args(
             ["cache.bin.gz", "msl", "/tmp/msl", "cmm", "/tmp/cmm"]
                 .into_iter()
                 .map(OsString::from),
         )
         .expect("parse args");
+        assert_eq!(model, None);
         assert_eq!(output, PathBuf::from("cache.bin.gz"));
         assert_eq!(roots.len(), 2);
         assert_eq!(roots[0].key(), "msl");
         assert_eq!(roots[1].path(), PathBuf::from("/tmp/cmm"));
+    }
+
+    #[test]
+    fn parses_a_model_scope() {
+        let args = parse_args(
+            ["--model", "Lib.Plant", "plant.bin.gz", "lib", "/tmp/lib"]
+                .into_iter()
+                .map(OsString::from),
+        )
+        .expect("parse args");
+        assert_eq!(args.model.as_deref(), Some("Lib.Plant"));
+        assert_eq!(args.output, PathBuf::from("plant.bin.gz"));
+        assert!(parse_args(["--model"].into_iter().map(OsString::from)).is_err());
     }
 
     #[test]
