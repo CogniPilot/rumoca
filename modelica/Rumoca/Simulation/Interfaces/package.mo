@@ -71,6 +71,17 @@ package Interfaces "Entity, Component connectors and their shared types (roadmap
     output Real contacts[maxContacts,7];
   end CollidableSlot;
 
+  function headingPitchRollToQuat "Pose quaternion from heading, nose-up pitch and starboard-down roll"
+    input Real heading(unit="rad") "Counterclockwise from east";
+    input Real pitch(unit="rad") "Nose up";
+    input Real roll(unit="rad") "Starboard (right) side down";
+    output Real q[4] "Scalar first, body forward-left-up into ENU";
+  algorithm
+    // Rz(heading) Ry(-pitch) Rx(roll) in forward-left-up axes: a positive turn about the left
+    // axis lowers the nose, and a positive turn about the forward axis lowers the right side.
+    q := Rumoca.LieGroups.SO3.EulerB321.to_Quat({heading, -pitch, roll});
+  end headingPitchRollToQuat;
+
   partial model Entity "Anything placed in a world: a stable id and a rendered pose"
     parameter Integer id(min=0) = 0 "Unique per scenario; the master's entity id (0 for a lone entity)";
     RenderedPort rendered "Every entity is rendered";
