@@ -1,6 +1,7 @@
 within Rumoca.Systems.Sailboat.PilothouseSloop;
 model System "World-coupled PilothouseSloop"
   extends Rumoca.Simulation.PartialSystem(final nSites=1);
+  extends Rumoca.Simulation.Interfaces.Entity;
   Plant plant(windEast=air[1,1],windNorth=air[1,2],currentEast=water[1,1],currentNorth=water[1,2],
     waveHeight=surface[1],waveRoll=0,wavePitch=0,orbitalEast=0,orbitalNorth=0,orbitalUp=water[1,3],
     useSectionWater=0,sectionWater=zeros(2,6),previousWater=zeros(2,6),waterStamp=0,
@@ -10,4 +11,12 @@ model System "World-coupled PilothouseSloop"
     wakeEast=0,wakeNorth=0,wakeYaw=0);
 equation
   sites[1,:]={plant.east,plant.north,plant.heave};
+  // The Rendered pose: the hull origin, and the hull's own body-to-ENU rotation (the one
+  // Sailboat.frameToWorld builds). Its body axes are already forward, left and up, with
+  // heading counterclockwise from east.
+  rendered.pose.r={plant.east,plant.north,plant.heave};
+  rendered.pose.q=Rumoca.LieGroups.SO3.Quat.from_DCM(transpose(
+    Rumoca.MultiBodyLie.Frames.axisRotationT(1,plant.heel)*Rumoca.MultiBodyLie.Frames.axisRotationT(2,plant.pitch)
+    *Rumoca.MultiBodyLie.Frames.axisRotationT(3,plant.heading)));
+  rendered.nLinks=0;
 end System;
