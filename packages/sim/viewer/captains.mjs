@@ -1,7 +1,7 @@
 // Each tab has a random transport ID. Derive the same roster on every peer
 // regardless of message arrival order. Only these reviewed names reach the UI.
 const names=[
-  'Ada','Amir','Avery','Beatrice','Caleb','Cameron','Dalia','Diego',
+  'Alma','Amir','Avery','Beatrice','Caleb','Cameron','Dalia','Diego',
   'Emery','Fatima','Felix','Harper','Hugo','Imani','Isabel','Jamie',
   'Jules','Kai','Leila','Leo','Linh','Maya','Morgan','Nico',
   'Noor','Oliver','Priya','Quinn','Rafael','Robin','Sofia','Theo'

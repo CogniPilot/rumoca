@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 Rumoca itself is licensed under the Apache License 2.0; see
-[LICENSE](../../LICENSE). Rumoca is developed by the CogniPilot Foundation.
+[LICENSE](../LICENSE-ocean_web). Rumoca is developed by the CogniPilot Foundation.
 
 This file is the single index of third-party content that Rumoca either
 redistributes in this repository or embeds in the binaries it publishes. It

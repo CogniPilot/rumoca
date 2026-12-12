@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="favicon.svg" type="image/svg+xml"><meta name="ocean-lobby-endpoint" content=""><meta name="ocean-turn-endpoint" content=""><meta name="ocean-electrode-url" content=""><title>ocean_web · Ocean robotics</title><style>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="favicon.svg" type="image/svg+xml"><meta name="ocean-lobby-endpoint" content=""><meta name="ocean-turn-endpoint" content=""><meta name="ocean-electrode-url" content=""><title>Rumoca Sim</title><style>
 :root{--hud-gutter:14px}
 *{box-sizing:border-box}body{margin:0;background:#092f39;color:#f0f8f6;font:15px system-ui,sans-serif}canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}body>header,footer{position:fixed;left:max(var(--hud-gutter),env(safe-area-inset-left));padding:15px 20px}body>header{top:20px;pointer-events:none}h1{font:normal clamp(23px,3vw,36px) Georgia,serif;margin:.12em 0}small,output{font:12px ui-monospace,monospace;color:#a4e4d9}footer{bottom:18px;max-width:calc(100% - 24px)}select,button{background:#103540;color:#effdf9;border:1px solid #659995;border-radius:5px;padding:7px}button[aria-pressed=true]{background:#2c655d}label{font-size:13px}p{margin:8px 0 0;color:#c7dcdf;font-size:13px}nav{margin-top:8px;display:flex;gap:5px}button{touch-action:none}a{color:#c5eee5}
 aside{position:fixed;right:18px;top:20px;padding:10px 16px;display:grid;gap:2px}#countdown{font:600 clamp(26px,4vw,54px)/1.05 ui-monospace,monospace;color:#ffc371}#raceStatus{font-size:12px}footer{max-height:43vh;overflow:auto}@media(max-width:650px){header{max-width:55%;padding:8px}aside{right:6px;max-width:40%;padding:7px}footer{padding:8px}}
@@ -296,7 +296,7 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 #fleetDirectoryStatus,#fleetLaunchStatus{display:block;margin-top:5px}
 #launchFleet{margin-top:14px;background:#9adbd2;color:#102b35;font-weight:650}
 </style><link rel="stylesheet" href="harbor-hud.css?v=47b0c91b988ee2da"><link rel="stylesheet" href="harbor-aux.css"><link rel="stylesheet" href="performance-timeline.css"><link rel="stylesheet" href="music-radio.css"><script type="importmap">{"imports":{"./harbor-hud.mjs":"./harbor-hud.mjs?v=019f3590171ef166"}}</script></head><body><section id="startupScreen" aria-labelledby="startupTitle">
-  <div><h2 id="startupTitle">Ocean Web</h2><div class="startup-brand"><img crossorigin="anonymous" src="https://cognipilot.com/brand/assets/rumoca/rumoca-logo-color-dark.svg?v=ac5137ca86f2" alt="" width="128" height="128" referrerpolicy="no-referrer"><span>Powered by Rumoca</span></div><p id="startupStatus" role="status">Loading model and scene</p>
+  <div><h2 id="startupTitle">Rumoca Sim</h2><div class="startup-brand"><img crossorigin="anonymous" src="https://cognipilot.com/brand/assets/rumoca/rumoca-logo-color-dark.svg?v=ac5137ca86f2" alt="" width="128" height="128" referrerpolicy="no-referrer"><span>Powered by Rumoca</span></div><p id="startupStatus" role="status">Loading model and scene</p>
     <progress id="startupProgress" max="1" value="0" aria-label="Loading simulator"></progress>
     <button id="startupRetry" type="button" hidden>Reload simulator</button>
   </div>
@@ -791,7 +791,7 @@ footer button:focus-visible,footer select:focus-visible,footer input:focus-visib
 <div class="entry-actions"><button id="launchFleet" type="submit">Start simulation</button><output id="fleetLaunchStatus" aria-live="polite"></output></div>
 </form></dialog>
 <dialog id="aboutOcean" class="hud-panel" aria-labelledby="aboutOceanTitle">
-  <header><h2 id="aboutOceanTitle">About Ocean Web</h2><form method="dialog"><button type="submit" autofocus>Close</button></form></header>
+  <header><h2 id="aboutOceanTitle">About Rumoca Sim</h2><form method="dialog"><button type="submit" autofocus>Close</button></form></header>
   <p>Developed by CogniPilot (Purdue University <a href="https://engineering.purdue.edu/PURT" target="_blank" rel="noopener">PURT</a> &amp; NXP)</p>
   <h3>Thank you</h3>
   <ul>

@@ -413,7 +413,7 @@ function deckHardware(T,traveler=false,blockFace=.1475,withCleat=false){
    const g=new T.BufferGeometry();
    g.setAttribute('position',new T.Float32BufferAttribute(positions,3));
    g.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
-   group.add(new T.Mesh(g,new T.MeshStandardMaterial({color,metalness:metal,roughness:metal>.5?.31:.63})));
+   group.add(new T.Mesh(g,new T.MeshStandardMaterial({color,metalness:metal,roughness:metal>.5?.58:.63})));
  }
  // Beyond four metres the axle pins and cheek cutouts occupy a few pixels.
  // Keep the outline and rope attachment locations for the orbit and optical cameras.
@@ -543,7 +543,7 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
    const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;
    const ctx=canvas.getContext('2d');
    ctx.fillStyle=color===0xc65845?'#e9dfc9':'#'+color.toString(16).padStart(6,'0');ctx.fillRect(0,0,64,64);
-   ctx.strokeStyle=color===mainSheetColor?'#4f4c52':color===0xc65845?'#ae4336':'#73764d';ctx.lineWidth=4;ctx.lineCap='round';
+   ctx.strokeStyle=color===mainSheetColor?'#4f4c52':color===0xb5372c?'#6a1a14':color===0xc65845?'#ae4336':'#73764d';ctx.lineWidth=4;ctx.lineCap='round';
    for(let x=-16;x<=72;x+=16)for(let y=-16;y<80;y+=16){
      const start=x+(Math.abs(y/16)%2)*8;
      ctx.beginPath();ctx.moveTo(start,y);ctx.lineTo(start+4,y+7);ctx.stroke();
@@ -1038,7 +1038,7 @@ export function sailboatMesh(T,cat=false,keelX=.06,sailPanels,blockStack=.295,tr
      [-.013,-.030,0],jibShackleEyes[1],[-.006,-.017,.017],[0,0,.017],
    ].map(point=>new T.Vector3(...point)));
    mesh(new T.TubeGeometry(shacklePath,18,.0038,8,false),stainless,jibClewEye).name='Jib clew U shackle';
-   const sheetColor=0xd6c388;
+   const sheetColor=0xb5372c;
    const wrapMat=new T.MeshStandardMaterial({color:sheetColor,roughness:.92});
    const wrapRadius=jibSheaveRadius+jibLineRadius;
    const wrap=new T.TorusGeometry(wrapRadius,jibLineRadius,6,12,Math.PI).rotateX(Math.PI/2);

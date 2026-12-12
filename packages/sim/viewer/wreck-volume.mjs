@@ -20,7 +20,7 @@ siteSelect.value=site.id;
 const isYatush=site.id==='yatush',route=isYatush?sternRoute:satilRoute,passage=route.slice(1,-1);
 siteSelect.onchange=()=>{query.set('wreck',siteSelect.value);location.search=query.toString();};
 document.querySelector('h1').textContent=site.name+' 3D startup flow';
-document.title=site.name+' 3D flow · Ocean Web';
+document.title=site.name+' 3D flow · Rumoca Sim';
 canvas.setAttribute('aria-label','Orbit '+site.name+' and inspect its currents');
 el('method').textContent=(isYatush?'Hull-fitted mesh. ':'Graded harbor grid. ')+
   'Initial pressure projection for a steady inlet. Transient wake and gust development are outside this field.';

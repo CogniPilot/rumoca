@@ -39,25 +39,10 @@ export const libraryMusic = Object.freeze(['tiki-bar-mixer.mp3', 'moonlight-beac
 // which /sim leaves out to keep room under the site's budget (site-size.mjs).
 const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake\.json$|rumoca-logo-color\.svg$|(Case3\.12-000|ONRT_1\.1-2)_EFD\.dat$)/;
 
-// A sound the library publishes too, which a module of the pinned viewer loads
-// by its own address. /sim does not publish its copy: the module is published
-// with the library's address in place of that one.
+// A sound the library publishes too, which a module of the viewer loads from
+// the library. /sim does not publish the checkout's copy.
 export const librarySounds = Object.freeze([
-  {file: 'dark-rainy-night.mp3', library: 'audio/Effects/dark-rainy-night.mp3', module: 'regatta.mjs',
-    address: "new URL('./assets/audio/dark-rainy-night.mp3',import.meta.url)"},
-]);
-
-// The Hobie 16's rigging as James picked it (Dec 7, "Both"): its jib sheets
-// were a braid of mostly cream on a white base and read as white flashes at
-// a distance, and the stainless traveler fittings beside the mainsheet were
-// glossy enough to flip from dark to white between frames. The jib sheets are
-// solid red rope with a darker tracer, and the deck hardware's metal is rougher.
-export const hobieJibSheetRed = 0xb5372c;
-const hobieJibSheetHex = '0x' + hobieJibSheetRed.toString(16);
-export const hobieRigging = Object.freeze([
-  {what: 'the jib sheet colour', from: 'const sheetColor=0xd6c388;', to: 'const sheetColor=' + hobieJibSheetHex + ';'},
-  {what: 'the jib sheet tracer', from: "color===mainSheetColor?'#4f4c52':", to: "color===mainSheetColor?'#4f4c52':color===" + hobieJibSheetHex + "?'#6a1a14':"},
-  {what: 'the deck hardware metal roughness', from: 'roughness:metal>.5?.31:.63', to: 'roughness:metal>.5?.58:.63'},
+  {file: 'dark-rainy-night.mp3', library: 'audio/Effects/dark-rainy-night.mp3', module: 'regatta.mjs'},
 ]);
 
 // Not published: the basin's propeller page and the wind tunnel, with their
@@ -65,31 +50,17 @@ export const hobieRigging = Object.freeze([
 const unpublished = [/(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
   /^onrt-propeller\.html$/, /^yru-tunnel\.html$/,
   path => [...libraryMusic, ...librarySounds.map(sound => sound.file)].some(file => path === 'assets/audio/' + file)];
-const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));
-
-// A published page's link to a page that is not published. The page is
-// published without it, so /sim offers nothing it cannot open.
-const withheldLinks = Object.freeze({
-  'onrt.html': {to: 'onrt-propeller.html', link: '<a class="flow-link" href="./onrt-propeller.html">Explore 3D propeller flow <span aria-hidden="true">→</span></a>\n'},
-});
-
-function rumocaBrand(content) {
-  return content.replaceAll(/Ocean Web/gi, 'Rumoca Sim')
-    .replaceAll(/ocean_web · ocean robotics/gi, 'Rumoca Sim')
-    .replaceAll('Back to ocean_web', 'Back to Rumoca Sim');
-}
-// Pinned text files whose wording names the application.
-const branded = file => file.endsWith('.html') || file === 'sailing-live.mjs' || file === 'wreck-volume.mjs';
+export const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));
 
 function replaceOnce(text, from, to, what) {
-  if (text.split(from).length !== 2) throw new Error('Ocean viewer markup changed: ' + what);
+  if (text.split(from).length !== 2) throw new Error('The viewer page changed: ' + what);
   return text.replace(from, () => to);
 }
 
-// The entry page: Ocean Web's page with this package's setup controls.
+// The entry page: the viewer page with the setup page's controls and module.
 async function entryPage(viewer) {
   const controls = await readFile(join(packageDir, 'scenario-controls.html'), 'utf8');
-  let page = rumocaBrand(await readFile(join(viewer, 'index.html'), 'utf8'));
+  let page = await readFile(join(viewer, 'index.html'), 'utf8');
   page = replaceOnce(page, '<body>', '<body data-default-runtime="world">', 'body');
   page = replaceOnce(page, '</details></div>\n<div class="entry-actions">', '</details>' + controls + '</div>\n<div class="entry-actions">', 'entry controls');
   page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./setup.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
@@ -103,10 +74,10 @@ async function entryPage(viewer) {
 // worker, which imports modules of the page. A browser then never mixes
 // modules of two deployments, however long it caches a file.
 const runtimeWorker = path => /^[^/]+\/ocean-world-worker\.mjs$/.test(path);
-const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^(board|worlds)\/.+\.(html|m?js)$/.test(path)
+export const versioned = path => /^[^/]+\.(html|m?js)$/.test(path) || /^(board|worlds)\/.+\.(html|m?js)$/.test(path)
   || path === 'fmi3/instance.mjs' || path === 'fmi3/co-simulation.mjs' || runtimeWorker(path);
 
-function withVersion(path, text, version) {
+export function withVersion(path, text, version) {
   // A runtime's worker: only the page's modules it imports. The files beside it are named by their digests
   // or loaded by its own unversioned siblings, and a module must have one address.
   if (runtimeWorker(path)) return text.replace(/(['"])(\.\.\/[^'"\s?]+\.m?js)(?:\?[^'"\s]*)?\1/g, '$1$2?v=' + version + '$1');
@@ -161,48 +132,23 @@ export async function describeSite({ocean, generated, runtime, microduck, gzippe
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
   const shell = join(packageDir, 'viewer');
-  // The viewer code taken from Ocean Web into this package (viewer-provenance.json):
-  // read from here, not from the checkout.
-  const imported = new Set(Object.keys(JSON.parse(await readFile(join(packageDir, 'viewer-provenance.json'), 'utf8')).files));
-  const from = path => join(imported.has(path) ? shell : viewer, path);
-  const source = path => imported.has(path) ? 'sim' : 'ocean-web';
   const entries = new Map();
   const add = (path, entry) => {
     if (published(path)) entries.set(path, entry);
   };
 
-  // Ocean Web publishes the files its list names, one module its packaging
-  // step writes beside them, and two folders whole.
+  // The checkout supplies what has not moved into this package: the prebuilt
+  // components its list names, one module its packaging step writes beside
+  // them, its assets and its licences folder.
   const listed = [...(await readFile(join(checkout, 'xtask/src/pages-files.txt'), 'utf8')).split('\n').filter(Boolean), 'fish-collision-shapes.mjs'];
   for (const path of [...listed, ...await filesUnder(viewer, 'assets'), ...await filesUnder(viewer, 'licenses')]) {
-    add(path, branded(path) ? {source: source(path), text: async () => rumocaBrand(await readFile(from(path), 'utf8'))}
-      : {source: source(path), file: from(path)});
+    add(path, {source: 'ocean-web', file: join(viewer, path)});
   }
-  // A file of the pinned viewer that is published with one piece of its text replaced.
-  const edited = (path, why, edit) => {
-    const pinned = entries.get(path);
-    if (!pinned) throw new Error(path + ' is not published, so it cannot be published ' + why + '.');
-    entries.set(path, {source: pinned.source, text: async () => edit((await contentOf(pinned)).toString('utf8'))});
-  };
-  for (const [path, {to, link}] of Object.entries(withheldLinks)) {
-    if (published(to)) throw new Error(path + ' would lose its link to ' + to + ', which is published.');
-    edited(path, 'without its link to ' + to, text => replaceOnce(text, link, '', 'link to ' + to));
-  }
-  for (const {file, library, module, address} of librarySounds) {
-    edited(module, "with the library's address of " + file, text =>
-      replaceOnce(text, address, address.replace('./assets/audio/' + file, '../library/' + library), 'address of ' + file));
-  }
-  edited('board/boat.mjs', 'with the Hobie 16 rigging James picked', text =>
-    hobieRigging.reduce((edited, {what, from, to}) => replaceOnce(edited, from, to, what), text));
-  // The checkout's link to its licence, from where the notices are published.
-  add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: async () =>
-    replaceOnce(await readFile(from('board/UPSTREAM-NOTICES.md'), 'utf8'), '](../../LICENSE)', '](../LICENSE-ocean_web)', 'licence link')});
-  add('index.html', {source: 'sim', text: () => entryPage(shell)});
-  add('LICENSE-ocean_web', {source: 'ocean-web', file: join(checkout, 'LICENSE')});
-  add('NOTICE-ocean_web', {source: 'ocean-web', text: async () => (await readFile(join(checkout, 'NOTICE'), 'utf8')).replaceAll('viewer/', '')});
 
-  // A file of this package's own replaces the checkout's file of the same path.
-  for (const path of await filesUnder(shell)) if (!imported.has(path)) add(path, {source: 'sim', file: join(shell, path)});
+  // This package's viewer, its own files and those it took from Ocean Web
+  // (viewer-provenance.json), replaces the checkout's file of the same path.
+  for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
+  add('index.html', {source: 'sim', text: () => entryPage(shell)});
 
   const folder = resolve(generated);
   for (const root of generatedRoots) {

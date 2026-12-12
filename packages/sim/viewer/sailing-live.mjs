@@ -2691,7 +2691,7 @@ async function run(saved=readReset(),carried){
       answer(true,'Mission uploaded.');
     }else if(data.command==='start'){
       if(!missionWaypoints.length){answer(false,'Upload a mission first.');return;}
-      if(aircraft.disarmed){answer(false,stationAircraft?'The NPC drone has landed.':'Arm the RDD2 in Ocean Web before starting.');return;}
+      if(aircraft.disarmed){answer(false,stationAircraft?'The NPC drone has landed.':'Arm the RDD2 in Rumoca Sim before starting.');return;}
       if(aircraft.landing||aircraft.takingOff){answer(false,'Wait for the current flight mode to finish.');return;}
       if(missionPhase==='complete')missionSequence=0;
       if(!stationAircraft&&flightControl.value!=='auto'){

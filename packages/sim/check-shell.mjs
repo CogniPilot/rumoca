@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readdir, readFile} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {published, versioned, withVersion} from './site.mjs';
 
 // The viewer files in this package. Each is the package's own, or came from
 // the pinned Ocean Web checkout unchanged, or differs from the checkout by
@@ -17,6 +18,10 @@ const moved = (await readdir(shell, {recursive: true, withFileTypes: true}))
   .map(entry => join(entry.parentPath, entry.name).slice(shell.length + 1).split(sep).join('/'))
   .sort();
 assert.ok(moved.length > 0, 'the package holds viewer files');
+// The files taken from Ocean Web whole: check-viewer-provenance.mjs holds each to the pinned bytes or a named edit.
+const imported = new Set(Object.keys(JSON.parse(await readFile(new URL('./viewer-provenance.json', import.meta.url), 'utf8')).files));
+// The pages the server composes from a stored page (site.mjs): the entry page.
+const composed = new Set(['index.html']);
 
 // Every edit made to a moved file, as text replaced once.
 const edits = new Map([
@@ -130,13 +135,17 @@ async function served(path) {
 // module loads (site.mjs). A file is compared as stored, before that.
 const version = /sailing-live\.mjs\?v=([0-9a-f]{16})"/.exec((await served('index.html')).bytes.toString('utf8'))?.[1];
 assert.ok(version, 'the entry page carries the site version');
-const unversioned = bytes => Buffer.from(bytes.toString('latin1').replaceAll('?v=' + version, ''), 'latin1');
+// A page or module is served with the site's version in its addresses (site.mjs, withVersion).
+const stored = (path, bytes) => versioned(path) ? Buffer.from(withVersion(path, bytes.toString('utf8'), version), 'utf8') : bytes;
 
-const count = {own: 0, unchanged: 0, edited: 0};
+const count = {own: 0, unchanged: 0, edited: 0, imported: 0};
 for (const path of moved) {
   const here = await readFile(join(shell, path));
   const there = await readFile(join(pinned, path)).catch(() => null);
-  if (!there) {
+  if (imported.has(path)) {
+    assert.ok(!edits.has(path), path + ' is recorded in viewer-provenance.json, so its edits are named there');
+    count.imported++;
+  } else if (!there) {
     assert.ok(!edits.has(path), path + ' is not in the pinned checkout, so it has no edits');
     count.own++;
   } else if (edits.has(path)) {
@@ -146,14 +155,17 @@ for (const path of moved) {
     assert.ok(here.equals(there), path + ' is unchanged from the pinned checkout');
     count.unchanged++;
   }
+  // A page /sim keeps but does not publish (site.mjs) is not served at all.
+  if (!published(path)) {
+    assert.equal((await fetch(new URL(path, base))).status, 404, path + ' is not published');
+    continue;
+  }
   const response = await served(path);
   assert.equal(response.source, 'sim', path + ' is served from this package');
-  assert.ok(unversioned(response.bytes).equals(here), path + ' is served as stored');
+  if (!composed.has(path)) assert.ok(response.bytes.equals(stored(path, here)), path + ' is served as stored');
 }
-for (const path of ['index.html', 'sailing-live.mjs', 'fleet.mjs']) {
-  assert.ok(!moved.includes(path), path + ' has not moved');
-  assert.equal((await served(path)).source, 'ocean-web', path + ' is served from the pinned checkout');
-}
+for (const path of ['index.html', 'sailing-live.mjs', 'fleet.mjs']) assert.ok(imported.has(path), path + ' is this package\'s');
+assert.match((await served('index.html')).bytes.toString('utf8'), /id="scenario-download"/, 'the entry page carries the setup controls');
 assert.deepEqual([...edits.keys()].filter(path => !moved.includes(path)), [], 'every declared edit is of a file in this package');
 console.log('Shell passed: ' + moved.length + ' files are served only from this package: ' + count.unchanged
-  + ' unchanged from the pin, ' + count.edited + ' with declared edits, ' + count.own + ' its own.');
+  + ' unchanged from the pin, ' + count.edited + ' with declared edits, ' + count.imported + ' taken from Ocean Web, ' + count.own + ' its own.');

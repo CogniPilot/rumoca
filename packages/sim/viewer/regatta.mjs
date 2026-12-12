@@ -804,7 +804,7 @@ export function raceAudio(T){
       filter=audio.createBiquadFilter();filter.type='lowpass';wind=audio.createGain();wind.gain.value=0;
       // Stream the four-minute stereo track without allocating a full decoded buffer on phones.
       rain=new Audio();rain.preload='none';rain.loop=true;
-      rain.src=new URL('./assets/audio/dark-rainy-night.mp3',import.meta.url).href;
+      rain.src=new URL('../library/audio/Effects/dark-rainy-night.mp3',import.meta.url).href;
       weather=audio.createGain();weather.gain.value=0;
       audio.createMediaElementSource(rain).connect(weather).connect(effects);
       blower.connect(filter).connect(wind).connect(effects);blower.start();

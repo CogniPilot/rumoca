@@ -2,8 +2,21 @@
  "upstream": "https://github.com/CogniPilot/ocean_web",
  "commit": "abbde1a61cb44de3579c8c23f4d504054557f307",
  "from": "viewer/",
- "licence": "Apache-2.0 (LICENSE-ocean_web, NOTICE-ocean_web)",
- "edited": {},
+ "licence": "Apache-2.0 (viewer/LICENSE-ocean_web, viewer/NOTICE-ocean_web)",
+ "edited": {
+  "board/UPSTREAM-NOTICES.md": "links Ocean Web's licence where /sim publishes it",
+  "captains.mjs": "a captain name that is an internal name replaced by a neutral one",
+  "fw/index.html": "named Rumoca Sim",
+  "index.html": "named Rumoca Sim",
+  "onrt.html": "named Rumoca Sim; without its link to the propeller page, which /sim does not publish",
+  "regatta.mjs": "loads the rain recording from the library",
+  "sailing-live.mjs": "named Rumoca Sim",
+  "sitl/index.html": "named Rumoca Sim",
+  "wreck-mesh.html": "named Rumoca Sim",
+  "wreck-volume.html": "named Rumoca Sim",
+  "wreck-volume.mjs": "named Rumoca Sim",
+  "yru-tunnel.html": "named Rumoca Sim"
+ },
  "files": {
   "abyss-cave.mjs": "3cbf94bf8fe63efefa241fa4c8f65eaf83a61b92b147829d7e70ed933a3a881f",
   "abyss-encounter.mjs": "72af2dbf0522a96cf266991799225c681fa4584b99142a23b29572ba51655612",
