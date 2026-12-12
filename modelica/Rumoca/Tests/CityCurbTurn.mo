@@ -12,7 +12,7 @@ model CityCurbTurn "Reversing and turning across a City curb: the terrain under 
   Real steering = if time < 3 then 0 elseif time < 5 then .6 elseif time < 6.5 then -.4 elseif time < 9.5 then 0 else .3;
   Real boost = if time >= 5 and time < 6.5 then 1 else 0;
   Real reverseRequest = if time >= 9.5 then 1 else 0;
-  Boolean onSidewalk = max(world.terrain) > Layout.roadElevation "Some wheel is on the raised sidewalk";
+  Boolean onSidewalk = max(system.terrain) > Layout.roadElevation "Some wheel is on the raised sidewalk";
   Boolean reached(start=false, fixed=true) "Some wheel has reached the sidewalk";
 equation
   when onSidewalk then
