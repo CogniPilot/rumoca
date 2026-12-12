@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readdir, readFile, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
 
 // What /sim is made of. The development server answers requests from this
 // description and the static build writes it out as files, so the two cannot
@@ -44,6 +45,19 @@ const basinAsset = /^assets\/onrt\/(materials\/|geometry\.bin$|parts\.json$|wake
 export const librarySounds = Object.freeze([
   {file: 'dark-rainy-night.mp3', library: 'audio/Effects/dark-rainy-night.mp3', module: 'regatta.mjs',
     address: "new URL('./assets/audio/dark-rainy-night.mp3',import.meta.url)"},
+]);
+
+// The Hobie 16's rigging as James picked it (Dec 7, "Both"): its jib sheets
+// were a braid of mostly cream on a white base and read as white flashes at
+// a distance, and the stainless traveler fittings beside the mainsheet were
+// glossy enough to flip from dark to white between frames. The jib sheets are
+// solid red rope with a darker tracer, and the deck hardware's metal is rougher.
+export const hobieJibSheetRed = 0xb5372c;
+const hobieJibSheetHex = '0x' + hobieJibSheetRed.toString(16);
+export const hobieRigging = Object.freeze([
+  {what: 'the jib sheet colour', from: 'const sheetColor=0xd6c388;', to: 'const sheetColor=' + hobieJibSheetHex + ';'},
+  {what: 'the jib sheet tracer', from: "color===mainSheetColor?'#4f4c52':", to: "color===mainSheetColor?'#4f4c52':color===" + hobieJibSheetHex + "?'#6a1a14':"},
+  {what: 'the deck hardware metal roughness', from: 'roughness:metal>.5?.31:.63', to: 'roughness:metal>.5?.58:.63'},
 ]);
 
 // Not published: the basin's propeller page and the wind tunnel, with their
@@ -128,12 +142,21 @@ async function filesUnder(root, prefix = '') {
     .map(entry => join(entry.parentPath, entry.name).slice(root.length + 1).split(sep).join('/'));
 }
 
+// The library MicroDuck's roller runtime, built by build-runtime.mjs from
+// Rumoca.Worlds.Ocean.MicroDuckRollerSystem, takes the place of the pinned
+// archive's folder of the same name. The archive's island and flat MicroDuck
+// stay until the library has its own geometry for them.
+export const libraryMicroduckRollers = 'microduck/rollers/';
+
 // Describes /sim from this package, the pinned Ocean Web checkout, a folder
-// holding Ocean Web's generated folders, and the folder of runtimes built
-// from the library by build-runtime.mjs, published as runtime/. `gzipped`
+// holding Ocean Web's generated folders, the folder of runtimes built from the
+// library by build-runtime.mjs, published as runtime/, and the library
+// MicroDuck's roller runtime, published as microduck/rollers/. Each runtime
+// must record that it was built by this checkout from this checkout's library
+// source (runtime-provenance.mjs), or the site is refused. `gzipped`
 // is the site as Pages serves it, whose WebAssembly is gzipped (build.mjs);
 // the development server serves the files as they are stored.
-export async function describeSite({ocean, generated, runtime, gzipped = false}) {
+export async function describeSite({ocean, generated, runtime, microduck, gzipped = false}) {
   const checkout = resolve(ocean), viewer = join(checkout, 'viewer');
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
@@ -164,6 +187,8 @@ export async function describeSite({ocean, generated, runtime, gzipped = false})
     edited(module, "with the library's address of " + file, text =>
       replaceOnce(text, address, address.replace('./assets/audio/' + file, '../library/' + library), 'address of ' + file));
   }
+  edited('board/boat.mjs', 'with the Hobie 16 rigging James picked', text =>
+    hobieRigging.reduce((edited, {what, from, to}) => replaceOnce(edited, from, to, what), text));
   // The checkout's link to its licence, from where the notices are published.
   add('board/UPSTREAM-NOTICES.md', {source: 'ocean-web', text: async () =>
     replaceOnce(await readFile(join(viewer, 'board/UPSTREAM-NOTICES.md'), 'utf8'), '](../../LICENSE)', '](../LICENSE-ocean_web)', 'licence link')});
@@ -181,7 +206,16 @@ export async function describeSite({ocean, generated, runtime, gzipped = false})
     for (const path of info.isFile() ? [root] : await filesUnder(folder, root)) add(path, {source: 'ocean-web-pages', file: join(folder, path)});
   }
 
-  for (const path of await filesUnder(resolve(runtime))) add('runtime/' + path, {source: 'runtime', file: join(resolve(runtime), path)});
+  const repository = join(packageDir, '..', '..');
+  const built = {rumocaCommit: checkoutCommit(repository), librarySha256: await librarySourceDigest(join(repository, 'modelica'))};
+  const libraryRuntime = async (folder, published) => {
+    const manifest = JSON.parse(await readFile(join(resolve(folder), 'manifest.json'), 'utf8'));
+    requireBuiltFrom(manifest, built, 'The runtime in ' + folder);
+    for (const path of await filesUnder(resolve(folder))) add(published + path, {source: 'runtime', file: join(resolve(folder), path)});
+  };
+  await libraryRuntime(runtime, 'runtime/');
+  for (const path of [...entries.keys()]) if (path.startsWith(libraryMicroduckRollers)) entries.delete(path);
+  await libraryRuntime(microduck, libraryMicroduckRollers);
 
   // The version is a digest of everything published: the bytes of this
   // package's and the checkout's files, and the pinned archive's digest with

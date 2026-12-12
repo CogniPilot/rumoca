@@ -15,20 +15,22 @@ const {positionals, values} = parseArgs({
     key: {type: 'string'},
     // The runtimes built by build-runtime.mjs, published as /sim/runtime/.
     runtime: {type: 'string'},
+    // The library MicroDuck's roller runtime, published as /sim/microduck/rollers/.
+    microduck: {type: 'string'},
   },
 });
 const [viewerPath, libraryPath, pagesPath] = positionals;
 const {host, cert, key} = values;
 const tls = cert && key ? {cert: await readFile(cert), key: await readFile(key)} : undefined;
-if (!viewerPath || !libraryPath || !pagesPath || !values.runtime || !cert || !key) {
-  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER --runtime RUNTIME_BUILD [--host ADDRESS] --cert FILE --key FILE');
+if (!viewerPath || !libraryPath || !pagesPath || !values.runtime || !values.microduck || !cert || !key) {
+  throw new Error('Usage: node packages/sim/serve.mjs OCEAN_CHECKOUT LIBRARY_BUILD GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD [--host ADDRESS] --cert FILE --key FILE');
 }
 
 const library = resolve(libraryPath);
 const playground = fileURLToPath(new URL('../playground/', import.meta.url));
 await stat(join(library, 'catalog.json'));
 // What /sim holds, shared with the static build (site.mjs).
-const site = await describeSite({ocean: viewerPath, generated: pagesPath, runtime: values.runtime});
+const site = await describeSite({ocean: viewerPath, generated: pagesPath, runtime: values.runtime, microduck: values.microduck});
 
 const types = {
   '.webmanifest': 'application/manifest+json', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

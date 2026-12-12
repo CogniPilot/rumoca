@@ -16,6 +16,17 @@ sim Rumoca.Systems.GroundVehicle.Defender110.Test.LevelGroundDrive 18.5
 sim Rumoca.Systems.GroundVehicle.Defender110.Test.ScenarioDrive 3.5
 sim Rumoca.Tests.CityWall 4.5
 sim Rumoca.Tests.CityCurbTurn 12.5
+sim Rumoca.Tests.BodyContactTests.Contract 0.0
+sim Rumoca.Tests.BodyContactTests.DefenderRow 0.0
+sim Rumoca.Tests.BodyContactTests.EmptyRows 4.5
+sim Rumoca.Tests.BodyContactTests.HalfShare 0.1
+sim Rumoca.Tests.BodyContactTests.ParkedBody 6.5
+sim Rumoca.Tests.BodyContactTests.HeadOn 5.5
+sim Rumoca.Tests.BodyContactTests.LinedUp 1.0
+sim Rumoca.Tests.BodyContactTests.SameSpot 1.0
+sim Rumoca.Tests.BodyContactTests.FacingSameSpot 1.0
+sim Rumoca.Tests.BodyContactTests.SharedId 0.1
+sim Rumoca.Tests.BodyContactTests.WallAndBody 4.5
 dae Rumoca.Systems.GroundVehicle.Defender110.Drive -
 dae Rumoca.Worlds.City.DefenderDrive -
 sim Rumoca.Tests.StrapdownEstimatorInterfaceTests 0.02

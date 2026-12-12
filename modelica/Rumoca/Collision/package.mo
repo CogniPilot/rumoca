@@ -688,32 +688,56 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
   function yawBoxSeparation "Plan-view overlap of two box rows by separating axes, with the push that frees box a"
     input Real a[7] "Moving box row: centre, half extents, yaw [rad]";
     input Real b[7] "Fixed box row";
+    input Real order=0 "0 when b is fixed. When b is another moving box that runs this same test against a: negative when a comes first of the two, positive when it comes second";
     output Real depth(unit="m") "Smallest overlap over the four plan axes; zero or less when separate";
     output Real normal[2] "Unit plan direction that moves a out of b along that smallest overlap";
   protected
     Real axes[4,2], offset[2], extentA, extentB, overlap, along;
+    constant Real same(unit="m")=1e-9 "Centres closer than this along an axis do not differ along it";
   algorithm
     // Each box's local x and y axes in plan, as the rows of yawBoxRotation.
     axes := {{cos(a[7]),sin(a[7])},{-sin(a[7]),cos(a[7])},{cos(b[7]),sin(b[7])},{-sin(b[7]),cos(b[7])}};
     offset := a[1:2]-b[1:2];
-    depth := Modelica.Constants.inf;
     normal := {1,0};
-    for k in 1:4 loop
-      extentA := a[4]*abs(axes[k,:]*axes[1,:])+a[5]*abs(axes[k,:]*axes[2,:]);
-      extentB := b[4]*abs(axes[k,:]*axes[3,:])+b[5]*abs(axes[k,:]*axes[4,:]);
-      along := offset*axes[k,:];
-      overlap := extentA+extentB-abs(along);
-      if overlap < depth then
-        depth := overlap;
-        normal := if along >= 0 then axes[k,:] else -axes[k,:];
+    if b[4] <= 0 or b[5] <= 0 then
+      // A fixed row with no plan extent is no box. It is how an unused row of a fixed-size set is written.
+      depth := 0;
+    else
+      depth := Modelica.Constants.inf;
+      for k in 1:4 loop
+        extentA := a[4]*abs(axes[k,:]*axes[1,:])+a[5]*abs(axes[k,:]*axes[2,:]);
+        extentB := b[4]*abs(axes[k,:]*axes[3,:])+b[5]*abs(axes[k,:]*axes[4,:]);
+        along := offset*axes[k,:];
+        overlap := extentA+extentB-abs(along);
+        // Two moving boxes must leave in opposite directions. An axis along which their centres do not
+        // differ gives both the same direction, so it cannot decide between them.
+        if overlap < depth and (order == 0 or abs(along) > same or overlap <= 0) then
+          depth := overlap;
+          normal := if along >= 0 then axes[k,:] else -axes[k,:];
+        end if;
+      end for;
+      if depth >= Modelica.Constants.inf then
+        // Centred on each other: no axis parts them, so their order does, along the first one's length
+        // whichever way the second is turned. The first backs out along it and the second goes forward
+        // along it, each by the overlap measured on that one axis, which is the same from both sides.
+        if order < 0 then
+          depth := a[4]+b[4]*abs(axes[1,:]*axes[3,:])+b[5]*abs(axes[1,:]*axes[4,:]);
+          normal := -axes[1,:];
+        else
+          depth := b[4]+a[4]*abs(axes[3,:]*axes[1,:])+a[5]*abs(axes[3,:]*axes[2,:]);
+          normal := axes[3,:];
+        end if;
       end if;
-    end for;
+    end if;
     annotation(Documentation(info="<html><p>Both boxes extend over the full height of interest, so the test is in plan only. The yaw turns each box's local x axis from east towards north. The four candidate axes are the two boxes' edge normals; for two rectangles they decide overlap exactly.</p></html>"));
   end yawBoxSeparation;
 
   function yawBoxDeepest "Deepest plan-view overlap of a moving box row with any of a set of fixed box rows"
     input Real a[7] "Moving box row";
     input Real boxes[:,7] "Fixed box rows";
+    input Boolean moving=false "True when the rows are other moving boxes that run this same test against a";
+    input Real id=0 "The id of a, when the rows are moving boxes";
+    input Real ids[size(boxes,1)]=zeros(size(boxes,1)) "The id of each row, when they are moving boxes. The lower id of a pair comes first";
     output Real depth(unit="m") "Deepest overlap; zero when there is none";
     output Real normal[2] "Push that frees a from that box";
   protected
@@ -722,7 +746,10 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
     depth := 0;
     normal := {0,0};
     for k in 1:size(boxes,1) loop
-      (d, n) := yawBoxSeparation(a, boxes[k,:]);
+      // Two moving boxes are told apart by their ids alone when nothing else parts them.
+      assert(not moving or id <> ids[k] or boxes[k,4] <= 0 or boxes[k,5] <= 0,
+        "Two moving boxes have the same id " + String(id) + ": each vehicle needs an id no other vehicle has");
+      (d, n) := yawBoxSeparation(a, boxes[k,:], if not moving then 0 elseif id < ids[k] then -1 else 1);
       if d > depth then
         depth := d;
         normal := n;

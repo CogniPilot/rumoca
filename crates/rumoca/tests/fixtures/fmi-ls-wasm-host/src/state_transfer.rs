@@ -71,7 +71,7 @@ fn references(args: &[String]) -> Result<[u32; 4]> {
     ])
 }
 
-fn save(fmu: &mut Fmu) -> Result<Vec<u8>> {
+pub(crate) fn save(fmu: &mut Fmu) -> Result<Vec<u8>> {
     fmu.world
         .fmi_fmi3_co_simulation()
         .co_simulation_instance()
@@ -80,7 +80,7 @@ fn save(fmu: &mut Fmu) -> Result<Vec<u8>> {
         .context("state capability did not capture")
 }
 
-fn restore(fmu: &mut Fmu, bytes: &[u8]) -> Result<Status> {
+pub(crate) fn restore(fmu: &mut Fmu, bytes: &[u8]) -> Result<Status> {
     Ok(fmu
         .world
         .fmi_fmi3_co_simulation()
@@ -97,18 +97,24 @@ fn reject_partial_states(fmu: &mut Fmu, captured: &[u8], unchanged: &[u8]) -> Re
     let mut foreign = captured.to_vec();
     let token_start = b"Rumoca-CS-state-v1:".len();
     foreign[token_start] ^= 1;
-    let checksum = foreign.len() - 8;
-    let mut valid_checksum = 14695981039346656037u64;
-    for &byte in &foreign[..checksum] {
-        valid_checksum = (valid_checksum ^ u64::from(byte)).wrapping_mul(1099511628211);
-    }
-    foreign[checksum..].copy_from_slice(&valid_checksum.to_le_bytes());
+    resign(&mut foreign);
     ensure!(restore(fmu, &foreign)? == Status::Error);
     ensure!(save(fmu)? == unchanged);
     Ok(())
 }
 
-fn enter_initialization(fmu: &mut Fmu) -> Result<()> {
+/// Give a forged image its own valid checksum, FNV-1a over everything before it, so the decoder's other checks
+/// and not the checksum must refuse it.
+pub(crate) fn resign(image: &mut [u8]) {
+    let checksum = image.len() - 8;
+    let mut hash = 14695981039346656037u64;
+    for &byte in &image[..checksum] {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
+    }
+    image[checksum..].copy_from_slice(&hash.to_le_bytes());
+}
+
+pub(crate) fn enter_initialization(fmu: &mut Fmu) -> Result<()> {
     let interface = fmu.world.fmi_fmi3_co_simulation().co_simulation_instance();
     ensure!(
         interface.call_enter_initialization_mode(
@@ -122,7 +128,7 @@ fn enter_initialization(fmu: &mut Fmu) -> Result<()> {
     Ok(())
 }
 
-fn finish_initialization(fmu: &mut Fmu) -> Result<()> {
+pub(crate) fn finish_initialization(fmu: &mut Fmu) -> Result<()> {
     let interface = fmu.world.fmi_fmi3_co_simulation().co_simulation_instance();
     ensure!(interface.call_exit_initialization_mode(&mut fmu.store, fmu.instance)? == Status::Ok);
     Ok(())

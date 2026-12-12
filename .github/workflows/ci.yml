@@ -1071,10 +1071,11 @@ jobs:
           work="${RUNNER_TEMP:?}/sim-runtime"
           export SIM_TEST_FIXTURES="$work/fixtures"
           node packages/sim/test/build-fixtures.mjs "$rumoca" "$SIM_TEST_FIXTURES"
-          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs
+          node --test packages/sim/test/build-runtime.test.mjs packages/sim/test/fmu-session.test.mjs packages/sim/test/runtime-provenance.test.mjs
           "$rumoca" compile modelica/Rumoca/package.mo --source-root modelica \
             -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
-          node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE"
+          node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" --jco "$JCO_TRANSPILE" \
+            --built-from "$(git rev-parse HEAD)" --library modelica
           node packages/sim/check-runtime.mjs "$rumoca" modelica "$work/city-runtime"
           node packages/sim/check-worlds.mjs
           node packages/sim/check-co-simulation.mjs
@@ -2991,22 +2992,30 @@ jobs:
           test -f "$msl_dir/Complex.mo"
           test -f "$msl_dir/Modelica 4.1.0/package.mo"
 
-      - name: Build City's runtime for /sim from the library
+      - name: Build City's and MicroDuck's runtimes for /sim from the library
         # The same commands the Template Runtime (wasm) job checks the runtime
         # with: /sim publishes what was built from this commit's Modelica.
         if: github.event_name != 'workflow_dispatch' || hashFiles('packages/sim/build.mjs') != ''
         run: |
           nix develop .#ci-template-wasm --command bash <<'EOF'
           set -euo pipefail
-          cargo build -p rumoca
+          # Release: the roller MicroDuck compiles about three times faster than with a debug
+          # build, which takes about as long to build.
+          cargo build --release -p rumoca
           npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
           # The library root loads worlds that use the Modelica Standard Library.
           export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
           work="${RUNNER_TEMP:?}/sim-runtime"
-          target/debug/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
+          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
             -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
+          jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
           node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
-            --jco "$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
+          # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
+          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
+            -m Rumoca.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
+          node packages/sim/build-runtime.mjs "$work/microduck/Rumoca_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
+            --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
           EOF
 
       - name: Build /sim into the Pages tree
@@ -3020,7 +3029,7 @@ jobs:
           node packages/sim/check-unpack.mjs
           node packages/sim/fetch-inputs.mjs "$RUNNER_TEMP/sim-inputs"
           node packages/sim/build.mjs gh-pages --ocean "$RUNNER_TEMP/sim-inputs/ocean_web" --generated "$RUNNER_TEMP/sim-inputs/generated" \
-            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime"
+            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers"
           # Fail here, on a pull request too, when the library and /sim leave no
           # room for what this job stages later (the playground package, the two
           # books and the examples: 176 MB on Dec 10 2026, counted as 200).

@@ -123,7 +123,8 @@ test('stand-in FMU: independent builds write byte-identical glue, cores and inde
   await writeFileAsync(input, await standInFmu());
   const script = new URL('../build-runtime.mjs', import.meta.url).pathname;
   const build = out => new Promise((resolve, reject) => execFile(process.execPath,
-    [script, input, path.join(work, out), ...(process.env.JCO_TRANSPILE ? ['--jco', process.env.JCO_TRANSPILE] : [])],
+    [script, input, path.join(work, out), '--built-from', 'c'.repeat(40), '--library', path.dirname(new URL(import.meta.url).pathname),
+      ...(process.env.JCO_TRANSPILE ? ['--jco', process.env.JCO_TRANSPILE] : [])],
     {env: {...process.env, JCO_TRANSPILE: ''}}, (error, stdout, stderr) => error ? reject(Error(stderr || error.message)) : resolve()));
   await build('a');
   await build('b');
@@ -132,6 +133,11 @@ test('stand-in FMU: independent builds write byte-identical glue, cores and inde
   const [a, b] = [await listing('a'), await listing('b')];
   assert.ok(Object.keys(a).some(file => file.endsWith('.js')), 'a glue module was written');
   assert.deepEqual(b, a);
+  // Both name what they were built from: the commit given and this folder's Modelica source.
+  const manifest = JSON.parse(await read(path.join(work, 'a', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.builtFrom.rumocaCommit, 'c'.repeat(40));
+  assert.match(manifest.builtFrom.librarySha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(JSON.parse(await read(path.join(work, 'a', manifest.index), 'utf8')).builtFrom, manifest.builtFrom);
   await rm(work, {recursive: true, force: true});
 });
 
