@@ -3799,10 +3799,17 @@ outcome = 'Reject'
 
 [[cases]]
 contract_id = 'ALG-004'
-case_id = 'alg_004_whole_array_assignment_in_for_rejected'
+case_id = 'alg_004_implicit_range_for_is_refused_before_the_rule_applies'
 test_file = 'tests/alg_contracts.rs'
-kind = 'Compile'
+kind = 'Parse'
 outcome = 'Reject'
+
+[[cases]]
+contract_id = 'ALG-004'
+case_id = 'alg_004_whole_array_assignment_in_explicit_range_for_allowed'
+test_file = 'tests/alg_contracts.rs'
+kind = 'Sim'
+outcome = 'Accept'
 
 [[cases]]
 contract_id = 'ALG-017'
