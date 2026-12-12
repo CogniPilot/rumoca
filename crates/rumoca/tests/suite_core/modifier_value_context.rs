@@ -443,7 +443,7 @@ fn compile_outside(model: &str) -> Result<CompilationResult, CompilerError> {
 /// (MLS 3.7 §4.6). They are read on the declaration only when the component
 /// is instantiated in that class or a class extending it, where the two are
 /// the same instance (K3, J3, and J4, whose short class is replaceable). A
-/// package constant reads the same anywhere (K4). Used anywhere else, a modifier that reads an element of the
+/// constant reads the same anywhere, a package's (K4) or a model's (K5). Used anywhere else, a modifier that reads an element of the
 /// defining model has no instance to read it in, so it is refused at the
 /// modifier instead of binding to a same-named element of the component or
 /// its new surroundings (K1, K2, J1, J2: silent wrong values before).
@@ -462,6 +462,7 @@ fn a_short_class_used_outside_its_model_refuses_a_read_of_that_model() {
         ("K.K4", "q.k", 6.0_f64),
         ("J.J3", "d.u", 5.0),
         ("J.J4", "q.u", 5.0),
+        ("K.K5", "q.k", 4.0),
     ] {
         let compiled =
             compile_outside(model).unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
