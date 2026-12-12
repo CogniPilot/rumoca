@@ -38,7 +38,7 @@ function add(kind, category, folder, entry) {
   }) : [];
   const credits = existsSync(join(dir,'Resources/README.md')) ? repository+'/Resources/README.md' : undefined;
   const variants = kind === 'Systems' ? readdirSync(dir).filter(file => file.endsWith('.mo') &&
-    /\bextends\s+Rumoca\.Simulation\.(?:Robotics\.)?PartialSystem\b/.test(readFileSync(join(dir,file),'utf8'))).map(file => ({
+    /\bextends\s+Rumoca\.Simulation\.Robotics\.PartialSystem\b/.test(readFileSync(join(dir,file),'utf8'))).map(file => ({
       name:file.slice(0,-3), model:'Rumoca.'+parts.concat(file.slice(0,-3)).join('.'), url:repository+'/'+file
     })) : [];
   items.push({id, variants, kind, category: title(category), name: title(folder || category), description,
