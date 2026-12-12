@@ -400,3 +400,32 @@ end Q;
 ";
     assert_refused_at(source, "constant Real k = t + 1;", "found `Boolean`");
 }
+
+/// A record constant bound to another package's constant and read by field
+/// from a constant binding (MoistAir's `MMX = {steam.MM, dryair.MM}`, with
+/// `steam = SingleGasesData.H2O`) resolves its members, although no component
+/// of the model has the record type: the member check knows the record.
+#[test]
+fn a_record_constant_read_by_field_in_a_binding_knows_its_members() {
+    let source = "package Q
+  record DataRecord
+    String name;
+    Real MM;
+  end DataRecord;
+  package SingleGasesData
+    constant DataRecord H2O(name = \"H2O\", MM = 0.01801528);
+    constant DataRecord Air(name = \"Air\", MM = 0.0289651159);
+  end SingleGasesData;
+  package Medium
+    constant Integer Air = 2;
+    constant DataRecord steam = SingleGasesData.H2O;
+    constant DataRecord dryair = SingleGasesData.Air;
+    constant Real MMX[2] = {steam.MM, dryair.MM};
+  end Medium;
+  model M
+    Real x = Medium.MMX[Medium.Air];
+  end M;
+end Q;
+";
+    assert_eq!(final_x(source), 0.0289651159);
+}
