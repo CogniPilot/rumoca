@@ -40,13 +40,13 @@ try {
     [['defender', 'Defender 110', false]]);
   assert.equal(await page.$eval('#pickFleet', button => button.disabled), false, 'City offers multiplayer');
   record = true;
-  await Promise.all([page.waitForURL(url => url.pathname.endsWith('/sim/worlds/city/')), page.click('#launchFleet')]);
+  await Promise.all([page.waitForURL(url => url.pathname.endsWith('/sim/city.html')), page.click('#launchFleet')]);
   assert.equal(new URL(page.url()).searchParams.get('system'), 'defender');
 
   const state = () => page.$eval('#readout', readout => ({...readout.dataset}));
   const until = (test, what) => page.waitForFunction(test, null, {timeout: 120000, polling: 250})
     .catch(async () => { throw new Error(what + ' did not happen; state ' + JSON.stringify(await state())); });
-  await until(() => !document.getElementById('readout').hidden, 'the City page starting');
+  await until(() => document.getElementById('startupScreen').hidden, 'the City page starting');
   const start = await state();
   assert.ok(['Red', 'Amber', 'Green'].includes(start.northSouth) && ['Red', 'Amber', 'Green'].includes(start.eastWest), 'both signals show an aspect');
 

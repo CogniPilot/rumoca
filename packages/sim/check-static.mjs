@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createReadStream} from 'node:fs';
-import {stat} from 'node:fs/promises';
+import {readFile, stat} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {extname, join, resolve, sep} from 'node:path';
@@ -77,6 +77,20 @@ try {
     await page.waitForLoadState('networkidle');
   }
 
+  // What a world's HUD shows: the visible elements with an id in the HUD's
+  // regions, and those City hides by name (each marked data-world-hidden),
+  // with everything inside them.
+  const hudCensus = () => {
+    const shown = node => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0 && !node.closest('[hidden]') && getComputedStyle(node).visibility !== 'hidden'; };
+    const regions = [...document.querySelectorAll('body > header, body > footer, body > aside, body > section, body > details')];
+    const marked = [...document.querySelectorAll('[data-world-hidden]')];
+    return {
+      visible: regions.flatMap(region => [region, ...region.querySelectorAll('[id]')]).filter(node => node.id && shown(node)).map(node => node.id),
+      hidden: marked.flatMap(node => [node, ...node.querySelectorAll('[id]')]).map(node => node.id).filter(Boolean),
+    };
+  };
+  let oceanHud;
+
   // Starts one system of Ocean from the setup page, in a fresh browser context.
   async function start(system) {
     const context = await browser.newContext({viewport: {width: 960, height: 640}});
@@ -120,6 +134,7 @@ try {
     const stamped = [...addresses].filter(([, searches]) => [...searches][0].startsWith('?v=')).length;
     assert.ok(stamped > 100, 'the modules carry the site version, ' + stamped + ' of ' + addresses.size);
     assert.equal(await page.evaluate(() => crossOriginIsolated), false, '/sim is not cross-origin isolated');
+    if (system === 'hobie') oceanHud = await page.evaluate(hudCensus);
     await context.close();
     return system + ' started after ' + loaded.size + ' files (' + setup + ' for the setup page)';
   }
@@ -151,12 +166,24 @@ try {
     await page.waitForLoadState('networkidle');
     await page.selectOption('#worldType', 'city');
     await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
-    await Promise.all([page.waitForURL(url => url.pathname === prefix + 'sim/worlds/city/'), page.click('#launchFleet')]);
+    await Promise.all([page.waitForURL(url => url.pathname === prefix + 'sim/city.html'), page.click('#launchFleet')]);
     const speed = () => Number(document.getElementById('readout').dataset.speed);
-    await page.waitForFunction(() => !document.getElementById('readout').hidden, null, {timeout: 120000, polling: 250});
+    await page.waitForFunction(() => document.getElementById('startupScreen').hidden, null, {timeout: 120000, polling: 250});
     await page.keyboard.down('KeyW');
     await page.waitForFunction('(' + speed + ')() > 4', null, {timeout: 120000, polling: 250});
     await page.keyboard.up('KeyW');
+    // City shows Ocean's HUD: the readout that drives is the HUD's, and every
+    // control Ocean's HUD shows, City shows too unless it hides it by name.
+    const hud = await page.evaluate(hudCensus);
+    assert.match(await page.locator('#hudReadouts #readout').textContent(), /^\d+ km\/h · gear /, "City's speed is in the HUD's readouts");
+    for (const id of ['hudReadouts', 'readout', 'hudMinimize', 'collapsePanel', 'hudInstruments', 'hudMore']) assert.ok(hud.visible.includes(id), 'City shows ' + id);
+    assert.deepEqual(oceanHud.visible.filter(id => !hud.visible.includes(id) && !hud.hidden.includes(id)), [],
+      "City shows each control of Ocean's HUD it does not hide by name");
+    // And its page is Ocean's: the same elements, less the setup controls the entry page adds.
+    const ids = async path => new Set([...(await (await fetch(origin + prefix + path)).text()).matchAll(/\sid="([^"]+)"/g)].map(match => match[1]));
+    const [ocean, city, setup] = await Promise.all(['sim/', 'sim/city.html'].map(ids)
+      .concat(readFile(new URL('./scenario-controls.html', import.meta.url), 'utf8').then(text => new Set([...text.matchAll(/\sid="([^"]+)"/g)].map(match => match[1])))));
+    assert.deepEqual([...city].sort(), [...ocean].filter(id => !setup.has(id)).sort(), "City's page has the Ocean page's elements");
     assert.deepEqual(failures, [], 'every request of the City start is answered');
     assert.deepEqual([...loaded].filter(path => !path.startsWith(prefix)), [], 'nothing is requested from outside the prefix');
     assert.ok(loaded.has(prefix + 'sim/runtime/manifest.json'), 'City runs the runtime published with /sim');
@@ -370,11 +397,11 @@ try {
   {
     const context = await browser.newContext({viewport: {width: 960, height: 640}});
     const page = await context.newPage();
-    const invitation = origin + prefix + 'sim/worlds/city/?system=defender&room=check-room&join=1';
+    const invitation = origin + prefix + 'sim/city.html?system=defender&room=check-room&join=1';
     await page.goto(invitation);
     await page.waitForFunction(() => navigator.serviceWorker?.controller, null, {timeout: 60000});
     assert.equal(page.url(), invitation, 'the reload keeps the invitation');
-    await page.waitForFunction(() => !document.getElementById('readout').hidden, null, {timeout: 180000, polling: 250});
+    await page.waitForFunction(() => document.getElementById('startupScreen').hidden, null, {timeout: 180000, polling: 250});
     await context.close();
     started.push('an invitation link survived the first visit');
   }

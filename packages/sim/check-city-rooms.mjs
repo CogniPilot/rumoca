@@ -33,14 +33,15 @@ try {
   const city = async () => {
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(new URL('./worlds/city/?system=defender&room=' + room + '&join=1', trial).href);
-    await page.waitForFunction(() => !document.getElementById('readout').hidden, null, {timeout: 120000, polling: 250});
+    await page.goto(new URL('./city.html?system=defender&room=' + room + '&join=1', trial).href);
+    await page.waitForFunction(() => document.getElementById('startupScreen').hidden, null, {timeout: 120000, polling: 250});
     return page;
   };
   const bare = async (path, protocol) => {
     const page = await context.newPage();
-    await page.route(url => url.pathname.endsWith('/'), route => route.fulfill({contentType: 'text/html', body: '<title>Room check</title>'}));
-    await page.goto(new URL(path, trial).href);
+    const address = new URL(path, trial);
+    await page.route(url => url.pathname === address.pathname, route => route.fulfill({contentType: 'text/html', body: '<title>Room check</title>'}));
+    await page.goto(address.href);
     await page.evaluate(joinBare, [room, protocol]);
     return page;
   };
@@ -70,7 +71,7 @@ try {
   assert.equal((await state(first)).players, '2', 'and City still has its two players');
 
   // A City page that speaks another protocol version is not let in, and both sides are told why.
-  const old = await bare('./worlds/city/', 'city-pose@0:defender@0');
+  const old = await bare('./city.html', 'city-pose@0:defender@0');
   await first.waitForFunction(() => /another version of Rumoca Sim/.test(document.getElementById('readout').textContent), null, {timeout: 60000, polling: 250});
   assert.equal((await state(first)).players, '2', 'the other version is not counted as a player');
 
@@ -90,7 +91,7 @@ try {
   const host = await setup();
   await host.check('#fleetBrowser input[value="host"]');
   await host.fill('#fleetName', server);
-  await Promise.all([host.waitForURL(url => url.pathname.endsWith('/sim/worlds/city/')), host.click('#launchFleet')]);
+  await Promise.all([host.waitForURL(url => url.pathname.endsWith('/sim/city.html')), host.click('#launchFleet')]);
   const hosted = new URL(host.url()).searchParams;
   assert.equal(hosted.get('join'), '1');
   assert.equal(hosted.get('fleetName'), server);
@@ -106,7 +107,7 @@ try {
   await guest.selectOption('#worldType', 'city');
   await guest.waitForFunction(listed, server, {timeout: 60000, polling: 250});
   await guest.check('#publicFleets input[value="' + hosted.get('room') + '"]');
-  await Promise.all([guest.waitForURL(url => url.pathname.endsWith('/sim/worlds/city/')), guest.click('#launchFleet')]);
+  await Promise.all([guest.waitForURL(url => url.pathname.endsWith('/sim/city.html')), guest.click('#launchFleet')]);
   assert.equal(new URL(guest.url()).searchParams.get('room'), hosted.get('room'));
   for (const page of [host, guest]) {
     await page.waitForFunction(() => /2 players/.test(document.getElementById('readout').textContent), null, {timeout: 120000, polling: 250});

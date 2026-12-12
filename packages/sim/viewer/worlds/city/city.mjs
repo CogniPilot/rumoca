@@ -1,12 +1,15 @@
 import * as T from '../../vendor/three.module.mjs';
 import {GLTFLoader} from '../../vendor/gltf-loader.mjs';
-import {loadFmuIndex, openFmuSession} from '../../fmu-session.mjs';
+import {openRuntime} from './runtime.mjs';
 import {pageWorld, worlds} from '../../worlds.mjs';
+import {harborHud} from '../../harbor-hud.mjs';
+import {createMusicRadio} from '../../music-radio.mjs';
 import {frame, joinCity, requestedRoom} from './peers.mjs';
 
 // The City page: the library's City scene, and the Defender 110 driven in it.
 // The model runs in the built runtime; this page sets its five driver inputs
-// from the keyboard and draws what its outputs say.
+// from the keyboard and draws what its outputs say. The page is the Ocean
+// page (site.mjs, cityPage), so City shows the HUD Ocean shows.
 const $ = id => document.getElementById(id);
 const world = pageWorld();
 const step = 0.02;
@@ -24,7 +27,16 @@ const scenePoint = (values, first, target) => target.set(values[first], values[f
 
 // A private server's password, asked for on this page.
 function askPassword() {
-  const dialog = $('serverPassword'), field = $('serverPasswordField');
+  const dialog = document.createElement('dialog'), form = document.createElement('form'), label = document.createElement('label');
+  dialog.className = 'hud-panel';
+  dialog.setAttribute('aria-label', 'Server password');
+  form.method = 'dialog';
+  const field = Object.assign(document.createElement('input'), {type: 'password', autocomplete: 'off', maxLength: 128, required: true});
+  label.append('Server password ', field);
+  form.append(label, Object.assign(document.createElement('button'), {value: 'join', textContent: 'Join'}),
+    Object.assign(document.createElement('button'), {value: 'cancel', textContent: 'Cancel', formNoValidate: true}));
+  dialog.append(form);
+  document.body.append(dialog);
   dialog.showModal();
   return new Promise((resolve, reject) => {
     dialog.onclose = () => dialog.returnValue === 'join' && field.value ? resolve(field.value) : reject(new Error('This server needs its password.'));
@@ -33,19 +45,9 @@ function askPassword() {
 
 function fail(error) {
   $('startupStatus').textContent = error.message;
-  $('startupBack').hidden = false;
-  $('startup').hidden = false;
+  $('startupRetry').hidden = false;
+  $('startupScreen').hidden = false;
   throw error;
-}
-
-async function openRuntime() {
-  const base = new URL('../../runtime/', import.meta.url).href;
-  const reply = await fetch(new URL('manifest.json', base));
-  if (!reply.ok) throw new Error('This server has no City runtime.');
-  const entry = await reply.json();
-  const index = await loadFmuIndex(new URL(entry.index, base).href, entry.sha256);
-  if (index.modelName !== 'Rumoca_Worlds_City_DefenderDrive') throw new Error('The served runtime is not the City Defender.');
-  return openFmuSession({index, base, instanceName: 'city'});
 }
 
 async function loadScene(scene) {
@@ -110,10 +112,48 @@ function placePeer(car, pose) {
   });
 }
 
+// The parts of the shared HUD that belong to the Ocean's vessels and race,
+// hidden in City. check-static holds City's HUD to Ocean's less these.
+// Their controls, the harbor chart and the Ocean's settings are hidden too, as
+// City has none of them yet.
+export const oceanOnly = Object.freeze(['raceSidebar', 'hudRaceClock', 'hudRaceStatus', 'crewTrim', 'hobieQuickTrim', 'hobieTrimButton', 'hobieCockpit', 'dial',
+  'harborMapButton', 'settings', 'showPlayerNames', 'sound', 'fleetButton', 'wreckFlowLink', 'hudPlayers']);
+
+// City's keys, shown under Controls in place of the Ocean vessels'.
+const keys = [['W or ↑', 'Accelerate'], ['S or ↓', 'Brake'], ['A D or ← →', 'Steer'], ['Shift', 'Boost'], ['R', 'Reverse'], ['P', 'Pause or resume']];
+
+// The shared HUD, for City's vehicle. Returns the pause state its Pause button keeps.
+function mountHud(system) {
+  // Each is marked, so a check can tell what City hides from what it lacks.
+  const hide = node => { node.hidden = true; node.dataset.worldHidden = ''; };
+  for (const id of oceanOnly) hide($(id));
+  // The page marks what only a boat uses; City has no compass either.
+  for (const node of document.querySelectorAll('[data-boat], #showCompass')) hide(node);
+  document.querySelector('body > header h1').textContent = worlds.city.systems[system].split('.').pop().replace(/(\d+)$/, ' $1');
+  $('readout').textContent = 'Starting vehicle…';
+  const controls = $('vehicleControls');
+  for (const child of controls.children) child.hidden = true;
+  const list = document.createElement('dl');
+  list.id = 'cityKeys';
+  for (const [key, action] of keys) list.append(Object.assign(document.createElement('dt'), {textContent: key}), Object.assign(document.createElement('dd'), {textContent: action}));
+  controls.append(list);
+  harborHud(new AbortController().signal, 'car');
+  createMusicRadio($('theme'));
+  const state = {paused: false};
+  const pause = () => { state.paused = !state.paused; $('play').textContent = state.paused ? 'Resume' : 'Pause'; };
+  $('play').onclick = pause;
+  addEventListener('keydown', event => event.code === 'KeyP' && !event.repeat && !event.target.closest?.('input, textarea') && pause());
+  $('mainMenu').onclick = () => location.assign('./');
+  $('resetSimulation').onclick = () => location.reload();
+  document.querySelector('[data-about-ocean]').onclick = () => $('aboutOcean').showModal();
+  return state;
+}
+
 async function run() {
   if (world !== 'city') throw new Error('This page presents City.');
   const requested = new URL(location.href).searchParams.get('system') ?? 'defender';
   if (!Object.hasOwn(worlds.city.systems, requested)) throw new Error('This system is unavailable in City.');
+  const hud = mountHud(requested);
 
   const renderer = new T.WebGLRenderer({canvas: $('view'), antialias: true});
   renderer.outputColorSpace = T.SRGBColorSpace;
@@ -204,8 +244,10 @@ async function run() {
       northSouth: aspects[values[at.northSouthSignal]], eastWest: aspects[values[at.eastWestSignal]],
       players: String(room?.count ?? 1), peerEast: peerShown?.[0].toFixed(3) ?? '', peerNorth: peerShown?.[1].toFixed(3) ?? '',
     });
-    readout.textContent = Math.abs(values[at.speed] * 3.6).toFixed(0) + ' km/h · gear ' + (values[at.gear] < 0 ? 'R' : values[at.gear])
-      + ' · ' + values[at.engineRPM].toFixed(0) + ' rpm' + (reverse ? ' · reverse selected' : '') + (room ? '\n' + room.status : '');
+    const speedText = Math.abs(values[at.speed] * 3.6).toFixed(0) + ' km/h · gear ' + (values[at.gear] < 0 ? 'R' : values[at.gear]);
+    readout.textContent = speedText + ' · ' + values[at.engineRPM].toFixed(0) + ' rpm' + (reverse ? ' · reverse selected' : '') + (room ? '\n' + room.status : '');
+    // The header's one line on a small screen.
+    $('hudCompactReadout').textContent = speedText;
   }
 
   function resize() {
@@ -219,12 +261,19 @@ async function run() {
   resize();
 
   // Simulated time follows the clock in whole steps; a long pause is not replayed.
-  let last = performance.now(), owed = 0;
+  // The header's frame rate and simulated time per second of the clock, each second.
+  let last = performance.now(), owed = 0, frames = 0, simulated = 0, since = last;
   function tick(now) {
     const elapsed = (now - last) / 1000;
-    owed = Math.min(owed + elapsed, 0.25);
+    owed = hud.paused ? 0 : Math.min(owed + elapsed, 0.25);
     last = now;
+    frames++;
+    if (now - since >= 1000) {
+      $('runStats').textContent = (frames * 1000 / (now - since)).toFixed(0) + ' FPS · ' + (simulated * 1000 / (now - since)).toFixed(2) + '× real time';
+      frames = 0; simulated = 0; since = now;
+    }
     while (owed >= step) {
+      simulated += step;
       session.write_bound(written, driver());
       session.step(step);
       owed -= step;
@@ -238,8 +287,7 @@ async function run() {
     requestAnimationFrame(tick);
   }
   draw();
-  $('startup').hidden = true;
-  $('readout').hidden = $('keys').hidden = false;
+  $('startupScreen').hidden = true;
   requestAnimationFrame(tick);
 }
 

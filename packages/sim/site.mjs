@@ -68,6 +68,25 @@ async function entryPage(viewer) {
   return replaceOnce(page, 'name="ocean-electrode-url" content=""', 'name="ocean-electrode-url" content="./electrode/"', 'electrode address');
 }
 
+// The scripts of the Ocean page's scene, which City does not draw.
+const oceanSceneScripts = '<script src="propulsion.js"></script><script src="subsea-materials.js"></script>'
+  + '<script src="vehicle.js?viewport=2"></script><script src="atmosphere.js?reflection=2"></script><script src="fauna.js"></script>'
+  + '<script src="island-landscape.js"></script><script src="bathymetry.js"></script><script src="visuals.js"></script>';
+
+// City's page: the viewer page, so the two worlds share one HUD, its menus,
+// panels and startup screen, running City's module in place of the Ocean
+// scene's. The HUD's markup has one home, the viewer page, until it becomes a
+// module of its own.
+export async function cityPage(viewer) {
+  let page = await readFile(join(viewer, 'index.html'), 'utf8');
+  page = replaceOnce(page, '<title>Rumoca Sim</title>', '<title>City · Rumoca Sim</title>', 'title');
+  page = replaceOnce(page, '<body>', '<body data-world="city">', 'body');
+  page = replaceOnce(page, '</head>', '<link rel="stylesheet" href="./worlds/city/city.css"><link rel="manifest" href="./manifest.webmanifest"></head>', 'head');
+  page = replaceOnce(page, 'aria-label="Interactive ocean simulation"', 'aria-label="City simulation"', 'canvas label');
+  page = replaceOnce(page, oceanSceneScripts, '', 'scene scripts');
+  return replaceOnce(page, '<script type="module" src="sailing-live.mjs?hud=4"></script>', '<script type="module" src="./worlds/city/city.mjs"></script>', 'module');
+}
+
 // The pages and modules that carry the site's version in every address they
 // load a module or stylesheet from: the pages and modules beside the entry
 // page, the board's, every world's, the two FMI loader modules, and each generated runtime's
@@ -149,6 +168,7 @@ export async function describeSite({ocean, generated, runtime, microduck, gzippe
   // (viewer-provenance.json), replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
   add('index.html', {source: 'sim', text: () => entryPage(shell)});
+  add('city.html', {source: 'sim', text: () => cityPage(shell)});
 
   const folder = resolve(generated);
   for (const root of generatedRoots) {

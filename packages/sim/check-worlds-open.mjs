@@ -1,7 +1,7 @@
-// /sim smoke: every ocean world opens from the page's own module, in Chromium
-// and in Firefox, for a fresh visitor and for a returning one (the same
+// /sim smoke: every ocean world, and City's runtime, opens from the page's own
+// modules, in Chromium and in Firefox, for a fresh visitor and for a returning one (the same
 // profile, so the site's service worker hands over as it does for a returning
-// user). openWorld needs no WebGL. Run before deploy against the built site
+// user). Neither needs WebGL. Run before deploy against the built site
 // folder (served here under /rumoca/ on 127.0.0.1, a secure context, so the
 // service worker runs) and after deploy against the live URL. Prints what each
 // browser saw; exits nonzero if any world fails to open within the bound.
@@ -19,7 +19,8 @@ const target = process.argv[2];
 if (!target) throw new Error('Usage: node packages/sim/check-worlds-open.mjs SITE_FOLDER|SITE_URL');
 const bound = Number(process.env.SIM_SMOKE_TIMEOUT_MS ?? 60000);
 const engines = (process.env.SIM_SMOKE_BROWSERS ?? 'chromium,firefox').split(',');
-const worlds = (process.env.SIM_SMOKE_WORLDS ?? 'sailing,flight').split(',');
+// Ocean's worlds by their runtime; `city` opens City's runtime and steps it.
+const worlds = (process.env.SIM_SMOKE_WORLDS ?? 'sailing,flight,city').split(',');
 const launch = {chromium: () => chromium.launch(), firefox: () => firefox.launch()};
 const types = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
@@ -62,9 +63,11 @@ async function visit(context, page, label) {
     results[world] = await tab.evaluate(async ([world, bound]) => {
       const abort = new AbortController();
       const started = performance.now();
-      const view = await import(new URL('world-view.mjs', location.href).href);
+      const opening = world === 'city'
+        ? import(new URL('worlds/city/runtime.mjs', location.href).href).then(city => city.openRuntime()).then(session => session.step(0.02))
+        : import(new URL('world-view.mjs', location.href).href).then(view => view.openWorld(world, 0.45, 0, 1, {signal: abort.signal}));
       const outcome = await Promise.race([
-        view.openWorld(world, 0.45, 0, 1, {signal: abort.signal}).then(() => 'open', error => `error: ${error?.message ?? error}`),
+        opening.then(() => 'open', error => `error: ${error?.message ?? error}`),
         new Promise(done => setTimeout(() => done('timeout'), bound)),
       ]);
       abort.abort(Error('smoke done'));
