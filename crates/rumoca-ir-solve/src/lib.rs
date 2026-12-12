@@ -52,6 +52,7 @@ mod projection_stages;
 mod quotient_memory;
 mod refresh;
 mod root_search;
+mod row_constants;
 mod runtime_flags;
 mod scalar_names;
 mod scalar_output_placements;
@@ -134,8 +135,8 @@ pub use linear_op::{
     RandomGenerator, Reg, ScalarProgramRegisterError, ScalarProgramRegisterFlow, StridedOperand,
     TargetAssignmentShape, TensorConcatenateSource, TensorIndex, TensorInputKind,
     TensorUpdateSubscript, UnaryOp, load_index_classes, pack_registers, passed_pure_call_inputs,
-    prune_dead_constants, prune_unread_pure_operations, resolve_indexed_slot, slice_to_output,
-    slice_to_outputs,
+    prune_dead_constants, prune_unread_pure_operations, prune_unread_pure_operations_publishing,
+    resolve_indexed_slot, slice_to_output, slice_to_outputs,
 };
 pub use model::*;
 pub use parameter_classification::{ExcludedParameter, ExclusionReason, ParameterClassification};
@@ -188,7 +189,9 @@ pub use initialization::{InitializationSolveSystem, InitializationSystemInput};
 /// 98 carries a guarded assignment's owning periodic clocks as a sorted set
 /// (`clock_owners`), so a `when`/`elsewhen` over different sample clocks is
 /// owned by each and issued in the clock-partition schedule.
-pub const SOLVE_SCHEMA_VERSION: u16 = 98;
+/// 99 carries the arithmetic a problem's rows are evaluated in (`row_arithmetic`),
+/// issued from the profile the compile request gives its pure calls.
+pub const SOLVE_SCHEMA_VERSION: u16 = 99;
 
 pub fn source_span_from_offsets(source: u64, start: usize, end: usize) -> Span {
     Span::from_offsets(SourceId(source), start, end)
@@ -990,6 +993,9 @@ pub struct SolveProblem {
     pub discrete: DiscreteSolveSystem,
     pub events: SolveEventPartition,
     pub clocks: SolveClockPartition,
+    /// The arithmetic every row program is evaluated in (its Real format and
+    /// Integer domain), issued at lowering from the compile request.
+    pub row_arithmetic: SolveArithmeticProfile,
 }
 
 #[derive(Deserialize)]
@@ -1005,6 +1011,7 @@ struct SolveProblemWire {
     discrete: DiscreteSolveSystem,
     events: SolveEventPartition,
     clocks: SolveClockPartition,
+    row_arithmetic: SolveArithmeticProfile,
 }
 
 impl Default for SolveProblem {
@@ -1020,6 +1027,7 @@ impl Default for SolveProblem {
             discrete: DiscreteSolveSystem::default(),
             events: SolveEventPartition::default(),
             clocks: SolveClockPartition::default(),
+            row_arithmetic: SolveArithmeticProfile::BINARY64,
         }
     }
 }
@@ -1048,6 +1056,7 @@ impl<'de> Deserialize<'de> for SolveProblem {
             discrete: wire.discrete,
             events: wire.events,
             clocks: wire.clocks,
+            row_arithmetic: wire.row_arithmetic,
         };
         problem
             .continuous
@@ -1141,6 +1150,7 @@ impl SolveProblem {
             .validate_shape_contract()
             .map_err(SolveProblemShapeContractError::Layout)?;
         validate_variable_storage_runs(self)?;
+        row_constants::validate_row_constants(self)?;
         runtime_flags::validate(self)?;
         self.validate_solver_storage()?;
         validate_event_iteration_plan(self)?;

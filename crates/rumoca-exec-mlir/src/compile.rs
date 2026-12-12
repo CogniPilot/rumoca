@@ -1,54 +1,17 @@
-use crate::compiled::CompiledMlirResidual;
+use crate::compiled::{
+    CompiledMlirResidual, EvalFn, IntegerColumns, IntegerSlots, IssuedFunctions, JvpFn,
+    RowFunctions,
+};
 use crate::error::MlirError;
 use crate::options::{MlirBackendOptions, MlirTarget};
-use rumoca_ir_solve::{SolveArtifacts, SolveProblem};
-use rumoca_phase_codegen::{render_solve_template_with_name, templates};
+use rumoca_ir_solve::{
+    ScalarSlot, SolveArtifacts, SolveProblem, SolvePureCallTable, SolveRealFormat,
+    SolveVariableValueKind,
+};
+use rumoca_phase_codegen::templates;
 use std::path::PathBuf;
 use std::process::Command;
 use tempfile::TempDir;
-
-type EvalFnRaw = unsafe extern "C" fn(
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // y
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // p
-    f64, // t
-    *mut f64,
-    *mut f64,
-    i64,
-    i64,
-    i64, // out
-);
-
-type JvpFnRaw = unsafe extern "C" fn(
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // y
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // p
-    *const f64,
-    *const f64,
-    i64,
-    i64,
-    i64, // seed
-    f64, // t
-    *mut f64,
-    *mut f64,
-    i64,
-    i64,
-    i64, // out
-);
 
 struct CpuCompileArtifacts {
     tmpdir: TempDir,
@@ -59,9 +22,16 @@ struct CpuCompileArtifacts {
 pub fn compile_derivative_rhs(
     solve: &SolveProblem,
     artifacts: &SolveArtifacts,
+    pure_calls: Option<&SolvePureCallTable>,
     model_name: &str,
 ) -> Result<CompiledMlirResidual, MlirError> {
-    compile_derivative_rhs_with_opts(solve, artifacts, model_name, &MlirBackendOptions::default())
+    compile_derivative_rhs_with_opts(
+        solve,
+        artifacts,
+        pure_calls,
+        model_name,
+        &MlirBackendOptions::default(),
+    )
 }
 
 /// Compile `solve.continuous.derivative_rhs` to a native shared library via MLIR toolchain
@@ -73,6 +43,7 @@ pub fn compile_derivative_rhs(
 pub fn compile_derivative_rhs_with_opts(
     solve: &SolveProblem,
     artifacts: &SolveArtifacts,
+    pure_calls: Option<&SolvePureCallTable>,
     model_name: &str,
     opts: &MlirBackendOptions,
 ) -> Result<CompiledMlirResidual, MlirError> {
@@ -97,17 +68,17 @@ pub fn compile_derivative_rhs_with_opts(
         }
         _ => {}
     }
-    compile_cpu(solve, artifacts, model_name, opts)
+    compile_cpu(solve, artifacts, pure_calls, model_name, opts)
 }
 
 fn compile_cpu(
     solve: &SolveProblem,
     artifacts: &SolveArtifacts,
+    pure_calls: Option<&SolvePureCallTable>,
     model_name: &str,
     opts: &MlirBackendOptions,
 ) -> Result<CompiledMlirResidual, MlirError> {
-    let mlir_text = render_solve_template_with_name(solve, artifacts, mlir_template()?, model_name)
-        .map_err(|e| MlirError::Template(e.to_string()))?;
+    let mlir_text = crate::render::render_mlir_text(solve, artifacts, pure_calls, model_name)?;
     let rows = solve
         .continuous
         .derivative_rhs
@@ -118,16 +89,13 @@ fn compile_cpu(
         .output_count("mlir implicit_rhs output count")?;
     let artifacts = compile_cpu_shared_library(&mlir_text, opts)?;
 
-    load_compiled_residual(artifacts, rows, implicit_rows)
-}
-
-fn mlir_template() -> Result<&'static str, MlirError> {
-    templates::builtin_target("mlir")
-        .and_then(|target| target.template_source("mlir.mlir.jinja"))
-        .ok_or(MlirError::MissingBuiltinTemplate {
-            target: "mlir",
-            template: "mlir.mlir.jinja",
-        })
+    load_compiled_residual(
+        artifacts,
+        solve.row_arithmetic.real_format(),
+        integer_columns(solve),
+        rows,
+        implicit_rows,
+    )
 }
 
 fn mlir_asset(path: &'static str) -> Result<&'static [u8], MlirError> {
@@ -228,35 +196,46 @@ fn compile_cpu_shared_library(
 
 fn load_compiled_residual(
     artifacts: CpuCompileArtifacts,
+    format: SolveRealFormat,
+    integers: IntegerColumns,
     rows: usize,
     implicit_rows: usize,
 ) -> Result<CompiledMlirResidual, MlirError> {
     let lib = unsafe { libloading::Library::new(&artifacts.so_path) }?;
-
-    let eval_fn: libloading::Symbol<EvalFnRaw> = unsafe {
-        lib.get(b"eval_derivative\0")
-            .map_err(|_| MlirError::MissingSymbol("eval_derivative".into()))?
+    // The module's memrefs carry the row arithmetic it was rendered in, so the
+    // entry points are loaded with that element type.
+    let functions = match format {
+        SolveRealFormat::Binary64 => IssuedFunctions::Binary64(row_functions::<f64>(&lib)?),
+        SolveRealFormat::Binary32 => IssuedFunctions::Binary32(row_functions::<f32>(&lib)?),
     };
-    let eval_fn = *eval_fn;
-
-    // Optional functions: present only when the model has non-empty implicit_rhs / jacobian_v.
-    let implicit_fn: Option<EvalFnRaw> = unsafe {
-        lib.get::<EvalFnRaw>(b"eval_implicit_rhs\0")
-            .ok()
-            .map(|s| *s)
-    };
-    let jvp_fn: Option<JvpFnRaw> =
-        unsafe { lib.get::<JvpFnRaw>(b"eval_jacobian_v\0").ok().map(|s| *s) };
-
     Ok(CompiledMlirResidual::new(
         lib,
         artifacts.tmpdir,
-        eval_fn,
-        implicit_fn,
-        jvp_fn,
+        functions,
+        integers,
         rows,
         implicit_rows,
     ))
+}
+
+fn row_functions<R>(lib: &libloading::Library) -> Result<RowFunctions<R>, MlirError> {
+    let eval: EvalFn<R> = unsafe {
+        *lib.get::<EvalFn<R>>(b"eval_derivative\0")
+            .map_err(|_| MlirError::MissingSymbol("eval_derivative".into()))?
+    };
+    // Optional functions: present only when the model has non-empty implicit_rhs / jacobian_v.
+    let implicit: Option<EvalFn<R>> = unsafe {
+        lib.get::<EvalFn<R>>(b"eval_implicit_rhs\0")
+            .ok()
+            .map(|s| *s)
+    };
+    let jvp: Option<JvpFn<R>> =
+        unsafe { lib.get::<JvpFn<R>>(b"eval_jacobian_v\0").ok().map(|s| *s) };
+    Ok(RowFunctions {
+        eval,
+        implicit,
+        jvp,
+    })
 }
 
 fn run_tool(tool: &'static str, cmd: &mut Command) -> Result<(), MlirError> {
@@ -271,6 +250,53 @@ fn run_tool(tool: &'static str, cmd: &mut Command) -> Result<(), MlirError> {
         });
     }
     Ok(())
+}
+
+/// The Integer slots of the `y` and `p` columns, named, as the problem's layout
+/// declares them: every value a module receives is checked against these at the
+/// host boundary.
+pub(crate) fn integer_columns(solve: &SolveProblem) -> IntegerColumns {
+    let mut y = Vec::new();
+    let mut p = Vec::new();
+    for run in &solve.solve_layout.variable_storage_runs {
+        if run.value_kind != SolveVariableValueKind::Integer {
+            continue;
+        }
+        let (column, base) = match run.base {
+            ScalarSlot::Y { index, .. } => (&mut y, index),
+            ScalarSlot::P { index, .. } => (&mut p, index),
+            ScalarSlot::Time | ScalarSlot::Constant(_) => continue,
+        };
+        let name = solve
+            .layout
+            .bindings()
+            .iter()
+            .find(|(_, slot)| same_slot(slot, &run.base))
+            .map_or_else(|| format!("at slot {base}"), |(name, _)| name.to_string());
+        for element in 0..run.scalar_count {
+            let index = base + element;
+            if column.len() <= index {
+                column.resize(index + 1, None);
+            }
+            column[index] = Some(if run.scalar_count == 1 {
+                name.clone()
+            } else {
+                format!("{name}[{}]", element + 1)
+            });
+        }
+    }
+    IntegerColumns {
+        y: IntegerSlots::new(y),
+        p: IntegerSlots::new(p),
+    }
+}
+
+fn same_slot(a: &ScalarSlot, b: &ScalarSlot) -> bool {
+    match (a, b) {
+        (ScalarSlot::Y { index: a, .. }, ScalarSlot::Y { index: b, .. })
+        | (ScalarSlot::P { index: a, .. }, ScalarSlot::P { index: b, .. }) => a == b,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

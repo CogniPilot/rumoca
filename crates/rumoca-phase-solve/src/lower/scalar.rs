@@ -15,6 +15,7 @@ mod contiguous_ranges;
 mod coordinates;
 pub(in crate::lower) use coordinates::integer_is_exact_binary64;
 mod current_definitions;
+mod issued_constants;
 pub(in crate::lower) use current_definitions::DefinitionOwner;
 mod family_calls;
 mod functions;
@@ -1410,6 +1411,8 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         if !matches!(node.operation(), dae::ExpressionOperation::Literal(_))
             && let Some(value) = self.exact_literal(expression, scalar)
         {
+            // A folded value is used by Real row arithmetic, so it rounds to the
+            // row format; Integer uses (indices, extents) issue exactly elsewhere.
             let result = self.constant(value, node.provenance().span())?;
             self.expression_cache.insert(key, result);
             return Ok(result);
@@ -1667,6 +1670,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             }
             solve::ScalarSlot::Time => self.emit(solve::LinearOp::LoadTime { dst })?,
             solve::ScalarSlot::Constant(value) => {
+                let value = self.issued_constant(value, false, span)?;
                 self.emit(solve::LinearOp::Const { dst, value })?;
                 self.ledger.set_real(dst, value)?;
             }
@@ -1697,14 +1701,6 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             None => None,
         };
         self.set_integer_register(dst, value)?;
-        Ok(dst)
-    }
-
-    fn constant(&mut self, value: f64, span: Span) -> Result<solve::Reg, LowerError> {
-        let dst = self.register(span)?;
-        self.emit(solve::LinearOp::Const { dst, value })?;
-        self.ledger.set_real(dst, value)?;
-        self.set_integer_register(dst, exact_i64(value))?;
         Ok(dst)
     }
 

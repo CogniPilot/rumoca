@@ -82,6 +82,7 @@ fn decay_model() -> rumoca_ir_solve::SolveModel {
                 discrete: DiscreteSolveSystem::default(),
                 events: SolveEventPartition::default(),
                 clocks: SolveClockPartition::default(),
+                row_arithmetic: rumoca_ir_solve::SolveArithmeticProfile::BINARY64,
                 solve_layout: SolveLayout {
                     state_scalar_count: 1,
                     ..SolveLayout::default()

@@ -239,3 +239,83 @@ fn mlir_template_renders_diagonal_matmul_as_elementwise_multiplies() {
         "a diagonal MatMul node must emit element-wise multiplies:\n{mlir}"
     );
 }
+
+fn binary32_problem(rows: Vec<Vec<LinearOp>>) -> SolveProblem {
+    let mut solve = derivative_problem(
+        ComputeBlock::from_scalar_program_block(scalar_program_block(
+            rows,
+            "render_mlir_binary32.mo",
+        )),
+        fixture_layout(1, 1),
+    );
+    solve.row_arithmetic = rumoca_ir_solve::SolveArithmeticProfile::construct(
+        rumoca_ir_solve::SolveRealFormat::Binary32,
+        rumoca_ir_solve::SolveIntegerDomain::FULL,
+    );
+    solve
+}
+
+/// A binary32 problem renders every row value in f32: constants as exact bit
+/// patterns, the state, parameter and output buffers as f32, and time read in
+/// f32 from the host's binary64 `%t`. Only the host time argument and the
+/// binary64 linear-solve runtime declaration stay f64.
+#[test]
+fn a_binary32_problem_renders_its_rows_in_f32() {
+    let row = vec![
+        LinearOp::LoadY { dst: 0, index: 0 },
+        LinearOp::Const {
+            dst: 1,
+            value: f64::from(0.1_f32),
+        },
+        LinearOp::Binary {
+            dst: 2,
+            op: BinaryOp::Mul,
+            lhs: 0,
+            rhs: 1,
+        },
+        LinearOp::LoadTime { dst: 3 },
+        LinearOp::Binary {
+            dst: 4,
+            op: BinaryOp::Max,
+            lhs: 2,
+            rhs: 3,
+        },
+        LinearOp::StoreOutput { src: 4 },
+    ];
+    let mlir = render_solve_template_with_name(&binary32_problem(vec![row]), "binary32")
+        .expect("a binary32 problem renders");
+    assert!(mlir.contains("arith.constant 0x3DCCCCCD : f32"), "{mlir}");
+    assert!(mlir.contains("arith.truncf %t : f64 to f32"), "{mlir}");
+    assert!(mlir.contains("memref<?xf32>"), "{mlir}");
+    assert!(
+        mlir.contains("func.func private @rumoca_real_max(%a: f32, %b: f32) -> f32"),
+        "{mlir}"
+    );
+    for line in mlir.lines().filter(|line| line.contains("f64")) {
+        assert!(
+            line.contains("%t ")
+                || line.contains("%t:")
+                || line.contains("truncf %t")
+                || line.contains("rumoca_solve_linear_component"),
+            "only host time and the linear-solve runtime stay f64: {line}"
+        );
+    }
+}
+
+/// A binary32 problem holding a constant binary32 cannot hold is refused by
+/// Solve IR before any text is printed.
+#[test]
+fn a_binary32_problem_with_a_binary64_constant_is_refused() {
+    let row = vec![
+        LinearOp::Const { dst: 0, value: 0.1 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    let solve = binary32_problem(vec![row]);
+    let error = solve
+        .validate_shape_contract()
+        .expect_err("0.1 is not a binary32 value");
+    assert!(
+        error.to_string().contains("is not a Binary32 value"),
+        "{error}"
+    );
+}

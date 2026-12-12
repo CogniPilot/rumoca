@@ -15,10 +15,26 @@ use crate::RegisterVersionProgram;
 /// register versions is returned unchanged.
 #[must_use]
 pub fn prune_unread_pure_operations(program: Vec<LinearOp>) -> Vec<LinearOp> {
+    prune_unread_pure_operations_publishing(program, &[])
+}
+
+/// [`prune_unread_pure_operations`] for a program whose consumer reads the
+/// `published` registers after it ends: the last write of each is kept, with
+/// what feeds it.
+#[must_use]
+pub fn prune_unread_pure_operations_publishing(
+    program: Vec<LinearOp>,
+    published: &[Reg],
+) -> Vec<LinearOp> {
     let Some(versions) = RegisterVersionProgram::derive(&program) else {
         return program;
     };
     let mut live = program.iter().map(|op| !prunable(op)).collect::<Vec<_>>();
+    for &register in published {
+        if let Some(last_write) = program.iter().rposition(|op| writes(op, register)) {
+            live[last_write] = true;
+        }
+    }
     // Every producer precedes its readers, so one backward sweep reaches all.
     for index in (0..program.len()).rev() {
         if !live[index] {
@@ -36,6 +52,12 @@ pub fn prune_unread_pure_operations(program: Vec<LinearOp>) -> Vec<LinearOp> {
         .zip(live)
         .filter_map(|(op, live)| live.then_some(op))
         .collect()
+}
+
+fn writes(op: &LinearOp, register: Reg) -> bool {
+    op.dst_register().is_some_and(|start| {
+        register >= start && ((register - start) as usize) < op.dst_register_count()
+    })
 }
 
 /// A pure register computation that cannot fail and has no effect, so an
@@ -117,6 +139,39 @@ mod tests {
         let pruned = prune_unread_pure_operations(program);
         assert_eq!(pruned.len(), 4);
         assert!(ScalarProgramRegisterFlow::derive(&pruned).is_ok());
+    }
+
+    /// A register the program's consumer reads after it ends: its last write
+    /// stays, with the chain that feeds it, and an earlier write of the same
+    /// register and every other unread operation still go.
+    #[test]
+    fn a_published_register_keeps_its_last_write_and_what_feeds_it() {
+        let program = vec![
+            LinearOp::LoadP { dst: 0, index: 0 },
+            LinearOp::LoadY { dst: 1, index: 0 },
+            LinearOp::Move { dst: 2, src: 0 },
+            LinearOp::LoadY { dst: 3, index: 1 },
+            LinearOp::Move { dst: 2, src: 1 },
+            LinearOp::StoreOutput { src: 3 },
+        ];
+        assert_eq!(
+            prune_unread_pure_operations(program.clone()),
+            [
+                LinearOp::LoadY { dst: 3, index: 1 },
+                LinearOp::StoreOutput { src: 3 },
+            ]
+        );
+        let kept = prune_unread_pure_operations_publishing(program, &[2]);
+        assert_eq!(
+            kept,
+            [
+                LinearOp::LoadY { dst: 1, index: 0 },
+                LinearOp::LoadY { dst: 3, index: 1 },
+                LinearOp::Move { dst: 2, src: 1 },
+                LinearOp::StoreOutput { src: 3 },
+            ]
+        );
+        assert!(ScalarProgramRegisterFlow::derive(&kept).is_ok());
     }
 
     #[test]

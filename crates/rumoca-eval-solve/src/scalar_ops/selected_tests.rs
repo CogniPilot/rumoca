@@ -99,7 +99,8 @@ fn range_loads(ops: &[LinearOp]) -> usize {
 fn a_selection_in_the_row_keeps_every_capture_of_a_range() {
     for element in [0, 1] {
         let canonical = program(element);
-        let lowered = lower_scalar_ops(&canonical, None).expect("the selection is lowered");
+        let lowered = lower_scalar_ops(&canonical, None, AssertionLowering::TypedCall)
+            .expect("the selection is lowered");
         assert_eq!(range_loads(&canonical), 1);
         assert_eq!(range_loads(&lowered), 0, "{lowered:?}");
         for (p, expected) in [
@@ -132,5 +133,5 @@ fn a_selection_whose_arm_holds_a_tensor_operation_stays_unlowerable() {
         },
     );
     *program = Arc::new(selected);
-    assert!(lower_scalar_ops(&canonical, None).is_none());
+    assert!(lower_scalar_ops(&canonical, None, AssertionLowering::TypedCall).is_err());
 }

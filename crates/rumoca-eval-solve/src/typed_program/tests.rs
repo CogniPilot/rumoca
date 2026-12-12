@@ -1,10 +1,12 @@
 mod aggregate_logarithms;
+mod asserting_owner_expansion;
 mod assertion_forwarding;
 mod assertion_message_options;
 mod assertion_observation;
 mod assertion_regions;
 mod assertions;
 mod assigned_state;
+mod assigned_state_expansion;
 mod boolean_extrema;
 mod broadcast_power;
 mod construction_properties;
@@ -115,8 +117,9 @@ fn assert_scalar_call_projection(
                 src: first + u32::try_from(index).unwrap(),
             }),
     );
-    let projected = crate::lower_scalar_ops(&program, Some(table))
-        .expect("the bounded primal profile has a scalar template projection");
+    let projected =
+        crate::lower_scalar_ops(&program, Some(table), crate::AssertionLowering::TypedCall)
+            .expect("the bounded primal profile has a scalar template projection");
     for (label, program) in [
         ("canonical checked call", program),
         ("scalar template projection", projected),

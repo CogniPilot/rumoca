@@ -124,17 +124,17 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 .ok_or_else(|| LowerError::contract("quotient memory address overflow", span))?;
             return self.load_slot(solve::scalar_slot_p(index), span);
         }
-        let mut ordinal = self.constant(0.0, span)?;
+        let mut ordinal = self.integer_constant(0.0, span)?;
         let strides = domain
             .ordinal_strides()
             .map_err(|error| LowerError::contract(format!("{error:?}"), span))?;
         for (dimension, (binder, stride)) in domain.binders.iter().zip(strides).enumerate() {
             let coordinate = self.domain_coordinate(id, dimension, span)?;
-            let start = self.constant(binder.lower as f64, span)?;
+            let start = self.integer_constant(binder.lower as f64, span)?;
             let delta = self.binary(dae::BinaryOperator::Subtract, coordinate, start, span)?;
-            let step = self.constant(binder.step as f64, span)?;
+            let step = self.integer_constant(binder.step as f64, span)?;
             let offset = self.binary(dae::BinaryOperator::Divide, delta, step, span)?;
-            let stride = self.constant(stride as f64, span)?;
+            let stride = self.integer_constant(stride as f64, span)?;
             let term = self.binary(dae::BinaryOperator::Multiply, offset, stride, span)?;
             ordinal = self.binary(dae::BinaryOperator::Add, ordinal, term, span)?;
         }

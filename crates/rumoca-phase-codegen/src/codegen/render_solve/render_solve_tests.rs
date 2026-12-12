@@ -458,7 +458,7 @@ fn mlir_compact_projection_keeps_large_products_shaped() {
             span,
         }],
     };
-    let derivative = super::super::solve_template_compute_block_json(&block).unwrap();
+    let derivative = super::super::solve_template_compute_block_json(&block, None).unwrap();
     let plan = derivative.get_attr("mlir_partition").unwrap();
     assert_eq!(
         plan.get_attr("scalar_fallback_rows").unwrap().len(),
@@ -473,6 +473,7 @@ fn mlir_compact_projection_keeps_large_products_shaped() {
     let mlir = env.get_template("projection").unwrap().render(minijinja::context! {
         solve_blocks => minijinja::context! {continuous => minijinja::context!{derivative_rhs => derivative}},
         model_name => "projection",
+        real => minijinja::context! { mlir => "f64", bits => 64, mlir_helpers => "mlir" },
     }).unwrap();
     assert_eq!(mlir.matches("linalg.matmul").count(), 1);
     assert!(mlir.contains("memref<4096x1536xf64>"));
@@ -760,4 +761,25 @@ fn wgsl_integer_power_refuses_an_expression_past_its_bound() {
             "{exponent}: {error}"
         );
     }
+}
+
+/// The MLIR template prints the issued row type; a render context without
+/// `real` is refused by name before anything is printed.
+#[test]
+fn mlir_template_refuses_a_context_without_the_issued_row_type() {
+    let mut env = super::super::create_environment();
+    let source = crate::templates::builtin_target("mlir")
+        .unwrap()
+        .template_source("mlir.mlir.jinja")
+        .unwrap();
+    env.add_template("projection", source).unwrap();
+    let error = env
+        .get_template("projection")
+        .unwrap()
+        .render(minijinja::context! { model_name => "projection" })
+        .expect_err("a context without real is refused");
+    assert!(
+        error.to_string().contains("render context lacks real"),
+        "{error}"
+    );
 }

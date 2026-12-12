@@ -742,6 +742,6 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 span,
             )
         })?;
-        self.constant(f64::from(extent), span)
+        self.integer_constant(f64::from(extent), span)
     }
 }

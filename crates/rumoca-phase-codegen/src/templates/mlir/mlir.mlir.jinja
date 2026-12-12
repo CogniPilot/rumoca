@@ -13,7 +13,7 @@
       llc-18 -filetype=obj -relocation-model=pic -o model.o && \
       clang-18 -shared -fPIC -o model.so model.o
 
-    ABI note: each memref<?xf64> arg expands to 5 LLVM params:
+    ABI note: each memref<?x{{ real.mlir }}> arg expands to 5 LLVM params:
       (alloc_ptr, aligned_ptr, offset: i64, size: i64, stride: i64)
     The Rust caller passes: ptr, ptr, 0, len, 1  (alloc==aligned for Rust slices).
 -#}
@@ -89,13 +89,14 @@
 {%- elif op == "Ge" -%}oge
 {%- elif op == "Eq" -%}oeq
 {%- elif op == "Ne" -%}une
+{%- else -%}{{ fail("unsupported-feature:mlir.compare." ~ op) }}
 {%- endif -%}
 {%- endmacro %}
 
 {#- Materialize one checked output projection at the final MLIR boundary. -#}
 {%- macro emit_store_output(src, r, i, name_i) %}
     %outi{{ name_i }} = arith.constant {{ i }} : index
-    memref.store %r{{ r }}_{{ src }}, %out[%outi{{ name_i }}] : memref<?xf64>
+    memref.store %r{{ r }}_{{ src }}, %out[%outi{{ name_i }}] : memref<?x{{ real.mlir }}>
 {%- endmacro %}
 
 {#- ── Macro: emit MLIR SSA instructions for one LinearOp ─────────────────────
@@ -104,52 +105,58 @@
     name_i — ordinal used only for SSA value naming -#}
 {%- macro emit_op(op, r, i, name_i) %}
 {%- if op.Const is defined %}
-    %r{{ r }}_{{ op.Const.dst }} = arith.constant {{ op.Const.value }} : f64
+    %r{{ r }}_{{ op.Const.dst }} = arith.constant {{ op.Const.value | mlir_real(real.bits) }} : {{ real.mlir }}
 {%- elif op.LoadTime is defined %}
+{%- if real.bits == 64 %}
     %lto{{ r }}_{{ op.LoadTime.dst }} = arith.constant 1.0 : f64
     %r{{ r }}_{{ op.LoadTime.dst }} = arith.mulf %t, %lto{{ r }}_{{ op.LoadTime.dst }} : f64
+{%- else %}
+    {#- Time stays binary64 on the host; a row reads it in its own format. #}
+    %r{{ r }}_{{ op.LoadTime.dst }} = arith.truncf %t : f64 to {{ real.mlir }}
+{%- endif %}
 {%- elif op.LoadY is defined %}
     %iy{{ r }}_{{ op.LoadY.dst }} = arith.constant {{ op.LoadY.index }} : index
-    %r{{ r }}_{{ op.LoadY.dst }} = memref.load %y[%iy{{ r }}_{{ op.LoadY.dst }}] : memref<?xf64>
+    %r{{ r }}_{{ op.LoadY.dst }} = memref.load %y[%iy{{ r }}_{{ op.LoadY.dst }}] : memref<?x{{ real.mlir }}>
 {%- elif op.LoadP is defined %}
     %ip{{ r }}_{{ op.LoadP.dst }} = arith.constant {{ op.LoadP.index }} : index
-    %r{{ r }}_{{ op.LoadP.dst }} = memref.load %p[%ip{{ r }}_{{ op.LoadP.dst }}] : memref<?xf64>
+    %r{{ r }}_{{ op.LoadP.dst }} = memref.load %p[%ip{{ r }}_{{ op.LoadP.dst }}] : memref<?x{{ real.mlir }}>
 {%- elif op.LoadIndexedP is defined %}
 {%- set last = op.LoadIndexedP.count - 1 if op.LoadIndexedP.count > 0 else 0 %}
-    %rnd{{ r }}_{{ op.LoadIndexedP.dst }} = math.round %r{{ r }}_{{ op.LoadIndexedP.index }} : f64
-    %zr{{ r }}_{{ op.LoadIndexedP.dst }} = arith.constant 0.0 : f64
-    %lo{{ r }}_{{ op.LoadIndexedP.dst }} = arith.maxnumf %rnd{{ r }}_{{ op.LoadIndexedP.dst }}, %zr{{ r }}_{{ op.LoadIndexedP.dst }} : f64
-    %hi{{ r }}_{{ op.LoadIndexedP.dst }} = arith.constant {{ last }}.0 : f64
-    %cl{{ r }}_{{ op.LoadIndexedP.dst }} = arith.minnumf %lo{{ r }}_{{ op.LoadIndexedP.dst }}, %hi{{ r }}_{{ op.LoadIndexedP.dst }} : f64
-    %si{{ r }}_{{ op.LoadIndexedP.dst }} = arith.fptosi %cl{{ r }}_{{ op.LoadIndexedP.dst }} : f64 to i64
+    %rnd{{ r }}_{{ op.LoadIndexedP.dst }} = math.round %r{{ r }}_{{ op.LoadIndexedP.index }} : {{ real.mlir }}
+    %zr{{ r }}_{{ op.LoadIndexedP.dst }} = arith.constant 0.0 : {{ real.mlir }}
+    %lo{{ r }}_{{ op.LoadIndexedP.dst }} = arith.maxnumf %rnd{{ r }}_{{ op.LoadIndexedP.dst }}, %zr{{ r }}_{{ op.LoadIndexedP.dst }} : {{ real.mlir }}
+    %hi{{ r }}_{{ op.LoadIndexedP.dst }} = arith.constant {{ last }}.0 : {{ real.mlir }}
+    %cl{{ r }}_{{ op.LoadIndexedP.dst }} = arith.minnumf %lo{{ r }}_{{ op.LoadIndexedP.dst }}, %hi{{ r }}_{{ op.LoadIndexedP.dst }} : {{ real.mlir }}
+    %si{{ r }}_{{ op.LoadIndexedP.dst }} = arith.fptosi %cl{{ r }}_{{ op.LoadIndexedP.dst }} : {{ real.mlir }} to i64
     %ic{{ r }}_{{ op.LoadIndexedP.dst }} = arith.index_cast %si{{ r }}_{{ op.LoadIndexedP.dst }} : i64 to index
     %bs{{ r }}_{{ op.LoadIndexedP.dst }} = arith.constant {{ op.LoadIndexedP.base }} : index
     %ix{{ r }}_{{ op.LoadIndexedP.dst }} = arith.addi %ic{{ r }}_{{ op.LoadIndexedP.dst }}, %bs{{ r }}_{{ op.LoadIndexedP.dst }} : index
-    %r{{ r }}_{{ op.LoadIndexedP.dst }} = memref.load %p[%ix{{ r }}_{{ op.LoadIndexedP.dst }}] : memref<?xf64>
+    %r{{ r }}_{{ op.LoadIndexedP.dst }} = memref.load %p[%ix{{ r }}_{{ op.LoadIndexedP.dst }}] : memref<?x{{ real.mlir }}>
 {%- elif op.LoadSeed is defined %}
     %is{{ r }}_{{ op.LoadSeed.dst }} = arith.constant {{ op.LoadSeed.index }} : index
-    %r{{ r }}_{{ op.LoadSeed.dst }} = memref.load %seed[%is{{ r }}_{{ op.LoadSeed.dst }}] : memref<?xf64>
+    %r{{ r }}_{{ op.LoadSeed.dst }} = memref.load %seed[%is{{ r }}_{{ op.LoadSeed.dst }}] : memref<?x{{ real.mlir }}>
 {%- elif op.Move is defined %}
-    %moc{{ r }}_{{ op.Move.dst }} = arith.constant 1.0 : f64
-    %r{{ r }}_{{ op.Move.dst }} = arith.mulf %r{{ r }}_{{ op.Move.src }}, %moc{{ r }}_{{ op.Move.dst }} : f64
+    %moc{{ r }}_{{ op.Move.dst }} = arith.constant 1.0 : {{ real.mlir }}
+    %r{{ r }}_{{ op.Move.dst }} = arith.mulf %r{{ r }}_{{ op.Move.src }}, %moc{{ r }}_{{ op.Move.dst }} : {{ real.mlir }}
 {%- elif op.Unary is defined %}
 {%- set dst = op.Unary.dst %}
 {%- set arg = op.Unary.arg %}
 {%- set mop = unary_mlir(op.Unary.op) | trim %}
 {%- if mop %}
-    %r{{ r }}_{{ dst }} = {{ mop }} %r{{ r }}_{{ arg }} : f64
+    %r{{ r }}_{{ dst }} = {{ mop }} %r{{ r }}_{{ arg }} : {{ real.mlir }}
 {%- elif op.Unary.op == "Not" %}
-    %ntz{{ r }}_{{ dst }} = arith.constant 0.0 : f64
-    %ntb{{ r }}_{{ dst }} = arith.cmpf oeq, %r{{ r }}_{{ arg }}, %ntz{{ r }}_{{ dst }} : f64
-    %r{{ r }}_{{ dst }} = arith.uitofp %ntb{{ r }}_{{ dst }} : i1 to f64
+    %ntz{{ r }}_{{ dst }} = arith.constant 0.0 : {{ real.mlir }}
+    %ntb{{ r }}_{{ dst }} = arith.cmpf oeq, %r{{ r }}_{{ arg }}, %ntz{{ r }}_{{ dst }} : {{ real.mlir }}
+    %r{{ r }}_{{ dst }} = arith.uitofp %ntb{{ r }}_{{ dst }} : i1 to {{ real.mlir }}
 {%- elif op.Unary.op == "Sign" %}
-    %sgz{{ r }}_{{ dst }} = arith.constant 0.0 : f64
-    %sgo{{ r }}_{{ dst }} = arith.constant 1.0 : f64
-    %sgn{{ r }}_{{ dst }} = arith.constant -1.0 : f64
-    %sggt{{ r }}_{{ dst }} = arith.cmpf ogt, %r{{ r }}_{{ arg }}, %sgz{{ r }}_{{ dst }} : f64
-    %sglt{{ r }}_{{ dst }} = arith.cmpf olt, %r{{ r }}_{{ arg }}, %sgz{{ r }}_{{ dst }} : f64
-    %sgsl{{ r }}_{{ dst }} = arith.select %sglt{{ r }}_{{ dst }}, %sgn{{ r }}_{{ dst }}, %sgz{{ r }}_{{ dst }} : f64
-    %r{{ r }}_{{ dst }} = arith.select %sggt{{ r }}_{{ dst }}, %sgo{{ r }}_{{ dst }}, %sgsl{{ r }}_{{ dst }} : f64
+    %sgz{{ r }}_{{ dst }} = arith.constant 0.0 : {{ real.mlir }}
+    %sgo{{ r }}_{{ dst }} = arith.constant 1.0 : {{ real.mlir }}
+    %sgn{{ r }}_{{ dst }} = arith.constant -1.0 : {{ real.mlir }}
+    %sggt{{ r }}_{{ dst }} = arith.cmpf ogt, %r{{ r }}_{{ arg }}, %sgz{{ r }}_{{ dst }} : {{ real.mlir }}
+    %sglt{{ r }}_{{ dst }} = arith.cmpf olt, %r{{ r }}_{{ arg }}, %sgz{{ r }}_{{ dst }} : {{ real.mlir }}
+    %sgsl{{ r }}_{{ dst }} = arith.select %sglt{{ r }}_{{ dst }}, %sgn{{ r }}_{{ dst }}, %sgz{{ r }}_{{ dst }} : {{ real.mlir }}
+    %r{{ r }}_{{ dst }} = arith.select %sggt{{ r }}_{{ dst }}, %sgo{{ r }}_{{ dst }}, %sgsl{{ r }}_{{ dst }} : {{ real.mlir }}
+{%- else %}{{ fail("unsupported-feature:mlir.unary." ~ op.Unary.op) }}
 {%- endif %}
 {%- elif op.Binary is defined %}
 {%- set dst = op.Binary.dst %}
@@ -157,35 +164,37 @@
 {%- set rhs = op.Binary.rhs %}
 {%- set mop = binary_mlir(op.Binary.op) | trim %}
 {%- if mop %}
-    %r{{ r }}_{{ dst }} = {{ mop }} %r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }} : f64
+    %r{{ r }}_{{ dst }} = {{ mop }} %r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }} : {{ real.mlir }}
 {%- elif op.Binary.op in ["Min", "Max"] %}
-    %r{{ r }}_{{ dst }} = func.call @rumoca_real_{{ op.Binary.op | lower }}(%r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }}) : (f64, f64) -> f64
+    %r{{ r }}_{{ dst }} = func.call @rumoca_real_{{ op.Binary.op | lower }}(%r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }}) : ({{ real.mlir }}, {{ real.mlir }}) -> {{ real.mlir }}
 {%- elif op.Binary.op == "And" %}
-    %andz{{ r }}_{{ dst }} = arith.constant 0.0 : f64
-    %andlb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ lhs }}, %andz{{ r }}_{{ dst }} : f64
-    %andrb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ rhs }}, %andz{{ r }}_{{ dst }} : f64
+    %andz{{ r }}_{{ dst }} = arith.constant 0.0 : {{ real.mlir }}
+    %andlb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ lhs }}, %andz{{ r }}_{{ dst }} : {{ real.mlir }}
+    %andrb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ rhs }}, %andz{{ r }}_{{ dst }} : {{ real.mlir }}
     %andab{{ r }}_{{ dst }} = arith.andi %andlb{{ r }}_{{ dst }}, %andrb{{ r }}_{{ dst }} : i1
-    %r{{ r }}_{{ dst }} = arith.uitofp %andab{{ r }}_{{ dst }} : i1 to f64
+    %r{{ r }}_{{ dst }} = arith.uitofp %andab{{ r }}_{{ dst }} : i1 to {{ real.mlir }}
 {%- elif op.Binary.op == "Or" %}
-    %orz{{ r }}_{{ dst }} = arith.constant 0.0 : f64
-    %orlb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ lhs }}, %orz{{ r }}_{{ dst }} : f64
-    %orrb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ rhs }}, %orz{{ r }}_{{ dst }} : f64
+    %orz{{ r }}_{{ dst }} = arith.constant 0.0 : {{ real.mlir }}
+    %orlb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ lhs }}, %orz{{ r }}_{{ dst }} : {{ real.mlir }}
+    %orrb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ rhs }}, %orz{{ r }}_{{ dst }} : {{ real.mlir }}
     %orob{{ r }}_{{ dst }} = arith.ori %orlb{{ r }}_{{ dst }}, %orrb{{ r }}_{{ dst }} : i1
-    %r{{ r }}_{{ dst }} = arith.uitofp %orob{{ r }}_{{ dst }} : i1 to f64
+    %r{{ r }}_{{ dst }} = arith.uitofp %orob{{ r }}_{{ dst }} : i1 to {{ real.mlir }}
+{%- else %}{{ fail("unsupported-feature:mlir.binary." ~ op.Binary.op) }}
 {%- endif %}
 {%- elif op.Compare is defined %}
 {%- set dst = op.Compare.dst %}
 {%- set lhs = op.Compare.lhs %}
 {%- set rhs = op.Compare.rhs %}
 {%- set pred = cmp_pred(op.Compare.op) | trim %}
-    %cmpb{{ r }}_{{ dst }} = arith.cmpf {{ pred }}, %r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }} : f64
-    %r{{ r }}_{{ dst }} = arith.uitofp %cmpb{{ r }}_{{ dst }} : i1 to f64
+    %cmpb{{ r }}_{{ dst }} = arith.cmpf {{ pred }}, %r{{ r }}_{{ lhs }}, %r{{ r }}_{{ rhs }} : {{ real.mlir }}
+    %r{{ r }}_{{ dst }} = arith.uitofp %cmpb{{ r }}_{{ dst }} : i1 to {{ real.mlir }}
 {%- elif op.Select is defined %}
 {%- set dst = op.Select.dst %}
-    %selz{{ r }}_{{ dst }} = arith.constant 0.0 : f64
-    %selb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ op.Select.cond }}, %selz{{ r }}_{{ dst }} : f64
-    %r{{ r }}_{{ dst }} = arith.select %selb{{ r }}_{{ dst }}, %r{{ r }}_{{ op.Select.if_true }}, %r{{ r }}_{{ op.Select.if_false }} : f64
+    %selz{{ r }}_{{ dst }} = arith.constant 0.0 : {{ real.mlir }}
+    %selb{{ r }}_{{ dst }} = arith.cmpf une, %r{{ r }}_{{ op.Select.cond }}, %selz{{ r }}_{{ dst }} : {{ real.mlir }}
+    %r{{ r }}_{{ dst }} = arith.select %selb{{ r }}_{{ dst }}, %r{{ r }}_{{ op.Select.if_true }}, %r{{ r }}_{{ op.Select.if_false }} : {{ real.mlir }}
 {%- elif op.LinearSolveComponent is defined %}
+{%- if real.bits != 64 %}{{ fail("unsupported-feature:mlir.binary" ~ real.bits ~ ".LinearSolveComponent: the linear-solve runtime is binary64") }}{%- endif %}
 {%- set lsc = op.LinearSolveComponent %}
 {%- set dst = lsc.dst %}
 {%- set ms  = lsc.matrix_start %}
@@ -215,9 +224,11 @@
     memref.dealloc %{{ pfx }}_A : memref<{{ n2 }}xf64>
 {%- elif op.StoreOutput is defined %}
 {{ emit_store_output(op.StoreOutput.src, r, i, name_i) }}
+{%- else %}{{ fail("unsupported-feature:mlir.op." ~ (op | items | first)[0]) }}
 {%- endif %}
 {%- endmacro %}
 
+{%- if real is not defined %}{{ fail("unsupported-feature:mlir.context: the render context lacks real, the issued row type") }}{%- endif %}
 {#- ── Module ──────────────────────────────────────────────────────────────────#}
 // Generated by Rumoca — solve-IR MLIR textual output
 // Model: {{ name }}
@@ -231,30 +242,30 @@ module @{{ name }} {
   func.func private @rumoca_solve_linear(i64, i64, i64, i64)
 
   // Real min/max (SPEC_0040 SOLVE-C66).
-{{ real_extremum_prelude("mlir") }}
+{{ real_extremum_prelude(real.mlir_helpers) }}
   // eval_derivative — state derivatives: out[i] = xdot_i = f_i(y, p, t)
   // Map/AffineStencil nodes remain one compact scf.for kernel. Only genuine
   // scalar fallback rows are emitted as straight-line SSA.
   func.func @eval_derivative(
-      %y    : memref<?xf64>,
-      %p    : memref<?xf64>,
+      %y    : memref<?x{{ real.mlir }}>,
+      %p    : memref<?x{{ real.mlir }}>,
       %t    : f64,
-      %out  : memref<?xf64>) {
-    %drv_zero = arith.constant 0.0 : f64
+      %out  : memref<?x{{ real.mlir }}>) {
+    %drv_zero = arith.constant 0.0 : {{ real.mlir }}
     %drv_zero_begin = arith.constant 0 : index
     %drv_zero_end = arith.constant {{ drv_output_count }} : index
     %drv_zero_step = arith.constant 1 : index
     scf.for %drv_zero_i = %drv_zero_begin to %drv_zero_end step %drv_zero_step {
-      memref.store %drv_zero, %out[%drv_zero_i] : memref<?xf64>
+      memref.store %drv_zero, %out[%drv_zero_i] : memref<?x{{ real.mlir }}>
     }
 {% for family in drv_native_families %}
-{{ render_solve_native_family_mlir(family, "drv_nf" ~ loop.index0) }}
+{{ render_solve_native_family_mlir(family, "drv_nf" ~ loop.index0, real.bits) }}
 {% endfor %}
 {% for dense in drv_native_dense %}
 {% if dense.node.MatMul is defined %}
-{{ render_matmul_mlir(dense.node.MatMul, dense.node_id, dense.output_offset) }}
+{{ render_matmul_mlir(dense.node.MatMul, dense.node_id, dense.output_offset, real.bits) }}
 {% elif dense.node.LinSolve is defined %}
-{{ render_linsolve_mlir(dense.node.LinSolve, dense.node_id, dense.output_offset) }}
+{{ render_linsolve_mlir(dense.node.LinSolve, dense.node_id, dense.output_offset, real.bits) }}
 {% endif %}
 {% endfor %}
 {% if drv_fallback | length > 0 %}
@@ -282,18 +293,18 @@ module @{{ name }} {
   // eval_implicit_rhs — DAE residual: out[i] = g_i(y, p, t)  (g = 0 at solution)
   // Implements MLS B.1a in implicit residual form.
   func.func @eval_implicit_rhs(
-      %y    : memref<?xf64>,
-      %p    : memref<?xf64>,
+      %y    : memref<?x{{ real.mlir }}>,
+      %p    : memref<?x{{ real.mlir }}>,
       %t    : f64,
-      %out  : memref<?xf64>) {
+      %out  : memref<?x{{ real.mlir }}>) {
 {% for family in impl_native_families %}
-{{ render_solve_native_family_mlir(family, "impl_nf" ~ loop.index0) }}
+{{ render_solve_native_family_mlir(family, "impl_nf" ~ loop.index0, real.bits) }}
 {% endfor %}
 {% for dense in impl_native_dense %}
 {% if dense.node.MatMul is defined %}
-{{ render_matmul_mlir(dense.node.MatMul, dense.node_id, dense.output_offset) }}
+{{ render_matmul_mlir(dense.node.MatMul, dense.node_id, dense.output_offset, real.bits) }}
 {% elif dense.node.LinSolve is defined %}
-{{ render_linsolve_mlir(dense.node.LinSolve, dense.node_id, dense.output_offset) }}
+{{ render_linsolve_mlir(dense.node.LinSolve, dense.node_id, dense.output_offset, real.bits) }}
 {% endif %}
 {% endfor %}
 {% if impl_fallback | length > 0 %}
@@ -318,11 +329,11 @@ module @{{ name }} {
   //   out[i] = sum_j (d g_i / d y_j) * seed[j]
   // Used by implicit solvers (BDF) for Jacobian-vector products.
   func.func @eval_jacobian_v(
-      %y    : memref<?xf64>,
-      %p    : memref<?xf64>,
-      %seed : memref<?xf64>,
+      %y    : memref<?x{{ real.mlir }}>,
+      %p    : memref<?x{{ real.mlir }}>,
+      %seed : memref<?x{{ real.mlir }}>,
       %t    : f64,
-      %out  : memref<?xf64>) {
+      %out  : memref<?x{{ real.mlir }}>) {
 {%- set ns = namespace(out=0) %}
 {% for row in jac_rows %}{%- set r = loop.index0 %}
 {%- for op in row %}{%- if op.StoreOutputRange is defined %}{%- for offset in range(op.StoreOutputRange.count) %}{{ emit_store_output(op.StoreOutputRange.start + offset * op.StoreOutputRange.stride, r, ns.out, ns.out) }}{%- set ns.out = ns.out + 1 %}{%- endfor %}{%- else %}{{ emit_op(op, r, ns.out, ns.out) }}{%- if op.StoreOutput is defined %}{%- set ns.out = ns.out + 1 %}{%- endif %}{%- endif %}{% endfor %}
@@ -334,10 +345,10 @@ module @{{ name }} {
   // eval_root_conditions — zero-crossing indicators: out[i] = g_i(y, p, t)
   // An event fires when out[i] changes sign.
   func.func @eval_root_conditions(
-      %y    : memref<?xf64>,
-      %p    : memref<?xf64>,
+      %y    : memref<?x{{ real.mlir }}>,
+      %p    : memref<?x{{ real.mlir }}>,
       %t    : f64,
-      %out  : memref<?xf64>) {
+      %out  : memref<?x{{ real.mlir }}>) {
 {%- set ns = namespace(out=0) %}
 {% for row in root_rows %}{%- set r = loop.index0 %}
 {%- for op in row %}{%- if op.StoreOutputRange is defined %}{%- for offset in range(op.StoreOutputRange.count) %}{{ emit_store_output(op.StoreOutputRange.start + offset * op.StoreOutputRange.stride, r, ns.out, ns.out) }}{%- set ns.out = ns.out + 1 %}{%- endfor %}{%- else %}{{ emit_op(op, r, ns.out, ns.out) }}{%- if op.StoreOutput is defined %}{%- set ns.out = ns.out + 1 %}{%- endif %}{%- endif %}{% endfor %}

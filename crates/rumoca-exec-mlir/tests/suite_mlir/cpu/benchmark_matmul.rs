@@ -163,7 +163,7 @@ fn compile_derivative_rhs(
 ) -> Result<CompiledMlirResidual, MlirError> {
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(solve)
         .expect("test solve artifacts lower");
-    exec_compile_derivative_rhs(solve, &artifacts, name)
+    exec_compile_derivative_rhs(solve, &artifacts, None, name)
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────

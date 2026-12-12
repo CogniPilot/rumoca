@@ -20,7 +20,7 @@ fn compile_to_gpu_blob(
 ) -> Result<GpuCompiledBlob, MlirError> {
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(solve)
         .expect("test solve artifacts lower");
-    backend_compile_to_gpu_blob(solve, &artifacts, model_name, opts)
+    backend_compile_to_gpu_blob(solve, &artifacts, None, model_name, opts)
 }
 
 fn decay_solve() -> SolveProblem {
@@ -187,5 +187,92 @@ fn rocm_gcn_amdgpu_isa_header() {
     assert!(
         gcn.contains("amdgcn"),
         "expected `amdgcn` in GCN ISA header:\n{gcn}"
+    );
+}
+
+/// A binary32 problem's PTX does its row arithmetic in f32, and subnormals are
+/// kept: no instruction flushes to zero, so the GPU agrees with the CPU module.
+#[test]
+fn cuda_ptx_of_a_binary32_problem_is_f32_without_flush_to_zero() {
+    let label = "gpu_ptx_binary32.mo";
+    let row = vec![
+        LinearOp::LoadY { dst: 0, index: 0 },
+        LinearOp::LoadP { dst: 1, index: 0 },
+        LinearOp::Binary {
+            dst: 2,
+            op: rumoca_ir_solve::BinaryOp::Mul,
+            lhs: 0,
+            rhs: 1,
+        },
+        LinearOp::StoreOutput { src: 2 },
+    ];
+    let mut solve = SolveProblem::with_derivative_rhs(
+        ComputeBlock::from_scalar_program_block(
+            ScalarProgramBlock::with_source_span(
+                vec![row],
+                Span::from_offsets(SourceId::from_source_name(label), 0, label.len())
+                    .require_provenance("MLIR GPU-code fixture")
+                    .expect("fixture span is source-backed"),
+            )
+            .expect("fixture program is computable"),
+        ),
+        VarLayout::from_parts(
+            [("x".to_string(), rumoca_ir_solve::scalar_slot_y(0))]
+                .into_iter()
+                .collect(),
+            1,
+            1,
+        ),
+    )
+    .expect("fixture derivative problem is valid by construction");
+    solve.row_arithmetic = rumoca_ir_solve::SolveArithmeticProfile::construct(
+        rumoca_ir_solve::SolveRealFormat::Binary32,
+        rumoca_ir_solve::SolveIntegerDomain::FULL,
+    );
+    let opts = MlirBackendOptions {
+        target: MlirTarget::GpuCuda,
+        ..Default::default()
+    };
+    let blob = match compile_to_gpu_blob(&solve, "binary32_cuda", &opts) {
+        Ok(b) => b,
+        Err(MlirError::ToolNotFound { tool, .. }) => {
+            eprintln!("SKIP: {tool} not found");
+            return;
+        }
+        Err(e) => panic!("CUDA compile failed: {e}"),
+    };
+    let ptx = blob.device_ir_text();
+    assert!(
+        ptx.contains("mul.rn.f32"),
+        "expected an f32 multiply:\n{ptx}"
+    );
+    assert!(
+        !ptx.contains("mul.rn.f64"),
+        "binary64 arithmetic left:\n{ptx}"
+    );
+    assert!(!ptx.contains(".ftz"), "a flush-to-zero instruction:\n{ptx}");
+}
+
+/// No row checks a binary32 GCN kernel against the CPU module, so ROCm refuses
+/// binary32 rows by name instead of compiling an unverified kernel.
+#[test]
+fn rocm_refuses_a_binary32_problem() {
+    let mut solve = decay_solve();
+    solve.row_arithmetic = rumoca_ir_solve::SolveArithmeticProfile::construct(
+        rumoca_ir_solve::SolveRealFormat::Binary32,
+        rumoca_ir_solve::SolveIntegerDomain::FULL,
+    );
+    let opts = MlirBackendOptions {
+        target: MlirTarget::GpuRocm,
+        ..Default::default()
+    };
+    let Err(error) = compile_to_gpu_blob(&solve, "binary32_rocm", &opts) else {
+        panic!("binary32 is not supported on ROCm");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("Binary32 rows are not supported on ROCm"),
+        "{error}"
     );
 }

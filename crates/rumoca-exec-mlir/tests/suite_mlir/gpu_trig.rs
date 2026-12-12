@@ -33,7 +33,7 @@ fn compile_to_gpu_blob(
 ) -> Result<GpuCompiledBlob, MlirError> {
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(solve)
         .expect("test solve artifacts lower");
-    backend_compile_to_gpu_blob(solve, &artifacts, model_name, opts)
+    backend_compile_to_gpu_blob(solve, &artifacts, None, model_name, opts)
 }
 
 // ─── Full nonlinear drone model ───────────────────────────────────────────────
@@ -189,6 +189,7 @@ fn nonlinear_drone_prepared(m: f64, j: f64, f: f64, g: f64) -> rumoca_ir_solve::
                 discrete: DiscreteSolveSystem::default(),
                 events: SolveEventPartition::default(),
                 clocks: SolveClockPartition::default(),
+                row_arithmetic: rumoca_ir_solve::SolveArithmeticProfile::BINARY64,
                 solve_layout: SolveLayout {
                     variable_declarations: Vec::new(),
                     variable_storage_runs: Vec::new(),

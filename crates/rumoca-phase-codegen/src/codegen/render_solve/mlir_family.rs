@@ -4,6 +4,7 @@ use super::*;
 pub(in crate::codegen) fn render_solve_native_family_mlir_function(
     family: Value,
     prefix: String,
+    bits: u32,
 ) -> RenderResult {
     let Some(family) = family.downcast_object_ref::<SolveNativeFamilyValue>() else {
         return Err(render_err(
@@ -19,23 +20,39 @@ pub(in crate::codegen) fn render_solve_native_family_mlir_function(
             "MLIR native-family prefix must be a non-empty identifier",
         ));
     }
-    MlirFamilyRenderer::new(family.family(), prefix)?.render()
+    let ty = match bits {
+        32 => "f32",
+        64 => "f64",
+        _ => {
+            return Err(render_err(format!(
+                "MLIR native family: no binary{bits} Real type"
+            )));
+        }
+    };
+    MlirFamilyRenderer::new(family.family(), prefix, ty)?.render()
 }
 
 struct MlirFamilyRenderer<'a> {
     family: &'a RenderNativeAffineFamily,
     prefix: String,
+    /// The issued MLIR Real type (`f32` or `f64`) every value is printed in.
+    ty: &'static str,
     lines: Vec<String>,
     coordinates: Vec<String>,
 }
 
 impl<'a> MlirFamilyRenderer<'a> {
-    fn new(family: &'a RenderNativeAffineFamily, prefix: String) -> Result<Self, minijinja::Error> {
+    fn new(
+        family: &'a RenderNativeAffineFamily,
+        prefix: String,
+        ty: &'static str,
+    ) -> Result<Self, minijinja::Error> {
         validate_mlir_family(family)?;
         let rank = family.domain.binders.len();
         Ok(Self {
             family,
             prefix,
+            ty,
             lines: render_vec_with_capacity(
                 family
                     .base_ops
@@ -178,16 +195,18 @@ impl<'a> MlirFamilyRenderer<'a> {
         dst: solve::Reg,
         value: f64,
     ) -> Result<(), minijinja::Error> {
+        let ty = self.ty;
+        let value = self.literal(value)?;
         let terms = self.const_terms_at(position)?;
         if terms.is_empty() {
             self.line(format!(
-                "      {} = arith.constant {value:?} : f64",
+                "      {} = arith.constant {value} : {ty}",
                 self.reg(dst)
             ));
             return Ok(());
         }
         let mut current = format!("%{}_r{dst}_base", self.prefix);
-        self.line(format!("      {current} = arith.constant {value:?} : f64"));
+        self.line(format!("      {current} = arith.constant {value} : {ty}"));
         for (term_index, term) in terms.iter().enumerate() {
             let coordinate = self.coordinate(term.dimension)?;
             let coord_f = format!("%{}_r{dst}_coord{term_index}", self.prefix);
@@ -202,17 +221,15 @@ impl<'a> MlirFamilyRenderer<'a> {
                 format!("%{}_r{dst}_sum{term_index}", self.prefix)
             };
             self.line(format!(
-                "      {coord_f} = arith.sitofp {coordinate} : i64 to f64"
+                "      {coord_f} = arith.sitofp {coordinate} : i64 to {ty}"
+            ));
+            let stride = self.literal(term.stride)?;
+            self.line(format!("      {scale} = arith.constant {stride} : {ty}"));
+            self.line(format!(
+                "      {contribution} = arith.mulf {coord_f}, {scale} : {ty}"
             ));
             self.line(format!(
-                "      {scale} = arith.constant {:?} : f64",
-                term.stride
-            ));
-            self.line(format!(
-                "      {contribution} = arith.mulf {coord_f}, {scale} : f64"
-            ));
-            self.line(format!(
-                "      {next} = arith.addf {current}, {contribution} : f64"
+                "      {next} = arith.addf {current}, {contribution} : {ty}"
             ));
             current = next;
         }
@@ -226,6 +243,7 @@ impl<'a> MlirFamilyRenderer<'a> {
         base: usize,
         source: &str,
     ) -> Result<(), minijinja::Error> {
+        let ty = self.ty;
         let terms = self.load_terms_at(position)?;
         let index_i64 = self.emit_affine_index(base, &terms, &format!("r{dst}_load"))?;
         let index = format!("%{}_r{dst}_index", self.prefix);
@@ -233,7 +251,7 @@ impl<'a> MlirFamilyRenderer<'a> {
             "      {index} = arith.index_cast {index_i64} : i64 to index"
         ));
         self.line(format!(
-            "      {} = memref.load %{source}[{index}] : memref<?xf64>",
+            "      {} = memref.load %{source}[{index}] : memref<?x{ty}>",
             self.reg(dst)
         ));
         Ok(())
@@ -326,12 +344,13 @@ impl<'a> MlirFamilyRenderer<'a> {
         count: usize,
         index_reg: solve::Reg,
     ) -> Result<(), minijinja::Error> {
+        let ty = self.ty;
         mlir_i64_index(base, "native-family indexed parameter base")?;
         if count == 0 {
             let index = format!("%{}_r{dst}_indexed_base", self.prefix);
             self.line(format!("      {index} = arith.constant {base} : index"));
             self.line(format!(
-                "      {} = memref.load %p[{index}] : memref<?xf64>",
+                "      {} = memref.load %p[{index}] : memref<?x{ty}>",
                 self.reg(dst)
             ));
             return Ok(());
@@ -349,22 +368,22 @@ impl<'a> MlirFamilyRenderer<'a> {
         )?;
         let stem = format!("{}_r{dst}_indexed", self.prefix);
         self.line(format!(
-            "      %{stem}_round = math.round {} : f64",
+            "      %{stem}_round = math.round {} : {ty}",
             self.reg(index_reg)
         ));
-        self.line(format!("      %{stem}_zero = arith.constant 0.0 : f64"));
+        self.line(format!("      %{stem}_zero = arith.constant 0.0 : {ty}"));
         self.line(format!(
-            "      %{stem}_high = arith.constant {}.0 : f64",
+            "      %{stem}_high = arith.constant {}.0 : {ty}",
             last
         ));
         self.line(format!(
-            "      %{stem}_low = arith.maxnumf %{stem}_round, %{stem}_zero : f64"
+            "      %{stem}_low = arith.maxnumf %{stem}_round, %{stem}_zero : {ty}"
         ));
         self.line(format!(
-            "      %{stem}_clamp = arith.minnumf %{stem}_low, %{stem}_high : f64"
+            "      %{stem}_clamp = arith.minnumf %{stem}_low, %{stem}_high : {ty}"
         ));
         self.line(format!(
-            "      %{stem}_i64 = arith.fptosi %{stem}_clamp : f64 to i64"
+            "      %{stem}_i64 = arith.fptosi %{stem}_clamp : {ty} to i64"
         ));
         self.line(format!("      %{stem}_base = arith.constant {base} : i64"));
         self.line(format!(
@@ -374,7 +393,7 @@ impl<'a> MlirFamilyRenderer<'a> {
             "      %{stem}_index = arith.index_cast %{stem}_absolute : i64 to index"
         ));
         self.line(format!(
-            "      {} = memref.load %p[%{stem}_index] : memref<?xf64>",
+            "      {} = memref.load %p[%{stem}_index] : memref<?x{ty}>",
             self.reg(dst)
         ));
         Ok(())
@@ -386,9 +405,10 @@ impl<'a> MlirFamilyRenderer<'a> {
         op: solve::UnaryOp,
         arg: solve::Reg,
     ) -> Result<(), minijinja::Error> {
+        let ty = self.ty;
         if let Some(operation) = mlir_unary_operation(op) {
             self.line(format!(
-                "      {} = {operation} {} : f64",
+                "      {} = {operation} {} : {ty}",
                 self.reg(dst),
                 self.reg(arg)
             ));
@@ -409,19 +429,21 @@ impl<'a> MlirFamilyRenderer<'a> {
         lhs: solve::Reg,
         rhs: solve::Reg,
     ) -> Result<(), minijinja::Error> {
+        let ty = self.ty;
         if let minimum @ (solve::BinaryOp::Min | solve::BinaryOp::Max) = op {
             let call = super::super::real_extremum::mlir_call(
                 minimum == solve::BinaryOp::Min,
                 &self.reg(dst),
                 &self.reg(lhs),
                 &self.reg(rhs),
+                ty,
             );
             self.line(format!("      {call}"));
             return Ok(());
         }
         if let Some(operation) = mlir_binary_operation(op) {
             self.line(format!(
-                "      {} = {operation} {}, {} : f64",
+                "      {} = {operation} {}, {} : {ty}",
                 self.reg(dst),
                 self.reg(lhs),
                 self.reg(rhs)
@@ -437,20 +459,20 @@ impl<'a> MlirFamilyRenderer<'a> {
         let lhs_bool = format!("%{}_r{dst}_lhs_bool", self.prefix);
         let rhs_bool = format!("%{}_r{dst}_rhs_bool", self.prefix);
         let result_bool = format!("%{}_r{dst}_bool", self.prefix);
-        self.line(format!("      {zero} = arith.constant 0.0 : f64"));
+        self.line(format!("      {zero} = arith.constant 0.0 : {ty}"));
         self.line(format!(
-            "      {lhs_bool} = arith.cmpf une, {}, {zero} : f64",
+            "      {lhs_bool} = arith.cmpf une, {}, {zero} : {ty}",
             self.reg(lhs)
         ));
         self.line(format!(
-            "      {rhs_bool} = arith.cmpf une, {}, {zero} : f64",
+            "      {rhs_bool} = arith.cmpf une, {}, {zero} : {ty}",
             self.reg(rhs)
         ));
         self.line(format!(
             "      {result_bool} = {boolean_op} {lhs_bool}, {rhs_bool} : i1"
         ));
         self.line(format!(
-            "      {} = arith.uitofp {result_bool} : i1 to f64",
+            "      {} = arith.uitofp {result_bool} : i1 to {ty}",
             self.reg(dst)
         ));
         Ok(())
@@ -463,15 +485,16 @@ impl<'a> MlirFamilyRenderer<'a> {
         lhs: solve::Reg,
         rhs: solve::Reg,
     ) {
+        let ty = self.ty;
         let boolean = format!("%{}_r{dst}_bool", self.prefix);
         self.line(format!(
-            "      {boolean} = arith.cmpf {}, {}, {} : f64",
+            "      {boolean} = arith.cmpf {}, {}, {} : {ty}",
             mlir_compare_predicate(op),
             self.reg(lhs),
             self.reg(rhs)
         ));
         self.line(format!(
-            "      {} = arith.uitofp {boolean} : i1 to f64",
+            "      {} = arith.uitofp {boolean} : i1 to {ty}",
             self.reg(dst)
         ));
     }
@@ -483,15 +506,16 @@ impl<'a> MlirFamilyRenderer<'a> {
         if_true: solve::Reg,
         if_false: solve::Reg,
     ) {
+        let ty = self.ty;
         let zero = format!("%{}_r{dst}_zero", self.prefix);
         let boolean = format!("%{}_r{dst}_bool", self.prefix);
-        self.line(format!("      {zero} = arith.constant 0.0 : f64"));
+        self.line(format!("      {zero} = arith.constant 0.0 : {ty}"));
         self.line(format!(
-            "      {boolean} = arith.cmpf une, {}, {zero} : f64",
+            "      {boolean} = arith.cmpf une, {}, {zero} : {ty}",
             self.reg(cond)
         ));
         self.line(format!(
-            "      {} = arith.select {boolean}, {}, {} : f64",
+            "      {} = arith.select {boolean}, {}, {} : {ty}",
             self.reg(dst),
             self.reg(if_true),
             self.reg(if_false)
@@ -499,51 +523,55 @@ impl<'a> MlirFamilyRenderer<'a> {
     }
 
     fn emit_not(&mut self, dst: solve::Reg, arg: solve::Reg) {
+        let ty = self.ty;
         let zero = format!("%{}_r{dst}_zero", self.prefix);
         let boolean = format!("%{}_r{dst}_bool", self.prefix);
-        self.line(format!("      {zero} = arith.constant 0.0 : f64"));
+        self.line(format!("      {zero} = arith.constant 0.0 : {ty}"));
         self.line(format!(
-            "      {boolean} = arith.cmpf oeq, {}, {zero} : f64",
+            "      {boolean} = arith.cmpf oeq, {}, {zero} : {ty}",
             self.reg(arg)
         ));
         self.line(format!(
-            "      {} = arith.uitofp {boolean} : i1 to f64",
+            "      {} = arith.uitofp {boolean} : i1 to {ty}",
             self.reg(dst)
         ));
     }
 
     fn emit_sign(&mut self, dst: solve::Reg, arg: solve::Reg) {
+        let ty = self.ty;
         let stem = format!("%{}_r{dst}", self.prefix);
-        self.line(format!("      {stem}_zero = arith.constant 0.0 : f64"));
-        self.line(format!("      {stem}_one = arith.constant 1.0 : f64"));
-        self.line(format!("      {stem}_neg = arith.constant -1.0 : f64"));
+        self.line(format!("      {stem}_zero = arith.constant 0.0 : {ty}"));
+        self.line(format!("      {stem}_one = arith.constant 1.0 : {ty}"));
+        self.line(format!("      {stem}_neg = arith.constant -1.0 : {ty}"));
         self.line(format!(
-            "      {stem}_gt = arith.cmpf ogt, {}, {stem}_zero : f64",
+            "      {stem}_gt = arith.cmpf ogt, {}, {stem}_zero : {ty}",
             self.reg(arg)
         ));
         self.line(format!(
-            "      {stem}_lt = arith.cmpf olt, {}, {stem}_zero : f64",
+            "      {stem}_lt = arith.cmpf olt, {}, {stem}_zero : {ty}",
             self.reg(arg)
         ));
         self.line(format!(
-            "      {stem}_lower = arith.select {stem}_lt, {stem}_neg, {stem}_zero : f64"
+            "      {stem}_lower = arith.select {stem}_lt, {stem}_neg, {stem}_zero : {ty}"
         ));
         self.line(format!(
-            "      {} = arith.select {stem}_gt, {stem}_one, {stem}_lower : f64",
+            "      {} = arith.select {stem}_gt, {stem}_one, {stem}_lower : {ty}",
             self.reg(dst)
         ));
     }
 
     fn emit_move_from_value(&mut self, dst: solve::Reg, value: String) {
+        let ty = self.ty;
         let one = format!("%{}_r{dst}_move_one", self.prefix);
-        self.line(format!("      {one} = arith.constant 1.0 : f64"));
+        self.line(format!("      {one} = arith.constant 1.0 : {ty}"));
         self.line(format!(
-            "      {} = arith.mulf {value}, {one} : f64",
+            "      {} = arith.mulf {value}, {one} : {ty}",
             self.reg(dst)
         ));
     }
 
     fn emit_store_output(&mut self, src: solve::Reg) -> Result<(), minijinja::Error> {
+        let ty = self.ty;
         let terms = self.family.output_map.strides.clone();
         let output_i64 = self.emit_affine_index(self.family.output_map.start, &terms, "output")?;
         let output = format!("%{}_output_index", self.prefix);
@@ -551,10 +579,26 @@ impl<'a> MlirFamilyRenderer<'a> {
             "      {output} = arith.index_cast {output_i64} : i64 to index"
         ));
         self.line(format!(
-            "      memref.store {}, %out[{output}] : memref<?xf64>",
+            "      memref.store {}, %out[{output}] : memref<?x{ty}>",
             self.reg(src)
         ));
         Ok(())
+    }
+
+    /// A Real literal in the issued type: binary64 keeps its Debug text;
+    /// binary32 prints the exact bit pattern of a value Solve IR issued as
+    /// binary32, and refuses one that is not.
+    fn literal(&self, value: f64) -> Result<String, minijinja::Error> {
+        if self.ty == "f64" {
+            return Ok(format!("{value:?}"));
+        }
+        let narrow = value as f32;
+        if value.is_nan() || f64::from(narrow).to_bits() == value.to_bits() {
+            return Ok(format!("0x{:08X}", narrow.to_bits()));
+        }
+        Err(render_err(format!(
+            "unsupported-feature:mlir.real-constant: native-family constant {value} is not a binary32 value"
+        )))
     }
 
     fn coordinate(&self, dimension: usize) -> Result<String, minijinja::Error> {

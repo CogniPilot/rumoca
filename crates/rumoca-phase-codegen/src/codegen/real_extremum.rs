@@ -181,34 +181,36 @@ pub(crate) fn prelude_for(language: &str, demand: ExtremumDemand) -> Option<Stri
                 print(&rule(), &WGSL, minimum)
             )
         }),
-        "mlir" => helpers(&|minimum| mlir_function(minimum)),
+        "mlir" => helpers(&|minimum| mlir_function(minimum, "f64")),
+        // Binary32 Solve rows (an MLIR problem issued in binary32).
+        "mlir-f32" => helpers(&|minimum| mlir_function(minimum, "f32")),
         _ => return None,
     })
 }
 
 /// MLIR has no expression syntax; the rule is printed as SSA.
-fn mlir_function(minimum: bool) -> String {
+fn mlir_function(minimum: bool, ty: &str) -> String {
     let strict = if minimum { "olt" } else { "ogt" };
     format!(
-        "  func.func private @{name}(%a: f64, %b: f64) -> f64 {{\n\
-         \x20   %an = arith.cmpf uno, %a, %a : f64\n\
-         \x20   %bn = arith.cmpf uno, %b, %b : f64\n\
+        "  func.func private @{name}(%a: {ty}, %b: {ty}) -> {ty} {{\n\
+         \x20   %an = arith.cmpf uno, %a, %a : {ty}\n\
+         \x20   %bn = arith.cmpf uno, %b, %b : {ty}\n\
          \x20   %both = arith.andi %an, %bn : i1\n\
-         \x20   %strict = arith.cmpf {strict}, %a, %b : f64\n\
+         \x20   %strict = arith.cmpf {strict}, %a, %b : {ty}\n\
          \x20   %keep = arith.ori %bn, %strict : i1\n\
-         \x20   %chosen = arith.select %keep, %a, %b : f64\n\
-         \x20   %quiet = arith.addf %a, %b : f64\n\
-         \x20   %r = arith.select %both, %quiet, %chosen : f64\n\
-         \x20   func.return %r : f64\n\
+         \x20   %chosen = arith.select %keep, %a, %b : {ty}\n\
+         \x20   %quiet = arith.addf %a, %b : {ty}\n\
+         \x20   %r = arith.select %both, %quiet, %chosen : {ty}\n\
+         \x20   func.return %r : {ty}\n\
          \x20 }}",
         name = helper_name(minimum)
     )
 }
 
 /// One MLIR call of the helper, `dst = func.call ...`.
-pub(crate) fn mlir_call(minimum: bool, dst: &str, lhs: &str, rhs: &str) -> String {
+pub(crate) fn mlir_call(minimum: bool, dst: &str, lhs: &str, rhs: &str, ty: &str) -> String {
     format!(
-        "{dst} = func.call @{}({lhs}, {rhs}) : (f64, f64) -> f64",
+        "{dst} = func.call @{}({lhs}, {rhs}) : ({ty}, {ty}) -> {ty}",
         helper_name(minimum)
     )
 }

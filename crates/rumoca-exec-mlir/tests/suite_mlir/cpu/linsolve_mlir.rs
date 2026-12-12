@@ -54,7 +54,7 @@ fn compile_derivative_rhs(
 ) -> Result<CompiledMlirResidual, MlirError> {
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(solve)
         .expect("test solve artifacts lower");
-    exec_compile_derivative_rhs(solve, &artifacts, name)
+    exec_compile_derivative_rhs(solve, &artifacts, None, name)
 }
 
 fn eval_at(compiled: &rumoca_exec_mlir::CompiledMlirResidual, y: &[f64]) -> Vec<f64> {

@@ -26,6 +26,23 @@ pub enum SolveProblemShapeContractError {
         actual: u16,
         expected: u16,
     },
+    /// A family constant (base + position · stride) that is not exactly a
+    /// value of the row arithmetic at some domain point, or that the format's
+    /// own evaluation of base + position · stride would round.
+    FamilyConstantOutsideArithmetic {
+        op_position: usize,
+        point: Vec<usize>,
+        format: crate::SolveRealFormat,
+        span: Span,
+    },
+    /// A row constant the problem's row arithmetic cannot hold exactly: it
+    /// was not issued in that format where it was created.
+    RowConstantOutsideArithmetic {
+        bits: u64,
+        format: crate::SolveRealFormat,
+        kind: crate::LinearOpSliceKind,
+        op_index: usize,
+    },
     Layout(VarLayoutShapeContractError),
     ScalarProgramSpanMismatch {
         context: String,
@@ -236,7 +253,9 @@ pub enum SolveProblemShapeContractError {
 impl SolveProblemShapeContractError {
     pub fn source_span(&self) -> Option<Span> {
         match self {
-            Self::SchemaVersion { .. } | Self::InitializationOwnership { .. } => None,
+            Self::SchemaVersion { .. }
+            | Self::InitializationOwnership { .. }
+            | Self::RowConstantOutsideArithmetic { .. } => None,
             Self::Layout(err) => err.source_span(),
             Self::ScalarProgramSpanMismatch { span, .. }
             | Self::ScalarProgramOutputIndexMismatch { span, .. }
@@ -257,6 +276,7 @@ impl SolveProblemShapeContractError {
             | Self::DuplicateProjectionUnknown { span, .. }
             | Self::InvalidProjectionUnknown { span, .. }
             | Self::InvalidScheduledRootTiming { span, .. } => *span,
+            Self::FamilyConstantOutsideArithmetic { span, .. } => Some(*span),
             Self::ContinuousRefreshOwner { .. }
             | Self::DerivativeStateStorage { .. }
             | Self::SolverStorage { .. } => None,
@@ -283,6 +303,25 @@ impl std::fmt::Display for SolveProblemShapeContractError {
             Self::SchemaVersion { actual, expected } => write!(
                 f,
                 "Solve schema version {actual} does not match expected {expected}"
+            ),
+            Self::FamilyConstantOutsideArithmetic {
+                op_position,
+                point,
+                format,
+                ..
+            } => write!(
+                f,
+                "family constant at op {op_position} is not exactly a {format:?} value at point {point:?}; issue it per point or keep the family in binary64"
+            ),
+            Self::RowConstantOutsideArithmetic {
+                bits,
+                format,
+                kind,
+                op_index,
+            } => write!(
+                f,
+                "row constant {} ({kind:?} op {op_index}) is not a {format:?} value; constants are issued in the row arithmetic where they are created",
+                f64::from_bits(*bits)
             ),
             Self::Layout(err) => write!(f, "Solve layout shape contract failed: {err}"),
             Self::ContinuousRefreshOwner { detail } => {

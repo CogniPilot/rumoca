@@ -72,7 +72,7 @@ fn check_placed_product(transpose: bool) {
     let rendered =
         render_solve_template_with_name(&problem, &artifacts, template, "placed").unwrap();
     assert_eq!(rendered.contains("memref.transpose"), transpose);
-    let compiled = match compile_derivative_rhs(&problem, &artifacts, "placed") {
+    let compiled = match compile_derivative_rhs(&problem, &artifacts, None, "placed") {
         Ok(compiled) => compiled,
         Err(MlirError::ToolNotFound { tool, .. }) => return support::missing_cpu_tool(tool),
         Err(error) => panic!("{error}"),
@@ -166,7 +166,7 @@ fn borrow_only_contiguous_dense_operands() {
         assert_eq!(mlir.contains("memref.subview %y[1]"), !swap);
         assert_eq!(mlir.contains("_A = memref.alloc()"), swap);
         assert!(mlir.contains(&format!("memref.subview %out[{}]", rows * columns)));
-        let compiled = match compile_derivative_rhs(&problem, &artifacts, "projection") {
+        let compiled = match compile_derivative_rhs(&problem, &artifacts, None, "projection") {
             Ok(c) => c,
             Err(MlirError::ToolNotFound { tool, .. }) => {
                 support::missing_cpu_tool(tool);

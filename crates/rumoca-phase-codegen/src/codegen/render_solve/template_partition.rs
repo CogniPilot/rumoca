@@ -666,6 +666,8 @@ pub(in crate::codegen) struct NativeFamilyTemplatePartition {
     pub(in crate::codegen) families: Vec<RenderNativeAffineFamily>,
     pub(in crate::codegen) native_dense_nodes: Vec<RenderNativeDenseNode>,
     pub(in crate::codegen) fallback_programs: Vec<Vec<solve::LinearOp>>,
+    /// The source span of each fallback program, aligned with `fallback_programs`.
+    pub(in crate::codegen) fallback_program_spans: Vec<rumoca_core::Span>,
     pub(in crate::codegen) scalar_fallback_rows: Vec<RenderScalarFallbackRow>,
     pub(in crate::codegen) map_family_count: usize,
     pub(in crate::codegen) stencil_family_count: usize,
@@ -691,6 +693,7 @@ pub(in crate::codegen) fn template_partition(
         families: Vec::new(),
         native_dense_nodes: Vec::new(),
         fallback_programs: Vec::new(),
+        fallback_program_spans: Vec::new(),
         scalar_fallback_rows: Vec::new(),
         map_family_count: 0,
         stencil_family_count: 0,
@@ -901,6 +904,7 @@ fn push_scalar_program_block_fallback_rows(
             *program_span,
         )?;
         partition.fallback_programs.push(program.clone());
+        partition.fallback_program_spans.push(*program_span);
     }
     Ok(())
 }
@@ -1013,6 +1017,9 @@ fn push_multi_output_tensor_fallback_program(
     partition
         .fallback_programs
         .extend_from_slice(scalar.programs());
+    partition
+        .fallback_program_spans
+        .extend(std::iter::repeat_n(span, scalar.programs().len()));
     *output_cursor = next_output_cursor;
     Ok(())
 }

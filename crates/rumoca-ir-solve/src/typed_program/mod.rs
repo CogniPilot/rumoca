@@ -69,8 +69,9 @@ pub use program::{
     promoted_concatenate_dimensions,
 };
 pub use types::{
-    SolveArithmeticProfile, SolveIntegerDomain, SolveRealFormat, SolveScalarType,
-    SolveTypeConstructionError, SolveValue, SolveValueKind, SolveValueType,
+    SolveArithmeticProfile, SolveConstantOverflow, SolveIntegerDomain, SolveRealFormat,
+    SolveScalarType, SolveSubnormals, SolveTypeConstructionError, SolveValue, SolveValueKind,
+    SolveValueType,
 };
 
 pub use target_specialization::{

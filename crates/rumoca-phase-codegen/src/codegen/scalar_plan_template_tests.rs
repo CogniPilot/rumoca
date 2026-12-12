@@ -187,6 +187,24 @@ fn textual_targets_fail_closed_on_an_unsupported_semantic_op() {
     .to_string();
 
     assert!(error.contains("unsupported-feature:scalar.op.TableNextEvent"));
+
+    // The MLIR template once dropped an operation it had no arm for, then
+    // stored a register nothing computed: the text failed in mlir-opt, not
+    // in the compiler. Its rows now arrive through the shared scalar
+    // lowering, which refuses this row by name before the template sees it.
+    let error = render_solve_template_with_name(
+        &problem,
+        &solve::SolveArtifacts::default(),
+        builtin_template("mlir", "mlir.mlir.jinja"),
+        "Unsupported",
+    )
+    .expect_err("MLIR must not skip an operation it cannot print")
+    .to_string();
+    assert!(
+        error.contains("unsupported-feature:mlir.unlowerable-row")
+            && error.contains("TableNextEvent"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -424,4 +442,39 @@ op:{{ op is mapping }}:{% for key in op %}{{ key }}={{ op[key] is defined }},{% 
         "{rendered}"
     );
     assert!(ops[5].contains("src=true,output_index=true"), "{rendered}");
+}
+
+/// The MLIR refusal of a row the scalar lowering cannot expand names the
+/// source span of that row's equation, not a row index.
+#[test]
+fn an_unlowerable_mlir_row_is_refused_at_its_equation() {
+    let span = rumoca_core::Span::from_offsets(
+        rumoca_core::SourceId::from_source_name("unlowerable_row.mo"),
+        10,
+        42,
+    );
+    let row = vec![
+        solve::LinearOp::Const { dst: 0, value: 0.0 },
+        solve::LinearOp::TableNextEvent {
+            dst: 1,
+            table_id: 0,
+            time: 0,
+        },
+        solve::LinearOp::StoreOutput { src: 1 },
+    ];
+    let error = super::solve_lazy::scalar_lowered_rows(vec![row], &[span], None, "mlir")
+        .expect_err("a table event has no scalar expansion");
+    let CodegenError::SolveScalarizationFailed {
+        message,
+        span: Some(located),
+    } = &error
+    else {
+        panic!("the refusal lost its span: {error}");
+    };
+    assert_eq!(*located, span);
+    assert!(
+        message.starts_with("unsupported-feature:mlir.unlowerable-row:")
+            && message.contains("TableNextEvent"),
+        "{message}"
+    );
 }

@@ -17,18 +17,21 @@
 //! The semantics mirror the reference evaluator (`rumoca-eval-solve`
 //! `typed_program`). Anything that cannot be expanded faithfully — a subscript
 //! that stays a runtime value, a runtime `while` predicate, a linear solve, a
-//! native body, an assertion output, or an expansion past the op budget —
+//! native body, an assertion the caller did not ask to have published
+//! ([`AssertionLowering`]), or an expansion past the op budget —
 //! makes the whole call unexpandable, so the caller refuses the model at the
 //! capability gate instead of emitting a different function.
 
 mod admission;
+mod assigned;
 mod conditional;
 mod number;
 mod shape;
 
-use super::ExpansionBudget;
+use super::{AssertionLowering, ExpansionBudget, ScalarLoweringRefusal};
 use crate::typed_program::element_matches_type;
 use admission::program_work;
+use assigned::Assigned;
 use number::{binders, compare_op, constant, identity_element, unary_op};
 use rumoca_core::Span;
 use rumoca_ir_solve as solve;
@@ -86,6 +89,8 @@ pub(super) struct Inliner<'a> {
     depth: usize,
     budget: &'a mut ExpansionBudget,
     provenance: Option<Span>,
+    assertions: AssertionLowering,
+    named: &'a mut Option<ScalarLoweringRefusal>,
 }
 
 impl<'a> Inliner<'a> {
@@ -94,6 +99,8 @@ impl<'a> Inliner<'a> {
         out: &'a mut Vec<LinearOp>,
         next: &'a mut Reg,
         budget: &'a mut ExpansionBudget,
+        assertions: AssertionLowering,
+        named: &'a mut Option<ScalarLoweringRefusal>,
     ) -> Self {
         Self {
             table,
@@ -102,6 +109,8 @@ impl<'a> Inliner<'a> {
             depth: 0,
             budget,
             provenance: None,
+            assertions,
+            named,
         }
     }
 
@@ -123,16 +132,6 @@ impl<'a> Inliner<'a> {
         if input_starts.len() != owner.inputs().len() {
             return None;
         }
-        // Call-scoped assertions are observed through the owner, so an owner that
-        // holds one stays a typed call in the row: inlining its body would drop
-        // the observation the generated products report from.
-        if owner
-            .outputs()
-            .iter()
-            .any(|output| output.assertion_level().is_some())
-        {
-            return None;
-        }
         self.budget
             .reserve(owner.inputs().iter().try_fold(0usize, |total, value| {
                 total
@@ -144,7 +143,8 @@ impl<'a> Inliner<'a> {
             .inputs()
             .iter()
             .zip(input_starts)
-            .map(|(value_type, start)| self.input_value(value_type, *start))
+            .enumerate()
+            .map(|(index, (value_type, start))| self.input_value(value_type, *start, index + 1))
             .collect::<Option<Vec<_>>>()?;
         let results = self.owner(site.owner(), arguments)?;
         let mut dst = dst_start;
@@ -156,7 +156,13 @@ impl<'a> Inliner<'a> {
         Some(())
     }
 
-    fn input_value(&mut self, value_type: &solve::SolveValueType, start: Reg) -> Option<Val> {
+    /// Argument `argument` of the call, counted from 1, as its registers.
+    fn input_value(
+        &mut self,
+        value_type: &solve::SolveValueType,
+        start: Reg,
+        argument: usize,
+    ) -> Option<Val> {
         let elems = (0..value_type.scalar_count())
             .map(|offset| {
                 let register = start.checked_add(offset)?;
@@ -164,7 +170,7 @@ impl<'a> Inliner<'a> {
                     value_type.element_type(),
                     solve::SolveScalarType::Integer(_)
                 ) {
-                    self.literal_input(register, value_type)
+                    self.literal_input(register, value_type, argument)
                 } else {
                     Some(Elem::Reg(register))
                 }
@@ -184,6 +190,7 @@ impl<'a> Inliner<'a> {
         &mut self,
         mut register: Reg,
         value_type: &solve::SolveValueType,
+        argument: usize,
     ) -> Option<Elem> {
         for operation in self.out.iter().rev() {
             self.budget.reserve(1)?;
@@ -200,43 +207,86 @@ impl<'a> Inliner<'a> {
                     return Some(constant(kind));
                 }
                 LinearOp::Move { src, .. } => register = *src,
-                _ => return None,
+                _ => break,
             }
         }
+        self.named
+            .get_or_insert(ScalarLoweringRefusal::RunTimeIntegerArgument { argument });
         None
     }
 
     fn owner(&mut self, id: SolvePureCallOwnerId, arguments: Vec<Val>) -> Option<Vec<Val>> {
+        let (results, states) = self.owner_with_states(id, arguments, Vec::new())?;
+        states.is_empty().then_some(results)
+    }
+
+    /// Run an owner's body with its state inputs; its results and its state
+    /// outputs.
+    fn owner_with_states(
+        &mut self,
+        id: SolvePureCallOwnerId,
+        arguments: Vec<Val>,
+        states: Vec<Assigned>,
+    ) -> Option<(Vec<Val>, Vec<Assigned>)> {
         let owner = self.table.owner(id)?;
-        if owner
+        if !owner
             .outputs()
             .iter()
-            .any(|output| output.kind() != SolvePureCallOutputKind::Result)
+            .all(|output| self.publishes(output.kind()))
             || self.depth >= CALL_DEPTH
         {
             return None;
         }
         self.depth += 1;
-        let results = self.program(owner.body(), arguments, owner.outputs().len());
+        let results = self.program(owner.body(), arguments, states, owner.outputs().len());
         self.depth -= 1;
         results
     }
 
+    /// Whether an inlined owner may hold an output of this kind. A predicate
+    /// is an ordinary Boolean output of the body, published only when the
+    /// caller asked for it: under `TypedCall` the generated function reports
+    /// its own assertions, and inlining its body would drop that report. A
+    /// message value has no scalar form.
+    fn publishes(&self, kind: SolvePureCallOutputKind) -> bool {
+        match kind {
+            SolvePureCallOutputKind::Result => true,
+            SolvePureCallOutputKind::AssertionPredicate => {
+                self.assertions == AssertionLowering::InlinePredicates
+            }
+            SolvePureCallOutputKind::AssertionMessageValue => false,
+        }
+    }
+
     fn region(&mut self, region: &SolveProgramRegion, arguments: Vec<Val>) -> Option<Vec<Val>> {
+        let (results, states) = self.region_with_states(region, arguments, Vec::new())?;
+        states.is_empty().then_some(results)
+    }
+
+    /// Run a region's body with its state inputs; its results and its state
+    /// outputs.
+    fn region_with_states(
+        &mut self,
+        region: &SolveProgramRegion,
+        arguments: Vec<Val>,
+        states: Vec<Assigned>,
+    ) -> Option<(Vec<Val>, Vec<Assigned>)> {
         if arguments.len() != region.inputs().len() {
             return None;
         }
-        self.program(region.body(), arguments, region.outputs().len())
+        self.program(region.body(), arguments, states, region.outputs().len())
     }
 
-    /// Run `program` with its leading slots bound to `arguments`; its outputs
-    /// are the `output_count` slots that follow.
+    /// Run `program` with its leading slots bound to `arguments` and its state
+    /// inputs bound to `states`; its outputs are the `output_count` slots that
+    /// follow, with its state outputs.
     fn program(
         &mut self,
         program: &TypedProgram,
         arguments: Vec<Val>,
+        states: Vec<Assigned>,
         output_count: usize,
-    ) -> Option<Vec<Val>> {
+    ) -> Option<(Vec<Val>, Vec<Assigned>)> {
         if program.arithmetic().real_format() != solve::SolveRealFormat::Binary64 {
             return None;
         }
@@ -246,7 +296,11 @@ impl<'a> Inliner<'a> {
             program,
             slots: vec![None; program.slots().len()],
             registers: vec![None; program.register_types().len()],
+            assigned: vec![None; program.assigned_state_types().len()],
+            state_inputs: Vec::new(),
+            state_outputs: vec![None; program.assigned_state_outputs().len()],
         };
+        frame.bind_state_inputs(states)?;
         for ((slot, declaration), value) in
             frame.slots.iter_mut().zip(program.slots()).zip(arguments)
         {
@@ -261,9 +315,10 @@ impl<'a> Inliner<'a> {
             self.provenance = previous;
             result?;
         }
-        (input_count..input_count.checked_add(output_count)?)
+        let results = (input_count..input_count.checked_add(output_count)?)
             .map(|slot| frame.slots.get_mut(slot)?.take())
-            .collect()
+            .collect::<Option<Vec<_>>>()?;
+        Some((results, frame.take_state_outputs()?))
     }
 }
 
@@ -271,6 +326,9 @@ struct Frame<'p> {
     program: &'p TypedProgram,
     slots: Vec<Option<Val>>,
     registers: Vec<Option<Val>>,
+    assigned: Vec<Option<Assigned>>,
+    state_inputs: Vec<Assigned>,
+    state_outputs: Vec<Option<Assigned>>,
 }
 
 impl Frame<'_> {
@@ -551,13 +609,13 @@ impl Inliner<'_> {
                 transition,
                 continuation,
             } => {
-                if !state_captures.is_empty() {
-                    return None;
-                }
                 let carried = self.fold(
                     domain,
                     frame.reads(initial)?,
-                    &frame.reads(captures)?,
+                    (
+                        &frame.reads(captures)?,
+                        &frame.reads_assigned(state_captures)?,
+                    ),
                     transition,
                     continuation.as_deref(),
                 )?;
@@ -856,29 +914,35 @@ impl Inliner<'_> {
                 state_arguments,
                 state_destinations,
             } => {
-                // Assigned states (#686) run in the typed evaluator.
-                if !assertion_forwarding.is_empty()
-                    || !state_arguments.is_empty()
-                    || !state_destinations.is_empty()
-                {
+                // A forwarded assertion is observed through the typed call.
+                if !assertion_forwarding.is_empty() {
                     return None;
                 }
                 let arguments = frame.reads(arguments)?;
-                let results = self.owner(*owner, arguments)?;
-                if results.len() != destinations.len() {
+                let states = frame.reads_assigned(state_arguments)?;
+                let (results, states) = self.owner_with_states(*owner, arguments, states)?;
+                if results.len() != destinations.len() || states.len() != state_destinations.len() {
                     return None;
                 }
                 for (destination, value) in destinations.iter().zip(results) {
                     frame.write_val(*destination, value)?;
                 }
+                for (destination, state) in state_destinations.iter().zip(states) {
+                    frame.write_assigned(*destination, state)?;
+                }
                 Some(())
             }
-            // Assigned-state and assertion-forwarding programs keep their ordered
-            // state in the typed evaluator, never in scalar expansion.
-            SolveOperation::AssignedConditional { .. }
-            | SolveOperation::AssignedState { .. }
-            | SolveOperation::CheckAssertion { .. }
-            | SolveOperation::CheckFinite { .. }
+            SolveOperation::AssignedState { operation } => self.assigned_state(frame, operation),
+            SolveOperation::AssignedConditional { program } => {
+                self.assigned_conditional(frame, program)
+            }
+            // Reached only in an owner whose predicates are published and
+            // that has no message value (`publishes`). The body stores each
+            // predicate to its output like any other value, so the check
+            // itself emits nothing.
+            SolveOperation::CheckAssertion { .. } => Some(()),
+            // A linear solve and a native body have no scalar expansion.
+            SolveOperation::CheckFinite { .. }
             | SolveOperation::LinearSolve { .. }
             | SolveOperation::Native { .. } => None,
         }
@@ -890,7 +954,7 @@ impl Inliner<'_> {
         &mut self,
         domain: &rumoca_core::StructuredIndexDomain,
         mut carried: Vec<Val>,
-        captures: &[Val],
+        (captures, states): (&[Val], &[Assigned]),
         transition: &SolveProgramRegion,
         continuation: Option<&SolveProgramRegion>,
     ) -> Option<Vec<Val>> {
@@ -898,7 +962,7 @@ impl Inliner<'_> {
         for tuple in domain.index_tuple_iter().ok()? {
             let point = binders(&tuple, self.table.arithmetic())?;
             if let Some(continuation) = continuation
-                && !self.continues(continuation, &carried, captures, &point)?
+                && !self.continues(continuation, &carried, (captures, states), &point)?
             {
                 break;
             }
@@ -911,7 +975,13 @@ impl Inliner<'_> {
             let mut arguments = carried;
             arguments.extend(captures.iter().cloned());
             arguments.extend(point);
-            carried = self.region(transition, arguments)?;
+            // A fold carries values only: its transition publishes no state.
+            let (updated, published) =
+                self.region_with_states(transition, arguments, states.to_vec())?;
+            if !published.is_empty() {
+                return None;
+            }
+            carried = updated;
         }
         Some(carried)
     }
@@ -920,7 +990,7 @@ impl Inliner<'_> {
         &mut self,
         continuation: &SolveProgramRegion,
         carried: &[Val],
-        captures: &[Val],
+        (captures, states): (&[Val], &[Assigned]),
         point: &[Val],
     ) -> Option<bool> {
         self.budget.reserve(
@@ -932,7 +1002,12 @@ impl Inliner<'_> {
         let mut arguments = carried.to_vec();
         arguments.extend(captures.iter().cloned());
         arguments.extend(point.iter().cloned());
-        let [predicate] = <[Val; 1]>::try_from(self.region(continuation, arguments)?).ok()?;
+        let (results, published) =
+            self.region_with_states(continuation, arguments, states.to_vec())?;
+        if !published.is_empty() {
+            return None;
+        }
+        let [predicate] = <[Val; 1]>::try_from(results).ok()?;
         match predicate.one()? {
             Elem::Const(SolveValueKind::Boolean(value)) => Some(value),
             Elem::Const(_) => None,

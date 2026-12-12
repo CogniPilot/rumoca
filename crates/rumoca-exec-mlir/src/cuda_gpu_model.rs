@@ -1,20 +1,27 @@
+use crate::compile::integer_columns;
+use crate::compiled::{IntegerSlots, stage_binary32};
 use crate::cuda_driver::{
-    CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, EvalDerivativeLaunch,
+    CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, EvalDerivativeLaunch, GpuKernel,
 };
 use crate::error::MlirError;
 use crate::gpu_blob::GpuCompiledBlob;
 use crate::options::MlirTarget;
-use rumoca_ir_solve::SolveModel;
+use rumoca_ir_solve::{SolveModel, SolveRealFormat};
 
 /// A single-trajectory ODE model whose derivative function runs on the GPU.
 ///
-/// Holds a private CUDA context and model-sized device buffers.
+/// Holds a private CUDA context and model-sized device buffers in the real
+/// the kernel was issued in. The host API is binary64: at binary32 the state
+/// and parameters are staged once at the boundary (rounded, an overflow or an
+/// inexact Integer slot refused by name) and `xdot` is widened exactly.
 /// `eval_state_derivatives` copies the changing state, launches the kernel,
 /// and copies `xdot` back in one blocking call.
 pub struct CudaGpuOdeModel {
     driver: CudaDriver,
     _module: CUmodule,
     func: CUfunction,
+    real_format: SolveRealFormat,
+    y_integers: IntegerSlots,
     d_y: CUdeviceptr,
     d_p: CUdeviceptr,
     d_out: CUdeviceptr,
@@ -26,21 +33,34 @@ pub struct CudaGpuOdeModel {
 }
 
 impl CudaGpuOdeModel {
+    /// The real the kernel computes in.
+    pub fn real_format(&self) -> SolveRealFormat {
+        self.real_format
+    }
+
     /// Evaluate `xdot = f(y, p, t)` by launching the GPU kernel.
     pub fn eval_state_derivatives(&self, t: f64, y: &[f64]) -> Result<Vec<f64>, MlirError> {
+        let operation = "eval_state_derivatives";
         let state = y
             .get(..self.input_count)
             .ok_or_else(|| MlirError::InvalidInput {
-                operation: "eval_state_derivatives",
+                operation,
                 message: format!(
                     "expected at least {} state slots, got {}",
                     self.input_count,
                     y.len()
                 ),
             })?;
+        let staged = match self.real_format {
+            SolveRealFormat::Binary64 => None,
+            SolveRealFormat::Binary32 => Some(stage_binary32(operation, state, &self.y_integers)?),
+        };
         self.driver.in_context(|| {
             if !state.is_empty() {
-                self.driver.copy_h2d(self.d_y, state)?;
+                match &staged {
+                    None => self.driver.copy_h2d(self.d_y, state)?,
+                    Some(staged) => self.driver.copy_h2d(self.d_y, staged)?,
+                }
             }
             self.driver.launch_eval_derivative(EvalDerivativeLaunch {
                 func: self.func,
@@ -53,13 +73,22 @@ impl CudaGpuOdeModel {
                 len_out: self.state_count as i64,
                 stream: CUstream::null(),
             })?;
-            let mut out = vec![0.0; self.state_count];
-            if out.is_empty() {
+            if self.state_count == 0 {
                 self.driver.synchronize()?;
-            } else {
-                self.driver.copy_d2h(&mut out, self.d_out)?;
+                return Ok(Vec::new());
             }
-            Ok(out)
+            match self.real_format {
+                SolveRealFormat::Binary64 => {
+                    let mut out = vec![0.0_f64; self.state_count];
+                    self.driver.copy_d2h(&mut out, self.d_out)?;
+                    Ok(out)
+                }
+                SolveRealFormat::Binary32 => {
+                    let mut out = vec![0.0_f32; self.state_count];
+                    self.driver.copy_d2h(&mut out, self.d_out)?;
+                    Ok(out.into_iter().map(f64::from).collect())
+                }
+            }
         })
     }
 
@@ -72,7 +101,8 @@ impl CudaGpuOdeModel {
 ///
 /// `blob` must have been compiled with `MlirTarget::GpuCuda`.  Opens
 /// `libcuda.so.1` (fails gracefully when absent), loads the PTX, and resolves
-/// the `eval_derivative` entry point.
+/// the `eval_derivative` entry point. Device buffers are allocated in the real
+/// the blob issued; at binary32 the parameters are staged once, here.
 pub fn build_cuda_ode_model(
     blob: GpuCompiledBlob,
     model: &SolveModel,
@@ -86,29 +116,55 @@ pub fn build_cuda_ode_model(
             ),
         });
     }
+    let operation = "build_cuda_ode_model";
+    let integers = integer_columns(&model.problem);
+    // Stage before any driver work, so an inexact Integer is refused on any
+    // host, with or without a GPU.
+    let staged_p = match blob.real_format {
+        SolveRealFormat::Binary64 => None,
+        SolveRealFormat::Binary32 => {
+            Some(stage_binary32(operation, &model.parameters, &integers.p)?)
+        }
+    };
 
     let driver = CudaDriver::new()?;
     let module = driver.load_ptx(&blob.device_ir)?;
     let func = driver.get_function(module, &blob.entry_point)?;
 
     let input_count = model.problem.layout.y_scalars();
-    let d_y = driver.alloc_f64(input_count.max(1))?;
-    let d_out = driver.alloc_f64(model.state_scalar_count().max(1))?;
-    let d_p = driver.alloc_f64(model.parameters.len().max(1))?;
-    if !model.parameters.is_empty() {
-        driver.copy_h2d(d_p, &model.parameters.to_vec())?;
+    let state_count = model.state_scalar_count();
+    let param_count = model.parameters.len();
+    let (d_y, d_out, d_p) = match blob.real_format {
+        SolveRealFormat::Binary64 => (
+            driver.alloc::<f64>(input_count.max(1))?,
+            driver.alloc::<f64>(state_count.max(1))?,
+            driver.alloc::<f64>(param_count.max(1))?,
+        ),
+        SolveRealFormat::Binary32 => (
+            driver.alloc::<f32>(input_count.max(1))?,
+            driver.alloc::<f32>(state_count.max(1))?,
+            driver.alloc::<f32>(param_count.max(1))?,
+        ),
+    };
+    if param_count > 0 {
+        match &staged_p {
+            None => driver.copy_h2d(d_p, &model.parameters[..])?,
+            Some(staged) => driver.copy_h2d(d_p, staged)?,
+        }
     }
     driver.restore_previous_context()?;
     Ok(CudaGpuOdeModel {
         driver,
         _module: module,
         func,
+        real_format: blob.real_format,
+        y_integers: integers.y,
         d_y,
         d_p,
         d_out,
         input_count,
-        state_count: model.state_scalar_count(),
-        param_count: model.parameters.len(),
+        state_count,
+        param_count,
         initial_y: model.initial_y.to_vec(),
         visible_names: model.visible_names(),
     })
@@ -124,12 +180,13 @@ pub fn build_cuda_ode_model(
 /// Returns `final_y[i]` — the state of each trajectory at `t = dt * n_steps`.
 pub fn batch_euler_cuda(
     driver: &CudaDriver,
-    func: CUfunction,
+    kernel: GpuKernel,
     y0_batch: &[Vec<f64>],
     p_batch: &[Vec<f64>],
     dt: f64,
     n_steps: usize,
 ) -> Result<Vec<Vec<f64>>, MlirError> {
+    let func = kernel.require_binary64("batch_euler_cuda")?;
     let BatchShape {
         trajectories: n,
         states: n_states,
@@ -144,9 +201,9 @@ pub fn batch_euler_cuda(
     let mut host_y: Vec<Vec<f64>> = y0_batch.to_vec();
 
     for i in 0..n {
-        d_y.push(driver.alloc_f64(n_states.max(1))?);
-        d_p.push(driver.alloc_f64(n_params.max(1))?);
-        d_out.push(driver.alloc_f64(n_states.max(1))?);
+        d_y.push(driver.alloc::<f64>(n_states.max(1))?);
+        d_p.push(driver.alloc::<f64>(n_params.max(1))?);
+        d_out.push(driver.alloc::<f64>(n_states.max(1))?);
         streams.push(driver.stream_create()?);
         driver.copy_h2d(d_y[i], &host_y[i])?;
         driver.copy_h2d(d_p[i], &p_batch[i])?;
@@ -209,13 +266,15 @@ pub fn batch_euler_cuda(
 ///      After all steps: sync all streams → d2h d_y.
 pub fn batch_euler_cuda_device(
     driver: &CudaDriver,
-    deriv_func: CUfunction,
-    update_func: CUfunction,
+    deriv_kernel: GpuKernel,
+    update_kernel: GpuKernel,
     y0_batch: &[Vec<f64>],
     p_batch: &[Vec<f64>],
     dt: f64,
     n_steps: usize,
 ) -> Result<Vec<Vec<f64>>, MlirError> {
+    let deriv_func = deriv_kernel.require_binary64("batch_euler_cuda_device")?;
+    let update_func = update_kernel.require_binary64("batch_euler_cuda_device")?;
     let BatchShape {
         trajectories: n,
         states: n_states,
@@ -229,9 +288,9 @@ pub fn batch_euler_cuda_device(
     let mut streams: Vec<CUstream> = Vec::with_capacity(n);
 
     for i in 0..n {
-        let dy = driver.alloc_f64(n_states.max(1))?;
-        let dp = driver.alloc_f64(n_params.max(1))?;
-        let dx = driver.alloc_f64(n_states.max(1))?;
+        let dy = driver.alloc::<f64>(n_states.max(1))?;
+        let dp = driver.alloc::<f64>(n_params.max(1))?;
+        let dx = driver.alloc::<f64>(n_states.max(1))?;
         let st = driver.stream_create()?;
         driver.copy_h2d(dy, &y0_batch[i])?;
         driver.copy_h2d(dp, &p_batch[i])?;
