@@ -103,7 +103,7 @@ fn compile_or_skip(
 ) -> Option<rumoca_exec_mlir::CompiledMlirResidual> {
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(solve)
         .expect("test solve artifacts lower");
-    match exec_compile_derivative_rhs(solve, &artifacts, name) {
+    match exec_compile_derivative_rhs(solve, &artifacts, None, name) {
         Ok(c) => Some(c),
         Err(MlirError::ToolNotFound { tool, .. }) => {
             support::missing_cpu_tool(tool);

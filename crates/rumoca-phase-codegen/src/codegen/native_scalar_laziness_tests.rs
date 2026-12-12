@@ -140,7 +140,7 @@ fn image_sized_native_wgsl_is_extent_independent() {
 fn scalar_fallback_is_lazy_shared_and_matches_checked_projection() {
     let problem = image_family(12);
     let block =
-        super::solve_template_compute_block_json(&problem.continuous.derivative_rhs).unwrap();
+        super::solve_template_compute_block_json(&problem.continuous.derivative_rhs, None).unwrap();
     let legacy = block.get_attr("scalar_programs").unwrap();
     let projection = legacy
         .downcast_object_ref::<super::lazy_scalar_projection::LazyScalarProjection>()

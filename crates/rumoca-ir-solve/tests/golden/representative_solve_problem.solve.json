@@ -1,5 +1,5 @@
 {
-  "schema_version": 98,
+  "schema_version": 99,
   "layout": {
     "bindings": {
       "x": {
@@ -736,5 +736,12 @@
     "activation_parameter_indices": [
       4
     ]
+  },
+  "row_arithmetic": {
+    "real_format": "binary64",
+    "integer_domain": {
+      "minimum": -9223372036854775808,
+      "maximum": 9223372036854775807
+    }
   }
 }

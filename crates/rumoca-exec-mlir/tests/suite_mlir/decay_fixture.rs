@@ -111,6 +111,7 @@ pub(crate) fn decay_model() -> rumoca_ir_solve::SolveModel {
                 discrete: DiscreteSolveSystem::default(),
                 events: SolveEventPartition::default(),
                 clocks: SolveClockPartition::default(),
+                row_arithmetic: rumoca_ir_solve::SolveArithmeticProfile::BINARY64,
                 solve_layout: decay_solve_layout(),
             },
             pure_calls: rumoca_ir_solve::SolvePureCallTable::default(),

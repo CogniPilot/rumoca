@@ -58,8 +58,12 @@ fn literal_integer_capture_preserves_value_and_move_time() {
             ],
             1,
         );
-        let lowered = crate::lower_scalar_ops(&original.programs()[0], Some(&table))
-            .expect("literal checked Integer capture");
+        let lowered = crate::lower_scalar_ops(
+            &original.programs()[0],
+            Some(&table),
+            crate::AssertionLowering::TypedCall,
+        )
+        .expect("literal checked Integer capture");
         let projected =
             ScalarProgramBlock::with_output_indices(vec![lowered], vec![span(1405)], vec![0])
                 .unwrap();
@@ -97,7 +101,15 @@ fn overwritten_literal_integer_capture_remains_runtime_refusal() {
         ],
         0,
     );
-    assert!(crate::lower_scalar_ops(&original.programs()[0], Some(&table)).is_none());
+    // The refusal names the argument: the row's last write to it is a load.
+    assert_eq!(
+        crate::lower_scalar_ops(
+            &original.programs()[0],
+            Some(&table),
+            crate::AssertionLowering::TypedCall
+        ),
+        Err(crate::ScalarLoweringRefusal::RunTimeIntegerArgument { argument: 1 })
+    );
     for (input, expected) in [(-2.0, 0.0), (1.0, 1.0)] {
         let mut output = [f64::NAN];
         crate::eval_scalar_program_block_with_context(
@@ -121,7 +133,15 @@ fn invalid_literal_integer_capture_preserves_checked_domain_refusal() {
     let table = comparison_table();
     for value in [0.5, f64::NAN, f64::INFINITY, -4.0, 4.0] {
         let original = comparison_row(&table, vec![LinearOp::Const { dst: 0, value }], 0);
-        assert!(crate::lower_scalar_ops(&original.programs()[0], Some(&table)).is_none());
+        // A literal outside the Integer domain is not a run-time argument.
+        assert_eq!(
+            crate::lower_scalar_ops(
+                &original.programs()[0],
+                Some(&table),
+                crate::AssertionLowering::TypedCall
+            ),
+            Err(crate::ScalarLoweringRefusal::Other)
+        );
         let mut output = [f64::NAN];
         assert!(
             crate::eval_scalar_program_block_with_context(

@@ -7,6 +7,70 @@ pub enum SolveRealFormat {
     Binary64,
 }
 
+/// A finite constant that is too large for the issued Real format.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolveConstantOverflow {
+    pub value: f64,
+    pub format: SolveRealFormat,
+}
+
+/// How rows in a Real format treat subnormal values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SolveSubnormals {
+    /// IEEE 754 gradual underflow: a subnormal result is kept, never flushed
+    /// to zero, so every backend evaluates the same values.
+    Kept,
+}
+
+impl SolveRealFormat {
+    /// How rows in this format treat subnormals. Both formats keep them; a
+    /// backend whose hardware could flush them is told not to from this.
+    pub const fn subnormals(self) -> SolveSubnormals {
+        match self {
+            Self::Binary32 | Self::Binary64 => SolveSubnormals::Kept,
+        }
+    }
+
+    /// `value` as this format holds it: rounded to nearest, ties to even, and
+    /// stored exactly in an f64. A finite value beyond the format's range is
+    /// refused rather than turned into an infinity.
+    pub fn issue(self, value: f64) -> Result<f64, SolveConstantOverflow> {
+        match self {
+            Self::Binary64 => Ok(value),
+            Self::Binary32 => {
+                let rounded = value as f32;
+                if value.is_finite() && rounded.is_infinite() {
+                    return Err(SolveConstantOverflow {
+                        value,
+                        format: self,
+                    });
+                }
+                Ok(f64::from(rounded))
+            }
+        }
+    }
+
+    /// The largest finite value of this format (a clamp bound or sentinel).
+    #[must_use]
+    pub fn largest_finite(self) -> f64 {
+        match self {
+            Self::Binary32 => f64::from(f32::MAX),
+            Self::Binary64 => f64::MAX,
+        }
+    }
+
+    /// Whether `value` is exactly a value of this format (NaN included).
+    #[must_use]
+    pub fn represents(self, value: f64) -> bool {
+        match self {
+            Self::Binary64 => true,
+            Self::Binary32 => {
+                value.is_nan() || f64::from(value as f32).to_bits() == value.to_bits()
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct SolveIntegerDomain {
     minimum: i64,
@@ -454,6 +518,19 @@ impl std::error::Error for SolveTypeConstructionError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both Real formats keep subnormals, so no backend flushes them to zero.
+    #[test]
+    fn both_real_formats_keep_subnormals() {
+        assert_eq!(
+            SolveRealFormat::Binary64.subnormals(),
+            SolveSubnormals::Kept
+        );
+        assert_eq!(
+            SolveRealFormat::Binary32.subnormals(),
+            SolveSubnormals::Kept
+        );
+    }
 
     #[test]
     fn inactive_assertion_cells_preserve_exact_domains_and_wire_types() {

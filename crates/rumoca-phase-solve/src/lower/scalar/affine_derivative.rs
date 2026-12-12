@@ -118,8 +118,10 @@ impl<'dae> ScalarCompiler<'_, 'dae> {
         coefficient: solve::Reg,
         span: Span,
     ) -> Result<solve::Reg, LowerError> {
-        let max = self.constant(f64::MAX, span)?;
-        let min = self.constant(-f64::MAX, span)?;
+        // The finiteness bounds of the row format, not of binary64.
+        let largest = self.real_format().largest_finite();
+        let max = self.constant(largest, span)?;
+        let min = self.constant(-largest, span)?;
         let lower = self.binary(dae::BinaryOperator::GreaterEqual, coefficient, min, span)?;
         let upper = self.binary(dae::BinaryOperator::LessEqual, coefficient, max, span)?;
         let finite = self.binary(dae::BinaryOperator::And, lower, upper, span)?;

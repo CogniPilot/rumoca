@@ -106,7 +106,7 @@ fn every_language_prints_the_same_rule() {
     }
     assert!(prelude("fortran").is_none());
     assert_eq!(
-        mlir_call(true, "%d", "%x", "%y"),
+        mlir_call(true, "%d", "%x", "%y", "f64"),
         "%d = func.call @rumoca_real_min(%x, %y) : (f64, f64) -> f64"
     );
 }

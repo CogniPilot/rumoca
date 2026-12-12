@@ -1,8 +1,10 @@
 use crate::error::MlirError;
 use crate::libdevice::{find_libdevice, link_libdevice, ll_needs_libdevice};
 use crate::options::{MlirBackendOptions, MlirTarget};
-use rumoca_ir_solve::{SolveArtifacts, SolveProblem};
-use rumoca_phase_codegen::{render_solve_template_with_name, templates};
+use crate::render::render_mlir_text;
+use rumoca_ir_solve::{
+    SolveArtifacts, SolveProblem, SolvePureCallTable, SolveRealFormat, SolveSubnormals,
+};
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -19,6 +21,9 @@ pub struct GpuCompiledBlob {
     pub entry_point: String,
     pub target: MlirTarget,
     pub chip: String,
+    /// The real the kernel computes in, as the Solve problem issued it. Device
+    /// buffers for this kernel are allocated in this format.
+    pub real_format: SolveRealFormat,
 }
 
 impl GpuCompiledBlob {
@@ -37,20 +42,35 @@ impl GpuCompiledBlob {
 pub fn compile_to_gpu_blob(
     solve: &SolveProblem,
     artifacts: &SolveArtifacts,
+    pure_calls: Option<&SolvePureCallTable>,
     model_name: &str,
     opts: &MlirBackendOptions,
 ) -> Result<GpuCompiledBlob, MlirError> {
     match &opts.target {
         MlirTarget::GpuCuda => {
             let chip = opts.gpu_chip.clone().unwrap_or_else(|| "sm_75".to_string());
-            compile_cuda(solve, artifacts, model_name, &chip, opts)
+            let mlir_text = render_mlir_text(solve, artifacts, pure_calls, model_name)?;
+            compile_cuda(&mlir_text, &chip, solve.row_arithmetic.real_format(), opts)
         }
         MlirTarget::GpuRocm => {
+            // No row checks a binary32 GCN kernel against the CPU module yet, so
+            // binary32 is refused here rather than run unverified.
+            if solve.row_arithmetic.real_format() != SolveRealFormat::Binary64 {
+                return Err(MlirError::InvalidInput {
+                    operation: "compile_to_gpu_blob",
+                    message: format!(
+                        "{:?} rows are not supported on ROCm: no agreement row checks a GCN \
+                         kernel in that format against the CPU module",
+                        solve.row_arithmetic.real_format()
+                    ),
+                });
+            }
             let chip = opts
                 .gpu_chip
                 .clone()
                 .unwrap_or_else(|| "gfx906".to_string());
-            compile_rocm(solve, artifacts, model_name, &chip)
+            let mlir_text = render_mlir_text(solve, artifacts, pure_calls, model_name)?;
+            compile_rocm(&mlir_text, &chip, solve.row_arithmetic.real_format())
         }
         other => Err(MlirError::ToolNotFound {
             tool: "GPU target not supported by compile_to_gpu_blob",
@@ -72,22 +92,22 @@ pub fn compile_to_gpu_blob(
 /// internalised with `opt-18 --nvvm-reflect`.  If not found it returns
 /// `MlirError::LibdeviceNotFound` with install instructions.
 fn compile_cuda(
-    solve: &SolveProblem,
-    artifacts: &SolveArtifacts,
-    model_name: &str,
+    mlir_text: &str,
     chip: &str,
+    real_format: SolveRealFormat,
     opts: &MlirBackendOptions,
 ) -> Result<GpuCompiledBlob, MlirError> {
-    let mlir_text = render_solve_template_with_name(solve, artifacts, mlir_template()?, model_name)
-        .map_err(|e| MlirError::Template(e.to_string()))?;
-
+    // What the problem issued for subnormals, as llc names it.
+    let denormal_mode = match real_format.subnormals() {
+        SolveSubnormals::Kept => "ieee",
+    };
     let tmpdir = TempDir::new()?;
     let mlir_path = tmpdir.path().join("model.mlir");
     let opt_path = tmpdir.path().join("model_opt.mlir");
     let ll_path = tmpdir.path().join("model.ll");
     let ptx_path = tmpdir.path().join("model.ptx");
 
-    std::fs::write(&mlir_path, &mlir_text)?;
+    std::fs::write(&mlir_path, mlir_text)?;
 
     // Lower to LLVM dialect (same passes as CPU path).
     run_tool_gpu(
@@ -138,6 +158,12 @@ fn compile_cuda(
         Command::new("llc-18")
             .arg("--march=nvptx64")
             .arg(format!("--mcpu={chip}"))
+            // Subnormals as the Solve problem issued them (kept, so a binary32
+            // module agrees with the same rows on the CPU), pinned rather than
+            // left to the backend's default. libdevice's __CUDA_FTZ
+            // reflection reads 0 because no nvvm-reflect-ftz flag is set.
+            .arg(format!("--denormal-fp-math={denormal_mode}"))
+            .arg(format!("--denormal-fp-math-f32={denormal_mode}"))
             .arg("-filetype=asm")
             .arg(&llc_input)
             .arg("-o")
@@ -150,27 +176,27 @@ fn compile_cuda(
         entry_point: "eval_derivative".to_string(),
         target: MlirTarget::GpuCuda,
         chip: chip.to_string(),
+        real_format,
     })
 }
 
 /// Compile to AMDGPU ISA via: CPU MLIR template → mlir-opt (CPU lowering) →
 /// mlir-translate → inject amdgpu_kernel calling convention → llc (amdgcn) → GCN text.
 fn compile_rocm(
-    solve: &SolveProblem,
-    artifacts: &SolveArtifacts,
-    model_name: &str,
+    mlir_text: &str,
     chip: &str,
+    real_format: SolveRealFormat,
 ) -> Result<GpuCompiledBlob, MlirError> {
-    let mlir_text = render_solve_template_with_name(solve, artifacts, mlir_template()?, model_name)
-        .map_err(|e| MlirError::Template(e.to_string()))?;
-
+    let denormal_mode = match real_format.subnormals() {
+        SolveSubnormals::Kept => "ieee",
+    };
     let tmpdir = TempDir::new()?;
     let mlir_path = tmpdir.path().join("model.mlir");
     let opt_path = tmpdir.path().join("model_opt.mlir");
     let ll_path = tmpdir.path().join("model.ll");
     let gcn_path = tmpdir.path().join("model.s");
 
-    std::fs::write(&mlir_path, &mlir_text)?;
+    std::fs::write(&mlir_path, mlir_text)?;
 
     run_tool_gpu(
         "mlir-opt-18",
@@ -209,6 +235,9 @@ fn compile_rocm(
         Command::new("llc-18")
             .arg("--march=amdgcn")
             .arg(format!("--mcpu={chip}"))
+            // Subnormals as the Solve problem issued them, as on CUDA.
+            .arg(format!("--denormal-fp-math={denormal_mode}"))
+            .arg(format!("--denormal-fp-math-f32={denormal_mode}"))
             .arg("-filetype=asm")
             .arg(&ll_path)
             .arg("-o")
@@ -221,16 +250,8 @@ fn compile_rocm(
         entry_point: "eval_derivative".to_string(),
         target: MlirTarget::GpuRocm,
         chip: chip.to_string(),
+        real_format,
     })
-}
-
-fn mlir_template() -> Result<&'static str, MlirError> {
-    templates::builtin_target("mlir")
-        .and_then(|target| target.template_source("mlir.mlir.jinja"))
-        .ok_or(MlirError::MissingBuiltinTemplate {
-            target: "mlir",
-            template: "mlir.mlir.jinja",
-        })
 }
 
 /// Append the NVVM metadata that marks `fn_name` as a CUDA kernel.

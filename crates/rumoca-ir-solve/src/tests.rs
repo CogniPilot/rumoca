@@ -691,6 +691,7 @@ fn representative_solve_problem_fixture() -> SolveProblem {
         discrete: representative_discrete_system(),
         events: representative_event_partition(),
         clocks: representative_clock_partition(),
+        row_arithmetic: SolveArithmeticProfile::BINARY64,
     }
 }
 
@@ -2760,4 +2761,50 @@ fn scalar_output_cursor_preserves_dense_sparse_empty_and_overflow_placement() {
         ),
         Err(SolveProblemShapeContractError::OutputIndexOverflow { .. })
     ));
+}
+
+#[test]
+fn a_real_format_issues_a_constant_as_it_holds_it() {
+    let binary32 = SolveRealFormat::Binary32;
+    let tenth = binary32.issue(0.1).expect("0.1 fits binary32");
+    assert_eq!((tenth as f32).to_bits(), 0x3DCC_CCCD);
+    assert_ne!(tenth, 0.1, "binary32 rounds 0.1");
+    let subnormal = binary32.issue(1.0e-40).expect("a binary32 subnormal");
+    assert!(subnormal > 0.0 && (subnormal as f32).is_subnormal());
+    let overflow = binary32.issue(1.0e39).expect_err("1e39 is beyond binary32");
+    assert_eq!(overflow.value, 1.0e39);
+    assert!(binary32.issue(f64::INFINITY).unwrap().is_infinite());
+    assert!(binary32.issue(f64::NAN).unwrap().is_nan());
+    assert_eq!(SolveRealFormat::Binary64.issue(0.1), Ok(0.1));
+    assert!(binary32.represents(tenth) && !binary32.represents(0.1));
+    assert!(binary32.represents(-0.0) && binary32.represents(f64::NAN));
+    assert!(SolveRealFormat::Binary64.represents(0.1));
+}
+
+/// The first `Const` op found in a JSON Solve problem.
+fn first_constant(value: &mut serde_json::Value) -> Option<&mut serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.contains_key("Const") {
+                return map.get_mut("Const");
+            }
+            map.values_mut().find_map(first_constant)
+        }
+        serde_json::Value::Array(items) => items.iter_mut().find_map(first_constant),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_problem_refuses_a_row_constant_its_arithmetic_cannot_hold() {
+    let mut json: serde_json::Value = serde_json::from_str(REPRESENTATIVE_SOLVE_PROBLEM_GOLDEN)
+        .expect("valid SolveProblem golden JSON");
+    json["row_arithmetic"]["real_format"] = serde_json::json!("binary32");
+    serde_json::from_value::<SolveProblem>(json.clone())
+        .expect("the golden's constants are binary32 values");
+    first_constant(&mut json).expect("the golden has a constant")["value"] = serde_json::json!(0.1);
+    let error = serde_json::from_value::<SolveProblem>(json)
+        .expect_err("0.1 is not a binary32 value")
+        .to_string();
+    assert!(error.contains("is not a Binary32 value"), "{error}");
 }

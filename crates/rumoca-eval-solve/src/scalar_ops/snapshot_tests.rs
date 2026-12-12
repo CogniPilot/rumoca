@@ -19,7 +19,8 @@ fn assert_projection(values: &[f64], op: LinearOp, expected: &[f64]) {
         count: expected.len(),
         stride: 1,
     });
-    let projected = lower_scalar_ops(&program, None).expect("bounded primal projection");
+    let projected = lower_scalar_ops(&program, None, crate::AssertionLowering::TypedCall)
+        .expect("bounded primal projection");
     let span = rumoca_core::Span::from_offsets(
         rumoca_core::SourceId::from_source_name("snapshot_projection.mo"),
         0,
@@ -115,7 +116,7 @@ fn scalar_projection_snapshot_admission_is_compact_and_bounded() {
         lhs_stride: 1,
         rhs_stride: 0,
     };
-    assert!(lower_scalar_ops(&[op], None).is_none());
+    assert!(lower_scalar_ops(&[op], None, crate::AssertionLowering::TypedCall).is_err());
     let overflow = LinearOp::TensorBinary {
         dst_start: 0,
         op: BinaryOp::Add,
@@ -126,7 +127,7 @@ fn scalar_projection_snapshot_admission_is_compact_and_bounded() {
         lhs_stride: usize::MAX,
         rhs_stride: 1,
     };
-    assert!(lower_scalar_ops(&[overflow], None).is_none());
+    assert!(lower_scalar_ops(&[overflow], None, crate::AssertionLowering::TypedCall).is_err());
 }
 
 #[test]

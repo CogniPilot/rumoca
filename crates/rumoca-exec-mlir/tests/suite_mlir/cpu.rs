@@ -1,4 +1,5 @@
 mod benchmark_matmul;
+mod binary32;
 mod borrowed_matmul;
 mod compile_basic;
 mod implicit_euler;

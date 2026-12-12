@@ -50,5 +50,8 @@ pub fn compile_euler_update_ptx(chip: &str) -> Result<GpuCompiledBlob, MlirError
         entry_point: "euler_update_kernel".to_string(),
         target: MlirTarget::GpuCuda,
         chip: chip.to_string(),
+        // The Euler update kernel is written in f64: it accumulates state,
+        // which stays binary64 until the state-update card.
+        real_format: rumoca_ir_solve::SolveRealFormat::Binary64,
     })
 }

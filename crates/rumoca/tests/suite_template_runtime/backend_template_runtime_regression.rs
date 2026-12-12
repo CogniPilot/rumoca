@@ -2,6 +2,7 @@
 mod cuda_device_projection;
 mod cuda_ode_delays;
 mod cuda_ode_fixed_points;
+mod cuda_ode_function_operations;
 mod cuda_ode_initialization;
 mod cuda_ode_ladder;
 mod cuda_ode_lane_kernels;

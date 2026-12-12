@@ -421,7 +421,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
     ) -> Result<solve::Reg, LowerError> {
         let mut matches = self.constant(1.0, span)?;
         for (&runtime_index, &coordinate) in runtime_indices.iter().zip(coordinates) {
-            let modelica_index = self.constant(f64::from(coordinate + 1), span)?;
+            let modelica_index = self.integer_constant(f64::from(coordinate + 1), span)?;
             let axis_matches = self.binary(
                 dae::BinaryOperator::Equal,
                 runtime_index,
@@ -502,7 +502,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 ArrayUpdateAxis::ConstantMismatch
             });
         }
-        let modelica_index = self.constant(f64::from(coordinate + 1), span)?;
+        let modelica_index = self.integer_constant(f64::from(coordinate + 1), span)?;
         let matches = self.binary(
             dae::BinaryOperator::Equal,
             runtime_index,

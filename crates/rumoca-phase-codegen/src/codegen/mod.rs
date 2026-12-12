@@ -283,7 +283,8 @@ fn render_solve_context(
 
 struct PreparedSolveBlocks {
     value: Value,
-    scalar_derivative_programs: bool,
+    /// The derivative program that has no scalar expansion, when one has none.
+    unlowered_derivative: Option<solve_lazy::UnloweredRow>,
 }
 
 fn solve_template_blocks_value(
@@ -294,25 +295,25 @@ fn solve_template_blocks_value(
     let pure_calls = handle.inlined_pure_calls();
     let derivative_scalar =
         solve_lazy::scalar_lowered_block(&solve_problem.continuous.derivative_rhs, pure_calls)?;
-    let scalar_derivative_programs = derivative_scalar.is_some();
+    let unlowered_derivative = derivative_scalar.as_ref().err().copied();
     let initialization = solve_lazy::initialization_blocks(solve_problem, pure_calls)?;
     let value = minijinja::context! {
         continuous => solve_lazy::continuous_blocks(minijinja::context! {
-            implicit_rhs => solve_template_compute_block_json(&solve_problem.continuous.implicit_rhs)?,
-            residual => solve_template_compute_block_json(&solve_problem.continuous.residual)?,
-            derivative_rhs => solve_template_compute_block_json(&solve_problem.continuous.derivative_rhs)?,
+            implicit_rhs => solve_template_compute_block_json(&solve_problem.continuous.implicit_rhs, Some(handle.clone()))?,
+            residual => solve_template_compute_block_json(&solve_problem.continuous.residual, Some(handle.clone()))?,
+            derivative_rhs => solve_template_compute_block_json(&solve_problem.continuous.derivative_rhs, Some(handle.clone()))?,
             // The same rows with single-lane tensor register ops lowered to
             // scalar ops, for templates that render scalar ops only. Absent
             // (none) when a program holds an op no scalar template renders.
             derivative_rhs_scalar => match derivative_scalar {
-                Some(block) => solve_template_compute_block_json(&block)?,
-                None => Value::from(()),
+                Ok(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
+                Err(_) => Value::from(()),
             },
             // Exact algebraic refresh for pure-RHS targets: render before
             // `derivative_rhs` so every algebraic `y` slot it reads is set.
             // Absent (none) unless every algebraic slot has an exact assignment.
             algebraic_assignments => match solve_lazy::explicit_algebraic_assignment_block(solve_problem, pure_calls)? {
-                Some(block) => solve_template_compute_block_json(&block)?,
+                Some(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
                 None => Value::from(()),
             },
         }, handle.clone()),
@@ -321,13 +322,13 @@ fn solve_template_blocks_value(
         // targets without an initialization solver: render as
         // `init_params(p)`. Absent (none) when there are none.
         parameter_initialization => match initialization.parameters {
-            Some(block) => solve_template_compute_block_json(&block)?,
+            Some(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
             None => Value::from(()),
         },
         // Explicit state starts computed from parameters, rendered as
         // `init_state(p)`; absent (none) when there are none.
         state_initialization => match initialization.states {
-            Some(block) => solve_template_compute_block_json(&block)?,
+            Some(block) => solve_template_compute_block_json(&block, Some(handle.clone()))?,
             None => Value::from(()),
         },
         // Per-lane execution view (exact-assignment refresh, events, delays,
@@ -340,13 +341,13 @@ fn solve_template_blocks_value(
         state_manifold => me_projection::StateManifoldBlocks::value(handle.clone()),
         artifacts => minijinja::context! {
             continuous => minijinja::context! {
-                implicit_jacobian_v => solve_template_compute_block_json(&artifacts.continuous.implicit_jacobian_v)?,
+                implicit_jacobian_v => solve_template_compute_block_json(&artifacts.continuous.implicit_jacobian_v, Some(handle.clone()))?,
             },
         },
     };
     Ok(PreparedSolveBlocks {
         value,
-        scalar_derivative_programs,
+        unlowered_derivative,
     })
 }
 
@@ -438,7 +439,14 @@ impl minijinja::value::Object for LazyDerivativeNodesValue {
     }
 }
 
-fn solve_template_compute_block_json(block: &solve::ComputeBlock) -> Result<Value, CodegenError> {
+/// The renderer whose pure-call owners a block's scalar-only views inline;
+/// `None` when the block has no such owner (its `PureCall` rows then refuse).
+type PureCallSource = Option<solve_lazy::SolveRenderHandle>;
+
+fn solve_template_compute_block_json(
+    block: &solve::ComputeBlock,
+    calls: PureCallSource,
+) -> Result<Value, CodegenError> {
     lazy_scalar_projection::validate(block)?;
     let block = std::sync::Arc::new(block.clone());
     let uses_linear_solve = block.uses_linear_solve_component();
@@ -455,14 +463,31 @@ fn solve_template_compute_block_json(block: &solve::ComputeBlock) -> Result<Valu
         output_count => output_count,
         tensor_node_count => block.tensor_node_count(),
         scalar_programs_use_linear_solve_component => uses_linear_solve,
-        mlir_partition => partition_view(block.clone(), render_solve::DenseFallback::SkipNative),
-        ..partition_view(block, render_solve::DenseFallback::Include),
+        // MLIR prints scalar ops only: its rows arrive through the shared
+        // scalar lowering, never as tensor ops or calls.
+        mlir_partition => partition_view(
+            block.clone(),
+            render_solve::DenseFallback::SkipNative,
+            RowForm::Scalar(calls),
+        ),
+        ..partition_view(block, render_solve::DenseFallback::Include, RowForm::AsIssued),
     })
+}
+
+/// How a partition's fallback rows reach the template.
+#[derive(Clone)]
+enum RowForm {
+    /// As Solve IR issued them (tensor register ops and calls included).
+    AsIssued,
+    /// Lowered by `rumoca_eval_solve::lower_scalar_ops`; a row it cannot
+    /// lower is refused with a named reason.
+    Scalar(PureCallSource),
 }
 
 fn partition_view(
     block: std::sync::Arc<solve::ComputeBlock>,
     fallback: render_solve::DenseFallback,
+    rows: RowForm,
 ) -> Value {
     const KEYS: &[&str] = &[
         "fallback_programs",
@@ -477,11 +502,9 @@ fn partition_view(
         if !KEYS.contains(&key) {
             return None;
         }
-        match cached.get_or_init(|| partition_json(&block, fallback)) {
+        match cached.get_or_init(|| partition_json(&block, fallback, &rows)) {
             Ok(value) => value.get_attr(key).ok(),
-            Err(error) => Some(Value::from(
-                render_err(error.to_string()).with_source(error.clone()),
-            )),
+            Err(error) => Some(Value::from(dae_diagnostics::located_render_error(error))),
         }
     })
 }
@@ -489,11 +512,22 @@ fn partition_view(
 fn partition_json(
     block: &solve::ComputeBlock,
     fallback: render_solve::DenseFallback,
+    rows: &RowForm,
 ) -> Result<Value, CodegenError> {
     let partition = render_solve::template_partition(block, fallback)?;
-    let fallback_programs = Value::from_object(render_solve::SolveRowsValue::new(
-        partition.fallback_programs,
-    ));
+    let fallback_programs = match rows {
+        RowForm::AsIssued => partition.fallback_programs,
+        RowForm::Scalar(calls) => solve_lazy::scalar_lowered_rows(
+            partition.fallback_programs,
+            &partition.fallback_program_spans,
+            calls
+                .as_ref()
+                .and_then(solve_lazy::SolveRenderHandle::inlined_pure_calls),
+            "mlir",
+        )?,
+    };
+    let fallback_programs =
+        Value::from_object(render_solve::SolveRowsValue::new(fallback_programs));
     let scalar_fallback_rows = Value::from_object(render_solve::SolveScalarFallbackRowsValue::new(
         partition.scalar_fallback_rows,
     ));
@@ -815,6 +849,9 @@ fn register_template_filters(env: &mut Environment<'static>) {
     env.add_filter("xml_escape", xml_escape_filter);
     env.add_filter("xs_double", xs_double_filter);
     env.add_filter("c_hex_real", c_hex_real);
+    // An MLIR float attribute in the issued row format: binary64 prints the
+    // value as it always has; binary32 prints its exact bit pattern.
+    env.add_filter("mlir_real", mlir_real_filter);
     // Declared-range decisions in a target's own numeric domain: a template
     // picks the domain its type denotes, Rust owns whether that bound is
     // unbounded (`none`), representable (literal text), or unrepresentable
@@ -1561,3 +1598,23 @@ pub use algorithm_code_renderer::AlgorithmCodeTemplateRenderer;
 pub use solve_block_renderer::SolveBlockTemplateRenderer;
 pub use solve_renderer::SolveTemplateRenderer;
 use solve_renderer::solve_render_context_value;
+
+/// An MLIR float attribute for a row constant in the issued format. Binary64
+/// returns the value unchanged, so binary64 renders keep their text. Binary32
+/// prints the exact bit pattern (`0x3DCCCCCD`), which MLIR reads as the bits
+/// themselves; Solve IR issued the constant as a binary32 value already, and a
+/// value that is not one is refused rather than rounded here.
+fn mlir_real_filter(value: Value, bits: u32) -> Result<Value, minijinja::Error> {
+    if bits == 64 {
+        return Ok(value);
+    }
+    let real = f64::try_from(value.clone())
+        .map_err(|_| render_err(format!("mlir_real expects a Real constant, found {value}")))?;
+    let narrow = real as f32;
+    if bits != 32 || !(real.is_nan() || f64::from(narrow).to_bits() == real.to_bits()) {
+        return Err(render_err(format!(
+            "unsupported-feature:mlir.real-constant: {real} is not a binary{bits} value"
+        )));
+    }
+    Ok(Value::from(format!("0x{:08X}", narrow.to_bits())))
+}

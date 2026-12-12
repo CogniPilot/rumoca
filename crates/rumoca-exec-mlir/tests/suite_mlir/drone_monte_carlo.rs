@@ -49,7 +49,7 @@ fn compile_to_gpu_blob(
 ) -> Result<GpuCompiledBlob, MlirError> {
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts(solve)
         .expect("test solve artifacts lower");
-    backend_compile_to_gpu_blob(solve, &artifacts, model_name, opts)
+    backend_compile_to_gpu_blob(solve, &artifacts, None, model_name, opts)
 }
 
 // ─── Model construction ───────────────────────────────────────────────────────
@@ -188,6 +188,7 @@ fn drone_prepared_model(m: f64, j: f64, f: f64, g: f64) -> rumoca_ir_solve::Solv
                 discrete: DiscreteSolveSystem::default(),
                 events: SolveEventPartition::default(),
                 clocks: SolveClockPartition::default(),
+                row_arithmetic: rumoca_ir_solve::SolveArithmeticProfile::BINARY64,
                 solve_layout: SolveLayout {
                     variable_declarations: Vec::new(),
                     variable_storage_runs: Vec::new(),
@@ -305,9 +306,7 @@ fn drone_monte_carlo_gpu() {
     };
 
     let cuda_module = driver.load_ptx(&blob.device_ir).expect("load PTX");
-    let func = driver
-        .get_function(cuda_module, &blob.entry_point)
-        .expect("get function");
+    let func = driver.kernel(cuda_module, &blob).expect("get kernel");
 
     // Generate Monte Carlo parameter samples (deterministic LCG for reproducibility).
     let _ = J; // used in p_batch below
@@ -444,15 +443,15 @@ fn drone_monte_carlo_gpu_device_euler() {
         .load_ptx(&deriv_blob.device_ir)
         .expect("load derivative PTX");
     let deriv_func = driver
-        .get_function(deriv_module, &deriv_blob.entry_point)
-        .expect("get deriv fn");
+        .kernel(deriv_module, &deriv_blob)
+        .expect("get deriv kernel");
 
     let update_module = driver
         .load_ptx(&update_blob.device_ir)
         .expect("load euler update PTX");
     let update_func = driver
-        .get_function(update_module, &update_blob.entry_point)
-        .expect("get update fn");
+        .kernel(update_module, &update_blob)
+        .expect("get update kernel");
 
     // Generate deterministic Monte Carlo samples.
     let mut rng_state: u64 = 0xdeadbeef;

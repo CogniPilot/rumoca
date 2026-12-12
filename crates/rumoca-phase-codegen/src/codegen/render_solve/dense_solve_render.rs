@@ -135,7 +135,9 @@ pub(in crate::codegen) fn render_matmul_mlir_function(
     node: Value,
     node_id: Value,
     output_offset: Value,
+    bits: u32,
 ) -> Result<String, minijinja::Error> {
+    binary64_dense_node("MatMul", bits)?;
     let id = required_usize_arg(&node_id, "MatMul node_id")?;
     let offset = required_usize_arg(&output_offset, "MatMul output_offset")?;
 
@@ -463,7 +465,9 @@ pub(in crate::codegen) fn render_linsolve_mlir_function(
     node: Value,
     node_id: Value,
     output_offset: Value,
+    bits: u32,
 ) -> Result<String, minijinja::Error> {
+    binary64_dense_node("LinSolve", bits)?;
     let id = required_usize_arg(&node_id, "LinSolve node_id")?;
     let offset = required_usize_arg(&output_offset, "LinSolve output_offset")?;
 
@@ -658,7 +662,8 @@ fn emit_one_linear_op_mlir(
             format!("%{pfx}_r{rhs}"),
         );
         if matches!(op_name.as_str(), "Min" | "Max") {
-            let call = super::super::real_extremum::mlir_call(op_name == "Min", &dst, &lhs, &rhs);
+            let call =
+                super::super::real_extremum::mlir_call(op_name == "Min", &dst, &lhs, &rhs, "f64");
             out.push_str(&format!("    {call}\n"));
         } else {
             let mop = binary_to_mlir_op(&op_name).ok_or_else(|| {
@@ -866,4 +871,15 @@ pub(in crate::codegen) fn render_solve_row_output_wgsl_function(
         .ok_or_else(|| render_err("solve row output ordinal must be a non-negative integer"))?;
     let cfg = SolveRowCConfig::from_value(&config);
     render_solve_row_output_for(&row, output_ordinal, &cfg, SolveRowDialect::Wgsl)
+}
+
+/// The dense MLIR printers print binary64 only; a binary32 problem with a
+/// dense node is refused by name rather than printed in the wrong type.
+fn binary64_dense_node(node: &str, bits: u32) -> Result<(), minijinja::Error> {
+    if bits == 64 {
+        return Ok(());
+    }
+    Err(render_err(format!(
+        "unsupported-feature:mlir.binary{bits}.{node}: dense MLIR nodes print binary64 only"
+    )))
 }
