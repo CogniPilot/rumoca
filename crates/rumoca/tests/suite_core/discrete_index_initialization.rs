@@ -3,6 +3,7 @@
 //! so the index equation must be settled before the algebraic row reads it.
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, eval_dae_at, simulate_dae_with_diagnostics};
+use rumoca_solver::SimExecutionPolicy;
 
 const SOURCE: &str = r#"
 model Selected
@@ -51,6 +52,81 @@ equation
     cnt = pre(cnt) + 1;
   end when;
 end StartFromParameter;
+"#;
+
+/// A discrete Integer defined by a call of a pure function of constants,
+/// read as an index by a continuous row: once directly, once through a
+/// second call, and once as the first result of a tuple-valued call.
+const CALLED: &str = r#"
+package Called
+  function pick1
+    input Real a;
+    output Integer i;
+  algorithm
+    i := if a > 2.0 then 3 else 1;
+  end pick1;
+  function pick
+    input Real a;
+    output Integer i;
+    output Real y;
+  algorithm
+    i := if a > 2.0 then 3 else 1;
+    y := a;
+  end pick;
+  function read
+    input Real v[3];
+    input Integer i;
+    output Real r;
+  algorithm
+    r := v[i];
+  end read;
+  model Direct
+    constant Real v[3] = {10.0, 20.0, 30.0};
+    Integer i;
+    Real r;
+  equation
+    i = pick1(2.5);
+    r = v[i];
+  end Direct;
+  model ThroughCall
+    Integer i;
+    Real r;
+  equation
+    i = pick1(2.5);
+    r = read({10.0, 20.0, 30.0}, i);
+  end ThroughCall;
+  function checked
+    input Real a;
+    output Integer i;
+  algorithm
+    assert(a < 2.0, "checked needs a below 2");
+    i := 1;
+  end checked;
+  model Faulting
+    Integer i;
+    Real r;
+  equation
+    i = checked(2.5);
+    r = 1.0*i;
+  end Faulting;
+  model FromParameter
+    constant Real v[3] = {10.0, 20.0, 30.0};
+    parameter Real a = 2.5;
+    Integer i;
+    Real r;
+  equation
+    i = pick1(a);
+    r = v[i];
+  end FromParameter;
+  model TupleCall
+    Integer i;
+    Real y;
+    Real r;
+  equation
+    (i, y) = pick(2.5);
+    r = read({10.0, 20.0, 30.0}, i);
+  end TupleCall;
+end Called;
 "#;
 
 fn solver_value(report: &rumoca_sim::EvalAtReport, name: &str) -> f64 {
@@ -157,5 +233,116 @@ fn the_pre_of_a_seeded_target_keeps_the_start_an_overridden_parameter_gives() {
             "first for n = {n:?}"
         );
         assert_eq!(initial_value(&result, "cnt"), cnt, "cnt for n = {n:?}");
+    }
+}
+
+/// `i = pick1(2.5)` reads no coordinate, so it holds at t = 0 like `k2 = k`
+/// (MLS 3.7 §8.6): the first algebraic refresh reads `v[3]`, not the
+/// declaration default `v[0]`, which the one-based check refuses.
+#[test]
+fn a_discrete_index_defined_by_a_pure_call_is_settled_at_initialization() {
+    for model in ["Direct", "ThroughCall", "TupleCall"] {
+        let qualified = format!("Called.{model}");
+        let compiled = Compiler::new()
+            .model(&qualified)
+            .compile_str(CALLED, "Called.mo")
+            .unwrap_or_else(|error| panic!("{qualified} compiles: {error:?}"));
+        // the compiled backend (Cranelift) and the Solve-IR interpreter both
+        // run the seeded call
+        for execution_policy in [
+            SimExecutionPolicy::NativeRequired,
+            SimExecutionPolicy::Interpreter,
+        ] {
+            let options = SimOptions {
+                t_end: 0.01,
+                dt: Some(0.01),
+                execution_policy,
+                ..SimOptions::default()
+            };
+            let result =
+                simulate_dae_with_diagnostics(&compiled.dae, &options).unwrap_or_else(|error| {
+                    panic!("{qualified} initializes ({execution_policy:?}): {error}")
+                });
+            assert_eq!(
+                initial_value(&result, "i"),
+                3.0,
+                "{qualified} i at t = 0 ({execution_policy:?})"
+            );
+            assert_eq!(
+                initial_value(&result, "r"),
+                30.0,
+                "{qualified} r at t = 0 ({execution_policy:?})"
+            );
+        }
+        let options = SimOptions {
+            t_end: 0.01,
+            dt: Some(0.01),
+            ..SimOptions::default()
+        };
+        let probe = eval_dae_at(&compiled.dae, &options, &[], 0.0).unwrap();
+        assert!(
+            probe.report.error.is_none(),
+            "{qualified} probe: {:?}",
+            probe.report.error
+        );
+        assert_eq!(
+            solver_value(&probe.report, "r"),
+            30.0,
+            "{qualified} probe r"
+        );
+    }
+}
+
+/// A seeded call whose callee asserts fails initialization with the callee's
+/// own message, on both executors, as the event pass reports it when the row
+/// is not seeded.
+#[test]
+fn a_seeded_call_that_asserts_reports_the_callee_message() {
+    let compiled = Compiler::new()
+        .model("Called.Faulting")
+        .compile_str(CALLED, "Called.mo")
+        .unwrap_or_else(|error| panic!("Called.Faulting compiles: {error:?}"));
+    for execution_policy in [
+        SimExecutionPolicy::NativeRequired,
+        SimExecutionPolicy::Interpreter,
+    ] {
+        let options = SimOptions {
+            t_end: 0.01,
+            dt: Some(0.01),
+            execution_policy,
+            ..SimOptions::default()
+        };
+        let Err(error) = simulate_dae_with_diagnostics(&compiled.dae, &options) else {
+            panic!("Called.Faulting must fail its assertion ({execution_policy:?})");
+        };
+        let message = format!("{error:#}");
+        eprintln!("Called.Faulting ({execution_policy:?}): {message}");
+        assert!(
+            message.contains("checked needs a below 2"),
+            "({execution_policy:?}) {message}"
+        );
+    }
+}
+
+/// The seeded call reads a parameter: its read set is the parameter's slot,
+/// so the run's value (`a = 1.0` selects index 1), not the declared default,
+/// decides the seed.
+#[test]
+fn a_seeded_call_reads_the_run_parameter() {
+    let compiled = Compiler::new()
+        .model("Called.FromParameter")
+        .compile_str(CALLED, "Called.mo")
+        .unwrap_or_else(|error| panic!("Called.FromParameter compiles: {error:?}"));
+    for (a, i, r) in [(None, 3.0, 30.0), (Some(1.0), 1.0, 10.0)] {
+        let options = SimOptions {
+            t_end: 0.01,
+            dt: Some(0.01),
+            param_overrides: a.map(|a| ("a".into(), a)).into_iter().collect(),
+            ..SimOptions::default()
+        };
+        let result = simulate_dae_with_diagnostics(&compiled.dae, &options)
+            .unwrap_or_else(|error| panic!("a = {a:?} initializes: {error}"));
+        assert_eq!(initial_value(&result, "i"), i, "i at t = 0 for a = {a:?}");
+        assert_eq!(initial_value(&result, "r"), r, "r at t = 0 for a = {a:?}");
     }
 }

@@ -138,7 +138,15 @@ fn collect_record_equation_owners(
             continue;
         };
         let plan = &record_equations[&row];
-        let mut dependencies = current_discrete_dependencies(flat, rhs, roles);
+        // A record-value equation holds its values, which may sit on either
+        // side; any other reads its right side.
+        let mut dependencies = match &plan.aggregate {
+            RecordAggregate::Whole => current_discrete_dependencies(flat, rhs, roles),
+            RecordAggregate::Values(values) => values
+                .iter()
+                .flat_map(|value| current_discrete_dependencies(flat, value, roles))
+                .collect(),
+        };
         // A record-to-record equation reads its source fields by coordinate.
         dependencies.extend(plan.fields.iter().filter_map(|field| match &field.value {
             RecordEquationFieldValue::Coordinate(source)

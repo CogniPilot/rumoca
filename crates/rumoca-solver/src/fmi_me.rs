@@ -83,6 +83,7 @@ mod tests;
 /// (SPEC_0044 §6).
 mod trace;
 mod validation;
+pub mod work_counts;
 
 pub use integrator::{
     MeAcceptedStep, MeAdvanceRequest, MeCartesianPartition, MeContinuousPoint, MeDerivativeHandle,
@@ -98,6 +99,7 @@ pub use session::{
     MeAdvanceOutcome, MeComponentHost, MeOutputCursor, MePluginArity, MeRetainedComponent,
     MeSessionError, MeSessionLoss, MeSessionOptions, MeSessionOptionsInput, MeSimulationSession,
 };
+pub use work_counts::{MeWorkCounts, MeWorkCountsSink};
 
 use std::rc::Rc;
 

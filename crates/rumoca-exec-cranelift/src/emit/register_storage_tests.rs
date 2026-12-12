@@ -18,7 +18,7 @@ fn allocates_register_tape(row: &[LinearOp]) -> bool {
     builder.append_block_params_for_function_params(entry);
     builder.switch_to_block(entry);
     builder.seal_block(entry);
-    scratch::enter(&mut builder);
+    let _frame = scratch::enter(&mut builder);
     let allocated = create_row_register_tape(&mut builder, types::I64, row)
         .expect("native register storage")
         .is_some();

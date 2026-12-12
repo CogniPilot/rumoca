@@ -28,20 +28,10 @@ pub(super) fn lower_record_equation<'dae>(
     };
     let generated =
         dae::DaeProvenance::generated(dae::DaeGeneration::RecordEquationProjection, equation.span)?;
-    let shared = plan
-        .fields
-        .iter()
-        .any(|field| {
-            matches!(
-                field.value,
-                RecordEquationFieldValue::AggregateProjection(_)
-            )
-        })
-        .then(|| lower_expression(construction, coordinates, functions, rhs, None))
-        .transpose()?;
+    let shared = lower_record_aggregate(construction, coordinates, functions, plan, rhs)?;
     let discrete_owner = record_discrete_owner(coordinates, plan, discrete.as_mut(), owner)?;
     for field in &plan.fields {
-        let value = record_field_value(construction, coordinates, field, shared, generated)?;
+        let value = record_field_value(construction, coordinates, field, &shared, generated)?;
         match (
             coordinates[&field.target],
             discrete.as_mut(),
@@ -129,18 +119,68 @@ fn record_discrete_owner<'dae>(
         .owner(owner, targets, coordinates, discrete.topology)
 }
 
+/// The lowered values a record equation's projections read: the whole right
+/// side for [`RecordAggregate::Whole`], or each of the plan's
+/// [`RecordAggregate::Values`] in order.
+struct LoweredAggregate<'dae> {
+    whole: Option<dae::ExprId<'dae>>,
+    values: Vec<dae::ExprId<'dae>>,
+}
+
+/// Lower the plan's aggregate once: the whole right side when a field
+/// projects it, or each of the plan's record values.
+fn lower_record_aggregate<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    coordinates: &HashMap<VarName, Coordinate<'dae>>,
+    functions: &FunctionRegistry<'_, 'dae>,
+    plan: &RecordEquationPlan,
+    rhs: &Expression,
+) -> Result<LoweredAggregate<'dae>, dae::DaeConstructionError> {
+    match &plan.aggregate {
+        RecordAggregate::Whole => Ok(LoweredAggregate {
+            whole: plan
+                .fields
+                .iter()
+                .any(|field| {
+                    matches!(
+                        field.value,
+                        RecordEquationFieldValue::AggregateProjection(_)
+                    )
+                })
+                .then(|| lower_expression(construction, coordinates, functions, rhs, None))
+                .transpose()?,
+            values: Vec::new(),
+        }),
+        RecordAggregate::Values(values) => Ok(LoweredAggregate {
+            whole: None,
+            values: values
+                .iter()
+                .map(|value| lower_expression(construction, coordinates, functions, value, None))
+                .collect::<Result<_, _>>()?,
+        }),
+    }
+}
+
 /// The value one field equation equates its target with.
 fn record_field_value<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     coordinates: &HashMap<VarName, Coordinate<'dae>>,
     field: &RecordEquationFieldPlan,
-    aggregate: Option<dae::ExprId<'dae>>,
+    aggregate: &LoweredAggregate<'dae>,
     generated: dae::DaeProvenance,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     match &field.value {
         RecordEquationFieldValue::AggregateProjection(projection) => lower_record_projection(
             construction,
-            aggregate.expect("an aggregate record field reads one lowered aggregate value"),
+            aggregate
+                .whole
+                .expect("an aggregate record field reads one lowered aggregate value"),
+            projection,
+            generated,
+        ),
+        RecordEquationFieldValue::ValueProjection { value, projection } => lower_record_projection(
+            construction,
+            aggregate.values[*value],
             projection,
             generated,
         ),

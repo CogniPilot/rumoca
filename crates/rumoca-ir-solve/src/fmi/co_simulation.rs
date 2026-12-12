@@ -305,6 +305,54 @@ mod tests {
     }
 
     #[test]
+    fn the_c_view_applies_the_target_adaptive_method_and_tolerance() {
+        let component = super::super::FmiComponent::construct(crate::SolveModel::default(), vec![])
+            .expect("empty component");
+        let accuracy = serde_json::from_value(serde_json::json!({
+            "adaptive_method": "bogacki_shampine32",
+            "integration_tolerance": 1e-5,
+        }))
+        .expect("accuracy settings");
+        let view = component
+            .into_codegen_view()
+            .try_c()
+            .expect("C view")
+            .with_co_simulation_accuracy(accuracy);
+
+        let serialized = serde_json::to_value(&view).expect("serialize C view");
+        let plan = &serialized["co_simulation"];
+        assert_eq!(plan["method"], "BogackiShampine32");
+        assert_eq!(plan["substep"], "ErrorControlled");
+        assert_eq!(plan["controller"]["default_tolerance"], 1e-5);
+        assert_eq!(plan["adaptive_step"]["first_end_stage"], 2);
+        assert!(view.has_endpoint_derivative());
+    }
+
+    #[test]
+    fn adaptive_plan_records_the_first_stage_at_the_endpoint() {
+        let pair = AdaptiveStepPlan::DORMAND_PRINCE;
+        let plan = AdaptiveStepPlan::construct(
+            pair.stage_weights,
+            pair.stage_times,
+            pair.error_estimate_weights,
+        );
+
+        assert_eq!(plan.first_end_stage, 4);
+        assert_eq!(plan.stage_times[plan.first_end_stage..], [1.0, 1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "stage < first_end_stage || time == 1.0")]
+    fn adaptive_plan_rejects_an_interior_stage_after_the_endpoint() {
+        let pair = AdaptiveStepPlan::BOGACKI_SHAMPINE;
+        AdaptiveStepPlan::construct(
+            pair.stage_weights,
+            &[1.0, 0.75, 1.0],
+            pair.error_estimate_weights,
+        );
+    }
+
+    #[test]
     fn a_target_can_set_the_adaptive_default_tolerance() {
         let accuracy =
             serde_json::from_value(serde_json::json!({"integration_tolerance": 1e-5})).unwrap();

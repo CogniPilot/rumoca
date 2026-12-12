@@ -100,10 +100,14 @@ static int {{ stem }}_tangent_checks(ModelInstance* m, const double* seed, doubl
 static int {{ stem }}_total_tangent(ModelInstance* m, double* seed,
                              double* rhs, double* scratch, double* implicit_work,
                              size_t* implicit_sizes) {
-    (void)scratch; (void)implicit_work; (void)implicit_sizes;
+    (void)seed; (void)rhs; (void)scratch; (void)implicit_work; (void)implicit_sizes;
     if (!m{% if tangent.seed_len > 0 %} || !seed{% endif %}{% if tangent.state_len > 0 %} || !rhs{% endif %}{% if tangent.assignments|length > 0 or tangent.implicit.present or tangent.consistency.present %} || !scratch{% endif %}{% if tangent.implicit.present or tangent.consistency.present %} || !implicit_work{% endif %}{% if tangent.implicit.present %} || !implicit_sizes{% endif %}) return -1;
+{#- A component without a seed or without states has no loop to emit: an
+    unsigned counter below 0 is a -Wtype-limits error under -Wextra. #}
+{%- if tangent.seed_len > 0 %}
     for (size_t k=0; k<{{ tangent.seed_len }}; ++k)
         if (!isfinite(seed[k])) return -1;
+{%- endif %}
 {%- if tangent.implicit.present %}
     if ({{ stem }}_implicit_tangent(m, seed, scratch, implicit_work, implicit_sizes) != 0) return -1;
 {%- endif %}
@@ -113,8 +117,10 @@ static int {{ stem }}_total_tangent(ModelInstance* m, double* seed,
     if ({{ stem }}_tangent_assign_{{ segment_id }}_{{ loop.index0 }}(m, seed, scratch) != 0) return -1;
 {%- endfor %}
     /* Validate the entire simultaneous result before overwriting any seed. */
+{%- if segment.targets|length > 0 %}
     for (size_t k=0; k<{{ segment.targets|length }}; ++k)
         if (!isfinite(scratch[k])) return -1;
+{%- endif %}
 {%- for target in segment.targets %}
     seed[{{ target }}] = scratch[{{ loop.index0 }}];
 {%- endfor %}
@@ -139,8 +145,10 @@ static int {{ stem }}_total_tangent(ModelInstance* m, double* seed,
 {%- for body in tangent.rhs.programs %}
     if ({{ stem }}_tangent_rhs_{{ loop.index0 }}(m, seed, rhs) != 0) return -1;
 {%- endfor %}
+{%- if tangent.state_len > 0 %}
     for (size_t k=0; k<{{ tangent.state_len }}; ++k)
         if (!isfinite(rhs[k])) return -1;
+{%- endif %}
     return 0;
 }
 {%- endmacro %}

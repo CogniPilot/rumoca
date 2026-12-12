@@ -162,6 +162,12 @@ impl ProgramHelpers {
         std::iter::once(&self.linked).chain(self.directional.iter())
     }
 
+    /// Whether any value-form helper can record a trial fault: its module then
+    /// declares the trial-fault global the failed check writes.
+    pub(crate) fn records_trial_faults(&self) -> bool {
+        self.links().any(|linked| !linked.trial_faults.is_empty())
+    }
+
     pub(crate) fn math_imports(&self) -> Vec<MathImport> {
         self.links()
             .flat_map(|linked| linked.math_imports.iter().copied())

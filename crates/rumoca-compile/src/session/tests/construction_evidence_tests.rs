@@ -40,7 +40,12 @@ fn construction_result_preserves_current_wire_balance_selections_and_refusals() 
         let expected = baseline(case);
         let actual = match result {
             Ok(result) => {
-                let (dae, balance, selections) = result.into_parts();
+                let rumoca_phase_dae::DaeConstructionParts {
+                    dae,
+                    balance_detail: balance,
+                    structural_selections: selections,
+                    ..
+                } = result.into_parts();
                 let (independent_balance, independent_selections) =
                     rumoca_phase_dae::construction_evidence(&flat).unwrap();
                 assert_eq!(balance, independent_balance, "{}", case.name);

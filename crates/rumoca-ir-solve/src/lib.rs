@@ -110,9 +110,9 @@ pub use exact_initial_values::{
 };
 pub use fault::{FaultClass, FaultKind};
 pub use feature_query::{
-    SolveEventClass, solve_event_class, solve_has_clocks, solve_has_events,
-    solve_has_initialization, solve_has_runtime_events, solve_initialization_is_explicit,
-    tensor_loads_are_single_lane,
+    SolveEventClass, SolveFrameForm, frame_cells_bound, solve_event_class, solve_has_clocks,
+    solve_has_events, solve_has_initialization, solve_has_runtime_events,
+    solve_initialization_is_explicit, tensor_loads_are_single_lane,
 };
 pub use initial_values::{SolveInitialValueRun, SolveInitialValues, SolveInitialValuesError};
 pub use layout::{
@@ -169,7 +169,9 @@ pub use visitor::{
 };
 
 pub use initial_seed_rows::InitialSeedRow;
-pub use initialization::{InitializationSolveSystem, InitializationSystemInput};
+pub use initialization::{
+    InitializationAssignment, InitializationSolveSystem, InitializationSystemInput,
+};
 
 /// 78 checks lazy quotient root/step activation and exact inactive private holds.
 /// 79 to 88 carry this lineage's native-product Solve rows on top of that.

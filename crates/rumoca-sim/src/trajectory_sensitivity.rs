@@ -295,6 +295,7 @@ fn sensitivity_result(
         variable_meta: meta,
         termination: None,
         diagnostics: Vec::new(),
+        work_counts: None,
     }
 }
 

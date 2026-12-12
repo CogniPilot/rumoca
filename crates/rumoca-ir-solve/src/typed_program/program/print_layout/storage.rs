@@ -54,6 +54,23 @@ pub(in crate::typed_program::program) struct StorageLayout {
     inline_of: Box<[Option<usize>]>,
 }
 
+impl StorageLayout {
+    /// Per register: the slot its value is computed straight into.
+    pub(in crate::typed_program::program) fn forward_to(&self) -> &[Option<usize>] {
+        &self.forward_to
+    }
+
+    /// Per register: the register whose storage it is updated in.
+    pub(in crate::typed_program::program) fn same_as(&self) -> &[Option<usize>] {
+        &self.same_as
+    }
+
+    /// Per register: whether the C reads it.
+    pub(in crate::typed_program::program) fn unread(&self) -> &[ReadState] {
+        &self.unread
+    }
+}
+
 /// The program as its printer reads it: serialized operations, register types
 /// and slot types, plus the decisions already issued for it.
 pub(in crate::typed_program::program) struct StorageInputs<'a> {

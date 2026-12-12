@@ -124,7 +124,11 @@ fn map_loops(functions: &str) -> Vec<(usize, i64)> {
     let lines = functions
         .lines()
         .take_while(|line| {
-            !(line.starts_with("static int rumoca_pure_directional_") && line.ends_with(" {"))
+            let definition = line
+                .strip_prefix("static RMC_ALWAYS_INLINE int ")
+                .or_else(|| line.strip_prefix("static int "));
+            !(definition.is_some_and(|name| name.starts_with("rumoca_pure_directional_"))
+                && line.ends_with(" {"))
         })
         .collect::<Vec<_>>();
     let mut loops = Vec::new();

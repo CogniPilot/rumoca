@@ -355,3 +355,148 @@ fn conditional_assigned_state_publishes_presence_and_payload_of_the_selected_arm
         }
     }
 }
+
+/// A value row publishes the neutral payload of a read its presence check
+/// proved absent, never what the same instance's storage held from an earlier
+/// call: a present call (7.0) runs first on the one compiled instance, then the
+/// absent call must equal the interpreter's value row bit for bit.
+#[test]
+fn absent_read_publishes_the_neutral_payload_not_an_earlier_calls_value() {
+    let table = assigned_pair();
+    let compiled = crate::compile_pure_call_table(&table).unwrap();
+    let site = table.owners()[0].call_site();
+    let call = |input: &[f64]| {
+        let mut output = vec![f64::NAN; site.output_scalar_count().unwrap()];
+        compiled
+            .call_scalar_payload(
+                PureCallInvocation::Primal(&site),
+                input,
+                &mut output,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        output
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<u64> = interpreted(&table, 0, &[0.0])
+        .iter()
+        .map(|value| value.to_bits())
+        .collect();
+    assert_eq!(
+        expected[0],
+        0.0f64.to_bits(),
+        "the reference publishes +0.0"
+    );
+    for _ in 0..2 {
+        assert_eq!(call(&[1.0]), [7.0f64.to_bits(), 1.0f64.to_bits()]);
+        assert_eq!(call(&[0.0]), expected);
+    }
+}
+
+/// A value form's failed presence check reaches the host through the open
+/// evaluation scope as the code Solve IR names for that check; a passing call
+/// records nothing, and a call made with no scope open (a Jacobian evaluation)
+/// leaves nothing for a later scope. A nested scope keeps its own fault.
+#[test]
+fn a_failed_presence_check_reaches_only_the_open_evaluation_scope() {
+    let table = assigned_pair();
+    let compiled = crate::compile_pure_call_table(&table).unwrap();
+    let site = table.owners()[0].call_site();
+    let call = |input: f64| {
+        let mut output = vec![f64::NAN; site.output_scalar_count().unwrap()];
+        compiled
+            .call_scalar_payload(
+                PureCallInvocation::Primal(&site),
+                &[input],
+                &mut output,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+    };
+    let expected = table.trial_fault_code(table.owners()[0].id(), 1);
+    assert!(expected.is_some(), "the child's presence check records");
+    assert_eq!(
+        rumoca_eval_solve::with_trial_fault_scope(|| call(1.0)).1,
+        None
+    );
+    assert_eq!(
+        rumoca_eval_solve::with_trial_fault_scope(|| call(0.0)).1,
+        expected
+    );
+    call(0.0);
+    assert_eq!(
+        rumoca_eval_solve::with_trial_fault_scope(|| call(1.0)).1,
+        None,
+        "no residue"
+    );
+    let ((_, inner), outer) = rumoca_eval_solve::with_trial_fault_scope(|| {
+        let inner = rumoca_eval_solve::with_trial_fault_scope(|| call(0.0));
+        call(1.0);
+        inner
+    });
+    assert_eq!((inner, outer), (expected, None));
+}
+
+/// Two presence checks of one owner, both failing, the read for output 0
+/// (predicate 1) before the read for output 2 (predicate 3).
+fn two_absent_reads() -> solve::SolvePureCallTable {
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            identity(240),
+            vec![],
+            vec![
+                solve::SolvePureCallOutput::result(real()),
+                solve::SolvePureCallOutput::assertion_predicate(),
+                solve::SolvePureCallOutput::result(real()),
+                solve::SolvePureCallOutput::assertion_predicate(),
+            ],
+            at(1100),
+            |builder, _, outputs| {
+                for (index, (value, predicate)) in [(0, 1), (2, 3)].into_iter().enumerate() {
+                    let base = 1101 + 6 * index;
+                    let absent = builder.absent_assigned_state(real(), at(base))?;
+                    let assertion = builder.assertion_output(predicate, at(base + 1))?;
+                    let read = builder.require_assigned_state(assertion, absent, at(base + 2))?;
+                    let inactive =
+                        builder.constant(solve::SolveValue::boolean(true), at(base + 3))?;
+                    builder.store(outputs[value], read, at(base + 4))?;
+                    builder.store(outputs[predicate], inactive, at(base + 5))?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// Two presence checks fail in one call: the scratch keeps the first check's
+/// code (Solve IR's rule, the cell is written only while empty), so the scope
+/// sees predicate 1's code and never predicate 3's.
+#[test]
+fn the_first_failed_presence_check_of_a_call_wins() {
+    let table = two_absent_reads();
+    let codes = table.trial_fault_codes(&table.owners()[0]);
+    let first = codes[1].and_then(solve::SolveTrialFaultCode::from_bits);
+    let second = codes[3].and_then(solve::SolveTrialFaultCode::from_bits);
+    assert!(first.is_some() && second.is_some() && first != second);
+    let compiled = crate::compile_pure_call_table(&table).unwrap();
+    let site = table.owners()[0].call_site();
+    let mut output = vec![f64::NAN; site.output_scalar_count().unwrap()];
+    let ((), fault) = rumoca_eval_solve::with_trial_fault_scope(|| {
+        compiled
+            .call_scalar_payload(
+                PureCallInvocation::Primal(&site),
+                &[],
+                &mut output,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+    });
+    assert_eq!(fault, first);
+}

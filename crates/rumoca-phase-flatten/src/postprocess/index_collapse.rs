@@ -314,23 +314,30 @@ impl KnownFlatVars {
         let records_by_occurrence = record_references()
             .map(|(_, instance_id, reference)| (instance_id, reference))
             .collect();
-        let structural_values = || {
-            flat.variables.iter().filter_map(|(name, var)| {
-                rumoca_eval_flat::flat_int::structural_integer_value(var, flat)
+        let structural = rumoca_eval_flat::flat_int::StructuralValues::new(flat);
+        let structural_values: Vec<_> = flat
+            .variables
+            .iter()
+            .filter_map(|(name, var)| {
+                structural
+                    .integer_value(name)
                     .map(|value| (name, var.instance_id, value))
             })
-        };
-        let integer_values = structural_values()
-            .map(|(name, _, value)| (name.as_str().to_string(), value))
             .collect();
-        let integer_values_by_occurrence = structural_values()
-            .map(|(_, instance_id, value)| (instance_id, value))
+        let integer_values = structural_values
+            .iter()
+            .map(|&(name, _, value)| (name.as_str().to_string(), value))
+            .collect();
+        let integer_values_by_occurrence = structural_values
+            .iter()
+            .map(|&(_, instance_id, value)| (instance_id, value))
             .collect();
         let integer_vectors = flat
             .variables
             .iter()
-            .filter_map(|(name, var)| {
-                rumoca_eval_flat::flat_int::structural_integer_vector(var, flat)
+            .filter_map(|(name, _)| {
+                structural
+                    .integer_vector(name)
                     .map(|values| (name.as_str().to_string(), values))
             })
             .collect();

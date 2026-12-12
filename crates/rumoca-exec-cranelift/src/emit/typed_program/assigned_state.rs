@@ -113,9 +113,25 @@ impl ProgramLowerer<'_, '_> {
                 source,
                 ..
             } => {
-                let source = self.layout.assigned_states[source.index()].payload.clone();
+                let state = self.layout.assigned_states[source.index()].clone();
                 let destination = self.register(*destination)?.clone();
-                self.copy(&source, &destination)
+                if self.observation.is_some() {
+                    // The observation form stopped at the failed presence check.
+                    return self.copy(&state.payload, &destination);
+                }
+                // A value form publishes the neutral value of a read its presence
+                // check proved absent, never the cells' earlier contents; the
+                // scheduled assertion owner raises the authored failure.
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let present = self.load_scalar(&state.presence, zero)?;
+                let neutral = self.scalar_constant(&solve::SolveValue::inactive_assertion_message(
+                    destination.value_type.element_type(),
+                ));
+                self.for_each_element(destination.value_type.scalar_count(), |this, index| {
+                    let payload = this.load_scalar(&state.payload, index)?;
+                    let value = this.builder.ins().select(present, payload, neutral);
+                    this.store_scalar(&destination, index, value)
+                })
             }
         }
     }

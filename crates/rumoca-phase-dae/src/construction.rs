@@ -2,7 +2,7 @@ mod affine_slices;
 mod algorithm;
 mod algorithm_lowering;
 mod analysis;
-pub use analysis::StructuralSelection;
+pub use analysis::{StructuralSelection, UnevaluatedCallEquation};
 mod clock_operator_hosts;
 mod clocks;
 mod conditions;
@@ -68,7 +68,7 @@ use analysis::{
     FunctionRecordFieldAssembly, FunctionRecordFieldAssemblyPlan, FunctionRecordFieldSource,
     FunctionStatementPlan, FunctionValueSeed, HistoryOperatorPlans, ModelAlgorithmPlan,
     ModelEventFunctionCallPlan, ModelEventFunctionOutputPlan, ModelEventTensorLoopPlan,
-    MultiOutputEquationPlan, NativeLapackPlan, PlannedRole, RecordArrayFieldPlan,
+    MultiOutputEquationPlan, NativeLapackPlan, PlannedRole, RecordAggregate, RecordArrayFieldPlan,
     RecordArrayFieldPlans, RecordEquationFieldPlan, RecordEquationFieldValue, RecordEquationPlan,
     RecordProjectionStep, RuntimeVariableRole, SemiLinearRules, StructuredSource, WhenBranchKey,
     WhenFunctionCallKey, analyze_prepared_model, assigned_function_targets,
@@ -293,6 +293,7 @@ pub(crate) fn construct_with_evidence(
         ),
         balance_detail: analysis.balance,
         structural_selections: analysis.structural_selections,
+        unevaluated_calls: analysis.unevaluated_calls,
     })
 }
 

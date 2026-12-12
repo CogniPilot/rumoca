@@ -617,29 +617,16 @@ fn ordered_bindings(
     init: &solve::InitializationSolveSystem,
     feature: &str,
 ) -> Result<Vec<Binding>, CodegenError> {
-    let update = init.update_rhs();
-    let targets = init.update_targets();
-    if update.stored_output_count() != targets.len() {
-        return Err(refuse(feature, "bindings and targets are not aligned"));
-    }
+    let assignments = init
+        .update_assignments()
+        .ok_or_else(|| refuse(feature, "bindings and targets are not aligned"))?;
     let mut bindings = Vec::new();
-    let mut cursor = 0;
-    for (index, program) in update.programs().iter().enumerate() {
-        let count = solve::ScalarProgramBlock::checked_program_output_count(program)
-            .ok_or_else(|| refuse(feature, "a binding has no output count"))?;
-        let slots = update
-            .output_indices()
-            .get(cursor..cursor + count)
-            .ok_or_else(|| refuse(feature, "bindings and targets are not aligned"))?
+    for assignment in assignments {
+        let slots = assignment
+            .targets
             .iter()
-            .map(|row| {
-                targets
-                    .get(*row)
-                    .ok_or_else(|| refuse(feature, "bindings and targets are not aligned"))
-                    .and_then(|target| slot(*target, feature))
-            })
+            .map(|target| slot(*target, feature))
             .collect::<Result<Vec<_>, _>>()?;
-        cursor += count;
         let Some(first) = slots.first() else {
             continue;
         };
@@ -651,10 +638,8 @@ fn ordered_bindings(
             ));
         }
         bindings.push(Binding {
-            program: program.clone(),
-            span: update
-                .program_span(index)
-                .ok_or_else(|| refuse(feature, "a binding has no provenance"))?,
+            program: assignment.program.to_vec(),
+            span: assignment.span,
             column,
             outputs: slots.iter().map(|slot| slot.index).collect(),
         });

@@ -137,10 +137,6 @@ pub(super) fn require_integer_arithmetic(builder: &mut FunctionBuilder<'_>, vali
     require(builder, valid, INTEGER_ARITHMETIC_FAILURE);
 }
 
-pub(super) fn require_scratch(builder: &mut FunctionBuilder<'_>, valid: Value) {
-    require(builder, valid, i64::from(scratch::FAILURE));
-}
-
 fn require(builder: &mut FunctionBuilder<'_>, valid: Value, failure: i64) {
     let failed = builder.create_block();
     let continuation = builder.create_block();

@@ -61,7 +61,7 @@ pub(super) fn record_array_operand_elements<'flat>(
 
 /// A whole record occurrence named by an unsubscripted reference whose
 /// identity is the occurrence's own path.
-fn record_occurrence<'flat>(
+pub(super) fn record_occurrence<'flat>(
     flat: &'flat flat::Model,
     expression: &Expression,
 ) -> Option<RecordElement<'flat>> {

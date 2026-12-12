@@ -390,6 +390,9 @@ pub(super) struct ScalarCompiler<'layout, 'dae> {
     same_tick_definitions: Option<current_definitions::DefinitionOwner<'dae>>,
     project_current_definitions: bool,
     active_current_definitions: Vec<u32>,
+    /// Scalars of coordinates whose rows read one another, being projected;
+    /// such a coordinate is guarded per scalar (see `SameTickDefinitions::scalar_order`).
+    active_current_scalars: Vec<(u32, usize)>,
     derivative_definitions: Option<&'layout ContinuousRowIndex<'dae>>,
     affine_derivative_systems: Option<&'layout AffineDerivativeSystems<'dae>>,
     active_derivatives: Vec<(u32, usize)>,
@@ -479,6 +482,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             same_tick_definitions: None,
             project_current_definitions: false,
             active_current_definitions: Vec::new(),
+            active_current_scalars: Vec::new(),
             derivative_definitions: None,
             affine_derivative_systems: None,
             active_derivatives: Vec::new(),

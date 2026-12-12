@@ -51,7 +51,7 @@ mod template_domains;
 mod zero_sized_reductions;
 use assert_equations::{
     AssertEquationLowering, flatten_assert_equation, flatten_assert_function_call,
-    is_assert_function_call,
+    flatten_evaluated_call, is_assert_function_call, is_evaluated_call_equation,
 };
 pub(crate) use assert_equations::{decode_assert_arguments, decode_terminate_arguments};
 pub(crate) use conditional_and_eval::build_eval_context;
@@ -490,6 +490,13 @@ fn flatten_function_call_equation(
     if is_assert_function_call(comp) {
         return flatten_assert_function_call(
             AssertEquationLowering::new(ctx, prefix, span, def_map, origin.clone()),
+            args,
+        );
+    }
+    if is_evaluated_call_equation(comp) {
+        return flatten_evaluated_call(
+            AssertEquationLowering::new(ctx, prefix, span, def_map, origin.clone()),
+            comp,
             args,
         );
     }

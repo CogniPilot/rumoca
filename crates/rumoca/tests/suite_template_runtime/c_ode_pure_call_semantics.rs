@@ -415,3 +415,36 @@ return out[0] == 5.5 ? 0 : 2;
 "#,
     );
 }
+
+/// A parameter bound to an array-valued call (#963) is assigned by one
+/// update that evaluates the call once: after `init_params`, g = {2, 4}, so
+/// der(x) at x = 2 is -g[1]*2 - g[2] = -8 (the elements swapped would give -10).
+#[test]
+fn an_array_valued_parameter_call_is_initialized_by_init_params() {
+    run_rhs(
+        r#"
+function doubled
+  input Real a[:];
+  output Real b[size(a, 1)];
+algorithm
+  b := 2*a;
+end doubled;
+model Probe
+  parameter Real k[2] = {1, 2};
+  final parameter Real g[2] = doubled(k);
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = -g[1]*x - g[2];
+end Probe;
+"#,
+        r#"
+double p[RUMOCA_PROBE_P_LEN];
+for (int i = 0; i < RUMOCA_PROBE_P_LEN; ++i) p[i] = Probe_default_p[i];
+if (Probe_init_params(p) != 0) return 1;
+double y[RUMOCA_PROBE_Y_LEN] = {2.0};
+double out[RUMOCA_PROBE_DERIVATIVE_LEN] = {0};
+if (Probe_derivative_rhs(0.0, y, p, out) != 0) return 2;
+return out[0] == -8.0 ? 0 : 3;
+"#,
+    );
+}

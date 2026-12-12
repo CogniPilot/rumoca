@@ -66,13 +66,18 @@ fn scalar_symbol(assign: &str) -> &str {
         .unwrap()
 }
 
+/// A C function definition, whether or not the print plan places it inline.
+fn function_definition(line: &str) -> bool {
+    line.starts_with("static int ") || line.starts_with("static RMC_ALWAYS_INLINE int ")
+}
+
 #[test]
 fn bounded_fold_is_pruned_only_for_an_independent_unread_result() {
     let (caller, body) = generated(SOURCE, "First");
     let leaf = scalar_symbol(&caller);
     assert!(leaf.contains("_reads_"));
     let typed = leaf.replace("scalar_", "");
-    assert!(!body.lines().any(|line| line.starts_with("static int ")
+    assert!(!body.lines().any(|line| function_definition(line)
         && line.contains(&format!("{typed}_region_"))
         && line.contains("_fold(")));
     let (caller, body) = generated(SOURCE, "Both");
@@ -103,8 +108,14 @@ fn a_possible_assertion_inside_a_discarded_result_loop_is_observable() {
     let typed = scalar_symbol(&caller).replace("scalar_", "");
     let region = format!("{typed}_region_");
     let folds: Vec<&str> = body
-        .split("\nstatic int ")
+        .split("\nstatic ")
         .filter(|function| {
+            let function = function
+                .strip_prefix("RMC_ALWAYS_INLINE ")
+                .unwrap_or(function);
+            let Some(function) = function.strip_prefix("int ") else {
+                return false;
+            };
             let signature = function.lines().next().unwrap_or_default();
             signature.contains(&region) && signature.contains("_fold(")
         })

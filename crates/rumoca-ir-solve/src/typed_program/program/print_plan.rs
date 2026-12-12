@@ -11,6 +11,7 @@ mod fold_edit;
 mod fold_limit;
 mod matrix_rows;
 mod region_dispatch;
+mod region_link;
 mod scalar;
 mod span;
 mod tensor;
@@ -263,6 +264,9 @@ pub struct SolvePrintPlan {
     matrix_rows: matrix_rows::MatrixRows,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tensor_publications: Vec<tensor_publication::TensorPublication>,
+    /// How each structured operation's nested regions are reached.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    region_links: BTreeMap<usize, region_link::RegionLink>,
 }
 
 impl super::TypedProgram {
@@ -275,6 +279,22 @@ impl super::TypedProgram {
 }
 
 impl SolvePrintPlan {
+    /// For the fold at `operation`, each whole-carry output this plan edits
+    /// in place (a Direct fold edit), with the transition-body registers that
+    /// keep that carry's storage. A target that runs a fold's transition on
+    /// the carry's own cells places these registers there; an empty result
+    /// issues no in-place carry for that fold.
+    #[must_use]
+    pub fn fold_carry_registers(&self, operation: usize) -> Vec<(usize, Vec<usize>)> {
+        self.fold_edits
+            .get(&operation)
+            .into_iter()
+            .flatten()
+            .filter_map(fold_edit::FoldEdit::direct_carry)
+            .map(|(output, registers)| (output, registers.to_vec()))
+            .collect()
+    }
+
     pub(super) fn of(
         slots: &[SolveSlot],
         register_types: &[SolveValueType],
@@ -342,6 +362,11 @@ impl SolvePrintPlan {
                 .collect(),
             matrix_rows: matrix_rows::MatrixRows::of(register_types, operations),
             tensor_publications: tensor_publication::plan(slots, operations, storage),
+            region_links: operations
+                .iter()
+                .enumerate()
+                .filter_map(|(i, op)| Some((i, region_link::RegionLink::of(op.operation())?)))
+                .collect(),
         }
     }
 

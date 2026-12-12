@@ -165,6 +165,10 @@ impl BenchWindow {
 struct HotRunSummary {
     points: usize,
     final_time: Option<f64>,
+    /// Continuous states, when the run returns a full result.
+    states: Option<usize>,
+    /// The numerical method's work, when its backend keeps statistics.
+    work_counts: Option<rumoca_sim::MeWorkCounts>,
 }
 
 enum PreparedHotBench {
@@ -203,6 +207,10 @@ struct SimBenchReport {
     best_realtime_factor: f64,
     last_points: usize,
     last_final_time: Option<f64>,
+    /// Continuous states of the last run (absent on the rk-like bench path).
+    last_states: Option<usize>,
+    /// The last run's numerical work (absent when its backend keeps no statistics).
+    last_work_counts: Option<rumoca_sim::MeWorkCounts>,
 }
 
 pub(crate) fn run_sim_bench(args: SimBenchArgs) -> Result<()> {
@@ -270,6 +278,8 @@ fn run_sim_bench_measured(args: SimBenchArgs) -> Result<()> {
     let mut run_seconds = Vec::with_capacity(args.iterations);
     let mut last_points = 0;
     let mut last_final_time = None;
+    let mut last_states = None;
+    let mut last_work_counts = None;
     for _ in 0..args.iterations {
         let run_start = Instant::now();
         let summary = prepared
@@ -279,6 +289,8 @@ fn run_sim_bench_measured(args: SimBenchArgs) -> Result<()> {
         run_seconds.push(duration_secs(elapsed));
         last_points = summary.points;
         last_final_time = summary.final_time;
+        last_states = summary.states;
+        last_work_counts = summary.work_counts;
     }
     rumoca_sim::row_eval_trace::snapshot("sim-bench");
 
@@ -311,6 +323,8 @@ fn run_sim_bench_measured(args: SimBenchArgs) -> Result<()> {
         best_realtime_factor: realtime_factor(sim_span, hot_best_seconds),
         last_points,
         last_final_time,
+        last_states,
+        last_work_counts,
     };
 
     if args.json {
@@ -346,6 +360,8 @@ impl PreparedHotBench {
                 Ok(HotRunSummary {
                     points: sim.times.len(),
                     final_time: sim.times.last().copied(),
+                    states: Some(sim.n_states),
+                    work_counts: sim.work_counts,
                 })
             }
             Self::RkLike(prepared) => prepared.run_hot(),
@@ -386,6 +402,8 @@ impl RkLikeHotBench {
         Ok(HotRunSummary {
             points: self.sample_times.len(),
             final_time: Some(self.session.time()),
+            states: None,
+            work_counts: None,
         })
     }
 }
@@ -462,6 +480,7 @@ fn resolve_config_bench_input(args: &SimBenchArgs, config_path: &str) -> Result<
                 model: Some(model_name),
                 source_roots,
                 retain_parameter_guards: false,
+                numerics: args.model_options.numerics,
             },
         },
         window: BenchWindow::Configured {
@@ -601,6 +620,21 @@ fn print_human_report(report: &SimBenchReport) {
             .map(|time| format!("{time:.6}s"))
             .unwrap_or_else(|| "n/a".to_string())
     );
+    if let Some(states) = report.last_states {
+        println!("  States: {states}");
+    }
+    if let Some(work) = report.last_work_counts {
+        println!(
+            "  Work (last run): {} steps, {} rejected, {} f, {} J·v, {} factorizations, {} Newton iterations ({} failed)",
+            work.steps,
+            work.rejected_steps,
+            work.rhs_evaluations,
+            work.jacobian_products,
+            work.factorizations,
+            work.newton_iterations,
+            work.newton_failures
+        );
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

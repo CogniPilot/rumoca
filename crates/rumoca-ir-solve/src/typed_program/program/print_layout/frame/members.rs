@@ -1,0 +1,258 @@
+//! The members of an owner's frame, flat and in declaration order.
+//!
+//! A printer declares one frame member for each array a program of the owner
+//! keeps in the frame under its own name: an array register no other
+//! decision serves, a method-local array slot, and the working storage of a
+//! fold (the staged next value of each carried register, its early-exit
+//! flag, its binders and its continuation's answer). The members of a
+//! program come first, then those of its operations in order, each fold's
+//! own before its continuation's and its pass's.
+//!
+//! The list is flat: a printer declares the frame with one loop, however
+//! deep the regions of the owner nest.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use super::super::super::{
+    SolveElementToken, SolveOperation, SolveStorageClass, SolveValueType, TypedProgram,
+};
+use super::super::storage::ReadState;
+use super::{SolvePooledProgram, SolveRegionField, SolveRegionStep};
+
+/// What a frame member holds, within its program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SolveFrameMemberKind {
+    /// The array register `register`.
+    Register { register: usize },
+    /// The method-local array slot `slot`.
+    Slot { slot: usize },
+    /// The staged next value of carried register `position` of the fold at
+    /// `operation`.
+    FoldStaged { operation: usize, position: usize },
+    /// Whether the fold at `operation` has ended early.
+    FoldDone { operation: usize },
+    /// Binder `position` of the fold at `operation`.
+    FoldBinder { operation: usize, position: usize },
+    /// The answer of the continuation of the fold at `operation`.
+    FoldMore { operation: usize },
+}
+
+/// One member of an owner's frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SolveFrameMember {
+    path: Box<[SolveRegionStep]>,
+    #[serde(flatten)]
+    kind: SolveFrameMemberKind,
+    element: SolveElementToken,
+    extent: Option<u32>,
+}
+
+impl SolveFrameMember {
+    /// The steps from the owner to the program the member belongs to.
+    #[must_use]
+    pub const fn path(&self) -> &[SolveRegionStep] {
+        &self.path
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> SolveFrameMemberKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub const fn element(&self) -> SolveElementToken {
+        self.element
+    }
+
+    /// The element count of an array member; `None` for a plain scalar.
+    #[must_use]
+    pub const fn extent(&self) -> Option<u32> {
+        self.extent
+    }
+}
+
+/// The members of `owner`'s frame, given where its programs' registers are
+/// pooled.
+pub(super) fn of(
+    owner: &TypedProgram,
+    pooled: &[SolvePooledProgram],
+) -> Result<Box<[SolveFrameMember]>, String> {
+    let mut walk = Walk {
+        pool_of: pooled
+            .iter()
+            .map(|program| (program.path(), program.pool_of()))
+            .collect(),
+        path: Vec::new(),
+        members: Vec::new(),
+    };
+    walk.program(owner)?;
+    Ok(walk.members.into_boxed_slice())
+}
+
+struct Walk<'a> {
+    pool_of: BTreeMap<&'a [SolveRegionStep], &'a [Option<usize>]>,
+    path: Vec<SolveRegionStep>,
+    members: Vec<SolveFrameMember>,
+}
+
+/// The element count a printer declares for a value of `value_type`: a
+/// scalar, like an empty array, takes one element.
+fn extent(value_type: &SolveValueType) -> u32 {
+    value_type.scalar_count().max(1)
+}
+
+impl Walk<'_> {
+    fn push(
+        &mut self,
+        kind: SolveFrameMemberKind,
+        element: SolveElementToken,
+        extent: Option<u32>,
+    ) {
+        self.members.push(SolveFrameMember {
+            path: self.path.clone().into_boxed_slice(),
+            kind,
+            element,
+            extent,
+        });
+    }
+
+    fn program(&mut self, program: &TypedProgram) -> Result<(), String> {
+        self.registers(program)?;
+        for slot in program.slots() {
+            let value_type = slot.value_type();
+            if slot.storage() == SolveStorageClass::MethodLocal && extent(value_type) > 1 {
+                self.push(
+                    SolveFrameMemberKind::Slot {
+                        slot: slot.id().index(),
+                    },
+                    SolveElementToken::of(value_type),
+                    Some(extent(value_type)),
+                );
+            }
+        }
+        for (operation, spanned) in program.operations().iter().enumerate() {
+            match spanned.operation() {
+                SolveOperation::Conditional {
+                    if_true, if_false, ..
+                } => {
+                    self.region(operation, SolveRegionField::IfTrue, if_true.body())?;
+                    self.region(operation, SolveRegionField::IfFalse, if_false.body())?;
+                }
+                SolveOperation::Fold { .. } => {
+                    self.fold(program, operation, spanned.operation())?
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The array registers of `program` that keep storage under their own
+    /// name: not pooled, not a constant nothing reads, not read in place,
+    /// forwarded or updated in place.
+    fn registers(&mut self, program: &TypedProgram) -> Result<(), String> {
+        let layout = program.print_layout()?;
+        let storage = &layout.storage_layout;
+        let pool_of = self
+            .pool_of
+            .get(self.path.as_slice())
+            .copied()
+            .ok_or("frame members: a program of the owner has no pools")?;
+        let unserved = |table: &[Option<usize>], register: usize| {
+            table.get(register).is_none_or(Option::is_none)
+        };
+        for (register, value_type) in program.register_types().iter().enumerate() {
+            let own = extent(value_type) > 1
+                && unserved(pool_of, register)
+                && storage.unread().get(register) != Some(&ReadState::Dead)
+                && unserved(&layout.alias_of, register)
+                && unserved(storage.forward_to(), register)
+                && unserved(storage.same_as(), register);
+            if own {
+                self.push(
+                    SolveFrameMemberKind::Register { register },
+                    SolveElementToken::of(value_type),
+                    Some(extent(value_type)),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn region(
+        &mut self,
+        operation: usize,
+        region: SolveRegionField,
+        body: &TypedProgram,
+    ) -> Result<(), String> {
+        self.path.push(SolveRegionStep { operation, region });
+        let walked = self.program(body);
+        self.path.pop();
+        walked
+    }
+
+    /// The working storage of the fold at `operation` of `program`, then the
+    /// members of its continuation and of its pass.
+    fn fold(
+        &mut self,
+        program: &TypedProgram,
+        operation: usize,
+        fold: &SolveOperation,
+    ) -> Result<(), String> {
+        let SolveOperation::Fold {
+            domain,
+            destinations,
+            transition,
+            continuation,
+            ..
+        } = fold
+        else {
+            return Ok(());
+        };
+        for (position, destination) in destinations.iter().enumerate() {
+            let value_type = program
+                .register_types()
+                .get(destination.index())
+                .ok_or("frame members: a fold carries an unknown register")?;
+            self.push(
+                SolveFrameMemberKind::FoldStaged {
+                    operation,
+                    position,
+                },
+                SolveElementToken::of(value_type),
+                Some(extent(value_type)),
+            );
+        }
+        self.push(
+            SolveFrameMemberKind::FoldDone { operation },
+            SolveElementToken::Boolean,
+            None,
+        );
+        for position in 0..domain.binders.len() {
+            self.push(
+                SolveFrameMemberKind::FoldBinder {
+                    operation,
+                    position,
+                },
+                SolveElementToken::Int64,
+                Some(1),
+            );
+        }
+        if let Some(continuation) = continuation {
+            self.push(
+                SolveFrameMemberKind::FoldMore { operation },
+                SolveElementToken::Boolean,
+                Some(1),
+            );
+            self.region(
+                operation,
+                SolveRegionField::Continuation,
+                continuation.body(),
+            )?;
+        }
+        self.region(operation, SolveRegionField::Transition, transition.body())
+    }
+}

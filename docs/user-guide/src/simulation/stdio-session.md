@@ -18,6 +18,9 @@ Initialization reads every input before the controller has written one, so an
 input without a default binding needs `--input NAME=VALUE` (repeatable);
 otherwise startup fails with `[EX002]`.
 `--serve-stdio` cannot be combined with `--config`, `--inspect`, or `--output`.
+`--input` belongs to `--serve-stdio`: a batch run has no input channel, so
+`--input` without `--serve-stdio`, or with any of those three flags, is a usage
+error. A name the model does not declare as an input is refused with `[EX003]`.
 
 ## Protocol
 

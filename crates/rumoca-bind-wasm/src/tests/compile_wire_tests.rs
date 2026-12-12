@@ -33,8 +33,19 @@ fn compile_payload_roundtrips_through_canonical_dae_decoder() {
 }
 
 #[test]
-fn a_source_that_names_an_embedded_package_compiles_with_no_library_loaded() {
-    let mut session = Session::default();
+fn a_source_that_names_an_embedded_package_compiles_when_asked_for() {
+    let _lock = crate::NUMERICS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let source = "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;";
-    compile_source_in_session(&mut session, source, "UsesClip").unwrap();
+    let refused = compile_source_in_session(&mut Session::default(), source, "UsesClip")
+        .expect_err("the numerics are off a user's path by default");
+    assert!(
+        format!("{refused:?}").contains("--numerics"),
+        "the refusal says how to add them: {refused:?}"
+    );
+    set_numerics(true);
+    let compiled = compile_source_in_session(&mut Session::default(), source, "UsesClip");
+    set_numerics(false);
+    compiled.unwrap();
 }

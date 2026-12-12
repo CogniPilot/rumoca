@@ -75,7 +75,33 @@ impl DeclineLog {
         }
         result
     }
+
+    /// [`Self::observe`] for a compact compute block. A block that holds a
+    /// tensor node and comes back with no compiled code fell back to the scalar
+    /// path, so that is recorded too: otherwise a block whose every node the
+    /// backend refuses would expand per scalar row with nothing in the receipt.
+    fn observe_compact<T, E: std::fmt::Display>(
+        &self,
+        program: &str,
+        block: &solve::ComputeBlock,
+        result: Result<Option<T>, E>,
+    ) -> Result<Option<T>, E> {
+        let has_tensor = block.nodes.iter().any(|node| {
+            matches!(
+                node,
+                solve::ComputeNode::Map { .. } | solve::ComputeNode::AffineStencil { .. }
+            )
+        });
+        if has_tensor && matches!(result, Ok(None)) {
+            self.record(program, COMPACT_FALLBACK);
+        }
+        self.observe(program, result)
+    }
 }
+
+/// The decline recorded when a compact block's tensor nodes all fell back.
+const COMPACT_FALLBACK: &str =
+    "no tensor node of the compact block is a native kernel; it runs per scalar row";
 
 /// The backend a host supplied, with its declines recorded.
 pub(super) struct RecordingBackend {
@@ -203,8 +229,9 @@ impl SolveExecutionBackend for RecordingBackend {
         &self,
         block: &solve::ComputeBlock,
     ) -> Result<Option<Rc<dyn CompiledSolveJacobianExpression>>, String> {
-        self.log.observe(
+        self.log.observe_compact(
             "compute_jacobian_expression",
+            block,
             self.inner.compile_compute_jacobian_expression(block),
         )
     }
@@ -213,8 +240,9 @@ impl SolveExecutionBackend for RecordingBackend {
         &self,
         block: &solve::ComputeBlock,
     ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, String> {
-        self.log.observe(
+        self.log.observe_compact(
             "compute_expression",
+            block,
             self.inner.compile_compute_expression(block),
         )
     }
@@ -303,6 +331,82 @@ mod tests {
                 reason: "no expression compiler".into(),
                 count: 1,
             }]
+        );
+    }
+
+    fn map_block() -> solve::ComputeBlock {
+        let domain = rumoca_core::StructuredIndexDomain {
+            binders: vec![rumoca_core::StructuredIndexBinder {
+                provenance: rumoca_core::IndexBinderProvenance::Generated,
+                id: 0,
+                display_name: "i".into(),
+                lower: 1,
+                upper: 3,
+                step: 1,
+            }],
+        };
+        solve::ComputeBlock {
+            nodes: vec![solve::ComputeNode::Map {
+                output_map: solve::TensorOutputMap::dense_contiguous(0, &domain).unwrap(),
+                domain,
+                base_ops: vec![
+                    solve::LinearOp::LoadY { dst: 0, index: 0 },
+                    solve::LinearOp::StoreOutput { src: 0 },
+                ],
+                load_strides: vec![solve::AffineStencilLoadStride {
+                    op_position: 0,
+                    terms: vec![solve::AffineStencilIndexStrideTerm {
+                        dimension: 0,
+                        stride: 1,
+                    }],
+                }],
+                const_strides: Vec::new(),
+                metadata: solve::TensorNodeMetadata::default(),
+                span: rumoca_core::Span::DUMMY,
+            }],
+        }
+    }
+
+    /// A compact block whose tensor nodes the backend gives no native kernel
+    /// runs per scalar row; that is recorded, for the directional and the
+    /// primal block alike. A block with no tensor node has no compact form to
+    /// lose, so nothing is recorded for it.
+    #[test]
+    fn a_compact_block_without_a_kernel_is_recorded_as_a_fallback() {
+        let log = DeclineLog::default();
+        let backend = RecordingBackend::new(Rc::new(NoModelJacobian), log.clone());
+        assert!(
+            backend
+                .compile_compute_jacobian_expression(&map_block())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            backend
+                .compile_compute_expression(&map_block())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            backend
+                .compile_compute_jacobian_expression(&solve::ComputeBlock::default())
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            log.snapshot(),
+            vec![
+                SimNativeDecline {
+                    program: "compute_jacobian_expression".into(),
+                    reason: COMPACT_FALLBACK.into(),
+                    count: 1,
+                },
+                SimNativeDecline {
+                    program: "compute_expression".into(),
+                    reason: COMPACT_FALLBACK.into(),
+                    count: 1,
+                },
+            ]
         );
     }
 

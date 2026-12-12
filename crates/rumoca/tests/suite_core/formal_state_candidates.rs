@@ -42,6 +42,38 @@ fn constrained_rotation_lowering_selects_only_independent_states() {
     });
 }
 
+/// A sensed current fixed by a source through a resistor is algebraic, so
+/// differentiating it (a `Der` block) adds no state: only the integrator's
+/// output is one. The current has a causal definition only through an
+/// alternative one, which index reduction must not lift as if it were causal
+/// (MSL Electrical.Analog.Examples.DemonstrateLightning; OMC selects the
+/// integrators only).
+#[test]
+fn a_differentiated_sensed_current_adds_no_state() {
+    let source = compile(
+        "model SensedRate
+           Real p_v, n_v, p_i, n_i, sens_i, r_v, r_i, u, d;
+           Real y(start = 0, fixed = true);
+         equation
+           p_v - n_v = 100 * exp(-time / 0.3);
+           n_v = 0;
+           r_v = p_v - n_v;
+           r_v = 2 * r_i;
+           p_i + n_i = 0;
+           sens_i = r_i;
+           p_i = -sens_i;
+           u = sens_i;
+           d = der(u);
+           der(y) = u;
+         end SensedRate;",
+        "SensedRate",
+    );
+    let lowered =
+        rumoca_phase_solve::lower_solve_model(&source, &std::collections::HashMap::new(), |_| {})
+            .unwrap();
+    assert_eq!(lowered.model().state_scalar_count(), 1);
+}
+
 #[test]
 fn candidate_start_projects_authored_tensor_guesses_without_fixing_them() {
     for (attribute, expected) in [

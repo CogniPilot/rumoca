@@ -3,7 +3,6 @@
 
 use super::*;
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::PermissionsExt;
 
 fn provision_archive(root: &Path) -> PathBuf {
     let cache = root.join("target/verification/fixture-flight");
@@ -60,12 +59,10 @@ fn corpus_command_qualifies_default_archive_and_rejects_changed_or_explicit_inpu
     )
     .expect("manifest");
     let compiler = root.join("fixture-compiler");
-    fs::write(
+    super::write_executable_stub(
         &compiler,
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > invoked\nprintf '[ED019] fixture refusal\\n'\nexit 1\n",
-    )
-    .expect("fixture compiler");
-    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).expect("executable");
+    );
     let args = super::super::VerifyCorpusPinArgs {
         manifest: Some(manifest_path),
         msl_root: Some(root.join("unused-msl")),

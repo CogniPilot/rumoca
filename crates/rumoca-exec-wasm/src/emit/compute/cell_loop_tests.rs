@@ -163,6 +163,7 @@ fn scoped_cells_preserve_extent_error_and_emit_unreachable_body_errors() {
     let catalog = ImportCatalog {
         function_indices: BTreeMap::new(),
         eval_function_index: 0,
+        imported_globals: 0,
     };
     for count in [0, 1, 2] {
         let mut function = Function::new([(2, ValType::I32)]);

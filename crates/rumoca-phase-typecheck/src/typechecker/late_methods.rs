@@ -73,6 +73,12 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         }
         self.validate_component_reference(comp, type_table);
         self.check_component_subscript_types(comp, type_table);
+        if matches!(
+            context,
+            rumoca_ir_ast::ComponentReferenceContext::Expression
+        ) {
+            self.queue_constant_binding(comp);
+        }
     }
 
     fn on_field_access(&mut self, base: &Expression, field: &str, type_table: &TypeTable) {

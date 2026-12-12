@@ -3,6 +3,7 @@
   "private": true,
   "description": "Build-time dependencies of packages/sim. Nothing here is served to a page except the glue module the transpiler generates.",
   "devDependencies": {
-    "@bytecodealliance/jco-transpile": "0.23.0"
+    "@bytecodealliance/jco-transpile": "0.23.0",
+    "playwright-core": "1.59.1"
   }
 }

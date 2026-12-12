@@ -139,3 +139,84 @@ pub(super) fn directional_block(site: solve::SolvePureCallSite) -> solve::Scalar
     ];
     solve::ScalarProgramBlock::with_program_spans(vec![operations], vec![span(330)]).unwrap()
 }
+
+/// One Boolean input selects a present or an absent written value; reading it
+/// is the Error-level presence check Solve IR names a trial fault for.
+pub(super) fn presence_table() -> solve::SolvePureCallTable {
+    let p = profile();
+    let real = || solve::SolveValueType::scalar(solve::SolveScalarType::real(p));
+    let mut table = solve::SolvePureCallTable::builder(p);
+    table
+        .add_owner(
+            solve::SolvePureCallIdentity::issued(NonZeroU64::new(321).unwrap()),
+            vec![solve::SolveValueType::scalar(
+                solve::SolveScalarType::Boolean,
+            )],
+            vec![
+                solve::SolvePureCallOutput::result(real()),
+                solve::SolvePureCallOutput::assertion_predicate(),
+            ],
+            span(321),
+            |body, input, output| {
+                let assigned = body.load(input[0], span(322))?;
+                let (_, states) = body.conditional_assigned(
+                    assigned,
+                    (&[], &[]),
+                    (vec![], vec![real()]),
+                    span(323),
+                    |branch, _, _, _| {
+                        let value = branch.constant(solve::SolveValue::real(p, 7.0), span(324))?;
+                        let state = branch.present_assigned_state(value, span(325))?;
+                        branch.store_assigned_state(0, state, span(326))
+                    },
+                    |branch, _, _, _| {
+                        let state = branch.absent_assigned_state(real(), span(327))?;
+                        branch.store_assigned_state(0, state, span(328))
+                    },
+                )?;
+                let assertion = body.assertion_output(1, span(329))?;
+                let (condition, values) =
+                    body.require_assigned_states(assertion, &states, span(330))?;
+                body.store(output[0], values[0], span(331))?;
+                body.store(output[1], condition, span(332))
+            },
+        )
+        .unwrap();
+    table.finish()
+}
+
+/// Two Error-level presence checks of one owner, both failing: the read for
+/// output 0 (predicate 1) runs before the read for output 2 (predicate 3).
+pub(super) fn two_absent_table() -> solve::SolvePureCallTable {
+    let p = profile();
+    let real = || solve::SolveValueType::scalar(solve::SolveScalarType::real(p));
+    let mut table = solve::SolvePureCallTable::builder(p);
+    table
+        .add_owner(
+            solve::SolvePureCallIdentity::issued(NonZeroU64::new(341).unwrap()),
+            vec![],
+            vec![
+                solve::SolvePureCallOutput::result(real()),
+                solve::SolvePureCallOutput::assertion_predicate(),
+                solve::SolvePureCallOutput::result(real()),
+                solve::SolvePureCallOutput::assertion_predicate(),
+            ],
+            span(341),
+            |body, _, output| {
+                let first = body.absent_assigned_state(real(), span(342))?;
+                let assertion = body.assertion_output(1, span(343))?;
+                let value = body.require_assigned_state(assertion, first, span(344))?;
+                let inactive = body.constant(solve::SolveValue::boolean(true), span(345))?;
+                body.store(output[0], value, span(346))?;
+                body.store(output[1], inactive, span(347))?;
+                let second = body.absent_assigned_state(real(), span(348))?;
+                let assertion = body.assertion_output(3, span(349))?;
+                let value = body.require_assigned_state(assertion, second, span(350))?;
+                let inactive = body.constant(solve::SolveValue::boolean(true), span(351))?;
+                body.store(output[2], value, span(352))?;
+                body.store(output[3], inactive, span(353))
+            },
+        )
+        .unwrap();
+    table.finish()
+}
