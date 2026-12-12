@@ -1,6 +1,47 @@
 within Rumoca.Worlds.Ocean;
 model World "Single-clock marine world, with onboard perception and guidance"
-  extends Rumoca.Simulation.PartialEnvironment;
+  extends Rumoca.Simulation.Robotics.EarthWorld(
+    nData=nHead+nTile^2+nWave^2,
+    redeclare function air = meanWind,
+    redeclare function terrain = bed,
+    redeclare function surface = seaSurface,
+    redeclare function water = seaCurrent);
+  constant Integer nTile=32 "Sea tile size (Rumoca.Marine.Wreck.Perception)";
+  constant Integer nWave=Rumoca.Marine.Environment.WakeSpectrum.n "Wave grid size";
+  constant Integer nHead=9 "Entries of data before the sea tile";
+  function meanWind
+    extends Rumoca.Simulation.Core.Fields.VectorField;
+  algorithm
+    v := {data[1], data[2], 0};
+  end meanWind;
+  function bed
+    extends Rumoca.Simulation.Core.Fields.ScalarField;
+  algorithm
+    value := Rumoca.Marine.Harbor.Bathymetry.plane(r[1], r[2]);
+  end bed;
+  function seaSurface "Tide, the background sea tile and the wind-wave field, at a point"
+    extends Rumoca.Simulation.Core.Fields.ScalarField;
+  protected
+    constant Integer n=32, m=Rumoca.Marine.Environment.WakeSpectrum.n, h=9;
+  algorithm
+    value := data[3]
+      + Rumoca.Marine.Wreck.Perception.seaHeight({{data[h+(i-1)*n+j] for j in 1:n} for i in 1:n}, r[1], r[2])
+      + Rumoca.Marine.Environment.elevationAt({{data[h+n^2+(i-1)*m+j] for j in 1:m} for i in 1:m},
+          r[1]-data[7], r[2]-data[8], data[9]);
+  end seaSurface;
+  function seaCurrent "Tidal, wind-driven and residual current at a point, sheltered by the coast"
+    extends Rumoca.Simulation.Core.Fields.VectorField;
+  protected
+    constant Real profile[:,3]=Rumoca.Marine.Environment.Current.profile "The water column's (default) residual profile";
+    Real residual[2];
+  algorithm
+    for axis in 1:2 loop
+      residual[axis] := Modelica.Math.Vectors.interpolate(profile[:,1], profile[:,axis+1],
+        min(max(-r[3], profile[1,1]), profile[size(profile,1),1]));
+    end for;
+    v := Rumoca.Marine.Environment.Current.meanVelocity(r[3], data[3], data[4], data[5], data[6], residual,
+      Rumoca.Marine.Environment.Current.shelterAt(r));
+  end seaCurrent;
   parameter Boolean hobie=true "Choose the hull configuration at translation";
   parameter Real prevailingBearing=atan2(4,10);
   input Real windSpeed(start=11)=11,windBearing(start=prevailingBearing)=prevailingBearing,seaState=0,epoch=0;
@@ -65,21 +106,13 @@ model World "Single-clock marine world, with onboard perception and guidance"
   Real stripAlong[2,6],stripAcross[2];
   Real receiverPosition[8,2],receiverWater[8];
   discrete Real sampledWake[8](each start=0,each fixed=true),priorWake[8](each start=0,each fixed=true);
-  input Real wreckVelocityDelta[nSites,3](each unit="m/s")=zeros(nSites,3) "Local fitted CFD minus incident flow at each station, zero outside recorded coverage";
-  Real residual[nSites,2](each unit="m/s");
 equation
-  for i in 1:nSites loop
-    terrain[i]=Rumoca.Marine.Harbor.Bathymetry.plane(sites[i,1],sites[i,2]);
-    air[i,:]={wind.meanEast,wind.meanNorth,0};
-    surface[i]=boatWater.tide+Rumoca.Marine.Wreck.Perception.seaHeight(boatWater.tile,sites[i,1],sites[i,2])
-      +Rumoca.Marine.Environment.elevationAt(waves.height,sites[i,1]-waves.driftE,sites[i,2]-waves.driftN,waves.period);
-    for axis in 1:2 loop
-      residual[i,axis]=Modelica.Math.Vectors.interpolate(boatWater.profile[:,1],boatWater.profile[:,axis+1],
-        min(max(-sites[i,3],boatWater.profile[1,1]),boatWater.profile[size(boatWater.profile,1),1]));
-    end for;
-    water[i,:]=wreckVelocityDelta[i,:]+Rumoca.Marine.Environment.Current.meanVelocity(sites[i,3],boatWater.tide,boatWater.wind,
-      boatWater.bearing,boatWater.tidalEast,residual[i,:],Rumoca.Marine.Environment.Current.shelterAt(sites[i,:]));
-  end for;
+  // data: mean wind (1-2), tide, wind, bearing, tidal east (3-6), wave drift and period (7-9),
+  // then the sea tile and the wave grid, each row by row.
+  data=cat(1,{wind.meanEast,wind.meanNorth,boatWater.tide,boatWater.wind,boatWater.bearing,boatWater.tidalEast,
+    waves.driftE,waves.driftN,waves.period},
+    {boatWater.tile[div(k-1,nTile)+1,mod(k-1,nTile)+1] for k in 1:nTile^2},
+    {waves.height[div(k-1,nWave)+1,mod(k-1,nWave)+1] for k in 1:nWave^2});
   receiverPosition[1,:]=sub.position[1:2];
   receiverPosition[2:7,:]=sub.propPosition[:,1:2];
   receiverPosition[8,:]=drone.position[1:2];
