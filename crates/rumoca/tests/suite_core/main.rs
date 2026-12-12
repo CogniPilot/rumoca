@@ -437,6 +437,7 @@ mod simulation_work_counts;
 mod singular_active_mode;
 mod singular_algebraic_seed;
 mod size_of_call_results;
+mod sliced_connector_array_connect;
 mod sliding_mode_events;
 mod smooth_index_reduction;
 mod solve_model_round_trip;

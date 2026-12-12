@@ -912,13 +912,38 @@ fn extract_instance_connections(
         effective_components,
         resolve_class_components: resolve_effective_components_for_eval,
     };
+    let rank = |names: &[&str]| declared_component_rank(tree, effective_components, names);
     connections::extract_connections_with_evaluator(
         equations,
         prefix,
         params,
         &tree.source_map,
         &|expression| rumoca_eval_ast::eval_instantiate::try_eval_integer_expr(&eval, expression),
+        &rank,
     )
+}
+
+/// The number of array dimensions declared on the component `names` reaches
+/// from `components` (a class's effective components), following each part
+/// into its type. None when a part does not resolve.
+fn declared_component_rank(
+    tree: &ast::ClassTree,
+    components: &IndexMap<String, ast::Component>,
+    names: &[&str],
+) -> Option<usize> {
+    let (last, path) = names.split_last()?;
+    let mut nested: Option<IndexMap<String, ast::Component>> = None;
+    for name in path {
+        let type_def_id = nested
+            .as_ref()
+            .unwrap_or(components)
+            .get(*name)?
+            .type_def_id?;
+        let class = tree.get_class_by_def_id(type_def_id)?;
+        nested = Some(inheritance::get_effective_components(tree, class).ok()?);
+    }
+    let component = nested.as_ref().unwrap_or(components).get(*last)?;
+    Some(component.shape_expr.len().max(component.shape.len()))
 }
 
 /// Instantiate a class and all its components.

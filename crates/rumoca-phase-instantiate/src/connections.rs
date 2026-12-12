@@ -28,7 +28,15 @@ impl ConnectionParams {
 struct ConnectionEval<'a> {
     params: &'a ConnectionParams,
     integer: &'a dyn Fn(&ast::Expression) -> Option<i64>,
+    /// The declared array rank of the component a connect reference names,
+    /// by its parts relative to the class being instantiated (None when it
+    /// cannot be told). Used to place the implicit indices of an endpoint
+    /// written without subscripts, such as `drones.rendered` for `drones[2]`.
+    rank: &'a DeclaredRank<'a>,
 }
+
+/// The declared array rank of a component, by its name parts.
+pub(crate) type DeclaredRank<'a> = dyn Fn(&[&str]) -> Option<usize> + 'a;
 
 impl std::ops::Deref for ConnectionEval<'_> {
     type Target = ConnectionParams;
@@ -49,7 +57,7 @@ pub fn extract_connections(
     params: &ConnectionParams,
     source_map: &SourceMap,
 ) -> InstantiateResult<Vec<ast::InstanceConnection>> {
-    extract_connections_with_evaluator(equations, prefix, params, source_map, &|_| None)
+    extract_connections_with_evaluator(equations, prefix, params, source_map, &|_| None, &|_| None)
 }
 
 pub(crate) fn extract_connections_with_evaluator(
@@ -58,8 +66,13 @@ pub(crate) fn extract_connections_with_evaluator(
     params: &ConnectionParams,
     source_map: &SourceMap,
     integer: &dyn Fn(&ast::Expression) -> Option<i64>,
+    rank: &DeclaredRank<'_>,
 ) -> InstantiateResult<Vec<ast::InstanceConnection>> {
-    let params = &ConnectionEval { params, integer };
+    let params = &ConnectionEval {
+        params,
+        integer,
+        rank,
+    };
     if connection_params_debug_enabled() {
         let mut ints: Vec<_> = params.integers.iter().collect();
         ints.sort_by(|a, b| a.0.cmp(b.0));
@@ -127,7 +140,7 @@ fn extract_connections_from_equation(
             // Preserve range/slice connects as one authoritative structured
             // family. Flattening derives the scalar union-find view once.
             if let Some(connection) =
-                try_compact_range_subscript_connection(&lhs, &rhs, prefix, &params.integers, span)?
+                try_compact_range_subscript_connection(&lhs, &rhs, prefix, params, span)?
             {
                 connections.push(connection);
             } else {
@@ -1187,9 +1200,10 @@ fn try_compact_range_subscript_connection(
     lhs: &ast::ComponentReference,
     rhs: &ast::ComponentReference,
     prefix: &ast::QualifiedName,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
+    context: &ConnectionEval<'_>,
     span: Span,
 ) -> InstantiateResult<Option<ast::InstanceConnection>> {
+    let int_params = &context.integers;
     let lhs_ranges = compact_connection_ranges(lhs, int_params, prefix).ok_or_else(|| {
         Box::new(InstantiateError::structural_param_error(
             "connection range".to_string(),
@@ -1227,9 +1241,9 @@ fn try_compact_range_subscript_connection(
         binders: connection_range_binders(&shape, span)?,
     };
     let a_template =
-        range_connection_endpoint_template(lhs, prefix, int_params, &lhs_ranges, shape.len())?;
+        range_connection_endpoint_template(lhs, prefix, context, &lhs_ranges, shape.len())?;
     let b_template =
-        range_connection_endpoint_template(rhs, prefix, int_params, &rhs_ranges, shape.len())?;
+        range_connection_endpoint_template(rhs, prefix, context, &rhs_ranges, shape.len())?;
     let family = ast::InstanceConnectionFamily {
         domain,
         a: a_template,
@@ -1354,10 +1368,11 @@ fn compact_connection_ranges(
 fn range_connection_endpoint_template(
     reference: &ast::ComponentReference,
     prefix: &ast::QualifiedName,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
+    context: &ConnectionEval<'_>,
     ranges: &[CompactConnectionRange],
     rank: usize,
 ) -> InstantiateResult<ast::InstanceConnectionEndpoint> {
+    let int_params = &context.integers;
     let mut parts = prefix
         .parts
         .iter()
@@ -1400,6 +1415,32 @@ fn range_connection_endpoint_template(
         parts.push((part.ident.text.to_string(), subscripts));
     }
     if ranges.is_empty() {
+        // MLS §9.1: an endpoint without a range is the whole array it names,
+        // and its elements are taken in order. Its indices belong to the
+        // parts declared as arrays and written without subscripts
+        // (`drones.rendered` for `Entity drones[2]` is `drones[i].rendered`),
+        // not to its last part.
+        let reference_parts = reference.parts.len();
+        let own = parts.len() - reference_parts;
+        let mut next = 0;
+        for index in 0..reference_parts {
+            if next == rank || reference.parts[index].subs.is_some() {
+                continue;
+            }
+            let names: Vec<&str> = reference.parts[..=index]
+                .iter()
+                .map(|part| &*part.ident.text)
+                .collect();
+            let declared = (context.rank)(&names).unwrap_or(0).min(rank - next);
+            let subscripts = &mut parts[own + index].1;
+            for dimension in next..next + declared {
+                subscripts.push(rumoca_core::AffineForm::unit_binder(dimension, rank));
+            }
+            next += declared;
+        }
+        if next == rank {
+            return Ok(ast::InstanceConnectionEndpoint { parts });
+        }
         let Some((_, subscripts)) = parts.last_mut() else {
             return Err(Box::new(InstantiateError::array_dim_mismatch(
                 "connect".to_string(),
@@ -1408,7 +1449,7 @@ fn range_connection_endpoint_template(
                 reference.span,
             )));
         };
-        for dimension in 0..rank {
+        for dimension in next..rank {
             subscripts.push(rumoca_core::AffineForm::unit_binder(dimension, rank));
         }
     }
