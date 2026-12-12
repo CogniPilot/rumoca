@@ -46,11 +46,26 @@ export const librarySounds = Object.freeze([
 ]);
 
 // Not published: the basin's propeller page and the wind tunnel, with their
-// data, the recordings and sounds the library publishes, and any hidden file.
+// data, the recordings and sounds the library publishes, any hidden file, and
+// the notices of the 0.10.4 compiler distribution, which /sim does not ship.
 const unpublished = [/(^|\/)\./, path => path.startsWith('assets/onrt/') && !basinAsset.test(path), /^assets\/yru-tunnel\//,
-  /^onrt-propeller\.html$/, /^yru-tunnel\.html$/,
+  /^onrt-propeller\.html$/, /^yru-tunnel\.html$/, /^board\/THIRD-PARTY-NOTICES\.txt$/,
   path => [...libraryMusic, ...librarySounds.map(sound => sound.file)].some(file => path === 'assets/audio/' + file)];
 export const published = path => !unpublished.some(rule => typeof rule === 'function' ? rule(path) : rule.test(path));
+
+// Rumoca's third-party notices, as `cargo xtask licenses` generates them in
+// this repository, published where the viewer's NOTICE names them. Its two
+// links are relative to infra/licenses/, so they point at the repository.
+const repositoryUrl = 'https://github.com/CogniPilot/rumoca/blob/main/';
+async function rumocaNotices() {
+  let text = await readFile(join(packageDir, '..', '..', 'infra/licenses/THIRD_PARTY_NOTICES.md'), 'utf8');
+  for (const file of ['LICENSE', 'NOTICE']) {
+    const from = '](../../' + file + ')';
+    if (text.split(from).length !== 2) throw new Error('Rumoca\'s third-party notices changed: the link to ' + file);
+    text = text.replace(from, () => '](' + repositoryUrl + file + ')');
+  }
+  return text;
+}
 
 function replaceOnce(text, from, to, what) {
   if (text.split(from).length !== 2) throw new Error('The viewer page changed: ' + what);
@@ -169,6 +184,7 @@ export async function describeSite({ocean, generated, runtime, microduck, gzippe
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
   add('index.html', {source: 'sim', text: () => entryPage(shell)});
   add('city.html', {source: 'sim', text: () => cityPage(shell)});
+  add('board/UPSTREAM-NOTICES.md', {source: 'sim', text: () => rumocaNotices()});
 
   const folder = resolve(generated);
   for (const root of generatedRoots) {

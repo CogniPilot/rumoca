@@ -22,9 +22,8 @@ Obscenity 0.4.6 is MIT licensed. See vendor/OBSCENITY-LICENSE.
 CogniPilot modelica_models, Apache-2.0. See licenses/CogniPilot-NOTICE.txt.
 The build applies repository patches and adds an analytic derivative to the staged quaternionToT function.
 Modelica Standard Library 4.1.0, BSD-3-Clause. See licenses/MSL-BSD.txt.
-Rumoca, Apache-2.0. See board/LICENSE and board/UPSTREAM-NOTICES.md
-for upstream license and attribution notices. board/THIRD-PARTY-NOTICES.txt
-retains the notices from the earlier full-web compiler distribution.
+Rumoca, Apache-2.0. See board/LICENSE, and board/UPSTREAM-NOTICES.md for its
+third-party license and attribution notices (generated in the Rumoca repository).
 FMI interface headers, Modelica Association Project FMI, BSD-2-Clause. See licenses/FMI.txt.
 Emscripten runtime components are documented in licenses/Emscripten.txt, licenses/musl.txt
 and licenses/LLVM.txt.

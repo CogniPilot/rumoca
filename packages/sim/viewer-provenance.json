@@ -4,7 +4,6 @@
  "from": "viewer/",
  "licence": "Apache-2.0 (viewer/LICENSE-ocean_web, viewer/NOTICE-ocean_web)",
  "edited": {
-  "board/UPSTREAM-NOTICES.md": "links Ocean Web's licence where /sim publishes it",
   "board/boat.mjs": "the Hobie 16 rigging James picked (Dec 7): red jib sheets with a darker tracer, and rougher deck-hardware metal",
   "captains.mjs": "a captain name that is an internal name replaced by a neutral one",
   "fw/index.html": "named Rumoca Sim",
@@ -27,8 +26,6 @@
   "baitfish.mjs": "7c44df1c2b4dc5fa56b1b65381ef0ba09d973fd4065cf7f484d78fbee482f430",
   "bathymetry.js": "fb6d12c8d2dcab9cb444a2ce9a15bdec098643ddeb7da10de5f3245f68da9b80",
   "board/LICENSE": "a4ef2d32e824253636e23a524aee2dd89ece92647ab1124452449c3c7729724d",
-  "board/THIRD-PARTY-NOTICES.txt": "16f94d9151547dbfbb4bfaa52a12a6d93e08d9316626bee24ebf8f3774cbac3c",
-  "board/UPSTREAM-NOTICES.md": "3542776503dcd5b518d3f6c6da5eb55b887af56c11c648915b9601e15228b648",
   "board/boat.mjs": "a17e20a4887ef98fcbac06d57122efdec35bb20d1889712a8e88cbc2d873299d",
   "board/hobie-batten-tips.mjs": "8ce38440ffad5e6b9a8d518abb5201a1938c6b68bd398d1449b5516cd33599a2",
   "board/mast-sheet-route.mjs": "433f6278b62cfb2224114be8eb67237176fdcab3f5311dfa0ca3cf3a70eca8c3",
