@@ -46,6 +46,9 @@ package P
   model Outer
     Circuit c;
   end Outer;
+  model NestedRedeclare
+    Outer o(c(redeclare model Load = Resistor(R = 5)));
+  end NestedRedeclare;
   model NestedAsDeclared
     Outer o(c(R = 7));
   end NestedAsDeclared;
@@ -133,14 +136,14 @@ fn a_redeclaration_replaces_the_short_class_modifiers() {
 
 /// Through an extends clause the redeclaration reaches the declaration and
 /// replaces the short class's modifiers; used as declared, one level down or
-/// inherited, the modified enclosing R holds. (A class redeclaration nested
-/// one level down, `o(c(redeclare model Load = ...))`, does not reach the
-/// declaration on main even for a plain replaceable class, so it is not a row
-/// of this short-class change.)
+/// inherited, the modified enclosing R holds. A redeclaration written one
+/// level up (`o(c(redeclare model Load = ...))`) reaches the declaration and
+/// replaces the short class's modifiers the same way.
 #[test]
-fn an_inherited_redeclaration_replaces_the_short_class_modifiers() {
+fn a_nested_or_inherited_redeclaration_replaces_the_short_class_modifiers() {
     let mut wrong = Vec::new();
     for (model, name, expected) in [
+        ("P.NestedRedeclare", "o.c.load.v", 5.0),
         ("P.NestedAsDeclared", "o.c.load.v", 7.0),
         ("P.ExtendsRedeclare", "load.v", 5.0),
         ("P.ExtendsAsDeclared", "load.v", 7.0),
