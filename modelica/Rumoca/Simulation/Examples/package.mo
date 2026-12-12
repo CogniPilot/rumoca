@@ -132,4 +132,32 @@ package Examples "Scenarios: a world, entities and the connects between them"
     connect(altimeter.sensed, altimetry.sensors[1]);
     annotation(experiment(StopTime=10));
   end AltimeterOverHill;
+  model Ball "A Collidable entity: a sphere pushed apart by a contact spring"
+    extends Interfaces.Entity;
+    parameter Real r0[3] = zeros(3), v0[3] = zeros(3);
+    parameter Modelica.Units.SI.Length radius = 0.5;
+    parameter Modelica.Units.SI.Mass mass = 1;
+    parameter Real stiffness(unit="N/m") = 1e4;
+    Interfaces.CollidablePort collidable;
+    Modelica.Units.SI.Position r[3](start=r0, each fixed=true);
+    Modelica.Units.SI.Velocity v[3](start=v0, each fixed=true);
+  equation
+    der(r) = v;
+    mass*der(v) = {sum(stiffness*noEvent(max(0, -collidable.contacts[k, 7]))*collidable.contacts[k, 3 + c]
+      for k in 1:collidable.maxContacts) for c in 1:3};
+    collidable.sphere = cat(1, r, {radius});
+    rendered.pose.r = r;
+    rendered.pose.q = {1, 0, 0, 0};
+    rendered.nLinks = 0;
+  end Ball;
+
+  model BallsCollide "Collidable: two balls meet head on at 1 m/s each and bounce apart"
+    Ball a(id=1, r0={-2, 0, 0}, v0={1, 0, 0}, collidable(maxContacts=1));
+    Ball b(id=2, r0={2, 0, 0}, v0={-1, 0, 0}, collidable(maxContacts=1));
+    Systems.Collision collision(nEntities=2);
+  equation
+    connect(a.collidable, collision.bodies[1]);
+    connect(b.collidable, collision.bodies[2]);
+    annotation(experiment(StopTime=4));
+  end BallsCollide;
 end Examples;

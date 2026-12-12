@@ -54,6 +54,23 @@ package Interfaces "Entity, Component connectors and their shared types (roadmap
     output Real truth[nTruth];
   end SensedSlot;
 
+  connector CollidablePort "Entity side of the Collidable Component (v1: one sphere per entity)"
+    extends PartialComponent(kind="Collidable", version=1);
+    parameter Integer maxContacts(min=0)=0 "Contact rows the System returns (one per other body)";
+    output Real sphere[4] "Collision sphere {e, n, u, radius} [m]";
+    input Integer nContacts(min=0) "Valid contact rows (the rest are masked)";
+    input Real contacts[maxContacts,7]
+      "Rows {point e, n, u; unit normal from the other body toward this one; gap} [m]; a negative gap is penetration";
+  end CollidablePort;
+
+  connector CollidableSlot "System side of the Collidable Component"
+    extends PartialComponent(kind="Collidable", version=1);
+    parameter Integer maxContacts(min=0)=0;
+    input Real sphere[4];
+    output Integer nContacts(min=0);
+    output Real contacts[maxContacts,7];
+  end CollidableSlot;
+
   partial model Entity "Anything placed in a world: a stable id and a rendered pose"
     parameter Integer id(min=0) = 0 "Unique per scenario; the master's entity id (0 for a lone entity)";
     RenderedPort rendered "Every entity is rendered";
