@@ -182,7 +182,11 @@ try {
     // City shows Ocean's HUD: the readout that drives is the HUD's, and every
     // control Ocean's HUD shows, City shows too unless it hides it by name.
     const hud = await page.evaluate(hudCensus);
-    assert.match(await page.locator('#hudReadouts #readout').textContent(), /^\d+ km\/h · gear /, "City's speed is in the HUD's readouts");
+    // The readout names each of the runtime's scalar outputs (viewer/worlds/city/city.mjs), in
+    // its index order: a domain-neutral page formats no units, so the speed reads "speed <value>".
+    const readoutText = await page.locator('#hudReadouts #readout').textContent();
+    assert.match(readoutText, /(^| · )speed -?\d+(\.\d+)?( · |\n|$)/, "City's speed is in the HUD's readouts");
+    assert.match(readoutText, /(^| · )gear -?\d+( · |\n|$)/, "City's gear is in the HUD's readouts");
     for (const id of ['hudReadouts', 'readout', 'hudMinimize', 'collapsePanel', 'hudInstruments', 'hudMore']) assert.ok(hud.visible.includes(id), 'City shows ' + id);
     assert.deepEqual(oceanHud.visible.filter(id => !hud.visible.includes(id) && !hud.hidden.includes(id)), [],
       "City shows each control of Ocean's HUD it does not hide by name");
