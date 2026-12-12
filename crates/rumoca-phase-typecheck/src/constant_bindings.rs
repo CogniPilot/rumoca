@@ -101,7 +101,7 @@ impl TypeChecker {
             types,
         );
         if let Some(owner_id) = owner.def_id {
-            self.extend_member_types_with_closure_of(tree, owner_id, types);
+            self.ensure_modifier_member_types(tree, owner_id, types);
         }
         if let Some(binding) = &component.binding {
             self.install_class_scope(tree, owner, owner_name, types);
@@ -109,34 +109,6 @@ impl TypeChecker {
         }
         if let Some(class) = read.class {
             self.check_extends_modifications_of(tree, class, member, expected, types);
-        }
-    }
-
-    /// The member-type table is built from the model's roots, but a class constant's
-    /// binding is read in its owner's scope, whose record types no component of the
-    /// model may have (MoistAir's `steam.MM`). Extend the table with the owner
-    /// class's type closure, the one the instance roots use, before checking it.
-    fn extend_member_types_with_closure_of(
-        &mut self,
-        tree: &ClassTree,
-        owner: DefId,
-        types: &TypeTable,
-    ) {
-        let mut roots = HashSet::from([owner]);
-        self.expand_component_type_root_closure(tree, types, &mut roots);
-        roots.retain(|id| !self.component_modifier_member_types.contains_key(id));
-        if roots.is_empty() {
-            return;
-        }
-        match crate::modifier_targets::build_component_modifier_member_types_for_def_ids(
-            tree,
-            types,
-            &self.type_ids_by_def_id,
-            &self.source_map,
-            roots,
-        ) {
-            Ok(member_types) => self.component_modifier_member_types.extend(member_types),
-            Err(error) => self.emit_typecheck_error(*error),
         }
     }
 

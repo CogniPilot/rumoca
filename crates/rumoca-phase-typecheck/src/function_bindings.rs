@@ -245,20 +245,25 @@ impl TypeChecker {
 }
 
 impl TypeChecker {
-    /// Member types of the record and class types a reached function
-    /// declares. The instanced roots cover the model's own components only,
-    /// so a field path through a function's record input (`previous.a.b`)
-    /// needs its owner types registered before the function is checked.
-    fn ensure_modifier_member_types(
+    /// Member types of the record and class types an owner class declares: a
+    /// reached function, or the class whose constant's binding is checked. The
+    /// instanced roots cover the model's own components only, so a field path
+    /// through a function's record input (`previous.a.b`) or a package constant
+    /// (MoistAir's `steam.MM`) needs its owner's types registered first. The
+    /// table's classes are closed under this closure, so an owner it holds is
+    /// not walked again.
+    pub(crate) fn ensure_modifier_member_types(
         &mut self,
         tree: &ClassTree,
-        function: DefId,
+        owner: DefId,
         types: &TypeTable,
     ) {
-        if self.component_modifier_member_types.contains_key(&function) {
+        if self.component_modifier_member_types.contains_key(&owner) {
             return;
         }
-        let mut roots = HashSet::from([function]);
+        #[cfg(test)]
+        CLOSURE_WALKS.with(|walks| walks.borrow_mut().push(owner));
+        let mut roots = HashSet::from([owner]);
         self.expand_component_type_root_closure(tree, types, &mut roots);
         match modifier_targets::build_component_modifier_member_types_for_def_ids(
             tree,
@@ -277,4 +282,11 @@ impl TypeChecker {
             Err(error) => self.emit_typecheck_error(*error),
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The owners whose type closure `ensure_modifier_member_types` walked, in order.
+    pub(crate) static CLOSURE_WALKS: std::cell::RefCell<Vec<DefId>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
