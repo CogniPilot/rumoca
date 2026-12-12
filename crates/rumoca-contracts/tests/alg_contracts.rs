@@ -518,13 +518,15 @@ fn alg_006_event_generating_while_rejected() {
 }
 
 // =============================================================================
-// ALG-004: No assignments to entire arrays subscripted with loop variable
-// inside for
+// ALG-004: No assignments to entire arrays subscripted with the loop variable
+// inside a for-loop with an implicit iteration range (MLS §11.2.2.1)
 // =============================================================================
 
 #[test]
-fn alg_004_whole_array_assignment_in_for_rejected() {
-    expect_resolve_failure_with_code(
+fn alg_004_implicit_range_for_is_refused_before_the_rule_applies() {
+    // The rule's own case, an implicit iteration range, is refused at parse
+    // (implicit ranges are not supported), so ER121 is never reached for it.
+    expect_parse_err_with_code(
         r#"
         model M
             function F
@@ -533,7 +535,7 @@ fn alg_004_whole_array_assignment_in_for_rejected() {
             protected
                 Real a[3];
             algorithm
-                for i in 1:3 loop
+                for i loop
                     a := fill(u, 3);
                     a[i] := u;
                 end for;
@@ -542,8 +544,45 @@ fn alg_004_whole_array_assignment_in_for_rejected() {
             Real z = F(1.0);
         end M;
     "#,
+        "EP001",
+    );
+}
+
+#[test]
+fn alg_004_whole_array_assignment_in_explicit_range_for_allowed() {
+    // MLS §11.2.2.1 restricts implicit iteration ranges only: with an explicit
+    // range, the whole-array assignment is an ordinary sequential statement
+    // (each pass resets `a`, then sets one element).
+    let trace = rumoca_contracts::test_support::simulate_model(
+        r#"
+        model M
+            function F
+                input Real u;
+                output Real y;
+            protected
+                Real a[3];
+            algorithm
+                y := 0;
+                for i in 1:3 loop
+                    a := fill(u, 3);
+                    a[i] := 2 * u;
+                    y := y + a[1] + a[2] + a[3];
+                end for;
+            end F;
+            Real t(start = 0, fixed = true);
+            Real z;
+        equation
+            der(t) = 1;
+            z = F(1.0);
+        end M;
+    "#,
         "M",
-        "ER121",
+        1.0,
+    );
+    let z = trace.channel("z");
+    assert!(
+        z.iter().all(|&v| v == 12.0),
+        "each pass sums one element set to 2 and two set to 1 (4); three passes give 12, got {z:?}"
     );
 }
 
