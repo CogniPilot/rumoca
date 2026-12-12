@@ -958,16 +958,16 @@ jobs:
           esac
           EOF
 
-      - name: Cache MSL (fmi-ls-wasm Fourbar1 check)
-        if: matrix.backend == 'wasm'
+      - name: Cache MSL (fmi-ls-wasm Fourbar1 check, FMI replay of the Simulation examples)
+        if: matrix.backend == 'wasm' || matrix.backend == 'fmi'
         uses: actions/cache@v5
         continue-on-error: true
         with:
           path: target/msl/ModelicaStandardLibrary-4.1.0
           key: msl-v4.1.0-release-zip-layout-v3
 
-      - name: Ensure MSL (fmi-ls-wasm Fourbar1 check)
-        if: matrix.backend == 'wasm'
+      - name: Ensure MSL (fmi-ls-wasm Fourbar1 check, FMI replay of the Simulation examples)
+        if: matrix.backend == 'wasm' || matrix.backend == 'fmi'
         shell: bash
         run: |
           set -euo pipefail
