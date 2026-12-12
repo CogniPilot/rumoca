@@ -1494,17 +1494,27 @@ fn connect_sub_variable(
     Ok(true)
 }
 
+/// The two read-only member lookups a connection resolves its sides through.
+#[derive(Clone, Copy)]
+struct MemberLookup<'a> {
+    var_index: &'a ConnectionVarIndex,
+    prefix_children: &'a FxHashMap<String, Vec<rumoca_core::VarName>>,
+}
+
 /// Process a single connection and update the connection structures.
 fn process_connection(
     conn: &ast::InstanceConnection,
     flat: &flat::Model,
-    var_index: &ConnectionVarIndex,
+    lookup: &MemberLookup<'_>,
     flow_pairs: &mut Vec<(rumoca_core::VarName, rumoca_core::VarName)>,
     potential_uf: &mut UnionFind,
     stream_uf: &mut UnionFind,
     structural_pairs: &mut StructuralPairs,
-    prefix_children: &FxHashMap<String, Vec<rumoca_core::VarName>>,
 ) -> Result<(), FlattenError> {
+    let MemberLookup {
+        var_index,
+        prefix_children,
+    } = *lookup;
     let path_a = conn.a.to_flat_string();
     let path_b = conn.b.to_flat_string();
     let var_a = rumoca_core::VarName::new(&path_a);
@@ -1721,6 +1731,10 @@ fn build_connection_sets(
     // Process each scope separately for flow and stream pairs, globally for
     // potential variables.
     let mut structural_pairs = StructuralPairs::default();
+    let lookup = MemberLookup {
+        var_index,
+        prefix_children,
+    };
     for (scope, scope_conns) in &connections_by_scope {
         let mut flow_pairs: Vec<(rumoca_core::VarName, rumoca_core::VarName)> = Vec::new();
         let mut stream_uf = UnionFind::new();
@@ -1729,12 +1743,11 @@ fn build_connection_sets(
             process_connection(
                 conn,
                 flat,
-                var_index,
+                &lookup,
                 &mut flow_pairs,
                 &mut potential_uf,
                 &mut stream_uf,
                 &mut structural_pairs,
-                prefix_children,
             )?;
             structural_pairs.attribute(conn.span);
             let members = flow_pairs[marks.0..]
