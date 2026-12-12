@@ -984,6 +984,26 @@ impl<'program> TypedProgramBuilder<'program> {
         if lhs_type != *rhs_type || (ordered && !lhs_type.element_type().is_numeric()) {
             return Err(SolveProgramConstructionError::TypeMismatch { provenance });
         }
+        // A comparison of a register with itself (equal constants numbered
+        // into one register, say `3 == 3`) has a known result for an exact
+        // type, so it isn't emitted: C compilers reject `x == x` on integers
+        // as tautological. A Real keeps its comparison, where `x == x` is the
+        // NaN test (false for NaN).
+        if lhs.id == rhs.id && !matches!(lhs_type.element_type(), SolveScalarType::Real { .. }) {
+            let reflexive = matches!(
+                operator,
+                SolveCompareOperator::Equal
+                    | SolveCompareOperator::LessEqual
+                    | SolveCompareOperator::GreaterEqual
+            );
+            let known = self.constant(SolveValue::boolean(reflexive), provenance)?;
+            let dimensions = lhs_type.dimensions().to_vec();
+            return if dimensions.is_empty() {
+                Ok(known)
+            } else {
+                self.fill(known, dimensions, provenance)
+            };
+        }
         let key = lhs_type
             .dimensions()
             .is_empty()
