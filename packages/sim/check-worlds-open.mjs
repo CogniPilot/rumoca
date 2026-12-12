@@ -64,7 +64,7 @@ async function visit(context, page, label) {
       const abort = new AbortController();
       const started = performance.now();
       const opening = world === 'city'
-        ? import(new URL('worlds/city/runtime.mjs', location.href).href).then(city => city.openRuntime()).then(session => session.step(0.02))
+        ? import(new URL('worlds/city/runtime.mjs', location.href).href).then(city => city.openRuntime()).then(({session}) => session.step(0.02))
         : import(new URL('world-view.mjs', location.href).href).then(view => view.openWorld(world, 0.45, 0, 1, {signal: abort.signal}));
       const outcome = await Promise.race([
         opening.then(() => 'open', error => `error: ${error?.message ?? error}`),

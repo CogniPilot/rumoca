@@ -4,26 +4,24 @@ import {openRuntime} from './runtime.mjs';
 import {pageWorld, worlds} from '../../worlds.mjs';
 import {harborHud} from '../../harbor-hud.mjs';
 import {createMusicRadio} from '../../music-radio.mjs';
-import {frame, joinCity, requestedRoom} from './peers.mjs';
+import {entityPose, renderPrefix, renderedLayout, renderedScene, scalarOutputs, yawOf} from '../../rendered.mjs';
+import {joinCity, renderFrame, requestedRoom} from './peers.mjs';
 
-// The City page: the library's City scene, and the Defender 110 driven in it.
-// The model runs in the built runtime; this page sets its five driver inputs
-// from the keyboard and draws what its outputs say. The page is the Ocean
-// page (site.mjs, cityPage), so City shows the HUD Ocean shows.
+// The City page: the library's City scene, and the world's entities driven in
+// it. The model runs in the built runtime. Every entity is drawn from the
+// world's Render System (rendered.mjs) and the readout lists the runtime's own
+// scalar outputs, so nothing here names a vehicle. What is City's own: the
+// scene and its signal lenses, the HUD, and the driver's keys for the five
+// inputs of the drive it runs. The page is the Ocean page (site.mjs, cityPage),
+// so City shows the HUD Ocean shows.
 const $ = id => document.getElementById(id);
 const world = pageWorld();
 const step = 0.02;
 const inputs = ['drive', 'brake', 'steering', 'boost', 'reverseRequest'];
-const outputs = [
-  ...[1, 2, 3].map(axis => 'chassisENU[' + axis + ']'),
-  ...[1, 2, 3].map(axis => 'attitude[' + axis + ']'),
-  ...[1, 2, 3, 4].flatMap(wheel => [1, 2, 3].map(axis => 'wheelsENU[' + wheel + ',' + axis + ']')),
-  ...[1, 2, 3, 4].map(wheel => 'wheelSpin[' + wheel + ']'),
-  'wheelSteer[1]', 'wheelSteer[2]', 'speed', 'engineRPM', 'gear', 'braking', 'northSouthSignal', 'eastWestSignal',
-];
-const at = Object.fromEntries(outputs.map((name, index) => [name, index]));
-// Modelica east, north, up to glTF: east, up, negative north.
-const scenePoint = (values, first, target) => target.set(values[first], values[first + 2], -values[first + 1]);
+// The world's outputs this page shows on the scene: its junction's signals.
+const signals = [['NS', 'northSouthSignal'], ['EW', 'eastWestSignal']];
+// The entity the camera follows and this page sends to other players.
+const followed = 0;
 
 // A private server's password, asked for on this page.
 function askPassword() {
@@ -69,47 +67,33 @@ async function loadScene(scene) {
   return lenses;
 }
 
-// The vehicle's size, from the model's wheel centers at rest.
-function dimensions(values) {
-  const wheels = [0, 1, 2, 3].map(wheel => scenePoint(values, at['wheelsENU[' + (wheel + 1) + ',1]'], new T.Vector3()));
-  return {track: wheels[0].distanceTo(wheels[1]), wheelbase: wheels[0].distanceTo(wheels[2]), radius: wheels[0].y};
+// The followed entity's Rendered rows as a peer frame (peers.mjs renderFrame).
+function frameOf(layout, values, frame) {
+  const rows = new Float64Array(frame.stamp);
+  const pose = layout.offsets.pose + followed * 7;
+  rows.set(values.subarray(pose, pose + 7), frame.pose);
+  if (layout.offsets.links >= 0) {
+    rows[frame.nLinks] = values[layout.offsets.nLinks + followed];
+    const links = layout.offsets.links + followed * layout.maxLinks * 7;
+    rows.set(values.subarray(links, links + layout.maxLinks * 7), frame.links);
+  }
+  return rows;
 }
 
-// A body and four wheels.
-function vehicle(scene, {track, wheelbase, radius}, color = 0x6f7f5a) {
-  const body = new T.Mesh(new T.BoxGeometry(track - 0.2, 1.0, wheelbase + 1.45),
-    new T.MeshStandardMaterial({color, roughness: 0.55, metalness: 0.2}));
-  const cabin = new T.Mesh(new T.BoxGeometry(track - 0.3, 0.75, wheelbase * 0.9),
-    new T.MeshStandardMaterial({color: 0x1b222b, roughness: 0.2, metalness: 0.6}));
-  cabin.position.set(0, 0.85, 0.35);
-  body.add(cabin);
-  const stop = new T.Mesh(new T.BoxGeometry(track - 0.4, 0.12, 0.06), new T.MeshStandardMaterial({color: 0x400000, emissive: 0xff2010, emissiveIntensity: 0}));
-  stop.position.set(0, 0.1, (wheelbase + 1.45) / 2);
-  body.add(stop);
-  const tyre = new T.CylinderGeometry(radius, radius, 0.28, 24).rotateZ(Math.PI / 2);
-  const rubber = new T.MeshStandardMaterial({color: 0x16181b, roughness: 0.9});
-  const hub = new T.Mesh(new T.BoxGeometry(0.3, radius * 1.1, 0.12), new T.MeshStandardMaterial({color: 0xb8bcc2, metalness: 0.7, roughness: 0.4}));
-  const meshes = [0, 1, 2, 3].map(() => { const wheel = new T.Mesh(tyre, rubber); wheel.add(hub.clone()); scene.add(wheel); return wheel; });
-  scene.add(body);
-  return {body, stop: stop.material, wheels: meshes, radius, track, wheelbase,
-    remove() { scene.remove(body, ...meshes); }};
-}
-
-// Another player's vehicle, from a pose frame. Its wheels sit where the body's pose puts them on level road.
-const wheelSides = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
-function placePeer(car, pose) {
-  const heading = pose[frame.attitude];
-  const east = pose[frame.position], north = pose[frame.position + 1], up = pose[frame.position + 2];
-  car.body.position.set(east, up + car.radius + 0.6, -north);
-  car.body.rotation.set(pose[frame.attitude + 1], Math.PI - heading, pose[frame.attitude + 2], 'YXZ');
-  car.stop.emissiveIntensity = pose[frame.braking] > 0.5 ? 2 : 0;
-  car.wheels.forEach((wheel, index) => {
-    const [side, along] = wheelSides[index];
-    const right = side * car.track / 2, forward = along * car.wheelbase / 2;
-    wheel.position.set(east + forward * Math.sin(heading) + right * Math.cos(heading), up + car.radius,
-      -(north + forward * Math.cos(heading) - right * Math.sin(heading)));
-    wheel.rotation.set(-pose[frame.spin + index], Math.PI - heading - (index < 2 ? pose[frame.steer + index] : 0), 0, 'YXZ');
-  });
+// Between two peer frames: positions linearly, each quaternion the short way
+// round and renormalised, the link count from the nearer sample.
+function blendFrame(left, right, fraction, frame) {
+  const blended = new Float64Array(frame.stamp);
+  const rows = [frame.pose, ...Array.from({length: frame.maxLinks}, (_, k) => frame.links + 7 * k)];
+  for (const row of rows) {
+    for (let j = 0; j < 3; j++) blended[row + j] = left[row + j] + fraction * (right[row + j] - left[row + j]);
+    const dot = [3, 4, 5, 6].reduce((sum, j) => sum + left[row + j] * right[row + j], 0), sign = dot < 0 ? -1 : 1;
+    let norm = 0;
+    for (let j = 3; j < 7; j++) { blended[row + j] = left[row + j] + fraction * (sign * right[row + j] - left[row + j]); norm += blended[row + j] ** 2; }
+    for (let j = 3; j < 7; j++) blended[row + j] /= Math.sqrt(norm) || 1;
+  }
+  blended[frame.nLinks] = fraction < 0.5 ? left[frame.nLinks] : right[frame.nLinks];
+  return blended;
 }
 
 // The parts of the shared HUD that belong to the Ocean's vessels and race,
@@ -166,18 +150,25 @@ async function run() {
   scene.add(sun);
   const camera = new T.PerspectiveCamera(55, 1, 0.3, 600);
 
-  const [session, lenses] = await Promise.all([openRuntime(), loadScene(scene)]);
-  const written = session.bind_inputs(JSON.stringify(inputs)), read = session.bind_outputs(JSON.stringify(outputs));
+  const [{session, index}, lenses] = await Promise.all([openRuntime(), loadScene(scene)]);
+  const layout = renderedLayout(index.variables, renderPrefix(index.variables));
+  const scalars = scalarOutputs(index.variables);
+  const written = session.bind_inputs(JSON.stringify(inputs));
+  const read = session.bind_outputs(JSON.stringify([...layout.names, ...scalars]));
+  const scalarAt = Object.fromEntries(scalars.map((name, offset) => [name, layout.names.length + offset]));
   let values = session.read_bound(read);
-  const size = dimensions(values);
-  const car = vehicle(scene, size);
+  const drawn = renderedScene(scene, layout);
 
   // With an invitation in the address, join its room; other players are drawn as their poses arrive.
+  const frame = renderFrame(layout.maxLinks);
+  const peerLayout = renderedLayout([{name: 'render.pose', dimensions: [1, 7]},
+    ...(layout.maxLinks ? [{name: 'render.nLinks', dimensions: [1]}, {name: 'render.linkPose', dimensions: [1, layout.maxLinks, 7]}] : [])]);
   const invitation = requestedRoom(location.href);
   const others = new Map();
   const room = invitation && await joinCity(invitation, {
     host: new URL(location.href).searchParams.get('host') === '1',
     password: askPassword,
+    frame,
   });
 
   const held = new Set();
@@ -195,59 +186,51 @@ async function run() {
     pressed('KeyD', 'ArrowRight') - pressed('KeyA', 'ArrowLeft'),
     pressed('ShiftLeft', 'ShiftRight'), reverse ? 1 : 0);
 
-  const position = new T.Vector3(), eye = new T.Vector3(), look = new T.Vector3();
+  const eye = new T.Vector3(), look = new T.Vector3(), forward = new T.Vector3();
   let peerShown;
   const aspects = ['', 'Red', 'Amber', 'Green'];
+  const number = value => Number.isInteger(value) ? String(value) : value.toFixed(3);
   function draw(elapsed = Infinity) {
-    const heading = values[at['attitude[1]']], pitch = values[at['attitude[2]']], roll = values[at['attitude[3]']];
-    scenePoint(values, at['chassisENU[1]'], position);
-    // The body sits on its wheels: the model's body origin is at the ground under its center.
-    car.body.position.copy(position).setY(position.y + car.radius + 0.6);
-    car.body.rotation.set(pitch, Math.PI - heading, roll, 'YXZ');
-    car.stop.emissiveIntensity = values[at.braking] > 0.5 ? 2 : 0;
-    car.wheels.forEach((wheel, index) => {
-      scenePoint(values, at['wheelsENU[' + (index + 1) + ',1]'], wheel.position);
-      const steer = index < 2 ? values[at['wheelSteer[' + (index + 1) + ']']] : 0;
-      wheel.rotation.set(-values[at['wheelSpin[' + (index + 1) + ']']], Math.PI - heading - steer, 0, 'YXZ');
-    });
-    for (const [street, name] of [['NS', 'northSouthSignal'], ['EW', 'eastWestSignal']]) {
+    drawn.update(values);
+    for (const [street, name] of signals) {
       lenses[street].forEach((materials, aspect) => {
-        for (const material of materials) material.emissiveIntensity = values[at[name]] === aspect + 1 ? 3 : 0.02;
+        for (const material of materials) material.emissiveIntensity = values[scalarAt[name]] === aspect + 1 ? 3 : 0.02;
       });
     }
-    // A chase camera behind the vehicle, eased over about a third of a second whatever the frame rate.
-    eye.set(position.x - Math.sin(heading) * 9, position.y + 4.2, position.z + Math.cos(heading) * 9);
+    // A chase camera behind the followed entity, eased over about a third of a second whatever the frame rate.
+    const body = drawn.body(followed);
+    forward.set(1, 0, 0).applyQuaternion(body.quaternion).setY(0).normalize();
+    eye.copy(body.position).addScaledVector(forward, -9).setY(body.position.y + 4.2);
     camera.position.lerp(eye, 1 - Math.exp(-elapsed * 3));
-    camera.lookAt(look.copy(position).setY(position.y + 1.4));
+    camera.lookAt(look.copy(body.position).setY(body.position.y + 1.4));
     if (room) {
-      const now = performance.now(), seen = new Set(), blended = new Float32Array(frame.length);
+      const now = performance.now(), seen = new Set();
       for (const [id, left, right, fraction] of room.poses(now)) {
         seen.add(id);
-        if (!others.has(id)) others.set(id, vehicle(scene, size, 0x4f6f9a));
-        for (let index = 0; index < frame.length; index++) {
-          // An angle of the body goes the short way round between samples.
-          const change = right[index] - left[index], angle = index >= frame.attitude && index < frame.spin;
-          blended[index] = left[index] + fraction * (angle ? Math.atan2(Math.sin(change), Math.cos(change)) : change);
-        }
-        placePeer(others.get(id), blended);
-        peerShown = [blended[frame.position], blended[frame.position + 1]];
+        if (!others.has(id)) others.set(id, renderedScene(scene, peerLayout, {color: 0x4f6f9a}));
+        const blended = blendFrame(left, right, fraction, frame);
+        others.get(id).update(blended);
+        peerShown = [blended[frame.pose], blended[frame.pose + 1]];
       }
       for (const [id, peer] of others) if (!seen.has(id)) { peer.remove(); others.delete(id); }
       if (!seen.size) peerShown = undefined;
     }
     renderer.render(scene, camera);
 
+    // The readout: the followed entity's pose, every scalar output by its own name, and the room.
+    const {r, q} = entityPose(layout, values, followed);
     const readout = $('readout');
     Object.assign(readout.dataset, {
-      time: session.time().toFixed(2), east: values[at['chassisENU[1]']].toFixed(3), north: values[at['chassisENU[2]']].toFixed(3),
-      heading: heading.toFixed(4), speed: values[at.speed].toFixed(3), gear: String(values[at.gear]),
-      northSouth: aspects[values[at.northSouthSignal]], eastWest: aspects[values[at.eastWestSignal]],
+      time: session.time().toFixed(2), east: r[0].toFixed(3), north: r[1].toFixed(3), up: r[2].toFixed(3), yaw: yawOf(q).toFixed(4),
+      ...Object.fromEntries(scalars.map(name => [name, number(values[scalarAt[name]])])),
+      northSouth: aspects[values[scalarAt.northSouthSignal]], eastWest: aspects[values[scalarAt.eastWestSignal]],
       players: String(room?.count ?? 1), peerEast: peerShown?.[0].toFixed(3) ?? '', peerNorth: peerShown?.[1].toFixed(3) ?? '',
     });
-    const speedText = Math.abs(values[at.speed] * 3.6).toFixed(0) + ' km/h · gear ' + (values[at.gear] < 0 ? 'R' : values[at.gear]);
-    readout.textContent = speedText + ' · ' + values[at.engineRPM].toFixed(0) + ' rpm' + (reverse ? ' · reverse selected' : '') + (room ? '\n' + room.status : '');
+    const shown = scalars.filter(name => !signals.some(([, signal]) => signal === name));
+    const line = shown.map(name => name + ' ' + number(values[scalarAt[name]])).join(' · ');
+    readout.textContent = line + (reverse ? ' · reverse selected' : '') + (room ? '\n' + room.status : '');
     // The header's one line on a small screen.
-    $('hudCompactReadout').textContent = speedText;
+    $('hudCompactReadout').textContent = shown.slice(0, 2).map(name => name + ' ' + number(values[scalarAt[name]])).join(' · ');
   }
 
   function resize() {
@@ -279,10 +262,7 @@ async function run() {
       owed -= step;
     }
     values = session.read_bound(read);
-    room?.send([values[at['chassisENU[1]']], values[at['chassisENU[2]']], values[at['chassisENU[3]']],
-      values[at['attitude[1]']], values[at['attitude[2]']], values[at['attitude[3]']],
-      ...[1, 2, 3, 4].map(wheel => values[at['wheelSpin[' + wheel + ']']]), values[at['wheelSteer[1]']], values[at['wheelSteer[2]']],
-      values[at.braking]], now);
+    room?.send(frameOf(layout, values, frame), now);
     draw(elapsed);
     requestAnimationFrame(tick);
   }

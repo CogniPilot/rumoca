@@ -63,11 +63,12 @@ try {
   const moving = await state();
   assert.ok(Math.hypot(moving.east - start.east, moving.north - start.north) > 2, 'the vehicle travelled');
   await page.keyboard.down('KeyD');
-  await page.waitForFunction(heading => Number(document.getElementById('readout').dataset.heading) > heading + 0.3, Number(moving.heading), {timeout: 120000, polling: 250});
+  // The readout's yaw is the Rendered pose's, counterclockwise from east, so steering right lowers it.
+  await page.waitForFunction(yaw => Number(document.getElementById('readout').dataset.yaw) < yaw - 0.3, Number(moving.yaw), {timeout: 120000, polling: 250});
   await page.keyboard.up('KeyD');
   await page.keyboard.up('KeyW');
   const turned = await state();
-  assert.ok(turned.heading - moving.heading > 0.3, 'steering right turns the heading clockwise');
+  assert.ok(moving.yaw - turned.yaw > 0.3, 'steering right turns the vehicle clockwise');
   await page.keyboard.down('KeyS');
   await until(() => Math.abs(Number(document.getElementById('readout').dataset.speed)) < 0.05, 'braking to a stop');
   await page.keyboard.up('KeyS');

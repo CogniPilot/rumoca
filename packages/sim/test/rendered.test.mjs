@@ -1,0 +1,130 @@
+// The render stub's page side reads any world's Render System by name: these
+// rows pin the contract (rendered.mjs's header) without a runtime.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as T from '../viewer/vendor/three.module.mjs';
+import {entityLinks, entityPose, renderPrefix, renderedLayout, renderedScene, scalarOutputs} from '../viewer/rendered.mjs';
+
+const variables = [
+  {name: 'speed', causality: 'output'},
+  {name: 'gear', causality: 'output'},
+  {name: 'chassisENU', causality: 'output', dimensions: [3]},
+  {name: 'drive', causality: 'input'},
+  {name: 'render.id', causality: 'local', dimensions: [2]},
+  {name: 'render.pose', causality: 'local', dimensions: [2, 7]},
+  {name: 'render.nLinks', causality: 'local', dimensions: [2]},
+  {name: 'render.linkPose', causality: 'local', dimensions: [2, 4, 7]},
+  {name: 'render.meshId', causality: 'parameter', type: 'Int64', dimensions: [2], start: ['3', '0']},
+  {name: 'render.scale', causality: 'parameter', dimensions: [2], start: [2, 1]},
+  {name: 'system.render.pose', causality: 'local', dimensions: [1, 7]},
+];
+
+// One read of the layout's names: ids 7 and 9; entity 1 at (1, 2, 3) turned
+// 90 degrees left about up, two active links; entity 2 at the origin, none.
+function read(layout) {
+  const values = new Float64Array(layout.names.length);
+  const at = name => layout.names.indexOf(name);
+  values[at('render.id[1]')] = 7;
+  values[at('render.id[2]')] = 9;
+  const s = Math.SQRT1_2;
+  [1, 2, 3, s, 0, 0, s].forEach((value, j) => { values[at('render.pose[1,' + (j + 1) + ']')] = value; });
+  values[at('render.pose[2,4]')] = 1;
+  values[at('render.nLinks[1]')] = 2;
+  [[5, 0, 0.4, 1, 0, 0, 0], [6, 0, 0.4, 1, 0, 0, 0], [99, 99, 99, 1, 0, 0, 0]].forEach((row, k) =>
+    row.forEach((value, j) => { values[at('render.linkPose[1,' + (k + 1) + ',' + (j + 1) + ']')] = value; }));
+  return values;
+}
+
+test('the layout finds the Render System by prefix, with no entity names', () => {
+  const layout = renderedLayout(variables);
+  assert.equal(layout.count, 2);
+  assert.equal(layout.maxLinks, 4);
+  assert.equal(layout.names.length, 2 + 2 * 7 + 2 + 2 * 4 * 7);
+  assert.ok(layout.names.every(name => name.startsWith('render.')), 'reads only render.*');
+  assert.deepEqual(layout.entities, [{meshId: 3, scale: 2}, {meshId: 0, scale: 1}]);
+  // FMI 3 serialises arrays row-major: pose[1,7] comes before pose[2,1].
+  assert.deepEqual(layout.names.slice(2, 10), ['render.pose[1,1]', 'render.pose[1,2]', 'render.pose[1,3]', 'render.pose[1,4]',
+    'render.pose[1,5]', 'render.pose[1,6]', 'render.pose[1,7]', 'render.pose[2,1]']);
+  // Another prefix is another Render System.
+  assert.equal(renderedLayout(variables, 'system.render').count, 1);
+});
+
+test('poses, ids and only the active links come from one read', () => {
+  const layout = renderedLayout(variables);
+  const values = read(layout);
+  assert.deepEqual(entityPose(layout, values, 0), {id: 7, r: [1, 2, 3], q: [Math.SQRT1_2, 0, 0, Math.SQRT1_2]});
+  assert.deepEqual(entityPose(layout, values, 1).id, 9);
+  assert.deepEqual(entityLinks(layout, values, 0).map(link => link.r), [[5, 0, 0.4], [6, 0, 0.4]], 'row 3 is masked');
+  assert.deepEqual(entityLinks(layout, values, 1), []);
+});
+
+test('a world without ids, links, meshes or scales still renders', () => {
+  const layout = renderedLayout([{name: 'render.pose', dimensions: [3, 7]}]);
+  assert.equal(layout.names.length, 21);
+  assert.equal(layout.maxLinks, 0);
+  const values = new Float64Array(21);
+  assert.equal(entityPose(layout, values, 2).id, 3, 'ids default to 1..n');
+  assert.deepEqual(entityLinks(layout, values, 0), []);
+  assert.deepEqual(layout.entities[0], {meshId: 0, scale: 1});
+});
+
+test('a malformed Render System is refused by name', () => {
+  assert.throws(() => renderedLayout([{name: 'chassisENU', dimensions: [3]}]), /no render\.pose/);
+  assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 6]}]), /render\.pose must be \[n,7\]; it is \[2,6\]/);
+  assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 7]}, {name: 'render.id', dimensions: [3]}]),
+    /render\.id must be \[2\]; it is \[3\]/);
+  assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 7]}, {name: 'render.linkPose', dimensions: [2, 4, 7]}]),
+    /needs render\.nLinks/);
+  assert.throws(() => renderedLayout([{name: 'render.pose', dimensions: [2, 7]}, {name: 'render.nLinks', dimensions: [2]},
+    {name: 'render.linkPose', dimensions: [2, 4, 6]}]), /render\.linkPose must be \[2,4,7\]; it is \[2,4,6\]/);
+});
+
+test('the scene places each body and its active links through frames.mjs', () => {
+  const layout = renderedLayout(variables);
+  const scene = new T.Scene();
+  const drawn = renderedScene(scene, layout);
+  drawn.update(read(layout));
+  const [body, , , , , second] = scene.children;
+  // ENU (1, 2, 3) is scene (1, 3, -2); a quarter turn left about up turns the
+  // body's forward (scene +x) to north (scene -z).
+  assert.deepEqual(body.position.toArray(), [1, 3, -2]);
+  const forward = new T.Vector3(1, 0, 0).applyQuaternion(body.quaternion);
+  assert.ok(forward.distanceTo(new T.Vector3(0, 0, -1)) < 1e-12, 'forward points north');
+  const links = scene.children.slice(1, 5);
+  assert.deepEqual(links.map(link => link.visible), [true, true, false, false]);
+  assert.deepEqual(links[1].position.toArray(), [6, 0.4, -0]);
+  assert.deepEqual(second.position.toArray(), [0, 0, -0]);
+  drawn.remove();
+  assert.equal(scene.children.length, 0);
+});
+
+test('a meshId the world computes is read each step; a parameter one comes from the index', async () => {
+  const computed = [{name: 'world.render.pose', dimensions: [2, 7]}, {name: 'world.render.id', causality: 'local', dimensions: [2]},
+    {name: 'world.render.meshId', causality: 'local', dimensions: [2]}];
+  const layout = renderedLayout(computed, 'world.render');
+  assert.deepEqual(layout.names.slice(-2), ['world.render.meshId[1]', 'world.render.meshId[2]']);
+  assert.equal(layout.offsets.meshId, 2 + 14);
+  const asked = [];
+  const scene = new T.Scene();
+  const drawn = renderedScene(scene, layout, {loadMesh: id => { asked.push(id); return Promise.reject(new Error('none')); }});
+  const values = new Float64Array(layout.names.length);
+  values[3] = values[10] = 1;
+  values[layout.offsets.meshId] = 4;
+  drawn.update(values);
+  drawn.update(values);
+  assert.deepEqual(asked, [4], 'entity 1 asks once for mesh 4; entity 2 (0) keeps its placeholder');
+  assert.equal(renderedLayout(variables).offsets.meshId, -1, 'a parameter meshId is not read');
+});
+
+test('the one Render System is found by its shape, wherever the world puts it', () => {
+  assert.equal(renderPrefix(variables.filter(variable => !variable.name.startsWith('system.'))), 'render');
+  assert.equal(renderPrefix([{name: 'world.render.pose', dimensions: [3, 7]}, {name: 'world.render.id', dimensions: [3]},
+    {name: 'plant.pose', dimensions: [7]}]), 'world.render');
+  assert.throws(() => renderPrefix([{name: 'chassisENU', dimensions: [3]}]), /no Render System/);
+  assert.throws(() => renderPrefix([{name: 'a.pose', dimensions: [1, 7]}, {name: 'a.id'}, {name: 'b.pose', dimensions: [1, 7]}, {name: 'b.id'}]),
+    /more than one Render System: a, b/);
+});
+
+test('the readout lists top-level scalar outputs only', () => {
+  assert.deepEqual(scalarOutputs(variables), ['speed', 'gear']);
+});
