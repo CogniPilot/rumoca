@@ -1,6 +1,7 @@
 within Rumoca.Simulation.Robotics;
 partial model PartialSystem "World-facing interface of a catalog system in an Earth-like world"
   outer Rumoca.Simulation.Robotics.EarthWorld world "The world this system is placed in";
+  Real worldData[world.nData]=world.data "The world's data, which this system's field calls read";
   parameter Integer nSites(min=1)=1 "Number of places where this system samples the world's fields";
   Real sites[nSites,3](each unit="m") "Positions of the system's sampling stations in ENU";
   parameter Integer nObstacles(min=0)=world.nObstacles "Static solid boxes received from the world";
