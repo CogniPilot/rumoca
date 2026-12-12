@@ -36,6 +36,8 @@ enum ModifierPathAdvance {
     Next(TypeId),
     Complete,
     Invalid,
+    /// The segment names a protected element of its class (MLS 3.7 §4.1).
+    Protected,
 }
 
 pub(in crate::typechecker) struct MissingComponentMember {

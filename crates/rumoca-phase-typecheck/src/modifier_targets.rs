@@ -3,9 +3,13 @@ use rumoca_core::{DefId, SourceMap, TypeId};
 use rumoca_ir_ast::{ClassTree, Component, TypeTable};
 use std::collections::{HashMap, HashSet};
 
+/// Every element a component modifier of a class may name, mapped to whether
+/// it is protected. MLS 3.7 §4.1: a protected element is not modified by a
+/// component modifier; it is protected when declared in a protected section
+/// or inherited through a protected `extends`.
 pub(crate) fn build_component_modifier_targets(
     tree: &ClassTree,
-) -> HashMap<DefId, HashSet<String>> {
+) -> HashMap<DefId, HashMap<String, bool>> {
     let mut cache = HashMap::new();
     let mut visiting = HashSet::new();
     for def_id in tree.def_map.keys().copied() {
@@ -61,22 +65,27 @@ where
 fn collect_component_modifier_targets(
     tree: &ClassTree,
     def_id: DefId,
-    cache: &mut HashMap<DefId, HashSet<String>>,
+    cache: &mut HashMap<DefId, HashMap<String, bool>>,
     visiting: &mut HashSet<DefId>,
-) -> Option<HashSet<String>> {
+) -> Option<HashMap<String, bool>> {
     if let Some(existing) = cache.get(&def_id) {
         return Some(existing.clone());
     }
     if !visiting.insert(def_id) {
-        return Some(HashSet::new());
+        return Some(HashMap::new());
     }
 
     let class = tree.get_class_by_def_id(def_id)?;
-    let mut names: HashSet<String> = class
+    let mut names: HashMap<String, bool> = class
         .components
-        .keys()
-        .cloned()
-        .chain(class.classes.keys().cloned())
+        .iter()
+        .map(|(name, component)| (name.clone(), component.is_protected))
+        .chain(
+            class
+                .classes
+                .iter()
+                .map(|(name, nested)| (name.clone(), nested.is_protected)),
+        )
         .collect();
 
     for ext in &class.extends {
@@ -86,7 +95,9 @@ fn collect_component_modifier_targets(
         if let Some(base_names) =
             collect_component_modifier_targets(tree, base_def_id, cache, visiting)
         {
-            names.extend(base_names);
+            for (name, protected) in base_names {
+                names.entry(name).or_insert(protected || ext.is_protected);
+            }
         }
         for break_name in &ext.break_names {
             names.remove(break_name);
