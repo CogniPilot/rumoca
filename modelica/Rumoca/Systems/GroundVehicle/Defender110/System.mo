@@ -1,7 +1,8 @@
 within Rumoca.Systems.GroundVehicle.Defender110;
 model System "World-coupled Defender110 with driver commands"
-  extends Rumoca.Simulation.PartialSystem(final nSites=4,body=plant.body);
-  extends Rumoca.Simulation.Interfaces.Entity(rendered(maxLinks=4));
+  extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=4,body=plant.body);
+  Real terrain[nSites] "Terrain height at each site [m]";
+  extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=4));
   parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
   parameter Real initialState[21]=zeros(21);
   input Real drive=0 "Accelerator pedal, 0 to 1";
@@ -16,6 +17,9 @@ public
   Plant plant(previous=held,ground=terrain,dt=stepTime,roof=zeros(3),drive=drive,brake=brake,
     steering=steering,boost=boost,reverseRequest=reverseRequest,obstacles=obstacles,bodies=bodies,bodyId=bodyId);
 equation
+  for i in 1:nSites loop
+    terrain[i]=world.terrain(sites[i,:],time,world.data);
+  end for;
   when sample(stepTime,stepTime) then
     held=pre(plant.state);
   end when;
