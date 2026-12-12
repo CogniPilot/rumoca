@@ -2935,18 +2935,20 @@ jobs:
         run: |
           nix develop .#ci-template-wasm --command bash <<'EOF'
           set -euo pipefail
-          cargo build -p rumoca
+          # Release: the roller MicroDuck compiles about three times faster than with a debug
+          # build, which takes about as long to build.
+          cargo build --release -p rumoca
           npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
           # The library root loads worlds that use the Modelica Standard Library.
           export MODELICAPATH="$PWD/target/msl/ModelicaStandardLibrary-4.1.0"
           work="${RUNNER_TEMP:?}/sim-runtime"
-          target/debug/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
+          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
             -m Rumoca.Worlds.City.DefenderDrive --target fmi-ls-wasm -o "$work/city"
           jco="$PWD/packages/sim/node_modules/@bytecodealliance/jco-transpile/dist/index.js"
           node packages/sim/build-runtime.mjs "$work/city/Rumoca_Worlds_City_DefenderDrive.fmu" "$work/city-runtime" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
           # The roller MicroDuck, published in place of the pinned archive's microduck/rollers/.
-          target/debug/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
+          target/release/rumoca compile modelica/Rumoca/package.mo --source-root modelica \
             -m Rumoca.Worlds.Ocean.MicroDuckRollerSystem --target fmi-ls-wasm -o "$work/microduck"
           node packages/sim/build-runtime.mjs "$work/microduck/Rumoca_Worlds_Ocean_MicroDuckRollerSystem.fmu" "$work/microduck-rollers" \
             --jco "$jco" --built-from "$(git rev-parse HEAD)" --library modelica
