@@ -2,8 +2,8 @@
 # must still fail, with its expected text; one that passes must be deleted here.
 # kind|model|expected text in the error|reason
 dae|Rumoca.Tests.All|function reference `step`|Flattening keeps a function reference that has a declaration identity but no Flat function instance (EF005).
-galec|Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator|recursion limit exceeded|The GALEC template renderer exceeds its recursion limit.
-galec|Rumoca.Estimation.StrapdownINS.UKF.Estimator|recursion limit exceeded|The GALEC template renderer exceeds its recursion limit.
+galec|Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator|contraction body still fissions|A composed matrix contraction still splits after carrying its intermediate (refused by name instead of running on).
+galec|Rumoca.Estimation.StrapdownINS.UKF.Estimator|contraction body still fissions|A composed matrix contraction still splits after carrying its intermediate (refused by name instead of running on).
 dae|Rumoca.Systems.Multirotor.Rdd2.Test.WaypointMission|function reference `LowerTriangular.solve`|Flattening keeps a function reference that has a declaration identity but no Flat function instance (EF005).
 dae|Rumoca.Systems.Multirotor.Rdd2.Test.ManualFlightMission|function reference `LowerTriangular.solve`|Flattening keeps a function reference that has a declaration identity but no Flat function instance (EF005).
 sim|Rumoca.Tests.BodyContactTests.SharedId|each vehicle needs an id no other vehicle has|Not a defect: the model gives two vehicles one id on purpose, and the library must refuse it by name.
