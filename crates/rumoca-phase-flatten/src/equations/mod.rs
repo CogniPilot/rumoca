@@ -31,6 +31,7 @@ use crate::{Context, qualify_expression_imports_with_def_map_ctx};
 pub(crate) mod affine;
 pub(crate) mod array_family;
 mod assert_equations;
+mod branch_asserts;
 mod branch_terminates;
 mod cheapen;
 mod conditional_and_eval;
@@ -1458,6 +1459,20 @@ fn expand_if_equation(
     if let Some(selected_branch) = try_select_constant_branch(ctx, cond_blocks, else_block, prefix)
     {
         return flatten_equations_list(ctx, &selected_branch, prefix, span, origin, def_map);
+    }
+
+    // MLS §8.3.4/§8.3.7: an assertion, or a function called for its effect,
+    // in a branch checks only while its branch is taken (branch_asserts).
+    if let Some(flattened) = branch_asserts::lift_branch_checks(
+        ctx,
+        cond_blocks,
+        else_block,
+        prefix,
+        span,
+        origin,
+        def_map,
+    )? {
+        return Ok(flattened);
     }
 
     // Equal-count branches retain their ordinary parameter guard until DAE

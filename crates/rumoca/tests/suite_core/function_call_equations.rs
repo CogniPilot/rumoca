@@ -95,31 +95,40 @@ fn a_call_whose_assertions_hold_leaves_the_run_unchanged() {
     );
 }
 
-/// A checked item in an if-equation branch is handled the same way for a call
-/// as for an assert: the call is lowered to an assertion, so it gets exactly
-/// what an assert in that branch gets.
+/// A call in an if-equation branch whose condition is not known at
+/// translation is checked while its branch is taken, as an assert there is:
+/// both stop the run once the branch is taken and the check fails.
 #[test]
 fn a_call_in_an_if_branch_gets_what_an_assert_there_gets() {
     let call = simulate(
         "CallInBranch",
         "",
         "equation\n    if time > 0.8 then\n      check(time);\n    end if;",
-    );
+    )
+    .expect_err("check(time) fails once its branch is taken");
     let assertion = simulate(
         "AssertInBranch",
         "",
         "equation\n    if time > 0.8 then\n      assert(time < 0.5, \"x passed 0.5\");\n    end if;",
-    );
-    assert_eq!(
-        call.as_ref()
-            .map(|_| ())
-            .map_err(|error| error.contains("x passed 0.5")),
-        assertion
-            .as_ref()
-            .map(|_| ())
-            .map_err(|error| error.contains("x passed 0.5")),
-        "call: {call:?}\nassert: {assertion:?}"
-    );
+    )
+    .expect_err("the assert fails once its branch is taken");
+    for error in [&call, &assertion] {
+        assert!(error.contains("x passed 0.5"), "{error}");
+    }
+}
+
+/// A call in a branch that is never taken is never evaluated: check(time)
+/// would fail once time passes 0.5, but its branch needs time > 2, so the
+/// run goes to its end. The guard holds for the call's replayed checks, not
+/// only for an assert written in the branch.
+#[test]
+fn a_call_in_an_if_branch_never_taken_is_not_evaluated() {
+    simulate(
+        "CallNeverTaken",
+        "",
+        "equation\n    if time > 2 then\n      check(time);\n    end if;",
+    )
+    .expect("the branch is never taken, so check(time) never runs");
 }
 
 /// A function with an empty body and no output has nothing to evaluate, so
