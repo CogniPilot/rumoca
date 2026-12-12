@@ -132,7 +132,9 @@ package Examples "Scenarios: a world, entities and the connects between them"
     Modelica.Units.SI.Velocity v[3](start=v0, each fixed=true);
   equation
     der(r) = v;
-    mass*der(v) = {sum(stiffness*noEvent(max(0, -collidable.contacts[k, 7]))*collidable.contacts[k, 3 + c]
+    // Rows past nContacts are masked: they are weighted out, never read as contacts.
+    mass*der(v) = {sum((if k <= collidable.nContacts then 1 else 0)*stiffness
+      *noEvent(max(0, -collidable.contacts[k, 7]))*collidable.contacts[k, 3 + c]
       for k in 1:collidable.maxContacts) for c in 1:3};
     collidable.sphere = cat(1, r, {radius});
     rendered.pose.r = r;

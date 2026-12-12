@@ -58,7 +58,7 @@ package Interfaces "Entity, Component connectors and their shared types (roadmap
     extends PartialComponent(kind="Collidable", version=1);
     parameter Integer maxContacts(min=0)=0 "Contact rows the System returns (one per other body)";
     output Real sphere[4] "Collision sphere {e, n, u, radius} [m]";
-    input Integer nContacts(min=0) "Valid contact rows (the rest are masked)";
+    input Integer nContacts(min=0) "Valid contact rows; rows past it are masked and must not be read";
     input Real contacts[maxContacts,7]
       "Rows {point e, n, u; unit normal from the other body toward this one; gap} [m]; a negative gap is penetration";
   end CollidablePort;
