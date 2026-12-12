@@ -40,6 +40,17 @@ package P
     inner Windy world;
     Kite kite;
   end Sky;
+  model EquationKite
+    extends Base(final nSites = 2);
+    Real air[nSites, 3];
+  equation
+    sites = {{0, 0, 1}, {0, 0, 2}};
+    air = {world.air(sites[i, :], time, world.data) for i in 1:nSites};
+  end EquationKite;
+  model EquationSky
+    inner Windy world;
+    EquationKite kite;
+  end EquationSky;
 end P;
 "#;
 
@@ -71,6 +82,26 @@ fn a_comprehension_passing_an_outer_array_to_a_function_reads_the_inner() {
     assert!(
         refs.iter().any(|name| name.starts_with("world.data")),
         "the binding reads the inner's data: {refs:?}"
+    );
+    assert!(
+        !refs.iter().any(|name| name.starts_with("kite.world")),
+        "no reference is left on the outer's own path: {refs:?}"
+    );
+}
+
+/// The same comprehension as an equation rather than a binding: equations are
+/// redirected after every equation is lowered, so it reads the inner as well.
+#[test]
+fn a_comprehension_equation_passing_an_outer_array_to_a_function_reads_the_inner() {
+    let flat = flatten("P.EquationSky");
+    let mut refs = Vec::new();
+    for equation in &flat.equations {
+        equation.residual.collect_var_refs(&mut refs);
+    }
+    let refs: Vec<String> = refs.iter().map(|name| name.as_str().to_string()).collect();
+    assert!(
+        refs.iter().any(|name| name.starts_with("world.data")),
+        "an equation reads the inner's data: {refs:?}"
     );
     assert!(
         !refs.iter().any(|name| name.starts_with("kite.world")),
