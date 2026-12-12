@@ -1,7 +1,10 @@
 within Rumoca.Systems.Submarine.Piccard;
 model System "Piccard sampling the water at the hull and its six propulsors"
-  extends Rumoca.Simulation.PartialSystem(final nSites=7);
-  extends Rumoca.Simulation.Interfaces.Entity;
+  extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=7);
+  Real air[nSites,3] "Air velocity at each site [m/s]";
+  Real water[nSites,3] "Water velocity at each site [m/s]";
+  Real surface[nSites] "Free-surface height at each site [m]";
+  extends Rumoca.Simulation.Robotics.Body;
   // The world's water reaches the plant as its mapped current (coverage flag, then ENU
   // velocity), the same input a host uses to supply a mapped current, so the plant adds
   // its own wave orbital on top. The world's surface height offsets the plant's sea at the
@@ -17,6 +20,11 @@ model System "Piccard sampling the water at the hull and its six propulsors"
     scanConstraints=zeros(8,10),peerCruisers=zeros(9,14),peerLiftStates=zeros(9,2),
     flood=0,ballastTrim=-1,manualMode=0,attitudePilot=zeros(2));
 equation
+  for i in 1:nSites loop
+    air[i,:]=world.air(sites[i,:],time,world.data);
+    water[i,:]=world.water(sites[i,:],time,world.data);
+    surface[i]=world.surface(sites[i,:],time,world.data);
+  end for;
   sites[1,:]=plant.position;
   sites[2:7,:]=plant.propPosition;
   // The plant's orientation is its body (forward, port, up) to ENU quaternion, scalar first;
