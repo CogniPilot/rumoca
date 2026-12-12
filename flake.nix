@@ -533,6 +533,13 @@
               };
             });
         devShells.ci-template-python = templateRuntimeShell [ ciPython ];
+        # /sim smoke (packages/sim/check-worlds-open.mjs): Node plus Playwright's own
+        # Chromium and Firefox, matching the playwright-core pinned in packages/sim.
+        devShells.${if pkgs.stdenv.isLinux then "ci-sim-smoke" else null} = pkgs.mkShell {
+          packages = [ pkgs.nodejs_24 ];
+          PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;
+          PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers;
+        };
         devShells.ci-template-julia = juliaShell;
       }
     );

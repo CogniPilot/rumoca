@@ -185,6 +185,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)" --component rustfmt,clippy
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (lint)
         uses: Swatinem/rust-cache@v2
         with:
@@ -599,6 +602,9 @@ jobs:
         with:
           tool: nextest
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (native)
         uses: Swatinem/rust-cache@v2
         with:
@@ -890,6 +896,9 @@ jobs:
           use-flakehub: false
           diagnostic-endpoint: ''
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (template-runtime)
         uses: Swatinem/rust-cache@v2
         with:
@@ -1162,6 +1171,9 @@ jobs:
           # when none is installed.
           "$browser" --version
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (editor-msl)
         uses: Swatinem/rust-cache@v2
         with:
@@ -1276,6 +1288,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           rustup component add llvm-tools-preview
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (coverage / llvm-cov instrumented)
         uses: Swatinem/rust-cache@v2
@@ -1497,6 +1512,10 @@ jobs:
           export_closure \
             result-msl-artifacts \
             target/nix-cache/msl-artifacts-closure.nar.zst
+          # Each output's store path rides with its closure, so a consumer links
+          # the imported output without evaluating the flake (no network).
+          readlink -f result-openmodelica > target/nix-cache/openmodelica-cli.out-path
+          readlink -f result-msl-artifacts > target/nix-cache/msl-artifacts.out-path
 
       # Saved from main only, and only when the derivation's entry is missing:
       # PR entries would count against the same 10 GB and evict main's.
@@ -1511,7 +1530,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: openmodelica-cli-nix-closure
-          path: target/nix-cache/openmodelica-cli-closure.nar.zst
+          path: |
+            target/nix-cache/openmodelica-cli-closure.nar.zst
+            target/nix-cache/openmodelica-cli.out-path
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -1520,7 +1541,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: msl-artifacts-nix-closure
-          path: target/nix-cache/msl-artifacts-closure.nar.zst
+          path: |
+            target/nix-cache/msl-artifacts-closure.nar.zst
+            target/nix-cache/msl-artifacts.out-path
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -1622,6 +1645,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (msl-gate)
         uses: Swatinem/rust-cache@v2
         with:
@@ -1690,8 +1716,8 @@ jobs:
           do
             zstd --decompress --stdout "$archive" | nix-store --import
           done
-          nix build .#openmodelica-cli --out-link result-openmodelica
-          nix build .#msl-artifacts --out-link result-msl-artifacts
+          "$BASH" .github/scripts/link-imported-nix-output.sh openmodelica-cli result-openmodelica
+          "$BASH" .github/scripts/link-imported-nix-output.sh msl-artifacts result-msl-artifacts
           echo "$PWD/result-openmodelica/bin" >> "$GITHUB_PATH"
           result-openmodelica/bin/omc --version
 
@@ -1856,6 +1882,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (msl-gate)
         uses: Swatinem/rust-cache@v2
         with:
@@ -1894,7 +1923,7 @@ jobs:
           zstd --decompress --stdout \
             target/nix-cache/msl-artifacts-closure.nar.zst |
             nix-store --import
-          nix build .#msl-artifacts --out-link result-msl-artifacts
+          "$BASH" .github/scripts/link-imported-nix-output.sh msl-artifacts result-msl-artifacts
 
       - name: Merge shards + run quality gate
         run: |
@@ -2320,6 +2349,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (msl-gate)
         uses: Swatinem/rust-cache@v2
         with:
@@ -2397,8 +2429,8 @@ jobs:
             zstd --decompress --stdout "$archive" | nix-store --import
             rm -- "$archive"
           done
-          nix build .#openmodelica-cli --out-link result-openmodelica
-          nix build .#msl-artifacts --out-link result-msl-artifacts
+          "$BASH" .github/scripts/link-imported-nix-output.sh openmodelica-cli result-openmodelica
+          "$BASH" .github/scripts/link-imported-nix-output.sh msl-artifacts result-msl-artifacts
           echo "$PWD/result-openmodelica/bin" >> "$GITHUB_PATH"
           result-openmodelica/bin/omc --version
           echo "== ModelicaTest disk after closure import =="
@@ -2523,6 +2555,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (msl-gate)
         uses: Swatinem/rust-cache@v2
         with:
@@ -2609,7 +2644,7 @@ jobs:
           set -euo pipefail
           zstd --decompress --stdout target/nix-cache/msl-artifacts-closure.nar.zst | nix-store --import
           rm target/nix-cache/msl-artifacts-closure.nar.zst
-          nix build .#msl-artifacts --out-link result-msl-artifacts
+          "$BASH" .github/scripts/link-imported-nix-output.sh msl-artifacts result-msl-artifacts
 
       # Rumoca only (no OMC reference): every listed model must compile and
       # simulate.
@@ -2697,7 +2732,7 @@ jobs:
           zstd --decompress --stdout \
             target/nix-cache/msl-artifacts-closure.nar.zst |
             nix-store --import
-          nix build .#msl-artifacts --out-link result-msl-artifacts
+          "$BASH" .github/scripts/link-imported-nix-output.sh msl-artifacts result-msl-artifacts
 
       - name: Compile aggregate corpus with Rumoca
         shell: bash
@@ -2749,6 +2784,9 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (docs)
         uses: Swatinem/rust-cache@v2
@@ -2805,6 +2843,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
+
       - name: Rust cache (vscode)
         uses: Swatinem/rust-cache@v2
         with:
@@ -2829,6 +2870,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
+          fetch-depth: 2 # Both parents of a PR test merge, to see what the PR changes.
           token: ${{ github.token }}
           persist-credentials: true
 
@@ -2837,6 +2879,25 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
           printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      # The Pages site is assembled and smoke-tested on every push and tag, and on a
+      # pull request that changes what the site is built from, so a PR that would
+      # break /sim in a browser is caught before merge.
+      - name: Decide whether the site is assembled
+        id: site
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo "assemble=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          if grep -Eq '^(packages/(sim|playground|model-browser|rumoca)/|docs/(user|dev)-guide/|\.github/workflows/ci\.yml$|flake\.(nix|lock)$)' <<<"$changed"; then
+            echo "assemble=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "assemble=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v22
@@ -2848,6 +2909,9 @@ jobs:
         with:
           use-flakehub: false
           diagnostic-endpoint: ''
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (wasm)
         uses: Swatinem/rust-cache@v2
@@ -2964,7 +3028,7 @@ jobs:
           EOF
 
       - name: Prepare GitHub Pages content
-        if: github.event_name != 'pull_request'
+        if: steps.site.outputs.assemble == 'true'
         env:
           # Optional public client id must also reach this separate staging step.
           OPENAI_SIWC_CLIENT_ID: ${{ vars.OPENAI_SIWC_CLIENT_ID }}
@@ -3037,6 +3101,18 @@ jobs:
           fi
           EOF
 
+      # Before the site is uploaded: every ocean world opens from /sim's own module, in
+      # Chromium and in Firefox, fresh and returning, served locally under /rumoca/.
+      # A site where a world never answers in one browser is not deployed.
+      - name: Smoke-test /sim's worlds in Chromium and Firefox before deploy
+        if: steps.site.outputs.assemble == 'true' && hashFiles('packages/sim/check-worlds-open.mjs') != ''
+        run: |
+          nix develop .#ci-sim-smoke --command bash <<'EOF'
+          set -euo pipefail
+          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          node packages/sim/check-worlds-open.mjs gh-pages
+          EOF
+
       - name: Upload WASM artifact
         uses: actions/upload-artifact@v6
         with:
@@ -3078,6 +3154,38 @@ jobs:
         id: deployment
         if: steps.main-head.outputs.superseded != 'true'
         uses: actions/deploy-pages@v4
+
+      # After deploy: the same smoke against the live site, so a deploy that breaks
+      # /sim in either browser turns this run red.
+      - name: Check out the /sim smoke
+        if: steps.main-head.outputs.superseded != 'true'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+
+      - name: Verify source checkout identity
+        if: steps.main-head.outputs.superseded != 'true'
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Install Nix
+        if: steps.main-head.outputs.superseded != 'true'
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Smoke-test live /sim's worlds in Chromium and Firefox
+        if: steps.main-head.outputs.superseded != 'true'
+        env:
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          nix develop .#ci-sim-smoke --command bash <<'EOF'
+          set -euo pipefail
+          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          node packages/sim/check-worlds-open.mjs "$SITE_URL"
+          EOF
 
   # ============================================================================
   # Asset site
@@ -3187,6 +3295,9 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: '22'
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (playground)
         uses: Swatinem/rust-cache@v2
@@ -3341,6 +3452,9 @@ jobs:
           echo "CC_${target_env_suffix}=musl-gcc" >> $GITHUB_ENV
           echo "CARGO_TARGET_${target_env_upper}_LINKER=musl-gcc" >> $GITHUB_ENV
           bash "$RUNNER_TEMP/fixed-packaging/prepare-musl-libudev.sh"
+
+      - name: Authenticate cargo's GitHub git dependencies
+        uses: ./.github/actions/github-git-dependencies
 
       - name: Rust cache (release ${{ matrix.target }})
         uses: Swatinem/rust-cache@v2
