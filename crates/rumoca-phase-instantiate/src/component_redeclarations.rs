@@ -124,6 +124,11 @@ fn replace_component_type(
     })?;
     validate_redeclaration(tree, original, &original.name, Some(type_name), span)?;
     let mut replacement = original.clone();
+    crate::inheritance::drop_replaced_short_class_modifiers(
+        tree,
+        original.type_def_id,
+        &mut replacement,
+    );
     replacement.type_def_id = Some(type_id);
     replacement.type_name = ast::Name::from_string(type_name);
     replacement.type_name.def_id = Some(type_id);

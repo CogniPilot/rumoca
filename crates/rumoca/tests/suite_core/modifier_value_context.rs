@@ -442,11 +442,11 @@ fn compile_outside(model: &str) -> Result<CompilationResult, CompilerError> {
 /// A short class's modifiers name elements of the class that defines it
 /// (MLS 3.7 §4.6). They are read on the declaration only when the component
 /// is instantiated in that class or a class extending it, where the two are
-/// the same instance (K3, J3). A package constant reads the same anywhere
-/// (K4). Used anywhere else, a modifier that reads an element of the
+/// the same instance (K3, J3, and J4, whose short class is replaceable). A
+/// package constant reads the same anywhere (K4). Used anywhere else, a modifier that reads an element of the
 /// defining model has no instance to read it in, so it is refused at the
 /// modifier instead of binding to a same-named element of the component or
-/// its new surroundings (K1, K2, J1, J2, J4: silent wrong values before).
+/// its new surroundings (K1, K2, J1, J2: silent wrong values before).
 #[test]
 fn a_short_class_used_outside_its_model_refuses_a_read_of_that_model() {
     let k3 = compile_outside("K.K3").unwrap_or_else(|error| panic!("K.K3 compiles: {error:?}"));
@@ -458,7 +458,11 @@ fn a_short_class_used_outside_its_model_refuses_a_read_of_that_model() {
         .expect("read q.u")
         .expect("q.u is a variable");
     assert!((u - 0.25).abs() < 1e-9, "K.K3: q.u = {u}, expected 0.25");
-    for (model, name, expected) in [("K.K4", "q.k", 6.0_f64), ("J.J3", "d.u", 5.0)] {
+    for (model, name, expected) in [
+        ("K.K4", "q.k", 6.0_f64),
+        ("J.J3", "d.u", 5.0),
+        ("J.J4", "q.u", 5.0),
+    ] {
         let compiled =
             compile_outside(model).unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
         let value = bound_value(&compiled, model, name);
@@ -468,7 +472,7 @@ fn a_short_class_used_outside_its_model_refuses_a_read_of_that_model() {
             "{model}: {name} = {value}"
         );
     }
-    for model in ["K.K1", "K.K2", "J.J1", "J.J2", "J.J4"] {
+    for model in ["K.K1", "K.K2", "J.J1", "J.J2"] {
         let error = match compile_outside(model) {
             Ok(_) => panic!("{model} must be refused, not flattened"),
             Err(error) => format!("{error:?}"),

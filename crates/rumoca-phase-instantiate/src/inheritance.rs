@@ -30,7 +30,8 @@ mod redeclaration;
 mod short_class_modifiers;
 use short_class_modifiers::adopt_short_class_modifiers;
 pub(crate) use short_class_modifiers::{
-    refuse_redeclared_short_class_reads, written_in_short_class,
+    drop_replaced_short_class_modifiers, refuse_redeclared_short_class_reads,
+    written_in_short_class,
 };
 
 pub(super) use constraining::nested_arguments;

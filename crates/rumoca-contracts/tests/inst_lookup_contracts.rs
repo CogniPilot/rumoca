@@ -80,12 +80,10 @@ fn inst_013_enclosing_parameter_rejected() {
 }
 
 #[test]
-fn inst_013_replaceable_short_class_reading_its_model_is_refused() {
-    // MLS §4.6 reads `R = R` in Test, so load.R should be 2. A replaceable
-    // short class keeps the class-level path, which would read R in
-    // Resistor and bind load.R to itself; until a replaceable level can be
-    // carried onto the declaration, the read is refused at the modifier.
-    expect_failure_in_phase_with_detail(
+fn inst_013_replaceable_short_class_reads_its_modifier_in_its_model() {
+    // MLS §4.6: `R = R` in the short class is read in Test, where it is
+    // written, so load.R binds Test.R (2), not load.R itself.
+    let compiled = expect_balanced(
         r#"
         model Resistor
             parameter Real R;
@@ -101,9 +99,17 @@ fn inst_013_replaceable_short_class_reading_its_model_is_refused() {
         end Test;
     "#,
         "Test",
-        FailedPhase::Instantiate,
-        "EI007",
-        "of the model it is defined in",
+    );
+    let binding = compiled
+        .flat
+        .variables
+        .get(&rumoca_core::VarName::new("load.R"))
+        .and_then(|variable| variable.binding.as_ref())
+        .map(|binding| format!("{binding:?}"))
+        .unwrap_or_default();
+    assert!(
+        binding.contains("\"R\"") && !binding.contains("load.R"),
+        "load.R binds the enclosing R: {binding}"
     );
 }
 
