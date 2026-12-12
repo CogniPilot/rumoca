@@ -321,6 +321,13 @@ try {
   const served = Object.keys(manifest.scenarios ?? {}).sort();
   const checked = receipts.filter((cell) => cell.closure).map((cell) => cell.path.slice("examples/".length)).sort();
   assert.deepEqual(checked, served, "each scenario the guide serves a closure for is checked against the whole-roots cache");
+  // A closure is correct for the exact text it was built from: the page's text
+  // must be the staged model file the docs build passed as --entry.
+  for (const cell of receipts.filter((receipt) => receipt.closure)) {
+    const entry = "docs/user-guide/book/repo-examples/" + cell.sourcePath.slice("examples/".length);
+    const digest = createHash("sha256").update(await readFile(entry, "utf8")).digest("hex");
+    assert.equal(cell.sourceSha256, digest, `${cell.path}: the page's text is the file its closure was built from`);
+  }
   for (const cell of receipts) {
     const scenario = await readFile(cell.path, "utf8");
     assert.equal(Boolean(cell.closure), /^source_roots\s*=\s*\[\s*[^\]\s]/m.test(scenario), `${cell.path}: a closure exactly when it names source roots`);

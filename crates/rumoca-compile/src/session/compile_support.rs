@@ -344,7 +344,7 @@ pub(super) fn todae_phase(
     instruments: PhaseInstruments,
 ) -> DaeModelOutcome {
     run_model_phase(FailedPhase::ToDae, model_name, instruments, || {
-        dae_model_outcome_from_flat(tree, flat, dae_options)
+        dae_model_outcome_from_flat(tree, model_name, flat, dae_options)
     })
     .0
 }
@@ -470,6 +470,7 @@ fn flat_model_outcome_from_typed(
 
 fn dae_model_outcome_from_flat(
     tree: &ast::ClassTree,
+    model_name: &str,
     flat_outcome: FlatModelOutcome,
     dae_options: rumoca_phase_dae::ToDaeOptions,
 ) -> (DaeModelOutcome, bool) {
@@ -500,11 +501,20 @@ fn dae_model_outcome_from_flat(
 
     // MLS §5.6 / SPEC_0007: ToDae stays downstream of flatten and should
     // consume the cached flat artifact rather than rebuilding earlier phases.
-    match rumoca_phase_dae::to_dae_with_options(
-        &artifact.flat,
-        tree.source_map.clone(),
-        dae_options,
-    ) {
+    // The compiled model carries the sources it was compiled from: the files of
+    // the classes it reaches and of their enclosing packages (the set a strict
+    // compile resolves), and the virtual sources of its structural overrides,
+    // not every document the session holds. Construction checks every span
+    // against this map, so a span outside it is refused.
+    let model_files = super::strict_compile_diagnostics::collect_target_source_files(
+        tree,
+        &reachable_closure_for_tree(tree, model_name).reachable_classes,
+    );
+    let model_sources = tree.source_map.retaining(|name| {
+        model_files.contains(name)
+            || super::structural_overrides::is_structural_override_source(name)
+    });
+    match rumoca_phase_dae::to_dae_with_options(&artifact.flat, model_sources, dae_options) {
         Ok(result) => {
             let parts = result.into_parts();
             (
