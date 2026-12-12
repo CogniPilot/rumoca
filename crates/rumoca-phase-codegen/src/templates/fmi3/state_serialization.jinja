@@ -4,8 +4,9 @@
 {%- endmacro %}
 
 {# The layout names persistent fields. Host callbacks and temporary solver
-   arenas have no wire representation. Retained heap factors, text ownership,
-   and reduced charts are outside the admitted deployment. #}
+   arenas have no wire representation. Retained heap factors and reduced
+   charts are outside the admitted deployment. String values follow the fixed
+   fields, in text-table order, each as its byte length and its bytes. #}
 {%- macro fields(solve, fmi, me) %}
     SCALAR(BOOL, assertions_initialized)
     SCALAR(BOOL, assertion_failed)
@@ -84,7 +85,7 @@
 {%- endif %}
 {%- endmacro %}
 
-{%- macro codec(solve, fmi, me, token) %}
+{%- macro codec(solve, fmi, me, token, texts) %}
 #if defined(RMC_LANE_STATUS)
 #error "Serialized FMI state is a scalar Co-Simulation component capability"
 #endif
@@ -102,6 +103,9 @@ enum { RMC_STATE_SIZE = sizeof(rmc_state_identity)
 };
 #undef SCALAR
 #undef ARRAY
+{%- if texts|length > 0 %}
+enum { RMC_STATE_TEXTS = {{ texts|length }} };
+{%- endif %}
 
 static void rmc_state_write_word(fmi3Byte** cursor, uint64_t value, size_t width) {
     for (size_t byte = 0; byte < width; ++byte) {
@@ -141,6 +145,23 @@ static bool rmc_state_valid(const ModelInstance* m) {
     return true;
 }
 
+/* The fixed image plus each String value as its length word and its bytes. */
+static bool rmc_state_size(const ModelInstance* m, size_t* size) {
+    size_t total = RMC_STATE_SIZE;
+{%- if texts|length > 0 %}
+    for (size_t k = 0; k < RMC_STATE_TEXTS; ++k) {
+        if (!m->text[k]) return false;
+        size_t length = strlen(m->text[k]);
+        if (total > SIZE_MAX - RMC_WIRE_SIZE || length > SIZE_MAX - RMC_WIRE_SIZE - total) return false;
+        total += RMC_WIRE_SIZE + length;
+    }
+{%- else %}
+    (void)m;
+{%- endif %}
+    *size = total;
+    return true;
+}
+
 static void rmc_state_encode(const ModelInstance* m, fmi3Byte* cursor) {
 #define RMC_WRITE_F64(value) do { uint64_t bits; memcpy(&bits, &(value), sizeof(bits)); rmc_state_write_word(&cursor, bits, RMC_WIRE_F64); } while (0)
 #define RMC_WRITE_BOOL(value) rmc_state_write_word(&cursor, (value), RMC_WIRE_BOOL)
@@ -157,9 +178,18 @@ static void rmc_state_encode(const ModelInstance* m, fmi3Byte* cursor) {
 #undef RMC_WRITE_MODE
 #undef RMC_WRITE_SIZE
 #undef RMC_WRITE_U32
+{%- if texts|length > 0 %}
+    for (size_t k = 0; k < RMC_STATE_TEXTS; ++k) {
+        size_t length = strlen(m->text[k]);
+        rmc_state_write_word(&cursor, length, RMC_WIRE_SIZE);
+        memcpy(cursor, m->text[k], length);
+        cursor += length;
+    }
+{%- endif %}
 }
 
-static bool rmc_state_decode(ModelInstance* m, const fmi3Byte* cursor) {
+/* Decodes into a zeroed instance. On refusal the caller releases its texts. */
+static bool rmc_state_decode(ModelInstance* m, const fmi3Byte* cursor, const fmi3Byte* end) {
 #define RMC_READ_F64(value) do { uint64_t bits = rmc_state_read_word(&cursor, RMC_WIRE_F64); memcpy(&(value), &bits, sizeof(bits)); } while (0)
 #define RMC_READ_BOOL(value) do { uint64_t bits = rmc_state_read_word(&cursor, RMC_WIRE_BOOL); if (bits > 1u) return false; (value) = bits != 0u; } while (0)
 #define RMC_READ_MODE(value) (value) = (enum ModelState)rmc_state_read_word(&cursor, RMC_WIRE_MODE)
@@ -176,17 +206,30 @@ static bool rmc_state_decode(ModelInstance* m, const fmi3Byte* cursor) {
 #undef RMC_READ_SIZE
 #undef RMC_READ_U32
 #undef RMC_ITEM_COUNT
-    return rmc_state_valid(m);
+{%- if texts|length > 0 %}
+    for (size_t k = 0; k < RMC_STATE_TEXTS; ++k) {
+        if ((size_t)(end - cursor) < RMC_WIRE_SIZE) return false;
+        uint64_t length = rmc_state_read_word(&cursor, RMC_WIRE_SIZE);
+        if (length > (uint64_t)(end - cursor) || memchr(cursor, 0, (size_t)length)) return false;
+        char* copy = rmc_instance_allocate(m, (size_t)length + 1, sizeof(char));
+        if (!copy) return false;
+        memcpy(copy, cursor, (size_t)length);
+        cursor += length;
+        m->text_owned[k] = copy;
+        m->text[k] = copy;
+    }
+{%- endif %}
+    return cursor == end && rmc_state_valid(m);
 }
 
 FMI_EXPORT fmi3Status fmi3SerializedFMUStateSize(fmi3Instance i, fmi3FMUState state, size_t* size) {
-    if (!i || !size || !state || !rmc_state_valid(state)) return fmi3Error;
-    *size = RMC_STATE_SIZE;
+    if (!i || !size || !state || !rmc_state_valid(state) || !rmc_state_size(state, size)) return fmi3Error;
     return fmi3OK;
 }
 
 FMI_EXPORT fmi3Status fmi3SerializeFMUState(fmi3Instance i, fmi3FMUState state, fmi3Byte bytes[], size_t size) {
-    if (!i || !state || !bytes || size != RMC_STATE_SIZE || !rmc_state_valid(state)) return fmi3Error;
+    size_t expected = 0;
+    if (!i || !state || !bytes || !rmc_state_valid(state) || !rmc_state_size(state, &expected) || size != expected) return fmi3Error;
     memcpy(bytes, rmc_state_identity, sizeof(rmc_state_identity));
     rmc_state_encode(state, bytes + sizeof(rmc_state_identity));
     fmi3Byte* checksum = bytes + size - 8;
@@ -196,7 +239,7 @@ FMI_EXPORT fmi3Status fmi3SerializeFMUState(fmi3Instance i, fmi3FMUState state, 
 
 FMI_EXPORT fmi3Status fmi3DeserializeFMUState(fmi3Instance i, const fmi3Byte bytes[], size_t size, fmi3FMUState* state) {
     const ModelInstance* live = i;
-    if (!live || live->type != INTERFACE_CS || !bytes || !state || size != RMC_STATE_SIZE
+    if (!live || live->type != INTERFACE_CS || !bytes || !state || size < RMC_STATE_SIZE
         || memcmp(bytes, rmc_state_identity, sizeof(rmc_state_identity)) != 0) return fmi3Error;
     const fmi3Byte* checksum = bytes + size - 8;
     if (rmc_state_read_word(&checksum, 8) != rmc_state_hash(bytes, size - 8)) return fmi3Error;
@@ -204,7 +247,8 @@ FMI_EXPORT fmi3Status fmi3DeserializeFMUState(fmi3Instance i, const fmi3Byte byt
     ModelInstance* decoded = calloc(1, sizeof(ModelInstance));
     if (!decoded) return fmi3Error;
     decoded->type = INTERFACE_CS;
-    if (!rmc_state_decode(decoded, bytes + sizeof(rmc_state_identity))) {
+    if (!rmc_state_decode(decoded, bytes + sizeof(rmc_state_identity), bytes + size - 8)) {
+        rmc_release_text(decoded);
         free(decoded);
         return fmi3Error;
     }

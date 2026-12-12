@@ -37,7 +37,7 @@ root = "flat"
 
 [fmi_deployment]
 interfaces = "co-simulation"
-variable_kinds = ["Real", "Integer", "Enumeration", "Boolean"]
+variable_kinds = ["Real", "Integer", "Enumeration", "Boolean", "String"]
 fmu_state = true
 serialize_fmu_state = true
 

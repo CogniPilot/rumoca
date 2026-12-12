@@ -1,0 +1,8 @@
+{
+  "name": "rumoca-asset-site",
+  "private": true,
+  "description": "Deploy-time dependency of packages/asset-site: the CLI that uploads the asset site. Nothing here is served to a page.",
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

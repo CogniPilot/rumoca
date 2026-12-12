@@ -39,3 +39,25 @@ test('the release attaches the zip, and the library checks run on its contents',
   assert.match(checks, /package-library\.mjs check target\/rumoca-library\n/);
   assert.match(checks, /ModelicaStandardLibrary-4\.1\.0 target\/rumoca-library\/rumoca-library-check\n/);
 });
+
+test('the model browser links the release zip of the workspace version and holds no copy of it', () => {
+  const out = mkdtempSync(join(tmpdir(), 'rumoca-model-browser-'));
+  try {
+    execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out]);
+    const files = readdirSync(out, { recursive: true });
+    assert.deepEqual(files.filter(file => file.endsWith('.zip')), []);
+    const version = /^\[workspace\.package\]\nversion = "([^"]+)"/m.exec(readFileSync(join(repo, 'Cargo.toml'), 'utf8'))[1];
+    assert.deepEqual(JSON.parse(readFileSync(join(out, 'release.json'), 'utf8')), {
+      version,
+      archive: `https://github.com/CogniPilot/rumoca/releases/download/v${version}/rumoca-library-${version}.zip`,
+    });
+    // The release job attaches a file of exactly that name to the release of that tag.
+    const deploy = ci.slice(ci.indexOf('\n  deploy:\n'));
+    assert.match(deploy, /package-library\.mjs "\$\{tag#v\}" release-assets/);
+    assert.match(readFileSync(join(repo, 'infra/modelica_models/package-library.mjs'), 'utf8'), /const name = 'rumoca-library-' \+ version;/);
+    const page = readFileSync(join(out, 'catalog.mjs'), 'utf8');
+    assert.match(page, /\$\("download"\)\.href=release\.archive;\$\("download"\)\.textContent='Download release '\+release\.version;/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
