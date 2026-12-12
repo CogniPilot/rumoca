@@ -1,6 +1,7 @@
 //! MLIR compiled execution adapter for Rumoca Solve-IR.
 // dlopen and raw function-pointer calls require unsafe.
 #![allow(unsafe_code)]
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 //!
 //! This crate is an execution adapter: `rumoca-phase-codegen` owns rendering
 //! Solve-IR to textual MLIR through the built-in Jinja template, while this

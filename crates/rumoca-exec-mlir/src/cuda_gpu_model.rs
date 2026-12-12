@@ -34,6 +34,10 @@ pub struct CudaGpuOdeModel {
 
 impl CudaGpuOdeModel {
     /// The real the kernel computes in.
+    ///
+    /// Coverage exemption: it needs `libcuda` and a GPU, which no CI runner has;
+    /// suite_mlir's `gpu_cuda_models` runs it on a GPU host and skips elsewhere.
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn real_format(&self) -> SolveRealFormat {
         self.real_format
     }

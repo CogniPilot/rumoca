@@ -218,6 +218,12 @@ fn load_compiled_residual(
     ))
 }
 
+/// The entry points of a loaded module, in its row real.
+///
+/// Coverage exemption: it needs a module built and loaded by the MLIR CPU toolchain
+/// (clang-18, mlir-opt-18, llc-18), which the coverage run lacks; the `mlir-cpu`
+/// check of the "Nix flake checks (Linux)" job runs it (suite_mlir `cpu::`).
+#[cfg_attr(coverage_nightly, coverage(off))]
 fn row_functions<R>(lib: &libloading::Library) -> Result<RowFunctions<R>, MlirError> {
     let eval: EvalFn<R> = unsafe {
         *lib.get::<EvalFn<R>>(b"eval_derivative\0")

@@ -519,6 +519,19 @@ impl std::error::Error for SolveTypeConstructionError {}
 mod tests {
     use super::*;
 
+    /// Both Real formats keep subnormals, so no backend flushes them to zero.
+    #[test]
+    fn both_real_formats_keep_subnormals() {
+        assert_eq!(
+            SolveRealFormat::Binary64.subnormals(),
+            SolveSubnormals::Kept
+        );
+        assert_eq!(
+            SolveRealFormat::Binary32.subnormals(),
+            SolveSubnormals::Kept
+        );
+    }
+
     #[test]
     fn inactive_assertion_cells_preserve_exact_domains_and_wire_types() {
         for (minimum, maximum, expected) in [(2, 7, 2), (-9, -3, -3), (-2, 4, 0)] {

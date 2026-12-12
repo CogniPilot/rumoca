@@ -849,3 +849,58 @@ fn validate_mlir_affine_index_bounds(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn family() -> RenderNativeAffineFamily {
+        let domain = rumoca_core::StructuredIndexDomain {
+            binders: vec![rumoca_core::StructuredIndexBinder {
+                provenance: rumoca_core::IndexBinderProvenance::Generated,
+                id: 0,
+                display_name: "i".to_string(),
+                lower: 1,
+                upper: 2,
+                step: 1,
+            }],
+        };
+        let output_map =
+            solve::TensorOutputMap::dense_contiguous(0, &domain).expect("valid dense output map");
+        RenderNativeAffineFamily {
+            kind: "map",
+            domain,
+            output_offset: 0,
+            count: 2,
+            output_map,
+            base_ops: vec![
+                solve::LinearOp::Const { dst: 0, value: 1.0 },
+                solve::LinearOp::StoreOutput { src: 0 },
+            ],
+            load_strides: Vec::new(),
+            const_strides: Vec::new(),
+        }
+    }
+
+    /// binary64 prints its value as is; binary32 prints the exact bit pattern of
+    /// a value Solve IR issued as binary32 and refuses one that is not.
+    #[test]
+    fn a_literal_is_printed_in_the_issued_type_or_refused() {
+        let family = family();
+        let binary64 = MlirFamilyRenderer::new(&family, "f".to_string(), "f64").unwrap();
+        assert_eq!(binary64.literal(0.1).unwrap(), "0.1");
+        let binary32 = MlirFamilyRenderer::new(&family, "f".to_string(), "f32").unwrap();
+        assert_eq!(binary32.literal(f64::from(0.1_f32)).unwrap(), "0x3DCCCCCD");
+        assert_eq!(binary32.literal(-2.0).unwrap(), "0xC0000000");
+        assert!(binary32.literal(f64::NAN).unwrap().starts_with("0x7F"));
+        let error = binary32
+            .literal(0.1)
+            .expect_err("0.1 is not a binary32 value");
+        assert!(
+            error
+                .to_string()
+                .contains("native-family constant 0.1 is not a binary32 value"),
+            "{error}"
+        );
+    }
+}

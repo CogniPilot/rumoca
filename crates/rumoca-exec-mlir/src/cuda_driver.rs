@@ -250,6 +250,10 @@ impl CudaDriver {
     }
 
     /// The kernel `blob` names in `module`, carrying the real the blob issued.
+    ///
+    /// Coverage exemption: it needs `libcuda` and a GPU, which no CI runner has;
+    /// suite_mlir's `gpu_cuda_models` runs it on a GPU host and skips elsewhere.
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn kernel(&self, module: CUmodule, blob: &GpuCompiledBlob) -> Result<GpuKernel, MlirError> {
         Ok(GpuKernel {
             func: self.get_function(module, &blob.entry_point)?,
@@ -258,6 +262,10 @@ impl CudaDriver {
     }
 
     /// Allocate `n` values of `T` on the device and return the device pointer.
+    ///
+    /// Coverage exemption: it needs `libcuda` and a GPU, which no CI runner has;
+    /// suite_mlir's `gpu_cuda_models` runs it on a GPU host and skips elsewhere.
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn alloc<T: DeviceReal>(&self, n: usize) -> Result<CUdeviceptr, MlirError> {
         let mut ptr: CUdeviceptr = 0;
         let bytes =
@@ -274,6 +282,10 @@ impl CudaDriver {
     }
 
     /// Copy a host slice to device memory.
+    ///
+    /// Coverage exemption: it needs `libcuda` and a GPU, which no CI runner has;
+    /// suite_mlir's `gpu_cuda_models` runs it on a GPU host and skips elsewhere.
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn copy_h2d<T: DeviceReal>(&self, dst: CUdeviceptr, src: &[T]) -> Result<(), MlirError> {
         cuda_check(
             unsafe {
@@ -289,6 +301,10 @@ impl CudaDriver {
     }
 
     /// Copy device memory to a host slice.
+    ///
+    /// Coverage exemption: it needs `libcuda` and a GPU, which no CI runner has;
+    /// suite_mlir's `gpu_cuda_models` runs it on a GPU host and skips elsewhere.
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn copy_d2h<T: DeviceReal>(
         &self,
         dst: &mut [T],
@@ -502,6 +518,10 @@ mod kernel_format_tests {
     /// runs on any host.
     #[test]
     fn a_binary64_caller_refuses_a_binary32_kernel() {
+        assert_eq!(
+            kernel(SolveRealFormat::Binary32).real_format(),
+            SolveRealFormat::Binary32
+        );
         assert!(
             kernel(SolveRealFormat::Binary64)
                 .require_binary64("batch")
