@@ -1359,7 +1359,10 @@ fn validate_partial_component_instantiation(
     type_name: &str,
     allow_partial_instantiation: bool,
 ) -> InstantiateResult<()> {
-    if allow_partial_instantiation {
+    // MLS §5.4: an `outer` element may be of a partial class; it is not
+    // instantiated (see `instantiate_nested_component_if_needed`), and an
+    // inner synthesized for it is refused when its class is partial.
+    if allow_partial_instantiation || comp.outer && !comp.inner {
         return Ok(());
     }
 

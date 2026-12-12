@@ -2384,6 +2384,20 @@ kind = 'Compile'
 outcome = 'Reject'
 
 [[cases]]
+contract_id = 'INST-019'
+case_id = 'inst_019_matched_partial_outer_accepted'
+test_file = 'tests/inst_lookup_contracts.rs'
+kind = 'Compile'
+outcome = 'Accept'
+
+[[cases]]
+contract_id = 'INST-019'
+case_id = 'inst_019_unmatched_partial_outer_rejected'
+test_file = 'tests/inst_lookup_contracts.rs'
+kind = 'Compile'
+outcome = 'Reject'
+
+[[cases]]
 contract_id = 'INST-021'
 case_id = 'inst_021_partial_component_instantiation_rejected'
 test_file = 'tests/inst_lookup_contracts.rs'

@@ -415,7 +415,7 @@ Defines state-to-state transitions with priority and timing control.
 | INST-016 | Conditional evaluable | §4.5 | "Condition expression must be evaluable Boolean scalar" |
 | INST-017 | Conditional no redeclare | §4.5 | "Redeclaration shall not include a condition attribute" |
 | INST-018 | Outer same class | §5.4 | "Two outer declarations with same name but different classes is error" |
-| INST-019 | Outer partial error | §5.4 | "Outer of partial class is error" |
+| INST-019 | Outer partial error | §5.4 | "Outer of partial class is error only without a matching inner (its inner cannot be created); a matched outer may be partial" |
 | INST-020 | Inner/outer connector | §4.8 | "Inner/outer component shall not have top-level public connectors containing inputs" |
 | INST-021 | Lookup non-partial | §5.3 | "Class looked inside shall not be partial in simulation model" |
 | INST-022 | Constant not redeclared | §7.3.3 | "An element declared as constant cannot be redeclared" |

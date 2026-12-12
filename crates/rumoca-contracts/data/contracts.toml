@@ -2873,7 +2873,7 @@ id = 'INST-019'
 category = 'Instantiation'
 name = 'Outer partial error'
 mls_ref = '§5.4'
-requirement = 'Outer of partial class is error'
+requirement = 'Outer of partial class is error only without a matching inner (its inner cannot be created); a matched outer may be partial'
 status = 'Implemented'
 tier = 1
 
