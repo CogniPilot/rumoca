@@ -36,20 +36,20 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
   end MountedEntity;
 
   connector SensedPort "Entity side of the Sensed Component: the sensor's pose out, its ground truth in"
-    extends Core.PartialComponent(kind="Sensed", version=1);
+    extends Core.PartialComponent(version=1);
     parameter Integer nTruth(min=0)=0 "Ground-truth values the System returns";
     output Core.Pose pose "Sensor pose";
     input Real truth[nTruth] "Ground truth for this sensor, in the order and units the System documents";
   end SensedPort;
   connector SensedSlot "System side of the Sensed Component"
-    extends Core.PartialComponent(kind="Sensed", version=1);
+    extends Core.PartialComponent(version=1);
     parameter Integer nTruth(min=0)=0;
     input Core.Pose pose;
     output Real truth[nTruth];
   end SensedSlot;
 
   connector CollidablePort "Entity side of the Collidable Component (v1: one sphere per entity)"
-    extends Core.PartialComponent(kind="Collidable", version=1);
+    extends Core.PartialComponent(version=1);
     parameter Integer maxContacts(min=0)=0 "Contact rows the System returns (one per other body)";
     output Real sphere[4] "Collision sphere {e, n, u, radius} [m]";
     input Integer nContacts(min=0) "Valid contact rows; rows past it are masked and must not be read";
@@ -57,7 +57,7 @@ package Robotics "The Earth-bound robotics layer: ENU/FLU bodies, sensing, colli
       "Rows {point e, n, u; unit normal from the other body toward this one; gap} [m]; a negative gap is penetration";
   end CollidablePort;
   connector CollidableSlot "System side of the Collidable Component"
-    extends Core.PartialComponent(kind="Collidable", version=1);
+    extends Core.PartialComponent(version=1);
     parameter Integer maxContacts(min=0)=0;
     input Real sphere[4];
     output Integer nContacts(min=0);

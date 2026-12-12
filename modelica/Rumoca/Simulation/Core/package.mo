@@ -7,13 +7,12 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
     Real q[4] "Unit quaternion, scalar first, rotating the body's display axes into the display frame";
   end Pose;
 
-  partial connector PartialComponent "Marker: one half of an ECS Component's connector pair"
-    constant String kind "Component name, e.g. \"Rendered\"";
+  partial connector PartialComponent "Marker: one half of an ECS Component's connector pair; the connector's own name says which Component"
     constant Integer version "Changes when the members change";
   end PartialComponent;
 
   connector RenderedPort "Entity side of the Rendered Component: what the world draws"
-    extends PartialComponent(kind="Rendered", version=2);
+    extends PartialComponent(version=2);
     parameter Integer maxLinks(min=0)=0 "Capacity of the link-pose rows";
     output Integer id "The entity's id";
     output Integer meshId "Index into the world manifest's meshes list; 0 draws a placeholder";
@@ -23,7 +22,7 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
   end RenderedPort;
 
   connector RenderedSlot "System side of the Rendered Component"
-    extends PartialComponent(kind="Rendered", version=2);
+    extends PartialComponent(version=2);
     parameter Integer maxLinks(min=0)=0 "Capacity of the link-pose rows";
     input Integer id;
     input Integer meshId;
@@ -33,13 +32,13 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
   end RenderedSlot;
 
   connector CommandedPort "Source side of the Commanded Component: a controller, a bridge or the GUI"
-    extends PartialComponent(kind="Commanded", version=1);
+    extends PartialComponent(version=1);
     parameter Integer n(min=0)=0 "Number of commands";
     output Real u[n] "Commands, in the order and units the entity documents";
   end CommandedPort;
 
   connector CommandedSlot "Entity side of the Commanded Component"
-    extends PartialComponent(kind="Commanded", version=1);
+    extends PartialComponent(version=1);
     parameter Integer n(min=0)=0 "Number of commands";
     input Real u[n];
   end CommandedSlot;
