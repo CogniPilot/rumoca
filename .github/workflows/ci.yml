@@ -3132,12 +3132,22 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
             -keyout "$RUNNER_TEMP/sim-key.pem" -out "$RUNNER_TEMP/sim-cert.pem" 2>/dev/null
           node packages/sim/serve.mjs "$inputs/ocean_web" gh-pages/library "$inputs/generated" \
-            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --cert "$RUNNER_TEMP/sim-cert.pem" --key "$RUNNER_TEMP/sim-key.pem" \
+            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --microduck "$RUNNER_TEMP/sim-runtime/microduck-rollers" \
+            --cert "$RUNNER_TEMP/sim-cert.pem" --key "$RUNNER_TEMP/sim-key.pem" \
             > "$RUNNER_TEMP/sim-serve.log" 2>&1 &
           serving=$!
-          trap 'kill "$serving"' EXIT
-          for _ in $(seq 120); do grep -q '^Open ' "$RUNNER_TEMP/sim-serve.log" && break; kill -0 "$serving"; sleep 1; done
-          grep -q '^Open ' "$RUNNER_TEMP/sim-serve.log"
+          trap 'kill "$serving" 2>/dev/null || true' EXIT
+          # A server that stops, or never says where it is, fails the step with its own log.
+          for _ in $(seq 120); do
+            grep -q '^Open ' "$RUNNER_TEMP/sim-serve.log" && break
+            kill -0 "$serving" 2>/dev/null || break
+            sleep 1
+          done
+          if ! grep -q '^Open ' "$RUNNER_TEMP/sim-serve.log"; then
+            echo "::error::the /sim development server did not start; its log follows"
+            cat "$RUNNER_TEMP/sim-serve.log"
+            exit 1
+          fi
           # The development server's certificate, made above, is trusted for these three only.
           NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-shell.mjs "$inputs/ocean_web" https://127.0.0.1:4173/sim/
           NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city.mjs https://127.0.0.1:4173/sim/
