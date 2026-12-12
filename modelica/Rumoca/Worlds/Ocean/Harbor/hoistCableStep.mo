@@ -27,10 +27,10 @@ algorithm
   if dt<=1e-7 then return;end if;
 
   bodyPosition:=eye-PortLift.bridleHeight*up;
-  wet:=max(0,min(1,(waterline-bodyPosition[3]+piccardWaterlineHalfHeight)/(2*piccardWaterlineHalfHeight)));
+  wet:=max(0,min(1,(waterline-bodyPosition[3]+Rumoca.Marine.Wreck.piccardWaterlineHalfHeight)/(2*Rumoca.Marine.Wreck.piccardWaterlineHalfHeight)));
   hookWet:=max(0,min(1,(waterline-eye[3]+.035)/.07));
-  mass:=hookMass+(if occupied then piccardDryMass+2*rho*piccardInitialTankVolume else 0);
-  waterMass:=rho*(hookVolume*hookWet+(if occupied then piccardDisplacement*wet else 0));
+  mass:=hookMass+(if occupied then Rumoca.Marine.Wreck.piccardDryMass+2*Rumoca.Marine.Wreck.rho*Rumoca.Marine.Wreck.piccardInitialTankVolume else 0);
+  waterMass:=Rumoca.Marine.Wreck.rho*(hookVolume*hookWet+(if occupied then Rumoca.Marine.Wreck.piccardDisplacement*wet else 0));
   fluidMass:=mass+(if occupied then 6*wet else .08*hookWet);
 
   offset:=eye-tip;length:=sqrt(offset*offset);
@@ -42,13 +42,13 @@ algorithm
   // this load across its ends; the hook also feels its own weight and drag.
   rel:=.5*(velocity+tipVelocity)-waterVelocity;
   crossFlow:=rel-(rel*unit)*unit;
-  cableLoad:={0,0,g*paid*(rho*lineArea*wetLine-lineMassPerLength)}
-    -.5*rho*1.1*lineDiameter*paid*wetLine*sqrt(crossFlow*crossFlow)*crossFlow;
+  cableLoad:={0,0,Rumoca.Marine.Wreck.g*paid*(Rumoca.Marine.Wreck.rho*lineArea*wetLine-lineMassPerLength)}
+    -.5*Rumoca.Marine.Wreck.rho*1.1*lineDiameter*paid*wetLine*sqrt(crossFlow*crossFlow)*crossFlow;
   rel:=velocity-waterVelocity;
   bodyDrag:=transpose(frame)*rel;
-  force:={0,0,g*(waterMass-mass)}+.5*cableLoad-.5*rho*.004*hookWet*sqrt(rel*rel)*rel;
+  force:={0,0,Rumoca.Marine.Wreck.g*(waterMass-mass)}+.5*cableLoad-.5*Rumoca.Marine.Wreck.rho*.004*hookWet*sqrt(rel*rel)*rel;
   if occupied then
-    force:=force-wet*frame*(piccardLinearDrag*bodyDrag+piccardDrag.*bodyDrag.*abs(bodyDrag));
+    force:=force-wet*frame*(Rumoca.Marine.Wreck.piccardLinearDrag*bodyDrag+Rumoca.Marine.Wreck.piccardDrag.*bodyDrag.*abs(bodyDrag));
   end if;
 
   // Cradle pads act only within their footprint. Low side guides center

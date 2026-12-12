@@ -14,7 +14,7 @@ model World "Single-clock marine world, with onboard perception and guidance"
     stationX=if hobie then {-2.555,-1.9,-.9,.15,1.12,1.95,2.555} else {-1.1,-.82,-.3,.18,.63,.98,1.22},
     beamHalf=if hobie then {.09,.156,.185,.184,.155,.093,.009} else {.22,.29,.335,.32,.235,.12,.01},
     spans=if hobie then {7.15,4.56} else {2.6,2.12},feet=if hobie then {2.78,1.98} else {1.28,.60},
-    mainRoach=if hobie then .82 else 0,forestaySlope=if hobie then 1.82/5.1 else 1.04/2.69,
+    forestaySlope=if hobie then 1.82/5.1 else 1.04/2.69,
     footX=if hobie then {.44,2.26} else {.12,1.16-.10*1.04/2.69},
     footZ=if hobie then {.97,.75} else {.19,.19},yawInertia=if hobie then 315 else 19,
     rollInertia=if hobie then 187 else 28,pitchInertia=if hobie then 292 else 12,
@@ -24,7 +24,12 @@ model World "Single-clock marine world, with onboard perception and guidance"
     aspect=if hobie then {.65,3.4,.65,3.4} else {3.5,2.6,1,1},
     manualHelm=sailingManual,rudderInput=rudder,trimInput=trim,vangInput=vang,downhaulInput=downhaul,
     deckManual=deckManual,mainCarInput=mainCar,jibCarInput=jibCar,jibTrimInput=jibSheet,reachTrial=0,
-    ballastManual=ballastManual,ballastCmdX=ballastX,ballastCmdY=ballastY,traffic=traffic,committeeLoad=race.contact[1:6],
+    ballastManual=ballastManual,ballastCmdX=ballastX,ballastCmdY=ballastY,traffic=traffic,
+    // The committee launch is the last scene-traffic slot; the boat computes its contact (no separate committeeLoad).
+    sceneTraffic=cat(1,zeros(5,9),[1,race.committeeEast,race.committeeNorth,race.deckState[4],race.deckState[7],race.deckState[8],race.deckState[12],race.launchPose[1],3]),
+    sceneTilt=cat(1,zeros(5,2),[race.launchPose[2],-race.launchPose[3]]),
+    droneLoad=zeros(6),raceGoal=zeros(3),outhaulInput=.65,manualJibAssist=1,
+    refinedSectionWater=zeros(2,boat.hydroPanelCount),previousRefinedSectionWater=zeros(2,boat.hydroPanelCount),
     windEast=wind.localEast,windNorth=wind.localNorth,currentEast=boatWater.meanFlow[1],currentNorth=boatWater.meanFlow[2],
     orbitalEast=boatWater.velocity[1]-boatWater.meanFlow[1],orbitalNorth=boatWater.velocity[2]-boatWater.meanFlow[2],orbitalUp=boatWater.velocity[3],
     useSectionWater=1,sectionWater=surfaceSections,previousWater=priorSections,waterStamp=sectionStamp,
@@ -37,12 +42,17 @@ model World "Single-clock marine world, with onboard perception and guidance"
     currentEast=boatWater.meanFlow[1],currentNorth=boatWater.meanFlow[2],windEast=wind.meanEast,windNorth=wind.meanNorth,seaAmplitude=seaState);
   Rumoca.Marine.Environment.WaterColumn boatWater(pos={boat.east,boat.north,boat.heave},windSpeed=windSpeed,windDirection=windBearing);
   Rumoca.Marine.Sailing.Regatta race(landingReaction=drone.deckWrench[7:12],racerState={1,boat.heading,boat.heel,boat.pitch,boat.heave,boat.ve,boat.vn,boat.yawRate,boat.vertical,boat.rollRate,boat.pitchRate},
-    hullStations=boat.stationX,hullWidths=boat.beamHalf,hullOffset=boat.halfSpacing,surfaceFlow=boatWater.meanFlow,surfaceWind={wind.meanEast,wind.meanNorth},wakeTile=waves.height,backgroundTile=boatWater.tile,driftEast=waves.driftE,driftNorth=waves.driftN,
+    hullStations=boat.stationX,hullWidths=boat.beamHalf,hullOffset=boat.halfSpacing,mooringCurrent=boatWater.meanFlow[1:2],mooringWind={wind.meanEast,wind.meanNorth},wakeTile=waves.height,backgroundTile=boatWater.tile,driftEast=waves.driftE,driftNorth=waves.driftN,
     tide=boatWater.tide,swellHeight=boat.swellAmplitude,windBearing=prevailingBearing,utc=epoch+time,east=boat.east,north=boat.north);
-  Rumoca.Systems.Submarine.Piccard.Plant sub(windSpeed=windSpeed,windDirection=windBearing,sensor=sensor,elevationRanges=elev,
-    manual=subManual,pilot=subPilot,navigationUp=navigationUp,navigationUpValid=navigationUpValid,hullSurfaceOffset=receiverWater[1],propSurfaceOffset=receiverWater[2:8]);
+  Rumoca.Systems.Submarine.Piccard.Plant sub(
+    // Inputs of the newer Piccard plant this world does not drive: neutral values.
+    animalTraffic=zeros(10,9),animalJoints=zeros(10,4),mappedCurrent=zeros(4),stationCurrent=zeros(6,4),scanConstraints=zeros(8,10),
+    peerCruisers=zeros(9,14),peerLiftStates=zeros(9,2),flood=0,ballastTrim=0,manualMode=0,attitudePilot=zeros(2),
+    windSpeed=windSpeed,windDirection=windBearing,sensor=sensor,elevationRanges=elev,
+    manual=subManual,pilot=subPilot,navigationUp=navigationUp,navigationUpValid=navigationUpValid,hullSurfaceOffset=receiverWater[1],propSurfaceOffset=receiverWater[2:7]);
   Rumoca.Marine.Environment.WaterColumn droneWater(pos=drone.position,windSpeed=windSpeed,windDirection=windBearing);
-  Rumoca.Systems.Multirotor.Rdd2.Rdd2Survey drone(deckEnabled=1,deckState=race.deckState,windENU=wind.droneWind,currentENU=droneWater.velocity,waterLevel=droneWater.surface+receiverWater[9],
+  Rumoca.Systems.Multirotor.Rdd2.Rdd2Survey drone(sailDeckEnabled=0,sailDeckState=zeros(12),isCatamaran=0,flightMode=0,gpsDropout=0,
+    deckEnabled=1,deckState=race.deckState,windENU=wind.droneWind,currentENU=droneWater.velocity,waterLevel=droneWater.surface+receiverWater[8],
     pilot=flightManual,forward=flightPilot[1],left=flightPilot[2],climb=flightPilot[3],turn=flightPilot[4],
     stationEast=estimate[1],stationNorth=estimate[2],motorCut=motorCut);
   final parameter Real beams[1017,3]=Rumoca.Marine.Wreck.Perception.directions();
@@ -53,8 +63,8 @@ model World "Single-clock marine world, with onboard perception and guidance"
     "Tide, background sea, local wind waves and hull wake at each buoyancy strip [m]";
   discrete Real priorSections[2,6](each start=0,each fixed=true),sectionStamp(start=0,fixed=true);
   Real stripAlong[2,6],stripAcross[2];
-  Real receiverPosition[9,2],receiverWater[9];
-  discrete Real sampledWake[9](each start=0,each fixed=true),priorWake[9](each start=0,each fixed=true);
+  Real receiverPosition[8,2],receiverWater[8];
+  discrete Real sampledWake[8](each start=0,each fixed=true),priorWake[8](each start=0,each fixed=true);
   input Real wreckVelocityDelta[nSites,3](each unit="m/s")=zeros(nSites,3) "Local fitted CFD minus incident flow at each station, zero outside recorded coverage";
   Real residual[nSites,2](each unit="m/s");
 equation
@@ -71,9 +81,9 @@ equation
       boatWater.bearing,boatWater.tidalEast,residual[i,:],Rumoca.Marine.Environment.Current.shelterAt(sites[i,:]));
   end for;
   receiverPosition[1,:]=sub.position[1:2];
-  receiverPosition[2:8,:]=sub.propPosition[:,1:2];
-  receiverPosition[9,:]=drone.position[1:2];
-  for i in 1:9 loop
+  receiverPosition[2:7,:]=sub.propPosition[:,1:2];
+  receiverPosition[8,:]=drone.position[1:2];
+  for i in 1:8 loop
     receiverWater[i]=(1-boat.waterFraction)*priorWake[i]+boat.waterFraction*sampledWake[i]
       +boat.swellAmplitude*sin(boat.swellPhase+boat.swellK*((receiverPosition[i,1]-boat.east)*cos(boat.swellBearing)
       +(receiverPosition[i,2]-boat.north)*sin(boat.swellBearing)));
@@ -86,19 +96,17 @@ equation
     end for;
   end for;
   when sample(0,.1) then
-    for i in 1:9 loop
+    for i in 1:8 loop
       sampledWake[i]=Rumoca.Marine.Environment.elevationAt(waves.height,receiverPosition[i,1]-waves.driftE,
         receiverPosition[i,2]-waves.driftN,waves.period);
     end for;
     priorWake=if initial() then sampledWake else pre(sampledWake);
-    for hull in 1:2 loop
-      for panel in 1:6 loop
-        surfaceSections[hull,panel]=waves.sectionHeight[hull,panel]+boatWater.tide+
-          Rumoca.Marine.Wreck.Perception.seaHeight(boatWater.tile,
-            boat.east+cos(boat.heading)*stripAlong[hull,panel]-sin(boat.heading)*stripAcross[hull],
-            boat.north+sin(boat.heading)*stripAlong[hull,panel]+cos(boat.heading)*stripAcross[hull]);
-      end for;
-    end for;
+    // One array assignment, so the sampled block is the single producer of the whole array.
+    surfaceSections={{waves.sectionHeight[hull,panel]+boatWater.tide+
+      Rumoca.Marine.Wreck.Perception.seaHeight(boatWater.tile,
+        boat.east+cos(boat.heading)*stripAlong[hull,panel]-sin(boat.heading)*stripAcross[hull],
+        boat.north+sin(boat.heading)*stripAlong[hull,panel]+cos(boat.heading)*stripAcross[hull])
+      for panel in 1:6} for hull in 1:2};
     priorSections=if initial() then surfaceSections else pre(surfaceSections);
     sectionStamp=time;
   end when;

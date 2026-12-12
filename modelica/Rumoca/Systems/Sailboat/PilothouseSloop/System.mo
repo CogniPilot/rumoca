@@ -6,7 +6,7 @@ model System "World-coupled PilothouseSloop"
     useSectionWater=0,sectionWater=zeros(2,6),previousWater=zeros(2,6),waterStamp=0,
     manualHelm=0,rudderInput=0,trimInput=0,vangInput=.5,downhaulInput=0,swellAmplitude=0,
     reachTrial=0,deckManual=0,mainCarInput=0,jibCarInput=0,jibTrimInput=0,
-    ballastManual=0,ballastCmdX=0,ballastCmdY=0,traffic=zeros(4,9),committeeLoad=zeros(6),
+    ballastManual=0,ballastCmdX=0,ballastCmdY=0,traffic=zeros(4,9),droneLoad=zeros(6),refinedSectionWater=zeros(2,plant.hydroPanelCount),previousRefinedSectionWater=zeros(2,plant.hydroPanelCount),raceGoal=zeros(3),outhaulInput=.65,manualJibAssist=1,
     wakeEast=0,wakeNorth=0,wakeYaw=0);
 equation
   sites[1,:]={plant.east,plant.north,plant.heave};
