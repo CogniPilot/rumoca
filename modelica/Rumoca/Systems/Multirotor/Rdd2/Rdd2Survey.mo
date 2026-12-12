@@ -1,7 +1,13 @@
 within Rumoca.Systems.Multirotor.Rdd2;
 model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   model LaunchAircraft "Release a carried airframe into unconstrained rigid-body flight"
-    extends Rumoca.Systems.Multirotor.Rdd2.Plant;
+    // The start state reaches the protected dynamics through this extends clause, the one
+    // place Modelica allows a modifier on a protected element.
+    extends Rumoca.Systems.Multirotor.Rdd2.Plant(dynamics(q_start=startQuaternion,
+      v_b_start=startBodyVelocity,omega_start=startBodyRate));
+    parameter Real startQuaternion[4]={1,0,0,0} "Initial attitude, body FLU to ENU, w,x,y,z";
+    parameter Real startBodyVelocity[3]=zeros(3) "Initial body velocity [m/s]";
+    parameter Real startBodyRate[3]=zeros(3) "Initial body angular velocity [rad/s]";
     input Boolean release;
     input Real releasePosition[3],releaseVelocity[3],releaseQuaternion[4],releaseRate[3];
   equation
@@ -105,8 +111,8 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   input Real droneTraffic[4,14]=zeros(4,14) "Active, ENU position, WXYZ quaternion, ENU linear and angular velocity";
   discrete output Real droneContactWrench[6](each start=0,each fixed=true) "Drone contact force and moment in ENU";
   LaunchAircraft aircraft(initialGroundClearance_m=initialAltitude-.10-bedHeight,groundAltitude=bedHeight,
-    dynamics(q_start=airborneStartQuaternion,v_b_start=transpose(initialRotation)*airborneStartVelocity,
-      omega_start=transpose(initialRotation)*airborneStartAngularVelocity),
+    startQuaternion=airborneStartQuaternion,startBodyVelocity=transpose(initialRotation)*airborneStartVelocity,
+    startBodyRate=transpose(initialRotation)*airborneStartAngularVelocity,
     release=launchRise>=launchClearance,releasePosition=carrierPosition-{activeOrigin[1],activeOrigin[2],0},
     releaseVelocity=transpose(carrierAttitude)*carrierVelocity,releaseQuaternion=carrierQuaternion,
     releaseRate=transpose(carrierAttitude)*deckState[10:12],
