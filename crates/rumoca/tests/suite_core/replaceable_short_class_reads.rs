@@ -172,3 +172,115 @@ fn a_component_redeclaration_drops_the_short_class_modifiers() {
         );
     }
 }
+
+const FINAL_SOURCE: &str = r#"
+package F
+  model Pair
+    parameter Real a;
+    parameter Real b;
+    Real ya;
+    Real yb;
+  equation
+    ya = a * time;
+    yb = b * time;
+  end Pair;
+  partial model PartialPairHolder
+    Pair p;
+  end PartialPairHolder;
+  model PairHolder
+    extends PartialPairHolder;
+  end PairHolder;
+  model ComponentKept
+    replaceable PairHolder h(p(b = 4)) constrainedby PartialPairHolder(p(final a = 1, b = 3));
+  end ComponentKept;
+  model ReplaceableClassKept
+    replaceable model H = PairHolder(p(b = 4)) constrainedby PartialPairHolder(p(final a = 1, b = 3));
+    H h;
+  end ReplaceableClassKept;
+  model ShortClassKept
+    model H = PairHolder(p(final a = 1, b = 4));
+    H h;
+  end ShortClassKept;
+  model ReplaceableClassDeclarationKept
+    replaceable model H = PairHolder(p(b = 4)) constrainedby PartialPairHolder(p(final a = 1, b = 3));
+    H h(p(b = 6));
+  end ReplaceableClassDeclarationKept;
+  model ShortClassDeclarationKept
+    model H = PairHolder(p(final a = 1, b = 4));
+    H h(p(b = 6));
+  end ShortClassDeclarationKept;
+  model ComponentOverride
+    replaceable PairHolder h(p(a = 2, b = 4)) constrainedby PartialPairHolder(p(final a = 1));
+  end ComponentOverride;
+  model ReplaceableClassOverride
+    replaceable model H = PairHolder(p(b = 4)) constrainedby PartialPairHolder(p(final a = 1));
+    H h(p(a = 2));
+  end ReplaceableClassOverride;
+  model ShortClassOverride
+    model H = PairHolder(p(final a = 1, b = 4));
+    H h(p(a = 2));
+  end ShortClassOverride;
+end F;
+"#;
+
+fn final_pair_at_one(model: &str) -> (f64, f64) {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(FINAL_SOURCE, "F.mo")
+        .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
+    let mut simulation = SimulationSession::new(&compiled.dae, SimOptions::default())
+        .unwrap_or_else(|error| panic!("{model} initializes: {error}"));
+    simulation.advance_to(1.0).expect("advances");
+    let read = |name: &str| {
+        simulation
+            .get(name)
+            .unwrap_or_else(|error| panic!("{model}: read {name}: {error}"))
+            .unwrap_or_else(|| panic!("{model}: {name} is a variable"))
+    };
+    (read("h.p.ya"), read("h.p.yb"))
+}
+
+/// MLS §7.2.6 with §4.6: a short class's own `p(final a = 1)`, written in the
+/// class or its constraining clause and carried onto the declaration, is the
+/// class's modifier restated, not an override, so `p.a` stays 1 and `p.b`
+/// takes the nearest modifier, in every form.
+#[test]
+fn a_short_class_final_member_restated_on_its_declaration_is_kept() {
+    for (model, expected) in [
+        ("F.ComponentKept", (1.0, 4.0)),
+        ("F.ReplaceableClassKept", (1.0, 4.0)),
+        ("F.ShortClassKept", (1.0, 4.0)),
+        ("F.ReplaceableClassDeclarationKept", (1.0, 6.0)),
+        ("F.ShortClassDeclarationKept", (1.0, 6.0)),
+    ] {
+        let (a, b) = final_pair_at_one(model);
+        assert!(
+            (a - expected.0).abs() < 1e-9 && (b - expected.1).abs() < 1e-9,
+            "{model}: (p.a, p.b) = ({a}, {b}), expected {expected:?}"
+        );
+    }
+}
+
+/// MLS §7.2.6: a `p(a = 2)` written on the declaration, outside the class
+/// that made `p.a` final, is an override and is refused by name, in every
+/// form (it must not pass as a restatement).
+#[test]
+fn a_declaration_override_of_a_short_class_final_member_is_refused() {
+    for model in [
+        "F.ComponentOverride",
+        "F.ReplaceableClassOverride",
+        "F.ShortClassOverride",
+    ] {
+        let Err(error) = Compiler::new()
+            .model(model)
+            .compile_str(FINAL_SOURCE, "F.mo")
+        else {
+            panic!("{model}: the override of final p.a is refused");
+        };
+        let message = format!("{error:?}");
+        assert!(
+            message.contains("p.a") && message.contains("final"),
+            "{model}: {message}"
+        );
+    }
+}
