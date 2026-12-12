@@ -11,9 +11,7 @@ mod tensor_loops;
 mod update_aliasing;
 
 use indexed_update::{lower_indexed_function_update, preserves_function_target};
-/// Only the retired contraction-fission recognizer still asks this, and it
-/// compiles only where its assertion does.
-#[cfg(debug_assertions)]
+/// Only the contraction-fission recognizer still asks this.
 pub(super) use tensor_loops::is_reorderable;
 pub(super) use tensor_loops::nest_tensor_loops;
 pub(in crate::lower) use update_aliasing::same_index;

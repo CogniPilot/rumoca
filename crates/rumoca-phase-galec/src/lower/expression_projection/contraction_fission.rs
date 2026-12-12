@@ -11,10 +11,10 @@
 //! The composed contraction now carries that structure from the checked DAE
 //! ([`super::composed_contraction`]): the intermediate tensor is an explicit
 //! IR value decided on the contraction node, so no body reaches emission with
-//! a split still owed. What survives here is the recognizer alone, called
-//! under `debug_assertions` on every contraction body the projection emits and
-//! required to find nothing. The rewriter it used to drive is gone; when the
-//! assertion has ridden a release silently, this module goes with it.
+//! a split still owed. What survives here is the recognizer alone, called in
+//! every build on each contraction body the projection emits and required to
+//! find nothing: a body it can still split is refused by name (an internal
+//! lowering error) rather than emitted. The rewriter it used to drive is gone.
 
 use super::*;
 
