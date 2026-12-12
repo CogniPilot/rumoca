@@ -943,7 +943,17 @@ fn declared_component_rank(
         nested = Some(inheritance::get_effective_components(tree, class).ok()?);
     }
     let component = nested.as_ref().unwrap_or(components).get(*last)?;
-    Some(component.shape_expr.len().max(component.shape.len()))
+    // Its own subscripts, plus those its type carries (`type Vec = Real[3]`,
+    // or an array connector alias).
+    let own = component.shape_expr.len().max(component.shape.len());
+    let alias = dims::collect_type_alias_subscripts(
+        tree,
+        component
+            .type_def_id
+            .and_then(|def_id| tree.get_class_by_def_id(def_id)),
+    )
+    .len();
+    Some(own + alias)
 }
 
 /// Instantiate a class and all its components.

@@ -1423,6 +1423,7 @@ fn range_connection_endpoint_template(
         let reference_parts = reference.parts.len();
         let own = parts.len() - reference_parts;
         let mut next = 0;
+        let mut unresolved = false;
         for index in 0..reference_parts {
             if next == rank || reference.parts[index].subs.is_some() {
                 continue;
@@ -1431,7 +1432,11 @@ fn range_connection_endpoint_template(
                 .iter()
                 .map(|part| &*part.ident.text)
                 .collect();
-            let declared = (context.rank)(&names).unwrap_or(0).min(rank - next);
+            let Some(declared) = (context.rank)(&names) else {
+                unresolved = true;
+                continue;
+            };
+            let declared = declared.min(rank - next);
             let subscripts = &mut parts[own + index].1;
             for dimension in next..next + declared {
                 subscripts.push(rumoca_core::AffineForm::unit_binder(dimension, rank));
@@ -1440,6 +1445,17 @@ fn range_connection_endpoint_template(
         }
         if next == rank {
             return Ok(ast::InstanceConnectionEndpoint { parts });
+        }
+        // Some indices were placed by declaration and a part's rank could not
+        // be told: placing the rest on the last part would be a guess.
+        if next > 0 && unresolved {
+            return Err(Box::new(InstantiateError::structural_param_error(
+                "connection range".to_string(),
+                format!(
+                    "cannot tell which parts of `{reference}` carry the {rank} index(es) of the range it is connected to"
+                ),
+                reference.span,
+            )));
         }
         let Some((_, subscripts)) = parts.last_mut() else {
             return Err(Box::new(InstantiateError::array_dim_mismatch(

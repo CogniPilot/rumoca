@@ -76,6 +76,34 @@ package Sliced
     connect(drones.rendered, collision.entities[nGulls+1:nGulls+nDrones]);
   end TwoSinks;
   model NoGulls = TwoSinks(nGulls = 0) "the gull slices are empty";
+  connector Outer
+    Rendered r;
+  end Outer;
+  connector Pair = Outer[2] "the array dimension comes from the alias";
+  model Box
+    Pair outs;
+  equation
+    outs[1].r.x = 1;
+    outs[2].r.x = 2;
+  end Box;
+  model AliasSlice
+    Box box;
+    Sink s(n = 3);
+    Entity extra;
+  equation
+    connect(box.outs.r, s.entities[1:2]);
+    connect(extra.rendered, s.entities[3]);
+  end AliasSlice;
+  model AliasLoop
+    Box box;
+    Sink s(n = 3);
+    Entity extra;
+  equation
+    for i in 1:2 loop
+      connect(box.outs[i].r, s.entities[i]);
+    end for;
+    connect(extra.rendered, s.entities[3]);
+  end AliasLoop;
 end Sliced;
 "#;
 
@@ -205,4 +233,16 @@ fn two_component_arrays_on_offset_slices_of_two_sinks_join_the_right_sets() {
     let mut drones_only = vec![set("drones[1]", 1, 1), set("drones[2]", 2, 2)];
     drones_only.sort();
     assert_eq!(connection_sets("Sliced.NoGulls"), drones_only);
+}
+
+#[test]
+fn a_dimension_carried_by_a_type_alias_takes_the_range_index() {
+    // `outs` is an array only through its type (`connector Pair = Outer[2]`).
+    // A connect of `box.outs.r` to a slice pairs what the for-loop over
+    // `box.outs[i].r` pairs, and no equation more.
+    let (looped, loop_scalars) = connections("Sliced.AliasLoop");
+    assert_eq!(looped.len(), 3);
+    let (sliced, slice_scalars) = connections("Sliced.AliasSlice");
+    assert_eq!(sliced, looped);
+    assert_eq!(slice_scalars, loop_scalars);
 }
