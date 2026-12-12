@@ -49,7 +49,7 @@ pub(super) fn walk_class_extends_modifications<'a>(
 /// `ClassModification`'s `redeclare_flags` rather than on the modification that
 /// callers see first. Any consumer that must know "was a redeclaration involved
 /// here" has to look through the whole modification subtree.
-pub(super) fn expression_contains_redeclare(expr: &ast::Expression) -> bool {
+pub(crate) fn expression_contains_redeclare(expr: &ast::Expression) -> bool {
     match expr {
         ast::Expression::ClassModification {
             modifications,
