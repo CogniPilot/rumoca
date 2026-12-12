@@ -496,3 +496,141 @@ fn core_offences_finds_what_a_neutral_core_must_not_name() {
         ]
     );
 }
+
+/// The last segment of a dotted class name.
+fn last_segment(name: &str) -> &str {
+    written_name_segments(name).next_back().unwrap_or(name)
+}
+
+/// Each class `code` declares, by name, with the classes it extends (last segments)
+/// and the classes of the components it declares (last segments), each in order.
+fn class_outlines(code: &str) -> Vec<(String, Vec<String>, Vec<String>)> {
+    const KINDS: [&str; 4] = ["model", "block", "class", "record"];
+    const PREFIXES: [&str; 14] = [
+        "inner",
+        "outer",
+        "replaceable",
+        "final",
+        "redeclare",
+        "flow",
+        "stream",
+        "input",
+        "output",
+        "parameter",
+        "discrete",
+        "constant",
+        "protected",
+        "public",
+    ];
+    let mut outlines: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for statement in without_annotations(code).split(';') {
+        let mut words: Vec<&str> = statement.split_whitespace().collect();
+        if let ["end", name] = words.as_slice() {
+            if open.last().is_some_and(|&at| outlines[at].0 == *name) {
+                open.pop();
+            }
+            continue;
+        }
+        if let Some(at) = words.iter().position(|w| KINDS.contains(w)) {
+            let name = words.get(at + 1).unwrap_or(&"").to_string();
+            outlines.push((name, Vec::new(), Vec::new()));
+            open.push(outlines.len() - 1);
+            words.drain(..(at + 2).min(words.len()));
+        }
+        let Some(&current) = open.last() else {
+            continue;
+        };
+        words.retain(|w| !PREFIXES.contains(w));
+        match words.as_slice() {
+            ["extends", base, ..] => {
+                let base = base.split('(').next().unwrap_or(base);
+                outlines[current].1.push(last_segment(base).to_string());
+            }
+            [class, name, ..]
+                if class.starts_with(char::is_uppercase)
+                    && name.starts_with(char::is_lowercase) =>
+            {
+                let class = class.split('(').next().unwrap_or(class);
+                outlines[current].2.push(last_segment(class).to_string());
+            }
+            _ => {}
+        }
+    }
+    outlines
+}
+
+/// Every class name that reaches one of `roots` through `extends`, the roots included.
+fn descendants(
+    outlines: &[(String, Vec<String>, Vec<String>)],
+    roots: &[&str],
+) -> std::collections::BTreeSet<String> {
+    let mut found: std::collections::BTreeSet<String> =
+        roots.iter().map(|r| r.to_string()).collect();
+    loop {
+        let before = found.len();
+        for (name, bases, _) in outlines {
+            if bases.iter().any(|base| found.contains(base)) {
+                found.insert(name.clone());
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+/// The worlds of `outlines` that declare an entity or extend one: a world holds fields,
+/// never a vehicle (the Ocean worlds once hard-wired their player's boat).
+fn world_offences(outlines: &[(String, Vec<String>, Vec<String>)]) -> Vec<String> {
+    let entities = descendants(
+        outlines,
+        &["Entity", "Body", "MountedEntity", "PartialSystem"],
+    );
+    let worlds = descendants(outlines, &["World", "EarthWorld"]);
+    let mut offences = Vec::new();
+    for (name, bases, components) in outlines.iter().filter(|(name, ..)| worlds.contains(name)) {
+        let held = components.iter().filter(|class| entities.contains(*class));
+        offences.extend(held.map(|class| format!("{name} declares the entity {class}")));
+        let became = bases.iter().filter(|base| entities.contains(*base));
+        offences.extend(became.map(|base| format!("{name} extends the entity {base}")));
+    }
+    offences
+}
+
+#[test]
+fn no_world_declares_or_extends_an_entity() {
+    let mut files = Vec::new();
+    modelica_files(&modelica_root(), &mut files);
+    let mut outlines = Vec::new();
+    for path in &files {
+        outlines.extend(class_outlines(&code_only(
+            &fs::read_to_string(path).expect("readable source"),
+        )));
+    }
+    let offences = world_offences(&outlines);
+    assert!(
+        offences.is_empty(),
+        "a world holds fields, never an entity: {offences:?}"
+    );
+}
+
+#[test]
+fn world_offences_finds_an_entity_in_a_world_and_a_world_that_is_one() {
+    let clean = class_outlines(&code_only(
+        "model World end World; model Sea extends World; Rumoca.Marine.Wind wind(x = 1); end Sea;\n\
+         model Boat extends Rumoca.Simulation.Robotics.Body; end Boat; model Run inner Sea world; Boat boat; end Run;",
+    ));
+    assert_eq!(world_offences(&clean), Vec::<String>::new());
+    let dirty = class_outlines(&code_only(
+        "model World end World; model Boat extends Body; end Boat; model Sea extends World; inner Boat boat; end Sea;\n\
+         model Ship extends Sea; extends Boat; end Ship;",
+    ));
+    assert_eq!(
+        world_offences(&dirty),
+        [
+            "Sea declares the entity Boat",
+            "Ship extends the entity Boat"
+        ]
+    );
+}
