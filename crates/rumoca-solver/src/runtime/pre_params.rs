@@ -153,7 +153,7 @@ fn event_iteration_run_iterates(
     model: &solve::SolveModel,
     run: &solve::EventIterationRun,
 ) -> Result<bool, RuntimeSolveError> {
-    if event_iteration_run_clock(model, run)?.is_none() {
+    if event_iteration_run_clocks(model, run)?.is_empty() {
         return Ok(true);
     }
     let binding = model
@@ -170,14 +170,14 @@ fn event_iteration_run_iterates(
     Ok(binding.clock_schedule.is_none())
 }
 
-fn event_iteration_run_clock(
+fn event_iteration_run_clocks(
     model: &solve::SolveModel,
     run: &solve::EventIterationRun,
-) -> Result<Option<solve::PeriodicClockId>, RuntimeSolveError> {
+) -> Result<Vec<solve::PeriodicClockId>, RuntimeSolveError> {
     model
         .problem
         .discrete
-        .event_iteration_run_clock(run)
+        .event_iteration_run_clocks(run)
         .map_err(RuntimeSolveError::solve_ir)
 }
 

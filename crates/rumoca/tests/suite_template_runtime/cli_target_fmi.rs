@@ -36,6 +36,7 @@ mod lifecycle;
 mod mass_matrix;
 mod parameter_observation;
 mod projection;
+mod quotient_switch_instant;
 mod real_extrema;
 mod refresh_sensitivity;
 mod reported_models;

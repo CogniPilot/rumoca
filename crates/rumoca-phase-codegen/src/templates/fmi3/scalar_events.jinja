@@ -9,6 +9,12 @@
     relation_memory.rs, discrete_rows.rs). -#}
 {%- from "fmi-c-kernel.jinja" import scalar_op, conditional_body, copy_history %}
 
+{#- Whether a guarded owner of `clocks` runs in this pass: an unclocked one
+    always, a clocked one in the first pass of a tick of any of its clocks
+    (a when/elsewhen over different periodic clocks is owned by each). -#}
+{%- macro guarded_clock_gate(clocks) -%}
+{%- if clocks|length == 0 %}true{% else %}(enable_clocked && m->rmc_pass == 0 && ({% for clock in clocks %}m->p[rmc_clock_activation[{{ clock }}]] != 0.0{% if not loop.last %} || {% endif %}{% endfor %})){% endif -%}
+{%- endmacro %}
 {%- macro initial_mode(solve, active) -%}
 {%- if solve.solve_layout.initial_event_parameter_index is not none %}m->p[{{ solve.solve_layout.initial_event_parameter_index }}] = {{ "1.0" if active else "0.0" }}; {% endif -%}
 {%- endmacro %}
@@ -531,18 +537,14 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
     static const size_t gindex[{{ nguard }}] = { {% for slot in ev.guarded_targets %}{{ slot.index }},{% endfor %} };
     /* Elements of a tensor owner share a clock. Keep their snapshot writes
        in their original order, testing each contiguous run once. */
-    static const struct { long clock; size_t begin; } runs[] = {
-{%- for begin, clock in ev.guarded_clock_runs %}
-        { {{ clock if clock is not none else -1 }}, {{ begin }} },
-{%- endfor %}
-        { -1, {{ nguard }} }
-    };
+    static const size_t run_begin[] = { {% for begin, clocks in ev.guarded_clock_runs %}{{ begin }}, {% endfor %}{{ nguard }} };
+    const bool run_on[] = { {% for begin, clocks in ev.guarded_clock_runs %}{{ guarded_clock_gate(clocks) }}, {% endfor %} };
     static const bool gin_y[{{ nguard }}] = { {% for slot in ev.guarded_targets %}{{ "true" if slot.column == "y" else "false" }},{% endfor %} };
     double gvalues[{{ nguard }}];
     if (!memories_only) {
 {%- for program in guarded_programs %}
-{%- set clock = ev.guarded_clocks[program.output_indices[0]] %}
-    {% if clock is not none %}if (enable_clocked && m->rmc_pass == 0 && m->p[rmc_clock_activation[{{ clock }}]] != 0.0) {% endif %}{
+{%- set clocks = ev.guarded_clocks[program.output_indices[0]] %}
+    {% if clocks|length > 0 %}if ({{ guarded_clock_gate(clocks) }}) {% endif %}{
 {%- if program.temporary_count >= 256 %}
         if (rmc_guarded_rhs_{{ loop.index0 }}(m, gvalues) != {{ prefix }}OK) return {{ prefix }}Error;
 {%- else %}
@@ -574,10 +576,9 @@ static {{ prefix }}Status rmc_discrete_owners(ModelInstance* m, bool* changed, b
             if (memory < 0) continue;
             for (size_t g = 0; g < {{ nguard }}; ++g) if (!gin_y[g] && (long)gindex[g] == memory) gvalues[g] = m->rmc_override_value[k];
         }
-        for (size_t run = 0; run + 1 < sizeof(runs)/sizeof(runs[0]); ++run) {
-            long clock = runs[run].clock;
-            if (clock >= 0 && (!enable_clocked || m->rmc_pass != 0 || m->p[rmc_clock_activation[clock]] == 0.0)) continue;
-            for (size_t g = runs[run].begin; g < runs[run+1].begin; ++g) {
+        for (size_t run = 0; run + 1 < sizeof(run_begin)/sizeof(run_begin[0]); ++run) {
+            if (!run_on[run]) continue;
+            for (size_t g = run_begin[run]; g < run_begin[run+1]; ++g) {
                 double* slot = gin_y[g] ? &m->y[gindex[g]] : &m->p[gindex[g]];
                 *changed |= memcmp(slot, &gvalues[g], sizeof(double)) != 0;
                 *slot = gvalues[g];

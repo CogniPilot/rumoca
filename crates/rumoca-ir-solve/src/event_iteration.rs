@@ -80,7 +80,7 @@ pub(super) fn validate_partitioned_owner(
     }
     problem
         .discrete
-        .event_iteration_run_clock(run)
+        .event_iteration_run_clocks(run)
         .map_err(|detail| event_iteration_contract(row, detail))?;
     Ok(())
 }

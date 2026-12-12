@@ -23,7 +23,7 @@ function resolvePages(root, distDir, relative) {
     assets: path.join(root, 'assets'),
     examples: path.join(root, 'examples'),
   };
-  if (relative === 'coi-serviceworker.js') return path.join(root, 'packages/playground/coi-serviceworker.js');
+  if (relative === 'coi-serviceworker.js' || relative === 'wasm-gzip.js') return path.join(root, 'packages/playground', relative);
   return bases[head] ? path.join(bases[head], tail) : path.join(root, relative);
 }
 

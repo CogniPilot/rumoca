@@ -9,6 +9,9 @@ pub(crate) struct QuotientMemory<'dae> {
     pub(crate) quotient: dae::ExprId<'dae>,
     pub(crate) activation_guard: Option<dae::ExprId<'dae>>,
     pub(crate) ratio: dae::ExprId<'dae>,
+    /// The owner's generated relation, `sin(pi * ratio) >= 0`; its root is
+    /// issued with the exact-sign quotient indicator.
+    pub(crate) relation: dae::ExprId<'dae>,
     pub(crate) builtin: dae::PureBuiltin,
     pub(crate) parameter: usize,
     pub(crate) root_index: usize,
@@ -94,6 +97,7 @@ impl<'dae> BufferedQuotients<'dae> {
                 quotient: owner.quotient(),
                 activation_guard: owner.activation_guard(),
                 ratio: generated[0],
+                relation: generated[5],
                 builtin: owner.builtin(),
                 parameter,
                 root_index,
@@ -114,6 +118,17 @@ impl<'dae> BufferedQuotients<'dae> {
             .copied()
             .flatten()
             .map(|index| self.entries[index])
+    }
+
+    /// The model quotient owner whose generated relation is `expression`.
+    pub(crate) fn by_relation(
+        &self,
+        expression: dae::ExprId<'dae>,
+    ) -> Option<QuotientMemory<'dae>> {
+        self.entries
+            .iter()
+            .find(|memory| memory.relation == expression)
+            .copied()
     }
 
     pub(crate) fn entries(&self) -> &[QuotientMemory<'dae>] {

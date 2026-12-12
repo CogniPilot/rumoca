@@ -76,3 +76,6 @@ crates/*/proptest-regressions/
 # rustc internal-compiler-error dumps (written on a crash, never source)
 rustc-ice-*.txt
 packages/sim/node_modules
+packages/asset-site/node_modules
+packages/asset-site/dist
+packages/asset-site/dist.manifest.json

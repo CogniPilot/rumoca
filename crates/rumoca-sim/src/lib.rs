@@ -182,9 +182,10 @@ pub use solve_lowering::{
     lower_correlated_for_simulation_with_overrides, lower_dae_for_gpu_preparation,
     lower_dae_for_native_preparation, lower_dae_for_simulation,
     lower_for_differentiation_with_overrides, lower_for_simulation_with_overrides,
-    parameter_jacobian_for_dae, state_and_parameter_jacobian_for_dae,
-    steady_state_adjoint_objective_gradient_for_dae, steady_state_objective_gradient_for_dae,
-    steady_state_parameter_sensitivity_for_dae, structural_report_for_dae,
+    parameter_jacobian_for_dae, report_solve_lowering_warnings,
+    state_and_parameter_jacobian_for_dae, steady_state_adjoint_objective_gradient_for_dae,
+    steady_state_objective_gradient_for_dae, steady_state_parameter_sensitivity_for_dae,
+    structural_report_for_dae,
 };
 pub use solve_lowering::{
     ExcludedParameter, ExclusionReason, Linearization, ParameterClassification,

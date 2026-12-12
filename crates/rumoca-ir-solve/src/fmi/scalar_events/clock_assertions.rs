@@ -35,7 +35,7 @@ pub(super) fn covered_programs(problem: &SolveProblem) -> Vec<usize> {
         .discrete
         .guarded_assignments
         .iter()
-        .filter(|guard| guard.clock_owner() == Some(clock))
+        .filter(|guard| guard.clock_owners() == [clock])
         .filter_map(|guard| {
             let [
                 LinearOp::FunctionConditional { program, .. },

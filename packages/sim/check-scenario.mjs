@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readScenario, simWorlds, writeScenario} from './viewer/scenario.mjs';
-import {worlds as presented} from './viewer/worlds.mjs';
+import {heldVessel, worlds as presented} from './viewer/worlds.mjs';
 
 const [viewerPath, libraryPath] = process.argv.slice(2);
 if (!viewerPath || !libraryPath) {
@@ -38,7 +38,14 @@ assert.ok(city, 'City is launchable');
 assert.deepEqual([...city.bindings], [['defender', 'Rumoca.Systems.GroundVehicle.Defender110.System']]);
 assert.deepEqual([...city.labels], [['defender', 'Defender 110']]);
 assert.equal(ocean.labels.get('hobie'), 'Hobie 16');
-for (const world of worlds) {
+// The model basin holds its vessel: one choice, with no library system behind it and no scenario file.
+const basin = worlds.find(world => world.id === 'basin');
+assert.ok(basin, 'the model basin is launchable');
+assert.equal(basin.model, 'Rumoca.Worlds.IihrWaveBasin.World');
+assert.deepEqual([...basin.bindings], [[heldVessel, null]]);
+assert.deepEqual([...basin.labels], [[heldVessel, 'ONR Tumblehome']]);
+assert.throws(() => writeScenario(basin, heldVessel, false, ''), /holds its own vessel/);
+for (const world of worlds.filter(world => world !== basin)) {
   for (const system of world.bindings.keys()) {
     for (const multiplayer of [false, true]) {
       const text = writeScenario(world, system, multiplayer, 'harbor-1');
@@ -65,6 +72,12 @@ assert.equal(await quarryWorld(quarryContract, {}), undefined, 'a world without 
 assert.equal(await quarryWorld('model World end World;'), undefined, 'a world without the environment contract is not listed');
 assert.equal(await quarryWorld(quarryContract, {tram: 'Rail.Tram'}), undefined, 'a system without a catalog system is not bound');
 assert.equal(await quarryWorld(quarryContract, drone, catalog), undefined, 'a world the catalog does not have is not listed');
+// A world that holds its vessel is listed without a system, and still needs the contract and the catalog.
+const holding = async (source, list = withQuarry) => (await simWorlds(list, withQuarrySource(source),
+  {...presented, quarry: {model: quarry.model, page: './quarry.html', vessel: 'Dumper'}})).find(world => world.id === 'quarry');
+assert.deepEqual([...(await holding(quarryContract)).labels], [[heldVessel, 'Dumper']]);
+assert.equal(await holding('model World end World;'), undefined, 'a holding world without the environment contract is not listed');
+assert.equal(await holding(quarryContract, catalog), undefined, 'a holding world the catalog does not have is not listed');
 
 // Scenario files name their world and are refused when they do not fit.
 const both = await simWorlds(withQuarry, withQuarrySource(quarryContract), quarryTable(drone));
