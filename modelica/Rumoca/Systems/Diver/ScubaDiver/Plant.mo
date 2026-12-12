@@ -634,8 +634,12 @@ equation
       max(-.39*totalNormal,min(.39*totalNormal,if policyMode>.5 then .39*totalNormal*soleAction[2] else -supportMoment[2]+3200*sin(state[8])-260*omega[2])),
       -min(.11*totalNormal,38*abs(omega[3]))*sign(omega[3])};
   rootMoment=balance+finMoment+treeRig*(pronationDrag[1]*forearmAxis[1,:]+pronationDrag[2]*forearmAxis[2,:])+cross(positionBody[3,:],localForce[3,:])+cross(positionBody[4,:],localForce[4,:])+supportMoment;
-  der(state[1:3])=state[4:6];
-  der(state[4:6])=tree[4:6];
+  // Element-wise in a loop: state is differentiated element by element below, and rumoca
+  // refuses a range-sliced derivative of a partly differentiated array (EF004).
+  for i in 1:3 loop
+    der(state[i])=state[i+3];
+    der(state[i+3])=tree[i+3];
+  end for;
   {rDot,-pDot,yDot}=tree[1:3];
   der(state[10])=yDot;
   der(state[11])=pDot;
