@@ -231,6 +231,7 @@ fn select_structural_if_branch<'a>(
         || cond_blocks.iter().any(|block| {
             names_possibly_non_evaluable(eval_ctx, &block.cond)
                 || reads_outer_element(eval_ctx, &block.cond)
+                || reads_time_varying_value(eval_ctx, &block.cond)
         })
     {
         return None;
@@ -271,6 +272,87 @@ fn names_possibly_non_evaluable(
                             .get(&ast::QualifiedName::from_ident(name).child("fixed"))
                             .is_some()
                 })
+        })
+}
+
+/// Whether `condition` has variability above parameter: it reads the value of
+/// a component that is neither a constant nor a parameter. Only a parameter
+/// expression may choose a branch at translation (MLS 3.7 section 8.3.4); a
+/// variable's or an input's binding is an equation or a default, not a
+/// translation-time value. The arguments of the connection-graph operators
+/// (`Connections.isRoot`, `Connections.rooted`, `cardinality`) and of `size`
+/// and `ndims` are not values, so they do not count. A member reached through
+/// a model or record instance (`sub.n`) is judged by that instance.
+fn reads_time_varying_value(
+    eval_ctx: &InstantiateEvalCtx<'_>,
+    condition: &ast::Expression,
+) -> bool {
+    struct Reads<'a, 'ctx> {
+        eval_ctx: &'a InstantiateEvalCtx<'ctx>,
+        found: bool,
+    }
+    impl ast::Visitor for Reads<'_, '_> {
+        fn visit_expr_function_call(
+            &mut self,
+            comp: &ast::ComponentReference,
+            args: &[ast::Expression],
+        ) -> std::ops::ControlFlow<()> {
+            if translation_time_operator(comp) {
+                return std::ops::ControlFlow::Continue(());
+            }
+            self.visit_each(args, Self::visit_expression)
+        }
+
+        fn visit_component_reference(
+            &mut self,
+            reference: &ast::ComponentReference,
+        ) -> std::ops::ControlFlow<()> {
+            if names_time_varying_value(self.eval_ctx, reference) {
+                self.found = true;
+                return std::ops::ControlFlow::Break(());
+            }
+            ast::walk_component_reference_default(self, reference)
+        }
+    }
+    let mut reads = Reads {
+        eval_ctx,
+        found: false,
+    };
+    let _ = ast::Visitor::visit_expression(&mut reads, condition);
+    reads.found
+}
+
+/// The operators whose arguments are not read as values at run time.
+fn translation_time_operator(comp: &ast::ComponentReference) -> bool {
+    matches!(
+        comp.to_string().as_str(),
+        "Connections.isRoot" | "Connections.rooted" | "rooted" | "cardinality" | "size" | "ndims"
+    )
+}
+
+/// Whether `reference` names a time-varying value: it starts at a component
+/// of this class that is neither a constant nor a parameter. A member reached
+/// through such a component (`r.x` of a record variable, `sub.n` or `sub.p` of
+/// a model instance) counts as time-varying too, whatever its own prefix: only
+/// a `constant` or `parameter` prefix on the component itself (`pr.x` of a
+/// parameter record) makes the read a parameter expression here. A parameter
+/// member read through a non-parameter instance is left to flatten, which
+/// decides it from the parameter's value.
+fn names_time_varying_value(
+    eval_ctx: &InstantiateEvalCtx<'_>,
+    reference: &ast::ComponentReference,
+) -> bool {
+    let Some(first) = reference.parts.first() else {
+        return false;
+    };
+    eval_ctx
+        .effective_components
+        .get(first.ident.text.as_ref())
+        .is_some_and(|component| {
+            !matches!(
+                component.variability,
+                rumoca_core::Variability::Constant(_) | rumoca_core::Variability::Parameter(_)
+            )
         })
 }
 

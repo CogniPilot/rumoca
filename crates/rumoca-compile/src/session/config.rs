@@ -21,6 +21,11 @@ pub struct SessionConfig {
     pub unit_metadata_policy: UnitMetadataPolicy,
     /// Policy for connector quantity mismatches during flattening.
     pub connector_quantity_policy: ConnectorQuantityPolicy,
+    /// Let a user document load the embedded numerics packages it names
+    /// (`rumoca --numerics`). Off by default: the numerics serve rumoca's own
+    /// compilations, and a user's path has them only when asked for, or when a
+    /// source root such as MODELICAPATH provides `Rumoca`.
+    pub user_numerics: bool,
 }
 
 impl Default for SessionConfig {
@@ -31,6 +36,7 @@ impl Default for SessionConfig {
             retain_parameter_guards: false,
             unit_metadata_policy: UnitMetadataPolicy::Strict,
             connector_quantity_policy: ConnectorQuantityPolicy::Strict,
+            user_numerics: false,
         }
     }
 }

@@ -90,7 +90,7 @@ fn vector_element(reference: &rumoca_core::ComponentReference) -> Option<(String
 impl Resolver<'_, '_, '_> {
     /// The element expressions of a record vector this pass can enumerate.
     pub(super) fn record_elements(
-        &self,
+        &mut self,
         expression: &Expression,
         span: Span,
     ) -> Option<Vec<Expression>> {
@@ -100,6 +100,7 @@ impl Resolver<'_, '_, '_> {
                 kind: rumoca_core::ArrayConstructor::Array,
                 ..
             } => Some(elements.clone()),
+            Expression::FunctionCall { .. } => self.vectorized_call_elements(expression, span),
             Expression::VarRef {
                 name, subscripts, ..
             } if subscripts.is_empty() => {
@@ -243,7 +244,7 @@ impl Resolver<'_, '_, '_> {
     /// `fill(c, n)` pairs `c` with every element of the other side, whose
     /// length `n` equals by the equation's size rule (MLS §8.3.1, §10.3.3).
     pub(super) fn vector_equation_pairs(
-        &self,
+        &mut self,
         lhs: &Expression,
         rhs: &Expression,
         span: Span,

@@ -181,3 +181,87 @@ fn compiled_typed_fold_ends_at_its_first_false_continuation() {
         assert_eq!(output[0], expected);
     }
 }
+
+/// The issued reservation is an initial size, not a bound: an owner that calls
+/// a leaf from 64 sibling occurrences, each inlined beside the others in one
+/// frame, needs more than the reservation (which counts the largest callee
+/// once) and links a further chunk. The result is exact through the growth.
+#[test]
+fn sibling_inline_occurrences_grow_past_the_initial_reservation_and_stay_exact() {
+    let span = fixture_span();
+    let real = real_type();
+    let width = 64;
+    let tensor = SolveValueType::tensor(SolveScalarType::real(arithmetic()), vec![width]).unwrap();
+    let integer = SolveValueType::scalar(SolveScalarType::integer(arithmetic()));
+    let siblings: i64 = 64;
+    let table = SolvePureCallTable::construct(arithmetic(), |table| {
+        let leaf = table.add_owner(
+            identity(1),
+            vec![tensor.clone(), tensor.clone(), integer.clone()],
+            vec![SolvePureCallOutput::result(real.clone())],
+            span,
+            |builder, inputs, outputs| {
+                let a = builder.load(inputs[0], span)?;
+                let b = builder.load(inputs[1], span)?;
+                let i = builder.load(inputs[2], span)?;
+                let sum = builder.binary(SolveBinaryOperator::Add, a, b, span)?;
+                let one = builder.constant(SolveValue::integer(arithmetic(), 1).unwrap(), span)?;
+                let first = builder.project_element_dynamic(sum, &[one], span)?;
+                let chosen = builder.project_element_dynamic(sum, &[i], span)?;
+                let result = builder.binary(SolveBinaryOperator::Add, first, chosen, span)?;
+                builder.store(outputs[0], result, span)
+            },
+        )?;
+        table.add_owner(
+            identity(2),
+            vec![tensor.clone(), tensor.clone(), integer.clone()],
+            vec![SolvePureCallOutput::result(real.clone())],
+            span,
+            |builder, inputs, outputs| {
+                let a = builder.load(inputs[0], span)?;
+                let b = builder.load(inputs[1], span)?;
+                let i = builder.load(inputs[2], span)?;
+                let mut sum = builder.constant(SolveValue::real(arithmetic(), 0.0), span)?;
+                for offset in 0..siblings {
+                    let shift = builder.constant(
+                        SolveValue::integer(arithmetic(), offset % 32).unwrap(),
+                        span,
+                    )?;
+                    let index = builder.binary(SolveBinaryOperator::Add, i, shift, span)?;
+                    let result = builder.call(leaf, &[a, b, index], span)?;
+                    sum = builder.binary(SolveBinaryOperator::Add, sum, result[0], span)?;
+                }
+                builder.store(outputs[0], sum, span)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let compiled = compile_pure_call_table(&table).unwrap();
+    let mut input = vec![1.0; 2 * width as usize];
+    input.push(1.0);
+    let mut output = [0.0];
+    let leaf = table.owners()[0].call_site();
+    let leaf = rumoca_eval_solve::PureCallInvocation::Primal(&leaf);
+    compiled
+        .call_scalar_payload(leaf, &input, &mut output, &mut Vec::new(), &mut Vec::new())
+        .unwrap();
+    assert_eq!(output, [4.0]);
+    let outer = table.owners()[1].call_site();
+    let outer = rumoca_eval_solve::PureCallInvocation::Primal(&outer);
+    assert!(compiled.executes(outer));
+    let before = crate::emit::grown_chunks_on_this_thread();
+    compiled
+        .call_scalar_payload(outer, &input, &mut output, &mut Vec::new(), &mut Vec::new())
+        .unwrap();
+    assert_eq!(
+        output,
+        [256.0],
+        "64 siblings of 4.0 each, exact through the growth"
+    );
+    assert!(
+        crate::emit::grown_chunks_on_this_thread() > before,
+        "the 64 side-by-side occurrences exceed the initial reservation {}",
+        table.largest_frame_reservation()
+    );
+}

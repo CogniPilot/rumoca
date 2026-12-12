@@ -399,6 +399,8 @@ impl MeTraceRecorder {
             variable_meta: self.meta,
             termination,
             diagnostics,
+            // The simulation layer fills this in from its backend's sink.
+            work_counts: None,
         }
     }
 }

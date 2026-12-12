@@ -234,6 +234,141 @@ fn absent_assigned_value_reads_publish_neutral_payload_without_reading_old_scrat
     }
 }
 
+/// The wasm value form records the trial fault Solve IR names for a failed
+/// presence check, as the Cranelift form does, so a host's trial-fault scope
+/// sees it (here through the wasmi host engine).
+#[test]
+fn absent_assigned_value_reads_record_their_trial_fault_in_wasm() {
+    let table = absent_table();
+    let owner = &table.owners()[0];
+    let expected = table.trial_fault_code(owner.id(), 1);
+    assert!(expected.is_some(), "Solve IR names it");
+    let source = block(owner.call_site());
+    let code = compiled(&source, &table, 0, false);
+    let mut cells = vec![19.0; code.scratch_bytes() as usize / 8];
+    let (called, fault) =
+        rumoca_eval_solve::with_trial_fault_scope(|| code.call(&[], &[], 0.0, &mut cells));
+    called.unwrap();
+    assert_eq!(fault, expected);
+}
+
+/// Two presence checks fail in one call: the module keeps the first check's
+/// code (Solve IR's rule, the cell is written only while empty), so the scope
+/// sees predicate 1's code and never predicate 3's.
+#[test]
+fn the_first_failed_presence_check_of_a_call_wins_in_wasm() {
+    let table = two_absent_table();
+    let codes = table.trial_fault_codes(&table.owners()[0]);
+    let first = codes[1].and_then(solve::SolveTrialFaultCode::from_bits);
+    let second = codes[3].and_then(solve::SolveTrialFaultCode::from_bits);
+    assert!(first.is_some() && second.is_some() && first != second);
+    let code = compiled(&block(table.owners()[0].call_site()), &table, 0, false);
+    let mut cells = vec![19.0; code.scratch_bytes() as usize / 8];
+    let (called, fault) =
+        rumoca_eval_solve::with_trial_fault_scope(|| code.call(&[], &[], 0.0, &mut cells));
+    called.unwrap();
+    assert_eq!(fault, first);
+}
+
+/// The global the helper bodies write is the one the module exports: a
+/// mutable i64 the module itself defines, read and written by every global
+/// access in its code and by nothing else.
+#[test]
+fn the_exported_trial_fault_global_is_the_one_the_bodies_write() {
+    use wasmparser::{Parser, Payload};
+    let table = two_absent_table();
+    let code = compiled(&block(table.owners()[0].call_site()), &table, 0, false);
+    let payloads = Parser::new(0)
+        .parse_all(code.module_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let mut imported_globals = 0;
+    let mut defined = Vec::new();
+    let mut exported = None;
+    let mut accesses = Vec::new();
+    for payload in payloads {
+        match payload {
+            Payload::ImportSection(imports) => imported_globals += global_imports(imports),
+            Payload::GlobalSection(globals) => {
+                defined.extend(globals.into_iter().map(|global| global.unwrap().ty));
+            }
+            Payload::ExportSection(exports) => exported = exported.or(trial_fault_export(exports)),
+            Payload::CodeSectionEntry(body) => accesses.extend(global_accesses(&body)),
+            _ => {}
+        }
+    }
+    let exported = exported.expect("the module exports its trial-fault global");
+    assert_eq!(exported, crate::typed_call::TRIAL_FAULT_GLOBAL);
+    let local = exported
+        .checked_sub(imported_globals)
+        .expect("the trial-fault global is defined, not imported") as usize;
+    let ty = defined[local];
+    assert!(ty.mutable && ty.content_type == wasmparser::ValType::I64);
+    assert!(accesses.iter().any(|(set, _)| *set) && accesses.iter().any(|(set, _)| !*set));
+    assert!(accesses.iter().all(|(_, index)| *index == exported));
+}
+
+fn global_imports(imports: wasmparser::ImportSectionReader<'_>) -> u32 {
+    let globals = imports
+        .into_iter()
+        .filter(|import| matches!(import.as_ref().unwrap().ty, wasmparser::TypeRef::Global(_)))
+        .count();
+    u32::try_from(globals).unwrap()
+}
+
+fn trial_fault_export(exports: wasmparser::ExportSectionReader<'_>) -> Option<u32> {
+    let export = exports
+        .into_iter()
+        .map(Result::unwrap)
+        .find(|export| export.name == crate::typed_call::TRIAL_FAULT_EXPORT)?;
+    assert_eq!(export.kind, wasmparser::ExternalKind::Global);
+    Some(export.index)
+}
+
+/// Every `global.get` (false) and `global.set` (true) in `body`, by index.
+fn global_accesses(body: &wasmparser::FunctionBody<'_>) -> Vec<(bool, u32)> {
+    let mut operators = body.get_operators_reader().unwrap();
+    let mut accesses = Vec::new();
+    while !operators.eof() {
+        match operators.read().unwrap() {
+            wasmparser::Operator::GlobalGet { global_index } => {
+                accesses.push((false, global_index))
+            }
+            wasmparser::Operator::GlobalSet { global_index } => accesses.push((true, global_index)),
+            _ => {}
+        }
+    }
+    accesses
+}
+
+/// A passing call records nothing, a call made with no scope open (a Jacobian
+/// evaluation) leaves nothing for a later scope, and a nested scope keeps its
+/// own fault: the module's trial-fault global is cleared after every call.
+#[test]
+fn a_failed_presence_check_reaches_only_the_open_evaluation_scope_in_wasm() {
+    let table = presence_table();
+    let owner = &table.owners()[0];
+    let expected = table.trial_fault_code(owner.id(), 1);
+    assert!(expected.is_some(), "Solve IR names it");
+    let code = compiled(&block(owner.call_site()), &table, 1, false);
+    let call = |assigned: f64| {
+        let mut cells = vec![19.0; code.scratch_bytes() as usize / 8];
+        code.call(&[assigned], &[], 0.0, &mut cells).unwrap();
+        cells[1]
+    };
+    let scoped = |assigned: f64| rumoca_eval_solve::with_trial_fault_scope(|| call(assigned));
+    assert_eq!(scoped(1.0), (7.0, None));
+    assert_eq!(scoped(0.0).1, expected);
+    call(0.0);
+    assert_eq!(scoped(1.0).1, None, "no residue");
+    let ((_, inner), outer) = rumoca_eval_solve::with_trial_fault_scope(|| {
+        let inner = scoped(0.0);
+        call(1.0);
+        inner
+    });
+    assert_eq!((inner, outer), (expected, None));
+}
+
 #[test]
 fn nested_directional_value_assertions_keep_source_output_roles_and_changed_seeds() {
     let table = real_table(solve::SolveAssertionLevel::Error);

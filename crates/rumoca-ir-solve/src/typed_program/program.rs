@@ -49,6 +49,10 @@ pub use directional::{
     SolveAggregateUnaryDirectionalSource, SolveBinaryDirectionalSource,
     SolveUnaryDirectionalSource,
 };
+pub use print_layout::{
+    SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
+    SolveRegionField, SolveRegionStep,
+};
 pub use print_plan::{
     SolveBinaryToken, SolveBodyItem, SolveCheckedToken, SolveConversionToken, SolveDomainCheck,
     SolveElementOperand, SolveElementToken, SolveFrameItem, SolveIntegerLiteral, SolveKernel,

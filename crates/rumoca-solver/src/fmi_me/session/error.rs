@@ -6,7 +6,11 @@
 //! produced by the session module and by nothing else.
 
 use crate::{
-    fmi_me::{MeError, MeStage, integrator::MeIntegrationError, trace::MeTraceViolation},
+    fmi_me::{
+        MeError, MeStage,
+        integrator::{MeDerivativeController, MeIntegrationError},
+        trace::MeTraceViolation,
+    },
     runtime::timeout::TimeoutExceeded,
 };
 
@@ -135,6 +139,32 @@ impl MeSessionError {
     #[must_use]
     pub const fn is_integrator_failure(&self) -> bool {
         matches!(self, Self::Integration(_))
+    }
+
+    /// This failure, reported as the authored failure of the trial fault
+    /// `derivatives` holds when it ended a step. Only a numerical or component
+    /// failure that is not itself an authored assertion can follow a trial
+    /// fault: an assertion raised at an accepted point keeps its own message
+    /// and time, and a timeout or host failure is never caused by a rejected
+    /// trial.
+    pub(in crate::fmi_me) fn after_trial_fault(self, derivatives: &MeDerivativeController) -> Self {
+        self.after_trial_fault_with(|after| derivatives.trial_fault_report(after))
+    }
+
+    /// [`Self::after_trial_fault`] with the held fault rendered by `report`
+    /// after this failure's text.
+    fn after_trial_fault_with(self, report: impl FnOnce(&str) -> Option<(f64, String)>) -> Self {
+        let may_follow = match &self {
+            Self::Component(error) | Self::Integration(MeIntegrationError::Component(error)) => {
+                !matches!(error.kind(), MeError::Assertion { .. })
+            }
+            Self::Integration(_) => true,
+            _ => false,
+        };
+        match may_follow.then(|| report(&self.to_string())).flatten() {
+            Some((time, message)) => MeError::Assertion { time, message }.into(),
+            None => self,
+        }
     }
 }
 
@@ -265,6 +295,56 @@ impl From<MeTraceViolation> for MeSessionError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A held trial fault from a rejected trial at t=0.48 and an authored
+    /// check that fails at the accepted point t=0.43: the step reports the
+    /// check's own failure at 0.43, with no trial text, whether the assertion
+    /// arrives directly or through the integrator. A numerical failure after
+    /// the same fault still reports the fault, and a timeout never does.
+    #[test]
+    fn an_accepted_point_assertion_is_not_relabelled_by_a_held_trial_fault() {
+        let held = |after: &str| {
+            Some((
+                0.48,
+                format!("`r.b` is used without a value (at rejected trial t=0.48; after: {after})"),
+            ))
+        };
+        let authored = || MeError::Assertion {
+            time: 0.43,
+            message: "A failed".to_owned(),
+        };
+        for error in [
+            MeSessionError::from(authored()),
+            MeSessionError::from(MeIntegrationError::Component(authored())),
+            MeSessionError::from(authored().at_stage(MeStage::Integration)),
+        ] {
+            let kept = error.after_trial_fault_with(held);
+            let component = match &kept {
+                MeSessionError::Component(error)
+                | MeSessionError::Integration(MeIntegrationError::Component(error)) => error.kind(),
+                other => panic!("the authored assertion must pass through: {other}"),
+            };
+            assert!(
+                matches!(component, MeError::Assertion { time, message }
+                    if *time == 0.43 && message == "A failed"),
+                "the authored assertion must pass through: {kept}"
+            );
+        }
+        let numerical = MeSessionError::from(MeIntegrationError::contract("no progress"));
+        match numerical.after_trial_fault_with(held) {
+            MeSessionError::Component(MeError::Assertion { time, message }) => {
+                assert_eq!(time, 0.48);
+                assert!(
+                    message.starts_with("`r.b` is used without a value"),
+                    "{message}"
+                );
+                assert!(message.contains("no progress"), "{message}");
+            }
+            other => panic!("a numerical failure reports the held fault: {other}"),
+        }
+        let timeout = MeSessionError::Timeout { seconds: 1.0 };
+        assert!(timeout.after_trial_fault_with(held).is_timeout());
+    }
 
     /// ME-INT-003 keeps allocation a category of its own, and the recorder is
     /// *host* storage. Attributing its exhaustion to the FMI component would

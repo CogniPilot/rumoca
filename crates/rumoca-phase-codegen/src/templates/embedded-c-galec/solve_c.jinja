@@ -13,37 +13,37 @@
 
 {%- macro count(ty) -%}{{ ty.scalar_count if ty.scalar_count > 0 else 1 }}{%- endmacro -%}
 
-{#- The frame members of `prog` and of every region nested in it, `M` being
-    the member prefix of this program. -#}
-{%- macro members(prog, M) -%}
-{#- Scalar registers and method locals are C locals of the program, and an
-    aliased load has no storage at all. -#}
-{%- for ty in prog.register_types %}{% if count(ty)|int > 1 and prog.pool_of[loop.index0] is none and prog.unread[loop.index0] != "dead" and prog.alias_of[loop.index0] is none and prog.forward_to[loop.index0] is none and prog.same_as[loop.index0] is none %}
-    {{ ctype(ty) }} {{ M }}r{{ loop.index0 }}[{{ count(ty) }}];
-{%- endif %}{%- endfor %}
-{%- for slot in prog.slots %}{% if slot.storage == "method_local" and count(slot.value_type)|int > 1 %}
-    {{ ctype(slot.value_type) }} {{ M }}s{{ slot.id }}[{{ count(slot.value_type) }}];
-{%- endif %}{% endfor %}
-{%- for issued in prog.operations %}
-{%- set op = issued.operation %}
-{%- set child = M ~ "x" ~ loop.index0 ~ "_" %}
-{%- if op.operation == "conditional" %}
-{{- members(op.if_true.body, child ~ "t") }}
-{{- members(op.if_false.body, child ~ "f") }}
-{%- elif op.operation == "fold" %}
-{%- for destination in op.destinations %}
-    {{ ctype(prog.register_types[destination]) }} {{ child }}n{{ loop.index0 }}[{{ count(prog.register_types[destination]) }}];
-{%- endfor %}
-    bool {{ child }}done;
-{%- for binder in op.domain.binders %}
-    int64_t {{ child }}b{{ loop.index0 }}[1];
-{%- endfor %}
-{%- if op.continuation %}
-    bool {{ child }}more[1];
-{{- members(op.continuation.body, child ~ "c") }}
-{%- endif %}
-{{- members(op.transition.body, child ~ "s") }}
-{%- endif %}
+{#- The C element type of an issued element token. -#}
+{%- macro token_ctype(token) -%}
+{%- if token == "real32" -%}float
+{%- elif token == "real64" -%}double
+{%- elif token == "int64" -%}int64_t
+{%- elif token == "boolean" -%}bool
+{%- else -%}{{ fail("unsupported-feature:embedded-c-solve:element") }}{%- endif -%}
+{%- endmacro -%}
+
+{#- The name of a frame member below the member prefix `M`: the regions that
+    lead to its program (`x<operation>_` and the region's letter), then the
+    member itself. These are the names the method bodies dereference. -#}
+{%- macro member_name(member, M) -%}
+{{ M }}{%- for step in member.path -%}x{{ step.operation }}_{{ {"if_true": "t", "if_false": "f", "continuation": "c", "transition": "s"}[step.region] }}{%- endfor -%}
+{%- if member.kind == "register" -%}r{{ member.register }}
+{%- elif member.kind == "slot" -%}s{{ member.slot }}
+{%- elif member.kind == "fold_staged" -%}x{{ member.operation }}_n{{ member.position }}
+{%- elif member.kind == "fold_done" -%}x{{ member.operation }}_done
+{%- elif member.kind == "fold_binder" -%}x{{ member.operation }}_b{{ member.position }}
+{%- elif member.kind == "fold_more" -%}x{{ member.operation }}_more
+{%- else -%}{{ fail("unsupported-feature:embedded-c-solve:frame-member") }}{%- endif -%}
+{%- endmacro -%}
+
+{#- The frame members of `owner` and of every region nested in it, `M` being
+    the member prefix. Solve IR issues them flat (`frame_members`), so this is
+    one loop however deep the regions nest. Scalar registers and method locals
+    are C locals of their program, and a register another decision serves has
+    no member. -#}
+{%- macro members(owner, M) -%}
+{%- for member in owner.frame_members %}
+    {{ token_ctype(member.element) }} {{ member_name(member, M) }}{% if member.extent is not none %}[{{ member.extent }}]{% endif %};
 {%- endfor %}
 {%- endmacro -%}
 

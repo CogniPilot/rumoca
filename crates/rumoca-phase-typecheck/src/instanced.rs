@@ -42,8 +42,25 @@ impl TypeChecker {
         self.evaluate_all_dimensions_multi_pass(tree, overlay, &record_aliases);
         self.validate_dimensions(overlay);
         let previous_function_bindings = self.reachable_function_bindings.replace(Vec::new());
+        let previous_constant_bindings = self.reachable_constant_bindings.replace(Vec::new());
         self.check_instanced_equations(tree, overlay, model_name, &type_table);
-        self.check_reachable_function_bindings(tree, &type_table);
+        // A constant's binding can call a function and a function can read a
+        // constant, so both queues stay live until both are empty.
+        let mut constants_checked = HashSet::new();
+        let mut functions_checked = HashSet::new();
+        while self
+            .reachable_constant_bindings
+            .as_ref()
+            .is_some_and(|q| !q.is_empty())
+            || self
+                .reachable_function_bindings
+                .as_ref()
+                .is_some_and(|q| !q.is_empty())
+        {
+            self.check_reachable_constant_bindings(tree, &type_table, &mut constants_checked);
+            self.check_reachable_function_bindings(tree, &type_table, &mut functions_checked);
+        }
+        self.reachable_constant_bindings = previous_constant_bindings;
         self.reachable_function_bindings = previous_function_bindings;
         if !self.has_errors() {
             self.finalize_effective_types(overlay, &type_table);

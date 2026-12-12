@@ -221,7 +221,7 @@ fn run_simulation_scenario(
         .map_err(|e| ApiError::Compile(format!("Load simulation config: {e}")))?;
     apply_simulation_overrides(&mut config, &overrides)?;
     if config.requires_scheduled_loop() {
-        return run_scheduled_simulation(config, base);
+        return run_scheduled_simulation(config, base, session.user_numerics());
     }
     run_batch_simulation(session, session_roots, base, config, overrides)
 }
@@ -288,6 +288,7 @@ fn run_batch_simulation(
 fn run_scheduled_simulation(
     mut config: ScenarioSimulationConfig,
     base: &Path,
+    numerics: bool,
 ) -> ApiResult<ScenarioResult> {
     let model_config = config
         .model
@@ -329,6 +330,7 @@ fn run_scheduled_simulation(
         scene_asset_dir,
         source_roots,
         debug: false,
+        numerics,
     })
     .map_err(|e| ApiError::Sim(format!("{e}")))?;
     let output_paths = debug_log_path

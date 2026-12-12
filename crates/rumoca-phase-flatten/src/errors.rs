@@ -64,6 +64,22 @@ pub enum FlattenError {
     #[diagnostic(code(rumoca::flatten::EF005))]
     Internal(String),
 
+    /// A vectorized call (MLS §12.4.6) this compiler does not expand: valid
+    /// Modelica it cannot yet state element by element without guessing.
+    #[error("vectorized call of `{function}` is not supported: {reason}")]
+    #[diagnostic(
+        code(rumoca::flatten::EF040),
+        help(
+            "MLS §12.4.6: a record-returning function with scalar formals is applied element by element; this compiler expands it only over one-dimensional actuals whose length and shape it knows at translation"
+        )
+    )]
+    UnsupportedVectorizedCall {
+        function: String,
+        reason: String,
+        #[label("vectorized call here")]
+        span: Span,
+    },
+
     /// A function call binds its argument slots incorrectly (MLS §12.4.1).
     #[error("invalid call of function `{function}`: {reason}")]
     #[diagnostic(
@@ -725,6 +741,19 @@ impl FlattenError {
         }
     }
 
+    /// Create an UnsupportedVectorizedCall error.
+    pub fn unsupported_vectorized_call(
+        function: impl Into<String>,
+        reason: impl Into<String>,
+        span: rumoca_core::Span,
+    ) -> Self {
+        Self::UnsupportedVectorizedCall {
+            function: function.into(),
+            reason: reason.into(),
+            span,
+        }
+    }
+
     /// Create an InvalidFunctionCallArgs error.
     pub fn invalid_function_call_args(
         function: impl Into<String>,
@@ -899,6 +928,7 @@ impl PhaseError for FlattenError {
             | Self::IncompatibleConnectors { span, .. }
             | Self::UnsupportedEquation { span, .. }
             | Self::InvalidFunctionCallArgs { span, .. }
+            | Self::UnsupportedVectorizedCall { span, .. }
             | Self::MissingSourceScope { span, .. }
             | Self::FunctionWithoutBody { span, .. }
             | Self::UnresolvedComponentDimension { span, .. }

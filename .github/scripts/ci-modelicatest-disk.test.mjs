@@ -43,11 +43,14 @@ const trace = process.env.FIXTURE_TRACE;
 const prior = fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim().split('\\n').filter(Boolean).map(JSON.parse) : [];
 fs.appendFileSync(trace, JSON.stringify({name,args}) + '\\n');
 const mode = process.env.FIXTURE_MODE;
-if (name === 'nix-store') {
+if (name === 'nix-store' && args[0] === '--check-validity') {
+  process.exitCode = mode === 'invalid-path' ? 1 : 0;
+} else if (name === 'nix-store') {
   process.stdin.resume();
   process.stdin.on('end', () => {
     const count = prior.filter(x => x.name === name).length;
-    process.exitCode = mode === 'first-import' || (mode === 'second-import' && count === 1) ? 37 : 0;
+    const imports = prior.filter(x => x.name === name && x.args[0] !== '--check-validity').length;
+    process.exitCode = mode === 'first-import' || (mode === 'second-import' && imports === 1) ? 37 : 0;
   });
 } else if (name === 'zstd') {
   if (mode === 'decompress') process.exitCode = 29;
@@ -57,18 +60,28 @@ else if (name === 'sudo' && mode === 'cleanup') process.exitCode = 47;
 else if ((name === 'df' || name === 'du') && mode === 'diagnostics') process.exitCode = 9;
 `;
 
-function run(source, mode = 'ok') {
+function run(source, mode = 'ok', records = true) {
   // Only owned fixtures and mocked external commands. There is no PATH fallback
   // to real sudo/rm/zstd/Nix/OMC; no cleanup/import/build is performed.
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'modelicatest-disk-control-'));
   try {
     const bin = path.join(root, 'bin');
     fs.mkdirSync(bin);
-    for (const name of ['sudo', 'docker', 'df', 'du', 'zstd', 'nix-store', 'rm', 'nix']) {
+    for (const name of ['sudo', 'docker', 'df', 'du', 'zstd', 'nix-store', 'rm', 'nix', 'ln']) {
       fs.writeFileSync(path.join(bin, name), mock, { mode: 0o700 });
     }
     fs.mkdirSync(path.join(root, 'result-openmodelica/bin'), { recursive: true });
     fs.writeFileSync(path.join(root, 'result-openmodelica/bin/omc'), mock, { mode: 0o700 });
+    // The consumer links each output from the store path the producer recorded.
+    fs.mkdirSync(path.join(root, '.github/scripts'), { recursive: true });
+    fs.copyFileSync(new URL('./link-imported-nix-output.sh', import.meta.url), path.join(root, '.github/scripts/link-imported-nix-output.sh'));
+    fs.chmodSync(path.join(root, '.github/scripts/link-imported-nix-output.sh'), 0o700);
+    fs.mkdirSync(path.join(root, 'target/nix-cache'), { recursive: true });
+    if (records) {
+      for (const output of ['openmodelica-cli', 'msl-artifacts']) {
+        fs.writeFileSync(path.join(root, `target/nix-cache/${output}.out-path`), `/nix/store/fixture-${output}\n`);
+      }
+    }
     const trace = path.join(root, 'trace');
     const result = spawnSync('/bin/bash', ['-euo', 'pipefail', '-c', source], {
       cwd: root, timeout: 10000, encoding: 'utf8',
@@ -114,21 +127,25 @@ test('each successful import releases only its archive before the next import or
   assert.deepEqual(released(result.rows), archives);
   const order = result.rows.filter(row => ['zstd', 'nix-store', 'rm', 'nix', 'omc'].includes(row.name)).map(row => row.name);
   assert.ok(order.indexOf('rm') > order.indexOf('nix-store'));
-  assert.deepEqual(order.filter(name => name !== 'zstd'), ['nix-store', 'rm', 'nix-store', 'rm', 'nix', 'nix', 'omc']);
+  assert.deepEqual(order.filter(name => name !== 'zstd'), ['nix-store', 'rm', 'nix-store', 'rm', 'nix-store', 'nix-store', 'omc']);
+  // No flake evaluation: the outputs are linked from their recorded store paths.
+  assert.equal(result.rows.some(row => row.name === 'nix'), false);
+  assert.deepEqual(result.rows.filter(row => row.name === 'nix-store' && row.args[0] === '--check-validity').map(row => row.args[1]),
+    ['/nix/store/fixture-openmodelica-cli', '/nix/store/fixture-msl-artifacts']);
 });
 
 test('first failed import retains both archives and propagates its status', () => {
   const result = run(imported, 'first-import');
   assert.equal(result.status, 37, result.stderr);
   assert.deepEqual(released(result.rows), []);
-  assert.equal(result.rows.some(row => row.name === 'nix'), false);
+  assert.equal(result.rows.some(row => row.name === 'nix-store' && row.args[0] === '--check-validity'), false);
 });
 
 test('second failed import retains that archive; only the first succeeded archive is released', () => {
   const result = run(imported, 'second-import');
   assert.equal(result.status, 37, result.stderr);
   assert.deepEqual(released(result.rows), archives.slice(0, 1));
-  assert.equal(result.rows.some(row => row.name === 'nix'), false);
+  assert.equal(result.rows.some(row => row.name === 'nix-store' && row.args[0] === '--check-validity'), false);
 });
 
 test('decompression failure remains fatal under pipefail, without deleting its input', () => {
@@ -137,10 +154,18 @@ test('decompression failure remains fatal under pipefail, without deleting its i
   assert.deepEqual(released(result.rows), []);
 });
 
-test('build failure stays fatal after successful imports and does not reach OMC', () => {
-  const result = run(imported, 'build');
-  assert.equal(result.status, 43, result.stderr);
+test('a recorded output missing from the store stays fatal after successful imports and does not reach OMC', () => {
+  const result = run(imported, 'invalid-path');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /openmodelica-cli: \/nix\/store\/fixture-openmodelica-cli is not in the store after importing its closure/);
   assert.deepEqual(released(result.rows), archives);
+  assert.equal(result.rows.some(row => row.name === 'omc'), false);
+});
+
+test('a missing output record stays fatal and does not reach OMC', () => {
+  const result = run(imported, 'ok', false);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /no recorded store path for openmodelica-cli/);
   assert.equal(result.rows.some(row => row.name === 'omc'), false);
 });
 

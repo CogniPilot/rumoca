@@ -96,6 +96,12 @@ struct TypedProgramCompilation<'a> {
     observation: Option<&'a solve::SolvePureCallOwner>,
     /// The table a call may inline its callee from (primal forms only).
     table: Option<&'a solve::SolvePureCallTable>,
+    /// The trial-fault code of each predicate output whose failed check this
+    /// value form records (`SolvePureCallTable::trial_fault_codes`); empty for other forms.
+    trial_faults: &'a [Option<u64>],
+    /// Which owners' observation forms can record an assertion
+    /// (`SolvePureCallTable::observation_may_record`); empty for other forms.
+    observation_records: &'a [bool],
 }
 
 /// Member-to-member calls inside one SOLVE-C62 group body: each passes the
@@ -358,6 +364,8 @@ struct TableCompiler {
     directional_functions: Vec<Option<FuncId>>,
     /// Assertion-observation form of each owner that publishes predicates.
     observation_functions: Vec<Option<FuncId>>,
+    /// Which owners' observation forms can record an assertion, from Solve IR.
+    observation_records: Vec<bool>,
     /// Depth-carrying form of each SOLVE-C62 group member.
     recursive_functions: Vec<Option<FuncId>>,
     input_results: Vec<InputResults>,
@@ -443,6 +451,7 @@ impl TableCompiler {
             functions,
             directional_functions,
             observation_functions,
+            observation_records: table.observation_may_record(),
             recursive_functions,
             input_results: Vec::new(),
             bound_bodies: BoundBodies::new(),
@@ -511,6 +520,7 @@ impl TableCompiler {
             .zip(&self.functions)
             .map(|(observation, primal)| observation.or(*primal))
             .collect();
+        let records = self.observation_records.clone();
         self.compile_program(
             TypedProgramCompilation {
                 function,
@@ -521,6 +531,8 @@ impl TableCompiler {
                 recursion: None,
                 observation: Some(owner),
                 table: None,
+                trial_faults: &[],
+                observation_records: &records,
             },
             &functions,
         )
@@ -548,6 +560,8 @@ impl TableCompiler {
                 recursion: None,
                 observation: None,
                 table: Some(table),
+                trial_faults: &table.trial_fault_codes(owner),
+                observation_records: &[],
             },
             &functions,
         )
@@ -577,6 +591,8 @@ impl TableCompiler {
                 recursion: Some(group),
                 observation: None,
                 table: None,
+                trial_faults: &[],
+                observation_records: &[],
             },
             &functions,
         )?;
@@ -627,7 +643,7 @@ impl TableCompiler {
             builder.switch_to_block(entry);
             builder.seal_block(entry);
             let parameters = builder.block_params(entry).to_vec();
-            scratch::enter(&mut builder);
+            let _frame = scratch::enter(&mut builder);
             let depth = builder.ins().iconst(types::I64, 1);
             let local = declare_far_call_in_func(&mut self.module, recursive, builder.func);
             let call = builder
@@ -636,7 +652,7 @@ impl TableCompiler {
             let status = builder.inst_results(call)[0];
             scratch::leave(&mut builder);
             builder.ins().return_(&[status]);
-            builder.finalize();
+            scratch::finalize(builder);
         }
         self.module.queue_function(public, &mut context)?;
         self.module.clear_context(&mut context);
@@ -667,6 +683,8 @@ impl TableCompiler {
                 recursion: None,
                 observation: None,
                 table: None,
+                trial_faults: &[],
+                observation_records: &[],
             },
             &functions,
         )
@@ -686,6 +704,8 @@ impl TableCompiler {
             recursion,
             observation,
             table,
+            trial_faults,
+            observation_records,
         } = unit;
         let config = self.module.target_config();
         let pointer_type = config.pointer_type();
@@ -704,7 +724,7 @@ impl TableCompiler {
             builder.switch_to_block(entry);
             builder.seal_block(entry);
             let parameters = builder.block_params(entry).to_vec();
-            scratch::enter(&mut builder);
+            let _frame = scratch::enter(&mut builder);
             let recursive_calls = recursion.map(|group| {
                 enter_group(
                     &mut builder,
@@ -747,10 +767,17 @@ impl TableCompiler {
                 }),
                 input_placement: None,
                 output_placement: None,
+                issued_fold_carry: Vec::new(),
                 // Admission probes compile each owner without inlining, so a
                 // declined callee declines its callers by name; the defined
                 // forms of admitted owners then only inline admitted callees.
                 table: table.filter(|_| observation.is_none() && self.emission == Emission::Define),
+                trial_faults: if observation.is_none() {
+                    trial_faults
+                } else {
+                    &[]
+                },
+                observation_records,
                 inline_depth: 0,
                 bound_bodies: &mut self.bound_bodies,
             };
@@ -760,7 +787,7 @@ impl TableCompiler {
                 input_results.publish(&mut builder, config, cache, parameters[0], parameters[1])?;
             }
             status::succeed(&mut builder);
-            builder.finalize();
+            scratch::finalize(builder);
         }
         if self.emission == Emission::Define {
             self.module.queue_function(function, &mut context)?;
@@ -834,7 +861,7 @@ impl TableCompiler {
             .map(|symbol| (symbol.name.clone(), symbol.address as usize))
             .collect();
         Ok(CompiledPureCallTable {
-            scratch: Default::default(),
+            scratch: scratch::ScratchOwner::with_first_chunk(table.largest_frame_reservation()),
             symbols: symbols.into_boxed_slice(),
             directional_symbols: directional_symbols.into_boxed_slice(),
             observation_symbols: observation_symbols.into_boxed_slice(),
@@ -961,6 +988,11 @@ struct ProgramLowerer<'a, 'b> {
     operation: *const solve::SolveSpannedOperation,
     /// The table whose owners a call may be lowered inline from.
     table: Option<&'a solve::SolvePureCallTable>,
+    /// The trial-fault code of each predicate output of the owner being
+    /// lowered, when this is a value form; empty otherwise.
+    trial_faults: &'a [Option<u64>],
+    /// Which owners' observation forms can record; see [`TypedProgramCompilation`].
+    observation_records: &'a [bool],
     /// Calls lowered inline around this program.
     inline_depth: u32,
     bound_bodies: &'a mut BoundBodies,
@@ -969,6 +1001,10 @@ struct ProgramLowerer<'a, 'b> {
     input_placement: Option<Vec<placement::PlacedSlot>>,
     /// Output slots placed on enclosing cells instead of `output`.
     output_placement: Option<Vec<placement::PlacedSlot>>,
+    /// For the fold being lowered: the carried outputs the issued print plan
+    /// edits in place, with the transition registers that keep each carry's
+    /// storage ([`solve::SolvePrintPlan::fold_carry_registers`]).
+    issued_fold_carry: Vec<(usize, Vec<usize>)>,
 }
 
 impl ProgramLowerer<'_, '_> {
@@ -1500,7 +1536,8 @@ impl ProgramLowerer<'_, '_> {
         width: u32,
         output: Value,
     ) -> Result<Value, CompileError> {
-        if self.observation.is_some() {
+        let observed = self.observes_call(owner);
+        if observed {
             self.carrier_event(
                 super::observation_carrier::CALL_ENTER,
                 input,
@@ -1547,7 +1584,9 @@ impl ProgramLowerer<'_, '_> {
             }
         };
         let status = self.builder.inst_results(call)[0];
-        self.carrier_event(super::observation_carrier::CALL_EXIT, input, 0, None)?;
+        if observed {
+            self.carrier_event(super::observation_carrier::CALL_EXIT, input, 0, None)?;
+        }
         Ok(status)
     }
 

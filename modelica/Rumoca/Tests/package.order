@@ -105,6 +105,7 @@ CityWall
 CityCurbTurn
 MeshContactTests
 MarinePhysicsTests
+SailingTacticsTests
 SailVortexLatticeTests
 MeshingTests
 PolyhedralFlowTests

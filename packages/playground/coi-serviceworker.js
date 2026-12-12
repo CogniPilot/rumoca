@@ -40,13 +40,20 @@ if (typeof window === 'undefined') {
 
     // Whether a response belongs to the isolated page: the page itself, or
     // something it requests (its worker scripts and its subresources). A
-    // request made by a worker is judged by the worker's own address, so it
-    // gets no isolation headers: the playground starts its compiler worker
-    // from the page, and the published compiler starts no thread pool. A
-    // worker started by a worker would need them.
+    // request made by a worker gets no isolation headers: the playground
+    // starts its compiler worker from the page, and the published compiler
+    // starts no thread pool. A worker started by a worker would need them.
+    //
+    // The requesting page is looked up among the window clients, never with
+    // clients.get: that waits until its client is execution ready, and a
+    // module worker is not ready until the very imports it is requesting have
+    // loaded. Firefox honours the wait, so every module worker's startup
+    // deadlocked there, silently (/sim's ocean worlds never answered).
     const forIsolatedPage = async (event) => {
         if (event.request.mode === "navigate") return isolatedPage(event.request.url);
-        const client = event.clientId ? await self.clients.get(event.clientId) : undefined;
+        if (!event.clientId) return false;
+        const windows = await self.clients.matchAll({type: "window"});
+        const client = windows.find((candidate) => candidate.id === event.clientId);
         return Boolean(client) && isolatedPage(client.url);
     };
 

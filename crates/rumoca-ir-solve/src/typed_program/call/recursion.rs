@@ -432,6 +432,100 @@ fn visit_regions(op: &SolveOperation, visit: &mut impl FnMut(&TypedProgram)) {
 
 /// Typed scalar cells one invocation of `program` holds: its slots and
 /// registers plus every nested region's.
+impl crate::SolvePureCallTable {
+    /// The typed scalar cells of `owner`'s own frame: its slots, registers
+    /// and assigned states, with every nested region (the bound recursion
+    /// budgets use). A backend's frame for the owner may not exceed it.
+    #[must_use]
+    pub fn frame_cells(&self, owner: SolvePureCallOwnerId) -> Option<u64> {
+        self.owner(owner).map(|owner| program_cells(owner.body()))
+    }
+
+    /// The cells reserved for one invocation of `owner`: its own frame plus
+    /// the largest reservation among the owners it calls. This is an initial
+    /// reservation, not a bound: a backend that lays several callees side by
+    /// side in one frame (inlining) can need more, and then grows. A
+    /// recursive group reserves its depth limit times its largest member
+    /// frame, plus the largest reservation among the owners outside the group
+    /// that its members call. `None` for an owner outside the table or a
+    /// reservation that overflows.
+    #[must_use]
+    pub fn frame_reservation(&self, owner: SolvePureCallOwnerId) -> Option<u64> {
+        let mut memo = vec![None; self.owners().len()];
+        self.reservation(owner, &mut memo)
+    }
+
+    /// The largest [`Self::frame_reservation`] of any owner: the initial
+    /// frame-stack chunk a backend gives storage that runs this table.
+    #[must_use]
+    pub fn largest_frame_reservation(&self) -> u64 {
+        let mut memo = vec![None; self.owners().len()];
+        self.owners()
+            .iter()
+            .filter_map(|owner| self.reservation(owner.id(), &mut memo))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn reservation(&self, owner: SolvePureCallOwnerId, memo: &mut [Option<u64>]) -> Option<u64> {
+        let index = owner.index() as usize;
+        if let Some(cells) = *memo.get(index)? {
+            return Some(cells);
+        }
+        let cells = match self.recursive_group(owner).copied() {
+            Some(group) => {
+                let outside = self.outside_reservation(&group, memo)?;
+                u64::from(group.depth_limit())
+                    .checked_mul(group.frame_cells())?
+                    .checked_add(outside)?
+            }
+            None => {
+                let mut callees = 0u64;
+                for callee in self.callees(owner)? {
+                    callees = callees.max(self.reservation(callee, memo)?);
+                }
+                program_cells(self.owner(owner)?.body()).checked_add(callees)?
+            }
+        };
+        memo[index] = Some(cells);
+        Some(cells)
+    }
+
+    /// The largest reservation among the owners outside `group` that its
+    /// members call.
+    fn outside_reservation(
+        &self,
+        group: &SolveRecursiveGroup,
+        memo: &mut [Option<u64>],
+    ) -> Option<u64> {
+        let mut outside = 0u64;
+        for member in (group.start()..group.end()).map(SolvePureCallOwnerId::from_index) {
+            let callees = self.callees(member)?;
+            for callee in callees
+                .into_iter()
+                .filter(|callee| !group.contains(*callee))
+            {
+                outside = outside.max(self.reservation(callee, memo)?);
+            }
+        }
+        Some(outside)
+    }
+
+    /// The owners `owner`'s body calls, nested regions included.
+    fn callees(&self, owner: SolvePureCallOwnerId) -> Option<Vec<SolvePureCallOwnerId>> {
+        let mut callees = Vec::new();
+        visit_programs(self.owner(owner)?.body(), &mut |program| {
+            callees.extend(program.operations().iter().filter_map(|operation| {
+                match operation.operation() {
+                    SolveOperation::Call { owner, .. } => Some(*owner),
+                    _ => None,
+                }
+            }));
+        });
+        Some(callees)
+    }
+}
+
 fn program_cells(program: &TypedProgram) -> u64 {
     let own = program
         .slots()

@@ -247,3 +247,38 @@ fn forward_assigned_read<'program>(
     }
     Ok(())
 }
+
+#[test]
+fn only_a_presence_check_records_a_trial_fault_and_its_code_names_it() {
+    let table = checked_owner(CheckKind::AssignedRead);
+    let owner = table.owners()[0].id();
+    let code = table
+        .trial_fault_code(owner, 1)
+        .expect("an Error-level presence check records");
+    assert_eq!(SolveTrialFaultCode::from_bits(code.bits()), Some(code));
+    assert_eq!(table.trial_fault_site(code), Some((owner, 1)));
+    assert_eq!(
+        table.trial_fault_code(owner, 0),
+        None,
+        "a result is no check"
+    );
+    assert_eq!(
+        SolveTrialFaultCode::from_bits(0),
+        None,
+        "zero is the empty cell"
+    );
+    for kind in [
+        CheckKind::AuthoredBoolean,
+        CheckKind::WarningPresence,
+        CheckKind::CapturedPresence,
+    ] {
+        let table = checked_owner(kind);
+        let owner = table.owners()[0].id();
+        assert_eq!(table.trial_fault_code(owner, 1), None);
+        assert_eq!(
+            table.trial_fault_site(code),
+            None,
+            "a code from another table"
+        );
+    }
+}

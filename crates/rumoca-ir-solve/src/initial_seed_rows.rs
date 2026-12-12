@@ -6,7 +6,8 @@
 //! therefore hold before a continuous row reads its target (`y = p[k2]`);
 //! otherwise that row sees the declaration default. Solve IR issues the set
 //! here, in dependency order, so the solver and the generated C apply the same
-//! rows before the first algebraic settle. A row that reads a continuous
+//! rows before the first algebraic settle. A pure call of such values is fixed
+//! too (`i = pick(2.5)`). A row that reads a continuous
 //! coordinate, a `pre` or relation memory, or a discrete value no seeded row
 //! defines keeps its ordinary place in the event iteration.
 use std::collections::BTreeSet;
@@ -89,8 +90,10 @@ fn fixed_parameter_slots<'a>(
 }
 
 /// The parameter slots a program reads, or `None` when it reads anything else
-/// (a continuous coordinate, a fold, a call, a table) or uses an operation other
-/// than plain scalar arithmetic.
+/// (a continuous coordinate, a fold, a table) or uses an operation other than
+/// plain scalar arithmetic or a pure call. A pure call reads only its input
+/// registers, which the program's own loads fill, so it adds no slot
+/// (`i = pick(2.5)` is fixed exactly as `k2 = k` is).
 fn parameter_reads(program: &[LinearOp]) -> Option<BTreeSet<usize>> {
     let mut reads = BTreeSet::new();
     for op in program {
@@ -108,6 +111,7 @@ fn parameter_reads(program: &[LinearOp]) -> Option<BTreeSet<usize>> {
             | LinearOp::Binary { .. }
             | LinearOp::Compare { .. }
             | LinearOp::Select { .. }
+            | LinearOp::PureCall { .. }
             | LinearOp::StoreOutput { .. } => {}
             _ => return None,
         }

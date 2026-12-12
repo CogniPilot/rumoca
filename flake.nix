@@ -394,7 +394,9 @@
           ]
           ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.chromium ]
         );
-        fullShell = templateRuntimeShell (
+        # The full shell also builds a Modelica world to an FMI-LS-Wasm FMU: the WASI
+        # clang and archiver, and wasm-tools, as in ci-template-wasm.
+        fullShell = templateWasmShell (
           pkgs.lib.optionals pkgs.stdenv.isLinux [
             ciJulia
             openModelicaCli
@@ -533,6 +535,13 @@
               };
             });
         devShells.ci-template-python = templateRuntimeShell [ ciPython ];
+        # /sim smoke (packages/sim/check-worlds-open.mjs): Node plus Playwright's own
+        # Chromium and Firefox, matching the playwright-core pinned in packages/sim.
+        devShells.${if pkgs.stdenv.isLinux then "ci-sim-smoke" else null} = pkgs.mkShell {
+          packages = [ pkgs.nodejs_24 ];
+          PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;
+          PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers;
+        };
         devShells.ci-template-julia = juliaShell;
       }
     );

@@ -23,6 +23,10 @@ pub(super) struct ArtifactKey {
     model_name: String,
     source_sha256: String,
     sources_sha256: String,
+    /// Whether the embedded numerics were on the path ([`crate::set_numerics`]).
+    /// Artifacts written before the switch existed never loaded them.
+    #[serde(default)]
+    numerics: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -68,6 +72,7 @@ pub(super) fn key(
         model_name: model_name.into(),
         source_sha256: digest(source),
         sources_sha256: digest(serialize(&sources.hashes())?),
+        numerics: crate::numerics_enabled(),
     })
 }
 
@@ -114,6 +119,7 @@ pub(super) fn compile_payload(
     let sources = sources::SourceSet::parse(source, workspace_sources_json)?;
     let mut session = Session::default();
     sources.load(&mut session)?;
+    crate::load_embedded_packages(&mut session)?;
     let requested = qualify_input_model_name(&session, model_name);
     let compiled = compile_requested_model(&mut session, &requested)?;
     let experiment = SimulationExperiment::from(&compiled);
@@ -146,4 +152,23 @@ pub(super) fn load(
     // Dae::Deserialize replays its current wire through Dae::construct.
     serde_json::from_str(&artifact.payload_json)
         .map_err(|error| WasmError::new(format!("Invalid prebuilt model payload: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn compile_payload_follows_the_numerics_switch() {
+        let _lock = crate::NUMERICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let source = "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;";
+        let Err(refused) = super::compile_payload(source, "UsesClip", "{}") else {
+            panic!("the numerics are off a user's path by default");
+        };
+        assert!(format!("{refused:?}").contains("--numerics"), "{refused:?}");
+        crate::set_numerics(true);
+        let compiled = super::compile_payload(source, "UsesClip", "{}");
+        crate::set_numerics(false);
+        compiled.expect("the model compiles for simulation when asked for");
+    }
 }

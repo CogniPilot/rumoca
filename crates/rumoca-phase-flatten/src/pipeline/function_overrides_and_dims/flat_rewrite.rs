@@ -523,6 +523,22 @@ pub(super) struct FunctionSelfPackageRewriter<'a> {
 
 impl ExpressionRewriter for FunctionSelfPackageRewriter<'_> {
     fn rewrite_expression(&mut self, expr: &Expression) -> Expression {
+        // A function name used as a value (a function argument, MLS §12.4.2)
+        // is selected through the package exactly as a call's name is.
+        if let Expression::VarRef {
+            name,
+            subscripts,
+            span,
+        } = expr
+            && subscripts.is_empty()
+            && self.names_function(name)
+        {
+            return Expression::VarRef {
+                name: self.exposed_callee(name).unwrap_or_else(|| name.clone()),
+                subscripts: Vec::new(),
+                span: *span,
+            };
+        }
         let Expression::FunctionCall {
             name,
             args,
@@ -547,6 +563,14 @@ impl ExpressionRewriter for FunctionSelfPackageRewriter<'_> {
 }
 
 impl FunctionSelfPackageRewriter<'_> {
+    /// Whether `name` resolved to a function declaration, so a reference to it
+    /// is a function value rather than a variable.
+    fn names_function(&self, name: &rumoca_core::Reference) -> bool {
+        name.target_def_id()
+            .and_then(|def_id| self.ctx.class_index.get(def_id))
+            .is_some_and(|class_def| class_def.class_type == rumoca_core::ClassType::Function)
+    }
+
     /// The callee this package exposes for `name`, when `name` is a member of
     /// the package chain the function was inherited through: an expression
     /// call and a call statement (a tuple call) select it alike.

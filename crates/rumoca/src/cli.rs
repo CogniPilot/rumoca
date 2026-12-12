@@ -17,6 +17,8 @@ mod cli_tests;
 mod compile_selectors;
 mod compile_summary;
 mod debug_tracing;
+mod exclusions;
+mod failure_reports;
 mod model_resolution;
 mod point_inspection;
 mod projection_report;
@@ -31,8 +33,14 @@ use point_inspection::{PointInspection, run_point_inspection, run_sim_inspection
 use sim_defaults::{direct_sim_options, direct_sim_window, sim_window};
 
 use compile_summary::print_summary;
+pub use failure_reports::{
+    build_cli_error_report, build_compile_failure_report, build_source_diagnostic_report,
+};
 
 pub use compile_selectors::{CompilePhase, EmissionPolicyArg, InlinePolicyArg, ScalarizePolicyArg};
+use exclusions::{
+    COMPILE_INSPECT_EXCLUDES, COMPILE_TARGET_EXCLUDES, SERVE_STDIO_EXCLUDES, SIM_INSPECT_EXCLUDES,
+};
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -308,6 +316,10 @@ pub struct ModelOptions {
     /// depend on the branch; that is not checked.
     #[arg(long)]
     pub retain_parameter_guards: bool,
+
+    /// Put rumoca's embedded numerics packages (`Rumoca.*`) on the model's path.
+    #[arg(long)]
+    pub numerics: bool,
 }
 
 /// `compile`/`check` model input: the required model-file positional plus the
@@ -339,7 +351,7 @@ pub struct CompileArgs {
     /// Code-generation target: a built-in target, a raw .jinja template, or a
     /// directory containing target.toml. Run `rumoca targets` to list them. For
     /// an IR/Modelica dump use --emit instead.
-    #[arg(long, value_name = "TARGET")]
+    #[arg(long, value_name = "TARGET", conflicts_with_all = COMPILE_TARGET_EXCLUDES)]
     pub target: Option<String>,
 
     /// Write the portable standard Modelica this source expands to: every
@@ -352,7 +364,7 @@ pub struct CompileArgs {
     /// Pick which IR a raw template `--target` receives (default dae). Only
     /// meaningful when --target is a `.jinja` file, e.g. `--target my.jinja
     /// --phase flat`.
-    #[arg(long, value_enum, requires = "target")]
+    #[arg(long, value_enum, requires = "target", conflicts_with_all = COMPILE_TARGET_EXCLUDES)]
     pub phase: Option<CompilePhase>,
 
     /// How much call structure a GALEC-derived target keeps (default `none`, so
@@ -362,7 +374,8 @@ pub struct CompileArgs {
         long,
         value_enum,
         requires = "target",
-        conflicts_with = "emission_policy"
+        conflicts_with = "emission_policy",
+        conflicts_with_all = COMPILE_TARGET_EXCLUDES
     )]
     pub inline_policy: Option<InlinePolicyArg>,
 
@@ -373,7 +386,8 @@ pub struct CompileArgs {
         long,
         value_enum,
         requires = "target",
-        conflicts_with = "emission_policy"
+        conflicts_with = "emission_policy",
+        conflicts_with_all = COMPILE_TARGET_EXCLUDES
     )]
     pub scalarize_policy: Option<ScalarizePolicyArg>,
 
@@ -381,7 +395,7 @@ pub struct CompileArgs {
     /// space: `reviewable` = (none, never), `balanced` = (cost-model, never),
     /// `flat` = (all, all). A preset is never the only way to name a point: the
     /// useful combinations it does not name need the two axes.
-    #[arg(long, value_enum, requires = "target")]
+    #[arg(long, value_enum, requires = "target", conflicts_with_all = COMPILE_TARGET_EXCLUDES)]
     pub emission_policy: Option<EmissionPolicyArg>,
 
     /// Output path. For an `--emit` IR dump this is a file (defaults to stdout);
@@ -392,25 +406,25 @@ pub struct CompileArgs {
     /// Inspect the lowered model instead of emitting/compiling. `structure`
     /// needs no point; `eval`/`jacobian` take one via `--at` (same as `sim
     /// --inspect`).
-    #[arg(long, value_enum, conflicts_with_all = ["emit", "target"])]
+    #[arg(long, value_enum, conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub inspect: Option<InspectKind>,
 
     /// Evaluation point for `--inspect eval|jacobian`: `<name=value,...@t>`
     /// (states by name; unset states keep their initial value; default t = 0).
-    #[arg(long, value_name = "POINT", requires = "inspect")]
+    #[arg(long, value_name = "POINT", requires = "inspect", conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub at: Option<String>,
 
     /// Output format for `--inspect jacobian|objective-gradient` (`human`/`json`).
-    #[arg(long, value_enum, default_value_t = InspectFormat::Human, requires = "inspect")]
+    #[arg(long, value_enum, default_value_t = InspectFormat::Human, requires = "inspect", conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub format: InspectFormat,
 
     /// Objective variable for `--inspect objective-gradient`: the state or solver
     /// algebraic whose steady gradient `d(objective)/dp` is computed.
-    #[arg(long, value_name = "NAME", requires = "inspect")]
+    #[arg(long, value_name = "NAME", requires = "inspect", conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub objective: Option<String>,
 
     /// Gradient method for `--inspect objective-gradient` (`forward` or `adjoint`).
-    #[arg(long, value_enum, default_value_t = GradMode::Forward, requires = "inspect")]
+    #[arg(long, value_enum, default_value_t = GradMode::Forward, requires = "inspect", conflicts_with_all = COMPILE_INSPECT_EXCLUDES)]
     pub grad_mode: GradMode,
 
     #[command(flatten)]
@@ -521,38 +535,46 @@ pub struct SimCommandArgs {
     /// `input_names`, `variable_names`, `close`) and write a JSON event per
     /// line on stdout. Diagnostics go to stderr; `--t-end` is the initial
     /// horizon and the session extends it on demand.
-    #[arg(long, conflicts_with_all = ["inspect", "output", "config"])]
+    #[arg(long, conflicts_with_all = SERVE_STDIO_EXCLUDES)]
     pub serve_stdio: bool,
 
     /// Initial value of a model input for `--serve-stdio` (repeatable). Needed for
     /// each input that has no binding equation default, because initialization
-    /// reads inputs before the controller has written any.
-    #[arg(long = "input", value_name = "NAME=VALUE", requires = "serve_stdio", value_parser = parse_initial_input)]
+    /// reads inputs before the controller has written any. A batch run has no
+    /// input channel, so `--input` refuses the batch-only flags itself: clap
+    /// drops a `requires` whose target conflicts with a present argument.
+    #[arg(
+        long = "input",
+        value_name = "NAME=VALUE",
+        requires = "serve_stdio",
+        conflicts_with_all = SERVE_STDIO_EXCLUDES,
+        value_parser = parse_initial_input
+    )]
     pub initial_inputs: Vec<(String, f64)>,
 
     /// Inspect the lowered model instead of simulating (see possible values
     /// below). `eval`/`jacobian` take a point via --at. Analyzes only.
-    #[arg(long = "inspect", value_enum)]
+    #[arg(long = "inspect", value_enum, conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub inspect: Option<InspectKind>,
 
     /// Evaluation point for `--inspect eval|jacobian`: `<name=value,...@t>`
     /// (states by name; unset states keep their initial value; time after `@`,
     /// default 0). With no --at, evaluates at the model's initial state (which
     /// also discovers the state names).
-    #[arg(long = "at", value_name = "NAME=VALUE,...@T", requires = "inspect")]
+    #[arg(long = "at", value_name = "NAME=VALUE,...@T", requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub at: Option<String>,
 
     /// Output format for `--inspect jacobian|objective-gradient` (`human`/`json`).
-    #[arg(long, value_enum, default_value_t = InspectFormat::Human, requires = "inspect")]
+    #[arg(long, value_enum, default_value_t = InspectFormat::Human, requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub format: InspectFormat,
 
     /// Objective variable for `--inspect objective-gradient`: the state or solver
     /// algebraic whose steady gradient `d(objective)/dp` is computed.
-    #[arg(long, value_name = "NAME", requires = "inspect")]
+    #[arg(long, value_name = "NAME", requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub objective: Option<String>,
 
     /// Gradient method for `--inspect objective-gradient` (`forward` or `adjoint`).
-    #[arg(long, value_enum, default_value_t = GradMode::Forward, requires = "inspect")]
+    #[arg(long, value_enum, default_value_t = GradMode::Forward, requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub grad_mode: GradMode,
 
     /// Parameters `--inspect trajectory-sensitivity|objective-gradient`
@@ -562,7 +584,7 @@ pub struct SimCommandArgs {
     /// a requested parameter is refused: one-sided sensitivities across a switching
     /// surface are not constructed. Models are advanced with the `rk-like` solver
     /// only; `--solver bdf` is refused.
-    #[arg(long, value_name = "NAME", value_delimiter = ',', requires = "inspect")]
+    #[arg(long, value_name = "NAME", value_delimiter = ',', requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub wrt: Vec<String>,
 
     /// Running objective term `integral NAME dt` over the run (a state or solver
@@ -572,6 +594,7 @@ pub struct SimCommandArgs {
         long,
         value_name = "NAME",
         requires = "inspect",
+        conflicts_with_all = SIM_INSPECT_EXCLUDES,
         conflicts_with = "objective"
     )]
     pub integral: Vec<String>,
@@ -582,6 +605,7 @@ pub struct SimCommandArgs {
         long,
         value_name = "NAME",
         requires = "inspect",
+        conflicts_with_all = SIM_INSPECT_EXCLUDES,
         conflicts_with = "objective"
     )]
     pub terminal: Vec<String>,
@@ -597,6 +621,7 @@ pub struct SimCommandArgs {
         long,
         value_name = "CSV",
         requires = "inspect",
+        conflicts_with_all = SIM_INSPECT_EXCLUDES,
         conflicts_with = "objective"
     )]
     pub fit_data: Option<PathBuf>,
@@ -605,7 +630,7 @@ pub struct SimCommandArgs {
     /// storing the forward path, in bytes (default 1073741824, one GiB). A run that
     /// needs more is refused with a typed error; loosen the tolerance, shorten the
     /// window, or raise this budget.
-    #[arg(long, value_name = "BYTES", requires = "inspect")]
+    #[arg(long, value_name = "BYTES", requires = "inspect", conflicts_with_all = SIM_INSPECT_EXCLUDES)]
     pub checkpoint_budget: Option<u64>,
 
     #[command(flatten)]
@@ -834,183 +859,6 @@ pub fn run(cli: Cli) -> Result<()> {
     }
 }
 
-/// Build a miette [`Report`] for any CLI error, preferring the compiler's own
-/// diagnostic codes when the error is a [`CompilerError`] or a [`CodegenError`].
-///
-/// The `--emit <stage>-mo` dumps render through the codegen crate directly, so
-/// their refusals arrive unwrapped. Reporting both keeps one refusal carrying
-/// one stable code whichever emission surface raised it, rather than a code a
-/// caller can match on from `--target` but not from `--emit`.
-pub fn build_cli_error_report(error: &anyhow::Error) -> Report {
-    if let Some(compiler_error) = error.downcast_ref::<CompilerError>() {
-        return Report::new(compiler_error.clone());
-    }
-    if let Some(codegen_error) = error.downcast_ref::<CodegenError>() {
-        return Report::new(codegen_error.clone());
-    }
-    let mut message = error.to_string();
-    for cause in error.chain().skip(1) {
-        message.push_str("\n\nCaused by:\n  ");
-        message.push_str(&cause.to_string());
-    }
-    Report::msg(message)
-}
-
-pub fn build_source_diagnostic_report(
-    diagnostic: &CommonDiagnostic,
-    source_map: &SourceMap,
-) -> Report {
-    if !diagnostic.labels.is_empty() {
-        return Report::new(diagnostic.to_miette_with_source_map(source_map));
-    }
-
-    let severity = match diagnostic.severity {
-        DiagnosticSeverity::Error => Severity::Error,
-        DiagnosticSeverity::Warning => Severity::Warning,
-        DiagnosticSeverity::Note => Severity::Advice,
-    };
-    let message = diagnostic
-        .code
-        .as_ref()
-        .map(|code| format!("[{code}] {}", diagnostic.message))
-        .unwrap_or_else(|| diagnostic.message.clone());
-    Report::new(MietteDiagnostic::new(message).with_severity(severity))
-}
-
-/// Render a compile failure as the whole diagnostic it came from.
-///
-/// A phase diagnostic is more than one span: `EF026` names both the subscripted
-/// `connect` endpoint and the declaration that has no such dimension, and every
-/// phase error's `help(...)` text arrives as a note. Anchoring the report on the
-/// primary label and dropping the rest would leave the CLI showing strictly less
-/// than the LSP and the API already show for the same error.
-///
-/// Miette renders one source per report, so labels that live in the anchor's
-/// file become miette labels (it draws the snippet and the `file:line:col`
-/// headers, all one-based) and labels in any *other* file become notes carrying
-/// an explicit one-based `file:line:col` — the alternative, silently dropping
-/// them, is what this function exists to stop.
-pub fn build_compile_failure_report(
-    failure: &rumoca_compile::compile::ModelFailureDiagnostic,
-    source_map: &rumoca_core::SourceMap,
-) -> Report {
-    let label = match &failure.anchor {
-        FailureAnchor::At(label) => label,
-        // Stated where the failure was raised: nothing in the source stands for it.
-        FailureAnchor::NotInSource => {
-            return build_compile_failure_unanchored_report(failure, None);
-        }
-        FailureAnchor::Unlabelled => {
-            return build_compile_failure_unanchored_report(
-                failure,
-                Some("internal compiler diagnostic is missing a primary source label"),
-            );
-        }
-    };
-    let Some((file_name, source)) = source_map.get_source(label.span.source) else {
-        return build_compile_failure_unanchored_report(
-            failure,
-            Some("internal compiler diagnostic references a missing source file"),
-        );
-    };
-    let display_name = display_source_name(file_name);
-    let message = if let Some(code) = &failure.error_code {
-        format!("\x1b[31m[{code}]\x1b[0m {}", failure.error)
-    } else {
-        failure.error.clone()
-    };
-
-    let (start, len) = clamped_label_offsets(label.span, source);
-    let mut labels = vec![LabeledSpan::new_primary_with_span(
-        Some(label.message.clone().unwrap_or_else(|| "error".to_string())),
-        (start, len),
-    )];
-    let mut notes = Vec::new();
-    for secondary in &failure.secondary_labels {
-        if secondary.span.source == label.span.source {
-            let (start, len) = clamped_label_offsets(secondary.span, source);
-            labels.push(LabeledSpan::new_with_span(
-                secondary.message.clone(),
-                (start, len),
-            ));
-        } else {
-            notes.push(cross_source_label_note(secondary, source_map));
-        }
-    }
-    notes.extend(failure.notes.iter().cloned());
-
-    let mut diagnostic = MietteDiagnostic::new(message)
-        .with_severity(Severity::Error)
-        .with_labels(labels);
-    if !notes.is_empty() {
-        diagnostic = diagnostic.with_help(notes.join("\n"));
-    }
-    Report::new(diagnostic).with_source_code(NamedSource::new(display_name, source.to_string()))
-}
-
-/// Byte offset and length of `span` inside `source`, clamped to the file.
-///
-/// A stale or synthesized span must not panic the renderer, and a zero-length
-/// span must still draw a caret, so the length floors at one byte.
-fn clamped_label_offsets(span: rumoca_core::Span, source: &str) -> (usize, usize) {
-    let start = span.start.0.min(source.len());
-    let end = span.end.0.max(start + 1).min(source.len());
-    (start, end.saturating_sub(start).max(1))
-}
-
-/// A note naming a label that lives in a different file than the report anchor.
-///
-/// [`rumoca_compile::compile::source_span_location`] yields the editor-protocol
-/// [`TextPosition`](rumoca_core::text_position::TextPosition), whose line and
-/// column are zero-based; a terminal `file:line:col` is one-based everywhere
-/// else this compiler prints one, so both fields are shifted here.
-fn cross_source_label_note(
-    label: &rumoca_core::Label,
-    source_map: &rumoca_core::SourceMap,
-) -> String {
-    let text = label.message.as_deref().unwrap_or("related location");
-    match rumoca_compile::compile::source_span_location(source_map, label.span) {
-        Some(location) => format!(
-            "{text}: {}:{}:{}",
-            display_source_name(&location.file_name),
-            location.start.line + 1,
-            location.start.character + 1
-        ),
-        None => match source_map.name(label.span.source) {
-            Some(name) => format!("{text}: {}", display_source_name(name)),
-            None => text.to_string(),
-        },
-    }
-}
-
-/// A failure with no source to draw: its code and message, and, when that is a
-/// compiler bug rather than a stated fact, the note that says so.
-fn build_compile_failure_unanchored_report(
-    failure: &rumoca_compile::compile::ModelFailureDiagnostic,
-    internal_note: Option<&str>,
-) -> Report {
-    let headline = match &failure.error_code {
-        Some(code) => format!("[{code}] {}", failure.error),
-        None => failure.error.clone(),
-    };
-    let message = match internal_note {
-        Some(note) => format!("{headline}\n\n{note}"),
-        None => headline,
-    };
-    Report::new(MietteDiagnostic::new(message).with_severity(Severity::Error))
-}
-
-fn display_source_name(file_name: &str) -> String {
-    let path = Path::new(file_name);
-    if path.is_absolute() {
-        return file_name.to_string();
-    }
-    std::env::current_dir()
-        .ok()
-        .map(|cwd| cwd.join(path).display().to_string())
-        .unwrap_or_else(|| file_name.to_string())
-}
-
 #[cfg(feature = "scheduled-sim")]
 pub(crate) fn resolve_path(base: &Path, rel: &str) -> std::path::PathBuf {
     let p = Path::new(rel);
@@ -1117,6 +965,7 @@ fn run_configured_simulation(args: SimCommandArgs) -> Result<()> {
                     .map(|path| path.to_string_lossy().to_string())
                     .collect(),
                 retain_parameter_guards: false,
+                numerics: args.model_options.numerics,
             },
         };
         init_debug_tracing(&args.diagnostics)?;
@@ -1155,6 +1004,7 @@ fn run_configured_simulation(args: SimCommandArgs) -> Result<()> {
             scene_asset_dir,
             source_roots,
             debug: trace_requests_viewer(&args.diagnostics),
+            numerics: args.model_options.numerics,
         },
     )?)
 }
@@ -1706,6 +1556,7 @@ fn compile_with_inferred_model(
         .model(&model)
         .verbose(verbose)
         .retain_parameter_guards(args.options.retain_parameter_guards)
+        .numerics(args.options.numerics)
         .source_roots(&source_roots);
     let result = compiler.compile_file(&args.model_file)?;
     Ok((result, model))
@@ -1734,6 +1585,7 @@ fn compile_early_ir_with_inferred_model(
                 .model(&model)
                 .verbose(verbose)
                 .retain_parameter_guards(args.options.retain_parameter_guards)
+                .numerics(args.options.numerics)
                 .source_roots(&source_roots);
             let flat = compiler.compile_file_flat(&args.model_file)?;
             Ok(EarlyIrArtifact::Flat {
@@ -1759,6 +1611,7 @@ pub(crate) fn compile_dae_with_inferred_model(
         .model(&model)
         .verbose(verbose)
         .retain_parameter_guards(args.options.retain_parameter_guards)
+        .numerics(args.options.numerics)
         .source_roots(&source_roots);
     let result = compiler.compile_file_dae(&args.model_file)?;
     Ok((result, model))

@@ -386,6 +386,8 @@ struct DaeModelArtifactData {
     balance_detail: rumoca_phase_dae::balance::BalanceDetail,
     /// Owners whose folded parameter guards fix parameters at translation.
     structural_selections: Vec<rumoca_phase_dae::StructuralSelection>,
+    /// Function-call equations (MLS §8.3) whose function is not evaluated.
+    unevaluated_calls: Vec<rumoca_phase_dae::UnevaluatedCallEquation>,
 }
 
 /// The warnings a successful strict compile already established, kept so the
@@ -397,6 +399,7 @@ struct StrictCompileWarnings {
     synthesized_inners: Vec<String>,
     synthesized_inner_messages: Vec<String>,
     structural_selections: Vec<rumoca_phase_dae::StructuralSelection>,
+    unevaluated_calls: Vec<rumoca_phase_dae::UnevaluatedCallEquation>,
     package_constant_ambiguities: Vec<rumoca_ir_flat::PackageConstantAmbiguity>,
     ignored_call_equations: Vec<rumoca_ir_flat::IgnoredCallEquation>,
 }
@@ -1783,6 +1786,7 @@ pub(crate) fn format_strict_failure_summary(
             "- {} [{}]: {}",
             failure.model_name, phase, failure.error
         ));
+        lines.extend(failure.notes.iter().map(|note| format!("  note: {note}")));
     }
     lines.join("\n")
 }
@@ -1929,6 +1933,8 @@ pub struct Session {
     instantiation_options: InstantiateOptions,
     dae_options: rumoca_phase_dae::ToDaeOptions,
     compile_policies: CompilePolicies,
+    /// Whether user documents may load the embedded numerics, and what they named without it.
+    embedded_numerics: session_impl_source_root_loads::EmbeddedNumericsAccess,
     /// Warnings from the most recent typed-model query for each model. The
     /// typed cache also stores these per artifact so cache hits reproduce them.
     unit_metadata_warnings_by_model: IndexMap<String, Vec<CommonDiagnostic>>,

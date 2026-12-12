@@ -880,12 +880,12 @@ const ELSE_IF_CHAIN_MODEL: &str = "EmbeddedGalecElseIfChain";
 /// recursion limit allowed when each `elseif` nested one more macro call.
 const ELSE_IF_CHAIN_LINKS: usize = 60;
 
-/// A function whose `if`/`elseif` chain has [`ELSE_IF_CHAIN_LINKS`] branches.
+/// A function whose `if`/`elseif` chain has `links` branches.
 /// Branch `k` writes element `(k - 1) mod 3 + 1` with `k`, so no two
 /// neighbouring branches write the same element and each stays a lazy region:
 /// the shape NavigationEstimator's entry-wise matrix assembly lowers to.
-fn else_if_chain_fixture() -> String {
-    let branches = (1..=ELSE_IF_CHAIN_LINKS)
+fn else_if_chain_fixture(links: usize) -> String {
+    let branches = (1..=links)
         .map(|k| {
             let keyword = if k == 1 { "if" } else { "elseif" };
             format!(
@@ -949,11 +949,79 @@ int main(void) {
 /// limit when each link nested a macro call) and each branch keeps its write.
 #[test]
 fn a_long_else_if_chain_renders_and_selects_its_branch() {
-    let fixture = else_if_chain_fixture();
+    let fixture = else_if_chain_fixture(ELSE_IF_CHAIN_LINKS);
     let (_, stdout) = build_and_run(ELSE_IF_CHAIN_MODEL, &fixture, ELSE_IF_CHAIN_DRIVER);
     assert_eq!(
         stdout, "1.0 0.0 0.0\n0.0 2.0 0.0\n0.0 0.0 60.0\n0.0 0.0 0.0\n",
         "branch k writes k into element (k - 1) mod 3 + 1; no branch matches u = 100"
+    );
+}
+
+/// Links in the long else-if chain: every link nests one more region, and
+/// the frame of the function that holds them is declared from all of them.
+const LONG_ELSE_IF_CHAIN_LINKS: usize = 120;
+
+const LONG_ELSE_IF_CHAIN_DRIVER: &str = "\
+#include <stdio.h>
+#include \"EmbeddedGalecElseIfChain.h\"
+
+static void probe(float u) {
+    EmbeddedGalecElseIfChainState state;
+    EmbeddedGalecElseIfChain_startup(&state);
+    EmbeddedGalecElseIfChain_recalibrate(&state);
+    state.u = u;
+    EmbeddedGalecElseIfChain_dostep(&state);
+    printf(\"%.1f %.1f %.1f\\n\", (double)state.y1, (double)state.y2, (double)state.y3);
+}
+
+int main(void) {
+    probe(0.5f);
+    probe(118.5f);
+    probe(119.5f);
+    probe(200.0f);
+    return 0;
+}
+";
+
+/// The frame of an owner is declared with one loop over its issued members,
+/// so a chain twice as long as the one above still renders: declaring the
+/// frame by recursing into every region exceeded the template recursion
+/// limit from 90 links on.
+#[test]
+fn the_frame_of_a_deeply_nested_owner_is_declared() {
+    let fixture = else_if_chain_fixture(LONG_ELSE_IF_CHAIN_LINKS);
+    let (_, stdout) = build_and_run(ELSE_IF_CHAIN_MODEL, &fixture, LONG_ELSE_IF_CHAIN_DRIVER);
+    assert_eq!(
+        stdout, "1.0 0.0 0.0\n0.0 119.0 0.0\n0.0 0.0 120.0\n0.0 0.0 0.0\n",
+        "branch k writes k into element (k - 1) mod 3 + 1; no branch matches u = 200"
+    );
+}
+
+/// The CLI runs its command on a stack it sets itself, so the long chain
+/// compiles under the 1 MiB main-thread stack Windows gives a process, here
+/// imposed with `ulimit -s` (the chain's nested regions need more than that).
+#[cfg(unix)]
+#[test]
+fn the_long_chain_compiles_under_a_one_mebibyte_main_stack() {
+    let dir = tempdir().expect("tempdir");
+    let file = write_fixture(
+        dir.path(),
+        ELSE_IF_CHAIN_MODEL,
+        &else_if_chain_fixture(LONG_ELSE_IF_CHAIN_LINKS),
+    );
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -s 1024 && exec \"$0\" compile \"$1\" --target embedded-c-galec -o \"$2\"")
+        .arg(env!("CARGO_BIN_EXE_rumoca"))
+        .arg(&file)
+        .arg(dir.path().join("out"))
+        .output()
+        .expect("run rumoca under a 1 MiB main stack");
+    assert!(
+        output.status.success(),
+        "status {:?}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

@@ -347,6 +347,64 @@ fn eqn_015_reinit_outside_when_fails() {
     );
 }
 
+#[test]
+fn eqn_015_reinit_in_when_statement_fails() {
+    expect_resolve_failure_with_code(
+        r#"
+        model Test
+            Real x(start = 1);
+        equation
+            der(x) = -1;
+        algorithm
+            when x < 0 then
+                reinit(x, 1);
+            end when;
+        end Test;
+    "#,
+        "Test",
+        "ER008",
+    );
+}
+
+#[test]
+fn eqn_015_reinit_in_algorithm_fails() {
+    expect_resolve_failure_with_code(
+        r#"
+        model Test
+            Real x(start = 1);
+        equation
+            der(x) = -1;
+        algorithm
+            reinit(x, 1);
+        end Test;
+    "#,
+        "Test",
+        "ER008",
+    );
+}
+
+#[test]
+fn eqn_015_reinit_in_function_fails() {
+    expect_resolve_failure_with_code(
+        r#"
+        model Test
+            function f
+                input Real u;
+                output Real y;
+            algorithm
+                y := u;
+                reinit(y, 1);
+            end f;
+            Real x(start = 1);
+        equation
+            der(x) = -f(x);
+        end Test;
+    "#,
+        "Test",
+        "ER008",
+    );
+}
+
 // =============================================================================
 // EQN-016: reinit state variable
 // "reinit x: x must be selected as a state"

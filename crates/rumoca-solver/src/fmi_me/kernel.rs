@@ -356,6 +356,13 @@ impl std::ops::Deref for ActiveRuntime {
 }
 
 impl SolveMeKernel {
+    pub(in crate::fmi_me) fn trial_fault_message(
+        &self,
+        code: rumoca_ir_solve::SolveTrialFaultCode,
+    ) -> Option<String> {
+        self.runtime.trial_fault_message(code)
+    }
+
     pub(super) fn instance_configuration(&self) -> MeInstanceConfig {
         MeInstanceConfig {
             instance_name: self.instance_name.clone(),

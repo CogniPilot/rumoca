@@ -307,6 +307,48 @@ fn initial_inputs_are_required_and_checked() {
     let not_a_number = serve(&["--input", "u=fast"]);
     assert!(!not_a_number.status.success());
     assert!(String::from_utf8_lossy(&not_a_number.stderr).contains("is not a number"));
+    // A name the model does not declare as an input is refused, not dropped.
+    let unknown = serve(&["--input", "u=0", "--input", "nope=1"]);
+    assert!(!unknown.status.success());
+    assert!(unknown.stdout.is_empty(), "no session starts");
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(
+        stderr.contains("[EX003]") && stderr.contains("`nope` is not an input of this model"),
+        "{stderr}"
+    );
+    // A batch run has no initial-input channel, so `--input` without
+    // `--serve-stdio` is refused at argument parsing instead of ignored, with
+    // or without a batch-only flag (clap drops `--input`'s requirement when
+    // one of `--serve-stdio`'s conflicts is present).
+    let out = dir.path().join("out.csv");
+    let out = out.to_str().unwrap();
+    let config = dir.path().join("sim.toml");
+    let config = config.to_str().unwrap();
+    for batch_flags in [
+        &[][..],
+        &["-o", out][..],
+        &["--inspect", "structure"][..],
+        &["--config", config][..],
+    ] {
+        let batch = Command::new(env!("CARGO_BIN_EXE_rumoca"))
+            .arg("sim")
+            .arg(&file)
+            .args(["-m", "Plant", "--input", "u=1"])
+            .args(batch_flags)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&batch.stderr);
+        assert_eq!(
+            batch.status.code(),
+            Some(2),
+            "{batch_flags:?}: a usage error: {stderr}"
+        );
+        assert!(stderr.contains("--input"), "{batch_flags:?}: {stderr}");
+        assert!(
+            !dir.path().join("out.csv").exists(),
+            "{batch_flags:?}: nothing ran"
+        );
+    }
     // An exhausted stdin is a parent disconnect after the hello.
     let ready = serve(&["--input", "u=0"]);
     assert_eq!(ready.status.code(), Some(71));

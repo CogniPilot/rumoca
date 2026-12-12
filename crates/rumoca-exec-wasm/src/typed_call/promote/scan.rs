@@ -504,8 +504,10 @@ impl Scanner<'_> {
 fn effect(instruction: &I<'static>) -> Option<(usize, usize)> {
     Some(match instruction {
         I::Nop => (0, 0),
-        I::LocalGet(_) | I::I64Const(_) | I::F64Const(_) | I::MemorySize(_) => (0, 1),
-        I::LocalSet(_) | I::Drop => (1, 0),
+        I::LocalGet(_) | I::GlobalGet(_) | I::I64Const(_) | I::F64Const(_) | I::MemorySize(_) => {
+            (0, 1)
+        }
+        I::LocalSet(_) | I::GlobalSet(_) | I::Drop => (1, 0),
         I::LocalTee(_)
         | I::I64Eqz
         | I::I32Eqz

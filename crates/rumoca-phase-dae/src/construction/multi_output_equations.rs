@@ -97,7 +97,8 @@ fn plan_receivers<'flat>(
                     projection,
                     written: None,
                 }),
-                RecordEquationFieldValue::Coordinate(_) => None,
+                RecordEquationFieldValue::ValueProjection { .. }
+                | RecordEquationFieldValue::Coordinate(_) => None,
             })
     });
     let mut receivers = variables.chain(leaves).collect::<Vec<_>>();

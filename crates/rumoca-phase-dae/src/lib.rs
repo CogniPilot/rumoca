@@ -24,11 +24,27 @@ pub struct DaeConstructionResult {
     dae: dae::Dae,
     balance_detail: BalanceDetail,
     structural_selections: Vec<StructuralSelection>,
+    unevaluated_calls: Vec<UnevaluatedCallEquation>,
+}
+
+/// The parts of a [`DaeConstructionResult`], moved out together.
+pub struct DaeConstructionParts {
+    pub dae: dae::Dae,
+    pub balance_detail: BalanceDetail,
+    /// Owners whose folded parameter guards fix parameters at translation.
+    pub structural_selections: Vec<StructuralSelection>,
+    /// Function-call equations (MLS §8.3) whose function is not evaluated.
+    pub unevaluated_calls: Vec<UnevaluatedCallEquation>,
 }
 
 impl DaeConstructionResult {
-    pub fn into_parts(self) -> (dae::Dae, BalanceDetail, Vec<StructuralSelection>) {
-        (self.dae, self.balance_detail, self.structural_selections)
+    pub fn into_parts(self) -> DaeConstructionParts {
+        DaeConstructionParts {
+            dae: self.dae,
+            balance_detail: self.balance_detail,
+            structural_selections: self.structural_selections,
+            unevaluated_calls: self.unevaluated_calls,
+        }
     }
 }
 
@@ -69,7 +85,7 @@ pub fn to_dae_with_options(
     construction::construct_with_evidence(flat, source_map, options)
 }
 
-pub use construction::StructuralSelection;
+pub use construction::{StructuralSelection, UnevaluatedCallEquation};
 pub mod function_normalization;
 
 /// The balance evidence together with every owner whose folded parameter

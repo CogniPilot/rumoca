@@ -7,6 +7,7 @@ use super::*;
 
 mod builtin_type_tests;
 mod causality_and_function_tests;
+mod constant_binding_member_tests;
 mod dimension_tests;
 mod effective_type_identity_tests;
 mod equation_and_algorithm_tests;

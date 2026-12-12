@@ -215,3 +215,126 @@ fn a_program_calling_a_pure_function_keeps_its_frame() {
         assert_eq!(output[0].to_bits(), expected.to_bits(), "program {program}");
     }
 }
+
+/// Every entry starts its frame stack at the bound Solve IR issues for the
+/// programs it runs, in the form it compiles them, plus the call table's
+/// reservation; so a program whose pure calls enter a callee frame beneath
+/// its own runs without linking a second chunk: through the whole call, its
+/// bound entry and its tangent.
+#[test]
+fn entries_sized_from_issued_frame_bounds_never_grow() {
+    let table = indexed_owner();
+    let calls = compile_pure_call_table(&table).unwrap();
+    // Eight calls, each with its own argument tape, so the program's own
+    // frame outweighs the callee's and neither bound alone covers the run.
+    let mut program = vec![
+        LinearOp::LoadY { dst: 0, index: 0 },
+        LinearOp::LoadY { dst: 1, index: 1 },
+        LinearOp::LoadY { dst: 2, index: 2 },
+    ];
+    for call in 0..8 {
+        program.push(LinearOp::PureCall {
+            dst_start: 3 + call,
+            input_starts: vec![0, 2].into(),
+            site: table.owners()[0].call_site(),
+        });
+    }
+    program.push(LinearOp::StoreOutput { src: 10 });
+    let source =
+        ScalarProgramBlock::with_program_spans(vec![program], vec![fixture_span()]).unwrap();
+    let reservation = table.largest_frame_reservation();
+    assert!(reservation > 0);
+    let issued = |form| {
+        let cells = solve::frame_cells_bound(&source.programs()[0], form) + reservation;
+        usize::try_from(cells).unwrap()
+    };
+    let before = crate::emit::grown_chunks_on_this_thread();
+    let y = [7.0, 11.0, 1.0];
+    let compiled =
+        compile_selectable_expression_scalar_program_block(&source, Some(&calls)).unwrap();
+    let mut output = [f64::NAN];
+    compiled.call(&y, &[], 0.0, &mut output).unwrap();
+    assert_eq!(output, [7.0], "index 1 projects the first element");
+    let bound = compiled.bind_program(&source, 0).unwrap().unwrap();
+    bound.call(&y, &[], 0.0, &[], &mut output).unwrap();
+    let tangent = compile_jacobian_scalar_program_block_with_pure_calls(&source, &calls).unwrap();
+    // Each entry's first chunk is exactly the issued bound in its form plus
+    // the reservation: neither may be left out.
+    let value = issued(solve::SolveFrameForm::Value);
+    assert!(
+        compiled
+            .jit
+            .first_chunk_cells()
+            .iter()
+            .all(|&cells| cells == value),
+        "{:?} against {value}",
+        compiled.jit.first_chunk_cells()
+    );
+    let tangent_cells = issued(solve::SolveFrameForm::Tangent);
+    assert!(tangent_cells > value);
+    assert!(
+        tangent
+            .jit
+            .first_chunk_cells()
+            .iter()
+            .all(|&cells| cells == tangent_cells),
+        "{:?} against {tangent_cells}",
+        tangent.jit.first_chunk_cells()
+    );
+    let jvp = tangent.bind_program(&source, 0).unwrap();
+    jvp.call(
+        JacobianEvalInputs {
+            y: &y,
+            p: &[],
+            t: 0.0,
+            seed: &[1.0, 0.0, 0.0],
+        },
+        &[],
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(
+        crate::emit::grown_chunks_on_this_thread() - before,
+        0,
+        "an entry sized from its issued bound links no further chunk"
+    );
+}
+
+/// An entry's outermost frame bumps from the first chunk that the lease points
+/// `top` and `end` at: after the first invocation has grown that chunk, further
+/// invocations of the same entry make no host growth call at all.
+#[test]
+fn repeated_invocations_bump_the_outermost_frame_inline() {
+    let table = indexed_owner();
+    let calls = compile_pure_call_table(&table).unwrap();
+    let source = ScalarProgramBlock::with_program_spans(
+        vec![vec![
+            LinearOp::LoadY { dst: 0, index: 0 },
+            LinearOp::LoadY { dst: 1, index: 1 },
+            LinearOp::LoadY { dst: 2, index: 2 },
+            LinearOp::PureCall {
+                dst_start: 3,
+                input_starts: vec![0, 2].into(),
+                site: table.owners()[0].call_site(),
+            },
+            LinearOp::StoreOutput { src: 3 },
+        ]],
+        vec![fixture_span()],
+    )
+    .unwrap();
+    let compiled =
+        compile_selectable_expression_scalar_program_block(&source, Some(&calls)).unwrap();
+    let y = [7.0, 11.0, 2.0];
+    let mut output = [f64::NAN];
+    compiled.call(&y, &[], 0.0, &mut output).unwrap();
+    let before = crate::emit::growth_calls_on_this_thread();
+    for _ in 0..1_000 {
+        compiled.call(&y, &[], 0.0, &mut output).unwrap();
+    }
+    assert_eq!(output, [11.0]);
+    assert_eq!(
+        crate::emit::growth_calls_on_this_thread() - before,
+        0,
+        "every frame of a warm entry fits the first chunk"
+    );
+}

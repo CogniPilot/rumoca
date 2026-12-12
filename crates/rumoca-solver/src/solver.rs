@@ -399,6 +399,9 @@ pub struct SimResult {
     pub termination: Option<SimTermination>,
     /// Non-aborting diagnostics in order of first occurrence.
     pub diagnostics: Vec<SimDiagnostic>,
+    /// The numerical method's work over the run, when its backend keeps statistics
+    /// (for measurement only; see [`crate::fmi_me::work_counts`]).
+    pub work_counts: Option<crate::fmi_me::MeWorkCounts>,
 }
 
 #[cfg(test)]

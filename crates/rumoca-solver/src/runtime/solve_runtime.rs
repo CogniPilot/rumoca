@@ -476,6 +476,20 @@ pub(crate) struct SolveRuntimeSnapshot {
 }
 
 impl SolveRuntime {
+    /// The authored message of a recorded trial fault (Solve IR's
+    /// `SolveProblem::trial_fault_action`), when an action projects it.
+    #[must_use]
+    pub fn trial_fault_message(
+        &self,
+        code: rumoca_ir_solve::SolveTrialFaultCode,
+    ) -> Option<String> {
+        self.model
+            .problem
+            .trial_fault_action(&self.model.pure_calls, code)?
+            .message
+            .static_text()
+    }
+
     /// The immutable source owner whose execution was prepared by construction.
     pub fn model(&self) -> &SolveRuntimeModel {
         &self.model

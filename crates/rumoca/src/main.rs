@@ -54,11 +54,32 @@ fn main() {
     if !cli.serves_stdio_session() {
         sigpipe::reset();
     }
-    if let Err(error) = cli::run(cli) {
-        print_cli_error(&error);
-        std::process::exit(1);
+    // The command runs on a thread whose stack the binary sets, so how deep a
+    // model may nest does not depend on the platform's main-thread stack
+    // (1 MiB on Windows, 8 MiB on Linux).
+    let command = std::thread::Builder::new()
+        .name("rumoca".into())
+        .stack_size(COMMAND_STACK_BYTES)
+        .spawn(move || {
+            if let Err(error) = cli::run(cli) {
+                print_cli_error(&error);
+                std::process::exit(1);
+            }
+        });
+    let command = match command {
+        Ok(command) => command,
+        Err(error) => {
+            eprintln!("rumoca: cannot start the command thread: {error}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(panic) = command.join() {
+        std::panic::resume_unwind(panic);
     }
 }
+
+/// Stack of the thread every command runs on.
+const COMMAND_STACK_BYTES: usize = 64 * 1024 * 1024;
 
 fn install_cli_miette_hook() {
     static INIT: std::sync::Once = std::sync::Once::new();

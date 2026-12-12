@@ -14,7 +14,7 @@ default = []
 diagnostic-root-scalar-locals = []
 component-build = ["dep:blake3", "dep:tempfile", "dep:serde_json", "dep:wit-component", "dep:wit-parser", "dep:wasmparser"]
 fixed-native-guest-build = ["component-build"]
-fixed-native-guest-receiver = ["dep:rumoca-eval-solve", "dep:serde_json"]
+fixed-native-guest-receiver = ["rumoca-eval-solve/wire-replay", "dep:serde_json"]
 # Runs retained native entries on the host through an embedded wasmi engine.
 host-engine = ["dep:wasmi"]
 
@@ -28,6 +28,8 @@ tempfile = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 rumoca-core = { workspace = true }
 rumoca-ir-solve = { workspace = true }
+# Receives the trial faults a value form records (see `rumoca_eval_solve::forward_trial_fault`).
+rumoca-eval-solve = { workspace = true }
 wasm-encoder = "0.241"
 wasmi = { version = "0.46", default-features = false, features = ["std"], optional = true }
 wasmparser = { version = "0.241", optional = true }
@@ -39,7 +41,6 @@ js-sys = "0.3"
 wasm-bindgen = "0.2"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))'.dependencies]
-rumoca-eval-solve = { workspace = true, optional = true, features = ["wire-replay"] }
 serde_json = { workspace = true, optional = true, features = ["unbounded_depth"] }
 
 [dev-dependencies]

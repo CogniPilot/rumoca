@@ -4,6 +4,8 @@ use crate::{WasmCompileError, emit::MathImport};
 
 pub(super) struct WasmKernelRuntime {
     eval_function: js_sys::Function,
+    /// The module's trial-fault global, when its helpers can record one.
+    trial_fault: Option<js_sys::WebAssembly::Global>,
 }
 
 impl WasmKernelRuntime {
@@ -24,14 +26,24 @@ impl WasmKernelRuntime {
         exports: &[S],
     ) -> Result<Vec<Self>, WasmCompileError> {
         let instance = instantiate(module_bytes)?;
+        let trial_fault = trial_fault_global(&instance);
         exports
             .iter()
             .map(|export| {
                 Ok(Self {
                     eval_function: exported_function(&instance, export.as_ref())?,
+                    trial_fault: trial_fault.clone(),
                 })
             })
             .collect()
+    }
+
+    /// Hand the trial fault the last call recorded to the open evaluation
+    /// scope, on any return path, and clear it for the next call.
+    fn take_trial_fault(&self) {
+        if let Some(global) = &self.trial_fault {
+            take_trial_fault(global);
+        }
     }
 
     pub(super) fn call(
@@ -126,19 +138,18 @@ impl WasmKernelRuntime {
         } else {
             ptr_to_wasm_i32(lanes.as_ptr())?
         };
-        let result = self
-            .eval_function
-            .call5(
-                &JsValue::NULL,
-                &JsValue::from_f64(f64::from(y_ptr)),
-                &JsValue::from_f64(f64::from(p_ptr)),
-                &JsValue::from_f64(time),
-                &JsValue::from_f64(f64::from(scratch_ptr)),
-                &JsValue::from_f64(f64::from(lanes_ptr)),
-            )
-            .map_err(|error| {
-                WasmCompileError::Backend(format!("native assignment call failed: {error:?}"))
-            })?;
+        let result = self.eval_function.call5(
+            &JsValue::NULL,
+            &JsValue::from_f64(f64::from(y_ptr)),
+            &JsValue::from_f64(f64::from(p_ptr)),
+            &JsValue::from_f64(time),
+            &JsValue::from_f64(f64::from(scratch_ptr)),
+            &JsValue::from_f64(f64::from(lanes_ptr)),
+        );
+        self.take_trial_fault();
+        let result = result.map_err(|error| {
+            WasmCompileError::Backend(format!("native assignment call failed: {error:?}"))
+        })?;
         status_value(result)
     }
 
@@ -154,19 +165,18 @@ impl WasmKernelRuntime {
         let y_ptr = ptr_to_wasm_i32(y.as_ptr())?;
         let p_ptr = ptr_to_wasm_i32(p.as_ptr())?;
         let scratch_ptr = ptr_to_wasm_i32(scratch.as_ptr())?;
-        let result = self
-            .eval_function
-            .call5(
-                &JsValue::NULL,
-                &JsValue::from_f64(f64::from(y_ptr)),
-                &JsValue::from_f64(f64::from(p_ptr)),
-                &JsValue::from_f64(time),
-                &JsValue::from_f64(f64::from(scratch_ptr)),
-                &JsValue::from_f64(0.0),
-            )
-            .map_err(|error| {
-                WasmCompileError::Backend(format!("assignment call failed: {error:?}"))
-            })?;
+        let result = self.eval_function.call5(
+            &JsValue::NULL,
+            &JsValue::from_f64(f64::from(y_ptr)),
+            &JsValue::from_f64(f64::from(p_ptr)),
+            &JsValue::from_f64(time),
+            &JsValue::from_f64(f64::from(scratch_ptr)),
+            &JsValue::from_f64(0.0),
+        );
+        self.take_trial_fault();
+        let result = result.map_err(|error| {
+            WasmCompileError::Backend(format!("assignment call failed: {error:?}"))
+        })?;
         status_value(result)
     }
 }
@@ -272,4 +282,30 @@ pub(crate) fn exported_function(
     value.dyn_into::<js_sys::Function>().map_err(|_| {
         WasmCompileError::Backend(format!("{export} export is not a callable function"))
     })
+}
+
+/// The instance's exported trial-fault global, if its module declares one.
+pub(crate) fn trial_fault_global(
+    instance: &js_sys::WebAssembly::Instance,
+) -> Option<js_sys::WebAssembly::Global> {
+    use wasm_bindgen::{JsCast, JsValue};
+    js_sys::Reflect::get(
+        &instance.exports(),
+        &JsValue::from_str(crate::typed_call::TRIAL_FAULT_EXPORT),
+    )
+    .ok()?
+    .dyn_into::<js_sys::WebAssembly::Global>()
+    .ok()
+}
+
+/// Forward a nonzero code in `global` to the open evaluation scope and clear it.
+pub(crate) fn take_trial_fault(global: &js_sys::WebAssembly::Global) {
+    use wasm_bindgen::JsCast;
+    let Ok(code) = i64::try_from(global.value().unchecked_into::<js_sys::BigInt>()) else {
+        return;
+    };
+    if code != 0 {
+        global.set_value(&js_sys::BigInt::from(0i64).into());
+        rumoca_eval_solve::forward_trial_fault(code as u64);
+    }
 }

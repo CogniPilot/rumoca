@@ -582,6 +582,19 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             .source
             .expression(source_id)
             .expect("materializable expression resolves");
+        // The holonomic value preflight accepts a value this predicate proves
+        // zero without asking for its factors (`i * 0`), so it is rebuilt as
+        // that zero here.
+        if self
+            .facts
+            .expression_is_zero(self.source, source_id, &self.function_context)
+        {
+            return super::expressions::shaped_zero(
+                self.target,
+                source.value_type().dimensions(),
+                provenance,
+            );
+        }
         match source.operation() {
             dae::ExpressionOperation::Literal(_) | dae::ExpressionOperation::Range(_) => {
                 self.rebuild(source_id)

@@ -30,6 +30,26 @@ equation
 end Chained;
 "#;
 
+/// The index equation calls a pure function of the input: the seed applies the
+/// call before the first algebraic refresh, as the simulator does.
+const CALLED: &str = r#"
+model Called
+  function index
+    input Integer k;
+    output Integer i;
+  algorithm
+    i := k;
+  end index;
+  parameter Real p[4] = {1, 2, 3, 4};
+  input Integer k(start = 1);
+  Integer k2;
+  output Real y;
+equation
+  k2 = index(k);
+  y = p[k2];
+end Called;
+"#;
+
 /// A sampled body reading `pre` of a seeded equation (`a = 1`) sees the value
 /// the initial event published, at the t = 0 tick as at the t = 0.5 tick: the
 /// clocked pass runs after the event advanced `pre`, as the simulator does
@@ -181,4 +201,9 @@ fn packaged_fmi3_initializes_a_chain_of_discrete_index_equations() {
 #[test]
 fn packaged_fmi3_sampled_read_of_a_seeded_equation_matches_the_simulator() {
     run(SAMPLED, "Sampled", SAMPLED_DRIVER, &[("@SVR@", "seen")], "");
+}
+
+#[test]
+fn packaged_fmi3_initializes_a_discrete_index_defined_by_a_pure_call() {
+    check(CALLED, "Called", "3.0");
 }

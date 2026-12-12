@@ -161,6 +161,7 @@ mod tests {
             n_states: 1,
             termination: None,
             diagnostics: Vec::new(),
+            work_counts: None,
             variable_meta: vec![SimVariableMeta {
                 name: "x".to_string(),
                 role: "state".to_string(),
