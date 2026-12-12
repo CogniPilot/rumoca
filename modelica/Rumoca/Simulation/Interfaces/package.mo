@@ -28,6 +28,18 @@ package Interfaces "Entity, Component connectors and their shared types (roadmap
     input Real linkPose[maxLinks,7];
   end RenderedSlot;
 
+  connector CommandedPort "Source side of the Commanded Component: a controller, a SITL bridge or the GUI"
+    extends PartialComponent(kind="Commanded", version=1);
+    parameter Integer n(min=0)=0 "Number of commands";
+    output Real u[n] "Commands, in the order and units the entity documents";
+  end CommandedPort;
+
+  connector CommandedSlot "Entity side of the Commanded Component"
+    extends PartialComponent(kind="Commanded", version=1);
+    parameter Integer n(min=0)=0 "Number of commands";
+    input Real u[n];
+  end CommandedSlot;
+
   partial model Entity "Anything placed in a world: a stable id and a rendered pose"
     parameter Integer id(min=0) = 0 "Unique per scenario; the master's entity id (0 for a lone entity)";
     RenderedPort rendered "Every entity is rendered";

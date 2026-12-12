@@ -77,4 +77,23 @@ package Examples "Scenarios: a world, entities and the connects between them"
     connect(camera.rendered, render.entities[2]);
     annotation(experiment(StopTime=4));
   end MountedCamera;
+  model ConstantCommand "A command source holding fixed values"
+    parameter Integer n(min=0)=0;
+    parameter Real value[n]=zeros(n);
+    Interfaces.CommandedPort command(n=n);
+  equation
+    command.u = value;
+  end ConstantCommand;
+
+  model CommandedDrone "Commanded: the RDD2 lifts off on 0.8 at all four motors over flat ground"
+    // Hover needs 4*Ct*(u*omegaMax)^2 = m*g, so u = 0.688 for the RDD2 (2 kg, Ct 8.55e-6, omegaMax 1100).
+    parameter Real throttle = 0.8;
+    Rumoca.Systems.Multirotor.Rdd2.System drone(air={{0,0,0}}, water={{0,0,0}}, surface={-100}, terrain={0});
+    ConstantCommand pilot(n=4, value=fill(throttle, 4));
+    Systems.Render render(nEntities=1);
+  equation
+    connect(pilot.command, drone.command);
+    connect(drone.rendered, render.entities[1]);
+    annotation(experiment(StopTime=2));
+  end CommandedDrone;
 end Examples;
