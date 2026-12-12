@@ -412,6 +412,11 @@ pub(super) struct ScalarCompiler<'layout, 'dae> {
     zero_coefficients: rumoca_eval_dae::ZeroCoefficients<'dae>,
     unary_values: HashMap<(u64, solve::UnaryOp, solve::Reg), solve::Reg>,
     expression_cache: rustc_hash::FxHashMap<(u64, dae::ExprId<'dae>, usize), solve::Reg>,
+    /// The register holding each current definition scalar this program has
+    /// already derived. A current definition is a model-level value, the same
+    /// in every frame of one program, so a read from a sibling frame (another
+    /// conditional arm, another reader) reuses it instead of deriving it again.
+    current_definition_values: rustc_hash::FxHashMap<(u32, usize), solve::Reg>,
     packed_expression_cache: rustc_hash::FxHashMap<(u64, dae::ExprId<'dae>), solve::Reg>,
     typed_pure_call_cache: rustc_hash::FxHashMap<
         (u64, dae::ExprId<'dae>),
@@ -497,6 +502,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             zero_coefficients: rumoca_eval_dae::ZeroCoefficients::default(),
             unary_values: HashMap::new(),
             expression_cache: rustc_hash::FxHashMap::default(),
+            current_definition_values: rustc_hash::FxHashMap::default(),
             packed_expression_cache: rustc_hash::FxHashMap::default(),
             typed_pure_call_cache: rustc_hash::FxHashMap::default(),
             matrix_multiply_cache: HashMap::new(),

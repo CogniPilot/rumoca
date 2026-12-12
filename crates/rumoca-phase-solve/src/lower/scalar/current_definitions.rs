@@ -178,7 +178,14 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         }) {
             return self.expression(source, scalar);
         }
-        if self.has_scalar_order(variable) {
+        // A derivative-seeded program reads a directional derivative, not the
+        // value, so it never shares one. A value already derived in this
+        // program is complete, so returning it can't hide a re-entered loop.
+        let reusable = self.derivative_seeds.is_none();
+        if reusable && let Some(&value) = self.current_definition_values.get(&(variable, scalar)) {
+            return Ok(value);
+        }
+        let value = if self.has_scalar_order(variable) {
             // Its rows read other scalars of the same coordinate, in an issued
             // acyclic order, so only re-entering the same scalar is a loop.
             if self.active_current_scalars.contains(&(variable, scalar)) {
@@ -190,11 +197,17 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             self.active_current_scalars.push((variable, scalar));
             let value = self.current_definition_scalar(variable, scalar, span);
             self.active_current_scalars.pop();
-            return value;
+            value
+        } else {
+            self.begin_current_definition(variable, span)?;
+            let value = self.current_definition_scalar(variable, scalar, span);
+            self.active_current_definitions.pop();
+            value
+        };
+        if reusable && let Ok(value) = value {
+            self.current_definition_values
+                .insert((variable, scalar), value);
         }
-        self.begin_current_definition(variable, span)?;
-        let value = self.current_definition_scalar(variable, scalar, span);
-        self.active_current_definitions.pop();
         value
     }
 

@@ -637,3 +637,69 @@ end ConstantGate;
     session.advance_to(0.2).unwrap();
     assert_eq!(session.state().unwrap().values["count"], 0.0);
 }
+
+/// A sampled read of a definition chain that depends on the event's own
+/// target derives each definition once, even when sibling conditional
+/// contexts read it (`wet`'s if/elseif, `arm`'s if, `orb`'s sum): the Ocean
+/// world's foil family, which grew past cranelift's function limit.
+#[test]
+fn a_current_definition_read_from_sibling_conditionals_is_derived_once() {
+    let source = r#"
+model Foil
+  parameter Real top[2] = {0.5, 0.4};
+  parameter Real bottom[2] = {-0.5, -0.6};
+  Real heave(start=0.1, fixed=true);
+  discrete Real lift(start=0, fixed=true);
+  discrete Real d(start=0, fixed=true);
+  Real depth[2,2], wet[2], arm[2], orb[2];
+equation
+  der(heave) = -heave + 0.01*sum(orb);
+  for k in 1:2 loop
+    for tip in 1:2 loop
+      depth[k,tip] = d - heave + (if tip==1 then top[k] else bottom[k]) + 0.1*sin(heave + k);
+    end for;
+    wet[k] = if min(depth[k,:]) >= 0 then 1 elseif max(depth[k,:]) <= 0 then 0
+      else max(depth[k,:])/max(1e-9, abs(depth[k,1]-depth[k,2]));
+    arm[k] = if depth[k,1] > depth[k,2] then top[k] + .5*wet[k]*(bottom[k]-top[k])
+      else bottom[k] + .5*wet[k]*(top[k]-bottom[k]);
+    orb[k] = exp(-max(0, .5*sum(depth[k,:])))*sin(heave + arm[k]);
+  end for;
+  when sample(0, 0.1) then
+    d = pre(d) + 0.05;
+    lift = sum(orb);
+  end when;
+end Foil;
+"#;
+    let compiled = Compiler::new()
+        .model("Foil")
+        .compile_str(source, "Foil.mo")
+        .unwrap();
+    let problem = rumoca_phase_solve::lower_solve_problem(&compiled.dae).unwrap();
+    // Two depths per foil (one `sin` each) and one `sin` in orb: 3 per foil.
+    let sines = problem
+        .discrete
+        .guarded_assignments
+        .iter()
+        .flat_map(|group| serde_json::to_string(group.program()).ok())
+        .map(|program| program.matches("\"Sin\"").count())
+        .sum::<usize>();
+    assert_eq!(sines, 6);
+
+    let mut session = rumoca_sim::SimulationSession::new(
+        &compiled.dae,
+        rumoca_sim::SimOptions {
+            t_end: 0.3,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for time in [0.1, 0.2, 0.3] {
+        session.advance_to(time).unwrap();
+        let values = &session.state().unwrap().values;
+        // The sample reads the definitions at the new d, as the same instant's
+        // continuous equations do.
+        let orb = values["orb[1]"] + values["orb[2]"];
+        assert_eq!(values["lift"].to_bits(), orb.to_bits(), "t={time}");
+    }
+}
