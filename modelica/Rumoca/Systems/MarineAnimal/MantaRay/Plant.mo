@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Systems.MarineAnimal.MantaRay;
 model Plant "Mobuliform swimming, gliding and surface breaches in an ENU harbor"
+  import Rumoca.Marine.Wreck.MantaContact;
   parameter Boolean enableContacts=true "Resolve geometric contacts with the environment" annotation(Evaluate=true);
   parameter Real span(unit="m")=5.5,mass(unit="kg")=420,wingArea(unit="m2")=5.8;
   parameter Real fullSwimSpeed(unit="m/s")=3.5, sprintSwimSpeed(unit="m/s")=7;

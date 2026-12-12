@@ -1,4 +1,4 @@
-within Rumoca.Worlds.Ocean.Harbor;
+within Rumoca.Marine.Harbor;
 package BedGrid "Generated from viewer/bathymetry.js by scripts/bathymetry-grid.mjs"
   constant Real datum=-13.7,low=-72,high=12,spacing=2;
   constant Integer cells=42;

@@ -1,4 +1,4 @@
-within Rumoca.Worlds.Ocean.Harbor;
+within Rumoca.Marine.Harbor;
 package Tactics "Ocean harbor sailing tactics: the island passage, right of way with powered traffic, and the guard boat"
   extends Rumoca.Marine.Sailing.SailingTactics;
   import Rumoca.Marine.Sailing.Shore;

@@ -475,7 +475,7 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
     Real x,y,h,t,u,v,normal[3];
     constant Real dx=58/74,dy=46/62;
   algorithm
-    x:=east-36;y:=north-40;(height,normal):=Rumoca.Worlds.Ocean.Harbor.Bathymetry.plane(east,north);
+    x:=east-36;y:=north-40;(height,normal):=Rumoca.Marine.Harbor.Bathymetry.plane(east,north);
     if abs(x)<=29 and abs(y)<=23 then
       h:=-29+dx*floor((x+29)/dx);t:=-23+dy*floor((y+23)/dy);
       u:=(x-h)/dx;v:=(y-t)/dy;
@@ -575,7 +575,7 @@ package Shore "Beach and convex shoreline boulders in east, north, up coordinate
       end if;
       if height< -13.7 then height:=-13.7;normal:={0,0,1};end if;
     else
-      (height,normal):=Rumoca.Worlds.Ocean.Harbor.Bathymetry.plane(pos[1],pos[2]);
+      (height,normal):=Rumoca.Marine.Harbor.Bathymetry.plane(pos[1],pos[2]);
     end if;
     normal:=normal/sqrt(normal*normal);
     point:=Geometry.planeSphere({pos[1],pos[2],height},normal,pos,zeros(3),0);

@@ -69,7 +69,7 @@ model World "Single-clock marine world, with onboard perception and guidance"
   Real residual[nSites,2](each unit="m/s");
 equation
   for i in 1:nSites loop
-    terrain[i]=Harbor.Bathymetry.plane(sites[i,1],sites[i,2]);
+    terrain[i]=Rumoca.Marine.Harbor.Bathymetry.plane(sites[i,1],sites[i,2]);
     air[i,:]={wind.meanEast,wind.meanNorth,0};
     surface[i]=boatWater.tide+Rumoca.Marine.Wreck.Perception.seaHeight(boatWater.tile,sites[i,1],sites[i,2])
       +Rumoca.Marine.Environment.elevationAt(waves.height,sites[i,1]-waves.driftE,sites[i,2]-waves.driftN,waves.period);

@@ -1433,11 +1433,11 @@ equation
   end when;
   when sample(0,.2) then
     fleetCourse=if manualHelm<.5 and catamaran and raceGoal[1]>.5 and tacticalCourse[1]<.5 then
-      Rumoca.Worlds.Ocean.Harbor.Tactics.harborCourse({navE,navN},courseEstimate,pre(signedLogSpeed),{pre(goalE),pre(goalN)},pre(upwind),
+      Rumoca.Marine.Harbor.Tactics.harborCourse({navE,navN},courseEstimate,pre(signedLogSpeed),{pre(goalE),pre(goalN)},pre(upwind),
         sqrt(pre(measuredWindE)^2+pre(measuredWindN)^2),noGo,pre(fleetCourse),cat(1,traffic,sceneTraffic,navigationMarks))
       else pre(fleetCourse);
     guardedRudder=if learnedSailing>.5 then
-      Rumoca.Worlds.Ocean.Harbor.Tactics.guardRudder({navE,navN},courseEstimate,pre(signedLogSpeed),pre(gyro),rudderInput,
+      Rumoca.Marine.Harbor.Tactics.guardRudder({navE,navN},courseEstimate,pre(signedLogSpeed),pre(gyro),rudderInput,
         pre(upwind),noGo,cat(1,traffic,sceneTraffic,navigationMarks)) else 0;
   end when;
   raceCourse=if reachTrial>.5 then -2.1 elseif tacticalCourse[1]>.5 then tacticalCourse[2]

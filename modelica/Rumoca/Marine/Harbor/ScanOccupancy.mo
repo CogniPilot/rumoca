@@ -1,4 +1,4 @@
-within Rumoca.Worlds.Ocean.Harbor;
+within Rumoca.Marine.Harbor;
 package ScanOccupancy "Generated from the registered collision scans and abyss cave by scripts/wreck-solids.mjs"
   constant Real spacing=0.24;
   constant Real low[3,3]=[-32.88,23.28,-13.92;33.6,-53.76,-14.4;-37.92,-35.28,-48.48];

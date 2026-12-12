@@ -124,11 +124,11 @@ equation
   fleetTraffic=cat(1,traffic,boat.sceneTraffic);
   raceMarks=[race.pinEast,race.pinNorth;race.markEast[1],race.markNorth[1];race.markEast[2],race.markNorth[2]];
   clearingPenalty=noEvent(if hobie and sailingManual<.5 and finishAllowed<.5 and penaltyTurning<.5 then 1 else 0);
-  penaltyTarget=Rumoca.Worlds.Ocean.Harbor.Tactics.penaltyEscape({boat.east,boat.north},boat.heading,upwind,fleetTraffic,raceMarks);
+  penaltyTarget=Rumoca.Marine.Harbor.Tactics.penaltyEscape({boat.east,boat.north},boat.heading,upwind,fleetTraffic,raceMarks);
   penaltyTurning=noEvent(if hobie and sailingManual<.5 and finishAllowed<.5 and
-    Rumoca.Worlds.Ocean.Harbor.Tactics.roomToTurn({boat.east,boat.north},fleetTraffic,raceMarks) and
+    Rumoca.Marine.Harbor.Tactics.roomToTurn({boat.east,boat.north},fleetTraffic,raceMarks) and
     ({boat.east,boat.north}-Rumoca.Marine.Sailing.Shore.islandCenter)*({boat.east,boat.north}-Rumoca.Marine.Sailing.Shore.islandCenter)>
-      (Rumoca.Worlds.Ocean.Harbor.Tactics.islandClearance+12)^2 then 1 else 0);
+      (Rumoca.Marine.Harbor.Tactics.islandClearance+12)^2 then 1 else 0);
   when sample(0,.025) then
     animalWrench=WildlifeContact(animals,{boat.east,boat.north,boat.heave,boat.heel,boat.pitch,boat.heading},
       {boat.ve,boat.vn,boat.yawRate},boat.totalMass,if hobie then 5.04 else 2.32,

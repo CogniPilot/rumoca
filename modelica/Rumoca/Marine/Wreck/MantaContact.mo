@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-within Rumoca.Systems.MarineAnimal.MantaRay;
+within Rumoca.Marine.Wreck;
 package MantaContact "Capsule envelopes in metres for the 5.5 m manta and nearby craft"
   function basis
     input Real yaw, pitch, roll "Radians, pitch nose up and roll port up";

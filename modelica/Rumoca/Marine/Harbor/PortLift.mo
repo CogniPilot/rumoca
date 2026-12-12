@@ -1,4 +1,4 @@
-within Rumoca.Worlds.Ocean.Harbor;
+within Rumoca.Marine.Harbor;
 package PortLift "Aft-port davit, cockpit cradle and swim platform in cruiser forward, port, up metres"
   constant Real piccardKeel(unit="m")=.09325 "Distance from the Piccard vehicle datum to the keel at rest";
   constant Real mountX=-2.78,railY=1.18,lower=-.34,travel=1.61,reach=1.05,tipZ=2.12;

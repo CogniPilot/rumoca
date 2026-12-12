@@ -1,4 +1,4 @@
-within Rumoca.Worlds.Ocean.Harbor;
+within Rumoca.Marine.Harbor;
 function hoistCableStep "Advance a unilateral winch line, lifting head and optionally suspended Piccard in ENU"
   input Real previous[14] "Hook position and velocity, reactions at tip and cradle, line tension, seated flag";
   input Real dt, tip[3], tipVelocity[3], paid, payoutRate;

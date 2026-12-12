@@ -1,4 +1,4 @@
-within Rumoca.Worlds.Ocean.Harbor;
+within Rumoca.Marine.Harbor;
 package Bathymetry "Triangulated harbor bed shared with the rendered terrain"
   function plane "Height and unnormalised upward normal at an ENU position"
     input Real east,north;

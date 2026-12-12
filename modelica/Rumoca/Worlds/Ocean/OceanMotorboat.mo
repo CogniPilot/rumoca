@@ -115,11 +115,11 @@ model OceanMotorboat "2025 Sea Ray Sundancer 320 with twin sterndrives"
   output Real sternLiftWrench[6] "External force and moment on the cruiser from the carried Piccard, ENU";
   parameter Real liftFormCd(min=0)=1.2, liftForkExposure(min=0,max=1)=.70
     "Estimated bluff-member drag coefficient and fore-aft wake shielding of the four tines";
-  final parameter Integer liftKinematics=Rumoca.Worlds.Ocean.Harbor.PortLift.kinematics;
-  final parameter Real liftHydroGeometry[Rumoca.Worlds.Ocean.Harbor.PortLift.count,15]=Rumoca.Worlds.Ocean.Harbor.PortLift.restGeometry();
+  final parameter Integer liftKinematics=Rumoca.Marine.Harbor.PortLift.kinematics;
+  final parameter Real liftHydroGeometry[Rumoca.Marine.Harbor.PortLift.count,15]=Rumoca.Marine.Harbor.PortLift.restGeometry();
   discrete output Real liftWaterWrench[6](each start=0,each fixed=true) "Bare lift hydrodynamic force and torque about cruiser origin, ENU";
   Real liftPhase,liftOrbitalSpeed,liftWaterVelocity[3];
-  final parameter Real liftTravelSeconds=Rumoca.Worlds.Ocean.Harbor.PortLift.cycleSeconds;
+  final parameter Real liftTravelSeconds=Rumoca.Marine.Harbor.PortLift.cycleSeconds;
   Real hoistGeometry[8],tipArm[3],tip[3],tipVelocity[3],cradleArm[3],cradleEye[3],cradleVelocity[3];
   discrete Real hoistState[14](each start=0,each fixed=true) "Hook position/velocity, force on tip, force on cradle, tension and seated flag";
   output Real sternHoistCable[8] "Boom tip XYZ, dynamic hook XYZ, winch payout [m], axial tension [N]";
@@ -231,19 +231,19 @@ equation
     elseif sternLiftGoal<=.5 and liftLevel>0 then -1/liftTravelSeconds else 0;
   sternLiftState={liftLevel,liftRate};
   liftRotation=yawRotation*rotation;
-  hoistGeometry=Rumoca.Worlds.Ocean.Harbor.PortLift.hoist(liftLevel);
+  hoistGeometry=Rumoca.Marine.Harbor.PortLift.hoist(liftLevel);
   liftOmega=yawRotation*spin;
   carrierVelocity={der(east),der(north),vertical};
   tipArm=liftRotation*hoistGeometry[1:3];tip=focus+tipArm;
   tipVelocity=carrierVelocity+cross(liftOmega,tipArm)+liftRotation*hoistGeometry[5:7]*liftRate;
   liftNormal=liftRotation[:,3];liftForward=liftRotation[:,1];
-  cradleArm=liftRotation*Rumoca.Worlds.Ocean.Harbor.PortLift.cradle;
-  cradleEye=focus+cradleArm+Rumoca.Worlds.Ocean.Harbor.PortLift.bridleHeight*liftNormal;
+  cradleArm=liftRotation*Rumoca.Marine.Harbor.PortLift.cradle;
+  cradleEye=focus+cradleArm+Rumoca.Marine.Harbor.PortLift.bridleHeight*liftNormal;
   cradleVelocity=carrierVelocity+cross(liftOmega,cradleEye-focus);
   // A four-leg bridle guides body attitude in the carrier's fore/aft direction.
   // The cable determines translational swing, and the cradle supports the stowed hull.
-  sternLiftPose=cat(1,hoistState[1:3]-Rumoca.Worlds.Ocean.Harbor.PortLift.bridleHeight*liftNormal,
-    hoistState[4:6]-Rumoca.Worlds.Ocean.Harbor.PortLift.bridleHeight*cross(liftOmega,liftNormal),liftForward,liftNormal,liftOmega);
+  sternLiftPose=cat(1,hoistState[1:3]-Rumoca.Marine.Harbor.PortLift.bridleHeight*liftNormal,
+    hoistState[4:6]-Rumoca.Marine.Harbor.PortLift.bridleHeight*cross(liftOmega,liftNormal),liftForward,liftNormal,liftOmega);
   sternHoistCable=cat(1,tip,hoistState[1:3],{hoistGeometry[4],hoistState[13]});
   sternHoistSeated=if sternLiftOccupied>.5 then hoistState[14] else 0;
   liftWaterline=(1-waterFraction)*priorLiftSea+waterFraction*liftSea+.5*sum(encounter.waveSurge)
@@ -275,7 +275,7 @@ equation
     lastLiftSample=time;
     liftLevel=if sternLiftGoal>.5 then min(1,pre(liftLevel)+max(0,time-pre(lastLiftSample))/liftTravelSeconds)
       else max(0,pre(liftLevel)-max(0,time-pre(lastLiftSample))/liftTravelSeconds);
-    hoistState=Rumoca.Worlds.Ocean.Harbor.hoistCableStep(pre(hoistState),max(0,time-pre(lastLiftSample)),tip,tipVelocity,
+    hoistState=Rumoca.Marine.Harbor.hoistCableStep(pre(hoistState),max(0,time-pre(lastLiftSample)),tip,tipVelocity,
       hoistGeometry[4],hoistGeometry[8]*liftRate,cradleEye,cradleVelocity,liftRotation,liftWaterline,
       liftWaterVelocity,liftLevel,sternLiftOccupied>.5,time<1e-8);
     sternLiftBottomPose=if pre(liftLevel)>0 and liftLevel<=0 then sternLiftPose else pre(sternLiftBottomPose);
