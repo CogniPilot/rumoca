@@ -1,6 +1,6 @@
 import {heldVessel, worlds as presented} from './worlds.mjs';
 
-const environmentContract = /\bextends\s+Rumoca\.Simulation\.Robotics\.EarthWorld\b/;
+const environmentContract = /\bextends\s+Rumoca\.Simulation\.PartialEnvironment\b/;
 
 // The worlds this viewer can launch: the worlds it presents whose model is in
 // the catalog, declares the environment contract, and has at least one of its

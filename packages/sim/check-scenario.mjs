@@ -60,7 +60,7 @@ for (const entry of catalog.filter(candidate => candidate.kind === 'Worlds')) {
 
 // A world is listed as soon as the catalog and the world table both have it.
 const quarry = {id: 'Worlds.Quarry.World', kind: 'Worlds', name: 'Quarry', model: 'Rumoca.Worlds.Quarry.World', variants: []};
-const quarryContract = 'model World extends Rumoca.Simulation.Robotics.EarthWorld; end World;';
+const quarryContract = 'model World extends Rumoca.Simulation.PartialEnvironment; end World;';
 const withQuarry = [...catalog, quarry];
 const quarryTable = systems => ({...presented, quarry: {model: quarry.model, page: './worlds/quarry/', systems}});
 const drone = {drone: 'Multirotor.Rdd2'};
