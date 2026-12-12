@@ -754,6 +754,33 @@ fn the_row_deadline_is_a_share_of_the_reviewed_budget_with_a_floor() {
     );
 }
 
+/// Write an executable script for a test to run, from a child process, so the
+/// test process never holds a writable descriptor to it. Tests run in
+/// parallel threads: a sibling that forks while such a descriptor is open
+/// carries it into its child until that child execs, and executing the script
+/// meanwhile fails with ETXTBSY ("Text file busy").
+#[cfg(unix)]
+pub(super) fn write_executable_stub(path: &std::path::Path, script: &str) {
+    use std::io::Write;
+
+    let mut writer = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("cat > \"$1\" && chmod 755 \"$1\"")
+        .arg("write-executable-stub")
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("start the stub writer");
+    writer
+        .stdin
+        .take()
+        .expect("stub writer stdin")
+        .write_all(script.as_bytes())
+        .expect("send the stub script");
+    let status = writer.wait().expect("wait for the stub writer");
+    assert!(status.success(), "the stub writer failed: {status}");
+}
+
 /// The gate is wired into `verify quick`, so a model that stops terminating has
 /// to cost one row rather than the developer loop.
 ///
@@ -765,12 +792,9 @@ fn the_row_deadline_is_a_share_of_the_reviewed_budget_with_a_floor() {
 #[cfg(unix)]
 #[test]
 fn a_row_that_never_finishes_is_killed_at_its_deadline() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir().expect("tempdir");
     let stub = directory.path().join("hangs");
-    fs::write(&stub, "#!/bin/sh\nsleep 60\n").expect("write stub");
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+    write_executable_stub(&stub, "#!/bin/sh\nsleep 60\n");
 
     let context = super::execution::RunContext {
         rumoca: &stub,
