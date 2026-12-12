@@ -19,6 +19,11 @@ use rumoca_ir_ast as ast;
 /// class-level path, which reads its modifiers in the base; there a read of
 /// an element of an enclosing model instance would bind to a different
 /// element or to none, so it is refused at the modifier.
+///
+/// The refusal stays here, not with the override drop
+/// (`drop_replaced_short_class_modifiers`): whether the short class is a
+/// member of the instance is only known at adoption, before the override map
+/// exists.
 pub(super) fn adopt_short_class_modifiers(
     tree: &ast::ClassTree,
     instance: &ast::ClassDef,
@@ -128,14 +133,17 @@ fn refuse_enclosing_reads(
 }
 
 /// A short class (one base, no elements of its own) of a structured class
-/// whose element values are written in its enclosing class. A replaceable
-/// short class may be redeclared for an instance, which replaces its
-/// modifiers too, so it keeps the class-level path; so does a type alias of
-/// a predefined type, whose attributes stay on the type, and a short array
-/// class, whose modifiers apply per element.
+/// whose element values are written in its enclosing class. A type alias of a
+/// predefined type keeps the class-level path, since its attributes stay on
+/// the type, and so does a short array class, whose modifiers apply per
+/// element.
+///
+/// A replaceable short class is adopted like any other: an instance that uses
+/// it as declared reads its modifiers where it is written. A redeclaration
+/// that replaces it for an instance replaces its modifiers too (MLS §7.3), so
+/// the type override drops the adopted ones again (`written_in_short_class`).
 fn reads_modifiers_where_defined(tree: &ast::ClassTree, class: &ast::ClassDef) -> bool {
     class.reads_modifiers_in_enclosing_class()
-        && !class.is_replaceable
         && class.extends.len() == 1
         && class.components.is_empty()
         && class.array_subscripts.is_empty()
@@ -185,6 +193,30 @@ fn adopt_level(
         }
     }
     Ok(())
+}
+
+/// MLS §7.3: a redeclaration replaces the class and its modifiers. The
+/// modifiers a short class carried onto this declaration while it was used
+/// as declared (`adopt_short_class_modifiers`) are the replaced class's, not
+/// the instance's, so a declaration that takes another class drops them.
+/// `replaced` is the type the declaration had before the redeclaration.
+pub(crate) fn drop_replaced_short_class_modifiers(
+    tree: &ast::ClassTree,
+    replaced: Option<rumoca_core::DefId>,
+    comp: &mut ast::Component,
+) {
+    let replaced = replaced.and_then(|def_id| tree.get_class_by_def_id(def_id));
+    let mut dropped = Vec::new();
+    comp.modifications.retain(|target, value| {
+        let adopted = written_in_short_class(tree, replaced, value);
+        if adopted {
+            dropped.push(target.clone());
+        }
+        !adopted
+    });
+    for target in &dropped {
+        comp.each_modifications.shift_remove(target);
+    }
 }
 
 /// Whether `expr` is written inside the definition of `class` or of a short

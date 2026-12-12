@@ -103,7 +103,7 @@ fn extend_nested_target_modifications<'a>(
 }
 
 /// Preserve nested modifier values and their MLS §7.2.5/7.2.6 prefixes together.
-fn insert_nested_modification(
+pub(crate) fn insert_nested_modification(
     comp: &mut ast::Component,
     nested_prefix: &str,
     nested_mod: &ast::Expression,
@@ -143,7 +143,7 @@ fn insert_nested_modification(
 /// Keep the source argument and its prefixes at the same component boundary
 /// as the normalized value. Replacement selection consumes the resolved source
 /// reference, not the flattened value alone (MLS §7.2/§7.3).
-pub(super) fn preserve_nested_source_argument(
+pub(crate) fn preserve_nested_source_argument(
     comp: &mut ast::Component,
     argument: &ast::Expression,
     each: bool,

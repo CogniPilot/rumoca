@@ -30,7 +30,8 @@ mod redeclaration;
 mod short_class_modifiers;
 use short_class_modifiers::adopt_short_class_modifiers;
 pub(crate) use short_class_modifiers::{
-    refuse_redeclared_short_class_reads, written_in_short_class,
+    drop_replaced_short_class_modifiers, refuse_redeclared_short_class_reads,
+    written_in_short_class,
 };
 
 pub(super) use constraining::nested_arguments;
@@ -46,7 +47,10 @@ use constraining::*;
 use duplicate_identity::{
     inherited_components_are_identical, merged_declared_names, merged_element_names,
 };
-use nested_modifications::{merge_nested_extends_modifications, preserve_nested_source_argument};
+use nested_modifications::merge_nested_extends_modifications;
+pub(crate) use nested_modifications::{
+    insert_nested_modification, preserve_nested_source_argument,
+};
 use redeclaration::*;
 
 /// Cache for inheritance results to avoid recomputation.

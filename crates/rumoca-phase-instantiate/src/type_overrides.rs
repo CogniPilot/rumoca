@@ -31,7 +31,7 @@ mod selected_class_members;
 #[cfg(test)]
 mod tests;
 
-pub(super) use class_hierarchy::find_nested_class_in_hierarchy;
+pub(crate) use class_hierarchy::find_nested_class_in_hierarchy;
 pub(super) use component_class_overrides::extract_component_class_overrides;
 pub(super) use component_type_selection::apply_type_override;
 pub(super) use deferred_references::{

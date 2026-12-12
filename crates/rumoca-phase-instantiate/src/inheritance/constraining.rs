@@ -151,7 +151,9 @@ pub(crate) fn nested_arguments(
 /// The first component a kept modifier reads from an instance scope other
 /// than its base's. Instantiation reads a short class's modifiers in the
 /// base, so such a value would silently change (MLS §7.2: it belongs to the
-/// enclosing class). Package constants and classes read the same anywhere.
+/// enclosing class). Classes, and constants of any class, read the same
+/// anywhere: a constant's value is fixed by its declaration, not by an
+/// instance (MLS §4.5), so only parameters and variables are reported.
 pub(super) fn enclosing_instance_read(
     tree: &ast::ClassTree,
     base_class: &ast::ClassDef,
@@ -165,12 +167,15 @@ pub(super) fn enclosing_instance_read(
             if tree.get_class_by_def_id(def_id).is_some() {
                 return None;
             }
-            let (owner, _) = path_utils::class_scope_split(tree.def_map.get(&def_id)?)?;
+            let (owner, member) = path_utils::class_scope_split(tree.def_map.get(&def_id)?)?;
             let owner_class = tree
                 .name_map
                 .get(owner)
                 .and_then(|id| tree.get_class_by_def_id(*id))?;
-            let instance_owned = owner_class.class_type != rumoca_core::ClassType::Package;
+            let instance_owned = owner_class.class_type != rumoca_core::ClassType::Package
+                && !owner_class.components.get(member).is_some_and(|component| {
+                    matches!(component.variability, rumoca_core::Variability::Constant(_))
+                });
             (instance_owned && !bases.contains(owner)).then(|| reference.to_string())
         })
 }

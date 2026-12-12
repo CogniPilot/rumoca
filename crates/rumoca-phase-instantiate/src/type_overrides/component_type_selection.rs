@@ -60,6 +60,11 @@ pub(crate) fn apply_type_override<'a>(
         // constrained at the package level and must not be re-checked here.
         let mut overridden = comp.clone();
         overridden.type_def_id = Some(override_def_id);
+        crate::inheritance::drop_replaced_short_class_modifiers(
+            tree,
+            comp.type_def_id,
+            &mut overridden,
+        );
         return Ok(std::borrow::Cow::Owned(overridden));
     }
     Ok(std::borrow::Cow::Borrowed(comp))

@@ -10,6 +10,8 @@ package K
   model K3 "used through a component of the defining class's subclass: fine" extends K3Base; Q q; end K3;
   package KP constant Real c=6; model Q=Part(k=c); end KP;
   model K4 "package short class used in a model with its own c" constant Real c=1; KP.Q q; Real seen=q.k; end K4;
+  model K5Def "short class defined here reads this model's constant c" constant Real c=4; model Q=Part(k=c); end K5Def;
+  model K5 "used in another model that has its own c: a constant reads the same anywhere" constant Real c=9; K5Def.Q q; Real seen=q.k; end K5;
 end K;
 package J
   model Part parameter Real k=1; input Real u=0; Real y=k*u; end Part;

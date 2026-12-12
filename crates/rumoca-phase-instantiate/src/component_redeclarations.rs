@@ -25,9 +25,15 @@ impl ComponentRedeclarations {
         imports: &[(String, String)],
     ) -> InstantiateResult<Self> {
         let mut result = Self::default();
+        // A redeclaration of a child, or a modifier of a child (`c(...)`) that may
+        // select one of its classes, needs the target class's declarations.
         if !component
             .source_modification_redeclare_flags
             .contains(&true)
+            && !component
+                .source_modifications
+                .iter()
+                .any(|modifier| matches!(modifier, ast::Expression::ClassModification { .. }))
         {
             return Ok(result);
         }
@@ -39,6 +45,11 @@ impl ComponentRedeclarations {
             .iter()
             .zip(&component.source_modification_redeclare_flags)
         {
+            // A child component's own modifier (`c(redeclare model Load = A)`) carries
+            // the redeclarations written for it one level up (MLS §7.2, §7.3).
+            if !redeclare && result.merge_child_modifier(tree, component, targets, modifier)? {
+                continue;
+            }
             let ast::Expression::Modification {
                 target,
                 value,
@@ -66,6 +77,39 @@ impl ComponentRedeclarations {
             result.by_def_id.insert(id, replacement);
         }
         Ok(result)
+    }
+
+    /// Merge a modifier of one of this component's children (`c(...)`) into
+    /// that child; false when `modifier` modifies no child component.
+    fn merge_child_modifier(
+        &mut self,
+        tree: &ast::ClassTree,
+        component: &ast::Component,
+        targets: &IndexMap<String, ast::Component>,
+        modifier: &ast::Expression,
+    ) -> InstantiateResult<bool> {
+        let ast::Expression::ClassModification { target, .. } = modifier else {
+            return Ok(false);
+        };
+        let [part] = target.parts.as_slice() else {
+            return Ok(false);
+        };
+        let name = part.ident.text.as_ref();
+        let Some(original) = targets.get(name) else {
+            return Ok(false);
+        };
+        let Some(id) = original.def_id else {
+            return Err(Box::new(InstantiateError::missing_resolved_identity(
+                original.name.clone(),
+                modifier.span(),
+            )));
+        };
+        let child = self.by_def_id.get(&id).unwrap_or(original);
+        let resolved = component.modifications.get(name);
+        if let Some(child) = merge_nested_redeclarations(tree, child, modifier, resolved)? {
+            self.by_def_id.insert(id, child);
+        }
+        Ok(true)
     }
 
     pub(crate) fn apply<'a>(
@@ -124,6 +168,11 @@ fn replace_component_type(
     })?;
     validate_redeclaration(tree, original, &original.name, Some(type_name), span)?;
     let mut replacement = original.clone();
+    crate::inheritance::drop_replaced_short_class_modifiers(
+        tree,
+        original.type_def_id,
+        &mut replacement,
+    );
     replacement.type_def_id = Some(type_id);
     replacement.type_name = ast::Name::from_string(type_name);
     replacement.type_name.def_id = Some(type_id);
@@ -185,4 +234,108 @@ fn replace_dimensions(
     }
     apply_redeclared_dimensions(&mut component, &dimensions);
     Ok(component)
+}
+
+/// The child component as modified one level up: the arguments of its modifier
+/// (`c(redeclare model Load = A, k = 2)`) join its own source modifiers, so
+/// `c`'s class and component selections see the redeclarations written for it
+/// (MLS §7.2, §7.3). Redeclarations, replacements of a nested class and
+/// modifiers of deeper components join; plain value modifiers keep reaching it
+/// through the modification environment. The outer argument replaces an inner one with the
+/// same target (MLS §7.2.4); an inner `final` one refuses the outer redeclare.
+fn merge_nested_redeclarations(
+    tree: &ast::ClassTree,
+    child: &ast::Component,
+    modifier: &ast::Expression,
+    resolved: Option<&ast::Expression>,
+) -> InstantiateResult<Option<ast::Component>> {
+    let ast::Expression::ClassModification {
+        modifications,
+        each_flags,
+        final_flags,
+        redeclare_flags,
+        ..
+    } = modifier
+    else {
+        return Ok(None);
+    };
+    let child_class = child
+        .type_def_id
+        .and_then(|id| tree.get_class_by_def_id(id));
+    let mut merged = child.clone();
+    let mut changed = false;
+    for (index, argument) in modifications.iter().enumerate() {
+        let flag = |flags: &[bool]| flags.get(index).copied().unwrap_or(false);
+        let redeclare = flag(redeclare_flags);
+        let Some(target) = argument.modification_target().map(ToString::to_string) else {
+            continue;
+        };
+        // A redeclaration, an unmarked replacement of a nested class (refused
+        // by the class selection that reads it) or a modifier of a deeper
+        // component (which may select one) belongs to the child's selections.
+        let replaces_class = child_class.is_some_and(|class| {
+            crate::type_overrides::find_nested_class_in_hierarchy(tree, class, &target).is_some()
+        });
+        if !redeclare
+            && !replaces_class
+            && !matches!(argument, ast::Expression::ClassModification { .. })
+        {
+            continue;
+        }
+        changed = true;
+        let inner = merged.source_modifications.iter().position(|previous| {
+            previous
+                .modification_target()
+                .map(ToString::to_string)
+                .as_deref()
+                == Some(target.as_str())
+        });
+        if let Some(inner) = inner
+            && merged
+                .source_modification_final_flags
+                .get(inner)
+                .copied()
+                .unwrap_or(false)
+        {
+            return Err(Box::new(InstantiateError::redeclare_final(
+                &target,
+                argument.span(),
+            )));
+        }
+        // The normalized argument, with resolved identities when the parent has
+        // them, carries the values the selection evaluates.
+        let normalized = resolved_argument(resolved, &target).unwrap_or(argument);
+        crate::inheritance::insert_nested_modification(
+            &mut merged,
+            "",
+            normalized,
+            flag(each_flags),
+            flag(final_flags),
+        );
+        crate::inheritance::preserve_nested_source_argument(
+            &mut merged,
+            argument,
+            flag(each_flags),
+            flag(final_flags),
+            redeclare,
+        );
+    }
+    Ok(changed.then_some(merged))
+}
+
+/// The argument for `target` in the parent's normalized modifier of the child.
+fn resolved_argument<'a>(
+    resolved: Option<&'a ast::Expression>,
+    target: &str,
+) -> Option<&'a ast::Expression> {
+    let ast::Expression::ClassModification { modifications, .. } = resolved? else {
+        return None;
+    };
+    modifications.iter().find(|argument| {
+        argument
+            .modification_target()
+            .map(ToString::to_string)
+            .as_deref()
+            == Some(target)
+    })
 }
