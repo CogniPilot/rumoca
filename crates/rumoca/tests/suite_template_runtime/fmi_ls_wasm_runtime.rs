@@ -1366,3 +1366,154 @@ fn flake_binding<'a>(flake: &'a str, name: &str) -> Option<&'a str> {
         .unwrap_or(rest.len());
     Some(&rest[..end])
 }
+
+/// The kernel's C sources and the sanitizer driver, built natively with
+/// AddressSanitizer and UndefinedBehaviorSanitizer into `out`. The kernel's
+/// FMI functions carry the model identifier as prefix (model.h), and the
+/// driver is given the same one.
+fn build_sanitized_decoder(csrc: &Path, identifier: &str, out: &Path) -> Output {
+    let mut command = Command::new("cc");
+    command.arg(format!("-DFMI3_FUNCTION_PREFIX={identifier}_"));
+    command.args([
+        "-std=c11",
+        "-g",
+        "-O1",
+        "-fno-omit-frame-pointer",
+        "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all",
+        "-fno-fast-math",
+        "-ffp-contract=off",
+    ]);
+    command.arg("-I").arg(csrc);
+    for file in [
+        "model.c",
+        "rmc_rows.c",
+        "rmc_isolators.c",
+        "rmc_functions.c",
+        "rmc_assign.c",
+        "rmc_jacobian.c",
+    ] {
+        command.arg(csrc.join(file));
+    }
+    command
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/suite_template_runtime/fmi_ls_wasm_state_asan_driver.c"),
+        )
+        .arg("-lm")
+        .arg("-o")
+        .arg(out);
+    command.output().expect("start the sanitized decoder build")
+}
+
+fn sanitizer_available() -> bool {
+    let Ok(work) = tempdir() else { return false };
+    let probe = work.path().join("probe.c");
+    fs::write(&probe, "int main(void) { return 0; }\n").is_ok()
+        && Command::new("cc")
+            .args(["-fsanitize=address,undefined", "-o"])
+            .arg(work.path().join("probe"))
+            .arg(&probe)
+            .output()
+            .is_ok_and(|output| output.status.success())
+}
+
+/// Forged serialized states (a text length past the end, an extra trailing
+/// byte, a NUL inside a text, a cut-off length word), each re-signed, must be
+/// refused by the shared FMI 3 state decoder without any read outside the
+/// image, under AddressSanitizer. Removing the decoder's text-length bound
+/// must turn the first forgery into a sanitizer report: that bound guards a
+/// read, which a result-only check cannot see.
+#[test]
+fn fmi_ls_wasm_state_decoder_refuses_forged_images_under_address_sanitizer() {
+    if !super::template_runtime_policy::prerequisites_are_available(
+        "FMI 3 state decoder AddressSanitizer check",
+        &[(
+            "cc with -fsanitize=address,undefined",
+            sanitizer_available(),
+        )],
+    ) {
+        return;
+    }
+    let model = "FmiLsStrings";
+    let result = rumoca::Compiler::new()
+        .model(model)
+        .compile_str(
+            r#"
+model FmiLsStrings
+  parameter String label = "start";
+  parameter String names[2] = {"left", "right"};
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = -x;
+end FmiLsStrings;
+"#,
+            "FmiLsStrings.mo",
+        )
+        .expect("compile String fixture");
+    let work = tempdir().expect("sanitizer work");
+    let crate_root = work.path().join("generated").join(model);
+    rumoca::prepare_packaged_target(&result, model, "fmi-ls-wasm")
+        .expect("prepare the fmi-ls-wasm build inputs")
+        .write_build_inputs(&crate_root)
+        .expect("write the kernel sources");
+    let csrc = crate_root.join("csrc");
+    let token = instantiation_token(&crate_root);
+    let identifier = attribute(
+        &fs::read_to_string(crate_root.join("modelDescription.xml"))
+            .expect("read the model description"),
+        "modelIdentifier",
+    );
+    let label = value_reference_map(&crate_root)["label"].to_string();
+    let run = |driver: &Path| {
+        Command::new(driver)
+            .args([token.as_str(), label.as_str()])
+            .env(
+                "ASAN_OPTIONS",
+                "detect_leaks=1:halt_on_error=1:abort_on_error=0",
+            )
+            .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
+            .output()
+            .expect("run the sanitized decoder")
+    };
+
+    let driver = work.path().join("decoder");
+    let build = build_sanitized_decoder(&csrc, &identifier, &driver);
+    assert!(
+        build.status.success(),
+        "sanitized build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let clean = run(&driver);
+    let stdout = String::from_utf8_lossy(&clean.stdout);
+    let stderr = String::from_utf8_lossy(&clean.stderr);
+    assert!(
+        clean.status.success() && stdout.contains("OK forged states refused"),
+        "the decoder must refuse every forgery cleanly\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    // The same kernel without its text-length bound reads past the image.
+    let bound = "length > (uint64_t)(end - cursor) || ";
+    let model_c = fs::read_to_string(csrc.join("model.c")).expect("read model.c");
+    assert_eq!(
+        model_c.matches(bound).count(),
+        1,
+        "the decoder's text-length bound is where this test expects it"
+    );
+    let mutant = work.path().join("mutant");
+    copy_tree(&csrc, &mutant);
+    fs::write(mutant.join("model.c"), model_c.replace(bound, "")).expect("write the mutant");
+    let mutant_driver = work.path().join("mutant-decoder");
+    let build = build_sanitized_decoder(&mutant, &identifier, &mutant_driver);
+    assert!(
+        build.status.success(),
+        "mutant build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let caught = run(&mutant_driver);
+    let stderr = String::from_utf8_lossy(&caught.stderr);
+    assert!(
+        !caught.status.success() && stderr.contains("AddressSanitizer: heap-buffer-overflow"),
+        "without its length bound the decoder must be caught reading past the image\nstderr:\n{stderr}"
+    );
+}
