@@ -1,13 +1,10 @@
 within Rumoca.Systems.Humanoid.Microduck;
 model System "World-coupled Microduck"
   extends Rumoca.Simulation.Robotics.PartialSystem(final nSites=1);
-  Real terrain[nSites] "Terrain height at each site [m]";
+  Real terrain[nSites]={world.terrain(sites[i,:],time,worldData) for i in 1:nSites} "Terrain height at each site [m]";
   extends Rumoca.Simulation.Robotics.Body(rendered(maxLinks=15));
   Robot plant(floorElevation=terrain[1]);
 equation
-  for i in 1:nSites loop
-    terrain[i]=world.terrain(sites[i,:],time,world.data);
-  end for;
   sites[1,:]=plant.bodyPosition[1,:];
   // The robot's world is z-up with x and y horizontal, the ENU the System already samples
   // fields in. The root pose is the trunk (body 1); every body is a link-pose row, in the
