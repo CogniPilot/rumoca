@@ -166,6 +166,44 @@ try {
   }
   started.push(await startCity());
 
+  // The roller MicroDuck runs the runtime built from the library with this
+  // commit, as the page loads it (microduck-runtime.mjs): its manifest names
+  // the library model and the build it came from, the page loads that index,
+  // and the duck rolls under its policy. The pinned archive's roller folder,
+  // a different model, fails here.
+  async function startRollers() {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    await enroll(page);
+    const loaded = new Set(), failures = [];
+    page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.protocol === 'blob:' || url.origin !== origin) return;
+      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      else loaded.add(url.pathname);
+    });
+    page.on('pageerror', error => failures.push('page error ' + error.message));
+    const run = await page.evaluate(async () => {
+      const manifest = await (await fetch(new URL('./microduck/rollers/manifest.json', location.href), {cache: 'no-cache'})).json();
+      const {openMicroduck} = await import(new URL('./microduck-runtime.mjs', location.href).href);
+      const duck = await openMicroduck(true, true);
+      const start = Array.from(duck.frame().rig);
+      for (let step = 0; step < 50; step++) await duck.advance([0.3, 0, 0], new Float64Array(21), 'roller');
+      const end = duck.frame();
+      const moved = start.reduce((most, value, at) => Math.max(most, Math.abs(value - end.rig[at])), 0);
+      return {manifest, moved, time: end.time, rollers: end.rollers === true};
+    });
+    assert.deepEqual(failures, [], 'every request of the roller MicroDuck start is answered');
+    assert.match(run.manifest.builtFrom?.model ?? '', /^Rumoca[._]Worlds[._]Ocean[._]MicroDuckRollerSystem$/, 'the roller runtime is the library model');
+    assert.match(run.manifest.builtFrom.rumocaCommit, /^[0-9a-f]{40}$/, 'the roller runtime names the rumoca commit it was built by');
+    assert.ok(loaded.has(prefix + 'sim/microduck/rollers/' + run.manifest.index), 'the page loads the library index its manifest names');
+    assert.ok(run.rollers && run.time > 0, 'the duck runs on its rollers');
+    assert.ok(run.moved > 1e-3, 'the duck moves under its roller policy (largest pose change ' + run.moved + ')');
+    await context.close();
+    return 'MicroDuck rolled on ' + run.manifest.builtFrom.model + ' built by rumoca ' + run.manifest.builtFrom.rumocaCommit.slice(0, 9);
+  }
+  started.push(await startRollers());
+
   // The model basin opens on its own page from the same static files: its two
   // components, the hull and the experiment records, and its clock runs.
   async function startBasin() {

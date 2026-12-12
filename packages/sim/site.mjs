@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readdir, readFile, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {checkoutCommit, librarySourceDigest, requireBuiltFrom} from './runtime-provenance.mjs';
 
 // What /sim is made of. The development server answers requests from this
 // description and the static build writes it out as files, so the two cannot
@@ -128,12 +129,21 @@ async function filesUnder(root, prefix = '') {
     .map(entry => join(entry.parentPath, entry.name).slice(root.length + 1).split(sep).join('/'));
 }
 
+// The library MicroDuck's roller runtime, built by build-runtime.mjs from
+// Rumoca.Worlds.Ocean.MicroDuckRollerSystem, takes the place of the pinned
+// archive's folder of the same name. The archive's island and flat MicroDuck
+// stay until the library has its own geometry for them.
+export const libraryMicroduckRollers = 'microduck/rollers/';
+
 // Describes /sim from this package, the pinned Ocean Web checkout, a folder
-// holding Ocean Web's generated folders, and the folder of runtimes built
-// from the library by build-runtime.mjs, published as runtime/. `gzipped`
+// holding Ocean Web's generated folders, the folder of runtimes built from the
+// library by build-runtime.mjs, published as runtime/, and the library
+// MicroDuck's roller runtime, published as microduck/rollers/. Each runtime
+// must record that it was built by this checkout from this checkout's library
+// source (runtime-provenance.mjs), or the site is refused. `gzipped`
 // is the site as Pages serves it, whose WebAssembly is gzipped (build.mjs);
 // the development server serves the files as they are stored.
-export async function describeSite({ocean, generated, runtime, gzipped = false}) {
+export async function describeSite({ocean, generated, runtime, microduck, gzipped = false}) {
   const checkout = resolve(ocean), viewer = join(checkout, 'viewer');
   const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
   if (revision !== pinnedOcean) throw new Error('Check out Ocean Web ' + pinnedOcean + '.');
@@ -181,7 +191,16 @@ export async function describeSite({ocean, generated, runtime, gzipped = false})
     for (const path of info.isFile() ? [root] : await filesUnder(folder, root)) add(path, {source: 'ocean-web-pages', file: join(folder, path)});
   }
 
-  for (const path of await filesUnder(resolve(runtime))) add('runtime/' + path, {source: 'runtime', file: join(resolve(runtime), path)});
+  const repository = join(packageDir, '..', '..');
+  const built = {rumocaCommit: checkoutCommit(repository), librarySha256: await librarySourceDigest(join(repository, 'modelica'))};
+  const libraryRuntime = async (folder, published) => {
+    const manifest = JSON.parse(await readFile(join(resolve(folder), 'manifest.json'), 'utf8'));
+    requireBuiltFrom(manifest, built, 'The runtime in ' + folder);
+    for (const path of await filesUnder(resolve(folder))) add(published + path, {source: 'runtime', file: join(resolve(folder), path)});
+  };
+  await libraryRuntime(runtime, 'runtime/');
+  for (const path of [...entries.keys()]) if (path.startsWith(libraryMicroduckRollers)) entries.delete(path);
+  await libraryRuntime(microduck, libraryMicroduckRollers);
 
   // The version is a digest of everything published: the bytes of this
   // package's and the checkout's files, and the pinned archive's digest with
