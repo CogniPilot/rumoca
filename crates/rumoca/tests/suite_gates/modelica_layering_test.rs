@@ -350,6 +350,23 @@ fn qualified_identifiers(code: &str) -> Vec<&str> {
     names
 }
 
+/// The byte just past the `)` that closes the first `(` of `text`, or the end
+/// of `text` when the group is not closed.
+fn group_end(text: &str) -> usize {
+    let mut depth = 0usize;
+    for (offset, c) in text.char_indices() {
+        depth = match c {
+            '(' => depth + 1,
+            ')' => depth.saturating_sub(1),
+            _ => depth,
+        };
+        if c == ')' && depth == 0 {
+            return offset + 1;
+        }
+    }
+    text.len()
+}
+
 /// `code` with every `annotation(...)` clause blanked: its keys (`Documentation`,
 /// `Icon`, ...) are annotation names, not class references.
 fn without_annotations(code: &str) -> String {
@@ -365,21 +382,7 @@ fn without_annotations(code: &str) -> String {
             from = after;
             continue;
         }
-        let mut depth = 0usize;
-        let mut end = out.len();
-        for (offset, c) in out[after..].char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = after + offset + 1;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
+        let end = after + group_end(&out[after..]);
         let blank = blanked(&out[start..end]);
         out.replace_range(start..end, &blank);
         from = end;
