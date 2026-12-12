@@ -162,6 +162,8 @@ mod fmi_derivative_admission;
 #[cfg(target_os = "linux")]
 mod fmi_event_c_warnings;
 mod fmi_family_map_loops;
+#[cfg(target_os = "linux")]
+mod fmi_frame_size;
 mod fmi_held_interval;
 mod fmi_integer_of_enumeration;
 mod fmi_ls_dae_package;
