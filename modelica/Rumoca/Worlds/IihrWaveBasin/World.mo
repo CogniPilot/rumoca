@@ -1,7 +1,7 @@
 within Rumoca.Worlds.IihrWaveBasin;
 model World "Towing and self-propulsion trials with wavemaker, wall contact and a hull-following wake"
   extends Rumoca.Simulation.Robotics.EarthWorld(
-    nData=nHead+nGrid^2,
+    nData=nHead+nGrid*nGrid,
     redeclare function air = stillAir,
     redeclare function water = stillWater,
     redeclare function terrain = floor,
@@ -45,5 +45,5 @@ equation
     ship.generatorX,ship.trainAge,ship.driveK,ship.driveOmega,ship.groupSpeed,ship.driveDuration,ship.rampTime,ship.trainAmplitude,
     ship.waveAmplitude,ship.waveNumber,ship.waveDirection,ship.waveOmega,ship.initialPhase,
     wake.period,wake.driftE,wake.driftN},
-    {wake.height[div(k-1,nGrid)+1,mod(k-1,nGrid)+1] for k in 1:nGrid^2});
+    {wake.height[div(k-1,nGrid)+1,mod(k-1,nGrid)+1] for k in 1:nGrid*nGrid});
 end World;

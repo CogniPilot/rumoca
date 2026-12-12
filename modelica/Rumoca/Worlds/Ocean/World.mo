@@ -1,7 +1,7 @@
 within Rumoca.Worlds.Ocean;
 model World "Single-clock marine world, with onboard perception and guidance"
   extends Rumoca.Simulation.Robotics.EarthWorld(
-    nData=nHead+nTile^2+nWave^2,
+    nData=nHead+nTile*nTile+nWave*nWave,
     redeclare function air = meanWind,
     redeclare function terrain = bed,
     redeclare function surface = seaSurface,
@@ -26,7 +26,7 @@ model World "Single-clock marine world, with onboard perception and guidance"
   algorithm
     value := data[3]
       + Rumoca.Marine.Wreck.Perception.seaHeight({{data[h+(i-1)*n+j] for j in 1:n} for i in 1:n}, r[1], r[2])
-      + Rumoca.Marine.Environment.elevationAt({{data[h+n^2+(i-1)*m+j] for j in 1:m} for i in 1:m},
+      + Rumoca.Marine.Environment.elevationAt({{data[h+n*n+(i-1)*m+j] for j in 1:m} for i in 1:m},
           r[1]-data[7], r[2]-data[8], data[9]);
   end seaSurface;
   function seaCurrent "Tidal, wind-driven and residual current at a point, sheltered by the coast"
@@ -111,8 +111,8 @@ equation
   // then the sea tile and the wave grid, each row by row.
   data=cat(1,{wind.meanEast,wind.meanNorth,boatWater.tide,boatWater.wind,boatWater.bearing,boatWater.tidalEast,
     waves.driftE,waves.driftN,waves.period},
-    {boatWater.tile[div(k-1,nTile)+1,mod(k-1,nTile)+1] for k in 1:nTile^2},
-    {waves.height[div(k-1,nWave)+1,mod(k-1,nWave)+1] for k in 1:nWave^2});
+    {boatWater.tile[div(k-1,nTile)+1,mod(k-1,nTile)+1] for k in 1:nTile*nTile},
+    {waves.height[div(k-1,nWave)+1,mod(k-1,nWave)+1] for k in 1:nWave*nWave});
   receiverPosition[1,:]=sub.position[1:2];
   receiverPosition[2:7,:]=sub.propPosition[:,1:2];
   receiverPosition[8,:]=drone.position[1:2];
