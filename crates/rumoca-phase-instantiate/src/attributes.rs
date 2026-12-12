@@ -376,6 +376,17 @@ pub(super) fn validate_final_type_attribute_overrides(
         let attr_path = ast::QualifiedName::from_ident(&comp.name).child(attr_name);
         if let Some(mod_value) = mod_env.get(&attr_path) {
             let span = required_modifier_value_span(mod_value, "final type attribute override")?;
+            // The modifier that made the attribute final, carried here a
+            // second time (a short class's `p(final a = 1)` adopted onto its
+            // declaration, §4.6), restates it rather than overriding it: no
+            // modifier written elsewhere can share its source text.
+            if comp
+                .modifications
+                .get(attr_name)
+                .is_some_and(|own| own.span() == span)
+            {
+                continue;
+            }
             return Err(Box::new(InstantiateError::redeclare_final(
                 format!("{}.{}", comp.name, attr_name),
                 span,
