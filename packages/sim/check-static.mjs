@@ -3,6 +3,7 @@ import {createReadStream} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
+import {requireWebGL2} from './webgl-probe.mjs';
 import {extname, join, resolve, sep} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {libraryMusic, librarySounds} from './site.mjs';
@@ -65,6 +66,12 @@ const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
   args: (process.env.PLAYWRIGHT_CHROMIUM_ARGS ?? '').split(' ').filter(Boolean),
 });
+try {
+  await requireWebGL2(browser);
+} catch (error) {
+  await browser.close();
+  throw error;
+}
 try {
   // A fresh browser's first visit registers the site's worker and reloads
   // under it; the checks below then measure a page that runs under it.

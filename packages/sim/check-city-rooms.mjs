@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {requireWebGL2} from './webgl-probe.mjs';
 
 // City multiplayer in one headless browser: two City pages given one room see
 // each other move; a page of another world given the same room name does not
@@ -13,6 +14,12 @@ const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
   args: (process.env.PLAYWRIGHT_CHROMIUM_ARGS ?? '').split(' ').filter(Boolean),
 });
+try {
+  await requireWebGL2(browser);
+} catch (error) {
+  await browser.close();
+  throw error;
+}
 
 // Joins a room through the served room module on a blank page at an address, without a signaling service:
 // pages of one browser find each other on the same-browser channel. Says hello with the given protocol id.

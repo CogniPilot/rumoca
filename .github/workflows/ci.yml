@@ -3113,7 +3113,10 @@ jobs:
 
       # Before the site is uploaded: every ocean world opens from /sim's own module, in
       # Chromium and in Firefox, fresh and returning, served locally under /rumoca/.
-      # A site where a world never answers in one browser is not deployed.
+      # A site where a world never answers in one browser is not deployed. Then the
+      # page checks start and drive the worlds: the built site as Pages serves it
+      # (check-static), and the development server, which says where each file came
+      # from (check-shell, check-city, check-city-rooms).
       - name: Smoke-test /sim's worlds in Chromium and Firefox before deploy
         if: steps.site.outputs.assemble == 'true' && hashFiles('packages/sim/check-worlds-open.mjs') != ''
         run: |
@@ -3121,6 +3124,24 @@ jobs:
           set -euo pipefail
           npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
           node packages/sim/check-worlds-open.mjs gh-pages
+          # The pages draw with WebGL; the headless browser draws it with SwiftShader.
+          export PLAYWRIGHT_MODULE="$PWD/packages/sim/node_modules/playwright-core"
+          export PLAYWRIGHT_CHROMIUM_ARGS="--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
+          node packages/sim/check-static.mjs gh-pages
+          inputs="${RUNNER_TEMP:?}/sim-inputs"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+            -keyout "$RUNNER_TEMP/sim-key.pem" -out "$RUNNER_TEMP/sim-cert.pem" 2>/dev/null
+          node packages/sim/serve.mjs "$inputs/ocean_web" gh-pages/library "$inputs/generated" \
+            --runtime "$RUNNER_TEMP/sim-runtime/city-runtime" --cert "$RUNNER_TEMP/sim-cert.pem" --key "$RUNNER_TEMP/sim-key.pem" \
+            > "$RUNNER_TEMP/sim-serve.log" 2>&1 &
+          serving=$!
+          trap 'kill "$serving"' EXIT
+          for _ in $(seq 120); do grep -q '^Open ' "$RUNNER_TEMP/sim-serve.log" && break; kill -0 "$serving"; sleep 1; done
+          grep -q '^Open ' "$RUNNER_TEMP/sim-serve.log"
+          # The development server's certificate, made above, is trusted for these three only.
+          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-shell.mjs "$inputs/ocean_web" https://127.0.0.1:4173/sim/
+          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city.mjs https://127.0.0.1:4173/sim/
+          NODE_TLS_REJECT_UNAUTHORIZED=0 node packages/sim/check-city-rooms.mjs https://127.0.0.1:4173/sim/
           EOF
 
       - name: Upload WASM artifact

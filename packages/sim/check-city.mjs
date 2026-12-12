@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {requireWebGL2} from './webgl-probe.mjs';
 
 // Chooses City on the setup page, starts it, and drives the Defender with the
 // keyboard. The drive is judged on the model's outputs as the page reports
@@ -12,6 +13,12 @@ const browser = await chromium.launch({
   // The page draws with WebGL; a headless browser may need to be told how.
   args: (process.env.PLAYWRIGHT_CHROMIUM_ARGS ?? '').split(' ').filter(Boolean),
 });
+try {
+  await requireWebGL2(browser);
+} catch (error) {
+  await browser.close();
+  throw error;
+}
 try {
   const context = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 960, height: 600}});
   const page = await context.newPage();
