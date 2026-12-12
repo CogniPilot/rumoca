@@ -632,6 +632,20 @@
       }
     },
     {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMR_CurrentSource",
+      "kind": "reference_failure",
+      "reason": "Only the ComplexMath.arg channel of the orientation-0 stator converter of the transient machine is non-high (3182 of 3183 channels high). OMC folds it to 0: in OMC's own result V_m.im is identically 0 while V_m.re is negative on about half the samples, where atan2(0, x) is pi, so the reference angle contradicts the reference's own components. Rumoca's angle is atan2 of its components. The same OMC behaviour is recorded for the FundamentalWave machine examples and SMPM_Mains above; this is not strict-high credit.",
+      "evidence": {
+        "facts": [
+          "CI run 48884674580 on #974 at 4520088b9 (merge commit 9a2b48cfb): 3182 high and 1 deviating channel, smr.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, mean error 1.5696 rad and max error pi, with OMC's reference range and magnitude 0",
+          "OMC a96aa1a-cmake result, stopTime 2, 202 samples: V_m.im identically 0, V_m.re < 0 in 102 samples (for example -89.41 at t = 0.5 and -69.13 at t = 2), arg_V_m 0.0 in every sample",
+          "the reference angle differs from atan2(V_m.im, V_m.re) of the reference itself in exactly those 102 of 202 samples; pi times that fraction (1.586 rad) is close to the reported time-averaged mean error of 1.5696 rad",
+          "Rumoca at 4520088b9 (BDF), stopTime 2, 201 samples: arg_V_m equals atan2(V_m.im, V_m.re) of its own trace at every sample, so it is pi in the 101 samples where V_m.re < 0"
+        ],
+        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMR_CurrentSource"
+      }
+    },
+    {
       "model_name": "Modelica.Mechanics.MultiBody.Examples.Rotational3DEffects.BevelGear1D",
       "kind": "reference_failure",
       "reason": "The default OMC trajectory is not converged under integration refinement: at t=1 s, revolute1.phi is 72.3016881 rad at 1e-6, 48.8580302 at 1e-9, and 48.1459607 at 1e-12. At 1e-12, changing only its fixed initial angle by 1e-8 rad changes the endpoint by 7.1132384 rad. Rumoca and OMC agree on all 5020 state derivatives evaluated at 502 identical OMC points (maximum abs(error)/max(1,abs(reference)) is 1.45e-11), separating equation evaluation from trajectory sensitivity. One default-tolerance OMC trajectory cannot identify pointwise refinement for this sensitive drive train; invariant and sensitivity analysis remain outstanding, and this exclusion is not strict-high certification. Reproduction, source/trace digests, and limitations are recorded in the MultiBody coverage ledger.",
