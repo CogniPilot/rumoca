@@ -1,0 +1,84 @@
+{
+ "collections": [
+  {
+   "name": "Red Sea shipwreck scans (Yatush, Satil)",
+   "license": "CC-BY-4.0",
+   "credit": "Adapted from photogrammetric surveys by the University of Haifa's VISEAON – Treibitz Marine Imaging Lab (Yatush also credits Dmitry Churilov, IUI Eilat), CC BY 4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  }
+ ],
+ "entries": [
+  {
+   "name": "red-sea/yatush/dive.glb",
+   "home": "resources",
+   "path": "modelica/Rumoca/Marine/Resources/Wrecks/yatush/dive.glb",
+   "sha256": "aa7e64f54f86d90e107855fd08f5fa4e003df0dcb709696fd617d12b34893184",
+   "bytes": 3164616,
+   "license": "CC-BY-4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  },
+  {
+   "name": "red-sea/yatush/far.glb",
+   "home": "resources",
+   "path": "modelica/Rumoca/Marine/Resources/Wrecks/yatush/far.glb",
+   "sha256": "0412f9e99a3a9d62bb3a4c1c00523a5d73db9fa93df7badecef29e0c12feaff9",
+   "bytes": 312320,
+   "license": "CC-BY-4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  },
+  {
+   "name": "red-sea/yatush/collision.glb",
+   "home": "resources",
+   "path": "modelica/Rumoca/Marine/Resources/Wrecks/yatush/collision.glb",
+   "sha256": "83d7bb17c1ba846a4e272306d8c1831496932c835823866ffb7acf06be2792cb",
+   "bytes": 103748,
+   "license": "CC-BY-4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  },
+  {
+   "name": "red-sea/yatush/collision.json",
+   "home": "resources",
+   "path": "modelica/Rumoca/Marine/Resources/Wrecks/yatush/collision.json",
+   "sha256": "7842bf08b52557da62b270dec20410face40d4ae704b09e9751b82cd463074ef",
+   "bytes": 222445,
+   "license": "CC-BY-4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  },
+  {
+   "name": "red-sea/satil/dive.glb",
+   "home": "resources",
+   "path": "modelica/Rumoca/Marine/Resources/Wrecks/satil/dive.glb",
+   "sha256": "7d39ff3ba4d4ba2aadd08b122d7ea23545dbf8df805ecc782d97dc103dcc8f3b",
+   "bytes": 2801208,
+   "license": "CC-BY-4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  },
+  {
+   "name": "red-sea/satil/far.glb",
+   "home": "resources",
+   "path": "modelica/Rumoca/Marine/Resources/Wrecks/satil/far.glb",
+   "sha256": "4554315db412c313840f661c6d6a44bcb477d32003fcfc6162491b529a091cb4",
+   "bytes": 129700,
+   "license": "CC-BY-4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  },
+  {
+   "name": "red-sea/satil/collision.glb",
+   "home": "resources",
+   "path": "modelica/Rumoca/Marine/Resources/Wrecks/satil/collision.glb",
+   "sha256": "61e2769fcf6fcca01ba2d7f7a7710d1bc9d06234703e644b334fc1a338355c5c",
+   "bytes": 106820,
+   "license": "CC-BY-4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  },
+  {
+   "name": "red-sea/satil/collision.json",
+   "home": "resources",
+   "path": "modelica/Rumoca/Marine/Resources/Wrecks/satil/collision.json",
+   "sha256": "e3e32e868a9384a8daabd49f88d2e46e1a8b5eff62c9abf5d3b510ebc7cc8c9e",
+   "bytes": 229312,
+   "license": "CC-BY-4.0",
+   "attribution": "modelica/Rumoca/Marine/Resources/Wrecks/ATTRIBUTION.md"
+  }
+ ]
+}

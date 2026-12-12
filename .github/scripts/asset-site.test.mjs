@@ -109,3 +109,42 @@ test('only a push to main deploys the asset site, and it names a missing setting
   assert.match(job, /node packages\/asset-site\/build\.mjs packages\/asset-site\/dist\n/);
   assert.match(origin, /^https:\/\/rumoca-assets\.[a-z0-9-]+\.workers\.dev$/);
 });
+
+test('every library file the asset manifest names is there, with its bytes, digest, sums line and attribution', async () => {
+  const { loadManifest, resourceProblems } = await import('../../packages/asset-site/resources.mjs');
+  const manifest = loadManifest();
+  const resources = manifest.entries.filter(entry => entry.home === 'resources');
+  assert.ok(resources.length > 0);
+  assert.deepEqual(resourceProblems(manifest), []);
+  // The library ships what a model reads; the site holds only generated outputs.
+  for (const entry of resources) assert.match(entry.path, /^modelica\//, entry.name);
+  assert.deepEqual(manifest.entries.filter(entry => entry.home === 'site' && entry.kind !== 'generated'), []);
+});
+
+test('the resources check names each way a library file can be wrong', async () => {
+  const { resourceProblems } = await import('../../packages/asset-site/resources.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'rumoca-asset-resources-'));
+  try {
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(join(root, 'lib/w'), { recursive: true });
+    const bytes = Buffer.from('mesh');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    writeFileSync(join(root, 'lib/w/a.glb'), bytes);
+    writeFileSync(join(root, 'lib/ATTRIBUTION.md'), 'credit');
+    writeFileSync(join(root, 'lib/SHA256SUMS'), sha256 + '  w/a.glb\n');
+    const entry = { name: 'w/a.glb', home: 'resources', path: 'lib/w/a.glb', sha256, bytes: 4, license: 'CC-BY-4.0', attribution: 'lib/ATTRIBUTION.md' };
+    const problems = change => resourceProblems({ entries: [{ ...entry, ...change }] }, root);
+    assert.deepEqual(problems({}), []);
+    assert.match(problems({ path: 'lib/w/b.glb' }).join(), /w\/a\.glb: lib\/w\/b\.glb is missing from the library/);
+    assert.match(problems({ sha256: '0'.repeat(64) }).join(), /has SHA-256 [0-9a-f]{64}, not 0{64}/);
+    assert.match(problems({ bytes: 5 }).join(), /is 4 bytes, not 5/);
+    assert.match(problems({ license: undefined }).join(), /names no license/);
+    assert.match(problems({ attribution: 'lib/w/NOTICE.md' }).join(), /its attribution lib\/w\/NOTICE\.md is missing/);
+    writeFileSync(join(root, 'lib/SHA256SUMS'), '');
+    assert.match(problems({}).join(), /lib\/SHA256SUMS does not list [0-9a-f]{64}  w\/a\.glb/);
+    rmSync(join(root, 'lib/SHA256SUMS'));
+    assert.match(problems({}).join(), /lib\/SHA256SUMS is missing/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
