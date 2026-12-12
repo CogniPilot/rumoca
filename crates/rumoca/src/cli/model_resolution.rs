@@ -71,6 +71,7 @@ pub(crate) fn compiler_for_source(
         .model(&model)
         .verbose(verbose)
         .retain_parameter_guards(options.retain_parameter_guards)
+        .numerics(options.numerics)
         .source_roots(&source_roots);
     Ok((compiler, model))
 }

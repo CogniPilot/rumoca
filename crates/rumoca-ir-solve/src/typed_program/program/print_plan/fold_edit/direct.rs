@@ -25,6 +25,14 @@ struct Conditional {
     no: FoldEdit,
 }
 
+impl Trace {
+    /// The traced registers, from the output store's source back to the
+    /// last one before the carried input: each keeps the carry's storage.
+    pub(super) fn registers(&self) -> &[usize] {
+        &self.registers
+    }
+}
+
 pub(super) fn trace(
     program: &TypedProgram,
     uses: &RegisterUses,

@@ -72,6 +72,11 @@ pub(super) struct DifferentiationFacts {
     additive_values: lifted_values::AdditiveValueFacts,
     pub(super) derivative_definitions: Vec<Option<ExplicitDerivativeDefinition>>,
     pub(super) algebraic_definitions: Vec<Option<u32>>,
+    /// Per variable ordinal: the causal definition `CausalDefinitions` derived
+    /// for an algebraic, before `alternative_definitions::complete` adds the
+    /// alternative ones to `algebraic_definitions`. A holonomic lift may only
+    /// differentiate a causal definition (`causal_definition`).
+    causal_definitions: Vec<Option<u32>>,
     /// Per variable ordinal: an event holds it, so no continuous causal
     /// definition may be differentiated for it (`CausalDefinitions`).
     event_held: Vec<bool>,
@@ -96,7 +101,7 @@ impl DifferentiationFacts {
         #[cfg(test)]
         FACT_COLLECTIONS.with(|count| count.set(count.get() + 1));
         let causal = CausalDefinitions::derive(view);
-        let algebraic_definitions = view
+        let algebraic_definitions: Vec<Option<u32>> = view
             .variables()
             .map(|(id, variable)| {
                 (variable.role() == dae::VariableRole::Algebraic)
@@ -109,6 +114,7 @@ impl DifferentiationFacts {
             equalities: SystemEqualities::collect(view),
             additive_values: lifted_values::AdditiveValueFacts::collect(view),
             derivative_definitions: explicit_derivative_definitions(view),
+            causal_definitions: algebraic_definitions.clone(),
             algebraic_definitions,
             event_held: view
                 .variables()
@@ -1231,7 +1237,7 @@ fn causal_definition<'dae>(
             {
                 return None;
             }
-            (facts.algebraic_definitions[algebraic.index() as usize] == Some(value.index()))
+            (facts.causal_definitions[algebraic.index() as usize] == Some(value.index()))
                 .then_some((algebraic, value))
         })
 }

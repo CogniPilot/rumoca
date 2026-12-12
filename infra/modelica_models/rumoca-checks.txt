@@ -21,6 +21,7 @@ dae Rumoca.Worlds.City.DefenderDrive -
 sim Rumoca.Tests.StrapdownEstimatorInterfaceTests 0.02
 sim Rumoca.Tests.StrapdownGpsSeedTests 0.02
 sim Rumoca.Tests.StrapdownGpsSeedTimestampTests 0.02
+sim Rumoca.Tests.SailingTacticsTests 0.0
 galec Rumoca.Systems.FixedWing.Cubs2.OuterLoop -
 dae Rumoca.Systems.FixedWing.Cubs2.AvionicsPlant -
 dae Rumoca.Systems.FixedWing.Cubs2.AvionicsSystem -

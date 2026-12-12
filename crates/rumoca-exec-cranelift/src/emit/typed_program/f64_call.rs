@@ -286,7 +286,7 @@ impl TableCompiler {
         builder.switch_to_block(entry);
         builder.seal_block(entry);
         let parameters = builder.block_params(entry).to_vec();
-        scratch::enter(&mut builder);
+        let _frame = scratch::enter(&mut builder);
         let layout = ProgramLayout::new(
             owner.body(),
             (owner.inputs().len(), owner.outputs().len()),
@@ -300,6 +300,7 @@ impl TableCompiler {
             owner.inputs(),
             slots,
         )?;
+        let trial_faults = table.trial_fault_codes(owner);
         let mut lowerer = ProgramLowerer {
             scalar_values: vec![None; layout.registers.len()],
             scalar_forwarding: Some(scalar_forwarding::ScalarForwarding::default()),
@@ -319,14 +320,17 @@ impl TableCompiler {
             operation: std::ptr::null(),
             observation: None,
             table: Some(table),
+            trial_faults: &trial_faults,
+            observation_records: &[],
             inline_depth: 0,
             bound_bodies: &mut self.bound_bodies,
             input_placement: Some(placement),
             output_placement: None,
+            issued_fold_carry: Vec::new(),
         };
         lowerer.lower(owner.body())?;
         status::succeed(&mut builder);
-        builder.finalize();
+        scratch::finalize(builder);
         self.module.queue_function(function, &mut context)?;
         self.module.clear_context(&mut context);
         Ok(function)

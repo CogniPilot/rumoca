@@ -55,9 +55,12 @@ mod scalar_types;
 pub(super) use scalar_types::{
     declared_parameter_value, effective_function_scalar_type, effective_variable_scalar_type,
 };
+mod slice_bound_parameters;
 mod source_balance;
 mod structural_selections;
 mod structured_families;
+mod unevaluated_calls;
+pub use unevaluated_calls::UnevaluatedCallEquation;
 mod unexecuted_branches;
 mod when_chains;
 mod when_elements;
@@ -250,6 +253,8 @@ pub(super) struct Analysis {
     pub(super) evaluable_parameters: HashSet<VarName>,
     /// The owners whose folded guards fixed parameters at translation.
     pub(super) structural_selections: Vec<StructuralSelection>,
+    /// Function-call equations (MLS §8.3) whose function is not evaluated.
+    pub(super) unevaluated_calls: Vec<UnevaluatedCallEquation>,
     /// The one-based id of each native table handle, computed once.
     pub(super) native_table_ids: HashMap<VarName, u64>,
     /// Discrete coordinates whose initialization-instant value an initial
@@ -694,6 +699,19 @@ impl PlannedRole {
 
 pub(super) struct RecordEquationPlan {
     pub(super) fields: Vec<RecordEquationFieldPlan>,
+    pub(super) aggregate: RecordAggregate,
+}
+
+/// The values an equation's aggregate projections read.
+pub(super) enum RecordAggregate {
+    /// The right side, lowered once; [`RecordEquationFieldValue::AggregateProjection`]
+    /// starts at its root.
+    Whole,
+    /// Record values the equation holds as separate expressions (the calls of
+    /// a record-value array literal on either side, or the one value of a
+    /// `fill`), each lowered once;
+    /// [`RecordEquationFieldValue::ValueProjection`] names one by position.
+    Values(Vec<Expression>),
 }
 
 pub(super) struct RecordEquationFieldPlan {
@@ -703,6 +721,11 @@ pub(super) struct RecordEquationFieldPlan {
 
 pub(super) enum RecordEquationFieldValue {
     AggregateProjection(Box<[RecordProjectionStep]>),
+    /// A projection of the plan's `value`-th [`RecordAggregate::Values`] entry.
+    ValueProjection {
+        value: usize,
+        projection: Box<[RecordProjectionStep]>,
+    },
     Coordinate(VarName),
 }
 
@@ -711,7 +734,9 @@ pub(super) fn analyze_prepared_model(
     options: crate::ToDaeOptions,
 ) -> Result<(Cow<'_, flat::Model>, Analysis), ToDaeError> {
     let (prepared, bindings) = algorithm_coordinates::prepared_flat(flat, options)?;
-    let analysis = analyze_with_bindings(prepared.as_ref(), bindings, options)?;
+    let (prepared, unevaluated_calls) = unevaluated_calls::split_unevaluated_calls(prepared);
+    let mut analysis = analyze_with_bindings(prepared.as_ref(), bindings, options)?;
+    analysis.unevaluated_calls = unevaluated_calls;
     Ok((prepared, analysis))
 }
 
@@ -858,6 +883,7 @@ fn analyze_with_bindings(
         initial_parameters: initial.algorithms.parameters,
         evaluable_parameters: evaluable,
         structural_selections,
+        unevaluated_calls: Vec::new(),
         native_table_ids: super::native_tables::native_table_ids(flat),
         initial_discrete_values: initial.algorithms.discrete_values,
         initial_algorithm_assertions: initial.algorithms.assertions,

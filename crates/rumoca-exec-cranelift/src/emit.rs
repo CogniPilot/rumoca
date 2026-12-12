@@ -43,7 +43,9 @@ mod register_storage;
 mod register_storage_tests;
 mod scratch;
 #[cfg(test)]
-pub(crate) use scratch::elided_frames_on_this_thread;
+pub(crate) use scratch::{
+    elided_frames_on_this_thread, grown_chunks_on_this_thread, growth_calls_on_this_thread,
+};
 mod selected_jvp;
 mod selected_residual;
 mod status;
@@ -502,7 +504,35 @@ pub(crate) struct CompiledJacobianRows {
     _module: OwnedJitModule,
 }
 
+impl CompiledResidualRows {
+    /// The first-chunk size of each entry: per-program or batch entries, then
+    /// the whole-call batches.
+    #[cfg(test)]
+    pub(crate) fn first_chunk_cells(&self) -> Vec<usize> {
+        self.jits
+            .iter()
+            .chain(&self.whole_jits)
+            .map(|jit| jit.scratch.first_chunk_cells())
+            .collect()
+    }
+}
+
 impl CompiledJacobianRows {
+    /// The first-chunk size of each entry: the per-program rows, then the
+    /// whole-call batches.
+    #[cfg(test)]
+    pub(crate) fn first_chunk_cells(&self) -> Vec<usize> {
+        let batches = self.whole.iter().filter_map(|entry| match entry {
+            JacobianWholeEntry::Batch { scratch, .. } => Some(scratch.first_chunk_cells()),
+            JacobianWholeEntry::Row(_) => None,
+        });
+        self.rows
+            .iter()
+            .map(|row| row.scratch.first_chunk_cells())
+            .chain(batches)
+            .collect()
+    }
+
     /// Run `call` with `tables` installed when these rows can read them.
     fn with_tables<R>(&self, tables: &[ExternalTableData], call: impl FnOnce() -> R) -> R {
         if self.reads_external_tables {
@@ -850,7 +880,34 @@ fn compile_residual_rows_attached(
     })
 }
 
-type PendingResidual = (ResidualFuncIds, usize, usize, usize);
+/// A compiled residual entry: its functions, register count, output range
+/// and first frame-stack chunk.
+type PendingResidual = (ResidualFuncIds, usize, usize, usize, u64);
+
+/// The issued call-table reservation every entry compiled against
+/// `pure_calls` adds to its own frame bound.
+fn calls_reservation(pure_calls: Option<&typed_program::CompiledPureCallTable>) -> u64 {
+    pure_calls.map_or(0, |calls| {
+        calls.expansion_source().largest_frame_reservation()
+    })
+}
+
+/// The Solve IR frame form a row kind compiles its programs in.
+const fn frame_form(kind: RowKind) -> rumoca_ir_solve::SolveFrameForm {
+    match kind {
+        RowKind::JacobianV => rumoca_ir_solve::SolveFrameForm::Tangent,
+        _ => rumoca_ir_solve::SolveFrameForm::Value,
+    }
+}
+
+/// The first frame-stack chunk of an entry whose one native function runs
+/// `rows` as `kind`: their issued frame bounds (`frame_cells_bound`) plus
+/// the call-table reservation.
+fn entry_frame_cells<R: AsRef<[LinearOp]>>(rows: &[R], kind: RowKind, reservation: u64) -> u64 {
+    rows.iter()
+        .map(|row| rumoca_ir_solve::frame_cells_bound(row.as_ref(), frame_form(kind)))
+        .fold(reservation, u64::saturating_add)
+}
 
 fn compile_residual_functions(
     emitter: &mut CraneliftEmitter,
@@ -861,6 +918,7 @@ fn compile_residual_functions(
     let mut pending = Vec::new();
     let mut row_start = 0usize;
     let mut output_start = 0usize;
+    let reservation = calls_reservation(emitter.pure_calls.as_deref());
     if selected_residual::has_shared_conditional_owner(rows) {
         let output_count = plans.iter().map(RowPlan::output_count).sum();
         let func_id = emitter.compile_row_batch(rows, RowKind::Residual)?;
@@ -869,6 +927,7 @@ fn compile_residual_functions(
             0,
             output_start,
             output_count,
+            entry_frame_cells(rows, RowKind::Residual, reservation),
         ));
         output_start = output_start.saturating_add(output_count);
         row_start = rows.len();
@@ -881,6 +940,7 @@ fn compile_residual_functions(
                 plans[row_start].register_count(),
                 output_start,
                 output_count,
+                entry_frame_cells(&rows[row_start..=row_start], RowKind::Residual, reservation),
             ));
             output_start += output_count;
             row_start += 1;
@@ -908,6 +968,7 @@ fn compile_residual_functions(
             0,
             output_start,
             output_count,
+            entry_frame_cells(&rows[row_start..row_end], RowKind::Residual, reservation),
         ));
         output_start += output_count;
         row_start = row_end;
@@ -935,7 +996,7 @@ fn finalize_residual_jits(
     pending: Vec<PendingResidual>,
 ) -> Result<Vec<CompiledResidualJit>, CompileError> {
     let mut jits = checked_vec_with_capacity(pending.len(), "compiled residual batches")?;
-    for (func_ids, register_count, output_start, output_count) in pending {
+    for (func_ids, register_count, output_start, output_count, frame_cells) in pending {
         let jit = match func_ids {
             ResidualFuncIds::Whole(func_id) => {
                 ResidualJit::Whole(finalized_residual_fn(module, func_id)?)
@@ -951,7 +1012,7 @@ fn finalize_residual_jits(
         jits.push(CompiledResidualJit {
             usage: Default::default(),
             jit,
-            scratch: Default::default(),
+            scratch: scratch::ScratchOwner::with_first_chunk(frame_cells),
             register_count,
             output_start,
             output_count,
@@ -1087,10 +1148,15 @@ fn compile_assignment_schedule_slices(
         .into_iter()
         .map(|function| finalized_assignment_schedule_fn(&emitter.module, function))
         .collect::<Result<_, _>>()?;
+    let frame_cells = entry_frame_cells(
+        rows,
+        RowKind::Residual,
+        calls_reservation(pure_calls.as_deref()),
+    );
     Ok(CompiledAssignmentSchedule {
         _pure_calls: pure_calls,
         slices,
-        scratch: Default::default(),
+        scratch: scratch::ScratchOwner::with_first_chunk(frame_cells),
         input_requirements,
         required_y_len,
         rows: rows.len(),
@@ -1131,18 +1197,24 @@ fn compile_jacobian_rows_attached(
     let whole_ids = compile_jacobian_whole(&mut emitter, rows, &func_ids)?;
     finalize_jit_module(&mut emitter.module)?;
     let input_requirements = input_requirements_for_plans(&plans);
+    let reservation = calls_reservation(emitter.pure_calls.as_deref());
     let mut compiled_rows = checked_vec_with_capacity(rows.len(), "compiled Jacobian rows")?;
-    for ((plan, func_id), _source) in plans.into_iter().zip(func_ids).zip(rows) {
+    for ((plan, func_id), source) in plans.into_iter().zip(func_ids).zip(rows) {
         let jit = finalized_jacobian_fn(&emitter.module, func_id)?;
         compiled_rows.push(CompiledJacobianRow {
             usage: Default::default(),
             plan,
             jit,
-            scratch: Default::default(),
+            scratch: scratch::ScratchOwner::with_first_chunk(entry_frame_cells(
+                std::slice::from_ref(source),
+                RowKind::JacobianV,
+                reservation,
+            )),
             #[cfg(test)]
-            interpreter_supported: !row_uses_pure_calls(_source),
+            interpreter_supported: !row_uses_pure_calls(source),
         });
     }
+    let sources = rows;
     let mut whole = Vec::with_capacity(whole_ids.len());
     let mut output_start = 0usize;
     for (rows, func_id) in whole_ids {
@@ -1154,7 +1226,11 @@ fn compile_jacobian_rows_attached(
             Some(func_id) => JacobianWholeEntry::Batch {
                 usage: Default::default(),
                 jit: finalized_jacobian_fn(&emitter.module, func_id)?,
-                scratch: Default::default(),
+                scratch: scratch::ScratchOwner::with_first_chunk(entry_frame_cells(
+                    &sources[rows.clone()],
+                    RowKind::JacobianV,
+                    reservation,
+                )),
                 rows,
                 output_start,
                 output_count,
@@ -1684,7 +1760,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let y_ptr = params[0];
             let p_ptr = params[1];
             let t_value = params[2];
@@ -1728,7 +1804,7 @@ impl CraneliftEmitter {
             lower.copy_stack_to_pointer(result, results_ptr, program.result_count)?;
             status::succeed(lower.fb);
             drop(lower);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(function, &mut context)?;
         self.module.clear_context(&mut context);
@@ -1773,7 +1849,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let y_ptr = params[0];
             let p_ptr = params[1];
             let t_value = params[2];
@@ -1830,7 +1906,7 @@ impl CraneliftEmitter {
             lower.copy_stack_to_pointer(carried, carried_ptr, program.carried_count)?;
             status::succeed(lower.fb);
             drop(lower);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(function, &mut context)?;
         self.module.clear_context(&mut context);
@@ -1891,7 +1967,7 @@ impl CraneliftEmitter {
             fb.seal_block(entry);
 
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let y_ptr = params[0];
             let p_ptr = params[1];
             let t_value = params[2];
@@ -1940,10 +2016,9 @@ impl CraneliftEmitter {
             count_lowered_program_body();
             row_lower.lower_row_outputs(row, out_ptr)?;
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
 
-        scratch::elide_unused_frame(&mut context.func);
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
         Ok(func_id)
@@ -2075,7 +2150,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let (y_ptr, p_ptr, t_value) = (params[0], params[1], params[2]);
             let (v_ptr, out_ptr) = if kind.has_seed() {
                 (Some(params[3]), params[4])
@@ -2125,7 +2200,7 @@ impl CraneliftEmitter {
                 output_base += ScalarProgramBlock::program_output_count(row);
             }
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
@@ -2161,7 +2236,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let mut regs = HashMap::new();
             let mut loaded_y = HashMap::new();
             let mut loaded_p = HashMap::new();
@@ -2197,7 +2272,7 @@ impl CraneliftEmitter {
             };
             row_lower.lower_row_outputs_from(chunk, params[3], output_base)?;
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
@@ -2262,7 +2337,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let (y_ptr, p_ptr, t_value) = (params[0], params[1], params[2]);
             let flags = MemFlags::new();
             let mut target_offset = 0usize;
@@ -2313,7 +2388,7 @@ impl CraneliftEmitter {
                 target_offset += output_count;
             }
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);

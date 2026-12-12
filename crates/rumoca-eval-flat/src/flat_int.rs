@@ -33,7 +33,11 @@ pub fn try_eval_flat_expr_i64(
     if depth > MAX_EVAL_DEPTH {
         return None;
     }
-    let environment = StructuralBindings { flat, depth };
+    let environment = StructuralBindings {
+        flat,
+        depth,
+        memo: None,
+    };
     match crate::constant::eval_expr(expr, &environment).ok()? {
         crate::constant::Value::Integer(value) => Some(value),
         _ => None,
@@ -43,33 +47,146 @@ pub fn try_eval_flat_expr_i64(
 struct StructuralBindings<'a> {
     flat: &'a flat::Model,
     depth: u8,
+    memo: Option<&'a Memo>,
 }
 
-impl StructuralBindings<'_> {
+/// Binding values already evaluated, one cell per flat variable, so a binding
+/// read by many others (`w[i]` reading `wall[i]` for each `i`) is evaluated
+/// once and borrowed afterwards.
+///
+/// A value is stored with the binding-chain depth it needed, and a lookup
+/// returns it only where that chain still fits under [`MAX_EVAL_DEPTH`], so
+/// the outcome of every lookup is the same as evaluating it afresh. A result
+/// that met the depth limit or a cycle is not stored.
+struct Memo {
+    cells: Vec<std::cell::OnceCell<Memoized>>,
+    in_progress: std::cell::RefCell<rustc_hash::FxHashSet<usize>>,
+    /// Whether the evaluation now running met the depth limit or a cycle.
+    limit_met: std::cell::Cell<bool>,
+    /// Deepest binding chain below the evaluation now running.
+    chain: std::cell::Cell<u8>,
+}
+
+enum Memoized {
+    /// The value and the length of the binding chain it read, itself included.
+    Value(crate::constant::Value, u8),
+    /// Not structurally constant at any depth.
+    Never,
+}
+
+impl Memo {
+    fn new(flat: &flat::Model) -> Self {
+        Self {
+            cells: (0..flat.variables.len())
+                .map(|_| std::cell::OnceCell::new())
+                .collect(),
+            in_progress: Default::default(),
+            limit_met: std::cell::Cell::new(false),
+            chain: std::cell::Cell::new(0),
+        }
+    }
+
+    fn note_chain(&self, length: u8) {
+        self.chain.set(self.chain.get().max(length));
+    }
+}
+
+fn structurally_eligible(variable: &flat::Variable) -> bool {
+    matches!(
+        variable.variability,
+        rumoca_core::Variability::Constant(_) | rumoca_core::Variability::Parameter(_)
+    ) && !variable.evaluate_refused
+        && variable.fixed_uniform() != Some(false)
+}
+
+impl<'a> StructuralBindings<'a> {
+    fn deeper(&self) -> Self {
+        Self {
+            flat: self.flat,
+            depth: self.depth + 1,
+            memo: self.memo,
+        }
+    }
+
     fn value(&self, variable: &flat::Variable) -> Option<crate::constant::Value> {
-        if self.depth >= MAX_EVAL_DEPTH
-            || !matches!(
-                variable.variability,
-                rumoca_core::Variability::Constant(_) | rumoca_core::Variability::Parameter(_)
-            )
-            || variable.evaluate_refused
-            || variable.fixed_uniform() == Some(false)
-        {
+        if self.depth >= MAX_EVAL_DEPTH || !structurally_eligible(variable) {
             return None;
         }
         let binding = variable.binding.as_ref()?;
-        let next = Self {
-            flat: self.flat,
-            depth: self.depth + 1,
-        };
-        crate::constant::eval_expr_with_span(binding, &next, variable.source_span).ok()
+        crate::constant::eval_expr_with_span(binding, &self.deeper(), variable.source_span).ok()
+    }
+
+    /// The value of the variable at `index`, borrowed from the memo; the
+    /// same outcome as [`Self::value`].
+    fn memoized(
+        &self,
+        memo: &'a Memo,
+        index: usize,
+    ) -> Option<std::borrow::Cow<'a, crate::constant::Value>> {
+        let (_, variable) = self.flat.variables.get_index(index)?;
+        if !structurally_eligible(variable) {
+            return None;
+        }
+        let binding = variable.binding.as_ref()?;
+        if let Some(stored) = memo.cells[index].get() {
+            return self.admit(memo, stored).map(std::borrow::Cow::Borrowed);
+        }
+        if self.depth >= MAX_EVAL_DEPTH || memo.in_progress.borrow().contains(&index) {
+            memo.limit_met.set(true);
+            return None;
+        }
+        memo.in_progress.borrow_mut().insert(index);
+        let outer_limit = memo.limit_met.replace(false);
+        let outer_chain = memo.chain.replace(0);
+        let result =
+            crate::constant::eval_expr_with_span(binding, &self.deeper(), variable.source_span);
+        let limit_met = memo.limit_met.get();
+        let length = memo.chain.get() + 1;
+        memo.in_progress.borrow_mut().remove(&index);
+        memo.limit_met.set(outer_limit || limit_met);
+        memo.chain.set(outer_chain);
+        if limit_met {
+            // Not stored: a shallower start could take another path.
+            memo.note_chain(length);
+            return result.ok().map(std::borrow::Cow::Owned);
+        }
+        let stored = memo.cells[index].get_or_init(|| match result {
+            Ok(value) => Memoized::Value(value, length),
+            Err(_) => Memoized::Never,
+        });
+        self.admit(memo, stored).map(std::borrow::Cow::Borrowed)
+    }
+
+    fn admit(&self, memo: &Memo, stored: &'a Memoized) -> Option<&'a crate::constant::Value> {
+        match stored {
+            Memoized::Never => None,
+            Memoized::Value(value, length) if self.depth + length <= MAX_EVAL_DEPTH => {
+                memo.note_chain(*length);
+                Some(value)
+            }
+            Memoized::Value(..) => {
+                memo.limit_met.set(true);
+                None
+            }
+        }
+    }
+
+    fn lookup(
+        &self,
+        name: &rumoca_core::VarName,
+    ) -> Option<std::borrow::Cow<'a, crate::constant::Value>> {
+        match self.memo {
+            Some(memo) => self.memoized(memo, self.flat.variables.get_index_of(name)?),
+            None => self
+                .value(self.flat.variables.get(name)?)
+                .map(std::borrow::Cow::Owned),
+        }
     }
 }
 
 impl crate::constant::EvalEnvironment for StructuralBindings<'_> {
     fn get_value(&self, name: &str) -> Option<std::borrow::Cow<'_, crate::constant::Value>> {
-        self.value(self.flat.variables.get(&rumoca_core::VarName::new(name))?)
-            .map(std::borrow::Cow::Owned)
+        self.lookup(&rumoca_core::VarName::new(name))
     }
 
     fn get_reference_value(
@@ -83,7 +200,7 @@ impl crate::constant::EvalEnvironment for StructuralBindings<'_> {
         {
             return None;
         }
-        self.value(variable).map(std::borrow::Cow::Owned)
+        self.lookup(name.var_name())
     }
 
     fn get_enum(&self, _name: &str) -> Option<&(String, String)> {
@@ -119,7 +236,11 @@ pub fn try_eval_flat_expr_f64(
     if depth > MAX_EVAL_DEPTH {
         return None;
     }
-    let environment = StructuralBindings { flat, depth };
+    let environment = StructuralBindings {
+        flat,
+        depth,
+        memo: None,
+    };
     match crate::constant::eval_expr(expr, &environment).ok()? {
         crate::constant::Value::Real(value) => Some(value),
         crate::constant::Value::Integer(value) => Some(value as f64),
@@ -172,7 +293,13 @@ pub fn eval_size_call_i64(
 /// only such values may legally appear in a subscript that has to be folded at
 /// compile time.
 pub fn structural_integer_value(var: &flat::Variable, flat: &flat::Model) -> Option<i64> {
-    match (StructuralBindings { flat, depth: 0 }).value(var)? {
+    match (StructuralBindings {
+        flat,
+        depth: 0,
+        memo: None,
+    })
+    .value(var)?
+    {
         crate::constant::Value::Integer(value) => Some(value),
         _ => None,
     }
@@ -196,7 +323,13 @@ pub fn structural_integer_vector(var: &flat::Variable, flat: &flat::Model) -> Op
     if var.dims.len() != 1 || declared_non_integer(var, flat) {
         return None;
     }
-    match (StructuralBindings { flat, depth: 0 }).value(var)? {
+    match (StructuralBindings {
+        flat,
+        depth: 0,
+        memo: None,
+    })
+    .value(var)?
+    {
         crate::constant::Value::Array(items) => items
             .iter()
             .map(|item| match item {
@@ -205,5 +338,62 @@ pub fn structural_integer_vector(var: &flat::Variable, flat: &flat::Model) -> Op
             })
             .collect(),
         _ => None,
+    }
+}
+
+/// [`structural_integer_value`] and [`structural_integer_vector`] for many
+/// variables of one model, each binding evaluated at most once across all of
+/// them. A pass that asks about every variable uses this: asked afresh, a
+/// binding read by `n` others (`w[i] = f(wall[i])` for each `i`) is evaluated
+/// `n` times.
+pub struct StructuralValues<'a> {
+    flat: &'a flat::Model,
+    memo: Memo,
+}
+
+impl<'a> StructuralValues<'a> {
+    pub fn new(flat: &'a flat::Model) -> Self {
+        Self {
+            flat,
+            memo: Memo::new(flat),
+        }
+    }
+
+    fn value(
+        &self,
+        name: &rumoca_core::VarName,
+    ) -> Option<std::borrow::Cow<'_, crate::constant::Value>> {
+        StructuralBindings {
+            flat: self.flat,
+            depth: 0,
+            memo: Some(&self.memo),
+        }
+        .lookup(name)
+    }
+
+    /// The same as [`structural_integer_value`] for the variable `name`.
+    pub fn integer_value(&self, name: &rumoca_core::VarName) -> Option<i64> {
+        match self.value(name)?.as_ref() {
+            crate::constant::Value::Integer(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The same as [`structural_integer_vector`] for the variable `name`.
+    pub fn integer_vector(&self, name: &rumoca_core::VarName) -> Option<Vec<i64>> {
+        let var = self.flat.variables.get(name)?;
+        if var.dims.len() != 1 || declared_non_integer(var, self.flat) {
+            return None;
+        }
+        match self.value(name)?.as_ref() {
+            crate::constant::Value::Array(items) => items
+                .iter()
+                .map(|item| match item {
+                    crate::constant::Value::Integer(value) => Some(*value),
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        }
     }
 }

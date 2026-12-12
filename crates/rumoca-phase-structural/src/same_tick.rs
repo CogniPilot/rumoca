@@ -242,6 +242,9 @@ pub struct SameTickDefinitions<'dae> {
     /// clock-owned producer (for example `fresh = valid and sample(...)`).
     refresh_on_tick: BTreeSet<u32>,
     selected_variables: BTreeSet<u32>,
+    /// The scalar refresh order of each coordinate whose matched rows read
+    /// other scalars of the same coordinate (see `matched`).
+    scalar_orders: BTreeMap<u32, std::rc::Rc<[usize]>>,
 }
 
 /// One coordinate's accumulated writers while [`SameTickDefinitions`] derives.
@@ -407,12 +410,14 @@ impl<'dae> SameTickDefinitions<'dae> {
                 );
             }
         }
+        let mut scalar_orders = BTreeMap::new();
         matched::admit_matched_algebraic(
             view,
             &derivative_sources,
             algebraic,
             &mut exact,
             &mut opaque,
+            &mut scalar_orders,
         )?;
         refresh_on_tick.retain(|variable| exact.contains_key(variable));
         let selected_variables = (0..view.discrete_value_owner_count())
@@ -429,7 +434,16 @@ impl<'dae> SameTickDefinitions<'dae> {
             opaque,
             refresh_on_tick,
             selected_variables,
+            scalar_orders,
         })
+    }
+
+    /// The order in which a same-tick refresh evaluates this coordinate's
+    /// scalars: each after every scalar of the coordinate it reads. `None`
+    /// when no scalar reads another, so any order (row-major) is exact.
+    #[must_use]
+    pub fn scalar_order(&self, variable: u32) -> Option<&[usize]> {
+        self.scalar_orders.get(&variable).map(|order| &order[..])
     }
 
     /// The exact definition a same-tick consumer refreshes this coordinate from.

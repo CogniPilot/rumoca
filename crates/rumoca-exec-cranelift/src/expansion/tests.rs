@@ -225,3 +225,25 @@ fn a_known_refused_probe_is_retained_without_becoming_a_runtime_success() {
     assert!(!report.entries[0].succeeded);
     assert_eq!(report.entries[0].phase, "admission-probe");
 }
+
+/// A fold whose issued in-place carry the placement check refuses, or that
+/// does not run in place, is counted in the report, never dropped: both are
+/// zero for every program the compiler issues (`carried_array_second_write`),
+/// so a nonzero count is the signal that the print plan and the JIT disagree.
+#[test]
+fn issued_carry_disagreements_and_off_path_folds_are_counted() {
+    let ((), report) = record_expansion_report(|| {
+        issued_carry_disagreement();
+        issued_carry_off_path();
+        issued_carry_off_path();
+    });
+    assert_eq!(report.issued_carry_disagreements, 1);
+    assert_eq!(report.issued_carry_off_path, 2);
+    // Without an open report nothing is recorded, and nothing leaks into the next one.
+    issued_carry_disagreement();
+    let ((), next) = record_expansion_report(|| {});
+    assert_eq!(
+        (next.issued_carry_disagreements, next.issued_carry_off_path),
+        (0, 0)
+    );
+}

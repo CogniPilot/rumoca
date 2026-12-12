@@ -394,7 +394,9 @@
           ]
           ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.chromium ]
         );
-        fullShell = templateRuntimeShell (
+        # The full shell also builds a Modelica world to an FMI-LS-Wasm FMU: the WASI
+        # clang and archiver, and wasm-tools, as in ci-template-wasm.
+        fullShell = templateWasmShell (
           pkgs.lib.optionals pkgs.stdenv.isLinux [
             ciJulia
             openModelicaCli

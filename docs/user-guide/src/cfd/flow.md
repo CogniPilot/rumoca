@@ -36,12 +36,14 @@ end CabinCurrent;
 ```js,rumoca-viz
 api.plotSeries(["localSpeed"]);
 const viewer = document.createElement("iframe");
-viewer.title = "Ocean Web interactive shipwreck CFD solver";
+viewer.title = "Interactive shipwreck CFD solver";
 viewer.allowFullscreen = true;
 viewer.style.cssText = "display:block;width:100%;height:76vh;min-height:400px;border:0";
-viewer.src = "https://cognipilot.github.io/ocean_web/wreck-volume.html";
+// The solver page /sim publishes on this site. Served from here, it is isolated with this page, so it loads where
+// another site's page would be refused.
+viewer.src = new URL("../../sim/wreck-volume.html", location.href).href;
 container.appendChild(viewer);
 ```
 
 
-[Open the Ocean Web wreck solver at full size](https://cognipilot.github.io/ocean_web/wreck-volume.html).
+[Open the wreck solver at full size](../../sim/wreck-volume.html).

@@ -21,15 +21,21 @@ pub struct Session {
     session: CompileSession,
     source_root_paths: Vec<String>,
     effective_source_root_paths: Vec<String>,
+    /// Put rumoca's embedded numerics packages on the path (`numerics=True`).
+    numerics: bool,
 }
 
 impl Session {
-    fn build(source_root_paths: Vec<String>) -> Self {
+    fn build(source_root_paths: Vec<String>, numerics: bool) -> Self {
         let effective_source_root_paths = resolve_source_root_paths(&source_root_paths);
         Self {
-            session: CompileSession::new(SessionConfig::default()),
+            session: CompileSession::new(SessionConfig {
+                user_numerics: numerics,
+                ..SessionConfig::default()
+            }),
             source_root_paths,
             effective_source_root_paths,
+            numerics,
         }
     }
 
@@ -62,6 +68,7 @@ impl Session {
                 source,
                 filename: path.to_string(),
                 roots: self.effective_source_root_paths.clone(),
+                numerics: self.numerics,
             },
         ))
     }
@@ -70,15 +77,16 @@ impl Session {
 #[pymethods]
 impl Session {
     #[new]
-    #[pyo3(signature = (roots=None, *, workspace=None))]
+    #[pyo3(signature = (roots=None, *, workspace=None, numerics=false))]
     fn new(
         roots: Option<Vec<String>>,
         workspace: Option<&str>,
+        numerics: bool,
     ) -> std::result::Result<Self, PyRuntimeStringError> {
         let explicit = roots.unwrap_or_default();
         let resolved =
             project_configured_source_roots(explicit, workspace, None, None, "simulate")?;
-        Ok(Self::build(resolved))
+        Ok(Self::build(resolved, numerics))
     }
 
     /// Build a session, compile the model, and read the solver config from a
@@ -88,10 +96,11 @@ impl Session {
     /// `model.simulate(..., config=config)`. (The scenario's `t_end` is the sim
     /// span, supplied to `simulate(t=...)`, so it is not part of `config`.)
     #[classmethod]
-    #[pyo3(signature = (path))]
+    #[pyo3(signature = (path, *, numerics=false))]
     fn from_scenario(
         _cls: &Bound<'_, PyType>,
         path: &Bound<'_, PyAny>,
+        numerics: bool,
     ) -> ApiResult<(Session, Model, SimConfig)> {
         let path = crate::scenario::path_string(path)?;
         let scenario_path = Path::new(&path);
@@ -117,7 +126,7 @@ impl Session {
             .map(|root| base.join(root).to_string_lossy().into_owned())
             .collect();
 
-        let mut session = Self::build(roots);
+        let mut session = Self::build(roots, numerics);
         let model = session.load_file(&model_path, Some(model_name.as_str()))?;
         let config = SimConfig {
             solver: config.sim.solver,
@@ -211,12 +220,16 @@ impl Session {
                 source: source.to_string(),
                 filename: filename.to_string(),
                 roots: self.effective_source_root_paths.clone(),
+                numerics: self.numerics,
             },
         ))
     }
 
     fn clear(&mut self) {
-        self.session = CompileSession::new(SessionConfig::default());
+        self.session = CompileSession::new(SessionConfig {
+            user_numerics: self.numerics,
+            ..SessionConfig::default()
+        });
     }
 
     fn __repr__(&self) -> String {
@@ -256,4 +269,20 @@ pub fn validate_source(
 ) -> Vec<Diagnostic> {
     let _ = model;
     crate::diagnostics_for_source(source, filename.unwrap_or("input.mo"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Session;
+
+    /// `Session(numerics=...)` reaches the compile session: user documents may
+    /// load the embedded numerics packages exactly when the switch is on.
+    #[test]
+    fn the_numerics_switch_reaches_the_compile_session() {
+        for numerics in [false, true] {
+            let session = Session::build(Vec::new(), numerics);
+            assert_eq!(session.numerics, numerics);
+            assert_eq!(session.session.user_numerics(), numerics);
+        }
+    }
 }

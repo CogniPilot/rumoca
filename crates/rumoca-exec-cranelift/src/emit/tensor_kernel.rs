@@ -29,7 +29,7 @@ fn tensor_kernel_supported(base_ops: &[LinearOp], kind: RowKind) -> bool {
             | LinearOp::Select { .. } => {}
             LinearOp::LoadSeed { .. } if kind.has_seed() => {}
             LinearOp::FunctionConditional { program, .. }
-                if matches!(kind, RowKind::Residual) && tensor_conditional_supported(program) => {}
+                if tensor_conditional_supported(program, kind) => {}
             LinearOp::StoreOutput { .. } => outputs += 1,
             _ => return false,
         }
@@ -37,19 +37,25 @@ fn tensor_kernel_supported(base_ops: &[LinearOp], kind: RowKind) -> bool {
     outputs == 1
 }
 
-fn tensor_conditional_supported(program: &rumoca_ir_solve::FunctionConditionalProgram) -> bool {
+fn tensor_conditional_supported(
+    program: &rumoca_ir_solve::FunctionConditionalProgram,
+    kind: RowKind,
+) -> bool {
     program.owner.is_none()
-        && program.result_count == 1
         && program.arms.iter().all(|arm| {
-            tensor_conditional_region_supported(&arm.condition)
-                && tensor_conditional_region_supported(&arm.result)
+            tensor_conditional_region_supported(&arm.condition, 1, kind)
+                && tensor_conditional_region_supported(&arm.result, program.result_count, kind)
         })
-        && tensor_conditional_region_supported(&program.fallback)
+        && tensor_conditional_region_supported(&program.fallback, program.result_count, kind)
 }
 
-/// Regions read lane-specific values through captures and invariant parameters
-/// directly. The existing recursive requirements check covers those P slots.
-fn tensor_conditional_region_supported(region: &[LinearOp]) -> bool {
+/// Regions read lane-specific values through captures; what they load directly
+/// is the same at every point: invariant parameters and, in a directional
+/// kernel, a parameter's seed (a derived region's tangent of `LoadP`). Their
+/// input lengths are covered by the recursive requirements check. A region
+/// stores exactly the values it returns: one for a condition, the program's
+/// result count for a result or fallback (two per value in a derived program).
+fn tensor_conditional_region_supported(region: &[LinearOp], results: usize, kind: RowKind) -> bool {
     let mut outputs = 0;
     for op in region {
         match op {
@@ -61,11 +67,12 @@ fn tensor_conditional_region_supported(region: &[LinearOp]) -> bool {
             | LinearOp::Binary { .. }
             | LinearOp::Compare { .. }
             | LinearOp::Select { .. } => {}
+            LinearOp::LoadSeed { .. } if kind.has_seed() => {}
             LinearOp::StoreOutput { .. } => outputs += 1,
             _ => return false,
         }
     }
-    outputs == 1
+    outputs == results
 }
 
 /// The input lengths a kernel reads: the base program with every strided load
@@ -124,7 +131,7 @@ impl CraneliftEmitter {
             fb.append_block_params_for_function_params(entry);
             fb.switch_to_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let inputs = KernelInputs {
                 y_ptr: params[0],
                 p_ptr: params[1],
@@ -146,7 +153,7 @@ impl CraneliftEmitter {
             }
             status::succeed(&mut fb);
             fb.seal_all_blocks();
-            fb.finalize();
+            scratch::finalize(fb);
         }
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
@@ -546,6 +553,9 @@ impl<K: KernelKind> CompiledTensorKernels<K> {
         let mut input_requirements = InputRequirements::default();
         let mut output_len = 0usize;
         let mut ids = Vec::with_capacity(nodes.len());
+        // The kernels run one at a time on one arena, so the largest frame
+        // bound among them sizes its first chunk.
+        let mut frame_cells = 0u64;
         for node in nodes {
             let Some((plan, program)) = node else {
                 ids.push(None);
@@ -558,6 +568,10 @@ impl<K: KernelKind> CompiledTensorKernels<K> {
                 program,
                 &format!("rumoca_tensor_kernel_{profile_id}"),
             )?);
+            frame_cells = frame_cells.max(rumoca_ir_solve::frame_cells_bound(
+                program.ops,
+                frame_form(K::ROW_KIND),
+            ));
             input_requirements =
                 input_requirements.merge(tensor_kernel_input_requirements(plan, program.ops)?);
             output_len = output_len.max(plan.output_count());
@@ -569,7 +583,7 @@ impl<K: KernelKind> CompiledTensorKernels<K> {
             .collect::<Result<Vec<_>, _>>()?;
         Ok((
             Self {
-                scratch: Default::default(),
+                scratch: scratch::ScratchOwner::with_first_chunk(frame_cells),
                 kernels,
                 input_requirements,
                 output_len,

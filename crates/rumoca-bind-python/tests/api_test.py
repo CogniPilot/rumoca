@@ -587,6 +587,34 @@ end P;
     assert [mod["name"] for mod in b["modifiers"]] == ["limit", "id"], b
 
 
+def test_embedded_numerics_are_on_the_path_only_when_asked_for() -> None:
+    # rumoca's numerics packages (Rumoca.*) reach a model only when asked for,
+    # for a model loaded directly and for one loaded from a scenario.
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        model = root / "UsesClip.mo"
+        model.write_text(
+            "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;\n"
+        )
+        scenario = root / "rumoca-scenario.toml"
+        scenario.write_text(
+            'source_roots = []\n\n[model]\nfile = "UsesClip.mo"\nname = "UsesClip"\n\n'
+            '[rumoca]\ntask = "simulate"\nversion = "1"\n\n[sim]\nt_end = 1\n'
+        )
+        for load in (lambda: rm.Session().load(model), lambda: rm.Session.from_scenario(scenario)):
+            try:
+                load()
+            except Exception as error:  # noqa: BLE001 - any refusal, checked by its text
+                assert "--numerics" in str(error), str(error)
+            else:
+                raise AssertionError("Rumoca.* must not resolve without asking for it")
+        assert rm.Session(numerics=True).load(model).name == "UsesClip"
+        _, loaded, _ = rm.Session.from_scenario(scenario, numerics=True)
+        assert loaded.name == "UsesClip"
+
+
 def main() -> None:
     test_public_namespace_is_clean()
     test_no_removed_attributes()
@@ -611,6 +639,7 @@ def main() -> None:
     test_errors_teach_did_you_mean()
     test_subscripted_lookup_falls_back_to_base()
     test_provenance_reports_class_and_parameters()
+    test_embedded_numerics_are_on_the_path_only_when_asked_for()
     print("api_test: OK")
 
 

@@ -47,11 +47,19 @@ pub(super) fn compile_residual_call_batches(
             let output_count = programs[start..end].iter().map(|program| program.3).sum();
             let function =
                 emitter.compile_call_batch(&rows[start..end], &functions, RowKind::Residual)?;
+            // The batch calls its programs one after another on one arena, so
+            // the largest of their first chunks covers every call.
+            let frame_cells = programs[start..end]
+                .iter()
+                .map(|program| program.4)
+                .max()
+                .unwrap_or(0);
             whole.push((
                 ResidualFuncIds::Whole(function),
                 0,
                 programs[start].2,
                 output_count,
+                frame_cells,
             ));
             start = end;
         } else {
@@ -100,7 +108,7 @@ impl CraneliftEmitter {
             fb.switch_to_block(entry);
             fb.seal_block(entry);
             let params = fb.block_params(entry).to_vec();
-            scratch::enter(&mut fb);
+            let _frame = scratch::enter(&mut fb);
             let out_index = if kind.has_seed() { 4 } else { 3 };
             let mut output_base = 0usize;
             for (row, function) in rows.iter().zip(functions) {
@@ -116,10 +124,9 @@ impl CraneliftEmitter {
                 output_base += ScalarProgramBlock::program_output_count(row);
             }
             status::succeed(&mut fb);
-            fb.finalize();
+            scratch::finalize(fb);
         }
         // The batch allocates nothing itself; each callee that does enters its own frame.
-        scratch::elide_unused_frame(&mut context.func);
         self.module.queue_function(func_id, &mut context)?;
         self.module.clear_context(&mut context);
         Ok(func_id)

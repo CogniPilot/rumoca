@@ -55,6 +55,8 @@ fn document(report: &ExpansionReport, invocation_error: Option<&str>) -> Value {
         "nonempty": !report.entries.is_empty(),
         "invocation_error": invocation_error,
         "unattributed_copy_sites": report.unattributed_copy_sites,
+        "issued_carry_disagreements": report.issued_carry_disagreements,
+        "issued_carry_off_path": report.issued_carry_off_path,
         "pure_call_tables": report.tables,
         "program_tables": report.program_tables,
         "programs": report.programs,

@@ -1626,6 +1626,15 @@ pub struct AssertEquation {
     /// Typed origin for scoped parameter/constant substitution.
     #[serde(default = "default_equation_origin")]
     pub origin: EquationOrigin,
+    /// The condition is a call to a function without a Boolean result, written
+    /// as a function-call equation (MLS §8.3) and kept so the function, and
+    /// the assertions in it, are evaluated. Flatten replaces such a condition
+    /// with a call to a generated Boolean function that calls the function and
+    /// returns true, and keeps this flag. ToDAE evaluates the call where it can
+    /// replay the function's checks; otherwise it drops this assertion and
+    /// reports the call as not evaluated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub evaluated_call: bool,
 }
 
 impl AssertEquation {
@@ -1643,6 +1652,7 @@ impl AssertEquation {
             level,
             span,
             origin,
+            evaluated_call: false,
         }
     }
 }

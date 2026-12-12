@@ -29,6 +29,15 @@ use wasm_bindgen::prelude::*;
 const GALEC_TARGET: &str = "galec";
 const GALEC_PRODUCTION_TARGET: &str = "galec-production";
 const EMBEDDED_C_GALEC_TARGET: &str = "embedded-c-galec";
+/// Whether rendered sources reach rumoca's embedded numerics ([`set_numerics`]).
+static NUMERICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Put rumoca's embedded numerics packages (`Rumoca.*`) on the path of the
+/// sources rendered after this call. Off by default.
+#[wasm_bindgen]
+pub fn set_numerics(enabled: bool) {
+    NUMERICS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// Initialize the panic hook for readable console errors (mirrors the core
 /// binding and the diffsol addon).
@@ -227,7 +236,10 @@ fn render_galec_impl(
     if documents.is_empty() {
         return Err("no Modelica sources were provided".to_owned());
     }
-    let mut session = Session::new(SessionConfig::default());
+    let mut session = Session::new(SessionConfig {
+        user_numerics: NUMERICS.load(std::sync::atomic::Ordering::Relaxed),
+        ..SessionConfig::default()
+    });
     let mut source_map = SourceMap::new();
     if let Some(bytes) = source_roots {
         let parsed = decode_source_root_snapshot(bytes)
@@ -588,17 +600,24 @@ end GalecWasmDemo;
     }
 
     #[test]
-    fn a_source_that_names_an_embedded_package_renders_with_no_library_loaded() {
+    fn a_source_that_names_an_embedded_package_renders_when_asked_for() {
         let source = DISCRETE_SOURCE.replace(
             "gain * count",
             "Rumoca.MathUtilities.clip(gain * count, 0, 10)",
         );
         assert_ne!(source, DISCRETE_SOURCE);
-        let value = parse(&render_galec(
-            &workspace("input.mo", &source),
-            "GalecWasmDemo",
-            GALEC_PRODUCTION_TARGET,
-        ));
+        let render = || {
+            parse(&render_galec(
+                &workspace("input.mo", &source),
+                "GalecWasmDemo",
+                GALEC_PRODUCTION_TARGET,
+            ))
+        };
+        let refused = render();
+        assert_eq!(refused["ok"], false, "off by default: {refused}");
+        set_numerics(true);
+        let value = render();
+        set_numerics(false);
         assert_eq!(value["ok"], true, "{value}");
     }
 

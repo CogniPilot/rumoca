@@ -573,3 +573,93 @@ fn checked_native_observation_refuses_overflowing_compact_capacity_before_execut
         matches!(error, CompileError::Backend(ref message) if message == "observation bound overflows")
     );
 }
+
+/// A root that calls a child checking nothing (P) and a child checking `ok`
+/// (C), forwarding C's predicate as its own.
+fn two_children_table() -> SolvePureCallTable {
+    let span = fixture_span();
+    SolvePureCallTable::construct(arithmetic(), |table| {
+        let plain = table.add_owner(
+            SolvePureCallIdentity::issued(NonZeroU64::new(21).unwrap()),
+            vec![real_type()],
+            vec![SolvePureCallOutput::result(real_type())],
+            span,
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], span)?;
+                let two = b.constant(SolveValue::real(arithmetic(), 2.0), span)?;
+                let doubled = b.binary(SolveBinaryOperator::Multiply, x, two, span)?;
+                b.store(outputs[0], doubled, span)
+            },
+        )?;
+        let checking = table.add_owner(
+            SolvePureCallIdentity::issued(NonZeroU64::new(22).unwrap()),
+            vec![real_type(), boolean_type()],
+            vec![
+                SolvePureCallOutput::result(real_type()),
+                SolvePureCallOutput::assertion_predicate_at_level(SolveAssertionLevel::Error),
+            ],
+            span,
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], span)?;
+                let ok = b.load(inputs[1], span)?;
+                let predicate = b.assertion_output(1, span)?;
+                b.check_assertion(predicate, ok, &[], span, |_, _, _| Ok(()))?;
+                b.store(outputs[0], x, span)?;
+                b.store(outputs[1], ok, span)
+            },
+        )?;
+        table.add_owner(
+            SolvePureCallIdentity::issued(NonZeroU64::new(23).unwrap()),
+            vec![real_type(), boolean_type()],
+            vec![
+                SolvePureCallOutput::result(real_type()),
+                SolvePureCallOutput::assertion_predicate_at_level(SolveAssertionLevel::Error),
+            ],
+            span,
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], span)?;
+                let ok = b.load(inputs[1], span)?;
+                let p = b.emit_call(plain, &[x], span)?;
+                let c = b.emit_call(checking, &[x, ok], span)?;
+                let predicate = b.assertion_output(1, span)?;
+                b.forward_assertion(&c, 1, predicate, span)?;
+                let sum = b.binary(
+                    SolveBinaryOperator::Add,
+                    p.registers()[0],
+                    c.registers()[0],
+                    span,
+                )?;
+                b.store(outputs[0], sum, span)?;
+                b.store(outputs[1], c.registers()[1], span)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// An observation form announces a call only when the callee can record an
+/// assertion (Solve IR's `observation_may_record`): the root's call to P,
+/// which checks nothing, carries no enter/exit bookkeeping, while its call to
+/// C still does, and the published predicate is unchanged.
+#[test]
+fn an_observation_announces_only_calls_that_can_record() {
+    let table = two_children_table();
+    let site = table.owners()[2].call_site();
+    let block = ScalarProgramBlock::with_program_spans(
+        vec![invocation(observation(&site), 2)],
+        vec![fixture_span()],
+    )
+    .unwrap();
+    let pure_calls = compile_pure_call_table(&table).unwrap();
+    let compiled =
+        compile_expression_scalar_program_block_with_pure_calls(&block, &pure_calls).unwrap();
+    for (ok, predicate) in [(1.0, 1.0), (0.0, 0.0)] {
+        let before = crate::emit::observation_carrier::call_enters_on_this_thread();
+        let mut native = [f64::NAN];
+        compiled.call(&[], &[ok], 0.0, &mut native).unwrap();
+        let announced = crate::emit::observation_carrier::call_enters_on_this_thread() - before;
+        assert_eq!(announced, 1, "ok {ok}: only the call to C is announced");
+        assert_eq!(native, [predicate], "ok {ok}");
+    }
+}

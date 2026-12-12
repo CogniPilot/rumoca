@@ -32,7 +32,7 @@ pub use call::{
     SolvePureCallOwnerId, SolvePureCallSite, SolvePureCallTable, SolvePureCallTableBuilder,
     SolvePureCallWireError, SolvePureCallWireScope, SolveRecursionProfile, SolveRecursiveGroup,
     SolveRecursiveMember, SolveScalarBoundary, SolveScalarBoundaryError, SolveScalarCrossing,
-    SolveScalarInput, SolveScalarOutput,
+    SolveScalarInput, SolveScalarOutput, SolveTrialFaultClear, SolveTrialFaultCode,
 };
 pub use demand::{SolveLiveness, SolveOutputDemand, visit_demanded_calls, visit_demanded_reads};
 pub use entry::{
@@ -67,6 +67,10 @@ pub use program::{
     SolveStoragePlan, SolveTensorViewAxis, SolveUnaryDirectionalSource, SolveUnaryOperator,
     SolveUnaryToken, TypedProgram, TypedProgramBuilder, index_forms, invariant_guard,
     promoted_concatenate_dimensions,
+};
+pub use program::{
+    SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolvePooledProgram,
+    SolveRegionField, SolveRegionStep,
 };
 pub use types::{
     SolveArithmeticProfile, SolveIntegerDomain, SolveRealFormat, SolveScalarType,

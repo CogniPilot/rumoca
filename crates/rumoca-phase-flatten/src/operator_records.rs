@@ -27,6 +27,7 @@
 
 mod arrays;
 mod catalog;
+mod vectorized;
 
 use rumoca_core::{
     DefId, Expression, ExpressionRewriter, OpBinary, OpUnary, Span, StatementRewriter,
@@ -140,6 +141,12 @@ trait Scope {
     }
     /// Whether the scope declares `name`; a `for` index is not declared by it.
     fn declares(&self, name: &str) -> bool;
+    /// The shapes a vectorized record call (MLS §12.4.6) is expanded with,
+    /// element by element, which needs every vector length at translation; a
+    /// scope that cannot tell has none and keeps the call whole.
+    fn vector_shapes(&self) -> Option<&dyn VectorShapes> {
+        None
+    }
     /// The scalar type and rank of a Real or Integer variable `name` of any
     /// rank, so an element `phi[k]` of a numeric array is a numeric operand.
     fn numeric_variable(
@@ -156,11 +163,29 @@ struct ModelScope {
     /// Real or Integer) and rank.
     variables: rustc_hash::FxHashMap<String, (Option<OperandType>, usize)>,
     record_types: rustc_hash::FxHashMap<DefId, Vec<(String, DefId)>>,
+    /// Every variable's resolved dimensions.
+    dims: rustc_hash::FxHashMap<String, Vec<i64>>,
+    /// The structural values of scalar Integer parameters and constants.
+    integers: rustc_hash::FxHashMap<String, i64>,
 }
 
 impl ModelScope {
     fn from_model(flat: &flat::Model) -> Self {
         Self {
+            dims: flat
+                .variables
+                .iter()
+                .map(|(name, variable)| (name.as_str().to_string(), variable.dims.clone()))
+                .collect(),
+            integers: flat
+                .variables
+                .iter()
+                .filter(|(_, variable)| variable.dims.is_empty())
+                .filter_map(|(name, variable)| {
+                    rumoca_eval_flat::flat_int::structural_integer_value(variable, flat)
+                        .map(|value| (name.as_str().to_string(), value))
+                })
+                .collect(),
             record_arrays: record_arrays(flat),
             records: flat
                 .record_instances
@@ -208,7 +233,30 @@ impl ModelScope {
     }
 }
 
+/// The lengths a vectorized record call needs, known only where a model's
+/// variables are resolved.
+trait VectorShapes {
+    /// The resolved dimensions of variable `name`.
+    fn variable_dims(&self, name: &str) -> Option<&[i64]>;
+    /// The structural value of Integer parameter or constant `name`.
+    fn integer_value(&self, name: &str) -> Option<i64>;
+}
+
+impl VectorShapes for ModelScope {
+    fn variable_dims(&self, name: &str) -> Option<&[i64]> {
+        self.dims.get(name).map(Vec::as_slice)
+    }
+
+    fn integer_value(&self, name: &str) -> Option<i64> {
+        self.integers.get(name).copied()
+    }
+}
+
 impl Scope for ModelScope {
+    fn vector_shapes(&self) -> Option<&dyn VectorShapes> {
+        Some(self)
+    }
+
     fn declares(&self, name: &str) -> bool {
         self.variables.contains_key(name)
             || self.records.contains_key(name)
@@ -474,7 +522,12 @@ impl Resolver<'_, '_, '_> {
                 value: rumoca_core::Literal::Real(_),
                 ..
             } => OperandType::Numeric { integer: false },
-            Expression::FunctionCall { name, .. } => self.call_type(name),
+            Expression::FunctionCall {
+                name, args, span, ..
+            } => match self.vectorized_record_call(name, args, *span) {
+                Some(call) => OperandType::RecordVector(call.owner),
+                None => self.call_type(name),
+            },
             Expression::Unary {
                 op: OpUnary::Minus | OpUnary::Plus,
                 rhs,

@@ -250,6 +250,11 @@ impl MeDerivativeComponent for KernelDerivatives {
     }
 }
 
+/// The authored message for a recorded trial fault's code, or `None` when its
+/// author has none for that code.
+pub(in crate::fmi_me) type TrialFaultMessages =
+    Box<dyn Fn(rumoca_ir_solve::SolveTrialFaultCode) -> Option<String>>;
+
 /// The activation state and the latched failure the handle and the controller
 /// share.
 ///
@@ -258,6 +263,9 @@ impl MeDerivativeComponent for KernelDerivatives {
 /// the boundary can observe.
 struct DerivativeCell {
     component: Box<dyn MeDerivativeComponent>,
+    /// The authored messages a recorded trial fault reports, from a component
+    /// that has them; `None` leaves the solver's own error standing.
+    trial_fault_messages: Option<TrialFaultMessages>,
     active: Cell<bool>,
     event_boundary: Cell<Option<f64>>,
     pending: RefCell<Option<MeIntegrationError>>,
@@ -269,6 +277,9 @@ struct DerivativeCell {
     /// the current host call; the time is `None` when there is none.
     evaluated: RefCell<(Option<u64>, Vec<f64>)>,
     root_probe_current: Cell<bool>,
+    /// The first trial fault a trial-point evaluation recorded since the last
+    /// accepted step or event, with its trial time (SolveTrialFaultClear).
+    trial_fault: Cell<Option<(rumoca_ir_solve::SolveTrialFaultCode, f64)>>,
 }
 
 impl DerivativeCell {
@@ -335,9 +346,18 @@ impl DerivativeCell {
                 message: format!("trial state at t={time} is not finite"),
             }));
         }
-        self.component
-            .derivatives_into(time, states, self.event_boundary.get(), out)
-            .map_err(MeIntegrationError::from)?;
+        // A trial point's evaluation runs in its own trial-fault scope, so a
+        // failed presence check inside it is this instance's, at this time.
+        let (evaluated, fault) = rumoca_eval_solve::with_trial_fault_scope(|| {
+            self.component
+                .derivatives_into(time, states, self.event_boundary.get(), out)
+        });
+        if let Some(code) = fault
+            && self.trial_fault.get().is_none()
+        {
+            self.trial_fault.set(Some((code, time)));
+        }
+        evaluated.map_err(MeIntegrationError::from)?;
         // A point that cannot be retained is simply not current: a later
         // kinematic request is then the typed refusal, never an abort.
         let mut evaluated = self.evaluated.borrow_mut();
@@ -679,25 +699,43 @@ impl MeDerivativeController {
         let discards_failed_trials = kernel.borrow()?.switches_reduced_charts();
         let kinematic_states = Rc::from(kernel.borrow()?.kinematic_state_indices());
         let cartesian_partition = MeCartesianPartition::from_kernel(&*(kernel.borrow()?));
-        Ok(Self::over_component(Box::new(KernelDerivatives {
-            kernel,
-            state_count,
-            state_jacobian_columns,
-            kinematic_states,
-            discards_failed_trials,
-            cartesian_partition,
-        })))
+        let messages = Rc::clone(&kernel);
+        Ok(Self::with_trial_fault_messages(
+            Box::new(KernelDerivatives {
+                kernel,
+                state_count,
+                state_jacobian_columns,
+                kinematic_states,
+                discards_failed_trials,
+                cartesian_partition,
+            }),
+            Some(Box::new(move |code| {
+                messages.borrow().ok()?.trial_fault_message(code)
+            })),
+        ))
     }
 
+    /// A controller over a component that authors no trial-fault messages.
     pub(in crate::fmi_me) fn over_component(component: Box<dyn MeDerivativeComponent>) -> Self {
+        Self::with_trial_fault_messages(component, None)
+    }
+
+    /// A controller over `component`, reporting a recorded trial fault with
+    /// the message `messages` authors for its code.
+    pub(in crate::fmi_me) fn with_trial_fault_messages(
+        component: Box<dyn MeDerivativeComponent>,
+        trial_fault_messages: Option<TrialFaultMessages>,
+    ) -> Self {
         Self {
             shared: Rc::new(DerivativeCell {
                 component,
+                trial_fault_messages,
                 active: Cell::new(false),
                 event_boundary: Cell::new(None),
                 pending: RefCell::new(None),
                 discard: RefCell::new(None),
                 discard_taken: Cell::new(false),
+                trial_fault: Cell::new(None),
                 evaluated: RefCell::new((None, Vec::new())),
                 root_probe_current: Cell::new(false),
             }),
@@ -744,6 +782,37 @@ impl MeDerivativeController {
     ///
     /// Consumption is host-only: this is the sole way the latch is ever
     /// emptied, and no plugin-visible method can reach it.
+    /// Empty the held trial fault: an event supersedes it.
+    pub(in crate::fmi_me) fn clear_trial_fault(&self) {
+        self.shared.trial_fault.set(None);
+    }
+
+    /// An accepted step through `time` supersedes a fault at a trial point it
+    /// passed; a fault beyond it stays held, since the solver has not reached
+    /// that point and may still collapse short of it.
+    pub(in crate::fmi_me) fn clear_trial_fault_through(&self, time: f64) {
+        if self
+            .shared
+            .trial_fault
+            .get()
+            .is_some_and(|(_, fault)| fault <= time)
+        {
+            self.shared.trial_fault.set(None);
+        }
+    }
+
+    /// The authored failure a held trial fault reports for a failed advance,
+    /// with that failure kept as its cause: `(time, message)`. `None` when no
+    /// trial fault is held or the component has no message for it.
+    pub(in crate::fmi_me) fn trial_fault_report(&self, after: &str) -> Option<(f64, String)> {
+        let (code, time) = self.shared.trial_fault.get()?;
+        let authored = self.shared.trial_fault_messages.as_ref()?(code)?;
+        Some((
+            time,
+            format!("{authored} (at rejected trial t={time}; after: {after})"),
+        ))
+    }
+
     #[must_use]
     pub(in crate::fmi_me) fn take_error(&self) -> Option<MeIntegrationError> {
         self.shared.pending.borrow_mut().take()
@@ -1302,5 +1371,171 @@ mod tests {
         assert!(out[0].is_nan());
         assert!(handle.has_failed());
         assert!(!handle.take_discard());
+    }
+}
+
+#[cfg(test)]
+mod trial_fault_tests {
+    use super::*;
+
+    const CODE: u64 = (7 << 32) | 3;
+
+    /// A component whose evaluations past `crossing` read an unwritten value,
+    /// as a value form does: the failed check forwards its code to the open
+    /// trial-fault scope. Its Jacobian action reads it too.
+    struct CrossingRead {
+        crossing: f64,
+    }
+
+    impl CrossingRead {
+        fn read(&self, time: f64) {
+            if time > self.crossing {
+                rumoca_eval_solve::forward_trial_fault(CODE);
+            }
+        }
+    }
+
+    impl MeDerivativeComponent for CrossingRead {
+        fn state_count(&self) -> usize {
+            1
+        }
+        fn derivatives_into(
+            &self,
+            time: f64,
+            _: &[f64],
+            _: Option<f64>,
+            out: &mut [f64],
+        ) -> Result<(), MeError> {
+            self.read(time);
+            out[0] = 0.0;
+            Ok(())
+        }
+        fn directional_derivative_into(
+            &self,
+            time: f64,
+            _: &[f64],
+            _: Option<f64>,
+            _: &[f64],
+            out: &mut [f64],
+        ) -> Result<(), MeError> {
+            self.read(time);
+            out[0] = 0.0;
+            Ok(())
+        }
+        fn solver_jacobian_action_into(
+            &self,
+            time: f64,
+            _: &[f64],
+            _: Option<f64>,
+            _: &[f64],
+            out: &mut [f64],
+        ) -> Result<(), MeError> {
+            self.read(time);
+            out[0] = 0.0;
+            Ok(())
+        }
+        fn discards_failed_trials(&self) -> bool {
+            false
+        }
+        fn state_jacobian_columns(&self) -> Option<&[Vec<usize>]> {
+            None
+        }
+    }
+
+    /// A controller over [`CrossingRead`] whose author has a message for its
+    /// code when `message` is set.
+    fn controller(message: bool) -> MeDerivativeController {
+        MeDerivativeController::with_trial_fault_messages(
+            Box::new(CrossingRead { crossing: 0.44 }),
+            Some(Box::new(
+                move |code: rumoca_ir_solve::SolveTrialFaultCode| {
+                    (message && code.bits() == CODE).then(|| "`r.b` is used without a value".into())
+                },
+            )),
+        )
+    }
+
+    fn evaluate(controller: &MeDerivativeController, time: f64) {
+        let handle = controller.issue_handle();
+        let _window = controller.activate();
+        let width = handle.state_count();
+        handle.derivatives_into(time, &vec![1.0; width], &mut vec![0.0; width]);
+    }
+
+    #[test]
+    fn a_failure_after_a_trial_past_the_crossing_reports_both_messages() {
+        let controller = controller(true);
+        evaluate(&controller, 0.4);
+        assert_eq!(
+            controller.trial_fault_report("unrelated"),
+            None,
+            "no read yet"
+        );
+        evaluate(&controller, 0.6);
+        evaluate(&controller, 0.5);
+        assert_eq!(
+            controller.trial_fault_report("unrelated solver failure"),
+            Some((
+                0.6,
+                "`r.b` is used without a value (at rejected trial t=0.6; after: unrelated solver failure)"
+                    .into()
+            )),
+            "the first fault wins, and the failure stays as its cause"
+        );
+    }
+
+    #[test]
+    fn only_an_accepted_step_past_the_fault_or_an_event_clears_it() {
+        let controller = controller(true);
+        evaluate(&controller, 0.6);
+        controller.clear_trial_fault_through(0.5);
+        assert!(
+            controller.trial_fault_report("x").is_some(),
+            "short of the fault"
+        );
+        controller.clear_trial_fault_through(0.6);
+        assert_eq!(controller.trial_fault_report("x"), None, "passed the fault");
+        evaluate(&controller, 0.6);
+        controller.clear_trial_fault();
+        assert_eq!(
+            controller.trial_fault_report("x"),
+            None,
+            "an event clears it"
+        );
+    }
+
+    #[test]
+    fn a_jacobian_evaluation_past_the_crossing_records_nothing() {
+        let controller = controller(true);
+        let handle = controller.issue_handle();
+        let _window = controller.activate();
+        assert!(
+            handle.state_jacobian_columns().is_none(),
+            "no pattern: the dense action is evaluated"
+        );
+        handle.solver_jacobian_action_into(0.6, &[1.0], &[1.0], &mut [0.0]);
+        handle.directional_derivative_into(0.6, &[1.0], &[1.0], &mut [0.0]);
+        assert_eq!(controller.trial_fault_report("x"), None);
+    }
+
+    #[test]
+    fn two_instances_keep_their_own_trial_faults() {
+        let faulting = controller(true);
+        let clean = controller(true);
+        evaluate(&clean, 0.4);
+        evaluate(&faulting, 0.6);
+        evaluate(&clean, 0.43);
+        assert_eq!(clean.trial_fault_report("x"), None);
+        assert_eq!(
+            faulting.trial_fault_report("x").map(|(time, _)| time),
+            Some(0.6)
+        );
+    }
+
+    #[test]
+    fn a_fault_without_an_authored_message_keeps_the_solver_error() {
+        let controller = controller(false);
+        evaluate(&controller, 0.6);
+        assert_eq!(controller.trial_fault_report("x"), None);
     }
 }

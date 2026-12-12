@@ -545,6 +545,7 @@ impl Session {
                 tree,
                 structural_selection_warnings(&compiled.structural_selections)
                     .into_iter()
+                    .chain(unevaluated_call_warnings(&compiled.unevaluated_calls))
                     .chain(package_constant_ambiguity_warnings(
                         &compiled.package_constant_ambiguities,
                         model_span,
@@ -713,6 +714,29 @@ fn structural_selection_warnings(
         .collect()
 }
 
+/// One WD002 warning per function-call equation (MLS 3.7 §8.3) whose function
+/// is not evaluated: its body is outside the checks ToDAE can replay, so the
+/// assertions in it are not raised. The model still translates, and the
+/// warning names the call that was not checked.
+fn unevaluated_call_warnings(
+    calls: &[rumoca_phase_dae::UnevaluatedCallEquation],
+) -> Vec<CommonDiagnostic> {
+    calls
+        .iter()
+        .map(|call| {
+            CommonDiagnostic::warning(
+                "WD002",
+                format!(
+                    "`{}` is called as an equation but is not evaluated, so its checks do not \
+                     run: its body is outside what rumoca can evaluate yet (MLS 3.7 §8.3)",
+                    call.function
+                ),
+                PrimaryLabel::new(call.span).with_message("call not evaluated"),
+            )
+        })
+        .collect()
+}
+
 /// One WF001 warning per package constant read by its declaration alone while
 /// packages expose it with different values (MLS 3.7 §7.3): the value used is
 /// the last exposure recorded, which may not be the package the read meant.
@@ -802,6 +826,7 @@ fn build_model_diagnostics_for_dae_model(
             collected.extend(structural_selection_warnings(
                 &artifact.structural_selections,
             ));
+            collected.extend(unevaluated_call_warnings(&artifact.unevaluated_calls));
             collected.extend(package_constant_ambiguity_warnings(
                 &artifact.flat.package_constant_ambiguities,
                 model_span,

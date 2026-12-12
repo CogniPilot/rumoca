@@ -101,7 +101,7 @@ pub(super) const OMC_PARITY_THREADS_DEFAULT: usize = 1;
 /// boundary without changing any baseline floor. Earlier reference-convergence
 /// and conditioned-observable boundaries and version 4's source-static partial
 /// roster remain pinned.
-pub(super) const MSL_QUALITY_GATE_VERSION: u32 = 19;
+pub(super) const MSL_QUALITY_GATE_VERSION: u32 = 20;
 pub(super) const MSL_QUALITY_RUN_SCOPE_FULL: &str = "full";
 pub(super) const MSL_QUALITY_RUN_SCOPE_PARTIAL: &str = "partial";
 pub(super) const MSL_QUALITY_BASELINE_FILE_REL: &str = "tests/msl_tests/msl_quality_baseline.json";
@@ -1205,8 +1205,11 @@ pub(super) fn msl_quality_context_mismatch_reason(
     if let Some(reason) = partial_classification_context_mismatch_reason(baseline) {
         return Some(reason);
     }
-    if baseline.reference_boundary_migration.as_ref()
-        != Some(&reviewed_reference_boundary_migration())
+    if baseline
+        .reference_boundary_migration
+        .as_ref()
+        .map(MslReferenceBoundaryMigration::evidence_identity)
+        != Some(reviewed_reference_boundary_migration().evidence_identity())
     {
         return Some(
             "oracle policy migration differs from the reviewed reference boundary chain"

@@ -576,6 +576,31 @@ impl Session {
         })
     }
 
+    /// The strict failure for resolve `diagnostics`. An unresolved reference
+    /// (ER002) to an embedded numerics package withheld from the user's path
+    /// carries a note saying how to add it.
+    fn strict_resolution_failure(
+        &self,
+        diagnostics: &CommonDiagnostics,
+        source_map: SourceMap,
+    ) -> StrictTargetResolutionFailure {
+        let mut failures = resolve_error_failures(diagnostics);
+        for failure in &mut failures {
+            let unresolved = failure
+                .error_code
+                .as_deref()
+                .is_some_and(|code| code.ends_with("ER002"));
+            if unresolved && let Some(note) = self.embedded_numerics.note_for(&failure.error) {
+                failure.notes.push(note);
+            }
+        }
+        StrictTargetResolutionFailure {
+            failures,
+            diagnostics: diagnostics.iter().cloned().collect(),
+            source_map: Box::new(source_map),
+        }
+    }
+
     pub(in crate::session) fn resolve_strict_target(
         &mut self,
         model_name: &str,
@@ -585,10 +610,8 @@ impl Session {
         }
         let (plan, _) = self
             .build_resolution_plan_for_strict_compile()
-            .map_err(|diagnostics| StrictTargetResolutionFailure {
-                failures: resolve_error_failures(&diagnostics),
-                diagnostics: diagnostics.iter().cloned().collect(),
-                source_map: Box::new(self.session_source_map()),
+            .map_err(|diagnostics| {
+                self.strict_resolution_failure(&diagnostics, self.session_source_map())
             })?;
         self.resolve_strict_target_from_plan(model_name, plan)
     }
@@ -601,10 +624,8 @@ impl Session {
     ) -> Result<StrictTargetResolution, StrictTargetResolutionFailure> {
         let (plan, _, _) = self
             .resolve_documents_for_mode(ResolveBuildMode::StrictCompileRecovery)
-            .map_err(|diagnostics| StrictTargetResolutionFailure {
-                failures: resolve_error_failures(&diagnostics),
-                diagnostics: diagnostics.iter().cloned().collect(),
-                source_map: Box::new(self.session_source_map()),
+            .map_err(|diagnostics| {
+                self.strict_resolution_failure(&diagnostics, self.session_source_map())
             })?;
         self.resolve_strict_target_from_plan(model_name, plan)
     }
@@ -658,11 +679,7 @@ impl Session {
                 &retained_names,
                 closure_source_map,
             )
-            .map_err(|diagnostics| StrictTargetResolutionFailure {
-                failures: resolve_error_failures(&diagnostics),
-                diagnostics: diagnostics.iter().cloned().collect(),
-                source_map: Box::new(source_map),
-            })?;
+            .map_err(|diagnostics| self.strict_resolution_failure(&diagnostics, source_map))?;
         Ok(StrictTargetResolution {
             resolved,
             closure,

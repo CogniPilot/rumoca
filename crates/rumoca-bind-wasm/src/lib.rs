@@ -183,6 +183,37 @@ fn serialize_js_value<T: Serialize>(
 
 /// Global compilation session containing both bundled source-root and user documents.
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+/// Whether user sources reach rumoca's embedded numerics packages ([`set_numerics`]).
+static NUMERICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Put rumoca's embedded numerics packages (`Rumoca.*`) on the path of the
+/// sources compiled after this call. Off by default.
+#[wasm_bindgen]
+pub fn set_numerics(enabled: bool) {
+    NUMERICS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Serializes the tests that flip the process-wide [`set_numerics`] switch.
+#[cfg(test)]
+pub(crate) static NUMERICS_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Whether [`set_numerics`] put the embedded numerics on the path.
+pub(crate) fn numerics_enabled() -> bool {
+    NUMERICS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Load the embedded numerics packages the session's documents name, when
+/// [`set_numerics`] allows it; otherwise they are withheld and an unresolved
+/// reference to one says how to add them.
+pub(crate) fn load_embedded_packages(session: &mut Session) -> Result<(), WasmError> {
+    session.set_user_numerics(numerics_enabled());
+    while session
+        .load_next_embedded_package()
+        .map_err(|error| WasmError::new(format!("embedded package: {error:#}")))?
+        .is_some()
+    {}
+    Ok(())
+}
 const WASM_BUNDLED_SOURCE_ROOT_SET_ID: &str = "wasm::bundled-source-roots";
 const WASM_WORKSPACE_SOURCE_SET_ID: &str = "wasm::workspace";
 const BUNDLED_SOURCE_ROOT_MANIFEST_JSON: &str = include_str!(concat!(
@@ -732,12 +763,7 @@ pub(crate) fn qualify_input_model_name(session: &Session, model_name: &str) -> S
 /// names.
 pub(crate) fn set_input_document(session: &mut Session, source: &str) -> Result<(), WasmError> {
     session.update_document("input.mo", source);
-    while session
-        .load_next_embedded_package()
-        .map_err(|error| WasmError::new(format!("embedded package: {error:#}")))?
-        .is_some()
-    {}
-    Ok(())
+    load_embedded_packages(session)
 }
 
 fn compile_source_in_session(

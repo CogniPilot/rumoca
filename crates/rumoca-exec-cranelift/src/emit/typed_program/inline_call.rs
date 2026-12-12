@@ -48,6 +48,9 @@ impl ProgramLowerer<'_, '_> {
         };
         let tape = create_tape(self.builder, self.pointer_type, layout.tape_cells)?;
         let table = self.table;
+        let callee_faults = table
+            .map(|table| table.trial_fault_codes(callee))
+            .unwrap_or_default();
         let mut nested = ProgramLowerer {
             scalar_values: vec![None; layout.registers.len()],
             scalar_forwarding: None,
@@ -68,7 +71,10 @@ impl ProgramLowerer<'_, '_> {
             operation: std::ptr::null(),
             input_placement: Some(inputs),
             output_placement: if direct { Some(outputs) } else { None },
+            issued_fold_carry: Vec::new(),
             table,
+            trial_faults: &callee_faults,
+            observation_records: self.observation_records,
             inline_depth: self.inline_depth + 1,
             bound_bodies: self.bound_bodies,
         };
