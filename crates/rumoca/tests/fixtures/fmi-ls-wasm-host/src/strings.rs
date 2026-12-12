@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 
-use crate::state_transfer::{enter_initialization, finish_initialization, restore, save};
+use crate::state_transfer::{enter_initialization, finish_initialization, resign, restore, save};
 use crate::{Fmu, Status, load};
 
 /// String parameters are read, set and carried by a serialized state through
@@ -87,16 +87,6 @@ fn reject_forged_texts(
         );
     }
     Ok(())
-}
-
-/// The image's own checksum, FNV-1a over everything before it.
-fn resign(image: &mut [u8]) {
-    let checksum = image.len() - 8;
-    let mut hash = 14695981039346656037u64;
-    for &byte in &image[..checksum] {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
-    }
-    image[checksum..].copy_from_slice(&hash.to_le_bytes());
 }
 
 fn references(args: &[String]) -> Result<[u32; 3]> {
