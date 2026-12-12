@@ -35,6 +35,7 @@ mod initial_start_priority;
 mod initialization_parameter_conditionals;
 mod model_jacobian_product;
 mod multi_clock_when;
+mod nested_class_redeclare;
 mod nested_function_receiver;
 mod parameter_vector_subscripts;
 mod periodic_clock_session;
