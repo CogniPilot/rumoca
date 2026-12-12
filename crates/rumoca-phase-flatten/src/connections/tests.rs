@@ -155,6 +155,7 @@ fn test_connect_primitive_vars_routes_streams_to_stream_set() {
         &mut flow_pairs,
         &mut potential_uf,
         &mut stream_uf,
+        &mut StructuralPairs::default(),
     )
     .expect("stream-to-stream is the pairing MLS §9.3 admits");
 

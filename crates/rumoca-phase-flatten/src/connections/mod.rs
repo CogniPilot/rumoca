@@ -120,12 +120,63 @@ struct ArrayConnCtx<'a> {
     b_is_primitive: bool,
 }
 
+/// The connected pairs of constants or parameters (MLS §9.3): no connection
+/// equation, but each must equal its partner, so each is asserted once, at
+/// the span of the `connect` that paired it.
+#[derive(Default)]
+pub(super) struct StructuralPairs {
+    pairs: Vec<(
+        rumoca_core::VarName,
+        rumoca_core::VarName,
+        Option<rumoca_core::Span>,
+    )>,
+    seen: std::collections::BTreeSet<(rumoca_core::VarName, rumoca_core::VarName)>,
+}
+
+impl StructuralPairs {
+    /// Record one pair, once whichever way round it was matched.
+    fn record(&mut self, a: rumoca_core::VarName, b: rumoca_core::VarName) {
+        let key = if a <= b {
+            (a.clone(), b.clone())
+        } else {
+            (b.clone(), a.clone())
+        };
+        if self.seen.insert(key) {
+            self.pairs.push((a, b, None));
+        }
+    }
+
+    /// Give the pairs recorded since the last call the span of their `connect`.
+    fn attribute(&mut self, span: rumoca_core::Span) {
+        for (_, _, pair_span) in self.pairs.iter_mut().rev() {
+            if pair_span.is_some() {
+                break;
+            }
+            *pair_span = Some(span);
+        }
+    }
+
+    /// The recorded pairs in the order their `connect`s were processed.
+    pub(super) fn pairs(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &rumoca_core::VarName,
+            &rumoca_core::VarName,
+            Option<rumoca_core::Span>,
+        ),
+    > {
+        self.pairs.iter().map(|(a, b, span)| (a, b, *span))
+    }
+}
+
 struct ConnectionBuildCtx<'a> {
     flat: &'a flat::Model,
     var_index: &'a ConnectionVarIndex,
     flow_pairs: &'a mut Vec<(rumoca_core::VarName, rumoca_core::VarName)>,
     potential_uf: &'a mut UnionFind,
     stream_uf: &'a mut UnionFind,
+    structural_pairs: &'a mut StructuralPairs,
 }
 
 /// Precomputed lookup structures for connection path matching.
@@ -1122,6 +1173,7 @@ fn connect_array_output_variables(
     flow_pairs: &mut Vec<(rumoca_core::VarName, rumoca_core::VarName)>,
     potential_uf: &mut UnionFind,
     stream_uf: &mut UnionFind,
+    structural_pairs: &mut StructuralPairs,
 ) -> Result<(), FlattenError> {
     // Case 0: Neither side is primitive - both expand to array element variables
     // E.g., connect(positiveThreshold.y, timerPositive.u) where both are on array components
@@ -1133,7 +1185,15 @@ fn connect_array_output_variables(
             expanded_a.sort_by(|a, b| compare_path_index_order(a.as_str(), b.as_str()));
             expanded_b.sort_by(|a, b| compare_path_index_order(a.as_str(), b.as_str()));
             for (va, vb) in expanded_a.iter().zip(expanded_b.iter()) {
-                connect_primitive_vars(va, vb, flat, flow_pairs, potential_uf, stream_uf)?;
+                connect_primitive_vars(
+                    va,
+                    vb,
+                    flat,
+                    flow_pairs,
+                    potential_uf,
+                    stream_uf,
+                    structural_pairs,
+                )?;
             }
             return Ok(());
         }
@@ -1416,6 +1476,7 @@ fn connect_sub_variable(
     // the pre-match skip it replaces, reports "unmatched" so the reverse
     // expansion direction is still attempted); a pair MLS forbids is rejected.
     if classify_connection_member_pair(ctx.flat, &conn_a, &conn_b)? == MemberPairing::NoEquation {
+        ctx.structural_pairs.record(conn_a, conn_b);
         return Ok(false);
     }
 
@@ -1441,6 +1502,7 @@ fn process_connection(
     flow_pairs: &mut Vec<(rumoca_core::VarName, rumoca_core::VarName)>,
     potential_uf: &mut UnionFind,
     stream_uf: &mut UnionFind,
+    structural_pairs: &mut StructuralPairs,
     prefix_children: &FxHashMap<String, Vec<rumoca_core::VarName>>,
 ) -> Result<(), FlattenError> {
     let path_a = conn.a.to_flat_string();
@@ -1452,7 +1514,15 @@ fn process_connection(
     let b_is_primitive = is_primitive_flat_var(flat, &var_b);
 
     if a_is_primitive && b_is_primitive {
-        return connect_primitive_vars(&var_a, &var_b, flat, flow_pairs, potential_uf, stream_uf);
+        return connect_primitive_vars(
+            &var_a,
+            &var_b,
+            flat,
+            flow_pairs,
+            potential_uf,
+            stream_uf,
+            structural_pairs,
+        );
     }
 
     // Handle subscripted references to array variables: e.g., "comp.v[1]" where
@@ -1462,7 +1532,15 @@ fn process_connection(
     let a_subscript_prim = !a_is_primitive && is_subscripted_variable(&var_a, flat);
     let b_subscript_prim = !b_is_primitive && is_subscripted_variable(&var_b, flat);
     if (a_is_primitive || a_subscript_prim) && (b_is_primitive || b_subscript_prim) {
-        return connect_primitive_vars(&var_a, &var_b, flat, flow_pairs, potential_uf, stream_uf);
+        return connect_primitive_vars(
+            &var_a,
+            &var_b,
+            flat,
+            flow_pairs,
+            potential_uf,
+            stream_uf,
+            structural_pairs,
+        );
     }
 
     // At least one is a connector - try expansion
@@ -1476,6 +1554,7 @@ fn process_connection(
             flow_pairs,
             potential_uf,
             stream_uf,
+            structural_pairs,
         };
         return expand_connector_connection(&subs_a, &path_a, &path_b, &subs_b, &mut ctx);
     }
@@ -1488,7 +1567,15 @@ fn process_connection(
         a_is_primitive,
         b_is_primitive,
     };
-    connect_array_output_variables(&ctx, flat, var_index, flow_pairs, potential_uf, stream_uf)
+    connect_array_output_variables(
+        &ctx,
+        flat,
+        var_index,
+        flow_pairs,
+        potential_uf,
+        stream_uf,
+        structural_pairs,
+    )
 }
 
 /// Connect two primitive variables directly based on flow type.
@@ -1503,8 +1590,10 @@ fn connect_primitive_vars(
     flow_pairs: &mut Vec<(rumoca_core::VarName, rumoca_core::VarName)>,
     potential_uf: &mut UnionFind,
     stream_uf: &mut UnionFind,
+    structural_pairs: &mut StructuralPairs,
 ) -> Result<(), FlattenError> {
     if classify_connection_member_pair(flat, var_a, var_b)? == MemberPairing::NoEquation {
+        structural_pairs.record(var_a.clone(), var_b.clone());
         return Ok(());
     }
 
@@ -1584,7 +1673,14 @@ fn build_connection_sets(
     flat: &flat::Model,
     prefix_children: &FxHashMap<String, Vec<rumoca_core::VarName>>,
     var_index: &ConnectionVarIndex,
-) -> Result<(Vec<ConnectionSet>, Vec<StreamConnectionSet>), FlattenError> {
+) -> Result<
+    (
+        Vec<ConnectionSet>,
+        Vec<StreamConnectionSet>,
+        StructuralPairs,
+    ),
+    FlattenError,
+> {
     let mut potential_uf = UnionFind::new();
     let mut result = Vec::new();
     let mut stream_sets: Vec<StreamConnectionSet> = Vec::new();
@@ -1624,6 +1720,7 @@ fn build_connection_sets(
 
     // Process each scope separately for flow and stream pairs, globally for
     // potential variables.
+    let mut structural_pairs = StructuralPairs::default();
     for (scope, scope_conns) in &connections_by_scope {
         let mut flow_pairs: Vec<(rumoca_core::VarName, rumoca_core::VarName)> = Vec::new();
         let mut stream_uf = UnionFind::new();
@@ -1636,8 +1733,10 @@ fn build_connection_sets(
                 &mut flow_pairs,
                 &mut potential_uf,
                 &mut stream_uf,
+                &mut structural_pairs,
                 prefix_children,
             )?;
+            structural_pairs.attribute(conn.span);
             let members = flow_pairs[marks.0..]
                 .iter()
                 .flat_map(|(a, b)| [a, b])
@@ -1687,7 +1786,7 @@ fn build_connection_sets(
         }
     }
 
-    Ok((result, stream_sets))
+    Ok((result, stream_sets, structural_pairs))
 }
 
 /// The members a `connect` paired (e.g. `a.f` of `connect(a, b)`) take its

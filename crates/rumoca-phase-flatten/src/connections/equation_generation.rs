@@ -980,8 +980,9 @@ pub(crate) fn process_connections_with_connector_quantity_policy(
     );
 
     // Build connection sets (variables connected together)
-    let (connection_sets, stream_sets) =
+    let (connection_sets, stream_sets, structural_pairs) =
         build_connection_sets(&all_connections, flat, &prefix_children, &var_index)?;
+    assert_connected_structural_members(flat, &structural_pairs)?;
 
     generate_connection_set_equations(
         flat,
@@ -1597,4 +1598,50 @@ mod equation_generation_tests {
         );
         assert_eq!(redirected.scope, "tankController.makeProduct.fillTank1");
     }
+}
+
+/// MLS §9.3: "Constants or parameters in connected components yield the
+/// appropriate assert-statements to check that they have the same value."
+/// Each connected pair of constants or parameters is asserted equal once, at
+/// initialization (neither side changes after it), at its `connect`'s span.
+fn assert_connected_structural_members(
+    flat: &mut flat::Model,
+    structural_pairs: &super::StructuralPairs,
+) -> Result<(), FlattenError> {
+    let mut asserts = Vec::new();
+    for (a, b, span) in structural_pairs.pairs() {
+        // A generated `connect` can carry no source of its own; the member's
+        // declaration then supplies it, as for the connection equations.
+        let provenance = match span.filter(|span| !span.is_dummy()) {
+            Some(span) => super::require_connection_provenance(span, "connected constant assert")?,
+            None => super::require_flat_variable_provenance(flat, a, "connected constant assert")?,
+        };
+        let span = provenance.span();
+        let condition = rumoca_core::Expression::Binary {
+            op: rumoca_core::OpBinary::Eq,
+            lhs: Box::new(super::connection_member_expr(flat, a, provenance)),
+            rhs: Box::new(super::connection_member_expr(flat, b, provenance)),
+            span,
+        };
+        let message = rumoca_core::Expression::Literal {
+            value: rumoca_core::Literal::String(format!(
+                "connected {} and {} must be equal (MLS 9.3)",
+                a.as_str(),
+                b.as_str()
+            )),
+            span,
+        };
+        asserts.push(flat::AssertEquation::new(
+            condition,
+            message,
+            None,
+            span,
+            flat::EquationOrigin::Connection {
+                lhs: a.as_str().to_string(),
+                rhs: b.as_str().to_string(),
+            },
+        ));
+    }
+    flat.initial_assert_equations.extend(asserts);
+    Ok(())
 }

@@ -481,6 +481,7 @@ mod when_seeded_condition;
 mod when_written_reads;
 
 mod carried_array_second_write;
+mod connected_constants;
 mod structural_binding_functions;
 mod structural_branch_selections;
 mod structural_parameters;
