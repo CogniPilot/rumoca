@@ -116,6 +116,31 @@ pub(crate) fn extends_class_redeclare_target<'a>(
     class_scope: &str,
     member: &str,
 ) -> Option<&'a rumoca_ir_ast::ClassDef> {
+    if let Some(target) =
+        extends_class_redeclare_target_own(tree, class_index, class_def, class_scope, member)
+    {
+        return Some(target);
+    }
+    // MLS §7.1/§7.3: a class inherits its bases' redeclarations, so
+    // `package Second extends Decay;` has the f that
+    // `package Decay extends Method(redeclare function f = decay);` sets.
+    // The nearest redeclaration wins; each value is read in the scope of
+    // the class that writes it.
+    let mut visited = FxHashSet::default();
+    if let Some(def_id) = class_def.def_id {
+        visited.insert(def_id);
+    }
+    inherited_extends_redeclare_target(tree, class_index, class_def, member, &mut visited)
+}
+
+/// The class `class_def`'s own extends clauses redeclare `member` to.
+fn extends_class_redeclare_target_own<'a>(
+    tree: &'a ClassTree,
+    class_index: &rumoca_ir_ast::ClassDefIndex<'a>,
+    class_def: &rumoca_ir_ast::ClassDef,
+    class_scope: &str,
+    member: &str,
+) -> Option<&'a rumoca_ir_ast::ClassDef> {
     for ext in &class_def.extends {
         for modification in &ext.modifications {
             if !modification.redeclare {
@@ -129,6 +154,40 @@ pub(crate) fn extends_class_redeclare_target<'a>(
             }
             let target = redeclare_value_type_ref(tree, class_index, class_scope, value)?;
             return Some(target.class_def);
+        }
+    }
+    None
+}
+
+fn inherited_extends_redeclare_target<'a>(
+    tree: &'a ClassTree,
+    class_index: &rumoca_ir_ast::ClassDefIndex<'a>,
+    class_def: &rumoca_ir_ast::ClassDef,
+    member: &str,
+    visited: &mut FxHashSet<rumoca_core::DefId>,
+) -> Option<&'a rumoca_ir_ast::ClassDef> {
+    for ext in &class_def.extends {
+        let Some(base_def_id) = ext.base_def_id.or(ext.base_name.def_id) else {
+            continue;
+        };
+        if !visited.insert(base_def_id) {
+            continue;
+        }
+        let Some(base) = class_index.get(base_def_id) else {
+            continue;
+        };
+        let Some(base_scope) = class_index.qualified_name(base_def_id) else {
+            continue;
+        };
+        if let Some(target) =
+            extends_class_redeclare_target_own(tree, class_index, base, base_scope, member)
+        {
+            return Some(target);
+        }
+        if let Some(target) =
+            inherited_extends_redeclare_target(tree, class_index, base, member, visited)
+        {
+            return Some(target);
         }
     }
     None
