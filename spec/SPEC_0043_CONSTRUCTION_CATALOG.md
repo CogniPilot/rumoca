@@ -1063,7 +1063,7 @@ time, never a value.
 | Unsupported source types fail in `rumoca-phase-solve::fmi` before target rendering | FMI lowering | No plausible default representation |
 | `FmiComponent::construct` attaches `RootLocationPlan::STANDARD`; its `RootBracket` opens with the schedule `tolerance * 2^(n + minmax_slack)`, `n` the bisection count, halves it per evaluation, and admits only trials within the minmax radius of the midpoint, so the evaluation bound is fixed when the bracket is constructed; its tie-break window `min(low + tolerance, upper)` is a function of the located bracket alone (SPEC_0040 SOLVE-C64) | `rumoca-ir-solve::fmi::root_location` | Termination is proven at construction, not checked per indicator |
 
-### 9. Solve Algorithm Block Construction Catalog (pending: 2026-08-08 plan, M3-4)
+### 9. Solve Algorithm Block Construction Catalog
 
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|

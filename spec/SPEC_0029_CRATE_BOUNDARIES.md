@@ -126,8 +126,7 @@ structural-parameter values are available only after instantiation.
 Evaluation crates are aligned to IR ownership: `rumoca-eval-ast`,
 `rumoca-eval-flat`, and `rumoca-eval-dae`. `rumoca-eval-solve` evaluates the
 shared typed Solve program vocabulary and both checked Solve roots, including
-tensor-kernel selection and `SolveAlgorithmBlock` lifecycle execution (pending:
-2026-08-08 plan, M3-4); it MUST NOT depend on a Tier 4/5 crate. The state
+tensor-kernel selection and `SolveAlgorithmBlock` lifecycle execution; it MUST NOT depend on a Tier 4/5 crate. The state
 machine and driver stay in `rumoca-solver::runtime`. SPEC_0038 moves the FMI 3
 ME master driver to `rumoca-solver::fmi_me`; `runtime` keeps its Solve helpers.
 Mechanical scalar/tensor JVP artifact derivation from issued Solve programs and
@@ -280,8 +279,7 @@ only its target-neutral semantic view and capability vocabulary. An export IR
 selectable by a target remains outside the canonical compiler pipeline. A view
 MAY read checked facts of a later IR built from the selected one, as the DAE.
 
-GALEC Production Code consumes a checked `SolveAlgorithmBlock` (pending:
-2026-08-08 plan, M3-4), never the high-level Algorithm Code template view.
+GALEC Production Code consumes a checked `SolveAlgorithmBlock`, never the high-level Algorithm Code template view.
 `rumoca-phase-solve` owns exhaustive `AlgorithmCodePackage` lowering into typed
 storage-neutral programs and ordered lifecycle actions. `rumoca-phase-codegen`
 exposes the completed root and its checked correlations; C/H templates may spell

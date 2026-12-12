@@ -44,7 +44,7 @@ Modelica source (.mo)
 | DAE residual and symbolic-analysis targets | DAE | MLS B.1 form, residual ownership, source traceability |
 | Numeric simulation and explicit-ODE products | `SolveProblem` | Register-machine plus tensor bytecode |
 | eFMI Algorithm Code | checked `AlgorithmCodePackage` derived from DAE | Causal GALEC lifecycle and language semantics |
-| eFMI Production Code and GALEC-derived embedded execution | checked `SolveAlgorithmBlock` derived from `AlgorithmCodePackage` (pending: 2026-08-08 plan, M3-4) | Typed executable lifecycle, storage, effects, and ABI obligations |
+| eFMI Production Code and GALEC-derived embedded execution | checked `SolveAlgorithmBlock` derived from `AlgorithmCodePackage` | Typed executable lifecycle, storage, effects, and ABI obligations |
 | FMI 2/3 components | checked FMI component export IR derived from DAE + Solve | DAE metadata and tensor shape plus one executable checked kernel |
 
 `rumoca-phase-codegen` renders text; execution adapters wrap toolchains and
@@ -242,7 +242,7 @@ shared scalar/tensor vocabulary.
 | `TensorProgramNode` | `ComputeNode::{MatMul, LinSolve, AffineStencil, ...}` | A tensor-level kernel with explicit shape/layout metadata and scalar fallback |
 | `FunctionFoldProgram` | `FunctionFoldProgram` | A finite-domain loop with an explicit loop-carried tuple and compact typed body |
 | `ComputeBlock` | `ComputeBlock` | Ordered mix of scalar program blocks and tensor program nodes |
-| `SolveAlgorithmBlock` | (pending: 2026-08-08 plan, M3-4) | Checked Algorithm Code execution root |
+| `SolveAlgorithmBlock` | `SolveAlgorithmBlock` | Checked Algorithm Code execution root |
 
 New Solve APIs use `ScalarProgram`/`ScalarProgramBlock`, never `RowBlock`/`ScalarRows`.
 
@@ -276,7 +276,7 @@ pre-versioned payloads are rejected.
 `lower_solve_problem` must not populate them eagerly.
 
 `SolveAlgorithmBlock` is constructed only from checked Algorithm Code under an
-explicit arithmetic profile (pending: 2026-08-08 plan, M3-4). It is not a mode
+explicit arithmetic profile. It is not a mode
 of `SolveProblem`; rows SOLVE-C32–C38 define its complete obligations.
 
 **Contract:** rows `SOLVE-C01`–`SOLVE-C107` in
