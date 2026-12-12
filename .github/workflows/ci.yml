@@ -3081,6 +3081,18 @@ jobs:
           fi
           EOF
 
+      # Before the site is uploaded: every ocean world opens from /sim's own module, in
+      # Chromium and in Firefox, fresh and returning, served locally under /rumoca/.
+      # A site where a world never answers in one browser is not deployed.
+      - name: Smoke-test /sim's worlds in Chromium and Firefox before deploy
+        if: github.event_name != 'pull_request' && hashFiles('packages/sim/check-worlds-open.mjs') != ''
+        run: |
+          nix develop .#ci-sim-smoke --command bash <<'EOF'
+          set -euo pipefail
+          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          node packages/sim/check-worlds-open.mjs gh-pages
+          EOF
+
       - name: Upload WASM artifact
         uses: actions/upload-artifact@v6
         with:
@@ -3122,6 +3134,38 @@ jobs:
         id: deployment
         if: steps.main-head.outputs.superseded != 'true'
         uses: actions/deploy-pages@v4
+
+      # After deploy: the same smoke against the live site, so a deploy that breaks
+      # /sim in either browser turns this run red.
+      - name: Check out the /sim smoke
+        if: steps.main-head.outputs.superseded != 'true'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+
+      - name: Verify source checkout identity
+        if: steps.main-head.outputs.superseded != 'true'
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Install Nix
+        if: steps.main-head.outputs.superseded != 'true'
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Smoke-test live /sim's worlds in Chromium and Firefox
+        if: steps.main-head.outputs.superseded != 'true'
+        env:
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          nix develop .#ci-sim-smoke --command bash <<'EOF'
+          set -euo pipefail
+          npm ci --prefix packages/sim --ignore-scripts --no-audit --no-fund
+          node packages/sim/check-worlds-open.mjs "$SITE_URL"
+          EOF
 
   # ============================================================================
   # Asset site
