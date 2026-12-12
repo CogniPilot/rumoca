@@ -2,7 +2,10 @@ within Rumoca.Systems.GroundVehicle.Defender110;
 model Drive "Defender110 driven through simulation inputs in a chosen world"
   extends Rumoca.Simulation.Scenario(
     redeclare model PlatformType = System(drive=drive,brake=brake,steering=steering,boost=boost,
-      reverseRequest=reverseRequest));
+      reverseRequest=reverseRequest,final nBodies=nBodies,bodies=bodies,bodyId=bodyId));
+  parameter Integer nBodies(min=0)=0 "Other vehicles this one can be told of";
+  input Real bodies[nBodies,8]=zeros(nBodies,8) "Other vehicles' body rows; a row of zero extent is no vehicle";
+  parameter Real bodyId=0 "A number no other vehicle in the scenario has";
   input Real drive=0 "Accelerator pedal, 0 to 1";
   input Real brake=0 "Brake pedal, 0 to 1";
   input Real steering=0 "Steering wheel, -1 full left to 1 full right";
@@ -17,5 +20,6 @@ model Drive "Defender110 driven through simulation inputs in a chosen world"
   output Real engineRPM=system.plant.engineRPM;
   output Real gear=system.plant.gear "-1 in reverse";
   output Real braking=system.plant.braking;
+  output Real body[8]=system.body "This vehicle's body row, to hand to the other vehicles";
   annotation(Documentation(info="<html><p>Redeclare Environment to place the vehicle in a world; the default is level ground. A simulation host sets the driver inputs each step and reads the outputs to draw the vehicle.</p></html>"));
 end Drive;

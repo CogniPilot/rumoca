@@ -7,12 +7,12 @@ import {contentOf, describeSite, libraryMusic, librarySounds} from './site.mjs';
 // site. site-size.mjs measures the finished folder against the host's limit.
 const {positionals: [sitePath], values} = parseArgs({
   allowPositionals: true,
-  options: {ocean: {type: 'string'}, generated: {type: 'string'}, runtime: {type: 'string'}},
+  options: {ocean: {type: 'string'}, generated: {type: 'string'}, runtime: {type: 'string'}, microduck: {type: 'string'}},
 });
-if (!sitePath || !values.ocean || !values.generated || !values.runtime) {
-  throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --ocean OCEAN_CHECKOUT --generated GENERATED_FOLDER --runtime RUNTIME_BUILD');
+if (!sitePath || !values.ocean || !values.generated || !values.runtime || !values.microduck) {
+  throw new Error('Usage: node packages/sim/build.mjs SITE_FOLDER --ocean OCEAN_CHECKOUT --generated GENERATED_FOLDER --runtime RUNTIME_BUILD --microduck MICRODUCK_ROLLERS_BUILD');
 }
-const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime, gzipped: true});
+const site = await describeSite({ocean: values.ocean, generated: values.generated, runtime: values.runtime, microduck: values.microduck, gzipped: true});
 const out = join(resolve(sitePath), 'sim');
 
 // /sim plays these from the library beside it. Each must be there, and be the recording Ocean Web has.

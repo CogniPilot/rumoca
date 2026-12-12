@@ -32,8 +32,8 @@ use exports::fmi::fmi3::common::Guest as CommonGuest;
 //
 // The kernel is compiled with `FMI3_FUNCTION_PREFIX {{ model_identifier }}_`,
 // so each entry point carries that prefix. Only the Co-Simulation lifecycle and
-// the numeric accessors are bound; the remaining ABI stays in the object for
-// the kernel's own use.
+// the numeric and String accessors are bound; the remaining ABI stays in the
+// object for the kernel's own use.
 // ---------------------------------------------------------------------------
 
 type FmiInstance = *mut c_void;
@@ -135,6 +135,24 @@ unsafe extern "C" {
     ) -> c_int;
 {% endfor %}
 
+    #[link_name = "{{ model_identifier }}_fmi3GetString"]
+    fn kernel_get_string(
+        instance: FmiInstance,
+        value_references: *const u32,
+        n_value_references: usize,
+        values: *mut *const c_char,
+        n_values: usize,
+    ) -> c_int;
+
+    #[link_name = "{{ model_identifier }}_fmi3SetString"]
+    fn kernel_set_string(
+        instance: FmiInstance,
+        value_references: *const u32,
+        n_value_references: usize,
+        values: *const *const c_char,
+        n_values: usize,
+    ) -> c_int;
+
     #[link_name = "{{ model_identifier }}_fmi3DoStep"]
     #[allow(clippy::too_many_arguments)]
     fn kernel_do_step(
@@ -147,6 +165,15 @@ unsafe extern "C" {
         early_return: *mut bool,
         last_successful_time: *mut f64,
     ) -> c_int;
+}
+
+/// The scalar count of a whole request: each reference's complete array, in order.
+fn scalar_total(value_references: &[u32]) -> Result<usize, Status> {
+    value_references.iter()
+        .try_fold(0usize, |total, reference| {
+            total.checked_add(value_scalar_count(*reference)?)
+        })
+        .ok_or(Status::Error)
 }
 
 fn status_from(code: c_int) -> Status {
@@ -219,11 +246,7 @@ impl RumocaCoSimulationInstance {
         value_references: &[u32],
         getter: unsafe extern "C" fn(FmiInstance, *const u32, usize, *mut T, usize) -> c_int,
     ) -> Result<Vec<T>, Status> {
-        let total = value_references.iter()
-            .try_fold(0usize, |total, reference| {
-                total.checked_add(value_scalar_count(*reference)?)
-            })
-            .ok_or(Status::Error)?;
+        let total = scalar_total(value_references)?;
         let mut values = vec![T::default(); total];
         let status = unsafe {
             getter(
@@ -385,6 +408,51 @@ impl GuestCoSimulationInstance for RumocaCoSimulationInstance {
     }
 {% endfor %}
 
+    /// The kernel returns borrowed texts; each is copied before the next call
+    /// can replace it. A text that is not UTF-8 is refused, never altered.
+    fn get_string(&self, value_references: Vec<u32>) -> Result<Vec<String>, Status> {
+        let total = scalar_total(&value_references)?;
+        let mut texts: Vec<*const c_char> = vec![core::ptr::null(); total];
+        let status = unsafe {
+            kernel_get_string(
+                self.instance,
+                value_references.as_ptr(),
+                value_references.len(),
+                texts.as_mut_ptr(),
+                total,
+            )
+        };
+        if status != FMI3_OK {
+            return Err(status_from(status));
+        }
+        texts
+            .into_iter()
+            .map(|text| {
+                if text.is_null() {
+                    return Err(Status::Error);
+                }
+                unsafe { CStr::from_ptr(text) }
+                    .to_str()
+                    .map(str::to_owned)
+                    .map_err(|_| Status::Error)
+            })
+            .collect()
+    }
+
+    /// A text with an interior NUL has no C representation and is refused.
+    /// The kernel copies each text, so the buffers end with this call.
+    fn set_string(&self, value_references: Vec<u32>, values: Vec<String>) -> Status {
+        let Ok(texts) = values
+            .into_iter()
+            .map(CString::new)
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return Status::Error;
+        };
+        let pointers: Vec<*const c_char> = texts.iter().map(|text| text.as_ptr()).collect();
+        self.set_numeric(&value_references, &pointers, kernel_set_string)
+    }
+
     // ── All other typed getters – outside this draft's mapped profile ────────
 
     fn get_float32(&self, _: Vec<u32>) -> Result<Vec<f32>,      Status> { Err(Status::Error) }
@@ -394,7 +462,6 @@ impl GuestCoSimulationInstance for RumocaCoSimulationInstance {
     fn get_uint16 (&self, _: Vec<u32>) -> Result<Vec<u16>,      Status> { Err(Status::Error) }
     fn get_uint32 (&self, _: Vec<u32>) -> Result<Vec<u32>,      Status> { Err(Status::Error) }
     fn get_uint64 (&self, _: Vec<u32>) -> Result<Vec<u64>,      Status> { Err(Status::Error) }
-    fn get_string (&self, _: Vec<u32>) -> Result<Vec<String>,   Status> { Err(Status::Error) }
     fn get_binary (&self, _: Vec<u32>) -> Result<Vec<Vec<u8>>,  Status> { Err(Status::Error) }
     fn get_clock  (&self, _: Vec<u32>) -> Result<Vec<bool>,     Status> { Err(Status::Error) }
 
@@ -407,7 +474,6 @@ impl GuestCoSimulationInstance for RumocaCoSimulationInstance {
     fn set_uint16 (&self, _: Vec<u32>, _: Vec<u16>)     -> Status { Status::Error }
     fn set_uint32 (&self, _: Vec<u32>, _: Vec<u32>)     -> Status { Status::Error }
     fn set_uint64 (&self, _: Vec<u32>, _: Vec<u64>)     -> Status { Status::Error }
-    fn set_string (&self, _: Vec<u32>, _: Vec<String>)  -> Status { Status::Error }
     fn set_binary (&self, _: Vec<u32>, _: Vec<Vec<u8>>) -> Status { Status::Error }
     fn set_clock  (&self, _: Vec<u32>, _: Vec<bool>)    -> Status { Status::Error }
 

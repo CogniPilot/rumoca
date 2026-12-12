@@ -2,7 +2,7 @@
 
 use rumoca_ir_dae as dae;
 
-use super::{PreparedDae, SourceRound, prepare_with_source_round, structural_analysis_capturing};
+use super::{PreparedDae, SourceRound, structural_analysis_capturing};
 use crate::StructuralError;
 
 /// The structural analysis (scalar incidence, matching, singularity, BLT) of
@@ -42,5 +42,5 @@ impl<'source> SourceStructuralAnalysis<'source> {
 pub fn prepare_for_solve_from_source(
     source: SourceStructuralAnalysis<'_>,
 ) -> Result<PreparedDae<'_>, StructuralError> {
-    prepare_with_source_round(source.model, Some(source.round), &mut ())
+    super::lc_repair::prepare_with_dependence_repair(source.model, Some(source.round), &mut ())
 }

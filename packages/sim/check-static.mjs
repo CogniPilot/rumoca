@@ -166,6 +166,79 @@ try {
   }
   started.push(await startCity());
 
+  // The roller MicroDuck runs the runtime built from the library with this
+  // commit, as the page loads it (microduck-runtime.mjs): its manifest names
+  // the library model and the build it came from, the page loads that index,
+  // and the duck rolls under its policy. The pinned archive's roller folder,
+  // a different model, fails here.
+  async function startRollers() {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    await enroll(page);
+    const loaded = new Set(), failures = [];
+    page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.protocol === 'blob:' || url.origin !== origin) return;
+      if (response.status() >= 400) failures.push(response.status() + ' ' + url.pathname);
+      else loaded.add(url.pathname);
+    });
+    page.on('pageerror', error => failures.push('page error ' + error.message));
+    const run = await page.evaluate(async () => {
+      const manifest = await (await fetch(new URL('./microduck/rollers/manifest.json', location.href), {cache: 'no-cache'})).json();
+      const {openMicroduck} = await import(new URL('./microduck-runtime.mjs', location.href).href);
+      const duck = await openMicroduck(true, true);
+      const start = Array.from(duck.frame().rig);
+      for (let step = 0; step < 50; step++) await duck.advance([0.3, 0, 0], new Float64Array(21), 'roller');
+      const end = duck.frame();
+      const moved = start.reduce((most, value, at) => Math.max(most, Math.abs(value - end.rig[at])), 0);
+      return {manifest, moved, time: end.time, rollers: end.rollers === true};
+    });
+    assert.deepEqual(failures, [], 'every request of the roller MicroDuck start is answered');
+    assert.match(run.manifest.builtFrom?.model ?? '', /^Rumoca[._]Worlds[._]Ocean[._]MicroDuckRollerSystem$/, 'the roller runtime is the library model');
+    assert.match(run.manifest.builtFrom.rumocaCommit, /^[0-9a-f]{40}$/, 'the roller runtime names the rumoca commit it was built by');
+    assert.ok(loaded.has(prefix + 'sim/microduck/rollers/' + run.manifest.index), 'the page loads the library index its manifest names');
+    assert.ok(run.rollers && run.time > 0, 'the duck runs on its rollers');
+    assert.ok(run.moved > 1e-3, 'the duck moves under its roller policy (largest pose change ' + run.moved + ')');
+    await context.close();
+    return 'MicroDuck rolled on ' + run.manifest.builtFrom.model + ' built by rumoca ' + run.manifest.builtFrom.rumocaCommit.slice(0, 9);
+  }
+  started.push(await startRollers());
+
+  // The Hobie 16's rigging as James picked it: in the running scene the jib
+  // sheets' braid is red throughout (it was mostly cream, and read as white
+  // flashes), and the deck hardware's steel is rough enough not to flip from
+  // dark to white between frames. The page shares its own boat under mpdebug=1.
+  async function checkHobieRigging() {
+    const context = await browser.newContext({viewport: {width: 960, height: 640}});
+    const page = await context.newPage();
+    await enroll(page);
+    await page.goto(origin + prefix + 'sim/?boat=Hobie16&spawn=launch&mpdebug=1');
+    await page.waitForFunction(() => globalThis.oceanOwnBoat, null, {timeout: 400000, polling: 700});
+    const rigging = await page.evaluate(() => {
+      const steel = 0xacb7bb, roughness = [];
+      let jib;
+      globalThis.oceanOwnBoat.group.traverse(object => {
+        if (!object.isMesh) return;
+        if (object.name === 'Jib sheets') jib = object.material;
+        for (const material of [object.material].flat()) if (material?.color?.getHex() === steel) roughness.push(material.roughness);
+      });
+      const canvas = jib?.map?.image;
+      if (!canvas?.getContext) return {jib: Boolean(jib), roughness};
+      const {data} = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      let red = 0;
+      for (let at = 0; at < data.length; at += 4) if (data[at] - data[at + 1] > 60 && data[at] - data[at + 2] > 60) red++;
+      return {jib: true, red: red / (data.length / 4), roughness};
+    });
+    assert.ok(rigging.jib, 'the Hobie has its jib sheets');
+    assert.ok(rigging.red > 0.95, 'the jib sheets are red rope throughout (red fraction ' + rigging.red + ')');
+    assert.ok(rigging.roughness.length > 0, 'the Hobie has its deck hardware steel');
+    assert.ok(rigging.roughness.every(value => value >= 0.5), 'the deck hardware steel is rough (' + rigging.roughness.join(', ') + ')');
+    await context.close();
+    return 'the Hobie 16 has red jib sheets (' + (100 * rigging.red).toFixed(1) + '% red) and rough deck hardware ('
+      + Math.min(...rigging.roughness) + ' or more)';
+  }
+  started.push(await checkHobieRigging());
+
   // The model basin opens on its own page from the same static files: its two
   // components, the hull and the experiment records, and its clock runs.
   async function startBasin() {

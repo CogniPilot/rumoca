@@ -6,3 +6,4 @@ galec|Rumoca.Systems.Multirotor.Rdd2.NavigationEstimator|recursion limit exceede
 galec|Rumoca.Estimation.StrapdownINS.UKF.Estimator|recursion limit exceeded|The GALEC template renderer exceeds its recursion limit.
 dae|Rumoca.Systems.Multirotor.Rdd2.Test.WaypointMission|function reference `LowerTriangular.solve`|Flattening keeps a function reference that has a declaration identity but no Flat function instance (EF005).
 dae|Rumoca.Systems.Multirotor.Rdd2.Test.ManualFlightMission|function reference `LowerTriangular.solve`|Flattening keeps a function reference that has a declaration identity but no Flat function instance (EF005).
+sim|Rumoca.Tests.BodyContactTests.SharedId|each vehicle needs an id no other vehicle has|Not a defect: the model gives two vehicles one id on purpose, and the library must refuse it by name.

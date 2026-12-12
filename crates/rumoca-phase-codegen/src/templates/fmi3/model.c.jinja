@@ -354,7 +354,7 @@ FMI_EXPORT fmi3Status fmi3SetClock(fmi3Instance i,const fmi3ValueReference vr[],
 FMI_EXPORT fmi3Status fmi3GetNumberOfVariableDependencies(fmi3Instance i,fmi3ValueReference vr,size_t* count){(void)i;(void)vr;(void)count;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3GetVariableDependencies(fmi3Instance i,fmi3ValueReference dependent,size_t dependentElements[],fmi3ValueReference independents[],size_t independentElements[],fmi3DependencyKind kinds[],size_t count){(void)i;(void)dependent;(void)dependentElements;(void)independents;(void)independentElements;(void)kinds;(void)count;return fmi3Error;}
 {%- if portable_state %}
-{{ state_codec(solve, fmi, me_refresh, artifact.identities.fmu) }}
+{{ state_codec(solve, fmi, me_refresh, artifact.identities.fmu, fmi_text_starts) }}
 {%- endif %}
 /* A native state copy retains values, parameters, text, refresh policy, and
    the active reduced chart with any latched basis change. The receiver owns

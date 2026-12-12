@@ -109,14 +109,10 @@ impl FmiCodegenView {
 impl FmiDeploymentCapabilities {
     pub(super) fn admit(self, metadata: &FmiMetadata) -> Result<Self, FmiDeploymentError> {
         if self.serialize_fmu_state
-            && (!self.fmu_state
-                || self.interfaces != FmiInterfaceProfile::CoSimulation
-                || self
-                    .variable_kinds
-                    .contains(&SolveVariableValueKind::String))
+            && (!self.fmu_state || self.interfaces != FmiInterfaceProfile::CoSimulation)
         {
             return Err(FmiDeploymentError::Profile(
-                "state serialization requires the numeric Co-Simulation state profile",
+                "state serialization requires the Co-Simulation state profile",
             ));
         }
         if !metadata.publication_defaults_complete {
@@ -241,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn serialized_state_requires_numeric_co_simulation_and_state_access() {
+    fn serialized_state_requires_co_simulation_and_state_access() {
         let mut requested = FmiDeploymentCapabilities {
             interfaces: FmiInterfaceProfile::CoSimulation,
             variable_kinds: vec![SolveVariableValueKind::Real],
@@ -252,11 +248,11 @@ mod tests {
         assert!(component().try_deployment(requested.clone()).is_err());
         requested.fmu_state = true;
         assert!(component().try_deployment(requested.clone()).is_ok());
+        // String values are part of the serialized state.
         requested
             .variable_kinds
             .push(SolveVariableValueKind::String);
-        assert!(component().try_deployment(requested.clone()).is_err());
-        requested.variable_kinds.pop();
+        assert!(component().try_deployment(requested.clone()).is_ok());
         requested.interfaces = FmiInterfaceProfile::ModelExchangeAndCoSimulation;
         assert!(component().try_deployment(requested).is_err());
     }

@@ -19,6 +19,6 @@ FMI String inventory and its storage extents. This is a test oracle, not a
 second storage-layout rule. The test obtains actual types, names, extents and
 declared start-value counts from the compiler-issued `FmiComponent`.
 
-The current FMI-LS profile refuses that complete inventory before publication.
-This negative contract gives no component execution or numerical comparison
-credit. No variable was dropped, and String accessor support remains pending.
+The FMI-LS profile admits that complete inventory: each entry is published as
+a String in the component's model description. This gives no component
+execution or numerical comparison credit.

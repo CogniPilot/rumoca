@@ -1,6 +1,7 @@
 // Build step: an FMI 3 Layered-Standard WebAssembly FMU (.fmu) -> the files the page serves.
 //
-//   node packages/sim/build-runtime.mjs <model.fmu> <out-dir> [--jco <jco-transpile dist/index.js>]
+//   node packages/sim/build-runtime.mjs <model.fmu> <out-dir> --built-from <rumoca commit> --library <library root>
+//     [--jco <jco-transpile dist/index.js>]
 //
 // Reads modelDescription.xml and the fmi-ls-wasm manifest, transpiles the co-simulation
 // component with @bytecodealliance/jco-transpile (async instantiation, multi-memory, no
@@ -8,12 +9,15 @@
 // byte-identical to the one embedded in the component (a pre-initialised memory image must
 // travel unchanged), and writes content-hashed files plus one JSON index that the worker
 // loads (model name, instantiation token, files, value-reference table). Any mismatch
-// fails the build; nothing is written unless every check passes.
+// fails the build; nothing is written unless every check passes. The index and the
+// manifest record what the runtime was built from (runtime-provenance.mjs): the rumoca
+// commit and the digest of the library source, which the site checks before publishing.
 import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {inflateRawSync, crc32} from 'node:zlib';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {librarySourceDigest, provenance} from './runtime-provenance.mjs';
 
 export const JCO_TRANSPILE_VERSION = '0.23.0';
 export const LS_NAME = 'org.modelica.fmi-ls-wasm';
@@ -265,7 +269,7 @@ const hashed = (file, bytes) => {
 };
 
 // Returns {index, indexFile, files: Map(name -> bytes)} without writing anything.
-export async function buildFmu(fmuBytes, {jco, transpiler} = {}) {
+export async function buildFmu(fmuBytes, {jco, transpiler, builtFrom} = {}) {
   const entries = readZip(fmuBytes);
   const description = entries.get('modelDescription.xml') ?? fail('the FMU has no modelDescription.xml');
   const manifest = entries.get(`extra/${LS_NAME}/manifest.xml`) ?? fail(`the FMU has no extra/${LS_NAME}/manifest.xml`);
@@ -309,6 +313,7 @@ export async function buildFmu(fmuBytes, {jco, transpiler} = {}) {
     glue: {file: glueFile, bytes: glue[0][1].length, sha256: sha256(glue[0][1])},
     coreModules, imports: world.imports, exports: world.exports,
     variables: model.variables,
+    ...(builtFrom ? {builtFrom: provenance({model: model.modelName, ...builtFrom})} : {}),
   };
   const json = new TextEncoder().encode(JSON.stringify(index, null, 1) + '\n');
   const indexFile = hashed(`${base}.fmu.json`, json);
@@ -323,13 +328,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     const [, value] = args.splice(at, 2);
     return value ?? fail(name + ' needs a value');
   };
-  const jco = option('--jco');
+  const jco = option('--jco'), rumocaCommit = option('--built-from'), library = option('--library');
   const [input, outDir] = args;
-  if (!input || !outDir || args.length !== 2) fail('usage: build-runtime.mjs <model.fmu> <out-dir> [--jco <dist/index.js>]');
+  if (!input || !outDir || args.length !== 2 || !rumocaCommit || !library) {
+    fail('usage: build-runtime.mjs <model.fmu> <out-dir> --built-from <rumoca commit> --library <library root> [--jco <dist/index.js>]');
+  }
   const started = performance.now();
-  const {index, indexFile, indexSha256, files} = await buildFmu(new Uint8Array(await readFile(input)), {jco});
-  // The entry a page starts from: the index and the digest it must have.
-  const manifestEntry = {index: indexFile, sha256: indexSha256};
+  const builtFrom = {rumocaCommit, librarySha256: await librarySourceDigest(library)};
+  const {index, indexFile, indexSha256, files} = await buildFmu(new Uint8Array(await readFile(input)), {jco, builtFrom});
+  // The entry a page starts from: the index and the digest it must have, and what it was built from.
+  const manifestEntry = {index: indexFile, sha256: indexSha256, builtFrom: index.builtFrom};
   files.set('manifest.json', new TextEncoder().encode(JSON.stringify(manifestEntry) + '\n'));
   await writeBuildFiles(outDir, files);
   console.log(JSON.stringify({manifest_entry: manifestEntry, index: indexFile, modelName: index.modelName, instantiationToken: index.instantiationToken,

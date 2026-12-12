@@ -11,12 +11,14 @@ mod plan;
 mod scaling;
 mod seed_linearization;
 mod singleton;
+mod singular_block;
 mod sparse_newton;
 mod step_limit;
 mod tearing;
 #[cfg(test)]
 mod tests;
 
+use singular_block::singular_block_reason;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -714,7 +716,7 @@ fn project_algebraic_seed_with_plan_inner<M: ImplicitProjectionModel>(
                 return Err(RuntimeSolveError::SingularActiveMode { unknowns, mode });
             }
             return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
-                reason: "algebraic projection sensitivity matrix is singular".to_string(),
+                reason: singular_block_reason(model, block),
             });
         };
         for (y_index, value) in block

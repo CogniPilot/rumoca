@@ -14,6 +14,7 @@ mod logging;
 mod native_fmi;
 mod native_fmi_capacity;
 mod state_transfer;
+mod strings;
 mod typed_values;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -305,6 +306,7 @@ fn main() -> Result<()> {
         "lifecycle" => run_lifecycle(component_path, token),
         "trace" => run_trace(component_path, token, &args[3..]),
         "typed" => typed_values::run(component_path, token, &args[3..]),
+        "strings" => strings::run(component_path, token, &args[3..]),
         "logging" => logging::run(component_path, token, &args[3..]),
         "assertion-order" => assertion_order::run(component_path, token, &args[3..]),
         other => bail!("unknown mode {other}"),
