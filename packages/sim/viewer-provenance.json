@@ -5,6 +5,7 @@
  "licence": "Apache-2.0 (viewer/LICENSE-ocean_web, viewer/NOTICE-ocean_web)",
  "edited": {
   "board/UPSTREAM-NOTICES.md": "links Ocean Web's licence where /sim publishes it",
+  "board/boat.mjs": "the Hobie 16 rigging James picked (Dec 7): red jib sheets with a darker tracer, and rougher deck-hardware metal",
   "captains.mjs": "a captain name that is an internal name replaced by a neutral one",
   "fw/index.html": "named Rumoca Sim",
   "index.html": "named Rumoca Sim",
