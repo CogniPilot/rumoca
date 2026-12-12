@@ -1,6 +1,7 @@
 within Rumoca.Systems.GroundVehicle.Defender110;
 model System "World-coupled Defender110 with driver commands"
   extends Rumoca.Simulation.PartialSystem(final nSites=4,body=plant.body);
+  extends Rumoca.Simulation.Interfaces.Entity;
   parameter Real stepTime(unit="s",min=Modelica.Constants.small)=.02;
   parameter Real initialState[21]=zeros(21);
   input Real drive=0 "Accelerator pedal, 0 to 1";
@@ -16,5 +17,13 @@ equation
     held=pre(plant.state);
   end when;
   sites=plant.groundSites;
+  // The Rendered pose: the chassis origin, and the rotation of the body's forward,
+  // left and up axes into ENU, taken from the plant's own body-to-ENU transform.
+  rendered.pose.r=plant.chassisENU;
+  rendered.pose.q=Rumoca.LieGroups.SO3.Quat.from_DCM(transpose({
+    Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),plant.attitude,{0,1,0}),
+    Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),plant.attitude,{-1,0,0}),
+    Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),plant.attitude,{0,0,1})}));
+  rendered.nLinks=0;
   annotation(Documentation(info="<html><p>The four sites are the wheel centers at rest in the previous sample's pose, and the world's terrain elevation at each one is the road height under that wheel for the next step. The driver commands default to a parked vehicle. Bind them where the system is instantiated, or use Drive to set them as the inputs of a simulation.</p></html>"));
 end System;

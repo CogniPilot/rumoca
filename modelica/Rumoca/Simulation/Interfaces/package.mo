@@ -4,7 +4,7 @@ package Interfaces "Entity, Component connectors and their shared types (roadmap
 
   record Pose "Position and attitude of a body in the world's ENU frame"
     Modelica.Units.SI.Position r[3] "East, north, up";
-    Real q[4] "Unit quaternion, scalar first, from body to ENU";
+    Real q[4] "Unit quaternion, scalar first, rotating the body frame (forward, left, up) into ENU";
   end Pose;
 
   partial connector PartialComponent "Marker: one half of an ECS Component's connector pair"
@@ -29,7 +29,7 @@ package Interfaces "Entity, Component connectors and their shared types (roadmap
   end RenderedSlot;
 
   partial model Entity "Anything placed in a world: a stable id and a rendered pose"
-    parameter Integer id(min=0) "Unique per scenario; the master's entity id";
+    parameter Integer id(min=0) = 0 "Unique per scenario; the master's entity id (0 for a lone entity)";
     RenderedPort rendered "Every entity is rendered";
   protected
     Real quaternionNorm = rendered.pose.q*rendered.pose.q;
