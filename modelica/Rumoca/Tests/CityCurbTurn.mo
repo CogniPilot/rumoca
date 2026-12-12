@@ -1,6 +1,6 @@
 within Rumoca.Tests;
 model CityCurbTurn "Reversing and turning across a City curb: the terrain under each wheel is read where the step starts"
-  extends Rumoca.Simulation.Scenario(
+  extends Rumoca.Simulation.Robotics.Scenario(
     redeclare model Environment = Rumoca.Worlds.City.World,
     redeclare model PlatformType = Rumoca.Systems.GroundVehicle.Defender110.System(drive=drive,brake=brake,
       steering=steering,boost=boost,reverseRequest=reverseRequest));
