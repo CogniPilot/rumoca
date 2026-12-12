@@ -7,7 +7,7 @@ partial model PartialSystem "World-facing interface of a catalog system"
   parameter Integer nObstacles(min=0)=0 "Static solid boxes received from the world";
   input Real obstacles[nObstacles,7]=zeros(nObstacles,7)
     "Static solid boxes, one Collision box row each: centre and half extents [m], then yaw about up [rad]";
-  input Real bodyId=0 "A number no other body in the scenario has. It orders two bodies that no axis can part";
+  parameter Real bodyId=0 "A number no other body in the scenario has. It orders two bodies that no axis can part";
   output Real body[8]=zeros(8)
     "This system's own solid: a Collision box row as it was at the start of the step, then its bodyId; zero extent when it has none";
   parameter Integer nBodies(min=0)=0 "Other moving solids this system can receive";

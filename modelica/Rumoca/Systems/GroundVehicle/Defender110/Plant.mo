@@ -9,7 +9,7 @@ model Plant "Defender 110 P300 S with four wheel terrain-height inputs"
   input Real roof[3](each unit="m") "Right, forward and up from the vehicle body origin";
   input Real obstacles[:,7]=zeros(0,7) "Static solid boxes in the world, Collision box rows";
   input Real bodies[:,8]=zeros(0,8) "Other vehicles' body rows, each a Collision box row then that vehicle's id; a row of zero extent is no body";
-  input Real bodyId=0 "This vehicle's id, which no other vehicle has";
+  parameter Real bodyId=0 "This vehicle's id, which no other vehicle has";
   output Real state[21], wheelsENU[4,3], wheelSpin[4], wheelSteer[2];
   output Real chassisENU[3], attitude[3], cameraENU[3];
   output Real engineRPM, gear, braking;

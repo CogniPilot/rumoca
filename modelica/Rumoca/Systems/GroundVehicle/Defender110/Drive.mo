@@ -5,7 +5,7 @@ model Drive "Defender110 driven through simulation inputs in a chosen world"
       reverseRequest=reverseRequest,final nBodies=nBodies,bodies=bodies,bodyId=bodyId));
   parameter Integer nBodies(min=0)=0 "Other vehicles this one can be told of";
   input Real bodies[nBodies,8]=zeros(nBodies,8) "Other vehicles' body rows; a row of zero extent is no vehicle";
-  input Real bodyId=0 "A number no other vehicle in the scenario has";
+  parameter Real bodyId=0 "A number no other vehicle in the scenario has";
   input Real drive=0 "Accelerator pedal, 0 to 1";
   input Real brake=0 "Brake pedal, 0 to 1";
   input Real steering=0 "Steering wheel, -1 full left to 1 full right";
