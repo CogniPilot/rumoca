@@ -12,6 +12,8 @@ model Plant "Defender 110 P300 S with four wheel terrain-height inputs"
   output Real chassisENU[3], attitude[3], cameraENU[3];
   output Real engineRPM, gear, braking;
   output Real suspensionENU[4,3], wheelNormal[4], driveBrakeENU[2,3];
+  output Real groundSites[4,3](each unit="m")
+    "Wheel centers at rest in the previous sample's pose: where the ground input is read";
 
   final parameter Real wheelbase(unit="m")=3.0226;
   final parameter Real halfTrack(unit="m")=.853;
@@ -178,6 +180,12 @@ equation
         -damperRate[k]*wheelVerticalRate[k]));
     wheelRest[k,:] = Rumoca.RigidBody.Ground.bodyOffsetPointENU(zeros(3),attitude,
       {side[k],along[k],wheelRadius});
+    // The ground is read under the previous pose, as the rest of the step is
+    // computed from it. Reading it under this step's wheels would close a loop
+    // through the attitude, which a step in the terrain, such as a curb, can
+    // leave without a solution.
+    groundSites[k,:] = {previous[1],previous[2],previous[7]}+Rumoca.RigidBody.Ground.bodyOffsetPointENU(
+      zeros(3),{previous[3],previous[12],previous[14]},{side[k],along[k],wheelRadius});
     heightFloor[k] = ground[k]+wheelRadius-wheelRest[k,3]-jounceLimit*verticalScale;
     jounce[k] = max(-reboundLimit,min(jounceLimit,
       (ground[k]+wheelRadius-state[7]-wheelRest[k,3])/verticalScale));

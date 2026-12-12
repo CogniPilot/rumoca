@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {joinFleetRoom} from './viewer/fleet-room.mjs';
-import {launchAddress, pageWorld, worldChannel, worlds} from './viewer/worlds.mjs';
+import {heldVessel, launchAddress, pageWorld, worldChannel, worldRooms, worlds} from './viewer/worlds.mjs';
 
 // A second world, as the table will hold one: its own page and systems.
 const table = {...worlds, quarry: {model: 'Rumoca.Worlds.Quarry.World', page: './worlds/quarry/', systems: {drone: 'Multirotor.Rdd2'}}};
@@ -11,7 +11,8 @@ assert.equal(pageWorld(sim, table), 'ocean');
 assert.equal(pageWorld(sim + 'index.html?menu=1#top', table), 'ocean');
 assert.equal(pageWorld(sim + 'worlds/quarry/', table), 'quarry');
 assert.equal(pageWorld(sim + 'worlds/quarry/index.html', table), 'quarry');
-for (const other of ['onrt.html', 'yru-tunnel.html', 'worlds/', 'worlds/quarry/extra.html', 'sitl/']) {
+assert.equal(pageWorld(sim + 'onrt.html', table), 'basin');
+for (const other of ['onrt-propeller.html', 'yru-tunnel.html', 'worlds/', 'worlds/quarry/extra.html', 'sitl/']) {
   assert.equal(pageWorld(sim + other, table), undefined, other + ' is not a world');
 }
 assert.equal(pageWorld(undefined, table), undefined);
@@ -20,8 +21,11 @@ assert.equal(pageWorld(undefined, table), undefined);
 assert.equal(worldChannel('ocean', 'regatta', table), 'ocean/regatta');
 assert.notEqual(worldChannel('ocean', 'regatta', table), worldChannel('quarry', 'regatta', table));
 assert.throws(() => worldChannel(undefined, 'regatta', table), /does not present a world/);
-assert.throws(() => worldChannel('basin', 'regatta', table), /does not present a world/);
+assert.throws(() => worldChannel('tunnel', 'regatta', table), /does not present a world/);
 assert.throws(() => worldChannel('toString', 'regatta', table), /does not present a world/);
+// A world that holds its vessel has no rooms.
+assert.deepEqual(Object.keys(table).filter(world => !worldRooms(world, table)), ['basin']);
+assert.throws(() => worldChannel('basin', 'regatta', table), /no multiplayer rooms/);
 assert.throws(() => worldChannel('ocean', '', table), /needs a name/);
 
 // The room module joins the network room and the same-browser channel under that name.
@@ -45,6 +49,7 @@ assert.deepEqual(joined('ocean'), {local: 'ocean-web/check/ocean/regatta', netwo
 // Node has no page, so a room without a stated world is refused, as it is on a page that is not a world.
 assert.throws(() => joined(undefined), /does not present a world/);
 assert.throws(() => joined('quarry'), /does not present a world/);
+assert.throws(() => joined('basin'), /no multiplayer rooms/);
 
 // A setup starts on this page when it presents the chosen world, and on the world's page otherwise.
 assert.equal(launchAddress('ocean', 'hobie', 'harbor-1', undefined, sim + '?menu=1', table), null);
@@ -54,6 +59,11 @@ assert.equal(launchAddress('quarry', 'drone', '', {room: 'n-abc', fleet: 1, name
   sim + 'worlds/quarry/?system=drone&room=n-abc&join=1&fleet=1&fleetName=Pit+lane&host=1');
 assert.equal(launchAddress('quarry', 'drone', '', undefined, sim + 'index.html', table), sim + 'worlds/quarry/?system=drone');
 assert.throws(() => launchAddress('quarry', 'hobie', '', undefined, sim, table), /system is unavailable/);
-assert.throws(() => launchAddress('basin', 'onrt', '', undefined, sim, table), /does not present a world/);
+assert.throws(() => launchAddress('tunnel', 'model', '', undefined, sim, table), /does not present a world/);
+// A world that holds its vessel starts on its page as it is, alone.
+assert.equal(launchAddress('basin', heldVessel, '', undefined, sim, table), sim + 'onrt.html');
+assert.equal(launchAddress('basin', heldVessel, '', undefined, sim + 'onrt.html', table), null);
+assert.throws(() => launchAddress('basin', 'hobie', '', undefined, sim, table), /system is unavailable/);
+assert.throws(() => launchAddress('basin', heldVessel, '', {room: 'regatta', fleet: 1}, sim, table), /no multiplayer rooms/);
 
 console.log('Worlds passed: pages, room names and launch addresses for ' + Object.keys(table).join(' and ') + '.');

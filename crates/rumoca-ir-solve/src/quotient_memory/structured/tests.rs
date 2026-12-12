@@ -42,7 +42,7 @@ fn fixture(descending: bool) -> SolveProblem {
     ]);
     let roots = [lower, upper]
         .into_iter()
-        .map(|point| ratio_indicator(&prefix(point), 2).unwrap())
+        .map(|point| ratio_indicator(&prefix(point), 2, UnaryOp::Floor).unwrap())
         .collect();
     let mut problem = SolveProblem {
         layout: VarLayout::from_parts(Default::default(), 0, 2),
@@ -316,7 +316,10 @@ fn activated_root_program(condition: &[LinearOp], point: f64) -> Vec<LinearOp> {
     let root = FunctionConditionalProgram::checked(
         0,
         vec![1],
-        [(condition.to_vec(), ratio_indicator(&prefix, 2).unwrap())],
+        [(
+            condition.to_vec(),
+            ratio_indicator(&prefix, 2, UnaryOp::Floor).unwrap(),
+        )],
         vec![
             LinearOp::Const { dst: 0, value: 1.0 },
             LinearOp::StoreOutput { src: 0 },

@@ -186,7 +186,12 @@ pub use initialization::{InitializationSolveSystem, InitializationSystemInput};
 /// equation occurrence names its declaring class instead of a scope id.
 /// 97 carries the assigned states a pure call hands over and receives, so a
 /// record field is checked where it is read (#686).
-pub const SOLVE_SCHEMA_VERSION: u16 = 98;
+/// 98 carries a guarded assignment's owning periodic clocks as a sorted set
+/// (`clock_owners`), so a `when`/`elsewhen` over different sample clocks is
+/// owned by each and issued in the clock-partition schedule.
+/// 99 carries the arithmetic a problem's rows are evaluated in (`row_arithmetic`),
+/// issued from the profile the compile request gives its pure calls.
+pub const SOLVE_SCHEMA_VERSION: u16 = 99;
 
 pub fn source_span_from_offsets(source: u64, start: usize, end: usize) -> Span {
     Span::from_offsets(SourceId(source), start, end)
@@ -1965,8 +1970,22 @@ impl EventTransactionProducerClaims<'_> {
                 transaction.span(),
             ));
         }
+        // A transaction claims a producer of one clock or none; a guarded
+        // owner of several clocks is never a transaction producer.
+        let producer_clock =
+            match problem.discrete.guarded_assignments[program_index].clock_owners() {
+                [] => None,
+                [clock] => Some(*clock),
+                _ => {
+                    return Err(event_transaction_contract(
+                        transaction_index,
+                        "guarded producer is owned by several clocks",
+                        transaction.span(),
+                    ));
+                }
+            };
         require_transaction_clock(
-            problem.discrete.guarded_assignments[program_index].clock_owner(),
+            producer_clock,
             target_clock,
             transaction_index,
             transaction.span(),
@@ -2778,13 +2797,16 @@ fn validate_guarded_assignment_shape(
             program_index,
             &problem.layout,
         )?;
-        if let Some(clock) = program.clock_owner() {
-            validate_indices(
-                "discrete.guarded_assignments.clock_owner",
-                &[clock.index()],
-                clock_count,
-            )?;
-        }
+        let clocks = program
+            .clock_owners()
+            .iter()
+            .map(|clock| clock.index())
+            .collect::<Vec<_>>();
+        validate_indices(
+            "discrete.guarded_assignments.clock_owners",
+            &clocks,
+            clock_count,
+        )?;
         for range in program.target_ranges() {
             let (storage, base, extent) = match range.base() {
                 ScalarSlot::Y { index, .. } => ("Y", index, problem.layout.y_scalars()),

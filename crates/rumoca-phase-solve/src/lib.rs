@@ -49,6 +49,44 @@ pub fn lower_solve_problem(dae: &dae::Dae) -> Result<solve::SolveProblem, LowerE
 pub struct LoweredSolvePackage {
     pub problem: solve::SolveProblem,
     pub pure_calls: solve::SolvePureCallTable,
+    /// Constructions lowered as before but with a known deviation from the
+    /// specification, for the caller to report.
+    pub warnings: Vec<SolveLoweringWarning>,
+}
+
+/// A construction Solve lowering accepts with a known deviation from the
+/// specification, located at its source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SolveLoweringWarning {
+    /// Stable code ([`diagnostic_codes`]).
+    pub code: &'static str,
+    pub message: String,
+    pub span: rumoca_core::Span,
+}
+
+/// `warning[CODE]: message`, as the CLI and simulation report it.
+impl std::fmt::Display for SolveLoweringWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "warning[{}]: {}", self.code, self.message)
+    }
+}
+
+impl SolveLoweringWarning {
+    /// A `when`/`elsewhen` with a branch a `sample()` schedule activates and
+    /// a branch none does. It settles with the unclocked equations before a
+    /// tick, so its sampled branch reads a value updated at that tick as it
+    /// was before the instant (MLS §8.6 makes them hold together).
+    pub(crate) fn mixed_clock_when(target: &str, span: rumoca_core::Span) -> Self {
+        Self {
+            code: diagnostic_codes::WL001_MIXED_CLOCK_WHEN,
+            message: format!(
+                "the when-equation for `{target}` has a branch activated by a sample() schedule and \
+                 a branch that is not; at a tick, its sampled branch reads values updated at that \
+                 tick as they were before it (MLS §8.6 makes them hold together)"
+            ),
+            span,
+        }
+    }
 }
 
 /// Lower one immutable checked DAE and retain its model-level call owners.
@@ -284,9 +322,10 @@ fn lower_prepared_solve_package(
         .inspect(|system| {
             lower::lower_solve_problem(system, overrides, primary, profile, call_arithmetic)
         })
-        .map(|(problem, pure_calls)| LoweredSolvePackage {
+        .map(|(problem, pure_calls, warnings)| LoweredSolvePackage {
             problem,
             pure_calls,
+            warnings,
         })
 }
 

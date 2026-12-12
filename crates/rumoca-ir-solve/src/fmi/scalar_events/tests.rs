@@ -221,7 +221,7 @@ fn a_guarded_rhs_reuses_only_reads_held_through_the_settle_loop() {
             DiscreteEventPreMode::FollowCurrent,
             false,
             IntegratorHistoryEffect::Preserve,
-            clock,
+            clock.into_iter().collect(),
         )
         .unwrap()
     };

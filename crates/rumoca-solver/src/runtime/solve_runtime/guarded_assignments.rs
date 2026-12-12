@@ -13,10 +13,18 @@ impl ScalarExecutionView<'_> {
         t: f64,
     ) -> Result<bool, RuntimeSolveError> {
         let owner = self.guarded_assignment_owner(program_index)?;
-        let Some(clock) = owner.clock_owner() else {
+        if !owner.is_clock_owned() {
             return Ok(true);
-        };
-        self.periodic_clock_active(clock, t, "guarded assignment")
+        }
+        // A program owned by several clocks (a `when`/`elsewhen` over
+        // different periodic clocks) runs when any of them ticks; its branch
+        // guards choose the branch.
+        for &clock in owner.clock_owners() {
+            if self.periodic_clock_active(clock, t, "guarded assignment")? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn guarded_assignment_accepts_snapshot(
@@ -26,7 +34,7 @@ impl ScalarExecutionView<'_> {
         t: f64,
     ) -> Result<bool, RuntimeSolveError> {
         let owner = self.guarded_assignment_owner(program_index)?;
-        let clock_owned = owner.clock_owner().is_some();
+        let clock_owned = owner.is_clock_owned();
         if clock_owned && snapshot.event_iteration != 0 {
             return Ok(false);
         }

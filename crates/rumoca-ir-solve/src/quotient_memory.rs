@@ -96,54 +96,107 @@ fn validate_root(
     })
 }
 
-/// The checked quotient owner uses `sin(pi * ratio) >= 0`. Its signed Solve
-/// indicator is `0 - sin(pi * ratio)`, with the same authored operation order.
-fn ratio_indicator(prefix: &[LinearOp], ratio: Reg) -> Option<Vec<LinearOp>> {
+/// The signed Solve indicator of a checked quotient owner, in the order the
+/// lowering issues it: `sign * |sin(pi * ratio)|`, where `sign` is +1 when the
+/// owner's step (floor or trunc) of the exact ratio is odd and -1 when even.
+///
+/// Away from the integers this has the sign of `0 - sin(pi * ratio)`. At an
+/// integer, the sine in doubles is a few ulps off zero with the sign it had
+/// before the integer, so its sign cannot say which side of the switch the
+/// exact ratio is on; the parity of the step can. A switch the ratio reaches
+/// exactly at a point is therefore seen at that point, with the step's exact
+/// value there (MLS §3.7.2, §8.5). Trunc does not switch at zero, and neither
+/// does this sign.
+fn ratio_indicator(prefix: &[LinearOp], ratio: Reg, step: UnaryOp) -> Option<Vec<LinearOp>> {
     let first = Reg::try_from(
         ScalarProgramRegisterFlow::derive(prefix)
             .ok()?
             .register_count(),
     )
     .ok()?;
-    ratio_indicator_at(prefix, ratio, first)
+    ratio_indicator_at(prefix, ratio, first, step)
 }
 
-fn ratio_indicator_at(prefix: &[LinearOp], ratio: Reg, first: Reg) -> Option<Vec<LinearOp>> {
-    let pi = first;
-    let phase = first.checked_add(1)?;
-    let sine = first.checked_add(2)?;
-    let zero = first.checked_add(3)?;
-    let output = first.checked_add(4)?;
+fn ratio_indicator_at(
+    prefix: &[LinearOp],
+    ratio: Reg,
+    first: Reg,
+    step: UnaryOp,
+) -> Option<Vec<LinearOp>> {
+    if !matches!(step, UnaryOp::Floor | UnaryOp::Trunc) {
+        return None;
+    }
+    let mut next = first;
+    let mut fresh = || {
+        let reg = next;
+        next = next.checked_add(1)?;
+        Some(reg)
+    };
     let mut expected = prefix.to_vec();
-    expected.extend([
-        LinearOp::Const {
-            dst: pi,
-            value: std::f64::consts::PI,
-        },
-        LinearOp::Binary {
-            dst: phase,
-            op: BinaryOp::Mul,
-            lhs: pi,
-            rhs: ratio,
-        },
-        LinearOp::Unary {
-            dst: sine,
-            op: UnaryOp::Sin,
-            arg: phase,
-        },
-        LinearOp::Const {
-            dst: zero,
-            value: 0.0,
-        },
-        LinearOp::Binary {
-            dst: output,
-            op: BinaryOp::Sub,
-            lhs: zero,
-            rhs: sine,
-        },
-        LinearOp::StoreOutput { src: output },
-    ]);
+    let stepped = fresh()?;
+    expected.push(LinearOp::Unary {
+        dst: stepped,
+        op: step,
+        arg: ratio,
+    });
+    let half = fresh()?;
+    expected.push(LinearOp::Const {
+        dst: half,
+        value: 0.5,
+    });
+    let halved = fresh()?;
+    expected.push(binary(halved, BinaryOp::Mul, stepped, half));
+    let floored = fresh()?;
+    expected.push(LinearOp::Unary {
+        dst: floored,
+        op: UnaryOp::Floor,
+        arg: halved,
+    });
+    let two = fresh()?;
+    expected.push(LinearOp::Const {
+        dst: two,
+        value: 2.0,
+    });
+    let doubled = fresh()?;
+    expected.push(binary(doubled, BinaryOp::Mul, two, floored));
+    let parity = fresh()?;
+    expected.push(binary(parity, BinaryOp::Sub, stepped, doubled));
+    let twice_parity = fresh()?;
+    expected.push(binary(twice_parity, BinaryOp::Mul, two, parity));
+    let one = fresh()?;
+    expected.push(LinearOp::Const {
+        dst: one,
+        value: 1.0,
+    });
+    let sign = fresh()?;
+    expected.push(binary(sign, BinaryOp::Sub, twice_parity, one));
+    let pi = fresh()?;
+    expected.push(LinearOp::Const {
+        dst: pi,
+        value: std::f64::consts::PI,
+    });
+    let phase = fresh()?;
+    expected.push(binary(phase, BinaryOp::Mul, pi, ratio));
+    let sine = fresh()?;
+    expected.push(LinearOp::Unary {
+        dst: sine,
+        op: UnaryOp::Sin,
+        arg: phase,
+    });
+    let magnitude = fresh()?;
+    expected.push(LinearOp::Unary {
+        dst: magnitude,
+        op: UnaryOp::Abs,
+        arg: sine,
+    });
+    let output = fresh()?;
+    expected.push(binary(output, BinaryOp::Mul, sign, magnitude));
+    expected.push(LinearOp::StoreOutput { src: output });
     Some(expected)
+}
+
+fn binary(dst: Reg, op: BinaryOp, lhs: Reg, rhs: Reg) -> LinearOp {
+    LinearOp::Binary { dst, op, lhs, rhs }
 }
 
 fn parameter_target_counts(targets: &[ScalarSlot]) -> BTreeMap<usize, usize> {

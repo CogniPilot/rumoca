@@ -20,6 +20,26 @@ assert.ok(moved.length > 0, 'the package holds viewer files');
 
 // Every edit made to a moved file, as text replaced once.
 const edits = new Map([
+  // The firmware and SITL isolation workers are registered under the address that names the gzip-loading version.
+  ["firmware-mode.mjs", [
+    ["  const registration = await navigator.serviceWorker.register(new URL('fw/sw.js', base), {scope: new URL('fw/', base).pathname});", "  // ?gz=1 names the worker that fetches the site's gzipped WebAssembly; an older one at fw/sw.js is replaced.\n  const registration = await navigator.serviceWorker.register(new URL('fw/sw.js?gz=1', base), {scope: new URL('fw/', base).pathname});"],
+  ]],
+  ["sitl/sitl.mjs", [
+    ["  if (crossOriginIsolated) { sessionStorage.removeItem('sitl-isolating'); return true; }", "  // The isolation worker that fetches the site's gzipped WebAssembly is registered as sw.js?gz=1; a page under an\n  // older one is isolated but cannot load the site's modules.\n  const current = navigator.serviceWorker?.controller;\n  if (crossOriginIsolated && current && new URL(current.scriptURL).searchParams.get('gz') === '1') { sessionStorage.removeItem('sitl-isolating'); return true; }"],
+    ["  await navigator.serviceWorker.register(new URL('sw.js', import.meta.url), {scope: './'});\n  await navigator.serviceWorker.ready;", "  const registration = await navigator.serviceWorker.register(new URL('sw.js?gz=1', import.meta.url), {scope: './'});\n  const worker = registration.installing ?? registration.waiting ?? registration.active;\n  if (worker.state !== 'activated') await new Promise(done => worker.addEventListener('statechange', () => { if (worker.state === 'activated') done(); }));"],
+  ]],
+  // The folder's isolation workers fetch the site's modules through the site's gzip loader (packages/playground/wasm-gzip.js).
+  ['fw/sw.js', [
+    ["const scope = new URL('./', self.location).href, root", "// The site publishes its WebAssembly gzipped: fetchModule answers x.wasm from x.wasm.gz.\nimportScripts('../../wasm-gzip.js');\nconst scope = new URL('./', self.location).href, root"],
+    ["  event.respondWith(fetch(target, {", "  event.respondWith(self.fetchModule(target, {"],
+    ["    if (response.type !== 'basic' || new URL(response.url).origin !== self.location.origin) return Response.error();",
+      "    // fetchModule builds a decompressed module's answer itself ('default'), from such a plain same-origin answer.\n"
+      + "    if (response.type !== 'default' && (response.type !== 'basic' || new URL(response.url).origin !== self.location.origin)) return Response.error();"],
+  ]],
+  ['sitl/sw.js', [
+    ["self.addEventListener('install'", "// The site publishes its WebAssembly gzipped: fetchModule answers x.wasm from x.wasm.gz.\nimportScripts('../../wasm-gzip.js');\nself.addEventListener('install'"],
+    ["  event.respondWith(fetch(request).then(", "  event.respondWith(self.fetchModule(request).then("],
+  ]],
   // The name of the application in a message.
   ['fleet-repository-catalog.mjs', [['an Ocean Web', 'a Rumoca Sim']]],
   // The radio plays the library's copy of each recording the library publishes.
@@ -36,12 +56,12 @@ const edits = new Map([
   ['fleet-menu.mjs', [
     ["import {fleetProtocol} from './fleet-protocol.mjs';\nimport {harborMap} from './harbor-map.mjs';\nimport {chartNavigation} from './harbor-map-input.mjs';\n"
       + "import {vehicleCatalog} from './vehicle-catalog.mjs';\nimport {fixedSpawnPoints} from './spawn-sites.mjs';\n",
-      "import {launchAddress,pageWorld,worldPicker,worldProtocol,worlds} from './worlds.mjs';\n"],
+      "import {launchAddress,pageWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';\n"],
     // Each world's protocol id and its own spawn points and map, read before the picker opens.
     ["  const world=$('worldType'),oceanVehicles=[...vehicles.options],tumblehome=new Option(vehicleCatalog.onrt.label,vehicleCatalog.onrt.id);\n",
       "  const world=$('worldType'),protocols={},pickers={};\n"
-      + "  for(const id of Object.keys(worlds)){protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}\n"
-      + "  const protocol=()=>protocols[world.value],elsewhere=()=>pageWorld()!==world.value;\n"],
+      + "  for(const id of Object.keys(worlds)){if(worldRooms(id))protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}\n"
+      + "  const protocol=()=>protocols[world.value],rooms=()=>worldRooms(world.value),elsewhere=()=>pageWorld()!==world.value;\n"],
     ["    const points=fixedSpawnPoints(vehicles.value),previous=spawn.value;\n    mapped=world.value==='ocean'?points.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)):[];\n"
       + "    const options=points.map(p=>new Option(p.label,p.id));\n"
       + "    if(multi&&vehicles.value==='sub')options.push(new Option('Choose a cruiser hoist in this fleet…','choose-hoist'));\n"
@@ -61,13 +81,13 @@ const edits = new Map([
       "    }else launch.textContent='Start simulation';\n    const chooseSpawn=mapped.length>0;"],
     ["    vehicles.hidden=world.value==='tunnel';\n    dialog.querySelector('label[for=\"vehicleType\"]').hidden=vehicles.hidden;\n    vehicles.disabled=busy||vehicles.hidden;\n    $('entryModelTraining').hidden=vehicles.hidden;\n",
       "    vehicles.disabled=busy;\n"],
-    ["    $('pickFleet').disabled=busy||world.value!=='ocean';", "    $('pickFleet').disabled=busy;"],
+    ["    $('pickFleet').disabled=busy||world.value!=='ocean';", "    $('pickFleet').disabled=busy||!rooms();"],
     ["        radio.disabled=count===10||entry.protocol!==fleetProtocol;", "        radio.disabled=count===10||entry.protocol!==protocol();"],
     ["        row.insertCell().textContent=entry.protocol!==fleetProtocol?", "        row.insertCell().textContent=entry.protocol!==protocol()?"],
     // The list is the selected world's directory.
     ["    observeDirectory({signal,onList:", "    observeDirectory({signal,world:world.value,onList:"],
     ["    discovery?.abort();multi=requested&&world.value==='ocean';listSpawns();\n    for(const option of world.options)if(option.value!=='ocean')option.disabled=multi;\n",
-      "    discovery?.abort();multi=requested;listSpawns();\n"],
+      "    discovery?.abort();multi=requested&&rooms();listSpawns();\n"],
     ["  world.onchange=()=>{\n    if(world.value==='basin'){\n      if(oceanVehicles.includes(vehicles.selectedOptions[0]))oceanVehicle=vehicles.value;\n      vehicles.replaceChildren(tumblehome);\n"
       + "    }else if(!oceanVehicles.includes(vehicles.selectedOptions[0])){\n      vehicles.replaceChildren(...oceanVehicles);vehicles.value=oceanVehicle;\n    }\n"
       + "    $('basinInfo').hidden=world.value!=='basin';mode(multi);\n  };\n",

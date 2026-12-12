@@ -945,6 +945,7 @@ fn lower_conditional_discrete_value_owner<'dae>(
                 },
                 branch.assignment,
                 branch.clock,
+                &[],
             )?;
         }
     }
@@ -1014,6 +1015,7 @@ fn lower_triggered_discrete_value_owner<'dae>(
             },
             (tick, tick, value, condition_memory(layout, tick, span)?),
             None,
+            &[],
         )?;
     }
     rows.guarded_equation_targets.extend(lowered);

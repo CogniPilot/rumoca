@@ -4,6 +4,10 @@
 // also name a module that gives the setup page its spawn points and map. A
 // page that is not listed here is not a world and cannot join a multiplayer
 // room.
+//
+// A world whose own model holds its vessel names that vessel instead of
+// systems: its page offers no choice of system, and it has no multiplayer
+// rooms.
 export const worlds = Object.freeze({
   ocean: {
     model: 'Rumoca.Worlds.Ocean.World',
@@ -33,7 +37,15 @@ export const worlds = Object.freeze({
       defender: 'GroundVehicle.Defender110',
     },
   },
+  basin: {
+    model: 'Rumoca.Worlds.IihrWaveBasin.World',
+    page: './onrt.html',
+    vessel: 'ONR Tumblehome',
+  },
 });
+
+// The one system the setup page lists for a world that holds its vessel.
+export const heldVessel = 'vessel';
 
 const root = new URL('./', import.meta.url);
 const pagePath = address => new URL(address, root).pathname.replace(/\/index\.html$/, '/');
@@ -50,17 +62,27 @@ function known(world, table) {
   return world;
 }
 
+// Whether a world has multiplayer rooms: every world that systems enter.
+export function worldRooms(world, table = worlds) {
+  return !table[known(world, table)].vessel;
+}
+
+function withRooms(world, table) {
+  if (!worldRooms(world, table)) throw new Error('This world has no multiplayer rooms.');
+  return world;
+}
+
 // The network name of a room or directory topic in a world. Names of
 // different worlds never coincide, so players in different worlds never meet.
 export function worldChannel(world, name, table = worlds) {
   if (typeof name !== 'string' || !name) throw new Error('A room needs a name.');
-  return known(world, table) + '/' + name;
+  return withRooms(world, table) + '/' + name;
 }
 
 // A world's multiplayer protocol id. Players whose ids differ cannot share a
 // room; the server list shows such a server as another version.
 export async function worldProtocol(world, table = worlds) {
-  const {fleetProtocol} = await import(new URL(table[known(world, table)].protocol, root).href);
+  const {fleetProtocol} = await import(new URL(table[withRooms(world, table)].protocol, root).href);
   if (typeof fleetProtocol !== 'string' || !fleetProtocol) throw new Error('This world states no multiplayer protocol.');
   return fleetProtocol;
 }
@@ -74,12 +96,15 @@ export async function worldPicker(world, table = worlds) {
 
 // Where a chosen setup starts: null when this page presents the world, and
 // otherwise the address of the world's page. With a room, the address is an
-// invitation to it: the world's page joins the room.
+// invitation to it: the world's page joins the room. A world that holds its
+// vessel starts on its page as it is.
 export function launchAddress(world, system, spawnPoint, room, here = globalThis.location?.href, table = worlds) {
   const entry = table[known(world, table)];
-  if (!Object.hasOwn(entry.systems, system)) throw new Error('This system is unavailable in this world.');
+  if (!(entry.vessel ? system === heldVessel : Object.hasOwn(entry.systems, system))) throw new Error('This system is unavailable in this world.');
+  if (room) withRooms(world, table);
   if (pageWorld(here, table) === world) return null;
   const address = new URL(entry.page, new URL('./', here));
+  if (entry.vessel) return address.href;
   address.searchParams.set('system', system);
   if (spawnPoint) address.searchParams.set('spawn', spawnPoint);
   if (room) {

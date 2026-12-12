@@ -60,7 +60,12 @@ for (const f of ['index.html','catalog.mjs','style.css','audio.html','audio.mjs'
 cpSync(join(library,'Worlds/Resources/Audio'),join(out,'audio'),{recursive:true});
 copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
 for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));
-execFileSync(process.execPath,[join(repo,'infra/modelica_models/package-library.mjs'),revision.slice(0,12),out]);
-writeFileSync(join(out,'release.json'),JSON.stringify({archive:'rumoca-library-'+revision.slice(0,12)+'.zip'}));
+// The download is the release's archive, which the release job attaches to the
+// release (ci.yml). The site holds no copy of it. The workspace version is the
+// latest release's: the release change sets it on the commit that is tagged.
+const version = readFileSync(join(repo,'Cargo.toml'),'utf8').match(/^\[workspace\.package\]\n(?:[^\[\n].*\n)*?version = "([\w.-]+)"/m)?.[1];
+if (!version) throw Error('The workspace states no version');
+writeFileSync(join(out,'release.json'),JSON.stringify({version,
+  archive:'https://github.com/CogniPilot/rumoca/releases/download/v'+version+'/rumoca-library-'+version+'.zip'}));
 writeFileSync(join(out,'catalog.json'),JSON.stringify(items));
 console.log('Built '+items.length+' catalog entries in '+out);

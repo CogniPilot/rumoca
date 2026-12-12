@@ -14,3 +14,7 @@ pub const EL007_UNSUPPORTED_ALGORITHM_CODE: &str = "EL007";
 /// The root class is declared `partial` (MLS §4.6): a partial class compiles but
 /// is not a simulation model, so Solve lowering refuses it.
 pub const EL008_PARTIAL_ROOT_CLASS: &str = "EL008";
+/// A `when`/`elsewhen` mixes a branch a `sample()` schedule activates with
+/// one none does: lowered as before, and its sampled branch reads values
+/// updated at a tick as they were before it (MLS §8.6).
+pub const WL001_MIXED_CLOCK_WHEN: &str = "WL001";

@@ -1,0 +1,8 @@
+// The asset site (site.mjs) as the host's CLI deploys it: files only, no code.
+{
+  "name": "rumoca-assets",
+  "compatibility_date": "2026-12-11",
+  "assets": {
+    "directory": "./dist"
+  }
+}

@@ -423,7 +423,7 @@ fn pulse_values(time: Scalar, y: &State, p: &Parameters, out: &mut [f64]) -> Res
 }
 /// Guarded assignments (`reinit`, `when` bodies) and the clock that owns each.
 const GUARDED_TARGETS: &[Slot] = &[{% for s in (ev.guarded_targets if ev else []) %}{{ slot(s) }}, {% endfor %}];
-const GUARDED_CLOCK: &[Option<usize>] = &[{% for clock in (ev.guarded_clocks if ev else []) %}{% if clock is not none %}Some({{ clock }}){% else %}None{% endif %}, {% endfor %}];
+const GUARDED_CLOCK: &[&[usize]] = &[{% for clocks in (ev.guarded_clocks if ev else []) %}&[{% for clock in clocks %}{{ clock }}, {% endfor %}], {% endfor %}];
 {{- rows_fn("guarded_values", solve.discrete.guarded_assignment_plan if ev and nguard > 0 else none) }}
 /// Runtime assignments, run to their fixed point inside an event.
 const RUNTIME_TARGETS: &[Slot] = &[{% for s in (ev.runtime_targets if ev else []) %}{{ slot(s) }}, {% endfor %}];

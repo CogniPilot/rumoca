@@ -1249,7 +1249,7 @@ fn compiled_guarded_assignment_preserves_one_compact_owner_until_native_executio
         rumoca_ir_solve::DiscreteEventPreMode::FollowCurrent,
         false,
         rumoca_ir_solve::IntegratorHistoryEffect::Preserve,
-        None,
+        Vec::new(),
     )
     .expect("checked compact owner");
     let program = owner.program().to_vec();

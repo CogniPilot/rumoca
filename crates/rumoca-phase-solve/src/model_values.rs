@@ -54,6 +54,7 @@ pub struct LoweredSolveModel<'source> {
     prepared: rumoca_phase_structural::PreparedDae<'source>,
     formal_aliases: rumoca_phase_structural::AliasQuotientReport,
     withheld_preferences: Vec<rumoca_phase_structural::WithheldPreference>,
+    warnings: Vec<crate::SolveLoweringWarning>,
     program_seconds: f64,
     runtime_value_seconds: f64,
     pub(crate) input_initializations: Vec<InputInitializationFact>,
@@ -105,6 +106,12 @@ impl LoweredSolveModel<'_> {
     #[must_use]
     pub fn withheld_state_preferences(&self) -> &[rumoca_phase_structural::WithheldPreference] {
         &self.withheld_preferences
+    }
+
+    /// Constructions lowered with a known deviation from the specification.
+    #[must_use]
+    pub fn warnings(&self) -> &[crate::SolveLoweringWarning] {
+        &self.warnings
     }
 
     #[must_use]
@@ -229,6 +236,7 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
     let prepared = selection.primary;
     let formal_aliases = selection.formal_aliases;
     let withheld_preferences = selection.withheld_preferences;
+    let warnings = package.warnings;
     let problem = package.problem;
     let artifacts = rumoca_eval_solve::artifacts::lower_solve_artifacts_with_calls(
         &problem,
@@ -258,6 +266,7 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
         prepared,
         formal_aliases,
         withheld_preferences,
+        warnings,
         program_seconds,
         runtime_value_seconds,
         input_initializations: vectors.input_initializations,

@@ -13,6 +13,7 @@
 //! session is therefore a compile error rather than a runtime hazard
 
 mod deferred_crossing;
+use deferred_crossing::YieldDecision;
 mod error;
 mod host_state;
 #[cfg(any(test, feature = "input-write-audit"))]
@@ -736,11 +737,16 @@ impl MeSimulationSession<'_, '_> {
                 ),
             });
         }
-        let serves = self
-            .deferred
-            .as_ref()
-            .is_some_and(|deferred| deferred.serves(yield_time));
-        if serves {
+        let decision = {
+            let deferred = self.deferred.as_ref().expect("checked above");
+            self.decide_yield(deferred, yield_time)?
+        };
+        let at_yield = match decision {
+            YieldDecision::Serve => None,
+            YieldDecision::Commit => Some(None),
+            YieldDecision::CommitAt(application) => Some(Some(application)),
+        };
+        if at_yield.is_none() {
             self.materialize_nominals_before(yield_time, cursor)?;
             let mut states = try_filled(self.host.state_count, 0.0, "deferred live observation")?;
             self.sample_states(yield_time, &mut states)?;
@@ -758,7 +764,8 @@ impl MeSimulationSession<'_, '_> {
             return Ok(Some(MeAdvanceOutcome::Yielded));
         }
         let deferred = self.deferred.take().expect("checked above");
-        let finished = self.finish_accepted_step(&deferred.step, deferred.located, cursor);
+        let located = at_yield.flatten().or(deferred.located);
+        let finished = self.finish_accepted_step(&deferred.step, located, cursor);
         self.host
             .guard_mutation(MeSessionLoss::NumericalStep, finished)?;
         Ok(None)
@@ -1091,17 +1098,21 @@ impl MeSimulationSession<'_, '_> {
                 step,
                 located,
             };
-            if crossing.serves(yield_time) {
-                let mut states =
-                    try_filled(self.host.state_count, 0.0, "deferred live observation")?;
-                self.sample_states(yield_time, &mut states)?;
-                self.deferred = Some(DeferredCrossing {
-                    observed_states: states,
-                    ..crossing
-                });
-                return Ok(true);
-            }
-            self.finish_accepted_step(&crossing.step, crossing.located, cursor)?;
+            let located = match self.decide_yield(&crossing, yield_time)? {
+                YieldDecision::Serve => {
+                    let mut states =
+                        try_filled(self.host.state_count, 0.0, "deferred live observation")?;
+                    self.sample_states(yield_time, &mut states)?;
+                    self.deferred = Some(DeferredCrossing {
+                        observed_states: states,
+                        ..crossing
+                    });
+                    return Ok(true);
+                }
+                YieldDecision::Commit => crossing.located,
+                YieldDecision::CommitAt(at_yield) => Some(at_yield),
+            };
+            self.finish_accepted_step(&crossing.step, located, cursor)?;
             return Ok(false);
         }
         self.finish_accepted_step(&step, located, cursor)?;

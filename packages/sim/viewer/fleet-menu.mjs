@@ -1,4 +1,4 @@
-import {launchAddress,pageWorld,worldPicker,worldProtocol,worlds} from './worlds.mjs';
+import {launchAddress,pageWorld,worldPicker,worldProtocol,worldRooms,worlds} from './worlds.mjs';
 import {createNamedRoom,namedRoomChannel,namedRoomId,observeDirectory,privateRoom,publicRoom,validFleetRoom} from './fleet-directory.mjs';
 import {optionalFleetSeat} from './fleet-seat.mjs';
 import {fleetNetworkChanges,legacyFleetService,multiplayerUnavailable} from './fleet-network.mjs';
@@ -10,8 +10,8 @@ export async function chooseVehicle(url){
   const $=id=>document.getElementById(id);
   const dialog=$('vehiclePicker'),form=dialog.querySelector('form'),vehicles=$('vehicleType');
   const world=$('worldType'),protocols={},pickers={};
-  for(const id of Object.keys(worlds)){protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}
-  const protocol=()=>protocols[world.value],elsewhere=()=>pageWorld()!==world.value;
+  for(const id of Object.keys(worlds)){if(worldRooms(id))protocols[id]=await worldProtocol(id);pickers[id]=await worldPicker(id);}
+  const protocol=()=>protocols[world.value],rooms=()=>worldRooms(world.value),elsewhere=()=>pageWorld()!==world.value;
   const spawn=$('entrySpawn'),mapButton=$('entryMapOpen'),mapDialog=$('entryMap');
   const canvas=$('entryMapCanvas'),mapChoice=$('entryMapChoice');
   const mapLifetime=new AbortController();
@@ -103,7 +103,7 @@ export async function chooseVehicle(url){
     spawn.disabled=mapButton.disabled=busy||!chooseSpawn;
     vehicles.disabled=busy;
     world.disabled=browser.disabled=$('pickSolo').disabled=busy;
-    $('pickFleet').disabled=busy;
+    $('pickFleet').disabled=busy||!rooms();
   }
   let directoryRows=[],serviceRows=[],directoryStatus='';
   function display(){
@@ -156,7 +156,7 @@ export async function chooseVehicle(url){
     let timer;signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});void poll();
   }
   function mode(requested){
-    discovery?.abort();multi=requested;listSpawns();
+    discovery?.abort();multi=requested&&rooms();listSpawns();
     $('pickSolo').setAttribute('aria-pressed',String(!multi));$('pickFleet').setAttribute('aria-pressed',String(multi));
     browser.hidden=!multi;
     $('entryPlayerNameLabel').hidden=playerName.disabled=!multi;

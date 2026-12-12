@@ -52,7 +52,14 @@ pub(crate) fn lower_solve_problem(
     primary: Option<&solve::SolveProblem>,
     profile: crate::RefreshProfile,
     call_arithmetic: solve::SolveArithmeticProfile,
-) -> Result<(solve::SolveProblem, solve::SolvePureCallTable), LowerError> {
+) -> Result<
+    (
+        solve::SolveProblem,
+        solve::SolvePureCallTable,
+        Vec<crate::SolveLoweringWarning>,
+    ),
+    LowerError,
+> {
     let structural::PreparedSystem {
         view,
         manifold,
@@ -100,7 +107,7 @@ pub(crate) fn lower_solve_problem(
         manifold,
         overrides,
     )?;
-    let (mut discrete, mut events, event_transactions) =
+    let (mut discrete, mut events, event_transactions, warnings) =
         events::lower_discrete_and_events(view, &lowered, &clocks, &continuous, &derivatives)?;
     discrete.event_transactions = call_scoped_actions::append_collected_actions(
         view,
@@ -140,7 +147,7 @@ pub(crate) fn lower_solve_problem(
             .map_err(eval_error)?;
     solve::issue_native_assignment_schedule_with_calls(&mut problem, &pure_calls);
     solve::validate_problem_pure_call_sites(&problem, &pure_calls)?;
-    Ok((problem, pure_calls))
+    Ok((problem, pure_calls, warnings))
 }
 
 fn eval_error(error: rumoca_eval_solve::EvalSolveError) -> LowerError {
