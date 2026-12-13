@@ -398,7 +398,7 @@ fn a_lowered_model_the_c_kernel_refuses_renders_no_device_unit() {
         .expect("a shorter initial vector");
     let refused = rumoca_phase_codegen::SolveTemplateRenderer::new_owned_model_with_me_projection(
         std::sync::Arc::new(model),
-        &compiled.dae,
+        Some(&compiled.dae),
     );
     let Err(error) = refused else {
         panic!("the short initial vector is refused");

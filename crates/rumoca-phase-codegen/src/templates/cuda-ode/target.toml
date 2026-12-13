@@ -1,5 +1,6 @@
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "cuda-ode"
 description = "Batched CUDA C hybrid-ODE model kernels (events, delays, initialization) from checked Solve IR"
 execution_mode = "compiled"

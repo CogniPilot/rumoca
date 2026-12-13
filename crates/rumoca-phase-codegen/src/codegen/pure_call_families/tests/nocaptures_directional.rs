@@ -111,9 +111,9 @@ fn model_templates_see_each_directional_owner_of_the_retained_pure_call_table() 
         pure_calls: square_table(solve::SolveAssertionLevel::Error),
         ..Default::default()
     };
-    let renderer = super::super::super::SolveTemplateRenderer::new_owned_model_with_dae(
+    let renderer = super::super::super::SolveTemplateRenderer::new_owned_model(
         std::sync::Arc::new(model),
-        &rumoca_ir_dae::Dae::construct(rumoca_core::SourceMap::new(), |_| Ok(())).unwrap(),
+        Some(&rumoca_ir_dae::Dae::construct(rumoca_core::SourceMap::new(), |_| Ok(())).unwrap()),
     )
     .unwrap();
     let rendered = renderer

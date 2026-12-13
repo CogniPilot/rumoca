@@ -1,5 +1,6 @@
 version = 1
 ir = "solve"
+reads = ["dae", "solve"]
 name = "rust-fixed-ode"
 description = "Fixed-size Rust explicit-ODE right-hand-side evaluator for no-allocation CPU hot paths"
 execution_mode = "compiled"

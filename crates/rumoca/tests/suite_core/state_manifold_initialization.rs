@@ -198,7 +198,7 @@ fn check(name: &str, source: &str) {
     );
     let unit = SolveTemplateRenderer::new_owned_model_with_me_projection(
         Arc::new(model.clone()),
-        lowered.prepared_dae(),
+        Some(lowered.prepared_dae()),
     )
     .expect("a lane target admits the retained manifold rows of its initialization")
     .render(DEVICE_UNIT)

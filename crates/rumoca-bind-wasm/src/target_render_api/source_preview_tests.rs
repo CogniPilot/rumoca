@@ -22,6 +22,7 @@ fn custom_preview(
     let manifest = format!(
         r#"version = 1
 ir = "algorithm-code"
+reads = ["solve"]
 name = "source-preview"
 [[files]]
 path = "{path}"

@@ -1,5 +1,6 @@
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "checked-dae-report-example"
 description = "Readable report over the canonical checked DAE template projection"
 execution_mode = "source-transform"

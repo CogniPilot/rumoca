@@ -116,11 +116,13 @@ fn every_language_prints_the_same_rule() {
 /// under `-Werror` on clang, which the generated C must compile under.
 #[test]
 fn the_c_helpers_are_declared_only_for_a_problem_that_applies_min_or_max() {
-    use crate::codegen::codegen_test_support::{builtin_template, derivative_problem};
+    use crate::codegen::codegen_test_support::{
+        builtin_template, derivative_problem, render_solve_template_with_empty_dae,
+    };
     use rumoca_ir_solve::{BinaryOp, LinearOp, SolveArtifacts};
 
     let render = |program: Vec<LinearOp>| {
-        crate::codegen::render_solve_template_with_name(
+        render_solve_template_with_empty_dae(
             &derivative_problem(program),
             &SolveArtifacts::default(),
             builtin_template("c-ode", "model_ode.c.jinja"),

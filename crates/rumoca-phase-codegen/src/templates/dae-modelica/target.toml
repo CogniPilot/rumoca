@@ -1,5 +1,6 @@
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "dae-modelica"
 description = "Modelica source reconstructed from DAE IR"
 readiness_level = 1

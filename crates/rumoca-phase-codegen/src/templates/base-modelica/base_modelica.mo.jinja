@@ -64,7 +64,7 @@
 {%- set ns = namespace(parts="") -%}
 {#- The attributes whose value is a scalar: one value for every element. The
     DAE built from the model tells; an array variable it does not hold is refused. -#}
-{%- set each = flat_each_attributes[name] | default(none) if flat_each_attributes else none -%}
+{%- set each = flat_each_attributes[name] | default(none) -%}
 {%- if each is none and var.dims | length > 0 and (var.min is not none or var.max is not none or var.start is not none or var.nominal is not none) -%}
 {{ fail("unsupported-feature:attribute.of-array-without-dae-type:" ~ name) }}
 {%- endif -%}

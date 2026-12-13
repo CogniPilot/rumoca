@@ -34,6 +34,7 @@ fn compiled_model_renders_both_views_without_lowering_again() {
         let manifest = format!(
             r#"version = 1
 ir = "{ir}"
+reads = ["{ir}"]
 [capabilities]
 continuous_states = true
 residual_equations = true
@@ -142,6 +143,7 @@ fn compiled_model_exposes_guarded_event_targets_and_lifecycle_inventory() {
         compile_with_options(source, "Bounce", r#"{"representations":["dae","solve"]}"#).unwrap();
     let manifest = r#"version = 1
 ir = "solve"
+reads = ["solve"]
 [capabilities]
 continuous_states = true
 residual_equations = true
@@ -167,12 +169,41 @@ template = "inventory.jinja"
 }
 
 #[test]
+fn compiled_model_solve_target_reads_the_dae_only_when_it_declares_it() {
+    let _guard = session_test_guard();
+    let model =
+        compile_with_options(SOURCE, "Decay", r#"{"representations":["dae","solve"]}"#).unwrap();
+    let render = |reads: &str, template: &str| {
+        let manifest = format!(
+            "version = 1\nir = \"solve\"\nreads = {reads}\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\n[[files]]\npath = \"out.txt\"\ntemplate = \"out.jinja\"\n"
+        );
+        model.render_files(
+            &manifest,
+            &BTreeMap::from([("out.jinja".to_owned(), template.to_owned())]),
+        )
+    };
+    for template in [
+        "{{ dae.variables|length }}",
+        "{{ solve_variables|length }}",
+        "{{ solve_parameter_defaults|length }}",
+    ] {
+        assert!(render(r#"["solve"]"#, template).is_err(), "{template}");
+        assert!(
+            render(r#"["dae", "solve"]"#, template).is_ok(),
+            "{template}"
+        );
+    }
+    let solve_only = render(r#"["solve"]"#, "{{ solve_model.initial_y.count }}").unwrap();
+    assert_eq!(solve_only[0].content, "2");
+}
+
+#[test]
 fn compiled_model_exposes_directional_function_owners_and_full_jacobian_plans() {
     let _guard = session_test_guard();
     let source = "function Square input Real x; output Real y; algorithm y:=x*x; end Square; model Squared Real x(start=1,fixed=true); equation der(x)=Square(x); end Squared;";
     let model =
         compile_with_options(source, "Squared", r#"{"representations":["dae","solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\n[[files]]\npath = \"derivatives.json\"\ntemplate = \"derivatives.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\n[[files]]\npath = \"derivatives.json\"\ntemplate = \"derivatives.jinja\"\n";
     let template = "{{ solve_model.pure_call_directional_owners|length }}|{{ solve.artifacts.continuous.full_jacobian_plan.stored_output_count }}|{% for program in solve.artifacts.continuous.full_jacobian_plan.programs %}{% for op in program.ops %}{{ op.kind }};{% endfor %}{% endfor %}";
     let files = model
         .render_files(
@@ -196,7 +227,7 @@ fn compiled_model_exposes_checked_visible_programs_for_private_discrete_values()
     let source = "model Observed Real x(start=0,fixed=true); discrete Integer count(start=0,fixed=true); equation der(x)=1; when time>=0.35 then count=pre(count)+1; end when; end Observed;";
     let model =
         compile_with_options(source, "Observed", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\n[[files]]\npath = \"observations.json\"\ntemplate = \"observations.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\n[[files]]\npath = \"observations.json\"\ntemplate = \"observations.jinja\"\n";
     let template = "{{ solve_model.visible_names|tojson }}|{{ solve_model.visible_value_plan.stored_output_count }}|{% for program in solve_model.visible_value_plan.programs %}{% for op in program.ops %}{{ op.kind }};{% endfor %}{% endfor %}";
     let files = model
         .render_files(
@@ -219,7 +250,7 @@ fn compiled_model_exposes_clock_owners_and_exact_render_schedule() {
     let source = "model Clocked Real x(start=0,fixed=true); discrete Integer count(start=0,fixed=true); equation der(x)=1; when sample(0,0.1) then count=pre(count)+1; end when; end Clocked;";
     let model =
         compile_with_options(source, "Clocked", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"clocks.json\"\ntemplate = \"clocks.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"clocks.json\"\ntemplate = \"clocks.jinja\"\n";
     let template = "{{ solve.clocks.render_schedules|tojson }}\n{{ solve.discrete.guarded_assignment_clock_owners|tojson }}\n{{ solve.discrete.guarded_assignment_plan.programs[0].output_indices|tojson }}";
     let files = model
         .render_files(
@@ -244,7 +275,7 @@ fn compiled_model_exposes_exact_clock_history_schedules() {
     let source = "model Previous Clock c=Clock(1,10); Integer count(start=0,fixed=true); equation when c then count=previous(count)+1; end when; end Previous;";
     let model =
         compile_with_options(source, "Previous", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"history.json\"\ntemplate = \"history.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"history.json\"\ntemplate = \"history.jinja\"\n";
     let files = model
         .render_files(
             manifest,
@@ -271,7 +302,7 @@ fn compiled_model_exposes_checked_clock_intermediates() {
     let _guard = session_test_guard();
     let source = "model Alias Real x(start=0,fixed=true); discrete Integer fast(start=0,fixed=true); Integer alias; Integer slow(start=0,fixed=true); equation der(x)=1; alias=fast+10; when sample(0,.1) then fast=pre(fast)+1; end when; when sample(0,.2) then slow=alias; end when; end Alias;";
     let model = compile_with_options(source, "Alias", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"intermediates.json\"\ntemplate = \"intermediates.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"intermediates.json\"\ntemplate = \"intermediates.jinja\"\n";
     let template = "{{ solve.discrete.clock_partition_intermediate_plan.stored_output_count }}\n{{ solve.discrete.clock_partition_intermediate_targets|tojson }}\n{{ solve.discrete.clock_partition_intermediate_clocks|tojson }}";
     let files = model
         .render_files(
@@ -301,7 +332,7 @@ fn compiled_model_exposes_checked_structured_discrete_assignments() {
     let source = "model Structured Real x(start=0,fixed=true); Clock c=Clock(1,10); Integer a(start=0,fixed=true); Integer b[3]; equation der(x)=1; when c then a=previous(a)+1; end when; for i in 1:3 loop b[i]=a+i; end for; end Structured;";
     let model =
         compile_with_options(source, "Structured", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"structured.json\"\ntemplate = \"structured.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\nclocks = true\n[[files]]\npath = \"structured.json\"\ntemplate = \"structured.jinja\"\n";
     let template = "{{ solve.discrete.structured_rhs.scalar_plan.stored_output_count }}\n{{ solve.discrete.structured_assignments|tojson }}\n{{ solve.discrete.structured_clock_owners|tojson }}";
     let files = model
         .render_files(
@@ -323,7 +354,7 @@ fn compiled_model_exposes_checked_relation_neighborhoods() {
     let source = "model Relations Real x(start=0,fixed=true); Real a; Boolean p,q; equation der(x)=1; a=x*x; p=a>=0.15; q=a>=0.2; end Relations;";
     let model =
         compile_with_options(source, "Relations", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\n[[files]]\npath = \"relations.json\"\ntemplate = \"relations.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\n[[files]]\npath = \"relations.json\"\ntemplate = \"relations.jinja\"\n";
     let files = model
         .render_files(
             manifest,
@@ -344,7 +375,7 @@ fn compiled_model_exposes_checked_delay_programs() {
         "model Delayed Real x(start=1,fixed=true); equation der(x)=-delay(x,0.1,0.2); end Delayed;";
     let model =
         compile_with_options(source, "Delayed", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\n[[files]]\npath = \"delay.json\"\ntemplate = \"delay.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\nevents = true\n[[files]]\npath = \"delay.json\"\ntemplate = \"delay.jinja\"\n";
     let template = "{{ solve.events.delays.source_plan.stored_output_count }}|{{ solve.events.delays.delay_time_plan.stored_output_count }}|{{ solve.events.delays.delay_max_plan.stored_output_count }}|{{ solve.events.delays.source_is_discrete|tojson }}|{{ solve.events.delays.value_parameter_indices|length }}";
     let files = model
         .render_files(
@@ -371,7 +402,7 @@ equation
 end Pinned;
 "#;
     let model = compile_with_options(source, "Pinned", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\n[[files]]\npath = \"manifold.json\"\ntemplate = \"manifold.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\n[[files]]\npath = \"manifold.json\"\ntemplate = \"manifold.jinja\"\n";
     let template = "{{ solve.continuous.manifold_residual.scalar_plan.stored_output_count }}|{{ solve.artifacts.continuous.manifold_jacobian_v.scalar_plan.stored_output_count }}|{{ solve.continuous.manifold_projection_plan.blocks|length }}";
     let files = model
         .render_files(
@@ -387,7 +418,7 @@ fn compiled_model_exposes_native_torn_algebraic_programs() {
     let _guard = session_test_guard();
     let source = "model Torn Real x(start=1,fixed=true); Real a(start=1), b(start=1), c; equation der(x)=-x; a*a+b=x+1; b=a; c=2*a; end Torn;";
     let model = compile_with_options(source, "Torn", r#"{"representations":["solve"]}"#).unwrap();
-    let manifest = "version = 1\nir = \"solve\"\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\n[[files]]\npath = \"tearing.txt\"\ntemplate = \"tearing.jinja\"\n";
+    let manifest = "version = 1\nir = \"solve\"\nreads = [\"solve\"]\n[capabilities]\ncontinuous_states = true\nresidual_equations = true\ninitialization = true\nscalar_fallback = true\n[[files]]\npath = \"tearing.txt\"\ntemplate = \"tearing.jinja\"\n";
     let template = "{% for block in solve.continuous.algebraic_tearing %}{% if block is not none %}{{ block.tear_y_indices|length }}|{{ block.assignment_targets|length }}|{{ block.assignment_plan.stored_output_count }}|{{ block.residual_plan.stored_output_count }}{% endif %}{% endfor %}";
     let files = model
         .render_files(

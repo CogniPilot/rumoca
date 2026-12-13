@@ -1,5 +1,6 @@
 version = 1
 ir = "fmi"
+reads = ["solve"]
 name = "fmi-ls-dae"
 description = "FMI 3.0.2 source-code ME+CS FMU with the fmi-ls-dae DAE mode (1.0.0-alpha.1 and the initialization of fmi-ls-dae #72)"
 execution_mode = "packaged"

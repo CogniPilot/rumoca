@@ -70,22 +70,25 @@ struct Fixture {
 /// `capabilities` is the manifest's `[capabilities]` table, or the empty string
 /// for a manifest that declares none.
 fn fixture(ir: &str, capabilities: &str) -> Fixture {
+    fixture_reading(ir, &[stage_of(ir)], "{{ model_name }}\n", capabilities)
+}
+
+/// [`fixture`] with the stages the manifest declares it reads and the body of
+/// its one template.
+fn fixture_reading(ir: &str, reads: &[&str], template: &str, capabilities: &str) -> Fixture {
     let dir = tempdir().expect("tempdir");
     let model_file = dir.path().join("AcceptanceFixture.mo");
     fs::write(&model_file, FIXTURE).expect("write model fixture");
 
     let target_dir = dir.path().join("acceptance_target");
     fs::create_dir_all(&target_dir).expect("create target directory");
-    fs::write(
-        target_dir.join("acceptance.txt.jinja"),
-        "{{ model_name }}\n",
-    )
-    .expect("write target template");
+    fs::write(target_dir.join("acceptance.txt.jinja"), template).expect("write target template");
     fs::write(
         target_dir.join("target.toml"),
         format!(
             "version = 1\n\
              ir = \"{ir}\"\n\
+             reads = {reads:?}\n\
              name = \"acceptance-fixture\"\n\
              description = \"acceptance-surface fixture\"\n\
              \n\
@@ -93,7 +96,7 @@ fn fixture(ir: &str, capabilities: &str) -> Fixture {
              \n\
              [[files]]\n\
              path = \"{{{{ model_name }}}}_acceptance.txt\"\n\
-             template = \"acceptance.txt.jinja\"\n"
+             template = \"acceptance.txt.jinja\"\n",
         ),
     )
     .expect("write target manifest");
@@ -397,4 +400,119 @@ end M;
         "M_flat.mo must recompile on its own (status {:?}):\n{stderr}\n{flat}",
         recompiled.status.code()
     );
+}
+
+/// The compiler stage a target view is built from, for manifests a test
+/// builds with a variable `ir`.
+fn stage_of(ir: &str) -> &'static str {
+    match ir {
+        "flat" => "flat",
+        "dae" => "dae",
+        "ast" => "ast",
+        _ => "solve",
+    }
+}
+
+/// A target is compiled only as far as the latest stage it reads (#1007):
+/// flat-modelica reads Flat alone, so a model whose DAE is refused still
+/// renders through it, while base-modelica, which also reads the DAE, keeps
+/// refusing it with the DAE's own diagnostic.
+#[test]
+fn a_flat_only_target_is_not_stopped_by_a_dae_refusal_it_does_not_read() {
+    let source = "model M
+  Real x(start = 1, fixed = true);
+equation
+  der(x*x) = 1;
+end M;
+";
+    let dir = tempdir().expect("tempdir");
+    let model_file = dir.path().join("M.mo");
+    fs::write(&model_file, source).expect("write model fixture");
+    let compile = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_rumoca"))
+            .arg("compile")
+            .arg(&model_file)
+            .args(args)
+            .output()
+            .expect("run rumoca compile")
+    };
+    let flat_out = dir.path().join("flat");
+    let flat = compile(&[
+        "--target",
+        "flat-modelica",
+        "--output",
+        flat_out.to_str().unwrap(),
+    ]);
+    let stderr = String::from_utf8_lossy(&flat.stderr);
+    assert!(
+        flat.status.success(),
+        "flat-modelica reads only Flat:\n{stderr}"
+    );
+    assert!(
+        flat_out.join("M_flat.mo").is_file(),
+        "flat-modelica wrote M_flat.mo:\n{stderr}"
+    );
+
+    let dae = compile(&["--emit", "dae-json"]);
+    let stderr = String::from_utf8_lossy(&dae.stderr);
+    assert!(
+        !dae.status.success() && stderr.contains("ED019"),
+        "the DAE refuses:\n{stderr}"
+    );
+
+    let base_out = dir.path().join("base");
+    let base = compile(&[
+        "--target",
+        "base-modelica",
+        "--output",
+        base_out.to_str().unwrap(),
+    ]);
+    let stderr = String::from_utf8_lossy(&base.stderr);
+    assert!(
+        !base.status.success() && stderr.contains("ED019"),
+        "base-modelica reads the DAE, so it keeps the DAE refusal:\n{stderr}"
+    );
+}
+
+/// A Solve target gets the DAE, and the facts derived from it, exactly when
+/// its manifest declares it reads the DAE (#1007), and its Solve artifacts
+/// either way. A template that reads an undeclared stage is refused by the
+/// strict environment, writing nothing, instead of printing empty values.
+#[test]
+fn a_solve_target_reads_the_dae_only_when_it_declares_it() {
+    let render = |reads: &[&str], template: &str| {
+        let fixture = fixture_reading("solve", reads, template, &permissive_capabilities("solve"));
+        // Named like a built-in on purpose: the name never selects the
+        // context, the declaration does.
+        let manifest = fixture.target_dir.join("target.toml");
+        let named = fs::read_to_string(&manifest)
+            .expect("read target manifest")
+            .replace("name = \"acceptance-fixture\"", "name = \"wgsl-ode\"");
+        fs::write(&manifest, named).expect("write target manifest");
+        let output = compile_target(&fixture);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let rendered = fs::read_to_string(fixture.output_dir.join(RENDERED_FILE)).ok();
+        (output.status.success(), rendered, stderr)
+    };
+    for template in [
+        "{{ dae.variables | length }}",
+        "{{ solve_variables | length }}",
+        "{{ solve_parameter_defaults | length }}",
+    ] {
+        let (ok, rendered, stderr) = render(&["solve"], template);
+        assert!(
+            !ok && rendered.is_none() && stderr.contains("undefined"),
+            "`{template}` reads the undeclared DAE and is refused:\n{stderr}"
+        );
+        let (ok, rendered, stderr) = render(&["dae", "solve"], template);
+        assert!(
+            ok && rendered.is_some(),
+            "`{template}` renders once the DAE is declared:\n{stderr}"
+        );
+    }
+    // The artifacts are present without the DAE: the one state of the
+    // fixture has one full-Jacobian row, which default artifacts lack.
+    let (ok, rendered, stderr) = render(&["solve"], "{{ solve_full_jacobian_rows | length }}");
+    assert!(ok, "a Solve-only target renders:\n{stderr}");
+    assert_eq!(rendered.as_deref(), Some("1"), "{stderr}");
 }

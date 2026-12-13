@@ -29,16 +29,16 @@ impl SolveTemplateRenderer {
     /// Complete solver-model view for custom execution templates. Callers keep
     /// the original DAE separately for source analysis; the optional DAE view
     /// supplied here is the exact prepared source used during lowering.
-    pub fn new_owned_model_with_dae(
+    pub fn new_owned_model(
         model: std::sync::Arc<solve::SolveModel>,
-        dae_model: &dae::Dae,
+        dae_model: Option<&dae::Dae>,
     ) -> Result<Self, CodegenError> {
         let model_entry = super::solve_lazy::model_value(model.clone())?;
         let handle = super::solve_lazy::SolveRenderHandle::Model(model.clone());
         let renderer = solve_render_context_value_with_handles(
             handle,
             None,
-            checked_dae_template_value(dae_model)?,
+            dae_model.map(checked_dae_template_value).transpose()?,
         )?;
         Ok(Self {
             context: minijinja::context! { solve_model => model_entry, ..renderer.context },
@@ -50,7 +50,7 @@ impl SolveTemplateRenderer {
         })
     }
 
-    /// [`Self::new_owned_model_with_dae`] with the ME refresh view of the
+    /// [`Self::new_owned_model`] with the ME refresh view of the
     /// model (`me_refresh`), for a target that compiles the shared projection
     /// kernel for a device (`fmi-me-projection.jinja`: `device_instance` and
     /// `device_kernel`), the admitted parameter bindings its includer renders
@@ -62,7 +62,7 @@ impl SolveTemplateRenderer {
     /// kernel refuses renders nothing.
     pub fn new_owned_model_with_me_projection(
         model: std::sync::Arc<solve::SolveModel>,
-        dae_model: &dae::Dae,
+        dae_model: Option<&dae::Dae>,
     ) -> Result<Self, CodegenError> {
         let admitted = super::me_projection::AdmittedSolveModel::new(model.as_ref())?;
         let refresh = super::me_projection::me_refresh_view(&admitted)?;
@@ -82,7 +82,7 @@ impl SolveTemplateRenderer {
             Some(&model.pure_calls),
             None,
         );
-        let renderer = Self::new_owned_model_with_dae(model.clone(), dae_model)?;
+        let renderer = Self::new_owned_model(model.clone(), dae_model)?;
         Ok(Self {
             context: minijinja::context! {
                 uses_real_extremum => uses_real_extremum,
@@ -123,7 +123,7 @@ impl SolveTemplateRenderer {
         artifacts: &solve::SolveArtifacts,
         model_name: &str,
     ) -> Result<Self, CodegenError> {
-        solve_render_context_value_with_dae(problem, artifacts, Some(model_name), Value::default())
+        solve_render_context_value_with_dae(problem, artifacts, Some(model_name), None)
     }
 
     /// Renderer over typed inputs that also exposes the (scalarized) DAE to
@@ -135,7 +135,7 @@ impl SolveTemplateRenderer {
         dae_model: &dae::Dae,
     ) -> Result<Self, CodegenError> {
         let dae_entry = checked_dae_template_value(dae_model)?;
-        solve_render_context_value_with_dae(problem, artifacts, None, dae_entry)
+        solve_render_context_value_with_dae(problem, artifacts, None, Some(dae_entry))
     }
 
     /// Build a renderer by taking ownership of the lowered Solve IR and the
@@ -155,7 +155,7 @@ impl SolveTemplateRenderer {
             std::sync::Arc::new(artifacts),
             std::sync::Arc::new(pure_calls),
         );
-        solve_render_context_value_with_handles(handle, None, dae_entry)
+        solve_render_context_value_with_handles(handle, None, Some(dae_entry))
     }
 
     /// [`Self::new`] with the model's pure-call owners (see
@@ -171,7 +171,7 @@ impl SolveTemplateRenderer {
             std::sync::Arc::new(artifacts),
             std::sync::Arc::new(pure_calls),
         );
-        solve_render_context_value_with_handles(handle, Some(model_name), Value::default())
+        solve_render_context_value_with_handles(handle, Some(model_name), None)
     }
 
     /// Renderer for one checked FMI component. The FMI entry is the opaque
@@ -269,7 +269,7 @@ impl SolveTemplateRenderer {
         let fmi = handle.fmi_value()?;
         require_dense_value_references(&fmi)?;
         let text_starts = super::fmi_c_assertions::text_starts(&fmi)?;
-        let mut renderer = solve_render_context_value_with_handles(handle, None, Value::default())?;
+        let mut renderer = solve_render_context_value_with_handles(handle, None, None)?;
         renderer.context = minijinja::context! {
             uses_real_extremum => uses_real_extremum,
             fmi_call_real_bits => call_real_bits,
@@ -419,7 +419,7 @@ pub(super) fn solve_render_context_value(
     artifacts: &solve::SolveArtifacts,
     model_name: Option<&str>,
 ) -> Result<Value, CodegenError> {
-    solve_render_context_value_with_dae(solve_problem, artifacts, model_name, Value::default())
+    solve_render_context_value_with_dae(solve_problem, artifacts, model_name, None)
         .map(|renderer| renderer.context)
 }
 
@@ -427,7 +427,7 @@ fn solve_render_context_value_with_dae(
     solve_problem: &solve::SolveProblem,
     artifacts: &solve::SolveArtifacts,
     model_name: Option<&str>,
-    dae_entry: Value,
+    dae_entry: Option<Value>,
 ) -> Result<SolveTemplateRenderer, CodegenError> {
     solve_render_context_value_with_handles(
         super::solve_lazy::SolveRenderHandle::standalone(
@@ -537,7 +537,7 @@ fn refuse_assigned_state_calls(
 fn solve_render_context_value_with_handles(
     handle: super::solve_lazy::SolveRenderHandle,
     model_name: Option<&str>,
-    dae_entry: Value,
+    dae_entry: Option<Value>,
 ) -> Result<SolveTemplateRenderer, CodegenError> {
     // Lazy `solve` / `solve_derivative_nodes` (see `solve_lazy`): structural
     // fields serialize on demand and op lists materialize one op at a time, so a
@@ -592,51 +592,37 @@ fn solve_render_context_value_with_handles(
         handle.pure_calls(),
         handle.inlined_pure_calls(),
     );
-    let parameter_defaults = Value::from(parameter_defaults(solve_problem, &dae_entry));
-    let parameter_names = Value::from(parameter_names(solve_problem));
-    let parameter_inputs = Value::from(parameter_inputs(solve_problem));
-    let variables = Value::from_serialize(solve_variables(solve_problem, &dae_entry));
-    let context = match model_name {
-        Some(name) => minijinja::context! {
-            solve_parameter_defaults => parameter_defaults.clone(),
-            solve_parameter_names => parameter_names.clone(),
-            solve_parameter_inputs => parameter_inputs.clone(),
-            solve_variables => variables.clone(),
-            dae => dae_entry.clone(),
-            fmi => fmi_entry.clone(),
-            solve => solve_value.clone(),
-            solve_artifacts => artifacts_value,
-            ir => solve_value,
-            ir_kind => "solve",
-            model_name => name,
-            solve_blocks => solve_blocks,
-            solve_events => solve_events,
-            solve_derivative_nodes => derivative_nodes,
-            solve_implicit_rows => implicit_rows,
-            solve_jacobian_rows => implicit_jacobian_rows,
-            solve_full_jacobian_rows => full_jacobian_rows,
-            uses_real_extremum => uses_real_extremum,
-        },
-        None => minijinja::context! {
-            solve_parameter_defaults => parameter_defaults,
-            solve_parameter_names => parameter_names,
-            solve_parameter_inputs => parameter_inputs,
-            solve_variables => variables,
-            dae => dae_entry.clone(),
-            fmi => fmi_entry.clone(),
-            solve => solve_value.clone(),
-            solve_artifacts => artifacts_value,
-            ir => solve_value,
-            ir_kind => "solve",
-            solve_blocks => solve_blocks,
-            solve_events => solve_events,
-            solve_derivative_nodes => derivative_nodes,
-            solve_implicit_rows => implicit_rows,
-            solve_jacobian_rows => implicit_jacobian_rows,
-            solve_full_jacobian_rows => full_jacobian_rows,
-            uses_real_extremum => uses_real_extremum,
-        },
+    let mut context = minijinja::context! {
+        solve_parameter_names => Value::from(parameter_names(solve_problem)),
+        solve_parameter_inputs => Value::from(parameter_inputs(solve_problem)),
+        fmi => fmi_entry,
+        solve => solve_value.clone(),
+        solve_artifacts => artifacts_value,
+        ir => solve_value,
+        ir_kind => "solve",
+        solve_blocks => solve_blocks,
+        solve_events => solve_events,
+        solve_derivative_nodes => derivative_nodes,
+        solve_implicit_rows => implicit_rows,
+        solve_jacobian_rows => implicit_jacobian_rows,
+        solve_full_jacobian_rows => full_jacobian_rows,
+        uses_real_extremum => uses_real_extremum,
     };
+    if let Some(name) = model_name {
+        context = minijinja::context! { model_name => name, ..context };
+    }
+    // The DAE and the facts derived from it are in the context only when the
+    // target reads the DAE: a template that uses them without declaring it
+    // reads an undefined value, which the strict environment refuses, instead
+    // of silently printing empty defaults or variables.
+    if let Some(dae_entry) = dae_entry {
+        context = minijinja::context! {
+            solve_parameter_defaults => Value::from(parameter_defaults(solve_problem, &dae_entry)),
+            solve_variables => Value::from_serialize(solve_variables(solve_problem, &dae_entry)),
+            dae => dae_entry,
+            ..context
+        };
+    }
     Ok(SolveTemplateRenderer {
         context: with_row_real(context, solve_problem.row_arithmetic.real_format()),
         unlowered_derivative,

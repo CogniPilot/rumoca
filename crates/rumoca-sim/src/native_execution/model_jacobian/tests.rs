@@ -30,6 +30,8 @@ fn invalid_native_target_declarations_refuse_instead_of_using_host_defaults() {
     for changed in [
         source.replacen("version = 1", "version = 2", 1),
         source.replacen("ir = \"solve\"", "ir = \"dae\"", 1),
+        source.replacen("reads = [\"solve\"]", "reads = [\"dae\", \"solve\"]", 1),
+        source.replacen("reads = [\"solve\"]\n", "", 1),
         source.replacen(
             "name = \"in-process-cranelift\"",
             "name = \"other-host\"",

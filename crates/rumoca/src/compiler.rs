@@ -81,8 +81,8 @@ pub struct CompilationResult {
     /// generation on large models and a multi-file target renders several
     /// strings against the same input.
     solve_template_renderer: std::sync::OnceLock<SolveTemplateRenderer>,
-    /// Cached solve-template renderer for targets that never read the `dae`
-    /// template entry.
+    /// Cached Solve view with its artifacts and no DAE entry, for targets
+    /// that read Solve but not the DAE.
     solve_template_renderer_without_dae:
         std::sync::OnceLock<Result<SolveTemplateRenderer, CompilerError>>,
 }
@@ -150,19 +150,18 @@ fn build_solve_template_renderer(dae_model: &Dae) -> Result<SolveTemplateRendere
     .map_err(CompilerError::TemplateError)
 }
 
+/// The Solve view with its artifacts and without the DAE: for a target that
+/// declares it reads Solve and not the DAE.
 fn build_solve_template_renderer_without_dae(
     dae_model: &Dae,
 ) -> Result<SolveTemplateRenderer, CompilerError> {
     let package = lower_solve_package(dae_model)
         .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
     rumoca_sim::report_solve_lowering_warnings(&package.warnings);
-    SolveTemplateRenderer::new_owned_with_calls(
-        package.problem,
-        rumoca_ir_solve::SolveArtifacts::default(),
-        package.pure_calls,
-        "",
-    )
-    .map_err(CompilerError::TemplateError)
+    let artifacts = lower_solve_artifacts(&package.problem)
+        .map_err(|err| CompilerError::TemplateError(CodegenError::template(err.to_string())))?;
+    SolveTemplateRenderer::new_owned_with_calls(package.problem, artifacts, package.pure_calls, "")
+        .map_err(CompilerError::TemplateError)
 }
 
 impl CompilationResult {
@@ -246,6 +245,7 @@ impl CompilationResult {
         }
     }
 
+    /// Render a Solve-view template with its artifacts and no DAE entry.
     pub fn render_solve_template_str_without_dae(
         &self,
         template: &str,

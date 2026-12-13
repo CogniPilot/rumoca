@@ -1,5 +1,6 @@
 version = 1
 ir = "fmi"
+reads = ["solve"]
 name = "fmi-ls-native-wasm"
 description = "Direct-native FMI-LS component with the fixed shared ME runtime"
 

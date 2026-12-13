@@ -938,6 +938,7 @@ fn render_target_command_renders_relative_target_directory_from_rum_scenario() {
             target_dir.join("target.toml"),
             r#"version = 1
 ir = "dae"
+reads = ["dae"]
 
 [capabilities]
 continuous_states = true

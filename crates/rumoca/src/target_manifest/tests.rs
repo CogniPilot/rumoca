@@ -16,6 +16,7 @@ fn solve_manifest(capabilities: &str) -> TargetManifest {
         r#"
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "test-solve-target"
 
 {capabilities}
@@ -376,7 +377,7 @@ fn fmi_target_validation_hands_its_component_to_the_renderer() {
             "{target}: the validated problem must be the DAE's Solve lowering"
         );
         resolve_manifest_renderer(
-            &result,
+            TargetSource::Compiled(&result),
             &manifest,
             &identity,
             EmissionPolicy::reviewable(),
@@ -385,7 +386,7 @@ fn fmi_target_validation_hands_its_component_to_the_renderer() {
         .expect("the renderer consumes the validated component");
 
         let unvalidated = resolve_manifest_renderer(
-            &result,
+            TargetSource::Compiled(&result),
             &manifest,
             &identity,
             EmissionPolicy::reviewable(),
@@ -845,7 +846,7 @@ end TwoFunctions;
 /// each function's name.
 fn each_function_target(dir: &Path, path: &str) -> String {
     let manifest = format!(
-        "version = 1\nir = \"dae\"\n\n[capabilities]\n\n[[files]]\npath = \"{path}\"\n\
+        "version = 1\nir = \"dae\"\nreads = [\"dae\"]\n\n[capabilities]\n\n[[files]]\npath = \"{path}\"\n\
          template = \"fn.out.jinja\"\neach = \"function\"\n"
     );
     std::fs::write(dir.join("target.toml"), manifest).expect("write target.toml");
@@ -953,7 +954,7 @@ fn each_outputs_are_invalidated_by_their_publication_record() {
 #[test]
 fn package_targets_refuse_each_files() {
     let manifest = parse_manifest(
-        "version = 1\nir = \"dae\"\n\n[capabilities]\n\n[package]\nroot = \"pkg\"\n\n\
+        "version = 1\nir = \"dae\"\nreads = [\"dae\"]\n\n[capabilities]\n\n[package]\nroot = \"pkg\"\n\n\
          [[files]]\npath = \"fn/{{ function.name }}.out\"\ntemplate = \"fn.out.jinja\"\n\
          each = \"function\"\n",
     );

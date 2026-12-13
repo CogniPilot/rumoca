@@ -1,5 +1,6 @@
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "mlir"
 description = "MLIR textual solve-IR residual export with native affine tensor loops"
 execution_mode = "compiled"

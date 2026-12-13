@@ -1,5 +1,6 @@
 version = 1
 ir = "algorithm-code"
+reads = ["solve"]
 name = "galec"
 # Conformance ladder (SPEC_0034 GAL-021): this target earns rung 2, the
 # "eFMI Algorithm Code export" claim — a schema-valid eFMU container

@@ -37,6 +37,31 @@ pub enum TargetTemplateIr {
     AlgorithmBlock,
 }
 
+impl TargetTemplateIr {
+    /// The compiler stage this view is built from: the Solve family views
+    /// (`fmi`, `algorithm-code`, `algorithm-block`) all read Solve.
+    pub fn stage(self) -> TargetStage {
+        match self {
+            Self::Ast => TargetStage::Ast,
+            Self::Flat => TargetStage::Flat,
+            Self::Dae => TargetStage::Dae,
+            Self::Solve | Self::Fmi | Self::AlgorithmCode | Self::AlgorithmBlock => {
+                TargetStage::Solve
+            }
+        }
+    }
+}
+
+/// A compiler stage a target's templates read, in pipeline order.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetStage {
+    Ast,
+    Flat,
+    Dae,
+    Solve,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum FmiCallPrecision {
@@ -48,7 +73,14 @@ enum FmiCallPrecision {
 #[serde(deny_unknown_fields)]
 pub struct TargetManifest {
     pub version: u32,
+    /// The view the templates receive; it also selects the renderer and the
+    /// capability checks.
     pub ir: TargetTemplateIr,
+    /// Every stage the templates read: the view's own stage plus any other
+    /// context they use (base-modelica's Flat view reads the DAE's per-element
+    /// attribute facts). A compile runs to the latest of these, and the render
+    /// input carries exactly these.
+    pub reads: Vec<TargetStage>,
     pub name: Option<String>,
     pub description: Option<String>,
     pub execution_mode: Option<String>,
@@ -724,6 +756,16 @@ fn feature_support(value: Option<bool>) -> TargetFeatureSupport {
 }
 
 impl TargetManifest {
+    /// The latest stage the templates read: how far a compile has to run.
+    pub fn latest_stage(&self) -> TargetStage {
+        self.reads.iter().copied().fold(self.ir.stage(), Ord::max)
+    }
+
+    /// Whether the templates read `stage`.
+    pub fn reads(&self, stage: TargetStage) -> bool {
+        self.reads.contains(&stage)
+    }
+
     /// Resolve the call arithmetic before constructing the checked FMI component.
     pub fn fmi_call_arithmetic(&self) -> SolveArithmeticProfile {
         match self.fmi_call_precision {
@@ -1237,6 +1279,23 @@ pub fn safe_target_join(root: &Path, relative: impl AsRef<Path>) -> Result<PathB
     Ok(root.join(relative))
 }
 
+/// A manifest reads its own view's stage, and lists each stage once.
+fn validate_reads(manifest: &TargetManifest) -> Result<()> {
+    if !manifest.reads(manifest.ir.stage()) {
+        bail!(
+            "target `reads` must include the stage of its `ir` view ({:?} reads {:?})",
+            manifest.ir,
+            manifest.ir.stage()
+        );
+    }
+    let mut stages = manifest.reads.clone();
+    stages.sort_unstable();
+    if stages.windows(2).any(|pair| pair[0] == pair[1]) {
+        bail!("target `reads` lists a stage twice: {:?}", manifest.reads);
+    }
+    Ok(())
+}
+
 fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     if manifest.version != 1 {
         bail!(
@@ -1247,6 +1306,7 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     if manifest.name.as_deref().is_some_and(str::is_empty) {
         bail!("target name must not be empty when present");
     }
+    validate_reads(manifest)?;
     if manifest.description.as_deref().is_some_and(str::is_empty) {
         bail!("target description must not be empty when present");
     }

@@ -1,5 +1,6 @@
 version = 1
 ir = "solve"
+reads = ["solve"]
 name = "in-process-cranelift"
 
 [specialization]

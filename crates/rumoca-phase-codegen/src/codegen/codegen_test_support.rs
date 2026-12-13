@@ -6,6 +6,21 @@ pub(super) fn builtin_template(target: &str, template: &str) -> &'static str {
         .expect("built-in target template must exist")
 }
 
+/// Render a Solve template of a target that declares it reads the DAE, with
+/// an empty DAE: the DAE-derived context is present, and empty, exactly as
+/// the target's manifest requires.
+pub(super) fn render_solve_template_with_empty_dae(
+    problem: &rumoca_ir_solve::SolveProblem,
+    artifacts: &rumoca_ir_solve::SolveArtifacts,
+    template: &str,
+    model_name: &str,
+) -> Result<String, super::CodegenError> {
+    let dae = rumoca_ir_dae::Dae::construct(rumoca_core::SourceMap::new(), |_| Ok(()))
+        .expect("an empty DAE constructs");
+    super::SolveTemplateRenderer::new_with_dae(problem, artifacts, &dae)?
+        .render_with_name(template, model_name)
+}
+
 fn fixture_span() -> rumoca_core::Span {
     rumoca_core::Span::from_offsets(
         rumoca_core::SourceId::from_source_name("codegen_solve_fixture.mo"),

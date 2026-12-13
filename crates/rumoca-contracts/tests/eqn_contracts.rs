@@ -1541,6 +1541,7 @@ fn admits_static_derivative_subscripts(source: &str, model: &str) -> bool {
         r#"
 version = 1
 ir = "dae"
+reads = ["dae"]
 name = "static-derivative-subscripts"
 readiness_level = 1
 

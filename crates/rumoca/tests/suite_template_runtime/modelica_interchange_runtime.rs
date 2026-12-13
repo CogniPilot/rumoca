@@ -150,3 +150,45 @@ fn flat_modelica_prints_string_conversions_and_clocked_operators_as_a_fixed_poin
         assert_eq!(first, second, "{model} flat Modelica must be a fixed point");
     }
 }
+
+/// A target declares every stage its template reads, and the render context
+/// holds exactly those: base-modelica reads the DAE's per-element attribute
+/// facts, so rendering its template from the Flat model alone, without the
+/// DAE, is refused by the strict environment instead of printing a model that
+/// silently lost those facts. flat-modelica reads Flat alone and renders.
+#[test]
+fn a_template_cannot_read_a_stage_its_target_does_not_declare() {
+    let source = "model M\n  Real x[2](each start = 1, each fixed = true);\nequation\n  der(x) = -x;\nend M;\n";
+    let compiled = Compiler::new()
+        .model("M")
+        .compile_str(source, "M.mo")
+        .unwrap_or_else(|error| panic!("M must compile: {error:#}"));
+    let template = |target, file| {
+        rumoca_compile::codegen::templates::builtin_template_source(target, file)
+            .expect("a built-in Modelica template")
+    };
+    let flat_only = |target, file| {
+        rumoca_compile::codegen::render_flat_template_with_name(
+            &compiled.flat,
+            template(target, file),
+            "M",
+        )
+    };
+    let refused = flat_only("base-modelica", "base_modelica.mo.jinja")
+        .expect_err("base-modelica reads the DAE it was not given");
+    assert!(
+        format!("{refused:#}").contains("undefined"),
+        "the refusal names the undefined context: {refused:#}"
+    );
+    assert!(flat_only("flat-modelica", "flat_modelica.mo.jinja").is_ok());
+    assert!(
+        compiled
+            .render_template_str_with_name_and_ir(
+                template("base-modelica", "base_modelica.mo.jinja"),
+                "M",
+                rumoca::TemplateIr::Flat,
+            )
+            .is_ok(),
+        "with the DAE it declares, base-modelica renders"
+    );
+}

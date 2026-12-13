@@ -1,5 +1,6 @@
 version = 1
 ir = "flat"
+reads = ["flat", "dae"]
 name = "base-modelica"
 description = "Base Modelica interchange output from flat IR"
 readiness_level = 0

@@ -14,14 +14,16 @@ use crate::compile_products::Product;
 use crate::packaging::PublishedPackage;
 use crate::{CompilationResult, TemplateIr, error::CompilerError};
 use anyhow::{Context, Result, bail};
+use rumoca_compile::codegen::render_flat_template_with_name;
 #[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
 use rumoca_compile::codegen::targets::safe_target_join;
 use rumoca_compile::codegen::targets::{
-    RenderedTargetFile, TargetBundle, TargetFile, TargetManifest, TargetTemplateIr,
+    RenderedTargetFile, TargetBundle, TargetFile, TargetManifest, TargetStage, TargetTemplateIr,
     TargetTemplateSource, bind_template, ensure_target_has_rendered_files, target_file_bindings,
 };
 #[cfg(feature = "fmu-packaging")]
 use rumoca_compile::codegen::targets::{TargetArchiveFormat, TargetArchiveRoot};
+use rumoca_compile::compile::FlatModel;
 use rumoca_core::{PhaseError, SourceMap};
 use rumoca_ir_galec::package::EmissionPolicy;
 use rumoca_phase_galec::{GalecInput, GalecOptions, GalecTargetError};
@@ -38,6 +40,83 @@ impl<'a> TargetModelIdentity<'a> {
             artifact_stem: semantic_name.replace('.', "_"),
         }
     }
+}
+
+/// What a target renders from: the stages its compile ran to.
+#[derive(Clone, Copy)]
+pub(crate) enum TargetSource<'a> {
+    /// A full compile: Flat, the DAE and the lowered stages.
+    Compiled(&'a CompilationResult),
+    /// A compile that stopped at Flat, for a target that reads nothing later.
+    Flat(&'a FlatModel),
+}
+
+impl<'a> TargetSource<'a> {
+    fn flat(self) -> &'a FlatModel {
+        match self {
+            Self::Compiled(result) => &result.flat,
+            Self::Flat(flat) => flat,
+        }
+    }
+
+    /// The full compile. A Flat-only source asked for a later stage means
+    /// dispatch compiled less than the target declares it reads.
+    fn compiled(self) -> Result<&'a CompilationResult> {
+        match self {
+            Self::Compiled(result) => Ok(result),
+            Self::Flat(_) => bail!(
+                "internal error: a target that reads a stage after Flat was compiled only to Flat"
+            ),
+        }
+    }
+}
+
+/// A manifest `--target`, resolved once: the bundle and manifest that both
+/// the compile depth and the render are taken from.
+pub(crate) struct ResolvedTarget {
+    bundle: TargetBundle,
+    manifest: TargetManifest,
+}
+
+impl ResolvedTarget {
+    /// The latest stage the target reads: how far its compile has to run.
+    pub(crate) fn latest_stage(&self) -> TargetStage {
+        self.manifest.latest_stage()
+    }
+}
+
+/// Resolve a manifest `--target`; `None` for a raw `.jinja` template, whose
+/// IR `--phase` picks (default DAE).
+pub(crate) fn resolve_target(
+    target: &str,
+    phase: Option<TemplateIr>,
+) -> Result<Option<ResolvedTarget>> {
+    if raw_template_target(target) {
+        return Ok(None);
+    }
+    let (bundle, manifest) = resolve_manifest_target(target, phase)?;
+    Ok(Some(ResolvedTarget { bundle, manifest }))
+}
+
+/// Compile a resolved manifest target from the stages `source` holds.
+#[cfg(feature = "scheduled-sim")]
+pub(crate) fn compile_resolved_target(
+    source: TargetSource<'_>,
+    model: &str,
+    target: &ResolvedTarget,
+    output: Option<PathBuf>,
+    emission_policy: EmissionPolicy,
+    record: Option<&OutputRecord>,
+) -> Result<Vec<Product>> {
+    compile_manifest_source(
+        source,
+        model,
+        &target.bundle,
+        &target.manifest,
+        output,
+        emission_policy,
+        record,
+    )
 }
 
 #[cfg(feature = "scheduled-sim")]
@@ -218,12 +297,13 @@ fn resolve_packaged_context<'model>(
         bail!("target '{target}' does not declare a package");
     }
     ensure_target_has_rendered_files(&manifest)?;
-    let validated = validate_target_bundle_requirements(result, &manifest, &bundle)?;
+    let validated =
+        validate_target_bundle_requirements(TargetSource::Compiled(result), &manifest, &bundle)?;
     let identity = TargetModelIdentity::new(model);
     // Packaging CI drives the certifiable default; the dial is a `compile`
     // flag, and this entry point deliberately owns packaging only.
     let renderer = resolve_manifest_renderer(
-        result,
+        TargetSource::Compiled(result),
         &manifest,
         &identity,
         EmissionPolicy::reviewable(),
@@ -281,7 +361,7 @@ fn resolve_manifest_target(
 ///
 /// Public (re-exported at the crate root) so template-target CI exercises the
 /// exact render path the CLI uses — including capability validation and the
-/// name-dispatched renderers (`wgsl-ode`, `cuda-ode`, `galec`,
+/// name-dispatched renderers (`cuda-ode`, `galec`,
 /// `embedded-c-galec`, `galec-production`) that the generic DAE-JSON template
 /// context cannot reach.
 pub fn render_target_files(
@@ -306,7 +386,8 @@ pub fn render_target_files(
     }
     let (bundle, manifest) = resolve_manifest_target(target, phase)?;
     ensure_target_has_rendered_files(&manifest)?;
-    let validated = validate_target_bundle_requirements(result, &manifest, &bundle)?;
+    let validated =
+        validate_target_bundle_requirements(TargetSource::Compiled(result), &manifest, &bundle)?;
 
     // Algorithm Code package targets render their artifact graph through the
     // generic checksum-web build step. In memory that is
@@ -327,7 +408,7 @@ pub fn render_target_files(
         return crate::packaging::render_web_files(&manifest.files, render);
     }
     let renderer = resolve_manifest_renderer(
-        result,
+        TargetSource::Compiled(result),
         &manifest,
         &identity,
         EmissionPolicy::reviewable(),
@@ -565,16 +646,21 @@ fn render_manifest_files(
     let mut files = Vec::with_capacity(manifest.files.len());
     for file in &manifest.files {
         let template = bundle.template_source(&file.template)?;
-        for binding in manifest_file_bindings(result, renderer, file, model_identifier)? {
+        for binding in manifest_file_bindings(
+            TargetSource::Compiled(result),
+            renderer,
+            file,
+            model_identifier,
+        )? {
             let path = renderer
                 .render(
-                    result,
+                    TargetSource::Compiled(result),
                     &bind_template(&binding, &file.path),
                     model_identifier,
                 )
                 .with_context(|| format!("Render target output path '{}'", file.path))?;
             let content = render_manifest_template(
-                result,
+                TargetSource::Compiled(result),
                 renderer,
                 &bind_template(&binding, template.as_ref()),
                 model_identifier,
@@ -592,13 +678,13 @@ fn render_manifest_files(
 /// The item bindings one `[[files]]` entry renders with (a single empty one
 /// unless the entry declares `each`).
 fn manifest_file_bindings(
-    result: &CompilationResult,
+    source: TargetSource<'_>,
     renderer: &ManifestRenderer,
     file: &TargetFile,
     model_identifier: &str,
 ) -> Result<Vec<String>> {
     target_file_bindings(file, |count| {
-        renderer.render(result, count, model_identifier)
+        renderer.render(source, count, model_identifier)
     })
 }
 
@@ -673,15 +759,36 @@ fn compile_manifest_target(
     emission_policy: EmissionPolicy,
     record: Option<&OutputRecord>,
 ) -> Result<Vec<Product>> {
+    compile_manifest_source(
+        TargetSource::Compiled(result),
+        model,
+        bundle,
+        manifest,
+        output,
+        emission_policy,
+        record,
+    )
+}
+
+#[cfg(feature = "scheduled-sim")]
+fn compile_manifest_source(
+    source: TargetSource<'_>,
+    model: &str,
+    bundle: &TargetBundle,
+    manifest: &TargetManifest,
+    output: Option<PathBuf>,
+    emission_policy: EmissionPolicy,
+    record: Option<&OutputRecord>,
+) -> Result<Vec<Product>> {
     ensure_target_has_rendered_files(manifest)?;
-    let validated = validate_target_bundle_requirements(result, manifest, bundle)?;
+    let validated = validate_target_bundle_requirements(source, manifest, bundle)?;
 
     let identity = TargetModelIdentity::new(model);
 
     // Resolved before any filesystem effect: a renderer-level rejection
     // (e.g. the GALEC projection) must not leave an output directory behind.
     let renderer =
-        resolve_manifest_renderer(result, manifest, &identity, emission_policy, validated)?;
+        resolve_manifest_renderer(source, manifest, &identity, emission_policy, validated)?;
     let out_dir =
         output.unwrap_or_else(|| default_target_output_dir(manifest, &identity.artifact_stem));
     let completion = render_target_completion_message(manifest, &out_dir, &identity.artifact_stem)?;
@@ -699,7 +806,7 @@ fn compile_manifest_target(
         #[cfg(feature = "fmu-packaging")]
         {
             publish_recorded_package(
-                result,
+                source.compiled()?,
                 &renderer,
                 bundle,
                 manifest,
@@ -717,7 +824,7 @@ fn compile_manifest_target(
     } else {
         let publish = |destination: &Path| {
             write_manifest_files(
-                result,
+                source,
                 &renderer,
                 bundle,
                 manifest,
@@ -794,7 +901,11 @@ fn compile_manifest_package(
         );
     }
     let package_root = renderer
-        .render(result, &declared.root, model_identifier)
+        .render(
+            TargetSource::Compiled(result),
+            &declared.root,
+            model_identifier,
+        )
         .context("Render [package] root")?;
     let package_root = safe_target_join(out_dir, package_root.trim())?;
     let archive_path = declared
@@ -802,7 +913,11 @@ fn compile_manifest_package(
         .as_ref()
         .map(|archive| {
             let rendered = renderer
-                .render(result, &archive.path, model_identifier)
+                .render(
+                    TargetSource::Compiled(result),
+                    &archive.path,
+                    model_identifier,
+                )
                 .context("Render [package.archive] path")?;
             safe_target_join(out_dir, rendered.trim())
         })
@@ -877,7 +992,7 @@ fn validate_manifest_package_policy(manifest: &TargetManifest) -> Result<()> {
 /// step's renders instead).
 #[cfg(feature = "scheduled-sim")]
 fn write_manifest_files(
-    result: &CompilationResult,
+    source: TargetSource<'_>,
     renderer: &ManifestRenderer,
     bundle: &TargetBundle,
     manifest: &TargetManifest,
@@ -888,9 +1003,9 @@ fn write_manifest_files(
     // leaves no partial artifact behind (#483).
     let mut rendered = Vec::with_capacity(manifest.files.len());
     for file in &manifest.files {
-        for binding in manifest_file_bindings(result, renderer, file, model_identifier)? {
+        for binding in manifest_file_bindings(source, renderer, file, model_identifier)? {
             rendered.push(render_manifest_file(
-                result,
+                source,
                 renderer,
                 bundle,
                 file,
@@ -946,7 +1061,7 @@ fn default_target_output_dir(manifest: &TargetManifest, model_identifier: &str) 
 #[cfg(feature = "scheduled-sim")]
 /// One manifest file rendered in memory: its entry, output path and content.
 fn render_manifest_file<'f>(
-    result: &CompilationResult,
+    source: TargetSource<'_>,
     renderer: &ManifestRenderer,
     bundle: &TargetBundle,
     file: &'f TargetFile,
@@ -956,7 +1071,7 @@ fn render_manifest_file<'f>(
 ) -> Result<(&'f TargetFile, PathBuf, String)> {
     let rendered_rel_path = renderer
         .render(
-            result,
+            source,
             &bind_template(binding, &file.path),
             model_identifier,
         )
@@ -964,7 +1079,7 @@ fn render_manifest_file<'f>(
     let output_path = safe_target_join(out_dir, rendered_rel_path.trim())?;
     let template = bundle.template_source(&file.template)?;
     let rendered = render_manifest_template(
-        result,
+        source,
         renderer,
         &bind_template(binding, template.as_ref()),
         model_identifier,
@@ -982,8 +1097,12 @@ fn render_manifest_file<'f>(
 enum ManifestRenderer {
     /// Generic path: the IR-keyed JSON template context.
     Ir(TemplateIr),
-    /// `wgsl-ode` renders Solve kernels without the DAE JSON context.
-    WgslSolve,
+    /// The Flat view, with the DAE-derived facts in its context exactly when
+    /// the target declares it reads the DAE.
+    Flat { with_dae: bool },
+    /// The generic Solve view with its artifacts, and the DAE and the facts
+    /// derived from it exactly when the target declares it reads the DAE.
+    Solve { with_dae: bool },
     /// Checked renderer over the complete lowered Solve model.
     SolveModel(rumoca_phase_codegen::SolveTemplateRenderer),
     /// One checked tensor-native FMI component plus its lazy Solve program.
@@ -1007,15 +1126,18 @@ enum ManifestRenderer {
 /// [`build_galec_plan`], before this is reached.) An FMI renderer consumes the
 /// component `validated` carries rather than lowering the model again.
 fn resolve_manifest_renderer(
-    result: &CompilationResult,
+    source: TargetSource<'_>,
     manifest: &TargetManifest,
     identity: &TargetModelIdentity<'_>,
     emission_policy: EmissionPolicy,
     validated: ValidatedTarget,
 ) -> Result<ManifestRenderer> {
-    if manifest.ir == TargetTemplateIr::Solve && manifest.name.as_deref() == Some("wgsl-ode") {
-        return Ok(ManifestRenderer::WgslSolve);
+    if manifest.ir == TargetTemplateIr::Flat {
+        return Ok(ManifestRenderer::Flat {
+            with_dae: manifest.reads(TargetStage::Dae),
+        });
     }
+    let result = source.compiled()?;
     if let Some(renderer) = validated.solve_model_renderer {
         return Ok(ManifestRenderer::SolveModel(renderer));
     }
@@ -1059,16 +1181,21 @@ fn resolve_manifest_renderer(
             return Ok(ManifestRenderer::Fmi { renderer, artifact });
         }
     }
+    if manifest.ir == TargetTemplateIr::Solve {
+        return Ok(ManifestRenderer::Solve {
+            with_dae: manifest.reads(TargetStage::Dae),
+        });
+    }
     Ok(ManifestRenderer::Ir(template_ir_to_cli(manifest.ir)))
 }
 
 fn render_manifest_template(
-    result: &CompilationResult,
+    source: TargetSource<'_>,
     renderer: &ManifestRenderer,
     template: &str,
     model_identifier: &str,
 ) -> Result<String> {
-    renderer.render(result, template, model_identifier)
+    renderer.render(source, template, model_identifier)
 }
 
 impl ManifestRenderer {
@@ -1076,16 +1203,30 @@ impl ManifestRenderer {
     /// against this invocation's resolved context.
     fn render(
         &self,
-        result: &CompilationResult,
+        source: TargetSource<'_>,
         template: &str,
         model_identifier: &str,
     ) -> Result<String> {
         let checksums = std::collections::BTreeMap::new();
         match self {
-            Self::Ir(ir) => result
+            Self::Ir(ir) => source
+                .compiled()?
                 .render_template_str_with_name_and_ir(template, model_identifier, *ir)
                 .map_err(Into::into),
-            Self::WgslSolve => result
+            Self::Flat { with_dae: true } => source
+                .compiled()?
+                .render_template_str_with_name_and_ir(template, model_identifier, TemplateIr::Flat)
+                .map_err(Into::into),
+            Self::Flat { with_dae: false } => {
+                render_flat_template_with_name(source.flat(), template, model_identifier)
+                    .map_err(Into::into)
+            }
+            Self::Solve { with_dae: true } => source
+                .compiled()?
+                .render_template_str_with_name_and_ir(template, model_identifier, TemplateIr::Solve)
+                .map_err(Into::into),
+            Self::Solve { with_dae: false } => source
+                .compiled()?
                 .render_solve_template_str_without_dae(template, model_identifier)
                 .map_err(Into::into),
             Self::SolveModel(renderer) => renderer
@@ -1121,15 +1262,6 @@ impl ManifestRenderer {
         artifact: &crate::packaging::ArtifactRenderContext<'_>,
     ) -> Result<String> {
         match self {
-            Self::Ir(ir) => result
-                .render_template_str_with_name_and_ir(template, model_identifier, *ir)
-                .map_err(Into::into),
-            Self::WgslSolve => result
-                .render_solve_template_str_without_dae(template, model_identifier)
-                .map_err(Into::into),
-            Self::SolveModel(renderer) => renderer
-                .render_with_name(template, model_identifier)
-                .map_err(Into::into),
             #[cfg(feature = "fmi")]
             Self::Fmi { renderer, .. } => renderer
                 .render_with_name_and_artifact(template, model_identifier, artifact)
@@ -1137,6 +1269,10 @@ impl ManifestRenderer {
             Self::AlgorithmCode { renderer, .. } => renderer
                 .render_with_name_and_artifact(template, model_identifier, artifact)
                 .map_err(anyhow::Error::from),
+            // A view with no artifact facts renders as it does without one.
+            Self::Ir(_) | Self::Flat { .. } | Self::Solve { .. } | Self::SolveModel(_) => {
+                self.render(TargetSource::Compiled(result), template, model_identifier)
+            }
         }
     }
 }

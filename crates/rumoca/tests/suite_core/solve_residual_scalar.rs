@@ -75,6 +75,7 @@ fn custom_solve_target_inlines_the_residual_without_changing_its_output_slots() 
         target.path().join("target.toml"),
         r#"version = 1
 ir = "solve"
+reads = ["solve"]
 name = "scalar-residual-fixture"
 description = "Render a scalar residual with retained pure-call owners"
 readiness_level = 1

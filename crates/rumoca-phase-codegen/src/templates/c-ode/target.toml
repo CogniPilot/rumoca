@@ -1,5 +1,6 @@
 version = 1
 ir = "solve"
+reads = ["dae", "solve"]
 name = "c-ode"
 description = "Portable C11 explicit-ODE right-hand-side evaluator from checked Solve IR"
 execution_mode = "compiled"

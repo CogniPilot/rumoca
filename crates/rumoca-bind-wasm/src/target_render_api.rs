@@ -16,13 +16,16 @@ use anyhow::{Context, bail};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
+use rumoca_compile::codegen::targets::TargetStage;
 use rumoca_compile::codegen::targets::{
     RenderedTargetFile, TargetBundle, TargetManifest, TargetTemplateIr, TargetTemplateSource,
     builtin_target_descriptors_for_ir, ensure_target_has_rendered_files, parse_target_manifest,
     render_dae_target_files, safe_target_join, validate_dae_target_capabilities,
     validate_flat_target_capabilities,
 };
-use rumoca_compile::codegen::{AlgorithmCodeTemplateRenderer, render_flat_template_with_dae};
+use rumoca_compile::codegen::{
+    AlgorithmCodeTemplateRenderer, render_flat_template_with_dae, render_flat_template_with_name,
+};
 use rumoca_compile::compile::{Dae, FlatModel};
 
 #[cfg(target_arch = "wasm32")]
@@ -136,21 +139,36 @@ pub(crate) fn render_target_files(
     flat: Option<&FlatModel>,
     model_name: &str,
 ) -> anyhow::Result<Vec<RenderedTargetFile>> {
-    let (templates, manifest) = resolve_target(target, manifest_source, templates_json)?;
-    let label = target_label(target, &manifest);
-    if needs_cli_packaging(&manifest) {
+    let resolved = resolve_target(target, manifest_source, templates_json)?;
+    render_resolved_target_files(target, &resolved, Some(dae), flat, model_name)
+}
+
+/// Render a resolved target from the stages it was compiled through: `dae`
+/// is absent when the target reads no stage after Flat (#1007).
+fn render_resolved_target_files(
+    target: &str,
+    (templates, manifest): &(TargetTemplates, TargetManifest),
+    dae: Option<&Dae>,
+    flat: Option<&FlatModel>,
+    model_name: &str,
+) -> anyhow::Result<Vec<RenderedTargetFile>> {
+    let label = target_label(target, manifest);
+    let read_dae = || dae.with_context(|| format!("target '{label}' reads the DAE"));
+    if needs_cli_packaging(manifest) {
         bail!(
             "target '{label}' packages an archive or runtime assets, which the browser cannot \
              write; generate it with the rumoca CLI"
         );
     }
     match manifest.ir {
-        TargetTemplateIr::Dae => render_dae_target_files(&templates, &manifest, dae, model_name),
+        TargetTemplateIr::Dae => {
+            render_dae_target_files(templates, manifest, read_dae()?, model_name)
+        }
         TargetTemplateIr::AlgorithmCode | TargetTemplateIr::AlgorithmBlock => {
-            render_algorithm_code_source_files(&templates, &manifest, dae, model_name)
+            render_algorithm_code_source_files(templates, manifest, read_dae()?, model_name)
         }
         TargetTemplateIr::Solve => {
-            render_solve_target_files(&templates, &manifest, dae, model_name)
+            render_solve_target_files(templates, manifest, read_dae()?, model_name)
         }
         TargetTemplateIr::Flat => {
             let flat = flat.with_context(|| {
@@ -159,7 +177,7 @@ pub(crate) fn render_target_files(
                      render_target_for_source or render_target_with_workspace_sources"
                 )
             })?;
-            render_flat_target_files(&templates, &manifest, flat, dae, model_name)
+            render_flat_target_files(templates, manifest, flat, dae, model_name)
         }
         ir @ (TargetTemplateIr::Fmi | TargetTemplateIr::Ast) => bail!(
             "{ir:?} target '{label}' is not available in the browser; generate it with the \
@@ -223,22 +241,23 @@ fn render_solve_target_files(
         manifest,
         capabilities,
     )?;
-    // `wgsl-ode` never reads the DAE entry or solver artifacts (as in the CLI).
-    let renderer = if manifest.name.as_deref() == Some("wgsl-ode") {
-        SolveTemplateRenderer::new_owned_with_calls(
-            package.problem,
-            rumoca_ir_solve::SolveArtifacts::default(),
-            package.pure_calls,
-            "",
-        )?
-    } else {
-        let artifacts = rumoca_sim::lower_solve_artifacts(&package.problem)
-            .context("Lower checked Solve artifacts")?;
+    let artifacts = rumoca_sim::lower_solve_artifacts(&package.problem)
+        .context("Lower checked Solve artifacts")?;
+    // The DAE and the facts derived from it only when the target reads it; the
+    // artifacts always, whatever the target is called.
+    let renderer = if manifest.reads(TargetStage::Dae) {
         SolveTemplateRenderer::new_owned_with_dae_and_calls(
             package.problem,
             artifacts,
             package.pure_calls,
             dae,
+        )?
+    } else {
+        SolveTemplateRenderer::new_owned_with_calls(
+            package.problem,
+            artifacts,
+            package.pure_calls,
+            "",
         )?
     };
     if capabilities.scalar_fallback == Some(true) {
@@ -271,16 +290,23 @@ fn render_flat_target_files(
     templates: &impl TargetTemplateSource,
     manifest: &TargetManifest,
     flat: &FlatModel,
-    dae: &Dae,
+    dae: Option<&Dae>,
     model_name: &str,
 ) -> anyhow::Result<Vec<RenderedTargetFile>> {
     if let Some(capabilities) = manifest.capabilities.as_ref() {
         validate_flat_target_capabilities(flat, manifest, capabilities)?;
     }
+    // The DAE-derived facts exactly when the target reads the DAE.
+    let dae = if manifest.reads(TargetStage::Dae) {
+        Some(dae.context("a Flat target that reads the DAE needs the DAE compile")?)
+    } else {
+        None
+    };
     render_manifest_files(templates, manifest, |template| {
-        Ok(render_flat_template_with_dae(
-            flat, dae, template, model_name,
-        )?)
+        Ok(match dae {
+            Some(dae) => render_flat_template_with_dae(flat, dae, template, model_name)?,
+            None => render_flat_template_with_name(flat, template, model_name)?,
+        })
     })
 }
 
@@ -387,16 +413,28 @@ pub(crate) fn render_target_in_session(
 ) -> Result<Vec<RenderedTargetFile>, WasmError> {
     set_input_document(session, source)?;
     let requested_model = qualify_input_model_name(session, model_name);
+    let render_failed = |e: anyhow::Error| WasmError::new(format!("Target render failed: {e:#}"));
+    // As in the CLI (#1007): resolve the target first and compile only as far
+    // as the latest stage it reads, so a Flat-only target is not stopped by a
+    // DAE refusal it never reads.
+    let resolved =
+        resolve_target(target, manifest_source, templates_json).map_err(render_failed)?;
+    if resolved.1.latest_stage() == TargetStage::Flat {
+        let flat = session
+            .compile_model_flat_strict_reachable_uncached_with_recovery(&requested_model)
+            .map_err(|error| WasmError::new(format!("Compilation error: {error}")))?;
+        return render_resolved_target_files(target, &resolved, None, Some(&flat), model_name)
+            .map_err(render_failed);
+    }
     let result = compile_requested_model(session, &requested_model)?;
-    render_target_files(
+    render_resolved_target_files(
         target,
-        manifest_source,
-        templates_json,
-        &result.dae,
+        &resolved,
+        Some(&result.dae),
         Some(&result.flat),
         model_name,
     )
-    .map_err(|e| WasmError::new(format!("Target render failed: {e:#}")))
+    .map_err(render_failed)
 }
 
 /// Compile `model_name` from `source` and render a target from the result.
@@ -458,6 +496,66 @@ mod tests {
         let mut session = rumoca_compile::Session::default();
         render_target_in_session(&mut session, DECAY, "Decay", target, "", "{}")
             .map_err(|e| anyhow::anyhow!("{e:?}"))
+    }
+
+    /// Render a custom one-file target of view `ir` that declares it reads
+    /// `reads`, whose template body is `template`. It is named like a
+    /// built-in on purpose: the name never selects the context.
+    fn render_custom(
+        ir: &str,
+        reads: &[&str],
+        template: &str,
+    ) -> anyhow::Result<Vec<RenderedTargetFile>> {
+        let capabilities = if ir == "solve" {
+            "[capabilities]\ncontinuous_states = true\nresidual_equations = true\n"
+        } else {
+            ""
+        };
+        let manifest = format!(
+            "version = 1\nir = \"{ir}\"\nreads = {reads:?}\nname = \"wgsl-ode\"\n\
+             {capabilities}\n[[files]]\npath = \"out.txt\"\ntemplate = \"out.txt.jinja\"\n"
+        );
+        let templates = serde_json::json!({ "out.txt.jinja": template }).to_string();
+        let mut session = rumoca_compile::Session::default();
+        render_target_in_session(&mut session, DECAY, "Decay", "", &manifest, &templates)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))
+    }
+
+    /// As in the CLI (#1007): a Flat target gets the DAE-derived facts only
+    /// when it declares it reads the DAE, and a template that reads them
+    /// without declaring it is refused, not printed with empty values.
+    /// A target that reads only Flat compiles only to Flat (#1007), as in the
+    /// CLI: flat-modelica renders a model whose DAE is refused, and
+    /// base-modelica, which also reads the DAE, keeps the DAE refusal.
+    #[test]
+    fn a_flat_only_target_is_not_stopped_by_a_dae_refusal_it_does_not_read() {
+        let source =
+            "model M\n  Real x(start = 1, fixed = true);\nequation\n  der(x*x) = 1;\nend M;\n";
+        let render = |target: &str| {
+            let mut session = rumoca_compile::Session::default();
+            render_target_in_session(&mut session, source, "M", target, "", "{}")
+        };
+        let files = render("flat-modelica").expect("flat-modelica reads only Flat");
+        assert!(
+            files
+                .iter()
+                .any(|file| file.path == "M_flat.mo" && file.content.contains("der((x * x)) = 1;")),
+            "{files:?}"
+        );
+        let refused = render("base-modelica").expect_err("base-modelica reads the refused DAE");
+        assert!(
+            format!("{refused:?}").contains("der(...) must have exactly one resolved"),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_flat_target_reads_the_dae_only_when_it_declares_it() {
+        let template = "{{ flat_each_attributes | length }}";
+        let refused = render_custom("flat", &["flat"], template)
+            .expect_err("an undeclared DAE read is refused");
+        assert!(format!("{refused:#}").contains("undefined"), "{refused:#}");
+        assert!(render_custom("flat", &["flat", "dae"], template).is_ok());
     }
 
     #[test]
@@ -559,5 +657,34 @@ mod tests {
     /// as one.
     fn galec_fault_macro() -> String {
         ["RUMOCA", "GALEC_FAULT"].join("_")
+    }
+
+    #[cfg(any(
+        feature = "sim-wasm",
+        feature = "sim-diffsol",
+        feature = "sim-rk45",
+        feature = "native-assignments"
+    ))]
+    #[test]
+    fn a_solve_target_reads_the_dae_only_when_it_declares_it() {
+        for template in [
+            "{{ dae.variables | length }}",
+            "{{ solve_variables | length }}",
+            "{{ solve_parameter_defaults | length }}",
+        ] {
+            let refused = render_custom("solve", &["solve"], template)
+                .expect_err("an undeclared DAE read is refused");
+            assert!(format!("{refused:#}").contains("undefined"), "{refused:#}");
+            assert!(render_custom("solve", &["dae", "solve"], template).is_ok());
+        }
+        // The artifacts are present without the DAE: the one state of Decay
+        // has one full-Jacobian row, which default artifacts lack.
+        let files = render_custom(
+            "solve",
+            &["solve"],
+            "{{ solve_full_jacobian_rows | length }}",
+        )
+        .expect("a Solve-only target renders");
+        assert_eq!(files[0].content, "1");
     }
 }

@@ -1,5 +1,6 @@
 version = 1
 ir = "solve"
+reads = ["dae", "solve"]
 name = "casadi-js"
 description = "Experimental: CasADi (casadi-wasm) explicit ODE rhs(t, x, u, p) from the solve IR, as an ES module"
 readiness_level = 0

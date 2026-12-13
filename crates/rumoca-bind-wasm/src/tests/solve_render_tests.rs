@@ -10,6 +10,7 @@ fn solve_render_replays_checked_assignments_and_retains_coupled_loops() {
     let manifest = r#"
 version = 1
 ir = "solve"
+reads = ["dae", "solve"]
 [capabilities]
 continuous_states = true
 residual_equations = true

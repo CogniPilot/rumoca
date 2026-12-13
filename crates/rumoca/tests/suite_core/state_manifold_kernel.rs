@@ -239,9 +239,9 @@ fn check(fixture: &Fixture) {
         fixture.name
     );
     let states = model.state_scalar_count();
-    let renderer = SolveTemplateRenderer::new_owned_model_with_dae(
+    let renderer = SolveTemplateRenderer::new_owned_model(
         Arc::new(model.clone()),
-        lowered.prepared_dae(),
+        Some(lowered.prepared_dae()),
     )
     .unwrap();
     let start = model.initial_y.to_vec();
@@ -346,9 +346,9 @@ fn a_failed_projection_restores_the_states() {
         lower_correlated_for_simulation_with_overrides(&compiled.dae, &SimOptions::default())
             .unwrap();
     let model = lowered.model().clone();
-    let renderer = SolveTemplateRenderer::new_owned_model_with_dae(
+    let renderer = SolveTemplateRenderer::new_owned_model(
         Arc::new(model.clone()),
-        lowered.prepared_dae(),
+        Some(lowered.prepared_dae()),
     )
     .unwrap();
     let mut point = model.initial_y.to_vec();
