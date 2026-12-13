@@ -935,16 +935,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
         let lhs = self.expression(dividend)?.only_register(at)?;
         let rhs = self.expression(divisor)?.only_register(at)?;
-        let operator = match builtin {
-            dae::PureBuiltin::Div => solve::SolveBinaryOperator::IntegerQuotient,
-            dae::PureBuiltin::Mod => solve::SolveBinaryOperator::IntegerModulo,
-            dae::PureBuiltin::Rem => solve::SolveBinaryOperator::IntegerRemainder,
-            _ => {
-                return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                    provenance: at,
-                });
-            }
-        };
+        let operator = crate::layout::exact_quotient_operator(builtin)
+            .ok_or(solve::SolveProgramConstructionError::InvalidCallInterface { provenance: at })?;
         let register = self.builder.binary(operator, lhs, rhs, at)?;
         Ok(LoweredValue::scalar(value_type, register))
     }

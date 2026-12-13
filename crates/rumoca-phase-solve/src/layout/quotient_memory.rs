@@ -33,6 +33,19 @@ pub(crate) fn quotient_step_operator(builtin: dae::PureBuiltin) -> rumoca_ir_sol
     }
 }
 
+/// The exact Integer operator of `div`, `mod` or `rem`; `None` for any other
+/// builtin. One mapping for Integer lowering and index selection.
+pub(crate) fn exact_quotient_operator(
+    builtin: dae::PureBuiltin,
+) -> Option<rumoca_ir_solve::SolveBinaryOperator> {
+    match builtin {
+        dae::PureBuiltin::Div => Some(rumoca_ir_solve::SolveBinaryOperator::IntegerQuotient),
+        dae::PureBuiltin::Mod => Some(rumoca_ir_solve::SolveBinaryOperator::IntegerModulo),
+        dae::PureBuiltin::Rem => Some(rumoca_ir_solve::SolveBinaryOperator::IntegerRemainder),
+        _ => None,
+    }
+}
+
 pub(crate) struct BufferedQuotients<'dae> {
     entries: Vec<QuotientMemory<'dae>>,
     by_expression: Vec<Option<usize>>,

@@ -540,6 +540,9 @@ impl<'dae> ScalarSelector<'dae> {
             dae::ExpressionOperation::Comprehension { domain, body } => {
                 self.comprehension_integer(domain, body, scalar, read)
             }
+            dae::ExpressionOperation::Builtin { builtin, arguments } => {
+                self.integer_quotient(builtin, arguments, scalar, read, span)
+            }
             dae::ExpressionOperation::Index { base, subscripts } => {
                 let selected = self.indexed_base_scalar_as(
                     base,
@@ -555,6 +558,32 @@ impl<'dae> ScalarSelector<'dae> {
                 span,
             )),
         }
+    }
+
+    /// `div`, `mod` and `rem` of selected Integers, through the one exact
+    /// definition. A zero divisor or an unrepresentable quotient is not
+    /// computable here, so the index stays a runtime read and keeps its
+    /// runtime diagnostic.
+    fn integer_quotient(
+        &self,
+        builtin: dae::PureBuiltin,
+        arguments: dae::ExpressionOperands<'dae>,
+        scalar: usize,
+        read: IntegerRead,
+        span: Span,
+    ) -> Result<i64, LowerError> {
+        // The reason the index lowering falls back to a runtime read on.
+        let runtime =
+            || LowerError::non_computable("array subscript is not compile-time computable", span);
+        let (Some(operator), Some([lhs, rhs])) = (
+            crate::layout::exact_quotient_operator(builtin),
+            arguments.binary(),
+        ) else {
+            return Err(runtime());
+        };
+        let lhs = self.integer_as(lhs, scalar, read)?;
+        let rhs = self.integer_as(rhs, scalar, read)?;
+        operator.exact_integer(lhs, rhs).ok_or_else(runtime)
     }
 
     /// A parameter's integer value through its declared binding. A runtime
