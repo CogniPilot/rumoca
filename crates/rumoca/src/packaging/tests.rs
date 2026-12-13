@@ -69,6 +69,7 @@ fn build_fixture(
         &package,
         out_dir,
     )
+    .map(drop)
 }
 
 fn output_snapshot(out_dir: &Path, archive_path: Option<&Path>) -> Vec<Vec<u8>> {
@@ -80,6 +81,52 @@ fn output_snapshot(out_dir: &Path, archive_path: Option<&Path>) -> Vec<Vec<u8>> 
         snapshot.push(fs::read(archive_path).expect("archive exists"));
     }
     snapshot
+}
+
+#[test]
+fn late_package_root_is_preserved_at_install() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let staged = tempfile::tempdir_in(workspace.path()).expect("staging directory");
+    fs::write(staged.path().join("marker.txt"), b"new marker").expect("stage marker");
+    let root = workspace.path().join("product");
+    crate::compile_products::require_target_destination_absent(workspace.path(), &root)
+        .expect("vacant at preflight");
+    fs::create_dir(&root).expect("late empty destination");
+
+    let error = install_staged_package(&staged, &root, None)
+        .expect_err("an empty directory that arrived late still belongs to another writer");
+    assert!(
+        error
+            .to_string()
+            .contains("Install staged compiler product")
+    );
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    assert_eq!(
+        fs::read(staged.path().join("marker.txt")).unwrap(),
+        b"new marker"
+    );
+}
+
+#[test]
+fn late_package_archive_is_preserved_and_the_new_root_is_rolled_back() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let staged = tempfile::tempdir_in(workspace.path()).expect("staging directory");
+    fs::write(staged.path().join("marker.txt"), b"new marker").expect("stage marker");
+    let root = workspace.path().join("product");
+    let archive = workspace.path().join("product.zip");
+    crate::compile_products::require_target_destination_absent(workspace.path(), &archive)
+        .expect("archive vacant at preflight");
+    let staged_archive = stage_archive(staged.path(), &archive).expect("build staged archive");
+    fs::write(&archive, b"other writer's archive").expect("late archive");
+
+    let error = install_staged_package(&staged, &root, Some((&staged_archive, &archive)))
+        .expect_err("archive destination occupied after staging");
+    assert!(error.to_string().contains("product.zip"), "{error:#}");
+    assert_eq!(fs::read(&archive).unwrap(), b"other writer's archive");
+    assert!(
+        !root.exists(),
+        "the package installed by this attempt must be rolled back"
+    );
 }
 
 /// A multi-level checksum web is ordered producer-first, with the catalog
@@ -486,25 +533,18 @@ fn invalid_roots_are_rejected_before_render_or_asset_resolution() {
 }
 
 #[test]
-fn unrecognized_archive_preserves_previous_directory_and_archive_bytes() {
+fn occupied_archive_preserves_its_bytes_and_refuses_the_new_directory() {
     let temp = tempfile::tempdir().expect("temp dir");
     let out_dir = temp.path().join("product");
-    build_fixture(&out_dir, None, "old marker", false, false).expect("initial directory succeeds");
     let archive = temp.path().join("foreign.zip");
     fs::write(&archive, b"not a package archive").expect("foreign archive written");
-    let before_root = output_snapshot(&out_dir, None);
     let before_archive = fs::read(&archive).expect("foreign archive readable");
 
     let error = build_fixture(&out_dir, Some(&archive), "new marker", false, false)
         .expect_err("foreign archive must not be replaced");
 
-    assert!(
-        error
-            .to_string()
-            .contains("not a recognized previous product"),
-        "{error}"
-    );
-    assert_eq!(output_snapshot(&out_dir, None), before_root);
+    assert!(error.to_string().contains("foreign.zip"), "{error}");
+    assert!(!out_dir.exists());
     assert_eq!(
         fs::read(&archive).expect("archive survives"),
         before_archive
@@ -548,58 +588,30 @@ fn archive_staging_failure_preserves_previous_directory_and_archive() {
 }
 
 #[test]
-fn incomplete_rollback_retains_every_recovery_directory() {
-    let parent = tempfile::tempdir().expect("parent temp dir");
-    let staged_root = tempfile::Builder::new()
-        .prefix("staged-root-")
-        .tempdir_in(parent.path())
-        .expect("staged root");
-    fs::write(staged_root.path().join("new-marker"), b"new").expect("new product");
-    let transaction = tempfile::Builder::new()
-        .prefix("transaction-")
-        .tempdir_in(parent.path())
-        .expect("transaction");
-    let previous_root = transaction.path().join("previous-product");
-    fs::create_dir(&previous_root).expect("previous product");
-    fs::write(previous_root.join("old-marker"), b"old").expect("old product");
-    let archive_directory = tempfile::Builder::new()
-        .prefix("archive-")
-        .tempdir_in(parent.path())
-        .expect("archive transaction");
-    let staged_file = archive_directory.path().join("package.zip");
-    let previous_archive = archive_directory.path().join("previous");
-    fs::write(&staged_file, b"new archive").expect("new archive");
-    fs::write(&previous_archive, b"old archive").expect("old archive");
-    let staged_root_path = staged_root.path().to_owned();
-    let transaction_path = transaction.path().to_owned();
-    let archive_directory_path = archive_directory.path().to_owned();
+fn publication_records_the_stage_before_a_user_adds_files() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let staged = tempfile::tempdir_in(workspace.path()).expect("staging directory");
+    fs::write(staged.path().join("marker.txt"), b"new marker").expect("stage marker");
+    let root = workspace.path().join("product");
+    let archive = workspace.path().join("product.zip");
+    let staged_archive = stage_archive(staged.path(), &archive).expect("build staged archive");
 
-    let error = abort_install(
-        anyhow::anyhow!("injected publication failure"),
-        vec![anyhow::anyhow!("injected rollback failure")],
-        staged_root,
-        transaction,
-        Some(StagedArchive {
-            directory: archive_directory,
-            file: staged_file,
-        }),
+    let published = install_staged_package(&staged, &root, Some((&staged_archive, &archive)))
+        .expect("publish staged package");
+    assert_eq!(
+        published.paths().map(Path::to_owned).collect::<Vec<_>>(),
+        [
+            root.canonicalize().unwrap(),
+            archive.canonicalize().unwrap()
+        ]
     );
-
+    let notes = root.join("notes.txt");
+    fs::write(&notes, b"user notes").expect("file that arrives after publishing");
+    discard_products(&published.products).expect_err("edited directory is a foreign product");
+    assert_eq!(fs::read(&notes).unwrap(), b"user notes");
     assert!(
-        error.to_string().contains("recovery directories retained"),
-        "{error:#}"
-    );
-    assert_eq!(
-        fs::read(staged_root_path.join("new-marker")).unwrap(),
-        b"new"
-    );
-    assert_eq!(
-        fs::read(transaction_path.join("previous-product/old-marker")).unwrap(),
-        b"old"
-    );
-    assert_eq!(
-        fs::read(archive_directory_path.join("previous")).unwrap(),
-        b"old archive"
+        !archive.exists(),
+        "the unchanged archive remains a recognized product"
     );
 }
 

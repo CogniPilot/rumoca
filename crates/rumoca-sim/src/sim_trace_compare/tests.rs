@@ -6,6 +6,7 @@ mod json_loading;
 mod json_roundtrip;
 mod phasor;
 mod reference_spikes;
+mod trace_coverage;
 
 use super::normalization::{
     CONTINUOUS_ABSOLUTE_SCALE_FLOOR, DISCRETE_SCALE_FLOOR, MAGNITUDE_SCALE_FRACTION,
@@ -23,6 +24,7 @@ impl ChannelRule<'_> {
             array_group_floor: None,
             phasor: None,
             omc_tight: None,
+            window: None,
         }
     }
 }
@@ -37,6 +39,8 @@ fn ramp_series(len: usize, f: impl Fn(f64) -> f64) -> (Vec<f64>, Vec<Option<f64>
 
 fn trace(model_name: &str, times: Vec<f64>, names: Vec<&str>, data: Vec<Vec<f64>>) -> SimTrace {
     SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some(model_name.to_string()),
         times,
         names: names.into_iter().map(ToOwned::to_owned).collect(),
@@ -729,6 +733,8 @@ fn discrete_channel_uses_step_hold_interpolation() {
 #[test]
 fn event_discontinuous_real_channel_uses_step_hold_interpolation() {
     let rumoca = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 1.0],
         names: vec!["y".to_string()],
@@ -745,6 +751,8 @@ fn event_discontinuous_real_channel_uses_step_hold_interpolation() {
         certification_profile: None,
     };
     let omc = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 0.5, 1.0],
         names: vec!["y".to_string()],
@@ -764,6 +772,8 @@ fn event_discontinuous_real_channel_uses_step_hold_interpolation() {
 #[test]
 fn discrete_only_model_traces_contribute_to_metrics() {
     let rumoca = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 1.0],
         names: vec!["q".to_string()],
@@ -780,6 +790,8 @@ fn discrete_only_model_traces_contribute_to_metrics() {
         certification_profile: None,
     };
     let omc = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 0.5, 1.0],
         names: vec!["q".to_string()],
@@ -868,10 +880,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         channel_violation_mass: 0.0,
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
-        undefined_phasor_channels: Vec::new(),
-        unbounded_channels: Vec::new(),
-        excursion_channels: Vec::new(),
-        reference_defects: Vec::new(),
+        ..ModelDeviationMetric::default()
     };
     assert_eq!(
         classify_trace_metric(
@@ -902,10 +911,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         channel_violation_mass: 0.0,
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
-        undefined_phasor_channels: Vec::new(),
-        unbounded_channels: Vec::new(),
-        excursion_channels: Vec::new(),
-        reference_defects: Vec::new(),
+        ..ModelDeviationMetric::default()
     };
     assert_eq!(
         classify_trace_metric(
@@ -936,10 +942,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         channel_violation_mass: 0.1,
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
-        undefined_phasor_channels: Vec::new(),
-        unbounded_channels: Vec::new(),
-        excursion_channels: Vec::new(),
-        reference_defects: Vec::new(),
+        ..ModelDeviationMetric::default()
     };
     assert_eq!(
         classify_trace_metric(
@@ -1108,10 +1111,7 @@ fn channel_distribution_metric(
         channel_violation_mass: deviation as f64,
         initial_condition: InitialConditionStats::default(),
         worst_variables: Vec::new(),
-        undefined_phasor_channels: Vec::new(),
-        unbounded_channels: Vec::new(),
-        excursion_channels: Vec::new(),
-        reference_defects: Vec::new(),
+        ..ModelDeviationMetric::default()
     }
 }
 
@@ -1565,6 +1565,8 @@ fn discrete_array_elements_ignore_the_group_floor() {
     };
     let names = vec!["q[1]".to_string(), "q[2]".to_string()];
     let omc = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("M".to_string()),
         times: times.clone(),
         names: names.clone(),
@@ -1576,6 +1578,8 @@ fn discrete_array_elements_ignore_the_group_floor() {
         certification_profile: None,
     };
     let rumoca = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("M".to_string()),
         times,
         names,

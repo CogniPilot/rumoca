@@ -1,7 +1,7 @@
 #[cfg(feature = "fmi")]
 mod fmi_diagnostics;
 
-use rumoca_compile::codegen::targets::{TargetFileEach, validate_solve_tensor_inventory};
+use rumoca_compile::codegen::targets::validate_solve_tensor_inventory;
 
 use super::*;
 use crate::Compiler;
@@ -540,6 +540,7 @@ fn rust_fixed_ode_builtin_target_accepts_scalarized_matmul() {
         &manifest,
         Some(out_dir.path().to_path_buf()),
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect("rust-fixed-ode should render scalarized MatMul derivative sources");
 
@@ -570,6 +571,7 @@ fn rust_fixed_ode_builtin_target_rejects_linsolve_before_writing_source() {
         &manifest,
         Some(out_dir.path().to_path_buf()),
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect_err("rust-fixed-ode must reject LinSolve before writing source");
     let message = format!("{err:#}");
@@ -638,6 +640,7 @@ fn casadi_ode_renders_checked_gear_initialization() {
         &manifest,
         Some(out_dir.path().to_path_buf()),
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect("checked gear initialization should render");
     let generated = std::fs::read_to_string(out_dir.path().join("K_casadi_ode.py"))
@@ -666,6 +669,7 @@ fn casadi_ode_keeps_unbound_input_in_rhs_signature() {
         &manifest,
         Some(out_dir.path().to_path_buf()),
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect("CasADi receives an unbound input from the caller");
     let generated = std::fs::read_to_string(out_dir.path().join("Driven_casadi_ode.py"))
@@ -687,6 +691,7 @@ fn c_ode_builtin_target_renders_checked_gear_initialization() {
         &manifest,
         Some(out_dir.path().to_path_buf()),
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect("built-in C ODE should render checked gear initialization");
     let generated =
@@ -708,6 +713,7 @@ fn cuda_ode_builtin_target_generates_level_one_scalar_matmul_skeleton() {
         &manifest,
         Some(out_dir.path().to_path_buf()),
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect("cuda-ode target should render its declared scalar MatMul fallback");
 
@@ -737,6 +743,7 @@ fn cuda_ode_builtin_target_rejects_linsolve_before_writing_source() {
         &manifest,
         Some(out_dir.path().to_path_buf()),
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect_err("cuda-ode must reject LinSolve without a device linear-solve ABI");
     let message = format!("{error:#}");
@@ -774,6 +781,7 @@ fn cuda_ode_builtin_target_nvcc_smoke_for_scalar_model_when_available() {
         &manifest,
         Some(out_dir.path().to_path_buf()),
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect("cuda-ode target should render scalar smoke source");
 
@@ -865,6 +873,7 @@ fn each_function_target_writes_one_file_per_function() {
         Some(out_dir.path().to_path_buf()),
         None,
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect("render the each target");
     let mut written: Vec<(String, String)> = std::fs::read_dir(out_dir.path().join("fn"))
@@ -899,6 +908,7 @@ fn each_function_target_refuses_files_that_share_a_path() {
         Some(out_dir.path().to_path_buf()),
         None,
         EmissionPolicy::reviewable(),
+        None,
     )
     .expect_err("two functions render to one path");
     assert!(format!("{error:#}").contains("render to"), "{error:#}");
@@ -906,29 +916,37 @@ fn each_function_target_refuses_files_that_share_a_path() {
 }
 
 #[test]
-fn each_outputs_are_invalidated_by_their_pattern() {
+fn each_outputs_are_invalidated_by_their_publication_record() {
     let out_dir = tempfile::tempdir().expect("output dir");
-    let dir = out_dir.path().join("fn");
-    std::fs::create_dir(&dir).expect("fn dir");
-    std::fs::create_dir(dir.join("Pkg")).expect("nested dir");
-    for name in ["Old.out", "notes.txt", ".out", "Pkg/Inner.out"] {
-        std::fs::write(dir.join(name), "x").expect("plant file");
-    }
-    let pattern = EachOutputPattern::of("fn/{{ function.name }}.out", TargetFileEach::Function)
-        .expect("pattern");
-    invalidate_each_outputs(out_dir.path(), &pattern, "M").expect("invalidate");
-    assert!(
-        !dir.join("Pkg/Inner.out").exists(),
-        "a nested per-function file is removed"
-    );
-    assert!(
-        !dir.join("Old.out").exists(),
-        "a previous per-function file is removed"
-    );
-    assert!(dir.join("notes.txt").exists(), "an unrelated file is kept");
-    assert!(dir.join(".out").exists(), "a name without an item is kept");
-    let absent = out_dir.path().join("absent");
-    invalidate_each_outputs(&absent, &pattern, "M").expect("no directory, nothing to do");
+    let config = tempfile::tempdir().expect("target config dir");
+    let destination = out_dir.path().join("product");
+    let target = each_function_target(config.path(), "fn/{{ function.name }}.out");
+    let source = config.path().join("TwoFunctions.mo");
+    let record = compile_products::OutputRecord::target(&source, &target, None, Some(&destination))
+        .expect("prepare record");
+    let products = compile_target(
+        &compile_two_functions(),
+        "TwoFunctions",
+        &target,
+        Some(destination.clone()),
+        None,
+        EmissionPolicy::reviewable(),
+        Some(&record),
+    )
+    .expect("publish target");
+    assert_eq!(products.len(), 2);
+    let owned = products
+        .iter()
+        .map(|product| product.path.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(owned.len(), 2);
+    let neighbor = destination.join("fn/neighbor.out");
+    std::fs::write(&neighbor, "user notes").expect("write a matching but unowned file");
+    let next = compile_products::OutputRecord::target(&source, &target, None, Some(&destination))
+        .expect("open the published record for a new invocation");
+    next.invalidate().expect("invalidate prior products");
+    assert!(owned.iter().all(|path| !path.exists()));
+    assert_eq!(std::fs::read_to_string(neighbor).unwrap(), "user notes");
 }
 
 #[cfg(feature = "fmu-packaging")]

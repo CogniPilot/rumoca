@@ -258,6 +258,14 @@ Either merge specs, move future work to spec/archive/deferred, delete an inactiv
     );
 }
 
+fn markdown_section<'a>(document: &'a str, heading: &str) -> Option<&'a str> {
+    let (_, body) = document.split_once(&format!("\n## {heading}\n"))?;
+    Some(
+        body.split_once("\n## ")
+            .map_or(body, |(section, _)| section),
+    )
+}
+
 #[test]
 fn test_spec_0025_aligns_with_pr_template() {
     // SPEC_0025 mandates the PR template at .github/pull_request_template.md
@@ -270,19 +278,59 @@ fn test_spec_0025_aligns_with_pr_template() {
     let template = fs::read_to_string(root.join(".github/pull_request_template.md"))
         .expect("read PR template");
 
-    // Sections required in the PR template per SPEC_0025 §"PR Template Alignment".
-    let required_sections = [
-        "## Summary",
-        "## Spec / MLS Alignment",
-        "## Risk and Design Notes",
-        "## Testing",
-        "## Code Size Budget",
-        "## Reviewer Checklist",
-    ];
+    let alignment = markdown_section(&spec, "PR Template Alignment")
+        .expect("SPEC_0025 must define PR Template Alignment");
+    let required_sections = alignment
+        .lines()
+        .filter(|line| line.starts_with("| §"))
+        .map(|row| {
+            row.split('|')
+                .nth(2)
+                .and_then(|cell| cell.trim().strip_prefix('"')?.strip_suffix('"'))
+                .unwrap_or_else(|| panic!("missing quoted PR template heading in `{row}`"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !required_sections.is_empty(),
+        "the alignment table has no rows"
+    );
+    let template_headings = template
+        .lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .collect::<BTreeSet<_>>();
     let mut missing = Vec::new();
     for section in required_sections {
-        if !template.contains(section) {
-            missing.push(format!("PR template missing section header `{section}`"));
+        if !template_headings.contains(section) {
+            missing.push(format!("PR template missing section header `## {section}`"));
+        }
+    }
+    for (heading, prompts) in [
+        (
+            "Testing",
+            [
+                "Tier 1 focused suites",
+                "Tier 1 canary delta",
+                "source of every parity number",
+            ]
+            .as_slice(),
+        ),
+        (
+            "Reviewer Checklist",
+            [
+                "Landing revision (full SHA)",
+                "`GATE_OK` from `cargo xtask verify gate --rev <tip> --coverage` for that SHA",
+                "approving review for the same SHA",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        let section = markdown_section(&template, heading);
+        for prompt in prompts {
+            if !section.is_some_and(|section| section.contains(prompt)) {
+                missing.push(format!(
+                    "PR template `## {heading}` missing evidence prompt `{prompt}`"
+                ));
+            }
         }
     }
 

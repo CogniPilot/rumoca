@@ -6,6 +6,7 @@ mod phasor;
 mod reference_spikes;
 #[cfg(test)]
 mod tests;
+mod trace_coverage;
 
 use excursion::{channel_reference_scale, excursion_normalized_error};
 use normalization::{
@@ -25,6 +26,9 @@ pub use excursion::{
 };
 pub use phasor::PhasorChannelEvidence;
 pub use reference_spikes::ReferenceDefect;
+pub use trace_coverage::{
+    CoverageGap, TraceExperiment, TraceSide, missing_required_channels, scoring_window,
+};
 
 const GRID_DEDUP_EPS: f64 = 1.0e-12;
 const THRESHOLD_COMPARE_EPS: f64 = 1.0e-12;
@@ -75,6 +79,12 @@ pub struct SimTrace {
     /// it does not mean the trace has been certified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certification_profile: Option<TraceCertificationProfile>,
+    /// The time range the run was asked to cover (see `trace_coverage`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experiment: Option<TraceExperiment>,
+    /// The model's required channels, from the model (see `trace_coverage`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_channels: Vec<String>,
 }
 
 /// Why a trace is not identifiable by pointwise comparison against one OMC run.
@@ -370,7 +380,7 @@ impl TraceDeviationShape {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ModelDeviationMetric {
     pub model_name: String,
     pub compared_variables: usize,
@@ -423,6 +433,10 @@ pub struct ModelDeviationMetric {
     /// scored as Rumoca error (see the `reference_spikes` module).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference_defects: Vec<ReferenceDefect>,
+    /// Coverage gaps on Rumoca's side: a failure that fails the model, never
+    /// excused (see the `trace_coverage` module).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidate_coverage_gaps: Vec<CoverageGap>,
 }
 
 /// The magnitude at and above which a sample stands for an unbounded value:
@@ -585,6 +599,7 @@ struct TracePair<'a> {
     omc_discrete_channels: HashSet<String>,
     common: BTreeSet<String>,
     array_group_floors: ArrayGroupFloors,
+    window: Option<(f64, f64)>,
 }
 
 impl<'a> TracePair<'a> {
@@ -606,13 +621,14 @@ impl<'a> TracePair<'a> {
         }
         let rumoca_discrete_channels = discrete_channel_names(rumoca.variable_meta.as_deref());
         let omc_discrete_channels = discrete_channel_names(omc.variable_meta.as_deref());
+        let window = trace_coverage::scoring_window_of(rumoca, omc);
         let array_group_floors = match floors {
             Some(floors) => floors.clone(),
             None => reference_array_group_floors(
                 &common,
                 &rumoca_discrete_channels,
                 &omc_discrete_channels,
-                comparison_window(&rumoca.times, &omc.times),
+                window,
                 |name| {
                     omc_series
                         .get(name)
@@ -630,6 +646,7 @@ impl<'a> TracePair<'a> {
             omc_discrete_channels,
             common,
             array_group_floors,
+            window,
         })
     }
 
@@ -696,6 +713,7 @@ impl<'a> TracePair<'a> {
                 array_group_floor,
                 phasor,
                 omc_tight,
+                window: self.window,
             },
         )
     }
@@ -710,6 +728,8 @@ struct ChannelRule<'a> {
     /// This channel in the OMC reference simulated at a tighter tolerance,
     /// used only to classify an excursion (see the `excursion` module).
     omc_tight: Option<ChannelSeries<'a>>,
+    /// The scored window (`scoring_window`), or `None` for the overlap.
+    window: Option<(f64, f64)>,
 }
 
 fn validate_trace(trace_label: &'static str, trace: &SimTrace) -> Result<(), TraceCompareError> {
@@ -775,13 +795,6 @@ pub fn validate_trace_shape(
         }
     }
     Ok(())
-}
-
-/// Time span over which the two traces can be compared at all.
-fn comparison_window(rumoca_times: &[f64], omc_times: &[f64]) -> Option<(f64, f64)> {
-    let start = rumoca_times.first()?.max(*omc_times.first()?);
-    let end = rumoca_times.last()?.min(*omc_times.last()?);
-    (end > start).then_some((start, end))
 }
 
 /// Smallest usable robust reference range among the elements of each
@@ -992,6 +1005,9 @@ pub fn classify_trace_metric_channel_distribution(
     minor_min_high_plus_minor_channel_share: f64,
     minor_max_deviation_channel_share: f64,
 ) -> AgreementBand {
+    if !metric.candidate_coverage_gaps.is_empty() {
+        return AgreementBand::Deviation;
+    }
     let counted_total =
         metric.channel_high_count + metric.channel_minor_count + metric.channel_deviation_count;
     if counted_total > 0 {
@@ -1183,7 +1199,8 @@ fn compare_channel(
         return None;
     }
     let use_step_hold = rule.use_step_hold;
-    let deduped_grid = channel_comparison_grid(rumoca.times, omc.times, use_step_hold)?;
+    let deduped_grid =
+        channel_comparison_grid(rule.window, rumoca.times, omc.times, use_step_hold)?;
     if deduped_grid.len() < 2 {
         return None;
     }
@@ -1424,15 +1441,13 @@ fn settled_value_at_exact_start(series: ChannelSeries<'_>) -> Option<f64> {
 }
 
 fn channel_comparison_grid(
+    window: Option<(f64, f64)>,
     rumoca_times: &[f64],
     omc_times: &[f64],
     use_step_hold: bool,
 ) -> Option<Vec<f64>> {
-    let overlap_start = rumoca_times[0].max(omc_times[0]);
-    let overlap_end = rumoca_times[rumoca_times.len() - 1].min(omc_times[omc_times.len() - 1]);
-    if overlap_end <= overlap_start {
-        return None;
-    }
+    let (overlap_start, overlap_end) =
+        window.or_else(|| scoring_window((rumoca_times, None), (omc_times, None)))?;
 
     let mut grid = Vec::with_capacity(rumoca_times.len() + omc_times.len() + 2);
     grid.push(overlap_start);

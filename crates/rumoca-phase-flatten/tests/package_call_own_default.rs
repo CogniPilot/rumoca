@@ -136,6 +136,31 @@ package P
   model ExplicitHolder
     Explicit e;
   end ExplicitHolder;
+  package NestedBase
+    function scale
+      input Real x;
+      output Real y;
+    algorithm
+      y := 4*x;
+    end scale;
+    function run
+      input Real x;
+      output Real y;
+    algorithm
+      y := scale(x);
+    end run;
+  end NestedBase;
+  package Outer
+    package Inner
+      extends NestedBase;
+    end Inner;
+  end Outer;
+  package ExtendedOuter
+    extends Outer;
+  end ExtendedOuter;
+  model InheritedNestedCall
+    Real y = ExtendedOuter.Inner.run(time);
+  end InheritedNestedCall;
 end P;
 "#;
 
@@ -170,6 +195,32 @@ fn calls_in(expression: &Expression) -> Vec<Reference> {
     let mut calls = Calls::default();
     calls.visit_expression(expression);
     calls.0
+}
+
+#[test]
+fn a_nested_inherited_function_selects_its_sibling_through_the_extended_package() {
+    let (instanced, flat) = flatten("P.InheritedNestedCall");
+    let function = flat
+        .functions
+        .values()
+        .find(|function| function.name.as_str() == "P.ExtendedOuter.Inner.run")
+        .expect("flatten retains the inherited function");
+    let [rumoca_core::Statement::Assignment { value, .. }] = function.body.as_slice() else {
+        panic!(
+            "expected one assignment in the inherited function: {:?}",
+            function.body
+        );
+    };
+    let calls = calls_in(value);
+    let [call] = calls.as_slice() else {
+        panic!("expected one sibling call in the inherited function: {calls:?}");
+    };
+    assert_eq!(call.as_str(), "P.ExtendedOuter.Inner.scale");
+    let scale = instanced
+        .tree
+        .get_def_id_by_name("P.NestedBase.scale")
+        .expect("fixture declares the callee");
+    assert_eq!(call.target_def_id(), Some(scale));
 }
 
 /// Every `density` call of one component: its binding, its equation and its

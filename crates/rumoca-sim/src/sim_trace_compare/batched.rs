@@ -17,18 +17,19 @@
 //! single batch holding everything and computing its own floors.
 
 use super::{
-    ArrayGroupFloors, BAD_CHANNEL_MAX_THRESHOLD, CommonChannels, ExcursionChannel,
-    ModelDeviationMetric, ReferenceDefect, SEVERE_CHANNEL_MAX_THRESHOLD, SimTrace,
-    SimTraceVariableMeta, TraceCompareError, add_reference_floor, compare_common_channels,
-    comparison_window, count_channel_agreement_bands_default, discrete_channel_names,
-    initial_condition_stats, median_of_sorted, reference_floor_channels, validate_trace,
+    ArrayGroupFloors, BAD_CHANNEL_MAX_THRESHOLD, ChannelDeviationMetric, CommonChannels,
+    CoverageGap, ExcursionChannel, ModelDeviationMetric, ReferenceDefect,
+    SEVERE_CHANNEL_MAX_THRESHOLD, SimTrace, SimTraceVariableMeta, TraceCompareError, TraceSide,
+    add_reference_floor, compare_common_channels, count_channel_agreement_bands_default,
+    discrete_channel_names, initial_condition_stats, median_of_sorted, reference_floor_channels,
+    validate_trace,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The comparison of one batch of channels: what the whole-trace comparison
 /// gives for exactly those channels.
 #[derive(Debug)]
-pub struct PartialComparison(CommonChannels);
+pub struct PartialComparison(CommonChannels, Vec<(TraceSide, CoverageGap)>);
 
 /// Compare the channels two traces have in common, as one batch.
 ///
@@ -53,19 +54,22 @@ pub fn compare_trace_batch(
     if let Some(tight) = omc_tight {
         validate_trace("OMC (tight tolerance)", tight)?;
     }
-    compare_common_channels(rumoca, omc, omc_tight, floors).map(PartialComparison)
+    let coverage = batch_coverage_gaps(rumoca, omc);
+    compare_common_channels(rumoca, omc, omc_tight, floors)
+        .map(|channels| PartialComparison(channels, coverage))
 }
 
 /// The array-group floors of two whole traces, reading the reference one
 /// channel at a time through `omc_channel` (by name; `None` when the
 /// reference has no such channel). These are exactly the floors the whole
-/// comparison computes.
+/// comparison computes, given the window it scores (`scoring_window`).
 pub fn array_group_floors<E>(
     rumoca: (&[f64], &[String], Option<&[SimTraceVariableMeta]>),
     omc: (&[f64], &[String], Option<&[SimTraceVariableMeta]>),
+    window: Option<(f64, f64)>,
     mut omc_channel: impl FnMut(&str) -> Result<Option<Vec<Option<f64>>>, E>,
 ) -> Result<ArrayGroupFloors, E> {
-    let (rumoca_times, rumoca_names, rumoca_meta) = rumoca;
+    let (_, rumoca_names, rumoca_meta) = rumoca;
     let (omc_times, omc_names, omc_meta) = omc;
     let omc_names = omc_names.iter().collect::<BTreeSet<_>>();
     let common = rumoca_names
@@ -75,7 +79,6 @@ pub fn array_group_floors<E>(
         .collect::<BTreeSet<_>>();
     let rumoca_discrete = discrete_channel_names(rumoca_meta);
     let omc_discrete = discrete_channel_names(omc_meta);
-    let window = comparison_window(rumoca_times, omc_times);
     let mut floors = ArrayGroupFloors::new();
     for name in reference_floor_channels(&common, &rumoca_discrete, &omc_discrete, window) {
         if let Some(values) = omc_channel(name)? {
@@ -97,7 +100,13 @@ pub fn finish_model_comparison(
     let mut channels = Vec::new();
     let mut undefined_phasor_channels = Vec::new();
     let mut unbounded_channels = Vec::new();
-    for PartialComparison(part) in parts {
+    let mut coverage = Vec::new();
+    for PartialComparison(part, gaps) in parts {
+        for gap in gaps {
+            if !coverage.contains(&gap) {
+                coverage.push(gap);
+            }
+        }
         channels.extend(part.channels);
         undefined_phasor_channels.extend(part.undefined_phasor_channels);
         unbounded_channels.extend(part.unbounded_channels);
@@ -117,18 +126,7 @@ pub fn finish_model_comparison(
             })
         })
         .collect::<Vec<_>>();
-    let reference_defects = channels
-        .iter()
-        .flat_map(|channel| {
-            channel
-                .reference_spike_times
-                .iter()
-                .map(|&time| ReferenceDefect::IsolatedSpike {
-                    channel: channel.name.clone(),
-                    time,
-                })
-        })
-        .collect::<Vec<_>>();
+    let (reference_defects, candidate_coverage_gaps) = split_verdicts(&channels, coverage);
     channels.sort_by(|a, b| {
         b.bounded_normalized_l1_error
             .partial_cmp(&a.bounded_normalized_l1_error)
@@ -191,6 +189,7 @@ pub fn finish_model_comparison(
         unbounded_channels,
         excursion_channels,
         reference_defects,
+        candidate_coverage_gaps,
     })
 }
 
@@ -346,6 +345,7 @@ fn batched_comparison(
             rumoca.variable_meta.as_deref(),
         ),
         (&omc.times, &omc.names, omc.variable_meta.as_deref()),
+        super::trace_coverage::scoring_window_of(rumoca, omc),
         |name| {
             Ok(omc
                 .names
@@ -381,6 +381,8 @@ fn project(trace: &SimTrace, names: &[String]) -> SimTrace {
         .map(|(name, column)| (name.clone(), column.clone()))
         .unzip();
     SimTrace {
+        experiment: trace.experiment,
+        required_channels: super::missing_required_channels(&trace.required_channels, &trace.names),
         model_name: trace.model_name.clone(),
         times: trace.times.clone(),
         names,
@@ -393,4 +395,57 @@ fn project(trace: &SimTrace, names: &[String]) -> SimTrace {
         }),
         certification_profile: trace.certification_profile.clone(),
     }
+}
+
+/// The coverage gaps of one batch (see the `trace_coverage` module): each
+/// trace's truncation, and the null tail of every channel the two traces have
+/// in common, on either side. A whole-trace gap repeats in every batch;
+/// [`finish_model_comparison`] keeps one.
+fn batch_coverage_gaps(rumoca: &SimTrace, omc: &SimTrace) -> Vec<(TraceSide, CoverageGap)> {
+    let mut gaps = super::trace_coverage::range_gaps(rumoca, omc);
+    gaps.extend(super::trace_coverage::missing_channel_gaps(rumoca));
+    let reference = omc.names.iter().zip(&omc.data).collect::<BTreeMap<_, _>>();
+    for (name, rumoca_values) in rumoca.names.iter().zip(&rumoca.data) {
+        let Some(reference_values) = reference.get(name) else {
+            continue;
+        };
+        for (side, times, values) in [
+            (TraceSide::Rumoca, &rumoca.times, rumoca_values),
+            (TraceSide::Reference, &omc.times, *reference_values),
+        ] {
+            if let Some(gap) = super::trace_coverage::null_tail(name, times, values) {
+                gaps.push((side, gap));
+            }
+        }
+    }
+    gaps
+}
+
+/// The model's reference defects (each channel's isolated spikes, then the
+/// reference side's coverage gaps) and Rumoca's own coverage gaps, which fail
+/// the model. The one place the comparator sorts verdicts by side.
+fn split_verdicts(
+    channels: &[ChannelDeviationMetric],
+    coverage: Vec<(TraceSide, CoverageGap)>,
+) -> (Vec<ReferenceDefect>, Vec<CoverageGap>) {
+    let mut reference_defects = channels
+        .iter()
+        .flat_map(|channel| {
+            channel
+                .reference_spike_times
+                .iter()
+                .map(|&time| ReferenceDefect::IsolatedSpike {
+                    channel: channel.name.clone(),
+                    time,
+                })
+        })
+        .collect::<Vec<_>>();
+    let mut candidate_coverage_gaps = Vec::new();
+    for (side, gap) in coverage {
+        match side {
+            TraceSide::Reference => reference_defects.push(ReferenceDefect::Coverage { gap }),
+            TraceSide::Rumoca => candidate_coverage_gaps.push(gap),
+        }
+    }
+    (reference_defects, candidate_coverage_gaps)
 }

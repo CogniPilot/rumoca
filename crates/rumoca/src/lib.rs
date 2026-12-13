@@ -47,6 +47,8 @@ pub mod cli;
 // argument types and dispatch, these own the per-command work.
 #[cfg(feature = "scheduled-sim")]
 pub(crate) mod cache_cmd;
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+mod compile_products;
 #[cfg(all(not(target_arch = "wasm32"), feature = "component-build"))]
 mod component_delivery;
 #[cfg(all(feature = "scheduled-sim", not(target_arch = "wasm32")))]
@@ -80,7 +82,9 @@ pub use packaging::{
     ArtifactRenderContext, ArtifactSession, render_web, render_web_files, sha1_hex, topo_sort,
 };
 #[cfg(feature = "fmu-packaging")]
-pub use packaging::{PackageSpec, PreparedTargetPackage, ZipPackage, render_and_package};
+pub use packaging::{
+    PackageSpec, PreparedTargetPackage, PublishedPackage, ZipPackage, render_and_package,
+};
 #[cfg(feature = "fmu-packaging")]
 pub use target_manifest::{
     compile_packaged_target, prepare_packaged_target, publish_wasm_component,

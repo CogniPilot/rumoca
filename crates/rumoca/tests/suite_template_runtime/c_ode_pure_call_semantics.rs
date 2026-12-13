@@ -448,3 +448,46 @@ return out[0] == -8.0 ? 0 : 3;
 "#,
     );
 }
+
+/// #1017: a multi-output call in a run-time if-equation branch makes the
+/// branch condition an event, which the scalar ODE targets declare
+/// unsupported. They refuse the model rather than evaluate an inactive
+/// branch; the event-capable FMI targets run it (cli_target_fmi) and the
+/// native runtime simulates it (suite_core).
+#[test]
+fn scalar_ode_targets_refuse_a_multi_output_call_behind_a_runtime_condition() {
+    let source = r#"
+function guarded
+  input Real x;
+  output Real a, b;
+algorithm
+  assert(x > 0, "the inactive branch's call was evaluated");
+  a := 1 / x;
+  b := 2 / x;
+end guarded;
+model Probe
+  Real x(start = 1, fixed = true);
+  Real a, b;
+equation
+  if x > 0 then
+    (a, b) = guarded(x);
+  else
+    a = 0;
+    b = 0;
+  end if;
+  der(x) = a + b;
+end Probe;
+"#;
+    let compiled = Compiler::new()
+        .model("Probe")
+        .compile_str(source, "Probe.mo")
+        .expect("the compiler accepts the balanced branches");
+    for target in ["c-ode", "rust-ode"] {
+        let error = rumoca::render_target_files(&compiled, "Probe", target, None)
+            .expect_err("a scalar ODE target has no event support");
+        assert!(
+            error.to_string().contains("unsupported-feature:events"),
+            "{target}: {error:#}"
+        );
+    }
+}

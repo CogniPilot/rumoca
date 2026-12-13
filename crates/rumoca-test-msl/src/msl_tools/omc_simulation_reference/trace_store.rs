@@ -23,8 +23,9 @@ use std::path::Path;
 use anyhow::{Context, Result, bail, ensure};
 use rumoca_sim::sim_trace_compare::{
     ModelDeviationMetric, SimTrace, SimTraceVariableMeta, TraceCertificationProfile,
-    TraceCompareError, array_group_floors, compare_trace_batch, comparison_batches,
-    finish_model_comparison, reference_excursion_channels, validate_trace_shape,
+    TraceCompareError, TraceExperiment, array_group_floors, compare_trace_batch,
+    comparison_batches, finish_model_comparison, missing_required_channels,
+    reference_excursion_channels, scoring_window, validate_trace_shape,
 };
 use rumoca_solver::timeline::sample_time_match_with_tol;
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -66,6 +67,8 @@ pub(super) struct TraceStore {
     pub names: Vec<String>,
     pub variable_meta: Option<Vec<SimTraceVariableMeta>>,
     pub certification_profile: Option<TraceCertificationProfile>,
+    pub experiment: Option<TraceExperiment>,
+    pub required_channels: Vec<String>,
     /// Each channel's samples, in order, as runs of the spill file.
     columns: Vec<Vec<Segment>>,
     spill: File,
@@ -261,6 +264,8 @@ impl TraceStore {
             names,
             variable_meta: None,
             certification_profile: None,
+            experiment: None,
+            required_channels: Vec::new(),
         })
     }
 
@@ -282,6 +287,8 @@ impl TraceStore {
             names: parsed.header.names,
             variable_meta: parsed.header.variable_meta,
             certification_profile: parsed.header.certification_profile,
+            experiment: parsed.header.experiment,
+            required_channels: parsed.header.required_channels,
             columns: parsed.columns,
             spill: spill.finish()?,
         })
@@ -352,6 +359,8 @@ impl TraceStore {
                 .collect()
         });
         Ok(SimTrace {
+            experiment: self.experiment,
+            required_channels: missing_required_channels(&self.required_channels, &self.names),
             model_name: self.model_name.clone(),
             times: self.times.clone(),
             names: names.to_vec(),
@@ -400,6 +409,8 @@ impl TraceStore {
                 names: self.names.clone(),
                 variable_meta: self.variable_meta.clone(),
                 certification_profile: self.certification_profile.clone(),
+                experiment: self.experiment,
+                required_channels: self.required_channels.clone(),
             })
             .map(Some)
     }
@@ -500,6 +511,10 @@ pub(super) fn compare_stored_traces(
             rumoca.variable_meta.as_deref(),
         ),
         (&omc.times, &omc.names, omc.variable_meta.as_deref()),
+        scoring_window(
+            (&rumoca.times, rumoca.experiment),
+            (&omc.times, omc.experiment),
+        ),
         |name| {
             omc_positions
                 .get(name)
@@ -594,6 +609,8 @@ struct Header {
     names: Vec<String>,
     variable_meta: Option<Vec<SimTraceVariableMeta>>,
     certification_profile: Option<TraceCertificationProfile>,
+    experiment: Option<TraceExperiment>,
+    required_channels: Vec<String>,
 }
 
 /// A store built row by row: rows are transposed a block at a time and each
@@ -674,6 +691,8 @@ impl RowBuilder {
             names: header.names,
             variable_meta: header.variable_meta,
             certification_profile: header.certification_profile,
+            experiment: header.experiment,
+            required_channels: header.required_channels,
             columns: self.columns,
             spill: self.spill.finish()?,
         })
@@ -700,6 +719,8 @@ const SIM_TRACE_FIELDS: &[&str] = &[
     "data",
     "variable_meta",
     "certification_profile",
+    "experiment",
+    "required_channels",
 ];
 
 impl<'de> DeserializeSeed<'de> for JsonTraceSeed<'_> {
@@ -724,6 +745,8 @@ impl<'de> Visitor<'de> for JsonTraceSeed<'_> {
         let mut columns: Option<Vec<Vec<Segment>>> = None;
         let mut variable_meta: Option<Option<Vec<SimTraceVariableMeta>>> = None;
         let mut certification_profile: Option<Option<TraceCertificationProfile>> = None;
+        let mut experiment: Option<Option<TraceExperiment>> = None;
+        let mut required_channels: Option<Vec<String>> = None;
         while let Some(key) = map.next_key::<String>()? {
             let duplicate = match key.as_str() {
                 "model_name" => model_name.replace(map.next_value()?).is_some(),
@@ -738,6 +761,8 @@ impl<'de> Visitor<'de> for JsonTraceSeed<'_> {
                 "certification_profile" => {
                     certification_profile.replace(map.next_value()?).is_some()
                 }
+                "experiment" => experiment.replace(map.next_value()?).is_some(),
+                "required_channels" => required_channels.replace(map.next_value()?).is_some(),
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                     false
@@ -753,6 +778,8 @@ impl<'de> Visitor<'de> for JsonTraceSeed<'_> {
                 names: names.ok_or_else(|| de::Error::missing_field("names"))?,
                 variable_meta: variable_meta.unwrap_or_default(),
                 certification_profile: certification_profile.unwrap_or_default(),
+                experiment: experiment.unwrap_or_default(),
+                required_channels: required_channels.unwrap_or_default(),
             },
             times: times.ok_or_else(|| de::Error::missing_field("times"))?,
             columns: columns.ok_or_else(|| de::Error::missing_field("data"))?,
@@ -827,11 +854,10 @@ impl<'de> Visitor<'de> for ColumnSeed<'_> {
 /// order and skips), reading one channel at a time.
 impl Serialize for TraceStore {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let fields = if self.certification_profile.is_some() {
-            6
-        } else {
-            5
-        };
+        let fields = 5
+            + usize::from(self.certification_profile.is_some())
+            + usize::from(self.experiment.is_some())
+            + usize::from(!self.required_channels.is_empty());
         let mut state = serializer.serialize_struct("SimTrace", fields)?;
         state.serialize_field("model_name", &self.model_name)?;
         state.serialize_field("times", &self.times)?;
@@ -842,6 +868,16 @@ impl Serialize for TraceStore {
             state.serialize_field("certification_profile", profile)?;
         } else {
             state.skip_field("certification_profile")?;
+        }
+        if let Some(experiment) = &self.experiment {
+            state.serialize_field("experiment", experiment)?;
+        } else {
+            state.skip_field("experiment")?;
+        }
+        if self.required_channels.is_empty() {
+            state.skip_field("required_channels")?;
+        } else {
+            state.serialize_field("required_channels", &self.required_channels)?;
         }
         state.end()
     }

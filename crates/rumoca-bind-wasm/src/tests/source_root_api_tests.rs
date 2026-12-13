@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn strict_target_source_files_returns_only_the_transitive_workspace_documents() {
+    use crate::source_root_api::strict_target_source_files;
+
+    let _guard = session_test_guard();
+    clear_source_root_cache().expect("clear session");
+    let sources = serde_json::json!({
+        "NewFolder/package.mo": WORKSPACE_PACKAGE_MO,
+        "NewFolder/Test.mo": WORKSPACE_PACKAGE_TEST_MODEL,
+        "Unused.mo": "model Unused end Unused;",
+        "UsesWorkspacePackage.mo": USES_WORKSPACE_PACKAGE_SOURCE,
+    });
+    sync_workspace_sources(&sources.to_string()).expect("load workspace documents");
+    let closure = strict_target_source_files("UsesWorkspacePackage")
+        .expect("resolve target documents through the binding");
+    clear_source_root_cache().expect("clear session");
+
+    let mut files: Vec<String> = serde_json::from_str(&closure).expect("source URI list");
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            "NewFolder/Test.mo",
+            "NewFolder/package.mo",
+            "UsesWorkspacePackage.mo",
+        ]
+    );
+}
+
+#[test]
 fn test_compile_with_workspace_sources_resolves_workspace_package_imports() {
     let _guard = session_test_guard();
     clear_source_root_cache().expect("clear source-root cache");

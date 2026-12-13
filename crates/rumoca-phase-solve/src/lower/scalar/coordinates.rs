@@ -85,10 +85,6 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         } else {
             return Ok(None);
         };
-        let key = (self.context_id, expression);
-        if let Some(&(start, _)) = self.tensor_load_cache.get(&key) {
-            return Ok(Some(start));
-        }
         let count = scalar_count(self.view, expression);
         if count <= 1 {
             return Ok(None);
@@ -121,6 +117,19 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             },
             span,
         )?;
+        // Keyed by the input slice read, not by the expression naming it:
+        // every element of an expanded comprehension carries its own
+        // reference to the same variable, and each must reuse one load
+        // instead of loading the whole tensor again (#1000).
+        let key = TensorLoadKey {
+            context: self.context_id,
+            input,
+            input_start,
+            count,
+        };
+        if let Some(&start) = self.tensor_load_cache.get(&key) {
+            return Ok(Some(start));
+        }
         let dst_start = self.register_range(count, span)?;
         self.emit(solve::LinearOp::TensorLoad {
             dst_start,
@@ -130,7 +139,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             seed_start: None,
             lanes: 1,
         })?;
-        self.tensor_load_cache.insert(key, (dst_start, count));
+        self.tensor_load_cache.insert(key, dst_start);
         Ok(Some(dst_start))
     }
 

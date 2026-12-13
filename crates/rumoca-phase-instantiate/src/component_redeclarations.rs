@@ -177,6 +177,7 @@ fn replace_component_type(
     replacement.type_name = ast::Name::from_string(type_name);
     replacement.type_name.def_id = Some(type_id);
     replacement.redeclared_by_modification = true;
+    drop_replaced_declaration_modifiers(&mut replacement);
     activate_constrainedby_defaults(tree, &mut replacement)?;
     Ok(replacement)
 }
@@ -338,4 +339,75 @@ fn resolved_argument<'a>(
             .as_deref()
             == Some(target)
     })
+}
+
+/// MLS §7.3.2: a redeclaration replaces the whole declaration, so the
+/// modifiers the replaced declaration wrote itself do not carry over to the
+/// replacement; only its constraining clause's modifiers and the
+/// redeclaration's own do. `replaceable Leaf a(p = 2) constrainedby
+/// Leaf(p = 4)` redeclared to a subtype with no modifier binds `p = 4`, as
+/// OpenModelica does (#1001), and with a bare `constrainedby Leaf` it binds
+/// the class default. Without a constraining clause the declaration is its
+/// own constraint, so its modifiers stay (`p = 2`, as OpenModelica). A
+/// modifier from an enclosing level is not written in the declaration's own
+/// text, so it stays too.
+///
+/// Everything the declaration and an already applied constraining clause
+/// wrote is dropped, and the clause's inputs are put back whole
+/// ([`ast::AppliedConstraint`]), so `activate_constrainedby_defaults`, which
+/// every caller runs next, applies the clause again exactly as the first
+/// time: each argument with its value, `each`, `final` and source entry.
+pub(crate) fn drop_replaced_declaration_modifiers(comp: &mut ast::Component) {
+    if comp.constrainedby.is_none() {
+        return;
+    }
+    let written = std::mem::take(&mut comp.source_modifications)
+        .into_iter()
+        .filter_map(|modification| {
+            let target = modification.modification_target()?.to_string();
+            Some((target, modification.span()))
+        })
+        .collect::<Vec<_>>();
+    comp.source_modification_each_flags.clear();
+    comp.source_modification_final_flags.clear();
+    comp.source_modification_redeclare_flags.clear();
+    let within = |outer: &rumoca_core::Span, inner: rumoca_core::Span| {
+        !outer.is_dummy()
+            && !inner.is_dummy()
+            && inner.source == outer.source
+            && inner.start.0 >= outer.start.0
+            && inner.end.0 <= outer.end.0
+    };
+    let mut dropped = Vec::new();
+    comp.modifications.retain(|target, value| {
+        let written_here = written
+            .iter()
+            .any(|(written_target, span)| written_target == target && within(span, value.span()));
+        if written_here {
+            dropped.push(target.clone());
+        }
+        !written_here
+    });
+    for target in &dropped {
+        comp.each_modifications.shift_remove(target);
+        comp.final_attributes.shift_remove(target);
+    }
+    let Some(applied) = comp.applied_constraint.take() else {
+        return;
+    };
+    for argument in applied.arguments {
+        let key = format!(
+            "{}{}",
+            rumoca_core::CONSTRAINEDBY_MOD_PREFIX,
+            argument.target
+        );
+        if argument.each {
+            comp.each_modifications.insert(key.clone());
+        }
+        if argument.final_ {
+            comp.final_attributes.insert(key.clone());
+        }
+        comp.modifications.insert(key, argument.value);
+    }
+    comp.constraining_modifications = applied.sources;
 }

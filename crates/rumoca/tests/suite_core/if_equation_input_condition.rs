@@ -111,11 +111,11 @@ end VariableBranches;
 }
 
 #[test]
-fn an_input_does_not_decide_branches_of_different_sizes() {
-    // Interim: (a, b) = pair(0) is two equations (MLS 3.7 definition 4.4),
-    // so these branches have equal size and should become a run-time branch.
-    // Until tuple outputs are counted, the if-equation is refused rather than
-    // decided by u's default.
+fn an_input_never_decides_a_multi_output_call_branch() {
+    // (a, b) = pair(0) is two equations (MLS 3.7 definition 4.4), so these
+    // branches have equal size and become a run-time branch (#1017). Decided
+    // by u's default (0), the else branch would win and the call would be
+    // gone; the lowered residual keeps it behind the run-time selection.
     let source = "model TupleBranch
   function pair
     input Real x;
@@ -135,13 +135,21 @@ equation
   end if;
 end TupleBranch;
 ";
-    let Err(error) = compile(source, "TupleBranch") else {
-        panic!("never decided by the input's default");
-    };
-    let message = format!("{error:#}");
-    assert!(
-        message.contains("mismatched equation counts"),
-        "refused as an if-equation that needs a parameter condition: {message}"
+    let compiled = compile(source, "TupleBranch").expect("balanced branches compile");
+    let lowered = rumoca_sim::lower_dae_for_simulation(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.0,
+            ..SimOptions::default()
+        },
+    )
+    .expect("TupleBranch lowers");
+    let residual = serde_json::to_string(&lowered.problem.continuous.residual)
+        .expect("the lowered residual serializes");
+    assert_eq!(
+        residual.matches("\"PureCall\"").count(),
+        1,
+        "the then-branch's call stays behind the run-time selection"
     );
 }
 

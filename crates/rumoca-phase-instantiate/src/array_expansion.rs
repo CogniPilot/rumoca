@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 mod family_replication;
 mod homogeneity;
+mod non_array_modifiers;
 mod selection_projection;
 use selection_projection::project_array_selection_for_element;
 
@@ -123,6 +124,7 @@ fn build_element_plan<'a>(
     dims: &[i64],
     ctx: &mut InstantiateContext,
 ) -> InstantiateResult<ArrayElementPlan<'a>> {
+    non_array_modifiers::refuse_non_array_literal_modifiers(name, comp)?;
     // Extract the original binding for indexing: the active component modifier
     // wins over the declaration binding (MLS §7.2).
     //

@@ -395,7 +395,7 @@ package Components "Editable component defaults for the Microduck assembly"
     output Real windingTemperature(start=ambientTemperature,fixed=true,unit = "K");
     output Real housingTemperature(start=ambientTemperature,fixed=true,unit = "K");
     Real tauStop(unit = "N.m");
-    replaceable MB.Joints.Revolute joint(n=n,useAxisFlange=true,armature=armature,phi(start=home,fixed=true),w(start=0,fixed=true)) constrainedby MB.Joints.PartialServoJoint;
+    replaceable MB.Joints.Revolute joint constrainedby MB.Joints.PartialServoJoint(n=n,useAxisFlange=true,armature=armature,phi(start=home,fixed=true),w(start=0,fixed=true));
     Systems.Humanoid.Microduck.Mechanics.Drive rotor;
   equation
     connect(frame_a,joint.frame_a);

@@ -318,7 +318,11 @@ impl<'a, 'dae> ExpressionLowerer<'a, 'dae> {
         }
         let composed = composed_left_contraction(self.view, lhs, contraction, contracted)?;
         let folded = self.contains_function_fold_projection(composed.lhs)
-            || self.contains_function_fold_projection(composed.rhs);
+            || self.contains_function_fold_projection(composed.rhs)
+            || composed
+                .offset
+                .as_ref()
+                .is_some_and(|offset| self.contains_function_fold_projection(offset.expression));
         (self.materialize_function_values && !folded).then_some(composed)
     }
 

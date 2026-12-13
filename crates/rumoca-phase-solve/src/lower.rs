@@ -989,7 +989,7 @@ fn pure_aggregate_call_projection<'dae>(
     if !algebraic_projection_target(view, lhs) {
         return None;
     }
-    pure_call_projection_root(view, rhs)
+    scalar::multi_output_conditional::aggregate_projection_root(view, rhs)
 }
 
 /// The issued pure call occurrence behind a direct result or a field/index

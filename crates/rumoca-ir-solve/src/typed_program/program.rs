@@ -238,6 +238,38 @@ pub enum SolveBinaryOperator {
     Max,
 }
 
+impl SolveBinaryOperator {
+    /// Exact Integer `div`, `mod` and `rem` (MLS 3.7.1): the truncating
+    /// quotient, the remainder with the divisor's sign, and the remainder with
+    /// the dividend's sign. `None` for a zero divisor, an unrepresentable
+    /// quotient, or any other operator. The one definition: typed-program
+    /// evaluation and translation-time index selection both call it.
+    pub fn exact_integer(self, lhs: i64, rhs: i64) -> Option<i64> {
+        // The remainder is representable even when the intermediate quotient
+        // is not.
+        let remainder = || {
+            if rhs == -1 {
+                Some(0)
+            } else {
+                lhs.checked_rem(rhs)
+            }
+        };
+        match self {
+            // `checked_div` refuses a zero divisor and the one overflowing quotient.
+            Self::IntegerQuotient => lhs.checked_div(rhs),
+            Self::IntegerRemainder => remainder(),
+            Self::IntegerModulo => remainder().and_then(|remainder| {
+                if remainder != 0 && (remainder < 0) != (rhs < 0) {
+                    remainder.checked_add(rhs)
+                } else {
+                    Some(remainder)
+                }
+            }),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SolveCompareOperator {

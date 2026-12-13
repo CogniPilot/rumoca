@@ -10,6 +10,7 @@ mod affinity;
 mod assertion_observation;
 mod cartesian_pairs;
 mod geometric_step;
+pub mod index_runs;
 mod initial_seed_rows;
 mod state_derivative_sources;
 pub use geometric_step::{GeometricStepPlan, QuaternionStateGroup};
@@ -167,31 +168,13 @@ pub use visitor::{
     walk_typed_program,
 };
 
-pub use initial_seed_rows::InitialSeedRow;
+pub use initial_seed_rows::{InitialSeedRow, InitialSeedSource};
 pub use initialization::{
     InitializationAssignment, InitializationSolveSystem, InitializationSystemInput,
 };
 
-/// 78 checks lazy quotient root/step activation and exact inactive private holds.
-/// 79 to 88 carry this lineage's native-product Solve rows on top of that.
-/// 89 carries checked producer partitions within one event-iteration declaration.
-/// 90 carries source-checked direct Cartesian kinematic pairs.
-/// 91 carries source-bound coupled mechanical mass/damping plans.
-/// 93 carries `LinearOp::TensorIntegerPower`, the elementwise literal power,
-/// which renumbers every later `LinearOp` variant.
-/// 94 carries the accepted-step assertion refresh plan in the refresh owners.
-/// 95 nests a phasor's component scalars, which an angle may be recorded
-/// without.
-/// 96 carries a declaration identity as a decimal string in JSON, and an
-/// equation occurrence names its declaring class instead of a scope id.
-/// 97 carries the assigned states a pure call hands over and receives, so a
-/// record field is checked where it is read (#686).
-/// 98 carries a guarded assignment's owning periodic clocks as a sorted set
-/// (`clock_owners`), so a `when`/`elsewhen` over different sample clocks is
-/// owned by each and issued in the clock-partition schedule.
-/// 99 carries the arithmetic a problem's rows are evaluated in (`row_arithmetic`),
-/// issued from the profile the compile request gives its pure calls.
-pub const SOLVE_SCHEMA_VERSION: u16 = 99;
+mod schema_version;
+pub use schema_version::SOLVE_SCHEMA_VERSION;
 
 pub fn source_span_from_offsets(source: u64, start: usize, end: usize) -> Span {
     Span::from_offsets(SourceId(source), start, end)
@@ -2456,11 +2439,7 @@ fn validate_initialization_system_shape(
     problem: &SolveProblem,
 ) -> Result<(), SolveProblemShapeContractError> {
     let system = &problem.initialization;
-    validate_indices(
-        "initialization.given_state_indices",
-        system.given_state_indices(),
-        problem.solve_layout.state_scalar_count,
-    )?;
+    system.check_given_states_within(problem.solve_layout.state_scalar_count)?;
 
     validate_count(
         "initialization.manifold_row_count",

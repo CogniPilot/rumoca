@@ -1,0 +1,27 @@
+//! The Solve IR wire schema version, and what each version changed.
+//!
+//! A serialized Solve model carries this number, and reading refuses any other.
+
+/// 78 checks lazy quotient root/step activation and exact inactive private holds.
+/// 79 to 88 carry this lineage's native-product Solve rows on top of that.
+/// 89 carries checked producer partitions within one event-iteration declaration.
+/// 90 carries source-checked direct Cartesian kinematic pairs.
+/// 91 carries source-bound coupled mechanical mass/damping plans.
+/// 93 carries `LinearOp::TensorIntegerPower`, the elementwise literal power,
+/// which renumbers every later `LinearOp` variant.
+/// 94 carries the accepted-step assertion refresh plan in the refresh owners.
+/// 95 nests a phasor's component scalars, which an angle may be recorded
+/// without.
+/// 96 carries a declaration identity as a decimal string in JSON, and an
+/// equation occurrence names its declaring class instead of a scope id.
+/// 97 carries the assigned states a pure call hands over and receives, so a
+/// record field is checked where it is read (#686).
+/// 98 carries a guarded assignment's owning periodic clocks as a sorted set
+/// (`clock_owners`), so a `when`/`elsewhen` over different sample clocks is
+/// owned by each and issued in the clock-partition schedule.
+/// 99 carries the arithmetic a problem's rows are evaluated in (`row_arithmetic`),
+/// issued from the profile the compile request gives its pure calls.
+/// 100 writes the given initial states and the Cartesian position/velocity
+/// pairs as runs of consecutive indices, so a population's lists don't grow
+/// the serialized model with its size.
+pub const SOLVE_SCHEMA_VERSION: u16 = 100;

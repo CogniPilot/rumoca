@@ -70,3 +70,20 @@ fn both_derivative_families_of_a_population_are_one_map_each_at_any_size() {
         "the derivative block grows with N"
     );
 }
+
+/// The serialized Solve problem doesn't grow with the population either: the
+/// given initial states and the position/velocity pairs are written as runs
+/// of consecutive indices, so 200 rows serialize within a few bytes of 8.
+#[test]
+fn the_serialized_solve_problem_of_a_population_does_not_grow_with_it() {
+    let bytes = |n: usize| {
+        serde_json::to_vec(&lower(n).problem)
+            .unwrap_or_else(|error| panic!("School[{n}] serializes: {error}"))
+            .len()
+    };
+    let (small, large) = (bytes(8), bytes(200));
+    assert!(
+        large <= small + small / 20,
+        "the Solve problem grows with N: {small} B at N = 8, {large} B at N = 200"
+    );
+}

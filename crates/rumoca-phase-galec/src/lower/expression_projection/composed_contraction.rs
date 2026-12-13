@@ -28,7 +28,8 @@ pub(super) struct ComposedContraction<'dae> {
 }
 
 /// A passive matrix offset applied after the inner product, at the exact
-/// intermediate coordinate. Operand order is retained for subtraction.
+/// intermediate coordinate ([`is_passive_offset`]). Operand order is retained
+/// for subtraction.
 pub(super) struct ContractionOffset<'dae> {
     pub(super) expression: dae::ExprId<'dae>,
     pub(super) operator: dae::BinaryOperator,
@@ -36,8 +37,20 @@ pub(super) struct ContractionOffset<'dae> {
     pub(super) indices: [gast::Expression; 2],
 }
 
-/// Accept only a coordinate offset around an immediate matrix product. Calls,
-/// conditional values and other producers retain their existing lowering path.
+/// A value the composing node may read at the intermediate coordinate without
+/// producing anything: a model coordinate, or a function value an enclosing
+/// function body already assigned (such as a local matrix `N` in
+/// `(A*B + N)*C`). Calls, conditional values and other producers retain their
+/// existing lowering path.
+fn is_passive_offset(operation: dae::ExpressionOperation<'_>) -> bool {
+    matches!(
+        operation,
+        dae::ExpressionOperation::Coordinate(_) | dae::ExpressionOperation::FunctionValue { .. }
+    )
+}
+
+/// Accept only a passive offset ([`is_passive_offset`]) around an immediate
+/// matrix product.
 fn inner_product_and_offset<'dae>(
     view: dae::DaeView<'dae>,
     expression: dae::ExprId<'dae>,
@@ -65,10 +78,8 @@ fn inner_product_and_offset<'dae>(
                 operator: dae::BinaryOperator::Multiply,
                 ..
             }
-        ) && matches!(
-            offset_node.operation(),
-            dae::ExpressionOperation::Coordinate(_)
-        ) && product_node.value_type() == node.value_type()
+        ) && is_passive_offset(offset_node.operation())
+            && product_node.value_type() == node.value_type()
             && offset_node.value_type() == node.value_type()
         {
             return Some((
@@ -211,7 +222,7 @@ fn mentions_in_reference(reference: &gast::Reference, name: &gast::Name) -> bool
 ///   value is reused rather than consumed once;
 /// * the left operand is a matrix, so projecting it names a row of a matrix
 ///   rather than an element of a vector;
-/// * the left operand is a product, optionally with a passive coordinate offset; and
+/// * the left operand is a product, optionally with a passive offset; and
 /// * its operand shapes make that `*` a contraction at this node's own
 ///   contracted index.
 pub(super) fn composed_left_contraction<'dae>(

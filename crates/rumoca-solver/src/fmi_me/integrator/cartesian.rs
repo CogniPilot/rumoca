@@ -13,7 +13,7 @@ impl MeCartesianPartition {
     pub(super) fn from_kernel(kernel: &crate::fmi_me::SolveMeKernel) -> Option<Self> {
         let plan = kernel.source_model().problem.cartesian_pairs.as_ref()?;
         Some(Self {
-            pairs: Rc::from(plan.pairs()),
+            pairs: plan.pairs().iter().collect(),
         })
     }
 

@@ -112,6 +112,12 @@ impl BindingCommitWatch<'_> {
         self.changed.get()
     }
 
+    pub(super) fn observe_parameter_commit(&self, index: usize) {
+        if self.plan.observes_binding_commit(index) {
+            self.changed.set(true);
+        }
+    }
+
     pub(super) fn publish(
         &self,
         targets: &[ScalarSlot],
@@ -125,10 +131,8 @@ impl BindingCommitWatch<'_> {
                 continue;
             }
             changed = true;
-            if let ScalarSlot::P { index, .. } = target
-                && self.plan.observes_binding_commit(index)
-            {
-                self.changed.set(true);
+            if let ScalarSlot::P { index, .. } = target {
+                self.observe_parameter_commit(index);
             }
         }
         Ok(changed)

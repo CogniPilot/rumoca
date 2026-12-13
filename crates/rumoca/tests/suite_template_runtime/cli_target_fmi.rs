@@ -34,6 +34,7 @@ mod integer_quotients;
 mod lane_status_harness;
 mod lifecycle;
 mod mass_matrix;
+mod multi_output_if_equations;
 mod parameter_observation;
 mod projection;
 mod quotient_switch_instant;
@@ -103,6 +104,75 @@ struct ConformanceConfig {
 struct FmiStandard {
     root: PathBuf,
     vdm_check: PathBuf,
+}
+
+#[test]
+fn packaged_target_replaces_only_its_recorded_products() {
+    let result = rumoca::Compiler::new()
+        .model(MODEL)
+        .compile_str(SOURCE, "FmiTensorDecay.mo")
+        .expect("compile FMI tensor fixture");
+    let work = tempfile::tempdir().expect("package output directory");
+    let destination = work.path().join("output");
+    let compile = || rumoca::compile_packaged_target(&result, MODEL, "fmi3", destination.clone());
+
+    std::fs::create_dir(&destination).expect("create the caller's output directory");
+    let archive = destination.join(format!("{MODEL}.fmu"));
+    std::fs::write(&archive, "foreign archive").expect("write a foreign file");
+    let error = compile().expect_err("an unrecorded archive must prevent publication");
+    assert!(format!("{error:#}").contains("not a recognized compiler product"));
+    assert_eq!(
+        std::fs::read_to_string(&archive).unwrap(),
+        "foreign archive"
+    );
+    std::fs::remove_file(&archive).expect("remove the foreign test fixture");
+
+    let first = compile().expect("publish the first package");
+    let second = compile().expect("replace the intact recorded package");
+    assert_eq!(
+        first.paths().collect::<Vec<_>>(),
+        second.paths().collect::<Vec<_>>(),
+    );
+    assert!(archive.is_file());
+
+    let neighbor = destination.join("notes.txt");
+    std::fs::write(&neighbor, "caller notes").expect("write beside the package");
+    let addition = destination.join(MODEL).join("user-file.txt");
+    std::fs::write(&addition, "caller addition").expect("edit the recorded package contents");
+    let error = compile().expect_err("an edited package must be preserved");
+    assert!(format!("{error:#}").contains("not a recognized compiler product"));
+    assert_eq!(
+        std::fs::read_to_string(addition).unwrap(),
+        "caller addition"
+    );
+    assert_eq!(std::fs::read_to_string(neighbor).unwrap(), "caller notes");
+}
+
+#[cfg(unix)]
+#[test]
+fn packaged_target_publishes_and_rebuilds_inside_a_read_only_parent() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let result = rumoca::Compiler::new()
+        .model(MODEL)
+        .compile_str(SOURCE, "FmiTensorDecay.mo")
+        .expect("compile FMI tensor fixture");
+    let work = tempfile::tempdir().expect("package output directory");
+    let parent = work.path().join("caller");
+    let destination = parent.join("output");
+    std::fs::create_dir_all(&destination).expect("create the caller's output directory");
+    let compile = || rumoca::compile_packaged_target(&result, MODEL, "fmi3", destination.clone());
+
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let first = compile();
+    let second = compile();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    first.expect("first API publication into the writable scope");
+    second.expect("API rebuild from the internal receipt");
+    assert!(destination.join(format!("{MODEL}.fmu")).is_file());
+    assert!(destination.join(".rumoca-products").is_dir());
+    assert!(!parent.join(".rumoca-products").exists());
 }
 
 #[test]

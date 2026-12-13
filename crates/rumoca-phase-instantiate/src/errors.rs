@@ -32,6 +32,7 @@
 //! | EI035 | UnsupportedFixedAttribute | §8.6 |
 //! | EI036 | UnboundFinalRecordField | §12.6 |
 //! | EI037 | RecordConstructorArguments | §12.6 |
+//! | EI038 | NonArrayModifierOnArray | §7.2.5 |
 //! | EI098 | MissingSourceContext | compiler provenance invariant |
 //!
 //! Uses miette for rich diagnostic output with error codes and help text.
@@ -426,6 +427,24 @@ pub enum InstantiateError {
         span: Span,
     },
 
+    /// A modifier without `each` on a component array whose value is a scalar
+    /// literal: it has none of the array's dimensions, so it cannot give one
+    /// value per element.
+    #[error("non-array modification `{target} = {value}` for the component array `{component}`")]
+    #[diagnostic(
+        code(rumoca::instantiate::EI038),
+        help(
+            "MLS §7.2.5: without `each`, a modifier on a component array must be an array with the component's dimensions; write `each {target} = {value}` to give every element the same value, or an array of one value per element"
+        )
+    )]
+    NonArrayModifierOnArray {
+        component: String,
+        target: String,
+        value: String,
+        #[label("scalar value without `each`")]
+        span: Span,
+    },
+
     /// Resolve did not attach an exact declaration identity required by Instantiation.
     #[error("component `{name}` is missing its resolved declaration identity")]
     #[diagnostic(code(rumoca::instantiate::EI033))]
@@ -610,6 +629,7 @@ impl PhaseError for InstantiateError {
             | Self::UnsupportedFixedAttribute { span, .. }
             | Self::UnboundFinalRecordField { span, .. }
             | Self::RecordConstructorArguments { span, .. }
+            | Self::NonArrayModifierOnArray { span, .. }
             | Self::MissingResolvedIdentity { span, .. } => std::slice::from_ref(span),
             Self::ModelNotFound(_) | Self::MissingSourceContext { .. } => &[],
         };

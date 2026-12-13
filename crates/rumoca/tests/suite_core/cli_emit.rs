@@ -346,6 +346,177 @@ fn failed_emit_invalidates_previous_output() {
     );
 }
 
+fn compile_owned_output(
+    cwd: &Path,
+    source: &Path,
+    options: &[&str],
+    output: &Path,
+    cache: &Path,
+) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_rumoca"))
+        .current_dir(cwd)
+        .arg("compile")
+        .arg(source)
+        .args(options)
+        .arg("--output")
+        .arg(output)
+        .arg("--cache-dir")
+        .arg(cache)
+        .output()
+        .expect("run file-backed compile")
+}
+
+#[test]
+fn parse_failure_invalidates_owned_outputs_without_model_inference() {
+    for (options, destination, product) in [
+        (
+            &["--emit-standard-modelica"][..],
+            "output/expanded.mo",
+            "output/expanded.mo",
+        ),
+        (
+            &["--target", "flat-modelica"][..],
+            "output",
+            "output/ModelicaStagesFixture_flat.mo",
+        ),
+    ] {
+        let dir = tempdir().expect("tempdir");
+        let input = dir.path().join("input");
+        fs::create_dir(&input).expect("create isolated source root");
+        fs::create_dir(dir.path().join("output")).expect("create output directory");
+        let source = input.join("ModelicaStagesFixture.mo");
+        let destination = dir.path().join(destination);
+        let product = dir.path().join(product);
+        let neighbor = dir.path().join("output/notes.txt");
+        fs::write(&source, MODELICA_STAGES_FIXTURE).expect("write good source");
+        fs::write(&neighbor, "user notes").expect("write unrelated neighbor");
+
+        let first = compile_owned_output(
+            product.parent().unwrap(),
+            &source,
+            options,
+            &destination,
+            &dir.path().join("cache-ok"),
+        );
+        assert!(
+            first.status.success(),
+            "{}",
+            String::from_utf8_lossy(&first.stderr)
+        );
+        assert!(product.is_file(), "{}", product.display());
+        let second = compile_owned_output(
+            dir.path(),
+            &source,
+            options,
+            &destination,
+            &dir.path().join("cache-repeat"),
+        );
+        assert!(
+            second.status.success(),
+            "{}",
+            String::from_utf8_lossy(&second.stderr)
+        );
+        assert!(product.is_file(), "{}", product.display());
+
+        fs::write(&source, "model ;\n").expect("break source before model selection");
+        let failed = compile_owned_output(
+            dir.path(),
+            &source,
+            options,
+            &destination,
+            &dir.path().join("cache-fail"),
+        );
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("EP001"));
+        assert!(!product.exists(), "stale product: {}", product.display());
+        assert_eq!(fs::read_to_string(neighbor).unwrap(), "user notes");
+    }
+}
+
+#[cfg(all(unix, feature = "fmu-packaging"))]
+#[test]
+fn cli_publishes_and_rebuilds_a_package_inside_a_read_only_parent() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (dir, source) = named_fixture_file("ModelicaStagesFixture", MODELICA_STAGES_FIXTURE);
+    let parent = dir.path().join("caller");
+    let destination = parent.join("output");
+    fs::create_dir_all(&destination).expect("create the caller's output directory");
+    let compile = || {
+        compile_owned_output(
+            dir.path(),
+            &source,
+            &["--target", "fmi3"],
+            &destination,
+            &dir.path().join("cache"),
+        )
+    };
+
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
+    let first = compile();
+    let second = compile();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
+
+    for publication in [first, second] {
+        assert!(
+            publication.status.success(),
+            "{}",
+            String::from_utf8_lossy(&publication.stderr),
+        );
+    }
+    assert!(destination.join("ModelicaStagesFixture.fmu").is_file());
+    assert!(destination.join(".rumoca-products").is_dir());
+    assert!(!parent.join(".rumoca-products").exists());
+}
+
+#[test]
+fn failed_emit_preserves_an_unowned_destination() {
+    let (dir, source) = named_fixture_file("Broken", "model ;\n");
+    let output = dir.path().join("notes.txt");
+    fs::write(&output, "user notes").expect("write unrelated destination");
+    let failed = compile_owned_output(
+        dir.path(),
+        &source,
+        &["--emit", "dae-json"],
+        &output,
+        &dir.path().join("cache"),
+    );
+    assert!(!failed.status.success());
+    assert_eq!(fs::read_to_string(output).unwrap(), "user notes");
+}
+
+#[test]
+fn missing_or_malformed_inventory_preserves_an_existing_product() {
+    for corrupt in [false, true] {
+        let (dir, source) = named_fixture_file("ModelicaStagesFixture", MODELICA_STAGES_FIXTURE);
+        let output = dir.path().join("dae.json");
+        let cache = dir.path().join("cache");
+        let options = ["--emit", "dae-json"];
+        let first = compile_owned_output(dir.path(), &source, &options, &output, &cache);
+        assert!(
+            first.status.success(),
+            "{}",
+            String::from_utf8_lossy(&first.stderr)
+        );
+        let expected = fs::read(&output).expect("read first product");
+        let state_dir = dir.path().join(".rumoca-products");
+        let receipt = fs::read_dir(state_dir)
+            .expect("read inventory directory")
+            .map(|entry| entry.expect("read inventory entry").path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .expect("locate inventory");
+        if corrupt {
+            fs::write(receipt, b"[{").expect("damage inventory");
+        } else {
+            fs::remove_file(receipt).expect("remove inventory");
+        }
+        fs::write(&source, "model ;\n").expect("break input");
+        let failed = compile_owned_output(dir.path(), &source, &options, &output, &cache);
+        assert!(!failed.status.success());
+        assert_eq!(fs::read(&output).expect("read preserved product"), expected);
+    }
+}
+
 #[test]
 fn emit_flat_json_stops_before_todae() {
     let (_dir, file) = named_fixture_file("FlatOnlyFixture", FLAT_ONLY_FIXTURE);

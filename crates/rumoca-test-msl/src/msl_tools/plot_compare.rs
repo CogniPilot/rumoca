@@ -304,6 +304,8 @@ fn trace_from_sim_result(model_name: &str, sim: &SimResult) -> SimTrace {
         )
     };
     SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some(model_name.to_string()),
         times: sim.times.clone(),
         names: sim.names.clone(),
@@ -447,6 +449,8 @@ fn load_omc_csv_as_trace(model_name: &str, csv_path: &Path) -> Result<SimTrace> 
     }
 
     Ok(SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some(model_name.to_string()),
         times,
         names,
@@ -900,6 +904,8 @@ mod tests {
 
     fn trace(model: &str, times: Vec<f64>, names: Vec<&str>, data: Vec<Vec<f64>>) -> SimTrace {
         SimTrace {
+            required_channels: Vec::new(),
+            experiment: None,
             model_name: Some(model.to_string()),
             times,
             names: names.into_iter().map(ToOwned::to_owned).collect(),

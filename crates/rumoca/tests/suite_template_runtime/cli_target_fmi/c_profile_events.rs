@@ -288,6 +288,12 @@ fn assert_cases_agree(cases: &[Case]) {
         };
         for (target, standard) in [("fmi2", &standards.0), ("fmi3", &standards.1)] {
             let fmu = build_named_fmu(&work.path().join(case.model), &compiled, target, case.model);
+            // FMPy adds binaries to its input archive. Give it an importer-owned copy so
+            // another cadence can rebuild the intact compiler output at the same path.
+            let importer = tempdir().expect("create FMI importer work directory");
+            let archive = importer.path().join(fmu.archive.file_name().unwrap());
+            fs::copy(&fmu.archive, &archive).expect("copy source FMU for the importer");
+            let fmu = BuiltFmu { archive, ..fmu };
             validate_source_package(&fmu, standard);
             let [exchange, co_simulation] = fmu_rows(&driver, &fmu.archive, case);
             let label = |interface| format!("{target} {interface}");

@@ -46,6 +46,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use crate::cache_cmd;
+use crate::compile_products::OutputRecord;
 use crate::fmt_cli;
 use crate::main_helpers::{completion_script, discover_workspace_root_for_model_file};
 use crate::sim_bench;
@@ -1057,17 +1058,27 @@ fn run_config_init() -> Result<()> {
 
 fn run_compile(args: CompileArgs) -> Result<()> {
     init_debug_tracing(&args.diagnostics)?;
+    let output_record = prepare_compile_output(&args)?;
     if args.emit_standard_modelica {
-        return crate::standard_modelica::run(&args.input.model_file, args.output.as_deref());
+        return crate::standard_modelica::run(
+            &args.input.model_file,
+            args.output.as_deref(),
+            output_record.as_ref(),
+        );
     }
-    invalidate_previous_compile_output(&args)?;
     if args.emit == Some(EmitTarget::ProvenanceJson) {
         let (result, model) = compile_with_inferred_model(&args.input, args.diagnostics.verbose)?;
         let records =
             rumoca_compile::compile::component_provenance(result.resolved.inner(), &model)
                 .map_err(anyhow::Error::msg)?;
         let rendered = serde_json::to_string_pretty(&records)?;
-        return write_ir_dump(&rendered, CompilePhase::Flat, true, args.output);
+        return write_ir_dump(
+            &rendered,
+            CompilePhase::Flat,
+            true,
+            args.output,
+            output_record.as_ref(),
+        );
     }
     if let Some(emit) = args.emit
         && matches!(emit.phase(), CompilePhase::Ast | CompilePhase::Flat)
@@ -1077,7 +1088,12 @@ fn run_compile(args: CompileArgs) -> Result<()> {
             emit.phase(),
             args.diagnostics.verbose,
         )?;
-        return run_early_ir_dump(&artifact, emit.is_json(), args.output);
+        return run_early_ir_dump(
+            &artifact,
+            emit.is_json(),
+            args.output,
+            output_record.as_ref(),
+        );
     }
 
     let (result, model) = compile_with_inferred_model(&args.input, args.diagnostics.verbose)?;
@@ -1105,9 +1121,14 @@ fn run_compile(args: CompileArgs) -> Result<()> {
     );
     match (args.emit, args.target) {
         // IR dump of one compiler stage (--emit conflicts with --target).
-        (Some(emit), _) => run_ir_dump(&result, &model, emit.phase(), emit.is_json(), args.output),
-        // Code-gen target; --phase (clap-required to accompany --target) only
-        // picks the IR a raw .jinja template receives.
+        (Some(emit), _) => run_ir_dump(
+            &result,
+            &model,
+            emit.phase(),
+            emit.is_json(),
+            args.output,
+            output_record.as_ref(),
+        ),
         (None, Some(target)) => target_manifest::compile_target(
             &result,
             &model,
@@ -1115,7 +1136,9 @@ fn run_compile(args: CompileArgs) -> Result<()> {
             args.output,
             args.phase.map(TemplateIr::from),
             emission_policy,
-        ),
+            output_record.as_ref(),
+        )
+        .map(|_| ()),
         // Neither: just report the compilation summary. There is no artifact to
         // write here, so `--output` would be a silent no-op — reject it instead
         // of lying by omission.
@@ -1133,64 +1156,57 @@ fn run_compile(args: CompileArgs) -> Result<()> {
     }
 }
 
-fn invalidate_previous_compile_output(args: &CompileArgs) -> Result<()> {
-    let Some(output) = args.output.as_deref() else {
-        if args.target.is_none() {
-            return Ok(());
+fn prepare_compile_output(args: &CompileArgs) -> Result<Option<OutputRecord>> {
+    let source = Path::new(&args.input.model_file);
+    let record = match args.target.as_deref() {
+        Some(target) if !target_manifest::raw_template_target(target) => {
+            Some(OutputRecord::target(
+                source,
+                target,
+                args.input.options.model.as_deref(),
+                args.output.as_deref(),
+            )?)
         }
-        let model = selected_model_name(&args.input)?;
-        return target_manifest::invalidate_target_output(
-            &model,
-            args.target.as_deref().expect("target checked above"),
-            None,
-            args.phase.map(TemplateIr::from),
-        );
+        _ if args.emit.is_some() || args.emit_standard_modelica || args.target.is_some() => args
+            .output
+            .as_deref()
+            .map(|output| {
+                check_named_compile_output(output, source)?;
+                OutputRecord::file(output)
+            })
+            .transpose()?,
+        _ => None,
     };
-
-    if args.emit.is_some() {
-        if output_names_input_file(output, Path::new(&args.input.model_file))? {
-            bail!(
-                "output path `{}` is the Modelica input file; refusing to invalidate the source",
-                output.display()
-            );
-        }
-        if output.is_dir() {
-            bail!(
-                "output path `{}` is a directory; --emit must write to a file \
-                 (e.g. model.dae.mo)",
-                output.display()
-            );
-        }
-        if output.exists() {
-            std::fs::remove_file(output)
-                .with_context(|| format!("Invalidate previous output '{}'", output.display()))?;
-        }
-        return Ok(());
+    if let Some(record) = &record {
+        record.invalidate()?;
     }
-
-    if let Some(target) = args.target.as_deref() {
-        let model = selected_model_name(&args.input)?;
-        target_manifest::invalidate_target_output(
-            &model,
-            target,
-            Some(output),
-            args.phase.map(TemplateIr::from),
-        )?;
-    }
-    Ok(())
+    Ok(record)
 }
 
-pub(crate) fn output_names_input_file(output: &Path, input: &Path) -> Result<bool> {
-    let output = if output.exists() {
-        std::fs::canonicalize(output)
-            .with_context(|| format!("Resolve output path '{}'", output.display()))?
-    } else {
-        std::path::absolute(output)
-            .with_context(|| format!("Resolve output path '{}'", output.display()))?
+fn check_named_compile_output(output: &Path, source: &Path) -> Result<()> {
+    let output_absolute = crate::compile_products::absolute(output)?;
+    let input_absolute = match source.canonicalize() {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::compile_products::absolute(source)?
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("Resolve input '{}'", source.display()));
+        }
     };
-    let input = std::fs::canonicalize(input)
-        .with_context(|| format!("Resolve Modelica input '{}'", input.display()))?;
-    Ok(output == input)
+    if output_absolute == input_absolute {
+        bail!(
+            "output path `{}` is the Modelica input file; refusing to invalidate the source",
+            output.display()
+        );
+    }
+    if output.is_dir() {
+        bail!(
+            "output path `{}` is a directory; --emit must write to a file (e.g. model.dae.mo)",
+            output.display()
+        );
+    }
+    Ok(())
 }
 
 fn selected_model_name(args: &ModelInputArgs) -> Result<String> {
@@ -1214,6 +1230,7 @@ fn run_early_ir_dump(
     artifact: &EarlyIrArtifact,
     json: bool,
     output: Option<PathBuf>,
+    record: Option<&OutputRecord>,
 ) -> Result<()> {
     let rendered = match (artifact, json) {
         (EarlyIrArtifact::Ast(parsed), true) => serde_json::to_string_pretty(parsed)?,
@@ -1233,6 +1250,7 @@ fn run_early_ir_dump(
         },
         json,
         output,
+        record,
     )
 }
 
@@ -1244,6 +1262,7 @@ fn run_ir_dump(
     phase: CompilePhase,
     json: bool,
     output: Option<PathBuf>,
+    record: Option<&OutputRecord>,
 ) -> Result<()> {
     let rendered = if json {
         result.to_ir_json(phase.into())?
@@ -1251,7 +1270,7 @@ fn run_ir_dump(
         render_ir_as_modelica(result, model, phase)?
     };
 
-    write_ir_dump(&rendered, phase, json, output)
+    write_ir_dump(&rendered, phase, json, output, record)
 }
 
 fn write_ir_dump(
@@ -1259,20 +1278,13 @@ fn write_ir_dump(
     phase: CompilePhase,
     json: bool,
     output: Option<PathBuf>,
+    record: Option<&OutputRecord>,
 ) -> Result<()> {
     match output {
         Some(path) => {
-            // An --emit dump is a single file; catch `-o <dir>` with a friendly
-            // message instead of a bare OS error 21, matching `sim --output`'s
-            // guard.
-            if path.is_dir() {
-                bail!(
-                    "output path `{}` is a directory; --emit must write to a file \
-                     (e.g. model.dae.mo)",
-                    path.display()
-                );
-            }
-            std::fs::write(&path, rendered).with_context(|| format!("write {}", path.display()))?;
+            record
+                .context("Missing IR output record")?
+                .publish_named(rendered.as_bytes())?;
             eprintln!(
                 "wrote {:?} IR ({}) to {}",
                 phase,

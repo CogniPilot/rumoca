@@ -156,17 +156,23 @@ impl PreparedTargetPackage {
             &package,
             directory,
         )
+        .map(drop)
     }
 
     /// Consume the original product and exact declared input roles. This raw
     /// format-neutral publisher checks structure only, never binary semantics or
     /// prepared build provenance. Checked delivery uses its sealed adapter result.
-    pub fn publish(self, inputs: BTreeMap<String, Vec<u8>>, output: &Path) -> Result<()> {
+    pub fn publish(
+        self,
+        inputs: BTreeMap<String, Vec<u8>>,
+        output: &Path,
+    ) -> Result<PublishedPackage> {
         if inputs.len() != self.inputs.len()
             || inputs.keys().any(|name| !self.inputs.contains_key(name))
         {
             bail!("compiled inputs do not match the exact declared roles");
         }
+        let (root, package) = self.destination(output)?;
         let mut files = self.inventory.into_files().map_err(anyhow::Error::msg)?;
         files.retain(|path, _| {
             !self
@@ -181,6 +187,10 @@ impl PreparedTargetPackage {
             insert_prepared_file(&mut files, self.inputs[&name].clone(), bytes)?;
         }
         validate_file_tree(&files)?;
+        install_prepared_files(&files, &self.final_required, &package, &root)
+    }
+
+    pub(crate) fn destination(&self, output: &Path) -> Result<(PathBuf, PackageSpec)> {
         let package = PackageSpec {
             required_files: self
                 .preparation_required
@@ -190,13 +200,14 @@ impl PreparedTargetPackage {
                 .collect(),
             zip: self
                 .archive
+                .as_deref()
                 .map(|path| {
                     safe_target_join(output, path).map(|archive_path| ZipPackage { archive_path })
                 })
                 .transpose()?,
         };
         let root = safe_target_join(output, &self.root)?;
-        install_prepared_files(&files, &self.final_required, &package, &root)
+        Ok((root, package))
     }
 }
 
@@ -301,11 +312,15 @@ id = "identity"
         }
         prepared("bin/new.bin")
             .publish(BTreeMap::from([("binary".into(), vec![3])]), work.path())
-            .unwrap();
-        assert!(!work.path().join("Product/bin/old.bin").exists());
+            .expect_err("even a complete package needs a vacant output");
         assert_eq!(
-            std::fs::read(work.path().join("Product/bin/new.bin")).unwrap(),
-            vec![3]
+            std::fs::read(work.path().join("Product.zip")).unwrap(),
+            previous
+        );
+        assert!(!work.path().join("Product/bin/new.bin").exists());
+        assert_eq!(
+            std::fs::read(work.path().join("Product/bin/old.bin")).unwrap(),
+            vec![1]
         );
     }
 }

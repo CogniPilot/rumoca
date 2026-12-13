@@ -46,7 +46,6 @@ fn model() -> dae::Dae {
 
 fn reference_pack<'dae>(
     compiler: &mut ScalarCompiler<'_, 'dae>,
-    expression: dae::ExprId<'dae>,
     coordinate: dae::CoordinateView<'dae>,
     span: Span,
 ) -> solve::Reg {
@@ -94,9 +93,15 @@ fn reference_pack<'dae>(
             lanes: 1,
         })
         .unwrap();
-    compiler
-        .tensor_load_cache
-        .insert((compiler.context_id, expression), (dst_start, 14400));
+    compiler.tensor_load_cache.insert(
+        super::super::super::TensorLoadKey {
+            context: compiler.context_id,
+            input,
+            input_start,
+            count: 14400,
+        },
+        dst_start,
+    );
     dst_start
 }
 
@@ -128,7 +133,7 @@ fn compare_sampled<'dae>(view: dae::DaeView<'dae>, layout: &LoweredLayout<'dae>,
         actual.sampled_source = sampled;
         let mut reference = ScalarCompiler::new(view, layout, None);
         reference.sampled_source = sampled;
-        let expected = reference_pack(&mut reference, expression, coordinate, span);
+        let expected = reference_pack(&mut reference, coordinate, span);
         assert_eq!(
             actual
                 .pack_coordinate(expression, coordinate, span)

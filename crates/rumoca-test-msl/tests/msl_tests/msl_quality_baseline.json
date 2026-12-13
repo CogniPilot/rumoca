@@ -612,14 +612,17 @@
         "roster_additions": [
           {
             "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator",
-            "cause": "Rumoca stator-loss magnitude defect in the quasi-static electrically excited synchronous machine: its winding loss is about 1e10 W where OMC's is 1.76 kW; 2608 of its 2898 channels are high",
+            "cause": "No Rumoca defect; two reference classes. (1) reference_defect: OMC's reference has isolated single-sample spikes at t = 7.5 and 22.5 in the transient machine smee (stator loss 2.5e14 W, excitation voltage 1.3e9 V), which alone make the 1e10 W mean error; Rumoca's trace has no value above 1e8, and the comparator now names such samples as reference defects and does not score them. (2) reference_failure: smee's excitation-voltage channels (about 0.2 bounded L1) are OMC default-tolerance error; OMC's own tight-tolerance trace agrees with Rumoca",
             "facts": [
               "newly simulated with main ac419bdb7 (CI run 47674301689, merge 8e6d0d043); not simulated in the v16 asset or the v17 baseline",
               "2898 compared channels: 2608 high, 18 deviation and 272 severe; the ten worst, all at bounded error 1.0, are stator-loss quantities (stator.heatPortWinding Q_flow, stator.resistor LossPower and heat ports, powerBalance.lossPower*, thermalAmbient Q_flow*); the run's comparison names only those ten",
               "OMC a96aa1a-cmake gives a stator winding loss of about 1.76 kW (reference range 1755 W); Rumoca's mean absolute error on those channels is 1.15e10 W over 68284 samples",
-              "a loss this large is a Rumoca defect, not OMC's argument folding, so it is not a reference_failure exception"
+              "the bad channels belong to smee, the transient machine the example also holds, not smeeQS; Rumoca's smeeQS matches OMC to about 8 significant digits over the 30 s experiment (main a812e1ba2)",
+              "reproduced on main a812e1ba2 through msl-parity (290 bad, 272 severe, as in CI 49012569744); Rumoca's worker trace keeps smee.stator.resistor.resistor[1].LossPower within 0..1.9 kW, while OMC's reads 1203, 871, 2.5146e14, 128, 0.0012 W at t = 7.498..7.502 (its tight trace 7.2e5 W at t = 7.5)",
+              "scored with the same comparator only up to t = 7.4, the model scores 1.0e-13 overall and the stator-loss channels leave the worst list; the excitation-voltage channels remain at about 0.2 bounded L1",
+              "smee.excitation.electroMagneticConverter.v at t = 0.5 / 1 / 3 / 7 s: Rumoca -0.13 / -0.27 / -0.74 / -1.24 V, OMC tight -0.11 / -0.31 / -0.90 / -1.25, OMC default -0.74 / -3.24 / +2.38 / -9.70: a flux derivative that DASSL resolves only to tolerance (reference_failure, not an OMC bug)"
             ],
-            "owner": "electrical/loss lane (QS FundamentalWave SMEE stator winding loss ≈1e10 W vs 1.76 kW)",
+            "owner": "trace comparator: reference_defect (isolated OMC spikes, named and unscored); reference_failure (OMC default-tolerance excitation voltage)",
             "deviation_channels": 290,
             "severe_channels": 272
           }

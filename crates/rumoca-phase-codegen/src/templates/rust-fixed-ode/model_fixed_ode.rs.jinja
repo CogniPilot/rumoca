@@ -392,10 +392,13 @@ const SEEDED_CLOCK_LITERALS: &[(usize, Scalar)] = &[{% for entry in (ev.seeded_c
 fn ev_seed_rows(time: Scalar, y: &State, p: &mut Parameters) -> Result<[(usize, Scalar); {{ ev.seed_rows | selectattr("pre_slot", "number") | list | length if ev else 0 }}], SolveError> {
     let _ = (time, y, &p);
 {%- if ev and ev.seed_rows | length > 0 %}
-    let mut values = [0.0; ROW_SLOTS];
+{%- set binding_seeds = ev.seed_rows | selectattr("source", "equalto", "initialization_update") | list %}
+{%- set binding_rows = solve.initialization.update_targets|length if binding_seeds else 0 %}
+    let mut values = [0.0; {{ [ndisc, binding_rows] | max }}];
 {%- for seed in ev.seed_rows %}
+{%- set plan = solve.initialization.update_plan if seed.source == "initialization_update" else solve.discrete.rhs_plan %}
     {
-{%- for op in solve.discrete.rhs_plan.programs[seed.program].ops %}
+{%- for op in plan.programs[seed.program].ops %}
 {{ scalar_op(op, out="values") }}
 {%- endfor %}
     }

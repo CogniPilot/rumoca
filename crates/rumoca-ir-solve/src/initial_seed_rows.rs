@@ -1,15 +1,13 @@
-//! Discrete equation rows that initialization seeds before its first algebraic
+//! Rows that initialization seeds before its first algebraic
 //! refresh.
 //!
 //! MLS 3.7 §8.6: every equation holds at the initial instant. A discrete
-//! equation whose value the initial parameters and inputs fix (`k2 = k`) must
-//! therefore hold before a continuous row reads its target (`y = p[k2]`);
-//! otherwise that row sees the declaration default. Solve IR issues the set
-//! here, in dependency order, so the solver and the generated C apply the same
-//! rows before the first algebraic settle. A pure call of such values is fixed
-//! too (`i = pick(2.5)`). A row that reads a continuous
-//! coordinate, a `pre` or relation memory, or a discrete value no seeded row
-//! defines keeps its ordinary place in the event iteration.
+//! equation whose value the initial parameters and inputs fix must hold before
+//! a continuous row reads its target. That includes a chain through a parameter
+//! binding evaluated at initialization. Solve IR issues the seed rows in one
+//! dependency order for the solver and generated C. Rows that read a continuous
+//! coordinate, a `pre` or relation memory, or an unresolved value keep their
+//! ordinary place in initialization or event iteration.
 use std::collections::BTreeSet;
 
 use serde::Serialize;
@@ -20,10 +18,11 @@ use crate::{
     SolveVariableStorageRun,
 };
 
-/// One discrete row the initialization seeds, with the program and output that
+/// One row the initialization seeds, with the program and output that
 /// produce it, in the order the rows must be applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct InitialSeedRow {
+    pub source: InitialSeedSource,
     pub row: usize,
     pub program: usize,
     pub output: usize,
@@ -34,28 +33,90 @@ pub struct InitialSeedRow {
     pub pre_slot: Option<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+/// The scalar program block that owns an initial seed row.
+pub enum InitialSeedSource {
+    InitializationUpdate,
+    DiscreteEquation,
+}
+
 impl SolveProblem {
-    /// Unclocked discrete equation rows whose programs read only time and the
-    /// parameter, constant and input slots, or the targets of rows seeded before
-    /// them, through plain scalar operations.
-    pub fn initial_seed_discrete_rows(&self) -> Vec<InitialSeedRow> {
+    /// Rows needed to seed unclocked discrete equations from known initial data.
+    pub fn initial_seed_rows(&self) -> Vec<InitialSeedRow> {
         let discrete = &self.discrete;
-        initial_seed_rows(
+        let discrete_seeds: Vec<_> = discrete_candidates(
             &discrete.rhs,
             &discrete.update_targets,
             &discrete.row_roles,
             &discrete.clock_owners,
+        )
+        .collect();
+        if discrete_seeds.is_empty() {
+            return Vec::new();
+        }
+        let discrete_targets: BTreeSet<_> = discrete
+            .update_targets
+            .iter()
+            .filter_map(|slot| match slot {
+                ScalarSlot::P { index, .. } => Some(*index),
+                _ => None,
+            })
+            .collect();
+        let initialization = &self.initialization;
+        let binding_slots = declared_p_slots(
+            &self.solve_layout.variable_storage_runs,
+            &[SolveVariableStorageRole::Parameter],
+        );
+        let mut candidates: Vec<_> = initialization
+            .update_targets()
+            .iter()
+            .enumerate()
+            .filter_map(|(row, &target)| {
+                // Initial algorithms and event memory also have P update targets.
+                // Only declaration bindings may be reapplied at a probed point.
+                if !matches!(target, ScalarSlot::P { index, .. } if binding_slots.contains(&index))
+                {
+                    return None;
+                }
+                SeedCandidate::new(
+                    initialization.update_rhs(),
+                    row,
+                    target,
+                    InitialSeedSource::InitializationUpdate,
+                )
+            })
+            .filter(|candidate| !discrete_targets.contains(&candidate.seed.target))
+            .collect();
+        candidates.extend(discrete_seeds);
+        order_initial_seeds(
+            candidates,
             &fixed_parameter_slots(
                 &self.solve_layout.variable_storage_runs,
-                self.initialization
+                initialization
                     .update_targets()
                     .iter()
-                    .chain(self.initialization.projection_unknowns())
-                    .chain(self.initialization.row_targets().iter().flatten()),
+                    .chain(initialization.projection_unknowns())
+                    .chain(initialization.row_targets().iter().flatten()),
             ),
             &self.solve_layout.pre_param_bindings,
         )
     }
+}
+
+fn declared_p_slots(
+    runs: &[SolveVariableStorageRun],
+    roles: &[SolveVariableStorageRole],
+) -> BTreeSet<usize> {
+    let mut slots = BTreeSet::new();
+    for run in runs {
+        if let ScalarSlot::P { index, .. } = run.base
+            && roles.contains(&run.role)
+        {
+            slots.extend(index..index.saturating_add(run.scalar_count));
+        }
+    }
+    slots
 }
 
 /// The parameter slots whose values are known before initialization runs:
@@ -67,20 +128,8 @@ fn fixed_parameter_slots<'a>(
     runs: &[SolveVariableStorageRun],
     solved: impl Iterator<Item = &'a ScalarSlot>,
 ) -> BTreeSet<usize> {
-    let mut fixed = BTreeSet::new();
-    for run in runs {
-        let ScalarSlot::P { index, .. } = run.base else {
-            continue;
-        };
-        if matches!(
-            run.role,
-            SolveVariableStorageRole::Parameter
-                | SolveVariableStorageRole::Constant
-                | SolveVariableStorageRole::ExternalInput
-        ) {
-            fixed.extend(index..index.saturating_add(run.scalar_count));
-        }
-    }
+    use SolveVariableStorageRole::{Constant, ExternalInput, Parameter};
+    let mut fixed = declared_p_slots(runs, &[Parameter, Constant, ExternalInput]);
     for slot in solved {
         if let ScalarSlot::P { index, .. } = slot {
             fixed.remove(index);
@@ -119,48 +168,64 @@ fn parameter_reads(program: &[LinearOp]) -> Option<BTreeSet<usize>> {
     Some(reads)
 }
 
-fn initial_seed_rows(
-    rhs: &ScalarProgramBlock,
-    targets: &[ScalarSlot],
-    roles: &[DiscreteRowRole],
-    clock_owners: &[Option<PeriodicClockId>],
+struct SeedCandidate {
+    seed: InitialSeedRow,
+    reads: BTreeSet<usize>,
+}
+
+impl SeedCandidate {
+    fn new(
+        rhs: &ScalarProgramBlock,
+        row: usize,
+        target: ScalarSlot,
+        source: InitialSeedSource,
+    ) -> Option<Self> {
+        let ScalarSlot::P { index: target, .. } = target else {
+            return None;
+        };
+        let (program, output) = rhs.output_position(row)?;
+        let reads = rhs.program(program).and_then(parameter_reads)?;
+        if reads.contains(&target) {
+            return None;
+        }
+        Some(Self {
+            seed: InitialSeedRow {
+                source,
+                row,
+                program,
+                output,
+                target,
+                pre_slot: None,
+            },
+            reads,
+        })
+    }
+}
+
+fn discrete_candidates<'a>(
+    rhs: &'a ScalarProgramBlock,
+    targets: &'a [ScalarSlot],
+    roles: &'a [DiscreteRowRole],
+    clock_owners: &'a [Option<PeriodicClockId>],
+) -> impl Iterator<Item = SeedCandidate> + 'a {
+    targets
+        .iter()
+        .enumerate()
+        .filter_map(move |(row, &target)| {
+            if !matches!(roles.get(row), Some(DiscreteRowRole::Equation))
+                || !matches!(clock_owners.get(row), Some(None))
+            {
+                return None;
+            }
+            SeedCandidate::new(rhs, row, target, InitialSeedSource::DiscreteEquation)
+        })
+}
+
+fn order_initial_seeds(
+    mut candidates: Vec<SeedCandidate>,
     fixed: &BTreeSet<usize>,
     pre_bindings: &[PreParamBinding],
 ) -> Vec<InitialSeedRow> {
-    struct Candidate {
-        row: usize,
-        program: usize,
-        output: usize,
-        target: usize,
-        reads: BTreeSet<usize>,
-    }
-    let mut candidates = Vec::new();
-    for (row, target) in targets.iter().enumerate() {
-        let ScalarSlot::P { index: target, .. } = *target else {
-            continue;
-        };
-        if !matches!(roles.get(row), Some(DiscreteRowRole::Equation))
-            || !matches!(clock_owners.get(row), Some(None))
-        {
-            continue;
-        }
-        let Some((program, output)) = rhs.output_position(row) else {
-            continue;
-        };
-        let Some(reads) = rhs.program(program).and_then(parameter_reads) else {
-            continue;
-        };
-        if reads.contains(&target) {
-            continue;
-        }
-        candidates.push(Candidate {
-            row,
-            program,
-            output,
-            target,
-            reads,
-        });
-    }
     // A row joins once every slot it reads is fixed or seeded by an earlier
     // row, so the order of admission is a dependency order; a cycle never
     // joins and stays in the event iteration.
@@ -168,29 +233,38 @@ fn initial_seed_rows(
     let mut seeded = Vec::new();
     loop {
         let mut admitted = false;
-        candidates.retain(|candidate| {
+        candidates.retain_mut(|candidate| {
             if !candidate.reads.is_subset(&known) {
                 return true;
             }
-            seeded.push(InitialSeedRow {
-                row: candidate.row,
-                program: candidate.program,
-                output: candidate.output,
-                target: candidate.target,
-                pre_slot: pre_bindings
+            let target = candidate.seed.target;
+            let mut seed = candidate.seed;
+            if seed.source == InitialSeedSource::DiscreteEquation {
+                seed.pre_slot = pre_bindings
                     .iter()
-                    .find(|binding| {
-                        matches!(binding.source, PreParamSource::P { index } if index == candidate.target)
-                    })
-                    .map(|binding| binding.dest_p_index),
-            });
-            admitted |= known.insert(candidate.target);
+                    .find(|binding| matches!(binding.source, PreParamSource::P { index } if index == target))
+                    .map(|binding| binding.dest_p_index);
+            }
+            seeded.push((seed, std::mem::take(&mut candidate.reads)));
+            admitted |= known.insert(target);
             false
         });
         if !admitted {
-            return seeded;
+            break;
         }
     }
+    // Only initialization updates used by a discrete seed belong here. Other
+    // bindings keep their place in the ordinary initialization update pass.
+    let mut needed = BTreeSet::new();
+    let mut selected = Vec::new();
+    for (seed, reads) in seeded.into_iter().rev() {
+        if seed.source == InitialSeedSource::DiscreteEquation || needed.contains(&seed.target) {
+            needed.extend(reads);
+            selected.push(seed);
+        }
+    }
+    selected.reverse();
+    selected
 }
 
 #[cfg(test)]
@@ -265,26 +339,99 @@ mod tests {
         seeded.iter().map(|seed| seed.row).collect()
     }
 
+    fn discrete_seeds(
+        rhs: &ScalarProgramBlock,
+        targets: &[ScalarSlot],
+        roles: &[DiscreteRowRole],
+        owners: &[Option<PeriodicClockId>],
+    ) -> Vec<InitialSeedRow> {
+        order_initial_seeds(
+            discrete_candidates(rhs, targets, roles, owners).collect(),
+            &BTreeSet::from([0]),
+            &[],
+        )
+    }
+
     #[test]
     fn a_row_reading_only_fixed_slots_is_seeded() {
         let rhs = block(vec![copy_p(0)]);
-        let seeded = initial_seed_rows(
+        let seeded = discrete_seeds(
             &rhs,
             &[scalar_slot_p(1)],
             &[DiscreteRowRole::Equation],
             &[None],
-            &BTreeSet::from([0]),
-            &[],
         );
         assert_eq!(
             seeded,
             vec![InitialSeedRow {
+                source: InitialSeedSource::DiscreteEquation,
                 row: 0,
                 program: 0,
                 output: 0,
                 target: 1,
                 pre_slot: None,
             }]
+        );
+    }
+
+    #[test]
+    fn discrete_seeds_wait_for_initialization_bindings_in_dependency_order() {
+        use InitialSeedSource::{DiscreteEquation, InitializationUpdate};
+        use SolveVariableStorageRole as Role;
+
+        // p2 <- p1 <- p0, and then p4 <- p3 <- p2. Both blocks put the
+        // consumer before its producer. p5 is independent; p6 reads a coordinate.
+        let initialization =
+            crate::InitializationSolveSystem::construct(crate::InitializationSystemInput {
+                update_rhs: block(vec![
+                    copy_p(1),
+                    copy_p(0),
+                    copy_p(0),
+                    vec![
+                        LinearOp::LoadY { dst: 0, index: 0 },
+                        LinearOp::StoreOutput { src: 0 },
+                    ],
+                ]),
+                update_targets: [2, 1, 5, 6].map(scalar_slot_p).to_vec(),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut problem = SolveProblem {
+            initialization,
+            ..Default::default()
+        };
+        problem.solve_layout.variable_storage_runs = vec![
+            run(0, 3, Role::Parameter),
+            run(3, 2, Role::DiscreteValue),
+            run(5, 2, Role::Parameter),
+            run(7, 1, Role::DiscreteValue),
+        ];
+        problem.solve_layout.pre_param_bindings = [2, 4]
+            .into_iter()
+            .map(|index| PreParamBinding {
+                dest_p_index: index + 6,
+                source: PreParamSource::P { index },
+                clock_schedule: None,
+            })
+            .collect();
+        problem.discrete.rhs = block(vec![copy_p(3), copy_p(2), copy_p(6)]);
+        problem.discrete.update_targets = [4, 3, 7].map(scalar_slot_p).to_vec();
+        problem.discrete.row_roles = vec![DiscreteRowRole::Equation; 3];
+        problem.discrete.clock_owners = vec![None; 3];
+
+        let ordered: Vec<_> = problem
+            .initial_seed_rows()
+            .into_iter()
+            .map(|seed| (seed.source, seed.row, seed.target, seed.pre_slot))
+            .collect();
+        assert_eq!(
+            ordered,
+            [
+                (InitializationUpdate, 1, 1, None),
+                (InitializationUpdate, 0, 2, None),
+                (DiscreteEquation, 1, 3, None),
+                (DiscreteEquation, 0, 4, Some(10)),
+            ]
         );
     }
 
@@ -305,13 +452,11 @@ mod tests {
             ],
             copy_p(0),
         ]);
-        let seeded = initial_seed_rows(
+        let seeded = discrete_seeds(
             &rhs,
             &[scalar_slot_p(2), scalar_slot_p(1)],
             &[DiscreteRowRole::Equation, DiscreteRowRole::Equation],
             &[None, None],
-            &BTreeSet::from([0]),
-            &[],
         );
         assert_eq!(rows(&seeded), vec![1, 0]);
     }
@@ -329,7 +474,7 @@ mod tests {
             copy_p(3),
             copy_p(0),
         ]);
-        let seeded = initial_seed_rows(
+        let seeded = discrete_seeds(
             &rhs,
             &[
                 scalar_slot_p(1),
@@ -340,8 +485,6 @@ mod tests {
             ],
             &[DiscreteRowRole::Equation; 5],
             &[None, None, None, None, Some(clock(0))],
-            &BTreeSet::from([0]),
-            &[],
         );
         assert!(seeded.is_empty(), "{seeded:?}");
     }
@@ -349,13 +492,11 @@ mod tests {
     #[test]
     fn a_row_writing_a_coordinate_or_reading_its_own_target_is_not_seeded() {
         let rhs = block(vec![copy_p(0), copy_p(1)]);
-        let seeded = initial_seed_rows(
+        let seeded = discrete_seeds(
             &rhs,
             &[scalar_slot_y(0), scalar_slot_p(1)],
             &[DiscreteRowRole::Equation, DiscreteRowRole::Equation],
             &[None, None],
-            &BTreeSet::from([0]),
-            &[],
         );
         assert!(seeded.is_empty(), "{seeded:?}");
     }

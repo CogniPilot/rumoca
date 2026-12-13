@@ -21,9 +21,21 @@ fn meta(name: &str, variability: &str) -> SimTraceVariableMeta {
 }
 
 /// A small trace with a missing sample, metadata for a channel it has and
-/// for one it has not, and optionally a certification profile.
+/// for one it has not, and optionally a certification profile and (with it)
+/// the experiment it ran under and its required channels, so a round trip
+/// covers every optional field present and absent.
 fn small_trace(profile: Option<TraceCertificationProfile>) -> SimTrace {
     SimTrace {
+        required_channels: profile
+            .as_ref()
+            .map(|_| vec!["x".to_string(), "y[1]".to_string()])
+            .unwrap_or_default(),
+        experiment: profile
+            .as_ref()
+            .map(|_| rumoca_sim::sim_trace_compare::TraceExperiment {
+                start_time: 0.0,
+                stop_time: 1.5,
+            }),
         model_name: Some("Small".to_string()),
         times: vec![0.0, 0.5, 1.0, 1.5],
         names: vec!["x".to_string(), "y[1]".to_string(), "y[2]".to_string()],
@@ -85,10 +97,13 @@ fn a_json_trace_round_trips_through_the_store_byte_for_byte() {
             std::fs::read(&rewritten).expect("rewritten"),
             std::fs::read(&original).expect("original")
         );
-        // A projection carries the metadata of its own channels only.
+        // A projection carries the metadata of its own channels only, and of
+        // the required channels only those its trace does not record (here
+        // none).
         let projected = store.project(&store.names).expect("project");
         let expected = SimTrace {
             variable_meta: Some(vec![meta("y[2]", "discrete")]),
+            required_channels: Vec::new(),
             ..trace
         };
         assert_eq!(json(&projected), json(&expected));
@@ -129,6 +144,8 @@ fn a_csv_reads_the_same_across_every_block_boundary() {
     let csv = temp.path().join("result.csv");
     std::fs::write(&csv, CSV).expect("write CSV");
     let expected = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("M".to_string()),
         times: vec![0.0, 0.1, 0.2, 0.3, 0.4],
         names: vec!["x".to_string(), "y[1]".to_string(), "y[2]".to_string()],
@@ -168,6 +185,8 @@ fn the_settled_row_rule_holds_across_block_boundaries() {
     write_pretty_json(
         &cached,
         &SimTrace {
+            required_channels: Vec::new(),
+            experiment: None,
             model_name: Some("Clocked".to_string()),
             times: vec![0.298, 0.3, 0.3, 0.299_999_999_999_999_9, 0.304],
             names: vec!["y".to_string()],
@@ -291,6 +310,8 @@ fn comparison_pair() -> (SimTrace, SimTrace) {
         .map(String::from)
         .to_vec();
     let omc = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("Pair".to_string()),
         times: times.clone(),
         names: names[..5].to_vec(),
@@ -305,6 +326,8 @@ fn comparison_pair() -> (SimTrace, SimTrace) {
         certification_profile: None,
     };
     let rumoca = SimTrace {
+        required_channels: Vec::new(),
+        experiment: None,
         model_name: Some("Pair".to_string()),
         times: times.clone(),
         names,

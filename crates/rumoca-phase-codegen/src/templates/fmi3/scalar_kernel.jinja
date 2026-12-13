@@ -82,6 +82,21 @@
 {#- The storage one output is written to: its target slot when a target list
     is given (a state start target in the solver vector, any other in
     `output`), else `output` at the output ordinal. -#}
+{%- macro publish_binding_parameter(index, value, binding_writes) %}
+{%- set write = binding_writes | selectattr("parameter", "equalto", index) | first | default(none) %}
+{%- if write %}
+#if defined(RMC_OWNED_ASSERTION_EPOCHS)
+    if (memcmp(&m->p[{{ index }}], &{{ value }}, sizeof(double)) != 0) {
+        m->rmc_assertion_entry_stale = true;
+{%- for receipt in write.receipts %}
+        m->rmc_assertion_receipts[{{ receipt }}] = false;
+{%- endfor %}
+    }
+#endif
+{%- endif %}
+    m->p[{{ index }}] = {{ value }};
+{%- endmacro %}
+
 {%- macro store_target(output, targets, index) -%}
 {%- if targets is none %}{{ output }}[{{ index }}]
 {%- elif targets[index].Y is defined %}m->y[{{ targets[index].Y.index }}]

@@ -30,17 +30,11 @@ env:
 
 # Prevent duplicate runs
 concurrency:
-  # A newer push supersedes the older run of the same PR, and a newer main push
-  # the older main run: only the newest main is measured. A PR whose base main
-  # run was superseded reads its MSL baseline as "not compared, rebase onto
-  # main" (.github/scripts/msl-main-baseline.mjs), not as a failure. A
-  # superseded main run's Pages deploy skips (deploy-pages checks main's head)
-  # or, if cancelled mid-deploy, is redone by the next green main. Tags and the
-  # pinned recovery keep a group of their own. A PR's group is named by its
-  # number, never by its branch: a fork PR from a branch called `main` must not
-  # share (and cancel) main's group.
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'v0.10.3' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || format('{0}-{1}', github.ref_name, github.sha) }}
-  cancel-in-progress: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
+  # Keep one measurement per main SHA so PRs can compare to their actual test
+  # merge parent. Supersede older runs of the same PR by PR number, including
+  # fork PRs. Deploy jobs check whether their source is still current.
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'v0.10.3' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   actions: read
@@ -1261,7 +1255,7 @@ jobs:
     # before running the trim/gate steps; a full run takes about 45 minutes on
     # cold GitHub runners. Keep explicit headroom here to avoid job-level
     # cancellation while tests are still progressing.
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -1986,21 +1980,11 @@ jobs:
               const parents = execFileSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { encoding: 'utf8' });
               sha = helper.testedMainSha(process.env.CI_SOURCE_SHA, parents);
               core.setOutput('sha', sha);
-              // A main whose CI completed without a usable snapshot is "not
-              // compared": the reason goes into the PR comment and the later
-              // comparison steps are skipped. Anything else still fails here.
-              const resolved = await helper.resolveTestedMainBaseline({
-                github, repo: context.repo, sha, resultsDir: 'target/msl/results', log: core.info,
+              const binding = await helper.findMainArtifact({
+                github, repo: context.repo, sha, log: core.info,
               });
-              if (resolved.available) {
-                core.setOutput('available', 'true');
-                core.setOutput('run-id', resolved.binding.runId);
-                core.setOutput('artifact-id', resolved.binding.artifactId);
-              } else {
-                core.notice(resolved.reason);
-                core.setOutput('available', 'false');
-                core.setOutput('reason', resolved.reason);
-              }
+              core.setOutput('run-id', binding.runId);
+              core.setOutput('artifact-id', binding.artifactId);
             } catch (error) {
               helper.writeBaselineFailure('target/msl/results', error.message, sha);
               core.setFailed(error.message);
@@ -2008,7 +1992,7 @@ jobs:
 
       - name: Download tested main MSL snapshot
         id: main-download
-        if: ${{ always() && github.event_name == 'pull_request' && steps.main-baseline.outcome == 'success' && steps.main-baseline.outputs.available == 'true' }}
+        if: ${{ always() && github.event_name == 'pull_request' && steps.main-baseline.outcome == 'success' }}
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ steps.main-baseline.outputs.artifact-id }}
@@ -2018,7 +2002,7 @@ jobs:
 
       - name: Validate tested main MSL snapshot
         id: main-validated
-        if: ${{ always() && github.event_name == 'pull_request' && steps.main-baseline.outcome == 'success' && steps.main-baseline.outputs.available == 'true' }}
+        if: ${{ always() && github.event_name == 'pull_request' && steps.main-baseline.outcome == 'success' }}
         uses: actions/github-script@v8
         env:
           MAIN_BASELINE_SHA: ${{ steps.main-baseline.outputs.sha }}
@@ -3176,6 +3160,9 @@ jobs:
       ((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && needs.detect-release-tag.outputs.is_release == 'true'))
     needs: [detect-release-tag, build-wasm]
     runs-on: ubuntu-24.04
+    concurrency:
+      group: deploy-pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

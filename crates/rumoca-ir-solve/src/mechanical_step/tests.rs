@@ -80,8 +80,12 @@ fn fixture() -> ComputeBlock {
 }
 
 fn plan(source: &ComputeBlock) -> Result<MechanicalStepPlan, MechanicalStepError> {
-    let pairs = CartesianPairPlan::checked(4, vec![[0, 2], [1, 3]], source)
-        .map_err(|e| refused(e.to_string()))?;
+    let pairs = CartesianPairPlan::checked(
+        4,
+        crate::index_runs::PairRuns::from_entries([[0, 2], [1, 3]]),
+        source,
+    )
+    .map_err(|e| refused(e.to_string()))?;
     MechanicalStepPlan::checked(pairs, 1, source)
 }
 
@@ -192,7 +196,12 @@ fn damping_requires_its_original_velocity_and_reaching_coefficient() {
 #[test]
 fn mechanical_admission_cannot_drop_a_kinematic_check_or_choose_another_owner() {
     let mut source = fixture();
-    let pairs = CartesianPairPlan::checked(4, vec![[0, 2], [1, 3]], &source).unwrap();
+    let pairs = CartesianPairPlan::checked(
+        4,
+        crate::index_runs::PairRuns::from_entries([[0, 2], [1, 3]]),
+        &source,
+    )
+    .unwrap();
     assert!(MechanicalStepPlan::checked(pairs.clone(), 0, &source).is_err());
     let ComputeNode::ScalarPrograms(rows) = &source.nodes[0] else {
         unreachable!()

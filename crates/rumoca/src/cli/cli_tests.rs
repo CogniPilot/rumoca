@@ -749,6 +749,7 @@ fn compile_target_flat_modelica_uses_flat_template_context() {
         Some(output.path().to_path_buf()),
         None,
         rumoca_ir_galec::package::EmissionPolicy::reviewable(),
+        None,
     )
     .expect("flat-modelica target should render");
 

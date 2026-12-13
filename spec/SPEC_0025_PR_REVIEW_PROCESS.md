@@ -22,7 +22,7 @@ mapped by this table.
 | §2 Spec/MLS       | "Spec / MLS Alignment"    |
 | §3 Risk/Design    | "Risk and Design Notes"   |
 | §4 Testing        | "Testing"                 |
-| §5 Size Budget    | "Code Size Budget"        |
+| §5 Size Budget    | "Code Size Budget (required)" |
 | §6 Reviewer Gate  | "Reviewer Checklist"      |
 
 ## Mandatory Rules
@@ -206,10 +206,10 @@ net_added_lines:
 
 | Rule | Why |
 |---|---|
-| The landed tip passed `cargo xtask verify gate --rev <tip> --coverage` (GATE_OK) before landing | Run CI's blocking checks and coverage on the committed tip before landing |
-| At least one approving review | Two-eyes on every merge |
+| Record the full landing SHA and its `GATE_OK` link from `cargo xtask verify gate --rev <tip> --coverage` | Verify before landing |
+| Link an approving review for that SHA | Independent review |
 | All CI checks passing | CI gates (incl. `architecture_hardening_test`, `spec_budget_test`) are the non-negotiables |
-| Capability PRs show Tier 1 evidence and source every parity number | SPEC_0033 §6a cadence must be checkable at review |
+| Capability PRs link Tier 1 focused suites and canary delta for that SHA, sourcing every parity number | SPEC_0033 §6a |
 | No unresolved conversations | Open threads = open questions |
 | Branch is up-to-date with target | Avoids merge-on-stale surprises |
 | Signed-off-by on every commit (`git commit -s`) | DCO compliance |

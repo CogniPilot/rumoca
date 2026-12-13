@@ -883,6 +883,7 @@ pub(super) fn crossed_roster_addition_entries<'a>(
         }
         if let Some(additions) = link.get("roster_additions").and_then(Value::as_array) {
             for addition in additions {
+                validate_roster_addition(addition)?;
                 models.insert(
                     roster_key(addition.get("model_name").unwrap_or(&Value::Null)),
                     addition,
@@ -1007,3 +1008,35 @@ mod per_model;
 use per_model::AccuracyInput;
 #[cfg(test)]
 mod tests;
+
+/// A reviewed boundary row that names its kind names a typed exception kind.
+/// A `reference_defect` row also carries its suspected OpenModelica bug as a
+/// typed record: the OMC version, the symptom, and where it shows. The typed
+/// reference_defect rows are the tracked list of suspected OMC bugs.
+fn validate_roster_addition(addition: &Value) -> Result<()> {
+    let model = addition.get("model_name").unwrap_or(&Value::Null);
+    let Some(kind) = addition.get("kind") else {
+        return Ok(());
+    };
+    let kind = kind.as_str().unwrap_or_default();
+    let parsed = rumoca_msl_quality::TraceExceptionKind::parse(kind);
+    ensure!(
+        parsed.is_some(),
+        "reference boundary row {model}: unknown kind `{kind}`"
+    );
+    if parsed == Some(rumoca_msl_quality::TraceExceptionKind::ReferenceDefect) {
+        let bug = addition.get("omc_suspected_bug");
+        for key in ["omc_version", "symptom", "where"] {
+            let present = bug
+                .and_then(|bug| bug.get(key))
+                .and_then(Value::as_str)
+                .is_some_and(|text| !text.trim().is_empty());
+            ensure!(
+                present,
+                "reference boundary row {model} is a reference_defect without \
+                 omc_suspected_bug.{key}"
+            );
+        }
+    }
+    Ok(())
+}

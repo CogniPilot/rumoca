@@ -37,7 +37,7 @@
   logs no fallback or fault report: it keeps its reports in the instance's
   `rmc_lane_status` for `rmc_lane_report` (SPEC_0044 ME-PROJ-003).
 -#}
-{%- from "fmi-c-kernel.jinja" import device_qualifier, scalar_op, store_range, store_target, c_string, projection_lu_kernel, shared_prefix, shared_symbol, linear_solve_kernel %}
+{%- from "fmi-c-kernel.jinja" import device_qualifier, scalar_op, store_range, store_target, c_string, projection_lu_kernel, shared_prefix, shared_symbol, linear_solve_kernel, publish_binding_parameter %}
 {%- from "fmi-typed-functions.jinja" import functions as typed_functions, function_prototypes as typed_function_prototypes %}
 
 {%- macro c_array(name, type, values, device=false) -%}{%- set q = device_qualifier(device) %}
@@ -2938,18 +2938,7 @@ static {{ prefix }}Status rmc_refresh_trial_derivative(ModelInstance* m, size_t 
 {{ scalar_op(op, "binding_output", "-1", device=device) }}
 {%- endfor %}
 {%- for row in execution.parameter_rows + execution.quotient_seed_rows %}{% set target = targets[row] %}
-{%- set write = binding_writes | selectattr("parameter", "equalto", target.P.index) | first | default(none) %}
-{%- if write %}
-#if defined(RMC_OWNED_ASSERTION_EPOCHS)
-    if (memcmp(&m->p[{{ target.P.index }}], &binding_output[{{ row }}], sizeof(double)) != 0) {
-        m->rmc_assertion_entry_stale = true;
-{%- for receipt in write.receipts %}
-        m->rmc_assertion_receipts[{{ receipt }}] = false;
-{%- endfor %}
-    }
-#endif
-{%- endif %}
-    m->p[{{ target.P.index }}] = binding_output[{{ row }}];
+{{- publish_binding_parameter(target.P.index, "binding_output[" ~ row ~ "]", binding_writes) }}
 {%- endfor %}
 {%- if execution.state_start_rows|length > 0 %}
     if (initializing) {

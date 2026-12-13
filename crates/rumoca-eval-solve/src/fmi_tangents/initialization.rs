@@ -66,7 +66,7 @@ pub(super) fn derive(
     let given = init
         .given_state_indices()
         .iter()
-        .copied()
+        .map(|[index]| index)
         .collect::<BTreeSet<_>>();
     if relation.targets.iter().any(|target| given.contains(target)) {
         return Err(FmiTangentPlanError::Contract(

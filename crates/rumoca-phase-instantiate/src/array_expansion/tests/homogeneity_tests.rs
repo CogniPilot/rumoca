@@ -78,8 +78,9 @@ fn nested_class_modification_keeps_scalar_expansion() {
     // non-`each` nested class modification is rewritten per element by
     // `index_nested_modification_for_element`, so the gate refuses the family.
     //
-    // This particular modification happens to be index-independent, so the
-    // refusal is conservative rather than necessary — see SPEC_0032 §1.
+    // Without `each` the nested value gives one value per element (MLS
+    // §7.2.5), so element `k` really does get `R = k` and the refusal is
+    // necessary. A scalar value there is refused as EI038.
     const SOURCE: &str = r"
         model Inner
             parameter Real R = 1.0;
@@ -88,7 +89,7 @@ fn nested_class_modification_keeps_scalar_expansion() {
             Inner sub;
         end Cell;
         model Stack
-            Cell c[3](sub(R = 2.0));
+            Cell c[3](sub(R = {1.0, 2.0, 3.0}));
         end Stack;
     ";
     let compact = instantiate(SOURCE, "Stack", true);
@@ -100,9 +101,11 @@ fn nested_class_modification_keeps_scalar_expansion() {
             .values()
             .find(|data| data.qualified_name.to_flat_string() == path)
             .unwrap_or_else(|| panic!("missing {path}"));
+        let expected = format!("{index}.0");
         assert!(
-            format!("{:?}", data.binding).contains("2.0"),
-            "expected {path} to bind 2.0"
+            format!("{:?}", data.binding).contains(&expected),
+            "expected {path} to bind {expected}: {:?}",
+            data.binding
         );
     }
 }

@@ -69,10 +69,12 @@ impl NativeFmiLsPackage {
         let Self {
             package, component, ..
         } = self;
-        package.publish(
-            BTreeMap::from([("component".to_owned(), component.into_bytes())]),
-            output,
-        )
+        package
+            .publish(
+                BTreeMap::from([("component".to_owned(), component.into_bytes())]),
+                output,
+            )
+            .map(drop)
     }
 }
 

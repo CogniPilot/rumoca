@@ -379,6 +379,19 @@ impl<'dae> DaeView<'dae> {
         })
     }
 
+    /// The channels a simulation trace of this model must record: every scalar
+    /// of each source (not generated) variable whose role is State or Output,
+    /// by this model's own scalar naming.
+    pub fn required_trace_channels(self) -> Vec<String> {
+        self.variables()
+            .filter(|(_, variable)| {
+                matches!(variable.role(), VariableRole::State | VariableRole::Output)
+                    && variable.origin() == VariableOrigin::Source
+            })
+            .flat_map(|(_, variable)| variable.scalar_names())
+            .collect()
+    }
+
     #[inline]
     pub fn expression(self, id: ExprId<'dae>) -> Option<ExpressionView<'dae>> {
         let index = id.index() as usize;

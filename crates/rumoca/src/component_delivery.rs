@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::packaging::PreparedTargetPackage;
+use crate::packaging::{PreparedTargetPackage, PublishedPackage};
 
 /// The one compiled slot a delivered package declares.
 fn single_slot(prepared: &PreparedTargetPackage) -> Result<String> {
@@ -23,7 +23,7 @@ fn single_slot(prepared: &PreparedTargetPackage) -> Result<String> {
 /// [`single_slot`] and the publication is `publish_wasm_component`, which the
 /// tests cover.
 #[cfg_attr(coverage_nightly, coverage(off))]
-pub(crate) fn deliver(prepared: PreparedTargetPackage, output: &Path) -> Result<()> {
+pub(crate) fn deliver(prepared: PreparedTargetPackage, output: &Path) -> Result<PublishedPackage> {
     let slot = single_slot(&prepared)?;
     let scratch = tempfile::Builder::new()
         .prefix("rumoca-component-delivery-")

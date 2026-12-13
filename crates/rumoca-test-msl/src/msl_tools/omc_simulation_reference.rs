@@ -1123,7 +1123,28 @@ fn omc_result_can_produce_trace(result: &SimModelResult) -> bool {
 }
 
 fn rumoca_model_is_trace_candidate(result: &SimModelResult) -> bool {
-    result.rumoca_status.as_deref() == Some("sim_ok")
+    is_trace_candidate(result.rumoca_status.as_deref())
+}
+
+/// Simulation status that admits a model to the comparator's candidate cohort.
+pub fn is_trace_candidate(status: Option<&str>) -> bool {
+    status == Some("sim_ok")
+}
+
+/// Count the shapes of the channels retained in the report's model metrics.
+pub fn trace_shape_counts<'a>(
+    metrics: impl IntoIterator<Item = &'a ModelDeviationMetric>,
+) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for channel in metrics
+        .into_iter()
+        .flat_map(|metric| &metric.worst_variables)
+    {
+        *counts
+            .entry(channel.shape.as_str().to_string())
+            .or_default() += 1;
+    }
+    counts
 }
 
 fn resolve_declared_omc_trace_path(

@@ -33,7 +33,7 @@ pub struct ScalarEventProfile {
     /// Per root output: whether and how it is evaluated in Event Mode.
     roots: Vec<ScalarEventRoot>,
     has_quotient_memory: bool,
-    /// Discrete equation rows seeded before the first algebraic refresh, in
+    /// Initialization updates and discrete equations before the first refresh, in
     /// issued dependency order (initial_seed_rows.rs), with their P targets.
     seed_rows: Vec<crate::InitialSeedRow>,
     /// Literals to restore when a host can write the entire parameter vector.
@@ -163,9 +163,15 @@ struct PreLane {
 }
 
 fn seed_rows(problem: &SolveProblem) -> Result<Vec<crate::InitialSeedRow>, &'static str> {
-    let rows = problem.initial_seed_discrete_rows();
+    let rows = problem.initial_seed_rows();
     if rows.iter().any(|seed| {
-        !matches!(problem.discrete.update_targets.get(seed.row),
+        let targets = match seed.source {
+            crate::InitialSeedSource::InitializationUpdate => {
+                problem.initialization.update_targets()
+            }
+            crate::InitialSeedSource::DiscreteEquation => &problem.discrete.update_targets,
+        };
+        !matches!(targets.get(seed.row),
             Some(ScalarSlot::P { index, .. }) if *index == seed.target)
     }) {
         return Err("an initial seed row must target a parameter slot");

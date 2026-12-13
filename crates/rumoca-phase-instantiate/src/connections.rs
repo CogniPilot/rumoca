@@ -1421,6 +1421,43 @@ mod tests {
     }
 
     #[test]
+    fn instantiate_refuses_connecting_slices_with_different_shapes() {
+        let source = "
+model RangeMismatch
+  connector Port
+    Real v;
+    flow Real i;
+  end Port;
+  Port a[3];
+  Port b[3];
+equation
+  connect(a[1:2], b[1:3]);
+end RangeMismatch;
+";
+        let name = "RangeMismatch.mo";
+        let stored = rumoca_phase_parse::parse_to_ast(source, name).expect("parse fixture");
+        let mut tree = ast::ClassTree::from_parsed(stored);
+        tree.source_map.add(name, source);
+        let resolved = rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree))
+            .expect("resolve the connect endpoints");
+        let Err(error) = crate::instantiate(resolved, "RangeMismatch") else {
+            panic!("connections between different slice shapes must be refused");
+        };
+        let InstantiateError::ArrayDimMismatch {
+            name,
+            expected,
+            found,
+            ..
+        } = *error
+        else {
+            panic!("expected a connection shape diagnostic, got {error}");
+        };
+        assert_eq!(name, "connect");
+        assert_eq!(expected, "[2]");
+        assert_eq!(found, "[3]");
+    }
+
+    #[test]
     fn empty_connection_ranges_produce_empty_scalar_views() {
         let empty_range = make_range_expr(make_integer_terminal("1"), make_integer_terminal("0"));
         assert_eq!(

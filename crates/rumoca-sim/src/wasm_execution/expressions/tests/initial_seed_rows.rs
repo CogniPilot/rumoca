@@ -35,16 +35,17 @@ fn the_portable_backend_seeds_an_input_fixed_discrete_row_at_initialization() {
     ));
     let runtime =
         rumoca_solver::SolveRuntime::new_with_execution_backend(model, Some(backend)).unwrap();
-    assert!(
-        !model.problem.initial_seed_discrete_rows().is_empty(),
-        "the fixture has a seeded row"
-    );
+    let seed = model
+        .problem
+        .initial_seed_rows()
+        .into_iter()
+        .find(|row| row.source == rumoca_ir_solve::InitialSeedSource::DiscreteEquation)
+        .expect("the fixture has a seeded discrete equation");
     let mut y = model.initial_y.to_vec();
     let mut p = model.parameters.to_vec();
     runtime
         .settle_initialization_system(&mut y, &mut p, 0.0, 1e-9, 32)
         .expect("initialization settles through the portable backend");
     // `k2 = k` holds before `y = p[k2]` is read: the seeded target carries 3.
-    let seed = model.problem.initial_seed_discrete_rows()[0];
     assert_eq!(p[seed.target], 3.0);
 }

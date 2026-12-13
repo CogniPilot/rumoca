@@ -178,7 +178,10 @@ use model_roles::{
     ModelRoles, analyze_model_roles, apply_clocked_partition_roles, is_predefined_clock_variable,
 };
 pub(super) use model_roles::{is_external_input, is_public_causality_root};
-pub(in crate::construction) use multi_output_equations::MultiOutputEquationPlan;
+pub(in crate::construction) use multi_output_equations::{
+    ConditionalBranchValue, ConditionalMultiOutput, MultiOutputEquationPlan, PackedReceiver,
+    conditional_multi_output,
+};
 use multi_output_equations::{analyze_declarative_function_call, analyze_multi_output_equations};
 use parameter_bindings::ParameterBindings;
 #[cfg(test)]

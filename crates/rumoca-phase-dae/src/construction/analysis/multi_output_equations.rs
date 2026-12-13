@@ -10,6 +10,18 @@ pub(in crate::construction) struct MultiOutputEquationPlan {
     /// The whole records that receive one record-valued result: each leaf
     /// coordinate reads its field projection of the result.
     pub(in crate::construction) records: Vec<MultiOutputRecord>,
+    /// The checked shape of each retained receiver of a conditional row
+    /// (#1017), in result-ordinal order: the row selects one packed array of
+    /// every receiver's Real scalars. Empty for every other row.
+    pub(in crate::construction) packed: Vec<PackedReceiver>,
+}
+
+/// The shape a receiver of a conditional multi-output row takes from, and
+/// gives back to, the packed selection of Real scalars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::construction) enum PackedReceiver {
+    Scalar,
+    Vector(usize),
 }
 
 /// One whole record receiving the record-valued result at `ordinal`.
@@ -159,15 +171,246 @@ pub(super) fn analyze_multi_output_equations(
 ) -> Result<HashMap<usize, MultiOutputEquationPlan>, ToDaeError> {
     let mut plans = HashMap::new();
     for (row, equation) in equations.iter().enumerate() {
-        let Some(source) = multi_output_equation(equation) else {
+        let plan = if let Some(source) = multi_output_equation(equation) {
+            validate_multi_output_equation(flat, roles, states, shapes, source, initialization)?
+        } else if let Some(conditional) = conditional_multi_output(equation) {
+            validate_conditional_multi_output(
+                &conditional,
+                (flat, roles, states, shapes, initialization),
+            )?
+        } else {
             continue;
         };
-        plans.insert(
-            row,
-            validate_multi_output_equation(flat, roles, states, shapes, source, initialization)?,
-        );
+        plans.insert(row, plan);
     }
     Ok(plans)
+}
+
+/// One branch value of a conditional multi-output row: a call, or one value
+/// per receiver.
+pub(in crate::construction) enum ConditionalBranchValue<'flat> {
+    Call {
+        function: &'flat rumoca_core::Reference,
+        arguments: &'flat [Expression],
+        span: Span,
+    },
+    Values(&'flat [Expression]),
+}
+
+/// A run-time if-equation whose branches define the receivers of a
+/// multi-output call (#1017): `if c1 then (r) - v1 elseif ... else (r) - vN`,
+/// one receiver tuple in every branch.
+pub(in crate::construction) struct ConditionalMultiOutput<'flat> {
+    pub(in crate::construction) receivers: &'flat [Expression],
+    pub(in crate::construction) branches: Vec<(&'flat Expression, ConditionalBranchValue<'flat>)>,
+    pub(in crate::construction) fallback: ConditionalBranchValue<'flat>,
+    pub(in crate::construction) span: Span,
+}
+
+/// The conditional multi-output row `equation` is, if any.
+pub(in crate::construction) fn conditional_multi_output(
+    equation: &flat::Equation,
+) -> Option<ConditionalMultiOutput<'_>> {
+    let Expression::If {
+        branches,
+        else_branch,
+        ..
+    } = &equation.residual
+    else {
+        return None;
+    };
+    let (receivers, fallback) = conditional_branch(else_branch)?;
+    let branches = branches
+        .iter()
+        .map(|(condition, residual)| {
+            // Flatten writes every branch with the one aligned receiver tuple.
+            let (elements, value) = conditional_branch(residual)?;
+            (elements == receivers).then_some((condition, value))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let calls = branches
+        .iter()
+        .map(|(_, value)| value)
+        .chain(std::iter::once(&fallback))
+        .any(|value| matches!(value, ConditionalBranchValue::Call { .. }));
+    calls.then_some(ConditionalMultiOutput {
+        receivers,
+        branches,
+        fallback,
+        span: equation.span,
+    })
+}
+
+/// One branch residual `(r) - value` of a conditional multi-output row.
+fn conditional_branch(
+    residual: &Expression,
+) -> Option<(&[Expression], ConditionalBranchValue<'_>)> {
+    let Expression::Binary {
+        op: OpBinary::Sub,
+        lhs,
+        rhs,
+        ..
+    } = residual
+    else {
+        return None;
+    };
+    let Expression::Tuple { elements, .. } = lhs.as_ref() else {
+        return None;
+    };
+    let value = match rhs.as_ref() {
+        Expression::FunctionCall {
+            name,
+            args,
+            is_constructor: false,
+            span,
+        } => ConditionalBranchValue::Call {
+            function: name,
+            arguments: args,
+            span: *span,
+        },
+        Expression::Tuple {
+            elements: values, ..
+        } if values.len() == elements.len() => ConditionalBranchValue::Values(values),
+        _ => return None,
+    };
+    Some((elements, value))
+}
+
+/// The plan of a conditional multi-output row: every call branch must plan
+/// the same receivers, each a Real scalar or vector variable, so one packed
+/// array of Real scalars carries every receiver's value (see
+/// `packed_receivers`). The first call branch's plan is the row's.
+fn validate_conditional_multi_output(
+    conditional: &ConditionalMultiOutput<'_>,
+    (flat, roles, states, shapes, initialization): (
+        &flat::Model,
+        &HashMap<VarName, PlannedRole>,
+        &HashSet<VarName>,
+        &FunctionShapeAnalysis,
+        bool,
+    ),
+) -> Result<MultiOutputEquationPlan, ToDaeError> {
+    let validate = |source| {
+        validate_multi_output_equation(flat, roles, states, shapes, source, initialization)
+    };
+    let values = conditional
+        .branches
+        .iter()
+        .map(|(_, value)| value)
+        .chain(std::iter::once(&conditional.fallback));
+    let mut plan: Option<MultiOutputEquationPlan> = None;
+    for value in values {
+        let ConditionalBranchValue::Call {
+            function,
+            arguments,
+            span,
+        } = value
+        else {
+            continue;
+        };
+        let branch_plan = validate(MultiOutputEquationSource {
+            receivers: conditional.receivers,
+            function,
+            arguments,
+            span: *span,
+        })?;
+        match &plan {
+            Some(first) if first.outputs != branch_plan.outputs => {
+                return Err(ToDaeError::unsupported_flat(
+                    "multi-output if-equation",
+                    "the branches' calls define different receivers".to_string(),
+                    conditional.span,
+                ));
+            }
+            Some(_) => {}
+            None => plan = Some(branch_plan),
+        }
+    }
+    let Some(mut plan) = plan else {
+        return Err(ToDaeError::unsupported_flat(
+            "multi-output if-equation",
+            "no branch of the row is a call".to_string(),
+            conditional.span,
+        ));
+    };
+    plan.packed = packed_receivers(conditional, &plan, flat, shapes)?;
+    Ok(plan)
+}
+
+/// The packed shape of every retained receiver of a conditional row, checked
+/// before anything is constructed: each must be a Real scalar or vector
+/// variable. Other receivers (records, other scalar types, higher ranks) are
+/// refused here rather than coerced into the packed array.
+fn packed_receivers(
+    conditional: &ConditionalMultiOutput<'_>,
+    plan: &MultiOutputEquationPlan,
+    flat: &flat::Model,
+    shapes: &FunctionShapeAnalysis,
+) -> Result<Vec<PackedReceiver>, ToDaeError> {
+    let refuse = |detail: String| {
+        ToDaeError::unsupported_flat("multi-output if-equation", detail, conditional.span)
+    };
+    if !plan.records.is_empty() {
+        return Err(refuse(
+            "a run-time if-equation cannot yet select a record receiver".to_string(),
+        ));
+    }
+    // The branches that give the receivers' values directly; a call branch's
+    // results were checked against the receivers with the plan.
+    let value_branches = conditional
+        .branches
+        .iter()
+        .map(|(_, value)| value)
+        .chain(std::iter::once(&conditional.fallback))
+        .filter_map(|value| match value {
+            ConditionalBranchValue::Values(values) => Some(*values),
+            ConditionalBranchValue::Call { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    let mut packed = Vec::new();
+    for (ordinal, (receiver, target)) in conditional.receivers.iter().zip(&plan.outputs).enumerate()
+    {
+        let Some(target) = target else {
+            continue;
+        };
+        let real = flat.variables.get(target).is_some_and(|variable| {
+            effective_variable_scalar_type(flat, variable) == Some(dae::ScalarType::Real)
+        });
+        if !real {
+            return Err(refuse(format!(
+                "a run-time if-equation can only select Real receivers, and `{target}` is not Real"
+            )));
+        }
+        let shape = shapes.expression_shape(receiver, shapes.model_values())?;
+        // Every value a branch gives this receiver has the receiver's shape,
+        // so packing reads every element of it and nothing beyond it.
+        for values in &value_branches {
+            let value_shape = match values.get(ordinal) {
+                Some(value) => shapes.expression_shape(value, shapes.model_values())?,
+                None => return Err(refuse(format!("a branch gives `{target}` no value"))),
+            };
+            if value_shape != shape {
+                return Err(refuse(format!(
+                    "a branch gives `{target}` a value of shape {value_shape:?}, but `{target}` has shape {shape:?}"
+                )));
+            }
+        }
+        packed.push(match shape.as_slice() {
+            [] => PackedReceiver::Scalar,
+            [0] => {
+                return Err(refuse(format!(
+                    "a run-time if-equation cannot yet select the empty receiver `{target}`"
+                )));
+            }
+            [size] => PackedReceiver::Vector(*size as usize),
+            _ => {
+                return Err(refuse(format!(
+                    "a run-time if-equation cannot yet select receiver `{target}` of rank 2 or more"
+                )));
+            }
+        });
+    }
+    Ok(packed)
 }
 
 struct MultiOutputEquationSource<'source> {
@@ -207,9 +450,10 @@ fn multi_output_equation(equation: &flat::Equation) -> Option<MultiOutputEquatio
     })
 }
 
-/// MLS §12.4.3 evaluates the call once. The canonical DAE currently owns one
-/// ordinal projection per retained result, which can repeat evaluation; that
-/// representation is equivalent only for a side-effect-free body.
+/// MLS §12.4.3 evaluates the call once. Every retained result is a projection
+/// of one call occurrence, and Solve lowers the projections of one occurrence
+/// together with one call site; an impure body is still refused until every
+/// backend is shown to keep that single evaluation.
 fn require_single_evaluation(
     function: &rumoca_core::Function,
     name: &rumoca_core::Reference,
@@ -333,6 +577,7 @@ fn validate_multi_output_equation(
         outputs,
         records,
         selected_sizes,
+        packed: Vec::new(),
     })
 }
 

@@ -888,7 +888,7 @@ pub struct TensorConcatenateSource {
     pub dimensions: Box<[u32]>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TensorInputKind {
     Y,
     P,

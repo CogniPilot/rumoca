@@ -1,0 +1,517 @@
+//! The prior product inventory of a compiler invocation.
+//!
+//! Selection is keyed before parsing, and the publisher records the actual paths.
+//! A filename alone never establishes ownership of a loose output file.
+
+#[cfg(all(test, feature = "scheduled-sim", feature = "fmu-packaging"))]
+mod tests;
+
+use std::fs::{self, File};
+#[cfg(feature = "scheduled-sim")]
+use std::io::Write;
+use std::io::{self, Read};
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+use std::path::Component;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+use tempfile::NamedTempFile;
+
+const RECORD_DIRECTORY: &str = ".rumoca-products";
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum ProductKind {
+    File,
+    #[cfg(feature = "fmu-packaging")]
+    Package,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Product {
+    pub(crate) path: PathBuf,
+    kind: ProductKind,
+    digest: [u8; 20],
+}
+
+impl Product {
+    fn present(&self) -> Result<bool> {
+        if let Ok(resolved) = self.path.canonicalize()
+            && resolved != self.path
+        {
+            return foreign(&self.path);
+        }
+        let actual = match self.kind {
+            ProductKind::File => file_digest(&self.path)?,
+            #[cfg(feature = "fmu-packaging")]
+            ProductKind::Package => package_digest(&self.path)?,
+        };
+        match actual {
+            Some(actual) if actual == self.digest => Ok(true),
+            Some(_) => foreign(&self.path),
+            None => Ok(false),
+        }
+    }
+
+    fn remove(&self) -> Result<()> {
+        let result = match self.kind {
+            ProductKind::File => fs::remove_file(&self.path),
+            #[cfg(feature = "fmu-packaging")]
+            ProductKind::Package => fs::remove_dir_all(&self.path),
+        };
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error)
+                .with_context(|| format!("Invalidate compiler output '{}'", self.path.display())),
+        }
+    }
+}
+
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+pub(crate) struct OutputRecord {
+    scope: PathBuf,
+    named_file: Option<PathBuf>,
+    receipt: PathBuf,
+    lock: PathBuf,
+    lease: Option<File>,
+}
+
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+impl OutputRecord {
+    #[cfg(feature = "scheduled-sim")]
+    pub(crate) fn file(path: &Path) -> Result<Self> {
+        let path = absolute(path)?;
+        let scope = parent(&path)?.to_owned();
+        let state = scope.join(RECORD_DIRECTORY);
+        let key = key([b"file", path.as_os_str().as_encoded_bytes()]);
+        Self::open(scope, Some(path), state, &key, &key)
+    }
+
+    #[cfg(feature = "scheduled-sim")]
+    pub(crate) fn target(
+        source: &Path,
+        target: &str,
+        model: Option<&str>,
+        output: Option<&Path>,
+    ) -> Result<Self> {
+        let source = absolute(source)?;
+        let (selection, name): (&[u8], &[u8]) = match model {
+            Some(name) => (b"explicit-model", name.as_bytes()),
+            None => (b"inferred-model", b""),
+        };
+        Self::target_scope(
+            output,
+            &[
+                source.as_os_str().as_encoded_bytes(),
+                target.as_bytes(),
+                selection,
+                name,
+            ],
+        )
+    }
+
+    #[cfg(feature = "fmu-packaging")]
+    pub(crate) fn package(output: &Path, target: &str, model: &str) -> Result<Self> {
+        Self::target_scope(
+            Some(output),
+            &[b"package-api", target.as_bytes(), model.as_bytes()],
+        )
+    }
+
+    fn target_scope(output: Option<&Path>, identity: &[&[u8]]) -> Result<Self> {
+        let scope = absolute(output.unwrap_or_else(|| Path::new(".")))?;
+        let state = scope.join(RECORD_DIRECTORY);
+        let scope_bytes = scope.as_os_str().as_encoded_bytes();
+        let prefix: [&[u8]; 2] = [b"target", scope_bytes];
+        let lock = key(prefix);
+        let key = key(prefix.into_iter().chain(identity.iter().copied()));
+        Self::open(scope, None, state, &key, &lock)
+    }
+
+    fn open(
+        scope: PathBuf,
+        named_file: Option<PathBuf>,
+        state: PathBuf,
+        key: &str,
+        lock: &str,
+    ) -> Result<Self> {
+        let lock = state.join(format!("{lock}.lock"));
+        let lease =
+            if named_file.is_some() || (directory_exists(&scope)? && directory_exists(&state)?) {
+                Some(lock_record(&lock)?)
+            } else {
+                None
+            };
+        Ok(Self {
+            scope,
+            named_file,
+            receipt: state.join(format!("{key}.json")),
+            lock,
+            lease,
+        })
+    }
+
+    pub(crate) fn invalidate(&self) -> Result<()> {
+        // A target with no ledger at admission cannot invalidate a receipt
+        // another publisher creates in the meantime.
+        if self.lease.is_none() {
+            return Ok(());
+        }
+        check_regular_file(&self.receipt)?;
+        let products = match fs::read(&self.receipt) {
+            Ok(bytes) => serde_json::from_slice::<Vec<Product>>(&bytes).with_context(|| {
+                format!("Read compiler product record '{}'", self.receipt.display())
+            })?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error.into()),
+        };
+        self.remove_products(&products)?;
+        if let Some(path) = &self.named_file {
+            require_absent(path)?;
+        }
+        Ok(())
+    }
+
+    fn record(&self, products: &[Product]) -> Result<()> {
+        for product in products {
+            self.validate_scope(&product.path)?;
+            if !product.present()? {
+                bail!(
+                    "Published compiler product '{}' is missing",
+                    product.path.display()
+                );
+            }
+        }
+        write_record(&self.receipt, products)
+    }
+
+    pub(crate) fn finish(&self, products: &[Product]) -> Result<()> {
+        if let Err(error) = self.record(products) {
+            self.remove_products(products)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn publish_target(
+        &self,
+        output: &Path,
+        publish: impl FnOnce(&Path) -> Result<Vec<Product>>,
+    ) -> Result<Vec<Product>> {
+        let _lease = if self.lease.is_some() {
+            None
+        } else if directory_exists(&self.scope)? {
+            let lease = lock_record(&self.lock)?;
+            if check_regular_file(&self.receipt)? {
+                bail!(
+                    "Compiler product record '{}' appeared while compiling",
+                    self.receipt.display()
+                );
+            }
+            Some(lease)
+        } else {
+            return self.publish_new_scope(output, publish);
+        };
+        let products = publish(output)?;
+        self.finish(&products)?;
+        Ok(products)
+    }
+
+    fn publish_new_scope(
+        &self,
+        output: &Path,
+        publish: impl FnOnce(&Path) -> Result<Vec<Product>>,
+    ) -> Result<Vec<Product>> {
+        let output = absolute(output)?;
+        if output != self.scope {
+            bail!("A fresh compiler output requires its own product record scope");
+        }
+        let output_parent = parent(&output)?;
+        let mut staging_parent = output_parent;
+        while !directory_exists(staging_parent)? {
+            staging_parent = parent(staging_parent)?;
+        }
+        let stage = tempfile::Builder::new()
+            .prefix(".rumoca-target-")
+            .tempdir_in(staging_parent)
+            .context("Stage fresh compiler output on the destination filesystem")?;
+        let staged_output = stage.path().join("output");
+        let staged_receipt = staged_output.join(self.receipt.strip_prefix(&self.scope)?);
+        // The private stage publishes its products and receipt in one rename.
+        fs::create_dir_all(parent(&staged_receipt)?)?;
+        let mut products = publish(&staged_output)?;
+        for product in &mut products {
+            if !product.present()? {
+                bail!(
+                    "Staged compiler product '{}' is missing",
+                    product.path.display()
+                );
+            }
+            product.path = output.join(product.path.strip_prefix(&staged_output)?);
+            self.validate_scope(&product.path)?;
+        }
+        write_record(&staged_receipt, &products)?;
+        fs::create_dir_all(output_parent)?;
+        install_staged_path(&staged_output, &output)?;
+        Ok(products)
+    }
+
+    #[cfg(feature = "scheduled-sim")]
+    pub(crate) fn publish_named(&self, bytes: &[u8]) -> Result<()> {
+        let path = self
+            .named_file
+            .as_deref()
+            .context("Missing single-file destination")?;
+        self.finish(&[publish_file(path, bytes)?])
+    }
+
+    fn remove_products(&self, products: &[Product]) -> Result<()> {
+        for product in products {
+            self.validate_scope(&product.path)?;
+        }
+        discard_products(products)
+    }
+
+    fn validate_scope(&self, path: &Path) -> Result<()> {
+        let in_scope = match &self.named_file {
+            Some(named) => path == named,
+            None => path != self.scope && path.starts_with(&self.scope),
+        };
+        if !in_scope || path.components().any(|part| part == Component::ParentDir) {
+            bail!(
+                "Compiler product '{}' is outside its output scope",
+                path.display()
+            );
+        }
+        check_record_boundary(&self.scope, path)
+    }
+}
+
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+fn directory_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(_) => bail!(
+            "Compiler product scope '{}' is not a directory",
+            path.display()
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+fn lock_record(lock: &Path) -> Result<File> {
+    let state = parent(lock)?;
+    fs::create_dir_all(state)
+        .with_context(|| format!("Create compiler product records in '{}'", state.display()))?;
+    directory_exists(state)?;
+    check_regular_file(lock)?;
+    let lease = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock)?;
+    lease.lock().context("Lock compiler product record")?;
+    Ok(lease)
+}
+
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+fn write_record(receipt: &Path, products: &[Product]) -> Result<()> {
+    let mut staged = NamedTempFile::new_in(parent(receipt)?)?;
+    serde_json::to_writer(&mut staged, products)?;
+    staged
+        .persist(receipt)
+        .context("Publish compiler product record")?;
+    Ok(())
+}
+
+#[cfg(feature = "fmu-packaging")]
+pub(crate) fn record_package_archive(contents: &Path, destination: &Path) -> Result<Product> {
+    Ok(Product {
+        path: absolute(destination)?,
+        kind: ProductKind::File,
+        digest: file_digest(contents)?.context("Staged archive is missing")?,
+    })
+}
+
+#[cfg(feature = "fmu-packaging")]
+pub(crate) fn record_package_root(contents: &Path, destination: &Path) -> Result<Product> {
+    Ok(Product {
+        path: absolute(destination)?,
+        kind: ProductKind::Package,
+        digest: package_digest(contents)?.context("Package to record is missing")?,
+    })
+}
+
+#[cfg(feature = "fmu-packaging")]
+fn package_digest(root: &Path) -> Result<Option<[u8; 20]>> {
+    match fs::symlink_metadata(root) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return foreign(root),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let mut digest = Sha1::new();
+    for entry in walkdir::WalkDir::new(root).min_depth(1).sort_by_file_name() {
+        let entry = entry?;
+        let path = entry.path();
+        let relative = path.strip_prefix(root)?;
+        update_key(&mut digest, relative.as_os_str().as_encoded_bytes());
+        if entry.file_type().is_dir() {
+            update_key(&mut digest, b"dir");
+        } else {
+            let bytes = file_digest(path)?.context("Package changed while being read")?;
+            update_key(&mut digest, &bytes);
+        }
+    }
+    Ok(Some(digest.finalize().into()))
+}
+
+#[cfg(feature = "scheduled-sim")]
+pub(crate) fn publish_file(path: &Path, bytes: &[u8]) -> Result<Product> {
+    let path = absolute(path)?;
+    require_absent(&path)?;
+    let builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::PermissionsExt;
+        let mut builder = builder;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+        builder
+    };
+    let mut staged = builder.tempfile_in(parent(&path)?)?;
+    staged.write_all(bytes)?;
+    staged
+        .persist_noclobber(&path)
+        .with_context(|| format!("Publish compiler output '{}'", path.display()))?;
+    Ok(Product {
+        path,
+        kind: ProductKind::File,
+        digest: Sha1::digest(bytes).into(),
+    })
+}
+
+pub(crate) fn require_absent(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => foreign(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("Inspect output '{}'", path.display())),
+    }
+}
+
+pub(crate) fn require_target_destination_absent(scope: &Path, path: &Path) -> Result<()> {
+    let scope = absolute(scope)?;
+    let resolved = absolute(path)?;
+    if resolved == scope || !resolved.starts_with(&scope) {
+        bail!(
+            "Compiler product '{}' is outside its output scope",
+            path.display()
+        );
+    }
+    check_record_boundary(&scope, &resolved)?;
+    require_absent(&resolved)
+}
+
+fn check_record_boundary(scope: &Path, product: &Path) -> Result<()> {
+    if product.starts_with(scope.join(RECORD_DIRECTORY)) {
+        bail!(
+            "Compiler product '{}' overlaps the product record directory",
+            product.display()
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn install_staged_path(source: &Path, target: &Path) -> Result<()> {
+    let mut path = tempfile::TempPath::try_from_path(source)?;
+    // The staging directory retains responsibility for cleanup on refusal.
+    path.disable_cleanup(true);
+    path.persist_noclobber(target)
+        .map_err(|error| error.error)
+        .with_context(|| format!("Install staged compiler product '{}'", target.display()))
+}
+
+pub(crate) fn discard_products(products: &[Product]) -> Result<()> {
+    // Keep invalidating unchanged products when another product has been edited.
+    let mut result = Ok(());
+    for product in products {
+        let cleanup = product
+            .present()
+            .and_then(|present| if present { product.remove() } else { Ok(()) });
+        result = result.and(cleanup);
+    }
+    result
+}
+
+fn check_regular_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Ok(_) => foreign(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn file_digest(path: &Path) -> Result<Option<[u8; 20]>> {
+    if !check_regular_file(path)? {
+        return Ok(None);
+    }
+    let mut file = File::open(path)?;
+    let mut digest = Sha1::new();
+    let mut buffer = [0; 8192];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(Some(digest.finalize().into()));
+        }
+        digest.update(&buffer[..read]);
+    }
+}
+
+pub(crate) fn absolute(path: &Path) -> Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    match path.canonicalize() {
+        Ok(resolved) if !fs::symlink_metadata(&path)?.is_symlink() => Ok(resolved),
+        Ok(_) => Ok(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let name = path
+                .file_name()
+                .with_context(|| format!("Resolve output '{}'", path.display()))?;
+            let parent = parent(&path)?;
+            Ok(absolute(parent)?.join(name))
+        }
+        Err(error) => Err(error).with_context(|| format!("Resolve path '{}'", path.display())),
+    }
+}
+
+fn parent(path: &Path) -> Result<&Path> {
+    path.parent()
+        .with_context(|| format!("Compiler output '{}' needs a parent", path.display()))
+}
+
+#[cfg(any(feature = "scheduled-sim", feature = "fmu-packaging"))]
+fn key<'a>(fields: impl IntoIterator<Item = &'a [u8]>) -> String {
+    let mut digest = Sha1::new();
+    for bytes in fields {
+        update_key(&mut digest, bytes);
+    }
+    format!("{:x}", digest.finalize())
+}
+
+fn update_key(digest: &mut Sha1, bytes: &[u8]) {
+    digest.update((bytes.len() as u64).to_le_bytes());
+    digest.update(bytes);
+}
+
+fn foreign<T>(path: &Path) -> Result<T> {
+    bail!(
+        "Output '{}' is not a recognized compiler product; refusing to remove it.",
+        path.display()
+    );
+}
