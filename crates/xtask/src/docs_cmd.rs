@@ -493,6 +493,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn staging_guide_examples_requires_scenarios_named_in_nested_pages() {
+        let repo = tempfile::tempdir().expect("fixture repository");
+        let root = repo.path();
+        let chapter = root.join(USER_GUIDE_DIR).join("src/chapter");
+        fs::create_dir_all(&chapter).expect("create nested chapter");
+        let scenario = "simulation/rumoca-scenario.toml";
+        fs::write(
+            chapter.join("example.md"),
+            format!("// rumoca-live-scenario: ../../repo-examples/{scenario}\n"),
+        )
+        .expect("write guide page");
+        for dir in [
+            "models",
+            "simulation",
+            "codegen",
+            "interactive",
+            "reinforcement_learning",
+            "assets",
+        ] {
+            fs::create_dir_all(root.join("examples").join(dir)).expect("create example directory");
+        }
+
+        let error = stage_user_guide_repo_examples(root).expect_err("missing example scenario");
+        assert_eq!(
+            error.to_string(),
+            format!("a guide page runs {scenario}, which isn't among the staged examples")
+        );
+
+        fs::write(
+            root.join("examples").join(scenario),
+            "[model]\nname = \"M\"\nfile = \"M.mo\"\n",
+        )
+        .expect("write a scenario with no library source roots");
+        fs::write(root.join("examples/simulation/M.mo"), "model M end M;")
+            .expect("write the scenario model");
+        stage_user_guide_repo_examples(root).expect("stage guide examples");
+        let output = root.join(USER_GUIDE_REPO_EXAMPLES_DIR);
+        assert!(output.join(scenario).is_file());
+        let manifest = fs::read(output.join(SOURCE_ROOTS_DIR).join("manifest.json"))
+            .expect("read source root manifest");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&manifest).expect("decode manifest");
+        assert_eq!(manifest["scenarios"], json!({}));
+    }
+
+    #[test]
     fn pages_name_the_scenarios_they_run() {
         let page = "Intro\n// rumoca-live-scenario: ../repo-examples/simulation/rumoca-scenario.pidmsl.toml\n\
                     text\n// rumoca-live-scenario: ../../repo-examples/interactive/rover/rumoca-scenario.toml\n";
