@@ -1022,32 +1022,8 @@ impl FunctionShapeAnalysis {
         expression: &Expression,
         values: &ShapeEnvironment,
     ) -> Result<ValueShape, ToDaeError> {
-        let mut resolve = |name: &rumoca_core::Reference,
-                           arguments: &[Expression],
-                           is_constructor: bool,
-                           values: &ShapeEnvironment,
-                           span: Span| {
-            if is_constructor {
-                return self
-                    .constructor_expression_shape(name, span)
-                    .map(FunctionValueShape::Fixed);
-            }
-            reject_function_partial_application(
-                self.declared_input_counts.get(name.var_name()).copied(),
-                name,
-                arguments,
-                span,
-            )?;
-            let call = self.call_certificate(name, arguments, values, span)?;
-            call_result_shape(
-                self.certificate(&call.specialization)
-                    .and_then(|certificate| certificate.results.first()),
-                &call.prefix,
-                name,
-                span,
-            )
-        };
-        expression_shape(expression, values, &mut resolve)
+        self.value_shape(expression, values)?
+            .into_fixed(expression_span(expression)?)
     }
 
     fn constructor_expression_shape(

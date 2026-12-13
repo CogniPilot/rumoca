@@ -8,6 +8,41 @@
 
 use super::*;
 
+impl FunctionShapeAnalysis {
+    pub(super) fn value_shape(
+        &self,
+        expression: &Expression,
+        values: &ShapeEnvironment,
+    ) -> Result<FunctionValueShape, ToDaeError> {
+        let mut resolve = |name: &rumoca_core::Reference,
+                           arguments: &[Expression],
+                           is_constructor: bool,
+                           values: &ShapeEnvironment,
+                           span: Span| {
+            if is_constructor {
+                return self
+                    .constructor_expression_shape(name, span)
+                    .map(FunctionValueShape::Fixed);
+            }
+            reject_function_partial_application(
+                self.declared_input_counts.get(name.var_name()).copied(),
+                name,
+                arguments,
+                span,
+            )?;
+            let call = self.call_certificate(name, arguments, values, span)?;
+            call_result_shape(
+                self.certificate(&call.specialization)
+                    .and_then(|certificate| certificate.results.first()),
+                &call.prefix,
+                name,
+                span,
+            )
+        };
+        expression_value_shape(expression, values, &mut resolve)
+    }
+}
+
 /// The shape this scope proves for `expression` without minting anything.
 ///
 /// `None` means "not proven here", which is a valid answer rather than an

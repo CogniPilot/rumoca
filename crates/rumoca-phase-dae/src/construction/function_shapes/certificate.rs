@@ -54,7 +54,9 @@ pub(super) fn resolve_certificate(
             }
             _ => values.insert(name, shape.clone()),
         }
-        bind_record_fields(flat, parameter, None, None, &mut values)?;
+        bind_record_fields(flat, parameter, None, None, &mut values, &mut |_, _| {
+            Ok(None)
+        })?;
         parameters.push(shape);
     }
     let assigned = assigned_function_targets(&function.body);
@@ -171,13 +173,68 @@ fn bind_record_value(
     } else {
         record_binding_result(flat, analysis, value, values)?
     };
-    Ok(bind_record_fields(
+    bind_record_fields(
         flat,
         value,
         Some(sources),
         returned_fields.as_ref(),
         values,
-    )?)
+        &mut |argument, scope| constructor_call_operand(flat, analysis, argument, scope),
+    )
+}
+
+fn constructor_call_operand(
+    flat: &flat::Model,
+    analysis: &FunctionShapeAnalysis,
+    expression: &Expression,
+    values: &ShapeEnvironment,
+) -> Result<Option<FunctionValueShape>, CertificateError> {
+    let Expression::FunctionCall {
+        name,
+        args,
+        is_constructor: false,
+        span,
+    } = expression
+    else {
+        return Ok(None);
+    };
+    let Some(callee) = flat.functions.get(name.var_name()) else {
+        return Ok(None);
+    };
+    let (call, certificate) = certify_result_call(analysis, callee, name, args, values, *span)?;
+    Ok(Some(call_result_shape(
+        certificate.results.first(),
+        &call.prefix,
+        name,
+        *span,
+    )?))
+}
+
+fn certify_result_call<'analysis>(
+    analysis: &'analysis FunctionShapeAnalysis,
+    callee: &rumoca_core::Function,
+    name: &rumoca_core::Reference,
+    args: &[Expression],
+    values: &ShapeEnvironment,
+    span: Span,
+) -> Result<
+    (
+        FunctionCallShapeCertificate,
+        &'analysis FunctionShapeCertificate,
+    ),
+    CertificateError,
+> {
+    reject_function_partial_application(Some(callee.inputs.len()), name, args, span)?;
+    let inputs = args
+        .iter()
+        .map(|argument| analysis.expression_shape(argument, values))
+        .collect::<Result<Vec<_>, _>>()?;
+    let input_values = analysis.proven_input_values(name.var_name(), args, values);
+    let call = project_regular_call(name, callee, &inputs, &input_values, span)?;
+    let Some(certificate) = analysis.certificate(&call.specialization) else {
+        return Err(CertificateError::NeedResult(call.specialization, span));
+    };
+    Ok((call, certificate))
 }
 
 /// A default that calls an ordinary function can size colon fields only once
@@ -206,7 +263,6 @@ fn record_binding_result(
         .functions
         .get(name.var_name())
         .ok_or_else(|| ToDaeError::unresolved_reference(name.as_str(), *span))?;
-    reject_function_partial_application(Some(callee.inputs.len()), name, args, *span)?;
     let output = callee.outputs.first().ok_or_else(|| {
         ToDaeError::unsupported_flat(
             "function result shape",
@@ -217,15 +273,7 @@ fn record_binding_result(
     if output.type_def_id != value.type_def_id {
         return Err(shape_error(value, "the call returns a different record type").into());
     }
-    let inputs = args
-        .iter()
-        .map(|argument| analysis.expression_shape(argument, values))
-        .collect::<Result<Vec<_>, _>>()?;
-    let input_values = analysis.proven_input_values(name.var_name(), args, values);
-    let call = project_regular_call(name, callee, &inputs, &input_values, *span)?;
-    let Some(certificate) = analysis.certificate(&call.specialization) else {
-        return Err(CertificateError::NeedResult(call.specialization, *span));
-    };
+    let (_, certificate) = certify_result_call(analysis, callee, name, args, values, *span)?;
     let mut returned = HashMap::new();
     for (path, parent, field) in fields {
         if !has_colon(field) {

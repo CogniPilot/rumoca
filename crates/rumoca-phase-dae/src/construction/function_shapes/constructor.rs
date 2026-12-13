@@ -20,9 +20,7 @@ impl FunctionShapeAnalysis {
             .iter()
             .map(|argument| match values.runtime_expression_axes(argument)? {
                 Some(axes) => Ok(FunctionValueShape::Runtime(axes)),
-                None => self
-                    .expression_shape(argument, values)
-                    .map(FunctionValueShape::Fixed),
+                None => self.value_shape(argument, values),
             })
             .collect::<Result<Vec<_>, _>>()
             .ok()?;
@@ -55,17 +53,25 @@ impl ShapeAnalyzer<'_> {
         // field's name for the fields after it.
         let mut scope: Option<ShapeEnvironment> = None;
         for (parameter, argument) in constructor.inputs.iter().zip(arguments) {
-            if let Some(actual) = values.runtime_expression_axes(argument)? {
+            let actual = if let Some(axes) = values.runtime_expression_axes(argument)? {
                 self.discover_runtime_constructor_operand(argument, values)?;
-                let declared =
-                    runtime_record_fields::field_axes(parameter, scope.as_ref().unwrap_or(values))?;
-                runtime_record_fields::check_field_axes(parameter, &declared, &actual)?;
-                inputs.push(FunctionValueShape::Runtime(actual));
-                fields.push(FunctionValueShape::Runtime(declared));
-                continue;
-            }
-            let actual = self.discover_expression(argument, values)?;
-            inputs.push(FunctionValueShape::Fixed(actual.clone()));
+                FunctionValueShape::Runtime(axes)
+            } else {
+                self.discover_value_shape(argument, values)?
+            };
+            inputs.push(actual.clone());
+            let actual = match actual {
+                FunctionValueShape::Fixed(shape) => shape,
+                FunctionValueShape::Runtime(actual) => {
+                    let declared = runtime_record_fields::field_axes(
+                        parameter,
+                        scope.as_ref().unwrap_or(values),
+                    )?;
+                    runtime_record_fields::check_field_axes(parameter, &declared, &actual)?;
+                    fields.push(FunctionValueShape::Runtime(declared));
+                    continue;
+                }
+            };
             fields.push(FunctionValueShape::Fixed(resolve_declared_shape(
                 parameter,
                 Some(&actual),

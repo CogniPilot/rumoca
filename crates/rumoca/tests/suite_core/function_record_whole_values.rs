@@ -1321,3 +1321,24 @@ fn runtime_record_fields_project_fixed_width_rows() {
     let bad_row = source.replace("points[n,:]", "points[n+1,:]");
     assert_runtime_record_fault(&bad_row, "tensor index 3");
 }
+
+#[test]
+fn runtime_record_fields_take_a_primitive_runtime_result() {
+    let source = RUNTIME_SIZED_RECORD
+        .replace(
+            "  function makeSample",
+            "  function makePoints
+    input Integer n;
+    output Real points[:,3];
+  algorithm
+    points := fill(2.0, n, 3);
+  end makePoints;
+
+  function makeSample",
+        )
+        .replace(
+            "Sample(fill(2.0, n, 3), fill(1, n + 1))",
+            "Sample(makePoints(n), fill(1, n + 1))",
+        );
+    assert_runtime_record_results(&source, [15.0, 22.0]);
+}

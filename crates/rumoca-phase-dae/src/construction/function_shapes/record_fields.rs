@@ -1,5 +1,6 @@
 //! Field extent proofs for function record declarations.
 
+use super::certificate::CertificateError;
 use super::runtime_record_fields::{
     check_field_axes, field_axes, fill_axes, whole_value_reference,
 };
@@ -16,6 +17,9 @@ pub(super) enum RecordFieldResolution {
     Complete,
     AfterLocals,
 }
+
+type OperandShapeProof<'a> = dyn FnMut(&Expression, &ShapeEnvironment) -> Result<Option<FunctionValueShape>, CertificateError>
+    + 'a;
 
 /// MLS §12.2: a record value's declared fields are readable through the
 /// joined reference identity Flat renders, so each field carries its own
@@ -34,7 +38,8 @@ pub(super) fn bind_record_fields(
     sources: Option<RecordFieldSources<'_>>,
     returned_fields: Option<&HashMap<VarName, FunctionValueShape>>,
     values: &mut ShapeEnvironment,
-) -> Result<RecordFieldResolution, ToDaeError> {
+    proof: &mut OperandShapeProof<'_>,
+) -> Result<RecordFieldResolution, CertificateError> {
     let mut record_scopes: HashMap<VarName, ShapeEnvironment> = HashMap::new();
     let projections = record_field_projections(value, flat);
     let record = VarName::new(&value.name);
@@ -83,28 +88,10 @@ pub(super) fn bind_record_fields(
         if field_waits_for_local(field, constructor, sources) {
             return Ok(RecordFieldResolution::AfterLocals);
         }
-        let actual = field_actual(field, &path, returned_fields, constructor, values)?;
+        let actual = field_actual(field, &path, returned_fields, constructor, values, proof)?;
         let actual = match actual {
             Some(FunctionValueShape::Runtime(actual)) => {
-                if !shape.is_empty() {
-                    return Err(shape_error(
-                        field,
-                        "a runtime-sized record field needs a scalar record",
-                    ));
-                }
-                if !matches!(
-                    effective_function_scalar_type(flat, field),
-                    Some(
-                        dae::ScalarType::Real | dae::ScalarType::Integer | dae::ScalarType::Boolean
-                    )
-                ) {
-                    return Err(shape_error(
-                        field,
-                        "runtime tensor fields need a primitive numeric or Boolean element type",
-                    ));
-                }
-                let declared = field_axes(field, scope)?;
-                check_field_axes(field, &declared, &actual)?;
+                let declared = checked_runtime_field_axes(flat, field, &shape, &actual, scope)?;
                 values.bind_runtime_axes(path, declared);
                 continue;
             }
@@ -131,6 +118,33 @@ pub(super) fn bind_record_fields(
     Ok(RecordFieldResolution::Complete)
 }
 
+fn checked_runtime_field_axes(
+    flat: &flat::Model,
+    field: &rumoca_core::FunctionParam,
+    parent_shape: &[u32],
+    actual: &[ExtentConstraint],
+    scope: &ShapeEnvironment,
+) -> Result<Box<[ExtentConstraint]>, ToDaeError> {
+    if !parent_shape.is_empty() {
+        return Err(shape_error(
+            field,
+            "a runtime-sized record field needs a scalar record",
+        ));
+    }
+    if !matches!(
+        effective_function_scalar_type(flat, field),
+        Some(dae::ScalarType::Real | dae::ScalarType::Integer | dae::ScalarType::Boolean)
+    ) {
+        return Err(shape_error(
+            field,
+            "runtime tensor fields need a primitive numeric or Boolean element type",
+        ));
+    }
+    let declared = field_axes(field, scope)?;
+    check_field_axes(field, &declared, actual)?;
+    Ok(declared)
+}
+
 type ConstructorFieldSources<'a> = (
     Option<&'a Expression>,
     Option<&'a [&'a [Expression]]>,
@@ -153,9 +167,22 @@ fn field_waits_for_local(
     assignments
         .iter()
         .filter_map(|arguments| arguments.get(ordinal - 1))
+        .flat_map(constructor_operand_parts)
         .filter_map(whole_value_reference)
         .filter_map(rumoca_core::Reference::root_def_id)
         .any(|id| pending.contains(&id))
+}
+
+fn constructor_operand_parts(operand: &Expression) -> impl Iterator<Item = &Expression> {
+    let arguments = match operand {
+        Expression::FunctionCall {
+            args,
+            is_constructor: false,
+            ..
+        } => args.as_slice(),
+        _ => &[],
+    };
+    std::iter::once(operand).chain(arguments)
 }
 
 fn field_actual(
@@ -164,7 +191,8 @@ fn field_actual(
     returned_fields: Option<&HashMap<VarName, FunctionValueShape>>,
     constructor: Option<ConstructorFieldSources<'_>>,
     values: &ShapeEnvironment,
-) -> Result<Option<FunctionValueShape>, ToDaeError> {
+    proof: &mut OperandShapeProof<'_>,
+) -> Result<Option<FunctionValueShape>, CertificateError> {
     if !has_colon(field) {
         return Ok(None);
     }
@@ -175,7 +203,7 @@ fn field_actual(
         return Ok(None);
     };
     if let Some(argument) = argument {
-        return actual_operand_shape(argument, values);
+        return actual_operand_shape(argument, values, proof);
     }
     let ordinal = ordinal - 1;
     let shape = assigned_field_shape(assignments, ordinal, field, values)?;
@@ -187,22 +215,26 @@ fn field_actual(
     let Some([arguments]) = assignments else {
         return Ok(None);
     };
-    arguments
-        .get(ordinal)
-        .map_or(Ok(None), |argument| actual_operand_shape(argument, values))
+    arguments.get(ordinal).map_or(Ok(None), |argument| {
+        actual_operand_shape(argument, values, proof)
+    })
 }
 
 fn actual_operand_shape(
     argument: &Expression,
     values: &ShapeEnvironment,
-) -> Result<Option<FunctionValueShape>, ToDaeError> {
+    proof: &mut OperandShapeProof<'_>,
+) -> Result<Option<FunctionValueShape>, CertificateError> {
     if let Some(shape) = binding_expression_shape(argument, values) {
         return Ok(Some(FunctionValueShape::Fixed(shape)));
     }
     if let Some(axes) = values.runtime_operand_axes(argument) {
         return Ok(Some(FunctionValueShape::Runtime(axes.into())));
     }
-    Ok(fill_axes(argument, values)?.map(FunctionValueShape::Runtime))
+    if let Some(axes) = fill_axes(argument, values)? {
+        return Ok(Some(FunctionValueShape::Runtime(axes)));
+    }
+    proof(argument, values)
 }
 
 pub(super) fn has_colon(field: &rumoca_core::FunctionParam) -> bool {
