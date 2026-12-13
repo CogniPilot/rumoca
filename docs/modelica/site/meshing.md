@@ -112,8 +112,6 @@ For a triangle soup, call `(points,faces) := Meshing.indexSurface(triangles)` be
 
 For an analytic implicit body, supply nodal `phi` with positive values in the fluid and zero on the interface. For an existing tetrahedral background, `Meshing.clipTetrahedra(points,tetrahedra,phi,boundaryPatch)` preserves exterior patch IDs and adds the interface on patch 7 by default. The cut-cell generator currently has no sliver agglomeration or automatic sub-cell thin-solid recovery.
 
-The [propeller study](propeller-mesh-study.md) includes a visual comparison, three grid resolutions, measured wall errors and the reproduction command.
-
 ## Saving and reusing a volume mesh
 
 Call `Meshing.buildSTL` during preprocessing or initialization. Its three outputs are the full `PolyMesh`, a Boolean cache hit and the path to the saved mesh. The default cache is `.meshing-cache` relative to the working directory. Use a shared absolute directory across different run directories. An empty string disables the cache. `meshSTL` and `ExternalFlowMesh` accept `cacheDirectory` as an optional final setting. Use `meshDirectory=""` for cache-only operation. An OpenFOAM ASCII export still requires a new or empty destination.

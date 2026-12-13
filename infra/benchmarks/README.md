@@ -14,17 +14,17 @@
 
 ### Propeller startup
 
-All three recordings cover the same 0.1066 m propeller at 538 rpm and advance ratio 0.8. Each starts from rest and ends at 1.33829 simulated seconds, after 11.5 shaft revolutions including spin-up. The last two columns compare thrust and torque averaged over the final revolution against the IIHR open-water measurements (Kₜ = 0.35075, Kq = 0.09091). [IIHR reference values](https://github.com/CogniPilot/ocean_web/blob/bed0e6ffe5978ef2b1cfeb8b3d8d192d61407e00/viewer/assets/onrt/open-water.json)
+All three recordings cover the same 0.1066 m propeller at 538 rpm and advance ratio 0.8. Each starts from rest and ends at 1.33829 simulated seconds, after 11.5 shaft revolutions including spin-up. The last two columns give thrust and torque coefficients averaged over the final revolution.
 
-| Recorded configuration | Cells | Steps | Wall time | Kₜ (error) | Kq (error) |
+| Recorded configuration | Cells | Steps | Wall time | Kₜ | Kq |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Modelica-derived lattice solver, RTX 3090 | 589,824 | 8,052 | 39.87 s | 0.3130 (−10.8%) | 0.1221 (+34.3%) |
-| OpenFOAM v2412, four CPU processes | 52,953 | 2,880 | 744 s | 0.4397 (+25.4%) | 0.1150 (+26.5%) |
-| OpenFOAM v2412, one CPU process with RTX 3090 assistance | 52,953 | 2,880 | 2,531 s | 0.4397 (+25.4%) | 0.1150 (+26.5%) |
+| Modelica-derived lattice solver, RTX 3090 | 589,824 | 8,052 | 39.87 s | 0.3130 | 0.1221 |
+| OpenFOAM v2412, four CPU processes | 52,953 | 2,880 | 744 s | 0.4397 | 0.1150 |
+| OpenFOAM v2412, one CPU process with RTX 3090 assistance | 52,953 | 2,880 | 2,531 s | 0.4397 | 0.1150 |
 
 The lattice solver uses a blade-normal slip wall. Its timer starts after GPU setup and includes stepping, load readback, and field writes. Both OpenFOAM runs use the transient PIMPLE solver, a moving blade wall, and the k–ω SST turbulence model. Their times are the final solver-log `ClockTime`. The hybrid run offloads the velocity and turbulence linear systems to OpenCL and keeps the GAMG pressure solve on the CPU. Its 2,531 s was the slower of the two recorded OpenFOAM runs. These single-run timings compare the cost of the three setups. A solver speedup at a specified thrust, torque, or wake error would require a matched-accuracy study. [Timer log excerpts](onrt-openfoam-timings.txt) · [Lattice recording](https://github.com/CogniPilot/ocean_web/blob/bed0e6ffe5978ef2b1cfeb8b3d8d192d61407e00/viewer/assets/onrt/startup-rumoca/flow.json) · [CPU recording](https://github.com/CogniPilot/ocean_web/blob/3188f1426d9b6f6ae3695b1a91618db74bc0edca/viewer/assets/onrt/startup-openfoam/flow.json) · [Hybrid recording](https://github.com/CogniPilot/ocean_web/blob/bed0e6ffe5978ef2b1cfeb8b3d8d192d61407e00/viewer/assets/onrt/startup-openfoam/flow.json)
 
-**Propeller accuracy.** A separate wake study compared the final lattice field with a steady OpenFOAM field from an earlier geometry. Two diameters downstream, the 16-cells-per-diameter lattice gave disk-mean axial velocity of 1.104 m/s and signed swirl of −0.418 m/s. OpenFOAM gave 1.105 and −0.232 m/s. Despite the close axial means, the axial velocity RMSE across the disk was 0.126 m/s. At the same lattice setting the turn-mean thrust coefficient was 0.287 against the IIHR experiment’s 0.351. [Wake measurements](../../docs/modelica/site/propeller-mesh-wake.csv) · [Load measurements](../../docs/modelica/site/propeller-mesh-flow.csv) · [Grid and timestep study](../../docs/modelica/site/propeller-mesh-study.md)
+**Propeller accuracy.** A separate wake study compared the final lattice field with a steady OpenFOAM field from an earlier geometry. Two diameters downstream, the 16-cells-per-diameter lattice gave disk-mean axial velocity of 1.104 m/s and signed swirl of −0.418 m/s. OpenFOAM gave 1.105 and −0.232 m/s. Despite the close axial means, the axial velocity RMSE across the disk was 0.126 m/s.
 
 ### Collision detection and dynamics
 
