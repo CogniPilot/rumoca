@@ -18,24 +18,36 @@ fn a_losing_fresh_scope_never_removes_an_identical_later_publication() {
         .publish_target(&output, |stage| {
             assert_ne!(stage, output);
             assert!(!output.exists());
-            let products = publish(stage)?;
+            let staged_lock = stage.join(first.lock.strip_prefix(&first.scope).unwrap());
+            assert!(!staged_lock.exists(), "a private stage needs no lease");
+            let products = publish(stage).expect("stage the first compiler's products");
 
             // The second compiler wins the initial publication.
-            open().publish_target(&output, publish)?;
+            open()
+                .publish_target(&output, publish)
+                .expect("publish the second compiler into the fresh scope");
             assert!(artifact.is_file());
 
             // The third compiler invalidates the second result and then fails.
-            open().invalidate()?;
+            open()
+                .invalidate()
+                .expect("invalidate the second compiler's publication");
             assert!(!artifact.exists());
 
             // The fourth compiler publishes the same bytes under its lease.
             let fourth = open();
-            fourth.invalidate()?;
-            fourth.publish_target(&output, publish)?;
+            fourth.invalidate().expect("prepare the fourth compiler");
+            fourth
+                .publish_target(&output, publish)
+                .expect("publish the fourth compiler into the existing scope");
             Ok(products)
         })
         .expect_err("the first publisher must lose to the existing scope");
-    assert!(format!("{error:#}").contains("Install staged compiler product"));
+    assert_eq!(
+        error.downcast_ref::<io::Error>().map(io::Error::kind),
+        Some(io::ErrorKind::AlreadyExists),
+        "expected a destination collision: {error:#}"
+    );
     assert_eq!(fs::read(&artifact).unwrap(), b"identical products");
     open().invalidate().expect("fourth publisher's receipt");
     assert!(!artifact.exists());

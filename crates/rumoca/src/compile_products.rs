@@ -240,10 +240,9 @@ impl OutputRecord {
             .tempdir_in(staging_parent)
             .context("Stage fresh compiler output on the destination filesystem")?;
         let staged_output = stage.path().join("output");
-        fs::create_dir(&staged_output)?;
-        // The lease inode moves with the complete scope. A later compiler
-        // opens that inode and waits until this publisher releases the lease.
-        let _lease = lock_record(&staged_output.join(self.lock.strip_prefix(&self.scope)?))?;
+        let staged_receipt = staged_output.join(self.receipt.strip_prefix(&self.scope)?);
+        // The private stage publishes its products and receipt in one rename.
+        fs::create_dir_all(parent(&staged_receipt)?)?;
         let mut products = publish(&staged_output)?;
         for product in &mut products {
             if !product.present()? {
@@ -255,10 +254,7 @@ impl OutputRecord {
             product.path = output.join(product.path.strip_prefix(&staged_output)?);
             self.validate_scope(&product.path)?;
         }
-        write_record(
-            &staged_output.join(self.receipt.strip_prefix(&self.scope)?),
-            &products,
-        )?;
+        write_record(&staged_receipt, &products)?;
         fs::create_dir_all(output_parent)?;
         install_staged_path(&staged_output, &output)?;
         Ok(products)
