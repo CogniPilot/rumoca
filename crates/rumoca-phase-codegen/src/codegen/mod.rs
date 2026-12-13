@@ -52,6 +52,8 @@ mod solve_render_fixture_tests;
 pub use native_fmi_renderer::NativeFmiTemplateRenderer;
 mod event_conditional_regions;
 #[cfg(test)]
+mod mlir_native_family_tests;
+#[cfg(test)]
 mod native_range_render_tests;
 #[cfg(test)]
 mod native_scalar_laziness_tests;
