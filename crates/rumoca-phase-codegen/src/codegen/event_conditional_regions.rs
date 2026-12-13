@@ -123,3 +123,7 @@ mod tests {
         );
     }
 }
+
+pub(super) fn inline_conditional_layout() -> Value {
+    minijinja::context! { result => (), registers => (), child => () }
+}

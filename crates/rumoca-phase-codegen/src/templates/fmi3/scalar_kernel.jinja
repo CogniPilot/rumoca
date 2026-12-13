@@ -142,22 +142,22 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {% endif %}
 {%- endmacro %}
 
-{%- macro conditional_body(op, error_status, observation_mode=1, device=false, lane_seed_slots=none, outline=none, workspace=none, outline_workspace=none) %}
-{% set child_workspace = "(fc_workspace ? fc_workspace + " ~ workspace.child ~ " : NULL)" if workspace else outline_workspace -%}
-{{ conditional_scratch("fc_out", op.result_count if op.result_count > 0 else 1, workspace.result if workspace else none) }}
+{%- macro conditional_body(op, error_status, workspace, observation_mode=1, device=false, lane_seed_slots=none, outline=none, outline_workspace=none) %}
+{% set child_workspace = "(fc_workspace ? fc_workspace + " ~ workspace.child ~ " : NULL)" if workspace.child is not none else outline_workspace -%}
+{{ conditional_scratch("fc_out", op.result_extent, workspace.result) }}
         int fc_taken = 0;
         (void)fc_captures;
 {%- for arm in op.arms %}
         if (!fc_taken) {
             double fc_cond[1];
             {
-                {{ conditional_scratch("r", arm.condition.register_count if arm.condition.register_count > 0 else 1, workspace.registers if workspace else none) }}
+                {{ conditional_scratch("r", arm.condition.register_extent, workspace.registers) }}
 {%- for region_op in arm.condition.ops %}
 {{ scalar_op(region_op, "fc_cond", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots, outline=outline, outline_workspace=child_workspace) }}
 {%- endfor %}
             }
             if (fc_cond[0] != 0.0) {
-                {{ conditional_scratch("r", arm.result.register_count if arm.result.register_count > 0 else 1, workspace.registers if workspace else none) }}
+                {{ conditional_scratch("r", arm.result.register_extent, workspace.registers) }}
                 fc_taken = 1;
 {%- for region_op in arm.result.ops %}
 {{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots, outline=outline, outline_workspace=child_workspace) }}
@@ -166,7 +166,7 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
         }
 {%- endfor %}
         if (!fc_taken) {
-            {{ conditional_scratch("r", op.fallback.register_count if op.fallback.register_count > 0 else 1, workspace.registers if workspace else none) }}
+            {{ conditional_scratch("r", op.fallback.register_extent, workspace.registers) }}
 {%- for region_op in op.fallback.ops %}
 {{ scalar_op(region_op, "fc_out", error_status, observation_mode=observation_mode, device=device, lane_seed_slots=lane_seed_slots, outline=outline, outline_workspace=child_workspace) }}
 {%- endfor %}
@@ -415,7 +415,7 @@ seed[{% if lane_seed_slots is not none %}rmc_lane_seed_slot({{ index }}){% else 
 {%- else %}    {
         double *const fc_outer = r;
         const double *const fc_captures = r + {{ op.capture_start }};
-{{ conditional_body(op, error_status, observation_mode, device, lane_seed_slots, outline, outline_workspace=outline_workspace) }}
+{{ conditional_body(op, error_status, inline_conditional_layout(), observation_mode, device, lane_seed_slots, outline, outline_workspace=outline_workspace) }}
         for (size_t k=0; k<{{ op.result_count }}; ++k) fc_outer[{{ op.dst }}+k] = fc_out[k];
     }
 {%- endif %}

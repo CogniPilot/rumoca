@@ -39,7 +39,7 @@ For models with coupled affine equations the CUDA build embeds persistent solver
 
 ## Driver contract
 
-Compile the host from exactly the same generated source, architecture width and instantiation token as the CUBIN. Read `rmc_fmi3_token` (null-terminated UTF-8) , `rmc_fmi3_instance_bytes` and `rmc_fmi3_workspace_bytes` (uint64) with `cuModuleGetGlobal`. Reject any mismatch before copying instances.
+Compile the host from exactly the same generated source, architecture width and instantiation token as the CUBIN. Read `rmc_fmi3_token` (null-terminated UTF-8), `rmc_fmi3_instance_bytes` and `rmc_fmi3_workspace_bytes` (uint64) with `cuModuleGetGlobal`. Reject any mismatch before copying instances.
 
 1. Initialize each numeric component on the host with null callbacks and environment, transfer its complete inline `ModelInstance` to consecutive device storage and allocate one integer status per lane. Reserve the reported number of workspace bytes per lane immediately after those headers. Clear the host workspace pointer before the copy. The device entry binds that lane's slice for each step.
 2. Allocate device workspace for the active lanes. Publish the device pointer in `rmc_scratch` and a per-lane stride in bytes in `rmc_stride`. Use the manifest's `workspaceBytes` when available. It includes the 256-byte header and the largest sum of arena frames along any reachable call path. Align the stride to 256 bytes and zero each lane's header. If the compiler cannot bound the call graph, provision the stride separately and use the arena's overflow check. Use `maxFrame` to inspect the largest single-function frame.

@@ -29,20 +29,11 @@ static inline void rmc_instance_free(const ModelInstance* m, void* data) {
     free(data);
 }
 static inline bool rmc_workspace_allocate(ModelInstance* m) {
-#ifdef RMC_WORKSPACE_BYTES
     m->rmc_workspace = rmc_instance_allocate(m, RMC_WORKSPACE_BYTES, 1);
     return m->rmc_workspace != NULL;
-#else
-    (void)m;
-    return true;
-#endif
 }
 static inline void rmc_workspace_release(ModelInstance* m) {
-#ifdef RMC_WORKSPACE_BYTES
     rmc_instance_free(m, m->rmc_workspace);
-#else
-    (void)m;
-#endif
 }
 {{- keep_storage(me_refresh) }}
 {{ text_table(fmi_text_starts) }}
@@ -502,11 +493,7 @@ FMI_EXPORT fmi3Status fmi3DoStep(fmi3Instance i,fmi3Float64 current,fmi3Float64 
     (void)noSetState; ModelInstance* m=i;
     if(!m||m->type!=INTERFACE_CS||m->state!=MODEL_STEP||!eventNeeded||!terminate||!earlyReturn||!lastTime||!isfinite(current)||!isfinite(step)||step<=0.0)return fmi3Error;
     if(fabs(current-m->time)>1e-12*fmax(1.0,fmax(fabs(current),fabs(m->time))))return fmi3Error;
-#ifdef RMC_STEP_WORKSPACE_OFFSET
     double* old_y = (double*)(m->rmc_workspace + RMC_STEP_WORKSPACE_OFFSET);
-#else
-    double old_y[Y_LEN];
-#endif
     memcpy(old_y, m->y, sizeof(m->y));
     fmi3Status advanced={% if fmi.scalar_events %}rmc_cs_advance(m,current,step){% else %}{{ cs_integrate }}(m,current,step,true){% endif %};
     if(advanced!=fmi3OK){for(size_t k=0;k<Y_LEN;++k)m->y[k]=old_y[k];m->time=current;if(advanced!=fmi3Discard)return fmi3Error;*eventNeeded=fmi3False;*terminate=fmi3False;*earlyReturn=fmi3False;*lastTime=current;return fmi3Discard;}

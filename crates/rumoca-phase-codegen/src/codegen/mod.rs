@@ -951,6 +951,10 @@ fn register_filters_and_symbols(env: &mut Environment<'static>) {
     register_template_filters(env);
     env.add_function("fmi_typed_frame", pure_call_families::fmi_typed_frame);
     env.add_function(
+        "inline_conditional_layout",
+        event_conditional_regions::inline_conditional_layout,
+    );
+    env.add_function(
         "inactive_assertion_message",
         pure_call_families::inactive_assertion_message,
     );

@@ -188,6 +188,7 @@ impl Object for PlanProgramValue {
                     .collect::<Vec<_>>(),
             )),
             "temporary_count" => Some(Value::from(metadata.temporary_count)),
+            "temporary_extent" => Some(Value::from(metadata.temporary_count.max(1))),
             "flush_end" => metadata
                 .deferred(&self.block, self.index)
                 .map(|plan| Value::from_serialize(plan.end())),
@@ -202,6 +203,7 @@ impl Object for PlanProgramValue {
             "output_count",
             "output_indices",
             "temporary_count",
+            "temporary_extent",
         ])
     }
 }
@@ -694,6 +696,7 @@ fn load_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
             )),
             "target_widths" => Some(Value::from_serialize(&program.target_widths)),
             "result_count" => Some(Value::from(program.result_count)),
+            "result_extent" => Some(Value::from(program.result_count.max(1))),
             "arms" => Some(Value::from_object(
                 super::scalar_region_plan::PlanArmsValue {
                     program: Arc::clone(program),
@@ -1254,6 +1257,7 @@ pub(super) fn op_keys(op: &solve::LinearOp) -> &'static [&'static str] {
             "conditional_region",
             "target_widths",
             "result_count",
+            "result_extent",
             "arms",
             "fallback_register_count",
             "fallback",

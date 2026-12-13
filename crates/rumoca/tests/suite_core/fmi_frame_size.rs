@@ -39,7 +39,7 @@ fn headers() -> PathBuf {
 
 /// The largest frame, in bytes, over every function of the rendered C, with
 /// the function that has it.
-fn largest_frame(work: &Path, len: usize) -> (usize, String) {
+fn largest_frame(work: &Path, len: usize, layout: &[&str]) -> (usize, String) {
     let compiled = rumoca::Compiler::new()
         .model("Frames")
         .compile_str(&source(len), "Frames.mo")
@@ -64,6 +64,7 @@ fn largest_frame(work: &Path, len: usize) -> (usize, String) {
         let object = path.with_extension("o");
         let output = Command::new("cc")
             .args(["-std=c11", "-O1", "-w", "-fstack-usage", "-c"])
+            .args(layout)
             .arg(format!("-I{}", dir.join("sources").display()))
             .arg(format!("-I{}", headers().display()))
             .arg(&path)
@@ -98,8 +99,8 @@ fn largest_frame(work: &Path, len: usize) -> (usize, String) {
 #[test]
 fn the_largest_generated_frame_is_reported_and_bounded() {
     let work = tempfile::tempdir().expect("a work directory");
-    let (short, short_at) = largest_frame(work.path(), 256);
-    let (long, long_at) = largest_frame(work.path(), 4096);
+    let (short, short_at) = largest_frame(work.path(), 256, &[]);
+    let (long, long_at) = largest_frame(work.path(), 4096, &[]);
     eprintln!(
         "largest frame: {short} B at length 256 ({short_at}), {long} B at length 4096 ({long_at})"
     );
@@ -107,6 +108,19 @@ fn the_largest_generated_frame_is_reported_and_bounded() {
         assert!(
             bytes <= FRAME_BOUND,
             "the frame at length {len} exceeds {FRAME_BOUND} B: {bytes} B ({function})"
+        );
+    }
+}
+
+#[test]
+fn the_cuda_lane_configuration_uses_the_same_frame_bound() {
+    let work = tempfile::tempdir().expect("a work directory");
+    for len in [256, 4096] {
+        let (bytes, function) = largest_frame(work.path(), len, &["-DRMC_CUDA_NUMERIC_LANE"]);
+        eprintln!("largest CUDA-lane frame at length {len}: {bytes} B ({function})");
+        assert!(
+            bytes <= FRAME_BOUND,
+            "the CUDA-lane frame at length {len} exceeds {FRAME_BOUND} B: {bytes} B ({function})"
         );
     }
 }

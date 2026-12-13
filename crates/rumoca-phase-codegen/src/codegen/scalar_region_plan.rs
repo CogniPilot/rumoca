@@ -178,12 +178,13 @@ impl Object for PlanRegionWithTargets {
                 region: Arc::clone(self),
             })),
             "register_count" => Some(Value::from(self.region.register_count())),
+            "register_extent" => Some(Value::from(self.region.register_count().max(1))),
             _ => None,
         }
     }
 
     fn enumerate(self: &Arc<Self>) -> Enumerator {
-        Enumerator::Str(&["ops", "register_count"])
+        Enumerator::Str(&["ops", "register_count", "register_extent"])
     }
 }
 

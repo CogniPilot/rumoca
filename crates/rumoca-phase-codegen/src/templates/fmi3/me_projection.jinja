@@ -69,11 +69,8 @@
     it into its case. -#}
 {%- macro program_function(name, program, signature, seed, dispatched=false, args=false, device=false, lane_seed_slots=none, scalar_workspace=false) %}{%- set q = device_qualifier(device) %}
 {{ q }} {% if dispatched and program.ops|length > rmc_inline_program_max_ops %}RMC_NOINLINE {% endif %}int {{ name }}({{ signature }}) {
-{% if scalar_workspace %}#ifdef RMC_SCALAR_WORKSPACE_OFFSET
-    double* r = (double*)(m->rmc_workspace + RMC_SCALAR_WORKSPACE_OFFSET);
-#else
-{% endif %}    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}];
-{% if scalar_workspace %}#endif
+{% if scalar_workspace %}    double* r = (double*)(m->rmc_workspace + RMC_SCALAR_WORKSPACE_OFFSET);
+{% else %}    double r[{{ program.temporary_extent }}];
 {% endif %}    (void)r; (void)m; (void)o;{% if seed %} (void)seed;{% endif %}{% if args %} (void)a;{% endif %}
 {%- for op in program.ops %}
 {{ scalar_op(op, "o", "-1", device=device, lane_seed_slots=lane_seed_slots) }}
@@ -2547,15 +2544,12 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 {%- endmacro %}
 {#- Every issued exact-assignment program once: 0 stored, 1 a non-finite
     store, -1 a failed pure call. Render the store groups issued by Solve. -#}
-{%- macro assignment_functions(me, device=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
+{%- macro assignment_functions(me, device=false, scalar_workspace=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
 {%- for program in me.assign.plan.programs %}
 {{ q }} {% if program.ops|length > rmc_inline_program_max_ops %}RMC_NOINLINE {% endif %}int rmc_asg_p{{ loop.index0 }}(ModelInstance* m) {
-#ifdef RMC_SCALAR_WORKSPACE_OFFSET
-    double* r = (double*)(m->rmc_workspace + RMC_SCALAR_WORKSPACE_OFFSET);
-#else
-    double r[{{ program.temporary_count if program.temporary_count > 0 else 1 }}];
-#endif
-    (void)r;
+{% if scalar_workspace %}    double* r = (double*)(m->rmc_workspace + RMC_SCALAR_WORKSPACE_OFFSET);
+{% else %}    double r[{{ program.temporary_extent }}];
+{% endif %}    (void)r;
 {%- for op in program.ops %}
 {%- if op.flush|length > 0 %}{{ held_flush(op.flush) }}{% endif %}
 {%- if op.held is defined %}

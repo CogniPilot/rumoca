@@ -290,6 +290,7 @@ size_t map_point=0;
 {%- endmacro %}
 
 {%- macro definition(program, name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, carries=[], entry=false, private_outputs=false, inline=false, workspace=false) -%}
+{% if not workspace %}{{ workspace_abi() -}}{% endif -%}
 {% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
 {% if not private_outputs %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
 {% set edited_slots = (carries + publications)|map(attribute="slot")|list -%}
