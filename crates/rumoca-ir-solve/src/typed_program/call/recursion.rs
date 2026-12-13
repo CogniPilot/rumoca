@@ -509,9 +509,12 @@ impl crate::SolvePureCallTable {
     /// Maximum typed host workspace for either primal or directional calls.
     /// On failure the returned span names the owner whose workspace could
     /// not be bounded.
-    pub fn host_workspace_bytes(&self, specialized: &SpecializedFrames<'_>) -> Result<usize, Span> {
+    pub fn host_workspace_bytes(
+        &self,
+        specialized: &SpecializedFrames<'_>,
+    ) -> Result<usize, Option<Span>> {
         if !std::ptr::eq(self, specialized.table) {
-            return Err(Span::DUMMY);
+            return Err(None);
         }
         let mut memo = vec![None; self.owners().len()];
         self.owners().iter().try_fold(0, |largest, owner| {
@@ -523,7 +526,7 @@ impl crate::SolvePureCallTable {
                     &mut memo,
                 )
                 .and_then(|length| usize::try_from(length).ok())
-                .ok_or(span)?;
+                .ok_or(Some(span))?;
             Ok(largest.max(bytes))
         })
     }

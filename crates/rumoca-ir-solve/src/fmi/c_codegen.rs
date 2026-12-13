@@ -135,10 +135,7 @@ impl FmiCCodegenView {
             Some(events) => events.bytes().ok_or(None)?,
             None => 0,
         };
-        let typed_bytes = self
-            .pure_calls()
-            .host_workspace_bytes(specialized_frames)
-            .map_err(Some)?;
+        let typed_bytes = self.pure_calls().host_workspace_bytes(specialized_frames)?;
         let scalar_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;
         let scalar_bytes = scalar_registers.checked_mul(8).ok_or(None)?;
         // A scalar program can run within a refresh whose rollback is live.

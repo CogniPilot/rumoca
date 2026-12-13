@@ -416,6 +416,8 @@ fn host_workspace_reserves_the_larger_directional_frame() {
         table.host_workspace_bytes(&frames),
         Ok(directional as usize)
     );
+    let foreign_table = SolvePureCallTable::construct(profile(), |_| Ok(())).unwrap();
+    assert_eq!(foreign_table.host_workspace_bytes(&frames), Err(None));
     let larger = directional + 8;
     let frames = crate::SpecializedFrames::from_linked_owners(&table, vec![larger]).unwrap();
     assert_eq!(table.host_workspace_bytes(&frames), Ok(larger as usize));
