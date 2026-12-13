@@ -3,6 +3,8 @@ mod matrix_inputs;
 pub use matrix_inputs::MatrixInputView;
 mod matrix_pullback;
 pub use matrix_pullback::{AdjointMatrixProduct, DirectMatrixPullback, MatrixPullbackLayout};
+mod ordinal_image;
+pub use ordinal_image::AffineOutputOrdinalImage;
 mod source_view;
 
 pub use dispatch_geometry::{

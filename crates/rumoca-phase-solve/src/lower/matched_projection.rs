@@ -119,7 +119,7 @@ impl<'dae> MatchedFamily<'dae> {
                     scalar,
                     domain.structured(),
                 )
-                .map(|(storage, _)| Some(storage)),
+                .map(|storage| Some(storage.run)),
                 UnknownId::Derivative { .. } => Ok(None),
                 UnknownId::Solver(_) | UnknownId::Unmatched { .. } => Err(LowerError::contract(
                     "matching declaration certificate contains a non-declaration unknown",
@@ -192,6 +192,12 @@ impl<'dae> MatchedFamily<'dae> {
     }
 }
 
+struct CheckedFamilyStorage {
+    run: solve::SolveVariableStorageRun,
+    y_bounds: std::ops::Range<usize>,
+    scalar_image: solve::TensorOutputMap,
+}
+
 fn checked_storage_run(
     layout: &LoweredLayout<'_>,
     family: &StructuredScalarBlock<'_>,
@@ -199,7 +205,7 @@ fn checked_storage_run(
     variable: dae::AlgebraicId<'_>,
     scalar: u32,
     domain: &rumoca_core::StructuredIndexDomain,
-) -> Result<(solve::SolveVariableStorageRun, std::ops::Range<usize>), LowerError> {
+) -> Result<CheckedFamilyStorage, LowerError> {
     let span = family.span();
     let run = layout
         .solve_layout
@@ -275,5 +281,9 @@ fn checked_storage_run(
             span,
         ));
     }
-    Ok((run, index..y_end))
+    Ok(CheckedFamilyStorage {
+        run,
+        y_bounds: index..y_end,
+        scalar_image: map,
+    })
 }

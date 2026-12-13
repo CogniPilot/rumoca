@@ -1581,6 +1581,15 @@ The stage owner fixes, at construction, a sorted row-segment table and a
 logical-block table, so row-to-target and block-to-stage queries are binary
 searches and never walk stages.
 
+The matched continuous source index may retain a single-body family over a
+partial or permuted declaration image. The receipt binds the actual source
+family, exact row range and canonical declaration storage, then proves a
+scalar-to-point inverse on the affine output map. Each varying axis must
+stride beyond the span of the smaller axes. Source queries select the exact
+domain point and scalar view, and gaps may belong to other matched owners.
+The receipt stores one coordinate per varying axis, with no per-point source
+entries. This source-index proof does not admit a compact refresh stage.
+
 A full-declaration paired row-run certificate is issued only from that retained
 matching family and its checked declaration storage. It retains the actual DAE
 family/domain and proves one body, the exact source row range, zero declaration

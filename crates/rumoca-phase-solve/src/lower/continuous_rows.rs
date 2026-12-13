@@ -7,9 +7,10 @@ use super::{
 use crate::LowerError;
 use rumoca_core::Span;
 use rumoca_ir_dae as dae;
+use rumoca_ir_solve::AffineOutputOrdinalImage;
 use rumoca_phase_structural::UnknownId;
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Source equations named by the structural matching. Tensor and structured
 /// rows retain their exact component and enclosing domain point.
@@ -23,6 +24,25 @@ struct CompactFamilyDefinition<'dae> {
     variable: dae::AlgebraicId<'dae>,
     family: dae::StructuredFamilyView<'dae>,
     domain: dae::DomainView<'dae>,
+    image: AffineOutputOrdinalImage,
+}
+
+impl<'dae> CompactFamilyDefinition<'dae> {
+    fn source_at(&self, point: usize) -> Option<ScalarRowSource<'dae>> {
+        let tuple = self
+            .domain
+            .structured()
+            .index_tuple_at(point)
+            .expect("retained checked domain remains valid")?;
+        Some(ScalarRowSource {
+            expression: self.family.bodies().get(0)?,
+            scalar: self
+                .family
+                .scalar_view()
+                .body_scalar(point, self.domain.extents())?,
+            domain_point: Some((self.family.domain(), tuple)),
+        })
+    }
 }
 
 impl<'dae> ContinuousRowIndex<'dae> {
@@ -64,15 +84,16 @@ impl<'dae> ContinuousRowIndex<'dae> {
                 None
             }
         });
-        let compact = self.compact_families.iter().flat_map(move |recipe| {
-            (0..recipe.domain.scalar_count() as usize).filter_map(move |scalar| {
-                let source = self.algebraic_definition(recipe.variable, scalar)?;
+        let compact = self.compact_families.iter().flat_map(|recipe| {
+            (0..recipe.domain.scalar_count() as usize).filter_map(move |point| {
+                let scalar = recipe.image.output_at(point)?;
+                let source = recipe.source_at(point)?;
                 Some(rumoca_phase_structural::MatchedAlgebraicSource {
                     variable: recipe.variable,
                     scalar,
                     expression: source.expression,
                     expression_scalar: source.scalar,
-                    domain_point: source.domain_point.clone(),
+                    domain_point: source.domain_point,
                 })
             })
         });
@@ -100,24 +121,13 @@ impl<'dae> ContinuousRowIndex<'dae> {
         }) {
             return Some(Cow::Borrowed(source));
         }
-        let recipe = self
-            .compact_families
+        self.compact_families
             .iter()
-            .find(|recipe| recipe.variable == variable)?;
-        let tuple = recipe
-            .domain
-            .structured()
-            .index_tuple_at(scalar)
-            .expect("retained checked domain remains valid")?;
-        let component = recipe
-            .family
-            .scalar_view()
-            .body_scalar(scalar, recipe.domain.extents())?;
-        Some(Cow::Owned(ScalarRowSource {
-            expression: recipe.family.bodies().get(0)?,
-            scalar: component,
-            domain_point: Some((recipe.family.domain(), tuple)),
-        }))
+            .filter(|recipe| recipe.variable == variable)
+            .find_map(|recipe| {
+                let point = recipe.image.ordinal_of(scalar)?;
+                recipe.source_at(point).map(Cow::Owned)
+            })
     }
 
     #[cfg(test)]
@@ -134,7 +144,6 @@ pub(super) fn index_continuous_rows<'dae>(
 ) -> Result<ContinuousRowIndex<'dae>, LowerError> {
     let mut rows = HashMap::new();
     let mut compact_families = Vec::new();
-    let mut compact_variables = HashSet::new();
     let mut row = 0usize;
     for owner in view.continuous_owners() {
         let span = owner_provenance(owner).span();
@@ -156,15 +165,14 @@ pub(super) fn index_continuous_rows<'dae>(
                 }
             }
             dae::ContinuousOwnerView::Structured { id, family } => {
-                if let Some(recipe) = compact_family_definition(view, layout, stages, id, family)? {
-                    row = index_compact_family(
-                        recipe,
-                        family,
-                        row,
-                        &mut compact_variables,
-                        &mut compact_families,
-                        span,
-                    )?;
+                let end = row
+                    .checked_add(family.scalar_rows() as usize)
+                    .ok_or_else(|| LowerError::contract("continuous row ordinal overflow", span))?;
+                if let Some(recipe) =
+                    compact_family_definition(view, layout, stages, id, family, row..end)?
+                {
+                    compact_families.push(recipe);
+                    row = end;
                 } else {
                     row = index_family_rows(view, matching, row, family, &mut rows, span)?;
                 }
@@ -178,7 +186,9 @@ pub(super) fn index_continuous_rows<'dae>(
         ));
     }
     for (unknown, source) in &rows {
-        if matches!(unknown, UnknownId::Algebraic { variable, .. } if compact_variables.contains(variable))
+        if matches!(unknown, UnknownId::Algebraic { variable, scalar } if compact_families
+            .iter()
+            .any(|family| family.variable == *variable && family.image.ordinal_of(*scalar as usize).is_some()))
         {
             let span = view
                 .expression(source.expression)
@@ -197,34 +207,13 @@ pub(super) fn index_continuous_rows<'dae>(
     })
 }
 
-fn index_compact_family<'dae>(
-    recipe: CompactFamilyDefinition<'dae>,
-    family: dae::StructuredFamilyView<'dae>,
-    row: usize,
-    variables: &mut HashSet<dae::AlgebraicId<'dae>>,
-    families: &mut Vec<CompactFamilyDefinition<'dae>>,
-    span: Span,
-) -> Result<usize, LowerError> {
-    if !variables.insert(recipe.variable) {
-        return Err(LowerError::contract(
-            "two continuous rows matched the same unknown",
-            span,
-        ));
-    }
-    families.push(recipe);
-    row.checked_add(
-        usize::try_from(family.scalar_rows())
-            .map_err(|_| LowerError::contract("family row count exceeds host range", span))?,
-    )
-    .ok_or_else(|| LowerError::contract("continuous row ordinal overflow", span))
-}
-
 fn compact_family_definition<'dae>(
     view: dae::DaeView<'dae>,
     layout: &LoweredLayout<'dae>,
     stages: &[MatchedProjection<'dae>],
     source: dae::ContinuousFamilyId<'dae>,
     family: dae::StructuredFamilyView<'dae>,
+    rows: std::ops::Range<usize>,
 ) -> Result<Option<CompactFamilyDefinition<'dae>>, LowerError> {
     for stage in stages {
         let MatchedProjection::Family(matched) = stage else {
@@ -236,21 +225,11 @@ fn compact_family_definition<'dae>(
         if context.source() != source {
             continue;
         }
-        let Some(
-            [
-                UnknownId::Algebraic {
-                    variable,
-                    scalar: 0,
-                },
-            ],
-        ) = context.declaration_bases()
-        else {
+        let Some([UnknownId::Algebraic { variable, .. }]) = context.declaration_bases() else {
             continue;
         };
-        let rows = matched.matching().row_range();
-        if matched
-            .declaration_row_run(view, layout, source, *variable, &rows)?
-            .is_some()
+        if let Some(image) =
+            matched.paired_declaration_image(view, layout, source, *variable, &rows)?
         {
             return Ok(Some(CompactFamilyDefinition {
                 variable: *variable,
@@ -258,6 +237,7 @@ fn compact_family_definition<'dae>(
                 domain: view
                     .domain(context.domain())
                     .expect("checked matching source domain resolves"),
+                image,
             }));
         }
     }

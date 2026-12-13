@@ -286,3 +286,128 @@ fn matching_queries_retain_one_family_and_project_only_demanded_rows() {
         });
     }
 }
+
+fn partitioned_array() -> dae::Dae {
+    let mut sources = SourceMap::new();
+    let text =
+        "Real x[2,3]; equation x[:,1]=zeros(2); for i in 2:3, j in 1:2 loop x[j,i]=0; end for;";
+    let source = sources.add("partitioned_array.mo", text);
+    let at = dae::DaeProvenance::source(Span::from_offsets(source, 0, text.len())).unwrap();
+    dae::Dae::construct(sources, |model| {
+        let ty = model.types(|types| {
+            types.intern(
+                TypeId::new(0),
+                dae::ValueType::array(dae::ScalarType::Real, [2, 3]),
+                at,
+            )
+        })?;
+        let x = model.variables(|variables| {
+            variables.algebraic(VarName::new("x"), ty, at, Default::default())
+        })?;
+        let binder = |id, name: &str, lower, upper| StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id,
+            display_name: name.to_owned(),
+            lower,
+            upper,
+            step: 1,
+        };
+        let (face, interior, face_row, row, column) = model.domains(|domains| {
+            let face = domains.structured(
+                StructuredIndexDomain {
+                    binders: vec![binder(0, "j", 1, 2)],
+                },
+                at,
+            )?;
+            let interior = domains.structured(
+                StructuredIndexDomain {
+                    binders: vec![binder(0, "i", 2, 3), binder(1, "j", 1, 2)],
+                },
+                at,
+            )?;
+            Ok((
+                face,
+                interior,
+                domains.binder(face, 0, at)?,
+                domains.binder(interior, 1, at)?,
+                domains.binder(interior, 0, at)?,
+            ))
+        })?;
+        let (face_body, interior_body) = model.expressions(|expressions| {
+            let x = expressions
+                .at(at)
+                .coordinate(dae::CoordinateInput::Algebraic(x))?;
+            let face_row = expressions.at(at).binder(face_row)?;
+            let row = expressions.at(at).binder(row)?;
+            let column = expressions.at(at).binder(column)?;
+            let first = expressions.at(at).literal(dae::DaeLiteral::Integer(1))?;
+            let index = |expression| dae::Subscript::Index {
+                expression,
+                provenance: at,
+            };
+            Ok((
+                expressions
+                    .at(at)
+                    .index(x, [index(face_row), index(first)])?,
+                expressions.at(at).index(x, [index(row), index(column)])?,
+            ))
+        })?;
+        model.continuous(|continuous| {
+            for (domain, body) in [(face, face_body), (interior, interior_body)] {
+                continuous.structured_family(
+                    at,
+                    domain,
+                    ComprehensionScalarView::BinderSubstitution,
+                    |family| family.body(body),
+                )?;
+            }
+            Ok(())
+        })
+    })
+    .unwrap()
+}
+
+#[test]
+fn partitioned_permuted_sources_share_a_declaration_without_scalar_storage() {
+    partitioned_array().inspect(|view| {
+        let layout = crate::layout::lower_layout(view).unwrap();
+        let sorted = rumoca_phase_structural::sort(view).unwrap();
+        let structural = structural_matching(view, &layout, Some(&sorted)).unwrap();
+        let build = |stages| {
+            super::super::continuous_rows::index_continuous_rows(
+                view,
+                &structural.rows,
+                stages,
+                &layout,
+            )
+            .unwrap()
+        };
+        let retained = build(&structural.algebraic_blocks);
+        let scalar = build(&[]);
+        assert_eq!(retained.storage_counts(), (0, 2));
+        assert_eq!(scalar.storage_counts(), (6, 0));
+        for (_, unknown) in sorted.matching {
+            let UnknownId::Algebraic {
+                variable,
+                scalar: lane,
+            } = unknown
+            else {
+                panic!("the two source families match one algebraic declaration");
+            };
+            let actual = retained
+                .algebraic_definition(variable, lane as usize)
+                .unwrap();
+            let expected = scalar
+                .algebraic_definition(variable, lane as usize)
+                .unwrap();
+            assert_eq!(actual.expression, expected.expression);
+            assert_eq!(actual.scalar, expected.scalar);
+            assert_eq!(actual.domain_point, expected.domain_point);
+        }
+        let order: Vec<_> = retained
+            .algebraic_sources()
+            .map(|source| source.scalar)
+            .collect();
+        assert_eq!(order, [0, 3, 1, 4, 2, 5]);
+    });
+}

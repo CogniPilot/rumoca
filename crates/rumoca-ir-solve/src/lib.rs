@@ -948,10 +948,10 @@ mod solver_views;
 mod tensor;
 use tensor::output_index_overflow;
 pub use tensor::{
-    AdjointMatrixProduct, AffineStencilConstStride, AffineStencilConstStrideTerm,
-    AffineStencilIndexStrideTerm, AffineStencilLoadStride, ComputeBlock, ComputeNode,
-    ComputeNodeCounts, ComputeOutputImage, ComputeOutputPlacement, ComputeSourceView,
-    DirectMatrixPullback, DispatchBounds, MatrixInputView, MatrixPullbackLayout,
+    AdjointMatrixProduct, AffineOutputOrdinalImage, AffineStencilConstStride,
+    AffineStencilConstStrideTerm, AffineStencilIndexStrideTerm, AffineStencilLoadStride,
+    ComputeBlock, ComputeNode, ComputeNodeCounts, ComputeOutputImage, ComputeOutputPlacement,
+    ComputeSourceView, DirectMatrixPullback, DispatchBounds, MatrixInputView, MatrixPullbackLayout,
     NativeDispatchEntry, NativeDispatchError, NativeDispatchFamily, NativeDispatchGeometry,
     ScalarFallback, TensorElementType, TensorLayout, TensorNodeMetadata, TensorOutputMap,
     TensorOutputMapError, TensorSource,
