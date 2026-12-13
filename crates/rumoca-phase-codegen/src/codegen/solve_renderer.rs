@@ -268,6 +268,7 @@ impl SolveTemplateRenderer {
         let workspace = component
             .workspace(
                 assignment_registers.max(tangent_registers).max(1),
+                &pure_calls.specialized_host_frames(),
                 event_workspace.as_ref(),
             )
             .map_err(|span| CodegenError::UnboundedFmiWorkspace { span })?;

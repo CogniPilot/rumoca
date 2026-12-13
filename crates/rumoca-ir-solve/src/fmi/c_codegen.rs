@@ -128,13 +128,17 @@ impl FmiCCodegenView {
     pub fn workspace(
         &self,
         scalar_registers: usize,
+        specialized_frames: &[u64],
         events: Option<&super::EventWorkspace>,
     ) -> Result<impl Serialize, Option<rumoca_core::Span>> {
         let event_bytes = match events {
             Some(events) => events.bytes().ok_or(None)?,
             None => 0,
         };
-        let typed_bytes = self.pure_calls().host_workspace_bytes().map_err(Some)?;
+        let typed_bytes = self
+            .pure_calls()
+            .host_workspace_bytes_with_specializations(specialized_frames)
+            .map_err(Some)?;
         let scalar_offset = event_bytes.checked_add(typed_bytes).ok_or(None)?;
         let scalar_bytes = scalar_registers.checked_mul(8).ok_or(None)?;
         // A scalar program can run within a refresh whose rollback is live.

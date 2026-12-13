@@ -178,7 +178,10 @@ impl PureCallFamilies {
             }
             let scalar_entry = scalar.contains(&demand);
             let observation = observations.contains(&demand);
-            let json = linker.specialized(&demand, scalar_entry, observation, &mut pending)?;
+            let (json, specialized_bytes) =
+                linker.specialized(&demand, scalar_entry, observation, &mut pending)?;
+            let frame = &mut self.specialized_frames[demand.family];
+            *frame = (*frame).max(specialized_bytes);
             let target = if demand.directional {
                 &mut self.directional
             } else {

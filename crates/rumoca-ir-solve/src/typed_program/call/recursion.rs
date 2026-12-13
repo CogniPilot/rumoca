@@ -431,21 +431,24 @@ fn visit_regions(op: &SolveOperation, visit: &mut impl FnMut(&TypedProgram)) {
 }
 
 #[derive(Clone, Copy)]
-enum FrameUnits {
+enum FrameUnits<'a> {
     Cells,
-    HostBytes,
+    HostBytes(&'a [u64]),
 }
 
-fn host_program_bytes(program: &TypedProgram) -> Option<u64> {
-    let mut nested = Some(0);
-    for operation in program.operations() {
-        visit_regions(operation.operation(), &mut |region| {
-            nested = nested
-                .zip(host_program_bytes(region))
-                .map(|(a, b)| a.max(b));
-        });
+impl TypedProgram {
+    /// The prepared host frame and its largest nested region, in bytes.
+    pub fn host_workspace_bytes(&self) -> Option<u64> {
+        let mut nested = Some(0);
+        for operation in self.operations() {
+            visit_regions(operation.operation(), &mut |region| {
+                nested = nested
+                    .zip(region.host_workspace_bytes())
+                    .map(|(a, b)| a.max(b));
+            });
+        }
+        self.host_frame_bytes()?.checked_add(nested?)
     }
-    program.host_frame_bytes()?.checked_add(nested?)
 }
 
 /// Typed scalar cells one invocation of `program` holds: its slots and
@@ -489,11 +492,23 @@ impl crate::SolvePureCallTable {
     /// On failure the returned span names the owner whose workspace could
     /// not be bounded.
     pub fn host_workspace_bytes(&self) -> Result<usize, rumoca_core::Span> {
+        self.host_workspace_bytes_with_specializations(&[])
+    }
+
+    /// Include the largest prepared specialization per owner in each call edge.
+    pub fn host_workspace_bytes_with_specializations(
+        &self,
+        specialized_frames: &[u64],
+    ) -> Result<usize, rumoca_core::Span> {
         let mut memo = vec![None; self.owners().len()];
         self.owners().iter().try_fold(0, |largest, owner| {
             let span = owner.provenance();
             let bytes = self
-                .reservation(owner.id(), FrameUnits::HostBytes, &mut memo)
+                .reservation(
+                    owner.id(),
+                    FrameUnits::HostBytes(specialized_frames),
+                    &mut memo,
+                )
                 .and_then(|length| usize::try_from(length).ok())
                 .ok_or(span)?;
             Ok(largest.max(bytes))
@@ -503,7 +518,7 @@ impl crate::SolvePureCallTable {
     fn reservation(
         &self,
         owner: SolvePureCallOwnerId,
-        units: FrameUnits,
+        units: FrameUnits<'_>,
         memo: &mut [Option<Option<u64>>],
     ) -> Option<u64> {
         let index = owner.index() as usize;
@@ -516,7 +531,7 @@ impl crate::SolvePureCallTable {
             Some(group) => {
                 let frame = match units {
                     FrameUnits::Cells => group.frame_cells(),
-                    FrameUnits::HostBytes => self.max_host_member_frame(&group)?,
+                    FrameUnits::HostBytes(_) => self.max_host_member_frame(&group, units)?,
                 };
                 let outside = self.outside_reservation(&group, units, memo)?;
                 u64::from(group.depth_limit())
@@ -535,23 +550,31 @@ impl crate::SolvePureCallTable {
         Some(cells)
     }
 
-    fn max_host_member_frame(&self, group: &SolveRecursiveGroup) -> Option<u64> {
+    fn max_host_member_frame(
+        &self,
+        group: &SolveRecursiveGroup,
+        units: FrameUnits<'_>,
+    ) -> Option<u64> {
         (group.start()..group.end()).try_fold(0, |largest, index| {
             let owner = SolvePureCallOwnerId::from_index(index);
-            Some(largest.max(self.owner_frame(owner, FrameUnits::HostBytes)?))
+            Some(largest.max(self.owner_frame(owner, units)?))
         })
     }
 
-    fn owner_frame(&self, id: SolvePureCallOwnerId, units: FrameUnits) -> Option<u64> {
+    fn owner_frame(&self, id: SolvePureCallOwnerId, units: FrameUnits<'_>) -> Option<u64> {
         let owner = self.owner(id)?;
         match units {
             FrameUnits::Cells => Some(program_cells(owner.body())),
-            FrameUnits::HostBytes => {
-                let primal = host_program_bytes(owner.body())?;
+            FrameUnits::HostBytes(specialized_frames) => {
+                let primal = owner.body().host_workspace_bytes()?;
                 let directional = owner
                     .directional()
-                    .map_or(Some(0), |owner| host_program_bytes(owner.body()))?;
-                Some(primal.max(directional))
+                    .map_or(Some(0), |owner| owner.body().host_workspace_bytes())?;
+                let specialized = specialized_frames
+                    .get(id.index() as usize)
+                    .copied()
+                    .unwrap_or(0);
+                Some(primal.max(directional).max(specialized))
             }
         }
     }
@@ -561,7 +584,7 @@ impl crate::SolvePureCallTable {
     fn outside_reservation(
         &self,
         group: &SolveRecursiveGroup,
-        units: FrameUnits,
+        units: FrameUnits<'_>,
         memo: &mut [Option<Option<u64>>],
     ) -> Option<u64> {
         let mut outside = 0u64;
@@ -580,10 +603,10 @@ impl crate::SolvePureCallTable {
     fn reservation_callees(
         &self,
         id: SolvePureCallOwnerId,
-        units: FrameUnits,
+        units: FrameUnits<'_>,
     ) -> Option<Vec<SolvePureCallOwnerId>> {
         let mut callees = self.callees(id)?;
-        if matches!(units, FrameUnits::HostBytes)
+        if matches!(units, FrameUnits::HostBytes(_))
             && let Some(owner) = self.owner(id)?.directional()
         {
             visit_calls(owner.body(), &mut |callee| callees.push(callee));

@@ -62,7 +62,7 @@ impl Linker<'_> {
         scalar_entry: bool,
         observation: bool,
         pending: &mut BTreeSet<Demand>,
-    ) -> Result<Json, CodegenError> {
+    ) -> Result<(Json, u64), CodegenError> {
         let owner = &self.table.owners()[demand.family];
         let view = owner_json(demand.family, owner)?;
         let mut entry = Entry {
@@ -84,15 +84,22 @@ impl Linker<'_> {
             view.primal
         };
         let bound;
-        let body = if demand.constant_booleans.is_empty() {
-            body
+        let (body, specialized_bytes) = if demand.constant_booleans.is_empty() {
+            (body, 0)
         } else {
             bound = body
                 .bind_boolean_inputs(&demand.constant_booleans)
                 .ok_or_else(|| CodegenError::template("invalid typed Boolean call bindings"))?;
+            super::super::prepare_typed_body(&bound)?;
+            let bytes =
+                bound
+                    .host_workspace_bytes()
+                    .ok_or(CodegenError::UnboundedFmiWorkspace {
+                        span: Some(owner.provenance()),
+                    })?;
             view["body"] = serde_json::to_value(&bound)
                 .map_err(|error| CodegenError::template(error.to_string()))?;
-            &bound
+            (&bound, bytes)
         };
         let mut view = route_calls(view, self.symbols)?;
         view["symbol"] = Json::String(demand.symbol());
@@ -106,7 +113,7 @@ impl Linker<'_> {
             }
         }
         entry.body(body, &mut view["body"], &Outputs::of(reads), true)?;
-        Ok(view)
+        Ok((view, specialized_bytes))
     }
 }
 

@@ -47,6 +47,7 @@ pub(super) struct PureCallFamilies {
     /// Per owner id, the owner id of its family representative.
     symbols: Vec<u32>,
     variants: std::collections::BTreeSet<String>,
+    specialized_frames: Vec<u64>,
     /// Representative primal owners, in owner order.
     owners: Arc<Vec<Json>>,
     /// Representative directional owners, in owner order.
@@ -82,6 +83,7 @@ impl PureCallFamilies {
         let forwards_assertions = owners.iter().chain(&directional).any(forwards_assertion);
         let observes_assertions = owners.iter().chain(&directional).any(observes_assertion);
         Ok(Self {
+            specialized_frames: vec![0; symbols.len()],
             symbols,
             variants: Default::default(),
             forwards_assertions,
@@ -112,6 +114,14 @@ impl PureCallFamilies {
     /// Owner id -> emitted symbol id, indexed by `op.owner`.
     pub(super) fn symbols_value(&self) -> Value {
         Value::from_serialize(&self.symbols)
+    }
+
+    /// Reservations follow original owner edges, while the C calls route by family.
+    pub(super) fn specialized_host_frames(&self) -> Vec<u64> {
+        self.symbols
+            .iter()
+            .map(|&family| self.specialized_frames[family as usize])
+            .collect()
     }
 
     pub(super) fn variants_value(&self) -> Value {
@@ -249,16 +259,16 @@ fn source_predicate_outputs(
 }
 
 fn to_json(view: &OwnerView<'_>) -> Result<Json, CodegenError> {
-    rumoca_pass_workspace::prepare_host_program(view.body).ok_or_else(|| {
-        CodegenError::UnboundedFmiWorkspace {
-            span: view
-                .body
-                .operations()
-                .first()
-                .map(|issued| issued.provenance()),
-        }
-    })?;
+    prepare_typed_body(view.body)?;
     serde_json::to_value(view).map_err(|error| CodegenError::template(error.to_string()))
+}
+
+fn prepare_typed_body(body: &solve::TypedProgram) -> Result<(), CodegenError> {
+    rumoca_pass_workspace::prepare_host_program(body).ok_or_else(|| {
+        CodegenError::UnboundedFmiWorkspace {
+            span: body.operations().first().map(|issued| issued.provenance()),
+        }
+    })
 }
 
 /// Select the issued frame that matches the region's checked edit contract.
