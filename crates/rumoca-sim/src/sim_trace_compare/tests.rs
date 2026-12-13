@@ -5,6 +5,7 @@ mod excursion_scale;
 mod json_loading;
 mod json_roundtrip;
 mod phasor;
+mod reference_spikes;
 
 use super::normalization::{
     CONTINUOUS_ABSOLUTE_SCALE_FLOOR, DISCRETE_SCALE_FLOOR, MAGNITUDE_SCALE_FRACTION,
@@ -870,6 +871,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         undefined_phasor_channels: Vec::new(),
         unbounded_channels: Vec::new(),
         excursion_channels: Vec::new(),
+        reference_defects: Vec::new(),
     };
     assert_eq!(
         classify_trace_metric(
@@ -903,6 +905,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         undefined_phasor_channels: Vec::new(),
         unbounded_channels: Vec::new(),
         excursion_channels: Vec::new(),
+        reference_defects: Vec::new(),
     };
     assert_eq!(
         classify_trace_metric(
@@ -936,6 +939,7 @@ fn agreement_band_thresholds_classify_model_rollups_as_expected() {
         undefined_phasor_channels: Vec::new(),
         unbounded_channels: Vec::new(),
         excursion_channels: Vec::new(),
+        reference_defects: Vec::new(),
     };
     assert_eq!(
         classify_trace_metric(
@@ -1107,6 +1111,7 @@ fn channel_distribution_metric(
         undefined_phasor_channels: Vec::new(),
         unbounded_channels: Vec::new(),
         excursion_channels: Vec::new(),
+        reference_defects: Vec::new(),
     }
 }
 

@@ -391,6 +391,7 @@ mod tests {
             undefined_phasor_channels: Vec::new(),
             unbounded_channels: Vec::new(),
             excursion_channels: Vec::new(),
+            reference_defects: Vec::new(),
         }
     }
 }

@@ -3,6 +3,7 @@ mod exact_zero;
 mod excursion;
 mod normalization;
 mod phasor;
+mod reference_spikes;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,7 @@ pub use excursion::{
     ExcursionChannel, ExcursionClass, ExcursionEvidence, reference_excursion_channels,
 };
 pub use phasor::PhasorChannelEvidence;
+pub use reference_spikes::ReferenceDefect;
 
 const GRID_DEDUP_EPS: f64 = 1.0e-12;
 const THRESHOLD_COMPARE_EPS: f64 = 1.0e-12;
@@ -308,6 +310,10 @@ pub struct ChannelDeviationMetric {
     /// module).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_excursion: Option<ExcursionEvidence>,
+    /// The times of the reference's isolated spikes on this channel, which
+    /// were not scored (see the `reference_spikes` module).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_spike_times: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -413,6 +419,10 @@ pub struct ModelDeviationMetric {
     /// compares with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excursion_channels: Vec<ExcursionChannel>,
+    /// Defects found in the reference itself, each named: they are not
+    /// scored as Rumoca error (see the `reference_spikes` module).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_defects: Vec<ReferenceDefect>,
 }
 
 /// The magnitude at and above which a sample stands for an unbounded value:
@@ -1182,11 +1192,20 @@ fn compare_channel(
         Some(phasor) => phasor.interp(series, t, use_step_hold),
         None => interp_channel(series.times, series.values, t, use_step_hold),
     };
+    // A reference value that reads an isolated spike is a reference defect,
+    // not Rumoca error (see the `reference_spikes` module). A discrete
+    // channel can genuinely hold a level for one sample, so it is exempt.
+    let spikes = if use_step_hold {
+        Vec::new()
+    } else {
+        reference_spikes::isolated_spikes(omc.times, omc.values)
+    };
     let mut undefined_samples = 0;
     let samples = deduped_grid
         .iter()
         .map(|&t| {
-            let (r, o) = (interp(rumoca, t), interp(omc, t));
+            let r = interp(rumoca, t);
+            let o = interp(omc, t).filter(|_| !reference_spikes::near_spike(omc.times, &spikes, t));
             match rule.phasor {
                 None => (t, r, o),
                 Some(phasor) if phasor.undefined_at(t) => {
@@ -1264,6 +1283,7 @@ fn compare_channel(
             window_end: ordered[excursion.run.last].0,
             samples: excursion.run.last - excursion.run.first + 1,
         }),
+        reference_spike_times: spikes.iter().map(|&k| omc.times[k]).collect(),
     })
 }
 
@@ -1362,6 +1382,7 @@ fn compare_single_instant(
         exact_zero: false,
         phasor: None,
         reference_excursion: None,
+        reference_spike_times: Vec::new(),
     })
 }
 
