@@ -56,6 +56,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         generated,
     )?;
     ast_fingerprint(&manifest_dir)?;
+    compiler_fingerprint(&manifest_dir)?;
     Ok(())
 }
 
@@ -67,9 +68,58 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// from their manifests, so a new dependency can't be left out. A package
 /// built without the repository keys on its version alone.
 fn ast_fingerprint(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let fingerprint = closure_fingerprint(manifest_dir, &["rumoca-ir-ast", "rumoca-phase-parse"])?;
+    // A generated constant, not an environment variable (the repository allows
+    // no RUMOCA_* variables).
+    let key = format!(
+        "rumoca-compile/{}/ast:{fingerprint}",
+        env::var("CARGO_PKG_VERSION")?
+    );
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR")?).join("snapshot_tree_key.rs"),
+        format!("pub(crate) const SNAPSHOT_TREE_KEY: &str = {key:?};\n"),
+    )?;
+    Ok(())
+}
+
+/// A digest of the compiler this build makes: the sources and manifest of
+/// rumoca-compile and of every in-workspace crate it depends on, plus the
+/// lockfile. The parsed-artifact and semantic-summary caches key on it, so an
+/// entry is read only by a binary built from the same sources. It is fixed when
+/// the binary is built: a binary run after the tree has moved on keys on the
+/// sources it was built from, not on the files now on disk (#995). Crates
+/// outside the closure can't change what rumoca-compile writes to the cache,
+/// and editing one doesn't rebuild it.
+fn compiler_fingerprint(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let mut fingerprint = closure_fingerprint(manifest_dir, &["rumoca-compile"])?;
+    let lockfile = manifest_dir.join("../../Cargo.lock");
+    if fingerprint != "packaged" && lockfile.is_file() {
+        println!("cargo:rerun-if-changed={}", lockfile.display());
+        let mut hash = u64::from_str_radix(&fingerprint, 16)?;
+        for byte in fs::read(&lockfile)? {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+        fingerprint = format!("{hash:016x}");
+    }
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR")?).join("compiler_build_key.rs"),
+        format!("pub(crate) const COMPILER_BUILD_FINGERPRINT: &str = {fingerprint:?};\n"),
+    )?;
+    Ok(())
+}
+
+/// FNV-1a over `roots` and every in-workspace crate they depend on (found
+/// from their manifests, so a new dependency can't be left out): each crate's
+/// manifest, its root-level `.rs` files (build script and its modules), and
+/// every file under `src/` whatever its extension (a parser grammar, embedded
+/// templates), each file's path below crates/ then its bytes. Hashing a file
+/// that can't change compiler output only costs a cache miss; leaving out one
+/// that can would serve stale entries.
+/// "packaged" for a build without the repository.
+fn closure_fingerprint(manifest_dir: &Path, roots: &[&str]) -> Result<String, Box<dyn Error>> {
     let crates = manifest_dir.join("..");
     let mut closure = std::collections::BTreeSet::new();
-    let mut pending = vec!["rumoca-ir-ast".to_owned(), "rumoca-phase-parse".to_owned()];
+    let mut pending: Vec<String> = roots.iter().map(|root| (*root).to_owned()).collect();
     while let Some(name) = pending.pop() {
         let manifest = crates.join(&name).join("Cargo.toml");
         if !manifest.is_file() || !closure.insert(name) {
@@ -84,7 +134,13 @@ fn ast_fingerprint(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
         println!("cargo:rerun-if-changed={}", manifest.display());
         println!("cargo:rerun-if-changed={}", source.display());
         files.push(manifest);
-        rust_files(&source, &mut files)?;
+        for path in sorted_entries(&crates.join(name))? {
+            if path.extension().is_some_and(|extension| extension == "rs") {
+                println!("cargo:rerun-if-changed={}", path.display());
+                files.push(path);
+            }
+        }
+        all_files(&source, &mut files)?;
     }
     let fingerprint = if files.is_empty() {
         "packaged".to_owned()
@@ -99,17 +155,7 @@ fn ast_fingerprint(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
         }
         format!("{hash:016x}")
     };
-    // A generated constant, not an environment variable (the repository allows
-    // no RUMOCA_* variables).
-    let key = format!(
-        "rumoca-compile/{}/ast:{fingerprint}",
-        env::var("CARGO_PKG_VERSION")?
-    );
-    fs::write(
-        PathBuf::from(env::var("OUT_DIR")?).join("snapshot_tree_key.rs"),
-        format!("pub(crate) const SNAPSHOT_TREE_KEY: &str = {key:?};\n"),
-    )?;
-    Ok(())
+    Ok(fingerprint)
 }
 
 /// The rumoca crates a manifest's `[dependencies]` table names.
@@ -129,22 +175,6 @@ fn workspace_dependencies(manifest: &str) -> Vec<String> {
     names
 }
 
-/// The `.rs` files under `directory`, in path order.
-fn rust_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
-    let mut paths = fs::read_dir(directory)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<Result<Vec<_>, _>>()?;
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            rust_files(&path, files)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            files.push(path);
-        }
-    }
-    Ok(())
-}
-
 /// The `.mo` files under `directory`, in path order.
 fn modelica_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
     let entries = fs::read_dir(directory)
@@ -157,6 +187,27 @@ fn modelica_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Box<
         if path.is_dir() {
             modelica_files(&path, files)?;
         } else if path.extension().is_some_and(|extension| extension == "mo") {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// The entries of `directory` (files and folders), in path order.
+fn sorted_entries(directory: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut paths = fs::read_dir(directory)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    paths.sort();
+    Ok(paths)
+}
+
+/// Every file under `directory`, in path order.
+fn all_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
+    for path in sorted_entries(directory)? {
+        if path.is_dir() {
+            all_files(&path, files)?;
+        } else {
             files.push(path);
         }
     }

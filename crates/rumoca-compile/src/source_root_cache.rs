@@ -78,75 +78,14 @@ fn cache_exe_fingerprint() -> Result<String> {
     ))
 }
 
-fn recursive_collect_compiler_source_files(
-    dir: &Path,
-    out: &mut Vec<PathBuf>,
-) -> std::io::Result<()> {
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|entry| entry.path());
-    for entry in entries {
-        let path = entry.path();
-        if path.is_dir() {
-            recursive_collect_compiler_source_files(&path, out)?;
-            continue;
-        }
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("");
-        let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-        if file_name == "Cargo.toml" || extension == "rs" || extension == "toml" {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
+// The compiler's source digest, fixed when this binary was built (build.rs);
+// "packaged" for a build without the repository (#995).
+include!(concat!(env!("OUT_DIR"), "/compiler_build_key.rs"));
 
-fn compiler_source_fingerprint() -> Option<String> {
-    let session_crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = session_crate_dir.parent()?.parent()?;
-    if !workspace_root.join("Cargo.toml").is_file() {
-        return None;
-    }
-
-    let mut files = Vec::new();
-    for name in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
-        let candidate = workspace_root.join(name);
-        if candidate.is_file() {
-            files.push(candidate);
-        }
-    }
-
-    let crates_dir = workspace_root.join("crates");
-    if !crates_dir.is_dir() {
-        return None;
-    }
-    recursive_collect_compiler_source_files(&crates_dir, &mut files).ok()?;
-    files.sort();
-
-    let mut entries = Vec::with_capacity(files.len());
-    for file in &files {
-        let rel = file
-            .strip_prefix(workspace_root)
-            .unwrap_or(file)
-            .to_string_lossy()
-            .to_string();
-        let bytes = fs::read(file).ok()?;
-        let digest = *blake3::hash(&bytes).as_bytes();
-        entries.push((rel, bytes.len() as u64, digest));
-    }
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"compiler-source-v2\n");
-    for (rel, size, digest) in entries {
-        hasher.update(rel.as_bytes());
-        hasher.update(b"\n");
-        hasher.update(&size.to_le_bytes());
-        hasher.update(&digest);
-    }
-
-    Some(hasher.finalize().to_hex().to_string())
+/// The digest of the sources this binary was built from, if it was built
+/// from the repository.
+fn compiler_source_fingerprint() -> Option<&'static str> {
+    (COMPILER_BUILD_FINGERPRINT != "packaged").then_some(COMPILER_BUILD_FINGERPRINT)
 }
 
 pub(crate) fn source_root_cache_compiler_version() -> Result<String> {
@@ -584,6 +523,31 @@ mod tests {
             .expect_err("pre-epoch compiler timestamp should fail");
 
         assert!(format!("{error:#}").contains("compiler timestamp precedes Unix epoch"));
+    }
+
+    /// #995: the cache key names the compiler this binary was built from. A
+    /// source file added to the tree after the build (as when a worktree
+    /// moves to another commit under a built binary) must not change it, or
+    /// two different compilers would share cache entries.
+    #[test]
+    fn compiler_cache_key_is_fixed_at_build_and_ignores_the_tree_on_disk() {
+        let before = source_root_cache_compiler_version_uncached().expect("key");
+        assert!(
+            before.contains(&format!("/src:{COMPILER_BUILD_FINGERPRINT}")),
+            "a repository build keys on its build-time digest: {before}"
+        );
+        let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates/")
+            .to_path_buf();
+        let probe = tempfile::Builder::new()
+            .prefix(".cache-key-probe-")
+            .tempdir_in(&crates)
+            .expect("probe dir under crates/");
+        std::fs::write(probe.path().join("moved.rs"), "pub fn moved() {}\n").expect("probe");
+        let after = source_root_cache_compiler_version_uncached().expect("key");
+        drop(probe);
+        assert_eq!(before, after, "the key followed the tree, not the binary");
     }
 
     #[test]
