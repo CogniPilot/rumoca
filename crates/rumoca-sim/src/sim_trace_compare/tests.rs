@@ -4,6 +4,7 @@ mod exact_zero;
 mod excursion_scale;
 mod json_loading;
 mod json_roundtrip;
+mod percentiles;
 mod phasor;
 mod reference_spikes;
 mod shared_grid;
