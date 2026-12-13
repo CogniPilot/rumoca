@@ -200,7 +200,7 @@ pub(crate) static NUMERICS_TEST_LOCK: Mutex<()> = Mutex::new(());
 /// Holds [`NUMERICS_TEST_LOCK`]: taken by a test that flips the switch, and by
 /// a test whose result depends on it (a prebuilt artifact's key records it),
 /// so neither sees the other's setting mid-run.
-#[cfg(test)]
+#[cfg(all(test, feature = "sim-rk45"))]
 pub(crate) fn numerics_test_guard() -> std::sync::MutexGuard<'static, ()> {
     NUMERICS_TEST_LOCK
         .lock()
