@@ -1,3 +1,5 @@
+mod parameter_copies;
+
 use crate::{
     ScalarSlot, SolveProblem, SolveVariableStorageRole as Role, SolveVariableStorageRun,
     SolveVariableValueKind as Kind, VarLayout,

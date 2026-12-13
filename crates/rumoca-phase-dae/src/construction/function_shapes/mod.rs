@@ -1,6 +1,8 @@
+mod certificate;
 mod derivatives;
 mod expression_rules;
 mod integer_bounds;
+mod record_fields;
 mod specialization_key;
 mod specialization_schedule;
 #[cfg(test)]
@@ -9,6 +11,7 @@ mod value_relevance;
 
 use super::expression::conditional_guards::retains_flat_guard;
 use super::*;
+use certificate::resolve_certificate;
 use derivatives::FunctionDerivativeCertificate;
 pub(in crate::construction) use expression_rules::{
     call_free_expression_shape, call_free_target_shape,
@@ -1379,42 +1382,16 @@ impl ShapeAnalyzer<'_> {
             .get(&function_name)
             .cloned()
             .ok_or_else(|| ToDaeError::unresolved_reference(reference.as_str(), span))?;
-        if function.inputs.len() != actual_inputs.len() {
-            return Err(ToDaeError::unsupported_flat(
-                "function vectorization proof",
-                format!(
-                    "`{}` declares {} inputs but receives {}",
-                    reference.as_str(),
-                    function.inputs.len(),
-                    actual_inputs.len()
-                ),
-                span,
-            ));
-        }
-
-        let projection = project_call_inputs(reference, &function, &actual_inputs, span)?;
-        let CallInputProjection {
+        let FunctionCallShapeCertificate {
+            specialization,
             prefix,
-            element_inputs,
             vectorized_inputs,
-        } = projection;
-        if !prefix.is_empty() {
-            require_exact_vectorization_owner(reference, &function, span)?;
-        }
+        } = project_regular_call(reference, &function, &actual_inputs, &input_values, span)?;
 
         let occurrence = FunctionSpecializationKey {
-            function: function_name.clone(),
-            inputs: actual_inputs,
-            input_values: input_values.clone(),
-        };
-        let specialization = FunctionSpecializationKey {
             function: function_name,
-            inputs: element_inputs.clone(),
-            input_values: input_values
-                .into_iter()
-                .zip(&vectorized_inputs)
-                .map(|(value, vectorized)| (!*vectorized).then_some(value).flatten())
-                .collect(),
+            inputs: actual_inputs,
+            input_values,
         };
         self.analysis.call_certificates.insert(
             occurrence,
@@ -1429,10 +1406,10 @@ impl ShapeAnalyzer<'_> {
         for ((parameter, actual), declared) in function
             .inputs
             .iter()
-            .zip(element_inputs)
+            .zip(&certificate.key.inputs)
             .zip(&certificate.parameters)
         {
-            if actual != *declared {
+            if actual != declared {
                 return Err(shape_error(
                     parameter,
                     format!(
@@ -1822,6 +1799,48 @@ fn bind_discovered_loop_index(values: &mut ShapeEnvironment, index: &rumoca_core
     values.bind_range_binder(VarName::new(&index.ident), &index.range);
 }
 
+fn project_regular_call(
+    reference: &rumoca_core::Reference,
+    function: &rumoca_core::Function,
+    actual_inputs: &[ValueShape],
+    input_values: &[Option<ProvenValue>],
+    span: Span,
+) -> Result<FunctionCallShapeCertificate, ToDaeError> {
+    if function.inputs.len() != actual_inputs.len() {
+        return Err(ToDaeError::unsupported_flat(
+            "function vectorization proof",
+            format!(
+                "`{}` declares {} inputs but receives {}",
+                reference.as_str(),
+                function.inputs.len(),
+                actual_inputs.len()
+            ),
+            span,
+        ));
+    }
+    let CallInputProjection {
+        prefix,
+        element_inputs,
+        vectorized_inputs,
+    } = project_call_inputs(reference, function, actual_inputs, span)?;
+    if !prefix.is_empty() {
+        require_exact_vectorization_owner(reference, function, span)?;
+    }
+    Ok(FunctionCallShapeCertificate {
+        specialization: FunctionSpecializationKey {
+            function: reference.var_name().clone(),
+            inputs: element_inputs,
+            input_values: input_values
+                .iter()
+                .zip(&vectorized_inputs)
+                .map(|(value, vectorized)| (!*vectorized).then_some(*value).flatten())
+                .collect(),
+        },
+        prefix,
+        vectorized_inputs,
+    })
+}
+
 fn project_call_inputs(
     reference: &rumoca_core::Reference,
     function: &rumoca_core::Function,
@@ -2085,174 +2104,6 @@ fn concrete_dimensions(
             })
         })
         .collect()
-}
-
-fn resolve_certificate(
-    flat: &flat::Model,
-    function: &rumoca_core::Function,
-    key: FunctionSpecializationKey,
-    call_span: Span,
-    global_values: &ShapeEnvironment,
-) -> Result<FunctionShapeCertificate, ToDaeError> {
-    require_span(call_span, "function specialization call")?;
-    if key.inputs.len() != function.inputs.len() {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
-            format!(
-                "`{}` expects {} input shapes but receives {}",
-                function.name,
-                function.inputs.len(),
-                key.inputs.len()
-            ),
-            call_span,
-        ));
-    }
-    let mut values = global_values.clone().into_specialization();
-    let mut parameters = Vec::with_capacity(function.inputs.len());
-    // Inputs are bound in declaration order because MLS §12.2 lets a later
-    // formal's dimension read an earlier formal — both its shape and, for a
-    // dimension-typed scalar, its proven value.
-    for (ordinal, (parameter, actual)) in function.inputs.iter().zip(&key.inputs).enumerate() {
-        let shape = resolve_declared_shape(parameter, Some(actual), None, &values)?;
-        let name = VarName::new(&parameter.name);
-        match key.input_values.get(ordinal).copied().flatten() {
-            Some(ProvenValue::IntegerRange { lower, upper }) if shape.is_empty() => {
-                values.bind_integer_bounds(name, lower, upper);
-            }
-            Some(value) if shape.is_empty() => {
-                values.bind_scalar_value(name, value.into_settled());
-            }
-            _ => values.insert(name, shape.clone()),
-        }
-        bind_record_fields(flat, parameter, false, &mut values)?;
-        parameters.push(shape);
-    }
-    let assigned = assigned_function_targets(&function.body);
-    let mut results = Vec::with_capacity(function.outputs.len());
-    for result in &function.outputs {
-        let shape = resolve_declared_shape(result, None, Some(&function.body), &values)?;
-        values.insert(VarName::new(&result.name), shape.clone());
-        bind_record_fields(flat, result, !assigned.contains(&result.name), &mut values)?;
-        results.push(shape);
-    }
-    // MLS §12.2 admits a declared dimension "given by the input formal
-    // parameters ... or by constant or parameter expressions", and MLS §12.4.4
-    // makes a protected declaration equation the value that holds on function
-    // entry. `Integer m = size(x, 1); Real phi[m];` is that rule read
-    // literally, so a local's settled declaration value is bound before the
-    // later locals whose extents read it — but only when the body never assigns
-    // it, because a reassigned local has no single entry value to read.
-    for local in &function.locals {
-        let shape = resolve_declared_shape(local, None, Some(&function.body), &values)?;
-        let name = VarName::new(&local.name);
-        match local.default.as_ref() {
-            Some(default) if shape.is_empty() && !assigned.contains(&local.name) => {
-                // A declaration equation this scope cannot settle simply leaves
-                // the local without a value. That is not an error here: the
-                // local is still a well-shaped scalar, and any *extent* written
-                // over it is rejected by name where it is read.
-                let folded = if is_dimension_typed_scalar(flat, local) {
-                    // MLS §4.4.2 admits this local's value in a dimension, so it
-                    // is folded through the extent evaluator that also honours
-                    // `size(...)` and the checked constant-index bounds.
-                    evaluate_shape_integer(default, &values)
-                        .ok()
-                        .map(EvalValue::Integer)
-                } else {
-                    // A Real (or other scalar) local is not itself an extent,
-                    // but MLS §12.4.4 fixes its declaration value for the whole
-                    // call, so a later local's colon axis sized from a range or
-                    // comprehension over it (`Real d = 1/a; Real v[:] = 0+d:d:1`)
-                    // can read that value. Non-scalar and non-foldable values
-                    // simply leave the local without one.
-                    values.fold_value(default).filter(is_scalar_value)
-                };
-                match folded {
-                    Some(value) => values.bind_scalar_value(name, value),
-                    None => values.insert(name, shape),
-                }
-            }
-            _ => values.insert(name, shape),
-        }
-        bind_record_fields(flat, local, !assigned.contains(&local.name), &mut values)?;
-    }
-    infer_function_integer_bounds(&function.body, &mut values);
-    Ok(FunctionShapeCertificate {
-        key,
-        parameters,
-        results,
-        values,
-    })
-}
-
-/// MLS §12.2: a record value's declared fields are readable through the
-/// joined reference identity Flat renders, so each field carries its own
-/// proven shape in the same environment as the value that declares it.
-///
-/// MLS §12.4.4/§12.6: a record output or local the body never writes holds
-/// its declaration value, a constructor call, for the whole call. A field's
-/// extent may read a sibling field (`parameter Integer nc = 5; Real a[nc];`,
-/// MSL R134a's Helmholtz coefficient records), so each scalar argument that
-/// settles is bound by its bare name in the record's own scope, where the
-/// siblings' extents are resolved, and by the joined path the body reads
-/// (`res.ns1` as a loop bound).
-fn bind_record_fields(
-    flat: &flat::Model,
-    value: &rumoca_core::FunctionParam,
-    declaration_value: bool,
-    values: &mut ShapeEnvironment,
-) -> Result<(), ToDaeError> {
-    let mut record_scopes: HashMap<VarName, ShapeEnvironment> = HashMap::new();
-    let projections = record_field_projections(value, flat);
-    let record = VarName::new(&value.name);
-    let arguments = match &value.default {
-        Some(Expression::FunctionCall {
-            is_constructor: true,
-            args,
-            ..
-        }) if declaration_value => {
-            let fields = projections
-                .iter()
-                .filter(|(_, parent, _)| *parent == record)
-                .count();
-            (args.len() == fields).then_some(args.as_slice())
-        }
-        _ => None,
-    };
-    let mut field_ordinal = 0;
-    for (path, parent, field) in projections {
-        let mut shape = values.get(&parent).cloned().ok_or_else(|| {
-            ToDaeError::unsupported_flat(
-                "function shape proof",
-                format!("record field `{path}` has no proven parent shape"),
-                field.span,
-            )
-        })?;
-        let scope = record_scopes.get(&parent).unwrap_or(&*values);
-        let field_shape = resolve_declared_shape(field, None, None, scope)?;
-        let argument = if parent == record {
-            field_ordinal += 1;
-            arguments.and_then(|args| args.get(field_ordinal - 1))
-        } else {
-            None
-        };
-        shape.extend(field_shape);
-        let settled = argument
-            .filter(|_| shape.is_empty())
-            .and_then(|argument| values.fold_value(argument))
-            .filter(is_scalar_value);
-        match settled {
-            Some(settled) => {
-                record_scopes
-                    .entry(parent)
-                    .or_insert_with(|| values.clone())
-                    .bind_scalar_value(VarName::new(&field.name), settled.clone());
-                values.bind_scalar_value(path, settled);
-            }
-            None => values.insert(path, shape),
-        }
-    }
-    Ok(())
 }
 
 fn resolve_declared_shape(

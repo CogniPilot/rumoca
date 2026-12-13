@@ -273,7 +273,7 @@ pub struct TypeChecker {
     ///
     /// Includes direct and inherited members (components and nested classes),
     /// with `break` names removed per extends-clause selection rules.
-    component_modifier_targets: HashMap<DefId, HashSet<String>>,
+    component_modifier_targets: HashMap<DefId, HashMap<String, bool>>,
     /// Component member types available for modifier-path validation.
     ///
     /// Keys are class DefIds; values map component member names to their TypeIds

@@ -3,7 +3,7 @@
 //!
 //! The gate is the only thing standing between a genuinely per-element array and
 //! a wrong model, so each input it must refuse is exercised here, together with
-//! the domain probing that feeds it.
+//! the modifier shape classes that feed it.
 //!
 //! The gate's verdict itself is deliberately not observable: SPEC_0032 §1
 //! requires compaction to produce the same overlay as element-by-element
@@ -19,64 +19,12 @@
 //! records as a follow-up; it must not come back as IR state.
 
 use super::homogeneous_family_tests::{assert_overlays_equivalent, instantiate};
-use crate::array_expansion::domain_probe_tuples;
-
-fn domain(uppers: &[i64]) -> rumoca_core::StructuredIndexDomain {
-    rumoca_core::StructuredIndexDomain {
-        binders: uppers
-            .iter()
-            .enumerate()
-            .map(|(position, upper)| rumoca_core::StructuredIndexBinder {
-                provenance: rumoca_core::IndexBinderProvenance::Generated,
-                id: position,
-                display_name: format!("i{position}"),
-                lower: 1,
-                upper: *upper,
-                step: 1,
-            })
-            .collect(),
-    }
-}
-
-#[test]
-fn domain_probe_tuples_covers_both_ends_of_the_domain() {
-    // The gate runs each per-element rewrite at the first *and* last domain
-    // point, so an index-dependent rewrite that is invisible at ordinal 0 is
-    // still observed.
-    assert_eq!(
-        domain_probe_tuples(&domain(&[2, 3])).expect("rank-2 domain"),
-        vec![vec![1, 1], vec![2, 3]]
-    );
-    assert_eq!(
-        domain_probe_tuples(&domain(&[4])).expect("rank-1 domain"),
-        vec![vec![1], vec![4]]
-    );
-}
-
-#[test]
-fn domain_probe_tuples_deduplicates_a_single_point_domain() {
-    // A one-element domain has the same first and last tuple; probing it twice
-    // would double the gate's work for no extra information.
-    assert_eq!(
-        domain_probe_tuples(&domain(&[1])).expect("single point domain"),
-        vec![vec![1]]
-    );
-}
-
-#[test]
-fn domain_probe_tuples_of_an_empty_domain_is_empty() {
-    assert!(
-        domain_probe_tuples(&domain(&[0]))
-            .expect("empty domain")
-            .is_empty()
-    );
-}
 
 #[test]
 fn nested_class_modification_keeps_scalar_expansion() {
-    // Reaches `HomogeneityVerdict::Scalar("indexed nested modifier")`: a
-    // non-`each` nested class modification is rewritten per element by
-    // `index_nested_modification_for_element`, so the gate refuses the family.
+    // Reaches `HomogeneityVerdict::Scalar("per-element modifier")`: a
+    // non-`each` nested class modification with an array value is classified
+    // `Array` (rewritten per element), so the gate refuses the family.
     //
     // Without `each` the nested value gives one value per element (MLS
     // §7.2.5), so element `k` really does get `R = k` and the refusal is
@@ -112,11 +60,11 @@ fn nested_class_modification_keeps_scalar_expansion() {
 
 #[test]
 fn component_reference_modifier_to_an_array_keeps_scalar_expansion() {
-    // Reaches `HomogeneityVerdict::Scalar("indexed component-reference
-    // modifier")`. `pre_resolve_array_modifications` deliberately leaves
-    // component references symbolic, so this modifier is invisible to the
-    // `resolved_mods` gate and only the probe catches it: element `k` really
-    // does get `R = Rs[k]`.
+    // Reaches `HomogeneityVerdict::Scalar("per-element modifier")`.
+    // `pre_resolve_array_modifications` deliberately leaves component
+    // references symbolic, so this modifier is not pre-resolved; its `Array`
+    // class comes from the per-element rewrite: element `k` really does get
+    // `R = Rs[k]`.
     const SOURCE: &str = r"
         model Cell
             parameter Real R = 1.0;
@@ -144,18 +92,17 @@ fn component_reference_modifier_to_an_array_keeps_scalar_expansion() {
 }
 
 #[test]
-fn scalar_component_reference_modifier_stays_compact() {
-    // The negative branch of the probe: a modifier naming a *scalar* parent
-    // component has no array part to index, so `index_binding_for_element`
-    // returns an `ArrayIndex` wrapper that `distribute_component_ref_mods_for_element`
-    // discards. Every element is identical and the family survives.
+fn each_scalar_component_reference_modifier_stays_compact() {
+    // `each R = Rref` gives every element the same scalar (MLS §7.2.5), so every
+    // element is identical and the family survives. Without `each` the same
+    // scalar reference is refused as EI038.
     const SOURCE: &str = r"
         model Cell
             parameter Real R = 1.0;
         end Cell;
         model Stack
             parameter Real Rref = 7.0;
-            Cell c[3](R = Rref);
+            Cell c[3](each R = Rref);
         end Stack;
     ";
     let compact = instantiate(SOURCE, "Stack", true);

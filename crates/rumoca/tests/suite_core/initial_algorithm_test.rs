@@ -18,6 +18,8 @@
 //! becomes an initialization-partition definition of the value the coordinate
 //! holds when initialization finishes, and of its `pre` value at that instant.
 //! The equation section keeps its own owner for every later instant.
+//! A scalar state without a fixed start can also receive its initial value
+//! from a pure, settled expression through an initialization residual.
 //!
 //! A target is one declared coordinate; a component-array element such as
 //! `c[2].count` is addressed by its literal subscripts, or by a `for` index
@@ -25,8 +27,8 @@
 //!
 //! Rejected, each naming the owner that is absent rather than a consequence of
 //! it: a call statement that binds an output or whose body has any other
-//! effect, a state/algebraic/output/input target the initialization system
-//! solves from residual rows instead, a `while` or `when` carrying implicit
+//! effect, an algebraic/output/input target the initialization system solves
+//! from residual rows instead, a `while` or `when` carrying implicit
 //! memory, and a value that reads a coordinate with no proven value where it is
 //! evaluated.
 
@@ -616,8 +618,40 @@ end InitialAlgorithmImpureDiscreteValue;
     );
 }
 
-/// A state, algebraic, or output coordinate is solved from residual rows, so an
-/// algorithm assignment to one still names the owner that is absent.
+#[test]
+fn an_unfixed_scalar_state_reads_the_sequential_initial_value() {
+    const SOURCE: &str = r#"
+model InitialAlgorithmState
+  parameter Real base = 2;
+  Real x(start = 1);
+initial algorithm
+  x := base;
+  x := x + 3;
+equation
+  der(x) = 0;
+end InitialAlgorithmState;
+"#;
+    let compiled = Compiler::new()
+        .model("InitialAlgorithmState")
+        .compile_str(SOURCE, "initial_algorithm.mo")
+        .expect("a free scalar state gets an initialization residual");
+    let simulation = simulate_dae(&compiled.dae, &SimOptions::default())
+        .expect("the initialization residual determines x");
+    let x = simulation
+        .names
+        .iter()
+        .position(|name| name == "x")
+        .unwrap();
+    assert_eq!(simulation.data[x][0], 5.0);
+    assert_eq!(*simulation.data[x].last().unwrap(), 5.0);
+
+    let competing = SOURCE.replace("start = 1", "start = 1, fixed = true");
+    let rendered = rejection(&competing, "InitialAlgorithmState");
+    assert!(rendered.contains("ED013") && rendered.contains("already has a fixed start"));
+}
+
+/// An algebraic coordinate is solved from residual rows, so an algorithm
+/// assignment to it still names the owner that is absent.
 #[test]
 fn a_continuous_target_names_the_missing_initialization_owner() {
     const SOURCE: &str = r#"

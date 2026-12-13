@@ -10,9 +10,10 @@ fn missing_call_provenance_cannot_mint_a_shape_certificate() {
     };
 
     let flat = flat::Model::default();
+    let analysis = FunctionShapeAnalysis::analyze(&flat, &EvalContext::new()).unwrap();
     assert!(matches!(
-        resolve_certificate(&flat, &function, key, Span::DUMMY, &ShapeEnvironment::default()),
-        Err(ToDaeError::MissingProvenance { owner })
+        resolve_certificate(&flat, &function, key, Span::DUMMY, &analysis),
+        Err(certificate::CertificateError::Invalid(ToDaeError::MissingProvenance { owner }))
             if owner == "function specialization call"
     ));
 }

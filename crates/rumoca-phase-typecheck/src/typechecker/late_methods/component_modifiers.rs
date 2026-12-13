@@ -44,7 +44,7 @@ impl TypeChecker {
             if modifier_root.is_empty() {
                 continue;
             }
-            if !allowed_roots.contains(modifier_root.as_str()) {
+            let Some(&protected) = allowed_roots.get(modifier_root.as_str()) else {
                 self.emit_unknown_component_modifier(
                     comp_name,
                     comp,
@@ -53,27 +53,58 @@ impl TypeChecker {
                     modifier_root.as_str(),
                 );
                 continue;
+            };
+            if protected {
+                self.emit_protected_component_modifier(
+                    comp_name,
+                    comp,
+                    modifier_expr,
+                    modifier_root.as_str(),
+                );
+                continue;
             }
-            self.validate_class_modifier_path(
+            let owner = ModifierOwner {
                 comp_name,
                 comp,
+                class_def_id: class_ty.def_id,
+                type_table,
+            };
+            self.validate_class_modifier_path(
+                &owner,
                 modifier_name,
                 modifier_expr,
-                class_ty.def_id,
-                type_table,
+                UnknownModifierElement::Refuse,
             );
+            // `p(sub(k = 2))` names `sub.k` as `p(sub.k = 2)` does (MLS 3.7
+            // §7.2), so a protected element inside it is refused by the same
+            // path walk. An element this pass can't resolve is not refused
+            // here: nested modifications reach elements of types it doesn't
+            // see (a record of a replaceable `Medium`, an enumeration's
+            // attributes), which the instantiated model checks.
+            for (path, nested) in nested_modifier_paths(modifier_name, modifier_expr) {
+                self.validate_class_modifier_path(
+                    &owner,
+                    &path,
+                    nested,
+                    UnknownModifierElement::Ignore,
+                );
+            }
         }
     }
 
     fn validate_class_modifier_path(
         &mut self,
-        comp_name: &str,
-        comp: &Component,
+        owner: &ModifierOwner<'_>,
         modifier_name: &str,
         modifier_expr: &Expression,
-        class_def_id: DefId,
-        type_table: &TypeTable,
+        unknown: UnknownModifierElement,
     ) {
+        let ModifierOwner {
+            comp_name,
+            comp,
+            class_def_id,
+            type_table,
+        } = *owner;
         let segments = Self::modifier_segments(modifier_name);
         if segments.len() <= 1 {
             return;
@@ -93,6 +124,7 @@ impl TypeChecker {
             {
                 ModifierPathAdvance::Next(next_type_id) => current_type_id = next_type_id,
                 ModifierPathAdvance::Complete => return,
+                ModifierPathAdvance::Invalid if unknown == UnknownModifierElement::Ignore => return,
                 ModifierPathAdvance::Invalid => {
                     self.emit_unknown_component_modifier(
                         comp_name,
@@ -101,6 +133,10 @@ impl TypeChecker {
                         modifier_expr,
                         segment,
                     );
+                    return;
+                }
+                ModifierPathAdvance::Protected => {
+                    self.emit_protected_component_modifier(comp_name, comp, modifier_expr, segment);
                     return;
                 }
             }
@@ -130,11 +166,20 @@ impl TypeChecker {
                     ModifierPathAdvance::Invalid
                 }
             }
-            Type::Class(class_type) => self
-                .component_modifier_member_types
-                .get(&class_type.def_id)
-                .and_then(|members| members.get(segment).copied())
-                .map_or(ModifierPathAdvance::Invalid, ModifierPathAdvance::Next),
+            Type::Class(class_type) => {
+                let protected = self
+                    .component_modifier_targets
+                    .get(&class_type.def_id)
+                    .and_then(|targets| targets.get(segment))
+                    .is_some_and(|protected| *protected);
+                if protected {
+                    return ModifierPathAdvance::Protected;
+                }
+                self.component_modifier_member_types
+                    .get(&class_type.def_id)
+                    .and_then(|members| members.get(segment).copied())
+                    .map_or(ModifierPathAdvance::Invalid, ModifierPathAdvance::Next)
+            }
             _ => ModifierPathAdvance::Invalid,
         }
     }
@@ -162,6 +207,32 @@ impl TypeChecker {
                 modifier_name, comp_name, comp.type_name
             ),
             "unknown modifier",
+            span,
+        ));
+    }
+
+    /// MLS 3.7 §4.1: a protected element is modified only in an `extends`
+    /// clause, never by a component's modifier; refused by the element's name.
+    fn emit_protected_component_modifier(
+        &mut self,
+        comp_name: &str,
+        comp: &Component,
+        modifier_expr: &Expression,
+        element: &str,
+    ) {
+        let Some(span) =
+            self.modifier_diagnostic_span(comp, modifier_expr, element, "protected modifier")
+        else {
+            return;
+        };
+        self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
+            "ET001",
+            format!(
+                "modifier of protected element `{}` for component `{}` of type `{}` (a protected \
+                 element is modified only in an extends clause)",
+                element, comp_name, comp.type_name
+            ),
+            "protected element",
             span,
         ));
     }
@@ -519,6 +590,51 @@ impl TypeChecker {
             .map_or(trimmed, |(prefix, _subscript)| prefix);
         root.trim().to_string()
     }
+}
+
+/// The component whose modifier a path walk checks, and its class.
+#[derive(Clone, Copy)]
+struct ModifierOwner<'a> {
+    comp_name: &'a str,
+    comp: &'a Component,
+    class_def_id: DefId,
+    type_table: &'a TypeTable,
+}
+
+/// Whether a path walk refuses an element it can't resolve.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnknownModifierElement {
+    Refuse,
+    Ignore,
+}
+
+/// Every element a modification's nested class modification names, as a
+/// dotted path below `name`, at any depth, with the modification naming it.
+fn nested_modifier_paths<'a>(
+    name: &str,
+    modification: &'a Expression,
+) -> Vec<(String, &'a Expression)> {
+    let class_modification = match modification {
+        Expression::Binary {
+            op: rumoca_core::OpBinary::Assign,
+            lhs,
+            ..
+        } => lhs.as_ref(),
+        other => other,
+    };
+    let Expression::ClassModification { modifications, .. } = class_modification else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    for nested in modifications {
+        let Some((element, _)) = nested_element(nested) else {
+            continue;
+        };
+        let path = format!("{name}.{element}");
+        paths.extend(nested_modifier_paths(&path, nested));
+        paths.push((path, nested));
+    }
+    paths
 }
 
 /// The element a nested modification names, and where it is written.

@@ -1,6 +1,9 @@
 //! MLS §7.2.5: without `each`, a modifier on a component array must be an
-//! array with the component's dimensions. A scalar literal is refused (EI038)
-//! instead of being broadcast as if `each` had been written (#1005). Every
+//! array with the component's dimensions. A proven scalar (a literal, a scalar
+//! parameter, arithmetic over scalars, a scalar-result call with scalar
+//! arguments, also inside a nested record modifier) is refused (EI038) instead
+//! of being broadcast as if `each` had been written (#1005). A scalar-result
+//! function vectorized over an array argument is an array, and is distributed. Every
 //! verdict below is also OpenModelica's (a96aa1a): it refuses the scalar
 //! forms with "Non-array modification ... possibly due to missing 'each'".
 
@@ -8,10 +11,41 @@ use rumoca::Compiler;
 use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
 
 const SOURCE: &str = r#"package E
+  function twice
+    input Real x;
+    output Real y;
+  algorithm
+    y := 2*x;
+  end twice;
+  function weighted
+    input Real weights[3];
+    input Real scale;
+    output Real y;
+  algorithm
+    y := sum(weights)*scale;
+  end weighted;
+  partial function base
+    input Real scale;
+    output Real y;
+  end base;
+  function inherited
+    extends base;
+    input Real weights[3] = {1, 2, 3};
+  algorithm
+    y := sum(weights)*scale;
+  end inherited;
+  model Cell
+    Real k;
+    output Real y = k;
+  end Cell;
+  record Rec
+    Real x = 0;
+  end Rec;
   model Leaf
     parameter Real p = 1;
+    parameter Rec r;
     Real z(start = 0);
-    output Real y = p;
+    output Real y = p + r.x;
   equation
     der(z) = p;
   end Leaf;
@@ -33,6 +67,43 @@ const SOURCE: &str = r#"package E
   model NestedEach
     Leaf a[3](z(each start = 2));
   end NestedEach;
+  model Reference
+    parameter Real k = 3;
+    Leaf a[3](p = k);
+  end Reference;
+  model Arithmetic
+    parameter Real k = 3;
+    Leaf a[3](p = 2*k + 1);
+  end Arithmetic;
+  model Call
+    parameter Real k = 3;
+    Leaf a[3](p = twice(k));
+  end Call;
+  model NestedRecord
+    parameter Real k = 3;
+    Leaf a[3](r(x = k));
+  end NestedRecord;
+  model Vectorized
+    parameter Real ks[3] = {1, 2, 3};
+    Leaf a[3](p = twice(ks));
+  end Vectorized;
+  model RankEqual
+    Real weights[3] = {time + 1, 2, 3};
+    Real s = time + 1;
+    Cell a[3](k = weighted(weights, s));
+  end RankEqual;
+  model VectorizedLiteral
+    Leaf a[3](p = twice({1, 2, 3}));
+  end VectorizedLiteral;
+  model InheritedInput
+    Real scales[3] = {time + 1, 2*time + 2, 3*time + 3};
+    Cell a[3](k = inherited(scales));
+  end InheritedInput;
+  model MixedRank
+    Real weights[3] = {time + 1, 2, 3};
+    Real scales[3] = {time + 1, 2*time + 2, 3*time + 3};
+    Cell a[3](k = weighted(weights, scales));
+  end MixedRank;
 end E;
 "#;
 
@@ -73,6 +144,13 @@ fn a_scalar_literal_modifier_on_a_component_array_is_refused() {
         ("Scalar", "p = 3"),
         ("Negative", "p = -3"),
         ("Nested", "z.start = 2"),
+        ("Reference", "p = k"),
+        ("Arithmetic", "p = 2*k + 1"),
+        ("Call", "p = twice(k)"),
+        ("NestedRecord", "r.x = k"),
+        // weights matches its Real[3] formal and s its scalar one: no argument
+        // is vectorized, so the call is scalar.
+        ("RankEqual", "k = weighted(weights, s)"),
     ] {
         let error = compile(model)
             .err()
@@ -87,4 +165,38 @@ fn each_and_one_value_per_element_are_accepted() {
     assert_eq!(element_outputs("Each"), vec![3.0, 3.0, 3.0]);
     assert_eq!(element_outputs("Vector"), vec![3.0, 4.0, 5.0]);
     assert!(compile("NestedEach").is_ok(), "z(each start = 2)");
+}
+
+#[test]
+fn a_scalar_result_function_vectorized_over_an_array_is_distributed() {
+    // MLS §12.4.6: twice(ks) is {2, 4, 6}, one value per element, and r.x is
+    // 0, so y is the same (OpenModelica agrees).
+    assert_eq!(element_outputs("Vectorized"), vec![2.0, 4.0, 6.0]);
+    // An array literal's rank is proven by its braces: {1, 2, 3} has rank 1.
+    assert_eq!(element_outputs("VectorizedLiteral"), vec![2.0, 4.0, 6.0]);
+}
+
+#[test]
+fn a_vectorized_call_indexes_only_the_arguments_of_higher_rank_than_their_formal() {
+    // weights matches its Real[3] formal, so every element's call takes all of
+    // it; scales has rank 1 against a scalar formal, so element k takes
+    // scales[k]. Both are time-varying, so nothing is folded beforehand.
+    // At t = 0.01: sum(weights) = 6.01 (OpenModelica: 6.0701, 12.1402, 18.2103).
+    let outputs = element_outputs("MixedRank");
+    for (output, expected) in outputs.iter().zip([6.0701, 12.1402, 18.2103]) {
+        assert!((output - expected).abs() < 1e-9, "{outputs:?}");
+    }
+}
+
+#[test]
+fn positional_arguments_bind_to_inherited_inputs_first() {
+    // inherited extends base, whose scalar input `scale` comes before its own
+    // weights[3] (MLS 3.7 §7.1), so scales binds to `scale` and is vectorized
+    // while weights keeps its default: 6 * scales[k] (OpenModelica: 6.06,
+    // 12.12, 18.18). Matching scales against weights would call it scalar
+    // and refuse a valid modifier.
+    let outputs = element_outputs("InheritedInput");
+    for (output, expected) in outputs.iter().zip([6.06, 12.12, 18.18]) {
+        assert!((output - expected).abs() < 1e-9, "{outputs:?}");
+    }
 }

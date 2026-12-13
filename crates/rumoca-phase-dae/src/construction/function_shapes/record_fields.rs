@@ -1,0 +1,193 @@
+//! Field extent proofs for function record declarations.
+
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) struct RecordFieldSources<'a> {
+    pub(super) assigned: &'a HashSet<String>,
+    pub(super) body: &'a [rumoca_core::Statement],
+}
+
+/// MLS §12.2: a record value's declared fields are readable through the
+/// joined reference identity Flat renders, so each field carries its own
+/// proven shape in the same environment as the value that declares it.
+///
+/// MLS §12.4.4/§12.6: a record output or local the body never writes holds
+/// its declaration value, a constructor call, for the whole call. A field's
+/// extent may read a sibling field (`parameter Integer nc = 5; Real a[nc];`,
+/// MSL R134a's Helmholtz coefficient records), so each scalar argument that
+/// settles is bound by its bare name in the record's own scope, where the
+/// siblings' extents are resolved, and by the joined path the body reads
+/// (`res.ns1` as a loop bound).
+pub(super) fn bind_record_fields(
+    flat: &flat::Model,
+    value: &rumoca_core::FunctionParam,
+    sources: Option<RecordFieldSources<'_>>,
+    returned_fields: Option<&HashMap<VarName, ValueShape>>,
+    values: &mut ShapeEnvironment,
+) -> Result<(), ToDaeError> {
+    let mut record_scopes: HashMap<VarName, ShapeEnvironment> = HashMap::new();
+    let projections = record_field_projections(value, flat);
+    let record = VarName::new(&value.name);
+    let declaration_value = sources.is_some_and(|source| !source.assigned.contains(&value.name));
+    let arguments = match &value.default {
+        Some(Expression::FunctionCall {
+            is_constructor: true,
+            args,
+            ..
+        }) if declaration_value => {
+            let fields = projections
+                .iter()
+                .filter(|(_, parent, _)| *parent == record)
+                .count();
+            (args.len() == fields).then_some(args.as_slice())
+        }
+        _ => None,
+    };
+    let assignment_operands = sources
+        .filter(|_| !declaration_value)
+        .filter(|_| {
+            projections
+                .iter()
+                .any(|(_, parent, field)| parent == &record && has_colon(field))
+        })
+        .and_then(|source| whole_record_operands(flat, value, source.body));
+    let mut field_ordinal = 0;
+    for (path, parent, field) in projections {
+        let mut shape = values.get(&parent).cloned().ok_or_else(|| {
+            ToDaeError::unsupported_flat(
+                "function shape proof",
+                format!("record field `{path}` has no proven parent shape"),
+                field.span,
+            )
+        })?;
+        let argument = if parent == record {
+            field_ordinal += 1;
+            arguments.and_then(|args| args.get(field_ordinal - 1))
+        } else {
+            None
+        };
+        // Prove colon axes from the matching operands in the caller's scope,
+        // then check every declared axis in the record's own scope.
+        let actual = if !has_colon(field) {
+            None
+        } else if let Some(fields) = returned_fields {
+            fields.get(&path).cloned()
+        } else if parent != record {
+            None
+        } else if let Some(argument) = argument {
+            binding_expression_shape(argument, values)
+        } else {
+            assigned_field_shape(
+                assignment_operands.as_deref(),
+                field_ordinal - 1,
+                field,
+                values,
+            )?
+        };
+        let scope = record_scopes.get(&parent).unwrap_or(&*values);
+        let field_shape = resolve_declared_shape(field, actual.as_ref(), None, scope)?;
+        shape.extend(field_shape);
+        let settled = argument
+            .filter(|_| shape.is_empty())
+            .and_then(|argument| values.fold_value(argument))
+            .filter(is_scalar_value);
+        match settled {
+            Some(settled) => {
+                record_scopes
+                    .entry(parent)
+                    .or_insert_with(|| values.clone())
+                    .bind_scalar_value(VarName::new(&field.name), settled.clone());
+                values.bind_scalar_value(path, settled);
+            }
+            None => values.insert(path, shape),
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn has_colon(field: &rumoca_core::FunctionParam) -> bool {
+    field
+        .shape_expr
+        .iter()
+        .any(|axis| matches!(axis, Subscript::Colon { .. }))
+}
+
+/// Use operands from the declared constructor. A nested writer or a field
+/// write can resize the record, so this proof requires whole, top-level writes.
+fn whole_record_operands<'a>(
+    flat: &flat::Model,
+    value: &'a rumoca_core::FunctionParam,
+    body: &'a [rumoca_core::Statement],
+) -> Option<Vec<&'a [Expression]>> {
+    let constructor = rumoca_core::resolve_record_constructor(
+        flat.functions.values(),
+        &value.type_name,
+        value.type_def_id?,
+    )
+    .ok()?;
+    let instance = constructor.instance_id?;
+    let operands = |expression: &'a Expression| match expression {
+        Expression::FunctionCall {
+            name,
+            args,
+            is_constructor: true,
+            ..
+        } if name
+            .resolved_function()
+            .is_some_and(|reference| reference.instance_id == instance)
+            && args.len() == constructor.inputs.len() =>
+        {
+            Some(args.as_slice())
+        }
+        _ => None,
+    };
+    let mut writes = Vec::new();
+    if let Some(binding) = &value.default {
+        writes.push(operands(binding)?);
+    }
+    for statement in body {
+        if !assigned_function_targets(std::slice::from_ref(statement)).contains(&value.name) {
+            continue;
+        }
+        let rumoca_core::Statement::Assignment {
+            comp, value: rhs, ..
+        } = statement
+        else {
+            return None;
+        };
+        let [part] = comp.parts() else {
+            return None;
+        };
+        if !part.subs.is_empty() {
+            return None;
+        }
+        writes.push(operands(rhs)?);
+    }
+    Some(writes)
+}
+
+fn assigned_field_shape(
+    operands: Option<&[&[Expression]]>,
+    ordinal: usize,
+    field: &rumoca_core::FunctionParam,
+    values: &ShapeEnvironment,
+) -> Result<Option<ValueShape>, ToDaeError> {
+    let mut shape = None;
+    for arguments in operands.unwrap_or_default() {
+        let Some(actual) = arguments
+            .get(ordinal)
+            .and_then(|operand| binding_expression_shape(operand, values))
+        else {
+            return Ok(None);
+        };
+        if shape.as_ref().is_some_and(|previous| previous != &actual) {
+            return Err(shape_error(
+                field,
+                "whole-record assignments change its extents",
+            ));
+        }
+        shape = Some(actual);
+    }
+    Ok(shape)
+}

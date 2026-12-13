@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 mod family_replication;
 mod homogeneity;
-mod non_array_modifiers;
+mod modifier_shape;
 mod selection_projection;
 use selection_projection::project_array_selection_for_element;
 
@@ -50,6 +50,9 @@ struct ArrayElementPlan<'a> {
     binding_source_scope: Option<ast::QualifiedName>,
     scalar_comp: ast::Component,
     source_scoped_modifiers: Vec<SourceScopedModifierProjection>,
+    /// The shape class of every non-`each` modifier (MLS §7.2.5), read by
+    /// the expansion and the compact homogeneity probe alike.
+    modifier_shapes: Vec<(String, modifier_shape::ModifierShape)>,
 }
 
 struct SourceScopedModifierProjection {
@@ -124,7 +127,6 @@ fn build_element_plan<'a>(
     dims: &[i64],
     ctx: &mut InstantiateContext,
 ) -> InstantiateResult<ArrayElementPlan<'a>> {
-    non_array_modifiers::refuse_non_array_literal_modifiers(name, comp)?;
     // Extract the original binding for indexing: the active component modifier
     // wins over the declaration binding (MLS §7.2).
     //
@@ -159,6 +161,22 @@ fn build_element_plan<'a>(
         .iter()
         .map(|(mod_name, _)| mod_name.clone())
         .collect();
+    // One shape class per non-`each` modifier, read by the expansion and the
+    // homogeneity gate: a pre-resolved array value is `Array`. The classes are
+    // probed at the first domain point; an empty domain has no element to give
+    // a value to.
+    let modifier_shapes = if dims.iter().all(|extent| *extent > 0) {
+        modifier_shape::modifier_shapes(
+            scope.tree,
+            scope.effective_components,
+            comp,
+            &resolved_mod_names,
+            &vec![1; dims.len()],
+        )?
+    } else {
+        Vec::new()
+    };
+    modifier_shape::refuse_scalar_modifiers(name, &modifier_shapes)?;
     for (mod_name, _) in &resolved_mods {
         let qn = ast::QualifiedName::from_ident(mod_name);
         ctx.mod_env_mut().active.shift_remove(&qn);
@@ -180,6 +198,7 @@ fn build_element_plan<'a>(
         binding_source_scope,
         scalar_comp,
         source_scoped_modifiers,
+        modifier_shapes,
     })
 }
 
@@ -487,8 +506,7 @@ fn compaction_attempt(
         return Ok(None);
     }
     let domain = component_family_domain(dims);
-    let (Ok(count), Ok(probe_tuples)) = (domain.scalar_count(), domain_probe_tuples(&domain))
-    else {
+    let Ok(count) = domain.scalar_count() else {
         return Ok(None);
     };
     if count == 0 {
@@ -505,12 +523,9 @@ fn compaction_attempt(
     };
     let verdict = homogeneity::component_array_homogeneity(&homogeneity::HomogeneityInput {
         comp: plan.comp,
-        resolved_mods: &plan.resolved_mods,
         original_binding: plan.original_binding.as_ref(),
-        tree: scope.tree,
-        parent_components: scope.effective_components,
-        probe_tuples: &probe_tuples,
-    })?;
+        modifier_shapes: &plan.modifier_shapes,
+    });
     if let homogeneity::HomogeneityVerdict::Scalar(reason) = verdict {
         log_scalar_expansion_fallback(plan.name, reason);
         return Ok(None);
@@ -520,24 +535,6 @@ fn compaction_attempt(
         watermarks: family_replication::watermarks(ctx, overlay),
         span,
     }))
-}
-
-/// Probe the first and last domain points so index-dependent element rewrites
-/// are observed at both ends of the domain.
-fn domain_probe_tuples(
-    domain: &rumoca_core::StructuredIndexDomain,
-) -> Result<Vec<Vec<i64>>, rumoca_core::StructuredIndexDomainError> {
-    let count = domain.scalar_count()?;
-    let mut tuples = Vec::new();
-    for ordinal in [0, count.saturating_sub(1)] {
-        let Some(tuple) = domain.index_tuple_at(ordinal)? else {
-            continue;
-        };
-        if !tuples.contains(&tuple) {
-            tuples.push(tuple);
-        }
-    }
-    Ok(tuples)
 }
 
 fn log_scalar_expansion_fallback(name: &str, reason: &'static str) {
@@ -1383,6 +1380,51 @@ fn index_array_expression_for_element(
                     },
                 ),
             )
+        }
+        // MLS §12.4.6: a scalar-result function called with an argument of
+        // higher rank than its formal is applied element by element: element
+        // `k` of the call takes element `k` of each such argument, and every
+        // other argument whole. The ranks decide which is which; a call whose
+        // ranks are not proven is not rewritten.
+        ast::Expression::FunctionCall {
+            comp,
+            args,
+            span,
+            is_partial_application: false,
+        } if modifier_shape::scalar_result_function(tree, comp) => {
+            let indexed = args
+                .iter()
+                .map(|arg| {
+                    index_array_expression_for_element(tree, parent_components, arg, indices)
+                })
+                .collect::<InstantiateResult<Vec<_>>>()?;
+            let indexable = indexed.iter().map(Option::is_some).collect::<Vec<_>>();
+            let Some(distribution) = modifier_shape::call_argument_distribution(
+                tree,
+                parent_components,
+                comp,
+                args,
+                &indexable,
+                indices.len(),
+            ) else {
+                return Ok(None);
+            };
+            let vectorized = distribution.contains(&modifier_shape::ArgumentDistribution::Indexed);
+            let indexed_args = args
+                .iter()
+                .zip(indexed)
+                .zip(&distribution)
+                .map(|((arg, indexed), d)| match (d, indexed) {
+                    (modifier_shape::ArgumentDistribution::Indexed, Some(indexed)) => indexed,
+                    _ => arg.clone(),
+                })
+                .collect();
+            Ok(vectorized.then(|| ast::Expression::FunctionCall {
+                comp: comp.clone(),
+                args: indexed_args,
+                span: *span,
+                is_partial_application: false,
+            }))
         }
         _ => Ok(None),
     }

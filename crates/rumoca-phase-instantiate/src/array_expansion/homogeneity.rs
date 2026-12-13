@@ -22,11 +22,8 @@
 //! genuinely per-element array would produce a wrong model, so the bias is
 //! intentional.
 
+use super::modifier_shape::ModifierShape;
 use rumoca_ir_ast as ast;
-use rumoca_ir_ast::AstIndexMap as IndexMap;
-
-use super::{index_nested_modification_for_element, indexed_modifier_for_element};
-use crate::InstantiateResult;
 
 /// Whether an array component's elements are index-independent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,30 +38,20 @@ pub(super) enum HomogeneityVerdict {
 /// Everything the gate needs to decide whether elements are index-independent.
 pub(super) struct HomogeneityInput<'a> {
     pub(super) comp: &'a ast::Component,
-    /// Non-`each` modifications already resolved to array literals; a non-empty
-    /// list means `distribute_mods_for_element` would rewrite each element.
-    pub(super) resolved_mods: &'a [(String, ast::Expression)],
     /// The array-level binding that `index_binding_for_element` would index.
     pub(super) original_binding: Option<&'a ast::Expression>,
-    pub(super) tree: &'a ast::ClassTree,
-    pub(super) parent_components: &'a IndexMap<String, ast::Component>,
-    /// Domain points to probe. The caller supplies the first and last tuples so
-    /// index-dependent rewrites are observed at both ends of the domain.
-    pub(super) probe_tuples: &'a [Vec<i64>],
+    /// The shape class of every non-`each` modifier, the same result the
+    /// expansion distributes and refuses by (MLS §7.2.5).
+    pub(super) modifier_shapes: &'a [(String, ModifierShape)],
 }
 
 /// Decide whether an array component can be instantiated from one template.
-pub(super) fn component_array_homogeneity(
-    input: &HomogeneityInput<'_>,
-) -> InstantiateResult<HomogeneityVerdict> {
-    if !input.resolved_mods.is_empty() {
-        return Ok(HomogeneityVerdict::Scalar("array-valued modifier"));
-    }
+pub(super) fn component_array_homogeneity(input: &HomogeneityInput<'_>) -> HomogeneityVerdict {
     if input.original_binding.is_some() {
-        return Ok(HomogeneityVerdict::Scalar("array binding"));
+        return HomogeneityVerdict::Scalar("array binding");
     }
     if !start_is_index_independent(input.comp) {
-        return Ok(HomogeneityVerdict::Scalar("indexed start attribute"));
+        return HomogeneityVerdict::Scalar("indexed start attribute");
     }
     modifications_are_index_independent(input)
 }
@@ -75,40 +62,17 @@ fn start_is_index_independent(comp: &ast::Component) -> bool {
     comp.start_has_each || matches!(comp.start, ast::Expression::Empty { .. })
 }
 
-fn modifications_are_index_independent(
-    input: &HomogeneityInput<'_>,
-) -> InstantiateResult<HomogeneityVerdict> {
-    for (name, expr) in &input.comp.modifications {
-        if input.comp.each_modifications.contains(name) {
-            continue;
-        }
-        for tuple in input.probe_tuples {
-            if let Some(verdict) = modification_probe(input, expr, tuple)? {
-                return Ok(verdict);
-            }
-        }
+fn modifications_are_index_independent(input: &HomogeneityInput<'_>) -> HomogeneityVerdict {
+    // An array-valued modifier is rewritten per element. A proven scalar was
+    // refused before this point, and an unproven value is given to every
+    // element unchanged.
+    let per_element = input
+        .modifier_shapes
+        .iter()
+        .any(|(_, shape)| *shape == ModifierShape::Array);
+    if per_element {
+        HomogeneityVerdict::Scalar("per-element modifier")
+    } else {
+        HomogeneityVerdict::Compact
     }
-    Ok(HomogeneityVerdict::Compact)
-}
-
-/// Run the two per-element modifier rewrites for one probe point and report the
-/// first one that would actually change the declaration.
-fn modification_probe(
-    input: &HomogeneityInput<'_>,
-    expr: &ast::Expression,
-    tuple: &[i64],
-) -> InstantiateResult<Option<HomogeneityVerdict>> {
-    let nested =
-        index_nested_modification_for_element(input.tree, input.parent_components, expr, tuple)?;
-    if nested.is_some() {
-        return Ok(Some(HomogeneityVerdict::Scalar("indexed nested modifier")));
-    }
-    if indexed_modifier_for_element(input.tree, input.parent_components, expr, tuple)?
-        .is_some_and(|indexed| indexed != *expr)
-    {
-        return Ok(Some(HomogeneityVerdict::Scalar(
-            "indexed component-reference modifier",
-        )));
-    }
-    Ok(None)
 }

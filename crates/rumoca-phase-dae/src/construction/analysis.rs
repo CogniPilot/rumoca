@@ -155,7 +155,7 @@ pub(super) use history_operators::HistoryOperatorPlans;
 use history_operators::analyze_history_operators;
 pub(super) use initial_algorithms::InitialDiscreteValue;
 use initial_algorithms::{
-    InitialAlgorithmAnalysis, analyze_initial_algorithms, assertion_call,
+    InitialAlgorithmAnalysis, ReplayedValue, analyze_initial_algorithms, assertion_call,
     claim_initial_discrete_equations, claimed_initial_families, conjunction, guard_condition,
     negate, reject_unsupported_initial_algorithm_statements,
 };
@@ -263,6 +263,7 @@ pub(super) struct Analysis {
     /// Discrete coordinates whose initialization-instant value an initial
     /// algorithm determines (MLS §8.6).
     pub(super) initial_discrete_values: HashMap<VarName, InitialDiscreteValue>,
+    pub(super) initial_state_values: HashMap<VarName, ReplayedValue>,
     /// Assertions an initial algorithm owns, with enclosing guards folded in.
     pub(super) initial_algorithm_assertions: Vec<flat::AssertEquation>,
     pub(super) function_plans: HashMap<FunctionSpecializationKey, FunctionPlan>,
@@ -889,6 +890,7 @@ fn analyze_with_bindings(
         unevaluated_calls: Vec::new(),
         native_table_ids: super::native_tables::native_table_ids(flat),
         initial_discrete_values: initial.algorithms.discrete_values,
+        initial_state_values: initial.algorithms.state_values,
         initial_algorithm_assertions: initial.algorithms.assertions,
         function_plans,
         function_shapes,

@@ -107,6 +107,39 @@ pub(super) fn lower_equation_systems<'dae>(
             initialization: true,
         },
     )?;
+    lower_initial_algorithm_states(construction, coordinates, functions, analysis)
+}
+
+fn lower_initial_algorithm_states<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    coordinates: &HashMap<VarName, Coordinate<'dae>>,
+    functions: &FunctionRegistry<'_, 'dae>,
+    analysis: &Analysis,
+) -> Result<(), dae::DaeConstructionError> {
+    let mut states = analysis.initial_state_values.iter().collect::<Vec<_>>();
+    states.sort_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
+    for (target, value) in states {
+        let Some(coordinate @ Coordinate::State(_)) = coordinates.get(target).copied() else {
+            return Err(dae::DaeConstructionError::InvalidVariableRole {
+                name: target.clone(),
+                span: value.span,
+            });
+        };
+        let owner =
+            dae::DaeProvenance::generated(dae::DaeGeneration::AlgorithmEquation, value.span)?;
+        let lhs = construction
+            .expressions(|expressions| expressions.at(owner).coordinate(coordinate.current()))?;
+        let rhs = lower_expression(
+            construction,
+            coordinates,
+            functions,
+            &value.expression,
+            None,
+        )?;
+        let residual = generated_residual(construction, owner, lhs, rhs)?;
+        construction
+            .initialization(|system| system.component_value_equation(owner, residual, None))?;
+    }
     Ok(())
 }
 

@@ -237,3 +237,144 @@ fn test_builtin_fixed_modifier_type_mismatch_reports_error() {
         diags
     );
 }
+
+/// MLS 3.7 §4.1: a protected element is modified only in an `extends`
+/// clause; a component modifier naming one is refused by the element's name.
+fn protected_modifier_diagnostics(source: &str) -> Option<String> {
+    let resolved = resolve(parse(source)).expect("resolve should succeed");
+    let diags = typecheck(resolved).err()?;
+    diags
+        .iter()
+        .find(|d| d.code.as_deref() == Some("ET001") && d.message.contains("protected element"))
+        .map(|d| d.message.clone())
+}
+
+#[test]
+fn a_component_modifier_of_a_protected_element_is_refused_by_name() {
+    let refusal = protected_modifier_diagnostics(
+        r#"
+        model Test
+            model Plant
+                Real x;
+            protected
+                parameter Real k = 1;
+            equation
+                x = k;
+            end Plant;
+            Plant p(k = 2);
+        end Test;
+    "#,
+    )
+    .expect("a protected element's modifier is refused");
+    assert!(refusal.contains("protected element `k`"), "{refusal}");
+    assert!(refusal.contains("component `p`"), "{refusal}");
+}
+
+#[test]
+fn an_element_inherited_through_protected_extends_is_protected() {
+    let refusal = protected_modifier_diagnostics(
+        r#"
+        model Test
+            model Base
+                parameter Real k = 1;
+            end Base;
+            model Plant
+                Real x;
+            protected
+                extends Base;
+            equation
+                x = k;
+            end Plant;
+            Plant p(k = 2);
+        end Test;
+    "#,
+    )
+    .expect("an element inherited through a protected extends is protected");
+    assert!(refusal.contains("protected element `k`"), "{refusal}");
+}
+
+#[test]
+fn a_nested_modifier_of_a_protected_element_is_refused_by_name() {
+    let refusal = protected_modifier_diagnostics(
+        r#"
+        model Test
+            model Inner
+                Real x;
+            protected
+                parameter Real k = 1;
+            equation
+                x = k;
+            end Inner;
+            model Plant
+                Inner sub;
+            end Plant;
+            Plant p(sub(k = 2));
+        end Test;
+    "#,
+    )
+    .expect("a nested protected element's modifier is refused");
+    assert!(refusal.contains("protected element `k`"), "{refusal}");
+}
+
+#[test]
+fn public_elements_and_extends_modifiers_of_protected_elements_stay_legal() {
+    for source in [
+        r#"
+        model Test
+            model Plant
+                parameter Real k = 1;
+                Real x;
+            equation
+                x = k;
+            end Plant;
+            Plant p(k = 2);
+        end Test;
+    "#,
+        r#"
+        model Test
+            model Plant
+                Real x;
+            protected
+                parameter Real k = 1;
+            equation
+                x = k;
+            end Plant;
+            model Tuned
+                extends Plant(k = 2);
+            end Tuned;
+            Tuned p;
+        end Test;
+    "#,
+    ] {
+        assert_eq!(protected_modifier_diagnostics(source), None, "{source}");
+    }
+}
+
+/// MSL's own nested forms stay legal: an enumeration signal's attributes
+/// (Modelica.Electrical.Digital's `y(start = ..., fixed = true)`) and an
+/// element of a record this pass can't resolve.
+#[test]
+fn nested_modifications_of_attributes_and_unresolved_records_stay_legal() {
+    let source = r#"
+        model Test
+            type Logic = enumeration('0', '1');
+            model Gate
+                output Logic y;
+            equation
+                y = Logic.'1';
+            end Gate;
+            model Delay
+                Gate g;
+            end Delay;
+            Delay d(g(y(start = Logic.'0', fixed = true)));
+        end Test;
+    "#;
+    assert_eq!(protected_modifier_diagnostics(source), None);
+    let resolved = resolve(parse(source)).expect("resolve should succeed");
+    if let Err(diags) = typecheck(resolved) {
+        assert!(
+            !diags.iter().any(|d| d.message.contains("unknown modifier")),
+            "{diags:?}"
+        );
+    }
+}
