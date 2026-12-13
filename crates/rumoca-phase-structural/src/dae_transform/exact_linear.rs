@@ -184,7 +184,7 @@ fn is_outside_term(coordinate: dae::CoordinateView<'_>) -> bool {
 /// A literal's exact value: an Integer as itself, a Real as its written
 /// decimal, read as the shortest decimal that round-trips the stored f64 (so
 /// `0.1` is `1/10` and `0.3333333333333333` is that decimal, not `1/3`).
-fn exact_literal(literal: &dae::DaeLiteral) -> Option<Rational> {
+pub(super) fn exact_literal(literal: &dae::DaeLiteral) -> Option<Rational> {
     match literal {
         dae::DaeLiteral::Integer(value) => Some(Rational::integer(i128::from(*value))),
         dae::DaeLiteral::Real(value) => exact_decimal(*value),

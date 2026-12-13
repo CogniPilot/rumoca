@@ -487,6 +487,8 @@ fn recover_singular_via_formal(
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
 ) -> Result<Option<PreparedSelection<'static>>, StructuralError> {
+    let repaired = rumoca_phase_structural::expose_conserved_balance(model)?;
+    let model = repaired.as_ref().unwrap_or(model);
     let Ok(formal) = construct_formal_derivatives(model) else {
         return Ok(None);
     };

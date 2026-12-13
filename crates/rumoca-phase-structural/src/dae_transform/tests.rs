@@ -1,5 +1,6 @@
 mod alternative_definitions;
 mod binder_guards;
+mod conserved_balances;
 mod defining_equations;
 mod demoted_derivative_scope;
 mod demotion_bounds;
