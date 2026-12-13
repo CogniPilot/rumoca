@@ -1,6 +1,6 @@
 //! Complete causal derivative control and private workspace from one FMI root.
 use super::*;
-use crate::{CheckedNativeWasmCapacityPolicy, ExactRefreshAssignmentSchedule, IndexIntervals};
+use crate::{ExactRefreshAssignmentSchedule, IndexIntervals};
 
 /// An original operation that this exact-assignment execution form cannot print.
 #[derive(Debug)]
@@ -126,11 +126,11 @@ impl<'source> FmiDerivativeCausalOperation<'source> {
     /// Child executables report their actual private scratch demand. These
     /// calls are sequential in this operation, so one disjoint helper region
     /// serves the maximum demand. No child may alias the rollback coordinate
-    /// or operation status record.
+    /// or operation status record. The target checks `bytes` against its own
+    /// memory bounds; Solve IR states the demand, not a deployment limit.
     pub fn workspace(
         &self,
         helper_bytes: impl IntoIterator<Item = u32>,
-        capacity: CheckedNativeWasmCapacityPolicy,
     ) -> Result<FmiDerivativeWorkspace, FmiDerivativeCausalRefusal> {
         let cells = |n: usize| {
             n.checked_mul(8)
@@ -166,9 +166,6 @@ impl<'source> FmiDerivativeCausalOperation<'source> {
         let bytes = helper.checked_add(helper_bytes).ok_or_else(|| {
             FmiDerivativeCausalRefusal::Storage("derivative helper extent overflows".into())
         })?;
-        capacity
-            .require_public_bytes(bytes)
-            .map_err(FmiDerivativeCausalRefusal::Storage)?;
         let p_bytes = cells(self.source.problem().layout.p_scalars())?;
         let cache_values = if self.static_schedule.is_some() {
             y_bytes

@@ -137,8 +137,7 @@ fn causal_workspace_checks_complete_private_demand_and_keeps_counted_control() {
         .unwrap()
         .try_causal_operation()
         .unwrap();
-    let capacity = crate::CheckedNativeWasmCapacityPolicy::default();
-    let control = operation.control_plan([1024, 2048], capacity).unwrap();
+    let control = operation.control_plan([1024, 2048]).unwrap();
     assert_eq!(control.workspace().snapshot(), 16);
     assert_eq!(
         control.workspace().helper(),
@@ -167,13 +166,17 @@ fn causal_workspace_checks_complete_private_demand_and_keeps_counted_control() {
                 FmiDerivativeHelper::Values
             ))
     );
-    assert!(operation.control_plan([u32::MAX], capacity).is_err());
-    let capacity = crate::CheckedNativeWasmCapacityPolicy::new(crate::NativeWasmCapacityRequest {
-        private_arena_bytes: 65536,
-        public_scratch_bytes: 65536,
-    })
-    .unwrap();
-    assert!(operation.control_plan([65536], capacity).is_err());
+    assert!(
+        operation.control_plan([u32::MAX]).is_err(),
+        "an extent past memory32 overflows"
+    );
+    // Solve IR states the demand and sets no deployment limit: the target
+    // checks it against its own memory bounds.
+    let large = operation.control_plan([65536]).unwrap();
+    assert_eq!(
+        large.workspace().bytes(),
+        large.workspace().helper() + 65536
+    );
 }
 
 /// The persisted-product key of the complete operation is its source

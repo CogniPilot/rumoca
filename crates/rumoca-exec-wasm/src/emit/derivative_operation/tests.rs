@@ -209,12 +209,7 @@ fn complete_entry_links_real_guest_helpers_and_matches_original_operations() {
     assert!(op.static_schedule().is_some());
     assert!(op.dynamic_schedule().is_some());
     let code = compile_fmi_derivative_operation_wasm(&op).unwrap();
-    let plan = op
-        .control_plan(
-            [code.values().scratch_bytes()],
-            solve::CheckedNativeWasmCapacityPolicy::default(),
-        )
-        .unwrap();
+    let plan = op.control_plan([code.values().scratch_bytes()]).unwrap();
     assert!(code.module_bytes().len() <= plan.encoded_byte_bound() as usize);
     let mut runner = Runner::new(&op, &code, false);
     let mut y = root.model().initial_y.to_vec();

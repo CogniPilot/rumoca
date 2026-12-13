@@ -208,7 +208,6 @@ fn kinematic_rows_over_a_settled_coordinate_match_the_complete_values_bit_for_bi
                 .chain([code.values()])
                 .chain(code.kinematic())
                 .map(|program| program.scratch_bytes()),
-            rumoca_ir_solve::CheckedNativeWasmCapacityPolicy::default(),
         )
         .unwrap();
     assert!(code.module_bytes().len() <= plan.encoded_byte_bound() as usize);

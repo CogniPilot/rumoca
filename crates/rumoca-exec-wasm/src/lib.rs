@@ -110,9 +110,8 @@ pub use typed_call::{
     TypedCallLayout, compile_checked_assertion_wasm, compile_pure_call_wasm,
 };
 
-#[cfg(test)]
-use rumoca_ir_solve::NativeWasmCapacityRequest;
-use rumoca_ir_solve::{CheckedNativeWasmCapacityPolicy, ScalarProgramBlock, VarLayout};
+pub use native_capacity::{CheckedNativeWasmCapacityPolicy, NativeWasmCapacityRequest};
+use rumoca_ir_solve::{ScalarProgramBlock, VarLayout};
 
 #[derive(Debug)]
 pub enum WasmCompileError {

@@ -583,3 +583,38 @@ fn test_reference_gate_classifies_array_of_tables_sections() {
 classifying only the table-valued sections"
     );
 }
+
+/// Solve IR (Tier 2) states what a plan needs, such as a workspace's bytes, and
+/// sets no deployment limit. The native wasm target's memory32 capacity policy
+/// belongs to `rumoca-exec-wasm` (external review P2), so its names must not
+/// come back into `rumoca-ir-solve`.
+#[test]
+fn solve_ir_owns_no_target_capacity_policy() {
+    let source = workspace_root().join("crates/rumoca-ir-solve/src");
+    let banned = [
+        "CheckedNativeWasmCapacityPolicy",
+        "NativeWasmCapacityRequest",
+        "wasm_capacity",
+    ];
+    let mut files = Vec::new();
+    collect_rs_files(&source, &mut files);
+    assert!(!files.is_empty(), "no sources under {}", source.display());
+    let offenders: Vec<String> = files
+        .iter()
+        .flat_map(|path| {
+            let content = fs::read_to_string(path).expect("read rumoca-ir-solve source");
+            content
+                .lines()
+                .enumerate()
+                .filter_map(|(index, line)| {
+                    let name = banned.iter().find(|name| line.contains(**name))?;
+                    Some(format!("{}:{} names {name}", path.display(), index + 1))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "target capacity policy lives in rumoca-exec-wasm, not Tier-2 Solve IR: {offenders:?}"
+    );
+}

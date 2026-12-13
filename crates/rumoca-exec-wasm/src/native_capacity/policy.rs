@@ -1,4 +1,6 @@
-//! Solve-owned checked memory32 target bounds, without execution admission.
+//! Checked memory32 deployment bounds for the native wasm target: target
+//! policy, so it lives with the target (external review P2), not in Tier-2
+//! Solve IR, which states only how many bytes a plan needs.
 
 const PAGE_BYTES: u32 = 65_536;
 const DEFAULT_BYTES: u32 = 64 * 1024 * 1024;
@@ -126,5 +128,30 @@ mod tests {
                 assert!(CheckedNativeWasmCapacityPolicy::new(request).is_err());
             }
         }
+    }
+
+    /// The target, not Solve IR, refuses a workspace past its bound (the
+    /// derivative workspace check moved here from rumoca-ir-solve).
+    #[test]
+    fn a_workspace_past_the_bound_is_refused_by_name_and_one_at_it_is_taken() {
+        let policy = CheckedNativeWasmCapacityPolicy::new(NativeWasmCapacityRequest {
+            private_arena_bytes: PAGE_BYTES,
+            public_scratch_bytes: PAGE_BYTES,
+        })
+        .unwrap();
+        assert_eq!(policy.require_public_bytes(PAGE_BYTES), Ok(PAGE_BYTES));
+        let refused = policy.require_public_bytes(PAGE_BYTES + 1).unwrap_err();
+        assert!(
+            refused.contains("whole-program scratch exceeds explicit capacity")
+                && refused.contains("required_bytes=65537"),
+            "{refused}"
+        );
+        let default = CheckedNativeWasmCapacityPolicy::default();
+        assert!(
+            default
+                .require_public_bytes(DEFAULT_BYTES + 1)
+                .unwrap_err()
+                .contains("exceeds 64 MiB")
+        );
     }
 }

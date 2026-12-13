@@ -69,8 +69,6 @@ mod tangent_workspace;
 mod typed_program;
 mod variable_bounds;
 mod visible;
-mod wasm_capacity;
-pub use wasm_capacity::{CheckedNativeWasmCapacityPolicy, NativeWasmCapacityRequest};
 pub mod visitor;
 
 use rumoca_core::{
