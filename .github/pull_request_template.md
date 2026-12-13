@@ -36,6 +36,9 @@ Alignment". Update both files together if you change either one.
   (`cargo test --release --package rumoca-test-msl --features msl-full-test --test msl_tests
   balance_pipeline::balance_pipeline_core::test_msl_all -- --nocapture`) and
   confirm no regression vs the resolved `msl_quality_baseline.json`?
+- For capability changes, link the Tier 1 focused suites and the Tier 1 canary delta
+  from the fixed 20-model list for the landing revision (SPEC_0033 §6a).
+  Cite the source of every parity number.
 
 ## Code Size Budget (required)
 
@@ -55,6 +58,10 @@ If `net_added_lines` is positive, add:
 - Follow-up cleanup ticket/commit for remaining growth (if any).
 
 ## Reviewer Checklist
+
+- Landing revision (full SHA)
+- Link to `GATE_OK` from `cargo xtask verify gate --rev <tip> --coverage` for that SHA.
+- Link to an approving review for the same SHA.
 
 - [ ] Relevant active specs were checked.
 - [ ] MLS-sensitive changes cite the right MLS section.
