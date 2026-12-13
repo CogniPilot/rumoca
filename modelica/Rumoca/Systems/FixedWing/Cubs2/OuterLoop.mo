@@ -17,8 +17,8 @@ block OuterLoop
   parameter Real filterCutoffHz(unit="Hz") = 10.0;
 
   Components.StateEstimator estimator(dt=dt, filterCutoffHz=filterCutoffHz);
-  replaceable Components.CrossTrackGuidance guidance(dt=dt, route=route)
-    constrainedby Components.RouteGuidanceInterface
+  replaceable Components.CrossTrackGuidance guidance
+    constrainedby Components.RouteGuidanceInterface(dt=dt, route=route)
     "Replace with a Bry/Dubins polynomial strategy without changing routing"
     annotation(choicesAllMatching = true);
   Components.TECSController tecs(dt=dt, vehicle=vehicle, tecs=tecsParams);
